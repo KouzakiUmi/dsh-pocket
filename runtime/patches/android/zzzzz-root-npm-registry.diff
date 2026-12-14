@@ -1,0 +1,82 @@
+# Use pnpm's configured registry and preserve explicit profile overrides.
+# npmjs does not serve individual README/image files. Keep the two file CDNs by default.
+--- a/node_modules/@deepseek-ai/dsh-client-ui-plugin-manager/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-client-ui-plugin-manager/lib/index.js
+@@ -69,7 +69,7 @@
+ 		}
+ 		config = __runInitializers(this, _instanceExtraInitializers);
+ 		static Config = z.object({
+-			registryProbeEnabled: z.boolean().default(true),
++			registryProbeEnabled: z.boolean().default(false),
+ 			registryProbeTimeoutMs: z.natural().min(1).max(MAX_TIMER_DELAY_MS).default(1500),
+ 			registryProbeCacheTtlMs: z.natural().default(3e5)
+ 		});
+@@ -85,9 +85,9 @@
+ 			});
+ 		}
+ 		/**
+-		* Race npm and npmmirror HTTPS ping responses through the Host's fetch proxy.
+-		* Concurrent readers share a probe; a winner cancels and awaits the other request.
+-		* @returns the first registry with a successful response, or null when disabled or neither responds successfully; results are cached.
++		* Check npmjs through the Host's fetch proxy when explicitly enabled.
++		* Concurrent readers share a probe.
++		* @returns npmjs on success, or null when disabled or unavailable; results are cached.
+ 		* @throws rejects when the service has been unloaded.
+ 		*/
+ 		async fastest() {
+@@ -106,7 +106,7 @@
+ 				finished.signal,
+ 				AbortSignal.timeout(this.config.registryProbeTimeoutMs)
+ 			]);
+-			const requests = ["https://registry.npmjs.org/-/ping", "https://registry.npmmirror.com/-/ping"].map(async (endpoint) => ({
++			const requests = ["https://registry.npmjs.org/-/ping"].map(async (endpoint) => ({
+ 				registry: new URL("/", endpoint).href,
+ 				response: await fetch(endpoint, {
+ 					signal,
+--- a/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js
+@@ -1256,8 +1256,6 @@
+ 		version
+ 	};
+ }
+-/** Public npmmirror URL shared by the fallback configuration and public-registry comparison. */
+-const NPMMIRROR_REGISTRY = "https://registry.npmmirror.com/";
+ /**
+ * Parse a registry URL into the form pnpm compares registries in: lower-case host, trailing slash.
+ * @param url - the registry as configured or requested.
+@@ -2426,13 +2424,13 @@
+ 			gitTransportTimeoutMs: z.number().step(1).min(1e3).default(5e3),
+ 			idleTimeoutMs: z.number().step(1).min(1e3).default(6e5),
+ 			registry: z.string().pattern(REGISTRY_URL),
+-			fallbackRegistries: z.array(z.string().pattern(REGISTRY_URL)).default([NPMMIRROR_REGISTRY]),
++			fallbackRegistries: z.array(z.string().pattern(REGISTRY_URL)).default([]),
+ 			versionListLimit: z.number().step(1).min(1).default(20),
+ 			versionLookupConcurrency: z.number().step(1).min(1).default(4),
+ 			detailMaxBytes: z.natural().min(1).default(1024 * 1024),
+ 			detailImageMaxBytes: z.natural().min(1).default(5 * 1024 * 1024),
+ 			detailFetchTimeoutMs: z.natural().min(1).max(MAX_TIMER_DELAY_MS).default(15e3),
+-			detailNpmFileSources: z.array(z.union(NPM_FILE_SOURCES)).min(1).default([...NPM_FILE_SOURCES])
++			detailNpmFileSources: z.array(z.union(NPM_FILE_SOURCES)).min(1).default(["jsdelivr", "unpkg"])
+ 		});
+ 		/** Management bundles remain protected if their files become unreadable. */
+ 		managementBundles = (__runInitializers(this, _instanceExtraInitializers), /* @__PURE__ */ new Set());
+--- a/node_modules/@deepseek-ai/dsh-plugin-market/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-plugin-market/lib/index.js
+@@ -1175,7 +1175,7 @@
+ /** The Fetch route serving images beside detail documents. */
+ const DETAIL_FILE_PATH = "/api/plugin-market/detail-file";
+ /** Registries whose packages the public npm file CDNs serve. */
+-const PUBLIC_REGISTRIES = new Set(["registry.npmjs.org", "registry.npmmirror.com"]);
++const PUBLIC_REGISTRIES = new Set(["registry.npmjs.org"]);
+ /** Largest page `search` returns. */
+ const MAX_LIMIT = 100;
+ let PluginMarket = (() => {
+@@ -1256,7 +1256,7 @@
+ 			detailCacheMaxBytes: z.natural().min(1).default(500 * 1024 * 1024),
+ 			detailCacheDir: z.string(),
+ 			detailGitTimeoutMs: z.natural().min(1).max(MAX_TIMER_DELAY_MS).default(6e4),
+-			detailNpmFileSources: z.array(z.union(NPM_FILE_SOURCES)).min(1).default([...NPM_FILE_SOURCES]),
++			detailNpmFileSources: z.array(z.union(NPM_FILE_SOURCES)).min(1).default(["jsdelivr", "unpkg"]),
+ 			detailGitlabHosts: z.array(z.string()).default(["gitlab.com"])
+ 		});
+ 		lifetime = new AbortController();

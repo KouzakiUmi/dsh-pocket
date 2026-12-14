@@ -1,0 +1,26 @@
+# DSH Pocket
+
+[简体中文](README.md) · [Download the Android arm64 APK](https://github.com/KouzakiUmi/dsh-pocket/releases/latest)
+
+DSH Pocket is an independent Android adaptation of [DSH Go 1.9.2](https://github.com/ccch1mneyyy/dsh-Go/tree/v1.9.2) by ccch1mneyyy and contributors. KouzakiUmi modified the client, runtime, branding, and release channel on 2026-12-15. The project uses [AGPL-3.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md).
+
+## Running Pocket
+
+This build uses Core 0.3.0-rc.2 and Node 26.15.0. The package ID is `io.github.kouzakiumi.dsh_pocket`. Data is separate from DSH Go. Keep your existing installation until your data migration has been verified.
+
+PRoot is the default. Android 10 and later support optional tawcroot for normal non-Root launches. The initial web profile includes Unified Router, Subusage and Prompt ZH. You can disable or remove them. Existing profiles and recovery mode skip seeding. The Linux environment includes Git, GitHub CLI, C/C++, Python and Node. Linking the application to GitHub does not authorize terminal programs.
+
+To use KernelSU, keep Root launch off, export the guardian ZIP from Settings → Diagnostics → Developer options, install the module in KernelSU, reboot, grant DSH Pocket access and then enable Root launch. Exporting alone does not install the module. Save your work before installing an update.
+
+## Development and releases
+
+For Linux x86_64, use Flutter 3.47.7, JDK 17, Python 3.11 or later, Node.js, npm, curl, Android SDK 36, Build Tools 36.0.0 and NDK 28.2.13676358. Set `ANDROID_HOME` and accept the SDK licenses.
+
+```sh
+python3 -I tooling/test_pocket_release.py
+bash tooling/build-pocket.sh
+```
+
+The build downloads the [pinned APK](tooling/pocket-bootstrap.json) from this repository or reads the same file from `POCKET_BOOTSTRAP_APK`. It verifies SHA-256 before extracting the r26 runtime layers and four JNI libraries. The app, tawcroot, plugin seed and guardian use checked-out sources and locked dependencies. The local build uses a temporary signing key unless `DSH_ROOT_KEY_PROPERTIES` points to your own configuration outside the repository. Output goes to `app/build/app/outputs/flutter-apk/app-arm64-release.apk`.
+
+The [workflow](.github/workflows/pocket.yml) builds a test package on manual dispatch. After the bootstrap release, a push to main builds, signs and publishes a single `dsh-pocket-<version>-arm64.apk` asset tagged `v<version>+<build>`. Only the separate signing job uses the Actions secrets `POCKET_SIGNING_KEY` (Base64 PKCS12 with alias pocket) and `POCKET_SIGNING_PASSWORD`. The publication job checks the main revision and GitHub's reported digest.

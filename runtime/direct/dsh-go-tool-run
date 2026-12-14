@@ -1,0 +1,362 @@
+#!/usr/bin/python3 -I
+"""Run an external command in one of four fixed DSH guest work slots."""
+import ctypes
+import errno
+import fcntl
+import os
+import select
+import signal
+import socket
+import stat
+import sys
+import time
+
+ROOT = "/dev/dsh-tool-budget"
+DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW
+SIGNALS = {signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT}
+POLL = 0.12
+stop_signal = 0
+
+
+def stopping(signum, _frame):
+    global stop_signal
+    stop_signal = signum
+
+
+def report(text):
+    try:
+        os.write(2, ("dsh-tool-budget: " + text + "\n").encode(errors="replace"))
+    except OSError:
+        pass
+
+
+def control(directory, name, value=None):
+    mode = os.O_RDONLY if value is None else os.O_WRONLY
+    fd = os.open(name, mode | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory)
+    with os.fdopen(fd, "r" if value is None else "wb", buffering=-1 if value is None else 0) as f:
+        if value is None:
+            return f.read()
+        data = str(value).encode("ascii")
+        if f.write(data) != len(data):
+            raise OSError("short cgroup control write")
+
+
+def values(directory, name):
+    return {k: int(v) for k, v in (line.split() for line in control(directory, name).splitlines())}
+
+
+def members(directory):
+    return set(map(int, control(directory, "cgroup.procs").split()))
+
+
+class Slot:
+    def __init__(self, lease, life, memory):
+        self.lease, self.life, self.memory = lease, life, memory
+        self.baseline = 0
+
+    def occupied(self):
+        return values(self.life, "cgroup.events")["populated"] != 0
+
+    def oom_count(self):
+        return values(self.memory, "memory.oom_control")["oom_kill"]
+
+    def close(self):
+        for fd in (self.memory, self.life, self.lease):
+            os.close(fd)
+
+
+def reserve():
+    reasons = []
+    for number in ("0", "1", "2", "3"):
+        opened = []
+        try:
+            lock = os.open(f"{ROOT}/locks/{number}", os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
+            opened.append(lock)
+            meta = os.fstat(lock)
+            if not stat.S_ISREG(meta.st_mode) or meta.st_nlink != 1:
+                raise OSError("invalid slot lock")
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            life = os.open(f"{ROOT}/life/{number}", DIRECTORY)
+            opened.append(life)
+            memory = os.open(f"{ROOT}/memory/{number}", DIRECTORY)
+            opened.append(memory)
+            slot = Slot(lock, life, memory)
+            if slot.occupied() or members(life) or members(memory):
+                raise OSError("previous work still present")
+            for name in ("memory.limit_in_bytes", "memory.memsw.limit_in_bytes"):
+                limit = int(control(memory, name))
+                if not 0 < limit < (1 << 63) - (1 << 20):
+                    raise OSError(f"finite {name} unavailable")
+            state = values(memory, "memory.oom_control")
+            if state["oom_kill_disable"] != 0:
+                raise OSError("local OOM killing disabled")
+            slot.baseline = state["oom_kill"]
+            return slot
+        except (OSError, KeyError, ValueError) as exc:
+            busy = isinstance(exc, BlockingIOError)
+            reasons.append(f"{number}: " + ("busy" if busy else str(exc)))
+            for fd in reversed(opened):
+                os.close(fd)
+    raise OSError("no available work slot (" + ", ".join(reasons) + ")")
+
+
+def keep_only(fds):
+    # Linux /proc is part of the launch contract. Close private engine pipes and
+    # inherited high-numbered fds as well as the other endpoint of our socket.
+    for name in os.listdir("/proc/self/fd"):
+        fd = int(name)
+        if fd > 2 and fd not in fds:
+            try:
+                os.close(fd)
+            except OSError as exc:
+                if exc.errno != errno.EBADF:
+                    raise
+
+
+def worker(slot, gate, expected_monitor, argv, inherited_mask):
+    try:
+        # A killed monitor cannot leave an unscheduled child that attaches to a
+        # future lease. The lock fd also remains held until enrollment/exec.
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.prctl(1, int(signal.SIGKILL), 0, 0, 0) != 0 or os.getppid() != expected_monitor:
+            raise OSError("monitor exited before command enrollment")
+        keep_only({gate, slot.lease, slot.life, slot.memory})
+        if os.read(gate, 1) != b"G":
+            raise OSError("startup cancelled")
+        os.close(gate)
+        pid = os.getpid()
+        control(slot.life, "cgroup.procs", pid)
+        control(slot.memory, "cgroup.procs", pid)
+        if pid not in members(slot.life) or pid not in members(slot.memory):
+            raise OSError("cgroup enrollment not confirmed")
+        cpus = os.sched_getaffinity(0) & {0, 1, 2, 3}
+        if cpus:
+            os.sched_setaffinity(0, cpus)
+        os.nice(8)
+        for sig in SIGNALS:
+            signal.signal(sig, signal.SIG_DFL)
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+        signal.pthread_sigmask(signal.SIG_SETMASK, inherited_mask)
+    except BaseException as exc:
+        report(f"command not started: {exc}")
+        os._exit(125)
+    try:
+        os.execvp(argv[0], argv)
+    except OSError as exc:
+        report(f"exec failed: {exc.strerror}")
+        os._exit(127 if exc.errno == errno.ENOENT else 126)
+
+
+def end_slot(slot, child):
+    # child, when present, is a direct, unreaped child. Stop it before checking
+    # membership: cancellation may race its first cgroup.procs write.
+    if child is not None:
+        try:
+            if os.waitpid(child, os.WNOHANG)[0] == 0:
+                os.kill(child, signal.SIGKILL)
+        except (ChildProcessError, ProcessLookupError):
+            pass
+    if slot.occupied():
+        control(slot.life, "cgroup.kill", 1)
+    end = time.monotonic() + 3
+    while slot.occupied() or members(slot.memory):
+        if time.monotonic() >= end:
+            raise TimeoutError("slot did not empty; it remains unavailable for reuse")
+        time.sleep(0.04)
+    if child is not None:
+        try:
+            os.waitpid(child, os.WNOHANG)
+        except ChildProcessError:
+            pass
+
+
+def send(sock, data):
+    try:
+        sock.sendall(data)
+        return True
+    except (BrokenPipeError, ConnectionResetError):
+        return False
+
+
+def event(sock, timeout):
+    if sock is None:
+        time.sleep(timeout)
+        return None
+    probe = select.poll()
+    probe.register(sock.fileno(), select.POLLIN | select.POLLHUP | select.POLLERR)
+    if not probe.poll(round(timeout * 1000)):
+        return None
+    try:
+        return sock.recv(256)
+    except ConnectionResetError:
+        return b""
+
+
+def monitor(slot, sock, argv, inherited_mask):
+    pid = None
+    gate = None
+    success_sent = False
+    try:
+        # Fork before setsid so the actual command retains the caller's session,
+        # controlling terminal and process group. Both are signal-blocked here.
+        signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+        gate_r, gate = os.pipe2(os.O_CLOEXEC)
+        parent = os.getpid()
+        pid = os.fork()
+        if pid == 0:
+            worker(slot, gate_r, parent, argv, inherited_mask)
+        os.close(gate_r)
+        os.setsid()
+        nullfd = os.open("/dev/null", os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(nullfd, fd)
+        keep_only({gate, slot.lease, slot.life, slot.memory, sock.fileno()})
+        for sig in SIGNALS:
+            signal.signal(sig, stopping)
+        signal.pthread_sigmask(signal.SIG_SETMASK, inherited_mask - SIGNALS)
+        if stop_signal or event(sock, 0) is not None:
+            end_slot(slot, pid)
+            send(sock, b"C")
+            return
+        os.write(gate, b"G")
+        os.close(gate)
+        gate = None
+        while True:
+            message = event(sock, POLL)
+            if message == b"R" and success_sent:
+                # Foreground accepted a successful exit. Only this monitor holds
+                # the lease after the wrapper exits. It retains no caller pipes.
+                sock.close()
+                sock = None
+            elif message is not None or stop_signal:
+                end_slot(slot, pid)
+                if sock is not None:
+                    send(sock, b"C")
+                return
+            if slot.oom_count() > slot.baseline:
+                end_slot(slot, pid)
+                if sock is not None:
+                    send(sock, b"O")
+                return
+            if pid is not None:
+                waited, status = os.waitpid(pid, os.WNOHANG)
+                if waited:
+                    pid = None
+                    # The OOM counter can advance while waitpid reports SIGKILL.
+                    if slot.oom_count() > slot.baseline:
+                        end_slot(slot, None)
+                        send(sock, b"O")
+                        return
+                    code = os.waitstatus_to_exitcode(status)
+                    if code != 0:
+                        end_slot(slot, None)
+                        send(sock, b"E" + str(code).encode("ascii"))
+                        return
+                    if not slot.occupied() and not members(slot.memory):
+                        send(sock, b"N")
+                        return
+                    success_sent = True
+                    if not send(sock, b"S"):
+                        end_slot(slot, None)
+                        return
+            if success_sent and sock is None and not slot.occupied():
+                return
+    except BaseException as exc:
+        try:
+            end_slot(slot, pid)
+        finally:
+            if sock is not None:
+                send(sock, b"F" + str(exc).encode(errors="replace")[:100])
+    finally:
+        if gate is not None:
+            os.close(gate)
+
+
+def foreground(slot, argv):
+    global stop_signal
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
+    left, right = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    pid = os.fork()
+    if pid == 0:
+        try:
+            left.close()
+            monitor(slot, right, argv, mask)
+        finally:
+            os._exit(0)
+    right.close()
+    cancel_deadline = None
+    try:
+        for sig in SIGNALS:
+            signal.signal(sig, stopping)
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask - SIGNALS)
+        while True:
+            if stop_signal and cancel_deadline is None:
+                cancel_deadline = time.monotonic() + 4
+                send(left, b"X")
+            if cancel_deadline is not None and time.monotonic() >= cancel_deadline:
+                # Our direct, unreaped monitor is the only optional signal target.
+                # A child still enrolling is bound to it by PDEATHSIG and holds
+                # the same lease until either exec or death.
+                try:
+                    if os.waitpid(pid, os.WNOHANG)[0] == 0:
+                        os.kill(pid, signal.SIGKILL)
+                except (ChildProcessError, ProcessLookupError):
+                    pass
+                end_slot(slot, None)
+                return 128 + stop_signal
+            message = event(left, POLL)
+            if message is None:
+                continue
+            if message == b"N":
+                return 128 + stop_signal if stop_signal else 0
+            if message == b"S" and not stop_signal:
+                if send(left, b"R"):
+                    return 0
+            elif message == b"S":
+                continue
+            if message == b"O":
+                report("local memory limit killed this task; its work slot was cleared")
+                return 137
+            if message.startswith(b"E"):
+                status = int(message[1:])
+                return 128 - status if status < 0 else status
+            if message == b"C":
+                return 128 + (stop_signal or signal.SIGTERM)
+            # Abnormal monitor loss: foreground still holds the original lease
+            # and anchored directory fd. It cannot clean any other/new slot.
+            end_slot(slot, None)
+            reason = message[1:].decode(errors="replace") if message.startswith(b"F") else "monitor disconnected"
+            report(reason)
+            return 125
+    finally:
+        left.close()
+        slot.close()
+
+
+def main():
+    if len(sys.argv) < 2:
+        report("usage: dsh-tool-run COMMAND [ARG ...]")
+        return 125
+    try:
+        # Reserve 0–2 while allocating private fds. A stdio fd originally closed
+        # stays close-on-exec and will still be closed in the real command.
+        for fd in (0, 1, 2):
+            try:
+                os.fstat(fd)
+            except OSError as exc:
+                if exc.errno != errno.EBADF:
+                    raise
+                null = os.open("/dev/null", os.O_RDWR | os.O_CLOEXEC)
+                if null != fd:
+                    os.dup2(null, fd, inheritable=False)
+                    os.close(null)
+        signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+        return foreground(reserve(), sys.argv[1:])
+    except (OSError, ValueError, KeyError) as exc:
+        report(str(exc))
+        return 125
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+

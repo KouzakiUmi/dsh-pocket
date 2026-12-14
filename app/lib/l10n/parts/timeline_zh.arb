@@ -1,0 +1,82 @@
+{
+  "timelineNoTrees": "这个对话还没有任务树",
+  "timelineNoTasks": "这棵任务树还没有任务",
+  "timelineRetired": "已撤下",
+  "timelineProgress": "进展",
+  "timelineUncertainties": "待确认",
+  "timelineUserActions": "需要你处理",
+  "recoveryFailed": "恢复失败",
+  "recoveryTurnContinued": "引擎已接续中断的任务",
+  "timelineChooseTree": "选择任务树",
+  "timelineUpdateTasks": "更新任务",
+  "timelineNextWork": "下一步任务",
+  "timelineReadPlan": "读取时间线",
+  "timelineReply": "回复时间线讨论",
+  "timelineDiscussionResolved": "讨论已解决",
+  "timelineDiscussionReplied": "已回复讨论",
+  "timelineUnconfirmed": "尚未确认计划状态",
+  "timelineConfirmed": "已应用",
+  "timelineUnavailableControl": "目标不可用",
+  "timelineSuperseded": "已被后续请求替代",
+  "timelineNextBlocked": "检查受阻任务",
+  "timelineTaskParent": "父任务 {name}",
+  "@timelineTaskParent": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "timelineRootTask": "顶层任务",
+  "timelineTaskWeight": "权重 {value}",
+  "@timelineTaskWeight": {
+    "placeholders": {
+      "value": {
+        "type": "num"
+      }
+    }
+  },
+  "timelinePriorityLabel": "优先级 {priority}",
+  "@timelinePriorityLabel": {
+    "placeholders": {
+      "priority": {
+        "type": "String"
+      }
+    }
+  },
+  "timelineIncludeDescendants": "包含所有子任务",
+  "timelineOtherTrees": "其他任务树",
+  "timelineTaskCounts": "任务状态统计",
+  "timelineQueryLimit": "最多读取 {limit} 个任务",
+  "@timelineQueryLimit": {
+    "placeholders": {
+      "limit": {
+        "type": "int"
+      }
+    }
+  },
+  "timelineQueryUnfinished": "未完成的任务",
+  "timelineStartTree": "新建任务树",
+  "timelineTaskReceipt": "任务变更回执",
+  "timelineChangedTasks": "变更任务 {count} 项",
+  "@timelineChangedTasks": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "timelineOpenDiscussions": "未解决的讨论 {count} 条",
+  "@timelineOpenDiscussions": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "timelineControlPause": "请求暂停",
+  "timelineControlResume": "请求继续",
+  "timelineDeliverySending": "正在发送请求",
+  "timelineDeliveryAccepted": "主机已接收请求",
+  "timelineDeliveryUnknown": "请求是否送达尚未确认"
+}

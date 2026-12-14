@@ -1,0 +1,30 @@
+{
+  "hostCardReadFailed": "无法读取主机决定，点此重试",
+  "hostCardRemoteUnsupported": "当前主机不支持远程处理此卡片。请在主机上操作，或更新主机的 Remote 插件后重新连接。",
+  "hostCardLocalOnly": "请在主机上创建页面或批准安装。",
+  "hostCardProposed": "等待你的决定",
+  "hostCardEnabled": "插件已启用",
+  "hostCardInstalled": "页面已安装",
+  "hostCardDismissed": "已忽略",
+  "hostCardRemoved": "已移除",
+  "hostCardCreating": "正在创建页面",
+  "hostCardInstalling": "正在安装",
+  "hostCardInterrupted": "已停止",
+  "hostCardUnconfirmed": "主机尚未确认结果",
+  "hostCardLeft": "左侧栏",
+  "hostCardRight": "右侧栏",
+  "hostCardPage": "独立页面",
+  "hostCardAccepted": "主机已接收请求",
+  "hostCardRefused": "主机拒绝了请求",
+  "hostCardApproveBuild": "批准列出的构建脚本",
+  "hostCardBuilds": "待批准的构建脚本：{names}",
+  "@hostCardBuilds": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "hostCardCreate": "创建页面",
+  "hostCardDismiss": "忽略"
+}

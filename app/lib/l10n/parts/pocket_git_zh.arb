@@ -1,0 +1,7 @@
+{
+  "pocketGitLogin": "GitHub 账号",
+  "pocketGitRestoring": "正在读取登录状态…",
+  "pocketGitConnect": "绑定 GitHub 账号",
+  "pocketGitDetails": "通过 GitHub 验证设备，使用公开的用户名和账号 ID 登录 DSH Pocket 与创意工坊。此操作不会配置终端中的 Git 或 gh。",
+  "pocketGitDisconnect": "退出 DSH Pocket 和创意工坊共用的 GitHub 账号？这只会移除本机保存的登录信息。"
+}

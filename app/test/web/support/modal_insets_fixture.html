@@ -1,0 +1,88 @@
+<!doctype html>
+<meta charset="utf-8">
+<output id="result">RUNNING</output>
+<script>
+'use strict';
+const input = /*INPUT*/ null;
+// The iframe has a real narrow viewport, independent of desktop window minimums.
+// Keep each document across the IME open/close cycle to catch stale injected styles.
+const frames = new Map();
+const settings = `<div id="outer" class="s_overlay" role="presentation"><div></div>
+  <div id="panel" class="s_panel" role="dialog" aria-modal="true" data-shortcut-modal="settings">
+    <div id="title" class="s_title">Settings</div><nav><button>Plugins</button><button>Presets</button></nav>
+    <header>Open <button>×</button></header><div id="options"><span data-slot="settings.section"></span></div>
+  </div></div>`;
+const controls = `<div id="confirm" class="p_root" role="presentation"><div></div>
+  <div id="card" class="p_dialog" role="dialog" aria-modal="true"><input></div></div>
+  <div id="box" class="p_backdrop" role="dialog" aria-modal="true"><div id="stage" class="p_stage"><button>×</button></div></div>
+  <aside id="menu" role="menu"></aside><aside id="popup" role="dialog"></aside>
+  <aside id="tip" role="tooltip"></aside><aside id="toast" role="status"></aside>`;
+function documentFor(c) {
+  const id = [c.w, c.h, c.adapt, c.wrapped, c.legacy].join('/');
+  if (frames.has(id)) return frames.get(id);
+  const f = document.createElement('iframe');
+  f.style.cssText = `position:absolute;border:none;left:0;top:0;width:${c.w}px;height:${c.h}px`;
+  document.body.append(f);
+  const doc = f.contentDocument;
+  doc.open(); doc.write('<!doctype html><head></head><body></body>'); doc.close();
+  const s = doc.createElement('style');
+  s.textContent = `*{box-sizing:border-box} html,body{margin:0}
+    .s_overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+    @media(max-width:767px){.s_overlay{position:absolute;height:100%}}
+    .s_panel{position:relative;display:grid;grid-template-areas:'title header' 'nav nav' 'options options';
+      grid-template-rows:auto auto minmax(0,1fr);width:100%;height:100%;overflow:hidden}
+    .s_title{grid-area:title;padding-top:22px} header{grid-area:header;padding-top:20px} nav{grid-area:nav}
+    #options{grid-area:options;min-height:0} [data-document-portal]{display:contents}
+    .p_root,.p_backdrop{position:fixed;inset:0} .p_root{display:flex;align-items:center;justify-content:center;padding:24px}
+    .p_dialog{height:550px;min-height:0} .p_stage{position:absolute;inset:0;padding:40px}
+    aside{position:fixed;left:7px;top:9px;width:54px;height:18px}`;
+  doc.head.append(s);
+  if (c.adapt) { const app = doc.createElement('style'); app.textContent = input.css; doc.head.append(app); }
+  doc.body.innerHTML = `<div id="root"><div ${c.legacy ? '' : 'data-sidebar-drawer'}></div></div>` +
+    (c.wrapped ? `<div data-document-portal>${settings}</div>` : settings) + controls;
+  frames.set(id, f);
+  return f;
+}
+let count = 0;
+try {
+  for (const c of input.cases) {
+    const f = documentFor(c), doc = f.contentDocument;
+    f.contentWindow.eval(c.script);
+    const rect = id => doc.getElementById(id).getBoundingClientRect();
+    const near = (value, expected, label) => {
+      if (Math.abs(value - expected) > 0.51) throw Error(`${label}: actual ${value}, expected ${expected}`);
+    };
+    const fit = (id, top, bottom, left, right) => {
+      const r = rect(id);
+      near(r.top, top, id + '.top'); near(r.bottom, c.h - bottom, id + '.bottom');
+      near(r.left, left, id + '.left'); near(r.right, c.w - right, id + '.right');
+    };
+    // New shells offset the outer layer once; the legacy sheet instead pads its panel exactly once.
+    if (c.legacy) {
+      fit('outer', 0, 0, 0, 0);
+      const style = f.contentWindow.getComputedStyle(doc.getElementById('panel'));
+      near(parseFloat(style.paddingTop), c.top, 'legacy padding top');
+      near(parseFloat(style.paddingBottom), c.bottom, 'legacy padding bottom');
+      near(parseFloat(style.paddingLeft), c.left, 'legacy padding left');
+    } else {
+      fit('outer', c.top, c.bottom, c.left, c.right);
+      near(rect('title').top, c.top, 'settings title');
+      near(rect('options').bottom, c.h - c.bottom, 'settings bottom (not twice the IME)');
+      if (rect('title').top < c.top - 0.51 || rect('options').top < rect('title').bottom) throw Error('header collision');
+    }
+    fit('confirm', c.top, c.bottom, c.left, c.right);
+    const card = rect('card');
+    if (card.top < c.top || card.bottom > c.h - c.bottom) throw Error('nested dialog clipped');
+    fit('box', 0, 0, 0, 0); fit('stage', c.top, c.bottom, c.left, c.right);
+    for (const id of ['menu','popup','tip','toast']) {
+      const r = rect(id); near(r.left, 7, id); near(r.top, 9, id); near(r.height, 18, id);
+    }
+    near(rect('root').top, c.rootTop, 'unrelated root');
+    count++;
+  }
+  document.getElementById('result').textContent = `PASS ${count}`;
+} catch (error) {
+  const c = input.cases[count];
+  document.getElementById('result').textContent = `FAIL case ${count}: ${c.w}x${c.h} bottom=${c.bottom} adapt=${c.adapt} wrapped=${c.wrapped} legacy=${c.legacy}: ${error.message}`;
+}
+</script>

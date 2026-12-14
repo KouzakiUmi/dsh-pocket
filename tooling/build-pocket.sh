@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Linux x86_64. A disposable key is used unless the caller explicitly selects their own.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+: "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK}"
+ndk="$ANDROID_HOME/ndk/28.2.13676358"
+version=$(sed -n 's/^version: \([0-9.]*\)+.*/\1/p' app/pubspec.yaml)
+number=$(python3 -I tooling/build_number.py)
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+export DSH_ROOT_RELEASE=1 DSH_MAVEN_MIRRORS=0 FLUTTER_SUPPRESS_ANALYTICS=true
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+if [[ -z "${DSH_ROOT_KEY_PROPERTIES:-}" ]]; then
+  mkdir "$work/app"
+  keytool -genkeypair -keystore "$work/app/ci.p12" -storepass temporary -keypass temporary \
+    -alias temporary -keyalg RSA -keysize 2048 -validity 2 -dname CN=Temporary
+  printf '%s\n' storeFile=ci.p12 keyAlias=temporary storePassword=temporary keyPassword=temporary > "$work/key.properties"
+  export DSH_ROOT_KEY_PROPERTIES="$work/key.properties"
+else
+  export DSH_ROOT_KEY_PROPERTIES="$(realpath "$DSH_ROOT_KEY_PROPERTIES")"
+fi
+
+boot=()
+if [[ -n "${POCKET_BOOTSTRAP_APK:-}" ]]; then boot=(--apk "$POCKET_BOOTSTRAP_APK"); fi
+python3 -I tooling/pocket_release.py bootstrap "${boot[@]}"
+python3 -I tooling/check_runtime_bundle.py arm64
+python3 -I runtime/tawcroot/build.py --ndk "$ndk"
+python3 -I guardian/build.py --ndk "$ndk" --output app/assets/guardian/dsh-pocket-guardian.zip
+python3 -B -X utf8 tooling/bundle_plugins.py
+(
+  cd app
+  flutter pub get --enforce-lockfile
+  python3 -I tool/l10n_merge.py
+  flutter build apk --release --no-pub --flavor arm64 --target-platform android-arm64 \
+    --build-name "$version" --build-number "$number" \
+    --dart-define=DSH_ROOT_RELEASE=true "--dart-define=DSH_APP_VERSION=$version+$number"
+)
+apk=app/build/app/outputs/flutter-apk/app-arm64-release.apk
+python3 -I tooling/bundle_plugins.py --check-apk "$apk"
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+  printf 'version=%s\nnumber=%s\n' "$version" "$number" >> "$GITHUB_OUTPUT"
+fi
+printf 'DSH Pocket %s+%s  %s\n' "$version" "$number" "$apk"

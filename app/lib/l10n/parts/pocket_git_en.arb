@@ -1,0 +1,7 @@
+{
+  "pocketGitLogin": "GitHub account",
+  "pocketGitRestoring": "Checking sign-in status…",
+  "pocketGitConnect": "Connect your GitHub account",
+  "pocketGitDetails": "Authorize this device on GitHub to sign in to DSH Pocket and Creative Workshop with your public username and account ID. This will not configure Git or gh in the terminal.",
+  "pocketGitDisconnect": "Sign out of the GitHub account shared by DSH Pocket and Creative Workshop? This only removes the sign-in saved on this device."
+}

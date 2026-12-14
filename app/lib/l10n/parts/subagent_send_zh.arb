@@ -1,0 +1,4 @@
+{
+  "chatAllowSubagentMessages": "允许给子代理发消息",
+  "chatSubagentFileUnsupported": "这个子代理支持文字和图片。要分享文件，请将文件放入工作区后发送路径。"
+}

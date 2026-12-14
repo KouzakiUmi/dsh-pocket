@@ -1,0 +1,64 @@
+{
+  "coreToolSessionSearch": "搜索对话",
+  "coreToolSessionTrace": "追溯对话",
+  "coreToolSessionRead": "读取对话事件",
+  "coreToolSessionSend": "发送到对话",
+  "coreToolInspect": "查看 Cordis 接口",
+  "coreToolHost": "切换主机",
+  "coreToolDelivered": "已投递 · {id}",
+  "@coreToolDelivered": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "coreToolSchemas": "查看接口定义",
+  "jobTerminalInput": "终端输入",
+  "coreEnterWorktree": "进入工作树",
+  "coreExitWorktree": "离开工作树",
+  "coreReadUserTerminal": "读取用户终端",
+  "coreListUserTerminals": "列出用户终端",
+  "coreWorktreeCreated": "已创建工作树",
+  "coreWorktreeReused": "已进入已有工作树",
+  "coreTerminalLines": "{count} 行",
+  "@coreTerminalLines": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "coreWorktreePath": "工作树 · {value}",
+  "@coreWorktreePath": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "coreWorktreeBranch": "分支 · {value}",
+  "@coreWorktreeBranch": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "coreWorktreeBase": "基准提交 · {value}",
+  "@coreWorktreeBase": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "coreWorktreeRepository": "仓库 · {value}",
+  "@coreWorktreeRepository": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  }
+}

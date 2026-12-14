@@ -1,0 +1,7 @@
+{
+  "terminalAgentControl": "Agent control · typing takes over",
+  "terminalUserControl": "You control this agent terminal",
+  "terminalSandboxReadOnly": "Read-only",
+  "terminalSandboxWorkspace": "Workspace write",
+  "terminalSandboxFull": "Full access"
+}

@@ -1,0 +1,82 @@
+{
+  "timelineNoTrees": "No task trees in this conversation yet",
+  "timelineNoTasks": "No tasks in this tree yet",
+  "timelineRetired": "Retired",
+  "timelineProgress": "Progress",
+  "timelineUncertainties": "Open questions",
+  "timelineUserActions": "Needs your input",
+  "recoveryFailed": "Recovery failed",
+  "recoveryTurnContinued": "The engine resumed the interrupted task",
+  "timelineChooseTree": "Select task tree",
+  "timelineUpdateTasks": "Update tasks",
+  "timelineNextWork": "Next tasks",
+  "timelineReadPlan": "Read timeline",
+  "timelineReply": "Reply to discussion",
+  "timelineDiscussionResolved": "Discussion resolved",
+  "timelineDiscussionReplied": "Discussion answered",
+  "timelineUnconfirmed": "Plan state unconfirmed",
+  "timelineConfirmed": "Applied",
+  "timelineUnavailableControl": "Target unavailable",
+  "timelineSuperseded": "Superseded",
+  "timelineNextBlocked": "Review blocked tasks",
+  "timelineTaskParent": "Parent task {name}",
+  "@timelineTaskParent": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "timelineRootTask": "Top-level task",
+  "timelineTaskWeight": "Weight {value}",
+  "@timelineTaskWeight": {
+    "placeholders": {
+      "value": {
+        "type": "num"
+      }
+    }
+  },
+  "timelinePriorityLabel": "Priority {priority}",
+  "@timelinePriorityLabel": {
+    "placeholders": {
+      "priority": {
+        "type": "String"
+      }
+    }
+  },
+  "timelineIncludeDescendants": "Include all descendants",
+  "timelineOtherTrees": "Other task trees",
+  "timelineTaskCounts": "Task counts by status",
+  "timelineQueryLimit": "Read up to {limit} tasks",
+  "@timelineQueryLimit": {
+    "placeholders": {
+      "limit": {
+        "type": "int"
+      }
+    }
+  },
+  "timelineQueryUnfinished": "Unfinished tasks",
+  "timelineStartTree": "Start a task tree",
+  "timelineTaskReceipt": "Task change receipt",
+  "timelineChangedTasks": "Changed tasks: {count}",
+  "@timelineChangedTasks": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "timelineOpenDiscussions": "Open discussions: {count}",
+  "@timelineOpenDiscussions": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "timelineControlPause": "Pause requested",
+  "timelineControlResume": "Resume requested",
+  "timelineDeliverySending": "Sending request",
+  "timelineDeliveryAccepted": "Host accepted the request",
+  "timelineDeliveryUnknown": "Delivery unconfirmed"
+}

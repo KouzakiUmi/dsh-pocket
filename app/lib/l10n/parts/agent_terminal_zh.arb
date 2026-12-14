@@ -1,0 +1,7 @@
+{
+  "terminalAgentControl": "代理控制中，输入后接管",
+  "terminalUserControl": "已接管代理终端",
+  "terminalSandboxReadOnly": "只读",
+  "terminalSandboxWorkspace": "可写工作区",
+  "terminalSandboxFull": "完整访问"
+}

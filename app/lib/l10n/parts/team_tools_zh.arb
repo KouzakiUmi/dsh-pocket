@@ -1,0 +1,61 @@
+{
+  "teamToolFork": "派生子代理",
+  "teamToolList": "查看代理状态",
+  "teamToolWait": "等待代理消息",
+  "teamToolCreate": "创建团队任务",
+  "teamToolBoard": "查看团队任务列表",
+  "teamToolGet": "查看团队任务",
+  "teamToolUpdate": "更新团队任务",
+  "teamToolTimedOut": "等待超时",
+  "teamToolPendingInput": "已有新输入",
+  "teamToolCapacity": "运行中 {running} / {limit}",
+  "@teamToolCapacity": {
+    "placeholders": {
+      "running": {
+        "type": "int"
+      },
+      "limit": {
+        "type": "int"
+      }
+    }
+  },
+  "teamToolCount": "{count} 项任务",
+  "@teamToolCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "teamToolCursor": "下一页位置 {cursor}",
+  "@teamToolCursor": {
+    "placeholders": {
+      "cursor": {
+        "type": "int"
+      }
+    }
+  },
+  "teamToolNext": "起始位置",
+  "teamToolSize": "每页条数",
+  "teamToolRevision": "修订版本",
+  "teamToolTarget": "目标代理",
+  "teamToolWindow": "等待时限",
+  "teamToolPrompt": "任务指令",
+  "teamToolName": "代理名",
+  "teamToolTaskAction": "操作",
+  "teamToolClaim": "领取",
+  "teamToolRelease": "释放",
+  "teamToolEdit": "编辑",
+  "teamToolDependencies": "设置依赖",
+  "teamToolComplete": "完成",
+  "teamToolReopen": "重新打开",
+  "teamToolReassign": "重新分配",
+  "teamToolDelete": "删除",
+  "teamToolDeleted": "已删除",
+  "teamToolCorrupt": "子代理索引损坏",
+  "teamToolUnsupported": "无法识别子代理索引",
+  "teamToolUnavailable": "子代理索引不可用",
+  "teamToolReady": "就绪",
+  "teamToolBlocked": "未就绪",
+  "teamToolOwned": "已分配"
+}

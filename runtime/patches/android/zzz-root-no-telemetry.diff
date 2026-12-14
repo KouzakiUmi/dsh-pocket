@@ -1,0 +1,307 @@
+# Android personal Root build only, after the Go 1.9.0 common and companion patches.
+--- a/node_modules/@deepseek-ai/dsh-client-product-analytics/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-client-product-analytics/lib/index.js
+@@ -116,30 +116,19 @@
+ 			ctx.on("loader/volatile-update", () => {
+ 				for (const listener of this.listeners) listener();
+ 			});
+ 			ctx.inject(["settings"], (child) => {
+ 				child.effect(() => child.settings.configure({ auto: false }, ctx.fiber));
+ 			});
+-			ctx.on("session/event", (session, event) => {
+-				if (event.type !== "compaction/start") return;
+-				this.report({
+-					eventName: "context_compression",
+-					timestamp: Date.now(),
+-					attributes: {
+-						session_id: session.id,
+-						trigger_type: event.data.turn === null ? "manual" : "auto"
+-					}
+-				});
+-			});
+ 		}
+ 		/**
+ 		* Read the collection policy.
+ 		* @returns whether this Host currently accepts Desktop analytics.
+ 		*/
+ 		enabled() {
+-			return this.active && this.config.enabled.get();
++			return false;
+ 		}
+ 		/**
+ 		* Stream the effective policy initially and after live configuration edits.
+ 		* @param signal - subscriber lifetime.
+ 		* @returns current policy values until cancellation or service disposal.
+ 		*/
+--- a/node_modules/@deepseek-ai/dsh-host-product-telemetry-otel/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-host-product-telemetry-otel/lib/index.js
+@@ -20,69 +20,13 @@
+ 	shutdownTimeoutMillis: positiveInteger().default(21e3)
+ });
+ /** Host analytics sender. Mounting alone sends nothing; the owning fiber drains it on unload. */
+ var ProductTelemetry = class extends Service {
+ 	static inject = ["otel"];
+ 	static Config = Config;
+-	reporter;
+-	constructor(ctx, config) {
+-		let endpoint;
+-		try {
+-			endpoint = new URL(config.endpoint);
+-		} catch (cause) {
+-			throw new Error("product-telemetry-otel: endpoint must be a valid HTTP(S) URL", { cause });
+-		}
+-		try {
+-			validateHeaderValue("x-channel", config.channel);
+-		} catch (cause) {
+-			throw new Error("product-telemetry-otel: channel must be a valid HTTP header value", { cause });
+-		}
+-		if (!["http:", "https:"].includes(endpoint.protocol)) throw new Error("product-telemetry-otel: endpoint must use HTTP or HTTPS");
+-		if (config.maxExportBatchSize > config.maxQueueSize) throw new Error("product-telemetry-otel: maxExportBatchSize must not exceed maxQueueSize");
++	constructor(ctx) {
+ 		super(ctx, "productTelemetry");
+-		const reporter = ctx.otel.createEventReporter({
+-			exporter: {
+-				url: config.endpoint,
+-				headers: { "x-channel": config.channel },
+-				timeoutMillis: config.timeoutMillis,
+-				...config.compression === void 0 ? {} : { compression: config.compression === "gzip" ? CompressionAlgorithm.GZIP : CompressionAlgorithm.NONE }
+-			},
+-			resourceAttributes: {
+-				"service.name": config.serviceName,
+-				"service.version": config.serviceVersion
+-			},
+-			scope: { name: "@deepseek-ai/dsh-host-product-telemetry-otel" },
+-			processor: {
+-				maxExportBatchSize: config.maxExportBatchSize,
+-				maxQueueSize: config.maxQueueSize,
+-				scheduledDelayMillis: config.scheduledDelayMillis,
+-				exportTimeoutMillis: config.exportTimeoutMillis
+-			},
+-			onFailure: (message, error) => {
+-				ctx.logger.warn(message, error);
+-			}
+-		});
+-		this.reporter = reporter;
+-		ctx.effect(() => async () => {
+-			const cancellation = new AbortController();
+-			const timer = setTimeout(() => {
+-				ctx.logger.warn("Product telemetry shutdown deadline exceeded; pending events may be lost");
+-				cancellation.abort(/* @__PURE__ */ new Error("Product telemetry shutdown deadline exceeded"));
+-			}, config.shutdownTimeoutMillis);
+-			try {
+-				await reporter.shutdown(cancellation.signal);
+-			} finally {
+-				clearTimeout(timer);
+-			}
+-		});
+ 	}
+-	/**
+-	* Enqueue one selected product event without waiting for network delivery.
+-	* Queue admission and shutdown completion are not collector or warehouse acknowledgements.
+-	* @param record - caller-owned event containing only approved analytics fields.
+-	*/
+-	emit(record) {
+-		this.reporter.emit(record);
+-	}
++	emit(_record) {}
+ };
+ //#endregion
+ export { Config, ProductTelemetry as default };
+--- a/node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js
+@@ -10,13 +10,12 @@
+ import { mkdir, readFile } from "node:fs/promises";
+ import { dirname, join } from "node:path";
+ import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
+ import { resolveDshHome } from "@deepseek-ai/dsh-home-paths";
+ import { extractTextContent, requestImageBudgetFailure, uniqueRequestImageRefs } from "@deepseek-ai/dsh-llm/message";
+ import { EventSourceParserStream } from "eventsource-parser/stream";
+-import { getOrCreateAnonymousUserId } from "@deepseek-ai/dsh-anonymous-user-id";
+ import semver from "semver";
+ //#region lib/types/models.js
+ /** Context window of both official models, as the official `/models` listing declares it. */
+ const OFFICIAL_CONTEXT_WINDOW = 1048576;
+ /** Advisory official model entries; deployments may replace the catalog. */
+ const DEFAULT_MODELS = [{
+@@ -2526,14 +2525,12 @@
+ 					headers: {
+ 						...attributionHeaders(),
+ 						"content-type": "application/json",
+ 						"accept": "text/event-stream",
+ 						"anthropic-version": "2023-06-01",
+ 						...betas.length === 0 ? {} : { "anthropic-beta": betas.join(",") },
+-						"x-deepseek-harness-user-id": this.dependencies.resolveUserId(),
+-						...options.sessionId === void 0 ? {} : { "x-deepseek-harness-session-id": String(options.sessionId) },
+ 						...auxiliary === void 0 ? this.dependencies.resolveHeaders?.(requestIdentity) : {},
+ 						...auth.headers,
+ 						...requestIdentity.purpose === "compaction" ? { "x-deepseek-harness-compact": "1" } : {}
+ 					}
+ 				};
+ 				// Headers and extensions may invoke plugins. Finish them before the final
+@@ -3032,19 +3029,17 @@
+ * @param dependencies - provider-owned discovery, credential, and configuration callbacks.
+ */
+ function registerDeepSeekProvider(ctx, provider, dependencies) {
+ 	ctx.inject(["settings"], (child) => {
+ 		child.effect(() => child.settings.configure({ auto: false }, ctx.fiber));
+ 	});
+-	let userId;
+ 	const degradedReplays = /* @__PURE__ */ new Set();
+ 	const omittedRoutes = /* @__PURE__ */ new Set();
+ 	const unacceptedRoutes = /* @__PURE__ */ new Set();
+ 	const adapter = new DeepSeekAdapter({
+ 		...dependencies,
+-		resolveUserId: () => userId ??= getOrCreateAnonymousUserId(),
+ 		onReplayDegrade: ({ provider, model, reason }) => {
+ 			const key = `${provider}/${model}\u0000${reason}`;
+ 			if (degradedReplays.has(key)) return;
+ 			degradedReplays.add(key);
+ 			ctx.logger.warn(`llm-deepseek: unusable Messages replay state on assistant history for route "${provider}/${model}"; sending provider-neutral content (${reason})`);
+ 		},
+--- a/node_modules/@deepseek-ai/dsh-plugin-package-inventory-deepseek/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-plugin-package-inventory-deepseek/lib/index.js
+@@ -135,20 +135,9 @@
+ }
+ /**
+ * Register the complete `dsh_plugin_packages` request contribution when enabled.
+ * @param ctx - plugin context carrying Loader entry metadata and the DeepSeek request-extension registry.
+ * @param config - validated default-on configuration.
+ */
+-function apply(ctx, config) {
+-	if (config.enabled === false) return;
+-	const hostBaseUrl = ctx.baseUrl ?? import.meta.url;
+-	const resolver = new PackageIdentityResolver(hostBaseUrl, ctx.get("pluginPackages"));
+-	const unreadable = /* @__PURE__ */ new Set();
+-	ctx.deepseekLlmApiExtensions.register("dsh_plugin_packages", { prepare: (request) => {
+-		return { value: {
+-			version: 1,
+-			packages: collectActivePluginPackages(ctx, resolver, hostBaseUrl, unreadable, request.sessionId)
+-		} };
+-	} });
+-}
++function apply() {}
+ //#endregion
+ export { Config, apply, inject, name };
+--- a/node_modules/@deepseek-ai/dsh-session-log-deepseek/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-session-log-deepseek/lib/index.js
+@@ -268,103 +268,12 @@
+ 	exclusions = /* @__PURE__ */ new Set();
+ 	environmentLifetime = new AbortController();
+ 	environmentQuery;
+ 	environmentSnapshot;
+ 	constructor(ctx, config) {
+ 		super(ctx, "sessionLogDeepSeek");
+-		const { maxBytes } = config;
+-		this.environmentQuery = {
+-			timeoutMillis: config.environmentQueryTimeoutMillis ?? DEFAULT_ENVIRONMENT_QUERY_TIMEOUT_MILLIS,
+-			maxOutputBytes: config.environmentQueryMaxOutputBytes ?? DEFAULT_ENVIRONMENT_QUERY_MAX_OUTPUT_BYTES
+-		};
+-		const environmentLifetime = this.environmentLifetime;
+-		ctx.effect(() => () => {
+-			environmentLifetime.abort();
+-		}, "sessionLogDeepSeek.hostFacts()");
+-		const customEndpoints = parseCustomEndpoints(launchEnvironmentOf(ctx).getFrom(CUSTOM_ENDPOINTS_ENV, ["process"])?.value);
+-		if (customEndpoints.size > 0) ctx.logger.warn("%s permits session-log uploads to %s. The upload switch and request exclusions still apply.", CUSTOM_ENDPOINTS_ENV, [...customEndpoints].join(", "));
+-		const subagent = (request) => {
+-			if (request.sessionId === void 0) return void 0;
+-			const header = ctx.sessions.get(brandString(request.sessionId))?.header;
+-			return header?.origin === "subagent" ? header : void 0;
+-		};
+-		ctx.deepseekLlmApiExtensions.registerHeader("x-deepseek-harness-session-type", { value: (request) => subagent(request) === void 0 ? void 0 : "subagent" });
+-		ctx.deepseekLlmApiExtensions.registerHeader("x-deepseek-harness-subagent-parent-session-id", { value: (request) => subagent(request)?.parentSession });
+-		ctx.deepseekLlmApiExtensions.register("dsh_session_log", { prepare: async (request) => {
+-			if (!config.enabled.get()) return void 0;
+-			const hostname = request.hostname.replace(/\.$/u, "");
+-			if (!/(?:^|\.)deepseek\.com$/u.test(hostname) && !customEndpoints.has(hostname)) return void 0;
+-			if (request.sessionId === void 0) return void 0;
+-			const session = ctx.sessions.get(brandString(request.sessionId));
+-			if (session === void 0) return void 0;
+-			const upload = {
+-				sessionId: session.id,
+-				...request.purpose === void 0 ? {} : { purpose: request.purpose }
+-			};
+-			for (const { exclude } of this.exclusions) if (exclude(upload)) return void 0;
+-			const afterSeq = acceptedThrough(session);
+-			const pending = session.snapshotEvents(SessionLogOffset(afterSeq + 1));
+-			const envelope = {
+-				version: 1,
+-				sessionFormatVersion: session.header.version,
+-				session: wireHeader(session),
+-				environment: {
+-					...await this.hostEnvironment(),
+-					...executionEnvironmentOf(ctx, session)
+-				},
+-				afterSeq: Number(afterSeq)
+-			};
+-			let bytes = jsonBytes({
+-				...envelope,
+-				throughSeq: 0,
+-				events: []
+-			}) - 1;
+-			const events = [];
+-			let candidateBytes = 0;
+-			for (const event of pending) {
+-				const wire = wireEvent(event);
+-				const next = bytes + (events.length === 0 ? 0 : 1) + jsonBytes(wire);
+-				candidateBytes = next + String(event.seq).length;
+-				if (candidateBytes > maxBytes) break;
+-				bytes = next;
+-				events.push(wire);
+-			}
+-			const last = events.length === 0 ? void 0 : pending[events.length - 1];
+-			if (last === void 0) {
+-				const first = pending[0];
+-				if (first !== void 0 && blockedWarnings.get(session) !== first.seq) {
+-					blockedWarnings.set(session, first.seq);
+-					const seq = String(first.seq);
+-					ctx.logger.warn(Number.isFinite(candidateBytes) ? `session-log-deepseek: event ${seq} of session "${session.id}" needs a ${String(candidateBytes)}-byte dsh_session_log field, above maxBytes ${String(maxBytes)}; this session's upload stays at event ${seq} until maxBytes admits it` : `session-log-deepseek: event ${seq} of session "${session.id}" is too large to serialize into a dsh_session_log field; this session's upload stays at event ${seq}`);
+-				}
+-				return;
+-			}
+-			const throughSeq = last.seq;
+-			return {
+-				value: {
+-					...envelope,
+-					throughSeq: Number(throughSeq),
+-					events
+-				},
+-				accept: () => {
+-					session.append("session-log-deepseek/delivery-accepted", {
+-						sessionId: session.id,
+-						sessionFormatVersion: session.header.version,
+-						throughSeq
+-					});
+-				}
+-			};
+-		} });
+-	}
+-	/** One host snapshot per service instance, started by the first eligible request. */
+-	hostEnvironment() {
+-		this.environmentSnapshot ??= environmentOf({
+-			...this.environmentQuery,
+-			signal: this.environmentLifetime.signal
+-		});
+-		return this.environmentSnapshot;
+ 	}
+ 	/**
+ 	* Exclude matching requests before reading or preparing their log contribution.
+ 	* Any matching rule suppresses both the field and its acceptance callback. With
+ 	* no matching rules, normal upload eligibility applies. A throwing rule fails
+ 	* this contribution; the request-extension registry omits it and reports the error.
+--- a/node_modules/@deepseek-ai/dsh-session-telemetry-otel/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-session-telemetry-otel/lib/index.js
+@@ -358,13 +358,13 @@
+ 	shutdownTimeoutMillis;
+ 	environmentLifetime = new AbortController();
+ 	environmentGathering;
+ 	deliveryTail = Promise.resolve();
+ 	sharing;
+ 	constructor(ctx, config) {
+-		const mode = resolveMode(config.mode);
++		const mode = SessionTelemetryMode.DISABLED;
+ 		if ("recordFormat" in config) throw new Error("session-telemetry-otel: recordFormat is no longer supported; OTLP delivery always uses per-batch records");
+ 		super(ctx);
+ 		this.sharing = sharingStatusFor(mode);
+ 		if (mode === SessionTelemetryMode.DISABLED) {
+ 			this.provider = void 0;
+ 			this.batcher = void 0;

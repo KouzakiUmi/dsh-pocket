@@ -1,0 +1,31 @@
+{
+  "pickerContextWindow": "上下文窗口：{tokens} tokens",
+  "@pickerContextWindow": {
+    "placeholders": {
+      "tokens": {
+        "type": "String"
+      }
+    }
+  },
+  "pickerSupportsImage": "可读图片",
+  "pickerTextInput": "文本输入",
+  "pickerMaxModeScope": "使用此模型的对话共享该设置。选择较大的窗口将启用 Max，按 Max 档计费。",
+  "pickerTraeLight": "轻",
+  "pickerModelScope": "此设置对使用该模型的其他对话也生效。",
+  "pickerAccountScope": "仅对当前渠道账号的此模型生效，使用它的对话共享。",
+  "pickerPairedRoutes": "此模型在 Codex 与网关间共享；修改同时用于两条路由。",
+  "pickerVerifyAgain": "变更未获确认 · 重新读取",
+  "pickerDefaultWindow": "默认（{size}）",
+  "@pickerDefaultWindow": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "pickerTeamTitle": "使用智能体团队",
+  "pickerTeamScope": "仅对此根对话及它的子代理生效",
+  "pickerTeamDisable": "关闭团队协作",
+  "pickerTeamDisableNote": "后续步骤不再使用团队工具，可能影响提示词缓存。已有任务、子代理和历史记录都会保留。",
+  "pickerTeamLocation": "在主对话点输入框旁的模型名称，切换「使用智能体团队」。"
+}

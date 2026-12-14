@@ -1,0 +1,8 @@
+{
+  "alpha4NoPatchHunks": "引擎确认了文件操作，未提供逐行差异。",
+  "alpha4SomePatchHunks": "部分已确认的文件操作没有逐行差异。",
+  "alpha4PatchAdded": "已新增",
+  "alpha4PatchDeleted": "已删除",
+  "alpha4PatchUpdated": "已修改",
+  "alpha4ChildReceipt": "子代理回执"
+}

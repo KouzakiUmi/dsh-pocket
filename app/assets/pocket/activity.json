@@ -1,0 +1,31 @@
+{
+  "frameWidth": 120,
+  "frameHeight": 96,
+  "columns": 6,
+  "levels": [
+    {
+      "level": 1,
+      "image": "activity_1.png",
+      "frames": 1,
+      "frameMs": 0
+    },
+    {
+      "level": 2,
+      "image": "activity_2.png",
+      "frames": 24,
+      "frameMs": 30
+    },
+    {
+      "level": 3,
+      "image": "activity_3.png",
+      "frames": 24,
+      "frameMs": 20
+    },
+    {
+      "level": 4,
+      "image": "activity_4.png",
+      "frames": 36,
+      "frameMs": 20
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "pickerContextWindow": "Context window: {tokens} tokens",
+  "pickerSupportsImage": "Image input",
+  "pickerTextInput": "Text input",
+  "pickerMaxModeScope": "Applies to all chats using this model. The larger window enables Max and uses Max pricing.",
+  "pickerTraeLight": "Light",
+  "pickerModelScope": "Shared by chats using this model.",
+  "pickerAccountScope": "Shared by chats using this model on the current provider account.",
+  "pickerPairedRoutes": "This model is shared by Codex and the gateway; changing it updates both routes.",
+  "pickerVerifyAgain": "Change not confirmed · Read again",
+  "pickerDefaultWindow": "Default ({size})",
+  "pickerTeamTitle": "Use agent teams",
+  "pickerTeamScope": "Only for this root chat and its subagents",
+  "pickerTeamDisable": "Turn off team collaboration",
+  "pickerTeamDisableNote": "Future steps will not use team tools. Prompt caches may be affected. Existing tasks, subagents and history are kept.",
+  "pickerTeamLocation": "In the main chat, tap the model name beside the composer and switch on “Use agent teams”."
+}

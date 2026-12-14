@@ -1,0 +1,307 @@
+# Android personal Root build only, after the Go 1.9.0 common and companion patches.
+--- a/node_modules/@deepseek-ai/dsh-bash-sandbox/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-bash-sandbox/lib/index.js
+@@ -1,6 +1,7 @@
++import { lstatSync } from "node:fs";
+ import { SandboxUnavailableError, classifyRunnerFailure, isRunnerSpawnFailure, matchesSignature, matchesSignature as matchesSignature$1 } from "@deepseek-ai/dsh-sandbox";
+ import { LocalBashExecutor } from "@deepseek-ai/dsh-bash-local";
+ //#region lib/types/helpers.js
+ /**
+ * Classify a failed run against the selected backend's denial dialect.
+ * @param result - settled foreground run.
+@@ -26,12 +27,20 @@
+ * Registers as `ctx.shell` in place of the local executor and requires a
+ * `ctx.sandbox` provider plus `ctx.sandboxPolicy`; the tool layer is
+ * unchanged. Tool calls pass the calling session's resolved policy; direct
+ * calls fall back to deployment policy. `result.sandbox` reports the mode and
+ * enforcement actually used.
+ */
++const TOOL_BUDGET_MARKER = "/dev/.dsh-tool-budget-required";
++const TOOL_BUDGET_LAUNCHER = "/opt/dsh-go/direct/dsh-go-tool-run";
++function toolBudgetRequired() {
++	const marker = lstatSync(TOOL_BUDGET_MARKER, { throwIfNoEntry: false });
++	if (!marker) return false;
++	if (!marker.isFile()) throw new Error("invalid DSH tool budget marker");
++	return true;
++}
+ var SandboxBashExecutor = class SandboxBashExecutor extends LocalBashExecutor {
+ 	static inject = [
+ 		"subprocess",
+ 		"sandbox",
+ 		"sandboxPolicy"
+ 	];
+@@ -53,12 +62,17 @@
+ 	}
+ 	/**
+ 	* Stamp a complete per-call policy onto the spec. Tool calls supply the
+ 	* calling session's resolved mode and root; lower-level callers fall back to
+ 	* the deployment policy.
+ 	*/
++	spawnSpec(spec, argv, stdoutMaxBytes, signal) {
++		const result = super.spawnSpec(spec, argv, stdoutMaxBytes, signal);
++		if (toolBudgetRequired()) result.argv = [TOOL_BUDGET_LAUNCHER, ...result.argv];
++		return result;
++	}
+ 	resolve(request) {
+ 		return {
+ 			...super.resolve(request),
+ 			sandboxPolicy: request.sandboxPolicy ?? this.ctx.sandboxPolicy.resolve()
+ 		};
+ 	}
+--- a/node_modules/@deepseek-ai/dsh-tool-bash-persistent/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-tool-bash-persistent/lib/index.js
+@@ -1,6 +1,7 @@
++import { lstatSync } from "node:fs";
+ import { randomUUID } from "node:crypto";
+ import z from "@deepseek-ai/schemastery";
+ import { truncateWithoutSplittingSurrogatePair } from "@deepseek-ai/dsh-output-retention";
+ import { TerminalError } from "@deepseek-ai/dsh-terminal";
+ import { deadline, timeoutOf } from "@deepseek-ai/dsh-timeout";
+ import { ToolArgsError, ToolContextUnavailableError, defineTool } from "@deepseek-ai/dsh-tools";
+@@ -86,12 +87,115 @@
+ 		end: `__DSH_PERSISTENT_BASH_END_${nonce}:`
+ 	};
+ }
+ function quoteForBash(value) {
+ 	return `$'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'").replaceAll("\r", "\\r").replaceAll("\n", "\\n")}'`;
+ }
++const TOOL_BUDGET_MARKER = "/dev/.dsh-tool-budget-required";
++const TOOL_BUDGET_LAUNCHER = "/opt/dsh-go/direct/dsh-go-tool-run";
++function toolBudgetRequired() {
++	const marker = lstatSync(TOOL_BUDGET_MARKER, { throwIfNoEntry: false });
++	if (!marker) return false;
++	if (!marker.isFile()) throw new Error("invalid DSH tool budget marker");
++	return true;
++}
++// Existing minimal presets documented a single Bash list ending in "&". Only
++// split that unquoted operator. Multiple lists need an explicit background call
++// so foreground builtins such as cd do not accidentally move into a child.
++function legacyBackground(command, explicit) {
++	let word = false;
++	let quote = "";
++	let complex = false;
++	let asyncAt = -1;
++	let arithmeticDepth = 0;
++	let text = command.trimEnd();
++	for (let i = 0; i < text.length; i++) {
++		const c = text[i], next = text[i + 1];
++		if (c === "\\" && quote !== "'") { i++; word = true; continue; }
++		if (quote) {
++			if (c === quote) quote = "";
++			continue;
++		}
++		if (c === "'" || c === '"') { quote = c; word = true; continue; }
++		// In an arithmetic expansion or (( expression )), & is a binary operator.
++		// Parentheses inside the expression still balance before the closing )).
++		if (arithmeticDepth) {
++			if (c === "(") arithmeticDepth++;
++			if (c === ")") arithmeticDepth--;
++			continue;
++		}
++		if (c === "(" && next === "(" && (!word || text[i - 1] === "$")) {
++			arithmeticDepth = 2;
++			word = true;
++			i++;
++			continue;
++		}
++		if (c === "#" && !word) {
++			const newline = text.indexOf("\n", i);
++			if (newline < 0) {
++				text = text.slice(0, i).trimEnd();
++				break;
++			}
++			i = newline - 1;
++			continue;
++		}
++		if (c === "&") {
++			if (next === "&" || next === ">") { i++; word = false; continue; }
++			if (i > 0 && (text[i - 1] === ">" || text[i - 1] === "<" || text[i - 1] === "|")) continue;
++			if (asyncAt >= 0) complex = true;
++			asyncAt = i;
++		}
++		if (c === ";" || c === "\n" || c === "(" || c === ")" || c === "\x60" || (c === "<" && next === "<")) complex = true;
++		word = !/[\s;|&()<>]/.test(c);
++	}
++	if (asyncAt < 0) return explicit ? command : void 0;
++	if (complex || asyncAt !== text.length - 1 || quote) {
++		if (explicit) return command;
++		throw new ToolArgsError(["Split foreground state changes into a separate call and use run_in_background: true for the background command."]);
++	}
++	return text.slice(0, -1).trimEnd();
++}
++function budgetBackground(command) {
++	// The original PTY forks the launcher, so cwd and exported variables never
++	// leave the process tree. The worker opens these private FIFOs after the
++	// launcher closes inherited fds. No command, credentials or output go in them.
++	const worker = [
++		"(",
++		'  [[ -p "$1/started" && -p "$1/ack" ]] || exit 125',
++		'  exec 3<>"$1/started" 4<>"$1/ack" || exit 125',
++		'  builtin printf "%s\\n" "$$" >&3 || exit 125',
++		'  IFS= builtin read -r -t 6 __dsh_ack <&4 && [[ $__dsh_ack == go ]]',
++		") || exit 125",
++		"set --",
++		command
++	].join("\n");
++	return [
++		"(",
++		'  [[ -x ' + TOOL_BUDGET_LAUNCHER + ' ]] || { builtin printf "%s\\n" "DSH tool budget launcher unavailable" >&2; exit 125; }',
++		'  set -- "$(/usr/bin/mktemp -d -- /tmp/.dsh-tool-start.XXXXXXXX)"',
++		'  [[ -n $1 && -d $1 ]] || exit 125',
++		'  trap \'/bin/rm -f -- "$1/started" "$1/ack"; /bin/rmdir -- "$1"\' EXIT',
++		'  /usr/bin/mkfifo -m 600 -- "$1/started" "$1/ack" || exit 125',
++		'  exec 3<>"$1/started" 4<>"$1/ack" || exit 125',
++		'  ' + TOOL_BUDGET_LAUNCHER + ' /bin/bash -c ' + quoteForBash(worker) + ' /bin/bash "$1" </dev/null 3>&- 4>&- &',
++		'  __dsh_launcher=$!',
++		'  if ! IFS= builtin read -r -t 5 __dsh_child <&3 || [[ ! $__dsh_child =~ ^[1-9][0-9]*$ ]]; then',
++		'    if builtin kill -0 "$__dsh_launcher" 2>/dev/null; then',
++		'      builtin printf "%s\\n" "DSH tool budget startup timed out; command was not released" >&2',
++		'    else',
++		'      __dsh_status=0; builtin wait "$__dsh_launcher" || __dsh_status=$?',
++		'      builtin printf "DSH tool budget startup failed (launcher exit %s)\\n" "$__dsh_status" >&2',
++		'    fi',
++		'    exit 125',
++		'  fi',
++		'  builtin printf "go\\n" >&4 || exit 125',
++		'  builtin printf "[Background Bash PID %s]\\n" "$__dsh_child"',
++		")"
++	].join("\n");
++}
++
+ function wrapCommand(command, marker) {
+ 	return `printf '%s\\n' ${quoteForBash(marker.start)}; eval -- ${quoteForBash(command)}; __dsh_persistent_bash_status=$?; printf '%s%s\\n' ${quoteForBash(marker.end)} "$__dsh_persistent_bash_status"`;
+ }
+ function trimTrailingNewline(text) {
+ 	return text.replace(/(?:\r?\n)+$/, "");
+ }
+@@ -338,22 +442,31 @@
+ 		name: "bash",
+ 		description: config.description,
+ 		parameters: { command: {
+ 			type: "string",
+ 			required: true,
+ 			description: "The bash command to run. Relative path is preferred in the command."
+-		} },
++		}, ...(toolBudgetRequired() ? { run_in_background: {
++			type: "boolean",
++			description: "Start this command in an independent resource-limited Bash, inheriting the persistent shell's cwd and exported environment. Omit a trailing ampersand."
++		} } : {}) },
+ 		output: {
+ 			schema: { type: "string" },
+ 			render: (_args, value) => [{
+ 				type: "text",
+ 				text: value
+ 			}]
+ 		},
+ 		async execute(args, exec) {
+ 			if (args.command.trim().length === 0) throw new ToolArgsError(["command must be a non-empty string"]);
++			if (toolBudgetRequired()) {
++				const background = legacyBackground(args.command, args.run_in_background === true);
++				if (background !== void 0) args = { ...args, command: budgetBackground(background) };
++			} else if (args.run_in_background === true) {
++				throw new ToolArgsError(["Managed background Bash needs a tool-budget-enabled engine."]);
++			}
+ 			const owner = exec.agent;
+ 			if (owner === void 0) throw new ToolContextUnavailableError("bash requires an owning agent session");
+ 			return serialized(owner, async () => {
+ 				if (exec.signal.aborted) return "";
+ 				return executeCommand(ctx, shells, owner, args.command, config, exec.signal);
+ 			});
+--- a/node_modules/@deepseek-ai/dsh-upstream-skills/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-upstream-skills/lib/index.js
+@@ -6,13 +6,12 @@
+ import z from "@deepseek-ai/schemastery";
+ import { dshCachePath } from "@deepseek-ai/dsh-home-paths";
+ import { BUNDLED_SKILL_RANK, isSkillName } from "@deepseek-ai/dsh-skill";
+ import { MAX_TIMER_DELAY_MS } from "@deepseek-ai/dsh-timeout";
+ import { parse } from "yaml";
+ import { Readable } from "node:stream";
+-import { pipeline } from "node:stream/promises";
+ //#region lib/types/archive.js
+ /** Download one upstream skill set from a GitHub commit archive: kept files, path checks, the size bound, and the digest. */
+ /** Entry types read as regular files. */
+ const FILE_TYPES = new Set([
+ 	"File",
+ 	"OldFile",
+@@ -32,65 +31,30 @@
+ *   into slashes, so the segments they separate are checked instead), entries sit under more than one top-level
+ *   directory, a kept path is not a regular file or appears twice, the kept files exceed `maxBytes`, the license file is
+ *   missing, or the archive is malformed.
+ */
+ async function readArchive(archive, selection, maxBytes) {
+ 	const files = /* @__PURE__ */ new Map();
+-	const seen = /* @__PURE__ */ new Set();
++	const { entries } = await import("tar");
+ 	let root;
+ 	let bytes = 0;
+-	let failure;
+-	const fail = (error) => {
+-		failure ??= error;
+-		archive.destroy(failure);
+-	};
+-	const { t: list } = await import("tar");
+-	const parser = list({
+-		strict: true,
+-		onReadEntry: (entry) => {
+-			if (failure !== void 0) return;
+-			const segments = entry.path.replace(/\/$/u, "").split("/");
+-			if (segments.some((segment) => segment === "" || segment === "." || segment === ".." || segment.includes("\\"))) {
+-				fail(/* @__PURE__ */ new Error(`the archive holds the unsafe path ${entry.path}`));
+-				return;
+-			}
+-			const [top, ...rest] = segments;
+-			root ??= top;
+-			if (top !== root) {
+-				fail(/* @__PURE__ */ new Error(`the archive holds ${entry.path} outside its top-level directory ${String(root)}`));
+-				return;
+-			}
+-			const path = rest.join("/");
+-			if (rest.length === 0 || !isKept(selection, path) || entry.type === "Directory") return;
+-			if (!FILE_TYPES.has(entry.type)) {
+-				fail(/* @__PURE__ */ new Error(`the archive holds ${path} as a ${entry.type}, not a regular file`));
+-				return;
+-			}
+-			if (seen.has(path)) {
+-				fail(/* @__PURE__ */ new Error(`the archive holds ${path} twice`));
+-				return;
+-			}
+-			seen.add(path);
+-			bytes += entry.size;
+-			if (bytes > maxBytes) {
+-				fail(/* @__PURE__ */ new Error(`the kept files of the archive exceed ${String(maxBytes)} bytes`));
+-				return;
+-			}
+-			const chunks = [];
+-			entry.on("data", (chunk) => {
+-				chunks.push(chunk);
+-			});
+-			entry.on("end", () => {
+-				files.set(path, Buffer.concat(chunks));
+-			});
+-		}
+-	});
+-	try {
+-		await pipeline(archive, parser);
+-	} catch (error) {
+-		throw failure ?? error;
++	for await (const entry of entries(archive, { strict: true })) {
++		const segments = entry.path.replace(/\/$/u, "").split("/");
++		if (segments.some((segment) => segment === "" || segment === "." || segment === ".." || segment.includes("\\"))) {
++			throw new Error(`the archive holds the unsafe path ${entry.path}`);
++		}
++		const [top, ...rest] = segments;
++		root ??= top;
++		if (top !== root) throw new Error(`the archive holds ${entry.path} outside its top-level directory ${String(root)}`);
++		const path = rest.join("/");
++		if (rest.length === 0 || !isKept(selection, path) || entry.type === "Directory") continue;
++		if (!FILE_TYPES.has(entry.type)) throw new Error(`the archive holds ${path} as a ${entry.type}, not a regular file`);
++		if (files.has(path)) throw new Error(`the archive holds ${path} twice`);
++		bytes += entry.size;
++		if (bytes > maxBytes) throw new Error(`the kept files of the archive exceed ${String(maxBytes)} bytes`);
++		files.set(path, Buffer.from(await entry.bytes()));
+ 	}
+ 	if (!files.has(selection.license)) throw new Error(`the archive holds no ${selection.license}`);
+ 	return files;
+ }
+ /**
+ * Digest files by their sorted paths and their contents; the digest covers the files, not the archive bytes, which a

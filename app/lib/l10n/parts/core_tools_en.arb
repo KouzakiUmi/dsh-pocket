@@ -1,0 +1,64 @@
+{
+  "coreToolSessionSearch": "Search conversations",
+  "coreToolSessionTrace": "Trace conversation",
+  "coreToolSessionRead": "Read conversation event",
+  "coreToolSessionSend": "Send to conversation",
+  "coreToolInspect": "Inspect Cordis",
+  "coreToolHost": "Switch host",
+  "coreToolDelivered": "Delivered · {id}",
+  "@coreToolDelivered": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "coreToolSchemas": "View interface definitions",
+  "jobTerminalInput": "Terminal input",
+  "coreEnterWorktree": "Enter worktree",
+  "coreExitWorktree": "Leave worktree",
+  "coreReadUserTerminal": "Read user terminal",
+  "coreListUserTerminals": "List user terminals",
+  "coreWorktreeCreated": "Created worktree",
+  "coreWorktreeReused": "Reused worktree",
+  "coreTerminalLines": "{count} lines",
+  "@coreTerminalLines": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "coreWorktreePath": "Worktree · {value}",
+  "@coreWorktreePath": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "coreWorktreeBranch": "Branch · {value}",
+  "@coreWorktreeBranch": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "coreWorktreeBase": "Base commit · {value}",
+  "@coreWorktreeBase": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "coreWorktreeRepository": "Repository · {value}",
+  "@coreWorktreeRepository": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  }
+}

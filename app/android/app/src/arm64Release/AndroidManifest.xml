@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <activity android:name=".companion.CompanionAssistantUnlockActivity" tools:node="remove" />
+        <service android:name=".companion.CompanionAssistantService" tools:node="remove" />
+        <service android:name=".companion.CompanionAssistantSessionService" tools:node="remove" />
+        <service android:name=".companion.CompanionAssistantRecognitionService" tools:node="remove" />
+        <service android:name=".companion.NoticeListener" tools:node="remove" />
+        <service android:name=".companion.CompanionAlwaysOnService" tools:node="remove" />
+        <receiver android:name=".companion.CompanionWidgetProvider" tools:node="remove" />
+        <receiver android:name=".companion.CompanionReminderReceiver" tools:node="remove" />
+        <service android:name=".companion.CompanionReminderJob" tools:node="remove" />
+        <receiver android:name=".companion.CompanionReminderJob$Receiver" tools:node="remove" />
+    </application>
+</manifest>

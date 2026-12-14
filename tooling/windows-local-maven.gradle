@@ -1,0 +1,30 @@
+if (!System.getenv("DSH_ANDROID_LOCAL_REPO")) return
+def addLocal = { repos ->
+    repos.maven {
+        url = new File(System.getenv("DSH_ANDROID_LOCAL_REPO")).toURI()
+        // Resolve platform-specific aapt2/protoc classifiers from the normal repositories.
+        content {
+            excludeModule("com.android.tools.build","aapt2")
+            excludeModule("com.google.protobuf","protoc")
+        }
+    }
+}
+def addMirror = { repos, kind -> repos.maven { url = uri("https://maven.aliyun.com/repository/" + kind) } }
+gradle.beforeSettings { settings ->
+    def plugins = settings.pluginManagement.repositories
+    addLocal(plugins)
+    ["gradle-plugin","google","central"].each { addMirror(plugins,it) }
+    plugins.gradlePluginPortal()
+    def deps = settings.dependencyResolutionManagement.repositories
+    addLocal(deps)
+    ["google","central"].each { addMirror(deps,it) }
+}
+def projectRepos = false
+gradle.settingsEvaluated { settings -> projectRepos = settings.dependencyResolutionManagement.repositoriesMode.get().name() == "PREFER_PROJECT" }
+gradle.beforeProject { p ->
+    addLocal(p.buildscript.repositories)
+    ["central","google"].each { addMirror(p.buildscript.repositories,it) }
+    if (!projectRepos) return
+    addLocal(p.repositories)
+    ["central","google"].each { addMirror(p.repositories,it) }
+}

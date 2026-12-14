@@ -1,0 +1,61 @@
+{
+  "teamToolFork": "Fork subagent",
+  "teamToolList": "List agents",
+  "teamToolWait": "Wait for agent input",
+  "teamToolCreate": "Create team task",
+  "teamToolBoard": "List team tasks",
+  "teamToolGet": "Read team task",
+  "teamToolUpdate": "Update team task",
+  "teamToolTimedOut": "Wait timed out",
+  "teamToolPendingInput": "New input available",
+  "teamToolCapacity": "Running {running} / {limit}",
+  "@teamToolCapacity": {
+    "placeholders": {
+      "running": {
+        "type": "int"
+      },
+      "limit": {
+        "type": "int"
+      }
+    }
+  },
+  "teamToolCount": "{count, plural, =1{1 task} other{{count} tasks}}",
+  "@teamToolCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "teamToolCursor": "Next page at {cursor}",
+  "@teamToolCursor": {
+    "placeholders": {
+      "cursor": {
+        "type": "int"
+      }
+    }
+  },
+  "teamToolNext": "Offset",
+  "teamToolSize": "Page size",
+  "teamToolRevision": "Revision",
+  "teamToolTarget": "Target agent",
+  "teamToolWindow": "Wait timeout",
+  "teamToolPrompt": "Instructions",
+  "teamToolName": "Agent name",
+  "teamToolTaskAction": "Action",
+  "teamToolClaim": "Claim",
+  "teamToolRelease": "Release",
+  "teamToolEdit": "Edit",
+  "teamToolDependencies": "Set dependencies",
+  "teamToolComplete": "Complete",
+  "teamToolReopen": "Reopen",
+  "teamToolReassign": "Reassign",
+  "teamToolDelete": "Delete",
+  "teamToolDeleted": "Deleted",
+  "teamToolCorrupt": "Child index corrupt",
+  "teamToolUnsupported": "Unsupported child index",
+  "teamToolUnavailable": "Child index unavailable",
+  "teamToolReady": "Ready",
+  "teamToolBlocked": "Not ready",
+  "teamToolOwned": "Assigned"
+}

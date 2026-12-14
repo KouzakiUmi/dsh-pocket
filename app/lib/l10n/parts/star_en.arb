@@ -1,0 +1,27 @@
+{
+  "starPromptTitle": "{hours, plural, =0{I’ve kept you company in DSH Pocket for half an hour now~} =1{I’ve kept you company in DSH Pocket for an hour now~} other{I’ve kept you company in DSH Pocket for {hours} hours now~}}",
+  "@starPromptTitle": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      }
+    }
+  },
+  "starPromptBody": "DSH Pocket is free and open source. If it’s made your phone a little nicer to use, please give it a Star — it means so much to this little whale!",
+  "starPromptPlea": "Pretty please~ It really matters!!",
+  "starPromptBody2": "Looks like you like it here! A Star takes a few seconds, helps more people find DSH Pocket, and keeps this little whale going!",
+  "starPromptPlea2": "Just one star from you~",
+  "starPromptBody3": "DSH Pocket is free, with no ads — Stars are how more people get to see it. If it’s helped you, would you give this little whale a star?",
+  "starPromptPlea3": "Waiting here with hopeful eyes~",
+  "starPromptBody4": "I’ve been here all along. If DSH Pocket is something you open every day now, a Star is the best thank-you its author could get.",
+  "starPromptPlea4": "Pretty please, just one tap~",
+  "starPromptBody5": "This is the last time I’ll ask. Star or not, I’ll keep you company all the same. But if you’d like, a Star would make this little whale very happy!",
+  "starPromptPlea5": "Last time, pretty please!",
+  "starPromptStar": "Star it on GitHub",
+  "starPromptDone": "Already starred",
+  "starPromptLater": "Maybe later",
+  "starSettingsTitle": "Star DSH Pocket on GitHub",
+  "starMonthTitle": "Support DSH Pocket",
+  "starMonthBody": "If DSH Pocket has helped you, you can star the project on GitHub.",
+  "starMonthPlea": "Thank you for your support."
+}

@@ -1,0 +1,30 @@
+{
+  "hostCardReadFailed": "Could not read the host’s decision. Retry",
+  "hostCardRemoteUnsupported": "This host cannot handle this card remotely. Act on the host or update its Remote plugin and reconnect.",
+  "hostCardLocalOnly": "Create pages or approve installations on the host.",
+  "hostCardProposed": "Awaiting your decision",
+  "hostCardEnabled": "Plugin enabled",
+  "hostCardInstalled": "Page installed",
+  "hostCardDismissed": "Dismissed",
+  "hostCardRemoved": "Removed",
+  "hostCardCreating": "Creating page",
+  "hostCardInstalling": "Installing",
+  "hostCardInterrupted": "Stopped",
+  "hostCardUnconfirmed": "The host has not confirmed the result",
+  "hostCardLeft": "Left sidebar",
+  "hostCardRight": "Right sidebar",
+  "hostCardPage": "Page",
+  "hostCardAccepted": "The host accepted the request",
+  "hostCardRefused": "The host declined the request",
+  "hostCardApproveBuild": "Approve listed build scripts",
+  "hostCardBuilds": "Build scripts awaiting approval: {names}",
+  "@hostCardBuilds": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "hostCardCreate": "Create page",
+  "hostCardDismiss": "Dismiss"
+}
