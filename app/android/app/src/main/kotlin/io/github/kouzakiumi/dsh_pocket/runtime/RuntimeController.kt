@@ -109,9 +109,15 @@ class RuntimeController private constructor(private val app: Context) : DshProce
     private val restartHandoff = RootRestartHandoff<DshProcess>(SystemClock::elapsedRealtime)
     private val rootMarkerReview = RootMarkerReview()
     @Volatile private var rootRestartStep: String? = null
-    // A phone draft save may stage only within the ready runtime captured by its button press.
-    // Independent of bundled-skill attachment grants; it never borrows their write permission.
-    @Volatile private var phoneSkillStoppedGeneration = -1
+    // Revoke local GitHub access and phone drafts at the stop request, before ACTION_STOP arrives.
+    @Volatile private var localAccessStoppedGeneration = -1
+    internal val pocketGithub = PocketGithubBridge(android.os.Process.myUid(), ::PocketGithubSocket)
+
+    private fun retireLocalAccess(generation: Int) {
+        localAccessStoppedGeneration = maxOf(localAccessStoppedGeneration, generation)
+        pocketGithub.setRun(null)
+    }
+
     // Retire skill writes at the stop request, before the Service receives ACTION_STOP.
     // This gate does not change process lifecycle or A5's ownership/launch decisions.
     private val managedSkillGate = ManagedSkillRuntimeGate()
@@ -537,7 +543,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
             if (stopAttachedRoot()) return
             cancelRootRestart()
             serviceRecovery.clear()
-            phoneSkillStoppedGeneration = maxOf(phoneSkillStoppedGeneration, runGen)
+            retireLocalAccess(runGen)
         }
         managedSkillGate.stop(runGen)
         val intent = Intent(app, DshService::class.java).setAction(DshService.ACTION_STOP)
@@ -552,7 +558,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         cancelRootRestart()
         val gen = runGen
         val owner = serviceRecovery.runStopOwner
-        phoneSkillStoppedGeneration = maxOf(phoneSkillStoppedGeneration, gen)
+        retireLocalAccess(gen)
         managedSkillGate.stop(gen)
         if (stopProcess(gen, owner) && rootRestartStep == null) {
             rootRestartStep = "stopping"
@@ -599,7 +605,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         val gen = runGen
         // No service intent is needed to make this already-attached process stop. Register before signalling it.
         rootRestartStep = "waiting"
-        phoneSkillStoppedGeneration = maxOf(phoneSkillStoppedGeneration, gen)
+        retireLocalAccess(gen)
         managedSkillGate.stop(gen)
         if (!stopProcess(gen, owner, fromRootRestart = true)) { cancelRootRestart(); return false }
         log("[dsh-app] explicit root restart: waiting for this run's supervisor", "system")
@@ -641,14 +647,14 @@ class RuntimeController private constructor(private val app: Context) : DshProce
 
     @Synchronized internal fun capturePhoneSkillOrigin(): PhoneSkillOrigin? =
         if (phase == Phase.RUNNING && !runSafe && !resetting && stopGen < runGen &&
-            phoneSkillStoppedGeneration < runGen) PhoneSkillOrigin(this, runGen, installer.rootfs) else null
+            localAccessStoppedGeneration < runGen) PhoneSkillOrigin(this, runGen, installer.rootfs) else null
 
     // Read-only generation fence for physical action gates; never acquires the Runtime monitor.
     // The final generation read rejects mixed fields across an unexpected-exit/restart.
     internal fun phoneSkillOriginCurrent(origin: PhoneSkillOrigin): Boolean =
         origin.runtime === this && phase == Phase.RUNNING && !runSafe && !resetting &&
             runGen == origin.generation && stopGen < origin.generation &&
-            phoneSkillStoppedGeneration < origin.generation && runGen == origin.generation
+            localAccessStoppedGeneration < origin.generation && runGen == origin.generation
 
     /** One rootfs owner for native UI mutations, learned-skill reads, reset and publication. */
     internal fun <T> phoneSkills(origin: PhoneSkillOrigin?, work: (PhoneSkillStore) -> T):
@@ -814,6 +820,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         PhoneStorage.syncShortcut(installer.rootfs, storage)
         if (io.github.kouzakiumi.dsh_pocket.BuildConfig.ROOT_RELEASE) {
             if (!safe) LocalWebDefaults.write(installer.rootfs)
+            if (!safe) PocketGitGuest.install(app, installer.rootfs)
             if (PocketPlugins.installIfNew(installer.rootfs, safe) { app.assets.open(PocketPlugins.ASSET) }) {
                 log("[dsh-app] initialized web profile with bundled plugins", "system")
             }
@@ -1511,6 +1518,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
 
     @Synchronized override fun onExit(source: DshProcess, code: Int, expected: Boolean) {
         if (source !== process) return
+        retireLocalAccess(runGen)
         try {
             if (source.startupError != null) source.launchDiagnostics.failed("startFailed")
             else if (!expected && stopGen < runGen) source.launchDiagnostics.failed("exit:$code")
@@ -1679,8 +1687,14 @@ class RuntimeController private constructor(private val app: Context) : DshProce
     private fun setPhase(next: Phase) {
         if (next == Phase.ERROR && serviceRecovery.canRecreate) note("[dsh-app] runtime failed; system service recreation disabled")
         if (next in setOf(Phase.INSTALLED, Phase.NOT_INSTALLED, Phase.INSTALLING, Phase.ERROR)) serviceRecovery.clear()
-        if (next != Phase.RUNNING) managedSkillGate.retire()
+        if (next != Phase.RUNNING) {
+            managedSkillGate.retire()
+            pocketGithub.setRun(null)
+        }
         phase = next
+        if (next == Phase.RUNNING && !runSafe && localAccessStoppedGeneration < runGen) {
+            pocketGithub.setRun(runGen)
+        }
         emitStatus()
         main.post { AndroidBackgroundProtection.get(app).refresh() }
         DshService.updateNotification(app)

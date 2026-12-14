@@ -1,0 +1,5 @@
+# DSH Pocket default. Other hosts and SSH keep their own authentication.
+[credential "https://github.com"]
+    helper = !/usr/local/bin/gh auth git-credential
+[credential "https://gist.github.com"]
+    helper = !/usr/local/bin/gh auth git-credential

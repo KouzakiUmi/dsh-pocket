@@ -20754,21 +20754,34 @@ class L10nEn extends L10n {
   }
 
   @override
-  String get pocketGitLogin => 'GitHub account';
+  String get pocketGitLogin => 'GitHub · Local Git and gh';
 
   @override
   String get pocketGitRestoring => 'Checking sign-in status…';
 
   @override
-  String get pocketGitConnect => 'Connect your GitHub account';
+  String get pocketGitConnect =>
+      'Local tools and agents will be able to read and write private repositories using this account.';
 
   @override
   String get pocketGitDetails =>
-      'Authorize this device on GitHub to sign in to DSH Pocket and Creative Workshop with your public username and account ID. This will not configure Git or gh in the terminal.';
+      'Local Git over HTTPS, gh, and agents can use this account to read and write public and private repositories (repo), read organization memberships (read:org), and edit Actions workflows (workflow). Authorize only if you trust local tasks.';
 
   @override
   String get pocketGitDisconnect =>
-      'Sign out of the GitHub account shared by DSH Pocket and Creative Workshop? This only removes the sign-in saved on this device.';
+      'Signing out stops DSH Pocket from providing these credentials to local Git over HTTPS and gh. Your Creative Workshop and pull request accounts stay signed in as before.';
+
+  @override
+  String get pocketGitSyncing => 'Syncing access for local tools…';
+
+  @override
+  String get pocketGitConnected => 'Connected to local tools';
+
+  @override
+  String get pocketGitSyncFailed => 'Couldn’t connect local tools';
+
+  @override
+  String get pocketGitClearFailed => 'Local tools may still have access. Retry to clear it.';
 
   @override
   String get pullRequestRowTitle => 'PR';

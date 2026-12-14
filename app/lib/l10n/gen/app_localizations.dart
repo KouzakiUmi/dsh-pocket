@@ -36387,7 +36387,7 @@ abstract class L10n {
   /// No description provided for @pocketGitLogin.
   ///
   /// In zh, this message translates to:
-  /// **'GitHub 账号'**
+  /// **'GitHub · 本机 Git 和 gh'**
   String get pocketGitLogin;
 
   /// No description provided for @pocketGitRestoring.
@@ -36399,20 +36399,44 @@ abstract class L10n {
   /// No description provided for @pocketGitConnect.
   ///
   /// In zh, this message translates to:
-  /// **'绑定 GitHub 账号'**
+  /// **'绑定后，本机工具和智能体可使用此账号读写私有仓库'**
   String get pocketGitConnect;
 
   /// No description provided for @pocketGitDetails.
   ///
   /// In zh, this message translates to:
-  /// **'通过 GitHub 验证设备，使用公开的用户名和账号 ID 登录 DSH Pocket 与创意工坊。此操作不会配置终端中的 Git 或 gh。'**
+  /// **'此账号供本机 Git HTTPS、gh 和智能体使用。授权范围包括读写公开和私有仓库（repo）、读取组织成员信息（read:org）、修改 Actions 工作流（workflow）。仅在信任本机任务时授权。'**
   String get pocketGitDetails;
 
   /// No description provided for @pocketGitDisconnect.
   ///
   /// In zh, this message translates to:
-  /// **'退出 DSH Pocket 和创意工坊共用的 GitHub 账号？这只会移除本机保存的登录信息。'**
+  /// **'退出后，本机 Git HTTPS 和 gh 将不再通过 DSH Pocket 获取此账号的凭据。创意工坊和拉取请求账号不变。'**
   String get pocketGitDisconnect;
+
+  /// No description provided for @pocketGitSyncing.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在同步本机工具的授权…'**
+  String get pocketGitSyncing;
+
+  /// No description provided for @pocketGitConnected.
+  ///
+  /// In zh, this message translates to:
+  /// **'已接入本机工具'**
+  String get pocketGitConnected;
+
+  /// No description provided for @pocketGitSyncFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'未能将授权同步到本机工具'**
+  String get pocketGitSyncFailed;
+
+  /// No description provided for @pocketGitClearFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'本机工具的授权可能仍然有效，请重试清除'**
+  String get pocketGitClearFailed;
 
   /// No description provided for @pullRequestRowTitle.
   ///

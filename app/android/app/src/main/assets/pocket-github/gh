@@ -1,0 +1,52 @@
+#!/opt/python/bin/python3 -IS
+# DSH Pocket GitHub CLI adapter. Only replace the bundled gh launcher.
+"""Query the local app for this invocation. Do not modify shell startup files or hosts.yml."""
+import os
+import socket
+import struct
+import sys
+
+CLI = '/opt/node/bin/gh'
+
+
+def grant():
+    # PRoot/tawcroot can emulate uid 0. SO_PEERCRED always uses the Android UID.
+    with open('/proc/self/status', 'rb') as info:
+        uid = next(int(line.split()[1]) for line in info if line.startswith(b'Uid:'))
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+        peer.settimeout(1.5)
+        peer.connect(b'\0dsh-pocket-gh-' + str(uid).encode('ascii'))
+        pid, owner, _ = struct.unpack('3i', peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        # PRoot translates the same Android UID to guest root in SO_PEERCRED.
+        # Verify the kernel-reported process identity even on that path.
+        if owner != uid:
+            if owner != 0 or pid <= 0:
+                return None
+            with open(f'/proc/{pid}/status', 'rb') as status:
+                if next(int(line.split()[1]) for line in status if line.startswith(b'Uid:')) != uid:
+                    return None
+        peer.sendall(b'gh-v1\n')
+        with peer.makefile('rb') as data:
+            line = data.readline(4097)
+    if not line.endswith(b'\n') or not 1 < len(line) <= 4096:
+        return None
+    value = line[:-1]
+    if not all(33 <= c <= 126 for c in value):
+        return None
+    return value
+
+
+def main():
+    env = os.environb.copy()
+    if not (env.get(b'GH_TOKEN') or env.get(b'GITHUB_TOKEN') or env.get(b'DSH_APP_SAFE_MODE')):
+        try:
+            auth = grant()
+        except (OSError, ValueError, StopIteration):
+            auth = None
+        if auth:
+            env[b'GH_TOKEN'] = auth
+    os.execve(CLI, ['gh', *sys.argv[1:]], env)
+
+
+if __name__ == '__main__':
+    main()

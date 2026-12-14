@@ -35,7 +35,7 @@ Future<void> showGitHubSignInSheet(
 }) => showAppSheet<void>(
   context,
   isScrollControlled: true,
-  builder: (context) => _SignInSheet(account: account, title: title, lead: lead),
+  builder: (context) => SingleChildScrollView(child: _SignInSheet(account: account, title: title, lead: lead)),
 );
 
 class _SignInSheet extends ConsumerStatefulWidget {

@@ -8,9 +8,17 @@ DSH Pocket is an independent Android adaptation of [DSH Go 1.9.2](https://github
 
 This build uses Core 0.3.0-rc.2 and Node 26.15.0. The package ID is `io.github.kouzakiumi.dsh_pocket`. Data is separate from DSH Go. Keep your existing installation until your data migration has been verified.
 
-PRoot is the default. Android 10 and later support optional tawcroot for normal non-Root launches. The initial web profile includes Unified Router, Subusage and Prompt ZH. You can disable or remove them. Existing profiles and recovery mode skip seeding. The Linux environment includes Git, GitHub CLI, C/C++, Python and Node. Linking the application to GitHub does not authorize terminal programs.
+PRoot is the default. Android 10 and later support optional tawcroot for normal non-Root launches. The initial web profile includes Unified Router, Subusage and Prompt ZH. You can disable or remove them. Existing profiles and recovery mode skip seeding. The Linux environment includes Git, GitHub CLI, C/C++, Python and Node.
 
 To use KernelSU, keep Root launch off, export the guardian ZIP from Settings → Diagnostics → Developer options, install the module in KernelSU, reboot, grant DSH Pocket access and then enable Root launch. Exporting alone does not install the module. Save your work before installing an update.
+
+## One device login for Git and gh
+
+Use the local Git and gh account in Settings to authorize GitHub once. Bind again here after upgrading from the original app-only login. Workshop and pull request accounts stay separate. Once the normal engine is running, the terminal and local agents can use `gh` and HTTPS Git operations on `github.com` and `gist.github.com` without a second login. SSH, commit identity and other hosts keep their own settings.
+
+The requested scopes are `repo`, `read:org` and `workflow`. Only authorize tasks you trust with your private repositories and workflows. The app uses Android secure storage and supplies credentials on demand without writing tokens to Git or gh configuration in the rootfs. Explicit `GH_TOKEN` or `GITHUB_TOKEN` values take precedence. Custom gh executables and existing system Git configurations are preserved and may require manual setup.
+
+Sign out in the same screen to stop new requests for credentials. This does not invalidate credentials already handed to running processes or configured separately. Recovery mode does not serve credentials. To revoke an existing grant, visit [GitHub OAuth settings](https://github.com/settings/applications).
 
 ## Development and releases
 
@@ -18,6 +26,7 @@ For Linux x86_64, use Flutter 3.47.7, JDK 17, Python 3.11 or later, Node.js, npm
 
 ```sh
 python3 -I tooling/test_pocket_release.py
+python3 -I tooling/test_pocket_github_cli.py
 bash tooling/build-pocket.sh
 ```
 

@@ -19747,19 +19747,32 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get pocketGitLogin => 'GitHub 账号';
+  String get pocketGitLogin => 'GitHub · 本机 Git 和 gh';
 
   @override
   String get pocketGitRestoring => '正在读取登录状态…';
 
   @override
-  String get pocketGitConnect => '绑定 GitHub 账号';
+  String get pocketGitConnect => '绑定后，本机工具和智能体可使用此账号读写私有仓库';
 
   @override
-  String get pocketGitDetails => '通过 GitHub 验证设备，使用公开的用户名和账号 ID 登录 DSH Pocket 与创意工坊。此操作不会配置终端中的 Git 或 gh。';
+  String get pocketGitDetails =>
+      '此账号供本机 Git HTTPS、gh 和智能体使用。授权范围包括读写公开和私有仓库（repo）、读取组织成员信息（read:org）、修改 Actions 工作流（workflow）。仅在信任本机任务时授权。';
 
   @override
-  String get pocketGitDisconnect => '退出 DSH Pocket 和创意工坊共用的 GitHub 账号？这只会移除本机保存的登录信息。';
+  String get pocketGitDisconnect => '退出后，本机 Git HTTPS 和 gh 将不再通过 DSH Pocket 获取此账号的凭据。创意工坊和拉取请求账号不变。';
+
+  @override
+  String get pocketGitSyncing => '正在同步本机工具的授权…';
+
+  @override
+  String get pocketGitConnected => '已接入本机工具';
+
+  @override
+  String get pocketGitSyncFailed => '未能将授权同步到本机工具';
+
+  @override
+  String get pocketGitClearFailed => '本机工具的授权可能仍然有效，请重试清除';
 
   @override
   String get pullRequestRowTitle => 'PR';

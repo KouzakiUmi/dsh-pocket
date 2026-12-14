@@ -10,6 +10,7 @@ import io.github.kouzakiumi.dsh_pocket.links.LinksPlugin
 import io.github.kouzakiumi.dsh_pocket.notify.NotifyPlugin
 import io.github.kouzakiumi.dsh_pocket.phone.PhonePlugin
 import io.github.kouzakiumi.dsh_pocket.remote.RemoteBackgroundService
+import io.github.kouzakiumi.dsh_pocket.runtime.PocketGithubPlugin
 import io.github.kouzakiumi.dsh_pocket.runtime.RuntimePlugin
 import io.github.kouzakiumi.dsh_pocket.share.SharePlugin
 import io.github.kouzakiumi.dsh_pocket.shortcuts.ShortcutsPlugin
@@ -28,6 +29,7 @@ object DshFlutterEngine {
         return FlutterEngine(appContext).also { engine ->
             val runtime = RuntimePlugin()
             engine.plugins.add(runtime)
+            engine.plugins.add(PocketGithubPlugin())
             engine.plugins.add(PhonePlugin())
             engine.plugins.add(NotifyPlugin())
             engine.plugins.add(FilesPlugin())

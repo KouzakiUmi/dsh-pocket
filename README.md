@@ -10,11 +10,19 @@ DSH Pocket 是基于 [DSH Go 1.9.2](https://github.com/ccch1mneyyy/dsh-Go/tree/v
 
 应用包名为 `io.github.kouzakiumi.dsh_pocket`，与 DSH Go 分开安装，使用独立的数据目录。请保留原应用和数据，直到确认迁移完成。普通模式首次创建全新的 web 配置时，离线安装 Unified Router、Subusage 和 Prompt ZH。已有配置目录及安全模式跳过初始化。插件可在能力设置中停用或移除。
 
-默认使用 PRoot。Android 10 及以上可以在引擎停止时选择 tawcroot，Root 模式和安全模式均不使用它。内置 Git、GitHub CLI、C/C++、Python 和 Node.js。设置页中的 GitHub 设备授权用于应用账号，不会把令牌交给终端。
+默认使用 PRoot。Android 10 及以上可以在引擎停止时选择 tawcroot，Root 模式和安全模式均不使用它。内置 Git、GitHub CLI、C/C++、Python 和 Node.js。
 
 使用 KernelSU 时，可在「设置 → 诊断 → 开发者选项」导出 Root 看护模块。首次安装时先保持 Root 启动开关关闭，使用 KernelSU 安装导出的 ZIP，重启手机并给 DSH Pocket 授权后再开启。导出操作仅保存 ZIP。
 
 正式版从本仓库读取最新 Release，按版本、构建号、文件大小、SHA-256 和 Android 签名检查更新。进入安装前请保存工作。覆盖安装会关闭当前应用。
+
+## 用同一个账号连接 Git 和 gh
+
+在「设置 → GitHub · 本机 Git 和 gh」完成设备授权。首次升级后请在这里重新绑定一次，旧版工坊和拉取请求账号保持独立。普通引擎启动后，终端和本机智能体可以直接使用 `gh`，以及 `github.com`、`gist.github.com` 的 HTTPS Git 操作。无需在终端再次登录。SSH、提交作者信息和其他主机保持原配置。
+
+授权范围为 `repo`、`read:org` 和 `workflow`。本机任务将有权读写你能访问的私有仓库和工作流，只在信任这些任务时绑定。应用通过 Android 安全存储保存授权，按调用提供给工具，不把令牌写入 rootfs 的 Git 或 gh 配置。显式设置的 `GH_TOKEN`、`GITHUB_TOKEN` 优先。自定义的 gh 程序和已有的系统 Git 配置会保留，可能需要自行接入。
+
+在同一入口退出后，后续调用将无法从应用取得该授权。已启动的进程或自行配置的凭据不受影响。恢复模式不提供此授权。若需要撤销已签发的授权，请在 GitHub 的 [OAuth 应用设置](https://github.com/settings/applications) 中操作。
 
 ## 从源码构建
 
@@ -22,6 +30,7 @@ DSH Pocket 是基于 [DSH Go 1.9.2](https://github.com/ccch1mneyyy/dsh-Go/tree/v
 
 ```bash
 python3 -I tooling/test_pocket_release.py
+python3 -I tooling/test_pocket_github_cli.py
 bash tooling/build-pocket.sh
 ```
 

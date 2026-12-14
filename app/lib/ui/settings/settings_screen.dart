@@ -16,6 +16,7 @@ import '../../state/features_state.dart';
 import '../../state/hosts_state.dart';
 import '../../state/phone_state.dart';
 import '../../state/plugins_state.dart';
+import '../../state/pocket_git_account.dart';
 import '../../state/sessions_state.dart';
 import '../../state/settings_state.dart';
 import '../../state/slim_mode_state.dart';
@@ -151,7 +152,7 @@ class SettingsScreen extends ConsumerWidget {
           ),
         ),
         const SettingsOverview(),
-        const PocketGitHubBanner(),
+        if (android) const PocketGitHubBanner(),
         SettingsSection(
           title: l10n.hubGroupAi,
           children: [
@@ -495,15 +496,17 @@ class _SettingsOverviewState extends ConsumerState<SettingsOverview> {
   }
 }
 
-/// The former island banner's GitHub account, without the 3D scene, repository
-/// star check or a terminal. The Workshop owns the device flow and storage.
+/// Device authorization for the local Git tools. No terminal or chat session required.
 class PocketGitHubBanner extends ConsumerWidget {
   const PocketGitHubBanner({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final (phase, login) = ref.watch(workshopAccountProvider.select((s) => (s.phase, s.login)));
+    final (phase, login) = ref.watch(pocketGitAccountProvider.select((s) => (s.phase, s.login)));
+    final bridge = ref.watch(pocketGitBridgeProvider);
+    final failed = !bridge.isLoading && bridge.value == false;
+    final signedIn = phase == WorkshopAccountPhase.signedIn;
     return SheetGroup(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 24),
       children: [
@@ -514,18 +517,22 @@ class PocketGitHubBanner extends ConsumerWidget {
           title: l10n.pocketGitLogin,
           subtitle: switch (phase) {
             WorkshopAccountPhase.restoring => l10n.pocketGitRestoring,
-            WorkshopAccountPhase.signedOut => l10n.pocketGitConnect,
             WorkshopAccountPhase.awaitingCode => l10n.workshopSignInWaiting,
-            WorkshopAccountPhase.signedIn => '@$login',
+            _ when bridge.isLoading => l10n.pocketGitSyncing,
+            WorkshopAccountPhase.signedOut => failed ? l10n.pocketGitClearFailed : l10n.pocketGitConnect,
+            WorkshopAccountPhase.signedIn => '@$login · ${failed ? l10n.pocketGitSyncFailed : l10n.pocketGitConnected}',
           },
-          onTap: phase == WorkshopAccountPhase.restoring
+          trailing: failed
+              ? TextButton(onPressed: () => ref.invalidate(pocketGitBridgeProvider), child: Text(l10n.commonRetry))
+              : null,
+          onTap: phase == WorkshopAccountPhase.restoring || bridge.isLoading
               ? null
               : () => unawaited(
-                  phase == WorkshopAccountPhase.signedIn
+                  signedIn
                       ? _signOut(context, ref, login!)
                       : showGitHubSignInSheet(
                           context,
-                          account: workshopAccountProvider,
+                          account: pocketGitAccountProvider,
                           title: l10n.pocketGitLogin,
                           lead: l10n.pocketGitDetails,
                         ),
@@ -548,10 +555,14 @@ class PocketGitHubBanner extends ConsumerWidget {
         ],
       ),
     );
-    if (!context.mounted || confirm != true || ref.read(workshopAccountProvider).login != login) return;
+    if (!context.mounted || confirm != true || ref.read(pocketGitAccountProvider).login != login) return;
     try {
-      await ref.read(workshopAccountProvider.notifier).signOut();
-      if (context.mounted) showBriefNotice(context, l10n.workshopAccountSignedOut);
+      await ref.read(pocketGitAccountProvider.notifier).signOut();
+      if (!context.mounted) return;
+      final cleared = await ref.read(pocketGitBridgeProvider.future);
+      if (context.mounted) {
+        showBriefNotice(context, cleared == true ? l10n.workshopAccountSignedOut : l10n.pocketGitClearFailed);
+      }
     } on Object {
       if (context.mounted) showBriefNotice(context, l10n.workshopAccountSignOutFailed);
     }

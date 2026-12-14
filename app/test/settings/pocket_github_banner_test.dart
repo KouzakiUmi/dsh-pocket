@@ -1,21 +1,78 @@
+import 'dart:convert';
+
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/remote/secret_store.dart' show MemorySecretStore;
+import 'package:dsh_app/state/pocket_git_account.dart';
+import 'package:dsh_app/state/pull_request/pull_request_state.dart' show pullRequestAccountKey;
 import 'package:dsh_app/state/workshop_account_state.dart';
 import 'package:dsh_app/ui/settings/settings_screen.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../state/workshop_auth_test_support.dart';
 
 void main() {
-  testWidgets('the GitHub banner reuses the device sheet without a local session', (tester) async {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel('dsh/pocket_github');
+  final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  test('restores only the local tools account and clears it without touching Workshop or PR', () async {
+    final saved = jsonEncode({'token': 'fixture_local', 'login': 'test-user', 'id': 42});
+    final other = jsonEncode({'token': 'fixture_other', 'login': 'unrelated', 'id': 7});
+    final store = MemorySecretStore({
+      pocketGitAccountKey: saved,
+      workshopAccountKey: other,
+      pullRequestAccountKey: other,
+    });
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'setAccount') return false;
+      calls.add(switch (call.arguments) {
+        'fixture_local' => 'local',
+        null => 'clear',
+        _ => 'unexpected',
+      });
+      return true;
+    });
+    final scope = ProviderContainer(overrides: [workshopAccountStoreProvider.overrideWithValue(store)]);
+    addTearDown(scope.dispose);
+    final sub = scope.listen(pocketGitBridgeProvider, (_, _) {}, fireImmediately: true);
+    addTearDown(sub.close);
+    final account = scope.read(pocketGitAccountProvider.notifier);
+    expect(account.scope, 'repo read:org workflow');
+    expect(account.storageKey, pocketGitAccountKey);
+    await account.ready;
+    expect(await scope.read(pocketGitBridgeProvider.future), isTrue);
+    expect(calls, ['local']);
+    await account.signOut();
+    expect(await scope.read(pocketGitBridgeProvider.future), isTrue);
+    expect(calls, ['local', 'clear']);
+    expect(store.values.keys, unorderedEquals([workshopAccountKey, pullRequestAccountKey]));
+    expect(store.values.values.every((value) => value == other), isTrue);
+  });
+
+  testWidgets('device login, retries and sign-out only mirror the dedicated account', (tester) async {
     final account = AuthAccountController(authSignedOut);
+    final workshop = AuthAccountController(authSignedIn());
+    final calls = <bool>[];
+    bool success = true;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'setAccount') return false;
+      calls.add(call.arguments is String);
+      return success;
+    });
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 560);
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          workshopAccountProvider.overrideWith(() => account),
+          pocketGitAccountProvider.overrideWith(() => account),
+          workshopAccountProvider.overrideWith(() => workshop),
           workshopAccountStoreProvider.overrideWithValue(MemorySecretStore()),
         ],
         child: MaterialApp(
@@ -30,26 +87,43 @@ void main() {
     await tester.pumpAndSettle();
     final row = find.byKey(const ValueKey('settings-github-account'));
     expect(account.signInStarts, 0);
+    expect(calls, [false]);
     await tester.tap(row);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     expect(account.signInStarts, 1);
+    expect(workshop.signInStarts, 0);
     expect(find.text('TEST-CODE'), findsOneWidget);
+    expect(find.textContaining('read:org'), findsOneWidget);
     expect(find.text('复制并打开 GitHub'), findsOneWidget);
+    success = false;
     account.emit(authSignedIn());
     await tester.pumpAndSettle();
     expect(find.text('TEST-CODE'), findsNothing);
-    expect(find.text('@test-user'), findsOneWidget);
+    expect(find.textContaining('@test-user'), findsOneWidget);
+    expect(find.text('重试'), findsOneWidget);
+    success = true;
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('已接入本机工具'), findsOneWidget);
+    expect(calls, [false, true, true]);
     await tester.tap(row);
     await tester.pumpAndSettle();
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
-    expect(find.text('@test-user'), findsOneWidget);
+    expect(find.textContaining('@test-user'), findsOneWidget);
     await tester.tap(row);
     await tester.pumpAndSettle();
+    success = false;
     await tester.tap(find.text('退出登录'));
     await tester.pumpAndSettle();
-    expect(find.text('绑定 GitHub 账号'), findsOneWidget);
+    expect(find.text('重试'), findsOneWidget);
+    success = true;
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('绑定后'), findsOneWidget);
+    expect(calls, [false, true, true, false, false]);
     expect(account.signInStarts, 1);
+    expect(workshop.signInStarts, 0);
   });
 }
