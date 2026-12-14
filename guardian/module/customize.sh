@@ -6,7 +6,7 @@ DIR=/data/adb/dsh-pocket
 TARGET="$DIR/root-session"
 hash() { sha256sum "$1" | cut -d' ' -f1; }
 
-ui_print "- DSH Pocket 1.9.2 日用看护，支持 KernelSU UAPI 5 至 7"
+ui_print "- DSH Pocket 1.9.2 release11 日用看护，支持 KernelSU UAPI 5 至 7"
 [ -f "$BIN" ] && [ ! -L "$BIN" ] && [ "$(hash "$BIN")" = "$EXPECT" ] || abort "! 模块内看护文件校验失败"
 [ ! -L "$DIR" ] || abort "! 看护目录不能是符号链接"
 umask 077

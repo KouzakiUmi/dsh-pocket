@@ -33,8 +33,8 @@ done
     END {exit(bad || seen!=8)}
   ' /proc/self/status || exit 77
   cd / || exit 1
-  exec /system/bin/env -i LC_ALL=C PATH=/system/bin PYTHONHOME='$runtime/rootfs/usr' \
+  exec /system/bin/env -i LC_ALL=C PATH=/system/bin PYTHONHOME='$runtime/rootfs/opt/python' \
     '$runtime/rootfs/lib/ld-linux-aarch64.so.1' \
-    --library-path '$runtime/rootfs/lib/aarch64-linux-gnu:$runtime/rootfs/usr/lib/aarch64-linux-gnu' \
-    '$runtime/rootfs/usr/bin/python3' -sSBP - '$runtime' '$boot'
+    --library-path '$runtime/rootfs/opt/python/lib:$runtime/rootfs/usr/lib/aarch64-linux-gnu' \
+    '$runtime/rootfs/opt/python/bin/python3' -sSBP - '$runtime' '$boot'
 " < "$module/guest-tmp.py"
