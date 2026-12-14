@@ -160,7 +160,7 @@ export function apply(ctx) {
         val patches = (info?.get("dshPatches") as? List<*>).orEmpty()
         val optIn = when {
             // Do not mount the rc1 skills/lifecycle contract on a diagnostics-only runtime.
-            DIAGNOSTICS_CALLER_PATCH in patches || "dsh-mcp-client.diff" in patches -> "        dshGoPhoneDiagnosticsCaller: true\n"
+            DIAGNOSTICS_CALLER_PATCH in patches -> "        dshGoPhoneDiagnosticsCaller: true\n"
             CALLER_PATCH in patches || "dsh-mcp-client.diff" in patches -> "        dshGoPhoneCaller: true\n" +
                 "    - id: dsh-app-phone-skills\n      name: '$SKILLS'\n"
             else -> ""
