@@ -38,7 +38,7 @@ python3 -B -X utf8 tooling/bundle_plugins.py
 # Exercise the packaged guest path repair on a filesystem with POSIX symlinks.
 (
   cd app/android
-  bash gradlew :app:testArm64ReleaseUnitTest -x :app:compileFlutterBuildArm64Release \
+  bash gradlew :app:testArm64DebugUnitTest \
     --tests 'io.github.kouzakiumi.dsh_pocket.runtime.GuestSetupTest.toolPythonResolvesBundledInterpreterAndPreservesUserInstall'
 )
 apk=app/build/app/outputs/flutter-apk/app-arm64-release.apk
