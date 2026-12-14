@@ -819,8 +819,15 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         val storage = pendingPhoneStorage && PhoneStorage.isGranted(app) && PhoneStorage.binds().isNotEmpty()
         PhoneStorage.syncShortcut(installer.rootfs, storage)
         if (io.github.kouzakiumi.dsh_pocket.BuildConfig.ROOT_RELEASE) {
-            if (!safe) LocalWebDefaults.write(installer.rootfs)
-            if (!safe) PocketGitGuest.install(app, installer.rootfs)
+            if (!safe) {
+                LocalWebDefaults.write(installer.rootfs)
+                try {
+                    GuestSetup.ensureToolPython(installer.rootfs)
+                } catch (e: java.io.IOException) {
+                    log("[dsh-app] cannot prepare /usr/bin/python3 for tools: ${e.message}", "system")
+                }
+                PocketGitGuest.install(app, installer.rootfs)
+            }
             if (PocketPlugins.installIfNew(installer.rootfs, safe) { app.assets.open(PocketPlugins.ASSET) }) {
                 log("[dsh-app] initialized web profile with bundled plugins", "system")
             }

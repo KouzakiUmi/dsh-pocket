@@ -21,6 +21,19 @@ import java.nio.file.Path
 
 /** Small files inside the rootfs that must reflect the device before each start. */
 object GuestSetup {
+    // Pocket's r26 image puts Python in /opt. The Root job launcher and distro
+    // scripts use an absolute shebang, so PATH alone cannot start them.
+    internal fun ensureToolPython(rootfs: File) {
+        val root = rootfs.canonicalFile.toPath()
+        val bin = root.resolve("usr/bin")
+        val python = bin.resolve("python3")
+        if (Files.exists(python, LinkOption.NOFOLLOW_LINKS)) return
+        if (bin.toRealPath() != bin) throw IOException("Unexpected guest usr/bin path")
+        val target = bin.fileSystem.getPath("../../opt/python/bin/python3")
+        if (!Files.isExecutable(bin.resolve(target))) throw IOException("Bundled Python unavailable")
+        Files.createSymbolicLink(python, target)
+    }
+
     private val FALLBACK_DNS = listOf("223.5.5.5", "119.29.29.29", "8.8.8.8")
 
     private const val AGENTS_MARKER = "<!-- dsh-app:managed"

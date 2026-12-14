@@ -35,6 +35,12 @@ python3 -B -X utf8 tooling/bundle_plugins.py
     --build-name "$version" --build-number "$number" \
     --dart-define=DSH_ROOT_RELEASE=true "--dart-define=DSH_APP_VERSION=$version+$number"
 )
+# Exercise the packaged guest path repair on a filesystem with POSIX symlinks.
+(
+  cd app/android
+  bash gradlew :app:testArm64ReleaseUnitTest -x :app:compileFlutterBuildArm64Release \
+    --tests 'io.github.kouzakiumi.dsh_pocket.runtime.GuestSetupTest.toolPythonResolvesBundledInterpreterAndPreservesUserInstall'
+)
 apk=app/build/app/outputs/flutter-apk/app-arm64-release.apk
 python3 -I tooling/bundle_plugins.py --check-apk "$apk"
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then

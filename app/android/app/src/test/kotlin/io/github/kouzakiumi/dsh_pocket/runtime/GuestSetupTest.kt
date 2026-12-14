@@ -6,6 +6,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GuestSetupTest {
+    @Test fun toolPythonResolvesBundledInterpreterAndPreservesUserInstall() {
+        val root = kotlin.io.path.createTempDirectory("tool-python").toFile()
+        try {
+            val bin = File(root, "usr/bin").apply { mkdirs() }
+            val bundled = File(root, "opt/python/bin/python3").apply {
+                parentFile.mkdirs()
+                writeText("bundled")
+                setExecutable(true)
+            }
+            val python = File(bin, "python3")
+            GuestSetup.ensureToolPython(root)
+            GuestSetup.ensureToolPython(root)
+            assertEquals(bundled.canonicalFile, python.canonicalFile)
+            assertTrue(python.delete())
+            python.writeText("user")
+            GuestSetup.ensureToolPython(root)
+            assertEquals("user", python.readText())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     private fun mainFile(root: File, safe: Boolean) = File(root,
         if (safe) "var/lib/dsh-app/safe-mode/home/dsh-app/diagnostics.md"
         else "root/.dsh/dsh-app/diagnostics.md",
