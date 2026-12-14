@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Run an external command in one of four fixed DSH guest work slots."""
+"""Run an external command in one of ten fixed DSH guest work slots."""
 import ctypes
 import errno
 import fcntl
@@ -67,7 +67,7 @@ class Slot:
 
 def reserve():
     reasons = []
-    for number in ("0", "1", "2", "3"):
+    for number in ("0", "1", "2", "3", "4", "5", "6", "7", "8", "9"):
         opened = []
         try:
             lock = os.open(f"{ROOT}/locks/{number}", os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC)
@@ -359,4 +359,3 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
-

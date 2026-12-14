@@ -826,6 +826,11 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                 } catch (e: java.io.IOException) {
                     log("[dsh-app] cannot prepare /usr/bin/python3 for tools: ${e.message}", "system")
                 }
+                try {
+                    GuestSetup.ensureToolBudgetSlots(installer.rootfs)
+                } catch (e: java.io.IOException) {
+                    log("[dsh-app] cannot prepare tool work slots: ${e.message}", "system")
+                }
                 PocketGitGuest.install(app, installer.rootfs)
             }
             if (PocketPlugins.installIfNew(installer.rootfs, safe) { app.assets.open(PocketPlugins.ASSET) }) {

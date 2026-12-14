@@ -2,7 +2,7 @@
 #include <sys/vfs.h>
 #include <inttypes.h>
 
-#define BUDGET_SLOTS 4
+#define BUDGET_SLOTS 10
 #define BUDGET_PER_TOOL_BYTES "4294967296"
 #define BUDGET_ALL_TOOLS_BYTES "8589934592"
 #define BUDGET_CGROUP2_MAGIC 0x63677270
@@ -99,7 +99,7 @@ static bool budget_delegate(int d, const char *name, uint32_t uid, mode_t mode) 
     return ok;
 }
 
-static const char *const budget_slots[BUDGET_SLOTS] = {"0", "1", "2", "3"};
+static const char *const budget_slots[BUDGET_SLOTS] = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"};
 
 /* Create only new per-session groups. Never adopt even an empty existing session name. */
 static bool budget_prepare(struct job_budget *b, uint32_t uid) {
