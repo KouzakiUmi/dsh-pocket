@@ -6,17 +6,18 @@ DIR=/data/adb/dsh-pocket
 TARGET="$DIR/root-session"
 hash() { sha256sum "$1" | cut -d' ' -f1; }
 known_predecessor() {
-  # Official release10 and both release11 build variants. Add the current
+  # Official release10 and release11 build variants. Add the current
   # release hash here before shipping a future native binary change.
   case "$1" in
     54ebfbc0bfb3145bc5154374171b716c21fcdcd71c89abb074219f5a01e8f26e|\
+    25155c44e25b1021b9977b44fbb8bedc353410663cb36f65d403db25c4dd6e8a|\
     d95fa5cd8e8d05fa1d1c2f1c2c0c0398d07507709b93da6f1f20b3b81f55eb90|\
     6892b010d385cbfa13a81181e4b2dace82c30af6c70f1aded697d58302784331) return 0 ;;
     *) return 1 ;;
   esac
 }
 
-ui_print "- DSH Pocket 1.9.2 release12 日用看护，支持 KernelSU UAPI 5 至 7"
+ui_print "- DSH Pocket 1.9.2 release13 日用看护，支持 KernelSU UAPI 5 至 7"
 [ -f "$BIN" ] && [ ! -L "$BIN" ] && [ "$(hash "$BIN")" = "$EXPECT" ] || abort "! 模块内看护文件校验失败"
 [ ! -L "$DIR" ] || abort "! 看护目录不能是符号链接"
 umask 077
