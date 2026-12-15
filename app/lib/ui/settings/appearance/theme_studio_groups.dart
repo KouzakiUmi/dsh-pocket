@@ -635,7 +635,7 @@ class _FontChoice extends StatelessWidget {
         ? (current == 'mono' ? 'monospace' : current)
         : (current == 'monospace' || current == 'JetBrainsMono' ? 'mono' : current);
     final builtIn = code
-        ? [('JetBrainsMono', 'JetBrains Mono'), ('monospace', _t('系统等宽', 'System mono'))]
+        ? [('JetBrainsMono', _t('跟随代码字体', 'Follow code font')), ('monospace', _t('系统等宽', 'System mono'))]
         : [('system', _t('系统', 'System')), ('serif', _t('衬线', 'Serif')), ('mono', _t('等宽', 'Mono'))];
     final files = {...c.fontFiles, if (ThemeTypographySpec.isCustomFontAsset(current)) current};
     return Column(

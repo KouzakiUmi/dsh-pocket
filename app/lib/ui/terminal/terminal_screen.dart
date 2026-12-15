@@ -13,6 +13,7 @@ import 'package:xterm/xterm.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/android_features.dart';
+import '../../state/settings_state.dart' show settingsProvider;
 import '../../state/terminal_state.dart';
 import '../common/brief_notice.dart';
 import '../common/empty_view.dart';
@@ -31,11 +32,12 @@ class TerminalCardFrame extends StatelessWidget {
   final Widget child;
 
   /// The dark theme of the current palette (light mode keeps the card dark).
-  static final _darkThemes = <AppAccent, ThemeData>{};
+  static final _darkThemes = <(AppAccent, String?, String), ThemeData>{};
 
   static ThemeData _darkThemeFor(AppAccent accent) {
+    final key = (accent, AppType.sansFamily, AppType.monoFamily);
     if (_darkThemes.length > 4) _darkThemes.clear();
-    return _darkThemes.putIfAbsent(accent, () => buildDarkTheme(accent: accent));
+    return _darkThemes.putIfAbsent(key, () => buildDarkTheme(accent: accent));
   }
 
   @override
@@ -422,11 +424,14 @@ class TerminalScreenState extends ConsumerState<TerminalScreen> with FieldPaste<
   @override
   Widget build(BuildContext context) {
     final font = ref.watch(terminalFontSizeProvider);
+    ref.watch(settingsProvider.select((s) => s.monoFont));
     final tab = _tab;
     final canType = _canType;
     final blocked = _blocked();
     final android = ref.watch(operatingSystemProvider) == 'android';
     final bottom = _bottom();
+    final family = AppType.monoFamily;
+    final fallback = AppType.monoFallback;
 
     Widget screen = TerminalView(
       _terminal,
@@ -434,13 +439,10 @@ class TerminalScreenState extends ConsumerState<TerminalScreen> with FieldPaste<
       controller: _selection,
       scrollController: _scroll,
       theme: canType ? TerminalPalette.of(context).theme : TerminalPalette.of(context).quiet,
-      textStyle: _style?.fontSize == font
+      textStyle:
+          _style?.fontSize == font && _style?.fontFamily == family && listEquals(_style?.fontFamilyFallback, fallback)
           ? _style!
-          : _style = TerminalStyle(
-              fontSize: font,
-              fontFamily: AppType.monoFamily,
-              fontFamilyFallback: AppType.monoFallback,
-            ),
+          : _style = TerminalStyle(fontSize: font, fontFamily: family, fontFamilyFallback: fallback),
       backgroundOpacity: 0,
       focusNode: widget.focusNode,
       autofocus: canType,

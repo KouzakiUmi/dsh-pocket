@@ -5,8 +5,18 @@ EXPECT="@GUARDIAN_SHA256@"
 DIR=/data/adb/dsh-pocket
 TARGET="$DIR/root-session"
 hash() { sha256sum "$1" | cut -d' ' -f1; }
+known_predecessor() {
+  # Official release10 and both release11 build variants. Add the current
+  # release hash here before shipping a future native binary change.
+  case "$1" in
+    54ebfbc0bfb3145bc5154374171b716c21fcdcd71c89abb074219f5a01e8f26e|\
+    d95fa5cd8e8d05fa1d1c2f1c2c0c0398d07507709b93da6f1f20b3b81f55eb90|\
+    6892b010d385cbfa13a81181e4b2dace82c30af6c70f1aded697d58302784331) return 0 ;;
+    *) return 1 ;;
+  esac
+}
 
-ui_print "- DSH Pocket 1.9.2 release11 日用看护，支持 KernelSU UAPI 5 至 7"
+ui_print "- DSH Pocket 1.9.2 release12 日用看护，支持 KernelSU UAPI 5 至 7"
 [ -f "$BIN" ] && [ ! -L "$BIN" ] && [ "$(hash "$BIN")" = "$EXPECT" ] || abort "! 模块内看护文件校验失败"
 [ ! -L "$DIR" ] || abort "! 看护目录不能是符号链接"
 umask 077
@@ -19,13 +29,10 @@ if [ -e "$TARGET" ] || [ -L "$TARGET" ]; then
   [ -f "$TARGET" ] && [ ! -L "$TARGET" ] && [ "$(stat -c '%u:%g:%a:%h' "$TARGET")" = 0:0:700:1 ] ||
     abort "! 固定看护的类型或权限异常"
   old=$(hash "$TARGET")
-  # A rebuild may produce different bytes. Only adopt the previous Pocket module.
-  if [ "$old" != "$EXPECT" ]; then
-    installed=/data/adb/modules/dsh-pocket-guardian/root-session
-    [ -n "$old" ] && [ -f "$installed" ] && [ ! -L "$installed" ] &&
-      [ "$(stat -c %u "$installed")" = 0 ] && [ "$(hash "$installed")" = "$old" ] ||
-      abort "! 现有看护与已安装的 DSH Pocket 模块不匹配，保留原文件"
-  fi
+  # The installed module ZIP may already be newer than the fixed helper after
+  # an interrupted update. Accept only known official predecessor bytes.
+  [ "$old" = "$EXPECT" ] || known_predecessor "$old" ||
+    abort "! 现有看护不是已知的 DSH Pocket 正式版本，保留原文件"
 fi
 
 if [ "$old" != "$EXPECT" ]; then
@@ -46,9 +53,6 @@ if [ "$old" != "$EXPECT" ]; then
   fi
 fi
 ui_print "- 新会话使用当前看护；现有引擎继续运行"
-# On initial adoption the current boot inherits the physical tmp directory.
-rootfs=/data/user/0/io.github.kouzakiumi.dsh_pocket/files/runtime/rootfs
-if [ -d "$rootfs" ] && [ "$(getprop sys.user.0.ce_available)" = true ]; then
-  sh "$MODPATH/guest-tmp.sh" --initialize || abort "! 临时目录代际切换或回收未完成，请查看错误后重试"
-  ui_print "- 已连接本次开机的临时目录；手机重启后回收上一代"
-fi
+# Guest /tmp selection is deliberately not part of installation. The app's
+# GuestTmpGeneration and the boot hook retry it without leaving a half-updated
+# fixed helper behind.

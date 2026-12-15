@@ -10,6 +10,7 @@ import {withSources} from './plugin-config-source-fixture.mjs';
 
 async function fixture(t, {connection = true, guardRoutes = false, rejection, graph, entries, admit = false} = {}) {
   const dispose = [];
+  const provided = new Set();
   const editor = {canWrite: () => true, entries: () => entries};
   const webServer = {
     exact: new Map(), prefixes: new Map(), upgrades: new Map(),
@@ -24,7 +25,7 @@ async function fixture(t, {connection = true, guardRoutes = false, rejection, gr
   };
   webServer.register({kind: 'exact', path: '/fixture-route', handler(_req, res) { res.end('fixture'); }});
   const ctx = {
-    webServer, logger: {warn() {}}, on() {}, provide() {},
+    webServer, logger: {warn() {}}, on() {}, provide(name) { provided.add(name); },
     get(name) {
       if (name === 'connection' && connection) return admit
         ? {admit: () => rejection === undefined ? {peer: {principal: {kind: 'owner'}}} : {rejection}}
@@ -63,7 +64,7 @@ async function fixture(t, {connection = true, guardRoutes = false, rejection, gr
     const text = await response.text();
     return {status: response.status, headers: response.headers, text, body: text.startsWith('{') ? JSON.parse(text) : text};
   };
-  return Object.assign(request, {port: server.address().port, holdNextRoute(path) {
+  return Object.assign(request, {provided, port: server.address().port, holdNextRoute(path) {
     const gate = {path, arrived: Promise.withResolvers(), resume: Promise.withResolvers(), done: Promise.withResolvers()};
     routeGate = gate;
     return {arrived: gate.arrived.promise, resume: gate.resume.resolve, done: gate.done.promise};
@@ -230,6 +231,26 @@ test('capabilities advertise implemented families independently of service avail
   const wrongMethod = await request('/dsh-go/v1/capabilities', {method: 'POST'});
   assert.equal(wrongMethod.status, 405);
   assert.equal(wrongMethod.body.error.code, 'method-not-allowed');
+});
+
+test('root release disables companion services, capabilities and routes', async t => {
+  const previous = process.env.DSH_ROOT_NO_COMPANION;
+  process.env.DSH_ROOT_NO_COMPANION = '1';
+  t.after(() => {
+    if (previous === undefined) delete process.env.DSH_ROOT_NO_COMPANION;
+    else process.env.DSH_ROOT_NO_COMPANION = previous;
+  });
+  const request = await fixture(t);
+  const response = await request('/dsh-go/v1/capabilities');
+  assert.equal(response.status, 200);
+  assert.equal(response.body.capabilities.includes('companion'), false);
+  assert.equal(response.body.capabilities.includes('companion-prompt-context'), false);
+  assert.equal(response.body.capabilities.includes('companion-recall'), false);
+  assert.equal(response.body.capabilities.includes('companion-signals'), false);
+  assert.equal(response.body.capabilities.includes('speech'), true);
+  assert.equal(request.provided.has('dshGoCompanionContext'), false);
+  assert.equal(request.provided.has('dshGoCompanionRecall'), false);
+  assert.equal((await request('/dsh-go/v1/companion/tasks')).status, 404);
 });
 
 test('capabilities HEAD returns GET metadata without a response body', async t => {

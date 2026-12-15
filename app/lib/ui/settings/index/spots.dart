@@ -874,6 +874,18 @@ abstract final class Spots {
     keywords: (l) => l.searchKwAccent,
     ohosKeywords: (l) => l.harmonyKwAccent,
   );
+  static final uiFont = SettingSpot(
+    'ui-font',
+    page: SettingsPageId.appearance,
+    title: (l) => l.hubSettingsUiFont,
+    link: 'ui-font',
+  );
+  static final monoFont = SettingSpot(
+    'mono-font',
+    page: SettingsPageId.appearance,
+    title: (l) => l.hubSettingsMonoFont,
+    link: 'mono-font',
+  );
   static final tileStyle = SettingSpot(
     'tile-style',
     page: SettingsPageId.appearance,
@@ -1374,6 +1386,8 @@ final _rows = <SettingSpot>[
   Spots.webSearchKey,
   Spots.darkMode,
   Spots.accent,
+  Spots.uiFont,
+  Spots.monoFont,
   Spots.tileStyle,
   Spots.appIcon,
   Spots.iconShortcut,

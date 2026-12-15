@@ -153,8 +153,17 @@ flutter:
           weight: 500
         - asset: assets/fonts/JetBrainsMono-Bold.ttf
           weight: 700
+    # Taken from Phanthy Pocket (994fb1cc89f68a3718cb95f3fd70f0d126286b58).
+    # Both are SIL OFL 1.1; the exact notices travel under assets/fonts/licenses/.
+    - family: NotoSansSC
+      fonts:
+        - asset: assets/fonts/NotoSansSC-VF.ttf
+    - family: MapleMonoNF
+      fonts:
+        - asset: assets/fonts/MapleMono-NF-CN-Regular.ttf
 
   assets:
+    - assets/fonts/licenses/
     - assets/licenses/AGPL-3.0.txt
     - assets/licenses/streaming-asr-model-APACHE-2.0.txt
     # Full upstream WebRTC Android release notices, shown by LicenseRegistry.

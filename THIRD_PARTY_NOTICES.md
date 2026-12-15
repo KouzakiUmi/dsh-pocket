@@ -332,6 +332,30 @@ Libraries.dev metal-fx, translated to Flutter GLSL.
 | 用途 | 代码字体，随 App 分发，也注入网页版 |
 | 文件 | `app/assets/fonts/JetBrainsMono-*.ttf` |
 
+### Noto Sans SC（SIL OFL 1.1）
+
+| 项 | 内容 |
+|---|---|
+| 项目 | Noto Sans SC（与思源黑体同源），https://github.com/notofonts/noto-cjk |
+| 版权人 | © 2014-2021 Adobe (http://www.adobe.com/)，带 Reserved Font Name `Source` |
+| 许可 | SIL Open Font License 1.1，原文见 `app/assets/fonts/licenses/NotoSansSC-VF.txt` |
+| 用途 | 可选界面字体，随 App 分发 |
+| 文件 | `app/assets/fonts/NotoSansSC-VF.ttf`，SHA256 `763146584cf0710223441356b4395e279021b0806c196614377a7a0174ae074a` |
+
+- 来源：从 [Phanthy Pocket](https://github.com/KouzakiUmi/Phanthy-Pocket) 提交 `994fb1cc89f68a3718cb95f3fd70f0d126286b58` 的 `mobile/fonts/NotoSansSC-VF.ttf` 原样复制；只取字体与许可，不包含其代码。
+
+### Maple Mono NF CN（SIL OFL 1.1）
+
+| 项 | 内容 |
+|---|---|
+| 项目 | Maple Mono NF CN，https://github.com/subframe7536/maple-font |
+| 版权人 | Copyright 2022 The Maple Mono Project Authors |
+| 许可 | SIL Open Font License 1.1，原文见 `app/assets/fonts/licenses/MapleMono-NF-CN-Regular.txt` |
+| 用途 | 可选代码与终端字体，随 App 分发 |
+| 文件 | `app/assets/fonts/MapleMono-NF-CN-Regular.ttf`，SHA256 `bb8e8e8c263896f42555107202f1847f7a42c340a3e532df9c4d585c9794411c` |
+
+- 来源：同一 Phanthy Pocket 提交的 `mobile/fonts/MapleMono-NF-CN-Regular.ttf` 原样复制；只取字体与许可，不包含其代码。
+
 ### Noto Serif SC（SIL OFL 1.1）
 
 | 项 | 内容 |

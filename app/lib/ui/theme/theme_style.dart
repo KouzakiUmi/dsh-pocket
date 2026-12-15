@@ -255,16 +255,19 @@ class DshThemeStyle extends ThemeExtension<DshThemeStyle> {
     final codeScale = typography.codeScale;
     final base = scale && codeScale != 1.0 ? input.copyWith(fontSize: (input.fontSize ?? 13.0) * codeScale) : input;
     final role = typography.codeFont;
-    if (role == 'JetBrainsMono') return base;
+    if (role == 'JetBrainsMono') {
+      return base.copyWith(
+        fontFamily: AppType.monoFamily,
+        fontFeatures: AppType.monoFeatures,
+        fontFamilyFallback: AppType.monoFallback,
+      );
+    }
     if (role == 'monospace' || role == 'mono') {
       return base.copyWith(fontFamily: 'monospace', fontFamilyFallback: AppType.monoFallback);
     }
     final customFamily = loadedFonts[role];
     if (customFamily != null) {
-      return base.copyWith(
-        fontFamily: customFamily,
-        fontFamilyFallback: const [AppType.monoFamily, ...AppType.monoFallback],
-      );
+      return base.copyWith(fontFamily: customFamily, fontFamilyFallback: [AppType.monoFamily, ...AppType.monoFallback]);
     }
     return base;
   }

@@ -5,6 +5,8 @@
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
+import '../../state/settings_state.dart';
+
 /// 字体规范:**系统无衬线负责一切文字,等宽只给代码**。
 ///
 /// ## 为什么不打包中文字体、也不用衬线标题
@@ -35,12 +37,27 @@ import 'package:flutter/material.dart';
 /// `MaterialApp` 里声明 `supportedLocales: [Locale('zh', 'CN'), ...]` 并接入
 /// `GlobalMaterialLocalizations`,否则在非中文系统语言下会取到日文字形。
 abstract final class AppType {
+  static UiFontChoice _uiFont = UiFontChoice.system;
+  static MonoFontChoice _monoFont = MonoFontChoice.jetBrains;
+
+  /// Called once per app build, before any ThemeData is resolved.
+  static void configureFonts(UiFontChoice ui, MonoFontChoice mono) {
+    _uiFont = ui;
+    _monoFont = mono;
+  }
+
   /// 无衬线族。`null` = 系统默认(Android:Roboto + 系统中文字体)。
-  /// 将来若打包拉丁 UI 字体,只改这一处。
-  static const String? sansFamily = null;
+  static String? get sansFamily => switch (_uiFont) {
+    UiFontChoice.system => null,
+    UiFontChoice.sourceHan => 'NotoSansSC',
+  };
 
   /// 打包的等宽族名(pubspec `fonts:` 里的 family)。
-  static const monoFamily = 'JetBrainsMono';
+  static String get monoFamily => switch (_monoFont) {
+    MonoFontChoice.jetBrains => 'JetBrainsMono',
+    MonoFontChoice.maple => 'MapleMonoNF',
+    MonoFontChoice.system => 'monospace',
+  };
 
   /// Source operators remain separate glyphs (<=, !=, ->), not programming
   /// ligatures. This changes shaping only, never the text copied or selected.

@@ -149,7 +149,10 @@ ThemeData _build(
     AppType.tracked(AppType.textTheme),
     glyphLocale,
   ).apply(bodyColor: scheme.onSurface, displayColor: scheme.onSurface);
-  final textTheme = applyThemePackTypography(baseTextTheme, themePack, loadedFonts);
+  final packedTextTheme = applyThemePackTypography(baseTextTheme, themePack, loadedFonts);
+  final textTheme = AppType.sansFamily == null
+      ? packedTextTheme
+      : packedTextTheme.apply(fontFamily: AppType.sansFamily);
   final themeStyle = buildDshThemeStyle(themePack, scheme.brightness, loadedFonts);
   final rSm = themePack == null ? AppShape.sm : themeStyle.scaleRadius(AppShape.sm);
   final rMd = themePack == null ? AppShape.md : themeStyle.scaleRadius(AppShape.md);

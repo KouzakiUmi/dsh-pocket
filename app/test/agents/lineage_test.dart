@@ -24,6 +24,7 @@ import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_app/ui/theme/theme.dart' show GlassSurface;
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -106,6 +107,11 @@ void main() {
       expect(find.text('运行中'), findsOneWidget);
       expect(find.text('出错'), findsOneWidget);
       expect(find.text('派活记录'), findsOneWidget);
+      expect(find.text('模型：deepseek-official / deepseek-v4-pro'), findsOneWidget);
+      expect(find.text('模型：openai / gpt-5.2-codex'), findsOneWidget);
+      expect(find.bySemanticsLabel('审查改动，已完成 · 模型：deepseek-official / deepseek-v4-pro'), findsOneWidget);
+      final longRoute = tester.widget<Text>(find.text('模型：deepseek-official / deepseek-v4-pro'));
+      expect(longRoute.maxLines, isNull);
       // The running child's time ticks from its open turn.
       expect(find.textContaining('47 秒'), findsOneWidget);
       // The nested child sits one indent further in.
@@ -116,6 +122,35 @@ void main() {
         find.descendant(of: find.widgetWithText(SubagentRow, '对照官方文档'), matching: find.byType(AgentAvatar)),
       );
       expect(nested.left - top.left, closeTo(SubagentRow.indent, 0.01));
+    });
+
+    testWidgets('a long model route wraps without truncation on a narrow indented row', (tester) async {
+      usePhoneView(tester);
+      const provider = 'very-long-provider-name-that-forces-the-route-to-wrap';
+      const model = 'very-long-model-name-that-must-stay-readable';
+      final node = SubagentNode(
+        id: 'long-route',
+        parentId: parentId,
+        label: '长路由',
+        mode: SubagentMode.continuable,
+        state: AgentRunState.completed,
+        model: const ModelSelection(provider: provider, model: model),
+      );
+      await tester.pumpWidget(
+        testApp(
+          Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(width: 260, child: SubagentRow(node: node, depth: 2)),
+            ),
+          ),
+        ),
+      );
+      await pumpFrames(tester, 4);
+      final route = find.text('模型：$provider / $model');
+      expect(tester.widget<Text>(route).maxLines, isNull);
+      expect(tester.renderObject<RenderParagraph>(route).didExceedMaxLines, isFalse);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('a row opens that conversation, routed through its parent', (tester) async {
@@ -170,6 +205,8 @@ void main() {
       await pumpFrames(tester, 8);
       expect(find.byType(LineageSheet), findsOneWidget);
       expect(find.text('3 个子代理'), findsOneWidget);
+      expect(find.text('模型：deepseek-official / deepseek-v4-pro'), findsOneWidget);
+      expect(find.text('模型：openai / gpt-5.2-codex'), findsOneWidget);
       await tester.tap(find.widgetWithText(SubagentRow, '审查改动'));
       await pumpFrames(tester, 8);
       expect(find.byType(LineageSheet), findsNothing);

@@ -1,6 +1,6 @@
 id=dsh-pocket-guardian
 name=DSH Pocket Root 看护
-version=1.9.2-release11
-versionCode=2026121511
+version=1.9.2-release12
+versionCode=2026121512
 author=KouzakiUmi
 description=DSH Pocket 可选引擎看护、空鉴权锁回收、后台 Bash 任务限额和重启后临时目录清理。支持 KernelSU UAPI 5 至 7。

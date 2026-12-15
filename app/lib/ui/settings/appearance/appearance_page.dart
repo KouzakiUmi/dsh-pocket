@@ -25,6 +25,7 @@ import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../settings_widgets.dart';
 import 'app_icon_picker.dart';
+import 'font_picker.dart';
 import 'hue_slider.dart';
 import 'icon_shortcut_sheet.dart';
 import 'launch_screen_section.dart';
@@ -103,6 +104,7 @@ class AppearancePage extends ConsumerWidget {
             if (wallpaper != null) _WallpaperRow(wallpaper: wallpaper, on: appearance.source == AccentSource.wallpaper),
           ],
         ),
+        SettingsSection(title: l10n.hubSettingsFonts, children: const [FontPickers()]),
         SettingsSection(
           title: l10n.pluginsFeatureIcons,
           children: [SpotAnchor(spot: Spots.tileStyle, child: const TileStylePicker())],
@@ -168,6 +170,7 @@ class ThemeModePicker extends ConsumerWidget {
       (ThemeMode.system, l10n.commonFollowSystem),
     ];
     final mode = ref.watch(uiThemeModeProvider);
+    ref.watch(settingsProvider.select((s) => (s.uiFont, s.monoFont)));
     final (light, dark) = _themesFor(ref.watch(accentProvider), ref.watch(activeThemePackProvider));
     // The ring sits outside each preview, in [_ModeTile.room]: the padding
     // and gap leave room for it, so previews land 16 from the card and 12
@@ -216,7 +219,7 @@ class ThemeModePicker extends ConsumerWidget {
 
 /// Light and dark themes of [accent] and optional [pack], built once per pair.
 (ThemeData, ThemeData) _themesFor(AppAccent accent, [ThemePack? pack]) {
-  final key = (accent, pack);
+  final key = (accent, pack, AppType.sansFamily, AppType.monoFamily);
   final hit = _themeCache[key];
   if (hit != null) return hit;
   if (_themeCache.length > 6) _themeCache.clear();
@@ -226,7 +229,7 @@ class ThemeModePicker extends ConsumerWidget {
   );
 }
 
-final _themeCache = <(AppAccent, ThemePack?), (ThemeData, ThemeData)>{};
+final _themeCache = <(AppAccent, ThemePack?, String?, String), (ThemeData, ThemeData)>{};
 
 class _ModeTile extends StatelessWidget {
   const _ModeTile({

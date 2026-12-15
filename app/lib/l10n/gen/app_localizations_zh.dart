@@ -12185,6 +12185,27 @@ class L10nZh extends L10n {
   String get hubThemeLightDark => '明暗';
 
   @override
+  String get hubSettingsFonts => '字体';
+
+  @override
+  String get hubSettingsUiFont => '界面字体';
+
+  @override
+  String get hubSettingsMonoFont => '代码与终端字体';
+
+  @override
+  String get hubSettingsFontSourceHan => '思源黑体 · Noto Sans SC';
+
+  @override
+  String get hubSettingsFontMaple => 'Maple Mono NF CN';
+
+  @override
+  String get hubSettingsFontJetBrains => 'JetBrains Mono';
+
+  @override
+  String get hubSettingsFontSystemMono => '系统等宽';
+
+  @override
   String get hubPermissionPhone => '手机';
 
   @override

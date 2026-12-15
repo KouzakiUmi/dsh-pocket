@@ -141,11 +141,11 @@ class ShareCard extends StatelessWidget {
   /// Line height of the body text.
   static double leadingFor(ShareTemplate template) => template == ShareTemplate.paper ? 1.8 : 1.65;
 
-  static final _themes = <(ShareTemplate, AppAccent), ThemeData>{};
+  static final _themes = <(ShareTemplate, AppAccent, String?, String), ThemeData>{};
 
   /// The theme [template] is drawn in, in [accent]'s colours.
   static ThemeData themeFor(ShareTemplate template, {AppAccent accent = AppAccent.mist}) {
-    final key = (template, accent);
+    final key = (template, accent, AppType.sansFamily, AppType.monoFamily);
     final hit = _themes.remove(key);
     if (hit != null) return _themes[key] = hit;
     if (_themes.length >= 12) _themes.remove(_themes.keys.first);

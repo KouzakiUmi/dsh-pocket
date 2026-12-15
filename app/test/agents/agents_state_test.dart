@@ -30,6 +30,11 @@ void main() {
       expect(nodes[2].mode, SubagentMode.oneShot);
       expect(nodes.first.title, 'Review the login fix');
       expect(nodes.first.timing!.total, const Duration(seconds: 83));
+      expect(nodes.first.model?.provider, 'deepseek-official');
+      expect(nodes.first.model?.model, 'deepseek-v4-pro');
+      expect(nodes[1].model?.provider, 'openai');
+      expect(nodes[1].model?.model, 'gpt-5.2-codex');
+      expect(nodes[2].model, isNull);
       expect(nodes.first.children.single.label, '对照官方文档');
       expect(nodes.first.children.single.parentId, reviewerId);
       expect(nodes.first.flattened.length, 2);

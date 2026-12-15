@@ -15,6 +15,7 @@ import 'package:dsh_app/ui/settings/appearance/appearance_page.dart';
 import 'package:dsh_app/ui/settings/appearance/tile_style_picker.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -183,6 +184,34 @@ void main() {
     await tester.tap(find.bySemanticsLabel('跟随系统'));
     await tester.pumpAndSettle();
     expect(container.read(settingsProvider).themeMode, ThemeMode.system);
+  });
+
+  testWidgets('font choices update the app theme and persist', (tester) async {
+    final container = await _pumpApp(tester);
+    await tester.tap(find.text('界面字体'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, '思源黑体 · Noto Sans SC'));
+    await tester.pumpAndSettle();
+    expect(container.read(settingsProvider).uiFont, UiFontChoice.sourceHan);
+    expect(_scheme(tester).brightness, Brightness.light);
+    expect(Theme.of(tester.element(find.byType(AppearancePage))).textTheme.bodyLarge?.fontFamily, 'NotoSansSC');
+
+    await tester.tap(find.text('界面字体'));
+    await tester.pumpAndSettle();
+    final systemLabel = find.descendant(of: find.widgetWithText(ListTile, '跟随系统'), matching: find.text('跟随系统'));
+    expect(tester.renderObject<RenderParagraph>(systemLabel).text.style?.fontFamily, isNot('NotoSansSC'));
+    Navigator.of(tester.element(systemLabel)).pop();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('代码与终端字体'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'Maple Mono NF CN'));
+    await tester.pumpAndSettle();
+    expect(container.read(settingsProvider).monoFont, MonoFontChoice.maple);
+    expect(AppType.mono().fontFamily, 'MapleMonoNF');
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('ui_font'), 'sourceHan');
+    expect(prefs.getString('mono_font'), 'maple');
   });
 
   testWidgets('a screen reader can pick the mode and the colour (#157)', (tester) async {

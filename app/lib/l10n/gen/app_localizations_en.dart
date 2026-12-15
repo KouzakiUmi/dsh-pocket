@@ -12844,6 +12844,27 @@ class L10nEn extends L10n {
   String get hubThemeLightDark => 'Light and dark';
 
   @override
+  String get hubSettingsFonts => 'Fonts';
+
+  @override
+  String get hubSettingsUiFont => 'Interface font';
+
+  @override
+  String get hubSettingsMonoFont => 'Code & terminal font';
+
+  @override
+  String get hubSettingsFontSourceHan => 'Source Han Sans · Noto Sans SC';
+
+  @override
+  String get hubSettingsFontMaple => 'Maple Mono NF CN';
+
+  @override
+  String get hubSettingsFontJetBrains => 'JetBrains Mono';
+
+  @override
+  String get hubSettingsFontSystemMono => 'System monospace';
+
+  @override
   String get hubPermissionPhone => 'Phone';
 
   @override

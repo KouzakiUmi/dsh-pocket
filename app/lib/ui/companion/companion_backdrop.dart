@@ -14,6 +14,7 @@ import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import '../theme/palette.dart';
 import '../theme/surfaces.dart';
+import '../theme/typography.dart';
 
 /// Resolves [CompanionAppearance.accent] into a concrete [AppAccent] in the UI
 /// layer so `lib/companion/` stays decoupled from `lib/ui/`.
@@ -32,7 +33,8 @@ extension CompanionAppearanceAccentX on CompanionAppearance {
 
 /// Cached companion themes keyed by visual parameters so 30fps reply streaming
 /// never forces ThemeData churn down the subtree.
-final _roomThemes = <(AppAccent, Brightness, bool, bool, CompanionBackdropKind, CompanionScenePreset), ThemeData>{};
+final _roomThemes =
+    <(AppAccent, Brightness, bool, bool, CompanionBackdropKind, CompanionScenePreset, String?, String), ThemeData>{};
 
 /// Builds the [ThemeData] for 伙伴小屋 according to [appearance], the host app's
 /// [appAccent], [blur], and [fluid] settings, and the device's [platformBrightness].
@@ -45,7 +47,16 @@ ThemeData companionRoomTheme({
 }) {
   final accent = appearance.resolveAccent(appAccent);
   final brightness = appearance.resolveBrightness(platformBrightness);
-  final key = (accent, brightness, blur, fluid, appearance.backdrop, appearance.scene);
+  final key = (
+    accent,
+    brightness,
+    blur,
+    fluid,
+    appearance.backdrop,
+    appearance.scene,
+    AppType.sansFamily,
+    AppType.monoFamily,
+  );
   if (_roomThemes.length > 16) _roomThemes.clear();
   return _roomThemes.putIfAbsent(key, () {
     final base = brightness == Brightness.dark
@@ -327,106 +338,110 @@ _ScenePalette _paletteFor({
   }
   if (appearance.backdrop == CompanionBackdropKind.scene) {
     return switch (appearance.scene) {
-      CompanionScenePreset.aurora => dark
-          ? const _ScenePalette(
-              top: Color(0xFF0D1729),
-              mid: Color(0xFF0E1D2F),
-              bottom: Color(0xFF090F1A),
-              glowA: Color(0x5239B5A8),
-              glowB: Color(0x456C78E8),
-              glowC: Color(0x2856D6C4),
-              mote: Color(0x36CCFBF1),
-              centerA: Alignment(-0.52, -0.78),
-              centerB: Alignment(0.72, 0.28),
-              centerC: Alignment(0.15, -0.45),
-            )
-          : const _ScenePalette(
-              top: Color(0xFFEAF3F8),
-              mid: Color(0xFFE7F0F5),
-              bottom: Color(0xFFE2EBF4),
-              glowA: Color(0x557AD4C9),
-              glowB: Color(0x489BA8F2),
-              glowC: Color(0x30AEEAE1),
-              mote: Color(0x36FFFFFF),
-              centerA: Alignment(-0.52, -0.78),
-              centerB: Alignment(0.72, 0.28),
-              centerC: Alignment(0.15, -0.45),
-            ),
-      CompanionScenePreset.sunset => dark
-          ? const _ScenePalette(
-              top: Color(0xFF231826),
-              mid: Color(0xFF1A141D),
-              bottom: Color(0xFF100D14),
-              glowA: Color(0x58E58F6B),
-              glowB: Color(0x40A46C9B),
-              glowC: Color(0x30F2B986),
-              mote: Color(0x34FFE2C8),
-              centerA: Alignment(0.45, -0.76),
-              centerB: Alignment(-0.70, 0.56),
-              centerC: Alignment(-0.10, -0.25),
-            )
-          : const _ScenePalette(
-              top: Color(0xFFFAF1EA),
-              mid: Color(0xFFF6ECE8),
-              bottom: Color(0xFFF0E7EB),
-              glowA: Color(0x5CF2B892),
-              glowB: Color(0x46D7A6C4),
-              glowC: Color(0x38F8D7B0),
-              mote: Color(0x40FFFFFF),
-              centerA: Alignment(0.45, -0.76),
-              centerB: Alignment(-0.70, 0.56),
-              centerC: Alignment(-0.10, -0.25),
-            ),
-      CompanionScenePreset.forest => dark
-          ? const _ScenePalette(
-              top: Color(0xFF101F1C),
-              mid: Color(0xFF0D1818),
-              bottom: Color(0xFF081011),
-              glowA: Color(0x4A58A68F),
-              glowB: Color(0x366D9AC2),
-              glowC: Color(0x289AD1B8),
-              mote: Color(0x32D6F5E8),
-              centerA: Alignment(-0.32, -0.82),
-              centerB: Alignment(0.76, 0.50),
-              centerC: Alignment(0.28, -0.24),
-            )
-          : const _ScenePalette(
-              top: Color(0xFFEDF5F1),
-              mid: Color(0xFFEAF2EF),
-              bottom: Color(0xFFE4ECEB),
-              glowA: Color(0x5293CDB9),
-              glowB: Color(0x409EC1DB),
-              glowC: Color(0x30BCE6D5),
-              mote: Color(0x42FFFFFF),
-              centerA: Alignment(-0.32, -0.82),
-              centerB: Alignment(0.76, 0.50),
-              centerC: Alignment(0.28, -0.24),
-            ),
-      CompanionScenePreset.sakura => dark
-          ? const _ScenePalette(
-              top: Color(0xFF1F1727),
-              mid: Color(0xFF161321),
-              bottom: Color(0xFF0E0D17),
-              glowA: Color(0x52E699B8),
-              glowB: Color(0x428A88DC),
-              glowC: Color(0x2CF6C4D8),
-              mote: Color(0x38FFE0EE),
-              centerA: Alignment(0.58, -0.74),
-              centerB: Alignment(-0.66, 0.52),
-              centerC: Alignment(-0.08, -0.30),
-            )
-          : const _ScenePalette(
-              top: Color(0xFFFAF0F4),
-              mid: Color(0xFFF5EEF6),
-              bottom: Color(0xFFEEEAF4),
-              glowA: Color(0x5CF2B8CF),
-              glowB: Color(0x44B5B3EA),
-              glowC: Color(0x36FAD6E4),
-              mote: Color(0x46FFFFFF),
-              centerA: Alignment(0.58, -0.74),
-              centerB: Alignment(-0.66, 0.52),
-              centerC: Alignment(-0.08, -0.30),
-            ),
+      CompanionScenePreset.aurora =>
+        dark
+            ? const _ScenePalette(
+                top: Color(0xFF0D1729),
+                mid: Color(0xFF0E1D2F),
+                bottom: Color(0xFF090F1A),
+                glowA: Color(0x5239B5A8),
+                glowB: Color(0x456C78E8),
+                glowC: Color(0x2856D6C4),
+                mote: Color(0x36CCFBF1),
+                centerA: Alignment(-0.52, -0.78),
+                centerB: Alignment(0.72, 0.28),
+                centerC: Alignment(0.15, -0.45),
+              )
+            : const _ScenePalette(
+                top: Color(0xFFEAF3F8),
+                mid: Color(0xFFE7F0F5),
+                bottom: Color(0xFFE2EBF4),
+                glowA: Color(0x557AD4C9),
+                glowB: Color(0x489BA8F2),
+                glowC: Color(0x30AEEAE1),
+                mote: Color(0x36FFFFFF),
+                centerA: Alignment(-0.52, -0.78),
+                centerB: Alignment(0.72, 0.28),
+                centerC: Alignment(0.15, -0.45),
+              ),
+      CompanionScenePreset.sunset =>
+        dark
+            ? const _ScenePalette(
+                top: Color(0xFF231826),
+                mid: Color(0xFF1A141D),
+                bottom: Color(0xFF100D14),
+                glowA: Color(0x58E58F6B),
+                glowB: Color(0x40A46C9B),
+                glowC: Color(0x30F2B986),
+                mote: Color(0x34FFE2C8),
+                centerA: Alignment(0.45, -0.76),
+                centerB: Alignment(-0.70, 0.56),
+                centerC: Alignment(-0.10, -0.25),
+              )
+            : const _ScenePalette(
+                top: Color(0xFFFAF1EA),
+                mid: Color(0xFFF6ECE8),
+                bottom: Color(0xFFF0E7EB),
+                glowA: Color(0x5CF2B892),
+                glowB: Color(0x46D7A6C4),
+                glowC: Color(0x38F8D7B0),
+                mote: Color(0x40FFFFFF),
+                centerA: Alignment(0.45, -0.76),
+                centerB: Alignment(-0.70, 0.56),
+                centerC: Alignment(-0.10, -0.25),
+              ),
+      CompanionScenePreset.forest =>
+        dark
+            ? const _ScenePalette(
+                top: Color(0xFF101F1C),
+                mid: Color(0xFF0D1818),
+                bottom: Color(0xFF081011),
+                glowA: Color(0x4A58A68F),
+                glowB: Color(0x366D9AC2),
+                glowC: Color(0x289AD1B8),
+                mote: Color(0x32D6F5E8),
+                centerA: Alignment(-0.32, -0.82),
+                centerB: Alignment(0.76, 0.50),
+                centerC: Alignment(0.28, -0.24),
+              )
+            : const _ScenePalette(
+                top: Color(0xFFEDF5F1),
+                mid: Color(0xFFEAF2EF),
+                bottom: Color(0xFFE4ECEB),
+                glowA: Color(0x5293CDB9),
+                glowB: Color(0x409EC1DB),
+                glowC: Color(0x30BCE6D5),
+                mote: Color(0x42FFFFFF),
+                centerA: Alignment(-0.32, -0.82),
+                centerB: Alignment(0.76, 0.50),
+                centerC: Alignment(0.28, -0.24),
+              ),
+      CompanionScenePreset.sakura =>
+        dark
+            ? const _ScenePalette(
+                top: Color(0xFF1F1727),
+                mid: Color(0xFF161321),
+                bottom: Color(0xFF0E0D17),
+                glowA: Color(0x52E699B8),
+                glowB: Color(0x428A88DC),
+                glowC: Color(0x2CF6C4D8),
+                mote: Color(0x38FFE0EE),
+                centerA: Alignment(0.58, -0.74),
+                centerB: Alignment(-0.66, 0.52),
+                centerC: Alignment(-0.08, -0.30),
+              )
+            : const _ScenePalette(
+                top: Color(0xFFFAF0F4),
+                mid: Color(0xFFF5EEF6),
+                bottom: Color(0xFFEEEAF4),
+                glowA: Color(0x5CF2B8CF),
+                glowB: Color(0x44B5B3EA),
+                glowC: Color(0x36FAD6E4),
+                mote: Color(0x46FFFFFF),
+                centerA: Alignment(0.58, -0.74),
+                centerB: Alignment(-0.66, 0.52),
+                centerC: Alignment(-0.08, -0.30),
+              ),
     };
   }
 
@@ -449,12 +464,7 @@ _ScenePalette _paletteFor({
 /// Renders the customizable backdrop of 伙伴小屋 behind the Live2D stage,
 /// welcome screen, and subpages. Smoothly animates between palettes.
 class CompanionRoomBackdrop extends StatelessWidget {
-  const CompanionRoomBackdrop({
-    super.key,
-    required this.appearance,
-    this.child,
-    this.forSubpage = false,
-  });
+  const CompanionRoomBackdrop({super.key, required this.appearance, this.child, this.forSubpage = false});
 
   final CompanionAppearance appearance;
   final Widget? child;
@@ -535,9 +545,10 @@ class _BackdropImageLayer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final decodeWidth = (MediaQuery.sizeOf(context).width * MediaQuery.devicePixelRatioOf(context))
-        .round()
-        .clamp(360, 1600);
+    final decodeWidth = (MediaQuery.sizeOf(context).width * MediaQuery.devicePixelRatioOf(context)).round().clamp(
+      360,
+      1600,
+    );
     final applyBlur = blur > 0.2;
     return RepaintBoundary(
       child: Image.file(
@@ -642,7 +653,11 @@ class _AtmospherePainter extends CustomPainter {
         rect,
         Paint()
           ..shader = RadialGradient(
-            colors: [color, color.withValues(alpha: color.a * 0.35), color.withValues(alpha: 0)],
+            colors: [
+              color,
+              color.withValues(alpha: color.a * 0.35),
+              color.withValues(alpha: 0),
+            ],
             stops: const [0.0, 0.52, 1.0],
           ).createShader(bounds),
       );
@@ -699,7 +714,9 @@ class CompanionBackdropSwatch extends StatelessWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        CustomPaint(painter: _AtmospherePainter(palette: palette, dark: theme.brightness == Brightness.dark)),
+        CustomPaint(
+          painter: _AtmospherePainter(palette: palette, dark: theme.brightness == Brightness.dark),
+        ),
         if (file != null)
           _BackdropImageLayer(
             file: file,

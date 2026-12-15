@@ -93,6 +93,7 @@ Map<String, SessionSummary> sampleAgentSessions({bool withTeam = false}) {
           },
         ],
         'modelSelection': {
+          'lastUsed': {'provider': 'deepseek-official', 'model': 'deepseek-v4-pro'},
           'next': {'provider': 'deepseek-official', 'model': 'deepseek-flash'},
         },
       },
@@ -109,6 +110,9 @@ Map<String, SessionSummary> sampleAgentSessions({bool withTeam = false}) {
             'since': _ms(agentsNow.subtract(const Duration(seconds: 47))),
             'through': _ms(agentsNow.subtract(const Duration(seconds: 2))),
           },
+        },
+        'modelSelection': {
+          'next': {'provider': 'openai', 'model': 'gpt-5.2-codex'},
         },
       },
     ),

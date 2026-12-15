@@ -44,6 +44,8 @@ const _expected = <String, String>{
   'JetBrains Mono': 'Copyright 2020 The JetBrains Mono Project Authors',
   'Noto Serif SC': '© 2017-2023 Adobe (http://www.adobe.com/)',
   'Cormorant Garamond': 'Copyright 2015 The Cormorant Project Authors',
+  'Noto Sans SC': '© 2014-2021 Adobe (http://www.adobe.com/)',
+  'Maple Mono NF CN': 'Copyright 2022 The Maple Mono Project Authors',
   'jQuery': 'Copyright OpenJS Foundation and other contributors, https://openjsf.org/',
   'Lodash': 'Copyright OpenJS Foundation and other contributors <https://openjsf.org/>',
   'Zod': 'Copyright (c) 2025 Colin McDonnell',
@@ -215,7 +217,7 @@ void main() {
     expect(textOf('flutter_webrtc'), contains(_mit));
     expect(textOf('WebRTC'), allOf(contains('Neither the name of Google'), contains('Additional IP Rights Grant')));
     expect(textOf('XZ for Java'), contains('Permission to use, copy, modify, and/or distribute'));
-    for (final font in ['JetBrains Mono', 'Noto Serif SC', 'Cormorant Garamond']) {
+    for (final font in ['JetBrains Mono', 'Noto Serif SC', 'Cormorant Garamond', 'Noto Sans SC', 'Maple Mono NF CN']) {
       expect(textOf(font), contains('SIL OPEN FONT LICENSE Version 1.1'), reason: font);
     }
     expect(textOf('Unicode Character Database (15.0.0)'), File('tool/unicode-15.0-LICENSE.txt').readAsStringSync());

@@ -7,6 +7,10 @@ import '../secrets/secure_storage.dart';
 import 'provider_keys.dart';
 import 'read_list_epoch.dart';
 
+enum UiFontChoice { system, sourceHan }
+
+enum MonoFontChoice { jetBrains, maple, system }
+
 /// User settings: the DeepSeek API key (and custom-provider keys, see
 /// [ProviderKeyVault]) live in the Android Keystore-backed secure storage;
 /// plain preferences go to SharedPreferences.
@@ -14,6 +18,8 @@ class AppSettings {
   const AppSettings({
     this.apiKey = '',
     this.themeMode = ThemeMode.system,
+    this.uiFont = UiFontChoice.system,
+    this.monoFont = MonoFontChoice.jetBrains,
     this.autoStartLocal = true,
     this.autoStartLocalExplicit = true,
     this.autoApproveCommands = false,
@@ -32,6 +38,12 @@ class AppSettings {
 
   final String apiKey;
   final ThemeMode themeMode;
+
+  /// Font used by native interface text; null family means the system sans.
+  final UiFontChoice uiFont;
+
+  /// Font used by code, terminal output and other monospace text.
+  final MonoFontChoice monoFont;
 
   /// Start the local DSH automatically when the app opens.
   final bool autoStartLocal;
@@ -88,6 +100,8 @@ class AppSettings {
   AppSettings copyWith({
     String? apiKey,
     ThemeMode? themeMode,
+    UiFontChoice? uiFont,
+    MonoFontChoice? monoFont,
     bool? autoStartLocal,
     bool? autoStartLocalExplicit,
     bool? autoApproveCommands,
@@ -105,6 +119,8 @@ class AppSettings {
   }) => AppSettings(
     apiKey: apiKey ?? this.apiKey,
     themeMode: themeMode ?? this.themeMode,
+    uiFont: uiFont ?? this.uiFont,
+    monoFont: monoFont ?? this.monoFont,
     autoStartLocal: autoStartLocal ?? this.autoStartLocal,
     autoStartLocalExplicit: autoStartLocalExplicit ?? this.autoStartLocalExplicit,
     autoApproveCommands: autoApproveCommands ?? this.autoApproveCommands,
@@ -134,6 +150,8 @@ abstract final class ChatTextSize {
 class SettingsController extends Notifier<AppSettings> {
   static const _apiKeyKey = 'deepseek_api_key';
   static const _themeKey = 'theme_mode';
+  static const _uiFontKey = 'ui_font';
+  static const _monoFontKey = 'mono_font';
   static const _autoStartKey = 'auto_start_local';
   static const _autoApproveKey = 'auto_approve_commands';
   static const _automaticDiagnosticsKey = 'automatic_diagnostics';
@@ -199,12 +217,16 @@ class SettingsController extends Notifier<AppSettings> {
     final prefs = results[1] as SharedPreferences?;
     final explicitAutoStart = prefs?.containsKey(_autoStartKey) ?? false;
     final scale = prefs?.get(_chatTextScaleKey);
+    final uiFont = prefs?.get(_uiFontKey);
+    final monoFont = prefs?.get(_monoFontKey);
     state = AppSettings(
       apiKey: creds.apiKey,
       themeMode: ThemeMode.values.firstWhere(
         (m) => m.name == prefs?.getString(_themeKey),
         orElse: () => ThemeMode.system,
       ),
+      uiFont: UiFontChoice.values.firstWhere((f) => f.name == uiFont, orElse: () => UiFontChoice.system),
+      monoFont: MonoFontChoice.values.firstWhere((f) => f.name == monoFont, orElse: () => MonoFontChoice.jetBrains),
       autoStartLocal: prefs?.getBool(_autoStartKey) ?? ref.read(performanceDefaultsProvider).autoStartLocal,
       autoStartLocalExplicit: explicitAutoStart,
       autoApproveCommands: prefs?.getBool(_autoApproveKey) ?? false,
@@ -262,6 +284,18 @@ class SettingsController extends Notifier<AppSettings> {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_themeKey, mode.name);
     state = state.copyWith(themeMode: mode);
+  }
+
+  Future<void> setUiFont(UiFontChoice font) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_uiFontKey, font.name);
+    state = state.copyWith(uiFont: font);
+  }
+
+  Future<void> setMonoFont(MonoFontChoice font) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_monoFontKey, font.name);
+    state = state.copyWith(monoFont: font);
   }
 
   Future<void> setAutoApproveCommands(bool value) async {

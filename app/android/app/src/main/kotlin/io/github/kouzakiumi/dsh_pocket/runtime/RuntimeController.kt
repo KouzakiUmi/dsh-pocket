@@ -840,8 +840,10 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         val phone = PhoneControl.get(app).prepareLaunch(installer.rootfs, safe) { log(it, "system") }
         val searchOverlay = !safe && SessionSearchGuest.writeFiles(installer.rootfs)
         if (!safe && !searchOverlay) log("[dsh-app] message search overlay not written; searching matches titles only", "system")
-        val authOverlay = !safe && AppAuthGuest.writeFiles(app, installer.rootfs)
-        if (!safe && !authOverlay) log("[dsh-app] subscription sign-in overlay not written; ChatGPT / Claude sign-in is unavailable", "system")
+        // Root release keeps the shared chat stack only; no ChatGPT/Codex auth bridge.
+        val allowAuthOverlay = !safe && !io.github.kouzakiumi.dsh_pocket.BuildConfig.ROOT_RELEASE
+        val authOverlay = allowAuthOverlay && AppAuthGuest.writeFiles(app, installer.rootfs)
+        if (allowAuthOverlay && !authOverlay) log("[dsh-app] subscription sign-in overlay not written; ChatGPT / Claude sign-in is unavailable", "system")
         val speechOverlay = !safe && SpeechGuest.writeFiles(installer.rootfs)
         if (!safe && !speechOverlay) log("[dsh-app] voice input overlay not written; the voice model keeps DSH's defaults", "system")
         if (pendingPhoneStorage && !storage) log("[dsh-app] phone storage requested but permission not granted", "system")
@@ -868,7 +870,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
             try { SiwcStoreBridge.start(app) } catch (_: Exception) { null }
         } else null
         if (launchStore != null) env[SiwcStoreBridge.ENV] = launchStore.endpoint
-        else if (authOverlay) log("[dsh-app] OpenAI SIWC secure storage not mounted", "system")
+        else if (enableSiwc && authOverlay) log("[dsh-app] OpenAI SIWC secure storage not mounted", "system")
         return PreparedLaunch(env, storage, phone, searchOverlay, authOverlay, speechOverlay, launchStore)
     }
 

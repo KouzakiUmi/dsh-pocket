@@ -50,6 +50,9 @@ const CAPABILITIES = [
   "plugin-config", "session-deletion", "companion", "companion-prompt-context", "companion-recall", "companion-signals",
   "speech", "exec-hosts",
 ];
+const COMPANION_CAPABILITIES = new Set([
+  "companion", "companion-prompt-context", "companion-recall", "companion-signals",
+]);
 const ORIGINAL = Symbol.for("cordis.original");
 const GUARDED = Symbol.for("dsh-go.guarded");
 const DEFAULT_OPEN_ROUTES = ["exact /connect", "exact /oauth/callback"];
@@ -316,6 +319,10 @@ function packageList(ctx, graph) {
 
 export function apply(ctx, config) {
   const options = isObject(config) ? config : {};
+  const companionEnabled = process.env.DSH_ROOT_NO_COMPANION !== "1";
+  const capabilities = companionEnabled
+    ? CAPABILITIES
+    : CAPABILITIES.filter((name) => !COMPANION_CAPABILITIES.has(name));
   const persist = options.persist !== false;
   const open = [...DEFAULT_OPEN_ROUTES, ...(Array.isArray(options.openRoutes) ? options.openRoutes.filter((r) => typeof r === "string") : [])];
   let occupancy;
@@ -343,54 +350,63 @@ export function apply(ctx, config) {
   ctx.effect(() => () => native.dispose(), "dsh-go-bridge: native core");
   ctx.provide("dshGo", native.service);
   let companionRecall;
-  const phoneOwnership = mountCompanionPhoneOwnership(ctx);
-  const companionPrompt = createCompanionPromptContext({
-    phoneOwnership,
-    isCurrent: agent => ctx.get('agents')?.get(agent.id) === agent &&
-      ctx.get('agentPresets')?.presetForSession(agent.session) === FULL_PRESET,
-    allowMemory: agent => companionRecall?.allowsQueryContext(agent) === true,
-  });
-  ctx.provide('dshGoCompanionContext', companionPrompt);
-  ctx.effect(() => () => companionPrompt.clear(), 'dsh-go-bridge: companion prompt context');
-  const companionScreenLines = createCompanionScreenLines({ ctx });
-  ctx.provide('dshGoCompanionScreenLines', companionScreenLines);
-  ctx.effect(() => () => companionScreenLines.dispose(), 'dsh-go-bridge: companion screen lines');
-  const isCompanion = agent => ctx.get('agentPresets')?.presetForSession(agent.session) === FULL_PRESET;
-  ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
-    if (isCompanion(agent)) companionPrompt.claim(agent, message, turn);
-  });
-  ctx.on('agent/inbox/discarded', ({ agent, message }) => companionPrompt.discard(agent, message));
+  let companionPrompt;
+  let companionSignals;
+  let companionStore;
+  if (companionEnabled) {
+    const phoneOwnership = mountCompanionPhoneOwnership(ctx);
+    companionPrompt = createCompanionPromptContext({
+      phoneOwnership,
+      isCurrent: agent => ctx.get('agents')?.get(agent.id) === agent &&
+        ctx.get('agentPresets')?.presetForSession(agent.session) === FULL_PRESET,
+      allowMemory: agent => companionRecall?.allowsQueryContext(agent) === true,
+    });
+    ctx.provide('dshGoCompanionContext', companionPrompt);
+    ctx.effect(() => () => companionPrompt.clear(), 'dsh-go-bridge: companion prompt context');
+    const companionScreenLines = createCompanionScreenLines({ ctx });
+    ctx.provide('dshGoCompanionScreenLines', companionScreenLines);
+    ctx.effect(() => () => companionScreenLines.dispose(), 'dsh-go-bridge: companion screen lines');
+    const isCompanion = agent => ctx.get('agentPresets')?.presetForSession(agent.session) === FULL_PRESET;
+    ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
+      if (isCompanion(agent)) companionPrompt.claim(agent, message, turn);
+    });
+    ctx.on('agent/inbox/discarded', ({ agent, message }) => companionPrompt.discard(agent, message));
+  }
   const usage = createUsage();
   ctx.on('session/event', (session, event) => {
     usage.observe(event);
-    if (event.type === 'user/message') companionPrompt.commit(session, event.data, event.time);
-    if (event.type === 'turn/end') companionPrompt.end(session);
+    if (companionEnabled) {
+      if (event.type === 'user/message') companionPrompt.commit(session, event.data, event.time);
+      if (event.type === 'turn/end') companionPrompt.end(session);
+    }
   });
-  ctx.on('agent/disposed', ({ agent }) => companionPrompt.retire(agent));
-  const companionSignals = createCompanionSignals(ctx);
-  ctx.effect(() => () => companionSignals.dispose(), "dsh-go-bridge: companion signals");
-  // HTTP writes and engine admission share exactly one store/coordinator per
-  // bridge generation. Missing or incompatible engine modules keep recall off.
-  const companionStore = createCompanionStore();
-  const companionContexts = createRecallContexts();
-  let recallDisposed = false;
-  const loadRecallAdapter = () => {
-    if (recallDisposed) return undefined;
-    return import("./companion/recall-engine.js")
-      .then((module) => recallDisposed ? undefined : module.createRecallEngineAdapter(ctx, { contexts: companionContexts }))
-      .then((adapter) => {
-        if (!recallDisposed && adapter) ctx.provide("dshGoCompanionRecallEngine", adapter);
-        return recallDisposed ? undefined : adapter;
-      }).catch(() => undefined);
-  };
-  companionRecall = createRecallCoordinator({ store: companionStore, adapter: loadRecallAdapter, promptContext: companionPrompt });
-  companionRecall.registerContext = companionContexts.registerContext;
-  ctx.provide("dshGoCompanionRecall", companionRecall);
-  ctx.effect(() => () => {
-    recallDisposed = true;
-    companionRecall.dispose();
-    companionContexts.dispose();
-  }, "dsh-go-bridge: companion recall");
+  if (companionEnabled) {
+    ctx.on('agent/disposed', ({ agent }) => companionPrompt.retire(agent));
+    companionSignals = createCompanionSignals(ctx);
+    ctx.effect(() => () => companionSignals.dispose(), "dsh-go-bridge: companion signals");
+    // HTTP writes and engine admission share exactly one store/coordinator per
+    // bridge generation. Missing or incompatible engine modules keep recall off.
+    companionStore = createCompanionStore();
+    const companionContexts = createRecallContexts();
+    let recallDisposed = false;
+    const loadRecallAdapter = () => {
+      if (recallDisposed) return undefined;
+      return import("./companion/recall-engine.js")
+        .then((module) => recallDisposed ? undefined : module.createRecallEngineAdapter(ctx, { contexts: companionContexts }))
+        .then((adapter) => {
+          if (!recallDisposed && adapter) ctx.provide("dshGoCompanionRecallEngine", adapter);
+          return recallDisposed ? undefined : adapter;
+        }).catch(() => undefined);
+    };
+    companionRecall = createRecallCoordinator({ store: companionStore, adapter: loadRecallAdapter, promptContext: companionPrompt });
+    companionRecall.registerContext = companionContexts.registerContext;
+    ctx.provide("dshGoCompanionRecall", companionRecall);
+    ctx.effect(() => () => {
+      recallDisposed = true;
+      companionRecall.dispose();
+      companionContexts.dispose();
+    }, "dsh-go-bridge: companion recall");
+  }
   ctx.on("internal/plugin", () => native.markDirty());
   let pluginConfig;
   ctx.on("internal/status", (fiber) => { native.markDirty(); pluginConfig?.statusChanged(fiber); });
@@ -404,16 +420,18 @@ export function apply(ctx, config) {
       .then(({ activateCompanionTasks }) => activeTaskCtx === targetCtx ? activateCompanionTasks(targetCtx) : undefined)
       .catch(() => {});
   };
-  ctx.inject(["storageDomain", "fs", "agents", "sessions", "sessionPersistence"], (taskCtx) => {
-    activeTaskCtx = taskCtx;
-    taskMount = undefined;
-    taskCtx.effect(() => () => {
-      if (activeTaskCtx === taskCtx) { activeTaskCtx = undefined; taskMount = undefined; }
-    }, "dsh-go-bridge: companion tasks gate");
-    if (hasPersistedCompanionTasks(taskCtx.get("storageDomain"))) {
-      void ensureCompanionTasks();
-    }
-  });
+  if (companionEnabled) {
+    ctx.inject(["storageDomain", "fs", "agents", "sessions", "sessionPersistence"], (taskCtx) => {
+      activeTaskCtx = taskCtx;
+      taskMount = undefined;
+      taskCtx.effect(() => () => {
+        if (activeTaskCtx === taskCtx) { activeTaskCtx = undefined; taskMount = undefined; }
+      }, "dsh-go-bridge: companion tasks gate");
+      if (hasPersistedCompanionTasks(taskCtx.get("storageDomain"))) {
+        void ensureCompanionTasks();
+      }
+    });
+  }
 
   ctx.inject(["webServer"], (webCtx) => {
     webCtx.effect(() => webCtx.webServer.tapIndex(injectPromiseWithResolvers),
@@ -576,7 +594,7 @@ export function apply(ctx, config) {
       if (path === SPEECH_ROOT || path === `${SPEECH_ROOT}/tts` || path === `${SPEECH_ROOT}/asr`) {
         if (await (await getSpeechRoutes()).handle(req, res, path)) return;
       }
-      if (path === COMPANION_ROOT || path.startsWith(`${COMPANION_ROOT}/`)) {
+      if (companionEnabled && (path === COMPANION_ROOT || path.startsWith(`${COMPANION_ROOT}/`))) {
         if (path === COMPANION_TASKS_ROOT || path.startsWith(`${COMPANION_TASKS_ROOT}/`)) {
           await ensureCompanionTasks();
         }
@@ -585,7 +603,7 @@ export function apply(ctx, config) {
       if (path.startsWith(`${PREFIX}/v1/`) && await nativeRoutes.handle(req, res, path, url)) return;
       if (path === `${PREFIX}/v1/capabilities`) {
         if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: { code: "method-not-allowed", message: "method not allowed" } });
-        return send(res, 200, { v: 1, bridge: VERSION, capabilities: CAPABILITIES });
+        return send(res, 200, { v: 1, bridge: VERSION, capabilities });
       }
       if (path === `${PREFIX}/v1/inventory`) {
         if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, { error: { code: "method-not-allowed", message: "method not allowed" } });

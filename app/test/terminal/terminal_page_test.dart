@@ -10,7 +10,9 @@ import 'dart:async';
 
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/runtime_capabilities_state.dart';
+import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/state/terminal_state.dart';
+import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_app/ui/terminal/terminal_keys.dart';
 import 'package:dsh_app/ui/terminal/terminal_page.dart';
 import 'package:flutter/material.dart';
@@ -30,6 +32,7 @@ Finder _key(TerminalExtraKey key) => find.byKey(ValueKey('terminal-key-${key.nam
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+  tearDown(() => AppType.configureFonts(UiFontChoice.system, MonoFontChoice.jetBrains));
 
   testWidgets('agent roster, input takeover, and local release on external close', (tester) async {
     final agent = {
@@ -419,6 +422,23 @@ void main() {
     await b.up();
     await tester.pump(const Duration(milliseconds: 500));
     expect(container.read(terminalFontSizeProvider), closeTo(TerminalFontSize.fallback * 140 / 80, 0.5));
+  });
+
+  testWidgets('a live terminal adopts a newly selected code font', (tester) async {
+    final backend = FakeTerminalBackend(terminals: [infoJson('a')]);
+    await pumpTerminalPage(tester, backend);
+    final container = ProviderScope.containerOf(tester.element(find.byType(TerminalPage)));
+    expect(tester.widget<TerminalView>(find.byType(TerminalView)).textStyle.fontFamily, 'JetBrainsMono');
+
+    await container.read(settingsProvider.notifier).setMonoFont(MonoFontChoice.maple);
+    AppType.configureFonts(UiFontChoice.system, MonoFontChoice.maple);
+    await settleTerminal(tester);
+    expect(tester.widget<TerminalView>(find.byType(TerminalView)).textStyle.fontFamily, 'MapleMonoNF');
+
+    await container.read(settingsProvider.notifier).setMonoFont(MonoFontChoice.system);
+    AppType.configureFonts(UiFontChoice.system, MonoFontChoice.system);
+    await settleTerminal(tester);
+    expect(tester.widget<TerminalView>(find.byType(TerminalView)).textStyle.fontFamily, 'monospace');
   });
 
   testWidgets('the PTY follows the screen once it settles', (tester) async {

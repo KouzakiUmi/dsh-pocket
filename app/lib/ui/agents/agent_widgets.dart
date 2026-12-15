@@ -104,11 +104,13 @@ class _LetterAvatar extends StatelessWidget {
   }
 }
 
-/// 一行的副标题:模式 · 用时 · 下级。运行中的用时每秒走。
+/// 一行的副标题:模式 · 用时 · 下级,以及子代理实际使用的 provider/model。
+/// 运行中的用时每秒走。
 class _NodeSubtitle extends StatelessWidget {
-  const _NodeSubtitle({required this.node});
+  const _NodeSubtitle({required this.node, this.current = false});
 
   final SubagentNode node;
+  final bool current;
 
   @override
   Widget build(BuildContext context) {
@@ -119,17 +121,33 @@ class _NodeSubtitle extends StatelessWidget {
       if (elapsed != null && elapsed > Duration.zero) formatSpan(elapsed),
       if (node.children.isNotEmpty) l10n.botsChildCount(node.children.length),
     ].join(' · ');
-    Widget text(String value) =>
-        Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: style == null ? null : AppType.tabular(style));
+    Widget text(String value, {int? maxLines = 1}) => Text(
+      value,
+      maxLines: maxLines,
+      overflow: maxLines == null ? TextOverflow.clip : TextOverflow.ellipsis,
+      style: style == null ? null : AppType.tabular(style),
+    );
     final timing = node.timing;
     final since = timing?.activeSince;
-    if (node.running && since != null) {
-      return LiveElapsed(
-        since: since,
-        builder: (context, elapsed) => text(line(timing!.settled + (elapsed ?? Duration.zero))),
-      );
-    }
-    return text(line(timing?.total));
+    final Widget primary = current
+        ? text(l10n.botsCurrentChat)
+        : node.running && since != null
+        ? LiveElapsed(
+            since: since,
+            builder: (context, elapsed) => text(line(timing!.settled + (elapsed ?? Duration.zero))),
+          )
+        : text(line(timing?.total));
+    final model = node.model;
+    if (model == null) return primary;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        primary,
+        const SizedBox(height: 2),
+        text(l10n.viewModelLabel('${model.provider} / ${model.model}'), maxLines: null),
+      ],
+    );
   }
 }
 
@@ -145,6 +163,8 @@ class AgentRow extends StatelessWidget {
     required this.stateLabel,
     this.badge,
     this.depth = 0,
+    this.subtitleMaxLines = 1,
+    this.semanticsDetails,
     this.onTap,
   });
 
@@ -160,6 +180,12 @@ class AgentRow extends StatelessWidget {
 
   /// Tree level: each one indents by [indent].
   final int depth;
+
+  /// Lines the subtitle may take. Null lets a child wrap without a cap.
+  final int? subtitleMaxLines;
+
+  /// Extra spoken context, such as the subagent's provider/model route.
+  final String? semanticsDetails;
   final VoidCallback? onTap;
 
   /// Indent per level: the avatar column of the level above.
@@ -182,7 +208,7 @@ class AgentRow extends StatelessWidget {
     );
     return Semantics(
       button: onTap != null,
-      label: l10n.botsAgentSemantics(title, stateLabel),
+      label: [l10n.botsAgentSemantics(title, stateLabel), ?semanticsDetails].join(' · '),
       excludeSemantics: true,
       child: InkWell(
         onTap: onTap,
@@ -214,7 +240,7 @@ class AgentRow extends StatelessWidget {
                         titleText,
                       const SizedBox(height: 2),
                       DefaultTextStyle.merge(
-                        maxLines: 1,
+                        maxLines: subtitleMaxLines,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
                         child: subtitle,
@@ -254,13 +280,16 @@ class SubagentRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final tappable = node.openable && !current && onOpen != null;
+    final model = node.model;
     return AgentRow(
       name: node.label,
       title: node.label,
-      subtitle: current ? Text(l10n.botsCurrentChat) : _NodeSubtitle(node: node),
+      subtitle: _NodeSubtitle(node: node, current: current),
       tone: agentTone(node.state),
       stateLabel: node.state.label,
       depth: depth,
+      subtitleMaxLines: null,
+      semanticsDetails: model == null ? null : l10n.viewModelLabel('${model.provider} / ${model.model}'),
       onTap: tappable ? () => onOpen!(node) : null,
     );
   }

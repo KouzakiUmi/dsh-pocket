@@ -60,6 +60,7 @@ class SubagentNode {
     required this.state,
     this.title,
     this.timing,
+    this.model,
     this.createdAt,
     this.children = const [],
   });
@@ -75,6 +76,10 @@ class SubagentNode {
   /// The child's own session title, when it differs from [label].
   final String? title;
   final SubagentTiming? timing;
+
+  /// The route used by the latest recorded request, or the next selection
+  /// before the child has made its first request.
+  final ModelSelection? model;
   final DateTime? createdAt;
   final List<SubagentNode> children;
 
@@ -163,6 +168,7 @@ List<SubagentNode> _buildLineage(
         state: mode == SubagentMode.external ? AgentRunState.idle : _stateOf(summary),
         title: title == null || title.isEmpty || title == label ? null : title,
         timing: summary?.projections.subagentTiming,
+        model: summary?.projections.lastUsedModel ?? summary?.projections.nextModel,
         createdAt: entry.createdAt,
         children: _buildLineage(entry.id, sessions, childrenByParent, depth + 1, visited),
       ),

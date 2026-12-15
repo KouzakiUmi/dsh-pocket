@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'personal_build.dart';
+
 import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show mapEquals;
@@ -25,6 +26,7 @@ import 'state/appearance_state.dart';
 import 'state/locale_state.dart';
 import 'state/notify_state.dart' show notifyChannelProvider;
 import 'state/pocket_git_account.dart' show pocketGitBridgeProvider;
+import 'state/settings_state.dart' show MonoFontChoice, UiFontChoice, settingsProvider;
 import 'state/star_prompt.dart' show starPromptGateProvider, starPromptProvider;
 import 'state/talk_days_state.dart' show talkDaysProvider;
 import 'state/tile_style_state.dart';
@@ -59,6 +61,8 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
   bool? _instantPages;
   bool? _fluid;
   ThemePack? _themePack;
+  UiFontChoice _uiFont = UiFontChoice.system;
+  MonoFontChoice _monoFont = MonoFontChoice.jetBrains;
   Map<String, String> _loadedFonts = const {};
   ThemeData? _light;
   ThemeData? _dark;
@@ -142,6 +146,8 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
     bool instantPages,
     bool fluid,
     ThemePack? themePack,
+    UiFontChoice uiFont,
+    MonoFontChoice monoFont,
     Map<String, String> loadedFonts, {
     required bool needDark,
   }) {
@@ -152,6 +158,8 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
         instantPages != _instantPages ||
         fluid != _fluid ||
         themePack != _themePack ||
+        uiFont != _uiFont ||
+        monoFont != _monoFont ||
         !mapEquals(loadedFonts, _loadedFonts);
     if (changed) {
       _accent = accent;
@@ -160,6 +168,8 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
       _instantPages = instantPages;
       _fluid = fluid;
       _themePack = themePack;
+      _uiFont = uiFont;
+      _monoFont = monoFont;
       _loadedFonts = loadedFonts;
       _light = null;
       _dark = null;
@@ -247,6 +257,9 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
     // 刷新率设置改动时告诉原生;setMode 对同一个值不做任何事。
     unawaited(RefreshRateService.instance.setMode(ref.watch(performancePrefsProvider.select((p) => p.refreshRate))));
     final themeMode = ref.watch(uiThemeModeProvider.select((s) => s.value));
+    final uiFont = ref.watch(settingsProvider.select((s) => s.uiFont));
+    final monoFont = ref.watch(settingsProvider.select((s) => s.monoFont));
+    AppType.configureFonts(uiFont, monoFont);
     final appearance = ref.watch(appearanceProvider);
     final waiting =
         !appearance.loaded ||
@@ -280,6 +293,8 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
       reduced,
       fluid,
       ref.watch(activeThemePackProvider),
+      uiFont,
+      monoFont,
       ref.watch(activeThemeFontsProvider),
       needDark: needDark,
     );

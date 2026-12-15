@@ -22590,6 +22590,48 @@ abstract class L10n {
   /// **'明暗'**
   String get hubThemeLightDark;
 
+  /// No description provided for @hubSettingsFonts.
+  ///
+  /// In zh, this message translates to:
+  /// **'字体'**
+  String get hubSettingsFonts;
+
+  /// No description provided for @hubSettingsUiFont.
+  ///
+  /// In zh, this message translates to:
+  /// **'界面字体'**
+  String get hubSettingsUiFont;
+
+  /// No description provided for @hubSettingsMonoFont.
+  ///
+  /// In zh, this message translates to:
+  /// **'代码与终端字体'**
+  String get hubSettingsMonoFont;
+
+  /// No description provided for @hubSettingsFontSourceHan.
+  ///
+  /// In zh, this message translates to:
+  /// **'思源黑体 · Noto Sans SC'**
+  String get hubSettingsFontSourceHan;
+
+  /// No description provided for @hubSettingsFontMaple.
+  ///
+  /// In zh, this message translates to:
+  /// **'Maple Mono NF CN'**
+  String get hubSettingsFontMaple;
+
+  /// No description provided for @hubSettingsFontJetBrains.
+  ///
+  /// In zh, this message translates to:
+  /// **'JetBrains Mono'**
+  String get hubSettingsFontJetBrains;
+
+  /// No description provided for @hubSettingsFontSystemMono.
+  ///
+  /// In zh, this message translates to:
+  /// **'系统等宽'**
+  String get hubSettingsFontSystemMono;
+
   /// No description provided for @hubPermissionPhone.
   ///
   /// In zh, this message translates to:
