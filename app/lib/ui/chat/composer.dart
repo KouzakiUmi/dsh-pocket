@@ -38,7 +38,7 @@ const _lineHeight = 1.45;
 /// 圆角 28 = 键半径 20 + 8,圆键与胶囊两端同心;文字在 40 高里居中。
 /// 多行时键贴底,底边和侧边仍是 8。
 ///
-/// 语音([voice]):空输入框按住说、松手停;有草稿时麦克风移到发送键旁。
+/// 语音([voice]):可选空输入框按住说、松手停;有草稿时麦克风移到发送键旁。
 /// 听写时 ＋ 换成 ✕(取消)、发送键换成主色的停止键,中间文字处显示
 /// 识别结果,停止键左边是音量条。
 class Composer extends StatefulWidget {
@@ -65,6 +65,7 @@ class Composer extends StatefulWidget {
     this.hasAttachments = false,
     this.onSendOptions,
     this.voice,
+    this.holdToTalk = true,
     this.onKeyEvent,
     this.placeholder,
     this.waiting = false,
@@ -123,6 +124,9 @@ class Composer extends StatefulWidget {
 
   /// 语音输入;null 或不可用时没有麦克风。
   final VoiceInputController? voice;
+
+  /// 关闭时长按空输入框可粘贴，不影响点按麦克风。
+  final bool holdToTalk;
 
   /// Hardware keys in the text field first go here (the `@` picker's
   /// arrows / Enter / Esc).
@@ -580,7 +584,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
                 phase == VoicePhase.transcribing ||
                 phase == VoicePhase.starting;
             // Keep the same recognizer until release, even after partial text arrives.
-            final holdTarget = voice?.holding == true || (_draftEmpty.value && micAvailable && !keyBusy);
+            final holdTarget = voice?.holding == true || (widget.holdToTalk && _draftEmpty.value && micAvailable && !keyBusy);
 
             final leadingKey = leading == null
                 ? null

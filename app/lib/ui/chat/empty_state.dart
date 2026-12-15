@@ -303,7 +303,7 @@ class ChatEmptyState extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               // The pet stands on the composer below: one mascot a screen,
-              // so the still whale tail fades while the pet is drawn. Its
+              // so the still portrait fades while the pet is drawn. Its
               // room stays, so nothing moves when the pet comes and goes.
               if (emptySpec.heroStyle != ThemeHeroStyle.hidden)
                 enter(
@@ -429,14 +429,7 @@ class ChatEmptyState extends StatelessWidget {
     TextStyle glyphStyle(double size, Color color) =>
         theme.textTheme.displaySmall!.copyWith(fontSize: size * scale, height: 1.1, color: color);
     return switch (emptySpec.heroStyle) {
-      ThemeHeroStyle.whale => WhaleTail(
-        still: true,
-        height: (compact ? 30 : 40) * scale,
-        // Under a pack the tail takes the pack's colour; lifted on dark, where 0.4 sinks into the page.
-        color: themeStyle.pack == null
-            ? whaleColorFor(theme.brightness).withValues(alpha: 0.4)
-            : scheme.primary.withValues(alpha: theme.brightness == Brightness.dark ? 0.6 : 0.45),
-      ),
+      ThemeHeroStyle.whale => WhaleTail(still: true, height: (compact ? 30 : 40) * scale, color: Colors.white),
       ThemeHeroStyle.glyph when glyph != null => Text(glyph, style: glyphStyle(compact ? 32 : 40, scheme.primary)),
       ThemeHeroStyle.seal when glyph != null => Transform.rotate(
         angle: -4 * math.pi / 180,

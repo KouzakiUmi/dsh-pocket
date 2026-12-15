@@ -139,7 +139,7 @@ class SyncHarness {
         // The header watches the conversation's background jobs. Held unanswered, like
         // the 'hold' follow: these tests close links on purpose, and a reply could
         // land on a closed socket.
-        if (endpoint == 'job/list') return;
+        if (endpoint == 'job/list' || endpoint == 'remoteAccess/follow') return;
         if (endpoint == 'session/control') {
           socket.item(id, {'type': 'baseline', 'value': {'projections': <String, Object?>{}}});
           return;

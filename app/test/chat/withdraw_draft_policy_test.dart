@@ -7,6 +7,7 @@ import 'package:dsh_app/state/composer_quote.dart';
 import 'package:dsh_app/state/draft_store.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
+import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -81,8 +82,8 @@ void main() {
         if (scenario == 'visible edited origin') {
           expect(shown, 'new origin draft');
           expect(quotes['S'], 'new origin quote');
-          // Existing behavior may return attachments independently of text.
-          expect(find.text('queued-file.txt'), findsWidgets);
+          expect(drafts['S']!.attachments, isEmpty);
+          expect(tester.widget<Composer>(find.byType(Composer)).hasAttachments, isFalse);
         } else {
           expect(shown, scenario == 'typed target' ? 'target draft' : isEmpty);
           expect(drafts['T']?.attachments ?? const [], isEmpty);

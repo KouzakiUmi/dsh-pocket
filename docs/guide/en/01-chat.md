@@ -15,7 +15,7 @@ For a longer draft, hold `+` until it turns into `↑`, then release to edit in 
 
 ## Choose a model
 
-On a phone, tap into the composer, then tap the model under it. On a tablet or wider screen, tap the model capsule at the top right. Either way opens **Choose model**. Tap a model to switch right away; if it supports levels, pick one under **Thinking effort**. Typing `/model` in the composer opens it too. **Manage models** at the bottom goes straight to the models page in Settings; to add and manage models, see [Models and providers](02-models.md).
+On a phone, once a new chat is connected, tap the model at the top right before you start typing. In an existing chat, tap into the composer, then tap the model under it. On a tablet or wider screen, tap the model at the top right. Tap a model in the list to switch right away; if it supports levels, pick one under **Thinking effort**. Typing `/model` in the composer also opens the list. **Manage models** at the bottom goes straight to the models page in Settings; to add and manage models, see [Models and providers](02-models.md).
 
 ## Images, files and voice
 
@@ -26,7 +26,7 @@ Tap the plus button next to the composer and choose **Photos**, **Take photo** o
 
 Tap an image to view it full screen: pinch to zoom up to 8x, or double-tap to zoom to 2.5x and double-tap again to fit. Swipe left or right through images in the same attachment group, reply or tool output; tool image reads also preview inline in the chat stream, with thumbnail strips on folded tool groups and turn summaries. Workspace and web images in a reply form separate groups; while zoomed in, dragging pans instead of swiping. Save and the long-press menu apply to the current picture.
 
-When the composer is empty, press and hold it to speak. Lift your finger to stop recording. The transcript goes into the composer without being sent. If there’s already text, a long press still selects it.
+In a new chat, press and hold the empty composer to paste text, or tap the microphone to speak. In an existing chat, you can also hold the empty composer to speak and release to stop recording. The transcript goes into the composer without being sent. If there’s already text, a long press still selects it.
 
 To dictate hands-free, tap the microphone, then tap Stop when you’re done. With a draft, the microphone sits beside Send and the transcript is inserted at the cursor. Cancel to restore the draft.
 

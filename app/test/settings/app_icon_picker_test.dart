@@ -66,7 +66,10 @@ Future<void> _pump(
     goldenApp(
       home: _page(),
       brightness: brightness,
-      overrides: [launcherIconChannelProvider.overrideWithValue(launcher), operatingSystemProvider.overrideWithValue(os)],
+      overrides: [
+        launcherIconChannelProvider.overrideWithValue(launcher),
+        operatingSystemProvider.overrideWithValue(os),
+      ],
     ),
   );
   await tester.pumpAndSettle();
@@ -302,8 +305,8 @@ void main() {
         final frame = await (await ui.instantiateImageCodec(bytes)).getNextFrame();
         return (await frame.image.toByteData())!;
       });
-      // Inside the body (108 grid (53.5, 70)), at 4 px per unit.
-      final at = (280 * 432 + 214) * 4;
+      // Inside Umi's scarf, below the transparent gap at the chin.
+      final at = (314 * 432 + 216) * 4;
       final pixel = [for (var i = 0; i < 4; i++) rgba!.getUint8(at + i)];
       final mono = AppIconArt.of(AppIcon.ink).mono!;
       expect(pixel[3], 255);
@@ -317,5 +320,14 @@ void main() {
     'app_icon_picker',
     _page,
     overrides: () => [launcherIconChannelProvider.overrideWithValue(_FakeLauncher(current: AppIcon.night))],
+    before: (tester) async {
+      final icons = find.descendant(of: find.byType(AppIconPreview), matching: find.byType(Image));
+      expect(icons, findsNWidgets(4));
+      await tester.runAsync(() async {
+        final context = tester.element(icons.first);
+        await Future.wait([for (final icon in tester.widgetList<Image>(icons)) precacheImage(icon.image, context)]);
+      });
+      await tester.pump();
+    },
   );
 }

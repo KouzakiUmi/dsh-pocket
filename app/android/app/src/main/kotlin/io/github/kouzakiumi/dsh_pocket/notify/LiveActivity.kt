@@ -294,8 +294,10 @@ object LiveActivity {
         val nm = nm(ctx)
         ensureChannel(ctx, nm)
         val color = ThemeAccent.notificationColor(ctx)
-        // Phone control shows the app DSH works in; otherwise the pet doing what the activity says.
-        val picture = c.iconApp?.let { app -> phoneIcon?.takeIf { it.first == app }?.second } ?: c.packId?.let { portraitOf(ctx, it, c.mood) }
+        // Never replace the controlled app's identity with a mascot.
+        val target = c.iconApp?.let { app -> phoneIcon?.takeIf { it.first == app }?.second }
+        val picture = target ?: c.packId?.let { portraitOf(ctx, it, c.mood) }
+        val island = target?.let(Icon::createWithBitmap) ?: WorkMark.portrait(ctx, c)
         val mark = WorkMark.icon(ctx, c)
         val builder = Notification.Builder(ctx, CHANNEL)
             .setSmallIcon(mark)
@@ -312,7 +314,7 @@ object LiveActivity {
             .addExtras(Bundle().apply { putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true) })
         val since = c.sinceMs
         if (since != null && !c.ending) builder.setWhen(since).setShowWhen(true).setUsesChronometer(true) else builder.setShowWhen(false)
-        picture?.let(builder::setLargeIcon)
+        if (picture != null) builder.setLargeIcon(picture) else builder.setLargeIcon(island)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
             builder.setStyle(
                 if (c.busy) {
@@ -343,8 +345,7 @@ object LiveActivity {
             )
             builder.addAction(Notification.Action.Builder(null, AppStrings.get(ctx, R.string.service_stop_phone), stop).build())
         }
-        val icon = picture?.let(Icon::createWithBitmap) ?: Icon.createWithResource(ctx, R.mipmap.ic_launcher)
-        XiaomiFocus.apply(ctx, builder, c, if (c.kind == LiveContent.Kind.PHONE) icon else mark)
+        XiaomiFocus.apply(ctx, builder, c, island)
         nm.notify(ID, builder.build())
     }
 
@@ -374,7 +375,7 @@ object LiveActivity {
         )
     }
 
-    /** The pet doing what the activity says, in the shade and in HyperOS's island. */
+    /** The user's chosen pet still takes precedence in the notification shade. */
     private fun portraitOf(ctx: Context, pack: String, mood: String): Bitmap? {
         val key = "$pack/$mood"
         if (key == portraitKey) return portrait

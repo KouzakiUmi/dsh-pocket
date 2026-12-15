@@ -437,6 +437,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
 
   /// Picked in the ＋ menu, not sent yet.
   List<DraftAttachment> _drafts = const [];
+  Object? _attachmentPick;
 
   /// Only this creation may own the composer's busy state.
   Object? _creating;
@@ -989,14 +990,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
             mode == SendMode.now &&
             current.openApproval == null) {
       ok = await chat.answer(request, [QuestionAnswer(request.questions.single.id, custom: text)]);
+      // An answer belongs to the open question, not a new session/prompt.
+      if (!ok && _sameHost(client)) _giveBack(sessionId, typed, drafts);
     } else {
       ok = await _sendVersionPrompt(chat, sessionId, text, client, attachments: drafts, mode: mode);
+      if (!ok && _sameHost(client) && !_giveBack(sessionId, typed, drafts, quote: quote)) {
+        ref.read(chatProvider(sessionId).notifier).keepFailedDraft(text, drafts);
+      }
       // A generation request, counted on top of its turn.
       if (ok && generate != null && mounted) ref.read(usageStatsProvider.notifier).count(UsageCount.gen);
     }
     // The send sound once it has really gone: not for a slash command, an @ pick, or a failed send.
     if (ok) Feel.cue(Cue.send);
-    if (!ok && _sameHost(client)) _giveBack(sessionId, typed, drafts, quote: quote);
   }
 
   // A failed send belongs to the Host that accepted it. The controller may
@@ -1011,27 +1016,27 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   /// it, over a reconnect too (#1416); never into a replacement Host.
   bool _sameHost(DshClient client) => mounted && identical(ref.read(activeConnectionProvider).value?.client, client);
 
-  /// 没发出去:把字、附件和引用还给那个对话(用户还没开始打新的才还)。
-  void _giveBack(String sessionId, String text, List<DraftAttachment> attachments, {String? quote}) {
-    final quotes = ref.read(composerQuoteProvider.notifier);
-    if (quote != null && ref.read(composerQuoteProvider)[sessionId] == null) {
-      quotes.set(sessionId, quote);
-    }
-    if (_draftKey != sessionId) {
-      // Moved on to another conversation: back into its own draft.
-      if (ref.read(draftStoreProvider).drafts[sessionId] == null) {
-        _draftStore.save(sessionId, text, attachments);
+  /// Restore one whole message or nothing. A new draft can be just a quote,
+  /// a photo, or a recording/picker which hasn't produced its first result yet.
+  bool _giveBack(String sessionId, String text, List<DraftAttachment> attachments, {String? quote}) {
+    final visible = _draftKey == sessionId;
+    if (ref.read(composerQuoteProvider)[sessionId] != null) return false;
+    if (visible) {
+      if (_input.text.isNotEmpty || _drafts.isNotEmpty || _voice.active || identical(_attachmentPick, _draftScope)) {
+        return false;
       }
-      return;
+    } else if (ref.read(draftStoreProvider).drafts[sessionId] != null) {
+      return false;
     }
-    if (_drafts.isEmpty) setState(() => _drafts = attachments);
-    if (_input.text.isEmpty) {
-      _input.value = TextEditingValue(
-        text: text,
-        selection: TextSelection.collapsed(offset: text.length),
-      );
+    if (quote != null) ref.read(composerQuoteProvider.notifier).set(sessionId, quote);
+    if (!visible) {
+      _draftStore.save(sessionId, text, attachments);
+      return true;
     }
+    setState(() => _drafts = attachments);
+    _input.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
     _saveDraft();
+    return true;
   }
 
   Future<bool> _sendVersionPrompt(
@@ -1096,7 +1101,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       if (ok || !_sameHost(client)) return;
     }
     final (:quote, :body) = splitQuote(text);
-    _giveBack(sessionId, quote == null ? text : body, images, quote: quote);
+    if (!_giveBack(sessionId, quote == null ? text : body, images, quote: quote)) {
+      ref.read(chatProvider(sessionId).notifier).keepFailedDraft(text, images);
+    }
   }
 
   /// 「引用」 on a reply of [sessionId]: the passage above its composer.
@@ -1274,10 +1281,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
 
   /// Restore a prompt the Host could not put back to its original composer.
   void _giveBackLost(String sessionId, List<PendingPrompt> lost) {
-    final prompt = lost.firstOrNull;
-    if (prompt == null) return;
-    final (:quote, :body) = splitQuote(prompt.text);
-    _giveBack(sessionId, quote == null ? prompt.text : body, prompt.attachments, quote: quote);
+    for (final prompt in lost) {
+      final (:quote, :body) = splitQuote(prompt.text);
+      if (!_giveBack(sessionId, quote == null ? prompt.text : body, prompt.attachments, quote: quote)) {
+        ref.read(chatProvider(sessionId).notifier).keepFailedDraft(prompt.text, prompt.attachments);
+      }
+    }
   }
 
   /// "撤回" on a queued message: out of the inbox and back into the composer
@@ -1296,28 +1305,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         client.mux.lastReadyGenerationNumber != readyNumber) {
       return;
     }
-    if (_draftKey != sessionId) {
-      // The queue removal succeeded, but its text still belongs to that chat.
-      // Preserve an existing draft as a whole, including its quote.
-      if (ref.read(draftStoreProvider).drafts[sessionId] == null) {
-        _giveBackLost(sessionId, [prompt]);
-      }
-      return;
-    }
-    var restored = false;
-    if (_input.text.trim().isEmpty && prompt.text.isNotEmpty) {
-      final (:quote, :body) = splitQuote(prompt.text);
-      if (quote != null && ref.read(composerQuoteProvider)[sessionId] == null) {
-        ref.read(composerQuoteProvider.notifier).set(sessionId, quote);
-      }
-      _input.text = quote == null ? prompt.text : body;
-      restored = true;
-    }
-    if (_drafts.isEmpty && prompt.attachments.isNotEmpty) {
-      setState(() => _drafts = prompt.attachments);
-      _saveDraft();
-      restored = true;
-    }
+    final (:quote, :body) = splitQuote(prompt.text);
+    final restored = _giveBack(sessionId, quote == null ? prompt.text : body, prompt.attachments, quote: quote);
+    if (_draftKey != sessionId) return;
     if (restored) _focus.requestFocus();
     showBriefNotice(context, restored ? appL10n.chatWithdrawnEditable : appL10n.chatWithdrawn);
   }
@@ -1345,6 +1335,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final hostChanges = ref.listenManual(activeHostProvider, (previous, next) {
       if (previous != next) hostRetired = true;
     });
+    _attachmentPick = scope;
     try {
       final choice = await showPlusPanel(
         context,
@@ -1398,6 +1389,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       if (!ownsDraft()) return;
       _addDrafts(picked.attachments, problem: picked.problem);
     } finally {
+      if (identical(_attachmentPick, scope)) _attachmentPick = null;
       hostChanges.close();
     }
   }
@@ -2787,6 +2779,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                         onSend: _send,
                                         onSendOptions: sendAllowed && (chat?.controlReady ?? true) ? _sendOptions : null,
                                         voice: sendAllowed || answerInComposer ? _voice : null,
+                                        holdToTalk: !newChat,
                                         onKeyEvent: _composerKey,
                                         onContentInserted: connected && sendAllowed ? _pasteContent : null,
                                         onStop: _stop,

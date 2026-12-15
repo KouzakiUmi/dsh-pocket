@@ -263,7 +263,7 @@ void main() {
 
     await tester.tap(find.byType(ModelChip));
     await pumpFrames(tester, 6);
-    expect(find.text('选择模型'), findsOneWidget);
+    expect(find.text('搜索模型'), findsOneWidget);
     await tester.tap(find.text('V41 Flash'));
     await pumpFrames(tester, 2);
     expect(_container(tester).read(pendingModelProvider)?.model, 'deepseek-flash');

@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dsh_app/state/attachments.dart';
+import 'package:dsh_app/state/chat_state.dart';
+import 'package:dsh_app/state/composer_quote.dart';
 import 'package:dsh_app/state/draft_store.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/voice_state.dart';
@@ -147,6 +149,80 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 500));
   });
+
+  for (final next in ['text', 'image', 'quote', 'other chat', 'empty']) {
+    testWidgets('a failed first message never mixes with the next draft: $next', (tester) async {
+      usePhoneView(tester);
+      mockClipboard(tester);
+      final photo = DraftAttachment.sniff('first.png', tinyPng);
+      final other = DraftAttachment.sniff('second.png', tinyPng);
+      final ui = ChatHarness(created: 'fresh');
+      await tester.pumpWidget(testApp(const ChatScreen(), overrides: ui.overrides));
+      await pumpFrames(tester);
+      final container = ProviderScope.containerOf(tester.element(find.byType(ChatScreen)));
+      final chat = container.read(chatProvider('fresh').notifier) as FakeChatController;
+      final result = Completer<bool>();
+      chat.sendResult = result.future;
+      final field = find.byType(TextField);
+      Future<void> attach(DraftAttachment image) async {
+        ui.picker.images = [image];
+        await tester.tap(find.byType(AttachButton));
+        await pumpFrames(tester);
+        await tester.tap(find.text('相册'));
+        await pumpFrames(tester);
+      }
+
+      await attach(photo);
+      container.read(composerQuoteProvider.notifier).set('new', 'old quote');
+      await tester.enterText(field, 'first');
+      await pumpFrames(tester);
+      await tester.tap(find.byIcon(AppIcons.send));
+      await pumpFrames(tester);
+      expect(chat.sentAttachments.single, [photo]);
+      expect(find.byType(ComposerTray), findsNothing);
+      if (next == 'text' || next == 'other chat') await tester.enterText(field, 'second');
+      if (next == 'image') await attach(other);
+      if (next == 'quote') container.read(composerQuoteProvider.notifier).set('fresh', 'new quote');
+      if (next == 'other chat') {
+        container.read(currentSessionProvider.notifier).select('other');
+        await pumpFrames(tester);
+        await tester.enterText(field, 'elsewhere');
+      }
+      result.complete(false);
+      await pumpFrames(tester);
+      if (next == 'other chat') {
+        expect(tester.widget<TextField>(field).controller!.text, 'elsewhere');
+        container.read(currentSessionProvider.notifier).select('fresh');
+        await pumpFrames(tester);
+      }
+      final draft = container.read(draftStoreProvider).drafts['fresh'];
+      final quote = container.read(composerQuoteProvider)['fresh'];
+      if (next == 'empty') {
+        expect(draft!.text, 'first');
+        expect(draft.attachments, [photo]);
+        expect(quote, 'old quote');
+        expect(container.read(chatProvider('fresh')).pending, isEmpty);
+      } else {
+        expect(draft?.attachments ?? const [], next == 'image' ? [other] : isEmpty);
+        expect(quote, next == 'quote' ? 'new quote' : null);
+        expect(tester.widget<TextField>(field).controller!.text, next == 'image' || next == 'quote' ? '' : 'second');
+        final failed = container.read(chatProvider('fresh')).pending.single;
+        expect(failed.failed, isTrue);
+        expect(failed.text, withQuote('old quote', 'first'));
+        expect(failed.attachments, [photo]);
+        expect(find.text('编辑后重发'), findsOneWidget);
+        if (next == 'text' || next == 'image') {
+          chat.sendResult = Future.value(true);
+          await tester.tap(find.byIcon(AppIcons.send));
+          await pumpFrames(tester);
+          expect(chat.sent.last, next == 'text' ? 'second' : '');
+          expect(chat.sentAttachments.last, next == 'image' ? [other] : isEmpty);
+        }
+      }
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(milliseconds: 500));
+    });
+  }
 
   testWidgets('a delayed send failure restores only its own conversation', (tester) async {
     usePhoneView(tester);

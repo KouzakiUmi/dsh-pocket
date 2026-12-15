@@ -129,6 +129,27 @@ void main() {
       }
     });
 
+    testWidgets('Umi follows the task rather than the token rate', (tester) async {
+      await pumpSheet(tester, [
+        ActivityStrip(activity: act(ActivityKind.thinking, '思考中'), speedLevel: 4),
+        const ActivityStrip(
+          activity: RunActivity(kind: ActivityKind.tool, title: '搜索', toolName: 'grep'),
+        ),
+        ActivityStrip(activity: act(ActivityKind.writing, '写回复中'), speedLevel: 1),
+      ]);
+      expect(tester.widgetList<WhaleTail>(find.byType(WhaleTail)).map((w) => w.motion), [
+        UmiMotion.think,
+        UmiMotion.search,
+        UmiMotion.work,
+      ]);
+      final atlas = WhaleSprites.cached!;
+      for (final sheet in atlas.levels.values) {
+        final last = atlas.frameRect(sheet.frames - 1);
+        expect(last.right, lessThanOrEqualTo(sheet.image.width));
+        expect(last.bottom, lessThanOrEqualTo(sheet.image.height));
+      }
+    });
+
     testWidgets('the tail paints in its own layer inside the glass', (tester) async {
       final a = act(ActivityKind.thinking, '思考中', ago: Duration.zero);
       await pumpSheet(tester, [ActivityStrip(activity: a, speedLevel: 2)]);
@@ -360,8 +381,8 @@ void main() {
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
                 WhaleTail(still: true, color: whaleColorFor(brightness), height: 56),
-                for (var level = 2; level <= 4; level++)
-                  WhaleTail(level: level, color: whaleColorFor(brightness), height: 56),
+                for (final motion in UmiMotion.values)
+                  WhaleTail(motion: motion, color: whaleColorFor(brightness), height: 56),
               ],
             ),
           ],

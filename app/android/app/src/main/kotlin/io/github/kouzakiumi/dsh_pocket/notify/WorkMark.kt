@@ -8,8 +8,24 @@ import android.graphics.Paint
 import android.graphics.drawable.Icon
 import io.github.kouzakiumi.dsh_pocket.R
 
-/** Small white task glyphs, also usable in Xiaomi's compact template. */
+/** Keep the small progress glyph legible even on systems that strip all colour. */
 internal object WorkMark {
+    /** A single local portrait per state. Never post notifications just to animate. */
+    fun portrait(ctx: Context, c: LiveContent): Icon = Icon.createWithResource(ctx, portraitRes(c))
+
+    fun portraitRes(c: LiveContent): Int = when (c.kind) {
+        LiveContent.Kind.WAITING -> R.drawable.umi_wait
+        LiveContent.Kind.DONE -> R.drawable.umi_joy
+        LiveContent.Kind.FAILED -> R.drawable.umi_sad
+        LiveContent.Kind.PHONE -> R.drawable.umi_idle
+        LiveContent.Kind.RUNNING -> when (c.phase ?: c.mood) {
+            "think", "thinking", "plan", "compact", "sweeping" -> R.drawable.umi_think
+            "read", "search", "connect", "team" -> R.drawable.umi_listen
+            "retry", "stop" -> R.drawable.umi_wait
+            else -> R.drawable.umi_work
+        }
+    }
+
     fun icon(ctx: Context, c: LiveContent): Icon {
         if (c.kind == LiveContent.Kind.PHONE) return Icon.createWithResource(ctx, R.drawable.ic_stat_dsh)
         val image = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)

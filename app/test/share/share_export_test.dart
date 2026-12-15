@@ -9,6 +9,7 @@ import 'dart:ui' as ui;
 import 'package:dsh_app/ui/share/share_card.dart';
 import 'package:dsh_app/ui/share/share_content.dart';
 import 'package:dsh_app/ui/share/share_export.dart';
+import 'package:dsh_app/ui/shell/brand_mark.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -205,13 +206,18 @@ void main() {
     final capture = captureShareCard(key).then((value) => png = value);
     await _drainUntil(tester, () => false);
     expect(png, isNull, reason: 'the picture has not come yet');
-    expect(find.byType(RawImage), findsNothing);
+    // Footer and QR artwork also use RawImage. Count only the user's photo.
+    final photos = find.byElementPredicate(
+      (e) => e.widget is RawImage && e.findAncestorWidgetOfExactType<BrandMark>() == null,
+    );
+    expect(photos, findsNothing);
 
     gate.complete();
     await _drainUntil(tester, () => png != null);
     await capture;
     expect(png, isNotNull);
-    expect(find.byType(RawImage), findsOneWidget, reason: 'drawn before the capture');
+    expect(photos, findsOneWidget, reason: 'drawn before the capture');
+    expect(tester.widget<RawImage>(photos).image, isNotNull);
   });
 
   testWidgets('a picture that never comes does not hold the export', (tester) async {

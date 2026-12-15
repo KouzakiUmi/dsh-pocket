@@ -98,6 +98,11 @@ const _inTheHap = <LicenseEntry>[
 
 /// Icons and data.
 const _iconsAndData = <LicenseEntry>[
+  LicenseEntryWithLineBreaks(
+    <String>['Umi · 呜咪'],
+    'Umi character and animation assets © KouzakiUmi. All rights reserved.\n'
+    'https://github.com/KouzakiUmi/dsh-furry-partner/blob/cdf028eb10e180503c4f75e281a40f1cbdbe4e32/ASSET_LICENSE.md',
+  ),
   LicenseEntryWithLineBreaks(<String>['Phosphor Icons'], _phosphorMit),
   LicenseEntryWithLineBreaks(<String>['Material Icons'], _materialIconsNotice + _apache2),
   LicenseEntryWithLineBreaks(<String>['discourse-emojis'], _discourseEmojisMit),

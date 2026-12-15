@@ -564,6 +564,39 @@ void main() {
   });
 
   group('unknown outcome', () {
+    test('a separate failed draft retains its identity across another send and a failed retry', () async {
+      client.promptError = const DshCarrierLostException('gone');
+      expect(await chat().send('first', attachments: [image]), isFalse);
+      final id = client.prompts.single.requestId;
+      chat().keepFailedDraft('first', [image]);
+      final saved = state().pending.single;
+      expect(saved.requestId, id);
+      expect(saved.failed, isTrue);
+      client.promptError = null;
+      expect(await chat().send('second'), isTrue);
+      expect(client.prompts.last.images, 0);
+      client.promptError = const DshCarrierLostException('again');
+      expect(await chat().retryFailed(saved, 'first'), isFalse);
+      expect(state().pending.where((p) => p.requestId == id).single.failed, isTrue);
+      client.promptError = null;
+      expect(await chat().retryFailed(saved, 'first'), isTrue);
+      expect(client.prompts.last.requestId, id);
+      expect(client.prompts.last.images, 1);
+      expect(state().pending.where((p) => p.requestId == id).single.failed, isFalse);
+    });
+
+    test('editing a separate uncertain draft is a new submission with its own attachments', () async {
+      client.promptError = const DshCarrierLostException('gone');
+      expect(await chat().send('first', attachments: [image]), isFalse);
+      chat().keepFailedDraft('first', [image]);
+      final saved = state().pending.single;
+      client.promptError = null;
+      expect(await chat().retryFailed(saved, 'edited'), isTrue);
+      expect(client.prompts.last.requestId, isNot(saved.requestId));
+      expect(state().pending.single.text, 'edited');
+      expect(state().pending.single.attachments, [image]);
+    });
+
     test('retry identity keeps an unchanged file selection across list copies', () async {
       final selected = [file];
       client.promptError = const DshCarrierLostException('gone');

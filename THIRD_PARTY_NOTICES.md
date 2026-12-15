@@ -8,6 +8,7 @@ DSH Pocket 是 [DSH Go 1.9.2](https://github.com/ccch1mneyyy/dsh-Go/tree/v1.9.2)
 - Dart / Flutter 依赖应按 `app/pubspec.lock`（以及本地包的 lock）核对直接与传递依赖；Flutter 从包根 `LICENSE` 收集许可并显示在许可证页。这里不逐包重复，发行前仍须核验实际 APK 的许可资产，不能仅凭依赖声明认定已收录。
 - 许可证全文见文末「许可证全文」。
 - 上游 DSH Go 的品牌标识和吉祥物美术不包含在其 AGPL 授权中。DSH Pocket 公开版使用独立的名称和图标。
+- 呜咪（Umi）角色、图标与动作素材取自 KouzakiUmi 的 [DSH Furry Partner](https://github.com/KouzakiUmi/dsh-furry-partner/tree/cdf028eb10e180503c4f75e281a40f1cbdbe4e32/assets/animated)，为本项目裁切、缩放并抽帧。角色与美术素材[保留全部权利](https://github.com/KouzakiUmi/dsh-furry-partner/blob/cdf028eb10e180503c4f75e281a40f1cbdbe4e32/ASSET_LICENSE.md)，不适用代码的开放许可。
 
 ## 一、复制或改写进源码的代码
 

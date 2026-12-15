@@ -12,7 +12,6 @@ import '../../../l10n/l10n.dart';
 import '../../../state/android_features.dart';
 import '../../../state/app_icon_state.dart';
 import '../../common/pressable.dart';
-import '../../shell/brand_mark.dart' show paintPocketGlyph;
 import '../../theme/theme.dart';
 import '../../common/brief_notice.dart';
 
@@ -200,14 +199,13 @@ class _RingPainter extends CustomPainter {
 /// (`res/drawable/ic_launcher[_<name>]_background.xml`, the same diagonal for
 /// all four) and its glyph.
 class AppIconArt {
-  const AppIconArt._(this.from, this.to, this.glyph, [this.mono]);
+  const AppIconArt._(this.from, this.to, [this.mono]);
 
   /// Top-left and bottom-right of the background gradient.
   final Color from;
   final Color to;
-  final AppIconGlyph glyph;
 
-  /// The flat glyph colour, for [AppIconGlyph.mono].
+  /// The flat glyph colour of the ink variant.
   final Color? mono;
 
   /// The gradient's ends in the launcher's 108 grid (ic_launcher_background.xml).
@@ -215,15 +213,12 @@ class AppIconArt {
   static const end = Offset(84, 90);
 
   static AppIconArt of(AppIcon icon) => switch (icon) {
-    AppIcon.mist => const AppIconArt._(Color(0xFF143B5C), Color(0xFF06152C), AppIconGlyph.glassDark),
-    AppIcon.night => const AppIconArt._(Color(0xFF132843), Color(0xFF020918), AppIconGlyph.glassDark),
-    AppIcon.frost => const AppIconArt._(Color(0xFFF5FFFF), Color(0xFFC9E8E8), AppIconGlyph.glassLight),
-    AppIcon.ink => const AppIconArt._(Color(0xFF292B30), Color(0xFF0D0E11), AppIconGlyph.mono, Color(0xFFF5F7FB)),
+    AppIcon.mist => const AppIconArt._(Color(0xFFA6E6FF), Color(0xFF4380EA)),
+    AppIcon.night => const AppIconArt._(Color(0xFF43558E), Color(0xFF10132F)),
+    AppIcon.frost => const AppIconArt._(Color(0xFFFFFFFF), Color(0xFFBCDEF8)),
+    AppIcon.ink => const AppIconArt._(Color(0xFF333948), Color(0xFF0D1019), Color(0xFFF5F7FB)),
   };
 }
-
-/// The brand glyph's three renderings (`assets/brand/glyph-*.svg`).
-enum AppIconGlyph { glassDark, glassLight, mono }
 
 /// [icon] as the launcher shows it: [size] square, cut to [mask] (an outline
 /// in 0…1, see [AppIconState.mask]; a rounded square when null), with a
@@ -236,10 +231,24 @@ class AppIconPreview extends StatelessWidget {
   final List<double>? mask;
 
   @override
-  Widget build(BuildContext context) => CustomPaint(
-    size: Size.square(size),
-    painter: _IconPainter(icon, mask, Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.08)),
+  Widget build(BuildContext context) => ClipPath(
+    clipper: _LauncherClip(mask),
+    child: CustomPaint(
+      painter: _IconPainter(icon, mask, Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.08)),
+      child: Image.asset('assets/pocket/umi-${icon.name}.png', width: size, height: size, excludeFromSemantics: true),
+    ),
   );
+}
+
+class _LauncherClip extends CustomClipper<Path> {
+  const _LauncherClip(this.mask);
+  final List<double>? mask;
+
+  @override
+  Path getClip(Size size) => launcherMaskPath(mask, size.width);
+
+  @override
+  bool shouldReclip(_LauncherClip oldClipper) => oldClipper.mask != mask;
 }
 
 class _IconPainter extends CustomPainter {
@@ -264,7 +273,6 @@ class _IconPainter extends CustomPainter {
         const Rect.fromLTWH(0, 0, 108, 108),
         Paint()..shader = ui.Gradient.linear(AppIconArt.start, AppIconArt.end, [art.from, art.to]),
       );
-    paintPocketGlyph(canvas, dark: art.glyph == AppIconGlyph.glassDark, tint: art.mono);
     canvas
       ..restore()
       // Half of it falls outside the clip: a 1 px line just inside the edge.

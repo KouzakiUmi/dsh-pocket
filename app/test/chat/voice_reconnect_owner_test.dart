@@ -14,6 +14,7 @@ import 'package:dsh_app/ui/chat/voice/voice_controller.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -152,6 +153,32 @@ class _Scene {
 
 void main() {
   setUpAll(loadTestFonts);
+
+  for (final focused in [false, true]) {
+    testWidgets('new conversation: long press pastes without starting voice (focused: $focused)', (tester) async {
+      final scene = await _Scene.mount(tester, session: null);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.hasStrings') return {'value': true};
+        if (call.method == 'Clipboard.getData') return {'text': 'first draft'};
+        return null;
+      });
+      final field = find.byType(TextField);
+      expect(find.byIcon(AppIcons.voice), findsOneWidget);
+      if (focused) {
+        await tester.tap(field);
+        await pumpFrames(tester);
+      }
+      expect(scene.composer(tester).focusNode!.hasFocus, focused);
+      await tester.longPress(field);
+      await pumpFrames(tester);
+      expect(scene.bridge.calls, isEmpty);
+      final paste = MaterialLocalizations.of(tester.element(field)).pasteButtonLabel;
+      await tester.tap(find.text(paste));
+      await pumpFrames(tester);
+      expect(scene.composer(tester).controller.text, 'first draft');
+      expect(scene.container.read(currentSessionProvider), isNull);
+    });
+  }
 
   testWidgets('a held dictation still stops on release after the same host reconnects', (tester) async {
     final scene = await _Scene.mount(tester);

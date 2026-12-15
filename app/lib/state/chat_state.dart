@@ -123,6 +123,7 @@ class PendingPrompt {
     this.sourceKind = 'user',
     this.sourceForm,
     this.failureSeq,
+    this.retrySameId = false,
   });
 
   final String requestId;
@@ -154,6 +155,10 @@ class PendingPrompt {
   final int? failureSeq;
   bool get failed => failureSeq != null;
 
+  /// A lost transport reply: an unchanged retry must be idempotent even if
+  /// another message has since been sent from the composer.
+  final bool retrySameId;
+
   bool get isBackgroundTask => sourceKind == 'tool-jobs';
 
   /// Context DSH put in the inbox for the model ([engineNoteSources]), not
@@ -178,6 +183,7 @@ class PendingPrompt {
     sourceKind: sourceKind,
     sourceForm: sourceForm,
     failureSeq: failureSeq,
+    retrySameId: retrySameId,
   );
 
   /// The same input under another request id: sent again, it is a new one.
@@ -222,11 +228,12 @@ class PendingPrompt {
       other.resendable == resendable &&
       other.sourceKind == sourceKind &&
       other.sourceForm == sourceForm &&
+      other.retrySameId == retrySameId &&
       other.failureSeq == failureSeq;
 
   @override
   int get hashCode =>
-      Object.hash(requestId, text, time, mode, inboxId, slot, resendable, sourceKind, sourceForm, failureSeq);
+      Object.hash(requestId, text, time, mode, inboxId, slot, resendable, sourceKind, sourceForm, failureSeq, retrySameId);
 
   static bool _sameAttachments(List<DraftAttachment> a, List<DraftAttachment> b) {
     if (identical(a, b)) return true;
@@ -673,6 +680,10 @@ class ChatController extends Notifier<ChatState> {
       // the same session id. A new watch replays its own mux's pending requests.
       // Retire only the local cards; do not answer or cancel the old Host's work.
       _retireHostRequests();
+      // A different Host can use the same session id. Never make a retained
+      // attachment or retry identity available in that other conversation.
+      _pending = const [];
+      _unsettled = null;
       _approvalHost = host;
       _defaultModelSaveFailed = false;
       _approvalScope = Object();
@@ -1656,7 +1667,36 @@ class ChatController extends Notifier<ChatState> {
 
   bool _continuing = false;
 
-  /// Explicit recovery for an older Host that lost a claimed input. It never
+  /// The composer is already occupied. Store the original payload in its own
+  /// editable row, never as extra fields on the next outgoing message.
+  void keepFailedDraft(String text, List<DraftAttachment> attachments) {
+    final uncertain = _unsettled;
+    final reuse = uncertain != null && uncertain.content == _contentKey(text.trim(), attachments);
+    final id = reuse ? uncertain.requestId : _requestId();
+    if (reuse) _unsettled = null;
+    _keepFailedRow(
+      PendingPrompt(
+        requestId: id,
+        text: text,
+        time: DateTime.now(),
+        attachments: List.unmodifiable(attachments),
+        failureSeq: _transcript.cursor,
+        retrySameId: reuse,
+      ),
+    );
+  }
+
+  void _keepFailedRow(PendingPrompt row) {
+    final id = row.requestId;
+    if (_pending.any((p) => p.requestId == id) || _inboxIds().contains(id) ||
+        _transcript.items.whereType<UserChatItem>().any((item) => item.requestId == id)) {
+      return;
+    }
+    _pending = List.unmodifiable([..._pending, row]);
+    state = state.copyWith(pending: _placePending());
+  }
+
+  /// Explicit recovery for a failed submission. It never
   /// writes into the composer, and rechecks identity after the editor/sync wait.
   Future<bool> retryFailed(PendingPrompt prompt, String text) async {
     if (!canSendInput || !_retryingFailed.add(prompt.requestId)) return false;
@@ -1675,6 +1715,16 @@ class ChatController extends Notifier<ChatState> {
       }
       final edited = text.trim();
       if (edited.isEmpty && current.attachments.isEmpty) return false;
+      if (current.retrySameId && edited == current.text.trim()) {
+        // Replace the row, rather than publishing two rows with the same key.
+        _pending = List.unmodifiable(_pending.where((p) => p.requestId != current.requestId));
+        final ok = await send(edited, attachments: current.attachments, originalRequestId: current.requestId);
+        if (!ok && ref.mounted && identical(client, _client)) {
+          if (_unsettled?.requestId == current.requestId) _unsettled = null;
+          _keepFailedRow(current);
+        }
+        return ok;
+      }
       _pending = List.unmodifiable([
         for (final p in _pending) p.requestId == current.requestId ? p.failedAt(p.failureSeq!, editedText: edited) : p,
       ]);

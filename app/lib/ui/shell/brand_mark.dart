@@ -3,20 +3,9 @@ import 'package:flutter/rendering.dart';
 
 import '../../state/app_info.dart';
 import '../theme/theme.dart';
-import 'brand_glyph.g.dart';
 
-/// The DSH Pocket pixel whale and its stitched pocket.
-///
-/// Vector paths generated from the brand masters in `assets/brand/`
-/// (`brand_glyph.g.dart`, by `tool/make_brand_mark.py`), in the launcher icon's
-/// 108 grid, so the mark and the themed launcher layer
-/// (`android/app/src/main/res/drawable/ic_launcher_monochrome.xml`) never drift
-/// apart.
-///
-/// - By default the colour glyph, one palette for light
-///   pages and one for dark, picked by the theme.
-/// - [color]: one flat tint (a quiet footer, white on the poster card).
-/// - [tile]: the launcher tile, the glyph on the icon's gradient rounded square.
+/// Umi artwork from the same generator as the launcher. A separate cutout
+/// keeps the eyes and hood readable when a caller requests a flat tint.
 class BrandMark extends StatelessWidget {
   const BrandMark({super.key, this.size = 28, this.color, this.tile = false});
 
@@ -31,15 +20,22 @@ class BrandMark extends StatelessWidget {
   final bool tile;
 
   /// Width / height of the glyph.
-  static const aspect = BrandGlyph.aspect;
+  static const aspect = 1.0;
+  static const _portrait = AssetImage('assets/pocket/umi.png');
+  static const _tile = AssetImage('assets/pocket/umi-tile.png');
+  static const _mono = AssetImage('assets/pocket/umi-mono.png');
+
+  /// Exporters must wait for both the footer and the QR code's centre tile.
+  static Future<void> preload(BuildContext context) async {
+    await Future.wait([
+      for (final art in [_portrait, _tile, _mono]) precacheImage(art, context),
+    ]);
+  }
 
   /// The glyph's visual centre, the area centroid of its ink, as fractions of its
   /// width and height from the top left. A little below the box's centre: the body
   /// carries the weight.
-  static final visualCentre = Offset(
-    (BrandGlyph.centroid.dx - BrandGlyph.box.left) / BrandGlyph.box.width,
-    (BrandGlyph.centroid.dy - BrandGlyph.box.top) / BrandGlyph.box.height,
-  );
+  static const visualCentre = Offset(0.5, 0.55);
 
   /// How far to move a glyph of height [size] so its visual centre, not its box,
   /// sits on the centre of the space it is centred in.
@@ -48,65 +44,17 @@ class BrandMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final style = tile
-        ? _Style.tile
-        : color != null
-        ? _Style.mono
-        : Theme.of(context).brightness == Brightness.dark
-        ? _Style.dark
-        : _Style.light;
-    return Semantics(
-      label: AppInfo.wordmark,
-      image: true,
-      child: CustomPaint(
-        size: tile ? Size.square(size) : Size(size * aspect, size),
-        painter: _BrandPainter(style, color),
-      ),
+    return Image(
+      image: tile
+          ? _tile
+          : color == null
+          ? _portrait
+          : _mono,
+      semanticLabel: AppInfo.wordmark,
+      width: size,
+      height: size,
+      color: tile ? null : color,
     );
-  }
-}
-
-enum _Style { light, dark, mono, tile }
-
-class _BrandPainter extends CustomPainter {
-  const _BrandPainter(this.style, this.color);
-
-  final _Style style;
-  final Color? color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.save();
-    if (style == _Style.tile) {
-      const box = BrandGlyph.tileBox;
-      canvas.scale(size.width / box.width, size.height / box.height);
-      canvas.translate(-box.left, -box.top);
-      canvas.drawRRect(BrandGlyph.tile, Paint()..shader = BrandGlyph.tileFill);
-      paintPocketGlyph(canvas, dark: true);
-    } else {
-      const box = BrandGlyph.box;
-      canvas.scale(size.height / box.height);
-      canvas.translate(-box.left, -box.top);
-      paintPocketGlyph(canvas, dark: style == _Style.dark, tint: color);
-    }
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(_BrandPainter old) => old.style != style || old.color != color;
-}
-
-/// Both launcher previews and in-app marks draw this exact grid. Pixel edges
-/// share boundaries, so antialiasing each layer separately would leave seams.
-void paintPocketGlyph(Canvas canvas, {required bool dark, Color? tint}) {
-  final paint = Paint()..isAntiAlias = false;
-  if (tint != null) {
-    canvas.drawPath(BrandGlyph.mask, paint..color = tint);
-    return;
-  }
-  final colors = dark ? BrandGlyph.dark : BrandGlyph.light;
-  for (var i = 0; i < BrandGlyph.layers.length; i++) {
-    canvas.drawPath(BrandGlyph.layers[i], paint..color = colors[i]);
   }
 }
 

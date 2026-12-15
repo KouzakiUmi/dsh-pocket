@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.notify
 
 import io.github.kouzakiumi.dsh_pocket.phone.Json
+import io.github.kouzakiumi.dsh_pocket.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -32,6 +33,16 @@ class LiveContentTest {
         assertEquals("s1", c.sessionId)
         assertTrue(c.busy)
         assertFalse(c.ending)
+    }
+
+    @Test fun portraitFollowsTheTaskAndNeverMasksAnEnding() {
+        val run = LiveContent.fromMap(running)!!
+        assertEquals(R.drawable.umi_think, WorkMark.portraitRes(run.copy(phase = "think")))
+        assertEquals(R.drawable.umi_listen, WorkMark.portraitRes(run.copy(phase = "search")))
+        assertEquals(R.drawable.umi_work, WorkMark.portraitRes(run.copy(phase = "edit")))
+        assertEquals(R.drawable.umi_wait, WorkMark.portraitRes(run.copy(kind = LiveContent.Kind.WAITING)))
+        assertEquals(R.drawable.umi_joy, WorkMark.portraitRes(run.copy(kind = LiveContent.Kind.DONE, phase = "edit")))
+        assertEquals(R.drawable.umi_sad, WorkMark.portraitRes(run.copy(kind = LiveContent.Kind.FAILED, phase = "edit")))
     }
 
     @Test fun rejectsWhatDartNeverSends() {

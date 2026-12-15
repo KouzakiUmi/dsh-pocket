@@ -1,7 +1,7 @@
 {
-  "frameWidth": 120,
-  "frameHeight": 96,
-  "columns": 6,
+  "frameWidth": 100,
+  "frameHeight": 80,
+  "columns": 8,
   "levels": [
     {
       "level": 1,
@@ -12,20 +12,20 @@
     {
       "level": 2,
       "image": "activity_2.png",
-      "frames": 24,
-      "frameMs": 30
+      "frames": 44,
+      "frameMs": 101
     },
     {
       "level": 3,
       "image": "activity_3.png",
-      "frames": 24,
-      "frameMs": 20
+      "frames": 48,
+      "frameMs": 101
     },
     {
       "level": 4,
       "image": "activity_4.png",
-      "frames": 36,
-      "frameMs": 20
+      "frames": 66,
+      "frameMs": 100
     }
   ]
 }

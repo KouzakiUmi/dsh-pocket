@@ -25,6 +25,7 @@ import '../common/pressable.dart';
 import '../common/scroll_edge_fade.dart';
 import '../common/segmented_pill.dart';
 import '../shell/adaptive/adaptive_layout.dart' show WindowClass;
+import '../shell/brand_mark.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'share_card.dart';
@@ -230,7 +231,7 @@ class _ShareImagePageState extends ConsumerState<ShareImagePage> {
 
 /// Pictures on [content]'s card are in before it is captured.
 Future<void> settleShareCard(BuildContext context, ShareContent content) async {
-  final pending = <Future<void>>[];
+  final pending = <Future<void>>[BrandMark.preload(context)];
   final dpr = MediaQuery.devicePixelRatioOf(context);
   for (final block in content.blocks) {
     if (block case ShareFile(:final image?)) {
