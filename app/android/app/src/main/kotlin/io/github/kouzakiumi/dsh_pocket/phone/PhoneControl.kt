@@ -23,6 +23,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import io.github.kouzakiumi.dsh_pocket.MainActivity
 import io.github.kouzakiumi.dsh_pocket.R
+import io.github.kouzakiumi.dsh_pocket.notify.umiIcons
 import io.github.kouzakiumi.dsh_pocket.notify.LiveActivity
 import io.github.kouzakiumi.dsh_pocket.phone.a11y.A11yKeeper
 import io.github.kouzakiumi.dsh_pocket.phone.a11y.MlKitLocalOcr
@@ -1440,7 +1441,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         val text = if (a11yEnabledInSettings()) AppStrings.get(app, R.string.phone_a11y_disconnected_notice) else AppStrings.get(app, R.string.phone_a11y_enable_notice)
         nm.notify(
             NOTIFY_FIX_ID,
-            b.setSmallIcon(R.drawable.ic_stat_dsh).setContentTitle(AppStrings.get(app, R.string.phone_a11y_title)).setContentText(text)
+            b.umiIcons(app, R.drawable.umi_wait).setContentTitle(AppStrings.get(app, R.string.phone_a11y_title)).setContentText(text)
                 .setContentIntent(pi).setAutoCancel(true).build(),
         )
     }

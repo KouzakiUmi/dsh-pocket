@@ -1,6 +1,7 @@
-"""Build the arm64 Root release on a Windows PC using the verified r20 Ubuntu layer and its pinned Node 26 engine.
+"""Build the arm64 Root release with pinned Node 26. Pocket CI uses --r26.
 
-Supply the r20 runtime/out/arm64-v8a directory and the official Go 1.9.0 arm64 APK (PRoot and licenses only).
+Supply the verified r26 bootstrap directory, or the older r20 runtime/out/arm64-v8a
+directory and the official Go 1.9.0 arm64 APK (PRoot and licenses only).
 npm resolves the target platform. Package modes, symlinks and file contents come from the
 locked registry archives, not from the Windows checkout. Lifecycle scripts stay disabled.
 """
@@ -23,7 +24,7 @@ from types import SimpleNamespace
 
 RUNTIME = Path(__file__).resolve().parent
 ABI = "arm64-v8a"
-VERSION = "0.3.0-rc.2"
+VERSION = "0.3.0-rc.3"
 PROOT_DONOR_CORE = "0.3.0-rc.1"  # PRoot and licenses come from the verified Go 1.9.0 APK.
 R20 = "3648eba48a36c3bef6fb516d5ffec8fd7bf453f55a007e953df38682cd78f491"
 PATCHES = RUNTIME / "patches"
@@ -66,7 +67,8 @@ def prefix(lock, path, cache, optional=True):
         shutil.copyfile(lock / name, path / name)
     subprocess.run([shutil.which("npm.cmd") or "npm", "ci", "--cpu=arm64", "--os=linux", "--libc=glibc",
                     "--ignore-scripts", "--no-audit", "--no-fund", "--prefer-offline",
-                    "--cache", str(cache), "--include=optional" if optional else "--omit=optional"],
+                    "--registry=https://registry.npmjs.org", "--cache", str(cache),
+                    "--include=optional" if optional else "--omit=optional"],
                    cwd=path, check=True)
 
 
@@ -170,7 +172,14 @@ def engine_packages(work, cache, names):
     entries = {}
     bins = {}
     for rel, record in sorted(records.items()):
-        if not rel or not (installed / rel / "package.json").is_file():
+        if not rel:
+            continue
+        if not (installed / rel / "package.json").is_file():
+            # npm may ignore a failed optional download. An explicitly targeted
+            # Linux ARM64 package is required for this offline distribution.
+            required = (record.get("os") == ["linux"] and record.get("cpu") == ["arm64"]
+                        and "glibc" in record.get("libc", ["glibc"]))
+            check(not required, "missing Linux ARM64 package: " + rel)
             continue
         if "integrity" not in record:
             check(record.get("inBundle"), "unlocked npm input: " + rel)
@@ -184,6 +193,11 @@ def engine_packages(work, cache, names):
                 # npm chooses a single executable if two packages declare the same name.
                 if link in bins and bins[link] != path:
                     shim = installed / parent / name
+                    if shim.is_symlink():
+                        if shim.resolve() != (installed / path.removeprefix(DSH)).resolve():
+                            continue
+                        bins[link] = path
+                        continue
                     text = shim.read_text(encoding="utf8")
                     if posixpath.relpath(path, posixpath.dirname(link)) not in text:
                         continue
@@ -211,14 +225,18 @@ def bridge_files(work, cache):
             for p in stage.rglob("*") if p.is_file()}
 
 
-def read_layer(assets, layer, *, engine):
+def read_layer(assets, layer, *, engine, keep_support=False, counts=None):
     path = assets / layer["asset"]
-    check(file_digest(path) == layer["sha256"], "r20 layer checksum mismatch")
+    check(file_digest(path) == layer["sha256"], "runtime layer checksum mismatch")
     entries = {}
     with tarfile.open(path, mode="r|xz") as tar:
         for member in tar:
             name = member.name
-            if engine and (name in ("opt/dsh", "opt/dsh-go") or name.startswith((DSH, "opt/dsh-go/"))):
+            if counts is not None:
+                counts["dir" if member.isdir() else "symlink" if member.issym() else "file"] += 1
+            if engine and (name == "opt/dsh" or name.startswith(DSH)):
+                continue
+            if engine and not keep_support and (name == "opt/dsh-go" or name.startswith("opt/dsh-go/")):
                 continue
             if member.isdir():
                 entry = rt.Entry("dir", member.mode)
@@ -255,11 +273,19 @@ def install_proot(apk, stage, manifest):
             (licenses / name).write_bytes(release.read("assets/runtime/licenses/" + name))
 
 
-def build(old, destination, cache, apk):
+def build(old, destination, cache, apk=None):
     assets = old / "assets/runtime"
-    check(file_digest(assets / "manifest.json") == R20, "expected the personal r20 manifest")
     manifest = json.loads((assets / "manifest.json").read_bytes())
-    check(not destination.exists(), "output already exists: " + str(destination))
+    pocket = apk is None
+    if pocket:
+        check(manifest["abi"] == ABI and manifest["schema"] == 2 and
+              manifest["runtimeVersion"].startswith("r26-dsh0.3.0-rc.2-node26.15.0-") and
+              manifest["upgrade"]["paths"] == rt.ENGINE_PATHS, "expected the verified Pocket r26 bootstrap")
+    else:
+        check(file_digest(assets / "manifest.json") == R20, "expected the personal r20 manifest")
+    if destination.exists():
+        check(pocket and destination.is_dir() and not destination.is_symlink(),
+              "output already exists: " + str(destination))
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as directory:
         work = Path(directory)
@@ -267,20 +293,35 @@ def build(old, destination, cache, apk):
         output = stage / "assets/runtime"
         output.mkdir(parents=True)
         names = json.loads((PATCHES / "pins.json").read_bytes())["targetSets"]["android"]
-        print("Assembling the locked Core and bridge...", flush=True)
+        print("Assembling the locked Core...", flush=True)
         added = engine_packages(work, cache, names)
-        added.update(bridge_files(work, cache))
-        print("Checking the r20 base and engine...", flush=True)
-        base = read_layer(assets, manifest["layers"]["base"], engine=False)
-        module("pocket_dev").prepare(rt, base, manifest, output)
-        entries = read_layer(assets, manifest["layers"]["engine"], engine=True)
+        previous = dict.fromkeys(("dir", "file", "symlink"), 0)
+        if pocket:
+            # The signed donor is SHA-pinned by pocket_release.bootstrap. Keep its
+            # Ubuntu layer, JNI, bridge, pnpm, gh and notices byte-for-byte.
+            base_layer = manifest["layers"]["base"]
+            base_file = assets / base_layer["asset"]
+            check(file_digest(base_file) == base_layer["sha256"], "base layer checksum mismatch")
+            shutil.copyfile(base_file, output / base_file.name)
+            shutil.copytree(assets / "licenses", output / "licenses")
+            shutil.copytree(old / "jniLibs", stage / "jniLibs")
+        else:
+            added.update(bridge_files(work, cache))
+            base = read_layer(assets, manifest["layers"]["base"], engine=False)
+            module("pocket_dev").prepare(rt, base, manifest, output)
+        entries = read_layer(assets, manifest["layers"]["engine"], engine=True,
+                             keep_support=pocket, counts=previous)
         info = json.loads(entries[INFO].read())
         lock_hash = file_digest(RUNTIME / "locks" / ("dsh-" + VERSION) / "package-lock.json")
         node_version = manifest["nodeVersion"]
         check(node_version == "26.15.0" and "opt/node/bin/node" in entries, "missing Node 26")
-        check(manifest["upgrade"]["paths"] == [p for p in rt.ENGINE_PATHS if p != "usr/local/bin/gh"], "engine upgrade scope changed")
-        manifest["upgrade"]["paths"] = rt.ENGINE_PATHS
-        install_proot(apk, stage, manifest)
+        if pocket:
+            check(info["upgrade"] == manifest["upgrade"] and "opt/node/bin/gh" in entries and
+                  BRIDGE + "lib/index.js" in entries, "unexpected bootstrap support files")
+        else:
+            check(manifest["upgrade"]["paths"] == [p for p in rt.ENGINE_PATHS if p != "usr/local/bin/gh"], "engine upgrade scope changed")
+            manifest["upgrade"]["paths"] = rt.ENGINE_PATHS
+            install_proot(apk, stage, manifest)
         info["prootVersion"] = manifest["prootVersion"]
         # Rebuild both launch and registry metadata. r20 injected a registry
         # into PRoot's env -i, bypassing the user's pnpm configuration.
@@ -291,9 +332,12 @@ def build(old, destination, cache, apk):
         overlay = rt.overlay_entries(info, with_pnpm=True, with_bridge=True)
         entries.update({p: e for p, e in overlay.items() if any(p == root or p.startswith(root + "/") for root in rt.ENGINE_PATHS)})
         entries.update(added)
-        github_cli(entries)
+        if not pocket:
+            github_cli(entries)
         entries["opt/dsh-go/direct/native-addons.json"] = rt.Entry("file", 0o644, data=encoded(rt.direct_native_inventory(entries)))
         check("opt/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js" in entries, "missing CLI")
+        check(json.loads(entries[DSH + "node_modules/@deepseek-ai/dsh/package.json"].read())["version"] == VERSION,
+              "packaged DSH does not match requested version")
         for p in list(entries):
             for parent in PurePosixPath(p).parents:
                 key = parent.as_posix()
@@ -308,7 +352,7 @@ def build(old, destination, cache, apk):
         for p, e in sorted(entries.items()):
             identity.update(encoded([p, e.kind, e.mode, e.link, digest(e.read()) if e.kind == "file" else None]))
         suffix = identity.hexdigest()[:12]
-        version = f"r26-dsh{VERSION}-node{node_version}-ubuntu24.04.5-{suffix}"
+        version = f"r27-dsh{VERSION}-node{node_version}-ubuntu24.04.5-{suffix}"
         info["runtimeVersion"] = version
         entries[INFO] = rt.Entry("file", 0o644, data=encoded(info))
         args = SimpleNamespace(compress="xz", threads=4, xz_preset=3, epoch=manifest["build"]["sourceDateEpoch"])
@@ -317,22 +361,46 @@ def build(old, destination, cache, apk):
         engine = rt.write_archive(entries, str(archive), args, layered=True)
         check_session_payload(archive)
         manifest["layers"]["engine"] = rt.layer_descriptor(engine)
-        manifest.update(dshVersion=VERSION, nodeVersion=node_version, runtimeVersion=version, dshPatches=names,
-                        entries={kind: sum(e.kind == kind for e in (base | entries).values())
-                                 for kind in ("dir", "file", "symlink")})
+        manifest.update(dshVersion=VERSION, nodeVersion=node_version, runtimeVersion=version, dshPatches=names)
+        if pocket:
+            manifest["entries"] = {kind: manifest["entries"][kind] - previous[kind] + engine["counts"][kind]
+                                   for kind in previous}
+        else:
+            manifest["entries"] = {kind: sum(e.kind == kind for e in (base | entries).values()) for kind in previous}
         for key, field in (("rootfsBytes", "bytes"), ("tarBytes", "tarBytes"), ("uncompressedBytes", "uncompressedBytes")):
             manifest[key] = sum(item[field] for item in manifest["layers"].values())
-        manifest["build"].update(inputsSha256_12=suffix, dshLockSha256=lock_hash, prootApkSha256=UPSTREAM)
+        manifest["build"].update(inputsSha256_12=suffix, dshLockSha256=lock_hash)
+        if not pocket:
+            manifest["build"]["prootApkSha256"] = UPSTREAM
         (output / "manifest.json").write_bytes(encoded(manifest))
+        if destination.exists():
+            # A second local build may reuse exactly the same verified output.
+            # Never replace an unrelated tree or treat stale bytes as current.
+            def snapshot(root):
+                files = {}
+                for item in root.rglob("*"):
+                    check(not item.is_symlink(), "unexpected runtime output link: " + str(item))
+                    if item.is_file():
+                        files[item.relative_to(root)] = file_digest(item)
+                return files
+            check(snapshot(stage) == snapshot(destination),
+                  "different existing runtime; use a clean output directory: " + str(destination))
+            print(version + " (already built)", flush=True)
+            return
         stage.rename(destination)
         print(version, flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--r20", required=True, type=Path)
+    donor = parser.add_mutually_exclusive_group(required=True)
+    donor.add_argument("--r20", type=Path)
+    donor.add_argument("--r26", type=Path, help="extracted, verified Pocket bootstrap directory")
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--npm-cache", required=True, type=Path)
-    parser.add_argument("--upstream-apk", required=True, type=Path)
+    parser.add_argument("--upstream-apk", type=Path)
     options = parser.parse_args()
-    build(options.r20.resolve(), options.out.resolve(), options.npm_cache.resolve(), options.upstream_apk.resolve())
+    if bool(options.r20) != bool(options.upstream_apk):
+        parser.error("--upstream-apk is required only with --r20")
+    build((options.r20 or options.r26).resolve(), options.out.resolve(), options.npm_cache.resolve(),
+          options.upstream_apk.resolve() if options.upstream_apk else None)

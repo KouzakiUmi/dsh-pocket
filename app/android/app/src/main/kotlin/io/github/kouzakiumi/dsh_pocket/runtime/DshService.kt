@@ -20,6 +20,7 @@ import android.os.Looper
 import android.os.PowerManager
 import io.github.kouzakiumi.dsh_pocket.MainActivity
 import io.github.kouzakiumi.dsh_pocket.R
+import io.github.kouzakiumi.dsh_pocket.notify.umiIcons
 import io.github.kouzakiumi.dsh_pocket.phone.PhoneControl
 import io.github.kouzakiumi.dsh_pocket.phone.a11y.StatusLines
 
@@ -279,7 +280,7 @@ class DshService : Service() {
                 InstallAlert.FAILED -> R.string.install_failed_title to R.string.install_failed_text
             }
             val notification = Notification.Builder(context, INSTALL_CHANNEL)
-                .setSmallIcon(R.drawable.ic_stat_dsh)
+                .umiIcons(context, if (ok) R.drawable.umi_joy else R.drawable.umi_sad)
                 .setContentTitle(AppStrings.get(context, title))
                 .setContentText(AppStrings.get(context, text))
                 .setContentIntent(openApp(context, INSTALL_ALERT_ID))
@@ -302,7 +303,7 @@ class DshService : Service() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             val notification = Notification.Builder(context, ALERT_CHANNEL)
-                .setSmallIcon(R.drawable.ic_stat_dsh)
+                .umiIcons(context, R.drawable.umi_sad)
                 .setContentTitle(AppStrings.get(context, R.string.service_stopped_title))
                 .setContentIntent(open)
                 .setAutoCancel(true)
@@ -313,7 +314,7 @@ class DshService : Service() {
         /** Unpacking the runtime: progress, no 停止 (an interrupted unpack only starts over). */
         private fun buildInstallNotification(context: Context, upgrade: Boolean, percent: Int): Notification =
             Notification.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_dsh)
+                .umiIcons(context, R.drawable.umi_work)
                 .setContentTitle(AppStrings.get(context, if (upgrade) R.string.service_updating else R.string.service_preparing))
                 .setProgress(100, percent.coerceAtLeast(0), percent < 0)
                 .setContentIntent(openApp(context, NOTIFICATION_ID))
@@ -410,7 +411,12 @@ class DshService : Service() {
             if (voice != null && progress != null) builder.setProgress(100, progress.coerceAtLeast(0), progress < 0)
             if (voice != null) builder.setOnlyAlertOnce(true)
             return builder
-                .setSmallIcon(R.drawable.ic_stat_dsh)
+                .umiIcons(context, when {
+                    phoneTask != null -> R.drawable.umi_work
+                    voice != null -> R.drawable.umi_listen
+                    controller.phase == RuntimeController.Phase.STARTING -> R.drawable.umi_think
+                    else -> R.drawable.umi_idle
+                })
                 .setContentTitle(if (phoneTask != null) AppStrings.get(context, R.string.phone_running) else text)
                 .setContentText(phoneLine ?: voice)
                 .setOngoing(true)

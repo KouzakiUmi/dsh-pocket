@@ -14,6 +14,7 @@ import android.os.IBinder
 import android.util.Log
 import io.github.kouzakiumi.dsh_pocket.MainActivity
 import io.github.kouzakiumi.dsh_pocket.R
+import io.github.kouzakiumi.dsh_pocket.notify.umiIcons
 
 /**
  * Keeps the process (and with it Dart's connection to a remote host) up while the pet is out and
@@ -98,7 +99,7 @@ class PetOverlayService : Service() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             return Notification.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_dsh)
+                .umiIcons(context)
                 .setContentTitle(AppStrings.APP_NAME)
                 .setContentText(AppStrings.get(context, R.string.pet_running))
                 .setOngoing(true)

@@ -175,6 +175,30 @@ void main() {
     expect(client.mux.generation!.clientId, 'memory-2');
   });
 
+  test('blocking question deadlines use the timeout handle, never a foreground claim', () async {
+    final request = UserQuestionRequest.fromWaterfall('event', 's', {'timeout': {'id': 'timer'}});
+    expect(request.timeoutId, 'timer');
+    expect(request.timed, isFalse);
+    expect(UserQuestionRequest.fromWaterfall('event', 's', {'wait': {'callId': 'tool'}}).timeoutId, isNull);
+    expect(UserQuestionRequest.fromWaterfall('event', 's', const {}).timeoutId, isNull);
+    final carrier = _MemoryCarrier();
+    carrier.onOpen = (link, streamId, endpoint, payload) {
+      expect(endpoint, 'userQuestions/watchTimeout');
+      expect(payload, {'args': {'agentId': 's', 'id': 'timer'}});
+      link.item(streamId, {'remainingMs': 2000});
+      link.item(streamId, {'held': true});
+    };
+    carrier.handlers['userQuestions/holdTimeout'] = (args) {
+      expect(args, {'agentId': 's', 'id': 'timer'});
+      return const RpcOk(true);
+    };
+    final client = await DshClient.connectCarrier(carrier, muxOptions: fastMux);
+    addTearDown(client.close);
+    expect(await client.watchQuestionTimeout('s', 'timer').take(2).toList(), [const Duration(seconds: 2), null]);
+    expect(await client.holdQuestionTimeout('s', 'timer'), isTrue);
+    expect(carrier.calls.map((call) => call.$1), ['userQuestions/holdTimeout']);
+  });
+
   test('uplink and allow-list follow the carrier', () async {
     final carrier = _MemoryCarrier()
       ..uplink = false

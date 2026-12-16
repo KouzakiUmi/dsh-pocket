@@ -49,6 +49,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import io.github.kouzakiumi.dsh_pocket.MainActivity
 import io.github.kouzakiumi.dsh_pocket.R
+import io.github.kouzakiumi.dsh_pocket.notify.umiIcons
 import io.github.kouzakiumi.dsh_pocket.nativemedia.MicArbiter
 import io.github.kouzakiumi.dsh_pocket.phone.CompanionScreenBridge
 import io.github.kouzakiumi.dsh_pocket.phone.PhoneControl
@@ -2458,7 +2459,7 @@ internal object PetOverlay {
         val pi = PendingIntent.getActivity(app, NOTICE_ID, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         openPendingIntent = pi
         val n = Notification.Builder(app, CHANNEL_OPEN)
-            .setSmallIcon(R.drawable.ic_stat_dsh)
+            .umiIcons(app)
             .setContentTitle(title ?: AppStrings.APP_NAME)
             .setContentText(AppStrings.get(app, R.string.pet_tap_open))
             .setContentIntent(pi)

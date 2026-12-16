@@ -1170,6 +1170,14 @@ class UserQuestionRequest {
   /// Tool call the question card is keyed by.
   final String? waitCallId;
 
+  /// rc.3 blocking deadline. Unlike a tool wait it is owned by the Host and
+  /// never uses the call id or a local rejection to settle the question.
+  String? get timeoutId {
+    if (raw['wait'] != null) return null;
+    final id = asString(asMap(raw['timeout'])?['id']);
+    return id == null || id.isEmpty ? null : id;
+  }
+
   /// Foreground timed wait: claim it with `userQuestions/attachWait` before
   /// counting down; unanswered it times out and becomes `continued`.
   final bool timed;

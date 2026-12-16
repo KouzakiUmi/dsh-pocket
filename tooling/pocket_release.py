@@ -21,6 +21,9 @@ CERT = 'a53379ce8ac3d3ac7a1a5aa7250de0637f89230bfa27f4631071685a54296c5b'
 ABI = 'arm64-v8a'
 JNI = {'libandroid-shmem.so', 'libproot-loader.so', 'libproot.so', 'libtalloc.so'}
 MANIFEST = 'assets/runtime/manifest.json'
+# Signing runs from a sparse checkout with this script alone.
+CORE_LOCK = 'edb1ce11ff4e481d343163b21330da3d9c78d3bcb6a3bc5ace7cdc2abad499a0'
+DONOR_ENGINE = '01e8482018873d27114807927b6587891611691c916e2f58373220097833102f'
 
 
 def digest(path):
@@ -28,11 +31,23 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def runtime(apk):
+def runtime(apk, *, donor=False):
     manifest = json.loads(apk.read(MANIFEST))
+    revision, version = ('r26', '0.3.0-rc.2') if donor else ('r27', '0.3.0-rc.3')
     if (manifest['abi'] != ABI or set(manifest['jniLibs']) != JNI
-            or not manifest['runtimeVersion'].startswith('r26-dsh0.3.0-rc.2-node26.15.0-')):
+            or manifest.get('dshVersion') != version
+            or not manifest['runtimeVersion'].startswith(f'{revision}-dsh{version}-node26.15.0-')):
         raise ValueError('Unexpected runtime or JNI library set')
+    if not donor:
+        if manifest.get('build', {}).get('dshLockSha256') != CORE_LOCK:
+            raise ValueError('Unexpected Core lock')
+        engine = manifest['layers']['engine']
+        asset = f'engine-{ABI}.tar.xz'
+        if engine['asset'] != asset or engine['sha256'] == DONOR_ENGINE:
+            raise ValueError('Unexpected engine layer')
+        with apk.open('assets/runtime/' + asset) as stream:
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != engine['sha256']:
+                raise ValueError('Engine layer checksum mismatch')
     return manifest
 
 
@@ -40,7 +55,7 @@ def extract(apk, output, expected):
     if digest(apk) != expected:
         raise ValueError('Bootstrap APK SHA-256 mismatch')
     with zipfile.ZipFile(apk) as z:
-        manifest = runtime(z)
+        manifest = runtime(z, donor=True)
         if output.exists():
             if not (output / MANIFEST).is_file() or (output / MANIFEST).read_bytes() != z.read(MANIFEST):
                 raise ValueError(f'Preserving existing runtime in {output}. Use a clean build directory.')

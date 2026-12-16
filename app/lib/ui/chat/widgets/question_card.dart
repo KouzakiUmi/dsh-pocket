@@ -12,6 +12,7 @@ import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../render/markdown_body.dart';
 import 'chat_card.dart';
+import 'live_clock.dart';
 import 'schedule_question_body.dart';
 
 typedef QuestionResponder = Future<void> Function(UserQuestionRequest request, List<QuestionAnswer> answers);
@@ -20,10 +21,12 @@ typedef QuestionResponder = Future<void> Function(UserQuestionRequest request, L
 /// 解剖;选项是可选中的行(按下缩放),底部一个通栏的「提交」;能拒绝时
 /// 与「不回答」左右成对,同审批卡。
 class QuestionCard extends StatefulWidget {
-  const QuestionCard({super.key, required this.request, required this.onAnswer, this.onReject});
+  const QuestionCard({super.key, required this.request, required this.onAnswer, this.onReject, this.onEdit, this.watchTimeout});
 
   final UserQuestionRequest request;
   final QuestionResponder onAnswer;
+  final VoidCallback? onEdit;
+  final Stream<Duration?> Function()? watchTimeout;
 
   /// Explicitly settle the Host request; never just hide an unanswered card.
   final Future<void> Function(UserQuestionRequest request)? onReject;
@@ -33,6 +36,7 @@ class QuestionCard extends StatefulWidget {
 }
 
 class _QuestionCardState extends State<QuestionCard> {
+  late final _deadline = widget.watchTimeout?.call().map((left) => left == null ? null : (runClock(), left));
   late final List<Set<int>> _picked = [for (final _ in widget.request.questions) <int>{}];
   late final List<TextEditingController> _custom = [for (final _ in widget.request.questions) TextEditingController()];
   late final List<bool> _customOpen = [for (final q in widget.request.questions) q.options.isEmpty];
@@ -61,6 +65,7 @@ class _QuestionCardState extends State<QuestionCard> {
   }
 
   void _saveDraft() {
+    widget.onEdit?.call();
     PageStorage.maybeOf(context)?.writeState(context, (
       [
         for (final picked in _picked) {...picked},
@@ -173,6 +178,24 @@ class _QuestionCardState extends State<QuestionCard> {
       icon: AppIcons.question,
       title: questions.length > 1 ? l10n.chatQuestionsTitle(questions.length) : l10n.chatOneQuestion,
       tone: ChatCardTone.ask,
+      trailing: _deadline == null ? null : StreamBuilder<(DateTime, Duration)?>(
+        stream: _deadline,
+        builder: (context, frame) {
+          final deadline = frame.data;
+          if (deadline == null || frame.connectionState == ConnectionState.done) return const SizedBox.shrink();
+          return LiveElapsed(
+            since: deadline.$1,
+            builder: (context, elapsed) {
+              final left = (deadline.$2 - elapsed!).inMilliseconds;
+              if (left <= 0) return const SizedBox.shrink();
+              return TextButton(
+                onPressed: widget.onEdit,
+                child: Text('${l10n.viewUiTimerPause} · ${l10n.viewTimerAlarmSeconds((left + 999) ~/ 1000)}'),
+              );
+            },
+          );
+        },
+      ),
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(ChatCard.inset, 4, ChatCard.inset, ChatCard.inset),

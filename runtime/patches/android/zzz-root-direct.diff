@@ -431,12 +431,7 @@
  				text: recovered ? `The working directory ${JSON.stringify(previous)} is unavailable. The working directory is now ${JSON.stringify(directory)}.` : `The working directory changed from ${JSON.stringify(previous)} to ${JSON.stringify(directory)}.`
 --- a/node_modules/@deepseek-ai/dsh-working-directory-context/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-working-directory-context/lib/index.js
-@@ -23,13 +23,14 @@
- function apply(ctx) {
- 	const lifecycle = new AbortController();
- 	ctx.effect(() => () => {
- 		lifecycle.abort(new WorkingDirectoryError("working-directory context disposed", "WORKING_DIRECTORY_UNAVAILABLE"));
- 	});
+@@ -27,8 +27,9 @@
  	const text = (agent) => {
 -		let directory = ctx.workingDirectory.get(agent.session);
 +		const local = ctx.workingDirectory.get(agent.session);

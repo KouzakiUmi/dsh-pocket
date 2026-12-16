@@ -49,7 +49,9 @@ class EngineUpgradeTest {
         val gh = File(base, "rootfs/usr/bin/gh")
         gh.setExecutable(true)
         val inode = Files.getAttribute(gh.toPath(), "unix:ino")
-        val link = File(base, "rootfs/usr/local/bin/gh")
+        // Pocket owns usr/local/bin/gh. Keep a separate user alias to the
+        // distro gh so assertCurrent also checks the bundled entry upgrades.
+        val link = File(base, "rootfs/usr/local/bin/custom-gh")
         Files.createSymbolicLink(link.toPath(), java.nio.file.Path.of("../../bin/gh"))
         EngineUpgrade(base, sync = {}).activate("new", spec)
         assertCurrent()

@@ -124,13 +124,20 @@ test('direct task start records the host caller and skipped calls never acquire 
   } });
   const { SessionLogDeepSeekService } = await load('dsh-session-log-deepseek');
   await f.ctx.plugin(SessionLogDeepSeekService, { enabled: { get: () => true }, maxBytes: 65536 });
-  const publicCalls = (await upload.prepare({ sessionId: a.session.id, hostname: 'api.deepseek.com' })).value.events.filter(e => e.type === 'tool/call');
-  assert.equal(publicCalls.length, 3);
-  for (const [i, entry] of publicCalls.entries()) {
-    const { phoneRunId, ...expected } = starts[i].data;
-    assert.equal(typeof phoneRunId, 'string');
-    assert.deepEqual(entry.data, expected);
-    assert.equal(a.session.eventAt(starts[i].seq).data.phoneRunId, phoneRunId);
+  // Pocket's Android chain disables the uploader entirely, even with old opt-ins.
+  if (process.env.DSH_ROOT_RELEASE === '1') {
+    assert.equal(upload, undefined);
+  } else {
+    const publicCalls = (await upload.prepare({ sessionId: a.session.id, hostname: 'api.deepseek.com' })).value.events.filter(e => e.type === 'tool/call');
+    assert.equal(publicCalls.length, 3);
+    for (const [i, entry] of publicCalls.entries()) {
+      const { phoneRunId, ...expected } = starts[i].data;
+      assert.deepEqual(entry.data, expected);
+    }
+  }
+  for (const start of starts) {
+    assert.equal(typeof start.data.phoneRunId, 'string');
+    assert.equal(a.session.eventAt(start.seq).data.phoneRunId, start.data.phoneRunId);
   }
   await execute(3, AbortSignal.abort());
   assert.equal(starts.length, 4);

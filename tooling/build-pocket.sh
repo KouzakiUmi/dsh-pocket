@@ -22,7 +22,9 @@ fi
 
 boot=()
 if [[ -n "${POCKET_BOOTSTRAP_APK:-}" ]]; then boot=(--apk "$POCKET_BOOTSTRAP_APK"); fi
-python3 -I tooling/pocket_release.py bootstrap "${boot[@]}"
+python3 -I tooling/pocket_release.py bootstrap --out "$work/r26" "${boot[@]}"
+python3 -I runtime/build-root-from-r20.py --r26 "$work/r26" --npm-cache "$PWD/runtime/.cache/npm" \
+  --out "$PWD/runtime/out/arm64-v8a"
 python3 -I tooling/check_runtime_bundle.py arm64
 python3 -I runtime/tawcroot/build.py --ndk "$ndk"
 python3 -I guardian/build.py --ndk "$ndk" --output app/assets/guardian/dsh-pocket-guardian.zip

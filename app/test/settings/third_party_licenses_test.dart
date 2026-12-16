@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 /// Package name → a line its entry must carry, also found in THIRD_PARTY_NOTICES.md.
 const _expected = <String, String>{
   'DSH Pocket': 'https://github.com/KouzakiUmi/dsh-pocket',
+  'Umi · 呜咪': 'https://github.com/KouzakiUmi/dsh-furry-partner/blob/cdf028eb10e180503c4f75e281a40f1cbdbe4e32/ASSET_LICENSE.md',
   'Node.js': '26.15.0',
   'Google ML Kit Text Recognition (Chinese)': 'com.google.mlkit:text-recognition-chinese:16.0.1',
   'PiPilot': 'Copyright (c) 2026 CikeSeven',
@@ -136,7 +137,7 @@ void main() {
     expect(notice, contains('DSH Go 1.9.2'));
     expect(notice, contains('2026-12-14'));
     expect(notice, endsWith(File('../LICENSE').readAsStringSync()));
-    expect(textOf('DeepSeek Harness'), contains('0.3.0-rc.2'));
+    expect(textOf('DeepSeek Harness'), contains('0.3.0-rc.3'));
     expect(textOf('Node.js'), contains(_mit));
   });
 

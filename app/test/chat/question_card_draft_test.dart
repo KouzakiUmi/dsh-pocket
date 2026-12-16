@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show CheckedState, Tristate;
 
 import 'package:dsh_app/ui/chat/widgets/question_card.dart';
@@ -36,6 +37,32 @@ Future<void> _fillCustom(WidgetTester tester, List<QuestionAnswer> answers) asyn
 
 void main() {
   setUpAll(loadTestFonts);
+  testWidgets('blocking deadline waits for an edit, never submits, and respects a remote hold', (tester) async {
+    usePhoneView(tester);
+    final frames = StreamController<Duration?>();
+    addTearDown(frames.close);
+    var edits = 0;
+    await tester.pumpWidget(testApp(Scaffold(body: QuestionCard(
+      request: request,
+      onAnswer: (_, _) async => fail('not submitted'),
+      onReject: (_) async => fail('not rejected'),
+      onEdit: () => edits++,
+      watchTimeout: () => frames.stream,
+    ))));
+    frames.add(const Duration(seconds: 20));
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining('暂停'), findsOneWidget);
+    expect(edits, 0);
+    await tester.tap(find.text('SQLite'));
+    expect(edits, 1);
+    frames.add(null);
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining('暂停'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    expect(frames.hasListener, isFalse);
+  });
   testWidgets('selection and custom text survive scrolling and route remount', (tester) async {
     usePhoneView(tester);
     final bucket = PageStorageBucket();

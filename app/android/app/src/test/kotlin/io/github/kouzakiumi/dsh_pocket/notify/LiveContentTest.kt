@@ -35,6 +35,15 @@ class LiveContentTest {
         assertFalse(c.ending)
     }
 
+    @Test fun ordinaryChatAlertsUseUmiWithoutALiveActivity() {
+        assertEquals(R.drawable.umi_wait, alertPortrait("approval"))
+        assertEquals(R.drawable.umi_wait, alertPortrait("question"))
+        assertEquals(R.drawable.umi_sad, alertPortrait("failed"))
+        assertEquals(R.drawable.umi_joy, alertPortrait("done"))
+        assertEquals(R.drawable.umi_idle, alertPortrait("stopped"))
+        assertEquals(R.drawable.umi_idle, alertPortrait("unknown"))
+    }
+
     @Test fun portraitFollowsTheTaskAndNeverMasksAnEnding() {
         val run = LiveContent.fromMap(running)!!
         assertEquals(R.drawable.umi_think, WorkMark.portraitRes(run.copy(phase = "think")))

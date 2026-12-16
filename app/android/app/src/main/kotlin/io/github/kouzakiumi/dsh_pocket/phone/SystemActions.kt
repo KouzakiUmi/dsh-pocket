@@ -24,6 +24,7 @@ import android.provider.CalendarContract
 import android.provider.Settings
 import io.github.kouzakiumi.dsh_pocket.MainActivity
 import io.github.kouzakiumi.dsh_pocket.R
+import io.github.kouzakiumi.dsh_pocket.notify.umiIcons
 import io.github.kouzakiumi.dsh_pocket.phone.skills.PhoneSkillScript
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
@@ -408,7 +409,7 @@ class SystemActions(private val app: Context) : SystemApi {
         } else {
             @Suppress("DEPRECATION") Notification.Builder(app)
         }
-        return b.setSmallIcon(R.drawable.ic_stat_dsh)
+        return b.umiIcons(app)
     }
 
     companion object {

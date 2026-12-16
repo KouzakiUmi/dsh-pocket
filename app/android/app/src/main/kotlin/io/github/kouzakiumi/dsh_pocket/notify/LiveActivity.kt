@@ -298,9 +298,10 @@ object LiveActivity {
         val target = c.iconApp?.let { app -> phoneIcon?.takeIf { it.first == app }?.second }
         val picture = target ?: c.packId?.let { portraitOf(ctx, it, c.mood) }
         val island = target?.let(Icon::createWithBitmap) ?: WorkMark.portrait(ctx, c)
-        val mark = WorkMark.icon(ctx, c)
         val builder = Notification.Builder(ctx, CHANNEL)
-            .setSmallIcon(mark)
+            // Keep the face in the status bar too. Progress belongs to the
+            // progress style below, not a replacement for the application icon.
+            .setSmallIcon(R.drawable.ic_stat_dsh)
             .setColor(color)
             .setContentTitle(c.title)
             .setContentText(c.text.ifEmpty { null })
@@ -352,7 +353,7 @@ object LiveActivity {
     /** The lock screen's version when it hides sensitive content: no title, no line. */
     private fun publicVersion(ctx: Context, c: LiveContent, color: Int): Notification {
         val builder = Notification.Builder(ctx, CHANNEL)
-            .setSmallIcon(R.drawable.ic_stat_dsh)
+            .umiIcons(ctx)
             .setColor(color)
             .setContentTitle(AppStrings.APP_NAME)
             .setContentText(c.publicText)

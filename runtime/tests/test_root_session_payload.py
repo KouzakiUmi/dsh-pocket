@@ -59,7 +59,20 @@ class RootSessionPayload(unittest.TestCase):
         payload = builder.rt.android_dsh_manifest({"dependencies": deps})
         self.assertEqual(json.loads(payload)["dependencies"], {"@deepseek-ai/dsh-session-persistence-jsonl": "0.3"})
 
-    def test_rc2_web_profile_loads_only_packaged_bundles(self):
+    def test_pocket_rebuild_keeps_support_but_never_donor_core_files(self):
+        files = {'opt/dsh/node_modules/outdated.js': b'old', 'opt/dsh-go/dsh-go-bridge/lib/index.js': b'bridge',
+                 'opt/node/bin/node': b'node', 'opt/dsh-other/file': b'not core'}
+        archive = self.pack(files)
+        layer = {'asset': archive.name, 'sha256': builder.file_digest(archive)}
+        counts = dict.fromkeys(('dir', 'file', 'symlink'), 0)
+        entries = builder.read_layer(self.root, layer, engine=True, keep_support=True, counts=counts)
+        self.assertEqual(counts['file'], len(files))
+        self.assertEqual({name: item.read() for name, item in entries.items()},
+                         {name: data for name, data in files.items() if not name.startswith('opt/dsh/')})
+        with self.assertRaisesRegex(ValueError, 'checksum'):
+            builder.read_layer(self.root, dict(layer, sha256='0' * 64), engine=True, keep_support=True)
+
+    def test_web_profile_loads_only_packaged_bundles(self):
         meta = {"name": "@deepseek-ai/dsh-web-app",
                 "dependencies": {"@deepseek-ai/dsh-cua": "0.3", "cordova": "1"},
                 "dsh": {"bundle": {"patch": ["./cordis.patch.yml", "./cua.patch.yml",

@@ -2410,6 +2410,26 @@ class ChatController extends Notifier<ChatState> {
     }
   }
 
+  // Share one hold between the card and composer. Never hold just because
+  // a request was delivered, or retry a gesture against a different Host.
+  final _holding = Expando<bool>();
+
+  Future<void> holdQuestion(UserQuestionRequest request) async {
+    final id = request.timeoutId;
+    final client = _client;
+    if (id == null || client == null || _holding[request] == true ||
+        !state.questions.contains(request) || !client.supportsEndpoint('userQuestions/holdTimeout')) {
+      return;
+    }
+    _holding[request] = true;
+    try {
+      if (await client.holdQuestionTimeout(request.sessionId, id)) return;
+    } catch (_) {
+      // A failed hold is not an answer or rejection. Let the next edit retry.
+    }
+    _holding[request] = null;
+  }
+
   Future<bool> answer(UserQuestionRequest request, List<QuestionAnswer> answers) async {
     final scope = _approvalScope;
     try {

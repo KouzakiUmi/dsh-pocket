@@ -2777,6 +2777,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                             ? l10n.mediaHintVideo
                                             : l10n.mediaHintImage,
                                         onSend: _send,
+                                        onEditAnswer: answerInComposer && question != null && question.timeoutId != null
+                                            ? () => recipient?.holdQuestion(question)
+                                            : null,
                                         onSendOptions: sendAllowed && (chat?.controlReady ?? true) ? _sendOptions : null,
                                         voice: sendAllowed || answerInComposer ? _voice : null,
                                         holdToTalk: !newChat,

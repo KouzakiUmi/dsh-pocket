@@ -14,6 +14,7 @@ import android.os.PowerManager
 import android.util.Log
 import io.github.kouzakiumi.dsh_pocket.MainActivity
 import io.github.kouzakiumi.dsh_pocket.R
+import io.github.kouzakiumi.dsh_pocket.notify.umiIcons
 import io.github.kouzakiumi.dsh_pocket.i18n.AppStrings
 import io.github.kouzakiumi.dsh_pocket.runtime.ApproximateBackgroundLocation
 import io.github.kouzakiumi.dsh_pocket.runtime.SilentBackgroundAudio
@@ -147,7 +148,7 @@ internal class RemoteBackgroundService : Service() {
             PendingIntent.FLAG_IMMUTABLE,
         )
         return Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_dsh)
+            .umiIcons(this)
             .setContentTitle(AppStrings.get(this, R.string.remote_background_channel))
             .setContentText(AppStrings.get(this, R.string.remote_background_notification))
             .setContentIntent(open)

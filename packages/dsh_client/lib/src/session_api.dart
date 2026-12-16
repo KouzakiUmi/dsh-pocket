@@ -764,6 +764,22 @@ class DshClient {
   MuxStream claimQuestionWait(String sessionId, String callId) =>
       mux.open('userQuestions/attachWait', {'agentId': sessionId, 'callId': callId});
 
+  /// One-shot deadline stream. A null frame means another client already
+  /// stopped the deadline. Normal completion must not reopen the observer.
+  Stream<Duration?> watchQuestionTimeout(String sessionId, String id) => mux
+      .open('userQuestions/watchTimeout', {'agentId': sessionId, 'id': id})
+      .items
+      .map((value) {
+        final frame = asMapOrEmpty(value);
+        if (frame['held'] == true) return null;
+        final ms = frame['remainingMs'];
+        if (ms is! int || ms < 0) throw const FormatException('Invalid question deadline');
+        return Duration(milliseconds: ms);
+      });
+
+  Future<bool> holdQuestionTimeout(String sessionId, String id) async =>
+      await rpc.call('userQuestions/holdTimeout', {'agentId': sessionId, 'id': id}) == true;
+
   /// Answers a `continued` question (from the `userQuestions` projection)
   /// after its tool call already returned; steers a reply into the agent.
   Future<bool> answerContinuedQuestion(String sessionId, String callId, List<QuestionAnswer> answers) async {

@@ -165,7 +165,7 @@ $_mitTerms''';
 /// DeepSeek Harness: the files headed `Portions derived from DeepSeek Harness` (secret mask,
 /// think glyph, deliverables, session search, cron dialect, settings copy and others).
 const _dshMit = '''
-DeepSeek Harness 0.3.0-rc.2 (Android)
+DeepSeek Harness 0.3.0-rc.3 (Android)
 MIT License
 
 Copyright (c) 2026 DeepSeek

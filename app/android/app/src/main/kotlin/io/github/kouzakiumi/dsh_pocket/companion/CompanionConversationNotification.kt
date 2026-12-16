@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Bundle
 import io.github.kouzakiumi.dsh_pocket.MainActivity
 import io.github.kouzakiumi.dsh_pocket.R
+import io.github.kouzakiumi.dsh_pocket.notify.umiIcons
 import io.github.kouzakiumi.dsh_pocket.i18n.AppStrings
 import io.github.kouzakiumi.dsh_pocket.shortcuts.EntryActivity
 import io.github.kouzakiumi.dsh_pocket.phone.CompanionScreenBridge
@@ -128,7 +129,7 @@ internal object CompanionConversationNotification {
         } else {
             @Suppress("DEPRECATION") Notification.Builder(context)
         }
-        return builder.setSmallIcon(R.drawable.ic_stat_dsh).setContentTitle(name)
+        return builder.umiIcons(context).setContentTitle(name)
             .setContentText(AppStrings.get(context, R.string.companion_is_here))
             .setOngoing(true).build()
     }
@@ -165,7 +166,7 @@ internal object CompanionConversationNotification {
         val action = Notification.Action.Builder(android.R.drawable.ic_menu_send, replyLabel, reply)
             .addRemoteInput(RemoteInput.Builder(CompanionAlwaysOnService.INPUT).setLabel(replyLabel).build()).build()
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, channel) else Notification.Builder(context)
-        builder.setSmallIcon(R.drawable.ic_stat_dsh)
+        builder.umiIcons(context)
             .setContentTitle(name).setContentText(lines.lastOrNull()?.text ?: AppStrings.get(context, R.string.companion_always_here))
             .setContentIntent(open).setOngoing(resident).setAutoCancel(!resident).setOnlyAlertOnce(quiet)
             .setCategory(if (reminder) Notification.CATEGORY_REMINDER else Notification.CATEGORY_MESSAGE)
@@ -200,7 +201,7 @@ internal object CompanionConversationNotification {
             builder.setContentText(AppStrings.get(context, R.string.companion_is_here))
         }
         val neutral = (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, channel) else Notification.Builder(context))
-            .setSmallIcon(R.drawable.ic_stat_dsh).setContentTitle(name)
+            .umiIcons(context).setContentTitle(name)
             .setContentText(AppStrings.get(context, R.string.companion_is_here)).build()
         builder.setPublicVersion(neutral)
         builder.setExtras(Bundle().apply {

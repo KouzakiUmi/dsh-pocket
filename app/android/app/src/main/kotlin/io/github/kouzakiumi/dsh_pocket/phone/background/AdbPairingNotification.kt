@@ -12,6 +12,7 @@ import android.content.Intent
 import android.util.Log
 import io.github.kouzakiumi.dsh_pocket.MainActivity
 import io.github.kouzakiumi.dsh_pocket.R
+import io.github.kouzakiumi.dsh_pocket.notify.umiIcons
 
 /**
  * LADB-style pairing helper: a heads-up notification carrying a [RemoteInput] text box, so the
@@ -39,7 +40,7 @@ object AdbPairingNotification {
             .setAllowGeneratedReplies(false)
             .build()
         val notification = Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_dsh)
+            .umiIcons(context, R.drawable.umi_wait)
             .setContentTitle(AppStrings.get(context, R.string.pairing_title))
             .setContentText(AppStrings.get(context, R.string.pairing_text))
             .setOngoing(true)
@@ -68,7 +69,7 @@ object AdbPairingNotification {
         context.getSystemService(NotificationManager::class.java).notify(
             NOTIFICATION_ID,
             Notification.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_dsh)
+                .umiIcons(context, if (result["ok"] == true) R.drawable.umi_joy else R.drawable.umi_sad)
                 .setContentTitle(AppStrings.get(context, R.string.pairing_title))
                 .setContentText(text)
                 .setStyle(Notification.BigTextStyle().bigText(text))

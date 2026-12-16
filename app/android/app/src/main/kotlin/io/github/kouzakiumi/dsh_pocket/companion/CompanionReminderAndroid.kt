@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import io.github.kouzakiumi.dsh_pocket.R
+import io.github.kouzakiumi.dsh_pocket.notify.umiIcons
 import io.github.kouzakiumi.dsh_pocket.i18n.AppStrings
 import io.github.kouzakiumi.dsh_pocket.phone.SystemActions
 import io.github.kouzakiumi.dsh_pocket.shortcuts.EntryActivity
@@ -53,7 +54,7 @@ internal class CompanionReminderAndroid(private val context: Context) : Companio
                 .setData(reminder.key.uri("open")),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = Notification.Builder(context, SystemActions.CHANNEL_NOTIFY)
-            .setSmallIcon(R.drawable.ic_stat_dsh)
+            .umiIcons(context, R.drawable.umi_wait)
             .setContentTitle(AppStrings.get(context, R.string.phone_reminder_channel))
             .setContentText(reminder.text)
             .setStyle(Notification.BigTextStyle().bigText(reminder.text))

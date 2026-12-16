@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-DSH Pocket 是基于 [DSH Go 1.9.2](https://github.com/ccch1mneyyy/dsh-Go/tree/v1.9.2) 的非官方 Android arm64 修改版，由 KouzakiUmi 维护。2026-12-15 的版本使用 Core 0.3.0-rc.2 和 Node.js 26.15.0。改动包括独立的应用标识和图标、可选的 KernelSU 看护、会话恢复、Flutter 界面及更新通道。感谢原作者 [ccch1mneyyy](https://github.com/ccch1mneyyy) 和上游贡献者。上游官网为 [go.chimneys.ai](https://go.chimneys.ai)。
+DSH Pocket 是基于 [DSH Go 1.9.2](https://github.com/ccch1mneyyy/dsh-Go/tree/v1.9.2) 的非官方 Android arm64 修改版，由 KouzakiUmi 维护。当前源码使用 Core 0.3.0-rc.3 和 Node.js 26.15.0。改动包括独立的应用标识和图标、可选的 KernelSU 看护、会话恢复、Flutter 界面及更新通道。感谢原作者 [ccch1mneyyy](https://github.com/ccch1mneyyy) 和上游贡献者。上游官网为 [go.chimneys.ai](https://go.chimneys.ai)。
 
 [下载最新版 APK](https://github.com/KouzakiUmi/dsh-pocket/releases/latest) · [查看源码](https://github.com/KouzakiUmi/dsh-pocket) · [第三方声明](THIRD_PARTY_NOTICES.md) · [AGPL-3.0](LICENSE)
 
@@ -34,7 +34,7 @@ python3 -I tooling/test_pocket_github_cli.py
 bash tooling/build-pocket.sh
 ```
 
-脚本读取 [首包版本和摘要](tooling/pocket-bootstrap.json)，从本仓库下载基准 APK，或读取环境变量 `POCKET_BOOTSTRAP_APK` 指向的同一文件。校验整包后仅提取 r26 的运行时资源和清单内的四个 arm64 原生库，随后用 `tooling/check_runtime_bundle.py` 校验两层运行时和四个库。该路线复用已构建的引擎，不会重新编译 Ubuntu、Node.js 或 PRoot。tawcroot、看护、插件包和 Flutter 宿主均从本次检出的源码或锁定依赖构建。
+脚本读取 [首包版本和摘要](tooling/pocket-bootstrap.json)，从本仓库下载基准 APK，或读取环境变量 `POCKET_BOOTSTRAP_APK` 指向的同一文件。校验整包后复用 r26 的 Ubuntu、Node.js、桥接组件和四个 arm64 原生库。构建机需安装 npm 和 xz；脚本按 [Core 锁文件](runtime/locks/dsh-0.3.0-rc.3/package-lock.json) 安装依赖，严格应用 Android 补丁，重建 r27 引擎层，并用 `tooling/check_runtime_bundle.py` 校验两层运行时和四个库。tawcroot、看护、插件包和 Flutter 宿主均从本次检出的源码或锁定依赖构建。
 
 产物为 `app/build/app/outputs/flutter-apk/app-arm64-release.apk`。本地默认使用一次性签名，仅供测试。要在自己的构建之间覆盖升级，请在仓库外妥善保存自己的密钥和 Android `key.properties`，将 `DSH_ROOT_KEY_PROPERTIES` 指向该配置的绝对路径。自签版和发布版的签名不同，无法互相覆盖。
 

@@ -52,6 +52,7 @@ class Composer extends StatefulWidget {
     required this.connected,
     required this.running,
     required this.onSend,
+    this.onEditAnswer,
     required this.onStop,
     this.focusNode,
     this.groupId = EditableText,
@@ -105,6 +106,7 @@ class Composer extends StatefulWidget {
   final bool sessionReady;
   final bool sendAllowed;
   final VoidCallback onSend;
+  final VoidCallback? onEditAnswer;
   final VoidCallback onStop;
 
   /// 发送键左边的小件(上下文环),40dp 高,底对齐。
@@ -614,6 +616,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
                   child: TextField(
                     groupId: widget.groupId,
                     controller: widget.controller,
+                    onChanged: widget.onEditAnswer == null ? null : (_) => widget.onEditAnswer!(),
                     focusNode: widget.focusNode,
                     contentInsertionConfiguration: switch (widget.onContentInserted) {
                       final onInserted? => ContentInsertionConfiguration(

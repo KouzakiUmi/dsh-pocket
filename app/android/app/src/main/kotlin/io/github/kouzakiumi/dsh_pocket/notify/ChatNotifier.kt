@@ -92,7 +92,7 @@ class ChatNotifier(private val app: Context) {
         val channel = if (post.attention) CHANNEL_ATTENTION else CHANNEL_DONE
         val locked = keyguard.isKeyguardLocked
         val public = Notification.Builder(app, channel)
-            .setSmallIcon(R.drawable.ic_stat_dsh)
+            .umiIcons(app)
             .setColor(ThemeAccent.notificationColor(app))
             .setContentTitle(AppStrings.APP_NAME)
             .setContentText(post.publicText)
@@ -103,7 +103,7 @@ class ChatNotifier(private val app: Context) {
             else -> post.title to post.text
         }
         val builder = Notification.Builder(app, channel)
-            .setSmallIcon(R.drawable.ic_stat_dsh)
+            .umiIcons(app, if (locked) R.drawable.umi_idle else alertPortrait(post.kind))
             .setColor(ThemeAccent.notificationColor(app))
             .setContentTitle(title)
             .setContentText(text)
@@ -267,13 +267,13 @@ class ChatNotifier(private val app: Context) {
             return
         }
         val public = Notification.Builder(app, channel)
-            .setSmallIcon(R.drawable.ic_stat_dsh)
+            .umiIcons(app)
             .setColor(ThemeAccent.notificationColor(app))
             .setContentTitle(AppStrings.APP_NAME)
             .setContentText(AppStrings.plural(app, R.plurals.notify_reminders, count, count))
             .build()
         val summary = Notification.Builder(app, channel)
-            .setSmallIcon(R.drawable.ic_stat_dsh)
+            .umiIcons(app)
             .setColor(ThemeAccent.notificationColor(app))
             .setContentTitle(if (keyguard.isKeyguardLocked) AppStrings.APP_NAME else title)
             .setContentText(AppStrings.plural(app, R.plurals.notify_reminder_count, count, count))
@@ -367,7 +367,7 @@ class ChatNotifier(private val app: Context) {
     private fun actionStatus(identity: Pair<String, Int>, post: Post?, text: String, expire: Boolean = false) {
         ensureChannels()
         val builder = Notification.Builder(app, CHANNEL_ATTENTION)
-            .setSmallIcon(R.drawable.ic_stat_dsh)
+            .umiIcons(app)
             .setColor(ThemeAccent.notificationColor(app))
             .setContentTitle(if (keyguard.isKeyguardLocked) AppStrings.APP_NAME else post?.title ?: AppStrings.APP_NAME)
             .setContentText(text)

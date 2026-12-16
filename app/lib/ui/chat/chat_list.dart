@@ -1960,7 +1960,18 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
       ApprovalRow(:final request) => ApprovalCard(request: request, onRespond: _respond, onAllowAll: _allowAll),
       QuestionRow(:final request) => _InlineEditorReveal(
         onShow: _revealInlineEditor,
-        child: QuestionCard(request: request, onAnswer: _answer, onReject: _rejectQuestion),
+        child: QuestionCard(
+          key: ObjectKey(request),
+          request: request,
+          onAnswer: _answer,
+          onReject: _rejectQuestion,
+          onEdit: request.timeoutId == null ? null : () => ref.read(chatProvider(widget.sessionId).notifier).holdQuestion(request),
+          watchTimeout: request.timeoutId == null ? null : () {
+            final client = ref.read(activeConnectionProvider).value?.client;
+            if (client == null || !client.supportsEndpoint('userQuestions/watchTimeout')) return const Stream.empty();
+            return client.watchQuestionTimeout(request.sessionId, request.timeoutId!);
+          },
+        ),
       ),
     };
   }
