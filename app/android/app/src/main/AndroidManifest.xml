@@ -67,8 +67,8 @@
         android:allowBackup="false"
         android:label="${appLabel}"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher_round"
+        android:icon="@mipmap/ic_pocket_umi"
+        android:roundIcon="@mipmap/ic_pocket_umi"
         android:extractNativeLibs="true"
         android:requestLegacyExternalStorage="true"
         android:networkSecurityConfig="@xml/network_security_config">

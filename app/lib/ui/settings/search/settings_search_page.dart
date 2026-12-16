@@ -20,7 +20,8 @@ import '../../../state/plugin_config/plugin_config_state.dart';
 import '../../../state/plugins_state.dart';
 import '../../../state/sessions_state.dart';
 import '../../../state/slim_mode_state.dart';
-import '../../../state/workshop_dependencies.dart' show workshopOriginProvider;
+import '../../../personal_build.dart';
+import '../../workshop/workshop_screen.dart' show workshopAvailableProvider;
 import '../../common/app_sheet.dart' show groupTitleStyle;
 import '../../common/ask_ai.dart';
 import '../../common/capsule_chip.dart';
@@ -73,7 +74,7 @@ String? unavailableReason(WidgetRef ref, SpotCondition? condition, L10n l10n) {
     SpotCondition.phoneControlOn => ref.watch(phoneProvider.select((s) => !s.loaded || s.status.enabled)),
     SpotCondition.nativeUi => ref.watch(askAiAvailableProvider),
     SpotCondition.openChat => ref.watch(currentSessionProvider) != null,
-    SpotCondition.workshopBuilt => ref.watch(workshopOriginProvider) != null,
+    SpotCondition.workshopBuilt => ref.watch(workshopAvailableProvider),
     SpotCondition.petsShown => ref.watch(slimModeProvider.select((s) => s.shows(SlimFeature.pets))),
     SpotCondition.communityShown => ref.watch(slimModeProvider.select((s) => s.shows(SlimFeature.community))),
     SpotCondition.animationsOn =>
@@ -140,6 +141,7 @@ class _SettingsSearchPageState extends ConsumerState<SettingsSearchPage> {
     final slim = ref.read(slimModeProvider);
     bool putAway(SpotCondition? condition) => switch (condition) {
       SpotCondition.petsShown => !slim.shows(SlimFeature.pets),
+      SpotCondition.workshopBuilt => !slim.shows(SlimFeature.workshop),
       SpotCondition.communityShown => !slim.shows(SlimFeature.community),
       _ => false,
     };
@@ -266,7 +268,7 @@ typedef _IndexKey = ({bool androidFeatures, String locale});
 /// Older plugin titles use AppLocale.current even when passed a locale.
 final _searchIndexProvider = Provider.autoDispose.family<SettingsSearchIndex, _IndexKey>(
   (ref, key) => SettingsSearchIndex(
-    spots: [...SettingsIndex.spots, ...ref.watch(_pluginSpotsProvider)],
+    spots: [..._visibleSpots(ref.watch(slimModeProvider)), ...ref.watch(_pluginSpotsProvider)],
     features: ref.watch(featureSectionsProvider),
     zh: lookupL10n(AppLocale.zhCN),
     en: lookupL10n(AppLocale.en),
@@ -274,6 +276,14 @@ final _searchIndexProvider = Provider.autoDispose.family<SettingsSearchIndex, _I
     ios: ref.watch(operatingSystemProvider) == 'ios',
   ),
 );
+
+Iterable<SettingSpot> _visibleSpots(SlimModeState slim) => SettingsIndex.spots.where((spot) {
+  if (!workOnly) return true;
+  if (spot == Spots.petOverlayShows || spot == Spots.petOverlayFraming) return false;
+  if (spot == Spots.workshop) return slim.shows(SlimFeature.workshop);
+  if (spot.page == SettingsPageId.pets || spot.opens == SettingsPageId.pets) return slim.shows(SlimFeature.pets);
+  return true;
+});
 
 /// A plugin's own settings form, found once the host has said it has one,
 /// under the name 设置 › 引擎参数 › 插件 lists it by (in both languages).

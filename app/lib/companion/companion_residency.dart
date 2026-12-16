@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../personal_build.dart';
+
 /// The native switch is authoritative; the Dart object never auto-enables it.
 class CompanionAlwaysOnStatus {
   const CompanionAlwaysOnStatus({
@@ -61,6 +63,8 @@ class CompanionResidency extends Notifier<CompanionAlwaysOnStatus> {
 
   @override
   CompanionAlwaysOnStatus build() {
+    // Pocket deliberately omits the companion residency service from its manifest.
+    if (workOnly) return const CompanionAlwaysOnStatus();
     channel.setMethodCallHandler((call) async {
       if (_disposed) return false;
       final value = call.arguments;

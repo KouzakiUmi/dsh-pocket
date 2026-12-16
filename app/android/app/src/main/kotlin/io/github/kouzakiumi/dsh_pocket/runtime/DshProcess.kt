@@ -249,7 +249,11 @@ class DshProcess(
         val effectiveGuestEnv = guestEnv + ("DSH_GO_RUNTIME_ROOT" to rootfs.canonicalPath) +
             listOfNotNull(
                 if (direct) null else "NODE_OPTIONS" to DirectLaunch.prootNodeOptions(guestEnv["NODE_OPTIONS"]),
-                if (io.github.kouzakiumi.dsh_pocket.BuildConfig.ROOT_RELEASE) "DSH_ROOT_NO_COMPANION" to "1" else null,
+                // Opt-in is read at launch, including cold starts before Flutter attaches.
+                if (io.github.kouzakiumi.dsh_pocket.BuildConfig.ROOT_RELEASE && (safe || !runCatching {
+                    context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+                        .getBoolean("flutter.pocket.show.companion", false)
+                }.getOrDefault(false))) "DSH_ROOT_NO_COMPANION" to "1" else null,
             )
         var guestEnvPlaced = false
         check(manifest.launchArgv.isNotEmpty()) { "runtime manifest has no launch.argv" }

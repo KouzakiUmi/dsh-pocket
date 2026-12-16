@@ -799,8 +799,6 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
         val icon = runCatching { pm.getApplicationIcon(info).mutate() }.getOrNull()
         icons[label] = icon
         iconMiss.remove(label)
-        // The phone's own island shows the same icon.
-        icon?.let { LiveActivity.setPhoneIcon(service, label, it) }
         return icon
     }
 

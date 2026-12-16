@@ -83,8 +83,9 @@ void main() {
     await expectLater(RuntimeBridge(methods: channel).start(), throwsA(isA<PlatformException>()));
     expect(calls.map((call) => call.method), ['start']);
   });
-  test('Root preference survives native status updates and defaults on when unset', () {
-    expect(RuntimeStatus.fromMap({'phase': 'installed'}).personalRootEnabled, isTrue);
+  test('Root preference matches native opt-in and defaults off when unset', () {
+    expect(RuntimeStatus.fromMap({'phase': 'installed'}).personalRootEnabled, isFalse);
+    expect(RuntimeStatus.fromMap({'phase': 'installed', 'personalRootEnabled': true}).personalRootEnabled, isTrue);
     final status = RuntimeStatus.fromMap({'phase': 'installed', 'personalRootEnabled': false});
     expect(status.personalRootEnabled, isFalse);
     expect(status.launchDiagnostics['personalRootEnabled'], isFalse);

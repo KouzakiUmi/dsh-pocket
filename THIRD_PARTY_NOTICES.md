@@ -1,6 +1,6 @@
 # 第三方声明（Third-Party Notices）
 
-DSH Pocket 是 [DSH Go 1.9.2](https://github.com/ccch1mneyyy/dsh-Go/tree/v1.9.2) 的非官方 Android Root 改版。上游作者为 ccch1mneyyy 及贡献者。KouzakiUmi 于 2026-12-14 修改了 Root 启动、会话恢复、Flutter 界面及更新通道。[对应源码和构建说明](https://github.com/KouzakiUmi/dsh-pocket)按 [AGPL-3.0](LICENSE) 提供。安装包的「开源许可」页附有完整许可文本。
+DSH Pocket 是 [DSH Go 2.0.0 及后续修复](https://github.com/ccch1mneyyy/dsh-Go/tree/98ae869089dac4a2fd48b95e13cdd210083f384e) 的非官方 Android Root 改版。上游作者为 ccch1mneyyy 及贡献者。KouzakiUmi 于 2026-12-17 修改了 Root 启动、会话恢复、Flutter 界面、任务图标、桥接组件及更新通道。[对应源码和构建说明](https://github.com/KouzakiUmi/dsh-pocket)按 [AGPL-3.0](LICENSE) 提供。安装包的「开源许可」页附有完整许可文本。
 
 本文件集中列出 DSH Pocket 复制或改写进源码的第三方代码与素材，以及随 App 一起分发的字体、原生库和 Linux 运行时组件。源文件头用 `SPDX-FileCopyrightText` / `SPDX-License-Identifier` 标记版权与许可，并指向本文件；各项目的派生关系见各条目。
 
@@ -68,7 +68,7 @@ used under the MIT License with the author's permission.
 
 均在 `app/lib/ui/` 下：
 
-- `chat/`：`chat_header.dart`、`chat_list.dart`、`chat_screen.dart`、`composer.dart`、`model_sheet.dart`
+- `chat/`：`chat_chrome.dart`、`chat_header.dart`、`chat_list.dart`、`chat_screen.dart`、`composer.dart`、`model_sheet.dart`
 - `chat/render/`：`ansi_text.dart`、`code_block.dart`、`diff_view.dart`、`markdown_body.dart`
 - `chat/widgets/`：`approval_card.dart`、`assistant_message.dart`、`question_card.dart`、`thinking_pill.dart`、`tool_row.dart`、`user_bubble.dart`
 - `common/`：`app_sheet.dart`、`overscroll_forwarder.dart`、`sheet_navigator.dart`、`status_dot.dart`、`streaming_cursor.dart`、`tool_glyph.dart`
@@ -270,6 +270,28 @@ Libraries.dev metal-fx, translated to Flutter GLSL.
 | 许可 | MIT（见其 `discourse-emojis.gemspec`） |
 | 用途 | 论坛表情的名称与别名表，只用数据，不含图片 |
 | 文件 | `app/lib/forum/emoji_data.g.dart`，由 `infra/forum/tools/gen_emoji_table.py` 从 `dist/emojis.json`、`dist/aliases.json` 生成 |
+
+### 外部 Agent 后端
+
+[独立 Agent Host](runtime/agent-host/) 随上游 DSH Go 按 [AGPL-3.0-only](runtime/agent-host/LICENSE) 提供。它与本机桥接使用同一份 [后端清单](runtime/agent-host/lib/vendor/agent-backends/manifest.json)，标注来源为 dsh-TUI 0.21.2（`d2a1e713d7227424f27dfbd86d1c80225e3b5d78`）。清单中的后端文件内联 ws 和 yaml，不内联 Claude Agent SDK。yaml 的 ISC 许可见下方 YAML 条目与 [许可全文](app/assets/licenses/yaml-2.9.1-LICENSE.txt)。
+
+ws（MIT，条款全文见文末 MIT License）：
+
+```
+Copyright (c) 2011 Einar Otto Stangvik <einaros@gmail.com>
+Copyright (c) 2013 Arnout Kazemier and contributors
+Copyright (c) 2016 Luigi Pinca and contributors
+```
+
+### Lobe Icons（MIT）
+
+| 项 | 内容 |
+|---|---|
+| 项目 | Lobe Icons 2.13.0，https://github.com/lobehub/lobe-icons （npm 包 `@lobehub/icons-static-png@2.13.0`） |
+| 版权人 | Copyright (c) 2023 LobeHub |
+| 许可 | MIT |
+| 用途 | 外部 Agent 的标志（主机面板「Agent 引擎」、自定义 Agent、换个 Agent 接着做、Agent 新对话页）；标志本身是各家的商标 |
+| 文件 | `app/assets/agents/` 下 8 张 PNG：取 `light/` 里的 `codex-color`、`claude-color`、`antigravity-color`、`gemini-color`、`qwen-color` 与单色的 `opencode`、`goose`、`pi`，裁边后按视觉大小缩放到 192×192（`codex-color` 自带的白色底板已去掉）；单色的三张只用透明度，App 按主题着色 |
 
 ### jQuery 3.7.1（MIT）
 
@@ -614,6 +636,7 @@ Copyright (c) 2020-present Silero Team                         (Silero VAD)
 Copyright (c) 2026 Jakub Antalik                               (Libraries.dev)
 Copyright (c) 2018 Civilized Discourse Construction Kit, Inc.  (discourse_docker)
 Copyright (c) 2023 Phosphor Icons                              (Phosphor Icons)
+Copyright (c) 2023 LobeHub                                     (Lobe Icons)
 Copyright (c) 2021 RikkaW                                      (Shizuku-API)
 Copyright (c) 2018 湖北捷智云技术有限公司                        (flutter_webrtc)
 Copyright (c) 2015 Howard Yang                                 (react-native-webrtc)

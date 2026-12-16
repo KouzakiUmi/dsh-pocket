@@ -109,7 +109,10 @@ def apply_source_patches(runtime, extracted, patches):
 
 def toolchain(ndk, source):
     host = HOSTS.get(sys.platform)
-    if host is None or platform.machine().lower() not in ("x86_64", "amd64", "arm64"):
+    machine = platform.machine().lower()
+    if sys.platform == 'linux' and machine in ('aarch64', 'arm64'):
+        host = 'linux-aarch64'
+    elif host is None or machine not in ("x86_64", "amd64", "arm64"):
         raise ValueError(f"unsupported build host {sys.platform}/{platform.machine()}")
     ndk = Path(ndk).resolve()
     properties = {}

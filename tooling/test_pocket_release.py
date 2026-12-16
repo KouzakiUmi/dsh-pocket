@@ -59,16 +59,25 @@ class PocketReleaseTests(unittest.TestCase):
             release.extract(self.apk, self.out, self.sha)
         self.assertEqual(list(self.out.iterdir()), [])
 
-    def release_apk(self, checksum=None):
+    def release_apk(self, checksum=None, corrupt_backend=False):
         engine = b'rebuilt engine'
         asset = 'engine-arm64-v8a.tar.xz'
         with zipfile.ZipFile(self.apk) as old, zipfile.ZipFile(self.work / 'release.apk', 'w') as new:
             new.writestr('assets/runtime/' + asset, engine)
+            backend = b'export const test = true;'
+            for name in release.AGENT_FILES:
+                content = b'fixture'
+                if name.endswith('agent-backends.mjs'):
+                    content = b'corrupt' if corrupt_backend else backend
+                elif name.endswith('manifest.json'):
+                    content = json.dumps({'files': {'agent-backends.mjs': {
+                        'bytes': len(backend), 'sha256': hashlib.sha256(backend).hexdigest()}}})
+                new.writestr(release.AGENT_HOST + name, content)
             for path in old.namelist():
                 data = old.read(path)
                 if path == release.MANIFEST:
                     manifest = json.loads(data)
-                    manifest.update(dshVersion='0.3.0-rc.3', runtimeVersion='r27-dsh0.3.0-rc.3-node26.15.0-test',
+                    manifest.update(dshVersion='0.3.0-rc.3', runtimeVersion='r28-dsh0.3.0-rc.3-node26.15.0-test',
                                     build={'dshLockSha256': release.CORE_LOCK},
                                     layers={'engine': {'asset': asset, 'sha256': checksum or hashlib.sha256(engine).hexdigest()}})
                     data = json.dumps(manifest)
@@ -84,6 +93,8 @@ class PocketReleaseTests(unittest.TestCase):
             release.verify_apk(self.release_apk(release.DONOR_ENGINE), self.work, '1.9.2', 42)
         with self.assertRaisesRegex(ValueError, 'checksum'):
             release.verify_apk(self.release_apk('0' * 64), self.work, '1.9.2', 42)
+        with self.assertRaisesRegex(ValueError, 'Agent backend checksum'):
+            release.verify_apk(self.release_apk(corrupt_backend=True), self.work, '2.0.0', 42)
 
     def test_declared_package_build_and_certificate_are_verified(self):
         self.apk = self.release_apk()

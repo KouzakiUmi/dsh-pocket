@@ -4,8 +4,7 @@
 //
 // Putting a part away takes away its ways in (the drawer, 模式, settings,
 // tips, search) and stops what it keeps running; its data stays, so turning
-// it back on brings it back as it was. Nothing is put away until the person
-// says so: an upgrade changes nothing.
+// it back on brings it back as it was. Pocket makes non-work surfaces opt-in.
 
 import 'dart:async';
 
@@ -32,21 +31,25 @@ enum SlimFeature {
 
   /// 社区: the forum and the groups.
   community,
+
+  /// Community themes and characters, independent of GitHub and the plugin market.
+  workshop,
 }
 
 class SlimModeState {
-  const SlimModeState({this._hidden = const {}, this.loaded = false});
-  final Set<SlimFeature> _hidden;
-  static const disabled = workOnly ? {SlimFeature.companion, SlimFeature.tavern} : <SlimFeature>{};
-  static final choices = SlimFeature.values.where((f) => !disabled.contains(f)).toList(growable: false);
+  const SlimModeState({this.hidden = defaults, this.loaded = false});
+  static const defaults = workOnly
+      ? {SlimFeature.companion, SlimFeature.tavern, SlimFeature.pets, SlimFeature.workshop}
+      : <SlimFeature>{};
+  static const choices = SlimFeature.values;
 
   /// Put away. Empty: 精简模式 is off and everything shows.
-  Set<SlimFeature> get hidden => workOnly ? Set.unmodifiable({..._hidden, ...disabled}) : _hidden;
+  final Set<SlimFeature> hidden;
   final bool loaded;
 
-  bool get on => _hidden.any((feature) => !disabled.contains(feature));
+  bool get on => hidden.isNotEmpty;
 
-  bool shows(SlimFeature feature) => !disabled.contains(feature) && !_hidden.contains(feature);
+  bool shows(SlimFeature feature) => !hidden.contains(feature);
 
   /// 工作 always; 伙伴 and 酒馆 while they show.
   bool showsMode(AppMode mode) => switch (mode) {
@@ -63,6 +66,9 @@ class SlimModeState {
 
 class SlimModeController extends Notifier<SlimModeState> {
   static const key = 'slim_mode.hidden';
+  // The old wizard saved [] for its default. It was never consent to enable
+  // extra modes. The native engine reads the companion bit before Dart starts.
+  static String optInKey(SlimFeature feature) => 'pocket.show.${feature.name}';
 
   late Future<void> _loaded;
 
@@ -76,13 +82,19 @@ class SlimModeController extends Notifier<SlimModeState> {
   }
 
   Future<void> _load() async {
-    var hidden = const <SlimFeature>{};
+    var hidden = SlimModeState.defaults;
     try {
       final prefs = await SharedPreferences.getInstance();
       final names = SlimFeature.values.asNameMap();
-      hidden = {for (final name in prefs.getStringList(key) ?? const <String>[]) ?names[name]};
+      final stored = prefs.getStringList(key) ?? const <String>[];
+      hidden = Set.unmodifiable({
+        for (final name in stored)
+          if (!SlimModeState.defaults.contains(names[name])) ?names[name],
+        for (final feature in SlimModeState.defaults)
+          if (prefs.getBool(optInKey(feature)) != true) feature,
+      });
     } catch (_) {
-      // No preferences backend (tests) or an unreadable store: everything shows.
+      // Missing or unreadable store: use the same defaults as the first frame.
     }
     // A choice made while reading back wins over the stored value.
     if (ref.mounted && !state.loaded) state = SlimModeState(hidden: hidden, loaded: true);
@@ -90,9 +102,6 @@ class SlimModeController extends Notifier<SlimModeState> {
 
   /// Puts [hidden] away and brings back everything else.
   Future<void> set(Set<SlimFeature> hidden) async {
-    if (workOnly) {
-      hidden = {...hidden.difference(SlimModeState.disabled), ...state._hidden.intersection(SlimModeState.disabled)};
-    }
     final away = hidden.difference(state.hidden);
     final back = state.hidden.difference(hidden);
     state = SlimModeState(hidden: Set.unmodifiable(hidden), loaded: true);
@@ -100,9 +109,16 @@ class SlimModeController extends Notifier<SlimModeState> {
     if (back.contains(SlimFeature.companion)) _companionBack();
     try {
       final prefs = await SharedPreferences.getInstance();
+      for (final feature in SlimModeState.defaults) {
+        if (!ref.mounted) return;
+        if (away.contains(feature) || back.contains(feature)) {
+          await prefs.setBool(optInKey(feature), state.shows(feature));
+        }
+      }
+      if (!ref.mounted) return;
       await prefs.setStringList(key, [
         for (final feature in SlimFeature.values)
-          if (hidden.contains(feature)) feature.name,
+          if (state.hidden.contains(feature)) feature.name,
       ]);
     } catch (_) {}
   }
@@ -130,3 +146,7 @@ class SlimModeController extends Notifier<SlimModeState> {
 }
 
 final slimModeProvider = NotifierProvider<SlimModeController, SlimModeState>(SlimModeController.new);
+
+final companionShownProvider = Provider<bool>((ref) => ref.watch(slimModeProvider).shows(SlimFeature.companion));
+final tavernShownProvider = Provider<bool>((ref) => ref.watch(slimModeProvider).shows(SlimFeature.tavern));
+final petsShownProvider = Provider<bool>((ref) => ref.watch(slimModeProvider).shows(SlimFeature.pets));

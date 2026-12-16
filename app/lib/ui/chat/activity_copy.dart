@@ -3,6 +3,7 @@
 // the last tool, and the model's `⏵` narration.
 
 import '../../l10n/l10n.dart';
+import '../../personal_build.dart';
 import 'run_info.dart';
 
 // -----------------------------------------------------------------------------
@@ -235,18 +236,22 @@ List<String> get universalTipPhrases => [
   appL10n.activityTipWebMode,
   appL10n.activityTipRemoteHosts,
   appL10n.activityTipAllFeatures,
-  appL10n.activityTipPetDrag,
-  appL10n.activityTipCompanionPat,
-  appL10n.activityTipTavern,
-  appL10n.activityTipWorkshop,
+  if (!workOnly) ...[
+    appL10n.activityTipPetDrag,
+    appL10n.activityTipCompanionPat,
+    appL10n.activityTipTavern,
+    appL10n.activityTipWorkshop,
+  ],
   appL10n.activityTipSchedules,
 ];
 
 /// Android 专属技巧(仅在 `operatingSystem == 'android'` 混入)。
 List<String> get androidTipPhrases => [
-  appL10n.activityTipAndroidFloatPet,
-  appL10n.activityTipAndroidSnapAsk,
-  appL10n.activityTipAndroidPetJump,
+  if (!workOnly) ...[
+    appL10n.activityTipAndroidFloatPet,
+    appL10n.activityTipAndroidSnapAsk,
+    appL10n.activityTipAndroidPetJump,
+  ],
   appL10n.activityTipAndroidPhoneControl,
 ];
 

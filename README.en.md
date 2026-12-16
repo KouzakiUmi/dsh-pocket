@@ -2,11 +2,15 @@
 
 [简体中文](README.md) · [Download the Android arm64 APK](https://github.com/KouzakiUmi/dsh-pocket/releases/latest)
 
-DSH Pocket is an independent Android adaptation of [DSH Go 1.9.2](https://github.com/ccch1mneyyy/dsh-Go/tree/v1.9.2) by ccch1mneyyy and contributors. KouzakiUmi modified the client, runtime, branding, and release channel on 2026-12-15. The project uses [AGPL-3.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md).
+DSH Pocket is an independent Android adaptation of [DSH Go 2.0.0 and follow-up fixes](https://github.com/ccch1mneyyy/dsh-Go/tree/98ae869089dac4a2fd48b95e13cdd210083f384e) by ccch1mneyyy and contributors. KouzakiUmi modified the client, runtime, branding, and release channel on 2026-12-17. The project uses [AGPL-3.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md).
 
 ## Running Pocket
 
-This build uses Core 0.3.0-rc.2 and Node 26.15.0. The package ID is `io.github.kouzakiumi.dsh_pocket`. Data is separate from DSH Go. Keep your existing installation until your data migration has been verified.
+This build uses Core 0.3.0-rc.3 and Node 26.15.0. The package ID is `io.github.kouzakiumi.dsh_pocket`. Data is separate from DSH Go. Keep your existing installation until your data migration has been verified.
+
+Pocket opens in Work by default. Pets, the companion room, Tavern and Workshop are opt-in under Settings → Interface → Simple mode. Hiding them keeps saved data. Task notifications and GitHub sign-in work independently. The companion room is foreground-only; its local engine switch takes effect on the next engine start.
+
+Supported hosts can use Claude Code, Codex and ACP backends, including a [standalone Agent Host](runtime/agent-host/README.md) over SSH. External backends have their own setup, credentials and billing. The default DSH chat needs none of them.
 
 PRoot is the default. Android 10 and later support optional tawcroot for normal non-Root launches. The initial web profile includes Unified Router, Subusage and Prompt ZH. You can disable or remove them. Existing profiles and recovery mode skip seeding. The Linux environment includes Git, GitHub CLI, C/C++, Python and Node.
 
@@ -30,6 +34,6 @@ python3 -I tooling/test_pocket_github_cli.py
 bash tooling/build-pocket.sh
 ```
 
-The build downloads the [pinned APK](tooling/pocket-bootstrap.json) from this repository or reads the same file from `POCKET_BOOTSTRAP_APK`. It verifies SHA-256 before extracting the r26 runtime layers and four JNI libraries. The app, tawcroot, plugin seed and guardian use checked-out sources and locked dependencies. The local build uses a temporary signing key unless `DSH_ROOT_KEY_PROPERTIES` points to your own configuration outside the repository. Output goes to `app/build/app/outputs/flutter-apk/app-arm64-release.apk`.
+The build downloads the [pinned APK](tooling/pocket-bootstrap.json) from this repository or reads the same file from `POCKET_BOOTSTRAP_APK`. It verifies SHA-256 before extracting the r26 runtime layers and four JNI libraries. The r28 engine layer replaces the donor Core and bridge using the locked dependencies and checked-out sources. The local build uses a temporary signing key unless `DSH_ROOT_KEY_PROPERTIES` points to your own configuration outside the repository. Output goes to `app/build/app/outputs/flutter-apk/app-arm64-release.apk`.
 
 The [workflow](.github/workflows/pocket.yml) builds a test package on manual dispatch. After the bootstrap release, a push to main builds, signs and publishes a single `dsh-pocket-<version>-arm64.apk` asset tagged `v<version>+<build>`. Only the separate signing job uses the Actions secrets `POCKET_SIGNING_KEY` (Base64 PKCS12 with alias pocket) and `POCKET_SIGNING_PASSWORD`. The publication job checks the main revision and GitHub's reported digest.

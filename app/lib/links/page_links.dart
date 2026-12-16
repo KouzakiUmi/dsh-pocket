@@ -18,6 +18,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../l10n/l10n.dart';
 import '../state/android_features.dart';
+import '../state/slim_mode_state.dart';
 import '../ui/companion/companion_page.dart';
 import '../ui/features/feature_catalog.dart';
 import '../ui/settings/index/settings_pages.dart';
@@ -96,10 +97,16 @@ final pageLinkResolverProvider = Provider<PageResolver>((ref) {
     };
   }
   final android = ref.watch(androidSystemFeaturesProvider);
-  return (id, sessionId) =>
-      SettingsIndex.ohosOnlyLink(id) || (!android && SettingsIndex.androidOnlyLink(id, ios: os == 'ios'))
-      ? null
-      : pageForId(id, sessionId);
+  return (id, sessionId) {
+    if (SettingsIndex.ohosOnlyLink(id) || (!android && SettingsIndex.androidOnlyLink(id, ios: os == 'ios'))) return null;
+    // The router holds this callback across switches, so check at navigation time.
+    if (id == companionPageLink && !ref.read(companionShownProvider) ||
+        id == tavernPageLink && !ref.read(tavernShownProvider) ||
+        id == 'pets' && !ref.read(petsShownProvider)) {
+      return pageForId('slim-mode', sessionId);
+    }
+    return pageForId(id, sessionId);
+  };
 });
 
 /// Routes `dshgo://open/…` to its page, pushed over the home route. [session]

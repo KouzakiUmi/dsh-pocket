@@ -10,8 +10,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/market_stats.dart';
+import '../../state/slim_mode_state.dart';
 import '../../state/workshop_catalog_state.dart';
 import '../../state/workshop_dependencies.dart';
 import '../../state/workshop_installed_state.dart';
@@ -29,7 +31,8 @@ enum WorkshopTab { browse, installed, mine }
 
 /// Whether this build knows a workshop to talk to. Entries to the page are
 /// only shown when it does.
-final workshopAvailableProvider = Provider<bool>((ref) => ref.watch(workshopOriginProvider) != null);
+final workshopAvailableProvider = Provider<bool>((ref) =>
+    ref.watch(slimModeProvider.select((s) => s.shows(SlimFeature.workshop))) && ref.watch(workshopOriginProvider) != null);
 
 class WorkshopScreen extends ConsumerStatefulWidget {
   const WorkshopScreen({super.key, this.initialTab = WorkshopTab.browse});
@@ -94,7 +97,7 @@ class _WorkshopScreenState extends ConsumerState<WorkshopScreen> {
     return ScrollConfiguration(
       behavior: scroll.copyWith(physics: AlwaysScrollableScrollPhysics(parent: scroll.getScrollPhysics(context))),
       child: RefreshIndicator(
-        onRefresh: _refresh,
+        onRefresh: feelRefresh(_refresh),
         edgeOffset: MediaQuery.paddingOf(context).top + 56,
         child: AppPage(
           title: l10n.workshopTitle,

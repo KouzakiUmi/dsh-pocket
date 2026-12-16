@@ -76,7 +76,7 @@
   "stateIconNight": "Nightfall",
   "stateIconFrost": "Frost white",
   "stateIconInk": "Ink",
-  "stateAppDisclaimer": "DSH Pocket is an unofficial Root edition based on DSH Go 1.9.2 and DeepSeek Harness.\nModified 2026-12-14 · AGPL-3.0",
+  "stateAppDisclaimer": "DSH Pocket is an unofficial Root edition based on DSH Go 2.0.0 and DeepSeek Harness.\nModified 2026-12-17 · AGPL-3.0",
   "stateWallpaper": "Wallpaper",
   "stateFileMissing": "File not found. It may have been deleted or moved.",
   "stateFileNoApp": "No app on this phone can open this file type",
@@ -105,6 +105,16 @@
   "stateChatModelUnavailable": "This model is unavailable",
   "stateChatAttachmentInvalid": "Can’t send this attachment",
   "stateChatForkUnavailable": "Can’t branch here",
+  "stateChatPresetBroken": "A plugin in this preset didn’t load",
+  "stateChatPresetMissing": "This preset can’t be found",
+  "stateChatPresetGone": "Preset “{preset}” isn’t available. The plugin that provides it may have been removed or may not work with this engine version",
+  "@stateChatPresetGone": {
+    "placeholders": {
+      "preset": {
+        "type": "String"
+      }
+    }
+  },
   "stateChatImagesTooLarge": "Images are too large. Send fewer at once.",
   "stateChatSyncInterrupted": "Chat sync interrupted",
   "stateChatSynchronizing": "Syncing chat",

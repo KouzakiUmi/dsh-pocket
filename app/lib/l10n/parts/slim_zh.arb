@@ -1,5 +1,6 @@
 {
   "slimTitle": "精简模式",
+  "pocketSlimFooter": "关闭只隐藏入口，不删除数据。桌宠与任务通知分开控制。伙伴小屋仅在前台使用，本机引擎在下次启动时应用小屋开关。",
   "slimFooter": "开着的才会出现；关掉的会从侧栏、设置和小技巧里收起。数据都留着，再打开就回来。收起伙伴小屋时，「她一直在」会一起关掉。",
   "slimInterfaceValue": "{mode} · 精简",
   "@slimInterfaceValue": {

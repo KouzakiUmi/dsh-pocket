@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'personal_build.dart';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -38,7 +37,7 @@ Future<void> _startApp() async {
   registerThirdPartyLicenses();
   registerFontLicenses();
   // dshgo://open/tavern: the page lives in ui/, which links/ does not import.
-  if (!workOnly) registerPageLink(tavernPageLink, () => const TavernHomePage());
+  registerPageLink(tavernPageLink, () => const TavernHomePage());
   // Edge-to-edge with transparent system bars; pages refine the icon brightness
   // through AnnotatedRegion(dshSystemOverlay(...)).
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);

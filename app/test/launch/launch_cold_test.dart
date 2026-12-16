@@ -1,6 +1,4 @@
-// 冷启动与热启动：每次 App 冷启动都把动画播完一轮再收——自定义画面按它本身的长度，不设上限；默认的
-// 小鲸鱼 4.3 s——引擎在跑、现起、没开，首页连远程主机都一样。只有减少动画时（默认动画在轻量手机上也
-// 算）停在静止的图标、不等。轻点随时跳过；热启动（进程还在）没有启动画面。时间点都按帧量出来。
+// Pocket: only user-selected media can hold the launch screen after readiness.
 
 import 'dart:convert';
 import 'dart:io';
@@ -10,7 +8,6 @@ import 'package:dsh_app/launch/custom_launch.dart';
 import 'package:dsh_app/launch/launch_media.dart';
 import 'package:dsh_app/launch/launch_motion.dart';
 import 'package:dsh_app/launch/launch_state.dart';
-import 'package:dsh_app/launch/whale_motion.dart';
 import 'package:dsh_app/ui/launch/launch_overlay.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -84,75 +81,61 @@ void main() {
     expect(warm!.coldEngine, isFalse);
   });
 
-  final total = WhaleMotion.total.inMilliseconds;
 
   group('cold start', () {
-    testWidgets('plays the whole whale although the app was ready early, then goes at once', (tester) async {
+    testWidgets('the default waits for readiness, never for a motion timeline', (tester) async {
       final c = await start(tester, cold: true);
       expect(c.phase, LaunchPhase.playing);
       await wait(tester, 200);
       c.ready();
       await tester.pump();
-      expect(c.phase, LaunchPhase.playing);
-      expect(c.holds, isTrue);
-      // Through the leap, the landing, the letters and the light: still there just before the end.
-      await wait(tester, total - 300);
-      expect(c.phase, LaunchPhase.playing);
-      expect(whaleCanvas, findsOneWidget);
-      // The motion has come to rest: it leaves.
-      await wait(tester, 120);
+      expect(c.holds, isFalse);
+      expect(whaleCanvas, findsNothing);
       expect(c.phase, LaunchPhase.leaving);
       await wait(tester, LaunchMotion.leave.inMilliseconds + 40);
       expect(c.phase, LaunchPhase.gone);
     });
 
-    testWidgets('a layer remounted mid-motion plays on and goes', (tester) async {
+    testWidgets('remounting during handover cannot restart a delay', (tester) async {
       final c = await start(tester, cold: true);
       c.ready();
       await wait(tester, 100);
-      expect(c.phase, LaunchPhase.playing);
+      expect(c.phase, LaunchPhase.leaving);
       // A new State under the same controller, as swapping a widget above it makes.
       await tester.pumpWidget(KeyedSubtree(key: const ValueKey('remounted'), child: launchApp(c)));
-      await wait(tester, total + LaunchMotion.leave.inMilliseconds + 200);
+      await wait(tester, LaunchMotion.leave.inMilliseconds + 200);
       expect(c.phase, LaunchPhase.gone);
       expect(channel.calls, contains('done'));
     });
 
-    testWidgets('the engine answering is noted, and doesn\'t cut the whale short', (tester) async {
+    testWidgets('engine readiness is recorded independently of handover', (tester) async {
       final c = await start(tester, cold: true);
       await wait(tester, 200);
       c.ready();
-      await wait(tester, 300);
+      await wait(tester, 60);
       c.engineReady();
       await tester.pump();
-      expect(c.phase, LaunchPhase.playing);
+      expect(c.phase, LaunchPhase.leaving);
       expect(channel.marks, containsAllInOrder(['firstFrame', 'ready', 'engine']));
     });
 
-    testWidgets('the engine already running (a warm start of it): still the whole whale', (tester) async {
+    testWidgets('an already running engine still leaves immediately', (tester) async {
       final c = await start(tester, cold: false);
       await wait(tester, 200);
       c.ready();
       await tester.pump();
-      expect(c.holds, isTrue);
-      await wait(tester, total - 300);
-      expect(c.phase, LaunchPhase.playing);
-      await wait(tester, 120);
+      expect(c.holds, isFalse);
       expect(c.phase, LaunchPhase.leaving);
     });
 
-    testWidgets('Android 12+: waits for the splash before it plays, then plays it all', (tester) async {
+    testWidgets('Android 12+: leave at handover if already ready', (tester) async {
       final c = await start(tester, cold: true, systemSplash: true);
       c.ready();
-      // Not straight on: the motion must not start under the splash.
-      await wait(tester, 300);
+      await wait(tester, 100);
       expect(c.phase, LaunchPhase.cover);
       await c.handOver(const Rect.fromLTWH(115, 342, 160, 160), removed: true);
       await tester.pump();
-      expect(c.phase, LaunchPhase.playing);
-      await wait(tester, total - 60);
-      expect(c.phase, LaunchPhase.playing);
-      await wait(tester, 100);
+      expect(c.holds, isFalse);
       expect(c.phase, LaunchPhase.leaving);
     });
 
@@ -205,7 +188,7 @@ void main() {
       expect(c.phase, LaunchPhase.leaving);
     });
 
-    testWidgets('custom that can\'t be read: the whale instead, played through', (tester) async {
+    testWidgets('an unreadable custom clip falls back without a delay', (tester) async {
       // A clip without its poster doesn't open.
       final c = await start(tester, cold: false, custom: _custom);
       c.ready();
@@ -214,9 +197,8 @@ void main() {
       await c.openMedia(const Size(780, 1688));
       await tester.pump();
       expect(c.mediaFailed, isTrue);
-      expect(c.phase, LaunchPhase.playing);
-      expect(whaleCanvas, findsOneWidget);
-      await wait(tester, total + 40);
+      expect(c.holds, isFalse);
+      expect(whaleCanvas, findsNothing);
       expect(c.phase, LaunchPhase.leaving);
     });
 
@@ -357,7 +339,7 @@ void main() {
       expect(c.phase, LaunchPhase.gone);
     });
 
-    testWidgets('减少动画 arriving late (a light phone\'s own setting) releases a held cold start', (tester) async {
+    testWidgets('a late reduced-motion setting never brings back the launch layer', (tester) async {
       usePhone(tester);
       final ui.Image icon = (await tester.runAsync(() => flatImage(320, 320, const Color(0xFF4F68B7))))!;
       final c = LaunchController(
@@ -368,7 +350,7 @@ void main() {
       await tester.pump();
       c.ready();
       await wait(tester, 200);
-      expect(c.phase, LaunchPhase.playing);
+      expect(c.holds, isFalse);
       await tester.pumpWidget(launchApp(c, reduceMotion: true));
       await tester.pump();
       await tester.pump();

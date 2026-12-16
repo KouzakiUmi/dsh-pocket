@@ -33,7 +33,8 @@ class _PendingPicker implements AttachmentPicker {
   }
 
   @override
-  Future<PickedAttachments> pickFiles({int limit = maxAttachments, int heldBytes = 0}) => throw UnimplementedError();
+  Future<PickedAttachments> pickFiles({int limit = maxAttachments, int heldBytes = 0, bool forWorkspace = false}) =>
+      throw UnimplementedError();
   @override
   Future<List<DraftAttachment>> pickImages({required int limit}) => throw UnimplementedError();
   @override

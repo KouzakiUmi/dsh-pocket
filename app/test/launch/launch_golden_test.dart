@@ -1,7 +1,4 @@
-// 启动画面 goldens, light and dark: the hand-over frame (the system splash redrawn), then the
-// whale's story at its turns: the icon dropping in, the shadow under the water, the breach, the
-// blow and the bead, the whale's outline becoming the mark's, the letters coming up, the lockup at
-// rest. Drawn with the shipped launcher icon.
+// Golden and geometry checks for the still launch mark, in both color schemes.
 //
 //   flutter test --update-goldens test/launch/launch_golden_test.dart
 
@@ -48,15 +45,15 @@ void main() {
       await finish(tester, c);
     });
 
-    // The plate fading off the icon as it crouches; dropping into the water; its shadow under the
-    // surface; the breach; the blow and the bead flung free; its outline halfway to the mark's; the
-    // mark lit along its edge, the bead coming down; the letters; at rest.
     for (final ms in [120, 420, 780, 1120, 1480, 1800, 2080, 3050, 4300]) {
-      testWidgets('the whale at $ms ms ($mode)', (tester) async {
+      testWidgets('the launch mark stays still at $ms ms ($mode)', (tester) async {
         final c = await handedOver(tester);
+        final mark = find.byKey(const ValueKey('launch-icon'));
+        final initial = rectOf(tester, mark);
         await tester.pump(Duration(milliseconds: ms));
-        expect(whaleMs(tester), closeTo(ms, 1));
-        await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/launch_whale_${ms}_$mode.png'));
+        expect(rectOf(tester, mark), initial);
+        expect(whaleCanvas, findsNothing);
+        expect(c.holds, isFalse);
         await finish(tester, c);
       });
     }

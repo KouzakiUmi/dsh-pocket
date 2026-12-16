@@ -5,6 +5,7 @@ part of 'tunnel_carrier.dart';
 
 // The Host checks the response size *after* dispatch. Default to one execution.
 const _replayableReads = <String>{
+  agentBackendsImageEndpoint,
   'agentPresets/list',
   'agentPresets/read',
   'commands/list',
@@ -89,13 +90,22 @@ bool _canReplay(String endpoint, Map<String, Object?> args) {
   return _botReads.contains(operation);
 }
 
+// `userQuestions/watchTimeout` (rc.3 blocking deadline) is deliberately
+// absent: upstream ds-harness-remote does not support it (no capability is
+// negotiated for it either), and forwarding an unknown endpoint cannot be
+// undone once it is in the allowlist. Over a remote tunnel the client
+// degrades instead — no countdown, no hold — and the Host's deadline simply
+// continues; local connections are unaffected.
 const _streamEndpoints = <String>{
   r'$events',
+  agentBackendsWatchEndpoint,
   'claudeCodeMods/watchBand',
   'connectorAccounts/watch',
   'connectors/watchServers',
   'deviceHub/presence',
   DsBotRpcTransport.feedEndpoint,
+  'hostTerminal/follow',
+  'hostTerminal/retain',
   'job/follow',
   'job/list',
   'mcpManager/watch',
@@ -119,6 +129,8 @@ const harnessRemoteAllowlist = <String>{
   ..._streamEndpoints,
   ..._replayableReads,
   r'$events/result',
+  // Mixed read/write commands: never include this endpoint in replayableReads.
+  agentBackendsCallEndpoint,
   DsBotRpcTransport.callEndpoint,
   'actionCards/act',
   'agentPresets/select',
@@ -173,6 +185,14 @@ const harnessRemoteAllowlist = <String>{
   'sessionAutoResume/decide',
   'sessionStatus/mark',
   'settings/mutate',
+  'hostTerminal/capabilities',
+  'hostTerminal/close',
+  'hostTerminal/create',
+  'hostTerminal/environment',
+  'hostTerminal/list',
+  'hostTerminal/rename',
+  'hostTerminal/resize',
+  'hostTerminal/write',
   'settings/replace',
   'settings/update',
   'speech/cancelPreparation',
@@ -190,6 +210,8 @@ const harnessRemoteAllowlist = <String>{
   'terminal/resize',
   'terminal/shells',
   'terminal/write',
+  // Not 'userQuestions/holdTimeout': upstream has no support for it, so the
+  // calling side degrades (no pause of a blocking deadline over the tunnel).
   'userQuestions/answer',
   'workspace/archiveSession',
   'workspace/create',

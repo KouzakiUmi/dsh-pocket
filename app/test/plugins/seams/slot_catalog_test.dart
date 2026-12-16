@@ -5,9 +5,10 @@ import 'package:dsh_app/plugins/seams/seams.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('every slot of 0.3.0-rc.1 plus the app surface, keyed by their own key', () {
-    expect(slotCatalogRelease, '0.3.0-rc.1');
-    expect(slotCatalog.length, 151);
+  test('every slot of 0.3.0-rc.3 plus the app surface, keyed by their own key', () {
+    expect(slotCatalogRelease, '0.3.0-rc.3');
+    expect(slotCatalog.length, 153);
+    expect(slotInfo('app-cast.overlay')!.policy, SeatPolicy.other);
     expect(slotCatalog.values.where((s) => s.synthetic).map((s) => s.key), [Slots.dshGoPanel]);
     for (final MapEntry(:key, :value) in slotCatalog.entries) {
       expect(value.key, key);
@@ -19,7 +20,7 @@ void main() {
     // key / kind / scope / replaceRisk only. A DSH bump brings a new extract.
     final file = File('test/plugins/seams/fixtures/slot-catalog-$slotCatalogRelease.json');
     final rows = (jsonDecode(file.readAsStringSync()) as List).cast<Map<String, Object?>>();
-    expect(rows.length, 150);
+    expect(rows.length, 152);
     expect(
       rows.map((row) => row['key']).toSet(),
       slotCatalog.values.where((info) => !info.synthetic).map((info) => info.key).toSet(),
@@ -70,6 +71,11 @@ void main() {
 
   test('upstream keyed replacements retain their existing seating contracts', () {
     expect(slotInfo('conversation.chat.commandview')!.replacesShippedUi, isTrue);
+    expect(slotInfo('plugins.item.control')!.kind, SlotKind.keyed);
+    expect(slotInfo('plugins.item.control')!.scope, SlotScope.root);
+    expect(slotInfo('plugins.item.control')!.replacesShippedUi, isTrue);
+    expect(slotInfo('plugins.item.control')!.policy, SeatPolicy.other);
+    expect(Slots.seated, isNot(contains('plugins.item.control')));
     expect(slotInfo(Slots.rowConfig)!.replacesShippedUi, isTrue);
     expect(slotInfo(Slots.rowConfig)!.policy, SeatPolicy.p0RowConfig);
     expect(slotInfo(Slots.pluginDetailSection)!.kind, SlotKind.list);

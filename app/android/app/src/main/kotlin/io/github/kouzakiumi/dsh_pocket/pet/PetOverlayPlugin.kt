@@ -10,7 +10,6 @@ import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
-import io.github.kouzakiumi.dsh_pocket.notify.LiveActivity
 
 /**
  * MethodChannel `dsh/pet_overlay` (Dart: `lib/pets/overlay_channel.dart`).
@@ -42,6 +41,7 @@ import io.github.kouzakiumi.dsh_pocket.notify.LiveActivity
 class PetOverlayPlugin : FlutterPlugin, ActivityAware {
     private lateinit var context: Context
     private lateinit var channel: MethodChannel
+    private lateinit var assetResolver: (String) -> String
     private var activity: Activity? = null
 
     private var engineBinding: FlutterPlugin.FlutterPluginBinding? = null
@@ -54,7 +54,9 @@ class PetOverlayPlugin : FlutterPlugin, ActivityAware {
         val currentChannel = MethodChannel(binding.binaryMessenger, CHANNEL)
         channel = currentChannel
         val assets = binding.flutterAssets
-        PetOverlay.init(context) { path -> assets.getAssetFilePathByName(path) }
+        assetResolver = { path -> assets.getAssetFilePathByName(path) }
+        // Defer SharedPreferences/receiver setup off DshFlutterEngine.getOrCreate(); bind assets only.
+        PetOverlay.bindAssets(context, assetResolver)
         var token = 0L
         token = PetOverlay.attachProducer(object : PetOverlay.Listener {
             override fun onStatus(status: Map<String, Any?>) {
@@ -94,6 +96,7 @@ class PetOverlayPlugin : FlutterPlugin, ActivityAware {
     }
 
     private fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        PetOverlay.init(context, assetResolver)
         when (call.method) {
             "push" -> {
                 (call.arguments as? Map<*, *>)?.let(PetOverlay::push)
@@ -102,7 +105,6 @@ class PetOverlayPlugin : FlutterPlugin, ActivityAware {
             "reloadPack" -> {
                 call.argument<String>("id")?.let { id ->
                     PetOverlay.reloadPack(id)
-                    LiveActivity.forgetPack(context, id)
                 }
                 result.success(null)
             }

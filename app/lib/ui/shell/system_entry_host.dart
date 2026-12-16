@@ -23,7 +23,7 @@
 
 import 'dart:async';
 
-import '../../personal_build.dart';
+import '../../state/slim_mode_state.dart';
 
 import 'dart:io';
 
@@ -105,7 +105,8 @@ class _SystemEntryHostState extends ConsumerState<SystemEntryHost> {
     }
     // A lone character card goes to 酒馆.
     if (share.files case [final file]
-        when !workOnly && share.skipped.isEmpty && await isTavernCardFile(File(file.path), file.name)) {
+        when ref.read(tavernShownProvider) && share.skipped.isEmpty &&
+            await isTavernCardFile(File(file.path), file.name) && mounted && ref.read(tavernShownProvider)) {
       final ui = ref.read(linkRouterProvider).context ?? (mounted ? context : null);
       if (ui != null && ui.mounted) await openTavernCardFile(ui, ref, File(file.path), file.name);
       // HarmonyOS's inbox holds the batch until it is used: the card has been read.
@@ -114,10 +115,10 @@ class _SystemEntryHostState extends ConsumerState<SystemEntryHost> {
     }
     // DeepSeek's chat export goes to 酒馆 too, to be continued there.
     if (share.files case [final file]
-        when !workOnly &&
+        when ref.read(tavernShownProvider) &&
             share.skipped.isEmpty &&
             file.name.toLowerCase().endsWith('.zip') &&
-            await compute(isDeepSeekExport, file.path)) {
+            await compute(isDeepSeekExport, file.path) && mounted && ref.read(tavernShownProvider)) {
       final ui = ref.read(linkRouterProvider).context ?? (mounted ? context : null);
       if (ui != null && ui.mounted) await takeInDeepSeekExport(ui, ref, path: file.path);
       if (share.consumption case final consumption?) unawaited(consumption.finish());
@@ -125,6 +126,7 @@ class _SystemEntryHostState extends ConsumerState<SystemEntryHost> {
     }
     // Android's native side keeps only a few unread shares, dropping the oldest
     // as the next arrives, with no way to say one is still wanted: read it now.
+    if (!mounted) return;
     final os = ref.read(operatingSystemProvider);
     if (os != 'ohos' && os != 'ios') {
       final request = await ComposeRequest.fromShare(share, heldBytes: _heldDraftBytes);
@@ -162,15 +164,22 @@ class _SystemEntryHostState extends ConsumerState<SystemEntryHost> {
         (selection == null ||
             (generation == _entryGeneration &&
                 ref.read(currentSessionProvider.notifier).selectionRevision == selection));
-    if (workOnly &&
+    if (entry is OpenCompanionEntry || entry is OpenCompanionTaskEntry || entry is CompanionAssistantEntry) {
+      await ref.read(slimModeProvider.notifier).ready;
+      if (!current()) return;
+    }
+    final companion = ref.read(companionShownProvider);
+    if (!companion &&
         (entry is OpenCompanionEntry || entry is OpenCompanionTaskEntry || entry is CompanionAssistantEntry)) {
       return;
     }
-    if (!workOnly && entry is OpenChatEntry) {
+    if (companion && entry is OpenChatEntry) {
       // A cold start may still be reading her saved sessions.
       await ref.read(companionSessionsProvider.notifier).ready;
       if (!current()) return;
-      entry = entry.forCompanion(ref.read(companionSessionFilterProvider), active: ref.read(activeHostProvider));
+      if (ref.read(companionShownProvider)) {
+        entry = entry.forCompanion(ref.read(companionSessionFilterProvider), active: ref.read(activeHostProvider));
+      }
     }
     switch (entry) {
       case NewChatEntry(:final voice, :final text):
@@ -223,7 +232,7 @@ class _SystemEntryHostState extends ConsumerState<SystemEntryHost> {
         }
       case OpenCompanionTaskEntry(:final taskId, :final taskRev):
         await _untilResumed();
-        if (mounted) {
+        if (mounted && ref.read(companionShownProvider)) {
           await Navigator.of(context, rootNavigator: true).push(
             MaterialPageRoute<void>(
               builder: (_) => CompanionTasksPage(taskId: taskId, openedRevision: taskRev),

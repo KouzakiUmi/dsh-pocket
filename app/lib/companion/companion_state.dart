@@ -14,6 +14,7 @@ import '../state/connection_state.dart';
 import '../state/hosts_state.dart';
 import '../state/phone_state.dart' show phoneChannelProvider;
 import '../state/sessions_state.dart';
+import '../state/slim_mode_state.dart';
 import 'companion_pack.dart' show companionBundledCharacterKey;
 import 'companion_screen_origins.dart';
 
@@ -743,6 +744,10 @@ final companionLocalSessionIdsProvider = Provider<Set<String>>((ref) {
 
 /// Watched by the app: keeps native's copy of [companionLocalSessionIdsProvider].
 final companionPhoneSessionsBridgeProvider = Provider<void>((ref) {
+  if (!ref.watch(companionShownProvider)) {
+    unawaited(ref.read(phoneChannelProvider).setCompanionSessions(const {}));
+    return;
+  }
   ref.listen(companionLocalSessionIdsProvider, (previous, next) {
     if (previous == null || !setEquals(previous, next)) {
       unawaited(ref.read(phoneChannelProvider).setCompanionSessions(next));

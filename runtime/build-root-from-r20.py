@@ -122,16 +122,22 @@ def add_patched_files(entries, installed, inputs):
 
 
 def check_session_payload(archive):
-    """A healthy web listener does not imply that session persistence loaded."""
-    path = DSH + rt.DSH_DELETION_MODULE
-    expected = file_digest(RUNTIME / "session-deletion/core.mjs")
+    """Check the actual layer, not just the staging area or a working web listener."""
+    expected = {DSH + rt.DSH_DELETION_MODULE: file_digest(RUNTIME / "session-deletion/core.mjs")}
+    source = RUNTIME / 'bridge/dsh-go-bridge'
+    for name in ('lib/index.js', 'lib/agents/hub.js', 'lib/agents/remote.js', 'lib/terminals/engine.js',
+                 'lib/vendor/agent-backends/manifest.json', 'lib/vendor/agent-backends/agent-backends.mjs'):
+        expected[BRIDGE + name] = file_digest(source / name)
+    required = {DSH + 'node_modules/@deepseek-ai/dsh-api-terminal-controller/lib/types/' + name + '.js'
+                for name in ('terminal', 'agent', 'retention', 'shells', 'stream', 'screen')}
     with tarfile.open(archive, mode="r|xz") as tar:
         for item in tar:
-            if item.name == path:
-                check(item.isfile() and digest(tar.extractfile(item).read()) == expected,
-                      "invalid session module: " + path)
-                return
-    raise ValueError("missing session module: " + path)
+            if item.name in expected:
+                check(item.isfile() and digest(tar.extractfile(item).read()) == expected.pop(item.name),
+                      "invalid engine component: " + item.name)
+            if item.name in required and item.isfile() and item.size:
+                required.remove(item.name)
+    check(not expected and not required, 'missing engine components: ' + str(sorted(required | expected.keys())))
 
 
 def github_cli(entries):
@@ -298,7 +304,7 @@ def build(old, destination, cache, apk=None):
         previous = dict.fromkeys(("dir", "file", "symlink"), 0)
         if pocket:
             # The signed donor is SHA-pinned by pocket_release.bootstrap. Keep its
-            # Ubuntu layer, JNI, bridge, pnpm, gh and notices byte-for-byte.
+            # Ubuntu layer, JNI, pnpm, gh and notices byte-for-byte. Rebuild the bridge below.
             base_layer = manifest["layers"]["base"]
             base_file = assets / base_layer["asset"]
             check(file_digest(base_file) == base_layer["sha256"], "base layer checksum mismatch")
@@ -306,7 +312,6 @@ def build(old, destination, cache, apk=None):
             shutil.copytree(assets / "licenses", output / "licenses")
             shutil.copytree(old / "jniLibs", stage / "jniLibs")
         else:
-            added.update(bridge_files(work, cache))
             base = read_layer(assets, manifest["layers"]["base"], engine=False)
             module("pocket_dev").prepare(rt, base, manifest, output)
         entries = read_layer(assets, manifest["layers"]["engine"], engine=True,
@@ -323,6 +328,9 @@ def build(old, destination, cache, apk=None):
             manifest["upgrade"]["paths"] = rt.ENGINE_PATHS
             install_proot(apk, stage, manifest)
         info["prootVersion"] = manifest["prootVersion"]
+        # Do not overlay stale donor code or depend on what the donor happened to ship.
+        entries = {name: entry for name, entry in entries.items() if not name.startswith(BRIDGE)}
+        added.update(bridge_files(work, cache))
         # Rebuild both launch and registry metadata. r20 injected a registry
         # into PRoot's env -i, bypassing the user's pnpm configuration.
         manifest.update(launch=rt.launch_template(), **rt.registry_defaults())
@@ -352,7 +360,7 @@ def build(old, destination, cache, apk=None):
         for p, e in sorted(entries.items()):
             identity.update(encoded([p, e.kind, e.mode, e.link, digest(e.read()) if e.kind == "file" else None]))
         suffix = identity.hexdigest()[:12]
-        version = f"r27-dsh{VERSION}-node{node_version}-ubuntu24.04.5-{suffix}"
+        version = f"r28-dsh{VERSION}-node{node_version}-ubuntu24.04.5-{suffix}"
         info["runtimeVersion"] = version
         entries[INFO] = rt.Entry("file", 0o644, data=encoded(info))
         args = SimpleNamespace(compress="xz", threads=4, xz_preset=3, epoch=manifest["build"]["sourceDateEpoch"])

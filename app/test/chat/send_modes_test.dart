@@ -136,7 +136,7 @@ void main() {
     expect(harness.controllers['s1']!.sentNow, ['r2']);
   });
 
-  testWidgets('left in the inbox with no turn running: 未发送, 发送 / 撤回', (tester) async {
+  testWidgets('left in the inbox with no turn running: 已入队, 发送 / 撤回', (tester) async {
     final harness = ChatHarness(
       session: 's1',
       states: {
@@ -147,7 +147,8 @@ void main() {
       },
     );
     await pumpScreen(tester, harness);
-    expect(find.text('未发送'), findsOneWidget);
+    expect(find.text('已入队 · 等待下一轮'), findsOneWidget);
+    expect(find.text('未送达 · 已保留'), findsNothing);
     expect(find.text('插话 · 下一步生效'), findsNothing);
     expect(pendingActions(tester), ['发送', '撤回']);
 

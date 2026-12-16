@@ -9,6 +9,8 @@ import 'package:dsh_app/state/app_mode_state.dart';
 import 'package:dsh_app/state/subscriptions_state.dart';
 import 'package:dsh_app/ui/chat/widgets/disclosure_column.dart';
 import 'package:dsh_app/ui/chat/render/code_pill.dart';
+import 'package:dsh_app/ui/workshop/workshop_screen.dart' show workshopAvailableProvider;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -101,7 +103,55 @@ void main() {
     addTearDown(c.dispose);
     expect(c.read(appModeProvider).startup, AppMode.work);
     expect(c.read(slimModeProvider).modes, [AppMode.work]);
-    expect(SlimModeState.choices, isNot(contains(SlimFeature.tavern)));
+    expect(SlimModeState.choices, contains(SlimFeature.tavern));
+    expect(c.read(workshopAvailableProvider), isFalse);
+    expect(c.read(petsShownProvider), isFalse);
     expect(c.read(subscriptionBackendProvider), isNull);
+  }, skip: !const bool.fromEnvironment('DSH_ROOT_RELEASE'));
+
+  group('Pocket optional surfaces', () {
+    Future<ProviderContainer> boot() async {
+      final c = ProviderContainer();
+      addTearDown(c.dispose);
+      await c.read(slimModeProvider.notifier).ready;
+      return c;
+    }
+
+    test('old wizard defaults and old startup choices do not opt in', () async {
+      for (final old in [<String>[], ['community']]) {
+        SharedPreferences.setMockInitialValues({SlimModeController.key: old, AppModeController.key: 'tavern'});
+        final c = await boot();
+        final slim = c.read(slimModeProvider);
+        expect(slim.modes, [AppMode.work]);
+        expect(c.read(workshopAvailableProvider), isFalse);
+        expect(c.read(petsShownProvider), isFalse);
+        expect(slim.shows(SlimFeature.community), old.isEmpty);
+      }
+    });
+
+    test('independent opt-ins survive launch; disabling keeps pack and session data', () async {
+      SharedPreferences.setMockInitialValues({'pet.pack': 'user-finch', 'app_mode.startup': 'work'});
+      final c = await boot();
+      final controller = c.read(slimModeProvider.notifier);
+      await controller.show(SlimFeature.workshop, true);
+      expect(c.read(workshopAvailableProvider), isTrue);
+      expect(c.read(petsShownProvider), isFalse);
+      expect(c.read(slimModeProvider).modes, [AppMode.work]);
+      await controller.show(SlimFeature.companion, true);
+      await controller.show(SlimFeature.tavern, true);
+      await controller.show(SlimFeature.pets, true);
+      final second = await boot();
+      expect(second.read(slimModeProvider).modes, AppMode.values);
+      expect(second.read(petsShownProvider), isTrue);
+      expect(second.read(workshopAvailableProvider), isTrue);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool('pocket.show.companion'), isTrue);
+      await second.read(slimModeProvider.notifier).set(SlimModeState.defaults);
+      final third = await boot();
+      expect(third.read(slimModeProvider).hidden, SlimModeState.defaults);
+      expect(prefs.getBool('pocket.show.companion'), isFalse);
+      expect(prefs.getString('pet.pack'), 'user-finch');
+      expect(prefs.getString(AppModeController.key), 'work');
+    });
   }, skip: !const bool.fromEnvironment('DSH_ROOT_RELEASE'));
 }

@@ -76,7 +76,7 @@
   "stateIconNight": "夜幕",
   "stateIconFrost": "霜白",
   "stateIconInk": "墨",
-  "stateAppDisclaimer": "DSH Pocket 是基于 DSH Go 1.9.2 和 DeepSeek Harness 的非官方 Root 改版。\n修改日期 2026-12-14 · AGPL-3.0",
+  "stateAppDisclaimer": "DSH Pocket 是基于 DSH Go 2.0.0 和 DeepSeek Harness 的非官方 Root 改版。\n修改日期 2026-12-17 · AGPL-3.0",
   "stateWallpaper": "壁纸",
   "stateFileMissing": "找不到这个文件了，可能已被删除或移走",
   "stateFileNoApp": "手机上没有能打开这类文件的应用",
@@ -105,6 +105,16 @@
   "stateChatModelUnavailable": "这个模型现在用不了",
   "stateChatAttachmentInvalid": "这个附件发不了",
   "stateChatForkUnavailable": "这里不能分叉",
+  "stateChatPresetBroken": "当前预设里有插件没加载成功",
+  "stateChatPresetMissing": "找不到当前预设",
+  "stateChatPresetGone": "找不到预设「{preset}」，提供它的插件可能已移除，或和当前引擎版本不兼容",
+  "@stateChatPresetGone": {
+    "placeholders": {
+      "preset": {
+        "type": "String"
+      }
+    }
+  },
   "stateChatImagesTooLarge": "图片太大，少选几张再发",
   "stateChatSyncInterrupted": "对话同步中断",
   "stateChatSynchronizing": "正在同步对话",

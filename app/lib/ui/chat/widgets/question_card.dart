@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 // See THIRD_PARTY_NOTICES.md.
 
+import 'dart:async';
+
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 
@@ -21,11 +23,15 @@ typedef QuestionResponder = Future<void> Function(UserQuestionRequest request, L
 /// 解剖;选项是可选中的行(按下缩放),底部一个通栏的「提交」;能拒绝时
 /// 与「不回答」左右成对,同审批卡。
 class QuestionCard extends StatefulWidget {
-  const QuestionCard({super.key, required this.request, required this.onAnswer, this.onReject, this.onEdit, this.watchTimeout});
+  const QuestionCard({super.key, required this.request, required this.onAnswer, this.onReject, this.onHold, this.watchTimeout});
 
   final UserQuestionRequest request;
   final QuestionResponder onAnswer;
-  final VoidCallback? onEdit;
+
+  /// Editing gesture (selecting, typing, tapping the pause button) that asks
+  /// the Host to stop the blocking deadline; resolves true only when the
+  /// Host confirmed the hold.
+  final Future<bool> Function()? onHold;
   final Stream<Duration?> Function()? watchTimeout;
 
   /// Explicitly settle the Host request; never just hide an unanswered card.
@@ -36,7 +42,18 @@ class QuestionCard extends StatefulWidget {
 }
 
 class _QuestionCardState extends State<QuestionCard> {
-  late final _deadline = widget.watchTimeout?.call().map((left) => left == null ? null : (runClock(), left));
+  StreamSubscription<Duration?>? _timeoutSub;
+
+  /// The countdown as last broadcast: (when the frame arrived, remaining).
+  /// An observed deadline never moves, so a lost stream keeps it ticking on
+  /// the device clock instead of dropping the pause button.
+  (DateTime, Duration)? _deadline;
+
+  /// The Host confirmed a hold; the countdown is over for good.
+  bool _held = false;
+
+  /// A hold RPC is in flight; the next failure re-arms the next edit gesture.
+  bool _holding = false;
   late final List<Set<int>> _picked = [for (final _ in widget.request.questions) <int>{}];
   late final List<TextEditingController> _custom = [for (final _ in widget.request.questions) TextEditingController()];
   late final List<bool> _customOpen = [for (final q in widget.request.questions) q.options.isEmpty];
@@ -52,6 +69,33 @@ class _QuestionCardState extends State<QuestionCard> {
   @override
   void initState() {
     super.initState();
+    final watch = widget.watchTimeout;
+    if (watch != null) {
+      try {
+        _timeoutSub = watch().listen(
+          (remaining) {
+            // A null frame means another client already stopped the deadline.
+            if (!mounted || _held) return;
+            setState(() {
+              _held = remaining == null;
+              _deadline = remaining == null ? null : (runClock(), remaining);
+            });
+          },
+          // A failed stream can no longer broadcast a hold; keep the last
+          // deadline. The observer does not reopen after a normal end.
+          onError: (Object _) {},
+          cancelOnError: true,
+          onDone: () {
+            // The one-shot deadline is over (it elapsed or the question is
+            // settling); only errors keep the last frame.
+            if (!mounted || _held) return;
+            setState(() => _deadline = null);
+          },
+        );
+      } on Object {
+        // No observer, no countdown: the question itself still answers.
+      }
+    }
     final draft = PageStorage.maybeOf(context)?.readState(context, identifier: _draftId);
     if (draft case (List<Set<int>> picked, List<String> texts, List<bool> open)) {
       for (var i = 0; i < _picked.length; i++) {
@@ -65,7 +109,7 @@ class _QuestionCardState extends State<QuestionCard> {
   }
 
   void _saveDraft() {
-    widget.onEdit?.call();
+    unawaited(_holdTimeout());
     PageStorage.maybeOf(context)?.writeState(context, (
       [
         for (final picked in _picked) {...picked},
@@ -75,8 +119,33 @@ class _QuestionCardState extends State<QuestionCard> {
     ), identifier: _draftId);
   }
 
+  /// One in-flight hold at a time. A confirmation stops the countdown on
+  /// this card at once (the stream may be gone and unable to broadcast it);
+  /// a failure leaves the deadline running and the next gesture retries.
+  Future<bool> _holdTimeout() async {
+    final onHold = widget.onHold;
+    if (onHold == null || _held || _holding) return _held;
+    _holding = true;
+    var confirmed = false;
+    try {
+      confirmed = await onHold();
+    } on Object {
+      // A failed hold settles nothing; the countdown keeps its deadline.
+    }
+    _holding = false;
+    if (confirmed && mounted && !_held) {
+      setState(() {
+        _held = true;
+        _deadline = null;
+      });
+    }
+    return confirmed;
+  }
+
   @override
   void dispose() {
+    unawaited(_timeoutSub?.cancel());
+    _timeoutSub = null;
     for (final c in _custom) {
       c.dispose();
     }
@@ -178,24 +247,20 @@ class _QuestionCardState extends State<QuestionCard> {
       icon: AppIcons.question,
       title: questions.length > 1 ? l10n.chatQuestionsTitle(questions.length) : l10n.chatOneQuestion,
       tone: ChatCardTone.ask,
-      trailing: _deadline == null ? null : StreamBuilder<(DateTime, Duration)?>(
-        stream: _deadline,
-        builder: (context, frame) {
-          final deadline = frame.data;
-          if (deadline == null || frame.connectionState == ConnectionState.done) return const SizedBox.shrink();
-          return LiveElapsed(
+      trailing: switch (_deadline) {
+        null => null,
+        final deadline => LiveElapsed(
             since: deadline.$1,
             builder: (context, elapsed) {
               final left = (deadline.$2 - elapsed!).inMilliseconds;
               if (left <= 0) return const SizedBox.shrink();
               return TextButton(
-                onPressed: widget.onEdit,
+                onPressed: widget.onHold == null ? null : () => unawaited(_holdTimeout()),
                 child: Text('${l10n.viewUiTimerPause} · ${l10n.viewTimerAlarmSeconds((left + 999) ~/ 1000)}'),
               );
             },
-          );
-        },
-      ),
+          ),
+      },
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(ChatCard.inset, 4, ChatCard.inset, ChatCard.inset),

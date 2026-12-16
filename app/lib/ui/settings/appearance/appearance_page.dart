@@ -30,6 +30,7 @@ import 'hue_slider.dart';
 import 'icon_shortcut_sheet.dart';
 import 'launch_screen_section.dart';
 import 'theme_packs_section.dart';
+import '../../workshop/workshop_screen.dart' show workshopAvailableProvider;
 import 'tile_style_picker.dart';
 import 'wallpaper_section.dart';
 
@@ -128,7 +129,9 @@ class AppearancePage extends ConsumerWidget {
         ),
         if (includeThemePacks)
           SettingsSection(
-            title: AppLocale.isEnglish ? 'Theme Packs & Workshop' : '主题包与创意工坊',
+            title: ref.watch(workshopAvailableProvider)
+                ? (AppLocale.isEnglish ? 'Theme Packs & Workshop' : '主题包与创意工坊')
+                : (AppLocale.isEnglish ? 'Theme Packs' : '主题包'),
             children: const [ThemePacksSection()],
           ),
       ],
@@ -472,15 +475,6 @@ class PalettePicker extends ConsumerWidget {
   /// The seventh slot, a hue wheel for a colour of one's own.
   final bool custom;
 
-  /// How tall the row is at this text size. It lays out with a
-  /// [LayoutBuilder], which a column measuring intrinsic heights (the
-  /// first-run pages) cannot ask: such a column gives it this height.
-  static double heightFor(BuildContext context) {
-    final label = PickerGrid.labelStyle(context, selected: true);
-    final line = MediaQuery.textScalerOf(context).scale(label.fontSize!) * (label.height ?? 1.35);
-    return 2 * PickerGrid.inset + disc + 2 * (ringGap + ringWidth) + PickerGrid.labelGap + line;
-  }
-
   /// Swatch disc, its ring, and the widest a slot (disc + name) gets.
   static const disc = 30.0;
   static const ringGap = 2.5;
@@ -512,6 +506,17 @@ class PalettePicker extends ConsumerWidget {
           onTap: () => unawaited(notifier.selectCustom()),
         ),
     ];
+    // Onboarding uses IntrinsicHeight. Let the actual label line boxes set
+    // the height: scaled font metrics may round up at fractional text scales.
+    if (!custom) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: PickerGrid.inset),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [for (final item in items) Expanded(child: item)],
+        ),
+      );
+    }
     // Rings 16 from the card's edges, centres evenly spaced; each slot is as
     // wide as the spacing allows (up to [slot]) so the names have room.
     return LayoutBuilder(
@@ -523,14 +528,7 @@ class PalettePicker extends ConsumerWidget {
         final slots = [for (final item in items) SizedBox(width: width, child: item)];
         return Padding(
           padding: EdgeInsets.fromLTRB(side, PickerGrid.inset, side, PickerGrid.inset),
-          child: custom
-              ? Wrap(alignment: WrapAlignment.spaceBetween, runSpacing: PickerGrid.gap, children: slots)
-              // First-run pages measure this six-palette row with heightFor.
-              : Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: slots,
-                ),
+          child: Wrap(alignment: WrapAlignment.spaceBetween, runSpacing: PickerGrid.gap, children: slots),
         );
       },
     );

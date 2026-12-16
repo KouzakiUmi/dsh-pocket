@@ -20,7 +20,7 @@
 
 import 'dart:async';
 
-import '../../personal_build.dart';
+import '../../state/slim_mode_state.dart';
 
 import 'dart:convert';
 
@@ -41,6 +41,7 @@ import '../../state/hosts_state.dart';
 import '../../state/sessions_state.dart';
 import '../../state/settings_state.dart';
 import '../../state/ui_mode_state.dart';
+import '../bots/bot_alerts.dart';
 import '../common/discard_guard.dart';
 import '../common/empty_view.dart';
 import '../companion/companion_tasks_page.dart';
@@ -216,7 +217,14 @@ class _WebHomeState extends ConsumerState<WebHome> {
     return ChatAlertHost(
       child: Stack(
         fit: StackFit.expand,
-        children: [page, const LinkHost(), const WebEntryHost(), const ForumLinkHost(), const _PetHost()],
+        children: [
+          page,
+          const BotAlertsHost(),
+          const LinkHost(),
+          const WebEntryHost(),
+          const ForumLinkHost(),
+          const _PetHost(),
+        ],
       ),
     );
   }
@@ -238,7 +246,7 @@ class _PetHostState extends ConsumerState<_PetHost> {
   void initState() {
     super.initState();
     _settings = ref.read(petOverlayChannelProvider).settingsRequests.listen((_) {
-      if (mounted) unawaited(PetSettingsPage.open(context));
+      if (mounted && ref.read(petsShownProvider)) unawaited(PetSettingsPage.open(context));
     });
   }
 
@@ -349,11 +357,12 @@ class _WebEntryHostState extends ConsumerState<WebEntryHost> {
 
   Future<void> _onEntry(LauncherEntry entry) async {
     final generation = ++_entryGeneration;
-    if (workOnly &&
+    final companion = ref.read(companionShownProvider);
+    if (!companion &&
         (entry is OpenCompanionEntry || entry is OpenCompanionTaskEntry || entry is CompanionAssistantEntry)) {
       return;
     }
-    if (!workOnly && entry is OpenChatEntry) {
+    if (companion && entry is OpenChatEntry) {
       // A cold start may still be reading her saved sessions.
       await ref.read(companionSessionsProvider.notifier).ready;
       if (!mounted) return;

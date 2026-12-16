@@ -119,6 +119,7 @@ String? permissionHint(String value, [String? hostDescription]) => switch (value
 String agentPresetName(AgentPresetInfo preset) =>
     switch (preset.id) {
       'standard' => appL10n.featuresPresetStandard,
+      'chat' => appL10n.featuresPresetChat,
       'ptc' => appL10n.featuresPresetPtc,
       'minimal' => appL10n.featuresPresetMinimal,
       'cordis' => appL10n.featuresPresetCreator,
@@ -130,6 +131,7 @@ String agentPresetName(AgentPresetInfo preset) =>
 String? agentPresetDescription(AgentPresetInfo preset) =>
     switch (preset.id) {
       'standard' => appL10n.featuresPresetStandardDescription,
+      'chat' => appL10n.featuresPresetChatDescription,
       'ptc' => appL10n.featuresPresetPtcDescription,
       'minimal' => appL10n.featuresPresetMinimalDescription,
       'cordis' => appL10n.featuresPresetCreatorDescription,

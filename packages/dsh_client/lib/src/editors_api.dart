@@ -150,7 +150,7 @@ Map<String, Object?> scheduleCreateArguments({
 
 /// Built-in preset ids (`dsh-web-app` presets): never removable, and the
 /// override of one replaces its whole plugin list.
-const builtInAgentPresets = {'standard', 'ptc', 'minimal', 'cordis'};
+const builtInAgentPresets = {'standard', 'chat', 'ptc', 'minimal', 'cordis'};
 
 /// The Loader module every preset declaration row names.
 const agentPresetModule = '@deepseek-ai/dsh-agent-preset';

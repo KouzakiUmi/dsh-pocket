@@ -5,7 +5,7 @@
 
 import 'dart:async';
 
-import '../../../personal_build.dart';
+import '../../../state/slim_mode_state.dart';
 
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -226,8 +226,9 @@ class _BackdropChooserState extends ConsumerState<_BackdropChooser> {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final settings = ref.watch(callSettingsProvider);
-    final her = !workOnly && companionReady(ref.watch(companionFloatAvailabilityProvider));
-    final name = workOnly ? null : ref.watch(companionNameProvider);
+    final companion = ref.watch(companionShownProvider);
+    final her = companion && companionReady(ref.watch(companionFloatAvailabilityProvider));
+    final name = companion ? ref.watch(companionNameProvider) : null;
     final hasImage = settings.image.isNotEmpty && File(settings.image).existsSync();
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
@@ -265,7 +266,7 @@ class _BackdropChooserState extends ConsumerState<_BackdropChooser> {
                       : const _Placeholder(icon: AppIcons.addImage),
                 ),
               ),
-              if (!workOnly)
+              if (companion)
                 Expanded(
                   child: _Card(
                     key: const ValueKey('backdrop-companion'),
@@ -280,7 +281,7 @@ class _BackdropChooserState extends ConsumerState<_BackdropChooser> {
           const SizedBox(height: 12),
           Text(
             _error ??
-                (workOnly || her
+                (!companion || her
                     ? (hasImage ? l10n.speechBackdropHintChange : l10n.speechBackdropHint)
                     : l10n.speechBackdropNoCompanion),
             style: theme.textTheme.bodySmall?.copyWith(

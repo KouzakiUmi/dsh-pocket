@@ -259,6 +259,8 @@ void main() {
     test('preset names follow the official copy', () {
       expect(permissionName('workspace-write'), '工作区内修改');
       expect(permissionName('my-preset', '我的预设'), '我的预设');
+      expect(agentPresetName(const AgentPresetInfo(id: 'chat')), '聊天模式');
+      expect(agentPresetDescription(const AgentPresetInfo(id: 'chat')), contains('DeepSeek'));
       expect(agentPresetName(const AgentPresetInfo(id: 'cordis')), '创造模式');
       expect(agentPresetName(const AgentPresetInfo(id: 'mine', name: '我的')), '我的');
       expect(agentPresetName(const AgentPresetInfo(id: 'mine')), 'mine');
@@ -287,7 +289,7 @@ void main() {
 
     test('skills come last and never shadow app or host commands', () {
       final all = mergeSlashCommands(host, skills: const [skill, clash]);
-      expect(all.map((c) => c.name), ['new', 'model', 'compact', 'export', 'features', 'deploy', 'code-review']);
+      expect(all.map((c) => c.name), ['new', 'model', 'compact', 'export', 'terminal', 'features', 'deploy', 'code-review']);
       expect(all.firstWhere((c) => c.name == 'compact').kind, SlashCommandKind.host);
       expect(all.firstWhere((c) => c.name == 'features').label, '全部功能');
     });

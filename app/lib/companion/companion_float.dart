@@ -13,6 +13,7 @@ import 'package:path_provider/path_provider.dart';
 import '../l10n/l10n.dart';
 import '../pets/overlay_channel.dart';
 import '../pets/pet_prefs.dart';
+import '../state/slim_mode_state.dart';
 import 'companion_pack.dart';
 import 'companion_residency.dart';
 import 'companion_server.dart';
@@ -27,8 +28,9 @@ class CompanionFloatOptions {
 
   Map<String, String> get query => {
     'mode': 'float',
+    'dpr': '3',
     'maxTexture': '2048',
-    'maskSize': '1024',
+    'maskSize': '512',
     'antialias': '0',
     'floatZoom': '$zoom',
     'floatY': '$y',
@@ -300,6 +302,8 @@ class CompanionFloatController extends Notifier<CompanionFloatState> {
 
   @override
   CompanionFloatState build() {
+    // Switching either surface off disposes the old session and its native view.
+    if (!ref.watch(companionShownProvider) || !ref.watch(petsShownProvider)) return const CompanionFloatState();
     final channel = ref.read(petOverlayChannelProvider);
     final session = _session = CompanionFloatSession(
       loadStore: () => ref.read(companionFloatStoreProvider)(),

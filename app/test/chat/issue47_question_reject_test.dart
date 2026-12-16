@@ -21,6 +21,12 @@ class QuestionClient extends DshClient {
   final events = StreamController<DshEvent>.broadcast();
   String? rejectedCode;
   bool fail = false;
+  final holds = <String>[];
+  @override
+  Future<bool> holdQuestionTimeout(String sessionId, String id) async {
+    holds.add('$sessionId/$id');
+    return !fail;
+  }
   @override
   Stream<DshEvent> watch(String id, {WatchOptions options = const WatchOptions()}) => events.stream;
   @override
@@ -77,6 +83,43 @@ void main() {
     done.complete();
     await tester.pumpAndSettle();
     expect(find.byType(QuestionCard), findsOneWidget, reason: 'only Host cancellation may remove the pending request');
+  });
+
+  test('a visible lease holds only already pending deadlines; failure allows a retry', () async {
+    final client = QuestionClient()..fail = true;
+    final container = ProviderContainer(overrides: [
+      activeConnectionProvider.overrideWithValue(
+        AsyncData<HostConnection?>(HostConnection(client: client, label: 'local', isLocal: true)),
+      ),
+    ]);
+    container.listen(chatProvider('s'), (_, _) {});
+    addTearDown(() async {
+      container.dispose();
+      await client.events.close();
+      await client.close();
+    });
+    final chat = container.read(chatProvider('s').notifier);
+    final leave = chat.beginInteraction(() => true);
+    const timed = UserQuestionRequest(
+      eventId: 'q2',
+      sessionId: 's',
+      raw: {'timeout': {'id': 'deadline'}},
+      questions: [UserQuestion(id: 'q', question: 'Continue?')],
+    );
+    client.events.add(const UserQuestionRequestedEvent(timed));
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    leave();
+    chat.beginInteraction(() => false)();
+    expect(client.holds, isEmpty);
+    chat.beginInteraction(() => true)();
+    await Future<void>.delayed(Duration.zero);
+    expect(client.holds, ['s/deadline']);
+    client.fail = false;
+    expect(await chat.holdQuestion(timed), isTrue);
+    chat.beginInteraction(() => true)();
+    expect(client.holds, ['s/deadline', 's/deadline']);
+    expect(container.read(chatProvider('s')).questions.single, same(timed));
+    expect(await chat.answer(request, const []), isFalse);
   });
 
   for (final fails in [false, true]) {

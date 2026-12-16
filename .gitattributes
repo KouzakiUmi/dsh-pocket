@@ -1,4 +1,7 @@
 # Nested patches are applied to upstream sources byte for byte; never convert their line endings.
 tooling/ios/phone-self-runner/*.patch -text
 runtime/tawcroot/*.diff -text
+runtime/patches/**/*.diff -text whitespace=-space-before-tab
 app/android/app/src/main/assets/pocket-github/* text eol=lf
+# Some existing Dart files are committed with CRLF; preserve those line endings.
+*.dart whitespace=cr-at-eol

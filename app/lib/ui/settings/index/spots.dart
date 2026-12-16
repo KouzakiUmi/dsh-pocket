@@ -737,6 +737,16 @@ abstract final class Spots {
     condition: SpotCondition.communityShown,
   );
 
+  // The agents the Host can run (AgentsPage); a row of the hub, not an
+  // indexed page: its rows are whatever the Host has.
+  static final agents = SettingSpot(
+    'agents',
+    page: SettingsPageId.hub,
+    group: _ai,
+    title: (l) => l.agentsTitle,
+    keywords: (l) => l.searchKwAgents,
+  );
+
   // 模型.
   static final addProvider = SettingSpot(
     'add-provider',
@@ -878,12 +888,14 @@ abstract final class Spots {
     'ui-font',
     page: SettingsPageId.appearance,
     title: (l) => l.hubSettingsUiFont,
+    keywords: (l) => l.searchKwUiFont,
     link: 'ui-font',
   );
   static final monoFont = SettingSpot(
     'mono-font',
     page: SettingsPageId.appearance,
     title: (l) => l.hubSettingsMonoFont,
+    keywords: (l) => l.searchKwMonoFont,
     link: 'mono-font',
   );
   static final tileStyle = SettingSpot(
@@ -947,6 +959,13 @@ abstract final class Spots {
     androidOnly: true,
     iosToo: true,
   );
+  static final petOverlayFade = SettingSpot(
+    'pet-overlay-fade',
+    page: SettingsPageId.pets,
+    title: (l) => l.botsPetFadeIdle,
+    keywords: (l) => l.searchKwPetFade,
+    androidOnly: true,
+  );
   static final petOverlayShows = SettingSpot(
     'pet-overlay-shows',
     page: SettingsPageId.pets,
@@ -969,7 +988,7 @@ abstract final class Spots {
   );
   static final workshop = SettingSpot(
     'workshop',
-    page: SettingsPageId.pets,
+    page: SettingsPageId.appearance,
     title: (l) => l.workshopTitle,
     keywords: (l) => l.searchKwWorkshop,
     condition: SpotCondition.workshopBuilt,
@@ -1369,6 +1388,7 @@ final _rows = <SettingSpot>[
   Spots.language,
   Spots.askAi,
   Spots.community,
+  Spots.agents,
   Spots.addProvider,
   Spots.permissionCurrent,
   Spots.permissionDefault,
@@ -1397,6 +1417,7 @@ final _rows = <SettingSpot>[
   Spots.petQuiet,
   Spots.petOutsideApp,
   Spots.petDisplayWhen,
+  Spots.petOverlayFade,
   Spots.petOverlayShows,
   Spots.petOverlayFraming,
   Spots.petMake,

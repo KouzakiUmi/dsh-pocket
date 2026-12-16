@@ -79,7 +79,7 @@ OnboardingStep? initialOnboardingStep({
       when !prefs.localDeclined && (installedCurrent || status.installedVersion == null)) {
     final connected = hasApiKey || hasCustomProvider || prefs.keySkipped;
     return switch (resume) {
-      SetupStep.slim => OnboardingStep.slim,
+      SetupStep.slim => workOnly ? OnboardingStep.appearance : OnboardingStep.slim,
       SetupStep.appearance => OnboardingStep.appearance,
       SetupStep.access => OnboardingStep.access,
       SetupStep.connect when !connected => OnboardingStep.apiKey,
@@ -217,9 +217,13 @@ class _RootGateState extends ConsumerState<RootGate> {
   void _chooseLocal() {
     _observeSetup(UsageOperation.onboardingLocal);
     _beside = true;
-    unawaited(_prefs.setSetupStep(SetupStep.slim));
     _startUnpack();
-    _goTo(OnboardingStep.slim);
+    if (workOnly) {
+      _afterSlim();
+    } else {
+      unawaited(_prefs.setSetupStep(SetupStep.slim));
+      _goTo(OnboardingStep.slim);
+    }
     unawaited(showUsagePrivacyNotice(context, platform: ref.read(operatingSystemProvider)));
   }
 
@@ -294,7 +298,7 @@ class _RootGateState extends ConsumerState<RootGate> {
     // notifications once the channels exist, before the first reply lands.
     unawaited(ref.read(notifyChannelProvider).status().then<void>((_) {}, onError: (_) {}));
     _autoStartDone = true;
-    _goTo(fromChoice ? OnboardingStep.slim : null);
+    _goTo(fromChoice && !workOnly ? OnboardingStep.slim : null);
   }
 
   /// 「和角色聊天」: 酒馆 talks to the model itself, so it needs neither the
@@ -306,6 +310,9 @@ class _RootGateState extends ConsumerState<RootGate> {
     if (_beside) _leaveBeside();
     unawaited(ref.read(appModeProvider.notifier).setStartup(AppMode.tavern));
     unawaited(_prefs.setLocalDeclined(true));
+    // Parity with local & remote paths: create channels early so Android 13+
+    // asks about notifications before the first reply arrives.
+    unawaited(ref.read(notifyChannelProvider).status().then<void>((_) {}, onError: (_) {}));
     _autoStartDone = true;
     _goTo(null);
   }

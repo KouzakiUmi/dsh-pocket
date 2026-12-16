@@ -2,11 +2,15 @@
 
 [English](README.en.md)
 
-DSH Pocket 是基于 [DSH Go 1.9.2](https://github.com/ccch1mneyyy/dsh-Go/tree/v1.9.2) 的非官方 Android arm64 修改版，由 KouzakiUmi 维护。当前源码使用 Core 0.3.0-rc.3 和 Node.js 26.15.0。改动包括独立的应用标识和图标、可选的 KernelSU 看护、会话恢复、Flutter 界面及更新通道。感谢原作者 [ccch1mneyyy](https://github.com/ccch1mneyyy) 和上游贡献者。上游官网为 [go.chimneys.ai](https://go.chimneys.ai)。
+DSH Pocket 是面向日常工作的非官方 Android arm64 修改版，由 KouzakiUmi 维护。基于 [DSH Go 2.0.0 及后续修复](https://github.com/ccch1mneyyy/dsh-Go/tree/98ae869089dac4a2fd48b95e13cdd210083f384e)，使用 Core 0.3.0-rc.3 和 Node.js 26.15.0。感谢原作者 [ccch1mneyyy](https://github.com/ccch1mneyyy) 和上游贡献者。上游官网为 [go.chimneys.ai](https://go.chimneys.ai)。
 
 [下载最新版 APK](https://github.com/KouzakiUmi/dsh-pocket/releases/latest) · [查看源码](https://github.com/KouzakiUmi/dsh-pocket) · [第三方声明](THIRD_PARTY_NOTICES.md) · [AGPL-3.0](LICENSE)
 
 ## 使用与更新
+
+Pocket 正式构建默认进入工作界面。桌宠、伙伴小屋、酒馆和创意工坊默认隐藏，可在「设置 → 界面 → 精简模式」分别打开。隐藏不会清空已保存的数据。任务通知不依赖桌宠，GitHub 授权和插件市场不依赖创意工坊。伙伴小屋仅提供前台入口，本机引擎在下次启动时读取小屋开关。
+
+可在支持的主机上使用 Claude Code、Codex 和 ACP 后端，也可以通过 SSH 连接[独立 Agent Host](runtime/agent-host/README.md)。各后端分别管理安装、登录和计费，跨后端交接前请核对发出的上下文。默认 DSH 会话不要求安装外部后端。
 
 应用包名为 `io.github.kouzakiumi.dsh_pocket`，与 DSH Go 分开安装，使用独立的数据目录。请保留原应用和数据，直到确认迁移完成。普通模式首次创建全新的 web 配置时，离线安装 Unified Router、Subusage 和 Prompt ZH。已有配置目录及安全模式跳过初始化。插件可在能力设置中停用或移除。
 
@@ -34,7 +38,7 @@ python3 -I tooling/test_pocket_github_cli.py
 bash tooling/build-pocket.sh
 ```
 
-脚本读取 [首包版本和摘要](tooling/pocket-bootstrap.json)，从本仓库下载基准 APK，或读取环境变量 `POCKET_BOOTSTRAP_APK` 指向的同一文件。校验整包后复用 r26 的 Ubuntu、Node.js、桥接组件和四个 arm64 原生库。构建机需安装 npm 和 xz；脚本按 [Core 锁文件](runtime/locks/dsh-0.3.0-rc.3/package-lock.json) 安装依赖，严格应用 Android 补丁，重建 r27 引擎层，并用 `tooling/check_runtime_bundle.py` 校验两层运行时和四个库。tawcroot、看护、插件包和 Flutter 宿主均从本次检出的源码或锁定依赖构建。
+脚本读取 [首包版本和摘要](tooling/pocket-bootstrap.json)，从本仓库下载基准 APK，或读取环境变量 `POCKET_BOOTSTRAP_APK` 指向的同一文件。校验整包后复用 r26 的 Ubuntu、Node.js 和四个 arm64 原生库。构建机需安装 npm 和 xz；脚本按 [Core 锁文件](runtime/locks/dsh-0.3.0-rc.3/package-lock.json) 安装依赖，应用 Android 补丁，从当前源码重建桥接组件和 r28 引擎层，并用 `tooling/check_runtime_bundle.py` 校验两层运行时和四个库。tawcroot、看护、插件包和 Flutter 宿主均从本次检出的源码或锁定依赖构建。
 
 产物为 `app/build/app/outputs/flutter-apk/app-arm64-release.apk`。本地默认使用一次性签名，仅供测试。要在自己的构建之间覆盖升级，请在仓库外妥善保存自己的密钥和 Android `key.properties`，将 `DSH_ROOT_KEY_PROPERTIES` 指向该配置的绝对路径。自签版和发布版的签名不同，无法互相覆盖。
 
@@ -42,4 +46,4 @@ bash tooling/build-pocket.sh
 
 [Android 工作流](.github/workflows/pocket.yml) 的手动运行只生成测试包。首次发布由维护者上传经过验证的基准 APK，锁定其 tag 和 SHA-256。后续推送到本仓库的 `main` 会分开执行构建、签名、发布三个作业。仅签名步骤读取 Actions Secrets 中的 `POCKET_SIGNING_KEY`（Base64 编码的 PKCS12，别名 `pocket`）和 `POCKET_SIGNING_PASSWORD`（库和密钥的共同密码）。签名私钥不进入源码或构建作业。
 
-正式 tag 格式为 `v1.9.2+构建号`。每次 Release 只附一个签名 APK，文件名为 `dsh-pocket-1.9.2-arm64.apk`。发布步骤核实该提交仍是 main 最新提交，并在上传后比对 GitHub 返回的摘要。
+正式 tag 格式为 `v版本号+构建号`。每次 Release 只附一个签名 APK，文件名为 `dsh-pocket-<版本号>-arm64.apk`。发布步骤核实该提交仍是 main 最新提交，并在上传后比对 GitHub 返回的摘要。

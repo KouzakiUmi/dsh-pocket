@@ -28,8 +28,16 @@ import io.github.kouzakiumi.dsh_pocket.phone.a11y.StatusLines
 class DshService : Service() {
 
     private val protection by lazy { AndroidBackgroundProtection.get(this) }
+    private val main = Handler(Looper.getMainLooper())
     private var locationForeground = false
     private var wakeLock: PowerManager.WakeLock? = null
+    private val wakeLockGate = DemandWakeLock(
+        idleGraceMs = IDLE_WAKELOCK_GRACE_MS,
+        acquire = ::acquireWakeLock,
+        release = ::releaseWakeLock,
+        schedule = { delay, task -> main.postDelayed(task, delay) },
+        cancel = { task -> main.removeCallbacks(task) },
+    )
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var networkWatch: NetworkAccess.Watch? = null
     private var installSink: RuntimeController.EventSink? = null
@@ -51,7 +59,8 @@ class DshService : Service() {
                 // The last unpack's "ready" / "stopped" is old news now.
                 (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(INSTALL_ALERT_ID)
                 foreground(buildInstallNotification(this, installUpgrade, installPercent))
-                acquireWakeLock()
+                activeService = this
+                wakeLockGate.update(true)
                 if (installSink == null) {
                     val sink = RuntimeController.EventSink { event ->
                         if (event["type"] == "progress") {
@@ -74,7 +83,10 @@ class DshService : Service() {
                 installSink = null
                 if (controller.phase != RuntimeController.Phase.STARTING && controller.phase != RuntimeController.Phase.RUNNING) {
                     running = false
+                    wakeLockGate.releaseNow()
                     stopForegroundCompat()
+                } else {
+                    syncWakeLock()
                 }
                 postInstallAlert(this, intent.getBooleanExtra(EXTRA_INSTALL_OK, true))
             }
@@ -110,6 +122,7 @@ class DshService : Service() {
                     if (!stoppingRoot && controller.stopProcess(expected, intent.getStringExtra(EXTRA_STOP_OWNER))) {
                         protection.detach(this)
                         running = false
+                        wakeLockGate.releaseNow()
                         stopForegroundCompat()
                     }
                 }
@@ -118,21 +131,25 @@ class DshService : Service() {
                 ensureChannel(this)
                 val notification = buildNotification(this, controller)
                 foreground(notification)
+                activeService = this
                 running = true
                 protection.attach(this)
-                acquireWakeLock()
+                wakeLockGate.update(true)
                 registerNetworkCallback(controller)
                 logBackgroundPolicy(controller)
                 if (!controller.startRequestedProcess() &&
                     controller.phase !in setOf(RuntimeController.Phase.STARTING, RuntimeController.Phase.RUNNING)) {
                     protection.detach(this)
                     running = false
+                    wakeLockGate.releaseNow()
                     stopForegroundCompat()
                     stopSelf(startId)
+                } else {
+                    syncWakeLock()
                 }
             }
             else -> {
-                // START_NOT_STICKY has no cold-recovery contract. Never invent a launch from null/unknown input.
+                // Unknown actions cannot start the runtime or change its wake policy.
                 if (controller.phase !in setOf(RuntimeController.Phase.STARTING, RuntimeController.Phase.RUNNING, RuntimeController.Phase.INSTALLING)) {
                     stopSelf(startId)
                 }
@@ -144,6 +161,7 @@ class DshService : Service() {
     }
 
     override fun onDestroy() {
+        if (activeService === this) activeService = null
         protection.detach(this)
         running = false
         installSink?.let { RuntimeController.get(this).removeSink(it) }
@@ -155,8 +173,8 @@ class DshService : Service() {
             runCatching { cm.unregisterNetworkCallback(callback) }
         }
         networkCallback = null
-        wakeLock?.let { if (it.isHeld) it.release() }
-        wakeLock = null
+        wakeLockGate.releaseNow()
+        releaseWakeLock()
         super.onDestroy()
     }
 
@@ -214,13 +232,41 @@ class DshService : Service() {
         controller.note(line)
     }
 
-    private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dsh-app:runtime").apply {
-            setReferenceCounted(false)
-            acquire()
+    internal fun syncWakeLock() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { syncWakeLock() }
+            return
         }
+        if (!running && installSink == null) {
+            wakeLockGate.releaseNow()
+            return
+        }
+        val needed = dshServiceNeedsWakeLock(
+            installing = installSink != null,
+            phase = RuntimeController.peekPhase(),
+            turnRunning = AndroidBackgroundProtection.peek()?.isTurnRunning == true,
+            phoneTaskActive = PhoneControl.peek()?.hasActiveTask() == true,
+            voiceDownloadActive = voiceLine != null,
+            protectionEnabled = AndroidBackgroundProtection.peek()?.isProtectionEnabled == true,
+        )
+        wakeLockGate.update(needed)
+    }
+
+    private fun acquireWakeLock(): Boolean {
+        if (wakeLock?.isHeld == true) return true
+        return runCatching {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dsh-app:runtime").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+            wakeLock?.isHeld == true
+        }.getOrDefault(false)
+    }
+
+    private fun releaseWakeLock() {
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
     }
 
     private fun stopForegroundCompat() {
@@ -322,8 +368,10 @@ class DshService : Service() {
                 .setOnlyAlertOnce(true)
                 .build()
 
+        private const val IDLE_WAKELOCK_GRACE_MS = 8_000L
         private val notificationMain = Handler(Looper.getMainLooper())
         @Volatile private var running = false
+        @Volatile private var activeService: DshService? = null
 
         /**
          * A line about the voice model download (texts come from Dart, in the app's language): shown
@@ -337,6 +385,13 @@ class DshService : Service() {
             voiceLine = text?.take(120)
             voiceProgress = if (text == null) null else progress?.coerceIn(-1, 100)
             updateNotification(context)
+            refreshWakeLock()
+        }
+
+        fun refreshWakeLock() {
+            val service = activeService ?: return
+            if (Looper.myLooper() == Looper.getMainLooper()) service.syncWakeLock()
+            else notificationMain.post { activeService?.syncWakeLock() }
         }
 
         /** The service is in the foreground (so the controller may start DSH directly). */
@@ -423,6 +478,88 @@ class DshService : Service() {
                 .setContentIntent(open)
                 .addAction(Notification.Action.Builder(null, AppStrings.get(context, R.string.service_stop), stop).build())
                 .build()
+        }
+    }
+}
+
+internal fun dshServiceNeedsWakeLock(
+    installing: Boolean,
+    phase: RuntimeController.Phase?,
+    turnRunning: Boolean,
+    phoneTaskActive: Boolean,
+    voiceDownloadActive: Boolean,
+    protectionEnabled: Boolean = false,
+): Boolean = installing ||
+    phase == RuntimeController.Phase.INSTALLING ||
+    phase == RuntimeController.Phase.STARTING ||
+    turnRunning ||
+    phoneTaskActive ||
+    voiceDownloadActive ||
+    protectionEnabled
+
+/**
+ * Demand-driven WakeLock gate (main-thread / single-threaded caller).
+ * Acquires immediately when active, waits [idleGraceMs] after becoming idle before releasing,
+ * and releases immediately on [releaseNow] (stop, foreground, or destroy).
+ */
+internal class DemandWakeLock(
+    private val idleGraceMs: Long,
+    private val acquire: () -> Boolean,
+    private val release: () -> Unit,
+    private val schedule: (Long, Runnable) -> Unit,
+    private val cancel: (Runnable) -> Unit,
+) {
+    private var held = false
+    private var releasePending = false
+    private var lastActive = false
+    private val releaseTask = Runnable {
+        releasePending = false
+        if (!lastActive && held) {
+            held = false
+            release()
+        }
+    }
+
+    val isHeld: Boolean get() = held
+    val isGracePending: Boolean get() = releasePending
+
+    fun update(active: Boolean) {
+        lastActive = active
+        if (active) {
+            if (releasePending) {
+                cancel(releaseTask)
+                releasePending = false
+            }
+            if (!held && acquire()) {
+                held = true
+            }
+            return
+        }
+        if (!held) return
+        if (idleGraceMs <= 0L) {
+            if (releasePending) {
+                cancel(releaseTask)
+                releasePending = false
+            }
+            held = false
+            release()
+            return
+        }
+        if (!releasePending) {
+            releasePending = true
+            schedule(idleGraceMs, releaseTask)
+        }
+    }
+
+    fun releaseNow() {
+        lastActive = false
+        if (releasePending) {
+            cancel(releaseTask)
+            releasePending = false
+        }
+        if (held) {
+            held = false
+            release()
         }
     }
 }

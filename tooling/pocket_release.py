@@ -24,6 +24,10 @@ MANIFEST = 'assets/runtime/manifest.json'
 # Signing runs from a sparse checkout with this script alone.
 CORE_LOCK = 'edb1ce11ff4e481d343163b21330da3d9c78d3bcb6a3bc5ace7cdc2abad499a0'
 DONOR_ENGINE = '01e8482018873d27114807927b6587891611691c916e2f58373220097833102f'
+AGENT_HOST = 'assets/flutter_assets/packages/dsh_agent_host/'
+AGENT_FILES = ('package.json', 'bin/dsh-go-agents.js', 'lib/server.js', 'lib/agents/hub.js',
+               'lib/service/install.js', 'lib/vendor/agent-backends/manifest.json',
+               'lib/vendor/agent-backends/agent-backends.mjs')
 
 
 def digest(path):
@@ -33,7 +37,7 @@ def digest(path):
 
 def runtime(apk, *, donor=False):
     manifest = json.loads(apk.read(MANIFEST))
-    revision, version = ('r26', '0.3.0-rc.2') if donor else ('r27', '0.3.0-rc.3')
+    revision, version = ('r26', '0.3.0-rc.2') if donor else ('r28', '0.3.0-rc.3')
     if (manifest['abi'] != ABI or set(manifest['jniLibs']) != JNI
             or manifest.get('dshVersion') != version
             or not manifest['runtimeVersion'].startswith(f'{revision}-dsh{version}-node26.15.0-')):
@@ -101,9 +105,15 @@ def verify_apk(path, tools, version, number, signed=True):
 
     with zipfile.ZipFile(path) as z:
         runtime(z)
-        for asset in ('assets/dsh-pocket-plugins.zip', 'assets/flutter_assets/assets/guardian/dsh-pocket-guardian.zip'):
+        for asset in ('assets/dsh-pocket-plugins.zip', 'assets/flutter_assets/assets/guardian/dsh-pocket-guardian.zip',
+                      *(AGENT_HOST + name for name in AGENT_FILES)):
             if z.getinfo(asset).file_size <= 0:
                 raise ValueError('Empty Android asset: ' + asset)
+        vendor = AGENT_HOST + 'lib/vendor/agent-backends/'
+        entry = json.loads(z.read(vendor + 'manifest.json'))['files']['agent-backends.mjs']
+        backend = z.read(vendor + 'agent-backends.mjs')
+        if len(backend) != entry['bytes'] or hashlib.sha256(backend).hexdigest() != entry['sha256']:
+            raise ValueError('Agent backend checksum mismatch')
     text = subprocess.check_output([tool('aapt2'), 'dump', 'badging', path], encoding='utf-8', errors='replace')
     identity = f"package: name='{PACKAGE}' versionCode='{number}' versionName='{version}'"
     if not text.startswith(identity) or f"native-code: '{ABI}'" not in map(str.strip, text.splitlines()):

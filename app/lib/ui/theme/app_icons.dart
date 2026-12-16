@@ -518,6 +518,7 @@ abstract final class AppIcons {
   static const fullLog = DshGlyphs.receipt;
   static const working = DshGlyphs.hammer;
   static const presetStandard = DshGlyphs.wrench;
+  static const presetChat = DshGlyphs.chatCircle;
   static const presetMinimal = DshGlyphs.square;
   static const presetCordis = DshGlyphs.magicWand;
   static const presetPtc = DshGlyphs.cards;

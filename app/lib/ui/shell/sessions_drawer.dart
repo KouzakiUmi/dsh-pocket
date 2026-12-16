@@ -10,12 +10,14 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../remote/agent_engine_bar.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../personal_build.dart';
 import '../../runtime/runtime_bridge.dart';
 import '../../runtime/runtime_state.dart';
 import '../../runtime/local_footprint.dart';
+import '../../state/agent_backend_state.dart';
 import '../../state/bots_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/engine_control.dart';
@@ -60,6 +62,7 @@ import 'account_notice_card.dart';
 import 'auto_resume_banner.dart';
 import 'drawer_top_line.dart';
 import 'page_frame.dart' show GlassIconButton;
+import 'drawer/agent_session_list.dart';
 import 'drawer/drawer_actions.dart';
 import 'drawer/drawer_destination.dart';
 import 'drawer/archive_notice.dart';
@@ -125,7 +128,11 @@ class SessionsDrawer extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     void newChat() {
-      ref.read(currentSessionProvider.notifier).select(null);
+      if (ref.read(activeAgentBackendProvider) != null) {
+        unawaited(ref.read(agentChatProvider.notifier).newChat());
+      } else {
+        ref.read(currentSessionProvider.notifier).select(null);
+      }
       onClose();
     }
 
@@ -160,10 +167,10 @@ class SessionsDrawer extends ConsumerWidget {
     // read-only list it is keeping on screen meanwhile.
     final switcher =
         ref.watch(workspacesProvider.select((s) => s.ready)) || ref.watch(drawerScopeProvider)?.readOnly == true;
-    // The personal build has no other app mode, but keeps the Web home
-    // switch in the same space as 模式, including in the persistent sidebar.
+    // Keep Web one tap away until an optional mode needs the mode sheet.
     final companion = ref.watch(slimModeProvider.select((s) => s.shows(SlimFeature.companion)));
-    final showSwitcher = workOnly || ref.watch(slimModeProvider.select((s) => s.modes.length > 1));
+    final otherModes = ref.watch(slimModeProvider.select((s) => s.modes.length > 1));
+    final showSwitcher = workOnly || otherModes;
     final top = <Widget>[
       AnimatedSwitcher(
         duration: quick,
@@ -187,7 +194,7 @@ class SessionsDrawer extends ConsumerWidget {
                         ),
                       ),
                       if (showSwitcher) ...[
-                        if (workOnly)
+                        if (workOnly && !otherModes)
                           GlassIconButton(
                             key: const ValueKey('drawer-web-switch'),
                             icon: AppIcons.web,
@@ -234,6 +241,8 @@ class SessionsDrawer extends ConsumerWidget {
         onClose: onClose,
         trailing: switcher ? null : _ViewOptionsKey(onClose: onClose, besideSearch: true),
       ),
+      // Whose conversations the list below is.
+      AgentEngineBar(onLeave: onClose),
       // 伙伴小屋 has a fixed place here, whatever list or host is showing.
       if (companion)
         CompanionDrawerRow(
@@ -499,6 +508,7 @@ class _SessionList extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
+    if (ref.watch(activeAgentBackendProvider) != null) return AgentSessionDrawerList(onClose: onClose);
     final sessions = ref.watch(sessionsProvider);
     if (TickerMode.valuesOf(context).enabled && ModalRoute.isCurrentOf(context) != false) {
       ref.watch(sessionListRefreshProvider(SessionArchiveFilter.active));

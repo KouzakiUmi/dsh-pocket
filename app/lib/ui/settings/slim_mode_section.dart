@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../personal_build.dart';
 import '../../state/slim_mode_state.dart';
 import '../theme/app_icons.dart';
 import 'settings_widgets.dart';
@@ -18,6 +19,7 @@ extension SlimFeatureText on SlimFeature {
     SlimFeature.tavern => AppIcons.tavern,
     SlimFeature.pets => AppIcons.pet,
     SlimFeature.community => AppIcons.community,
+    SlimFeature.workshop => AppIcons.workshop,
   };
 
   String title(L10n l10n) => switch (this) {
@@ -25,6 +27,7 @@ extension SlimFeatureText on SlimFeature {
     SlimFeature.tavern => l10n.tavernTitle,
     SlimFeature.pets => l10n.slimPets,
     SlimFeature.community => l10n.hubSettingsCommunity,
+    SlimFeature.workshop => l10n.workshopTitle,
   };
 
   /// One line on what goes with it.
@@ -33,6 +36,7 @@ extension SlimFeatureText on SlimFeature {
     SlimFeature.tavern => l10n.slimTavernDetail,
     SlimFeature.pets => l10n.slimPetsDetail,
     SlimFeature.community => l10n.slimCommunityDetail,
+    SlimFeature.workshop => l10n.workshopSubtitle,
   };
 }
 
@@ -57,7 +61,7 @@ class SlimModeSection extends ConsumerWidget {
     return SettingsSection(
       title: l10n.slimTitle,
       spot: Spots.slimMode,
-      footer: Text(l10n.slimFooter),
+      footer: Text(workOnly ? l10n.pocketSlimFooter : l10n.slimFooter),
       children: [
         for (final feature in SlimModeState.choices)
           SettingsSwitchTile(

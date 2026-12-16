@@ -46,7 +46,10 @@ void main() {
       request: request,
       onAnswer: (_, _) async => fail('not submitted'),
       onReject: (_) async => fail('not rejected'),
-      onEdit: () => edits++,
+      onHold: () async {
+        edits++;
+        return false;
+      },
       watchTimeout: () => frames.stream,
     ))));
     frames.add(const Duration(seconds: 20));
@@ -55,13 +58,108 @@ void main() {
     expect(find.textContaining('暂停'), findsOneWidget);
     expect(edits, 0);
     await tester.tap(find.text('SQLite'));
+    await tester.pump();
     expect(edits, 1);
+    // An unconfirmed hold keeps the deadline on screen.
+    expect(find.textContaining('暂停'), findsOneWidget);
     frames.add(null);
     await tester.pump();
     await tester.pump();
     expect(find.textContaining('暂停'), findsNothing);
     await tester.pumpWidget(const SizedBox());
+    await tester.pump();
     expect(frames.hasListener, isFalse);
+  });
+
+  testWidgets('a confirmed hold stops the countdown without a stream frame', (tester) async {
+    usePhoneView(tester);
+    final frames = StreamController<Duration?>();
+    addTearDown(frames.close);
+    await tester.pumpWidget(testApp(Scaffold(body: QuestionCard(
+      request: request,
+      onAnswer: (_, _) async {},
+      onHold: () async => true,
+      watchTimeout: () => frames.stream,
+    ))));
+    frames.add(const Duration(seconds: 20));
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining('暂停'), findsOneWidget);
+    await tester.tap(find.text('SQLite'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining('暂停'), findsNothing);
+    // The pause button itself is an editing gesture too, but once held the
+    // countdown is gone: nothing more to tap.
+  });
+
+  testWidgets('a lost stream keeps the last known deadline counting down', (tester) async {
+    usePhoneView(tester);
+    final frames = StreamController<Duration?>();
+    addTearDown(frames.close);
+    await tester.pumpWidget(testApp(Scaffold(body: QuestionCard(
+      request: request,
+      onAnswer: (_, _) async {},
+      onHold: () async => false,
+      watchTimeout: () => frames.stream,
+    ))));
+    frames.add(const Duration(seconds: 20));
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining('暂停'), findsOneWidget);
+    frames.addError(StateError('connection lost'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining('暂停'), findsOneWidget);
+    // A failed stream generally closes immediately after reporting the error.
+    unawaited(frames.close());
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining('暂停'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('normal completion ends the deadline with no local rejection', (tester) async {
+    usePhoneView(tester);
+    final frames = StreamController<Duration?>();
+    await tester.pumpWidget(testApp(Scaffold(body: QuestionCard(
+      request: request,
+      onAnswer: (_, _) async => fail('not submitted'),
+      onReject: (_) async => fail('not rejected'),
+      watchTimeout: () => frames.stream,
+    ))));
+    frames.add(const Duration(seconds: 20));
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining('暂停'), findsOneWidget);
+    unawaited(frames.close());
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining('暂停'), findsNothing);
+  });
+
+  testWidgets('the pause button pauses the deadline through the same hold', (tester) async {
+    usePhoneView(tester);
+    final frames = StreamController<Duration?>();
+    addTearDown(frames.close);
+    var holds = 0;
+    await tester.pumpWidget(testApp(Scaffold(body: QuestionCard(
+      request: request,
+      onAnswer: (_, _) async {},
+      onHold: () async {
+        holds++;
+        return true;
+      },
+      watchTimeout: () => frames.stream,
+    ))));
+    frames.add(const Duration(seconds: 30));
+    await tester.pump();
+    await tester.pump();
+    await tester.tap(find.textContaining('暂停'));
+    await tester.pump();
+    await tester.pump();
+    expect(holds, 1);
+    expect(find.textContaining('暂停'), findsNothing);
   });
   testWidgets('selection and custom text survive scrolling and route remount', (tester) async {
     usePhoneView(tester);

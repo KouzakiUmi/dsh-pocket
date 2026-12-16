@@ -19,6 +19,7 @@ import 'package:dsh_app/ui/onboarding/connect_page.dart';
 import 'package:dsh_app/ui/onboarding/onboarding_scaffold.dart';
 import 'package:dsh_app/ui/onboarding/runtime_setup_page.dart';
 import 'package:dsh_app/ui/onboarding/setup_progress.dart';
+import 'package:dsh_app/ui/settings/appearance/appearance_page.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -107,6 +108,39 @@ void _expectNothingCut(WidgetTester tester, String where) {
 
 void main() {
   setUpAll(loadTestFonts);
+
+  for (final scale in [0.9, 1.0, 1.15, 1.3, 2.0]) {
+    testWidgets('first-run palette keeps all six labels inside their slots at ×$scale', (tester) async {
+      var continued = false;
+      await _pump(
+        tester,
+        _beside(AppearanceStepPage(onDone: () => continued = true)),
+        runtime: unpackingState(0.25),
+        size: const Size(1200 / 3.25, 2670 / 3.25),
+        scale: scale,
+      );
+      expect(tester.takeException(), isNull);
+      final picker = find.byType(PalettePicker);
+      final bounds = tester.getRect(picker);
+      final labels = find.descendant(of: picker, matching: find.byType(Text));
+      expect(labels, findsNWidgets(6));
+      for (var i = 0; i < 6; i++) {
+        final fit = find.ancestor(of: labels.at(i), matching: find.byType(FittedBox)).first;
+        final label = tester.getRect(fit);
+        expect(label.height, greaterThan(0));
+        expect(label.bottom, lessThanOrEqualTo(bounds.bottom - PickerGrid.inset + 0.01));
+        expect(label.left, greaterThanOrEqualTo(bounds.left));
+        expect(label.right, lessThanOrEqualTo(bounds.right));
+      }
+      await tester.tap(labels.at(3));
+      await frames(tester, 8);
+      expect(tester.takeException(), isNull);
+      final button = find.widgetWithText(FilledButton, '继续');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      expect(continued, isTrue);
+    });
+  }
 
   group('capsule', () {
     for (final scale in [1.0, 1.3, 2.0]) {

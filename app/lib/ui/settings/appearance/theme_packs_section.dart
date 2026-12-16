@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/appearance_state.dart';
 import '../../../state/artifacts.dart' show filesChannelProvider;
@@ -20,6 +21,7 @@ import '../../common/list_page_row.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../../workshop/workshop_screen.dart';
+import '../settings_widgets.dart' show SpotAnchor, Spots;
 import 'theme_studio_sheet.dart';
 
 export 'theme_studio_sheet.dart' show ThemeStudioSheet;
@@ -241,16 +243,19 @@ class _ThemePacksSectionState extends ConsumerState<ThemePacksSection> {
         ),
         if (workshopAvailable) ...[
           const SizedBox(height: 2),
-          ListPageRow(
-            key: const ValueKey('theme-pack-workshop'),
-            icon: AppIcons.workshop,
-            title: english ? 'Theme Workshop' : '主题创意工坊',
-            subtitle: english ? 'Discover community themes or publish your own' : '浏览安装社区创作者的主题，或将你的作品投稿上架',
-            chevron: true,
-            onTap: () {
-              ref.read(workshopCatalogProvider.notifier).setKind(WorkshopKindFilter.theme);
-              unawaited(Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const WorkshopScreen())));
-            },
+          SpotAnchor(
+            spot: Spots.workshop,
+            child: ListPageRow(
+              key: const ValueKey('theme-pack-workshop'),
+              icon: AppIcons.workshop,
+              title: context.l10n.workshopTitle,
+              subtitle: context.l10n.workshopSubtitle,
+              chevron: true,
+              onTap: () {
+                ref.read(workshopCatalogProvider.notifier).setKind(WorkshopKindFilter.theme);
+                unawaited(Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const WorkshopScreen())));
+              },
+            ),
           ),
         ],
       ],
@@ -395,10 +400,13 @@ class _ThemePackRow extends StatelessWidget {
           PopupMenuButton<_PackMenuAction>(
             icon: Icon(AppIcons.more, size: 18, color: scheme.onSurfaceVariant),
             tooltip: english ? 'More actions' : '更多操作',
-            onSelected: (action) => switch (action) {
-              _PackMenuAction.customize => onCustomize(),
-              _PackMenuAction.exportZip => onExport(),
-              _PackMenuAction.delete => onDelete?.call(),
+            onSelected: (action) {
+              Feel.tick();
+              return switch (action) {
+                _PackMenuAction.customize => onCustomize(),
+                _PackMenuAction.exportZip => onExport(),
+                _PackMenuAction.delete => onDelete?.call(),
+              };
             },
             itemBuilder: (_) => [
               PopupMenuItem(value: _PackMenuAction.customize, child: Text(english ? 'Edit / Remix' : '以此为模板编辑')),

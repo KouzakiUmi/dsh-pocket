@@ -9,7 +9,7 @@
 
 import 'dart:async';
 
-import '../../personal_build.dart';
+import '../../state/slim_mode_state.dart';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -606,7 +606,7 @@ class _VoiceCallPageState extends ConsumerState<VoiceCallPage> with WidgetsBindi
     }
     final backdrop = widget.backdrop ?? settings.backdrop;
     final image = backdrop == CallBackdrop.image && _imageExists ? settings.image : null;
-    final her = !workOnly && backdrop == CallBackdrop.companion && !_stageFailed;
+    final her = ref.watch(companionShownProvider) && backdrop == CallBackdrop.companion && !_stageFailed;
     final (status, dots) = _status(l10n);
     final error = _call.error;
     if (widget.conversation is CompanionCallConversation) ref.watch(companionSessionsProvider);

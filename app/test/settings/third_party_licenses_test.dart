@@ -42,6 +42,8 @@ const _expected = <String, String>{
   'Phosphor Icons': 'Copyright (c) 2023 Phosphor Icons',
   'Material Icons': 'Google',
   'discourse-emojis': 'Joffrey Jaffeux',
+  'Lobe Icons': 'Copyright (c) 2023 LobeHub',
+  'ws (Agent Host)': 'Copyright (c) 2016 Luigi Pinca and contributors',
   'JetBrains Mono': 'Copyright 2020 The JetBrains Mono Project Authors',
   'Noto Serif SC': '© 2017-2023 Adobe (http://www.adobe.com/)',
   'Cormorant Garamond': 'Copyright 2015 The Cormorant Project Authors',
@@ -129,13 +131,13 @@ void main() {
       final runtime = harmony.singleWhere((e) => e.packages.contains('HarmonyOS runtime packages')).text;
       expect(runtime, contains('runtime/ohos/licenses/texts'));
       expect(Directory('../runtime/ohos/licenses/texts').existsSync(), isTrue);
-    });
+    }, skip: Directory('../runtime/ohos').existsSync() ? false : 'Android-only Pocket checkout');
   });
 
   test('DSH Pocket preserves attribution and the complete AGPL text', () {
     final notice = textOf('DSH Pocket');
-    expect(notice, contains('DSH Go 1.9.2'));
-    expect(notice, contains('2026-12-14'));
+    expect(notice, contains('DSH Go 2.0.0'));
+    expect(notice, contains('2026-12-17'));
     expect(notice, endsWith(File('../LICENSE').readAsStringSync()));
     expect(textOf('DeepSeek Harness'), contains('0.3.0-rc.3'));
     expect(textOf('Node.js'), contains(_mit));
@@ -193,6 +195,8 @@ void main() {
       'Shizuku-API',
       'Phosphor Icons',
       'discourse-emojis',
+      'Lobe Icons',
+      'ws (Agent Host)',
     ]) {
       expect(textOf(package), contains(_mit), reason: package);
       expect(textOf(package), isNot(contains('Apache License')), reason: package);

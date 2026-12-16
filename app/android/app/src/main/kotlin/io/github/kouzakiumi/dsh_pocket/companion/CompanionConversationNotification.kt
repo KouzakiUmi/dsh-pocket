@@ -204,7 +204,7 @@ internal object CompanionConversationNotification {
             .umiIcons(context).setContentTitle(name)
             .setContentText(AppStrings.get(context, R.string.companion_is_here)).build()
         builder.setPublicVersion(neutral)
-        builder.setExtras(Bundle().apply {
+        builder.addExtras(Bundle().apply {
             putString("companionMessageId", lines.lastOrNull()?.id)
             putString("companionName", name)
             putLong("companionEpoch", epoch)

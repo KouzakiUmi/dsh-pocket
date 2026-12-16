@@ -82,7 +82,7 @@ class _PersonalModelFooterState extends ConsumerState<PersonalModelFooter> {
     });
     try {
       final fresh = await _getMode(s);
-      if (!current()) return;
+      if (!mounted || !current()) return;
       if (fresh == null || fresh.enabled != shown.enabled || fresh.hasRequests == null) throw StateError('stale');
       if (!wanted && fresh.hasRequests == true) {
         final l = context.l10n;

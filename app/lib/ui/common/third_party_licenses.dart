@@ -57,6 +57,7 @@ void registerThirdPartyLicenses({String? os}) {
 const _copiedCode = <LicenseEntry>[
   LicenseEntryWithLineBreaks(<String>['PiPilot'], _pipilotMit),
   LicenseEntryWithLineBreaks(<String>['DeepSeek Harness'], _dshMit),
+  LicenseEntryWithLineBreaks(<String>['ws (Agent Host)'], _wsMit),
   LicenseEntryWithLineBreaks(<String>['Phase'], _phaseNotice),
   LicenseEntryWithLineBreaks(<String>['DS Bot'], _dsBotNotice + _apache2),
   LicenseEntryWithLineBreaks(<String>['ds-harness-remote'], _dshRemoteMit),
@@ -106,6 +107,7 @@ const _iconsAndData = <LicenseEntry>[
   LicenseEntryWithLineBreaks(<String>['Phosphor Icons'], _phosphorMit),
   LicenseEntryWithLineBreaks(<String>['Material Icons'], _materialIconsNotice + _apache2),
   LicenseEntryWithLineBreaks(<String>['discourse-emojis'], _discourseEmojisMit),
+  LicenseEntryWithLineBreaks(<String>['Lobe Icons'], _lobeIconsMit),
 ];
 
 const _harmonyRuntimeNotice = '''
@@ -136,11 +138,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ''';
 const _pocketNotice = '''
-DSH Pocket is an unofficial Root edition of DSH Go 1.9.2 by ccch1mneyyy and contributors.
-Modified by KouzakiUmi on 2026-12-14 under the GNU Affero General Public License v3.0.
+DSH Pocket is an unofficial Root edition of DSH Go 2.0.0 by ccch1mneyyy and contributors.
+Modified by KouzakiUmi on 2026-12-17 under the GNU Affero General Public License v3.0.
 Changes include Root launch, session recovery, the Flutter interface and APK updates.
 Source code and build instructions are available at https://github.com/KouzakiUmi/dsh-pocket
-Upstream source is available at https://github.com/ccch1mneyyy/dsh-Go/tree/v1.9.2
+Upstream source is available at https://github.com/ccch1mneyyy/dsh-Go/tree/98ae869089dac4a2fd48b95e13cdd210083f384e
 ''';
 
 const _nodeMit =
@@ -384,6 +386,25 @@ const _phosphorMit = '''
 MIT License
 
 Copyright (c) 2023 Phosphor Icons
+
+$_mitTerms''';
+
+const _wsMit = '''
+ws (https://github.com/websockets/ws), bundled in the agent backend for the bridge and standalone host.
+Copyright (c) 2011 Einar Otto Stangvik <einaros@gmail.com>
+Copyright (c) 2013 Arnout Kazemier and contributors
+Copyright (c) 2016 Luigi Pinca and contributors
+
+$_mitTerms''';
+
+/// Lobe Icons: the external agents' marks (`assets/agents/`), from `@lobehub/icons-static-png`.
+const _lobeIconsMit = '''
+Lobe Icons 2.13.0 (https://github.com/lobehub/lobe-icons), the agent marks in assets/agents.
+The marks are their owners' trademarks.
+
+MIT License
+
+Copyright (c) 2023 LobeHub
 
 $_mitTerms''';
 

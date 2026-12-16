@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'personal_build.dart';
+import 'state/slim_mode_state.dart';
 
 import 'dart:io' show Platform;
 
@@ -23,6 +24,7 @@ import 'remote/remote_background.dart';
 import 'state/app_info.dart';
 import 'state/exec_host_bridge_state.dart' show execHostBridgeStatusProvider;
 import 'state/appearance_state.dart';
+import 'state/live_activity_state.dart' show liveActivityProvider;
 import 'state/locale_state.dart';
 import 'state/notify_state.dart' show notifyChannelProvider;
 import 'state/pocket_git_account.dart' show pocketGitBridgeProvider;
@@ -97,8 +99,7 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
     ref.read(usageStatsProvider);
     // 公测版: the star prompt counts time in front from launch, in either 界面.
     if (ref.read(starPromptGateProvider)) ref.read(starPromptProvider);
-    // 伙伴小屋: her invitation ledger is read now, so it is known before the room opens.
-    if (!workOnly) ref.read(companionInitiativeProvider);
+    ref.read(slimModeProvider);
     // 刷新率: some systems cap third-party apps at 60 Hz and then show their per-app
     // switch as an in-app setting; the app answers frames to run at the fastest rate
     // while it is actually drawing (see RefreshRateService).
@@ -117,8 +118,10 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
   void didChangeLocales(List<Locale>? locales) {
     if (ref.read(appLanguageProvider) != AppLanguage.system) return;
     setState(() {});
-    // Android re-registers the notification channels under the new language.
-    unawaited(ref.read(notifyChannelProvider).status());
+    // Android re-registers the notification channels (including `dsh-live`) under the new language.
+    final channel = ref.read(notifyChannelProvider);
+    unawaited(channel.status());
+    unawaited(channel.refreshChannels());
   }
 
   /// Decoded pet sheets nobody pins and cached avatar stills go, as Flutter's
@@ -214,8 +217,10 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           // Providers refresh before this build switches appL10n: redo the
-          // activity titles in the new language.
+          // activity titles and live activity strings in the new language.
           ref.invalidate(runActivityProvider);
+          ref.invalidate(liveActivityProvider);
+          unawaited(ref.read(notifyChannelProvider).refreshChannels(locale: locale.languageCode));
           _rebuildAll();
         });
       }
@@ -235,23 +240,25 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     if (widget.home == null) ref.watch(remoteBackgroundProvider);
+    final companion = ref.watch(companionShownProvider);
+    if (companion) ref.watch(companionInitiativeProvider);
     // Only Android's native phone control knows her sessions.
     if (Platform.isAndroid) {
       ref.listen(pocketGitBridgeProvider, (_, _) {});
-      if (!workOnly) ref.watch(companionPhoneSessionsBridgeProvider);
+      if (companion) ref.watch(companionPhoneSessionsBridgeProvider);
       ref.watch(phoneOperatorBridgeProvider);
     }
     if (Platform.isAndroid || Platform.operatingSystem == 'ohos') {
       ref.listen(execHostBridgeStatusProvider, (_, _) {});
     }
-    if (!workOnly) ref.watch(companionAlwaysOnOwnerProvider);
+    if (!workOnly && companion) ref.watch(companionAlwaysOnOwnerProvider);
     // Each day the app is opened counts for 来过的日子, from the first launch on;
     // and the turns of 过去一年的对话 count from launch, before anything is sent.
     if (widget.home == null) {
       ref.listen(visitDaysProvider, (_, _) {});
       ref.listen(talkDaysProvider, (_, _) {});
     }
-    if (!workOnly && ref.watch(companionResidencyProvider.select((s) => s.enabled))) {
+    if (!workOnly && companion && ref.watch(companionResidencyProvider.select((s) => s.enabled))) {
       ref.watch(petOverlayBridgeProvider);
     }
     // 刷新率设置改动时告诉原生;setMode 对同一个值不做任何事。
