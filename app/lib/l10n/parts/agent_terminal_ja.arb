@@ -1,0 +1,7 @@
+{
+  "terminalAgentControl": "エージェント制御中 · 入力すると引き継げます",
+  "terminalUserControl": "このエージェントターミナルを操作中です",
+  "terminalSandboxReadOnly": "読み取り専用",
+  "terminalSandboxWorkspace": "ワークスペース書き込み",
+  "terminalSandboxFull": "フルアクセス"
+}

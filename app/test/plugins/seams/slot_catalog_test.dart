@@ -5,8 +5,8 @@ import 'package:dsh_app/plugins/seams/seams.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('every slot of 0.3.0-rc.3 plus the app surface, keyed by their own key', () {
-    expect(slotCatalogRelease, '0.3.0-rc.3');
+  test('every slot of 0.3.0-rc.4 plus the app surface, keyed by their own key', () {
+    expect(slotCatalogRelease, '0.3.0-rc.4');
     expect(slotCatalog.length, 153);
     expect(slotInfo('app-cast.overlay')!.policy, SeatPolicy.other);
     expect(slotCatalog.values.where((s) => s.synthetic).map((s) => s.key), [Slots.dshGoPanel]);

@@ -252,7 +252,7 @@ test('the channel opens a session, relays input and decisions, and detaches on c
 
 test('a new session without a folder starts in the home folder, and ~ is expanded', async () => {
   const fake = fakeModule();
-  const { hub, cleanup } = hubWith(fake);
+  const { hub, cleanup } = hubWith(fake, { maxLive: 3 });
   try {
     const socket = new FakeSocket();
     serve(socket, hub);

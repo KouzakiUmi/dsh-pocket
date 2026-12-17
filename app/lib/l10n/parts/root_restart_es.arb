@@ -1,0 +1,10 @@
+{
+  "rootStopWaiting": "Deteniendo el motor actual y esperando a que su supervisor confirme la salida.",
+  "rootStopSlow": "La detención no se ha completado: el supervisor no ha confirmado la salida. No se solicitó reinicio ni eliminación del bloqueo.",
+  "rootRestartWaiting": "Esperando a que el motor antiguo y su supervisor salgan. El reinicio se produce tras la limpieza confirmada.",
+  "rootRestartTimeout": "Este reinicio expiró y no iniciará otro motor. La limpieza sigue pendiente; conserva el bloqueo y los datos en su sitio.",
+  "rootRestartReview": "El supervisor no confirmó la limpieza. No se inició ningún motor nuevo. Revisa el registro de detención; no elimines el bloqueo ni restablezcas los datos.",
+  "rootRestartCancel": "Cancelar reinicio",
+  "rootRestartCheck": "Comprobar de nuevo",
+  "rootRestartNotConfirmed": "La solicitud de reinicio no se confirmó. Comprobando el estado sin otra detención ni arranque."
+}

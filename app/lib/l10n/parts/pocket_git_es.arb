@@ -1,0 +1,11 @@
+{
+  "pocketGitLogin": "GitHub · Git local y gh",
+  "pocketGitRestoring": "Comprobando estado de sesión…",
+  "pocketGitConnect": "Las herramientas y agentes locales podrán leer y escribir repositorios privados con esta cuenta.",
+  "pocketGitDetails": "Git local por HTTPS, gh y los agentes pueden usar esta cuenta para leer y escribir repositorios públicos y privados (repo), leer membresías de organizaciones (read:org) y editar flujos de Actions (workflow). Autoriza solo si confías en las tareas locales.",
+  "pocketGitDisconnect": "Al cerrar sesión, DSH Pocket deja de proporcionar estas credenciales a Git local por HTTPS y gh. Tus cuentas de Creative Workshop y de pull requests permanecen conectadas como antes.",
+  "pocketGitSyncing": "Sincronizando acceso para las herramientas locales…",
+  "pocketGitConnected": "Conectado a las herramientas locales",
+  "pocketGitSyncFailed": "No se pudieron conectar las herramientas locales",
+  "pocketGitClearFailed": "Las herramientas locales aún pueden tener acceso. Reintenta para eliminarlo."
+}

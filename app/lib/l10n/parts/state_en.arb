@@ -76,7 +76,7 @@
   "stateIconNight": "Nightfall",
   "stateIconFrost": "Frost white",
   "stateIconInk": "Ink",
-  "stateAppDisclaimer": "DSH Pocket is an unofficial Root edition based on DSH Go 2.0.0 and DeepSeek Harness.\nModified 2026-12-17 · AGPL-3.0",
+  "stateAppDisclaimer": "DSH Pocket is an unofficial Root edition based on DSH Go 2.1.0 and DeepSeek Harness.\nModified 2026-12-18 · AGPL-3.0",
   "stateWallpaper": "Wallpaper",
   "stateFileMissing": "File not found. It may have been deleted or moved.",
   "stateFileNoApp": "No app on this phone can open this file type",

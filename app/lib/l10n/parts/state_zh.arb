@@ -76,7 +76,7 @@
   "stateIconNight": "夜幕",
   "stateIconFrost": "霜白",
   "stateIconInk": "墨",
-  "stateAppDisclaimer": "DSH Pocket 是基于 DSH Go 2.0.0 和 DeepSeek Harness 的非官方 Root 改版。\n修改日期 2026-12-17 · AGPL-3.0",
+  "stateAppDisclaimer": "DSH Pocket 是基于 DSH Go 2.1.0 和 DeepSeek Harness 的非官方 Root 改版。\n修改日期 2026-12-18 · AGPL-3.0",
   "stateWallpaper": "壁纸",
   "stateFileMissing": "找不到这个文件了，可能已被删除或移走",
   "stateFileNoApp": "手机上没有能打开这类文件的应用",

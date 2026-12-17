@@ -34,13 +34,21 @@ class RootSessionPayload(unittest.TestCase):
                 tar.addfile(item, io.BytesIO(content))
         return path
 
+    def engine_files(self):
+        bridge = RUNTIME / 'bridge/dsh-go-bridge'
+        files = {builder.BRIDGE + path.relative_to(bridge).as_posix(): path.read_bytes()
+                 for path in (bridge / 'lib').rglob('*') if path.is_file()}
+        for name in ('terminal', 'agent', 'retention', 'shells', 'stream', 'screen'):
+            files[builder.DSH + 'node_modules/@deepseek-ai/dsh-api-terminal-controller/lib/types/' + name + '.js'] = b'export {};'
+        return files
+
     def test_generated_module_survives_without_a_diff_of_its_own(self):
         entries = {}
         builder.add_patched_files(entries, self.root, self.inputs)
         installed = entries["opt/dsh/" + MODULE]
         self.assertEqual(installed.mode, 0o644)
         self.assertEqual(installed.read(), self.data)
-        builder.check_session_payload(self.pack({path: entry.read() for path, entry in entries.items()}))
+        builder.check_session_payload(self.pack({**self.engine_files(), **{path: entry.read() for path, entry in entries.items()}}))
 
     def test_source_must_match_patch_report(self):
         self.source.write_bytes(b"outdated")
@@ -50,8 +58,14 @@ class RootSessionPayload(unittest.TestCase):
     def test_rejects_missing_misplaced_or_modified_module_in_completed_layer(self):
         target = "opt/dsh/" + MODULE
         for files, error in [({}, "missing"), ({MODULE: self.data}, "missing"), ({target: b""}, "invalid")]:
-            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error + " session module"):
-                builder.check_session_payload(self.pack(files))
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error + " engine component"):
+                builder.check_session_payload(self.pack({**self.engine_files(), **files}))
+
+    def test_rejects_a_missing_hive_or_gateway_module(self):
+        files = {**self.engine_files(), builder.DSH + MODULE: self.data}
+        for name in ('lib/hive/node.js', 'lib/agents/gateway-translate.js'):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'missing engine components'):
+                builder.check_session_payload(self.pack({k: v for k, v in files.items() if k != builder.BRIDGE + name}))
 
     def test_android_manifest_does_not_advertise_removed_bundles(self):
         deps = {"@deepseek-ai/dsh-cua-bundle": "0.3", "@deepseek-ai/dsh-cua-mcp": "0.3",

@@ -1,0 +1,11 @@
+{
+  "pocketGitLogin": "GitHub · ローカル Git と gh",
+  "pocketGitRestoring": "サインイン状態を確認中…",
+  "pocketGitConnect": "ローカルのツールとエージェントがこのアカウントでプライベートリポジトリを読み書きできるようになります。",
+  "pocketGitDetails": "HTTPS 経由のローカル Git、gh、エージェントがこのアカウントで公開・非公開リポジトリの読み書き (repo)、組織メンバーシップの読み取り (read:org)、Actions ワークフローの編集 (workflow) を行えます。ローカルタスクを信頼できる場合のみ承認してください。",
+  "pocketGitDisconnect": "サインアウトすると、DSH Pocket は HTTPS 経由のローカル Git と gh にこの認証情報を提供しなくなります。クリエイティブワークショップとプルリクエストのアカウントは従来どおりサインインされたままです。",
+  "pocketGitSyncing": "ローカルツールへアクセスを同期中…",
+  "pocketGitConnected": "ローカルツールに接続しました",
+  "pocketGitSyncFailed": "ローカルツールに接続できませんでした",
+  "pocketGitClearFailed": "ローカルツールにアクセスが残っている可能性があります。再試行して削除してください。"
+}

@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-DSH Pocket 是面向日常工作的非官方 Android arm64 修改版，由 KouzakiUmi 维护。基于 [DSH Go 2.0.0 及后续修复](https://github.com/ccch1mneyyy/dsh-Go/tree/98ae869089dac4a2fd48b95e13cdd210083f384e)，使用 Core 0.3.0-rc.3 和 Node.js 26.15.0。感谢原作者 [ccch1mneyyy](https://github.com/ccch1mneyyy) 和上游贡献者。上游官网为 [go.chimneys.ai](https://go.chimneys.ai)。
+DSH Pocket 是面向日常工作的非官方 Android arm64 修改版，由 KouzakiUmi 维护。基于 [DSH Go 2.1.0 及后续更新](https://github.com/ccch1mneyyy/dsh-Go/tree/08231b70d121ae2431bc8c9469536c4da81412df)，使用 Core 0.3.0-rc.4 和 Node.js 26.15.0。感谢原作者 [ccch1mneyyy](https://github.com/ccch1mneyyy) 和上游贡献者。上游官网为 [go.chimneys.ai](https://go.chimneys.ai)。
 
 [下载最新版 APK](https://github.com/KouzakiUmi/dsh-pocket/releases/latest) · [查看源码](https://github.com/KouzakiUmi/dsh-pocket) · [第三方声明](THIRD_PARTY_NOTICES.md) · [AGPL-3.0](LICENSE)
 
@@ -11,6 +11,8 @@ DSH Pocket 是面向日常工作的非官方 Android arm64 修改版，由 Kouza
 Pocket 正式构建默认进入工作界面。桌宠、伙伴小屋、酒馆和创意工坊默认隐藏，可在「设置 → 界面 → 精简模式」分别打开。隐藏不会清空已保存的数据。任务通知不依赖桌宠，GitHub 授权和插件市场不依赖创意工坊。伙伴小屋仅提供前台入口，本机引擎在下次启动时读取小屋开关。
 
 可在支持的主机上使用 Claude Code、Codex 和 ACP 后端，也可以通过 SSH 连接[独立 Agent Host](runtime/agent-host/README.md)。各后端分别管理安装、登录和计费，跨后端交接前请核对发出的上下文。默认 DSH 会话不要求安装外部后端。
+
+蜂巢支持在同一台主机或已配对的多台设备上建群，选择「分工做」或「各想各的」。请按成员设置权限；群内发送的文字与附件可能交给其他设备上的模型处理。跨设备功能要求对端支持新版 Agent Host。外部 Agent 的自定义渠道与 DSH 的 Unified Router 插件分开设置，不自动导入插件密钥。
 
 在「管理 Agent」里选择 OpenCode、Gemini CLI 或 Qwen Code，点「在终端运行」后确认命令并按回车。安装完成后返回，应用会重新检测；也可点「重新检测」。点「登录」后，OpenCode 会在终端提供服务商选择；Gemini CLI 和 Qwen Code 按启动提示登录，已进入命令行对话时可输入 `/auth`。请勿把密钥发到聊天里。
 
@@ -44,7 +46,7 @@ python3 -I tooling/test_pocket_github_cli.py
 bash tooling/build-pocket.sh
 ```
 
-脚本读取 [首包版本和摘要](tooling/pocket-bootstrap.json)，从本仓库下载基准 APK，或读取环境变量 `POCKET_BOOTSTRAP_APK` 指向的同一文件。校验整包后复用 r26 的 Ubuntu、Node.js 和四个 arm64 原生库。构建机需安装 npm 和 xz；脚本按 [Core 锁文件](runtime/locks/dsh-0.3.0-rc.3/package-lock.json) 安装依赖，应用 Android 补丁，从当前源码重建桥接组件和 r28 引擎层，并用 `tooling/check_runtime_bundle.py` 校验两层运行时和四个库。
+脚本读取 [首包版本和摘要](tooling/pocket-bootstrap.json)，从本仓库下载基准 APK，或读取环境变量 `POCKET_BOOTSTRAP_APK` 指向的同一文件。校验整包后复用 r26 的 Ubuntu、Node.js 和四个 arm64 原生库。构建机需安装 npm 和 xz；脚本按 [Core 锁文件](runtime/locks/dsh-0.3.0-rc.4/package-lock.json) 安装依赖，应用 Android 补丁，从当前源码重建桥接组件和 r29 引擎层，并用 `tooling/check_runtime_bundle.py` 校验两层运行时和四个库。
 
 本地构建默认使用[插件基线锁](tooling/pocket-plugins/package-lock.json)。CI 每次构建都从 npm 官方注册表查询三个插件的 `latest`，只选择比基线更新且符合随包 DSH 和 Node.js 要求的稳定版本。预发布、弃用或不兼容版本回退到兼容基线；来源、摘要、依赖范围或许可异常时中止。CI 在构建摘要列出选用版本，将本次精确锁保存为 `plugin-lock-<run_id>`，不回写分支。要在本地采用相同的上游解析流程，把 `POCKET_PLUGIN_SNAPSHOT` 指向一个尚不存在的输出目录。
 

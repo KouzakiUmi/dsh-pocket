@@ -136,10 +136,10 @@ void main() {
 
   test('DSH Pocket preserves attribution and the complete AGPL text', () {
     final notice = textOf('DSH Pocket');
-    expect(notice, contains('DSH Go 2.0.0'));
-    expect(notice, contains('2026-12-17'));
+    expect(notice, contains('DSH Go 2.1.0'));
+    expect(notice, contains('2026-12-18'));
     expect(notice, endsWith(File('../LICENSE').readAsStringSync()));
-    expect(textOf('DeepSeek Harness'), contains('0.3.0-rc.3'));
+    expect(textOf('DeepSeek Harness'), contains('0.3.0-rc.4'));
     expect(textOf('Node.js'), contains(_mit));
   });
 

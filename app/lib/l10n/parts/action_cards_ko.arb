@@ -1,0 +1,23 @@
+{
+  "hostCardReadFailed": "호스트의 결정을 읽을 수 없습니다. 다시 시도",
+  "hostCardRemoteUnsupported": "이 호스트는 이 카드를 원격으로 처리할 수 없습니다. 호스트에서 직접 작업하거나 Remote 플러그인을 업데이트한 뒤 다시 연결하세요.",
+  "hostCardLocalOnly": "호스트에서 페이지를 만들거나 설치를 승인하세요.",
+  "hostCardProposed": "결정을 기다리는 중",
+  "hostCardEnabled": "플러그인이 활성화됨",
+  "hostCardInstalled": "페이지가 설치됨",
+  "hostCardDismissed": "해제됨",
+  "hostCardRemoved": "제거됨",
+  "hostCardCreating": "페이지 생성 중",
+  "hostCardInstalling": "설치 중",
+  "hostCardInterrupted": "중단됨",
+  "hostCardUnconfirmed": "호스트가 결과를 확인하지 않았습니다",
+  "hostCardLeft": "왼쪽 사이드바",
+  "hostCardRight": "오른쪽 사이드바",
+  "hostCardPage": "페이지",
+  "hostCardAccepted": "호스트가 요청을 수락했습니다",
+  "hostCardRefused": "호스트가 요청을 거절했습니다",
+  "hostCardApproveBuild": "나열된 빌드 스크립트 승인",
+  "hostCardBuilds": "승인 대기 중인 빌드 스크립트: {names}",
+  "hostCardCreate": "페이지 생성",
+  "hostCardDismiss": "해제"
+}

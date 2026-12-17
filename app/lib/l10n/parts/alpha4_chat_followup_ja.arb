@@ -1,0 +1,8 @@
+{
+  "alpha4NoPatchHunks": "エンジンは行差分なしでこのファイル操作を確認しました。",
+  "alpha4SomePatchHunks": "一部の確認済みファイル操作に行差分がありません。",
+  "alpha4PatchAdded": "追加",
+  "alpha4PatchDeleted": "削除",
+  "alpha4PatchUpdated": "変更",
+  "alpha4ChildReceipt": "サブエージェント報告"
+}

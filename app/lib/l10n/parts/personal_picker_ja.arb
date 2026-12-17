@@ -1,0 +1,17 @@
+{
+  "pickerContextWindow": "コンテキストウィンドウ: {tokens} トークン",
+  "pickerSupportsImage": "画像入力",
+  "pickerTextInput": "テキスト入力",
+  "pickerMaxModeScope": "このモデルを使うすべてのチャットに適用されます。大きなウィンドウは Max を有効にし、Max の料金が適用されます。",
+  "pickerTraeLight": "ライト",
+  "pickerModelScope": "このモデルを使うチャットで共有されます。",
+  "pickerAccountScope": "現在のプロバイダーアカウントでこのモデルを使うチャットで共有されます。",
+  "pickerPairedRoutes": "このモデルは Codex とゲートウェイで共有されており、変更すると両方のルートが更新されます。",
+  "pickerVerifyAgain": "変更未確認 · 再読み込み",
+  "pickerDefaultWindow": "デフォルト ({size})",
+  "pickerTeamTitle": "エージェントチームを使う",
+  "pickerTeamScope": "このルートチャットとそのサブエージェントのみ",
+  "pickerTeamDisable": "チーム連携をオフにする",
+  "pickerTeamDisableNote": "今後のステップでチームツールを使いません。プロンプトキャッシュに影響する場合があります。既存のタスク、サブエージェント、履歴は保持されます。",
+  "pickerTeamLocation": "メインチャットで入力欄の横にあるモデル名をタップし、「エージェントチームを使う」をオンにします。"
+}

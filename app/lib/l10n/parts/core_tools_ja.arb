@@ -1,0 +1,22 @@
+{
+  "coreToolSessionSearch": "会話を検索",
+  "coreToolSessionTrace": "会話をトレース",
+  "coreToolSessionRead": "会話イベントを読む",
+  "coreToolSessionSend": "会話へ送信",
+  "coreToolInspect": "Cordis を検査",
+  "coreToolHost": "ホストを切り替え",
+  "coreToolDelivered": "配信済み · {id}",
+  "coreToolSchemas": "インターフェース定義を表示",
+  "jobTerminalInput": "ターミナル入力",
+  "coreEnterWorktree": "ワークツリーに入る",
+  "coreExitWorktree": "ワークツリーを離れる",
+  "coreReadUserTerminal": "ユーザーターミナルを読む",
+  "coreListUserTerminals": "ユーザーターミナル一覧",
+  "coreWorktreeCreated": "ワークツリーを作成しました",
+  "coreWorktreeReused": "ワークツリーを再利用しました",
+  "coreTerminalLines": "{count} 行",
+  "coreWorktreePath": "ワークツリー · {value}",
+  "coreWorktreeBranch": "ブランチ · {value}",
+  "coreWorktreeBase": "ベースコミット · {value}",
+  "coreWorktreeRepository": "リポジトリ · {value}"
+}

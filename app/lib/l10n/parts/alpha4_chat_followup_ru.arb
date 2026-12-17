@@ -1,0 +1,8 @@
+{
+  "alpha4NoPatchHunks": "Движок подтвердил операцию с файлом без построчного сравнения.",
+  "alpha4SomePatchHunks": "Для некоторых подтверждённых операций нет построчного сравнения.",
+  "alpha4PatchAdded": "Добавлено",
+  "alpha4PatchDeleted": "Удалено",
+  "alpha4PatchUpdated": "Изменено",
+  "alpha4ChildReceipt": "Отчёт субагента"
+}

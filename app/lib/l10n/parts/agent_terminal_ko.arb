@@ -1,0 +1,7 @@
+{
+  "terminalAgentControl": "에이전트 제어 · 입력하면 제어권을 가져옵니다",
+  "terminalUserControl": "이 에이전트 터미널을 제어하고 있습니다",
+  "terminalSandboxReadOnly": "읽기 전용",
+  "terminalSandboxWorkspace": "작업 공간 쓰기",
+  "terminalSandboxFull": "전체 접근"
+}

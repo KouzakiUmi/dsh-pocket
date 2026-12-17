@@ -31,7 +31,7 @@
 # `npm ci` afterwards; pnpm's tarball integrity is additionally pinned below).
 set -euo pipefail
 
-HERE="$(CDPATH= cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HERE="$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CACHE="$HERE/.cache"
 WORK="$HERE/.work"
 OUT="${RUNTIME_OUT:-$HERE/out}"   # the app build reads runtime/out; RUNTIME_OUT stages a build elsewhere
@@ -41,8 +41,8 @@ LOCKS="$HERE/locks"
 PY=(python3 -I "$HERE/lib/rtbuild.py")
 
 # ---- pinned inputs (override via environment; pinned hashes then must be updated too) ----
-RUNTIME_REVISION="${RUNTIME_REVISION:-r18}"  # DSH 0.3.0-rc.3 (the Root builder pins its own Node 26)
-DSH_VERSION="${DSH_VERSION:-0.3.0-rc.3}"
+RUNTIME_REVISION="${RUNTIME_REVISION:-r19}"  # DSH 0.3.0-rc.4 (the Root builder pins its own Node 26)
+DSH_VERSION="${DSH_VERSION:-0.3.0-rc.4}"
 NODE_VERSION="${NODE_VERSION:-24.22.3}"
 # pnpm runs DSH's plugin installs (pluginManager / `dsh plugin`); the version the DSH repo pins.
 PNPM_VERSION="${PNPM_VERSION:-11.28.5}"

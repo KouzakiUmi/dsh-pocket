@@ -1,0 +1,4 @@
+{
+  "chatAllowSubagentMessages": "이 하위 에이전트에 메시지 허용",
+  "chatSubagentFileUnsupported": "이 하위 에이전트는 텍스트와 이미지만 받습니다. 파일을 공유하려면 작업 공간에 넣고 경로를 보내세요."
+}

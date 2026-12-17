@@ -117,18 +117,18 @@ void main() {
     for (final brightness in Brightness.values) {
       testWidgets('author profiles fit 360dp at 1.3x in $locale $brightness', (tester) async {
         await pump(tester, locale: locale, brightness: brightness, scale: 1.3);
-        final english = locale == AppLocale.en;
+        final l10n = lookupL10n(locale);
         expect(find.text('1.0.2 (42)'), findsOneWidget);
         expect(find.byKey(const ValueKey('settings-star')), findsOneWidget);
 
-        final authorHeading = find.text(english ? 'DSH Pocket maintainer' : 'DSH Pocket 维护者');
+        final authorHeading = find.text(l10n.hubAboutAuthor);
         await scrollIntoView(tester, authorHeading);
         expect(authorHeading, findsOneWidget);
         expect(find.text('KouzakiUmi'), findsOneWidget);
         expect(find.text('github.com/KouzakiUmi/dsh-pocket'), findsOneWidget);
         expect(find.text('@KouzakiUmi'), findsOneWidget);
-        expect(find.text(english ? 'Project home' : '项目主页'), findsOneWidget);
-        expect(find.text(english ? 'GitHub profile' : 'GitHub 主页'), findsWidgets);
+        expect(find.text(l10n.hubAboutWebsite), findsOneWidget);
+        expect(find.text(l10n.hubAboutGithub), findsWidgets);
 
         for (final (key, _) in _profiles) {
           final row = find.byKey(ValueKey(key));
@@ -137,7 +137,7 @@ void main() {
           expect(tester.widget<SettingsTile>(row).onTap, isNotNull);
           expect(tester.takeException(), isNull, reason: 'No overflow at $key');
         }
-        final disclaimer = find.text(lookupL10n(locale).stateAppDisclaimer);
+        final disclaimer = find.text(l10n.stateAppDisclaimer);
         await scrollIntoView(tester, disclaimer);
         expect(disclaimer.hitTestable(), findsOneWidget);
         expect(tester.takeException(), isNull);

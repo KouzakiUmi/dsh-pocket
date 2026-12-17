@@ -21,8 +21,8 @@ async function fixture(t) {
   const base = join(resolve(prefix), 'node_modules', '@deepseek-ai');
   const pins = JSON.parse(await fs.readFile(new URL('../patches/pins.json', import.meta.url), 'utf8'));
   for (const name of ['dsh-llm', 'dsh-session', 'dsh-session-store', 'dsh-session-data-persisted', 'dsh-tools', 'dsh-tool-bash']) {
-    assert.equal(JSON.parse(await fs.readFile(join(base, name, 'package.json'), 'utf8')).version, '0.3.0-rc.1');
-    for (const [relative, pin] of Object.entries(pins.patches[`companion/${name}.diff`]['0.3.0-rc.1'])) {
+    assert.equal(JSON.parse(await fs.readFile(join(base, name, 'package.json'), 'utf8')).version, '0.3.0-rc.4');
+    for (const [relative, pin] of Object.entries(pins.patches[`companion/${name}.diff`]['0.3.0-rc.4'])) {
       assert.equal(createHash('sha256').update(await fs.readFile(join(resolve(prefix), relative))).digest('hex'), pin.after);
     }
   }
@@ -120,6 +120,14 @@ async function recall(f) {
   checked.length = 0;
   return { checked, retire() { retired = true; } };
 }
+
+integration('rc.4 accepts omitted Bash descriptions without losing companion attribution', async t => {
+  const f = await fixture(t);
+  const { callId } = await f.execute(null, { args: { command: 'node --test pass.test.mjs' } });
+  assert.equal(f.records.length, 1);
+  assert.equal(f.records[0].source.callId, callId);
+  assert.equal(f.records[0].metadata.exitCode, 0);
+});
 
 integration('0.3 real bash exits publish trusted facts only after actual Session result commits', async t => {
   const f = await fixture(t), capability = await f.signals.capability();

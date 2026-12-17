@@ -22,10 +22,12 @@ ABI = 'arm64-v8a'
 JNI = {'libandroid-shmem.so', 'libproot-loader.so', 'libproot.so', 'libtalloc.so'}
 MANIFEST = 'assets/runtime/manifest.json'
 # Signing runs from a sparse checkout with this script alone.
-CORE_LOCK = 'edb1ce11ff4e481d343163b21330da3d9c78d3bcb6a3bc5ace7cdc2abad499a0'
+CORE_LOCK = '101460aa08fbd567c7c7712bfee672d0b7a589e37f7d40fe0021df2656d8a0ae'
 DONOR_ENGINE = '01e8482018873d27114807927b6587891611691c916e2f58373220097833102f'
 AGENT_HOST = 'assets/flutter_assets/packages/dsh_agent_host/'
 AGENT_FILES = ('package.json', 'bin/dsh-go-agents.js', 'lib/server.js', 'lib/agents/hub.js',
+               'lib/agents/rooms.js', 'lib/agents/peers-mcp.js', 'lib/agents/gateway.js', 'lib/agents/gateway-translate.js',
+               'lib/hive/feed.js', 'lib/hive/node.js', 'lib/hive/room.js', 'lib/gateway/gateway.js', 'lib/gateway/noise.js',
                'lib/service/install.js', 'lib/vendor/agent-backends/manifest.json',
                'lib/vendor/agent-backends/agent-backends.mjs')
 
@@ -37,7 +39,7 @@ def digest(path):
 
 def runtime(apk, *, donor=False):
     manifest = json.loads(apk.read(MANIFEST))
-    revision, version = ('r26', '0.3.0-rc.2') if donor else ('r28', '0.3.0-rc.3')
+    revision, version = ('r26', '0.3.0-rc.2') if donor else ('r29', '0.3.0-rc.4')
     if (manifest['abi'] != ABI or set(manifest['jniLibs']) != JNI
             or manifest.get('dshVersion') != version
             or not manifest['runtimeVersion'].startswith(f'{revision}-dsh{version}-node26.15.0-')):

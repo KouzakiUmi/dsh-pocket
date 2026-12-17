@@ -1,11 +1,11 @@
-// The official client runner catalog (DSH 0.3.0-rc.3) and the app's seating
+// The official client runner catalog (DSH 0.3.0-rc.4) and the app's seating
 // policies (docs/design/plugin-seams.md). Keep the extracted fixture in sync
 // on an engine upgrade; unknown slots use [SeatPolicy.other].
 
 import 'package:flutter/foundation.dart';
 
 /// DSH release the table was extracted from.
-const slotCatalogRelease = '0.3.0-rc.3';
+const slotCatalogRelease = '0.3.0-rc.4';
 
 /// How many occupants a slot holds (`slots.zh.md`, Cardinality).
 enum SlotKind { single, list, keyed, chain, hoc }
@@ -204,6 +204,7 @@ abstract final class Slots {
     main,
     panelList,
     rightPaneTab,
+    // SeatPolicy.never; kept here to suppress duplicate WebPlace.rightbar rows since sidebar.right.pane.tab is seated.
     rightPaneTabTitle,
     cordisView,
     dshGoPanel,

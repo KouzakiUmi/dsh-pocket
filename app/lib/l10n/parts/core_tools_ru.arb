@@ -1,0 +1,22 @@
+{
+  "coreToolSessionSearch": "Поиск по чатам",
+  "coreToolSessionTrace": "Связи чата",
+  "coreToolSessionRead": "Прочитать событие чата",
+  "coreToolSessionSend": "Отправить в чат",
+  "coreToolInspect": "Проверить Cordis",
+  "coreToolHost": "Сменить хост",
+  "coreToolDelivered": "Доставлено · {id}",
+  "coreToolSchemas": "Посмотреть определения интерфейсов",
+  "jobTerminalInput": "Ввод в терминал",
+  "coreEnterWorktree": "Открыть рабочее дерево",
+  "coreExitWorktree": "Выйти из рабочего дерева",
+  "coreReadUserTerminal": "Прочитать терминал пользователя",
+  "coreListUserTerminals": "Список терминалов пользователя",
+  "coreWorktreeCreated": "Рабочее дерево создано",
+  "coreWorktreeReused": "Открыто существующее рабочее дерево",
+  "coreTerminalLines": "Строк: {count}",
+  "coreWorktreePath": "Рабочее дерево · {value}",
+  "coreWorktreeBranch": "Ветка · {value}",
+  "coreWorktreeBase": "Базовый коммит · {value}",
+  "coreWorktreeRepository": "Репозиторий · {value}"
+}

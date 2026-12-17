@@ -1,0 +1,23 @@
+{
+  "hostCardReadFailed": "ホストの判断を読み取れませんでした。再試行",
+  "hostCardRemoteUnsupported": "このホストはこのカードをリモートで処理できません。ホスト上で操作するか、Remote プラグインを更新して再接続してください。",
+  "hostCardLocalOnly": "ページの作成やインストールの承認はホスト上で行ってください。",
+  "hostCardProposed": "あなたの判断を待っています",
+  "hostCardEnabled": "プラグインを有効化しました",
+  "hostCardInstalled": "ページをインストールしました",
+  "hostCardDismissed": "閉じました",
+  "hostCardRemoved": "削除しました",
+  "hostCardCreating": "ページを作成中",
+  "hostCardInstalling": "インストール中",
+  "hostCardInterrupted": "停止しました",
+  "hostCardUnconfirmed": "ホストが結果を確認していません",
+  "hostCardLeft": "左サイドバー",
+  "hostCardRight": "右サイドバー",
+  "hostCardPage": "ページ",
+  "hostCardAccepted": "ホストがリクエストを承認しました",
+  "hostCardRefused": "ホストがリクエストを拒否しました",
+  "hostCardApproveBuild": "一覧のビルドスクリプトを承認",
+  "hostCardBuilds": "承認待ちのビルドスクリプト: {names}",
+  "hostCardCreate": "ページを作成",
+  "hostCardDismiss": "閉じる"
+}

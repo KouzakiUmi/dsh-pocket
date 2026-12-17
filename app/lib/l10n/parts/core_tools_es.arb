@@ -1,0 +1,22 @@
+{
+  "coreToolSessionSearch": "Buscar conversaciones",
+  "coreToolSessionTrace": "Trazar conversación",
+  "coreToolSessionRead": "Leer evento de conversación",
+  "coreToolSessionSend": "Enviar a la conversación",
+  "coreToolInspect": "Inspeccionar Cordis",
+  "coreToolHost": "Cambiar de host",
+  "coreToolDelivered": "Entregado · {id}",
+  "coreToolSchemas": "Ver definiciones de interfaces",
+  "jobTerminalInput": "Entrada de terminal",
+  "coreEnterWorktree": "Entrar en worktree",
+  "coreExitWorktree": "Salir del worktree",
+  "coreReadUserTerminal": "Leer terminal del usuario",
+  "coreListUserTerminals": "Listar terminales del usuario",
+  "coreWorktreeCreated": "Worktree creado",
+  "coreWorktreeReused": "Worktree reutilizado",
+  "coreTerminalLines": "{count} líneas",
+  "coreWorktreePath": "Worktree · {value}",
+  "coreWorktreeBranch": "Rama · {value}",
+  "coreWorktreeBase": "Commit base · {value}",
+  "coreWorktreeRepository": "Repositorio · {value}"
+}

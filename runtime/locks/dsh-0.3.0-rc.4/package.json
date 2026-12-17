@@ -1,0 +1,9 @@
+{
+  "name": "dsh-pocket-engine",
+  "private": true,
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.3.0-rc.4",
+    "debug": "4.4.3",
+    "ms": "2.1.3"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "alpha4NoPatchHunks": "El motor confirmó esta operación de archivo sin diff de líneas.",
+  "alpha4SomePatchHunks": "Algunas operaciones de archivo confirmadas no tienen diff de líneas.",
+  "alpha4PatchAdded": "Añadido",
+  "alpha4PatchDeleted": "Eliminado",
+  "alpha4PatchUpdated": "Modificado",
+  "alpha4ChildReceipt": "Informe del subagente"
+}

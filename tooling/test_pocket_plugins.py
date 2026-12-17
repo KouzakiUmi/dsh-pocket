@@ -67,7 +67,7 @@ class PluginReleaseTests(unittest.TestCase):
 
     def test_runtime_uses_dsh_engine_before_peer_ranges_and_checks_target_node(self):
         with tempfile.TemporaryDirectory() as temp:
-            compatible = upstream.runtime_checker({'dshVersion': '0.3.0-rc.3', 'nodeVersion': '26.15.0'}, Path(temp))
+            compatible = upstream.runtime_checker({'dshVersion': '0.3.0-rc.4', 'nodeVersion': '26.15.0'}, Path(temp))
             old = {'@deepseek-ai/dsh': '0.3.0-rc.2'}
             self.assertFalse(compatible({'peerDependencies': old}))
             self.assertTrue(compatible({'engines': {'dsh': '>=0.2.1 <0.3.1-0'}, 'peerDependencies': old}))

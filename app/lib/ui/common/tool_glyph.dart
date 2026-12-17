@@ -16,7 +16,13 @@ import '../theme/semantic_colors.dart';
 /// -present、-ralph。MCP 工具形如 `mcp__server__tool`。
 abstract final class ToolGlyphs {
   static ToolTone toneFor(String name) => switch (name) {
-    'bash' || 'pwsh' || 'job_output' || 'job_list' || 'job_kill' || 'user_terminal_read' || 'user_terminal_list' => ToolTone.terminal,
+    'bash' ||
+    'pwsh' ||
+    'job_output' ||
+    'job_list' ||
+    'job_kill' ||
+    'user_terminal_read' ||
+    'user_terminal_list' => ToolTone.terminal,
     'enter_worktree' || 'exit_worktree' => ToolTone.edit,
     'document_render' => ToolTone.read,
     'document_convert' || 'document_recalculate' => ToolTone.edit,
@@ -40,7 +46,12 @@ abstract final class ToolGlyphs {
     'list_subagent_models' ||
     'workflow' ||
     'ralph' ||
-    'skill' => ToolTone.agent,
+    'skill' ||
+    'peers' ||
+    'peers_send' ||
+    'peers_wait' ||
+    'peers_read' ||
+    'peers_work' => ToolTone.agent,
     'todo_write' || 'create_goal' || 'get_goal' || 'update_goal' || 'ask_user_question' => ToolTone.plan,
     'timeline_tree' || 'timeline_tasks' || 'timeline_pull' || 'timeline_read' || 'timeline_reply' => ToolTone.plan,
     _ => ToolTone.neutral,
@@ -68,7 +79,12 @@ abstract final class ToolGlyphs {
     'list_agents' ||
     'wait_agent' ||
     'send_message' ||
-    'interrupt_agent' => AppIcons.subagents,
+    'interrupt_agent' ||
+    'peers' ||
+    'peers_send' ||
+    'peers_wait' ||
+    'peers_read' ||
+    'peers_work' => AppIcons.subagents,
     'workflow' || 'ralph' => AppIcons.workflow,
     'skill' => AppIcons.skill,
     'todo_write' => AppIcons.todo,
@@ -131,6 +147,11 @@ abstract final class ToolGlyphs {
     'session_send_message' => appL10n.coreToolSessionSend,
     'cordis_inspect' => appL10n.coreToolInspect,
     'change_host' => appL10n.coreToolHost,
+    'peers' => appL10n.peersToolList,
+    'peers_send' => appL10n.peersToolSend,
+    'peers_wait' => appL10n.peersToolWait,
+    'peers_read' => appL10n.peersToolRead,
+    'peers_work' => appL10n.peersWorkLook,
     _ when name.startsWith('mcp__') => name.split('__').last,
     _ => name,
   };

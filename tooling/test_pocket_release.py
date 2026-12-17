@@ -77,7 +77,7 @@ class PocketReleaseTests(unittest.TestCase):
                 data = old.read(path)
                 if path == release.MANIFEST:
                     manifest = json.loads(data)
-                    manifest.update(dshVersion='0.3.0-rc.3', runtimeVersion='r28-dsh0.3.0-rc.3-node26.15.0-test',
+                    manifest.update(dshVersion='0.3.0-rc.4', runtimeVersion='r29-dsh0.3.0-rc.4-node26.15.0-test',
                                     build={'dshLockSha256': release.CORE_LOCK},
                                     layers={'engine': {'asset': asset, 'sha256': checksum or hashlib.sha256(engine).hexdigest()}})
                     data = json.dumps(manifest)
@@ -85,7 +85,7 @@ class PocketReleaseTests(unittest.TestCase):
         return self.work / 'release.apk'
 
     def test_signer_requires_rebuilt_engine_and_current_lock(self):
-        lock = release.ROOT / 'runtime/locks/dsh-0.3.0-rc.3/package-lock.json'
+        lock = release.ROOT / 'runtime/locks/dsh-0.3.0-rc.4/package-lock.json'
         self.assertEqual(release.digest(lock), release.CORE_LOCK)
         with self.assertRaisesRegex(ValueError, 'Unexpected runtime'):
             release.verify_apk(self.apk, self.work, '1.9.2', 42)

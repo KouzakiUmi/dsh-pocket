@@ -130,8 +130,8 @@ class AppearancePage extends ConsumerWidget {
         if (includeThemePacks)
           SettingsSection(
             title: ref.watch(workshopAvailableProvider)
-                ? (AppLocale.isEnglish ? 'Theme Packs & Workshop' : '主题包与创意工坊')
-                : (AppLocale.isEnglish ? 'Theme Packs' : '主题包'),
+                ? (AppLocale.usesEnglishFallback ? 'Theme Packs & Workshop' : '主题包与创意工坊')
+                : (AppLocale.usesEnglishFallback ? 'Theme Packs' : '主题包'),
             children: const [ThemePacksSection()],
           ),
       ],

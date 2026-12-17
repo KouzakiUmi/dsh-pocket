@@ -1,0 +1,8 @@
+{
+  "alpha4NoPatchHunks": "엔진이 줄 단위 diff 없이 이 파일 작업을 확인했습니다.",
+  "alpha4SomePatchHunks": "확인된 파일 작업 일부에 줄 단위 diff가 없습니다.",
+  "alpha4PatchAdded": "추가됨",
+  "alpha4PatchDeleted": "삭제됨",
+  "alpha4PatchUpdated": "수정됨",
+  "alpha4ChildReceipt": "하위 에이전트 보고"
+}

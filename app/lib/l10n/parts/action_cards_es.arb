@@ -1,0 +1,23 @@
+{
+  "hostCardReadFailed": "No se pudo leer la decisión del host. Reintentar",
+  "hostCardRemoteUnsupported": "Este host no puede gestionar esta tarjeta de forma remota. Actúa en el host o actualiza su plugin Remote y vuelve a conectarte.",
+  "hostCardLocalOnly": "Crea páginas o aprueba instalaciones en el host.",
+  "hostCardProposed": "A la espera de tu decisión",
+  "hostCardEnabled": "Plugin activado",
+  "hostCardInstalled": "Página instalada",
+  "hostCardDismissed": "Descartada",
+  "hostCardRemoved": "Eliminada",
+  "hostCardCreating": "Creando página",
+  "hostCardInstalling": "Instalando",
+  "hostCardInterrupted": "Detenido",
+  "hostCardUnconfirmed": "El host no ha confirmado el resultado",
+  "hostCardLeft": "Barra lateral izquierda",
+  "hostCardRight": "Barra lateral derecha",
+  "hostCardPage": "Página",
+  "hostCardAccepted": "El host aceptó la solicitud",
+  "hostCardRefused": "El host rechazó la solicitud",
+  "hostCardApproveBuild": "Aprobar los scripts de compilación listados",
+  "hostCardBuilds": "Scripts de compilación pendientes de aprobación: {names}",
+  "hostCardCreate": "Crear página",
+  "hostCardDismiss": "Descartar"
+}

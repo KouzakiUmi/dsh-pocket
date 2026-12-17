@@ -1,0 +1,4 @@
+{
+  "chatAllowSubagentMessages": "Permitir mensajes a este subagente",
+  "chatSubagentFileUnsupported": "Este subagente acepta texto e imágenes. Para compartir un archivo, colócalo en el espacio de trabajo y envía su ruta."
+}

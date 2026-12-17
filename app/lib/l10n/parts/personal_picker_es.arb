@@ -1,0 +1,17 @@
+{
+  "pickerContextWindow": "Ventana de contexto: {tokens} tokens",
+  "pickerSupportsImage": "Entrada de imágenes",
+  "pickerTextInput": "Entrada de texto",
+  "pickerMaxModeScope": "Se aplica a todos los chats que usan este modelo. La ventana más grande habilita Max y usa precios Max.",
+  "pickerTraeLight": "Ligero",
+  "pickerModelScope": "Compartido por los chats que usan este modelo.",
+  "pickerAccountScope": "Compartido por los chats que usan este modelo en la cuenta actual del proveedor.",
+  "pickerPairedRoutes": "Este modelo lo comparten Codex y la pasarela; al cambiarlo se actualizan ambas rutas.",
+  "pickerVerifyAgain": "Cambio no confirmado · Leer de nuevo",
+  "pickerDefaultWindow": "Predeterminada ({size})",
+  "pickerTeamTitle": "Usar equipos de agentes",
+  "pickerTeamScope": "Solo para este chat raíz y sus subagentes",
+  "pickerTeamDisable": "Desactivar la colaboración en equipo",
+  "pickerTeamDisableNote": "Los pasos futuros no usarán herramientas de equipo. Las cachés de prompts pueden verse afectadas. Las tareas, subagentes e historial existentes se conservan.",
+  "pickerTeamLocation": "En el chat principal, toca el nombre del modelo junto al redactor y activa «Usar equipos de agentes»."
+}

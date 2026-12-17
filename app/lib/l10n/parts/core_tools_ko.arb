@@ -1,0 +1,22 @@
+{
+  "coreToolSessionSearch": "대화 검색",
+  "coreToolSessionTrace": "대화 추적",
+  "coreToolSessionRead": "대화 이벤트 읽기",
+  "coreToolSessionSend": "대화에 보내기",
+  "coreToolInspect": "Cordis 검사",
+  "coreToolHost": "호스트 전환",
+  "coreToolDelivered": "전달됨 · {id}",
+  "coreToolSchemas": "인터페이스 정의 보기",
+  "jobTerminalInput": "터미널 입력",
+  "coreEnterWorktree": "워크트리 진입",
+  "coreExitWorktree": "워크트리 나가기",
+  "coreReadUserTerminal": "사용자 터미널 읽기",
+  "coreListUserTerminals": "사용자 터미널 목록",
+  "coreWorktreeCreated": "워크트리 생성됨",
+  "coreWorktreeReused": "워크트리 재사용됨",
+  "coreTerminalLines": "{count}줄",
+  "coreWorktreePath": "워크트리 · {value}",
+  "coreWorktreeBranch": "브랜치 · {value}",
+  "coreWorktreeBase": "기준 커밋 · {value}",
+  "coreWorktreeRepository": "저장소 · {value}"
+}

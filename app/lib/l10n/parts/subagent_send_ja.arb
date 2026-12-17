@@ -1,0 +1,4 @@
+{
+  "chatAllowSubagentMessages": "このサブエージェントへのメッセージを許可",
+  "chatSubagentFileUnsupported": "このサブエージェントはテキストと画像のみ対応です。ファイルを共有するにはワークスペースに置き、パスを送ってください。"
+}

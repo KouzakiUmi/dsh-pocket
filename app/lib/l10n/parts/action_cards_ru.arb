@@ -1,0 +1,23 @@
+{
+  "hostCardReadFailed": "Не удалось прочитать решение хоста. Повторить",
+  "hostCardRemoteUnsupported": "Хост не поддерживает эту карточку удалённо. Подтвердите действие на хосте или обновите плагин Remote и подключитесь снова.",
+  "hostCardLocalOnly": "Создавайте страницы и подтверждайте установку на хосте.",
+  "hostCardProposed": "Ждёт вашего решения",
+  "hostCardEnabled": "Плагин включён",
+  "hostCardInstalled": "Страница установлена",
+  "hostCardDismissed": "Отклонено",
+  "hostCardRemoved": "Удалено",
+  "hostCardCreating": "Создание страницы",
+  "hostCardInstalling": "Установка",
+  "hostCardInterrupted": "Остановлено",
+  "hostCardUnconfirmed": "Хост ещё не подтвердил результат",
+  "hostCardLeft": "Левая панель",
+  "hostCardRight": "Правая панель",
+  "hostCardPage": "Страница",
+  "hostCardAccepted": "Хост принял запрос",
+  "hostCardRefused": "Хост отклонил запрос",
+  "hostCardApproveBuild": "Разрешить указанные скрипты сборки",
+  "hostCardBuilds": "Скрипты сборки ждут разрешения: {names}",
+  "hostCardCreate": "Создать страницу",
+  "hostCardDismiss": "Отклонить"
+}

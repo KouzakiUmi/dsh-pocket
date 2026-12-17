@@ -1,0 +1,7 @@
+{
+  "terminalAgentControl": "Управляет агент · начните ввод для перехвата",
+  "terminalUserControl": "Вы управляете терминалом агента",
+  "terminalSandboxReadOnly": "Только чтение",
+  "terminalSandboxWorkspace": "Запись в рабочей области",
+  "terminalSandboxFull": "Полный доступ"
+}

@@ -138,11 +138,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ''';
 const _pocketNotice = '''
-DSH Pocket is an unofficial Root edition of DSH Go 2.0.0 by ccch1mneyyy and contributors.
-Modified by KouzakiUmi on 2026-12-17 under the GNU Affero General Public License v3.0.
+DSH Pocket is an unofficial Root edition of DSH Go 2.1.0 by ccch1mneyyy and contributors.
+Modified by KouzakiUmi on 2026-12-18 under the GNU Affero General Public License v3.0.
 Changes include Root launch, session recovery, the Flutter interface and APK updates.
 Source code and build instructions are available at https://github.com/KouzakiUmi/dsh-pocket
-Upstream source is available at https://github.com/ccch1mneyyy/dsh-Go/tree/98ae869089dac4a2fd48b95e13cdd210083f384e
+Upstream source is available at https://github.com/ccch1mneyyy/dsh-Go/tree/08231b70d121ae2431bc8c9469536c4da81412df
 ''';
 
 const _nodeMit =
@@ -167,7 +167,7 @@ $_mitTerms''';
 /// DeepSeek Harness: the files headed `Portions derived from DeepSeek Harness` (secret mask,
 /// think glyph, deliverables, session search, cron dialect, settings copy and others).
 const _dshMit = '''
-DeepSeek Harness 0.3.0-rc.3 (Android)
+DeepSeek Harness 0.3.0-rc.4 (Android)
 MIT License
 
 Copyright (c) 2026 DeepSeek

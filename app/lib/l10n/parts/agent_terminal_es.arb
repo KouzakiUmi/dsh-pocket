@@ -1,0 +1,7 @@
+{
+  "terminalAgentControl": "Control del agente · al escribir tomas el control",
+  "terminalUserControl": "Tú controlas esta terminal del agente",
+  "terminalSandboxReadOnly": "Solo lectura",
+  "terminalSandboxWorkspace": "Escritura en el espacio de trabajo",
+  "terminalSandboxFull": "Acceso total"
+}
