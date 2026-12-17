@@ -383,7 +383,7 @@ class _More extends StatelessWidget {
               spacing: 10,
               children: [
                 Text(l10n.roomGiveTo, style: quiet),
-                for (final each in room.view.seats.values)
+                for (final each in room.view.seats.values.where((seat) => !room.disabledSeats.contains(seat.id)))
                   if (room.view.held(each.id) == null)
                     Semantics(
                       button: true,

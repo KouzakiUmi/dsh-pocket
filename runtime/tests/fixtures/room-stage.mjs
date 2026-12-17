@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { Node } from '../../agent-host/lib/hive/node.js';
 import { RoomLog } from '../../agent-host/lib/hive/room.js';
 import { Neighbours } from '../../agent-host/lib/agents/neighbours.js';
+import { PeerAvailability } from '../../agent-host/lib/agents/peer-defaults.js';
 import { Peers } from '../../agent-host/lib/agents/peers.js';
 import { Rooms } from '../../agent-host/lib/agents/rooms.js';
 
@@ -36,7 +37,8 @@ export async function stage(t, agents, play, dataRoot, id = 'host') {
     describe: key => sessions.has(key) ? { key, agent: sessions.get(key).agent, label: sessions.get(key).agent.toUpperCase(), cwd: sessions.get(key).cwd ?? '/work', busy: sessions.get(key).busy } : undefined,
     sessions: () => [...sessions.keys()].map(driver.describe), read: () => [],
   };
-  peers = new Peers([driver]);
+  const availability = new PeerAvailability(dataRoot);
+  peers = new Peers([driver], { availability });
   const rooms = peers.rooms = new Rooms({ node, peers, dataRoot });
   const others = new Neighbours({ node, peers, rooms });
   t?.after(async () => { others.dispose(); await rooms.dispose(); await rm(dataRoot, { recursive: true, force: true }); });
@@ -52,7 +54,7 @@ export async function stage(t, agents, play, dataRoot, id = 'host') {
   const room = id => { const log = new RoomLog('reader'); for (const [, record] of node.feed(`t/${id}`).entries.values()) log.know(record); return log; };
   const said = id => room(id).all().filter(record => record.say).map(({ by, say }) => `${by}: ${say}`);
   const tasks = id => [...room(id).board().values()].map(({ title, state, who, result }) => [title, state, who, result].filter(Boolean).join(' '));
-  return { node, peers, rooms, sessions, forgotten, open: agent => driver.open(agent, "/work"), running: () => running, settle, room, said, tasks, dataRoot, talk: (key, text) => run(key, undefined, text), person: async (agent, text) => { const key = await driver.open(agent, '/work'); await run(key, undefined, text); return key; } };
+  return { node, peers, rooms, sessions, forgotten, setAvailability: update => availability.keep(update, () => rooms.availabilityChanged(id)), open: agent => driver.open(agent, "/work"), running: () => running, settle, room, said, tasks, dataRoot, talk: (key, text) => run(key, undefined, text), person: async (agent, text) => { const key = await driver.open(agent, '/work'); await run(key, undefined, text); return key; } };
 }
 export const idOf = (text, title) => new RegExp(`- (t\\w+) "${title}"`).exec(text)[1];
 export const offered = text => /Take it \(work with take: "(t\w+)"\)/.exec(text)?.[1];

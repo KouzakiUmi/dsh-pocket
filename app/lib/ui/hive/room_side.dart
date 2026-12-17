@@ -290,7 +290,7 @@ class RoomSide extends StatelessWidget {
                 done: view.tasks.values.where((task) => task.who == seat.id && task.state == RoomTaskState.done).length,
                 said: view.records.where((record) => record.by == seat.id && record.say != null).length,
                 onTap: cell.device < 0 ? null : () => onEnter(cell),
-                onSayTo: watch == null ? null : () => onSayTo(seat.id),
+                onSayTo: watch == null || room.disabledSeats.contains(seat.id) ? null : () => onSayTo(seat.id),
                 onModeTap: watch == null || cell.device < 0 || cell.isYou
                     ? null
                     : () => unawaited(

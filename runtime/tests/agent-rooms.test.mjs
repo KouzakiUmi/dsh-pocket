@@ -962,3 +962,29 @@ test('at random: no task is left in idle hands, and nothing runs on for ever', a
   assert.equal(total.done, total.tasks);
   console.log(JSON.stringify(total));
 });
+
+test('disabling a backend removes Hive admission, not existing rooms or turns', async t => {
+  let finish, began;
+  const firstTurn = new Promise(resolve => { began = resolve; }), release = new Promise(resolve => { finish = resolve; });
+  const s = await stage(t, ['codex', 'dsh'], async ({ agent, text }) => {
+    if (agent === 'codex' && /opened a room/.test(text)) { began(); await release; return 'Finished existing turn'; }
+    return 'PASS';
+  });
+  const id = await s.rooms.open({ agents: ['codex', 'dsh'], cwd: '/work', text: 'Do work' });
+  await firstTurn;
+  try {
+    await s.setAvailability({ initial: ['codex', 'dsh'] });
+    await s.setAvailability({ initial: [] }); // A stale Pocket must not overwrite persisted Host policy.
+    assert.deepEqual((await s.peers.around()).agents.map(({ id }) => id), ['dsh']);
+    await assert.rejects(s.rooms.open({ agents: ['codex'], cwd: '/work', text: 'Do not start' }));
+    await assert.rejects(s.rooms.say({ room: id, to: 'codex', text: 'Do not deliver' }), /disabled in Hive/);
+    await assert.rejects(s.rooms.add({ room: id, to: 'codex', title: 'Do not assign' }), /disabled in Hive/);
+  } finally { finish(); }
+  await s.settle();
+  assert(s.said(id).includes('codex: Finished existing turn'));
+  assert.equal(s.sessions.get('codex/1').turns, 1);
+  await s.setAvailability({ backend: 'codex', disabled: false });
+  await s.rooms.say({ room: id, to: 'codex', text: 'Admitted again' });
+  await s.settle();
+  assert(s.sessions.get('codex/1').heard.some(text => text.includes('Admitted again')));
+});

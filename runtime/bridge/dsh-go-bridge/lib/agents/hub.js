@@ -45,7 +45,7 @@ import { decodeImages, imageLimits, StagedImages } from './image-input.js';
 import { AgentLogin } from './login.js';
 import { Neighbours } from './neighbours.js';
 import { PeerServer } from './peer-server.js';
-import { PeerDefaults } from './peer-defaults.js';
+import { PeerAvailability, PeerDefaults } from './peer-defaults.js';
 import { Peers } from './peers.js';
 import { Rooms } from './rooms.js';
 import { activeChannelSummary, listChannelModels, ModelChannels, targetIdsOf } from './channels.js';
@@ -194,6 +194,7 @@ export class AgentHub {
   #peers; // how its sessions talk to each other, when the host lets them
   #peerServer;
   #peerDefaults; // what sessions opened for each other start with
+  #peerAvailability;
   #dshAgent = false; // DSH takes part as an agent process of its own
   #neighbours;
   /** This host among the nodes it is linked to; each live session is its feed `s/<key>`. */
@@ -231,7 +232,8 @@ export class AgentHub {
     this.#gatewayFactory = gatewayFactory ?? (() => import('./gateway.js'));
     this.#mcpServers = mcpServers;
     if (peers) {
-      this.#peers = new Peers([this.#driver(), ...peers], { logger });
+      this.#peerAvailability = new PeerAvailability(dataRoot);
+      this.#peers = new Peers([this.#driver(), ...peers], { logger, availability: this.#peerAvailability });
       this.#peerDefaults = new PeerDefaults(dataRoot);
       this.#dshAgent = !peers.some(driver => driver.owns('dsh/'));
       this.#peerServer = new PeerServer(this.#peers, dataRoot);
@@ -1570,7 +1572,7 @@ export class AgentHub {
     clearInterval(this.#reaper);
     this.#neighbours?.dispose();
     this.#stopInstall.abort();
-    await Promise.all([this.#opening, this.#channelOps, this.#settings.pending, this.#sessionModes.pending, this.#peerDefaults?.pending, ...this.#detecting, ...this.#querying, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
+    await Promise.all([this.#opening, this.#channelOps, this.#settings.pending, this.#sessionModes.pending, this.#peerDefaults?.pending, this.#peerAvailability?.pending, ...this.#detecting, ...this.#querying, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
     await Promise.all(this.#closing);
     await this.#gateway?.close().catch(() => {});
     await this.#peerServer?.close();
@@ -1804,6 +1806,12 @@ export class AgentHub {
   get peers() { return this.#peers; }
 
   get peerDefaults() { return this.#peerDefaults; }
+
+  /** Host-local preferences for admission of new Hive work. */
+  async keepHiveAvailability(disabled) {
+    if (!this.#peerAvailability) throw new AgentError('unsupported', 'this host keeps no Hive availability');
+    await this.#peerAvailability.keep(disabled, () => this.rooms.availabilityChanged(this.rooms.self));
+  }
 
   /** What the person lets sessions of each agent start with, also when an agent opens them. */
   async keepPeerDefaults(defaults) {

@@ -104,6 +104,13 @@ export function createAgentCommands(hub, {
       await hub.keepPeerDefaults(defaults);
       return {};
     },
+    async 'hive-availability'(message) {
+      const { backend, disabled, initial } = message;
+      if (initial !== undefined && (!Array.isArray(initial) || initial.length > 64 || initial.some(id => !str(id, 128)))) throw bad('initial must be an array of backend ids');
+      if (backend === undefined ? initial === undefined : !str(backend, 128) || typeof disabled !== 'boolean') throw bad('provide backend and disabled, or initial ids');
+      await hub.keepHiveAvailability({ backend, disabled, initial });
+      return {};
+    },
     // Rooms (rooms.js): what they look like is read from their feeds.
     async 'room-open'(message) {
       const text = str(message.text, 100_000), agents = message.agents;
