@@ -12,6 +12,8 @@ Pocket opens in Work by default. Pets, the companion room, Tavern and Workshop a
 
 Supported hosts can use Claude Code, Codex and ACP backends, including a [standalone Agent Host](runtime/agent-host/README.md) over SSH. External backends have their own setup, credentials and billing. The default DSH chat needs none of them.
 
+In **Manage agents**, choose OpenCode, Gemini CLI or Qwen Code. Tap **Run in the terminal**, review the command and press Enter. Return after installation to check again, or tap **Check again**. Use **Sign in** to open the terminal instructions. OpenCode offers a provider picker. Gemini CLI and Qwen Code prompt on startup; use `/auth` inside the CLI if a chat opens. Never paste credentials into a chat.
+
 PRoot is the default. Android 10 and later support optional tawcroot for normal non-Root launches. The initial web profile includes Unified Router, Subusage and Prompt ZH. You can disable or remove them. Existing profiles and recovery mode skip seeding. The Linux environment includes Git, GitHub CLI, C/C++, Python and Node.
 
 To use KernelSU, keep Root launch off, export the guardian ZIP from Settings → Diagnostics → Developer options, install the module in KernelSU, reboot, grant DSH Pocket access and then enable Root launch. Exporting alone does not install the module. Save your work before installing an update.

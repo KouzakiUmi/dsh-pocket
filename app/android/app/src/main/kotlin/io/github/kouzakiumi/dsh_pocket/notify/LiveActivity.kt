@@ -175,7 +175,7 @@ internal fun formatLiveExpandedBody(
 }
 
 /**
- * The live activity: one ongoing notification (channel [CHANNEL], id [ID]) while DSH works, waits
+ * The live activity: one ongoing notification (channel [CHANNEL], id [ID] when standalone) while DSH works, waits
  * on the person or drives the phone, asking Android 16 to promote it to a Live Update: the status
  * bar chip, the top of the shade, the lock screen. HyperOS 3.1+, ColorOS 16, MagicOS 10, Pixel,
  * One UI 8+, and QPR1+ Global OriginOS draw promoted notifications in their islands/chips;
@@ -236,8 +236,6 @@ object LiveActivity {
     // Live thread only.
     private var shown: LiveContent? = null
     private var shownKey: RenderKey? = null
-    /** Unknown at start: a post of an earlier process may still be up. */
-    private var posted = true
     private var postedAt = 0L
     private var holdScheduled = false
     private var phoneTask = 0L
@@ -268,6 +266,18 @@ object LiveActivity {
         shownKey = null
         apply()
     }
+    // A foreground notification cannot rely on the system's temporary-card timeout.
+    private val expireResult = Runnable {
+        if (shown?.ending == true && agent == shown) {
+            val ctx = app ?: return@Runnable
+            DshService.showLiveNotification(ctx, null)
+            shown = null
+            unwatchUnlock(ctx)
+            // Keep the render key until the next distinct update, not a stale result on resume.
+        }
+    }
+
+    internal fun hasWork(): Boolean = agent?.let { !it.ending || it.hasActiveRuns } == true
 
     /**
      * Dart's part: whether the live activity is on ([enabled], kept for phone control while no
@@ -283,7 +293,9 @@ object LiveActivity {
         val ctx = attach(context)
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getBoolean(K_ENABLED, true) != enabled) prefs.edit().putBoolean(K_ENABLED, enabled).apply()
-        this.agent = agent
+        val wasBusy = hasWork()
+        this.agent = if (enabled) agent else null
+        if (wasBusy != hasWork()) DshService.updateNotification(ctx)
         if (forceRefresh) {
             XiaomiFocus.invalidate()
             islandAt = 0L
@@ -294,8 +306,10 @@ object LiveActivity {
 
     /** Explicitly clears any active live notification immediately without waiting for [RESULT_HOLD_MS]. */
     fun clear(context: Context) {
-        attach(context)
+        val ctx = attach(context)
+        val wasBusy = hasWork()
         this.agent = null
+        if (wasBusy) DshService.updateNotification(ctx)
         forceNext = false
         handler.removeCallbacks(applyNow)
         handler.post { apply(explicitClear = true) }
@@ -559,7 +573,7 @@ object LiveActivity {
             shownKey = null
         }
         checkIsland(ctx, fresh = forced)
-        val permitted = enabled(ctx) && (canPromote(ctx) || XiaomiFocus.allowed(ctx))
+        val permitted = enabled(ctx) && (canPromote(ctx) || XiaomiFocus.allowed(ctx)) && posts(ctx)
         val content = if (permitted) LiveContent.pick(phoneContent(ctx), agent) else null
         if (content == null) {
             when (decideNullTransition(permitted, explicitClear, shown, fromHoldTimeout)) {
@@ -575,8 +589,8 @@ object LiveActivity {
                     handler.removeCallbacks(repost)
                     unwatchUnlock(ctx)
                     clearPendingApproval()
-                    if (posted) nm(ctx).cancel(ID)
-                    posted = false
+                    handler.removeCallbacks(expireResult)
+                    DshService.showLiveNotification(ctx, null)
                     shown = null
                     shownKey = null
                     return
@@ -599,8 +613,13 @@ object LiveActivity {
         val ok = runCatching { post(ctx, content, locked, processingApproval, color) }
             .onFailure { err -> Log.w(TAG, "post live activity failed (kind=${content.kind.wire})", err) }
             .isSuccess
-        if (!ok) return
-        posted = true
+        if (!ok) {
+            // Do not leave an old task's actions on screen if the new card failed.
+            shown = null
+            shownKey = null
+            DshService.showLiveNotification(ctx, null)
+            return
+        }
         shown = content
         shownKey = renderKey
         postedAt = SystemClock.elapsedRealtime()
@@ -610,6 +629,8 @@ object LiveActivity {
             unwatchUnlock(ctx)
         }
         handler.removeCallbacks(repost)
+        handler.removeCallbacks(expireResult)
+        if (content.ending) handler.postDelayed(expireResult, ENDING_TIMEOUT_MS)
         if (!content.ending) handler.postDelayed(repost, REFRESH_MS)
     }
 
@@ -742,7 +763,12 @@ object LiveActivity {
                 Notification::class.java.getMethod("hasPromotableCharacteristics").invoke(notification) as? Boolean
             }.getOrNull()
         }
-        nm.notify(ID, notification)
+        // Build both variants on the live thread. Only a standalone notification
+        // may time out; the foreground slot is restored explicitly when idle.
+        val foreground = runCatching {
+            Notification.Builder.recoverBuilder(ctx, notification.clone()).setTimeoutAfter(0L).build()
+        }.getOrNull()
+        DshService.showLiveNotification(ctx, notification, foreground, c.phoneTaskId)
     }
 
     /** The lock screen's version when it hides sensitive content: no title, no line. */

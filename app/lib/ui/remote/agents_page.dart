@@ -47,8 +47,9 @@ import 'agent_custom_page.dart';
 import 'agent_host_card.dart';
 import 'agent_live_card.dart';
 import 'agent_settings_page.dart';
+import 'agent_setup.dart';
+import 'agent_sign_in_page.dart';
 import 'model_channels_page.dart';
-import 'agent_sign_in_page.dart' show AgentRowSpinner, agentSignInSummary;
 
 class AgentsPage extends ConsumerWidget {
   const AgentsPage({super.key});
@@ -111,6 +112,8 @@ class AgentsPage extends ConsumerWidget {
       final installing = progress != null;
       final (tone, state) = agentBackendStatus(l10n, backend, installing: installing);
       final signIn = agentSignInSummary(l10n, backend);
+      final install = !backend.installed && backend.installVersion != null && !agentDetectionTimedOut(backend);
+      final login = offerAgentSignIn(backend);
       final about = installing
           ? (progress.isEmpty ? state : progress)
           : !backend.installed
@@ -127,13 +130,15 @@ class AgentsPage extends ConsumerWidget {
         badge: choice == backend.id ? BotTag(l10n.agentsInUse) : null,
         trailing: installing
             ? const AgentRowSpinner()
-            : !backend.installed && backend.installVersion != null
+            : install
             ? FormSmallButton(
                 label: l10n.agentSettingsInstall,
                 onPressed: () => unawaited(installAgentWithNotice(context, ref, backend)),
               )
+            : login
+            ? FormSmallButton(label: l10n.commonSignIn, onPressed: () => push(AgentSignInPage.route(backend.id)))
             : ProviderDot(tone),
-        chevron: !installing && (backend.installed || backend.installVersion == null),
+        chevron: !installing && !install && !login,
         onTap: () => push(AgentSettingsPage.route(backend.id)),
       );
     }

@@ -5,9 +5,11 @@ import 'package:dsh_app/runtime/android_background_turns.dart';
 import 'package:dsh_app/runtime/background_protection.dart';
 import 'package:dsh_app/runtime/runtime_bridge.dart';
 import 'package:dsh_app/runtime/runtime_state.dart';
+import 'package:dsh_app/state/agent_backend_state.dart';
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
+import 'package:dsh_app/state/ui_mode_state.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -46,6 +48,25 @@ class _Selected extends ActiveHostController {
   void select(HostRef host) => state = host;
 }
 
+class _NativeMode extends UiModeController {
+  @override
+  UiModeState build() => const UiModeState(loaded: true);
+}
+
+class _Agent extends AgentChatController {
+  @override
+  AgentChatView build() => AgentChatView(backendId: 'codex');
+
+  void report(String status) => state = AgentChatView(
+    backendId: 'codex',
+    session: AgentLiveSession(key: 'codex/s', backendId: 'codex', sessionId: 's', cwd: '/project', status: status),
+    transcript: AgentTranscript()
+      ..reset([
+        {'type': 'session.status', 'status': status},
+      ]),
+  );
+}
+
 class _Bridge extends RuntimeBridge {
   final signals = <bool>[];
   final localWorkSignals = <bool>[];
@@ -66,6 +87,51 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   // The binding answers every HttpClient request with 400; the companion host below is real.
   HttpOverrides.global = null;
+  test('current local Agent and DSH work share the busy signal without extending audio/location', () async {
+    final host = await CompanionSignalTestHost.start();
+    addTearDown(host.close);
+    final client = _Client(await host.connect());
+    final bridge = _Bridge();
+    final agent = _Agent();
+    final container = ProviderContainer(
+      overrides: [
+        operatingSystemProvider.overrideWithValue('android'),
+        activeHostProvider.overrideWith(_Selected.new),
+        uiModeProvider.overrideWith(_NativeMode.new),
+        activeAgentBackendProvider.overrideWithValue('codex'),
+        agentChatProvider.overrideWith(() => agent),
+        localConnectionProvider.overrideWith(() => _Local(client)),
+        runtimeBridgeProvider.overrideWithValue(bridge),
+      ],
+    );
+    addTearDown(container.dispose);
+    container.listen(androidBackgroundTurnsProvider, (_, _) {});
+    await container.read(localConnectionProvider.future);
+    await container.pump();
+    client.snapshots.single.complete(const []);
+    agent.report('idle');
+    await container.pump();
+    expect(bridge.localWorkSignals, isEmpty);
+    agent.report('running');
+    await container.pump();
+    expect(bridge.localWorkSignals, [true]);
+    expect(bridge.signals, isEmpty);
+    await host.proof(client, session: 'dsh', running: true);
+    agent.report('requires-action');
+    await container.pump();
+    await host.proof(client, session: 'dsh');
+    expect(bridge.localWorkSignals, [true]);
+    expect(bridge.signals, [true, false]);
+    agent.report('idle');
+    await container.pump();
+    expect(bridge.localWorkSignals, [true, false]);
+    container.read(activeHostProvider.notifier).select(const HostRef.ssh('other'));
+    await container.pump();
+    agent.report('running');
+    await container.pump();
+    expect(bridge.localWorkSignals, [true, false]);
+  });
+
   test('keeps only current local work, never restoring a finished turn from a late snapshot', () async {
     final host = await CompanionSignalTestHost.start();
     addTearDown(host.close);

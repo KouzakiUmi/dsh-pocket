@@ -3349,7 +3349,24 @@ class L10nEn extends L10n {
 
   @override
   String get agentsAfterInstall =>
-      'Once installed: sign in, set up API keys, and choose the model and permissions new chats start with here.';
+      'After installing, return here to sign in and choose the model and permissions for new chats.';
+
+  @override
+  String get agentDetectionTimeout => 'Detection timed out';
+
+  @override
+  String get agentCheckAgain => 'Check again';
+
+  @override
+  String get agentAuthUnverified => 'Check your sign-in status in the terminal';
+
+  @override
+  String get agentProviderPickerHint =>
+      'Press Enter in the terminal, choose a provider, and follow the sign-in prompts.';
+
+  @override
+  String get agentInteractiveAuthHint =>
+      'Press Enter in the terminal and follow the sign-in prompts. If a chat opens, type /auth there to choose a sign-in method.';
 
   @override
   String get agentsPick => 'Choose an agent';
@@ -21533,7 +21550,8 @@ class L10nEn extends L10n {
   String get pluginsStayOnline => 'Stay online';
 
   @override
-  String get pluginsKeepEngineNotification => 'Keep the “Engine running” notification';
+  String get pluginsKeepEngineNotification =>
+      'Keep background notifications on. They show the engine when idle and task status while busy.';
 
   @override
   String pluginsLockInRecents(String app) {

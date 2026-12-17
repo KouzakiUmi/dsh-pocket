@@ -20,6 +20,7 @@ import android.os.Looper
 import android.os.PowerManager
 import io.github.kouzakiumi.dsh_pocket.MainActivity
 import io.github.kouzakiumi.dsh_pocket.R
+import io.github.kouzakiumi.dsh_pocket.notify.LiveActivity
 import io.github.kouzakiumi.dsh_pocket.notify.umiIcons
 import io.github.kouzakiumi.dsh_pocket.phone.PhoneControl
 import io.github.kouzakiumi.dsh_pocket.phone.a11y.StatusLines
@@ -59,6 +60,7 @@ class DshService : Service() {
                 // The last unpack's "ready" / "stopped" is old news now.
                 (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(INSTALL_ALERT_ID)
                 foreground(buildInstallNotification(this, installUpgrade, installPercent))
+                routeStandalone(this, shared = false)
                 activeService = this
                 wakeLockGate.update(true)
                 if (installSink == null) {
@@ -87,6 +89,7 @@ class DshService : Service() {
                     stopForegroundCompat()
                 } else {
                     syncWakeLock()
+                    updateNotification(this)
                 }
                 postInstallAlert(this, intent.getBooleanExtra(EXTRA_INSTALL_OK, true))
             }
@@ -133,6 +136,7 @@ class DshService : Service() {
                 foreground(notification)
                 activeService = this
                 running = true
+                routeStandalone(this, shared = notification === liveCard)
                 protection.attach(this)
                 wakeLockGate.update(true)
                 registerNetworkCallback(controller)
@@ -161,7 +165,10 @@ class DshService : Service() {
     }
 
     override fun onDestroy() {
-        if (activeService === this) activeService = null
+        if (activeService === this) {
+            activeService = null
+            routeStandalone(this, shared = false)
+        }
         protection.detach(this)
         running = false
         installSink?.let { RuntimeController.get(this).removeSink(it) }
@@ -272,6 +279,7 @@ class DshService : Service() {
     private fun stopForegroundCompat() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) stopForeground(STOP_FOREGROUND_REMOVE)
         else @Suppress("DEPRECATION") stopForeground(true)
+        routeStandalone(this, shared = false)
     }
 
     companion object {
@@ -373,6 +381,37 @@ class DshService : Service() {
         @Volatile private var running = false
         @Volatile private var activeService: DshService? = null
 
+        // Only the main looper owns notification IDs. Never cancel the foreground
+        // slot to hide an idle card: replace it, retaining task actions and privacy.
+        private var liveCard: Notification? = null
+        private var standaloneCard: Notification? = null
+        private var livePhoneTask: Long? = null
+        private val standalone = StandaloneNotice<Notification>()
+
+        internal fun showLiveNotification(
+            context: Context, card: Notification?, foreground: Notification? = null, phoneTask: Long? = null,
+        ) {
+            val app = context.applicationContext
+            notificationMain.post {
+                if (card == null && standaloneCard == null && standalone.cleared) return@post
+                standaloneCard = card
+                liveCard = foreground
+                livePhoneTask = phoneTask
+                if (running && activeService?.installSink == null) updateNotification(app)
+                else routeStandalone(app, shared = false)
+            }
+        }
+
+        private fun routeStandalone(context: Context, shared: Boolean) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val stalePhone = livePhoneTask != null && livePhoneTask != PhoneControl.peek()?.liveTask()?.id
+            standalone.update(standaloneCard, shared || stalePhone) { next ->
+                runCatching {
+                    if (next != null) nm.notify(LiveActivity.ID, next) else nm.cancel(LiveActivity.ID)
+                }.isSuccess
+            }
+        }
+
         /**
          * A line about the voice model download (texts come from Dart, in the app's language): shown
          * instead of the engine line, with a bar when [voiceProgress] is 0..100 (-1: indeterminate).
@@ -405,8 +444,19 @@ class DshService : Service() {
                 notificationMain.post { updateNotification(app) }
                 return
             }
+            if (activeService?.installSink != null) return
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.notify(NOTIFICATION_ID, buildNotification(context, RuntimeController.get(context)))
+            val controller = RuntimeController.get(context)
+            val notice = buildNotification(context, controller)
+            val shared = notice === liveCard
+            try {
+                nm.notify(NOTIFICATION_ID, notice)
+            } catch (error: RuntimeException) {
+                if (!shared) throw error
+                liveCard = null
+                nm.notify(NOTIFICATION_ID, buildNotification(context, controller))
+            }
+            routeStandalone(context, shared = notice === liveCard)
         }
 
         fun stopSelfIfRunning(context: Context, generation: Int, owner: String) {
@@ -427,6 +477,17 @@ class DshService : Service() {
         }
 
         private fun buildNotification(context: Context, controller: RuntimeController): Notification {
+            val phoneTask = PhoneControl.peek()?.liveTask()
+            val voice = if (phoneTask == null) voiceLine else null
+            val role = serviceNoticeRole(
+                phase = controller.phase,
+                live = liveCard != null && livePhoneTask == phoneTask?.id,
+                phone = phoneTask != null,
+                voice = voice != null,
+                busy = AndroidBackgroundProtection.peek()?.isTurnRunning == true || LiveActivity.hasWork() ||
+                    PhoneControl.peek()?.hasActiveTask() == true,
+            )
+            if (role == ServiceNoticeRole.LIVE) return checkNotNull(liveCard)
             val text = when (controller.phase) {
                 RuntimeController.Phase.STARTING -> if (controller.safeRun) AppStrings.get(context, R.string.service_starting_safe) else AppStrings.get(context, R.string.service_starting)
                 RuntimeController.Phase.RUNNING -> if (controller.safeRun) AppStrings.get(context, R.string.service_running_safe) else AppStrings.get(context, R.string.service_running)
@@ -447,8 +508,6 @@ class DshService : Service() {
                 @Suppress("DEPRECATION") Notification.Builder(context)
             }
             // While DSH operates the phone: say what it does and offer 停止操作 for that task.
-            val phone = PhoneControl.peek()
-            val phoneTask = phone?.liveTask()
             val phoneLine = phoneTask?.line?.let { raw ->
                 val line = StatusLines(AppStrings.get(context, R.string.phone_waived_status), AppStrings.get(context, R.string.phone_acting)).parse(raw)
                 if (line.waived) AppStrings.get(context, R.string.phone_waived_status, line.text) else line.text
@@ -461,18 +520,22 @@ class DshService : Service() {
                 builder.addAction(Notification.Action.Builder(null, AppStrings.get(context, R.string.service_stop_phone), stopPhone).build())
             }
             // Phone control speaks first; then a voice model download (with its bar).
-            val voice = if (phoneTask == null) voiceLine else null
             val progress = voiceProgress
             if (voice != null && progress != null) builder.setProgress(100, progress.coerceAtLeast(0), progress < 0)
-            if (voice != null) builder.setOnlyAlertOnce(true)
+            builder.setOnlyAlertOnce(true)
             return builder
                 .umiIcons(context, when {
                     phoneTask != null -> R.drawable.umi_work
                     voice != null -> R.drawable.umi_listen
+                    role == ServiceNoticeRole.WORK -> R.drawable.umi_work
                     controller.phase == RuntimeController.Phase.STARTING -> R.drawable.umi_think
                     else -> R.drawable.umi_idle
                 })
-                .setContentTitle(if (phoneTask != null) AppStrings.get(context, R.string.phone_running) else text)
+                .setContentTitle(when (role) {
+                    ServiceNoticeRole.PHONE -> AppStrings.get(context, R.string.phone_running)
+                    ServiceNoticeRole.WORK -> AppStrings.get(context, R.string.service_working)
+                    else -> text
+                })
                 .setContentText(phoneLine ?: voice)
                 .setOngoing(true)
                 .setContentIntent(open)
@@ -480,6 +543,38 @@ class DshService : Service() {
                 .build()
         }
     }
+}
+
+/** The live-only ID is independent of the service ID. A previous process may
+ * have left it up, and a failed post must be retried rather than memoized. */
+internal class StandaloneNotice<T : Any> {
+    private var posted: T? = null
+    private var known = false
+    val cleared: Boolean get() = known && posted == null
+
+    fun update(card: T?, suppressed: Boolean, publish: (T?) -> Boolean) {
+        val next = if (suppressed) null else card
+        if (known && posted === next) return
+        if (publish(next)) {
+            known = true
+            posted = next
+        }
+    }
+}
+
+internal enum class ServiceNoticeRole { ENGINE, WORK, PHONE, LIVE }
+
+internal fun serviceNoticeRole(
+    phase: RuntimeController.Phase,
+    live: Boolean,
+    phone: Boolean,
+    voice: Boolean,
+    busy: Boolean,
+): ServiceNoticeRole = when {
+    phase == RuntimeController.Phase.RUNNING && live && !voice -> ServiceNoticeRole.LIVE
+    phone -> ServiceNoticeRole.PHONE
+    phase == RuntimeController.Phase.RUNNING && (busy || voice) -> ServiceNoticeRole.WORK
+    else -> ServiceNoticeRole.ENGINE
 }
 
 internal fun dshServiceNeedsWakeLock(

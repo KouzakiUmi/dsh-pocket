@@ -37,6 +37,7 @@ import '../pets/pet_perch.dart';
 import '../pets/pet_stage.dart';
 import '../remote/agent_inventory_pages.dart';
 import '../remote/agent_settings_page.dart';
+import '../remote/agent_setup.dart';
 import '../remote/agent_sign_in_page.dart';
 import '../session/agent_conversation_panel.dart' show AgentConversationPanel, openAgentDetail;
 import '../terminal/terminal_open.dart';
@@ -587,10 +588,12 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
   }
 
   /// Whether `/login` runs the agent's own sign-in in the session; else it
-  /// opens the sign-in page. Before a session opens, the Host's list says.
+  /// opens the sign-in page. Before an ACP session opens the generic Host
+  /// flag is optimistic; a known CLI can sign in without launching a chat.
   bool _signsInInSession(AgentChatView view) =>
       view.capabilities.login ||
       (view.session == null &&
+          !terminalAgentSetup.containsKey(view.backendId) &&
           (ref
                   .read(agentBackendsProvider)
                   .value

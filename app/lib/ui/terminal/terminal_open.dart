@@ -1,8 +1,6 @@
 // Opening the terminal from anywhere, the same way: from a DSH chat, an
 // external agent's chat, or a place that shows a command to run on the Host.
 
-import 'dart:async';
-
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,7 +17,8 @@ String shellQuoted(String path) => "'${path.replaceAll("'", r"'\''")}'";
 /// (the person presses Enter). In a DSH chat ([sessionId]) it is that chat's
 /// terminal. Outside one it is the Host's own, started in [cwd]; a Host
 /// without those lends the terminal of the DSH chat last open on it (or of a
-/// new one), and `cd` is typed to get to [cwd].
+/// new one), and `cd` is typed to get to [cwd]. Completes on return so a
+/// setup page can re-check what is installed without assuming the user ran it.
 Future<void> openTerminal(
   BuildContext context,
   WidgetRef ref, {
@@ -33,9 +32,9 @@ Future<void> openTerminal(
   final typed = command == null || command.isEmpty ? null : command;
   if (sessionId == null) {
     final onHost = await ref.read(hostTerminalsProvider.future).catchError((Object _) => false);
-    if (!navigator.mounted) return;
+    if (!context.mounted || !navigator.mounted) return;
     if (onHost) {
-      unawaited(navigator.push(TerminalPage.route(hostTerminalOwner, input: typed, cwd: folder)));
+      await navigator.push(TerminalPage.route(hostTerminalOwner, input: typed, cwd: folder));
       return;
     }
   }
@@ -48,7 +47,7 @@ Future<void> openTerminal(
       return;
     }
   }
-  if (!navigator.mounted) return;
+  if (!context.mounted || !navigator.mounted) return;
   final input = [if (folder != null) 'cd ${shellQuoted(folder)}\n', ?typed].join();
-  unawaited(navigator.push(TerminalPage.route(owner, input: input.isEmpty ? null : input)));
+  await navigator.push(TerminalPage.route(owner, input: input.isEmpty ? null : input));
 }

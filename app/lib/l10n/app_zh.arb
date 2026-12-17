@@ -2027,7 +2027,12 @@
   "agentControlModeAgyDefault": "改文件直接做，跑命令前先问你",
   "agentControlModeAgyAuto": "大多数操作直接做，不可逆的仍会问你",
   "agentSettingsDefaultsUnknownModels": "模型和思考深度",
-  "agentsAfterInstall": "装好以后，在这里登录、配置 API Key，并设置新对话用的模型和权限。",
+  "agentsAfterInstall": "安装完成后，回到这里登录并设置新对话的模型和权限。",
+  "agentDetectionTimeout": "检测超时",
+  "agentCheckAgain": "重新检测",
+  "agentAuthUnverified": "请在终端确认登录状态",
+  "agentProviderPickerHint": "在终端按回车，选择服务商，再按提示登录。",
+  "agentInteractiveAuthHint": "在终端按回车启动，按提示登录。若已进入对话，输入 /auth 选择登录方式。",
   "agentsPick": "选择 Agent",
   "agentLiveTitle": "正在运行",
   "agentLiveWaiting": "等你确认",
@@ -11962,7 +11967,7 @@
   "pluginsTurnedOff": "已关闭",
   "pluginsNotTurnedOff": "未关闭",
   "pluginsStayOnline": "保持在线",
-  "pluginsKeepEngineNotification": "保留「引擎运行中」通知",
+  "pluginsKeepEngineNotification": "保留后台通知：空闲时显示引擎状态，有任务时显示任务状态",
   "pluginsLockInRecents": "在最近任务里锁定 {app}",
   "@pluginsLockInRecents": {
     "placeholders": {

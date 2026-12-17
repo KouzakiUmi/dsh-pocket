@@ -29,6 +29,7 @@ import '../../../state/session_search.dart' show folderLabel;
 import '../../../state/settings_state.dart';
 import '../../../state/workspaces_state.dart' show selectedWorkspaceProvider, workspaceTitle;
 import '../../remote/agent_engine_bar.dart' show showAgentEngineSheet;
+import '../../remote/agent_sign_in_page.dart' show AgentSignInPage, offerAgentSignIn;
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../../workspace/workspace_switcher.dart' show showWorkspaceSheet;
@@ -121,6 +122,9 @@ class AgentEmptyState extends ConsumerWidget {
     // What the chat will start on, where DSH's new chat has its preset and
     // permissions: light items in one line.
     final controls = ref.watch(agentChatControlsProvider).view;
+    final signIn = ref.watch(agentBackendsProvider.select(
+      (snapshot) => snapshot.value?.backends.any((b) => b.id == backendId && offerAgentSignIn(b)) ?? false,
+    ));
     final modes = controls.capabilities.modes;
     final mode = modes.where((m) => m.id == controls.mode).firstOrNull?.label ?? l10n.commonDefault;
     void pickFolder() => showWorkspaceSheet(
@@ -143,6 +147,13 @@ class AgentEmptyState extends ConsumerWidget {
             onTap: () => showAgentEngineSheet(context),
           ),
         ),
+        if (signIn && !opening)
+          SetupItem(
+            icon: AppIcons.account,
+            label: l10n.commonSignIn,
+            semanticsLabel: l10n.agentLoginTitle(label),
+            onTap: () => Navigator.of(context).push(AgentSignInPage.route(backendId)),
+          ),
         if (modes.isNotEmpty)
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 190),

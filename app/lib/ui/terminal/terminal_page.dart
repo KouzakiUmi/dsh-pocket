@@ -85,14 +85,17 @@ class _TerminalPageState extends ConsumerState<TerminalPage> {
       // new one beside those already running.
       String? own;
       var settled = false;
-      ref.listenManual(_provider, fireImmediately: true, (_, next) {
+      ref.listenManual(_provider, fireImmediately: true, (previous, next) {
         if (settled || next.loading) return;
         if (own == null) {
-          final running = next.tabs.where(
-            (t) => t.phase == TerminalPhase.live || t.phase == TerminalPhase.disconnected,
-          );
-          if (running.isNotEmpty) {
-            final there = input == null ? running.where((t) => t.info?.cwd == cwd).firstOrNull : null;
+          if (next.tabs.isEmpty) return; // The workspace creates its first tab after an empty list.
+          // Restored tabs are still connecting when the list arrives. Neither
+          // those nor an exited shell belong to this command, even if selected.
+          final firstNew = previous?.tabs.isEmpty == true && next.selected?.phase == TerminalPhase.starting;
+          if (!firstNew) {
+            final there = input == null
+                ? next.tabs.where((t) => t.info?.running == true && t.info?.cwd == cwd).firstOrNull
+                : null;
             own = '';
             // Not from inside the notification: the tab is selected as soon
             // as it is asked for.

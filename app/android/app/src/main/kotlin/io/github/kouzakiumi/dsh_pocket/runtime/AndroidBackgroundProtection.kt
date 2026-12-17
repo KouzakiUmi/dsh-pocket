@@ -55,14 +55,18 @@ internal class AndroidBackgroundProtection private constructor(private val app: 
     }
 
     fun setTurnRunning(running: Boolean) {
+        val wasBusy = isTurnRunning
         turnRunning = running
         refresh()
+        if (wasBusy != isTurnRunning) DshService.updateNotification(app)
     }
 
     /** Tracks any live local turn regardless of selected shell host so WakeLock stays held. */
     fun setLocalWorkRunning(running: Boolean) {
+        val wasBusy = isTurnRunning
         localWorkRunning = running
         service?.syncWakeLock()
+        if (wasBusy != isTurnRunning) DshService.updateNotification(app)
     }
 
     fun attach(owner: DshService) {

@@ -12,6 +12,8 @@ Pocket 正式构建默认进入工作界面。桌宠、伙伴小屋、酒馆和�
 
 可在支持的主机上使用 Claude Code、Codex 和 ACP 后端，也可以通过 SSH 连接[独立 Agent Host](runtime/agent-host/README.md)。各后端分别管理安装、登录和计费，跨后端交接前请核对发出的上下文。默认 DSH 会话不要求安装外部后端。
 
+在「管理 Agent」里选择 OpenCode、Gemini CLI 或 Qwen Code，点「在终端运行」后确认命令并按回车。安装完成后返回，应用会重新检测；也可点「重新检测」。点「登录」后，OpenCode 会在终端提供服务商选择；Gemini CLI 和 Qwen Code 按启动提示登录，已进入命令行对话时可输入 `/auth`。请勿把密钥发到聊天里。
+
 应用包名为 `io.github.kouzakiumi.dsh_pocket`，与 DSH Go 分开安装，使用独立的数据目录。请保留原应用和数据，直到确认迁移完成。普通模式首次创建全新的 web 配置时，离线安装 Unified Router、Subusage 和 Prompt ZH。已有配置目录及安全模式跳过初始化。插件可在能力设置中停用或移除。
 
 默认使用 PRoot。Android 10 及以上可以在引擎停止时选择 tawcroot，Root 模式和安全模式均不使用它。内置 Git、GitHub CLI、C/C++、Python 和 Node.js。

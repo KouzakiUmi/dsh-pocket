@@ -52,12 +52,15 @@ import 'agent_api_keys_page.dart';
 import 'agent_custom_page.dart';
 import 'agent_inventory_pages.dart';
 import 'agent_providers_page.dart' show agentSignsInPerService;
+import 'agent_setup.dart';
 import 'agent_sign_in_page.dart';
 import 'model_channels_page.dart';
 
 /// The host sheet's dot and word for [backend].
 (StatusTone, String) agentBackendStatus(L10n l10n, AgentBackendInfo backend, {bool installing = false}) => installing
     ? (StatusTone.busy, l10n.agentBackendInstalling)
+    : agentDetectionTimedOut(backend)
+    ? (StatusTone.warn, l10n.agentDetectionTimeout)
     : !backend.installed
     ? (StatusTone.idle, l10n.agentBackendNotInstalled)
     : backend.installVersion != null
@@ -150,6 +153,7 @@ class AgentSettingsPage extends ConsumerWidget {
     final channels = ref.watch(modelChannelsProvider).value;
     final current = ref.watch(agentBackendChoiceProvider) == _id;
     final canInstall = _installable.contains(_id) || backend.installVersion != null;
+    final timedOut = agentDetectionTimedOut(backend);
     const gap = SizedBox(height: 24);
 
     return AppPage(
@@ -185,7 +189,7 @@ class AgentSettingsPage extends ConsumerWidget {
           children: [
             if (!backend.installed) ...[
               // Nothing else applies until it is on the Host.
-              if (canInstall)
+              if (canInstall && !timedOut)
                 ListPageCard(
                   children: [
                     ListPageRow(
@@ -198,15 +202,25 @@ class AgentSettingsPage extends ConsumerWidget {
                     ),
                   ],
                 )
-              else ...[
+              else if (!timedOut) ...[
                 FeatureNote(l10n.agentBackendHowToInstall(backend.label)),
-                if (backend.hint case final hint? when hint.isNotEmpty)
+                if (terminalAgentSetup[_id] case final setup?)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                    child: AgentCommandBox(command: hint),
-                  ),
+                    child: AgentCommandBox(command: setup.install),
+                  )
+                else if (backend.hint?.trim() case final hint? when hint.isNotEmpty)
+                  FeatureNote(hint),
               ],
-              FeatureNote(l10n.agentsAfterInstall),
+              if (!timedOut) FeatureNote(l10n.agentsAfterInstall),
+              if (timedOut || !canInstall)
+                Center(
+                  child: TextButton.icon(
+                    icon: const Icon(AppIcons.refresh, size: 18),
+                    label: Text(snapshot.isLoading ? l10n.agentBackendDetecting : l10n.agentCheckAgain),
+                    onPressed: snapshot.isLoading ? null : () => ref.read(agentBackendsRefreshProvider.notifier).refresh(),
+                  ),
+                ),
             ] else ...[
               ListPageCard(
                 title: l10n.agentSettingsSignInGroup,

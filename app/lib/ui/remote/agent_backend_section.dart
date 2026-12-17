@@ -14,6 +14,7 @@ import '../common/status_chip.dart';
 import '../settings/settings_widgets.dart';
 import '../theme/app_icons.dart';
 import 'agent_settings_page.dart';
+import 'agent_setup.dart';
 import 'agent_sign_in_page.dart';
 import 'agents_page.dart';
 
@@ -153,6 +154,7 @@ class AgentBackendSection extends ConsumerWidget {
   }
 
   Future<void> _tap(BuildContext context, WidgetRef ref, AgentBackendInfo backend) async {
+    if (agentDetectionTimedOut(backend)) return ref.read(agentBackendsRefreshProvider.notifier).refresh();
     if (backend.installVersion != null) return installAgentWithNotice(context, ref, backend);
     // How to get it, on its own page.
     if (!backend.installed) return _open(context, AgentSettingsPage.route(backend.id));

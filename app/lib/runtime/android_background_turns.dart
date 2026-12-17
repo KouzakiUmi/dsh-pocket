@@ -4,12 +4,29 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../state/agent_backend_state.dart';
 import '../state/android_features.dart';
 import '../state/connection_state.dart';
 import '../state/hosts_state.dart';
 import '../state/phone_state.dart';
+import '../state/ui_mode_state.dart';
 import 'phone_session_lifecycle.dart';
 import 'runtime_state.dart';
+
+// Agent sessions use a different channel from DSH's mux. Only observe a
+// selected local agent; do not open a native conversation on a web launch.
+final _localAgentBusy = Provider.autoDispose<bool>((ref) {
+  if (!ref.watch(activeHostProvider).isLocal) return false;
+  final mode = ref.watch(uiModeProvider);
+  if (!mode.loaded || (mode.web && !ref.exists(agentChatProvider))) return false;
+  final backend = ref.watch(activeAgentBackendProvider);
+  if (backend == null) return false;
+  return ref.watch(
+    agentChatProvider.select(
+      (view) => view.backendId == backend && view.connected && (view.pending != null || (view.started && view.running)),
+    ),
+  );
+});
 
 /// Report live local turns to Android for DshService WakeLock gating and optional background protection.
 final androidBackgroundTurnsProvider = Provider.autoDispose<void>((ref) {
@@ -45,15 +62,17 @@ final androidBackgroundTurnsProvider = Provider.autoDispose<void>((ref) {
   MuxGeneration? generation;
   final running = <String>{};
   Set<String>? touched;
+  var agentBusy = false;
   var reportedTurn = false;
   var reportedLocalWork = false;
   void publish() {
-    final hasWork = running.isNotEmpty;
+    final hasWork = running.isNotEmpty || (isLocal && agentBusy);
     if (reportedLocalWork != hasWork) {
       reportedLocalWork = hasWork;
       unawaited(reportLocalWork(hasWork));
     }
-    final nextTurn = isLocal && hasWork;
+    // Don't change eligibility for optional audio/location protection.
+    final nextTurn = isLocal && running.isNotEmpty;
     if (reportedTurn != nextTurn) {
       reportedTurn = nextTurn;
       unawaited(reportTurn(nextTurn));
@@ -97,6 +116,11 @@ final androidBackgroundTurnsProvider = Provider.autoDispose<void>((ref) {
     publish();
     if (isLocal) refreshSnapshot();
   });
+
+  ref.listen<bool>(_localAgentBusy, (_, next) {
+    agentBusy = next;
+    publish();
+  }, fireImmediately: true);
 
   final states = mux.states.listen((_) => syncGeneration());
   final events = mux.hostEventReceipts.listen((receipt) {
@@ -143,6 +167,8 @@ final _phoneSessionLifecycleProvider = Provider.autoDispose<void>((ref) {
       // The native idle timer remains armed.
     }
   }
-  ref.onDispose(observePhoneSessionLifecycle(client.mux,
-      () async => (await channel.status()).callerCapability?.launch, signal));
+
+  ref.onDispose(
+    observePhoneSessionLifecycle(client.mux, () async => (await channel.status()).callerCapability?.launch, signal),
+  );
 });

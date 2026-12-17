@@ -5993,8 +5993,38 @@ abstract class L10n {
   /// No description provided for @agentsAfterInstall.
   ///
   /// In zh, this message translates to:
-  /// **'装好以后，在这里登录、配置 API Key，并设置新对话用的模型和权限。'**
+  /// **'安装完成后，回到这里登录并设置新对话的模型和权限。'**
   String get agentsAfterInstall;
+
+  /// No description provided for @agentDetectionTimeout.
+  ///
+  /// In zh, this message translates to:
+  /// **'检测超时'**
+  String get agentDetectionTimeout;
+
+  /// No description provided for @agentCheckAgain.
+  ///
+  /// In zh, this message translates to:
+  /// **'重新检测'**
+  String get agentCheckAgain;
+
+  /// No description provided for @agentAuthUnverified.
+  ///
+  /// In zh, this message translates to:
+  /// **'请在终端确认登录状态'**
+  String get agentAuthUnverified;
+
+  /// No description provided for @agentProviderPickerHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在终端按回车，选择服务商，再按提示登录。'**
+  String get agentProviderPickerHint;
+
+  /// No description provided for @agentInteractiveAuthHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在终端按回车启动，按提示登录。若已进入对话，输入 /auth 选择登录方式。'**
+  String get agentInteractiveAuthHint;
 
   /// No description provided for @agentsPick.
   ///
@@ -37911,7 +37941,7 @@ abstract class L10n {
   /// No description provided for @pluginsKeepEngineNotification.
   ///
   /// In zh, this message translates to:
-  /// **'保留「引擎运行中」通知'**
+  /// **'保留后台通知：空闲时显示引擎状态，有任务时显示任务状态'**
   String get pluginsKeepEngineNotification;
 
   /// No description provided for @pluginsLockInRecents.

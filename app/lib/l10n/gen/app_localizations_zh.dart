@@ -3245,7 +3245,22 @@ class L10nZh extends L10n {
   String get agentSettingsDefaultsUnknownModels => '模型和思考深度';
 
   @override
-  String get agentsAfterInstall => '装好以后，在这里登录、配置 API Key，并设置新对话用的模型和权限。';
+  String get agentsAfterInstall => '安装完成后，回到这里登录并设置新对话的模型和权限。';
+
+  @override
+  String get agentDetectionTimeout => '检测超时';
+
+  @override
+  String get agentCheckAgain => '重新检测';
+
+  @override
+  String get agentAuthUnverified => '请在终端确认登录状态';
+
+  @override
+  String get agentProviderPickerHint => '在终端按回车，选择服务商，再按提示登录。';
+
+  @override
+  String get agentInteractiveAuthHint => '在终端按回车启动，按提示登录。若已进入对话，输入 /auth 选择登录方式。';
 
   @override
   String get agentsPick => '选择 Agent';
@@ -20549,7 +20564,7 @@ class L10nZh extends L10n {
   String get pluginsStayOnline => '保持在线';
 
   @override
-  String get pluginsKeepEngineNotification => '保留「引擎运行中」通知';
+  String get pluginsKeepEngineNotification => '保留后台通知：空闲时显示引擎状态，有任务时显示任务状态';
 
   @override
   String pluginsLockInRecents(String app) {

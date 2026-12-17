@@ -225,7 +225,7 @@
   "pluginsTurnedOff": "Off",
   "pluginsNotTurnedOff": "On",
   "pluginsStayOnline": "Stay online",
-  "pluginsKeepEngineNotification": "Keep the “Engine running” notification",
+  "pluginsKeepEngineNotification": "Keep background notifications on. They show the engine when idle and task status while busy.",
   "pluginsLockInRecents": "Lock {app} in recent apps",
   "pluginsPhoneBrands": "Phone brands",
   "pluginsOtherBrands": "Other brands",

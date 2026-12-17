@@ -49,6 +49,7 @@ import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'agent_api_keys_page.dart';
 import 'agent_providers_page.dart';
+import 'agent_setup.dart';
 
 /// How new chats with [backend] sign in, in a few words, with its dot: the
 /// API key they run on, the account, or neither. [auth] overrides detection.
@@ -69,12 +70,23 @@ import 'agent_providers_page.dart';
   return switch (auth ?? backend.auth) {
     'ok' => (text: l10n.agentSignInAccount, tone: StatusTone.ok),
     'missing' => (text: l10n.agentSignInMissing, tone: StatusTone.warn),
-    _ => (text: l10n.agentSignInUnknown, tone: StatusTone.idle),
+    _ => (
+      text: terminalAgentSetup.containsKey(backend.id) ? l10n.agentAuthUnverified : l10n.agentSignInUnknown,
+      tone: StatusTone.idle,
+    ),
   };
 }
 
 /// Claude, Codex and agy (a Gemini key) can run on an API key instead of their account.
 bool agentTakesKeys(String backend) => backend == 'claude' || backend == 'codex' || backend == 'acp:agy';
+
+/// An optional shortcut, never a requirement: an ACP account may already be
+/// signed in even when the Host cannot verify it.
+bool offerAgentSignIn(AgentBackendInfo backend) =>
+    backend.installed &&
+    backend.apiKey == null &&
+    backend.auth != 'ok' &&
+    (agentTakesKeys(backend.id) || agentSignsInPerService(backend.id) || terminalAgentSetup.containsKey(backend.id));
 
 /// Where [backend]'s API keys come from, under the rows that lead to them.
 String agentApiKeyHint(L10n l10n, String backend) => switch (backend) {
@@ -194,7 +206,7 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
     try {
       return await _channel!.backendAuthStatus(_id);
     } on DshRemoteException catch (error) {
-      if (error.code != 'agent-backends/unsupported') rethrow;
+      if (!agentOpUnsupported(error)) rethrow;
       return null;
     }
   }
@@ -521,6 +533,32 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
     final auth = _auth(backend, keyActive: keyActive);
     final accountOk = auth == 'ok';
     final command = _command;
+    // Some ACP agents report auth=unknown even after a successful login.
+    // Let the person open their CLI without starting a chat or changing keys.
+    final setup = view?.canLogin != true ? terminalAgentSetup[_id] : null;
+    if (setup != null) {
+      return [
+        ListPageCard(
+          title: l10n.agentSignInMethods,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(l10n.agentSignInTerminal, style: Theme.of(context).textTheme.titleSmall),
+                  const SizedBox(height: 8),
+                  Text(_id == 'acp:opencode' ? l10n.agentProviderPickerHint : l10n.agentInteractiveAuthHint),
+                  const SizedBox(height: 14),
+                  AgentCommandBox(command: setup.login),
+                ],
+              ),
+            ),
+          ],
+        ),
+        if (widget.choose) Center(child: TextButton(onPressed: _choose, child: Text(l10n.agentBackendUseAnyway))),
+      ];
+    }
     // agy and Claude Code read a pasted code: the App brings it back from the
     // browser, or (on a Host older than that) only a terminal on the Host will do.
     final paste = view?.method == 'paste-code';
@@ -999,7 +1037,13 @@ class AgentCommandBox extends ConsumerWidget {
         // Typed into the terminal for them; Enter is theirs to press.
         FormSmallButton(
           label: context.l10n.terminalRunThere,
-          onPressed: () => unawaited(openTerminal(context, ref, command: command)),
+          onPressed: () async {
+            final host = ref.read(activeConnectionProvider).value;
+            await openTerminal(context, ref, command: command);
+            if (context.mounted && ref.read(activeConnectionProvider).value == host) {
+              ref.read(agentBackendsRefreshProvider.notifier).refresh();
+            }
+          },
         ),
       ],
     );

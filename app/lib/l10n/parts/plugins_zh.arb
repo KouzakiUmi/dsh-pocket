@@ -513,7 +513,7 @@
   "pluginsTurnedOff": "已关闭",
   "pluginsNotTurnedOff": "未关闭",
   "pluginsStayOnline": "保持在线",
-  "pluginsKeepEngineNotification": "保留「引擎运行中」通知",
+  "pluginsKeepEngineNotification": "保留后台通知：空闲时显示引擎状态，有任务时显示任务状态",
   "pluginsLockInRecents": "在最近任务里锁定 {app}",
   "@pluginsLockInRecents": {
     "placeholders": {

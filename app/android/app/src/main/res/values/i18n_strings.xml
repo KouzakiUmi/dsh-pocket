@@ -310,6 +310,7 @@
     <string name="service_starting">Starting local DSH…</string>
     <string name="service_running_safe">Local engine in Safe mode (plugins off)</string>
     <string name="service_running">Local engine is running</string>
+    <string name="service_working">Working…</string>
     <string name="service_stopping">Stopping…</string>
     <string name="service_title">Local DSH</string>
     <string name="service_stop_phone">Stop phone control</string>
