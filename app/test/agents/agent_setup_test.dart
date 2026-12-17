@@ -29,19 +29,31 @@ import '../terminal/support.dart' show FakeTerminalBackend, infoJson, terminalOv
 
 // The ACP presets have no Host-side auth operation. Codex does.
 class _Host extends DshConnection {
-  _Host() : super(Uri.parse('http://127.0.0.1:9'));
+  _Host(this.answer) : super(Uri.parse('http://127.0.0.1:9'));
+
+  final FutureOr<Map<String, Object?>> Function(Map)? answer;
 
   @override
-  Future<WebSocket> connectWebSocket(String path, {Duration? timeout}) async => _Socket(StreamController<dynamic>());
+  Future<WebSocket> connectWebSocket(String path, {Duration? timeout}) async =>
+      _Socket(StreamController<dynamic>(), answer);
 }
 
 class _Socket extends StreamView<dynamic> implements WebSocket {
-  _Socket(this.out) : super(out.stream);
+  _Socket(this.out, this.answer) : super(out.stream);
   final StreamController<dynamic> out;
+  final FutureOr<Map<String, Object?>> Function(Map)? answer;
 
   @override
   void add(dynamic data) {
     final request = jsonDecode(data as String) as Map;
+    if (answer case final custom?) {
+      unawaited(
+        Future.sync(() => custom(request)).then((result) {
+          if (!out.isClosed) out.add(jsonEncode({'id': request['id'], 'ok': true, 'result': result}));
+        }),
+      );
+      return;
+    }
     final native = request['backend'] == 'codex';
     out.add(
       jsonEncode({
@@ -72,7 +84,15 @@ void main() {
   late String? copied;
   late int refreshes;
 
-  Future<void> open(WidgetTester tester, Widget page, String id, {String? hint, bool installed = false}) async {
+  Future<void> open(
+    WidgetTester tester,
+    Widget page,
+    String id, {
+    String? hint,
+    bool installed = false,
+    bool isLocal = true,
+    FutureOr<Map<String, Object?>> Function(Map)? answer,
+  }) async {
     usePhoneView(tester);
     copied = null;
     refreshes = 0;
@@ -81,7 +101,7 @@ void main() {
       if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String;
       return null;
     });
-    final host = HostConnection(client: DshClient(_Host()), isLocal: true);
+    final host = HostConnection(client: DshClient(_Host(answer)), isLocal: isLocal);
     await tester.pumpWidget(
       testApp(
         page,
@@ -259,6 +279,137 @@ void main() {
     expect(find.textContaining('用账号登录'), findsOneWidget);
     expect(find.textContaining('API Key'), findsWidgets);
     expect(find.byType(AgentCommandBox), findsNothing);
+  });
+
+  List<String> browserCalls(WidgetTester tester) {
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    final calls = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add((call.arguments as Map)['url'] as String);
+      return true;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+    return calls;
+  }
+
+  const devicePage = 'https://auth.openai.com/codex/device';
+  for (final (id, method, url, isLocal) in [
+    ('codex', 'device-code', devicePage, true),
+    ('codex', 'device-code', devicePage, false),
+    ('claude', 'paste-code', 'https://claude.com/oauth/authorize?state=fake', true),
+    ('acp:agy', 'paste-code', 'https://accounts.google.com/o/oauth2/v2/auth?state=fake', false),
+  ]) {
+    testWidgets('browser handoff once for $id (local=$isLocal)', (tester) async {
+      final browser = browserCalls(tester);
+      var starts = 0;
+      var polls = 0;
+      final base = {'backend': id, 'method': method, 'login': true, 'auth': 'missing'};
+      await open(
+        tester,
+        AgentSignInPage(backendId: id),
+        id,
+        installed: true,
+        isLocal: isLocal,
+        answer: (args) {
+          if (args['action'] == 'login') {
+            starts++;
+            return {...base, 'loginId': 'job-1', 'state': 'starting'};
+          } else if (args['action'] == 'cancel') {
+            return {...base, 'loginId': 'job-1', 'state': 'cancelled'};
+          } else if (args['loginId'] == 'job-1') {
+            polls++;
+            return {
+              ...base,
+              'loginId': 'job-1',
+              'state': 'waiting',
+              'url': url,
+              if (id == 'codex') 'code': 'ABCD-0123' else 'input': 'code',
+            };
+          }
+          return base;
+        },
+      );
+      expect(browser, isEmpty);
+      expect(starts, 0);
+      await tester.tap(find.text('登录'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(polls, 1);
+      expect(browser, [url]);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(polls, 2);
+      expect(starts, 1);
+      expect(browser, [url]);
+      expect(terminal.attaches, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+    });
+  }
+
+  testWidgets('rejects an untrusted Codex challenge and cancels without opening a browser', (tester) async {
+    final browser = browserCalls(tester);
+    final actions = <String>[];
+    const base = {'backend': 'codex', 'method': 'device-code', 'login': true, 'auth': 'missing'};
+    await open(
+      tester,
+      const AgentSignInPage(backendId: 'codex'),
+      'codex',
+      installed: true,
+      answer: (args) {
+        final action = args['action'] as String;
+        actions.add(action);
+        return switch (action) {
+          'login' => {
+            ...base,
+            'loginId': 'job-1',
+            'state': 'waiting',
+            'code': 'ABCD-0123',
+            'url': 'https://auth.openai.com@other.invalid/codex/device',
+          },
+          'cancel' => {...base, 'loginId': 'job-1', 'state': 'cancelled'},
+          _ => base,
+        };
+      },
+    );
+    await tester.tap(find.text('登录'));
+    await pumpFrames(tester, 10);
+    expect(actions, ['status', 'login', 'cancel']);
+    expect(browser, isEmpty);
+    expect(find.text('ABCD-0123'), findsNothing);
+    expect(terminal.attaches, isEmpty);
+  });
+
+  testWidgets('a cancelled login cannot open its late browser challenge', (tester) async {
+    final browser = browserCalls(tester);
+    final challenge = Completer<Map<String, Object?>>();
+    final actions = <String>[];
+    const base = {'backend': 'codex', 'method': 'device-code', 'login': true, 'auth': 'missing'};
+    await open(
+      tester,
+      const AgentSignInPage(backendId: 'codex'),
+      'codex',
+      installed: true,
+      answer: (args) {
+        final action = args['action'] as String;
+        actions.add(action);
+        return switch (action) {
+          'login' => challenge.future,
+          'cancel' => {...base, 'loginId': 'job-1', 'state': 'cancelled'},
+          _ => base,
+        };
+      },
+    );
+    await tester.tap(find.text('登录'));
+    await pumpFrames(tester, 10);
+    await tester.tap(find.text('取消'));
+    await tester.pump();
+    challenge.complete({...base, 'loginId': 'job-1', 'state': 'waiting', 'url': devicePage, 'code': 'ABCD-0123'});
+    await pumpFrames(tester, 10);
+    expect(actions, ['status', 'login', 'cancel']);
+    expect(browser, isEmpty);
+    expect(terminal.attaches, isEmpty);
   });
 
   testWidgets('new agent chat offers sign-in before sending a message', (tester) async {

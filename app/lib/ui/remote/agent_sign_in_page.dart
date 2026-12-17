@@ -157,7 +157,34 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
   String? _codeError;
   var _submitting = false;
   String? _opened;
+  int _attempt = 0;
   late final AppLifecycleListener _lifecycle;
+
+  // These are the same origins accepted by the Host's dedicated sign-in RPC.
+  // A link received from a session, tool, or arbitrary terminal is not enough.
+  Uri? _loginPage(AgentBackendAuthView job) {
+    final url = job.url;
+    if (url == null || job.backend != _id || job.state != 'waiting') return null;
+    if (_id == 'codex') {
+      return job.method == 'device-code' &&
+              job.input == null &&
+              job.code?.isNotEmpty == true &&
+              url == 'https://auth.openai.com/codex/device'
+          ? Uri.parse(url)
+          : null;
+    }
+    if (job.method != 'paste-code' || job.input != 'code') return null;
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.scheme != 'https' || uri.userInfo.isNotEmpty || uri.hasPort) return null;
+    final hosts = switch (_id) {
+      'claude' => const {'claude.com', 'claude.ai', 'platform.claude.com'},
+      'acp:agy' => const {'accounts.google.com'},
+      _ => const <String>{},
+    };
+    return hosts.contains(uri.host) ? uri : null;
+  }
+
+  bool _isCurrent(int attempt) => mounted && _running && _attempt == attempt;
 
   String get _id => widget.backendId;
 
@@ -258,9 +285,14 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
   }
 
   Future<void> _start({bool force = false}) async {
+    if (_running) return;
+    final attempt = ++_attempt;
     _timer?.cancel();
     _code.clear();
     setState(() {
+      _job = null;
+      _opened = null;
+      _submitting = false;
       _flow = _Flow.starting;
       _problem = null;
       _tail = const [];
@@ -268,9 +300,10 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
     });
     final login = _login = _channel!.loginBackend(_id, force: force);
     try {
-      _apply(await login);
+      final job = await login;
+      if (_isCurrent(attempt)) _apply(job);
     } on DshRemoteException catch (error) {
-      if (!mounted) return;
+      if (!_isCurrent(attempt)) return;
       switch (error.code) {
         case 'agent-backends/auth-already-signed-in':
           _signedIn();
@@ -280,18 +313,22 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
           _failWith(error);
       }
     } on DshException catch (error) {
-      _failWith(error);
+      if (_isCurrent(attempt)) _failWith(error);
     }
   }
 
   Future<void> _poll() async {
+    final attempt = _attempt;
+    final loginId = _job?.loginId;
+    if (!_isCurrent(attempt) || loginId == null) return;
     try {
-      _apply(await _channel!.backendAuthStatus(_id, loginId: _job!.loginId));
+      final job = await _channel!.backendAuthStatus(_id, loginId: loginId);
+      if (_isCurrent(attempt) && job.loginId == loginId) _apply(job);
     } on DshRemoteException catch (error) {
-      _failWith(error);
+      if (_isCurrent(attempt)) _failWith(error);
     } on DshException {
       // A dropped link: the channel reconnects on the next poll, the login goes on meanwhile.
-      if (mounted) _timer = Timer(_pollEvery, _poll);
+      if (_isCurrent(attempt)) _timer = Timer(_pollEvery, _poll);
     }
   }
 
@@ -300,23 +337,35 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
     final l10n = context.l10n;
     switch (job.state) {
       case 'starting' || 'waiting':
+        final loginId = job.loginId;
+        final page = _loginPage(job);
+        if (job.backend != _id || loginId == null || loginId.isEmpty || (job.state == 'waiting' && page == null)) {
+          _fail(l10n.agentLoginFailed);
+          // No manual-terminal fallback for malformed challenges. Release the
+          // Host job without sending its output to a browser or a session.
+          unawaited(_cancelJob(_channel!, _login));
+          return;
+        }
         setState(() {
           _job = job;
           _flow = job.state == 'waiting' ? _Flow.waiting : _Flow.starting;
         });
-        // Google refuses sign-in inside an embedded page: the system browser it is.
-        if (_pasting && _opened != job.loginId) {
-          _opened = job.loginId;
-          _openBrowser();
+        // Only a user-started, validated Host auth challenge can open a page;
+        // repeated polled challenges won't open another browser tab.
+        if (page != null && _opened != loginId) {
+          _opened = loginId;
+          _launchLoginPage(page);
         }
+        _timer?.cancel();
         _timer = Timer(_pollEvery, _poll);
       case 'completed':
         _signedIn();
       case 'cancelled':
         setState(() => _flow = _Flow.none);
       case _ when job.error == 'auth-output-unsupported':
-        // This Codex prints its device prompt differently: sign in on the Host instead.
-        setState(() => _flow = _Flow.onHost);
+        // The CLI didn't produce a challenge we could validate. Do not open
+        // arbitrary terminal output or surface potentially sensitive details.
+        _fail(l10n.agentLoginFailed);
       case 'timed-out':
         _fail(l10n.agentLoginExpired);
       default:
@@ -325,6 +374,7 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
   }
 
   Future<void> _cancel() async {
+    ++_attempt;
     _timer?.cancel();
     final login = _login;
     _code.clear();
@@ -332,9 +382,13 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
       _flow = _Flow.none;
       _codeError = null;
     });
+    await _cancelJob(_channel!, login);
+  }
+
+  Future<void> _cancelJob(AgentChannel channel, Future<AgentBackendAuthView>? login) async {
     try {
       final id = (await login)?.loginId;
-      if (id != null) await _channel!.cancelBackendLogin(_id, id);
+      if (id != null) await channel.cancelBackendLogin(_id, id);
     } on DshException {
       // It had already ended.
     }
@@ -461,8 +515,14 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
     _openBrowser();
   }
 
-  void _openBrowser() =>
-      unawaited(launchUrl(Uri.parse(_job!.url!), mode: LaunchMode.externalApplication).catchError((_) => false));
+  void _openBrowser() {
+    final job = _job;
+    if (!_running || job == null) return;
+    if (_loginPage(job) case final page?) _launchLoginPage(page);
+  }
+
+  void _launchLoginPage(Uri page) =>
+      unawaited(launchUrl(page, mode: LaunchMode.externalApplication).catchError((_) => false));
 
   /// Back from the browser: what was just copied there, when it is the code
   /// (or agy's callback URL), goes in the field. Never submitted, never read
@@ -489,7 +549,8 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
   Future<void> _submit() async {
     final code = _code.text.trim();
     final loginId = _job?.loginId;
-    if (code.isEmpty || loginId == null || _submitting) return;
+    final attempt = _attempt;
+    if (code.isEmpty || loginId == null || _submitting || !_isCurrent(attempt)) return;
     _timer?.cancel();
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
@@ -498,11 +559,11 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
     });
     try {
       final job = await _channel!.submitBackendLoginCode(_id, loginId, code);
-      if (!mounted) return;
+      if (!_isCurrent(attempt)) return;
       setState(() => _submitting = false);
       _apply(job);
     } on DshRemoteException catch (error) {
-      if (!mounted) return;
+      if (!_isCurrent(attempt)) return;
       setState(() => _submitting = false);
       if (error.code == 'agent-backends/bad-request') {
         setState(() => _codeError = context.l10n.agentSignInGoogleCodeInvalid);
@@ -512,7 +573,7 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
       }
     } on DshException catch (error) {
       // The link dropped: the login may have taken the code, which the next poll tells.
-      if (!mounted) return;
+      if (!_isCurrent(attempt)) return;
       setState(() {
         _submitting = false;
         _codeError = error.message;
@@ -591,7 +652,10 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
             ),
           ],
         ),
-        if (widget.choose) Center(child: TextButton(onPressed: _choose, child: Text(l10n.agentBackendUseAnyway))),
+        if (widget.choose)
+          Center(
+            child: TextButton(onPressed: _choose, child: Text(l10n.agentBackendUseAnyway)),
+          ),
       ];
     }
     // agy and Claude Code read a pasted code: the App brings it back from the
