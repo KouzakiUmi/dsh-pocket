@@ -64,6 +64,13 @@ jobs:
       - name: Test Pocket update and whole APK fallback
         working-directory: app
         run: |
+          # These controller tests don't compare font metrics. Use the bundled
+          # variable Noto font for the suite's three test font aliases.
+          export DSH_TEST_FONT_DIR="$RUNNER_TEMP/pocket-update-test-fonts"
+          mkdir -p "$DSH_TEST_FONT_DIR"
+          for weight in Light Regular Bold; do
+            cp assets/fonts/NotoSansSC-VF.ttf "$DSH_TEST_FONT_DIR/NotoSansCJK-$weight.ttc"
+          done
           flutter test --no-pub --dart-define=DSH_ROOT_RELEASE=true test/update/public_apk_release_test.dart
           flutter test --no-pub test/update/update_delta_test.dart
       - name: Archive exact upstream plugin pins for this APK
