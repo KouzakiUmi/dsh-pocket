@@ -74,7 +74,7 @@ import 'model_channels_page.dart';
       tone: StatusTone.ok,
     );
   }
-  return switch (auth ?? backend.auth) {
+  return switch (auth ?? _knownAccountAuth(backend)) {
     'ok' => (text: l10n.agentSignInAccount, tone: StatusTone.ok),
     'missing' => (text: l10n.agentSignInMissing, tone: StatusTone.warn),
     _ => (
@@ -87,12 +87,18 @@ import 'model_channels_page.dart';
 /// Claude, Codex and agy (a Gemini key) can run on an API key instead of their account.
 bool agentTakesKeys(String backend) => backend == 'claude' || backend == 'codex' || backend == 'acp:agy';
 
+String? _knownAccountAuth(AgentBackendInfo backend) {
+  if (backend.id == 'acp:agy' && (backend.oauth == 'ok' || backend.oauth == 'missing')) return backend.oauth;
+  return backend.auth;
+}
+
 /// An optional shortcut, never a requirement: an ACP account may already be
 /// signed in even when the Host cannot verify it.
 bool offerAgentSignIn(AgentBackendInfo backend) =>
     backend.installed &&
     backend.apiKey == null &&
-    backend.auth != 'ok' &&
+    backend.activeChannel == null &&
+    _knownAccountAuth(backend) != 'ok' &&
     (agentTakesKeys(backend.id) || agentSignsInPerService(backend.id) || terminalAgentSetup.containsKey(backend.id));
 
 /// Where [backend]'s API keys come from, under the rows that lead to them.

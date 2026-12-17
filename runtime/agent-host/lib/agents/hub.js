@@ -171,7 +171,7 @@ export class AgentHub {
   #installing = new Map();
   #stopInstall = new AbortController();
   #login = new AgentLogin({ onComplete: id => {
-    if (id === 'acp:agy') this.#agyOauthStatus = undefined;
+    if (id === 'acp:agy') this.#clearAgyOauth();
     this.#invalidateDetection(id);
     this.#catalogs.delete(id);
   }, bundledClaude: () => bundledClaude(this.#dataRoot) });
@@ -184,6 +184,8 @@ export class AgentHub {
   #backendMap;
   #specs = new Map();
   #agyOauthStatus;
+  #agyOauthCheckedAt = 0;
+  #agyOauthInFlight;
   #mcpServers;
   #mcpKeys = new Map(); // hub key -> the MCP key its reopened sessions keep
   #channels;
@@ -386,9 +388,15 @@ export class AgentHub {
       const install = detection?.installed === false && installationOf(backend.id, module);
       const apiKey = API_KEY_BACKENDS.has(backend.id) ? activeApiKey(this.#dataDir(backend.id), backend.id) : undefined;
       const activeChannel = activeChannelSummary(join(this.#dataRoot, 'model-channels.json'), id => this.#dataDir(id), backend.id);
+      const agy = backend.id === 'acp:agy';
+      if (agy && selected && detection?.installed) {
+        // Detection finds the ACP binary; only the CLI can tell whether its
+        // official account is signed in. Share the same probe as the detail.
+        await this.#readAgyOauth(refresh).catch(() => {});
+      }
       const oauth = detectOAuth(backend.id, {
         dataDir: this.#dataDir(backend.id),
-        cachedStatus: backend.id === 'acp:agy' ? this.#agyOauthStatus : undefined,
+        cachedStatus: agy ? this.#agyOauthStatus : undefined,
       }).status;
       return {
         id: backend.id,
@@ -396,6 +404,7 @@ export class AgentHub {
         kind: kindOf(backend.id),
         ...(backend.id.startsWith('acp:custom-') ? { custom: true } : {}),
         ...(detection ?? { unknown: true }),
+        ...(agy && detection?.installed && !apiKey && !activeChannel && oauth !== 'unknown' ? { auth: oauth } : {}),
         // Claude's in-session login needs a browser callback on the host and pi's a terminal,
         // which the App cannot give: it signs them in on the host (login.js).
         ...(backend.id === 'claude' || backend.id === 'acp:pi' ? { loginInSession: false } : {}),
@@ -1490,15 +1499,43 @@ export class AgentHub {
     return {};
   }
 
+  #clearAgyOauth() {
+    this.#agyOauthStatus = undefined;
+    this.#agyOauthCheckedAt = 0;
+    this.#agyOauthInFlight = undefined;
+  }
+
+  async #readAgyOauth(refresh) {
+    if (this.#agyOauthInFlight) return this.#agyOauthInFlight;
+    if (!refresh && Date.now() - this.#agyOauthCheckedAt < DETECT_TTL_MS) return;
+    const request = this.#login.auth('acp:agy', 'status');
+    this.#agyOauthInFlight = request;
+    try {
+      const result = await request;
+      if (this.#agyOauthInFlight === request) {
+        const auth = result?.auth;
+        this.#agyOauthStatus = auth === 'ok' || auth === 'missing' ? auth : undefined;
+      }
+      return result;
+    } catch (error) {
+      if (this.#agyOauthInFlight === request) this.#agyOauthStatus = undefined;
+      throw error;
+    } finally {
+      if (this.#agyOauthInFlight === request) {
+        this.#agyOauthCheckedAt = Date.now();
+        this.#agyOauthInFlight = undefined;
+      }
+    }
+  }
+
   /** Signs a backend's CLI in on this host, before any session (login.js). */
   async authBackend(backend, action, loginId, force = false, code = undefined, provider = undefined, type = undefined) {
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
-    const result = await this.#login.auth(backend, action, loginId, force, code, provider, type);
-    if (backend === 'acp:agy' && action === 'status' && loginId === undefined
-      && (result?.auth === 'ok' || result?.auth === 'missing')) {
-      this.#agyOauthStatus = result.auth;
+    if (backend === 'acp:agy') {
+      if (action === 'status' && loginId === undefined) return this.#readAgyOauth(true);
+      if (action === 'login') this.#clearAgyOauth();
     }
-    return result;
+    return this.#login.auth(backend, action, loginId, force, code, provider, type);
   }
 
   async close(key, { park = false } = {}) {
