@@ -122,5 +122,11 @@
   "agentLoginOnHost": "{name} inicia sesión en el host: ejecuta este comando en una terminal allí.",
   "agentLoginBusy": "Hay otro inicio de sesión en curso",
   "agentLoginExpired": "El código caducó. Inténtalo de nuevo.",
-  "agentLoginFailed": "No se pudo completar el inicio de sesión"
+  "agentLoginFailed": "No se pudo completar el inicio de sesión",
+  "agentUninstallTitle": "Desinstalar agente",
+  "agentUninstallBody": "Solo se elimina el programa gestionado por Pocket. Se conservan las credenciales, los ajustes y el historial. No se puede eliminar mientras esté en uso.",
+  "agentUninstallDone": "Agente desinstalado",
+  "agentUninstallBusy": "Cierra las sesiones del agente o espera a que termine el inicio de sesión o la instalación.",
+  "agentUninstallFailed": "No se pudo desinstalar el agente. Actualiza e inténtalo de nuevo.",
+  "agentUninstallUnmanaged": "Pocket no puede verificar que gestione el programa. Desinstálalo donde lo instalaste."
 }

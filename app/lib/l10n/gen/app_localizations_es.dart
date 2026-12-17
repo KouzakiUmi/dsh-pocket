@@ -2459,6 +2459,27 @@ class L10nEs extends L10n {
   String get agentLoginFailed => 'No se pudo completar el inicio de sesión';
 
   @override
+  String get agentUninstallTitle => 'Desinstalar agente';
+
+  @override
+  String get agentUninstallBody =>
+      'Solo se elimina el programa gestionado por Pocket. Se conservan las credenciales, los ajustes y el historial. No se puede eliminar mientras esté en uso.';
+
+  @override
+  String get agentUninstallDone => 'Agente desinstalado';
+
+  @override
+  String get agentUninstallBusy =>
+      'Cierra las sesiones del agente o espera a que termine el inicio de sesión o la instalación.';
+
+  @override
+  String get agentUninstallFailed => 'No se pudo desinstalar el agente. Actualiza e inténtalo de nuevo.';
+
+  @override
+  String get agentUninstallUnmanaged =>
+      'Pocket no puede verificar que gestione el programa. Desinstálalo donde lo instalaste.';
+
+  @override
   String get channelOfficial => 'Acceso oficial';
 
   @override

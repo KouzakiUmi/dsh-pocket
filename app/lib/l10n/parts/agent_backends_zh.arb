@@ -229,5 +229,11 @@
   },
   "agentLoginBusy": "另一个登录还没结束",
   "agentLoginExpired": "登录码过期了，再试一次吧",
-  "agentLoginFailed": "这次没能登录"
+  "agentLoginFailed": "这次没能登录",
+  "agentUninstallTitle": "卸载 Agent",
+  "agentUninstallBody": "仅移除 Pocket 管理的程序，保留账号凭据、设置与会话记录。正在使用时不会卸载。",
+  "agentUninstallDone": "Agent 已卸载",
+  "agentUninstallBusy": "请先关闭此 Agent 的会话，或等待登录、安装完成。",
+  "agentUninstallFailed": "无法卸载 Agent，请刷新后再试。",
+  "agentUninstallUnmanaged": "Pocket 无法确认此程序由它管理，请在安装处卸载。"
 }

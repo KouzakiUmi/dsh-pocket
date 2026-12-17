@@ -1,0 +1,85 @@
+import 'dart:async';
+
+import 'package:dsh_app/state/agent_backend_state.dart';
+import 'package:dsh_app/state/agent_settings_state.dart';
+import 'package:dsh_app/state/connection_state.dart';
+import 'package:dsh_app/state/model_channels_state.dart';
+import 'package:dsh_app/ui/remote/agent_settings_page.dart';
+import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../chat/support/harness.dart';
+
+void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets('a partially installed agent can be uninstalled only after confirmation', (tester) async {
+    usePhoneView(tester);
+    final host = _Host();
+    final client = DshClient.withCarrier(host);
+    addTearDown(client.close);
+    final connection = HostConnection(client: client, isLocal: true);
+    await tester.pumpWidget(testApp(
+      const AgentSettingsPage(backendId: 'codex'),
+      overrides: [
+        activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(connection)),
+        agentBackendsProvider.overrideWith((ref) async {
+          ref.watch(agentBackendsRefreshProvider);
+          return AgentBackendsSnapshot.fromJson({
+            'backends': [
+              {'id': 'codex', 'label': 'Codex', 'installed': false, 'canUninstall': !host.removed},
+            ],
+          });
+        }),
+        agentApiKeysProvider.overrideWith((ref, id) async => null),
+        modelChannelsProvider.overrideWith((ref) async => null),
+      ],
+    ));
+    await pumpFrames(tester);
+    final button = find.byKey(const ValueKey('agent-settings-uninstall'));
+    expect(button, findsOneWidget);
+    await tester.tap(button);
+    await pumpFrames(tester);
+    expect(host.requests, isEmpty);
+    await tester.tap(find.text('取消'));
+    await pumpFrames(tester);
+    expect(host.requests, isEmpty);
+    await tester.tap(button);
+    await pumpFrames(tester);
+    await tester.tap(find.widgetWithText(FilledButton, '卸载 Agent'));
+    await pumpFrames(tester);
+    expect(host.requests.single, containsPair('backend', 'codex'));
+    expect(host.requests.single, containsPair('confirm', true));
+    expect(button, findsNothing, reason: 'refresh shows the remaining install option only');
+  });
+}
+
+class _Host extends DshCarrier {
+  final requests = <Map<String, Object?>>[];
+  bool removed = false;
+
+  @override
+  String get kind => 'test';
+
+  @override
+  DshTracer? get tracer => null;
+
+  @override
+  Future<RpcResult> call(String endpoint, Map<String, Object?> args, {Duration? timeout}) async {
+    final request = args['request'] as Map<String, Object?>?;
+    if (request?['op'] == 'uninstall') {
+      requests.add(request!);
+      removed = true;
+    }
+    return const RpcOk({'ok': true, 'result': <String, Object?>{}});
+  }
+
+  @override
+  Future<DshMuxLink> openLink(MuxOptions options) => Completer<DshMuxLink>().future;
+
+  @override
+  Future<void> close() async {}
+}

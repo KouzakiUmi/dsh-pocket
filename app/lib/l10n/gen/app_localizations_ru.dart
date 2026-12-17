@@ -2514,6 +2514,26 @@ class L10nRu extends L10n {
   String get agentLoginFailed => 'Не удалось выполнить вход';
 
   @override
+  String get agentUninstallTitle => 'Удалить агента';
+
+  @override
+  String get agentUninstallBody =>
+      'Будет удалена только программа, которой управляет Pocket. Данные входа, настройки и история сохранятся. Используемого агента удалить нельзя.';
+
+  @override
+  String get agentUninstallDone => 'Агент удалён';
+
+  @override
+  String get agentUninstallBusy => 'Закройте сеансы агента или дождитесь окончания входа или установки.';
+
+  @override
+  String get agentUninstallFailed => 'Не удалось удалить агента. Обновите данные и попробуйте снова.';
+
+  @override
+  String get agentUninstallUnmanaged =>
+      'Pocket не может подтвердить, что управляет программой. Удалите её там, где она была установлена.';
+
+  @override
   String get channelOfficial => 'Официальный вход';
 
   @override

@@ -2345,6 +2345,24 @@ class L10nZh extends L10n {
   String get agentLoginFailed => '这次没能登录';
 
   @override
+  String get agentUninstallTitle => '卸载 Agent';
+
+  @override
+  String get agentUninstallBody => '仅移除 Pocket 管理的程序，保留账号凭据、设置与会话记录。正在使用时不会卸载。';
+
+  @override
+  String get agentUninstallDone => 'Agent 已卸载';
+
+  @override
+  String get agentUninstallBusy => '请先关闭此 Agent 的会话，或等待登录、安装完成。';
+
+  @override
+  String get agentUninstallFailed => '无法卸载 Agent，请刷新后再试。';
+
+  @override
+  String get agentUninstallUnmanaged => 'Pocket 无法确认此程序由它管理，请在安装处卸载。';
+
+  @override
   String get channelOfficial => '官方登录';
 
   @override

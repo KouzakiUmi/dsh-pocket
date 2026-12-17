@@ -280,6 +280,11 @@ export function createAgentCommands(hub, {
       const backend = str(message.backend, 128) ?? '';
       return hub.install(backend, progress => push({ op: 'install-progress', backend, requestId: message.id, ...progress }));
     },
+    async uninstall(message) {
+      const backend = str(message.backend, 128);
+      if (!backend || message.confirm !== true) throw bad('backend and uninstall confirmation are required');
+      return hub.uninstall(backend);
+    },
     async auth(message) {
       // With a backend: sign that CLI in on the host. With a key: a live session's own sign-in.
       if (message.backend !== undefined) {

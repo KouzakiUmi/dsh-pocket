@@ -4,7 +4,7 @@
 // way its official install.sh does, in Node because a phone has no curl. No
 // login, session or input here.
 import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
+import { chmodSync, copyFileSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -12,6 +12,7 @@ import { pipeline } from 'node:stream/promises';
 import { installClaudeSdk } from './claude-sdk.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
 import { installPackages, runManager } from './package-install.js';
+import { managedAgyFingerprint } from './agent-uninstall.js';
 
 const CODEX_VERSION = '0.177.4';
 const PI_VERSION = '1.10.0';
@@ -66,7 +67,7 @@ async function download(url, signal) {
 }
 
 /** Fetch the manifest, check the payload's SHA-512, take `antigravity` out of a .tar.gz, rename it into place. */
-async function installAgy({ signal, onProgress }) {
+async function installAgy(dataRoot, { signal, onProgress }) {
   const tail = [];
   const line = text => {
     tail.push(text);
@@ -112,6 +113,24 @@ async function installAgy({ signal, onProgress }) {
     } finally {
       rmSync(staged, { force: true });
     }
+    // A receipt belongs to the installed file, not merely its name. An
+    // older or externally replaced Antigravity is never guessed to be ours.
+    if (agyRelease.dir === '/usr/local/bin') {
+      try {
+        const fingerprint = managedAgyFingerprint();
+        if (fingerprint) {
+          mkdirSync(dataRoot, { recursive: true });
+          const record = join(dataRoot, 'pocket-managed-agy.json');
+          const stagedRecord = join(dataRoot, `.pocket-managed-agy-${process.pid}`);
+          try {
+            writeFileSync(stagedRecord, JSON.stringify(fingerprint), { flag: 'wx', mode: 0o600 });
+            renameSync(stagedRecord, record);
+          } finally {
+            rmSync(stagedRecord, { force: true });
+          }
+        }
+      } catch { /* A failed receipt means the executable remains unmanaged. */ }
+    }
     line(`Installed agy ${version}.`);
     return { code: 0, tail };
   } catch (error) {
@@ -129,7 +148,7 @@ export async function installAgent(id, module, dataRoot, { signal, onProgress, v
   const manager = spec.kind === 'agy-release' ? 'agy' : 'npm';
   try {
     const result = spec.kind === 'agy-release'
-      ? await installAgy({ signal, onProgress })
+      ? await installAgy(dataRoot, { signal, onProgress })
       : await installPackages(spec.packages, { global: true, signal, onProgress });
     let ok = result.code === 0 && !signal?.aborted;
     if (ok) {

@@ -2345,6 +2345,24 @@ class L10nJa extends L10n {
   String get agentLoginFailed => 'ログインできませんでした';
 
   @override
+  String get agentUninstallTitle => 'エージェントをアンインストール';
+
+  @override
+  String get agentUninstallBody => 'Pocket が管理するプログラムのみを削除します。認証情報、設定、会話履歴は保持されます。使用中は削除できません。';
+
+  @override
+  String get agentUninstallDone => 'エージェントをアンインストールしました';
+
+  @override
+  String get agentUninstallBusy => 'セッションを閉じるか、ログインやインストールが完了するまで待ってください。';
+
+  @override
+  String get agentUninstallFailed => 'アンインストールできませんでした。更新して再試行してください。';
+
+  @override
+  String get agentUninstallUnmanaged => 'Pocket で管理されていることを確認できません。インストール元から削除してください。';
+
+  @override
   String get channelOfficial => '公式ログイン';
 
   @override
