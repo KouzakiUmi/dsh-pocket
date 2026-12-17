@@ -29,6 +29,8 @@ if (args[0] === 'config') {
   return;
 }
 if (args[0] === 'root') { console.log(path.join(root, 'global', 'node_modules')); return; }
+const native = '@openai/codex-' + process.env.FIXTURE_PLATFORM + '-' + process.env.FIXTURE_ARCH;
+const nativeSpec = native + '@npm:@openai/codex@0.177.4-' + process.env.FIXTURE_PLATFORM + '-' + process.env.FIXTURE_ARCH;
 const packages = args.filter(arg => ['@openai/codex@', '@earendil-works/pi-coding-agent@', 'pi-acp@'].some(prefix => arg.startsWith(prefix)));
 const id = packages.some(p => p.startsWith('@openai/')) ? 'codex' : 'pi';
 if (process.env.STUBBORN) {
@@ -39,6 +41,17 @@ if (process.env.STUBBORN) {
   return;
 }
 console.log('package:' + id);
+if (id === 'codex' && args.includes(nativeSpec)) {
+  if (process.env.NATIVE_NETWORK_ERROR && !args.includes('--registry=https://registry.npmmirror.com/')) {
+    console.error('npm error code ETIMEDOUT');
+    console.error('npm error native artifact request timed out');
+    process.exitCode = 1;
+    return;
+  }
+  const dir = path.join(root, 'global', 'node_modules', native);
+  fs.mkdirSync(dir, {recursive:true});
+  fs.writeFileSync(path.join(dir, 'package.json'), '{}');
+}
 if (process.env.EXTRA_OUTPUT) console.log(process.env.EXTRA_OUTPUT);
 for (const spec of packages) {
   const split = spec.lastIndexOf('@');
@@ -91,7 +104,9 @@ async function fixture(body, options = {}) {
             return new Promise(resolve => { releaseOld = resolve; enteredOld(); });
           }
           const name = id.startsWith('acp:') ? id === 'acp:pi' ? 'pi-acp' : 'agy' : id;
-          return {installed:fs.existsSync(name === 'agy' ? join(agyDir,'agy') : command(name)), ...(id === 'codex' ? {version:'0.177.4'} : {})};
+          const nativeInstalled = id !== 'codex' || !process.env.REQUIRE_NATIVE || fs.existsSync(join(
+            root, 'global', 'node_modules', '@openai/codex-' + process.platform + '-' + process.arch, 'package.json'));
+          return {installed:nativeInstalled && fs.existsSync(name === 'agy' ? join(agyDir,'agy') : command(name)), ...(id === 'codex' ? {version:'0.177.4'} : {})};
         },
         async open() {throw new Error('installation must not open a session');},
       });
@@ -109,7 +124,8 @@ async function fixture(body, options = {}) {
       timeout: 20_000,
       env: {
         ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PATH')),
-        PATH: bin, FIXTURE_ROOT: root,
+        PATH: bin, FIXTURE_ROOT: root, FIXTURE_PLATFORM: process.platform, FIXTURE_ARCH: process.arch,
+        NATIVE_NETWORK_ERROR: options.nativeNetworkError ? '1' : '', REQUIRE_NATIVE: options.requireNative ? '1' : '',
         SKIP_PACKAGE: options.skipPackage ?? '', SKIP_COMMAND: options.skipCommand ?? '',
         STUBBORN: options.stubborn ? '1' : '', OLD_DETECT: options.oldDetect ? '1' : '',
         EXTRA_OUTPUT: options.output ?? '',
@@ -126,6 +142,27 @@ test('missing Codex and Pi advertise their fixed installation versions', async (
   assert.equal(rows.find(row => row.id === 'codex').install.version, '0.177.4');
   assert.equal(rows.find(row => row.id === 'acp:pi').install.version, '1.10.0');
 });
+
+const officialCodexTarget = ['linux', 'darwin', 'win32'].includes(process.platform) && ['x64', 'arm64'].includes(process.arch);
+for (const bridge of [false, true]) {
+  test(`Codex requires the native npm artifact and retries its download (${bridge ? 'bridge' : 'agent host'})`,
+    { skip: !officialCodexTarget }, async () => {
+      const result = await fixture(`
+        const stages=[];
+        const result=await hub.install('codex', event=>stages.push(event.stage));
+        console.log(JSON.stringify({result,stages,rows:await hub.list()}));
+      `, { bridge, nativeNetworkError: true, requireNative: true });
+      assert.equal(result.result.ok, true, JSON.stringify(result.result));
+      assert.equal(result.rows.find(row => row.id === 'codex').installed, true);
+      const artifact = `@openai/codex-${process.platform}-${process.arch}@npm:@openai/codex@0.177.4-${process.platform}-${process.arch}`;
+      const calls = result.calls.filter(call => call.args[0] === 'install');
+      assert.equal(calls.length, 2);
+      assert.ok(calls.every(call => call.args.includes(artifact)));
+      assert.ok(calls[1].args.includes('--registry=https://registry.npmmirror.com/'));
+      assert.ok(result.stages.includes('retrying'));
+      assert.equal(result.stages.at(-1), 'complete');
+    });
+}
 
 test('per-backend installs coalesce requests and isolate progress while refreshing detection', async () => {
   const result = await fixture(`

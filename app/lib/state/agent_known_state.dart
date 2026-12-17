@@ -65,11 +65,13 @@ List<AgentEngineOption> resolveAgentEngineOptions({
   required List<KnownAgent> known,
   required String dshLabel,
   required bool hasNativeDsh,
+  Set<String> disabled = const {},
 }) {
   if (known.isEmpty) return const [];
   KnownAgent? acpDsh;
   final others = <KnownAgent>[];
   for (final agent in known) {
+    if (disabled.contains(agent.id)) continue;
     if (agent.id == acpDshBackendId) {
       acpDsh ??= agent;
     } else {

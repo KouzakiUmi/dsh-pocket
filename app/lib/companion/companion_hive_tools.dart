@@ -24,6 +24,7 @@ class CompanionHiveTools {
     required this.known,
     required this.folder,
     required this._isCurrent,
+    this.disabledFor,
   }) : _source = source['id']! as String,
        _asked = source['role'] == 'user';
 
@@ -37,6 +38,7 @@ class CompanionHiveTools {
 
   /// Where work on a device starts when nobody says.
   final String? Function(HiveSource device) folder;
+  final Future<Set<String>> Function(HiveSource device)? disabledFor;
   final bool Function() _isCurrent;
   final String _source;
 
@@ -263,10 +265,24 @@ class CompanionHiveTools {
   Future<CompanionAgentToolResult> _open(HiveModel model, Map<String, Object?> input) async {
     final job = _text(input, 'job');
     if (job == null) return _failed('job_missing', '要他们做什么？');
-    final able = [
+    final reachable = [
       for (final device in model.devices)
         if (device.watch != null && device.view.agents.isNotEmpty) device,
     ];
+    final disabled = <HiveSource, Set<String>>{};
+    if (disabledFor case final read?) {
+      try {
+        await Future.wait(reachable.map((device) async {
+          disabled[device] = await read(device);
+        }));
+      } catch (_) {
+        return _failed('agent_settings_unavailable', '暂时读不到 Agent 的启用状态，没有发起任务。');
+      }
+    }
+    if (!_isCurrent()) return _failed('turn_not_current', '这一轮已经结束，没有做。');
+    Iterable<({String id, String label})> enabled(HiveSource device) =>
+        device.view.agents.where((agent) => disabled[device]?.contains(agent.id) != true);
+    final able = reachable.where((device) => enabled(device).isNotEmpty).toList();
     if (able.isEmpty) return _failed('no_agents', '现在没有连着能一起做事的 Agent。让对方先连上电脑，或在手机上装一个。');
     final wanted = _text(input, 'device');
     final home = wanted == null ? able.last : able.where((each) => _isDevice(each, wanted)).firstOrNull;
@@ -284,20 +300,20 @@ class CompanionHiveTools {
       // On the device the job is for, else wherever it is.
       final member = [home, ...able]
           .where((each) => where.isEmpty || _isDevice(each, where.last))
-          .expand((device) => device.view.agents.map((agent) => (device: device, id: agent.id, label: agent.label)))
+          .expand((device) => enabled(device).map((agent) => (device: device, id: agent.id, label: agent.label)))
           .where((each) => _same(who, each.id, each.id, each.label))
           .firstOrNull;
-      if (member == null) return _failed('no_such_agent', '没有连着 $name。${_whoIsWhere(able)}');
+      if (member == null) return _failed('no_such_agent', '没有连着 $name。${_whoIsWhere(able, enabled)}');
       picked.add(member);
     }
     if (picked.isEmpty) {
       picked.addAll([
-        for (final (:id, :label) in home.view.agents)
+        for (final (:id, :label) in enabled(home))
           if (helpers?.contains(id) ?? true) (device: home, id: id, label: label),
       ]);
     }
     if (picked.isEmpty) {
-      return _failed('helpers_not_here', '对方平时找的 Agent 不在 ${home.name} 上，问问要找谁。${_whoIsWhere(able)}');
+      return _failed('helpers_not_here', '对方平时找的 Agent 不在 ${home.name} 上，问问要找谁。${_whoIsWhere(able, enabled)}');
     }
     final title = _text(input, 'title') ?? headlineOf(job);
     final (:room, :device, :cwd) = await _openRoom(picked.toList(), job: job, title: title, cwd: _text(input, 'folder'));
@@ -338,8 +354,11 @@ class CompanionHiveTools {
     return (room: room, device: device, cwd: at);
   }
 
-  static String _whoIsWhere(List<HiveSource> devices) => devices
-      .map((each) => '${each.name}上有 ${each.view.agents.map((agent) => hiveAgentName(agent.id, agent.label)).join('、')}。')
+  static String _whoIsWhere(
+    List<HiveSource> devices,
+    Iterable<({String id, String label})> Function(HiveSource) enabled,
+  ) => devices
+      .map((each) => '${each.name}上有 ${enabled(each).map((agent) => hiveAgentName(agent.id, agent.label)).join('、')}。')
       .join();
 
   static bool _isDevice(HiveSource device, String wanted) {

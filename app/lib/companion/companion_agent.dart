@@ -18,7 +18,7 @@ import '../l10n/l10n.dart';
 import '../notify/chat_alerts.dart' show companionHostKey;
 import '../state/chat_state.dart';
 import '../state/connection_state.dart';
-import '../state/agent_backend_state.dart' show agentNewChatCwdProvider;
+import '../state/agent_backend_state.dart' show agentNewChatCwdProvider, hostDisabledAgentBackendsProvider;
 import '../state/agent_known_state.dart' show knownAgentsProvider;
 import '../state/android_features.dart';
 import '../state/hosts_state.dart';

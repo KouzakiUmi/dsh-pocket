@@ -71,10 +71,16 @@ void main() {
     testDevice(testPc, '书房电脑', ['claude', 'codex'], watch: watch, rooms: [room], sessions: sessions),
   ];
 
-  CompanionHiveTools tools(TestCompanion her, {String role = 'user', List<String>? helpers}) => CompanionHiveTools(
+  CompanionHiveTools tools(
+    TestCompanion her, {
+    String role = 'user',
+    List<String>? helpers,
+    Future<Set<String>> Function(HiveSource)? disabledFor,
+  }) => CompanionHiveTools(
     hive: her.hive,
     source: {'id': 'line-1', 'role': role},
     helpers: helpers,
+    disabledFor: disabledFor,
     known: const [KnownAgent(id: 'claude', label: 'Claude Code'), KnownAgent(id: 'acp:x', label: 'X', signInMissing: true)],
     folder: (device) => device.phone ? '/phone' : '/work/app',
     isCurrent: () => true,
@@ -267,6 +273,18 @@ void main() {
       expect(start.name, 'hive_start');
       expect(start.description, contains('会叫上 Codex。'));
       expect(tools(her).bindings[1].definition.description, allOf(contains('Claude'), isNot(contains('X'))));
+    });
+
+    test('a disabled Agent is excluded from both automatic and named new dispatch', () async {
+      final her = await TestCompanion.open();
+      her.devices(devices());
+      final tool = tools(her, disabledFor: (device) async => device.host == testPc ? {'codex'} : {});
+      final (opened, _) = await call(tool, 'hive_start', {'job': '查一下'});
+      expect(opened, containsPair('agents', ['Claude']));
+      final (missing, result) = await call(tool, 'hive_start', {'job': '查一下', 'agents': ['Codex']});
+      expect(result.isError, isTrue);
+      expect(missing['message'], contains('书房电脑上有 Claude。'));
+      expect(watch.asked, hasLength(1));
     });
 
     test('carry the person\'s answer, and only theirs', () async {

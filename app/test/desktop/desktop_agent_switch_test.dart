@@ -185,6 +185,39 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('Agent settings can disable and restore an installed backend in the desktop picker', (tester) async {
+    final container = await _pumpDesktop(
+      tester,
+      extra: [agentApiKeysProvider.overrideWith((ref, id) async => null)],
+    );
+    final pill = find.byKey(const ValueKey('desktop-agent-pill-codex'), skipOffstage: false);
+    final enabled = find.byKey(const ValueKey('agent-settings-enabled'));
+    expect(pill, findsOneWidget);
+    await tester.tap(pill);
+    await _settle(tester);
+    expect(container.read(agentBackendChoiceProvider), 'codex');
+
+    container.read(desktopSectionProvider.notifier).show(DesktopSection.agents);
+    await _settle(tester);
+    final page = find.byType(AgentsPage);
+    await tester.tap(find.descendant(of: page, matching: find.text('Codex')));
+    await _settle(tester);
+    expect(tester.widget<Switch>(enabled).value, isTrue);
+    await tester.tap(enabled);
+    await _settle(tester);
+    expect(tester.widget<Switch>(enabled).value, isFalse);
+    expect(container.read(agentBackendChoiceProvider), isNull);
+    expect(pill, findsNothing);
+
+    await tester.tap(enabled);
+    await _settle(tester);
+    expect(tester.widget<Switch>(enabled).value, isTrue);
+    Navigator.of(tester.element(find.byType(AgentSettingsPage))).pop();
+    await _settle(tester);
+    expect(pill, findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('desktop sidebar populates from agentBackendsProvider on startup without visiting AgentsPage', (
     tester,
   ) async {

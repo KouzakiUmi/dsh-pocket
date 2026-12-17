@@ -105,6 +105,7 @@ class AgentsPage extends ConsumerWidget {
 
     final choice = ref.watch(agentBackendChoiceProvider);
     final installs = ref.watch(agentInstallsProvider);
+    final disabled = ref.watch(disabledAgentBackendsProvider).value ?? const <String>{};
     final hasNativeDsh = hostHasNativeDsh(connectionHasDsh: connection.hasDsh);
     final acpDshInstalled = backends.any((b) => b.id == acpDshBackendId && b.installed);
     final showNativeDsh = hasNativeDsh || !acpDshInstalled;
@@ -127,7 +128,7 @@ class AgentsPage extends ConsumerWidget {
       for (final b in visibleBackends)
         if (!main.contains(b)) b,
     ];
-    final ready = main.where((b) => agentBackendStatus(l10n, b).$1 == StatusTone.ok).length;
+    final ready = main.where((b) => !disabled.contains(b.id) && agentBackendStatus(l10n, b).$1 == StatusTone.ok).length;
     void push(Route<void> route) => unawaited(Navigator.of(context).push(route));
     Future<void> useEngine(String? backendId) async {
       final navigator = Navigator.of(context);
@@ -147,8 +148,11 @@ class AgentsPage extends ConsumerWidget {
       final signIn = agentSignInSummary(l10n, backend);
       final install = !backend.installed && backend.installVersion != null && !agentDetectionTimedOut(backend);
       final login = offerAgentSignIn(backend);
-      final canQuickUse = !installing && backend.installed && choice != backend.id && tone == StatusTone.ok;
-      final about = installing
+      final off = disabled.contains(backend.id);
+      final canQuickUse = !off && !installing && backend.installed && choice != backend.id && tone == StatusTone.ok;
+      final about = off
+          ? l10n.agentMcpDisabled
+          : installing
           ? (progress.isEmpty ? state : progress)
           : !backend.installed
           ? state
@@ -167,7 +171,7 @@ class AgentsPage extends ConsumerWidget {
         leading: AgentMark(id: backend.id, label: backend.label),
         title: backend.label,
         subtitle: about,
-        badge: choice == backend.id ? inUseBadge() : null,
+        badge: choice == backend.id && !off ? inUseBadge() : null,
         trailing: installing
             ? const AgentRowSpinner()
             : install

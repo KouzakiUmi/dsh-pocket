@@ -31,6 +31,14 @@ jobs:
           flutter-version: '3.47.7'
           channel: stable
           cache: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+      - name: Test the local bridge and Agent installer
+        run: |
+          node --test runtime/tests/bridge-session-companion-skip.test.mjs \
+            runtime/tests/bridge-http-errors.test.mjs runtime/tests/bridge-agent-remote.test.mjs \
+            runtime/tests/agent-host-install.test.mjs
       - name: Prepare Android tools
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'

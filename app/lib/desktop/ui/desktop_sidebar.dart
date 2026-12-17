@@ -428,6 +428,7 @@ class DesktopAgentSwitcher extends ConsumerWidget {
       known: effectiveKnown,
       dshLabel: l10n.agentBackendDsh,
       hasNativeDsh: hasNativeDsh,
+      disabled: ref.watch(disabledAgentBackendsProvider).value ?? const {},
     );
     if (options.isEmpty) return const SizedBox.shrink();
 

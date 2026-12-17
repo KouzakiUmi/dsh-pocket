@@ -85,10 +85,11 @@ class _HandoffSheetState extends ConsumerState<_HandoffSheet> {
     final theme = Theme.of(context);
     final current = ref.watch(agentChatProvider.select((v) => v.backendId));
     final backends = ref.watch(agentBackendsProvider).value?.backends ?? const <AgentBackendInfo>[];
+    final disabled = ref.watch(disabledAgentBackendsProvider).value ?? const <String>{};
     final source = backends.where((b) => b.id == current).firstOrNull?.label ?? current;
     final targets = [
       for (final b in backends)
-        if (b.id != current && b.installed && !b.stale && b.installVersion == null) b,
+        if (!disabled.contains(b.id) && b.id != current && b.installed && !b.stale && b.installVersion == null) b,
     ];
     final hint = theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant);
     final target = _target;

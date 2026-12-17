@@ -8,7 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
-import '../../state/agent_backend_state.dart' show agentNewChatCwdProvider;
+import '../../state/agent_backend_state.dart' show agentNewChatCwdProvider, hostDisabledAgentBackendsProvider;
+import '../../state/agent_known_state.dart' show acpDshBackendId;
 import '../../state/hive_state.dart';
 import '../../state/hosts_state.dart' show activeHostProvider;
 import '../../state/settings_state.dart';
@@ -105,20 +106,28 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n, theme = Theme.of(context), scheme = theme.colorScheme;
-    final devices = [
-      for (final device in ref.watch(hiveSourcesProvider))
-        if (device.watch != null && device.view.agents.isNotEmpty) device,
-    ];
+    final roster = <HiveSource, List<_Pick>>{};
+    for (final device in ref.watch(hiveSourcesProvider)) {
+      if (device.watch == null || device.view.agents.isEmpty) continue;
+      // A mesh-only neighbour has no direct Pocket Host preference.
+      final availability = device.direct ? ref.watch(hostDisabledAgentBackendsProvider(device.host)) : null;
+      final allowed = [
+        for (final agent in device.view.agents)
+          if (agent.id == 'dsh' ||
+              agent.id == acpDshBackendId ||
+              (availability?.isLoading != true && availability?.value?.contains(agent.id) != true))
+            (device: device, agent: agent),
+      ];
+      if (allowed.isNotEmpty) roster[device] = allowed;
+    }
+    final devices = roster.keys.toList();
     final across = ref.watch(settingsProvider.select((settings) => settings.hiveAcross));
-    final all = [
-      for (final device in devices)
-        for (final agent in device.view.agents) (device: device, agent: agent),
-    ];
+    final all = roster.values.expand((agents) => agents).toList();
     bool same(_Pick a, _Pick b) => a.device.host == b.device.host && a.agent.id == b.agent.id;
     // Where most can join, unless the person says otherwise.
     final preferred = devices.isEmpty
         ? null
-        : devices.reduce((a, b) => b.view.agents.length >= a.view.agents.length ? b : a);
+        : devices.reduce((a, b) => roster[b]!.length >= roster[a]!.length ? b : a);
     final wanted = _picked ?? (preferred == null ? const <_Pick>[] : all.where((pick) => pick.device == preferred).take(3));
     final picked = [for (final pick in wanted) ?all.where((each) => same(each, pick)).firstOrNull];
     void toggle(_Pick pick) => setState(() {

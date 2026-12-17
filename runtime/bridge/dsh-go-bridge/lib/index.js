@@ -353,7 +353,9 @@ export function apply(ctx, config) {
   // Its sessions and DSH's talk to each other (agents/peers.js); agent hosts elsewhere reach DSH through ask.json.
   const ask = createDshAsk(() => ctx.get('sessionController'));
   ctx.effect(() => () => ask.close(), 'dsh-go-bridge: ask_dsh');
-  const agentHost = mountAgentHost(ctx, { skips: agent => isCompanion(agent) });
+  const isCompanion = agent => companionEnabled &&
+    ctx.get('agentPresets')?.presetForSession(agent.session) === FULL_PRESET;
+  const agentHost = mountAgentHost(ctx, { skips: isCompanion });
   const hostTerminals = mountHostTerminals(ctx);
   ctx.inject(['sessionController'], () => {
     void ask.publish().catch(error => ctx.logger?.warn?.(`ask_dsh discovery unavailable (${error?.code ?? 'failed'})`));
@@ -370,8 +372,7 @@ export function apply(ctx, config) {
     const phoneOwnership = mountCompanionPhoneOwnership(ctx);
     companionPrompt = createCompanionPromptContext({
       phoneOwnership,
-      isCurrent: agent => ctx.get('agents')?.get(agent.id) === agent &&
-        ctx.get('agentPresets')?.presetForSession(agent.session) === FULL_PRESET,
+      isCurrent: agent => ctx.get('agents')?.get(agent.id) === agent && isCompanion(agent),
       allowMemory: agent => companionRecall?.allowsQueryContext(agent) === true,
     });
     ctx.provide('dshGoCompanionContext', companionPrompt);
@@ -379,7 +380,6 @@ export function apply(ctx, config) {
     const companionScreenLines = createCompanionScreenLines({ ctx });
     ctx.provide('dshGoCompanionScreenLines', companionScreenLines);
     ctx.effect(() => () => companionScreenLines.dispose(), 'dsh-go-bridge: companion screen lines');
-    const isCompanion = agent => ctx.get('agentPresets')?.presetForSession(agent.session) === FULL_PRESET;
     ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
       if (isCompanion(agent)) companionPrompt.claim(agent, message, turn);
     });

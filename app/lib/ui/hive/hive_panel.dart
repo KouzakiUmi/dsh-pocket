@@ -56,6 +56,7 @@ Future<void> openHiveSession(
   final dsh = cell.agent == 'dsh';
   if (session == null) {
     await choice.select(dsh ? null : cell.agent);
+    if (!ref.context.mounted || (!dsh && ref.read(agentBackendChoiceProvider) != cell.agent)) return;
     if (dsh) {
       ref.read(currentSessionProvider.notifier).select(null);
     } else {
@@ -71,6 +72,7 @@ Future<void> openHiveSession(
     selectConversation(ref, id);
   } else {
     await choice.select(cell.agent);
+    if (!ref.context.mounted || ref.read(agentBackendChoiceProvider) != cell.agent) return;
     unawaited(
       ref
           .read(agentChatProvider.notifier)

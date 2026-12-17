@@ -18,6 +18,18 @@ const PI_VERSION = '1.10.0';
 const PI_ACP_VERSION = '0.0.36';
 const MB = 1 << 20;
 
+/** Make the official native artifact required, so npm cannot silently skip its failed download. */
+function codexPackages(platform = process.platform, arch = process.arch) {
+  const packages = [{ name: '@openai/codex', version: CODEX_VERSION }];
+  if (['linux', 'darwin', 'win32'].includes(platform) && ['x64', 'arm64'].includes(arch)) {
+    // Match OpenAI's published optionalDependencies alias. The wrapper resolves the
+    // globally installed sibling via Node's normal module lookup.
+    const target = `${platform}-${arch}`;
+    packages.push({ name: `@openai/codex-${target}`, version: `npm:@openai/codex@${CODEX_VERSION}-${target}` });
+  }
+  return packages;
+}
+
 /** install.sh's Linux platform names. Its musl probes, with the musl loader standing in for `ldd /bin/ls`. */
 function agyPlatform() {
   const arch = { x64: 'amd64', arm64: 'arm64' }[process.arch];
@@ -37,7 +49,7 @@ export const agyRelease = {
 /** What installing `id` puts on this host, when the bridge can install it. */
 export function installationOf(id, module) {
   if (id === 'claude') return { kind: 'claude-sdk', version: module.CLAUDE_SDK_VERSION };
-  if (id === 'codex') return { kind: 'npm-global', version: CODEX_VERSION, packages: [{ name: '@openai/codex', version: CODEX_VERSION }] };
+  if (id === 'codex') return { kind: 'npm-global', version: CODEX_VERSION, packages: codexPackages() };
   if (id === 'acp:pi') {
     return { kind: 'npm-global', version: PI_VERSION,
       packages: [{ name: '@earendil-works/pi-coding-agent', version: PI_VERSION }, { name: 'pi-acp', version: PI_ACP_VERSION }] };

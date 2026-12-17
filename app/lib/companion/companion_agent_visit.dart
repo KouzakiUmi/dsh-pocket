@@ -1061,6 +1061,9 @@ class _CompanionAgentVisit {
         hive: hive,
         source: source,
         helpers: ref.read(companionHiveHelpersProvider),
+        disabledFor: (device) => device.direct
+            ? ref.read(hostDisabledAgentBackendsProvider(device.host).future)
+            : Future.value(const <String>{}),
         known: ref.read(knownAgentsProvider),
         folder: (device) => device.host == ref.read(activeHostProvider)
             ? ref.read(agentNewChatCwdProvider)

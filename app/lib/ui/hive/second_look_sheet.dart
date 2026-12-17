@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/agent_backend_state.dart';
 import '../../state/agent_known_state.dart';
 import '../../state/hive_state.dart';
 import '../common/app_sheet.dart';
@@ -14,11 +15,16 @@ import 'hive_bits.dart';
 
 /// Agents that could look over what [self] did, on the Host the App works with.
 final secondLookProvider = Provider.autoDispose.family<List<({String id, String name})>, String>(
-  (ref, self) => [
-    if (self != 'dsh') (id: 'dsh', name: 'DSH'),
-    for (final agent in ref.watch(knownAgentsProvider))
-      if (!agent.signInMissing && agent.id != self) (id: agent.id, name: hiveAgentName(agent.id, agent.label)),
-  ],
+  (ref, self) {
+    final availability = ref.watch(disabledAgentBackendsProvider);
+    final disabled = availability.value ?? const <String>{};
+    return [
+      if (self != 'dsh') (id: 'dsh', name: 'DSH'),
+      for (final agent in ref.watch(knownAgentsProvider))
+        if (!availability.isLoading && !disabled.contains(agent.id) && !agent.signInMissing && agent.id != self)
+          (id: agent.id, name: hiveAgentName(agent.id, agent.label)),
+    ];
+  },
 );
 
 /// What to say in the chat with [self]; null when the person thought better of it.

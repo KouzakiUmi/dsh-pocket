@@ -30,6 +30,7 @@ import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agent_install_state.dart';
+import '../../state/agent_known_state.dart' show acpDshBackendId;
 import '../../state/agent_settings_state.dart';
 import '../../state/model_channels_state.dart';
 import '../../state/connection_state.dart';
@@ -154,6 +155,19 @@ class AgentSettingsPage extends ConsumerWidget {
     final keyHint = agentApiKeyHint(l10n, _id);
     final channels = ref.watch(modelChannelsProvider).value;
     final current = ref.watch(agentBackendChoiceProvider) == _id;
+    final availability = ref.watch(disabledAgentBackendsProvider);
+    final disabled = availability.value?.contains(_id) ?? false;
+    final canDisable = _id != acpDshBackendId && _id != 'dsh';
+
+    Future<void> setEnabled(bool enabled) async {
+      try {
+        await ref.read(disabledAgentBackendsProvider.notifier).setDisabled(_id, !enabled);
+      } catch (_) {
+        if (context.mounted) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(l10n.commonSaveFailedRetry)));
+        }
+      }
+    }
     final canInstall = _installable.contains(_id) || backend.installVersion != null;
     final timedOut = agentDetectionTimedOut(backend);
     const gap = SizedBox(height: 24);
@@ -176,7 +190,7 @@ class AgentSettingsPage extends ConsumerWidget {
             ),
           ],
         ),
-        trailing: !backend.installed
+        trailing: !backend.installed || disabled
             ? null
             : current
             ? BotTag(l10n.agentsInUse)
@@ -189,6 +203,21 @@ class AgentSettingsPage extends ConsumerWidget {
       slivers: [
         SliverList.list(
           children: [
+            if (canDisable)
+              ListPageCard(
+                children: [
+                  ListPageRow(
+                    icon: AppIcons.configure,
+                    title: l10n.engineFieldEnabled,
+                    chevron: false,
+                    trailing: Switch.adaptive(
+                      key: const ValueKey('agent-settings-enabled'),
+                      value: !disabled,
+                      onChanged: availability.isLoading ? null : setEnabled,
+                    ),
+                  ),
+                ],
+              ),
             if (!backend.installed) ...[
               // Nothing else applies until it is on the Host.
               if (canInstall && !timedOut)

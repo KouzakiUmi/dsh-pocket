@@ -22,32 +22,121 @@ import 'workspaces_state.dart';
 
 String get _lang => appL10n.localeName.startsWith('zh') ? 'zh' : 'en';
 
+/// Opt out of selecting an external backend on this Pocket installation and
+/// Host without uninstalling it, deleting its configuration, or stopping work
+/// already running on the Host. DSH itself remains the default engine.
+class DisabledAgentBackends extends AsyncNotifier<Set<String>> {
+  static String keyFor(HostRef host) => 'agent_disabled.${host.kind.name}.${host.id}';
+
+  @override
+  Future<Set<String>> build() async {
+    final host = ref.watch(activeHostProvider);
+    return _readDisabledAgentBackends(host);
+  }
+
+  Future<void> setDisabled(String backend, bool disabled) async {
+    // The ACP DSH wrapper may be the only DSH on a remote computer.
+    if (backend == acpDshBackendId || backend == 'dsh') return;
+    final host = ref.read(activeHostProvider);
+    final prefs = await SharedPreferences.getInstance();
+    if (!ref.mounted || ref.read(activeHostProvider) != host) return;
+    final key = keyFor(host);
+    final saved = (prefs.getStringList(key) ?? const <String>[]).toSet();
+    if (disabled ? !saved.add(backend) : !saved.remove(backend)) return;
+    if (!await prefs.setStringList(key, saved.toList()..sort())) {
+      throw StateError('Could not save Agent availability');
+    }
+    if (!ref.mounted || ref.read(activeHostProvider) != host) return;
+    state = AsyncData(Set.unmodifiable(prefs.getStringList(key) ?? const <String>[]));
+    if (disabled && ref.read(agentBackendChoiceProvider) == backend) {
+      final connection = ref.read(activeConnectionProvider).value;
+      String? fallback;
+      if (connection != null && !connection.hasDsh && connection.client.canReachAgentBackends) {
+        try {
+          // Verify the fallback on this connection, not another Host's cached list.
+          final snapshot = await connection.client.agentBackends(lang: _lang, only: const [acpDshBackendId]);
+          if (snapshot.backends.any((candidate) => candidate.id == acpDshBackendId && candidate.installed)) {
+            fallback = acpDshBackendId;
+          }
+        } catch (_) {
+          // No reachable ACP DSH fallback.
+        }
+      }
+      if (!ref.mounted ||
+          ref.read(activeHostProvider) != host ||
+          ref.read(activeConnectionProvider).value != connection ||
+          ref.read(agentBackendChoiceProvider) != backend ||
+          state.value?.contains(backend) != true) {
+        return;
+      }
+      await ref.read(agentBackendChoiceProvider.notifier).select(fallback);
+    }
+  }
+}
+
+final disabledAgentBackendsProvider = AsyncNotifierProvider<DisabledAgentBackends, Set<String>>(
+  DisabledAgentBackends.new,
+);
+
+/// A direct Host appearing in a multi-host picker. The active Host stays
+/// reactive; the other Hosts use their own saved preferences.
+final hostDisabledAgentBackendsProvider = FutureProvider.autoDispose.family<Set<String>, HostRef>((ref, host) {
+  final activeHost = ref.watch(activeHostProvider);
+  return host == activeHost
+      ? ref.watch(disabledAgentBackendsProvider.future)
+      : _readDisabledAgentBackends(host);
+});
+
+Future<Set<String>> _readDisabledAgentBackends(HostRef host) async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    return Set.unmodifiable(prefs.getStringList(DisabledAgentBackends.keyFor(host)) ?? const <String>[]);
+  } catch (_) {
+    return const {};
+  }
+}
+
 /// The agent engine the chat uses on the active Host: null is DSH itself,
 /// else an external backend id (`claude`, `codex`, `acp:agy`…). Kept per Host.
 class AgentBackendChoiceController extends Notifier<String?> {
   static String keyFor(HostRef host) => 'agent_backend.${host.kind.name}.${host.id}';
   String _key = '';
+  int _selection = 0;
 
   @override
   String? build() {
     final key = keyFor(ref.watch(activeHostProvider));
     _key = key;
-    unawaited(_load(key));
+    unawaited(_load(key, ++_selection));
     return null;
   }
 
-  Future<void> _load(String key) async {
+  Future<void> _load(String key, int selection) async {
     try {
       final stored = (await SharedPreferences.getInstance()).getString(key);
-      if (ref.mounted && _key == key && stored != null && stored.isNotEmpty) state = stored;
+      if (!ref.mounted || _key != key || stored == null || stored.isEmpty) return;
+      final disabled = await ref.read(disabledAgentBackendsProvider.future);
+      if (ref.mounted && _key == key && _selection == selection && !disabled.contains(stored)) {
+        state = stored;
+      }
     } catch (_) {}
   }
 
   Future<void> select(String? backendId) async {
+    final key = _key;
+    final selection = ++_selection;
+    if (backendId != null) {
+      final disabledState = ref.read(disabledAgentBackendsProvider);
+      final disabled = disabledState.isLoading
+          ? await ref.read(disabledAgentBackendsProvider.future)
+          : disabledState.value ?? const <String>{};
+      if (!ref.mounted || _key != key || _selection != selection || disabled.contains(backendId)) return;
+    }
     state = backendId;
     try {
       final prefs = await SharedPreferences.getInstance();
-      backendId == null ? await prefs.remove(_key) : await prefs.setString(_key, backendId);
+      if (!ref.mounted || _key != key || _selection != selection) return;
+      backendId == null ? await prefs.remove(key) : await prefs.setString(key, backendId);
     } catch (_) {}
   }
 }
@@ -75,12 +164,18 @@ final agentBackendsProvider = FutureProvider.autoDispose<AgentBackendsSnapshot?>
   final connection = ref.watch(activeConnectionProvider).value;
   final bump = ref.watch(agentBackendsRefreshProvider);
   if (connection == null || !connection.client.canReachAgentBackends) return null;
+  final disabledFuture = ref.watch(disabledAgentBackendsProvider.future);
   // Once per bump: every other read leaves the Host its detection cache
   // (detecting an ACP agent starts it).
   final refresher = ref.read(agentBackendsRefreshProvider.notifier);
   final refresh = bump != refresher._answered;
   try {
-    final snapshot = await connection.client.agentBackends(lang: _lang, refresh: refresh);
+    final disabled = await disabledFuture;
+    if (!ref.mounted) return null;
+    final snapshot = switch (disabled.isEmpty) {
+      true => await connection.client.agentBackends(lang: _lang, refresh: refresh),
+      false => await _detectEnabledAgentBackends(connection.client, disabled, refresh: refresh),
+    };
     if (refresh) refresher._answered = bump;
     // The places that only name the agents read them from the phone.
     if (ref.mounted) ref.read(knownAgentsProvider.notifier).keep(snapshot.backends);
@@ -91,10 +186,23 @@ final agentBackendsProvider = FutureProvider.autoDispose<AgentBackendsSnapshot?>
   }
 });
 
+/// Read cached metadata to get the full inventory without starting an agent,
+/// then probe only enabled ones. Older Hosts can ignore the `only` field.
+Future<AgentBackendsSnapshot> _detectEnabledAgentBackends(
+  DshClient client,
+  Set<String> disabled, {
+  required bool refresh,
+}) async {
+  final cached = await client.agentBackends(lang: _lang, only: const []);
+  final enabled = [for (final backend in cached.backends) if (!disabled.contains(backend.id)) backend.id];
+  return enabled.isEmpty ? cached : client.agentBackends(lang: _lang, refresh: refresh, only: enabled);
+}
+
 /// The external backend the chat shows, when one is chosen and the Host has it.
 final activeAgentBackendProvider = Provider<String?>((ref) {
   final choice = ref.watch(agentBackendChoiceProvider);
-  if (choice == null) return null;
+  final disabled = ref.watch(disabledAgentBackendsProvider);
+  if (choice == null || disabled.isLoading || disabled.value?.contains(choice) == true) return null;
   final connection = ref.watch(activeConnectionProvider).value;
   return connection?.client.canReachAgentBackends == true ? choice : null;
 });
@@ -1525,11 +1633,15 @@ final agentDraftProvider = NotifierProvider<AgentDraft, String?>(AgentDraft.new)
 /// Opens [backend] on a fresh chat with [text] in the composer; nothing is
 /// sent until the user sends it.
 Future<void> continueInAgent(WidgetRef ref, String backend, String text) async {
-  final name = AgentChatController._keyPref(ref.read(activeHostProvider), backend);
+  final host = ref.read(activeHostProvider);
+  final disabled = await ref.read(disabledAgentBackendsProvider.future);
+  if (!ref.context.mounted || ref.read(activeHostProvider) != host || disabled.contains(backend)) return;
+  final name = AgentChatController._keyPref(host, backend);
   AgentChatController._recalled[name] = null;
   try {
     (await SharedPreferences.getInstance()).remove(name);
   } catch (_) {}
+  if (!ref.context.mounted || ref.read(activeHostProvider) != host) return;
   ref.read(agentDraftProvider.notifier).put(text);
   await ref.read(agentBackendChoiceProvider.notifier).select(backend);
 }
