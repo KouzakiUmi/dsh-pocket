@@ -735,6 +735,16 @@ class RuntimeBridge {
     return map == null ? const LastKnownGood.none() : LastKnownGood.fromMap({...map, 'available': true});
   }
 
+  Future<Map<String, String>> bundledPluginUpdates() async {
+    try {
+      return await _methods.invokeMapMethod<String, String>('bundledPluginUpdates') ?? const {};
+    } on MissingPluginException {
+      return const {};
+    } on PlatformException {
+      return const {};
+    }
+  }
+
   /// Enabled third-party bundle names in `profiles/web/package.json`.
   Future<List<String>> thirdPartyPlugins() async {
     try {

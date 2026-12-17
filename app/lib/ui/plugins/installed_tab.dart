@@ -200,8 +200,11 @@ class BundleTile extends ConsumerWidget {
     final running = job?.isActive ?? false;
     // The official market's entry: a newer pinned version, or this one withdrawn.
     final listed = ref.watch(officialMarketProvider.select((c) => c.value?.byName[bundle.name]));
+    final pin = readOnly ? null : ref.watch(bundledPluginUpdatesProvider).value?[bundle.name];
     final update =
-        listed != null && marketInstallStatus(listed.plugin, [bundle]) == MarketInstallStatus.updateAvailable;
+        (listed != null && marketInstallStatus(listed.plugin, [bundle]) == MarketInstallStatus.updateAvailable) ||
+        (bundledUpdateCommand(bundle.name, bundle.version, pin) != null &&
+            !(listed?.listing?.blockedVersions.contains(pin) ?? false));
     final blocked = listed != null && marketBlockedInstall(listed, bundle);
     final error = blocked ? l10n.marketBlockedRow : bundleErrorText(bundle);
     final subtitle = running
@@ -250,7 +253,9 @@ class BundleTile extends ConsumerWidget {
     return Semantics(
       button: !readOnly,
       child: ListPageRow(
-        leading: ExcludeSemantics(child: PluginAvatar(name: bundle.name, title: title, icon: bundle.meta?.icon)),
+        leading: ExcludeSemantics(
+          child: PluginAvatar(name: bundle.name, title: title, icon: bundle.meta?.icon),
+        ),
         leadingWidth: 40,
         title: title,
         titleStyle: pluginRowTitle(context),

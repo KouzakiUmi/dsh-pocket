@@ -11,6 +11,7 @@ import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/state/terminal_state.dart';
 import 'package:dsh_app/state/workspaces_state.dart';
 import 'package:dsh_app/ui/chat/agent/agent_empty_state.dart';
+import 'package:dsh_app/ui/remote/agent_backend_section.dart';
 import 'package:dsh_app/ui/remote/agent_settings_page.dart';
 import 'package:dsh_app/ui/remote/agent_sign_in_page.dart';
 import 'package:dsh_app/ui/remote/agents_page.dart';
@@ -168,11 +169,64 @@ void main() {
     expect(find.byType(AgentCommandBox), findsNothing);
   });
 
-  testWidgets('a detection timeout is not an install command', (tester) async {
+  testWidgets('a detection timeout keeps re-check and the manual install command one expansion away', (tester) async {
     const id = 'acp:gemini';
+    const command = 'npm i -g @google/gemini-cli';
     await open(tester, const AgentSettingsPage(backendId: id), id, hint: 'detection timed out');
+    // Collapsed: still nothing executable, and the timeout copy replaces 「未安装」.
     expect(find.byType(AgentCommandBox), findsNothing);
-    expect(find.text('安装'), findsNothing);
+    expect(find.text('未安装'), findsNothing);
+    expect(find.textContaining('检测超时 · '), findsOneWidget);
+    expect(find.text('重新检测'), findsOneWidget);
+    await tester.ensureVisible(find.text('手动安装'));
+    await tester.tap(find.text('手动安装'));
+    await pumpFrames(tester);
+    await checkCommand(tester, command);
+    // Back on the page, running it in the terminal has re-checked detection.
+    Navigator.of(tester.element(find.byType(TerminalPage))).pop();
+    await pumpFrames(tester);
+    expect(refreshes, 1);
+    expect(find.text('登录'), findsOneWidget);
+  });
+
+  testWidgets('a timed-out custom agent offers re-check but never a command', (tester) async {
+    const id = 'acp:custom-demo';
+    await open(tester, const AgentSettingsPage(backendId: id), id, hint: 'detection timed out');
+    expect(find.text('重新检测'), findsOneWidget);
+    expect(find.text('手动安装'), findsNothing);
+    expect(find.byType(AgentCommandBox), findsNothing);
+    expect(find.textContaining('npm'), findsNothing);
+  });
+
+  testWidgets('a timed-out host-sheet row opens settings instead of re-checking', (tester) async {
+    const id = 'acp:qwen';
+    await open(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showModalBottomSheet<void>(
+              context: context,
+              builder: (_) => const SingleChildScrollView(child: AgentBackendSection()),
+            ),
+            child: const Text('Open sheet'),
+          ),
+        ),
+      ),
+      id,
+      hint: 'detection timed out',
+    );
+    await tester.tap(find.text('Open sheet'));
+    await pumpFrames(tester);
+    expect(find.text('检测超时'), findsOneWidget);
+    await tester.tap(find.text('Example'));
+    await pumpFrames(tester);
+    expect(refreshes, 0);
+    expect(find.byType(AgentSettingsPage), findsOneWidget);
+    expect(find.text('重新检测'), findsOneWidget);
+    await tester.tap(find.text('重新检测'));
+    await pumpFrames(tester);
+    expect(refreshes, 1);
   });
 
   for (final state in ['running', 'exited']) {

@@ -217,6 +217,47 @@ internal object PocketPlugins {
             ".plugin-manager/run.json").any { File(web, it).existsNoFollow() }
     }
 
+    /** A pnpm profile must be upgraded by pnpm, not by swapping its files underneath
+     * the lockfile. Offer only exact, intact direct pins, independently of siblings. */
+    fun pnpmUpdates(rootfs: File, history: File? = null, open: () -> InputStream): Map<String, String> {
+        val web = profile(rootfs) ?: return emptyMap()
+        val modules = File(web, "node_modules")
+        val pkg = File(web, "package.json")
+        if (!modules.directory() || !pkg.regular() || pkg.length() > 1048576 ||
+            !File(web, "pnpm-lock.yaml").regular() || Files.isSymbolicLink(File(web, ".plugin-manager").toPath()) ||
+            listOf(".plugin-manager/run.json", ".pocket-plugin-backup", "package.json.lock", "yarn.lock",
+                "package-lock.json", "npm-shrinkwrap.json").any { File(web, it).existsNoFollow() }) return emptyMap()
+        val target = readZipManifest(open)?.first ?: return emptyMap()
+        val marker = File(web, MARKER)
+        val old = if (!marker.existsNoFollow()) target.legacy else {
+            if (!marker.regular() || marker.length() > 65536) return emptyMap()
+            parseManifest(marker.readText())?.packages ?: return emptyMap()
+        }
+        val profile = Json.parseStrict(pkg.readBytes().decodeToString(throwOnInvalidSequence = true), 32) as? Map<*, *>
+        val deps = profile?.get("dependencies") as? Map<*, *> ?: return emptyMap()
+        // Once pnpm applies an offered pin, the original seed marker stays unchanged.
+        // Keep previously offered APK hashes outside the guest so later APKs can
+        // recognise that exact installation, even after skipping several releases.
+        val known = if (history != null && history.regular() && history.length() <= 65536) {
+            runCatching { history.readLines().takeLast(300) }.getOrDefault(emptyList())
+        } else emptyList()
+        val offered = mutableListOf<String>()
+        return buildMap {
+            for (name in direct) {
+                val installed = deps[name] as? String ?: continue
+                val next = target.packages.getValue(name)
+                if (!VERSION.matches(installed) || !newer(next.version, installed)) continue
+                val hash = fingerprint(File(modules, name)) ?: continue
+                if (Pin(installed, hash) != old.getValue(name) && "$name $installed $hash" !in known) continue
+                put(name, next.version)
+                offered += "$name ${next.version} ${next.sha256}"
+            }
+            if (history != null && offered.any { it !in known }) runCatching {
+                SafeMode.writeAtomic(history, (known + offered).distinct().takeLast(300).joinToString("\n", postfix = "\n"))
+            }
+        }
+    }
+
     /**
      * Applies a bundled plugin update to an existing web profile. Conservative all-or-nothing:
      * any user-modified, missing, unknown or downgraded package skips the whole update and the
@@ -253,16 +294,19 @@ internal object PocketPlugins {
             LastKnownGood.withLock(pkgFile, busyConfig, pid) {
                 if (profile(rootfs) != web || userManaged(web) || !pkgFile.regular() || pkgFile.length() > 1048576)
                     return@withLock skip
-                val previous = marker()
+                var previous = marker()
                 if (installedMarker.existsNoFollow() && previous == null) return@withLock skip
-                val old = previous?.packages ?: zipManifest.legacy
                 val pkgText = pkgFile.readBytes().decodeToString(throwOnInvalidSequence = true)
                 val pkg = Json.parseStrict(pkgText, 32) as? Map<*, *> ?: return@withLock skip
                 val deps = pkg["dependencies"] as? Map<*, *> ?: return@withLock skip
                 if ("playwright-core" in deps || direct.any { it !in deps }) return@withLock skip
                 val modules = File(web, "node_modules")
-                if (backup.existsNoFollow() && !recover(backup, modules, old, zipManifest.packages, deps))
-                    return@withLock skip
+                if (backup.existsNoFollow()) {
+                    if (!recover(backup, modules, previous?.packages ?: zipManifest.legacy, deps)) return@withLock skip
+                    previous = marker()
+                    if (previous?.packages == zipManifest.packages) return@withLock Result(Outcome.ADOPTED, "recovered update")
+                }
+                val old = previous?.packages ?: zipManifest.legacy
                 val replace = mutableListOf<String>()
                 for ((name, next) in zipManifest.packages) {
                     val before = old.getValue(name)
@@ -325,38 +369,66 @@ internal object PocketPlugins {
         return text
     }
 
-    /** Resume a process interruption between the two renames. Only a proven old
-     * copy can fill a missing slot; never replace user content during recovery. */
+    /** Use the interrupted transaction's own target, not the APK now installed.
+     * A complete set commits; a partial swap rolls back before replanning. */
     private fun recover(
-        backup: File, modules: File, old: Map<String, Pin>, next: Map<String, Pin>, deps: Map<*, *>,
+        backup: File, modules: File, old: Map<String, Pin>, deps: Map<*, *>,
     ): Boolean {
         if (!backup.directory()) return false
         val proof = File(backup, MARKER)
-        if (!proof.regular() || proof.length() > 65536) return false
-        val interrupted = parseManifest(proof.readText()) ?: return false
         val names = backup.list()?.filterNot { it == MARKER } ?: return false
         if (names.any { it !in managed }) return false
-        // Restore missing slots first, even if the user installed a different
-        // APK after the interruption. Do not remove unrecognized backups.
-        for (name in names) {
+        val web = modules.parentFile!!
+        if (!proof.existsNoFollow() && names.isEmpty()) return backup.delete()
+        if (!proof.regular() || proof.length() > 65536) return false
+        val text = proof.readText()
+        val target = parseManifest(text)?.packages
+        // A truncated legacy proof with no moved packages cannot own a live slot.
+        if (target == null) {
+            if (names.isNotEmpty()) return false
+            return retireBackup(backup, preserve = true)
+        }
+        val committed = direct.all { deps[it] == target.getValue(it).version } && managed.all {
+            val dir = File(modules, it)
+            val pin = target.getValue(it)
+            fingerprint(dir) == pin.sha256 && internalVersion(dir) == pin.version
+        }
+        if (committed) {
+            if (target.any { (name, pin) -> pin != old.getValue(name) && !newer(pin.version, old.getValue(name).version) })
+                return false
+            val preserve = names.any { fingerprint(File(backup, it)) != old.getValue(it).sha256 }
+            SafeMode.writeAtomic(File(web, MARKER), text)
+            return retireBackup(backup, preserve)
+        }
+        // Do not erase the staged replacement until the original is back. A crash
+        // between renames leaves a missing slot which this loop also handles.
+        for (name in names.sortedBy { File(modules, it).existsNoFollow() }) {
             val saved = File(backup, name)
             val current = File(modules, name)
             val before = old.getValue(name)
-            if (!current.existsNoFollow()) {
-                if (name in direct && deps[name] != before.version) return false
-                if (fingerprint(saved) != before.sha256) return false
+            if (name in direct && deps[name] != before.version) return false
+            if (fingerprint(saved) != before.sha256) return false
+            if (current.existsNoFollow()) {
+                val after = target.getValue(name)
+                if (!newer(after.version, before.version) || fingerprint(current) != after.sha256) return false
+                val discarded = Files.createTempDirectory(web.toPath(), ".pocket-rollback-")
+                Files.move(current.toPath(), discarded.resolve(name))
+                Files.move(saved.toPath(), current.toPath())
+                discarded.toFile().deleteRecursively()
+            } else {
                 Files.move(saved.toPath(), current.toPath())
             }
         }
-        if (interrupted.packages != next) return false
-        for (name in names) {
-            val saved = File(backup, name)
-            if (!saved.existsNoFollow()) continue
-            if (fingerprint(saved) != old.getValue(name).sha256 ||
-                fingerprint(File(modules, name)) != next.getValue(name).sha256) return false
-            if (!saved.deleteRecursively()) return false
-        }
         return proof.delete() && backup.delete()
+    }
+
+    // Detach the journal atomically before potentially slow recursive cleanup.
+    // Unknown leftovers from an older interrupted cleanup are never destroyed.
+    private fun retireBackup(backup: File, preserve: Boolean): Boolean {
+        val retired = Files.createTempDirectory(backup.parentFile!!.toPath(), ".pocket-retired-")
+        Files.move(backup.toPath(), retired.resolve("backup"))
+        if (!preserve) retired.toFile().deleteRecursively()
+        return true
     }
 
     /**
@@ -409,11 +481,12 @@ internal object PocketPlugins {
             if (userManaged(web) || !pkgFile.regular() || pkgFile.readText() != pkgText ||
                 needed.any { fingerprint(File(modules, it)) != old.getValue(it).sha256 })
                 return Result(Outcome.SKIPPED, "profile changed while staging")
-            Files.createDirectory(backup.toPath())
+            val journal = Files.createDirectory(stage.resolve("journal"))
+            Files.newOutputStream(journal.resolve(MARKER), CREATE_NEW).use { it.write(zipMarkerBytes) }
+            Files.move(journal, backup.toPath())
             val proof = File(backup, MARKER)
             val moved = mutableListOf<String>()
             try {
-                Files.newOutputStream(proof.toPath(), CREATE_NEW).use { it.write(zipMarkerBytes) }
                 for (name in needed) {
                     val current = modules.toPath().resolve(name)
                     Files.move(current, backup.toPath().resolve(name))
@@ -436,15 +509,11 @@ internal object PocketPlugins {
                 }
                 throw e
             }
-            // Pins and package trees now agree. Publish the new marker last; if
-            // interrupted before it lands the next launch adopts the verified set.
-            for (name in moved) {
-                val saved = File(backup, name)
-                if (fingerprint(saved) == old.getValue(name).sha256) saved.deleteRecursively()
-            }
-            if (moved.any { File(backup, it).existsNoFollow() } || !proof.delete() || !backup.delete())
-                return Result(Outcome.FAILED, "preserved plugin backups")
+            // Never recursively delete an active journal. A crash before this
+            // rename leaves the complete proof and all rollback copies intact.
+            val preserve = moved.any { fingerprint(File(backup, it)) != old.getValue(it).sha256 }
             SafeMode.writeAtomic(File(web, MARKER), zipMarkerBytes.toString(Charsets.UTF_8))
+            retireBackup(backup, preserve)
             return Result(Outcome.UPDATED, "updated ${moved.joinToString(", ")}")
         } finally {
             stage.toFile().deleteRecursively()

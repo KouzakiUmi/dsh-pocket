@@ -274,6 +274,98 @@ class PocketPluginsTest {
         assertFalse(backup.exists())
     }
 
+    @Test fun incompleteProofWithNoSwapDoesNotBlockLaterUpdates() {
+        for (truncated in listOf(false, true)) {
+            val root = temp.newFolder()
+            val web = webDir(root)
+            writeInstalled(web, release("1.0.0").third, directPins("1.0.0"))
+            val backup = File(web, ".pocket-plugin-backup").apply { mkdir() }
+            if (truncated) File(backup, ".pocket-managed.json").writeText("{")
+            val zip = release("2.0.0").first
+            assertEquals(PocketPlugins.Outcome.UPDATED, upgrade(root, zip).outcome)
+            assertFalse(backup.exists())
+            assertEquals(PocketPlugins.Outcome.CURRENT, upgrade(root, zip).outcome)
+        }
+    }
+
+    @Test fun anotherApkCanRecoverPartialSwapButNeverReplaceUserEdits() {
+        for (edited in listOf(false, true)) {
+            val root = temp.newFolder()
+            val web = webDir(root)
+            writeInstalled(web, release("1.0.0").third, directPins("1.0.0"))
+            val backup = File(web, ".pocket-plugin-backup").apply { mkdir() }
+            val (_, proof, files) = release("2.0.0")
+            File(backup, ".pocket-managed.json").writeBytes(proof)
+            val name = "dsh-subusage"
+            Files.move(File(web, "node_modules/$name").toPath(), File(backup, name).toPath())
+            writeInstalled(web, files.filterKeys { it == name }, directPins("1.0.0"))
+            val file = File(web, "node_modules/$name/index.js")
+            if (edited) file.writeText("user")
+            val result = upgrade(root, release("3.0.0").first)
+            if (edited) {
+                assertEquals(PocketPlugins.Outcome.SKIPPED, result.outcome)
+                assertEquals("user", file.readText())
+                assertTrue(File(backup, name).exists())
+            } else {
+                assertEquals(PocketPlugins.Outcome.UPDATED, result.outcome)
+                assertTrue(file.readText().contains("3.0.0"))
+                assertTrue(File(web, "package.json").readText().contains("3.0.0"))
+                assertFalse(backup.exists())
+            }
+        }
+    }
+
+    @Test fun interruptedCleanupPreservesUnknownBackupAndFinishesCommit() {
+        val root = temp.newFolder()
+        val web = webDir(root)
+        val (zip, proof, files) = release("2.0.0")
+        writeInstalled(web, files, directPins("2.0.0"))
+        val backup = File(web, ".pocket-plugin-backup").apply { mkdir() }
+        File(backup, ".pocket-managed.json").writeBytes(proof)
+        File(backup, "dsh-subusage").mkdir()
+        File(backup, "dsh-subusage/partial").writeText("keep")
+        assertEquals(PocketPlugins.Outcome.ADOPTED, upgrade(root, zip).outcome)
+        assertFalse(backup.exists())
+        assertEquals("keep", web.walkTopDown().single { it.name == "partial" }.readText())
+        assertEquals(PocketPlugins.Outcome.UPDATED, upgrade(root, release("3.0.0").first).outcome)
+    }
+
+    @Test fun pnpmOffersOnlyUnchangedPinsWithoutModifyingTheLockOrSiblings() {
+        val root = temp.newFolder()
+        val web = webDir(root)
+        writeInstalled(web, release("1.0.0").third, directPins("1.0.0") + ("other" to "4.0.0"))
+        val zip = release("2.0.0").first
+        fun updates() = PocketPlugins.pnpmUpdates(root) { zip.inputStream() }
+        assertTrue(updates().isEmpty())
+        val lock = File(web, "pnpm-lock.yaml").apply { writeText("lockfileVersion: '9.0'") }
+        File(web, "node_modules/.pnpm").mkdir()
+        File(web, "node_modules/dsh-subusage/index.js").writeText("local edit")
+        val pkg = File(web, "package.json")
+        val before = pkg.readText()
+        assertEquals(directPins("2.0.0") - "dsh-subusage", updates())
+        assertEquals(before, pkg.readText())
+        assertEquals("lockfileVersion: '9.0'", lock.readText())
+        File(web, ".plugin-manager").mkdir()
+        File(web, ".plugin-manager/run.json").writeText("{}")
+        assertTrue(updates().isEmpty())
+    }
+
+    @Test fun pnpmRecognizesAnEarlierOfferedPinButNotItsEditedCopy() {
+        val root = temp.newFolder()
+        val history = File(temp.newFolder(), "pins")
+        val web = webDir(root)
+        val seed = release("1.0.0")
+        writeInstalled(web, seed.third, directPins("1.0.0"), seed.second)
+        File(web, "pnpm-lock.yaml").writeText("lockfileVersion: '9.0'")
+        fun updates(v: String) = PocketPlugins.pnpmUpdates(root, history) { release(v).first.inputStream() }
+        assertEquals(directPins("2.0.0"), updates("2.0.0"))
+        writeInstalled(web, release("2.0.0").third, directPins("2.0.0"))
+        assertTrue(updates("2.0.0").isEmpty())
+        assertEquals(directPins("3.0.0"), updates("3.0.0"))
+        File(web, "node_modules/dsh-prompt-zh/index.js").appendText("edit")
+        assertEquals(directPins("3.0.0") - "dsh-prompt-zh", updates("3.0.0"))
+    }
+
     @Test fun incompleteArchiveCannotPublishAnyReplacement() {
         val root = temp.newFolder()
         val web = webDir(root)

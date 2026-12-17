@@ -3358,6 +3358,16 @@ class L10nEn extends L10n {
   String get agentCheckAgain => 'Check again';
 
   @override
+  String get agentDetectionTimeoutHint =>
+      'Detection timed out. The agent may already be installed. Check again before installing it manually.';
+
+  @override
+  String get agentManualSetup => 'Install manually';
+
+  @override
+  String get agentManualSetupHint => 'Only if it is not installed';
+
+  @override
   String get agentAuthUnverified => 'Check your sign-in status in the terminal';
 
   @override
@@ -20798,6 +20808,13 @@ class L10nEn extends L10n {
 
   @override
   String get pluginsOperationHostChanged => 'Host changed — nothing was done';
+
+  @override
+  String get pluginsPocketUpdate => 'Update to bundled version';
+
+  @override
+  String get pluginsPocketUpdateHelp =>
+      'This profile uses pnpm. Review the command and press Enter to update this plugin and its lockfile online without uninstalling first. After success, let tasks finish before restarting the local engine.';
 
   @override
   String get pluginsReloadLocal => 'Restart engine to reload';

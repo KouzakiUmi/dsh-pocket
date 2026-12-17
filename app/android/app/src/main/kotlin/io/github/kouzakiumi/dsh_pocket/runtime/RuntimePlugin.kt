@@ -240,6 +240,7 @@ class RuntimePlugin :
             "restoreLastKnownGood" -> ensureController().restoreLastKnownGood { plan, error ->
                 if (error == null) result.success(plan) else result.error(runtimeErrorCode(error, "restore_failed"), error.message, null)
             }
+            "bundledPluginUpdates" -> ensureController().bundledPluginUpdates { result.success(it) }
             "thirdPartyPlugins" -> ensureController().thirdPartyPlugins { result.success(it) }
             "disableThirdPartyPlugins" -> ensureController().disableThirdPartyPlugins { disabled, error ->
                 if (error == null) result.success(disabled) else result.error(runtimeErrorCode(error, "disable_plugins_failed"), error.message, null)

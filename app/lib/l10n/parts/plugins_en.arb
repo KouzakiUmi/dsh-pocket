@@ -1,5 +1,7 @@
 {
   "pluginsOperationHostChanged": "Host changed — nothing was done",
+  "pluginsPocketUpdate": "Update to bundled version",
+  "pluginsPocketUpdateHelp": "This profile uses pnpm. Review the command and press Enter to update this plugin and its lockfile online without uninstalling first. After success, let tasks finish before restarting the local engine.",
   "pluginsReloadLocal": "Restart engine to reload",
   "pluginsReloadInterrupts": "Interrupts running tasks",
   "pluginsReloadConfirm": "Reload “{name}”?",

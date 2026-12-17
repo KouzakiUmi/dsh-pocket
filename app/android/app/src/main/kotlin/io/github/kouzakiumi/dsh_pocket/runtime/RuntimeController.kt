@@ -1292,6 +1292,18 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         }
     }
 
+    fun bundledPluginUpdates(onDone: (Map<String, String>) -> Unit) {
+        worker.execute {
+            val updates = if (!io.github.kouzakiumi.dsh_pocket.BuildConfig.ROOT_RELEASE || currentModeSafe() ||
+                safShare.state.runtimeBlocked) emptyMap() else runCatching {
+                PocketPlugins.pnpmUpdates(installer.rootfs, File(app.filesDir, "pocket-plugin-pins")) {
+                    app.assets.open(PocketPlugins.ASSET)
+                }
+            }.getOrDefault(emptyMap())
+            main.post { onDone(updates) }
+        }
+    }
+
     /** Currently enabled third-party bundles in profile `web` (read-only preview). */
     fun thirdPartyPlugins(onDone: (List<String>) -> Unit) {
         worker.execute {

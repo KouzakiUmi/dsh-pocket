@@ -503,6 +503,32 @@ final pluginListViewProvider = Provider.autoDispose<ReadListView<CachedPlugins>>
   );
 });
 
+/// The APK is the source of the target version, never the market or a user hint.
+final bundledPluginUpdatesProvider = FutureProvider.autoDispose<Map<String, String>>((ref) async {
+  final host = ref.watch(pluginHostProvider);
+  if (host == null || !host.isLocal || !host.canInstall || ref.watch(operatingSystemProvider) != 'android') {
+    return const {};
+  }
+  final inventory = ref.watch(installedPluginsProvider);
+  if (inventory.isLoading || inventory.hasError || inventory.value == null) return const {};
+  return ref.watch(runtimeBridgeProvider).bundledPluginUpdates();
+});
+
+String? bundledUpdateCommand(String name, String? installed, String? target) {
+  const names = {'dsh-prompt-zh', 'dsh-subusage', 'dsh-unified-router'};
+  final stable = RegExp(r'^(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}$');
+  if (!names.contains(name) ||
+      installed == null ||
+      target == null ||
+      !stable.hasMatch(installed) ||
+      !stable.hasMatch(target) ||
+      compareSemver(target, installed) <= 0) {
+    return null;
+  }
+  return '${pluginInstallCommand('$name@$target')} --save-exact --ignore-scripts '
+      '--ignore-workspace-root-check --registry=https://registry.npmjs.org/';
+}
+
 /// Install state of a market entry against the installed list.
 enum MarketInstallStatus { notInstalled, installed, updateAvailable }
 

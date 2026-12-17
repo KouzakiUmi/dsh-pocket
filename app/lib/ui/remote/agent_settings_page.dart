@@ -212,13 +212,33 @@ class AgentSettingsPage extends ConsumerWidget {
                 else if (backend.hint?.trim() case final hint? when hint.isNotEmpty)
                   FeatureNote(hint),
               ],
+              if (timedOut) ...[
+                // A timeout says nothing about whether it is installed: check
+                // again first. The bundled presets' install command stays one
+                // expansion away, for when it truly is missing — and only ever
+                // the preset's own fixed command, never custom-agent prose.
+                FeatureNote(l10n.agentDetectionTimeoutHint),
+                if (terminalAgentSetup[_id] case final setup?)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                    child: ExpansionTile(
+                      tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+                      childrenPadding: const EdgeInsets.fromLTRB(0, 4, 0, 8),
+                      title: Text(l10n.agentManualSetup, style: Theme.of(context).textTheme.bodyMedium),
+                      subtitle: Text(l10n.agentManualSetupHint),
+                      children: [AgentCommandBox(command: setup.install)],
+                    ),
+                  ),
+              ],
               if (!timedOut) FeatureNote(l10n.agentsAfterInstall),
               if (timedOut || !canInstall)
                 Center(
                   child: TextButton.icon(
                     icon: const Icon(AppIcons.refresh, size: 18),
                     label: Text(snapshot.isLoading ? l10n.agentBackendDetecting : l10n.agentCheckAgain),
-                    onPressed: snapshot.isLoading ? null : () => ref.read(agentBackendsRefreshProvider.notifier).refresh(),
+                    onPressed: snapshot.isLoading
+                        ? null
+                        : () => ref.read(agentBackendsRefreshProvider.notifier).refresh(),
                   ),
                 ),
             ] else ...[

@@ -3254,6 +3254,15 @@ class L10nZh extends L10n {
   String get agentCheckAgain => '重新检测';
 
   @override
+  String get agentDetectionTimeoutHint => '检测超时不代表没有安装。请先重新检测，确认没有安装后再手动安装。';
+
+  @override
+  String get agentManualSetup => '手动安装';
+
+  @override
+  String get agentManualSetupHint => '仅适用于尚未安装的情况';
+
+  @override
   String get agentAuthUnverified => '请在终端确认登录状态';
 
   @override
@@ -19828,6 +19837,12 @@ class L10nZh extends L10n {
 
   @override
   String get pluginsOperationHostChanged => '主机已切换，未执行';
+
+  @override
+  String get pluginsPocketUpdate => '更新至随包版本';
+
+  @override
+  String get pluginsPocketUpdateHelp => '此配置由 pnpm 管理。核对命令后按回车，联网更新这个插件并同步依赖锁，不先卸载。成功后请等任务结束再重启本机引擎。';
 
   @override
   String get pluginsReloadLocal => '重启内核以重载';

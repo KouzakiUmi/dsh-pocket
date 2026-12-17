@@ -39,7 +39,12 @@ class AgentBackendSection extends ConsumerWidget {
     // other ACP agents only once installed, the rest fold under 「更多」.
     final shown = [
       for (final b in backends)
-        if (!b.acp || b.id == 'acp:agy' || b.installed || b.id == choice) b,
+        if (!b.acp ||
+            b.id == 'acp:agy' ||
+            b.installed ||
+            b.id == choice ||
+            (agentDetectionTimedOut(b) && terminalAgentSetup.containsKey(b.id)))
+          b,
     ];
     final installs = ref.watch(agentInstallsProvider);
 
@@ -154,7 +159,9 @@ class AgentBackendSection extends ConsumerWidget {
   }
 
   Future<void> _tap(BuildContext context, WidgetRef ref, AgentBackendInfo backend) async {
-    if (agentDetectionTimedOut(backend)) return ref.read(agentBackendsRefreshProvider.notifier).refresh();
+    // A timed-out probe decides nothing: its page offers 重新检测 and, for the
+    // bundled presets, the manual install instructions.
+    if (agentDetectionTimedOut(backend)) return _open(context, AgentSettingsPage.route(backend.id));
     if (backend.installVersion != null) return installAgentWithNotice(context, ref, backend);
     // How to get it, on its own page.
     if (!backend.installed) return _open(context, AgentSettingsPage.route(backend.id));

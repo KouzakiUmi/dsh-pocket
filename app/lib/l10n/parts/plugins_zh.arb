@@ -1,5 +1,7 @@
 {
   "pluginsOperationHostChanged": "主机已切换，未执行",
+  "pluginsPocketUpdate": "更新至随包版本",
+  "pluginsPocketUpdateHelp": "此配置由 pnpm 管理。核对命令后按回车，联网更新这个插件并同步依赖锁，不先卸载。成功后请等任务结束再重启本机引擎。",
   "pluginsReloadLocal": "重启内核以重载",
   "pluginsReloadInterrupts": "会中断正在运行的任务",
   "pluginsReloadConfirm": "重载「{name}」？",

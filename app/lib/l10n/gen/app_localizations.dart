@@ -6008,6 +6008,24 @@ abstract class L10n {
   /// **'重新检测'**
   String get agentCheckAgain;
 
+  /// No description provided for @agentDetectionTimeoutHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'检测超时不代表没有安装。请先重新检测，确认没有安装后再手动安装。'**
+  String get agentDetectionTimeoutHint;
+
+  /// No description provided for @agentManualSetup.
+  ///
+  /// In zh, this message translates to:
+  /// **'手动安装'**
+  String get agentManualSetup;
+
+  /// No description provided for @agentManualSetupHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'仅适用于尚未安装的情况'**
+  String get agentManualSetupHint;
+
   /// No description provided for @agentAuthUnverified.
   ///
   /// In zh, this message translates to:
@@ -36629,6 +36647,18 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'主机已切换，未执行'**
   String get pluginsOperationHostChanged;
+
+  /// No description provided for @pluginsPocketUpdate.
+  ///
+  /// In zh, this message translates to:
+  /// **'更新至随包版本'**
+  String get pluginsPocketUpdate;
+
+  /// No description provided for @pluginsPocketUpdateHelp.
+  ///
+  /// In zh, this message translates to:
+  /// **'此配置由 pnpm 管理。核对命令后按回车，联网更新这个插件并同步依赖锁，不先卸载。成功后请等任务结束再重启本机引擎。'**
+  String get pluginsPocketUpdateHelp;
 
   /// No description provided for @pluginsReloadLocal.
   ///

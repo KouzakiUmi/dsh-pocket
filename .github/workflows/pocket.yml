@@ -36,6 +36,7 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
           sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|;s|-all.zip|-bin.zip|' app/android/gradle/wrapper/gradle-wrapper.properties
           sed -i 's/^org.gradle.caching=true$/org.gradle.caching=false/' app/android/gradle.properties
+          printf '\norg.gradle.logging.stacktrace=all\n' >> app/android/gradle.properties
       - name: Test and build with an ephemeral key
         id: apk
         env:

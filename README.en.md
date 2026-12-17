@@ -16,7 +16,9 @@ In **Manage agents**, choose OpenCode, Gemini CLI or Qwen Code. Tap **Run in the
 
 PRoot is the default. Android 10 and later support optional tawcroot for normal non-Root launches. The Linux environment includes Git, GitHub CLI, C/C++, Python and Node.
 
-New web profiles include Unified Router, Subusage and Prompt ZH offline. After an APK upgrade, the next normal local engine start updates only the identifiable, unmodified bundled set. Settings and enablement are preserved. Removed, edited, manually upgraded or package-manager-controlled installations are left to the plugin manager. Recovery mode skips both installation and updates.
+New web profiles include Unified Router, Subusage and Prompt ZH offline. After an APK upgrade, the next normal local engine start updates the unmodified bundled set offline, preserving settings and enablement. Removed, edited or manually upgraded sets are not overwritten. Recovery mode skips both installation and updates.
+
+If installing other plugins put your local profile under pnpm management, open a plugin under **Plugins → Installed**. For a verified older bundled copy, choose **Update to bundled version** → **Run in the terminal**. Review the command and press Enter. DSH updates the exact version and lockfile online. Once complete, let tasks finish before restarting the local engine.
 
 To use KernelSU, keep Root launch off, export the guardian ZIP from Settings → Diagnostics → Developer options, install the module in KernelSU, reboot, grant DSH Pocket access and then enable Root launch. Exporting alone does not install the module. Save your work before installing an update.
 

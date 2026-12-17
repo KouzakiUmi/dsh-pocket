@@ -21,6 +21,7 @@ import '../common/list_page_row.dart';
 import '../common/sheet_navigator.dart';
 import '../engine_settings/engine_settings_page.dart';
 import '../share_code/plugin_share_sheet.dart';
+import '../terminal/terminal_open.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'config/plugin_config_entries.dart';
@@ -489,6 +490,11 @@ class BundleSheet extends ConsumerWidget {
         ? listed
         : null;
     final blocked = listed != null && marketBlockedInstall(listed, bundle);
+    final pin = ref.watch(bundledPluginUpdatesProvider).value?[name];
+    final command =
+        gone || !canSwitch || job?.isActive == true || (listed?.listing?.blockedVersions.contains(pin) ?? false)
+        ? null
+        : bundledUpdateCommand(name, bundle.version, pin);
     // The plugin's name for people (its native title, else the bundle's);
     // the package name stays as the quiet line under it.
     final display = ref.watch(nativePluginTitleProvider(bundle.name));
@@ -592,6 +598,33 @@ class BundleSheet extends ConsumerWidget {
                     style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary, height: 1.6),
                   ),
                 ),
+              if (command != null) ...[
+                const SizedBox(height: 16),
+                Text('${l10n.pluginsPocketUpdate} · $pin', style: theme.textTheme.titleSmall),
+                const SizedBox(height: 6),
+                Text(l10n.pluginsPocketUpdateHelp, style: theme.textTheme.bodySmall),
+                const SizedBox(height: 8),
+                PluginCommandBox(command: command),
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: TextButton.icon(
+                    icon: const Icon(AppIcons.command, size: 18),
+                    label: Text(l10n.terminalRunThere),
+                    onPressed: () async {
+                      final fresh = await ref.refresh(bundledPluginUpdatesProvider.future);
+                      if (!context.mounted || !identical(ref.read(pluginHostProvider), host)) return;
+                      if (fresh[name] != pin || ref.read(pluginListViewProvider).readOnly) {
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l10n.pluginsReloadChanged)));
+                        return;
+                      }
+                      await openTerminal(context, ref, command: command);
+                      if (!context.mounted || !identical(ref.read(pluginHostProvider), host)) return;
+                      ref.invalidate(bundledPluginUpdatesProvider);
+                      await ref.read(installedPluginsProvider.notifier).refresh().catchError((Object _) {});
+                    },
+                  ),
+                ),
+              ],
               if (!gone) PluginReloadAction(bundle: bundle),
               if (configSeats.isNotEmpty) ...[
                 // A third-party plugin's own config page in DSH Web: its
