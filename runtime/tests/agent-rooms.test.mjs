@@ -966,8 +966,16 @@ test('at random: no task is left in idle hands, and nothing runs on for ever', a
 test('disabling a backend removes Hive admission, not existing rooms or turns', async t => {
   let finish, began;
   const firstTurn = new Promise(resolve => { began = resolve; }), release = new Promise(resolve => { finish = resolve; });
-  const s = await stage(t, ['codex', 'dsh'], async ({ agent, text }) => {
-    if (agent === 'codex' && /opened a room/.test(text)) { began(); await release; return 'Finished existing turn'; }
+  const s = await stage(t, ['codex', 'dsh'], async ({ agent, text, call }) => {
+    if (agent === 'codex' && /opened a room/.test(text)) {
+      const view = await call('work', { add: [{ title: 'held part', for: 'codex' }] });
+      await call('work', { take: idOf(view, 'held part') });
+      began(); await release; return 'Finished existing turn';
+    }
+    if (agent === 'dsh' && offered(text)) {
+      await call('work', { take: offered(text) });
+      await call('work', { done: 'Picked up after Codex' });
+    }
     return 'PASS';
   });
   const id = await s.rooms.open({ agents: ['codex', 'dsh'], cwd: '/work', text: 'Do work' });
@@ -979,9 +987,11 @@ test('disabling a backend removes Hive admission, not existing rooms or turns', 
     await assert.rejects(s.rooms.open({ agents: ['codex'], cwd: '/work', text: 'Do not start' }));
     await assert.rejects(s.rooms.say({ room: id, to: 'codex', text: 'Do not deliver' }), /disabled in Hive/);
     await assert.rejects(s.rooms.add({ room: id, to: 'codex', title: 'Do not assign' }), /disabled in Hive/);
+    assert.deepEqual(s.tasks(id), ['held part doing codex'], 'disable does not interrupt a running task');
   } finally { finish(); }
   await s.settle();
   assert(s.said(id).includes('codex: Finished existing turn'));
+  assert.deepEqual(s.tasks(id), ['held part done dsh Picked up after Codex']);
   assert.equal(s.sessions.get('codex/1').turns, 1);
   await s.setAvailability({ backend: 'codex', disabled: false });
   await s.rooms.say({ room: id, to: 'codex', text: 'Admitted again' });

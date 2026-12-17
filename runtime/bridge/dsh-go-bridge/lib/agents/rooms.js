@@ -584,10 +584,17 @@ export class Rooms {
 
   /** Level-triggered patrol: a local idle seat still holding a `doing` task is nudged once, then freed. */
   #checkHeld(room, seat) {
-    if (seat.node !== this.#self || !this.#available(seat) || seat.waking || seat.opening || room.resting || room.log.paused) return false;
+    if (seat.node !== this.#self || seat.waking || seat.opening || room.resting || room.log.paused) return false;
     const key = seat.key ?? seat.handle;
     if (key && this.#peers.expects(key)) return false;
     if (seat.key && !this.#peers.free(seat.key)) return false;
+    if (!this.#available(seat)) {
+      // Do not wake disabled members; free unfinished work only after their turn ends.
+      if (this.#holds(room, seat).length === 0) return false;
+      this.#letGo(room, seat, 'this agent was disabled in Hive');
+      this.#offerSoon(room);
+      return true;
+    }
     const mine = this.#holds(room, seat).filter(task => task.state === 'doing');
     if (mine.length === 0) return false;
     const held = mine.find(task => !room.nudged.has(task.rev));
