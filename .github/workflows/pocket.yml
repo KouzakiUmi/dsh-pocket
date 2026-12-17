@@ -38,11 +38,23 @@ jobs:
           sed -i 's/^org.gradle.caching=true$/org.gradle.caching=false/' app/android/gradle.properties
       - name: Test and build with an ephemeral key
         id: apk
+        env:
+          POCKET_PLUGIN_SNAPSHOT: ${{ runner.temp }}/pocket-plugin-lock
         run: |
           test -s RELEASE_NOTES.md
+          shellcheck tooling/build-pocket.sh
           python3 -I tooling/test_pocket_release.py
           python3 -I tooling/test_pocket_github_cli.py
+          python3 -I tooling/test_pocket_plugins.py
           bash tooling/build-pocket.sh
+      - name: Archive exact upstream plugin pins for this APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: plugin-lock-${{ github.run_id }}
+          path: ${{ runner.temp }}/pocket-plugin-lock/package*.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: temporary-${{ github.run_id }}

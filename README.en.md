@@ -14,7 +14,9 @@ Supported hosts can use Claude Code, Codex and ACP backends, including a [standa
 
 In **Manage agents**, choose OpenCode, Gemini CLI or Qwen Code. Tap **Run in the terminal**, review the command and press Enter. Return after installation to check again, or tap **Check again**. Use **Sign in** to open the terminal instructions. OpenCode offers a provider picker. Gemini CLI and Qwen Code prompt on startup; use `/auth` inside the CLI if a chat opens. Never paste credentials into a chat.
 
-PRoot is the default. Android 10 and later support optional tawcroot for normal non-Root launches. The initial web profile includes Unified Router, Subusage and Prompt ZH. You can disable or remove them. Existing profiles and recovery mode skip seeding. The Linux environment includes Git, GitHub CLI, C/C++, Python and Node.
+PRoot is the default. Android 10 and later support optional tawcroot for normal non-Root launches. The Linux environment includes Git, GitHub CLI, C/C++, Python and Node.
+
+New web profiles include Unified Router, Subusage and Prompt ZH offline. After an APK upgrade, the next normal local engine start updates only the identifiable, unmodified bundled set. Settings and enablement are preserved. Removed, edited, manually upgraded or package-manager-controlled installations are left to the plugin manager. Recovery mode skips both installation and updates.
 
 To use KernelSU, keep Root launch off, export the guardian ZIP from Settings → Diagnostics → Developer options, install the module in KernelSU, reboot, grant DSH Pocket access and then enable Root launch. Exporting alone does not install the module. Save your work before installing an update.
 
@@ -37,5 +39,7 @@ bash tooling/build-pocket.sh
 ```
 
 The build downloads the [pinned APK](tooling/pocket-bootstrap.json) from this repository or reads the same file from `POCKET_BOOTSTRAP_APK`. It verifies SHA-256 before extracting the r26 runtime layers and four JNI libraries. The r28 engine layer replaces the donor Core and bridge using the locked dependencies and checked-out sources. The local build uses a temporary signing key unless `DSH_ROOT_KEY_PROPERTIES` points to your own configuration outside the repository. Output goes to `app/build/app/outputs/flutter-apk/app-arm64-release.apk`.
+
+Local builds use the [baseline plugin lock](tooling/pocket-plugins/package-lock.json). CI checks the three upstream npm `latest` tags once per build and selects newer stable releases compatible with the bundled DSH and Node.js. A prerelease, deprecated or incompatible candidate keeps the compatible baseline. Source, integrity, dependency or license violations fail the build. The selected versions appear in the job summary and the exact snapshot is archived as `plugin-lock-<run_id>` without writing to the branch. Set `POCKET_PLUGIN_SNAPSHOT` to a new output directory to opt in locally.
 
 The [workflow](.github/workflows/pocket.yml) builds a test package on manual dispatch. After the bootstrap release, a push to main builds, signs and publishes a single `dsh-pocket-<version>-arm64.apk` asset tagged `v<version>+<build>`. Only the separate signing job uses the Actions secrets `POCKET_SIGNING_KEY` (Base64 PKCS12 with alias pocket) and `POCKET_SIGNING_PASSWORD`. The publication job checks the main revision and GitHub's reported digest.

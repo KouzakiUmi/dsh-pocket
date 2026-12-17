@@ -861,6 +861,15 @@ class RuntimeController private constructor(private val app: Context) : DshProce
             }
             if (PocketPlugins.installIfNew(installer.rootfs, safe) { app.assets.open(PocketPlugins.ASSET) }) {
                 log("[dsh-app] initialized web profile with bundled plugins", "system")
+            } else {
+                // Plugin delivery is advisory. Retry interrupted updates on the next normal start.
+                val upgrade = runCatching {
+                    PocketPlugins.upgrade(installer.rootfs, safe, open = { app.assets.open(PocketPlugins.ASSET) })
+                }.getOrNull()
+                if (upgrade != null && upgrade.outcome !in setOf(
+                        PocketPlugins.Outcome.CURRENT, PocketPlugins.Outcome.NO_PROFILE, PocketPlugins.Outcome.SAFE)) {
+                    log("[dsh-app] bundled plugins: $upgrade", "system")
+                }
             }
         }
         val phone = PhoneControl.get(app).prepareLaunch(installer.rootfs, safe) { log(it, "system") }

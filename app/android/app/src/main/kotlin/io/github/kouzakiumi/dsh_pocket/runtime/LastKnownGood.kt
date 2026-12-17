@@ -279,7 +279,7 @@ object LastKnownGood {
      * holding the writer's pid (and, from DSH Go's 0.3 patch, its boot/start identity);
      * a lock whose holder is gone is taken over.
      */
-    private fun <T> withLock(
+    internal fun <T> withLock(
         file: File,
         busyConfig: String,
         pid: () -> Int = { android.os.Process.myPid() },

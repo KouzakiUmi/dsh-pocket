@@ -17,7 +17,8 @@ if [[ -z "${DSH_ROOT_KEY_PROPERTIES:-}" ]]; then
   printf '%s\n' storeFile=ci.p12 keyAlias=temporary storePassword=temporary keyPassword=temporary > "$work/key.properties"
   export DSH_ROOT_KEY_PROPERTIES="$work/key.properties"
 else
-  export DSH_ROOT_KEY_PROPERTIES="$(realpath "$DSH_ROOT_KEY_PROPERTIES")"
+  DSH_ROOT_KEY_PROPERTIES=$(realpath "$DSH_ROOT_KEY_PROPERTIES")
+  export DSH_ROOT_KEY_PROPERTIES
 fi
 
 boot=()
@@ -28,7 +29,12 @@ python3 -I runtime/build-root-from-r20.py --r26 "$work/r26" --npm-cache "$PWD/ru
 python3 -I tooling/check_runtime_bundle.py arm64
 python3 -I runtime/tawcroot/build.py --ndk "$ndk"
 python3 -I guardian/build.py --ndk "$ndk" --output app/assets/guardian/dsh-pocket-guardian.zip
-python3 -B -X utf8 tooling/bundle_plugins.py
+plugins=tooling/pocket-plugins
+if [[ -n "${POCKET_PLUGIN_SNAPSHOT:-}" ]]; then
+  plugins="$POCKET_PLUGIN_SNAPSHOT"
+  python3 -I tooling/resolve_pocket_plugins.py --out "$plugins"
+fi
+python3 -I tooling/bundle_plugins.py --source "$plugins"
 (
   cd app
   flutter pub get --enforce-lockfile
@@ -39,12 +45,14 @@ python3 -B -X utf8 tooling/bundle_plugins.py
 )
 # Exercise the packaged guest path repair on a filesystem with POSIX symlinks.
 (
+  export POCKET_TEST_PLUGINS="$PWD/app/android/app/src/main/assets/dsh-pocket-plugins.zip"
   cd app/android
   bash gradlew :app:testArm64DebugUnitTest \
+    --tests 'io.github.kouzakiumi.dsh_pocket.runtime.PocketPluginsTest' \
     --tests 'io.github.kouzakiumi.dsh_pocket.runtime.GuestSetupTest.toolPythonResolvesBundledInterpreterAndPreservesUserInstall'
 )
 apk=app/build/app/outputs/flutter-apk/app-arm64-release.apk
-python3 -I tooling/bundle_plugins.py --check-apk "$apk"
+python3 -I tooling/bundle_plugins.py --source "$plugins" --check-apk "$apk"
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   printf 'version=%s\nnumber=%s\n' "$version" "$number" >> "$GITHUB_OUTPUT"
 fi

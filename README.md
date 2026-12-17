@@ -14,7 +14,9 @@ Pocket 正式构建默认进入工作界面。桌宠、伙伴小屋、酒馆和�
 
 在「管理 Agent」里选择 OpenCode、Gemini CLI 或 Qwen Code，点「在终端运行」后确认命令并按回车。安装完成后返回，应用会重新检测；也可点「重新检测」。点「登录」后，OpenCode 会在终端提供服务商选择；Gemini CLI 和 Qwen Code 按启动提示登录，已进入命令行对话时可输入 `/auth`。请勿把密钥发到聊天里。
 
-应用包名为 `io.github.kouzakiumi.dsh_pocket`，与 DSH Go 分开安装，使用独立的数据目录。请保留原应用和数据，直到确认迁移完成。普通模式首次创建全新的 web 配置时，离线安装 Unified Router、Subusage 和 Prompt ZH。已有配置目录及安全模式跳过初始化。插件可在能力设置中停用或移除。
+应用包名为 `io.github.kouzakiumi.dsh_pocket`，与 DSH Go 分开安装，使用独立的数据目录。请保留原应用和数据，直到确认迁移完成。
+
+普通模式首次创建 web 配置时，离线安装 Unified Router、Subusage 和 Prompt ZH。升级 APK 后，下次正常启动本机引擎时只更新能核对为原装的内置插件组，保留用户设置和启用状态。若已移除、手动升级、改动插件文件或交由包管理器接管，则跳过自动更新，请在插件管理器中自行维护。安全模式不执行安装或升级。
 
 默认使用 PRoot。Android 10 及以上可以在引擎停止时选择 tawcroot，Root 模式和安全模式均不使用它。内置 Git、GitHub CLI、C/C++、Python 和 Node.js。
 
@@ -40,7 +42,9 @@ python3 -I tooling/test_pocket_github_cli.py
 bash tooling/build-pocket.sh
 ```
 
-脚本读取 [首包版本和摘要](tooling/pocket-bootstrap.json)，从本仓库下载基准 APK，或读取环境变量 `POCKET_BOOTSTRAP_APK` 指向的同一文件。校验整包后复用 r26 的 Ubuntu、Node.js 和四个 arm64 原生库。构建机需安装 npm 和 xz；脚本按 [Core 锁文件](runtime/locks/dsh-0.3.0-rc.3/package-lock.json) 安装依赖，应用 Android 补丁，从当前源码重建桥接组件和 r28 引擎层，并用 `tooling/check_runtime_bundle.py` 校验两层运行时和四个库。tawcroot、看护、插件包和 Flutter 宿主均从本次检出的源码或锁定依赖构建。
+脚本读取 [首包版本和摘要](tooling/pocket-bootstrap.json)，从本仓库下载基准 APK，或读取环境变量 `POCKET_BOOTSTRAP_APK` 指向的同一文件。校验整包后复用 r26 的 Ubuntu、Node.js 和四个 arm64 原生库。构建机需安装 npm 和 xz；脚本按 [Core 锁文件](runtime/locks/dsh-0.3.0-rc.3/package-lock.json) 安装依赖，应用 Android 补丁，从当前源码重建桥接组件和 r28 引擎层，并用 `tooling/check_runtime_bundle.py` 校验两层运行时和四个库。
+
+本地构建默认使用[插件基线锁](tooling/pocket-plugins/package-lock.json)。CI 每次构建都从 npm 官方注册表查询三个插件的 `latest`，只选择比基线更新且符合随包 DSH 和 Node.js 要求的稳定版本。预发布、弃用或不兼容版本回退到兼容基线；来源、摘要、依赖范围或许可异常时中止。CI 在构建摘要列出选用版本，将本次精确锁保存为 `plugin-lock-<run_id>`，不回写分支。要在本地采用相同的上游解析流程，把 `POCKET_PLUGIN_SNAPSHOT` 指向一个尚不存在的输出目录。
 
 产物为 `app/build/app/outputs/flutter-apk/app-arm64-release.apk`。本地默认使用一次性签名，仅供测试。要在自己的构建之间覆盖升级，请在仓库外妥善保存自己的密钥和 Android `key.properties`，将 `DSH_ROOT_KEY_PROPERTIES` 指向该配置的绝对路径。自签版和发布版的签名不同，无法互相覆盖。
 

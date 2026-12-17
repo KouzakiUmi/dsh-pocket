@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.runtime
 
+import io.github.kouzakiumi.dsh_pocket.phone.Json
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -7,21 +8,105 @@ import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
+import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class PocketPluginsTest {
     @get:Rule val temp = TemporaryFolder()
 
-    private fun profile(vararg entries: Pair<String, String>) = ByteArrayOutputStream().apply {
+    private fun profileZip(vararg entries: Pair<String, ByteArray>) = ByteArrayOutputStream().apply {
         ZipOutputStream(this).use { out ->
             for ((path, data) in entries) {
                 out.putNextEntry(ZipEntry(path))
-                out.write(data.toByteArray())
+                out.write(data)
                 out.closeEntry()
             }
         }
     }.toByteArray().inputStream()
+
+    private fun profile(vararg entries: Pair<String, String>) =
+        profileZip(*entries.map { (p, d) -> p to d.toByteArray() }.toTypedArray())
+
+    // ---- fingerprint helpers (spec-conformant, independent of the implementation) ----
+
+    private fun specFingerprint(files: Map<String, ByteArray>): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val sorted = files.keys.sortedWith { a, b ->
+            val ab = a.toByteArray(Charsets.UTF_8)
+            val bb = b.toByteArray(Charsets.UTF_8)
+            val n = minOf(ab.size, bb.size)
+            var cmp = 0
+            for (i in 0 until n) {
+                val x = ab[i].toInt() and 0xff
+                val y = bb[i].toInt() and 0xff
+                if (x != y) { cmp = x - y; break }
+            }
+            if (cmp != 0) cmp else ab.size - bb.size
+        }
+        for (path in sorted) {
+            digest.update(path.toByteArray(Charsets.UTF_8))
+            digest.update(0)
+            val content = MessageDigest.getInstance("SHA-256").digest(files.getValue(path))
+            digest.update(content.joinToString("") { "%02x".format(it) }.toByteArray(Charsets.US_ASCII))
+            digest.update('\n'.code.toByte())
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** Builds a plugin package's files for [version]; [extra] overrides/adds entries. */
+    private fun packageFiles(version: String, extra: Map<String, String> = emptyMap()): Map<String, ByteArray> {
+        val base = linkedMapOf(
+            "package.json" to "{\"name\":\"pkg\",\"version\":\"$version\"}",
+            "index.js" to "// plugin $version\n",
+            "LICENSE" to "MIT\n",
+        )
+        for ((k, v) in extra) base[k] = v
+        return base.mapValues { it.value.toByteArray() }
+    }
+
+    private val NAMES = listOf("dsh-prompt-zh", "dsh-subusage", "dsh-unified-router", "playwright-core")
+
+    private fun directPins(version: String) = NAMES.filterNot { it == "playwright-core" }.associateWith { version }
+
+    private fun release(version: String, legacy: String = "1.0.0"): Triple<ByteArray, ByteArray, Map<String, Map<String, ByteArray>>> {
+        val files = NAMES.associateWith { packageFiles(version) }
+        fun pins(v: String) = NAMES.associateWith {
+            mapOf("version" to v, "sha256" to specFingerprint(packageFiles(v)))
+        }
+        val marker = Json.write(mapOf("schema" to 1L, "packages" to pins(version), "legacy" to pins(legacy))).toByteArray()
+        val entries = mutableListOf(".pocket-managed.json" to marker)
+        for ((name, pkg) in files) for ((rel, data) in pkg) entries += "node_modules/$name/$rel" to data
+        return Triple(profileZip(*entries.toTypedArray()).readBytes(), marker, files)
+    }
+
+    /** A web profile directory populated from archive-style package files. */
+    private fun writeInstalled(
+        web: File,
+        files: Map<String, Map<String, ByteArray>>,
+        deps: Map<String, String>,
+        marker: ByteArray? = null,
+    ) {
+        val modules = File(web, "node_modules")
+        for ((name, pkgFiles) in files) {
+            for ((rel, data) in pkgFiles) {
+                val target = File(modules, "$name/$rel")
+                target.parentFile!!.mkdirs()
+                target.writeBytes(data)
+            }
+        }
+        val depsJson = deps.entries.joinToString(",") { "\"${it.key}\": \"${it.value}\"" }
+        File(web, "package.json").writeText("{\n  \"dependencies\": {$depsJson}\n}\n")
+        File(web, "cordis.patch.yml").writeText("custom-user-patch\n")
+        if (marker != null) File(web, ".pocket-managed.json").writeBytes(marker)
+    }
+
+    private fun upgrade(root: File, zip: ByteArray) =
+        PocketPlugins.upgrade(root, safe = false, open = { zip.inputStream() }, pid = { 4242 })
+
+    private fun webDir(root: File) = File(root, "root/.dsh/profiles/web")
+
+    // ---- existing seeding tests ----
 
     @Test fun safeStartDoesNotInitializeTheRegularProfile() {
         val root = temp.newFolder()
@@ -82,5 +167,238 @@ class PocketPluginsTest {
         }
         assertFalse(PocketPlugins.installIfNew(root, safe = false) { error("followed a symlink") })
         assertFalse(File(elsewhere, "web").exists())
+    }
+
+    // ---- upgrade tests ----
+
+    @Test fun safeModeNeverReadsOrWritesTheProfile() {
+        val root = temp.newFolder()
+        val (_, _, files) = release("2.0.0")
+        val web = webDir(root)
+        web.mkdirs()
+        writeInstalled(web, files, mapOf("dsh-prompt-zh" to "1.0.0"))
+        val result = PocketPlugins.upgrade(root, safe = true, open = { error("opened in safe mode") }, pid = { 4242 })
+        assertEquals(PocketPlugins.Outcome.SAFE, result.outcome)
+        assertFalse(File(web, ".pocket-managed.json").exists())
+    }
+
+    @Test fun legacyBaselineProfileIsAdoptedAndUpdated() {
+        val (zip, _, _) = release("2.0.0")
+        val root = temp.newFolder()
+        val web = webDir(root)
+        writeInstalled(web, release("1.0.0").third, directPins("1.0.0"))
+        val userPlugin = File(web, "node_modules/user-plugin")
+        userPlugin.mkdirs()
+        File(userPlugin, "index.js").writeText("untouched")
+
+        val result = upgrade(root, zip)
+        assertEquals(result.toString(), PocketPlugins.Outcome.UPDATED, result.outcome)
+
+        // New content in place; pins rewritten; the marker published; user files preserved.
+        for (name in NAMES) {
+            assertTrue("$name", File(web, "node_modules/$name/index.js").readText().contains("2.0.0"))
+        }
+        val pkgText = File(web, "package.json").readText()
+        assertTrue(pkgText, pkgText.contains("\"dsh-prompt-zh\": \"2.0.0\""))
+        assertTrue(pkgText.contains("\"dsh-subusage\": \"2.0.0\""))
+        assertEquals("custom-user-patch\n", File(web, "cordis.patch.yml").readText())
+        assertEquals("untouched", File(userPlugin, "index.js").readText())
+        assertTrue(File(web, ".pocket-managed.json").isFile)
+        // playwright-core is not a direct dependency: no pin for it appears.
+        assertFalse(pkgText.contains("playwright-core"))
+
+        // A second run on the same archive is the fast no-op.
+        val again = upgrade(root, zip)
+        assertEquals(PocketPlugins.Outcome.CURRENT, again.outcome)
+    }
+
+    @Test fun markerManagedProfileUpgradesUsingItsOwnPins() {
+        val root = temp.newFolder()
+        val web = webDir(root)
+        val (_, marker, files) = release("1.5.0")
+        writeInstalled(web, files, directPins("1.5.0"), marker)
+        val pkg = File(web, "package.json")
+        val text = pkg.readText().replaceFirst("{", """{"dsh":{"profile":{"bundles":["dsh-subusage"]}},""")
+        pkg.writeText(text)
+        assertEquals(PocketPlugins.Outcome.UPDATED, upgrade(root, release("2.0.0").first).outcome)
+        assertEquals(text.replace("1.5.0", "2.0.0"), pkg.readText())
+    }
+
+    @Test fun manualChangesAndPackageManagerOwnershipSkipTheWholeSet() {
+        val changes = listOf<(File) -> Unit>(
+            { File(it, "node_modules/dsh-subusage/index.js").writeText("local edits") },
+            { File(it, "node_modules/playwright-core").deleteRecursively() },
+            { File(it, "pnpm-lock.yaml").writeText("managed") },
+            { File(it, "node_modules/.modules.yaml").writeText("managed") },
+            { File(it, ".pocket-managed.json").writeText("broken") },
+            { File(it, "package.json").apply { writeText(readText().replaceFirst("1.0.0", "9.9.9")) } },
+            { File(it, "package.json").apply { writeText(readText().replace("dsh-subusage", "removed")) } },
+        )
+        val (zip, _, _) = release("2.0.0")
+        val (_, marker, files) = release("1.0.0")
+        for (managed in listOf(true, false)) for (change in changes) {
+            val root = temp.newFolder()
+            val web = webDir(root)
+            writeInstalled(web, files, directPins("1.0.0"), if (managed) marker else null)
+            change(web)
+            val before = File(web, "package.json").readText()
+            assertEquals(PocketPlugins.Outcome.SKIPPED, upgrade(root, zip).outcome)
+            assertEquals(before, File(web, "package.json").readText())
+            assertTrue(File(web, "node_modules/dsh-prompt-zh/index.js").readText().contains("1.0.0"))
+        }
+    }
+
+    @Test fun olderApkNeverDowngradesEvenWhenTheManagedMarkerMatchesInstalledFiles() {
+        val root = temp.newFolder()
+        val (_, marker, files) = release("1.10.0")
+        writeInstalled(webDir(root), files, directPins("1.10.0"), marker)
+        assertEquals(PocketPlugins.Outcome.SKIPPED, upgrade(root, release("1.9.99").first).outcome)
+        assertArrayEquals(marker, File(webDir(root), ".pocket-managed.json").readBytes())
+    }
+
+    @Test fun interruptedSwapRestoresMissingPackageAndCompletesTheUpdate() {
+        val root = temp.newFolder()
+        val web = webDir(root)
+        val (zip, marker, files) = release("2.0.0")
+        writeInstalled(web, release("1.0.0").third, directPins("1.0.0"))
+        val backup = File(web, ".pocket-plugin-backup")
+        assertTrue(backup.mkdir())
+        File(backup, ".pocket-managed.json").writeBytes(marker)
+        for (name in NAMES.take(2)) {
+            Files.move(File(web, "node_modules/$name").toPath(), File(backup, name).toPath())
+        }
+        // One replacement finished; the next was interrupted between renames.
+        writeInstalled(web, files.filterKeys { it == NAMES.first() }, directPins("1.0.0"))
+        assertEquals(PocketPlugins.Outcome.UPDATED, upgrade(root, zip).outcome)
+        assertArrayEquals(marker, File(web, ".pocket-managed.json").readBytes())
+        assertFalse(backup.exists())
+    }
+
+    @Test fun incompleteArchiveCannotPublishAnyReplacement() {
+        val root = temp.newFolder()
+        val web = webDir(root)
+        val (_, marker, _) = release("2.0.0")
+        writeInstalled(web, release("1.0.0").third, directPins("1.0.0"))
+        val bad = profileZip(".pocket-managed.json" to marker).readBytes()
+        assertEquals(PocketPlugins.Outcome.FAILED, upgrade(root, bad).outcome)
+        assertFalse(File(web, ".pocket-managed.json").exists())
+        assertTrue(File(web, "node_modules/dsh-subusage/index.js").readText().contains("1.0.0"))
+    }
+
+    @Test fun linkedModulesDirectoryIsNeverUsedForUpgrade() {
+        val root = temp.newFolder()
+        val web = webDir(root)
+        writeInstalled(web, release("1.0.0").third, directPins("1.0.0"))
+        val modules = File(web, "node_modules").toPath()
+        val elsewhere = File(root, "outside").toPath()
+        Files.move(modules, elsewhere)
+        Files.createSymbolicLink(modules, elsewhere)
+        assertEquals(PocketPlugins.Outcome.SKIPPED, upgrade(root, release("2.0.0").first).outcome)
+        assertTrue(elsewhere.resolve("dsh-subusage/index.js").toFile().readText().contains("1.0.0"))
+    }
+
+    @Test fun noProfileMeansNothingToDo() {
+        val root = temp.newFolder()
+        val (zip, _, _) = release("2.0.0")
+        val result = upgrade(root, zip)
+        assertEquals(PocketPlugins.Outcome.NO_PROFILE, result.outcome)
+    }
+
+    @Test fun zipWithoutMarkerFailsClosed() {
+        val root = temp.newFolder()
+        val web = webDir(root)
+        web.mkdirs()
+        File(web, "package.json").writeText("{}")
+        val zip = ByteArrayOutputStream().apply {
+            ZipOutputStream(this).use { out ->
+                out.putNextEntry(ZipEntry("package.json"))
+                out.write("{}".toByteArray())
+                out.closeEntry()
+            }
+        }.toByteArray()
+        val result = upgrade(root, zip)
+        assertEquals(PocketPlugins.Outcome.FAILED, result.outcome)
+    }
+
+    // ---- unit-level fingerprint and repin checks ----
+
+    @Test fun fingerprintMatchesSpecVector() {
+        // sha256("") is the empty content hash e3b0c98...
+        val empty = MessageDigest.getInstance("SHA-256").digest(ByteArray(0)).joinToString("") { "%02x".format(it) }
+        val input = "a.txt".toByteArray(Charsets.UTF_8) + byteArrayOf(0) +
+            empty.toByteArray(Charsets.US_ASCII) + byteArrayOf('\n'.code.toByte())
+        val expected = MessageDigest.getInstance("SHA-256").digest(input).joinToString("") { "%02x".format(it) }
+        val dir = temp.newFolder()
+        File(dir, "a.txt").writeBytes(ByteArray(0))
+        assertEquals(expected, PocketPlugins.fingerprint(dir))
+        // A subdirectory's file participates with its relative path.
+        File(dir, "sub").mkdir()
+        File(dir, "sub/b.txt").writeText("x")
+        assertEquals(specFingerprint(mapOf(
+            "a.txt" to ByteArray(0),
+            "sub/b.txt" to "x".toByteArray(),
+        )), PocketPlugins.fingerprint(dir))
+    }
+
+    @Test fun fingerprintRejectsLinksAndMissing() {
+        assertNull(PocketPlugins.fingerprint(File(temp.root, "absent")))
+        val dir = temp.newFolder()
+        val outside = temp.newFolder()
+        try {
+            Files.createSymbolicLink(File(dir, "link").toPath(), outside.toPath())
+        } catch (error: java.nio.file.FileSystemException) {
+            org.junit.Assume.assumeNoException(error)
+        }
+        assertNull(PocketPlugins.fingerprint(dir))
+    }
+
+    @Test fun repinDependenciesRewritesOnlyThePin() {
+        val text = "{\n  \"dependencies\": {\n    \"dsh-prompt-zh\": \"1.0.0\",\n    \"other\": \"^1.0.0\"\n  }\n}\n"
+        val next = PocketPlugins.repinDependencies(text, mapOf("dsh-prompt-zh" to "2.0.0"))
+        assertEquals("{\n  \"dependencies\": {\n    \"dsh-prompt-zh\": \"2.0.0\",\n    \"other\": \"^1.0.0\"\n  }\n}\n", next)
+        assertThrows(IllegalArgumentException::class.java) {
+            PocketPlugins.repinDependencies(text, mapOf("missing" to "1"))
+        }
+    }
+
+    // ---- real-archive interoperability (CI provides the built asset) ----
+
+    @Test fun realArchiveFingerprintsMatchItsMarker() {
+        val path = System.getenv("POCKET_TEST_PLUGINS")
+        if (path == null) {
+            org.junit.Assume.assumeTrue("Release archive is only supplied by build-pocket.sh", false)
+            return
+        }
+        val zip = File(path)
+        assertTrue("POCKET_TEST_PLUGINS missing: $path", zip.isFile)
+        val bytes = zip.readBytes()
+
+        // 1. Seed a fresh profile from the real archive.
+        val root = temp.newFolder()
+        assertTrue(PocketPlugins.installIfNew(root, safe = false) { bytes.inputStream() })
+        val web = webDir(root)
+
+        // 2. The marker parses and every installed managed package matches its pin exactly.
+        val markerFile = File(web, ".pocket-managed.json")
+        assertTrue("real archive carries no marker", markerFile.isFile)
+        val manifest = PocketPlugins.parseManifest(markerFile.readText())
+        assertNotNull("marker must parse", manifest)
+        assertEquals(setOf("dsh-prompt-zh", "dsh-subusage", "dsh-unified-router", "playwright-core"),
+            manifest!!.packages.keys)
+        for ((name, pin) in manifest.packages) {
+            val dir = File(web, "node_modules/$name")
+            assertTrue("$name installed", dir.isDirectory)
+            assertEquals("fingerprint interop mismatch for $name", pin.sha256, PocketPlugins.fingerprint(dir))
+        }
+
+        // 3. Upgrading a freshly seeded profile with the same archive is the fast no-op.
+        val result = PocketPlugins.upgrade(root, safe = false, open = { bytes.inputStream() }, pid = { 4242 })
+        assertEquals(result.toString(), PocketPlugins.Outcome.CURRENT, result.outcome)
+
+        // 4. Deleting the marker keeps the content valid: bookkeeping is re-adopted.
+        assertTrue(markerFile.delete())
+        val adopt = PocketPlugins.upgrade(root, safe = false, open = { bytes.inputStream() }, pid = { 4242 })
+        assertEquals(adopt.toString(), PocketPlugins.Outcome.ADOPTED, adopt.outcome)
+        assertTrue(markerFile.isFile)
     }
 }

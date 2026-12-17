@@ -539,14 +539,14 @@ APK 内置的 Linux 运行时由 `runtime/build-runtime.sh` 构建，以下组�
 
 GPL / LGPL 组件的对应源码：proot、libtalloc、libandroid-shmem 的二进制取自 Termux 官方 apt 仓库（https://packages.termux.dev/apt/termux-main ），`runtime/build-runtime.sh` 固定了每个 .deb 的 SHA-256。源码分别在 https://github.com/termux/proot （tag `v5.1.107.105`，构建时一并下载并核对哈希）、https://www.samba.org/ftp/talloc/ （2.5.0）、https://github.com/termux/libandroid-shmem （0.7）；Termux 的构建配方在 https://github.com/termux/termux-packages 。本项目对这三个二进制的修改只有上面说的 DT_NEEDED / DT_SONAME 改名。
 
-### DSH Pocket 首次启动的离线插件
+### DSH Pocket 随包离线插件
 
-构建脚本 `tooling/bundle_plugins.py` 根据 [插件锁文件](tooling/pocket-plugins/package-lock.json) 生成 `assets/dsh-pocket-plugins.zip`。首次启动本机普通模式且尚无 web 配置目录时，应用将这份独立的插件配置解包到 `/root/.dsh/profiles/web`。可从插件管理器停用或卸载。已有配置和安全模式不会加载这份初始配置。
+下表为[源码基线锁](tooling/pocket-plugins/package-lock.json)。CI 构建时从 npm 查询上游兼容稳定版并保存本次依赖锁。实际发行版本以 APK 的 `assets/dsh-pocket-plugins.zip` 中各包的 `package.json` 为准，许可和声明保留在包内。普通模式下，新建的 web 配置使用该离线包，已有配置只更新可确认未修改的随包插件组。可在插件管理器停用或卸载。安全模式不会安装或更新。
 
 | npm 包 | 版本 | 随包许可与声明 |
 |---|---|---|
-| [dsh-unified-router](https://www.npmjs.com/package/dsh-unified-router/v/0.9.68) | 0.9.68 | 包内 LICENSE（MIT）、NOTICE.md 和各组件的单独许可。NOTICE.md 单列的两项云知声提示词不在该 MIT 许可内。 |
-| [dsh-subusage](https://www.npmjs.com/package/dsh-subusage/v/1.1.9) | 1.1.9 | MIT，保留包内 LICENSE。 |
+| [dsh-unified-router](https://www.npmjs.com/package/dsh-unified-router/v/0.10.2) | 0.10.2 | 包内 LICENSE（MIT）、NOTICE.md 和各组件的单独许可。根许可不覆盖 NOTICE.md 中单列的第三方材料。 |
+| [dsh-subusage](https://www.npmjs.com/package/dsh-subusage/v/1.1.12) | 1.1.12 | MIT，保留包内 LICENSE。 |
 | [dsh-prompt-zh](https://www.npmjs.com/package/dsh-prompt-zh/v/1.3.13) | 1.3.13 | MIT，保留包内 LICENSE。 |
 | [playwright-core](https://www.npmjs.com/package/playwright-core/v/1.63.0) | 1.63.0 | Apache-2.0，保留 LICENSE、NOTICE 和 ThirdPartyNotices.txt。此插件包不含浏览器。 |
 
