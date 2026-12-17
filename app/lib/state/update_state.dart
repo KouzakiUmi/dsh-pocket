@@ -1067,13 +1067,6 @@ class AppUpdateController extends Notifier<AppUpdateState> {
 
     try {
       if (!bound()) return await conflict();
-      final allowed = route != UpdateInstallRoute.system || await _installer.canRequestInstalls();
-      if (!owns()) return;
-      if (!bound()) return await conflict();
-      if (!allowed) {
-        state = state.copyWith(task: UpdateTaskPhase.needsPermission, problem: () => null);
-        return;
-      }
       // The bytes still hash to the digest bound at download.
       final digest = await _digest(apk.file);
       if (!owns()) return;
@@ -1154,10 +1147,24 @@ class AppUpdateController extends Notifier<AppUpdateState> {
       if (!owns() || state.task != UpdateTaskPhase.installing) return;
       // Handed over under the offer then on screen. Another digest named since
       // can't take it back from the system; unfinished, it is thrown away.
-      if (result.status != InstallStatus.success && !bound()) return await conflict();
+      if (result.status != InstallStatus.success && result.status != InstallStatus.handedOff && !bound()) {
+        return await conflict();
+      }
       switch (result.status) {
         case InstallStatus.success:
           state = state.copyWith(task: UpdateTaskPhase.idle);
+        case InstallStatus.handedOff:
+          // The external handler owns confirmation. Keep the verified APK and
+          // don't infer a success or cancellation. A newer offer must not
+          // reuse this file, but don't unlink it while the installer reads it.
+          if (bound()) {
+            state = state.copyWith(task: UpdateTaskPhase.ready);
+          } else {
+            if (identical(_apk, apk)) _apk = null;
+            state = state.copyWith(task: UpdateTaskPhase.idle, apkHere: false);
+          }
+        case InstallStatus.needsPermission:
+          state = state.copyWith(task: UpdateTaskPhase.needsPermission);
         case InstallStatus.aborted:
           state = state.copyWith(task: UpdateTaskPhase.ready, problem: () => UpdateProblem.installCancelled);
         case InstallStatus.signature:

@@ -129,6 +129,9 @@ class FakeInstaller implements UpdateInstaller {
   Future<InstallResult> install(String path) async {
     calls.add('install');
     installed.add(path);
+    if (!canInstall && result.status != InstallStatus.handedOff) {
+      return const InstallResult(InstallStatus.needsPermission);
+    }
     return pending?.future ?? result;
   }
 

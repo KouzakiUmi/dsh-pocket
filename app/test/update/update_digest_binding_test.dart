@@ -316,6 +316,25 @@ void main() {
       }
     });
 
+    test('a replacement offer does not unlink an APK already handed to the external installer', () async {
+      final r = await rig(offered: _hashA);
+      await r.download();
+      final check = await r.holdCheck();
+      final launch = r.installer.pending = Completer<InstallResult>();
+      final installing = r.controller.install();
+      await r.installer.called('install');
+
+      check.answer.complete(_answer(_hashB));
+      await check.done;
+      launch.complete(const InstallResult(InstallStatus.handedOff));
+      await installing;
+
+      expect(r.state.task, UpdateTaskPhase.idle);
+      expect(r.state.apkHere, isFalse);
+      expect(r.state.asset!.sha256, _hashB);
+      expect(r.file.existsSync(), isTrue);
+    });
+
     test('a conflicting digest after the APK went to the system installer: unfinished, it is thrown away', () async {
       final r = await rig();
       await r.download();

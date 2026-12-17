@@ -344,11 +344,11 @@ void main() {
       expect(c.read(appUpdateProvider).problem, UpdateProblem.installCancelled);
     });
 
-    test('a second tap while the first is still checking permission starts nothing', () async {
+    test('a second tap while the first is still checking the APK starts nothing', () async {
       final c = container();
       final controller = await downloaded(c);
       await Future.wait([controller.install(), controller.install()]);
-      expect(installer.calls.where((m) => m == 'canRequestInstalls'), hasLength(1));
+      expect(installer.calls.where((m) => m == 'inspect'), hasLength(1));
       expect(installer.calls.where((m) => m == 'install'), hasLength(1));
       expect(c.read(appUpdateProvider).task, UpdateTaskPhase.idle);
     });
