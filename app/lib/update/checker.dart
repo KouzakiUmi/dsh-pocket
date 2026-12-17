@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'release.dart';
 import 'update_config.dart';
 import 'update_http.dart';
+import 'version.dart';
 
 /// Why no endpoint could say what the latest release is. All of them read
 /// "暂时检查不了更新" to the person; the kind is for logs and tests.
@@ -59,7 +61,7 @@ class UpdateChecker {
 
   static const _timeout = Duration(seconds: 12);
 
-  Future<CheckResult> check({String? preferred}) async {
+  Future<CheckResult> check({String? preferred, AppVersion? installed}) async {
     final endpoints = sources.metadataEndpoints(preferred: preferred);
     final attempts = <(String, CheckFailure)>[];
     CheckFound? latest;
@@ -99,7 +101,46 @@ class UpdateChecker {
         collect(mirrors[i], results[i]);
       }
     }
-    return latest ?? CheckFailed(_summarize(attempts.map((a) => a.$2)), attempts: attempts);
+    final result = latest;
+    if (result == null) return CheckFailed(_summarize(attempts.map((a) => a.$2)), attempts: attempts);
+    if (!sources.githubApkOnly || installed == null || !result.release.version.isNewerThan(installed)) return result;
+    final enriched = await _pocketDelta(result.release);
+    return CheckFound(enriched, result.endpoint);
+  }
+
+  /// Check only the exact companion asset for the trusted stable tag. It is
+  /// optional (including old releases) and must not slow down checks much.
+  Future<ReleaseInfo> _pocketDelta(ReleaseInfo stable) async {
+    const budget = Duration(seconds: 3);
+    try {
+      Future<ReleaseInfo> read() async {
+        final time = Stopwatch()..start();
+        final response = await http.get(
+          pocketDeltaAsset(stable.tag, pocketDeltaManifestName),
+          headers: const {'accept': 'application/json'},
+          timeout: budget,
+        );
+        if (response.status != HttpStatus.ok || time.elapsed >= budget) {
+          unawaited(response.discard());
+          return stable;
+        }
+        final body = StreamIterator(response.body);
+        final bytes = <int>[];
+        try {
+          while (await body.moveNext().timeout(budget - time.elapsed)) {
+            if (body.current.length > 16 * 1024 - bytes.length) return stable;
+            bytes.addAll(body.current);
+          }
+          return stable.withPocketDeltaManifest(jsonDecode(utf8.decode(bytes)));
+        } finally {
+          unawaited(body.cancel().catchError((Object _) {}));
+        }
+      }
+
+      return await read().timeout(budget);
+    } on Object {
+      return stable;
+    }
   }
 
   /// Rate limiting wins (it tells the person "later" for sure); 404 only

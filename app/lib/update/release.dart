@@ -49,7 +49,8 @@ class ReleaseAsset {
 }
 
 /// A `DSHDLT01` patch (lib/update/delta.dart) that builds a release's APK from
-/// one installed APK. It sits next to that APK: same release, same mirrors.
+/// one installed APK. Upstream feeds place it next to the APK; public Pocket
+/// places it on the companion delta prerelease.
 class ReleasePatch {
   const ReleasePatch({
     required this.from,
@@ -154,6 +155,48 @@ class ReleaseInfo {
       pageUrl: pageUrl,
       checksumsUrl: checksumsUrl,
       patches: patches,
+    );
+  }
+
+  /// Enrich this already validated stable Pocket offer without letting the
+  /// optional manifest change any full APK metadata.
+  ReleaseInfo withPocketDeltaManifest(Object? json) {
+    final apk = apkFor(ApkFlavor.arm64);
+    if (apk == null ||
+        apk.sha256 == null ||
+        apk.size == null ||
+        json is! Map ||
+        json['schema'] != 1 ||
+        json['tag'] != tag ||
+        normalizeSha256(json['sha256']) != apk.sha256) {
+      return this;
+    }
+    final entries = json['patches'];
+    if (entries is! List || entries.isEmpty || entries.length > 8) return this;
+    final accepted = <ReleasePatch>[];
+    final bases = <String>{};
+    for (final entry in entries) {
+      final patch = ReleasePatch.tryParse(entry);
+      if (patch == null ||
+          patch.name != 'dsh-pocket-from-${patch.from}-arm64.dshdelta' ||
+          patch.size <= 0 ||
+          patch.size / apk.size! >= 0.60 ||
+          !bases.add(patch.from)) {
+        return this;
+      }
+      accepted.add(patch);
+    }
+    return ReleaseInfo(
+      version: version,
+      tag: tag,
+      apks: apks,
+      notes: notes,
+      notesByLocale: notesByLocale,
+      title: title,
+      publishedAt: publishedAt,
+      pageUrl: pageUrl,
+      checksumsUrl: checksumsUrl,
+      patches: {ApkFlavor.arm64: List.unmodifiable(accepted)},
     );
   }
 
