@@ -53,4 +53,49 @@ void main() {
     }
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('offline native reader replays append and dropAndReplace and stops after closed', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({});
+    const channel = MethodChannel('io.github.kouzakiumi.dsh_pocket/native_chat_reader');
+    final bus = tester.binding.defaultBinaryMessenger;
+    final opens = <Map<Object?, Object?>>[];
+    final updates = <Map<Object?, Object?>>[];
+
+    bus.setMockMethodCallHandler(channel, (call) async {
+      final args = call.arguments as Map<Object?, Object?>?;
+      if (call.method == 'open' && args != null) opens.add(args);
+      if (call.method == 'update' && args != null) updates.add(args);
+      return true;
+    });
+    addTearDown(() => bus.setMockMethodCallHandler(channel, null));
+
+    await tester.pumpWidget(const AndroidSessionProbe());
+    await pumpFrames(tester);
+
+    await tester.tap(find.byKey(const ValueKey('probe-native-reader')));
+    await tester.pump();
+    expect(opens, hasLength(1));
+    expect(opens.single['rows'] as List, hasLength(500));
+    final token = opens.single['token'];
+
+    // Each pumpFrame advances 100ms, covering the 250ms ticks and 80ms coalesce timers.
+    await pumpFrames(tester, 14);
+    expect(updates, isNotEmpty);
+    expect(updates.first.containsKey('append'), isTrue);
+    expect(updates.any((u) => u.containsKey('dropAndReplace')), isTrue);
+
+    await bus.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(MethodCall('closed', {'token': token})),
+      (_) {},
+    );
+    await tester.pump();
+
+    final countAfterClose = updates.length;
+    await pumpFrames(tester, 10);
+    expect(updates, hasLength(countAfterClose));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
