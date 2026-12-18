@@ -18,7 +18,7 @@ jobs:
       - name: Download the short-lived, digest-pinned build input
         env:
           DOWNLOAD_URL: ${{ secrets.POCKET_UPGRADE_ONE_SHOT_URL }}
-          ARCHIVE_SHA256: '2a440aeb3dfc3b08ad8790b8489dcda88f53aceba2611f5149baea308efcd616'
+          ARCHIVE_SHA256: 'ac562332c5ee5afc43deda8acd8ee36059a46e43d9a57d586e962880064adc36'
         run: |
           set -euo pipefail
           umask 077
@@ -31,7 +31,7 @@ jobs:
           unzip -p build.zip pocket.bin > input.apk
           read -r version number digest < input.txt
           [[ "$version" == 2.2.0 && "$number" =~ ^[0-9]{1,10}$ && "$digest" =~ ^[0-9a-f]{64}$ ]]
-          (( 10#$number > 12181853 && 10#$number <= 2100000000 ))
+          (( 10#$number > 12182006 && 10#$number <= 2100000000 ))
           echo "$digest  input.apk" | sha256sum --check
           printf 'VERSION=%s\nNUMBER=%s\n' "$version" "$number" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
