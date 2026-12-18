@@ -33,6 +33,7 @@ import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { bundledClaude, useInstalledClaudeSdk } from './claude-sdk.js';
 import { installationOf, installAgent } from './agent-install.js';
+import { planManagedRemoval, removeManagedPaths } from './agent-uninstall.js';
 import { CustomAcpAgents, customAgentRow } from './custom-acp.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
 import { activeApiKey, agyApiKeyEnv, API_KEY_BACKENDS, listApiKeys, removeApiKey, saveApiKey, useApiKey } from './api-keys.js';
@@ -411,6 +412,8 @@ export class AgentHub {
         // which the App cannot give: it signs them in on the host (login.js).
         ...(backend.id === 'claude' || backend.id === 'acp:pi' ? { loginInSession: false } : {}),
         ...(install ? { install: { kind: install.kind, version: install.version } } : {}),
+        ...(!this.#installing.has(backend.id) && this.#managedRemoval(backend.id, module).length
+          ? { canUninstall: true } : {}),
         // What new sessions run on instead of the account sign-in.
         ...(apiKey ? { apiKey } : {}),
         activeChannel,
@@ -764,6 +767,38 @@ export class AgentHub {
         this.#catalogs.delete(id);
       }
     }
+  }
+
+  #managedRemoval(id, module) {
+    try {
+      return planManagedRemoval(id, installationOf(id, module), this.#dataRoot);
+    } catch {
+      // Unknown ownership or an unreadable installation never qualifies.
+      return [];
+    }
+  }
+
+  /** Do not retire live sessions to remove an executable they might still use. */
+  uninstall(id) {
+    const step = this.#opening.then(async () => {
+      const { module } = await this.#backends();
+      if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+      if (this.#installing.has(id) || this.#liveCount(id) || this.#closing.size || this.#login.active(id)) {
+        throw new AgentError('agent-in-use', 'stop this agent’s sessions, sign-in or installation before uninstalling it');
+      }
+      const paths = this.#managedRemoval(id, module);
+      if (!paths.length) throw new AgentError('unmanaged-installation', 'this agent is not a verified Pocket-managed installation');
+      try {
+        removeManagedPaths(paths);
+        if (id === 'claude') module.useClaudeSdkModule?.(undefined, undefined);
+      } finally {
+        this.#invalidateDetection(id);
+        this.#catalogs.delete(id);
+      }
+      return {};
+    });
+    this.#opening = step.catch(() => {});
+    return step;
   }
 
   /** Each backend owns one install job; joining callers share only that job's progress. */

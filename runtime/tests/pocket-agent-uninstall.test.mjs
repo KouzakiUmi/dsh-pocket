@@ -31,10 +31,13 @@ test('known partial Codex is removable only inside Android managed prefix; crede
   const auth = join(f.home, '.codex/auth.json');
   f.write(auth, 'fixture');
   const shim = join(f.bin, 'codex');
-  symlinkSync('../lib/node_modules/@openai/codex/bin/codex.js', shim);
+  // Android's npm shims are POSIX symlinks. Standard Windows runners
+  // cannot create file symlinks, so also exercise the equivalent no-shim case.
+  const haveShim = process.platform !== 'win32';
+  if (haveShim) symlinkSync('../lib/node_modules/@openai/codex/bin/codex.js', shim);
   assert.deepEqual(planManagedRemoval('codex', spec, f.data), [], 'unverified Host must not uninstall');
   const plan = planManagedRemoval('codex', spec, f.data, { root: f.root });
-  assert.deepEqual(plan, [shim, codex], 'broken wrapper-only installs are eligible');
+  assert.deepEqual(plan, haveShim ? [shim, codex] : [codex], 'broken wrapper-only installs are eligible');
   removeManagedPaths(plan);
   assert.throws(() => lstatSync(shim), { code: 'ENOENT' });
   assert.equal(existsSync(codex), false);
@@ -63,7 +66,7 @@ test('reject symlink escapes, unexpected package identity and the native DSH bac
   const wrapper = join(f.packages, '@openai/codex');
   f.write(join(outside, 'package.json'), JSON.stringify({ name: '@openai/codex', version: spec.version }));
   mkdirSync(dirname(wrapper), { recursive: true });
-  symlinkSync(outside, wrapper);
+  symlinkSync(outside, wrapper, process.platform === 'win32' ? 'junction' : 'dir');
   assert.deepEqual(planManagedRemoval('codex', spec, f.data, { root: f.root }), []);
   rmSync(wrapper);
   f.pkg('@openai/codex', spec.version, 'different-name');

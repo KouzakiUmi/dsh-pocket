@@ -257,6 +257,8 @@ export class AgentLogin {
     this.#bundledClaude = bundledClaude;
   }
 
+  active(backend) { return unfinished(this.#jobs.get(backend)); }
+
   /** Whether the CLI is on this host, found without running it. */
   installed(backend) {
     try { return Boolean(commandOf(backend, this.#bundledClaude)); } catch { return false; }
