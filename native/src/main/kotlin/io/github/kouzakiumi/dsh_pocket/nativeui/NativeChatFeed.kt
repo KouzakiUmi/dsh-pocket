@@ -5,6 +5,9 @@ package io.github.kouzakiumi.dsh_pocket.nativeui
 class NativeChatFeed(val token: Int, initial: NativeChatPayload) {
     var rows: List<NativeChatRow> = initial.rows
         private set
+    /** Only the prefix before this offset is guaranteed unchanged by the last accepted patch. */
+    var changedFrom: Int = 0
+        private set
     var subtitle: String = initial.labels.getValue("subtitle")
         private set
     private var revision = 0
@@ -46,6 +49,7 @@ class NativeChatFeed(val token: Int, initial: NativeChatPayload) {
                 rows = next
             }
         }
+        changedFrom = start
         subtitle = sub
         revision++
         return true

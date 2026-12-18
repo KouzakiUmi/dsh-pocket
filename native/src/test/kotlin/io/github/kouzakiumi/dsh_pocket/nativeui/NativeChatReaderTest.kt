@@ -153,6 +153,62 @@ class NativeChatReaderTest {
         assertTrue(state.shown.isEmpty())
     }
 
+    @Test fun hiddenDraftDoesNotInvalidateVisibleSelectionAndQuoteRowsKeepIdentity() {
+        val older = NativeChatRow(false, "agent", "one hit")
+        val initial = listOf(older, older.copy(), NativeChatRow(false, "agent", "no match"))
+        val state = NativeChatReaderState(initial, "start")
+        state.applySearch("hit", 0, 0)
+        val selected = state.shown
+        val changed = initial.take(2) + initial.last().copy(text = "different")
+        state.applyRender(changed, "draft", 1, -14, changedFrom = 2)
+        assertSame(selected, state.shown)
+        state.applyRender(changed, "done", 1, -14, changedFrom = 0)
+        assertSame(selected, state.shown)
+        assertEquals("done", state.subtitle)
+        val matching = changed.take(2) + older.copy()
+        state.applyRender(matching, "hit", 1, -14, changedFrom = 2)
+        assertEquals(3, state.shown.size)
+        assertSame(matching.last(), state.shown.last())
+        val replaced = matching.take(2) + older.copy()
+        state.applyRender(replaced, "hit", 1, -14, changedFrom = 2)
+        assertSame(replaced.last(), state.shown.last())
+        state.applyRender(replaced.dropLast(1), "end", 1, -14, changedFrom = 2)
+        assertEquals(2, state.shown.size)
+        assertSame(initial[1], state.shown.last())
+    }
+
+    @Test fun incrementalSearchMatchesFullFilterAcrossMixedRevisions() {
+        val random = kotlin.random.Random(21)
+        val initial = List(160) { NativeChatRow(false, if (it % 5 == 0) "Hit" else "agent", "row") }
+        val state = NativeChatReaderState(initial, "start")
+        val feed = NativeChatFeed(1, NativeChatPayload(initial, mapOf("subtitle" to "start"), emptyMap()))
+        state.applySearch("hit", 0, 0)
+        repeat(350) { index ->
+            val count = feed.rows.size
+            val start = when {
+                count == 0 -> 0
+                index % 17 == 0 -> random.nextInt(count)
+                index % 7 == 0 -> count
+                else -> count - 1
+            }
+            val patch = mutableMapOf<String, Any>("token" to 1, "revision" to index + 1,
+                "subtitle" to "step $index", "start" to start)
+            if (index % 3 == 0 && start < count) {
+                patch["append"] = if (index % 6 == 0) "hit" else "x"
+            } else {
+                patch["delete"] = if (start < count) 1 else 0
+                val text = if (random.nextBoolean()) "HIT" else "miss"
+                patch["rows"] = if (index % 13 == 0) emptyList<Map<String, Any>>()
+                    else listOf(mapOf("mine" to false, "author" to "AGY", "text" to text))
+            }
+            assertTrue(feed.update(patch))
+            state.applyRender(feed.rows, feed.subtitle, 0, 0, feed.changedFrom)
+            val expected = NativeChatReaderState.filterRows(feed.rows, "hit")
+            assertEquals(expected.size, state.shown.size)
+            expected.indices.forEach { assertSame(expected[it], state.shown[it]) }
+        }
+    }
+
     @Test fun searchHoldsPositionAcrossLiveUpdatesAndRestoresFollowOnClear() {
         val r1 = NativeChatRow(true, "You", "Check error 1")
         val r2 = NativeChatRow(false, "Codex", "Unrelated")

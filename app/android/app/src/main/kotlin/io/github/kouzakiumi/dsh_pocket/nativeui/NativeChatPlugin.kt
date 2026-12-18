@@ -81,7 +81,7 @@ class NativeChatPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallH
                 "update" -> {
                     if (current == null || current.feed.token != token) false
                     else if (current.reader.isShowing && current.feed.update(args)) {
-                        current.reader.render(current.feed.rows, current.feed.subtitle)
+                        current.reader.render(current.feed.rows, current.feed.subtitle, current.feed.changedFrom)
                         true
                     } else {
                         close()
