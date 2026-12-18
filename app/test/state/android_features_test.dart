@@ -5,6 +5,7 @@
 
 import 'package:dsh_app/links/page_links.dart';
 import 'package:dsh_app/l10n/l10n.dart';
+import 'package:dsh_app/pets/pet_pack.dart';
 import 'package:dsh_app/pets/pet_prefs.dart';
 import 'package:dsh_app/pets/pet_signals.dart';
 import 'package:dsh_app/remote/relay/dsh_remote_backend.dart';
@@ -54,7 +55,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../onboarding/parallel_setup_support.dart';
-import '../pets/support.dart' show FixedPetPrefs, diskPack;
+import '../pets/support.dart' show FixedPetPrefs;
 import '../phone/support.dart' show FixedActiveHost, FixedHosts;
 import '../safe_mode/support.dart' show FakeBridge, failedAt;
 import '../shell/golden_harness.dart';
@@ -88,7 +89,6 @@ const _rows = {
   'saf-root-maintenance',
   'saf-open-documents-ui',
   'feel-sounds',
-  'feel-launch-sound',
 };
 
 final _zh = lookupL10n(AppLocale.zhCN);
@@ -445,26 +445,59 @@ void main() {
   });
 
   group('宠物设置', () {
-    List<Override> pets() => [
-      petPackProvider.overrideWith((ref, id) async => diskPack(id)),
-      petPrefsProvider.overrideWith(() => FixedPetPrefs(const PetPrefs(loaded: true))),
+    const idle = PetAnimation(
+      name: 'idle',
+      sheet: 'idle.png',
+      frameWidth: 1,
+      frameHeight: 1,
+      cols: 1,
+      box: Rect.fromLTWH(0, 0, 1, 1),
+      frames: [PetFrame(0, 1000)],
+    );
+    const pet = PetPack(
+      id: 'whale-girl',
+      name: 'Whale girl',
+      canvas: Size(1, 1),
+      anchorX: 0.5,
+      baseline: 1,
+      contentBox: Rect.fromLTWH(0, 0, 1, 1),
+      animations: {'idle': idle},
+      states: {
+        'idle': ['idle'],
+      },
+    );
+
+    List<Override> pets({String? packId}) => [
+      petPackProvider.overrideWith((ref, id) async => pet),
+      petPrefsProvider.overrideWith(() => FixedPetPrefs(PetPrefs(packId: packId ?? defaultPetId, loaded: true))),
     ];
 
-    testWidgets('on Android: App 外显示', (tester) async {
+    testWidgets('on Android: defaults to collapsed when no pet is selected', (tester) async {
       await _pump(tester, const PetSettingsPage(), android: true, overrides: pets());
+      expect(find.byType(PetOverlaySettingsSection), findsNothing);
+      expect(find.text(_zh.botsPetSize), findsNothing);
+      expect(find.text(_zh.botsPetQuiet), findsNothing);
+    });
+
+    testWidgets('on Android: App 外显示', (tester) async {
+      await _pump(tester, const PetSettingsPage(), android: true, overrides: pets(packId: pet.id));
       expect(find.byType(PetOverlaySettingsSection), findsOneWidget);
+      expect(find.text(_zh.botsPetSize), findsOneWidget);
+      expect(find.text(_zh.botsPetQuiet), findsOneWidget);
     });
 
     testWidgets('on HarmonyOS: the in-app pet\'s rows only', (tester) async {
-      await _pump(tester, const PetSettingsPage(), android: false, overrides: pets());
+      await _pump(tester, const PetSettingsPage(), android: false, overrides: pets(packId: pet.id));
       expect(find.byType(PetOverlaySettingsSection), findsNothing);
       expect(find.text(_zh.botsPetSize), findsOneWidget);
       expect(find.text(_zh.botsPetQuiet), findsOneWidget);
     });
 
     testWidgets('on iOS: the optional out-of-app pet section remains available', (tester) async {
-      await _pump(tester, const PetSettingsPage(), android: false, os: 'ios', overrides: pets());
+      await _pump(tester, const PetSettingsPage(), android: false, os: 'ios', overrides: pets(packId: pet.id));
       expect(find.byType(PetOverlaySettingsSection), findsOneWidget);
+      expect(find.text(_zh.botsPetSize), findsOneWidget);
+      expect(find.text(_zh.botsPetQuiet), findsOneWidget);
     });
   });
 
