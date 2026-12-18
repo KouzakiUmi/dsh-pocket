@@ -558,14 +558,14 @@ private class DurableFold(private val showSyntheticUserMessages: Boolean) {
 // Live assistant attempt draft
 // -----------------------------------------------------------------------------
 
-private class DraftBlock(val type: String) {
+internal class DraftBlock(val type: String) {
     val text = StringBuilder()
     var toolId: String? = null
     var toolName: String? = null
     var finished: Part? = null
 }
 
-private class Draft(
+internal class Draft(
     val attemptId: String,
     val turn: Int,
     val step: Int,

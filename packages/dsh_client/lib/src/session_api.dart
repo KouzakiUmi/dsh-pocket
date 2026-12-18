@@ -86,6 +86,7 @@ class WatchOptions {
     this.includeConnectionEvents = true,
     this.includeSyncEvents = false,
     this.hostRequestGrace = const Duration(seconds: 3),
+    this.prepareActiveStream,
   });
 
   /// Request activation on a confirmed compatible Host. Passive readers keep
@@ -126,6 +127,12 @@ class WatchOptions {
 
   /// Reconcile requests not redelivered after a new Host ready generation.
   final Duration hostRequestGrace;
+
+  /// Optionally reduces or rewrites the compact `activeAttempt.stream` record
+  /// list on a `session/follow` opening `snapshot` before [parseFollowFrame].
+  /// Returning `null`, an empty list, throwing, or exceeding 500ms falls back
+  /// to the original frame unchanged.
+  final Future<List<Object?>?> Function(List<Object?> records)? prepareActiveStream;
 }
 
 class FileReceipt {
@@ -1324,7 +1331,8 @@ class _SessionWatch {
         await for (final item in stream.items) {
           if (_stopped) break;
           if (!opened) {
-            final first = parseFollowFrame(sessionId, item, isResync: _lastSeq >= 0);
+            final frame = options.prepareActiveStream == null ? item : await _prepareSnapshotFrame(item, epoch);
+            final first = parseFollowFrame(sessionId, frame, isResync: _lastSeq >= 0);
             if (first is! SessionSnapshotEvent) throw const _Resync('follow opened without snapshot');
             await _onSnapshot(first);
             opened = true;
@@ -1394,6 +1402,35 @@ class _SessionWatch {
     await _hostSub?.cancel();
     await _stateSub?.cancel();
     if (!_controller.isClosed) await _controller.close();
+  }
+
+  Future<Object?> _prepareSnapshotFrame(Object? item, SessionFollowEpoch epoch) async {
+    final prepare = options.prepareActiveStream;
+    if (prepare == null) return item;
+    final itemMap = asMap(item);
+    if (itemMap == null || itemMap['type'] != 'snapshot') return item;
+    final assistantStream = asMap(itemMap['assistantStream']);
+    if (assistantStream == null) return item;
+    final activeAttempt = asMap(assistantStream['activeAttempt']);
+    if (activeAttempt == null) return item;
+    final rawStream = asList(activeAttempt['stream']);
+    if (rawStream == null || rawStream.isEmpty) return item;
+
+    List<Object?>? replacement;
+    try {
+      replacement = await prepare(rawStream).timeout(const Duration(milliseconds: 500));
+    } on Object {
+      replacement = null;
+    }
+    _checkHistoryOwner(epoch);
+    if (replacement == null || replacement.isEmpty) return item;
+    return <String, Object?>{
+      ...itemMap,
+      'assistantStream': <String, Object?>{
+        ...assistantStream,
+        'activeAttempt': <String, Object?>{...activeAttempt, 'stream': replacement},
+      },
+    };
   }
 
   Future<void> _onSnapshot(SessionSnapshotEvent snapshot) async {
