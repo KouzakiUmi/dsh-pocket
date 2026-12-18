@@ -670,7 +670,10 @@ class AppUpdateController extends Notifier<AppUpdateState> {
     final prefs = _prefs;
     final now = _now();
     final checker = UpdateChecker(http: _http, sources: ref.read(updateSourcesProvider), userAgent: _userAgent);
-    final result = await checker.check(preferred: prefs?.getString(_endpointKey));
+    final result = await checker.check(
+      preferred: prefs?.getString(_endpointKey),
+      installed: _noticeOnly ? null : state.current,
+    );
     if (!ref.mounted) return UpdateCheckPhase.idle;
     unawaited(prefs?.setInt(_attemptKey, now.millisecondsSinceEpoch));
     switch (result) {
@@ -906,8 +909,12 @@ class AppUpdateController extends Notifier<AppUpdateState> {
             base: File(base),
             fileName: asset.name,
             sha256: sha256,
-            // Next to the APK, wherever that is.
-            urls: urls(asset.url.resolve(patch.name), patch.name),
+            // Public Pocket uses a separate prerelease; other feeds serve
+            // their patch next to the APK as before.
+            urls: urls(
+              sources.githubApkOnly ? pocketDeltaAsset(release.tag, patch.name) : asset.url.resolve(patch.name),
+              patch.name,
+            ),
             expectedSize: asset.size,
             cancel: cancel,
             onProgress: onProgress,

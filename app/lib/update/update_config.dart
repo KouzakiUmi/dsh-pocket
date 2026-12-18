@@ -49,6 +49,12 @@ Uri githubLatestAsset(String name) => Uri.parse('https://github.com/$updateRepo/
 Uri githubReleaseAsset(String tag, String name) =>
     Uri.parse('https://github.com/$updateRepo/releases/download/$tag/$name');
 
+/// The optional Pocket files live on a separate prerelease so existing Pocket
+/// clients continue to see exactly one APK on the stable release.
+const pocketDeltaManifestName = 'pocket-delta.json';
+
+Uri pocketDeltaAsset(String stableTag, String name) => githubReleaseAsset('delta-$stableTag', name);
+
 /// The share host (services/share-worker). It serves the beta channel under
 /// `/beta/`; public files come from [updateDownloadOrigin].
 const updateMirrorOrigin = 'https://go.chimneys.ai';
