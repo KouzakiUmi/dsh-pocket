@@ -10,7 +10,7 @@
 
 本轮从 2.3.1 主线提交 `0418bca` 分出，**不在 2.3.1 的 APK 中**。重连迁移代码固定在 [`checkpoint/native-c33a20c`](https://github.com/KouzakiUmi/dsh-pocket/tree/checkpoint/native-c33a20c)，[独立工作流](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50392326326) 不签发正式包。本轮另有默认模型修复，后续开发请从下文的最新检查点创建独立工作树。再次发版时先把未发布段改为对应版本的实际变更，核对升级注意、版本号和根目录发行说明。
 
-**最新代码检查点** 为 [`201c457`](https://github.com/KouzakiUmi/dsh-pocket/tree/ci/pocket-verify-201c457)，包含上述迁移和 [默认模型回归修复](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50394308194)。该工作流只验证，不发布。首轮在 Gradle 解析 Kotlin 2.4.0 插件时失败，已重试，结果以链接为准。`c33a20c` 的独立工作流已通过 verify，临时 APK 构建结果同样以对应链接为准。
+**最新代码检查点** 为 [`201c457`](https://github.com/KouzakiUmi/dsh-pocket/tree/ci/pocket-verify-201c457)，包含上述迁移和 [默认模型回归修复](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50394308194)。该工作流只验证，不发布。首轮在 Gradle 解析 Kotlin 2.4.0 插件时失败，同一提交第 2 次运行通过，未修改依赖或跳过测试。`c33a20c` 的独立工作流已通过验证并构建临时 APK。该包未包含后续默认模型修复，不可用于覆盖正式版。
 
 - 额外测试中的 9 项失败已在 2.3.0 的 `b733c12` 和 2.3.1 的 `0418bca` 同环境逐项复现。两版均有一个操作问题。默认模型原有的思考深度被移除时，控制条会高亮推荐档位，但直接点击高亮项不会更新待保存的值。旧版可先选择其他可用档位，再切回需要的档位。
 - `207d213` 只在显式确认模式下允许重新点选失效档位对应的建议值。仍需手动保存。同步更新渠道菜单测试，核对远端面板取消和重新打开后不会误写。保留空目录前往渠道管理的覆盖。
@@ -25,11 +25,23 @@
 
 ### 回归与复测
 
-- `201c457` 按工作流的本地 Flutter 测试通过 344 项，分组为 324、19、1。与上述 150 项有重叠，不能累加。原生代码与 `c33a20c` 一致，独立 Kotlin 模块通过 84 项测试和 `assembleDebug`。
+- `201c457` 的远端验证通过 180 项 Node 测试，Flutter 本地和远端分别通过同一组 344 项测试，分组为 324、19、1。Flutter 用例与上述 150 项有重叠，不能累加。按工作流清单单独复测的 105 项 Dart 客户端测试也全部通过。原生代码与 `c33a20c` 一致，独立 Kotlin 模块通过 84 项测试和 `assembleDebug`。
 - `app/test/chat/native_draft_replay_test.dart` 对仓库的 `follow_approval_with_resync.jsonl` 逐帧比较 130 帧，覆盖角色行标识、正文、思考、工具状态和结果。回环 HTTP 与 WebSocket 用例验证旧序号去重、恢复后续写和最终消息替换。
 - `packages/dsh_client/test/session_watch_prepare_stream_test.dart` 覆盖空输入、异常、超时、取消和过期代次。离线客户端套件通过 3183 项，另有 5 项因缺少老版 SQLite、索引样本或独立服务而跳过。复测客户端时在 `packages/dsh_client` 运行 `dart test --exclude-tags live --concurrency=2`，不要设置真实主机地址。
 - 在本机容器内，根文件系统的挂载号未列入 `/proc/self/mountinfo`。两项 SQLite 已删除硬链接的测试依赖可见的挂载号。使用独立的临时目录重测即可，例如 `TMPDIR=$(mktemp -d /dev/shm/dsh-test.XXXXXX) dart test test/companion_screen_memory_store_test.dart`。不要修改生产恢复逻辑或断言来绕过环境差异。
-- 本地额外用 Flutter 标准编解码器、Android Flutter embedding、编译后的 Kotlin 插件和独立模块 AAR 做了 JVM 往返验证。测试使用模拟消息信使，未实际运行 Android 调度器。仍需在测试设备上切后台、断网、重连和退出会话，检查重复块号、思考段、表情、审批卡以及提交后行位置。不报告尚未实测的性能收益。
+- 本地额外用 Flutter 标准编解码器、Android Flutter embedding、编译后的 Kotlin 插件和独立模块 AAR 做了 JVM 往返验证。复核时通过回环会话把现有客户端接到 JVM 上的插件，7 项临时联调检查全部通过，涵盖原生成功、故意损坏返回值后回退续写、稀疏的 4096 条输入与 16384 个分片的上限等。测试使用模拟消息信使，未实际运行 Android 调度器。仍需在测试设备上切后台、断网、重连和退出会话，检查重复块号、思考段、表情、审批卡以及提交后行位置。不报告尚未实测的性能收益。
+
+### 整体复核
+
+`201c457` 还通过了 133 项聊天页面回归，覆盖审批、前插历史、滚动锚点、流式动画、回复定位和长输出。以下命令从仓库根目录执行，使用已按 `pocket.yml` 准备好字体和依赖的环境。
+
+```bash
+cd app
+flutter test --no-pub --concurrency=1 -r expanded \
+  test/chat/{chat_completion_anchor,chat_host_approval,chat_lifecycle,chat_prepend_anchor}_test.dart \
+  test/chat/{chat_scroll_notification_phase,chat_stream_motion,chat_top_boundary,reply_lookup_snapshot}_test.dart \
+  test/chat/{chat_rows,long_output,rows_fold}_test.dart
+```
 
 ## 模型面板迁移 · 12 月 19 日第三轮
 
