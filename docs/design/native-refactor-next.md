@@ -1,6 +1,45 @@
 # DSH Pocket 原生重构接手指南
 
-## 2026-12-19 · 房间 dsghw
+## 2026-12-19 · dsghw 第二轮
+
+**继续开发从本地分支 `feature/dsghw-live` 新建工作树。** 本轮工作树为 `../pocket-dsghw-live`，基线为第一轮的 `24ed249`，代码检查点为 `5d6f95d`。未推送或发布，主线和 2.3.1 安装包保持原样。以下旧轮次的分支与测试数字仅供追溯。
+
+### 改动和边界
+
+- [主会话](../../app/lib/state/chat_state.dart) 的 Android 非静默订阅使用 [NativeLiveDraft](../../app/lib/state/native_live_draft.dart)。首片立即交给 ChatTranscript，只有接受首片后，同一回复、同块、同类型且修订和索引均连续的后续 64 片才尝试合并。Kotlin 只收到类型、局部编号和文字。Dart 按 UTF-16 校验，使用批末索引、修订和时间。订阅游标、用量、首字和速度统计仍看每个原始事件。
+- 缓存至多 128 片、256000 个 UTF-16 码元。原有 32 毫秒刷新、换块、审批、工具、结束、重同步或销毁都会先同步处理缓存。结果未就绪或校验失败时按原顺序处理。500 毫秒是本地请求占用的上限，界面无需等待。上一批仍在处理时，新批可直接走原始路径。快照继续复用同一插件。
+- [配置请求](../../packages/dsh_client/lib/src/agent_backends_api.dart) 的能力查询、模型、权限模式和思考深度各自使用 12 秒应答超时。切换模型后回读是另一个请求。超时无法证明后端取消了操作。[单聊控制器](../../app/lib/state/agent_backend_state.dart) 按连接、会话键和代次筛掉过期配置回包。回归测试在修复前复现旧会话回包将新会话的 medium 改成 high，修复后验证旧会话的 not-live 也不会休眠新会话。
+
+### 验证与接续
+
+本地通过 Kotlin 96 项、Dart 客户端 184 项、Flutter 126 项（含 13 项 JVM 联调），共 406 项。原生模块 `assembleDebug`、变更 Dart 文件静态分析与 `git diff --check` 通过。CI 已加入实时分片测试。未运行 GitHub Actions 或完整 APK 构建。按第一轮的 Gradle 命令生成 JVM classpath，再在项目根目录复测本轮重点用例。
+
+```bash
+(
+  cd packages/dsh_client
+  dart test test/agent_backend_ops_test.dart test/session_watch_prepare_stream_test.dart \
+    test/watch_generation_recovery_test.dart test/transcript*.dart
+)
+(
+  cd app
+  export DSH_DRAFT_CLASSPATH="$(cat ../native/build/draft-bridge.classpath)"
+  test -n "$DSH_DRAFT_CLASSPATH" || exit 1
+  export DSH_TEST_FONT_DIR="$(mktemp -d)"
+  for weight in Light Regular Bold; do
+    cp assets/fonts/NotoSansSC-VF.ttf "$DSH_TEST_FONT_DIR/NotoSansCJK-$weight.ttc"
+  done
+  flutter test --no-pub --concurrency=2 -r expanded test/chat/native_live_draft_test.dart \
+    test/chat/native_draft_replay_test.dart test/chat/native_draft_bridge_test.dart \
+    test/chat/stream_rebuild_guard_test.dart test/state/run_pulse*test.dart \
+    test/agents/agent_permissions_state_test.dart test/hive/hive_session_model_test.dart
+)
+```
+
+下一步在隔离的 Android 会话上对照原始路径，测量典型输出的合并命中率、通道开销和帧耗时。当前测试确认顺序及回退，尚无真机提速数据。继续检查 OpenCode 和 Pi 的单聊、蜂群长列表，尤其是切换中关闭再立即重开、重复选择、返回和拖动。新面板有独立忙碌状态，上一请求可能仍在执行。尚未真机复现整页无法点按。
+
+---
+
+## 2026-12-19 · dsghw 第一轮（历史）
 
 本轮在独立工作树 `../pocket-dsghw-codex` 的本地分支 `feature/dsghw-reader` 开发。基线为已核对远端的 `handoff/ep8rr-draft`（`63e75b2`），代码检查点为 `2c355c9`。继续开发请从该本地功能分支建工作树。没有推送或发布。原主工作树中的 `docs/design/pocket-android-performance.md` 仍是未跟踪文件。下方 ep8rr 记录中的起点、待办和测试数字只描述上轮。
 
