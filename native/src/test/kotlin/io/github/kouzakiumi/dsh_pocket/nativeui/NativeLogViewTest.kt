@@ -61,4 +61,43 @@ class NativeLogViewTest {
         assertTrue(buffer.setFilter(null))
         assertEquals(4, buffer.visibleCount)
     }
+
+    @Test fun filteredTailIgnoresInvisibleUpdatesAndOnlyDropsExpiredDuplicates() {
+        val buffer = NativeLogBuffer()
+        buffer.replace(listOf("discard", "hit", "hit", "unrelated"))
+        buffer.setFilter("HIT")
+        val second = buffer.rowAtVisible(1)
+        assertFalse(buffer.update(false, 1, listOf("invisible")))
+        assertEquals(1, buffer.visibleBefore(1))
+        assertTrue(buffer.update(false, 1, listOf("new hit")))
+        assertTrue(buffer.rowAtVisible(0) === second)
+        assertEquals("hit\nnew hit", buffer.copyText())
+        buffer.setFilter(null)
+        assertEquals("hit\nunrelated\ninvisible\nnew hit", buffer.copyText())
+    }
+
+    @Test fun ringAndVisibleRowsMatchAFullScanAcrossFilterChanges() {
+        val buffer = NativeLogBuffer()
+        val random = kotlin.random.Random(99)
+        val sample = listOf("line", "FATAL", "\u001B[31mError\u001B[0m", "line", "消息", "")
+        val expected = mutableListOf<String>()
+        var term = ""
+        repeat(500) { step ->
+            if (step % 31 == 0) {
+                term = listOf("line", "error", "消息", "", "fAtAL").random(random)
+                buffer.setFilter(term)
+            }
+            val reset = step % 117 == 0
+            val drop = random.nextInt(-1, 6)
+            val removed = drop.coerceIn(0, expected.size)
+            val added = List(random.nextInt(0, 7)) { sample.random(random) }
+            fun hit(text: String) = text.lowercase().contains(term.lowercase())
+            assertEquals(expected.take(removed).count(::hit), buffer.visibleBefore(drop))
+            if (reset) expected.clear() else expected.subList(0, removed).clear()
+            expected.addAll(added.map(NativeLogText::stripAnsi))
+            buffer.update(reset, drop, added)
+            assertEquals(expected.size, buffer.size)
+            assertEquals(expected.filter(::hit).joinToString("\n"), buffer.copyText())
+        }
+    }
 }

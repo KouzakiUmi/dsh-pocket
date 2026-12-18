@@ -25,7 +25,7 @@ import kotlin.math.roundToInt
 internal object NativeLogText {
     private val ansi = Regex("\u001B\\[[0-9;?]*[ -/]*[@-~]")
 
-    fun stripAnsi(line: String): String = ansi.replace(line, "")
+    fun stripAnsi(line: String): String = if ('\u001B' in line) ansi.replace(line, "") else line
 
     fun looksLikeError(line: String): Boolean {
         val lower = line.lowercase()
@@ -48,17 +48,26 @@ internal data class NativeLogRow(val text: String, val kind: Int)
  * row on each channel message. Filtering and copy text are pure for tests.
  */
 internal class NativeLogBuffer {
-    private val rows = ArrayList<NativeLogRow>()
-    private var visible = IntArray(0)
+    private val rows = ArrayDeque<NativeLogRow>()
+    // Hold references to the matching rows, not their shifting ring indices.
+    private val matches = ArrayDeque<NativeLogRow>()
     private var filterQuery: String? = null
 
     val size: Int get() = rows.size
-    val visibleCount: Int get() = if (filterQuery == null) rows.size else visible.size
+    val visibleCount: Int get() = if (filterQuery == null) rows.size else matches.size
 
-    fun visibleBefore(drop: Int): Int = if (filterQuery == null) drop.coerceIn(0, rows.size)
-        else visible.count { it < drop }
+    fun visibleBefore(drop: Int): Int {
+        val count = drop.coerceIn(0, rows.size)
+        if (filterQuery == null) return count
+        var removed = 0
+        for (i in 0 until count) {
+            if (removed == matches.size) break
+            if (rows[i] === matches[removed]) removed++
+        }
+        return removed
+    }
 
-    fun rowAtVisible(index: Int): NativeLogRow = rows[if (filterQuery == null) index else visible[index]]
+    fun rowAtVisible(index: Int): NativeLogRow = if (filterQuery == null) rows[index] else matches[index]
 
     fun allRows(): List<NativeLogRow> = rows
 
@@ -66,47 +75,50 @@ internal class NativeLogBuffer {
         val next = query?.trim()?.takeIf { it.isNotEmpty() }?.lowercase()
         if (next == filterQuery) return false
         filterQuery = next
-        rebuildVisible()
+        matches.clear()
+        if (next != null) for (row in rows) {
+            if (row.text.lowercase().contains(next)) matches.addLast(row)
+        }
         return true
     }
 
     fun replace(rawLines: List<String>) {
-        rows.clear()
-        rows.addAll(rawLines.map(::rowOf))
-        rebuildVisible()
+        update(true, 0, rawLines)
     }
 
-    /** Applies one delta from Dart; returns true when the visible data changed. */
+    /** Only test new lines against an unchanged filter. Hidden edits don't
+     * invalidate the adapter, current selection or scroll position. */
     fun update(reset: Boolean, drop: Int, rawLines: List<String>): Boolean {
+        val query = filterQuery
+        var changed = reset
         if (reset) {
             rows.clear()
-            rows.addAll(rawLines.map(::rowOf))
-            rebuildVisible()
-            return true
+            matches.clear()
+        } else {
+            repeat(drop.coerceIn(0, rows.size)) {
+                val old = rows.removeFirst()
+                if (query == null) {
+                    changed = true
+                } else if (matches.firstOrNull() === old) {
+                    matches.removeFirst()
+                    changed = true
+                }
+            }
         }
-        val removed = drop.coerceIn(0, rows.size)
-        if (removed == 0 && rawLines.isEmpty()) return false
-        if (removed > 0) rows.subList(0, removed).clear()
-        if (rawLines.isNotEmpty()) rows.addAll(rawLines.map(::rowOf))
-        rebuildVisible()
-        return true
+        for (line in rawLines) {
+            val row = rowOf(line)
+            rows.addLast(row)
+            if (query == null) {
+                changed = true
+            } else if (row.text.lowercase().contains(query)) {
+                matches.addLast(row)
+                changed = true
+            }
+        }
+        return changed
     }
 
-    fun copyText(): String = (0 until visibleCount).joinToString("\n") { rowAtVisible(it).text }
-
-    private fun rebuildVisible() {
-        val query = filterQuery
-        if (query == null) {
-            if (visible.isNotEmpty()) visible = IntArray(0)
-            return
-        }
-        val lower = query
-        val out = ArrayList<Int>()
-        for (i in rows.indices) {
-            if (rows[i].text.lowercase().contains(lower)) out.add(i)
-        }
-        visible = out.toIntArray()
-    }
+    fun copyText(): String = (if (filterQuery == null) rows else matches).joinToString("\n") { it.text }
 
     private fun rowOf(raw: String): NativeLogRow {
         val text = NativeLogText.stripAnsi(raw)
