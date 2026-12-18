@@ -31,6 +31,7 @@ import '../providers/providers_page.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'composer.dart';
+import 'native_model_list.dart';
 
 /// 模型名的短写:去掉重复的厂商路径(`deepseek/deepseek-…`)和 "DeepSeek-" 前缀,连字符换空格,
 /// 首字母大写。`DeepSeek-V4-Pro` → `V4 Pro`;`deepseek/deepseek-v4.1-flash` → `V4.1 Flash`。
@@ -531,6 +532,9 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
 
   /// Search query for filtering models.
   String _searchQuery = '';
+  ProviderGroup? _nativeGroup;
+  List<AgentOption>? _nativeOptions;
+  bool _nativeFailed = false;
   late final TextEditingController _searchController = TextEditingController();
 
   /// Closes the sheet once the effort thumb has landed.
@@ -708,14 +712,6 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
 
     // 搜索过滤:当前渠道下匹配名字或描述。
     final query = _searchQuery.trim().toLowerCase();
-    final filtered = query.isEmpty
-        ? shown.models
-        : shown.models.where((m) {
-            final name = shortModelName(m.name).toLowerCase();
-            final desc = (m.description ?? '').toLowerCase();
-            return name.contains(query) || desc.contains(query);
-          }).toList();
-
     return Padding(
       padding: const EdgeInsets.fromLTRB(inset, 8, inset, 0),
       child: Column(
@@ -768,21 +764,66 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
             ],
           ),
           const SizedBox(height: 10),
-          // 模型列表 + 下拉浮层
-          Stack(
-            clipBehavior: Clip.none,
-            children: [
-              if (filtered.isEmpty)
-                const _EmptySearch()
-              else
-                _modelGrid(filtered, selected, readOnly, ValueKey('${shown.id}:$query')),
-            ],
-          ),
+          _modelList(shown, selected, readOnly, query),
           _effortSelector(efforts, selected, readOnly),
         ],
       ),
     );
   }
+
+  List<AgentOption> _optionsFor(ProviderGroup group) {
+    final ids = <String>{};
+    final options = <AgentOption>[];
+    for (final m in group.models) {
+      // Native rows are keyed by ID. Leave ambiguous catalogs on the grid.
+      if (m.provider != group.id || m.id.trim().isEmpty || !ids.add(m.id)) return const [];
+      options.add(AgentOption(id: m.id, label: shortModelName(m.name), description: m.description));
+    }
+    return options;
+  }
+
+  Widget _modelList(ProviderGroup group, ModelInfo? selected, bool readOnly, String query) {
+    // A new catalog owns a new platform view, even when providers use
+    // identical model IDs. Only filter the prepared labels while typing.
+    if (!identical(_nativeGroup, group)) {
+      _nativeGroup = group;
+      _nativeOptions = null;
+    }
+    if (!_nativeFailed && group.models.length > 8 && NativeModelList.supported(context)) {
+      final options = _nativeOptions ??= _optionsFor(group);
+      if (options.isNotEmpty) {
+        final visible = [
+          for (final (i, option) in options.indexed)
+            if (_matches(option.label, option.description, query)) i,
+        ];
+        if (visible.isEmpty) return const _EmptySearch();
+        return NativeModelList(
+          key: ObjectKey(group),
+          models: options,
+          visible: visible,
+          current: selected?.provider == group.id ? selected?.id : null,
+          onPick: readOnly
+              ? null
+              : (id) {
+                  if (!mounted || _channelExpanded || !identical(group, _nativeGroup)) return;
+                  final model = group.models.where((m) => m.id == id).firstOrNull;
+                  if (model != null) _pickModel(model);
+                },
+          onFailure: () {
+            if (mounted && identical(group, _nativeGroup)) setState(() => _nativeFailed = true);
+          },
+        );
+      }
+    }
+    final filtered = query.isEmpty
+        ? group.models
+        : group.models.where((m) => _matches(shortModelName(m.name), m.description, query)).toList();
+    if (filtered.isEmpty) return const _EmptySearch();
+    return _modelGrid(filtered, selected, readOnly, ValueKey('${group.id}:$query'));
+  }
+
+  bool _matches(String name, String? description, String query) =>
+      query.isEmpty || name.toLowerCase().contains(query) || (description ?? '').toLowerCase().contains(query);
 
   Widget _modelGrid(List<ModelInfo> models, ModelInfo? selected, bool readOnly, Key key) {
     final quick = AppMotion.of(context, AppMotion.quick);
@@ -834,7 +875,9 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
                   // level with the cards, the search field and its own label.
                   SegmentedPill<String>(
                     height: 40,
-                    segments: [for (final e in efforts) PillSegment(e.id, _pickerEffort(selected?.provider, e.id, e.name))],
+                    segments: [
+                      for (final e in efforts) PillSegment(e.id, _pickerEffort(selected?.provider, e.id, e.name)),
+                    ],
                     selected: efforts.any((e) => e.id == _selection?.reasoningEffort)
                         ? _selection!.reasoningEffort!
                         : startingEffort(selected!)!,

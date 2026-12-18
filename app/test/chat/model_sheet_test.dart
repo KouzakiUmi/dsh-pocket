@@ -3,6 +3,7 @@
 // (light + dark). Regenerate with
 // `flutter test --update-goldens test/chat/model_sheet_test.dart`.
 
+import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/models_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
@@ -11,6 +12,7 @@ import 'package:dsh_app/ui/chat/empty_state.dart';
 import 'package:dsh_app/ui/chat/model_sheet.dart';
 import 'package:dsh_app/ui/chat/widgets/whale_tail.dart';
 import 'package:dsh_app/ui/common/app_sheet.dart';
+import 'package:dsh_app/ui/common/pressable.dart';
 import 'package:dsh_app/ui/common/segmented_pill.dart';
 import 'package:dsh_app/ui/common/sheet_title_bar.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
@@ -158,6 +160,15 @@ Future<void> _openSheetAlone(WidgetTester tester, ModelCatalog catalog, {double 
   await pumpFrames(tester, 8);
 }
 
+Finder get _modelSearch => find.byWidgetPredicate(
+  (widget) => widget is TextField && widget.decoration?.hintText == appL10n.engineProviderSearchModels,
+);
+
+Future<void> _showChannels(WidgetTester tester, String current) async {
+  await tester.tap(find.text(current));
+  await pumpFrames(tester, 4);
+}
+
 Finder _card(String name) => find.ancestor(of: find.text(name), matching: find.byType(GlassSurface)).first;
 
 ModelSelection? _picked(WidgetTester tester, ChatHarness harness) {
@@ -221,10 +232,10 @@ void main() {
   });
 
   group('behaviour', () {
-    testWidgets('one channel: a label, no filter; cards and efforts', (tester) async {
+    testWidgets('one channel: search without a channel menu, cards and efforts', (tester) async {
       await _openSheet(tester, _harness(testCatalog));
-      expect(find.text('选择模型'), findsOneWidget);
-      expect(find.text('DeepSeek'), findsOneWidget);
+      expect(_modelSearch, findsOneWidget);
+      expect(find.text('DeepSeek'), findsNothing);
       expect(find.text('V4 Pro'), findsOneWidget);
       expect(find.text('V41 Flash'), findsOneWidget);
       expect(find.text('思考深度'), findsOneWidget);
@@ -243,10 +254,11 @@ void main() {
           model: const ModelSelection(provider: 'openrouter', model: 'z-ai/glm-4.6', reasoningEffort: 'off'),
         ),
       );
-      expect(find.byType(SegmentedPill<String>), findsNWidgets(2));
+      expect(find.byType(SegmentedPill<String>), findsOneWidget);
       expect(find.text('GLM 4.6'), findsOneWidget);
       expect(find.text('V4 Pro'), findsNothing);
 
+      await _showChannels(tester, 'OpenRouter');
       await tester.tap(find.text('DeepSeek'));
       await pumpFrames(tester, 4);
       expect(find.text('V4 Pro'), findsOneWidget);
@@ -261,11 +273,12 @@ void main() {
       expect(picked.provider, 'deepseek-official');
       expect(picked.model, 'deepseek-flash');
       expect(picked.reasoningEffort, 'off', reason: 'supported: kept');
-      expect(find.text('选择模型'), findsOneWidget, reason: 'stays open');
+      expect(_modelSearch, findsOneWidget, reason: 'stays open');
     });
 
     testWidgets('a model without efforts folds the effort selector away', (tester) async {
       final harness = await _openSheet(tester, _harness(multiCatalog));
+      await _showChannels(tester, 'DeepSeek');
       await tester.tap(find.text('OpenRouter'));
       await pumpFrames(tester, 4);
       await tester.tap(find.text('Kimi K2'));
@@ -290,6 +303,7 @@ void main() {
           model: const ModelSelection(provider: 'deepseek-official', model: 'deepseek-v4-pro', reasoningEffort: 'max'),
         ),
       );
+      await _showChannels(tester, 'DeepSeek');
       await tester.tap(find.text('My Gateway'));
       await pumpFrames(tester, 4);
       await tester.tap(find.text('Qwen3 Coder'));
@@ -328,10 +342,12 @@ void main() {
       semantics.dispose();
     });
 
-    testWidgets('crowded channels scroll sideways instead of squeezing', (tester) async {
+    testWidgets('crowded channels open a scrollable menu beside search', (tester) async {
       await _openSheet(tester, _harness(crowdedCatalog));
       expect(find.byType(SegmentedPill<String>), findsOneWidget);
-      expect(find.byType(ListView), findsOneWidget);
+      expect(find.text('OpenRouter'), findsNothing);
+      await _showChannels(tester, 'DeepSeek');
+      expect(find.ancestor(of: find.text('阿里云百炼'), matching: find.byType(SingleChildScrollView)), findsWidgets);
       await tester.tap(find.text('OpenRouter'));
       await pumpFrames(tester, 4);
       expect(find.text('Kimi K2'), findsOneWidget);
@@ -404,6 +420,9 @@ void main() {
 
     testWidgets('at 2× text names too long for half a row get the whole row, nothing overflows', (tester) async {
       await _openSheetAlone(tester, longNameCatalog, textScale: 2);
+      // At 320dp the half card cannot contain the scaled name in two lines.
+      tester.view.physicalSize = const Size(640, 1688);
+      await pumpFrames(tester);
       for (final name in const ['GPT 5.6 Terra', 'GPT 6 Astra']) {
         expect(
           tester.renderObject<RenderParagraph>(find.text(name)).didExceedMaxLines,
@@ -459,12 +478,16 @@ void main() {
           expect(pill.right, moreOrLessEquals(flash.right, epsilon: 0.5));
         }
 
-        // Removing the close key must also reclaim its column and gutter.
-        final title = tester.getRect(find.text('选择模型'));
+        // The search field and channel menu together span the cards.
+        final search = tester.getRect(_modelSearch);
+        final channel = tester.getRect(
+          find.ancestor(of: find.text('DeepSeek'), matching: find.byType(Pressable)).first,
+        );
         expect(find.byType(SheetDragHandle), findsOneWidget);
         expect(find.byTooltip('关闭'), findsNothing);
-        expect(title.left, moreOrLessEquals(SheetTitleBar.inset, epsilon: 0.5));
-        expect(width - title.right, moreOrLessEquals(SheetTitleBar.inset, epsilon: 0.5));
+        expect(search.left, moreOrLessEquals(SheetTitleBar.inset, epsilon: 0.5));
+        expect(channel.left - search.right, moreOrLessEquals(8, epsilon: 0.5));
+        expect(width - channel.right, moreOrLessEquals(SheetTitleBar.inset, epsilon: 0.5));
         expect(tester.takeException(), isNull);
       });
     }

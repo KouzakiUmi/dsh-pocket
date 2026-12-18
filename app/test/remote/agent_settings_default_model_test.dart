@@ -1,0 +1,285 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dsh_app/state/agent_backend_state.dart';
+import 'package:dsh_app/state/agent_settings_state.dart';
+import 'package:dsh_app/state/connection_state.dart';
+import 'package:dsh_app/state/hosts_state.dart';
+import 'package:dsh_app/state/model_channels_state.dart';
+import 'package:dsh_app/ui/chat/session_model_picker.dart';
+import 'package:dsh_app/ui/remote/agent_settings_page.dart';
+import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../chat/support/harness.dart';
+
+void main() {
+  setUpAll(loadTestFonts);
+  tearDown(() => SessionModelPicker.debugUseNative = null);
+
+  List<AgentOption> models(int count) => [
+    for (var i = 0; i < count; i++) AgentOption(id: 'vendor/model-$i', label: 'Model $i'),
+  ];
+
+  const backend = AgentBackendInfo(
+    id: 'claude',
+    label: 'Claude Agent',
+    acp: false,
+    installed: true,
+    auth: 'ok',
+    version: '2.1.0',
+  );
+
+  Future<ProviderContainer> openSettings(
+    WidgetTester tester, {
+    required List<AgentOption> modelOptions,
+    String? initialModel,
+    String initialMode = 'plan',
+    String initialEffort = 'high',
+    String hostId = 'pc-defaults',
+    TextScaler textScaler = TextScaler.noScaling,
+  }) async {
+    usePhoneView(tester);
+    final scale = textScaler.scale(16) / 16;
+    if (scale != 1.0) {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    }
+    final host = HostRef.ssh(hostId);
+    final defaultsKey = 'agent_defaults.ssh.$hostId.claude';
+    SharedPreferences.setMockInitialValues({
+      defaultsKey: jsonEncode({
+        'model': ?initialModel,
+        'mode': initialMode,
+        'effort': initialEffort,
+        'learned': true,
+        'models': [for (final m in modelOptions) {'id': m.id, 'label': m.label}],
+        'modes': const [
+          {'id': 'default', 'label': '默认'},
+          {'id': 'plan', 'label': '计划'},
+        ],
+        'efforts': const [
+          {'id': 'low', 'label': '低'},
+          {'id': 'high', 'label': '高'},
+        ],
+      }),
+    });
+
+    await tester.pumpWidget(
+      testApp(
+        overrides: [
+          activeHostProvider.overrideWith(() => _FixedHost(host)),
+          activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(fakeConnection)),
+          agentBackendsProvider.overrideWith((ref) async => const AgentBackendsSnapshot(backends: [backend], live: [])),
+          modelChannelsProvider.overrideWith((ref) async => null),
+          agentApiKeysProvider.overrideWith((ref, id) async => null),
+          agentInventoryProvider.overrideWith((ref, id) async => null),
+          agentBackendChoiceProvider.overrideWith(() => _FixedChoice('claude')),
+        ],
+        const AgentSettingsPage(backendId: 'claude'),
+      ),
+    );
+    await pumpFrames(tester);
+    return ProviderScope.containerOf(tester.element(find.byType(AgentSettingsPage)));
+  }
+
+  MethodChannel Function() mockNativePicker(WidgetTester tester, List<Map> renders) {
+    late MethodChannel channel;
+    SessionModelPicker.debugUseNative = true;
+    final bus = tester.binding.defaultBinaryMessenger;
+    bus.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+      if (call.method == 'resize') return call.arguments;
+      if (call.method != 'create') return null;
+      final args = call.arguments as Map;
+      expect(args['viewType'], 'dsh/native/session_models');
+      final created = channel = MethodChannel('dsh/native/session_models/${args['id']}');
+      addTearDown(() => bus.setMockMethodCallHandler(created, null));
+      bus.setMockMethodCallHandler(created, (call) async {
+        expect(call.method, 'render');
+        renders.add(call.arguments as Map);
+        return null;
+      });
+      return 11;
+    });
+    addTearDown(() => bus.setMockMethodCallHandler(SystemChannels.platform_views, null));
+    return () => channel;
+  }
+
+  testWidgets('long default model list uses native SessionModelPicker, keeps clear and leaves mode/effort intact', (
+    tester,
+  ) async {
+    final renders = <Map>[];
+    final getChannel = mockNativePicker(tester, renders);
+    final bus = tester.binding.defaultBinaryMessenger;
+    final container = await openSettings(
+      tester,
+      modelOptions: models(12),
+      initialModel: 'vendor/model-1',
+      hostId: 'pc-defaults-native',
+    );
+
+    await tester.scrollUntilVisible(find.text('模型'), 200);
+    await tester.tap(find.text('模型'));
+    await pumpFrames(tester);
+
+    expect(find.byType(SessionModelPicker), findsOneWidget);
+    expect(find.byType(AndroidView), findsOneWidget);
+    expect(find.byKey(const ValueKey('agent-default-model-clear')), findsOneWidget);
+    expect(renders.last['models'], hasLength(12));
+    expect(renders.last['current'], 'vendor/model-1');
+
+    // Filter on model ID/label and pick via native callback.
+    await tester.enterText(find.byType(TextField), 'model-10');
+    await pumpFrames(tester);
+    expect(renders.last['visible'], isA<Int32List>());
+    expect(renders.last['visible'], [10]);
+    final channel = getChannel();
+    await bus.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(
+        MethodCall('pick', {'revision': renders.last['revision'], 'id': 'vendor/model-10'}),
+      ),
+      (_) {},
+    );
+    await pumpFrames(tester);
+
+    final afterPick = container.read(agentChatDefaultsProvider('claude'));
+    expect(afterPick.model, 'vendor/model-10');
+    expect(afterPick.mode, 'plan');
+    expect(afterPick.effort, 'high');
+    expect(find.byType(SessionModelPicker), findsNothing);
+
+    // Reopen and clear back to default.
+    await tester.tap(find.text('模型'));
+    await pumpFrames(tester);
+    await tester.tap(find.byKey(const ValueKey('agent-default-model-clear')));
+    await pumpFrames(tester);
+
+    final afterClear = container.read(agentChatDefaultsProvider('claude'));
+    expect(afterClear.model, isNull);
+    expect(afterClear.mode, 'plan');
+    expect(afterClear.effort, 'high');
+  });
+
+  testWidgets('dismissing the long model sheet does not change saved defaults', (tester) async {
+    SessionModelPicker.debugUseNative = false;
+    final container = await openSettings(
+      tester,
+      modelOptions: models(10),
+      initialModel: 'vendor/model-2',
+      hostId: 'pc-defaults-dismiss',
+    );
+
+    await tester.scrollUntilVisible(find.text('模型'), 200);
+    await tester.tap(find.text('模型'));
+    await pumpFrames(tester);
+    expect(find.byType(SessionModelPicker), findsOneWidget);
+
+    Navigator.of(tester.element(find.byType(SessionModelPicker))).pop();
+    await pumpFrames(tester);
+
+    final saved = container.read(agentChatDefaultsProvider('claude'));
+    expect(saved.model, 'vendor/model-2');
+    expect(saved.mode, 'plan');
+    expect(saved.effort, 'high');
+  });
+
+  testWidgets('large text keeps searchable Flutter fallback and ignores tapping current or default when unchanged', (
+    tester,
+  ) async {
+    SessionModelPicker.debugUseNative = true;
+    final container = await openSettings(
+      tester,
+      modelOptions: models(10),
+      initialModel: 'vendor/model-3',
+      hostId: 'pc-defaults-large-text',
+      textScaler: const TextScaler.linear(1.5),
+    );
+
+    await tester.scrollUntilVisible(find.text('模型'), 200);
+    await tester.tap(find.text('模型'));
+    await pumpFrames(tester);
+
+    expect(find.byType(SessionModelPicker), findsOneWidget);
+    expect(find.byType(AndroidView), findsNothing);
+    expect(find.byKey(const ValueKey('agent-default-model-clear')), findsOneWidget);
+
+    // Search and pick a different model through the Flutter fallback.
+    await tester.enterText(find.byType(TextField), 'vendor/model-9');
+    await tester.pump();
+    expect(find.byKey(const ValueKey('agent-default-model-vendor/model-0')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('agent-default-model-vendor/model-9')));
+    await pumpFrames(tester);
+
+    final updated = container.read(agentChatDefaultsProvider('claude'));
+    expect(updated.model, 'vendor/model-9');
+    expect(updated.mode, 'plan');
+    expect(updated.effort, 'high');
+
+    // Tapping the already-selected model or clear when already default leaves state unchanged.
+    await tester.tap(find.text('模型'));
+    await pumpFrames(tester);
+    final selectedCard = find.byKey(const ValueKey('agent-default-model-vendor/model-9'));
+    await tester.ensureVisible(selectedCard);
+    await tester.tap(selectedCard);
+    await pumpFrames(tester);
+    expect(container.read(agentChatDefaultsProvider('claude')).model, 'vendor/model-9');
+
+    await tester.tap(find.text('模型'));
+    await pumpFrames(tester);
+    await tester.tap(find.byKey(const ValueKey('agent-default-model-clear')));
+    await pumpFrames(tester);
+    expect(container.read(agentChatDefaultsProvider('claude')).model, isNull);
+
+    await tester.tap(find.text('模型'));
+    await pumpFrames(tester);
+    await tester.tap(find.byKey(const ValueKey('agent-default-model-clear')));
+    await pumpFrames(tester);
+    final stillDefault = container.read(agentChatDefaultsProvider('claude'));
+    expect(stillDefault.model, isNull);
+    expect(stillDefault.mode, 'plan');
+    expect(stillDefault.effort, 'high');
+  });
+
+  testWidgets('short default model list keeps the existing choice sheet', (tester) async {
+    SessionModelPicker.debugUseNative = true;
+    final container = await openSettings(
+      tester,
+      modelOptions: models(3),
+      initialModel: 'vendor/model-0',
+      hostId: 'pc-defaults-short',
+    );
+
+    await tester.scrollUntilVisible(find.text('模型'), 200);
+    await tester.tap(find.text('模型'));
+    await pumpFrames(tester);
+
+    expect(find.byType(SessionModelPicker), findsNothing);
+    expect(find.byType(AndroidView), findsNothing);
+    await tester.tap(find.text('Model 2'));
+    await pumpFrames(tester);
+
+    final updated = container.read(agentChatDefaultsProvider('claude'));
+    expect(updated.model, 'vendor/model-2');
+    expect(updated.mode, 'plan');
+    expect(updated.effort, 'high');
+  });
+}
+
+class _FixedHost extends ActiveHostController {
+  _FixedHost(this._host);
+  final HostRef _host;
+  @override
+  HostRef build() => _host;
+}
+
+class _FixedChoice extends AgentBackendChoiceController {
+  _FixedChoice(this._value);
+  final String _value;
+  @override
+  String? build() => _value;
+}

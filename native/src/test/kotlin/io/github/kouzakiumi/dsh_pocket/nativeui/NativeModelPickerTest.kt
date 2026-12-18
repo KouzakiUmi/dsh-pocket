@@ -71,6 +71,50 @@ class NativeModelPickerTest {
         assertEquals("m2", ModelPickerLogic.rowContentDescription(state.models[1]))
     }
 
+    @Test fun duplicateLabelsAndSubtitlesDisambiguateSameNameModels() {
+        val state = ModelPickerLogic.parse(
+            payload(
+                models = listOf(
+                    mapOf("id" to "claude-sonnet-4-20250514", "label" to "Claude Sonnet 4"),
+                    mapOf("id" to "claude-sonnet-4-5-20250929", "label" to "Claude Sonnet 4", "description" to "Latest"),
+                    mapOf("id" to "gemini-2.5-pro", "label" to "Gemini 2.5 Pro", "description" to "Default model"),
+                ),
+            ),
+        )
+        assertEquals(setOf("Claude Sonnet 4"), ModelPickerLogic.duplicateLabels(state.catalog))
+        assertEquals("claude-sonnet-4-20250514", ModelPickerLogic.rowSubtitle(state.models[0], duplicateLabel = true))
+        assertEquals("Latest · claude-sonnet-4-5-20250929", ModelPickerLogic.rowSubtitle(state.models[1], duplicateLabel = true))
+        assertEquals("Default model", ModelPickerLogic.rowSubtitle(state.models[2], duplicateLabel = false))
+        assertNull(ModelPickerLogic.rowSubtitle(state.models[0], duplicateLabel = false))
+        assertTrue(ModelPickerLogic.duplicateLabels(emptyList()).isEmpty())
+    }
+
+    @Test fun duplicateDetectionUsesTheCatalogNotTheFilteredSlice() {
+        val initial = ModelPickerLogic.parse(
+            payload(
+                models = listOf(
+                    mapOf("id" to "m-a", "label" to "Same Name"),
+                    mapOf("id" to "m-b", "label" to "Same Name"),
+                    mapOf("id" to "m-c", "label" to "Unique"),
+                ),
+            ),
+        )
+        val delta = (payload(revision = 2) - "models") + ("baseRevision" to 1)
+        val filtered = ModelPickerLogic.parse(delta + ("visible" to intArrayOf(2)), initial)
+        assertEquals(setOf("Same Name"), ModelPickerLogic.duplicateLabels(filtered.catalog))
+        assertTrue(ModelPickerLogic.duplicateLabels(filtered.models).isEmpty())
+    }
+
+    @Test fun contentDescriptionCarriesDescriptionAndFullIdentifier() {
+        val item = ModelPickerItem(id = "gemini-2.5-pro", label = "Gemini 2.5 Pro", description = "Default model")
+        assertEquals("Gemini 2.5 Pro, Default model, gemini-2.5-pro", ModelPickerLogic.rowContentDescription(item))
+        assertEquals("Gemini 2.5 Pro, gemini-2.5-pro", ModelPickerLogic.rowContentDescription(item.copy(description = null)))
+        assertEquals("m2", ModelPickerLogic.rowContentDescription(ModelPickerItem(id = "m2", label = "m2", description = null)))
+        val longLabel = "Long ".repeat(40).trim()
+        val long = ModelPickerItem(id = "long-id", label = longLabel, description = null)
+        assertEquals("$longLabel, long-id", ModelPickerLogic.rowContentDescription(long))
+    }
+
     @Test fun redrawGuardsIgnoreStaleRevisionsAndIdenticalStates() {
         val first = ModelPickerLogic.parse(payload(revision = 5))
         assertTrue(ModelPickerLogic.shouldApply(hasRendered = false, current = ModelPickerState(), next = first))

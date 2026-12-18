@@ -40,10 +40,13 @@ import '../chat/agent/agent_mark.dart';
 import '../chat/agent/agent_mode_sheet.dart' show agentModeSubtitle;
 import '../chat/agent/agent_model_sheet.dart' show agentShortModel;
 import '../chat/model_sheet.dart' show effortLabel;
+import '../chat/session_model_picker.dart';
 import '../common/app_dialog.dart';
+import '../common/app_sheet.dart';
 import '../common/list_page_row.dart';
 import '../common/page_hero.dart';
 import '../common/risk_notice.dart';
+import '../common/sheet_title_bar.dart';
 import '../common/status_chip.dart';
 import '../common/think_glyph.dart';
 import '../features/feature_widgets.dart';
@@ -465,6 +468,64 @@ class _NewChatDefaults extends ConsumerWidget {
       await onPicked(picked.isEmpty ? null : picked);
     }
 
+    Future<void> pickModel() async {
+      if (defaults.models.length <= 8) {
+        await pick(
+          title: l10n.agentControlModel,
+          options: defaults.models,
+          current: defaults.model,
+          labelOf: (o) => o.label,
+          onPicked: (model) => unawaited(controller.pick(model: model)),
+        );
+        return;
+      }
+      final picked = await showAppSheet<String>(
+        context,
+        isScrollControlled: true,
+        builder: (sheet) => Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
+          child: SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(bottom: 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SheetTitleBar(l10n.agentControlModel),
+                  SheetGroup(
+                    children: [
+                      ListPageRow(
+                        key: const ValueKey('agent-default-model-clear'),
+                        title: l10n.commonDefault,
+                        subtitle: l10n.agentSettingsDefaultChoice(label),
+                        trailing: defaults.model == null ? const SelectedMark() : null,
+                        chevron: false,
+                        onTap: () => Navigator.pop(sheet, ''),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: SheetTitleBar.inset),
+                    child: SessionModelPicker(
+                      models: defaults.models,
+                      current: defaults.model,
+                      keyPrefix: 'agent-default-model-',
+                      onPick: (id) => Navigator.pop(sheet, id),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      if (picked == null || picked == (defaults.model ?? '') || !context.mounted) return;
+      Feel.tick();
+      await controller.pick(model: picked.isEmpty ? null : picked);
+    }
+
     String valueOf(String? id, List<AgentOption> options, String Function(String id, String? label) name) =>
         id == null ? l10n.commonDefault : name(id, options.where((o) => o.id == id).firstOrNull?.label);
 
@@ -491,13 +552,7 @@ class _NewChatDefaults extends ConsumerWidget {
                   icon: AppIcons.model,
                   title: l10n.agentControlModel,
                   value: valueOf(defaults.model, defaults.models, (id, name) => name ?? agentShortModel(id) ?? id),
-                  onTap: () => pick(
-                    title: l10n.agentControlModel,
-                    options: defaults.models,
-                    current: defaults.model,
-                    labelOf: (o) => o.label,
-                    onPicked: (model) => unawaited(controller.pick(model: model)),
-                  ),
+                  onTap: () => unawaited(pickModel()),
                 ),
               if (defaults.efforts.isNotEmpty)
                 ListPageRow(
