@@ -29,7 +29,6 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
-import java.util.IdentityHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -109,70 +108,7 @@ internal class NativeChatReaderState(
     var shown: List<NativeChatRow> = rows
         private set
 
-    // A stream splice retains all unaffected row objects. Re-check only the
-    // changed text, and discard matches for rows outside the current window.
-    private var matches = IdentityHashMap<NativeChatRow, Boolean>()
-
-    private fun filterCurrent(): List<NativeChatRow> {
-        val term = query.trim()
-        if (term.isEmpty()) return rows
-        val next = IdentityHashMap<NativeChatRow, Boolean>(rows.size)
-        val result = rows.filter { row ->
-            val hit = matches[row] ?: matchesTerm(row, term)
-            next[row] = hit
-            hit
-        }
-        matches = next
-        return result
-    }
-
-    // A screen full of old search hits should not be rebound for every
-    // nonmatching draft fragment. The feed guarantees an unchanged prefix.
-    private fun filterUpdate(previous: List<NativeChatRow>, changedFrom: Int): List<NativeChatRow> {
-        if (previous === rows) return shown
-        val term = query.trim()
-        if (term.isEmpty()) return rows
-        if (changedFrom < 0 || changedFrom !in (previous.size - 1)..previous.size ||
-            changedFrom !in (rows.size - 1)..rows.size) {
-            if (changedFrom == 0) filterSlide(previous, term)?.let { return it }
-            val next = filterCurrent()
-            return if (next.size == shown.size && next.indices.all { next[it] === shown[it] }) shown else next
-        }
-        val before = previous.getOrNull(changedFrom)
-        val after = rows.getOrNull(changedFrom)
-        val drop = before != null && shown.lastOrNull() === before
-        if (before != null) matches.remove(before)
-        val add = after != null && matchesTerm(after, term)
-        if (after != null) matches[after] = add
-        if (!drop && !add) return shown
-        val next = ArrayList<NativeChatRow>(shown.size + 1)
-        next.addAll(shown)
-        if (drop) next.removeAt(next.lastIndex)
-        if (add) next.add(checkNotNull(after))
-        return next
-    }
-
-    // Spliced rows have distinct identities even when their texts are equal.
-    // Leave retained entries in the cache and only test the incoming tail.
-    private fun filterSlide(previous: List<NativeChatRow>, term: String): List<NativeChatRow>? {
-        val first = rows.firstOrNull() ?: return null
-        val drop = previous.indexOfFirst { it === first }
-        if (drop <= 0) return null
-        val retained = previous.size - drop
-        if (retained > rows.size || (0 until retained).any { previous[drop + it] !== rows[it] }) return null
-
-        var removedHits = 0
-        for (i in 0 until drop) if (matches.remove(previous[i]) == true) removedHits++
-        val added = ArrayList<NativeChatRow>()
-        for (i in retained until rows.size) {
-            val row = rows[i]
-            val hit = matchesTerm(row, term)
-            matches[row] = hit
-            if (hit) added.add(row)
-        }
-        if (removedHits == 0 && added.isEmpty()) return shown
-        return shown.subList(removedHits, shown.size) + added
-    }
+    private var search: NativeChatSearch? = null
 
     fun shouldFollow(): Boolean = follow && query.trim().isEmpty()
 
@@ -196,12 +132,16 @@ internal class NativeChatReaderState(
         firstVisible: Int,
         firstTop: Int,
         changedFrom: Int = -1,
+        nextQuery: String = query,
     ): ReaderRenderPlan {
         val previous = rows
         val prevShown = shown
         rows = nextRows
         subtitle = nextSubtitle
-        val nextShown = filterUpdate(previous, changedFrom)
+        // A pending search and a new feed revision can arrive together.
+        // Resolve against the rows actually on screen before this render.
+        if (nextQuery != query) applySearch(nextQuery, firstVisible, firstTop)?.let { return it }
+        val nextShown = search?.update(previous, rows, prevShown, changedFrom) ?: rows
         shown = nextShown
         if (nextShown.isEmpty()) {
             return ReaderRenderPlan(nextShown, ReaderScrollAction.NONE)
@@ -222,8 +162,8 @@ internal class NativeChatReaderState(
         query = nextQuery
         if (prevTerm == nextTerm) return null
         val prevShown = shown
-        matches.clear()
-        val nextShown = filterCurrent()
+        search = if (nextTerm.isEmpty()) null else NativeChatSearch(nextTerm)
+        val nextShown = search?.rebuild(rows) ?: rows
         shown = nextShown
         if (nextShown.isEmpty()) {
             return ReaderRenderPlan(nextShown, ReaderScrollAction.NONE)
@@ -392,12 +332,7 @@ class NativeChatReader @JvmOverloads constructor(
         if (subtitle != state.subtitle) updateSubtitleView(subtitle)
         val firstVisible = currentFirstVisible()
         val firstTop = currentFirstTop()
-        val renderPlan = state.applyRender(rows, subtitle, firstVisible, firstTop, changedFrom)
-        val plan = if (queryChanged) {
-            state.applySearch(typedQuery, firstVisible, firstTop) ?: renderPlan
-        } else {
-            renderPlan
-        }
+        val plan = state.applyRender(rows, subtitle, firstVisible, firstTop, changedFrom, typedQuery)
         // Equal text may still be a replacement row. Preserve fresh quote
         // identities, but leave the gesture and selection alone on no change.
         if (queryChanged || previous !== plan.shown) applyPlan(plan)

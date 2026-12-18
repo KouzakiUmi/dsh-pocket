@@ -135,6 +135,8 @@ class NativeChatProjection {
     _options = options;
     _entries = {};
     _cachedChars = 0;
+    // Scan newest first, but let visible rows claim the cache before
+    // hidden notices. Reuse empty results only if slots remain.
     Map<int, _CacheEntry>? empty;
     final rows = <Map<String, Object>>[];
     var remaining = _maxTotalChars;
@@ -174,7 +176,7 @@ class NativeChatProjection {
           }
         }
       } else if ((empty?.length ?? 0) < _maxEntries && !_entries.containsKey(key)) {
-        (empty ??= {}).putIfAbsent(key, () => entry);
+        (empty ??= {})[key] ??= entry;
       }
       return entry.parts;
     }
@@ -238,7 +240,7 @@ class NativeChatProjection {
     if (empty case final emptyEntries? when _entries.length < _maxEntries) {
       for (final entry in emptyEntries.entries) {
         if (_entries.length >= _maxEntries) break;
-        _entries.putIfAbsent(entry.key, () => entry.value);
+        _entries[entry.key] ??= entry.value;
       }
     }
     return (rows: rows.reversed.toList(growable: false), limited: limited);

@@ -442,7 +442,7 @@ class NativeChatReaderTest {
         state.applySearch("ANSWER", 0, 0)
         assertSame(draft, state.shown.single())
 
-        // Appending replaces the last text so the text match drops, but the author still matches.
+        // A rewrite removes the text hit but keeps a separately searchable author.
         val renamed = draft.copy(text = "plain")
         state.applyRender(listOf(head, renamed), "live", 0, 0, changedFrom = 1)
         assertTrue(state.shown.isEmpty())
@@ -468,7 +468,7 @@ class NativeChatReaderTest {
         assertSame(rebuilt, state.shown.single())
         assertNotSame(grown, state.shown.single())
 
-        // An append that no longer contains the term drops the hit entirely.
+        // Replacing the body can remove a hit.
         val cleared = rebuilt.copy(text = "答案")
         state.applyRender(listOf(head, cleared), "live", 0, 0, changedFrom = 1)
         assertTrue(state.shown.isEmpty())
