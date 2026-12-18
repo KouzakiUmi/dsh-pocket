@@ -1,6 +1,39 @@
 # DSH Pocket 原生重构接手指南
 
-## 2026-12-19 · dsghw 第二轮
+## 2026-12-19 · dsghw 第三轮
+
+**从本地分支 `feature/dsghw-picker` 新建工作树继续。** 本轮工作树 `../pocket-dsghw-picker`，基线 `8130808`，代码检查点 `b145518`。未推送或发布。原主工作树的未跟踪文档保持原样。下列前两轮是历史记录。
+
+- [单聊](../../app/lib/state/agent_backend_state.dart) 在控制器内记录当前连接和会话代次的请求。切换模型、回读、刷新和切换思考深度互斥。相同动作复用请求，等待时的其他选择不排队。旧会话的回包不能清掉新会话的请求。新对话的默认值保存仍走原路径。
+- [蜂群](../../app/lib/ui/hive/hive_model_sheet.dart) 以客户端、节点、会话键区分正在处理的请求。重开面板会复用旧的显示选项和未完成的请求。请求结束即移除，之后重开会再次查询。仍使用临时通道，不接管成员的消息订阅。
+- [两种面板](../../app/lib/ui/chat/session_model_picker.dart) 的标题和关闭键固定在滚动区域上方，保留拖动和系统返回。关闭面板不会取消已发送的请求。切换与回读分别计时，12 秒是单次应答超时，非整个操作的耗时上限。
+- 修复前，模拟宿主在首个切换尚未结束时收到了相同选择两次和另一选择一次。修复后同一时段只收到一次，结束后可以再次切换。新增面板重开测试已加入 CI。
+
+### 重点复测
+
+按下方第一轮准备 Flutter 依赖、生成本地化文件和字体，运行以下命令。无需启动真实 Agent。
+
+```bash
+(
+  cd app
+  export DSH_TEST_FONT_DIR="$(mktemp -d)"
+  for weight in Light Regular Bold; do
+    cp assets/fonts/NotoSansSC-VF.ttf "$DSH_TEST_FONT_DIR/NotoSansCJK-$weight.ttc"
+  done
+  flutter test --no-pub --concurrency=2 -r expanded test/agents/agent_model_reopen_test.dart \
+    test/agents/agent_permissions_state_test.dart test/agents/session_model_picker_test.dart \
+    test/hive/hive_session_model_test.dart
+)
+(cd packages/dsh_client && dart test test/agent_backend_ops_test.dart test/agent_feeds_test.dart test/agent_transcript_test.dart)
+```
+
+本轮本地通过 82 项 Flutter 测试和 83 项 Dart 客户端测试，变更文件静态分析及 `git diff --check` 通过。上述命令为重点复测子集。AndroidView 通道和键盘布局由测试模拟。未运行 GitHub Actions、完整 APK 构建或 Android 真机触控验证。
+
+**下一步** 在隔离的 Android 会话用 OpenCode 和 Pi 长列表，搜索后切换，分别在等待写入和回读时用关闭键、系统返回退出，再重开并等待结果。观察输入法、原生列表滚动、超时重试和接下来首条消息的实际模型。若仍无法点按，同时采集 Flutter 帧时序和 Android 主线程记录。实时分片的真机性能对照仍待进行。
+
+---
+
+## 2026-12-19 · dsghw 第二轮（历史）
 
 **继续开发从本地分支 `feature/dsghw-live` 新建工作树。** 本轮工作树为 `../pocket-dsghw-live`，基线为第一轮的 `24ed249`，代码检查点为 `5d6f95d`。未推送或发布，主线和 2.3.1 安装包保持原样。以下旧轮次的分支与测试数字仅供追溯。
 
