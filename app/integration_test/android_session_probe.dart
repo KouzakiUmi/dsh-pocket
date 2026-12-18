@@ -18,6 +18,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../test/agents/fake_agent_server.dart';
 import 'support/live_draft_probe.dart';
+import 'support/native_reader_replay.dart';
 
 Future<void> main() => runWithFrameProbe(() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -187,6 +188,7 @@ class _AndroidSessionProbeState extends State<AndroidSessionProbe> {
                 ],
                 if (chat.error case final error?) Text(error),
                 const Divider(),
+                const NativeReaderReplay(),
                 OutlinedButton(onPressed: _running ? null : _measure, child: Text(_running ? '测量中' : '测量分片合并')),
                 for (final row in _reports) SelectableText(row),
               ],
