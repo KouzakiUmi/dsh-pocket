@@ -158,6 +158,51 @@ void main() {
     await tester.pump();
   });
 
+  testWidgets('a sliding 500-row dialog sends only its new tail even for repeated text', (tester) async {
+    final updates = <Map>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'update') updates.add(call.arguments as Map);
+      return true;
+    });
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Text('chat'))));
+    final rows = [for (var i = 0; i < 500; i++) sent('same', id: 'private-$i')];
+    final link = NativeChatLink.open(
+      tester.element(find.text('chat')),
+      rows,
+      scope: 1,
+      isCurrent: () => true,
+      onClosed: () {},
+      running: true,
+    )!;
+    await tester.pump();
+    Future<void> update(List<ChatRow> next) async {
+      link.update(next, scope: 1, running: true, needsInput: false);
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    final more = [...rows, sent('same'), sent('same')];
+    await update(more);
+    expect(updates.single.keys, unorderedEquals(['token', 'revision', 'subtitle', 'drop', 'rows']));
+    expect(updates.single['drop'], 2);
+    expect(updates.single['rows'], hasLength(2));
+    expect(updates.single.toString(), isNot(contains('private-')));
+    final latest = [...more, sent('latest')];
+    await update(latest);
+    expect(updates.last['revision'], 2);
+    expect(updates.last['drop'], 1);
+    expect((updates.last['rows'] as List).single['text'], 'latest');
+
+    // An edit inside the overlap invalidates the slide, even when most
+    // rows and the first retained map are still the same.
+    final edited = [...latest, sent('next')]..[20] = sent('changed');
+    await update(edited);
+    expect(updates.last['revision'], 3);
+    expect(updates.last.containsKey('drop'), isFalse);
+    expect((updates.last['rows'] as List).first['text'], 'changed');
+    link.close();
+    await tester.pump();
+  });
+
   testWidgets('inactive dialog stays live, background stops work, pending approval returns to original page', (
     tester,
   ) async {

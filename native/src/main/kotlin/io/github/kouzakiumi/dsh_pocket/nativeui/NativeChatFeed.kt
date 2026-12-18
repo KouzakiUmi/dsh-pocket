@@ -17,7 +17,9 @@ class NativeChatFeed(val token: Int, initial: NativeChatPayload) {
 
     fun update(patch: Map<*, *>): Boolean {
         if (patch["token"] != token || patch["revision"] != revision + 1) return false
-        val start = patch["start"] as? Int ?: return false
+        val sliding = "drop" in patch
+        if (sliding && ("start" in patch || "delete" in patch || "append" in patch)) return false
+        val start = if (sliding) 0 else patch["start"] as? Int ?: return false
         val sub = patch["subtitle"] as? String ?: return false
         if (sub.length !in 1..512) return false
         if ("append" in patch) {
@@ -29,13 +31,17 @@ class NativeChatFeed(val token: Int, initial: NativeChatPayload) {
             chars += suffix.length
             rows = rows.toMutableList().also { it[start] = old.copy(text = old.text + suffix) }
         } else {
-            val delete = patch["delete"] as? Int ?: return false
+            val delete = patch[if (sliding) "drop" else "delete"] as? Int ?: return false
             val inserted = patch["rows"] as? List<*> ?: return false
+            if (sliding && (delete !in 1 until rows.size || inserted.isEmpty())) return false
             if (start !in 0..rows.size || delete !in 0..(rows.size - start) ||
                 inserted.size > 500 - (rows.size - delete)) return false
             if (delete != 0 || inserted.isNotEmpty()) {
                 val next = ArrayList<NativeChatRow>(rows.size - delete + inserted.size)
-                next.addAll(rows.subList(0, start))
+                // A slide preserves the old suffix in front of the incoming
+                // tail. Validate the entire revision before publishing it.
+                if (sliding) next.addAll(rows.subList(delete, rows.size))
+                else next.addAll(rows.subList(0, start))
                 var size = chars
                 for (i in start until start + delete) size -= rows[i].text.length
                 for (value in inserted) {
@@ -44,7 +50,7 @@ class NativeChatFeed(val token: Int, initial: NativeChatPayload) {
                     if (size > 240000) return false
                     next.add(row)
                 }
-                next.addAll(rows.subList(start + delete, rows.size))
+                if (!sliding) next.addAll(rows.subList(start + delete, rows.size))
                 if (start == 0 && delete == rows.size && rows.size > 1 && next.size > 1) {
                     retainWindowOverlap(next)
                 }

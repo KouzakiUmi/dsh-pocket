@@ -203,7 +203,7 @@ class NativeChatLink with WidgetsBindingObserver {
     if (!isCurrent()) return close();
     _pending = false;
     final next = _snapshot();
-    final delta = nativeChatDelta(_sent, next.rows);
+    final delta = _windowSlide(_sent, next.rows) ?? nativeChatDelta(_sent, next.rows);
     if (delta == null && next.subtitle == _subtitle) return;
     _busy = true;
     // A quote can race an update already queued on the Android main thread.
@@ -221,6 +221,21 @@ class NativeChatLink with WidgetsBindingObserver {
     _previous = null;
     _busy = false;
     _schedule();
+  }
+
+  // Stable messages reuse their immutable, redacted display maps. Prove
+  // identity before comparing by content so even identical consecutive
+  // messages can advance the window. Fall back on any edit or cache miss.
+  Map<String, Object>? _windowSlide(_Rows previous, _Rows next) {
+    if (previous.length < 2 || next.length < 2 || identical(previous.first, next.first)) return null;
+    final drop = previous.indexWhere((row) => identical(row, next.first), 1);
+    if (drop < 1) return null;
+    final retained = previous.length - drop;
+    if (retained >= next.length) return null;
+    for (var i = 1; i < retained; i++) {
+      if (!identical(previous[drop + i], next[i])) return null;
+    }
+    return {'drop': drop, 'rows': next.sublist(retained)};
   }
 
   // Compute prefixes only on already redacted, displayable content. Changes to

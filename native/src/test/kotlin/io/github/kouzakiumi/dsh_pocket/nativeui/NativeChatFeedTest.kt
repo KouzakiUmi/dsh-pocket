@@ -113,4 +113,31 @@ class NativeChatFeedTest {
         assertEquals(1, feed.changedFrom)
         assertEquals("Step 2", feed.subtitle)
     }
+
+    @Test fun dropAndAppendIsAtomicAndRetainsTheCorrectDuplicate() {
+        assertTrue(feed.update(patch(1, 1, 0, row("same"), row("same"), row("tail"))))
+        val old = feed.rows
+        val slide = mapOf("token" to 7, "revision" to 2, "subtitle" to "slide", "drop" to 2,
+            "rows" to listOf(row("same")))
+        for (bad in listOf(
+            "start" to 0, "delete" to 1, "append" to "x", "drop" to 0, "drop" to -1,
+            "drop" to 4, "drop" to "2", "rows" to emptyList<Any>(), "rows" to listOf(row("x"), false),
+            "rows" to List(499) { row("overflow") }, "rows" to List(15) { row("x".repeat(16000)) },
+        )) {
+            assertFalse(feed.update(slide + bad))
+            assertSame(old, feed.rows)
+            assertEquals("Step 1", feed.subtitle)
+            assertEquals(1, feed.changedFrom)
+        }
+        assertTrue(feed.update(slide))
+        assertEquals(0, feed.changedFrom)
+        assertSame(old[2], feed.rows.first())
+        assertSame(old[3], feed.rows[1])
+        assertNotSame(old[1], feed.rows.last())
+        assertNotSame(old[2], feed.rows.last())
+        assertFalse(feed.update(slide))
+        assertTrue(feed.update(mapOf("token" to 7, "revision" to 3, "subtitle" to "draft",
+            "start" to 2, "append" to " draft")))
+        assertEquals("same draft", feed.rows.last().text)
+    }
 }
