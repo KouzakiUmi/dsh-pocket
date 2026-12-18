@@ -117,6 +117,19 @@ void main() {
     expect(File('${directory.path}/$_name').existsSync(), isTrue);
   });
 
+  test('the default APK handler needs no Pocket permission preflight and does not claim success', () async {
+    installer.canInstall = false;
+    installer.result = const InstallResult(InstallStatus.handedOff);
+    await controller.install();
+    await controller.onAppResumed(confirmGrace: Duration.zero);
+    final state = container.read(appUpdateProvider);
+    expect(state.task, UpdateTaskPhase.ready);
+    expect(state.problem, isNull);
+    expect(state.apkHere, isTrue);
+    expect(installer.calls, ['inspect', 'install']);
+    expect(File('${directory.path}/$_name').existsSync(), isTrue);
+  });
+
   test('an explicit native abort keeps cancellation and system fallback', () async {
     installer.result = const InstallResult(InstallStatus.aborted);
     await controller.install();

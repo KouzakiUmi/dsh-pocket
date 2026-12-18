@@ -117,7 +117,7 @@ void main() {
     expect(state.selfUpdate.state, SelfUpdatePendingState.none);
     expect(privileged.calls, ['reconcile']);
     await controller.install();
-    expect(installer.calls, ['canRequestInstalls', 'inspect', 'install']);
+    expect(installer.calls, ['inspect', 'install']);
     expect(privileged.requests, isEmpty);
     expect(container.read(appUpdateProvider).task, UpdateTaskPhase.idle);
   });
@@ -140,10 +140,11 @@ void main() {
     installer.canInstall = false;
     await controller.install();
     expect(container.read(appUpdateProvider).task, UpdateTaskPhase.needsPermission);
+    final beforeResume = installer.calls.toList();
     controller.selectInstallRoute(UpdateInstallRoute.shizuku);
     installer.canInstall = true;
     await controller.onAppResumed(confirmGrace: Duration.zero);
-    expect(installer.installed, isEmpty);
+    expect(installer.calls, beforeResume);
     expect(privileged.requests, isEmpty);
     expect(container.read(appUpdateProvider).installRoute, UpdateInstallRoute.shizuku);
   });

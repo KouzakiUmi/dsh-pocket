@@ -85,6 +85,10 @@ class ApkInspection {
 
 enum InstallStatus {
   success,
+  /// Android opened the default APK handler; it has not reported installation.
+  handedOff,
+  /// The session fallback needs the app's install permission.
+  needsPermission,
 
   /// The person cancelled the system dialog.
   aborted,
@@ -122,7 +126,7 @@ class InstallResult {
   final String? message;
 }
 
-/// The native installer (PackageInstaller session API, `UpdatePlugin.kt`).
+/// The native APK handoff and session fallback (`UpdatePlugin.kt`).
 abstract interface class UpdateInstaller {
   Future<InstalledApp> installedApp();
   Future<bool> canRequestInstalls();
@@ -131,8 +135,7 @@ abstract interface class UpdateInstaller {
   Future<bool> openInstallPermission();
   Future<ApkInspection> inspect(String path);
 
-  /// Resolves when the session ends: the person confirmed (the process is
-  /// usually replaced before this returns), cancelled, or it failed.
+  /// Reports handoff to the default APK handler, or the session fallback result.
   Future<InstallResult> install(String path);
 
   /// Opens the package in the system's own installer; false when it couldn't.

@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.update
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.os.Handler
@@ -83,6 +84,24 @@ class UpdatePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandl
             }
             "install" -> {
                 val apk = apkArgument(call, result) ?: return
+                try {
+                    launchApkHandler(apk)
+                    // A successful launch means handoff, not a successful install.
+                    result.success(mapOf("status" to "handedOff"))
+                    return
+                } catch (_: ActivityNotFoundException) {
+                    // No APK handler on this device. Keep the session route as a fallback.
+                } catch (_: SecurityException) {
+                    result.success(mapOf("status" to "blocked"))
+                    return
+                } catch (_: Exception) {
+                    result.success(mapOf("status" to "failure"))
+                    return
+                }
+                if (!installer.canRequestInstalls()) {
+                    result.success(mapOf("status" to "needsPermission"))
+                    return
+                }
                 var replied = false
                 worker.execute {
                     installer.install(
@@ -197,14 +216,20 @@ class UpdatePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandl
      * The package in the system's own installer: some OEM builds stop the session install before
      * the person is asked (it reads as cancelled), while opening the file goes through.
      */
-    private fun openWithSystem(apk: File): Boolean = runCatching {
-        val uri = FileProvider.getUriForFile(appContext, "${appContext.packageName}.files", apk)
+    private fun openWithSystem(apk: File): Boolean = runCatching { launchApkHandler(apk) }.isSuccess
+
+    /** Like tapping an APK in a file manager: no package, component or forced chooser. */
+    private fun launchApkHandler(apk: File) {
+        val file = apk.canonicalFile
+        val updates = File(appContext.cacheDir, "updates").canonicalFile
+        require(file.parentFile == updates && file.isFile && file.extension == "apk")
+        val uri = FileProvider.getUriForFile(appContext, "${appContext.packageName}.files", file)
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, "application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         val host = activity
         if (host != null) host.startActivity(intent) else appContext.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    }.isSuccess
+    }
 
     private fun apkArgument(call: MethodCall, result: MethodChannel.Result): File? {
         val path = call.argument<String>("path")
