@@ -1,5 +1,28 @@
 # DSH Pocket 原生重构交接 · 2026-12-19
 
+## 续接进度 · 12 月 19 日第二轮
+
+**本轮送验版本是 `2b6bafe`。** [完整验证与临时签名构建](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50386450638) 的目标为 `2b6bafe542329d30f9bd8e15885731c6e7f06099`。记录时仍在运行。主线未改，未发版，正式版仍为 2.3.0。下文第一轮记录留作追溯，其中的接手命令已由本节取代。
+
+- 上一轮 [c31ada8 的完整验证](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50382041555) 的 `verify` 和 `build` 均通过。已核对 `19f3fb2` 仅增加交接文档，本地和远端 `ci/pocket-session-model` 均已快进到该提交。
+- `bfce9d4` 汇合四项改动。两次验证分别遇到 NDK 下载包无法解压、Kotlin Gradle 插件解析失败。后续提交在准备 SDK 和 Gradle 插件时最多尝试三次，测试与编译失败仍会直接阻止合入。旧检查点的结果不覆盖第二轮最终代码。
+- Kotlin 原生模型列表复用已确认的目录，筛选时接收行号。切换视图、目录变化或上一次更新尚未确认时发送完整目录。点击须与当前绑定的版本及模型 ID 匹配。
+- 阅读窗口滑动时，Flutter 根据已脱敏且不可变的显示行判断重叠部分。确认行身份后用一次更新发送 `drop` 和新增 `rows`。普通编辑保持原有拼接方式。Kotlin 先检查版本、行数、字符预算再提交。原生搜索复用重叠区的结果，重复文本分行处理，引用仍校验行对象。
+- 引擎日志的待执行滚动按代次取消，连续裁剪累积锚点偏移。长输出避免在异常高代理码元与 ANSI 转义相邻时拆开控制序列。用户可见行为写入根目录未发布说明。
+- 本地独立 Kotlin 模块 77 项测试全部通过，`assembleDebug` 成功。模型、蜂群、阅读、引用、日志与长输出共 40 项 Flutter 回归测试通过。两处改动的 Dart 入口及测试静态分析均通过。此设备的 `/tmp` 是符号链接，凭据测试需把 `java.io.tmpdir` 设为规范目录。不要放宽应用的路径校验。
+
+```bash
+# 从送验工作树根目录执行
+mkdir -p native/.gradle/ep8rr-tmp
+(cd native && JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$(pwd -P)/.gradle/ep8rr-tmp" ./gradlew --max-workers=2 testDebugUnitTest assembleDebug)
+gh run view 50386450638 -R KouzakiUmi/dsh-pocket --json headSha,status,conclusion,jobs
+git ls-remote origin refs/heads/ci/pocket-session-model refs/heads/checkpoint/native-2b6bafe
+```
+
+接手时，新改动从 `checkpoint/native-2b6bafe` 建独立工作树。核对完整提交号、`verify` 和 `build` 均通过后，复查远端功能分支及本地工作树。只把已验证的提交快进合入 `ci/pocket-session-model`，禁止强推和推送 `main`。失败则在新检查点修复送验。实机项目沿用第一轮清单，另测连续出现相同消息、拖动日志时切换筛选、快速搜索模型后立即点击的行为。
+
+## 第一轮历史记录
+
 **目前先交接，未合并。** 最新代码是 `c31ada8`。交接分支 `handoff/native-20261219` 在此提交之上只增加本文档。请先确认 [CI 50382041555](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50382041555) 的 `verify` 和 `build` 结果，再决定是否合入功能分支。
 
 本批只在功能分支验证。正式版保持 [2.3.0+12190314](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.0%2B12190314)，未发布 2.3.1。待确认实机行为后再决定是否发版。
