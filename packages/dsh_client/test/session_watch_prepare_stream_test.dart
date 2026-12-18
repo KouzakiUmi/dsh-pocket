@@ -41,7 +41,7 @@ void main() {
       'revision': revision,
       'index': index,
       'time': 1000 + index,
-      'chunk': {'type': 'text-delta', 'blockIndex': 0, 'text': text},
+      'chunk': {'type': 'text-delta', 'index': 7, 'text': text},
     },
   };
 
@@ -132,6 +132,7 @@ void main() {
     final live = events.whereType<AssistantChunkEvent>().single;
     expect(live.revision, 6);
     expect(live.index, 4);
+    expect((live.chunk as TextDeltaChunk).blockIndex, 7);
     expect((live.chunk as TextDeltaChunk).text, '!');
 
     // Original in-memory maps/list were never mutated (and callback saw the exact raw records).

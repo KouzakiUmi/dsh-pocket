@@ -69,9 +69,11 @@ void main() {
     final reduced = expandCompactStream(replay);
     expect((reduced.first.chunk as ReasoningDeltaChunk).text, '思' * 64);
     expect((reduced.first.chunk as ReasoningDeltaChunk).blockIndex, 9);
-    expect((reduced[1].chunk as TextDeltaChunk).text, '🌱' * 64);
-    expect((reduced[3].chunk as TextDeltaChunk).text, 'new' * 64);
-    expect((reduced[3].chunk as TextDeltaChunk).blockIndex, 12);
+    expect((reduced[1].chunk as ToolCallDeltaChunk).argumentsDelta, 'private-tool-argument');
+    expect(reduced[3].chunk, isA<BlockStartChunk>());
+    expect((reduced[2].chunk as TextDeltaChunk).text, '🌱' * 64);
+    expect((reduced[4].chunk as TextDeltaChunk).text, 'new' * 64);
+    expect((reduced[4].chunk as TextDeltaChunk).blockIndex, 12);
   });
 
   test('small and oversized runs bypass Android', () async {
@@ -161,6 +163,30 @@ void main() {
           }
           await waitSync(() => draft()!.text.endsWith('🌱'), 'next live chunk');
           expect(draft()!.text, '${'答' * 64}🌱');
+          follow.socket.item(follow.id, {
+            'type': 'event',
+            'event': {
+              'type': 'assistant/message',
+              'seq': 1,
+              'time': 1200,
+              'data': {
+                'turn': 1,
+                'step': 1,
+                'message': {
+                  'role': 'assistant',
+                  'content': [
+                    {'type': 'text', 'text': 'committed'},
+                  ],
+                  'source': {'kind': 'llm'},
+                },
+              },
+            },
+          });
+          await waitSync(() => draft()?.seq == 1, 'durable reply');
+          expect(h.state.items.whereType<AssistantChatItem>(), hasLength(1));
+          expect(draft()!.key, 'm1.1');
+          expect(draft()!.text, 'committed');
+          expect(draft()!.streaming, isFalse);
           expect(h.follows, hasLength(1));
           expect(calls, 1);
           expect(h.boundary, isEmpty);
