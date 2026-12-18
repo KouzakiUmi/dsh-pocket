@@ -10,7 +10,24 @@
 | `agent_settings_page.dart` | Agent 新对话默认模型长列表可搜索、清除，提交前复核连接、主机、默认值和模型是否仍可用。 | 选择时切换主机，核对新旧主机的默认值都不变。现有会话、模式和思考深度独立。 |
 | `NativeModelPicker.kt` | 长名称保留首尾，同名选项补充 ID，按整个目录识别重名。读屏节点使用完整文本和当前绑定的选中状态。 | 实机以 320dp、深色及 TalkBack 检查滚动复用和同名选项，再放大字号检查 Flutter 回退。 |
 
-本地独立模块 `testDebugUnitTest` 80 项通过，`assembleDebug` 成功。Flutter 覆盖主会话、共享列表、蜂群和新会话默认设置，38 项通过。另以 CI 字体配置复测其中 31 项，全部通过。修改涉及的 Dart 文件静态分析通过。仓库不含模型页的截图基准，未执行截图对比。未安装 APK 或操作真实会话。
+### 第三轮整体复核
+
+九项任务的提交均已纳入 `7e92cae`。核对了模型、阅读、引擎日志、长输出四个插件的注册和通道名称，并检查了独立模块 AAR 中的实现类。下表按最终检查点的一次本地回归记录，不重复累计分项测试或重试。
+
+| 范围 | 通过项数 | 覆盖 |
+| --- | ---: | --- |
+| Kotlin | 80 | 12 个测试类，包含目录增量、滚动锚点、引用身份和 ANSI 分行。`assembleDebug` 成功 |
+| Flutter | 306 | 按工作流的 37 个文件及其筛选条件，使用 CI 字体配置，分别通过 286、19、1 项 |
+| Dart 客户端 | 70 | Agent 订阅、会话记录、后端操作 |
+| Node | 180 | 运行时桥接、安装与卸载、模型切换、蜂群等。本机 Node 26，CI 使用 Node 24 |
+
+本机 `/tmp` 是符号链接，宿主还可能设置 `DSH_ROOT_NO_COMPANION=1`。前者会触发凭据和卸载测试的路径保护，后者会让默认桥接能力测试缺少陪伴功能。复测时只调整测试子进程。Kotlin 参照第二轮的 `java.io.tmpdir` 命令。以下命令可单独复测受影响的两个文件。完整的 Node 文件列表见 `pocket.yml`。
+
+```bash
+env -u DSH_ROOT_NO_COMPANION TMPDIR="$(realpath /tmp)" node --test --test-concurrency=1 runtime/tests/bridge-http-errors.test.mjs runtime/tests/pocket-agent-uninstall.test.mjs
+```
+
+修改涉及的 Dart 文件静态分析通过。仓库没有模型页的截图基准，未执行截图对比。没有安装 APK、验证实机交互或操作真实会话。以上结果不代替 GitHub Actions 的 APK 构建。
 
 合入前先核对目标运行的完整提交号以及 `verify`、`build` 结果。检查功能分支有无新提交，在其干净工作树仅快进至通过验证的提交，不强推，不推送 `main`。若测试失败，在独立工作树修复后另建检查点。正式版继续保持 2.3.0。
 
