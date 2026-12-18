@@ -184,8 +184,10 @@ internal object NativeOutputText {
                     val escape = ansiEscapeStartAround(text, cut)
                     if (escape > from) cut = escape
                 }
-                if (cut > from && Character.isHighSurrogate(text[cut - 1])) cut--
-                if (cut <= from) cut = min(end, from + MAX_ROW_CHARS)
+                // Back off only to keep a valid surrogate pair together. A lone
+                // high surrogate before an escape must not push the cut back to
+                // the row start and force a blind cut through the sequence.
+                if (Character.isHighSurrogate(text[cut - 1]) && Character.isLowSurrogate(text[cut])) cut--
                 emitRow(from, cut)
                 from = cut
             }

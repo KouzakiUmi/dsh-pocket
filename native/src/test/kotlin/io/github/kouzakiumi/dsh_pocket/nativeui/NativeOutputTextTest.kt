@@ -101,6 +101,68 @@ class NativeOutputTextTest {
         assertTrue(doc.carried.isEmpty())
     }
 
+    @Test fun loneHighSurrogateBeforeAnEscapeMustNotSplitTheEscapeAtTheWrapBoundary() {
+        // CSI of exactly MAX_ROW_CHARS starting at index 1: the wrap cut lands
+        // on its final 'm'. The lone high surrogate at index 0 must not back
+        // the cut off to 0 and force a blind cut through the sequence.
+        val input = "\uD83D" + "\u001B[" + "1".repeat(3997) + "m" + "tail"
+        val doc = NativeOutputText.prepare(input, ansi = true)
+        assertEquals(3, doc.rowCount)
+        assertEquals("\uD83D", doc.rawRow(0))
+        assertEquals("\u001B[" + "1".repeat(3997) + "m", doc.rawRow(1))
+        assertEquals("tail", doc.rawRow(2))
+        assertEquals(input, (0 until doc.rowCount).joinToString("") { doc.rawRow(it) })
+        assertEquals(
+            NativeOutputText.stripAnsi(input),
+            (0 until doc.rowCount).joinToString("") { NativeOutputText.stripAnsi(doc.rawRow(it)) },
+        )
+    }
+
+    @Test fun keepsSurrogatePairsIntactAroundEscapesAtWrapBoundaries() {
+        val emoji = "\uD83D\uDE00"
+        // A complete pair ends at the cut and the escape starts right after it.
+        val after = NativeOutputText.prepare("x".repeat(3998) + emoji + "\u001B[31m" + "y".repeat(5000), true)
+        assertFalse(Character.isHighSurrogate(after.rawRow(0).last()))
+        assertTrue(after.rawRow(1).startsWith("\u001B[31m"))
+        assertEquals("\u001B[31m", after.carried[2])
+        // A pair straddles the cut and moves to the next row as a whole.
+        val straddle = NativeOutputText.prepare("x".repeat(3999) + emoji + "y".repeat(5000) + "\u001B[0m", true)
+        assertFalse(Character.isHighSurrogate(straddle.rawRow(0).last()))
+        assertFalse(Character.isLowSurrogate(straddle.rawRow(1).first()))
+        // An escape straddles the cut right after a complete pair.
+        val escape = NativeOutputText.prepare("x".repeat(3996) + emoji + "\u001B[38;2;1;2;3m" + "y".repeat(5000), true)
+        assertFalse(Character.isHighSurrogate(escape.rawRow(0).last()))
+        assertTrue(escape.rawRow(1).startsWith("\u001B[38;2;1;2;3m"))
+    }
+
+    @Test fun carriesSgrStateAcrossWrappedRowCuts() {
+        val doc = NativeOutputText.prepare("\u001B[32m" + "a".repeat(9000), ansi = true)
+        assertEquals(3, doc.rowCount)
+        assertEquals(1, doc.lines)
+        assertEquals(9000, doc.chars)
+        assertEquals("\u001B[32m", doc.carried[1])
+        assertEquals("\u001B[32m", doc.carried[2])
+        assertEquals("a".repeat(4000), doc.rawRow(1))
+
+        // A reset ending exactly at the wrap cut leaves nothing to carry.
+        val reset = NativeOutputText.prepare("\u001B[31m" + "a".repeat(3990) + "\u001B[0m" + "b".repeat(5000), true)
+        assertEquals(3, reset.rowCount)
+        assertTrue(reset.carried.isEmpty())
+        assertEquals("b".repeat(4000), reset.rawRow(1))
+    }
+
+    @Test fun wrappedRowsKeepCopySemantics() {
+        val chunk = "\u001B[32m" + "a".repeat(120) + "\u001B[34m" + "b".repeat(120)
+        val input = chunk.repeat(40) + "\n" + "x".repeat(9000)
+        val doc = NativeOutputText.prepare(input, ansi = true)
+        val joined = (0 until doc.rowCount).joinToString("") { doc.rawRow(it) }
+        assertEquals(NativeOutputText.stripOsc(input).replace("\n", ""), joined)
+        assertEquals(
+            NativeOutputText.stripAnsi(input).replace("\n", ""),
+            (0 until doc.rowCount).joinToString("") { NativeOutputText.stripAnsi(doc.rawRow(it)) },
+        )
+    }
+
     @Test fun wrapsAndCarriesLargeAnsiOutputWithoutLosingBoundsOrCopyText() {
         val chunk = "\u001B[32m" + "a".repeat(120) + "\u001B[34m" + "b".repeat(120) + "\n"
         val lines = 500
