@@ -68,4 +68,35 @@ class NativeChatFeedTest {
         assertFalse(feed.update(valid))
         assertEquals(2, feed.rows.size)
     }
+
+    @Test fun fullSpliceRetainsOnlyTheOrderedOverlapAndKeepsDuplicatesDistinct() {
+        val a = row("repeat")
+        val b = row("different")
+        assertTrue(feed.update(patch(1, 0, 1, b, a, a, b, a, a)))
+        val old = feed.rows
+        val slide = patch(2, 0, 6, a, a, b, a, a, row("new"))
+        assertFalse(feed.update(slide + ("rows" to listOf(a, a, b, a, a, false))))
+        assertSame(old, feed.rows)
+        assertTrue(feed.update(slide))
+        for (i in 0 until 5) assertSame(old[i + 1], feed.rows[i])
+        assertNotSame(feed.rows[0], feed.rows[1])
+        assertTrue(feed.rows.none { it === old[0] })
+
+        val shifted = feed.rows
+        assertTrue(feed.update(patch(3, 0, 6, a, a, b, a, a, row("new"))))
+        assertTrue(feed.rows.none { fresh -> shifted.any { it === fresh } })
+        val before = feed.rows
+        assertTrue(feed.update(patch(4, 0, 6, row("new") + ("author" to "Other"), a)))
+        assertNotSame(before.last(), feed.rows.first())
+    }
+
+    @Test fun overlappingRepetitionsFallBackToTheLongestValidSuffix() {
+        val a = row("a")
+        val b = row("b")
+        assertTrue(feed.update(patch(1, 0, 1, b, a, a, a, a, a)))
+        val old = feed.rows
+        assertTrue(feed.update(patch(2, 0, 6, a, a, a, b)))
+        for (i in 0 until 3) assertSame(old[i + 3], feed.rows[i])
+        assertNotSame(old.first(), feed.rows.last())
+    }
 }

@@ -126,6 +126,173 @@ internal class NativeLogBuffer {
     }
 }
 
+internal data class NativeLogViewport(
+    val firstVisiblePosition: Int = AbsListView.INVALID_POSITION,
+    val firstChildTop: Int = 0,
+    val lastVisiblePosition: Int = AbsListView.INVALID_POSITION,
+    val visibleItemCount: Int = 0,
+    val totalItemCount: Int = 0,
+    val lastChildBottom: Int = 0,
+    val viewportBottom: Int = 0,
+    val laidOut: Boolean = false,
+) {
+    companion object {
+        val EMPTY = NativeLogViewport()
+    }
+}
+
+internal sealed class NativeLogScrollAction {
+    data object ToBottom : NativeLogScrollAction()
+    data object ToTop : NativeLogScrollAction()
+    data class Anchor(val position: Int, val top: Int) : NativeLogScrollAction()
+}
+
+internal sealed class NativeLogScrollCommand {
+    data object None : NativeLogScrollCommand()
+    data object Cancel : NativeLogScrollCommand()
+    data class Schedule(val ticket: Long) : NativeLogScrollCommand()
+    data class ApplyNow(val action: NativeLogScrollAction) : NativeLogScrollCommand()
+}
+
+/**
+ * Pure scroll/follow/anchor state machine for [NativeLogView].
+ *
+ * Keeps a single generation-guarded pending scroll action so consecutive
+ * incremental trims shift the existing anchor instead of rereading a stale
+ * ListView position, filter/reset transitions supersede queued anchors, user
+ * gestures cancel queued programmatic scrolls, and stale/empty layouts cannot
+ * flip [follow] back on.
+ */
+internal class NativeLogScrollState(initialFollow: Boolean = true) {
+    var follow: Boolean = initialFollow
+        private set
+    var userScrolling: Boolean = false
+        private set
+    var pendingAction: NativeLogScrollAction? = null
+        private set
+
+    private var disposed = false
+    private var generation = 0L
+    private var pendingGeneration = 0L
+
+    fun onInitialLoad(visibleCount: Int): NativeLogScrollCommand {
+        if (disposed || visibleCount <= 0 || !follow) return NativeLogScrollCommand.None
+        return schedule(NativeLogScrollAction.ToBottom)
+    }
+
+    fun onUpdate(
+        filterChanged: Boolean,
+        reset: Boolean,
+        removedVisible: Int,
+        visibleCount: Int,
+        viewport: NativeLogViewport,
+    ): NativeLogScrollCommand {
+        if (disposed) return NativeLogScrollCommand.Cancel
+        if (visibleCount <= 0) {
+            return clearPending()
+        }
+        if (filterChanged || reset) {
+            return schedule(if (follow) NativeLogScrollAction.ToBottom else NativeLogScrollAction.ToTop)
+        }
+        if (follow) {
+            return schedule(NativeLogScrollAction.ToBottom)
+        }
+        val current = pendingAction
+        if (current is NativeLogScrollAction.ToTop) {
+            return schedule(current)
+        }
+        if (current is NativeLogScrollAction.ToBottom) {
+            return clearPending()
+        }
+        if (current is NativeLogScrollAction.Anchor) {
+            return schedule(shiftAnchor(current.position, current.top, removedVisible, visibleCount))
+        }
+        if (removedVisible > 0 && !userScrolling && viewport.laidOut && viewport.visibleItemCount > 0 && viewport.firstVisiblePosition >= 0) {
+            return schedule(shiftAnchor(viewport.firstVisiblePosition, viewport.firstChildTop, removedVisible, visibleCount))
+        }
+        return NativeLogScrollCommand.None
+    }
+
+    fun onScrollStateChanged(
+        scrolling: Boolean,
+        visibleCount: Int,
+        viewport: NativeLogViewport,
+    ): NativeLogScrollCommand {
+        if (disposed) return NativeLogScrollCommand.Cancel
+        if (scrolling) {
+            val wasScrolling = userScrolling
+            userScrolling = true
+            return if (!wasScrolling) clearPending() else NativeLogScrollCommand.None
+        }
+        userScrolling = false
+        val deferred = pendingAction
+        if (deferred != null) {
+            pendingAction = null
+            generation++
+            return NativeLogScrollCommand.ApplyNow(deferred)
+        }
+        isAtBottom(visibleCount, viewport)?.let { follow = it }
+        return NativeLogScrollCommand.None
+    }
+
+    fun onScroll(visibleCount: Int, viewport: NativeLogViewport): NativeLogScrollCommand {
+        if (disposed || !userScrolling) return NativeLogScrollCommand.None
+        val atBottom = isAtBottom(visibleCount, viewport) ?: return NativeLogScrollCommand.None
+        follow = atBottom
+        if (!atBottom && pendingAction is NativeLogScrollAction.ToBottom) {
+            return clearPending()
+        }
+        return NativeLogScrollCommand.None
+    }
+
+    fun consumePending(ticket: Long): NativeLogScrollAction? {
+        if (disposed || userScrolling || ticket <= 0L || ticket != pendingGeneration) return null
+        val action = pendingAction ?: return null
+        pendingAction = null
+        return action
+    }
+
+    fun dispose(): NativeLogScrollCommand {
+        if (disposed) return NativeLogScrollCommand.Cancel
+        disposed = true
+        return clearPending()
+    }
+
+    internal fun isAtBottom(visibleCount: Int, viewport: NativeLogViewport): Boolean? {
+        if (visibleCount <= 0) return null
+        if (!viewport.laidOut || viewport.visibleItemCount <= 0 || viewport.viewportBottom <= 0) return null
+        if (viewport.totalItemCount != visibleCount) return null
+        if (viewport.lastVisiblePosition < 0 || viewport.lastVisiblePosition >= visibleCount) return null
+        return viewport.lastVisiblePosition == visibleCount - 1 &&
+            viewport.lastChildBottom <= viewport.viewportBottom + 1
+    }
+
+    private fun shiftAnchor(position: Int, top: Int, removedVisible: Int, visibleCount: Int): NativeLogScrollAction.Anchor {
+        val raw = position - removedVisible.coerceAtLeast(0)
+        return if (raw < 0) {
+            NativeLogScrollAction.Anchor(0, 0)
+        } else {
+            NativeLogScrollAction.Anchor(raw.coerceIn(0, visibleCount - 1), top)
+        }
+    }
+
+    private fun schedule(action: NativeLogScrollAction): NativeLogScrollCommand {
+        pendingAction = action
+        pendingGeneration = ++generation
+        return if (userScrolling) {
+            NativeLogScrollCommand.Cancel
+        } else {
+            NativeLogScrollCommand.Schedule(pendingGeneration)
+        }
+    }
+
+    private fun clearPending(): NativeLogScrollCommand {
+        pendingAction = null
+        generation++
+        return NativeLogScrollCommand.Cancel
+    }
+}
+
 /**
  * Native engine log list embedded by `LogView` on Android. It receives an
  * initial snapshot in its platform-view creation params, then only deltas
@@ -154,14 +321,15 @@ class NativeLogView(
     )
 
     private val buffer = NativeLogBuffer()
+    private val scrollState = NativeLogScrollState()
     private val listView = ListView(context)
     private val emptyView = TextView(context)
     private val adapter = LogAdapter()
     private var style = Style()
-    private var follow = true
-    private var userScrolling = false
     private var disposed = false
     private var scrollable = false
+    private var scheduledTicket = 0L
+    private var pendingScrollRunnable: Runnable? = null
 
     fun canScroll(): Boolean = buffer.visibleCount > 0 &&
         (listView.canScrollVertically(-1) || listView.canScrollVertically(1))
@@ -187,8 +355,14 @@ class NativeLogView(
         listView.isVerticalScrollBarEnabled = false
         listView.setOnScrollListener(object : AbsListView.OnScrollListener {
             override fun onScrollStateChanged(view: AbsListView?, scrollState: Int) {
-                userScrolling = scrollState != AbsListView.OnScrollListener.SCROLL_STATE_IDLE
-                if (!userScrolling) follow = isAtBottom()
+                val scrolling = scrollState != AbsListView.OnScrollListener.SCROLL_STATE_IDLE
+                handleScrollCommand(
+                    this@NativeLogView.scrollState.onScrollStateChanged(
+                        scrolling = scrolling,
+                        visibleCount = buffer.visibleCount,
+                        viewport = captureViewport(),
+                    ),
+                )
             }
 
             override fun onScroll(
@@ -197,9 +371,16 @@ class NativeLogView(
                 visibleItemCount: Int,
                 totalItemCount: Int,
             ) {
-                if (userScrolling) {
-                    follow = isAtBottom()
-                }
+                handleScrollCommand(
+                    scrollState.onScroll(
+                        visibleCount = buffer.visibleCount,
+                        viewport = captureViewport(
+                            firstVisiblePosition = firstVisibleItem,
+                            visibleItemCount = visibleItemCount,
+                            totalItemCount = totalItemCount,
+                        ),
+                    ),
+                )
             }
         })
         emptyView.apply {
@@ -215,7 +396,7 @@ class NativeLogView(
         (initial["style"] as? Map<*, *>)?.let { applyStyle(it) }
         (initial["filter"] as? String)?.let { buffer.setFilter(it) }
         refreshViews()
-        post { if (follow) scrollToBottom() }
+        handleScrollCommand(scrollState.onInitialLoad(buffer.visibleCount))
     }
 
     /** Called from the plugin with a Dart delta map. */
@@ -228,31 +409,43 @@ class NativeLogView(
         val reset = map["reset"] == true
         val drop = ((map["drop"] as? Number)?.toInt() ?: 0).coerceAtLeast(0)
         val rawLines = (map["lines"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-        val wasFollowing = follow
-        val oldFirst = if (!wasFollowing) listView.firstVisiblePosition else 0
-        val oldTop = if (!wasFollowing) (listView.getChildAt(0)?.top ?: 0) else 0
-        val removed = if (wasFollowing) 0 else buffer.visibleBefore(drop)
+        val removedVisible = if (filterChanged || reset || scrollState.follow || drop == 0) {
+            0
+        } else {
+            buffer.visibleBefore(drop)
+        }
+        val viewport = if (!filterChanged && !reset && !scrollState.follow && removedVisible > 0) {
+            captureViewport()
+        } else {
+            NativeLogViewport.EMPTY
+        }
         val changed = buffer.update(reset, drop, rawLines)
         if (!changed && !filterChanged && nextStyle == null) return
         refreshViews()
-        if (wasFollowing) {
-            scrollToBottom()
-        } else if (filterChanged || reset) {
-            listView.setSelection(0)
-        } else if (drop > 0 && buffer.visibleCount > 0) {
-            val target = (oldFirst - removed).coerceIn(0, buffer.visibleCount - 1)
-            post {
-                if (!disposed && !follow) listView.setSelectionFromTop(target, oldTop)
-            }
-        }
+        handleScrollCommand(
+            scrollState.onUpdate(
+                filterChanged = filterChanged,
+                reset = reset,
+                removedVisible = removedVisible,
+                visibleCount = buffer.visibleCount,
+                viewport = viewport,
+            ),
+        )
     }
 
     fun setFilter(query: String?) {
         if (disposed) return
         if (!buffer.setFilter(query)) return
-        val wasFollowing = follow
         refreshViews()
-        if (wasFollowing) scrollToBottom() else listView.setSelection(0)
+        handleScrollCommand(
+            scrollState.onUpdate(
+                filterChanged = true,
+                reset = false,
+                removedVisible = 0,
+                visibleCount = buffer.visibleCount,
+                viewport = NativeLogViewport.EMPTY,
+            ),
+        )
     }
 
     /** Copies the displayed (filtered) text, without ANSI escapes. */
@@ -267,6 +460,7 @@ class NativeLogView(
     fun dispose() {
         if (disposed) return
         disposed = true
+        handleScrollCommand(scrollState.dispose())
         removeCallbacks(checkScroll)
         listView.setOnScrollListener(null)
         listView.adapter = null
@@ -334,20 +528,69 @@ class NativeLogView(
         listView.visibility = if (empty) View.GONE else View.VISIBLE
     }
 
-    private fun isAtBottom(): Boolean {
-        if (buffer.visibleCount == 0) return true
-        val last = listView.lastVisiblePosition
-        if (last == AbsListView.INVALID_POSITION) return true
-        val child = listView.getChildAt(listView.childCount - 1) ?: return true
-        return last >= buffer.visibleCount - 1 && child.bottom <= listView.height - listView.paddingBottom + 1
+    private fun captureViewport(
+        firstVisiblePosition: Int = listView.firstVisiblePosition,
+        visibleItemCount: Int = listView.childCount,
+        totalItemCount: Int = listView.count,
+    ): NativeLogViewport {
+        val childCount = listView.childCount
+        val firstChild = if (childCount > 0) listView.getChildAt(0) else null
+        val lastChild = if (childCount > 0) listView.getChildAt(childCount - 1) else null
+        val paddingTop = listView.paddingTop
+        return NativeLogViewport(
+            firstVisiblePosition = firstVisiblePosition,
+            firstChildTop = (firstChild?.top ?: paddingTop) - paddingTop,
+            lastVisiblePosition = listView.lastVisiblePosition,
+            visibleItemCount = visibleItemCount.coerceAtMost(childCount),
+            totalItemCount = totalItemCount,
+            lastChildBottom = lastChild?.bottom ?: 0,
+            viewportBottom = listView.height - listView.paddingBottom,
+            laidOut = listView.visibility == View.VISIBLE && listView.height > 0 && firstChild != null && lastChild != null,
+        )
     }
 
-    private fun scrollToBottom() {
-        follow = true
-        if (buffer.visibleCount == 0) return
-        listView.post {
-            if (!disposed && follow && buffer.visibleCount > 0) {
-                listView.setSelection(buffer.visibleCount - 1)
+    private fun handleScrollCommand(command: NativeLogScrollCommand) {
+        when (command) {
+            NativeLogScrollCommand.None -> Unit
+            NativeLogScrollCommand.Cancel -> cancelScheduledScroll()
+            is NativeLogScrollCommand.Schedule -> scheduleScroll(command.ticket)
+            is NativeLogScrollCommand.ApplyNow -> {
+                cancelScheduledScroll()
+                applyScrollAction(command.action)
+            }
+        }
+    }
+
+    private fun scheduleScroll(ticket: Long) {
+        if (disposed || ticket <= 0L) return
+        cancelScheduledScroll()
+        scheduledTicket = ticket
+        val runnable = Runnable {
+            if (scheduledTicket == ticket) {
+                pendingScrollRunnable = null
+                scheduledTicket = 0L
+            }
+            val action = scrollState.consumePending(ticket) ?: return@Runnable
+            applyScrollAction(action)
+        }
+        pendingScrollRunnable = runnable
+        listView.post(runnable)
+    }
+
+    private fun cancelScheduledScroll() {
+        pendingScrollRunnable?.let { listView.removeCallbacks(it) }
+        pendingScrollRunnable = null
+        scheduledTicket = 0L
+    }
+
+    private fun applyScrollAction(action: NativeLogScrollAction) {
+        if (disposed || buffer.visibleCount == 0) return
+        when (action) {
+            NativeLogScrollAction.ToBottom -> listView.setSelection(buffer.visibleCount - 1)
+            NativeLogScrollAction.ToTop -> listView.setSelection(0)
+            is NativeLogScrollAction.Anchor -> {
+                val target = action.position.coerceIn(0, buffer.visibleCount - 1)
+                listView.setSelectionFromTop(target, action.top)
             }
         }
     }

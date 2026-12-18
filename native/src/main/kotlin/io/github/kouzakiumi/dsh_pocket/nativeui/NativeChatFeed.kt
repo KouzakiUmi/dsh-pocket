@@ -45,6 +45,9 @@ class NativeChatFeed(val token: Int, initial: NativeChatPayload) {
                     next.add(row)
                 }
                 next.addAll(rows.subList(start + delete, rows.size))
+                if (start == 0 && delete == rows.size && rows.size > 1 && next.size > 1) {
+                    retainWindowOverlap(next)
+                }
                 chars = size
                 rows = next
             }
@@ -53,5 +56,24 @@ class NativeChatFeed(val token: Int, initial: NativeChatPayload) {
         subtitle = sub
         revision++
         return true
+    }
+
+    // Dart sends a single splice with equal ends omitted. A front trim plus
+    // append can therefore arrive as a complete replacement. Find the longest
+    // old suffix matching the new prefix in linear time even for repeated rows.
+    private fun retainWindowOverlap(next: MutableList<NativeChatRow>) {
+        // Equal ends would have been omitted by the sender. Treat such an
+        // explicit replacement as fresh rows, even if a shorter slide fits.
+        if (rows.first() == next.first() || rows.last() == next.last()) return
+        val prefix = IntArray(next.size)
+        fun advance(length: Int, row: NativeChatRow): Int {
+            var n = length
+            while (n > 0 && (n == next.size || next[n] != row)) n = prefix[n - 1]
+            return if (next[n] == row) n + 1 else n
+        }
+        for (i in 1 until next.size) prefix[i] = advance(prefix[i - 1], next[i])
+        var overlap = 0
+        for (row in rows) overlap = advance(overlap, row)
+        for (i in 0 until overlap) next[i] = rows[rows.size - overlap + i]
     }
 }

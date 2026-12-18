@@ -70,7 +70,8 @@ internal data class ModelPickerColors(
 /** Immutable view state for [NativeModelPicker]. */
 internal data class ModelPickerState(
     val revision: Int = 0,
-    val models: List<ModelPickerItem> = emptyList(),
+    val catalog: List<ModelPickerItem> = emptyList(),
+    val models: List<ModelPickerItem> = catalog,
     val current: String? = null,
     val enabled: Boolean = true,
     val colors: ModelPickerColors = ModelPickerColors.DEFAULT,
@@ -81,33 +82,50 @@ internal object ModelPickerLogic {
     const val ROW_HEIGHT_DP = 68
     const val MAX_HEIGHT_DP = 340
 
-    fun parse(args: Map<*, *>): ModelPickerState {
+    fun parse(args: Map<*, *>, previous: ModelPickerState? = null): ModelPickerState {
         val revision = (args["revision"] as? Number)?.toInt() ?: 0
         val currentRaw = args["current"] as? String
         val current = currentRaw?.takeIf { it.isNotEmpty() }
         val enabled = args["enabled"] as? Boolean ?: true
         val colors = ModelPickerColors.parse(args["colors"])
-        val rawModels = args["models"] as? List<*> ?: emptyList<Any?>()
+        val catalog = if ("models" in args) {
+            parseCatalog(args["models"] as? List<*> ?: emptyList<Any?>())
+        } else {
+            // A failed delta must reach the channel as an error so Flutter
+            // can fall back instead of displaying unrelated model names.
+            require(previous != null && args["baseRevision"] == previous.revision && revision > previous.revision)
+            previous.catalog
+        }
+        val visible = args["visible"]
+        val items = if (visible == null) catalog else {
+            require(visible is IntArray)
+            visible.map { catalog[it] }
+        }
 
+        return ModelPickerState(
+            revision = revision,
+            catalog = catalog,
+            models = items,
+            current = current,
+            enabled = enabled,
+            colors = colors,
+        )
+    }
+
+    private fun parseCatalog(rawModels: List<*>): List<ModelPickerItem> {
         val seen = LinkedHashSet<String>()
         val items = ArrayList<ModelPickerItem>(rawModels.size)
         for (entry in rawModels) {
             val map = entry as? Map<*, *> ?: continue
-            val id = (map["id"] as? String)?.trim().orEmpty()
-            if (id.isEmpty() || !seen.add(id)) continue
+            val id = (map["id"] as? String).orEmpty()
+            if (id.isBlank() || !seen.add(id)) continue
             val rawLabel = (map["label"] as? String)?.trim().orEmpty()
             val label = if (rawLabel.isNotEmpty()) rawLabel else id
             val description = (map["description"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
             items.add(ModelPickerItem(id = id, label = label, description = description))
         }
 
-        return ModelPickerState(
-            revision = revision,
-            models = items,
-            current = current,
-            enabled = enabled,
-            colors = colors,
-        )
+        return items
     }
 
     /** Accept the first render unconditionally; ignore stale out-of-order revisions afterwards. */
@@ -118,9 +136,16 @@ internal object ModelPickerLogic {
     }
 
     /** Compute whether a row click should dispatch `onPick(revision, id)`. */
-    fun pickTarget(disposed: Boolean, state: ModelPickerState, position: Int): Pair<Int, String>? {
+    fun pickTarget(
+        disposed: Boolean,
+        state: ModelPickerState,
+        position: Int,
+        boundRevision: Int,
+        boundId: String,
+    ): Pair<Int, String>? {
         if (disposed || !state.enabled) return null
         val item = state.models.getOrNull(position) ?: return null
+        if (boundRevision != state.revision || boundId != item.id || item.id == state.current) return null
         return state.revision to item.id
     }
 
@@ -143,8 +168,8 @@ internal object ModelPickerLogic {
  * Android-native scrollable model picker backed by a recycling [ListView].
  *
  * Flutter sizes the host container at 68dp per row (capped at 340dp, scrolling beyond that).
- * Expects `{revision:Int, models:List<{id,label,description?}>, current:String?, enabled:bool,
- * colors:{surface,primary,text,muted,outline}}` where colors are ARGB integers.
+ * Each render includes either the full catalog or its acknowledged baseRevision.
+ * Optional visible indices are relative to that catalog, never to a filtered list.
  */
 class NativeModelPicker(
     context: Context,
@@ -166,8 +191,10 @@ class NativeModelPicker(
             selector = StateListDrawable()
             clipToPadding = false
             adapter = this@NativeModelPicker.adapter
-            setOnItemClickListener { _, _, position, _ ->
-                val target = ModelPickerLogic.pickTarget(disposed, state, position) ?: return@setOnItemClickListener
+            setOnItemClickListener { _, view, position, _ ->
+                val row = view?.tag as? RowHolder ?: return@setOnItemClickListener
+                val target = ModelPickerLogic.pickTarget(disposed, state, position, row.revision, row.id)
+                    ?: return@setOnItemClickListener
                 onPick(target.first, target.second)
             }
         }
@@ -177,7 +204,7 @@ class NativeModelPicker(
 
     fun render(args: Map<*, *>) {
         if (disposed) return
-        val next = ModelPickerLogic.parse(args)
+        val next = ModelPickerLogic.parse(args, if (hasRendered) state else null)
         if (!ModelPickerLogic.shouldApply(hasRendered, state, next)) return
         val colorsChanged = !hasRendered || next.colors != state.colors
         state = next
@@ -193,7 +220,7 @@ class NativeModelPicker(
         if (disposed) return
         disposed = true
         listView.onItemClickListener = null
-        state = state.copy(models = emptyList(), enabled = false)
+        state = ModelPickerState(enabled = false)
         adapter.notifyDataSetChanged()
     }
 
@@ -235,6 +262,8 @@ class NativeModelPicker(
             val colors = state.colors
             val enabled = !disposed && state.enabled
 
+            holder.revision = state.revision
+            holder.id = item.id
             holder.title.text = item.label
             holder.title.setTextColor(if (selected) colors.primary else colors.text)
             holder.title.paint.isFakeBoldText = selected
@@ -328,6 +357,8 @@ class NativeModelPicker(
         val title: TextView,
         val description: TextView,
         val check: CheckmarkView,
+        var revision: Int = 0,
+        var id: String = "",
     )
 
     private class CheckmarkView(context: Context) : View(context) {
