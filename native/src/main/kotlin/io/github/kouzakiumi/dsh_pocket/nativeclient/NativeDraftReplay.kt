@@ -1,9 +1,9 @@
 package io.github.kouzakiumi.dsh_pocket.nativeclient
 
 /**
- * Reduces compact reconnect-replay records received over Flutter's
+ * Reduces compact snapshot and live text runs received over Flutter's
  * `StandardMessageCodec` into one merged delta map per block, ordered by
- * ascending block index. Reuses [Draft] and [StreamChunk] from
+ * ascending block index. Reuses [DraftBlock] from
  * [ChatTranscript] while enforcing strict type, key and size limits.
  */
 object NativeDraftReplay {
@@ -14,7 +14,7 @@ object NativeDraftReplay {
 
     fun reduce(records: List<*>): List<Map<String, Any>>? {
         if (records.isEmpty() || records.size > MAX_RECORDS) return null
-        val draft = Draft(attemptId = "", turn = 0, step = 0, startedAfterSeq = -1)
+        val blocks = sortedMapOf<Int, DraftBlock>()
         var totalChunks = 0
         var totalUtf16 = 0
         for (raw in records) {
@@ -30,27 +30,23 @@ object NativeDraftReplay {
             if (index < 0) return null
             val texts = map["texts"] as? List<*> ?: return null
             if (texts.isEmpty() || texts.size > MAX_CHUNKS - totalChunks) return null
-            val existing = draft.blocks[index]
-            if (existing != null) {
-                if (existing.type != blockType) return null
-            } else if (draft.blocks.size >= MAX_BLOCKS) {
-                return null
+            // One block lookup per run, including a live burst. Do not allocate
+            // a StreamChunk or search the tree for each individual fragment.
+            val block = blocks.getOrPut(index) {
+                if (blocks.size >= MAX_BLOCKS) return null
+                DraftBlock(blockType)
             }
+            if (block.type != blockType) return null
             totalChunks += texts.size
             for (part in texts) {
                 val text = part as? String ?: return null
                 if (text.length > MAX_UTF16 - totalUtf16) return null
                 totalUtf16 += text.length
-                val chunk: StreamChunk = if (blockType == "text") {
-                    TextDeltaChunk(index, text)
-                } else {
-                    ReasoningDeltaChunk(index, text)
-                }
-                draft.apply(chunk)
+                block.text.append(text)
             }
         }
-        val out = ArrayList<Map<String, Any>>(draft.blocks.size)
-        for ((index, block) in draft.blocks) {
+        val out = ArrayList<Map<String, Any>>(blocks.size)
+        for ((index, block) in blocks) {
             val deltaType = if (block.type == "text") "text-delta" else "reasoning-delta"
             out.add(
                 mapOf(

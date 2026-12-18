@@ -20,6 +20,7 @@ import 'connection_state.dart';
 import 'hosts_state.dart';
 import 'models_state.dart';
 import 'native_draft_replay.dart';
+import 'native_live_draft.dart';
 import 'notify_state.dart' show appForegroundProvider, callChatProvider, chatAlertsProvider;
 import 'run_pulse.dart';
 import 'sessions_state.dart';
@@ -538,6 +539,7 @@ class ChatController extends Notifier<ChatState> {
 
   final String sessionId;
   final ChatTranscript _transcript = ChatTranscript();
+  NativeLiveDraft? _liveDraft;
   Map<String, ApprovalRequest>? _approvalsMap;
   List<ApprovalRequest> _approvalsList = const [];
   Map<String, UserQuestionRequest>? _questionsMap;
@@ -739,6 +741,8 @@ class ChatController extends Notifier<ChatState> {
       // Invalidation runs before a lazy rebuild replaces the still-mounted Ref.
       _modelChange = null;
       _listenOwner = Object();
+      _liveDraft?.flush();
+      _liveDraft = null;
       _finishUsageTurn(UsageOutcome.unknown);
       _followEpoch?.retire();
       if (!_syncReady.isCompleted) _syncReady.complete(false);
@@ -866,6 +870,7 @@ class ChatController extends Notifier<ChatState> {
   );
 
   void _markSyncing({SessionFollowEpoch? epoch, bool building = false}) {
+    _liveDraft?.flush();
     _finishUsageTurn(UsageOutcome.unknown);
     _followEpoch?.retire();
     _followEpoch = epoch;
@@ -970,12 +975,14 @@ class ChatController extends Notifier<ChatState> {
     // cards forwarded only by the previous watch and settled while it was away.
     // Retire local cards before replay; consent and in-flight answers stay intact.
     _retireHostRequests();
+    final nativeDraft = !_quiet && NativeDraftReplay.enabled;
+    _liveDraft = nativeDraft ? NativeLiveDraft(_transcript.apply) : null;
     _sub = client
         .watch(
           sessionId,
           options: WatchOptions(
             assistantStream: !_quiet,
-            prepareActiveStream: !_quiet && NativeDraftReplay.enabled ? NativeDraftReplay.prepare : null,
+            prepareActiveStream: nativeDraft ? NativeDraftReplay.prepare : null,
             includeSyncEvents: true,
             activate: true,
             activationAllowed: () {
@@ -1025,7 +1032,7 @@ class ChatController extends Notifier<ChatState> {
                 (event is SessionSnapshotEvent && event.isResync);
             final before = reconcile ? _inboxIds() : const <String>{};
             if (event is SessionSnapshotEvent) _trackSnapshotClaims(event.events);
-            final changed = _transcript.apply(event);
+            final changed = _liveDraft?.apply(event) ?? _transcript.apply(event);
             if (_awayLong && !_quiet && _transcript.running) scheduleMicrotask(_quietIfRunning);
             if (reconcile) {
               final removed = before.difference(_inboxIds());
@@ -1354,6 +1361,7 @@ class ChatController extends Notifier<ChatState> {
   }
 
   void _publish({bool freshSnapshot = false}) {
+    _liveDraft?.flush();
     _dirty = false;
     _moving.removeWhere((_, operation) => !_currentOperation(operation));
     final items = _transcript.items;

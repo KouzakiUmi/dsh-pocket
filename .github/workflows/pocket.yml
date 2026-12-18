@@ -78,7 +78,8 @@ jobs:
           flutter test --no-pub --concurrency=2 -r expanded \
             test/terminal/terminal_login_link_test.dart test/agents/agent_setup_test.dart test/agents/dsh_credential_picker_test.dart \
             test/chat/chat_rows_cache_test.dart test/chat/native_chat_projection_test.dart test/chat/session_quote_scope_test.dart \
-            test/chat/native_draft_replay_test.dart test/chat/native_draft_bridge_test.dart test/chat/stream_rebuild_guard_test.dart test/chat/activation_discovery_test.dart \
+            test/chat/native_draft_replay_test.dart test/chat/native_draft_bridge_test.dart test/chat/native_live_draft_test.dart \
+            test/chat/stream_rebuild_guard_test.dart test/chat/activation_discovery_test.dart \
             test/performance/native_performance_test.dart test/performance/performance_state_test.dart \
             test/performance/performance_ui_test.dart test/performance/refresh_rate_test.dart \
             test/settings/direct_engine_settings_test.dart test/settings/native_engine_panel_test.dart \

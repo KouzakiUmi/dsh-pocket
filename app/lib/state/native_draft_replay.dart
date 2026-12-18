@@ -3,7 +3,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// Reduces large text runs in an active follow snapshot for ChatController.
+/// Reduces large text runs in snapshots and live drafts for ChatController.
 /// Never installed on consumers that need per-token timestamps. Live frames,
 /// history, tools and the follow cursor remain owned by the existing watch.
 abstract final class NativeDraftReplay {
@@ -37,6 +37,32 @@ abstract final class NativeDraftReplay {
       batch.add({'type': type as String, 'index': position, 'texts': texts});
     }
     if (batch.isEmpty) return null;
+    final reduced = await _reduce(batch);
+    if (reduced == null) return null;
+    final next = List<Object?>.of(records);
+    for (final (i, request) in batch.indexed) {
+      final position = request['index'] as int;
+      final record = records[position] as Map;
+      final type = request['type'] == 'text-chunks' ? 'text-delta' : 'reasoning-delta';
+      next[position] = {
+        'type': 'chunk',
+        'time': record['time0'],
+        'chunk': {'type': type, 'index': record['index'], 'text': reduced[i]},
+      };
+    }
+    return next;
+  }
+
+  /// Live batches contain just one run. Never send session, attempt or
+  /// original block identifiers to the platform.
+  static Future<String?> mergeLive(List<String> texts, {required bool reasoning}) async {
+    final result = await _reduce([
+      {'type': reasoning ? 'reasoning-chunks' : 'text-chunks', 'index': 0, 'texts': texts},
+    ]);
+    return result?.single;
+  }
+
+  static Future<List<String>?> _reduce(List<Map<String, Object>> batch) async {
     final Object? result;
     try {
       result = await _channel.invokeMethod<Object?>('reduce', batch);
@@ -46,10 +72,9 @@ abstract final class NativeDraftReplay {
       return null;
     }
     if (result is! List || result.length != batch.length) return null;
-    final next = List<Object?>.of(records);
+    final reduced = <String>[];
     for (final (i, request) in batch.indexed) {
       final position = request['index'] as int;
-      final record = records[position] as Map;
       final delta = result[i];
       final type = request['type'] == 'text-chunks' ? 'text-delta' : 'reasoning-delta';
       if (delta is! Map || delta['index'] != position || delta['type'] != type) return null;
@@ -63,12 +88,8 @@ abstract final class NativeDraftReplay {
         offset += fragment.length;
       }
       if (offset != merged.length) return null;
-      next[position] = {
-        'type': 'chunk',
-        'time': record['time0'],
-        'chunk': {'type': type, 'index': record['index'], 'text': merged},
-      };
+      reduced.add(merged);
     }
-    return next;
+    return reduced;
   }
 }
