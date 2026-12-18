@@ -45,6 +45,7 @@ class DshProcess(
     @Volatile private var stopping = false
     @Volatile private var expectedExit = false
     @Volatile private var readyReported = false
+    @Volatile private var runGeneration = 0L
     private val startupSignal = CountDownLatch(1)
     @Volatile private var waiter: Thread? = null
     @Volatile private var stopper: Thread? = null
@@ -148,6 +149,7 @@ class DshProcess(
             chroot = personalRoot, tidyTawcroot = true)
 
         readyReported = false
+        val generation = synchronized(this) { ++runGeneration }
         if (directFallbackReason == DirectLaunch.INCOMPATIBLE) listener.onLog("[dsh-app] direct fallback: proot hard-link backing files need compatible launch; user preference and data retained", "system")
         if (directFallbackReason == DirectLaunch.FAILED) listener.onLog("[dsh-app] direct fallback: direct launch failed before with this runtime; turn Direct on again to retry", "system")
         if (directFallbackReason == TawcrootLaunch.FAILED) listener.onLog("[dsh-app] tawcroot fallback: tawcroot failed to start before with this runtime; turn tawcroot on again to retry", "system")
@@ -177,8 +179,8 @@ class DshProcess(
         val p = try { launcher.start() } catch (error: Throwable) { ownedStop?.close(); rootSession?.notSpawned(); throw error }
         process = p
         launchDiagnostics.spawned()
-        val out = pump(p.inputStream.bufferedReader(), "stdout")
-        val err = pump(p.errorStream.bufferedReader(), "stderr")
+        val out = pump(p, generation, p.inputStream.bufferedReader(), "stdout")
+        val err = pump(p, generation, p.errorStream.bufferedReader(), "stderr")
         waiter = thread(name = "dsh-wait", isDaemon = true) {
             val code = waitForRealExit(p)
             ownedStop?.close()
@@ -203,12 +205,12 @@ class DshProcess(
         }
         // The port deadline starts only after a token. A stuck loader/Node can emit nothing.
         thread(name = "dsh-start-deadline", isDaemon = true) {
-            if (startupSignal.await(TOKEN_TIMEOUT_MS, TimeUnit.MILLISECONDS)) return@thread
+            if (startupSignal.await(NativeStartupReadiness.TOKEN_TIMEOUT_MS, TimeUnit.MILLISECONDS)) return@thread
             synchronized(this) {
                 // Token detection and stop share this lock; a late deadline cannot retire either.
-                if (process === p && p.isAlive && !readyReported && !stopping) {
+                if (process === p && p.isAlive && generation == runGeneration && !readyReported && !stopping) {
                     startupTokenTimedOut = true
-                    failStart("no startup token received within ${TOKEN_TIMEOUT_MS / 1000}s")
+                    failStart(NativeStartupReadiness.tokenTimeoutMessage())
                 }
             }
         }
@@ -536,14 +538,14 @@ class DshProcess(
         }
     }
 
-    private fun pump(reader: java.io.BufferedReader, stream: String) = thread(name = "dsh-$stream", isDaemon = true) {
+    private fun pump(owner: Process, generation: Long, reader: java.io.BufferedReader, stream: String) = thread(name = "dsh-$stream", isDaemon = true) {
         val redactor = LogRedactor()
         try {
             reader.useLines { lines ->
                 lines.forEach { line ->
-                    if (!readyReported) detectToken(line)
+                    if (!readyReported) detectToken(line, owner, generation)
                     // Raw login output stays on the private pipe, never the ordinary disk log.
-                    val publicLine = if (rootManaged) TOKEN_PARAM.replace(line) { "token=***" } else line
+                    val publicLine = if (rootManaged) NativeStartupReadiness.redactToken(line) else line
                     listener.onLog(publicLine, stream, redactor.line(publicLine))
                 }
             }
@@ -551,31 +553,62 @@ class DshProcess(
         }
     }
 
-    @Synchronized private fun detectToken(line: String) {
-        if (readyReported || stopping) return
-        val match = TOKEN_URL.find(line) ?: return
-        val url = match.value
-        val token = TOKEN_PARAM.find(url)?.groupValues?.get(1) ?: return
+    @Synchronized private fun detectToken(line: String, owner: Process, generation: Long) {
+        // A token line from a stopped or replaced run must never mark another process ready.
+        if (readyReported || stopping || process !== owner || generation != runGeneration || !owner.isAlive) return
+        val token = NativeStartupReadiness.tokenFromLine(line) ?: return
         readyReported = true
         startupSignal.countDown()
-        val base = "http://127.0.0.1:$port"
+        val launchPort = port
+        val base = NativeStartupReadiness.baseUrl(launchPort)
         thread(name = "dsh-ready", isDaemon = true) {
-            val deadline = System.currentTimeMillis() + 90_000
-            var delayMs = 20L
-            while (System.currentTimeMillis() < deadline && !stopping && process?.isAlive == true) {
-                if (canConnect(port)) {
-                    listener.onReady(this, base, token)
-                    return@thread
-                }
-                Thread.sleep(delayMs)
-                delayMs = when {
-                    delayMs < 50L -> 50L
-                    delayMs < 100L -> 100L
-                    else -> 250L
+            fun current(): Boolean = synchronized(this@DshProcess) {
+                process === owner && owner.isAlive && generation == runGeneration && !stopping && startupError == null
+            }
+            fun failPortTimeout() {
+                synchronized(this@DshProcess) {
+                    if (process === owner && owner.isAlive && generation == runGeneration && !stopping && startupError == null) {
+                        failStart(NativeStartupReadiness.portTimeoutMessage(launchPort))
+                    }
                 }
             }
-            if (!stopping && process?.isAlive == true) {
-                failStart("token seen but port $port never accepted connections")
+            val probe = NativeStartupReadiness.Probe()
+            probe.start(System.nanoTime())
+            while (true) {
+                val decision = probe.poll(System.nanoTime(), current())
+                when (decision.action) {
+                    NativeStartupReadiness.ProbeAction.STALE -> return@thread
+                    NativeStartupReadiness.ProbeAction.TIMED_OUT -> {
+                        failPortTimeout()
+                        return@thread
+                    }
+                    NativeStartupReadiness.ProbeAction.WAIT -> {
+                        try {
+                            Thread.sleep(decision.waitMs)
+                        } catch (_: InterruptedException) {
+                            return@thread
+                        }
+                    }
+                    NativeStartupReadiness.ProbeAction.PROBE -> {
+                        if (!current()) return@thread
+                        val connected = canConnect(launchPort)
+                        val after = probe.afterProbe(System.nanoTime(), connected, current())
+                        when (after.action) {
+                            NativeStartupReadiness.ProbeAction.STALE -> return@thread
+                            NativeStartupReadiness.ProbeAction.TIMED_OUT -> {
+                                failPortTimeout()
+                                return@thread
+                            }
+                            NativeStartupReadiness.ProbeAction.READY -> {
+                                if (current()) listener.onReady(this@DshProcess, base, token)
+                                return@thread
+                            }
+                            NativeStartupReadiness.ProbeAction.WAIT -> Unit
+                            NativeStartupReadiness.ProbeAction.PROBE -> Unit
+                        }
+                    }
+                    NativeStartupReadiness.ProbeAction.READY -> return@thread
+                }
             }
         }
     }
@@ -660,14 +693,10 @@ class DshProcess(
 
     companion object {
         const val DEFAULT_PORT = 3080
-        // Bootstrap budget (not a device measurement); token-to-port retains its own 90 seconds.
-        private const val TOKEN_TIMEOUT_MS = 180_000L
-        private val TOKEN_URL = Regex("""https?://[^\s'"]*[?&#]token=[A-Za-z0-9._~%-]+""")
-        private val TOKEN_PARAM = Regex("""[?&#]token=([A-Za-z0-9._~%-]+)""")
         private val SECRET_KEY = Regex("(?i)(key|token|secret|password)")
 
         fun canConnect(port: Int): Boolean = try {
-            Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 500); true }
+            Socket().use { it.connect(InetSocketAddress(NativeStartupReadiness.PROBE_HOST, port), 500); true }
         } catch (_: Exception) {
             false
         }
