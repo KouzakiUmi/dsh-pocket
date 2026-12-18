@@ -37,6 +37,20 @@ class NativeChatFeedTest {
         assertFalse(feed.update(append))
     }
 
+    @Test fun budgetTracksOnlyCommittedTextAcrossAppendDeleteAndReplace() {
+        val full = row("x".repeat(16000))
+        assertTrue(feed.update(patch(1, 0, 1) + ("rows" to List(15) { full })))
+        assertFalse(feed.update(patch(2, 0, 1, row("a"), false)))
+        assertFalse(feed.update(patch(2, 0, 0, row("x"))))
+        assertTrue(feed.update(patch(2, 0, 1, row("y".repeat(15998)))))
+        val append = mapOf("token" to 7, "revision" to 3, "subtitle" to "Live", "start" to 0, "append" to "🌱")
+        assertTrue(feed.update(append))
+        assertFalse(feed.update(patch(4, 1, 0, row("x"))))
+        assertTrue(feed.update(patch(4, 1, 1)))
+        assertTrue(feed.update(patch(5, 1, 0, full)))
+        assertEquals(240000, feed.rows.sumOf { it.text.length })
+    }
+
     @Test fun crossConversationOrInvalidUpdatesAreAtomic() {
         val valid = patch(1, 1, 0, row("Second"))
         for (invalid in listOf(

@@ -8,6 +8,9 @@ class NativeChatFeed(val token: Int, initial: NativeChatPayload) {
     var subtitle: String = initial.labels.getValue("subtitle")
         private set
     private var revision = 0
+    // Measured in UTF-16 units, as in Dart. Only an accepted patch changes
+    // this count. Appending one token need not revisit every historical row.
+    private var chars = initial.rows.sumOf { it.text.length }
 
     fun update(patch: Map<*, *>): Boolean {
         if (patch["token"] != token || patch["revision"] != revision + 1) return false
@@ -19,7 +22,8 @@ class NativeChatFeed(val token: Int, initial: NativeChatPayload) {
             val suffix = patch["append"] as? String ?: return false
             val old = rows.getOrNull(start) ?: return false
             if (suffix.length !in 1..(16000 - old.text.length) ||
-                rows.sumOf { it.text.length } + suffix.length > 240000) return false
+                chars + suffix.length > 240000) return false
+            chars += suffix.length
             rows = rows.toMutableList().also { it[start] = old.copy(text = old.text + suffix) }
         } else {
             val delete = patch["delete"] as? Int ?: return false
@@ -29,9 +33,16 @@ class NativeChatFeed(val token: Int, initial: NativeChatPayload) {
             if (delete != 0 || inserted.isNotEmpty()) {
                 val next = ArrayList<NativeChatRow>(rows.size - delete + inserted.size)
                 next.addAll(rows.subList(0, start))
-                for (value in inserted) next.add(NativeChatRow.parse(value) ?: return false)
+                var size = chars
+                for (i in start until start + delete) size -= rows[i].text.length
+                for (value in inserted) {
+                    val row = NativeChatRow.parse(value) ?: return false
+                    size += row.text.length
+                    if (size > 240000) return false
+                    next.add(row)
+                }
                 next.addAll(rows.subList(start + delete, rows.size))
-                if (next.sumOf { it.text.length } > 240000) return false
+                chars = size
                 rows = next
             }
         }

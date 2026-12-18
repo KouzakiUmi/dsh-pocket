@@ -233,79 +233,70 @@ class DshProcess(
         tidyTawcroot: Boolean = false,
     ): ProcessBuilder {
         val rootPath = rootfs.canonicalPath
-        val template = NativeGuestTemplate(mapOf(
-            "{NATIVE_LIB_DIR}" to context.applicationInfo.nativeLibraryDir,
-            "{ROOTFS}" to rootPath,
-            "{TMP}" to tmp.absolutePath,
-            "{FILES_DIR}" to context.filesDir.absolutePath,
-            "{PORT}" to port.toString(),
-        ))
-        val sameBind = DirectLaunch.samePathBind(rootfs)
-        val launchArgv = DirectLaunch.prootArguments(rootfs, manifest.launchArgv, direct)
-        // PRoot's Node resolves through glibc, which fails A with a refused AAAA (#152): add Direct's resolver.
-        val effectiveGuestEnv = guestEnv + mapOf(
-            "DSH_GO_RUNTIME_ROOT" to rootPath,
-            "DSH_GO_STARTUP_TIMING" to "1",
-        ) +
-            listOfNotNull(
-                if (direct) null else "NODE_OPTIONS" to DirectLaunch.prootNodeOptions(guestEnv["NODE_OPTIONS"]),
-                // Opt-in is read at launch, including cold starts before Flutter attaches.
-                if (io.github.kouzakiumi.dsh_pocket.BuildConfig.ROOT_RELEASE && (safe || !runCatching {
+        val launchPlan = NativeGuestLaunch.plan(NativeGuestLaunch.Request(
+            variables = mapOf(
+                "{NATIVE_LIB_DIR}" to context.applicationInfo.nativeLibraryDir,
+                "{ROOTFS}" to rootPath,
+                "{TMP}" to tmp.absolutePath,
+                "{FILES_DIR}" to context.filesDir.absolutePath,
+                "{PORT}" to port.toString(),
+            ),
+            sameBind = DirectLaunch.samePathBind(rootfs),
+            launchArgv = DirectLaunch.prootArguments(rootfs, manifest.launchArgv, direct),
+            binds = binds,
+            rootPath = rootPath,
+            guestEnv = guestEnv,
+            direct = direct,
+            safe = safe,
+            phone = phone,
+            phoneMounted = phoneMounted,
+            rootRelease = io.github.kouzakiumi.dsh_pocket.BuildConfig.ROOT_RELEASE,
+            // Opt-in is read at launch, including cold starts before Flutter attaches.
+            companionOptIn = {
+                runCatching {
                     context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
                         .getBoolean("flutter.pocket.show.companion", false)
-                }.getOrDefault(false))) "DSH_ROOT_NO_COMPANION" to "1" else null,
-            )
-        var profileSelected = false
-        var personalWebPending = !safe && io.github.kouzakiumi.dsh_pocket.BuildConfig.ROOT_RELEASE
-        // Only overlays successfully prepared for this launch; cleanup may leave an old file behind.
-        // Also require the file in place (a missing --patch file stops DSH).
-        var searchPending = !safe && searchOverlay && SessionSearchGuest.file(rootfs).isFile
-        // Subscription sign-in: the same rule for the auth bridge overlay.
-        var authPending = !safe && authOverlay && AppAuthGuest.file(rootfs).isFile
-        // On-device voice input: the recognizer's phone settings, same rule.
-        var speechPending = !safe && speechOverlay && SpeechGuest.file(rootfs).isFile
-        val launch = template.assemble(launchArgv, binds, sameBind, effectiveGuestEnv) { arg ->
-            val selected = SafeMode.profileArg(arg, safe)
-            if (selected != null) profileSelected = true
-            // Phone control: add its --patch overlay to `dsh web` (never in safe mode).
-            val withPhone = if (phone && !safe && !phoneMounted) PhoneGuest.launchArg(selected ?: arg) else null
-            if (withPhone != null) phoneMounted = true
-            val withSearch = if (searchPending) SessionSearchGuest.launchArg(withPhone ?: selected ?: arg) else null
-            if (withSearch != null) searchPending = false
-            val withAuth = if (authPending) AppAuthGuest.launchArg(withSearch ?: withPhone ?: selected ?: arg) else null
-            if (withAuth != null) authPending = false
-            val withSpeech = if (speechPending) SpeechGuest.launchArg(withAuth ?: withSearch ?: withPhone ?: selected ?: arg) else null
-            if (withSpeech != null) speechPending = false
-            val candidate = withSpeech ?: withAuth ?: withSearch ?: withPhone ?: selected ?: arg
-            val withLocalWeb = if (personalWebPending) LocalWebDefaults.launchArg(candidate) else null
-            if (withLocalWeb != null) personalWebPending = false
-            val mobileLaunch = if (withLocalWeb != null) {
-                try {
-                    Alpha4BundledSkills.prepare(rootfs, withLocalWeb, manifest.dshVersion) {
-                        context.assets.open("alpha4/office/SKILL.md").use { it.readBytes() }
+                }.getOrDefault(false)
+            },
+            searchOverlay = searchOverlay,
+            searchFilePresent = { SessionSearchGuest.file(rootfs).isFile },
+            authOverlay = authOverlay,
+            authFilePresent = { AppAuthGuest.file(rootfs).isFile },
+            speechOverlay = speechOverlay,
+            speechFilePresent = { SpeechGuest.file(rootfs).isFile },
+            // PRoot's Node resolves through glibc, which fails A with a refused AAAA (#152): add Direct's resolver.
+            prootNodeOptions = DirectLaunch::prootNodeOptions,
+            launchEnv = manifest.launchEnv,
+            hostDirectory = context.filesDir.absolutePath,
+            tmpDirectory = tmp.absolutePath,
+            androidRoot = System.getenv("ANDROID_ROOT"),
+            androidData = System.getenv("ANDROID_DATA"),
+            overlay = NativeGuestLaunch.Overlay(
+                profile = { arg -> SafeMode.profileArg(arg, safe) },
+                phone = PhoneGuest::launchArg,
+                search = SessionSearchGuest::launchArg,
+                auth = AppAuthGuest::launchArg,
+                speech = SpeechGuest::launchArg,
+                localWeb = LocalWebDefaults::launchArg,
+                prepareLocalWeb = { launch ->
+                    try {
+                        Alpha4BundledSkills.prepare(rootfs, launch, manifest.dshVersion) {
+                            context.assets.open("alpha4/office/SKILL.md").use { it.readBytes() }
+                        }
+                    } catch (_: IOException) {
+                        listener.onLog("[dsh-app] mobile skill update unavailable for this launch", "system")
+                        launch
                     }
-                } catch (_: IOException) {
-                    listener.onLog("[dsh-app] mobile skill update unavailable for this launch", "system")
-                    withLocalWeb
-                }
-            } else withLocalWeb
-            mobileLaunch ?: candidate
-        }
-        val argv = launch.argv
-        check(!safe || profileSelected) { "safe mode: this runtime's launch command has no `dsh web` to replace" }
-        check(!personalWebPending) { "unable to apply local web defaults to this runtime" }
+                },
+            ),
+        ))
+        phoneMounted = launchPlan.phoneMounted
+        val argv = launchPlan.argv
 
         val builder = ProcessBuilder(argv).directory(context.filesDir)
         val env = builder.environment()
         env.clear()
-        env["PATH"] = "/system/bin:/system/xbin"
-        env["HOME"] = context.filesDir.absolutePath
-        env["TMPDIR"] = tmp.absolutePath
-        env["ANDROID_ROOT"] = System.getenv("ANDROID_ROOT") ?: "/system"
-        env["ANDROID_DATA"] = System.getenv("ANDROID_DATA") ?: "/data"
-        env["PROOT_TMP_DIR"] = tmp.absolutePath
-        manifest.launchEnv.forEach { (k, v) -> env[k] = template.expand(v) }
-        env.putAll(launch.hostExtras)
+        env.putAll(launchPlan.hostEnv)
         val tawcPlan = if (!tawc) null else try {
             TawcrootLaunch.prepare(rootfs.canonicalPath, context.applicationInfo.nativeLibraryDir, argv, env.toMap())
         } catch (e: TawcrootLaunch.Unsupported) {
