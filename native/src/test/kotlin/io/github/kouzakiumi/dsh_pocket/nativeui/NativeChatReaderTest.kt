@@ -413,4 +413,64 @@ class NativeChatReaderTest {
         assertEquals(1, plan.anchorPosition)
         assertEquals(-33, plan.anchorOffsetTop)
     }
+
+    @Test fun appendCrossesOldNewTextBoundaryAndReplacesTheHitObject() {
+        val head = NativeChatRow(false, "Codex", "prefix")
+        val draft = NativeChatRow(false, "Codex", "hello")
+        val state = NativeChatReaderState(listOf(head, draft), "live")
+        state.applySearch("hello world", 0, 0)
+        assertTrue(state.shown.isEmpty())
+
+        // The appended suffix completes a term spanning the old/new text boundary.
+        val grown = draft.copy(text = "hello world")
+        state.applyRender(listOf(head, grown), "live", 0, 0, changedFrom = 1)
+        assertSame(grown, state.shown.single())
+
+        // A same-text rebuild must swap in the fresh object, not keep the old hit.
+        val rebuilt = grown.copy()
+        state.applyRender(listOf(head, rebuilt), "live", 0, 0, changedFrom = 1)
+        assertSame(rebuilt, state.shown.single())
+        assertNotSame(grown, state.shown.single())
+    }
+
+    @Test fun searchIgnoresCaseAndMatchesAuthorOnTheAppendedLastLine() {
+        val head = NativeChatRow(true, "You", "question")
+        val draft = NativeChatRow(false, "Codex", "Answer")
+        val state = NativeChatReaderState(listOf(head, draft), "live")
+        state.applySearch("answer", 0, 0)
+        assertSame(draft, state.shown.single())
+        state.applySearch("ANSWER", 0, 0)
+        assertSame(draft, state.shown.single())
+
+        // Appending replaces the last text so the text match drops, but the author still matches.
+        val renamed = draft.copy(text = "plain")
+        state.applyRender(listOf(head, renamed), "live", 0, 0, changedFrom = 1)
+        assertTrue(state.shown.isEmpty())
+        state.applySearch("codex", 0, 0)
+        assertSame(renamed, state.shown.single())
+        state.applySearch("nomatch", 0, 0)
+        assertTrue(state.shown.isEmpty())
+    }
+
+    @Test fun unicodeTermMatchesAndSameTextRebuildSwapsTheHitObject() {
+        val head = NativeChatRow(false, "Codex", "前言")
+        val draft = NativeChatRow(false, "Codex", "🌱答案")
+        val state = NativeChatReaderState(listOf(head, draft), "live")
+        state.applySearch("🌱", 0, 0)
+        assertSame(draft, state.shown.single())
+
+        val grown = draft.copy(text = "🌱答案🌱")
+        state.applyRender(listOf(head, grown), "live", 0, 0, changedFrom = 1)
+        assertSame(grown, state.shown.single())
+
+        val rebuilt = grown.copy()
+        state.applyRender(listOf(head, rebuilt), "live", 0, 0, changedFrom = 1)
+        assertSame(rebuilt, state.shown.single())
+        assertNotSame(grown, state.shown.single())
+
+        // An append that no longer contains the term drops the hit entirely.
+        val cleared = rebuilt.copy(text = "答案")
+        state.applyRender(listOf(head, cleared), "live", 0, 0, changedFrom = 1)
+        assertTrue(state.shown.isEmpty())
+    }
 }
