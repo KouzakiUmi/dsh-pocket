@@ -255,15 +255,16 @@ export class Rooms {
   }
 
   /** What a record means for the members here, whichever host it was written on. */
-  #heed(room, { id, by, say, to, kind, start, about, files, change, task: taskId, add, paused, trouble }, here) {
+  #heed(room, { id, by, say, to, kind, start, about, files, change, task: taskId, add, paused, trouble, stopped }, here) {
     const mine = [...room.seats.values()].filter(seat => seat.node === this.#self);
     if (room.resting && !paused && !room.log.paused && (add || change || (say && !start))) room.resting = false;
-    if (trouble && room.seats.has(by)) {
+    if ((trouble || stopped) && room.seats.has(by)) {
       const seat = room.seats.get(by);
-      seat.out = true;
+      if (stopped) seat.stopped = true;
+      else seat.out = true;
       this.#passed(room, seat);
       if (room.finishing?.seat === seat.id) room.finishing = undefined;
-      if (this.#leads(room) && this.#openingPending(room)) this.#start(room);
+      if (!stopped && this.#leads(room) && this.#openingPending(room)) this.#start(room);
     }
     if (change?.state === 'doing') room.offers.delete(taskId);
     if (room.finishing && this.#finishRev(room) !== room.finishing.rev) room.finishing = undefined;
@@ -403,7 +404,7 @@ export class Rooms {
     }
     if (wake.offer) {
       const task = room.log.board().get(wake.offer);
-      if (task?.state !== 'open' || seat.out || room.log.paused) {
+      if (task?.state !== 'open' || seat.out || seat.stopped || room.log.paused) {
         this.#toHost(room, host, { passed: seat.id });
         return true;
       }
@@ -411,7 +412,7 @@ export class Rooms {
       seat.offeredBy = host;
     }
     if (wake.finish) {
-      if (this.#finishRev(room) !== wake.finish.rev || this.#isFinished(room) || seat.out || room.log.paused) return true;
+      if (this.#finishRev(room) !== wake.finish.rev || this.#isFinished(room) || seat.out || seat.stopped || room.log.paused) return true;
       room.finishing = { seat: seat.id, ...wake.finish };
     }
     this.#wake(room, seat, wake.text, wake);
@@ -573,8 +574,16 @@ export class Rooms {
         }
       }
       if (outcome === 'failed' && (wakes.some(wake => wake.room === room.id) || this.#held(room, seat))) this.#trouble(room, seat, why);
-      // Who stops one of them wants a say in what happens next.
-      if (outcome === 'stopped' && (wakes.some(wake => wake.room === room.id) || this.#held(room, seat))) this.#pause(room, YOU);
+      // A chat stop targets this seat alone. A room stop has already paused
+      // the board and must keep assignments intact for the eventual resume.
+      if (outcome === 'stopped' && !room.log.paused && (wakes.some(wake => wake.room === room.id) || this.#held(room, seat))) {
+        this.#put(room, seat.id, { stopped: true });
+        for (const task of this.#holds(room, seat)) {
+          if (task.state === 'doing') this.#change(room, seat.id, task, {
+            state: 'open', who: null, why: 'stopped by the person', question: null, options: [], answer: null,
+          });
+        }
+      }
     }
   }
 
@@ -769,9 +778,9 @@ export class Rooms {
         // The room as it is when this is read, not when it was sent: the member may be busy till then.
         // An offer or finish review that no longer stands by then is dropped before delivery.
         const outdated = offer !== undefined
-          ? () => seat.out || room.log.paused || room.offers.get(offer) !== seat.id || room.log.board().get(offer)?.state !== 'open'
+          ? () => seat.out || seat.stopped || room.log.paused || room.offers.get(offer) !== seat.id || room.log.board().get(offer)?.state !== 'open'
           : finish !== undefined
-          ? () => seat.out || room.log.paused || this.#finishRev(room) !== finish.rev || this.#isFinished(room) || room.finishing?.rev !== finish.rev || room.finishing?.seat !== seat.id
+          ? () => seat.out || seat.stopped || room.log.paused || this.#finishRev(room) !== finish.rev || this.#isFinished(room) || room.finishing?.rev !== finish.rev || room.finishing?.seat !== seat.id
           : undefined;
         const stale = () => !this.#available(seat) || (outdated?.() ?? false);
         const textOf = undo => {
@@ -827,7 +836,7 @@ export class Rooms {
     if (room.resting || room.log.paused) return;
     for (const seat of room.seats.values()) if (seat.node === this.#self) this.#checkHeld(room, seat);
     if (!this.#leads(room)) return;
-    const able = [...room.seats.values()].filter(seat => this.#reached(seat) && this.#available(seat) && !seat.out), asked = new Set(room.offers.values());
+    const able = [...room.seats.values()].filter(seat => this.#reached(seat) && this.#available(seat) && !seat.out && !seat.stopped), asked = new Set(room.offers.values());
     const idle = able.filter(seat => !asked.has(seat.id) && !this.#held(room, seat) && this.#idleSeat(room, seat));
     for (const task of room.log.ready()) {
       if (room.offers.has(task.id)) continue;
@@ -872,7 +881,7 @@ export class Rooms {
   #finish(room) {
     const rev = this.#finishRev(room);
     if (!rev || this.#isFinished(room) || room.finishing?.rev === rev) return;
-    const first = [...room.seats.values()].find(seat => this.#reached(seat) && this.#available(seat) && !seat.out);
+    const first = [...room.seats.values()].find(seat => this.#reached(seat) && this.#available(seat) && !seat.out && !seat.stopped);
     if (!first) return;
     const tasks = [...room.log.board().values()], finish = { count: tasks.length, rev };
     room.finishing = { seat: first.id, ...finish };
@@ -908,7 +917,7 @@ export class Rooms {
   #start(room) {
     const openingText = this.#openingText(room);
     if (!openingText || room.log.board().size > 0 || room.log.paused) return;
-    const able = [...room.seats.values()].filter(seat => this.#reached(seat) && this.#available(seat) && !seat.out);
+    const able = [...room.seats.values()].filter(seat => this.#reached(seat) && this.#available(seat) && !seat.out && !seat.stopped);
     const [first = able[0], ...along] = able.filter(seat => room.starters?.includes(seat.id));
     if (!first) return;
     const fresh = [first, ...along].filter(seat => !room.started.has(seat.id));
@@ -952,7 +961,10 @@ export class Rooms {
     room.resting = false;
     room.tried.clear();
     room.passed.clear();
-    for (const seat of room.seats.values()) seat.out = false;
+    for (const seat of room.seats.values()) {
+      seat.out = false;
+      seat.stopped = false;
+    }
   }
 
   #resume(room) {

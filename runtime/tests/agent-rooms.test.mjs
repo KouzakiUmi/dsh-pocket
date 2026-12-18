@@ -998,3 +998,35 @@ test('disabling a backend removes Hive admission, not existing rooms or turns', 
   await s.settle();
   assert(s.sessions.get('codex/1').heard.some(text => text.includes('Admitted again')));
 });
+
+test('stopping a member turn leaves the other seat running and the room open', async t => {
+  const started = Promise.withResolvers(), stopped = Promise.withResolvers();
+  const s = await stage(t, ['a', 'b'], async ({ agent, text, call }) => {
+    if (/opened a room/.test(text)) {
+      const view = await call('work', { add: [{ title: 'first' }, { title: 'second', for: 'b' }] });
+      await call('work', { take: idOf(view, 'first') });
+      await started.promise;
+      stopped.resolve();
+      throw Object.assign(new Error('member stop'), { outcome: 'stopped' });
+    }
+    if (offered(text)) {
+      await call('work', { take: offered(text) });
+      if (/second/.test(text.split('\n')[0])) {
+        started.resolve();
+        await stopped.promise;
+        await tick();
+      }
+      await call('work', { done: 'finished by ' + agent });
+    }
+    return 'PASS';
+  });
+  const id = await s.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'do both' });
+  await s.settle();
+  assert.equal(s.room(id).paused, false);
+  assert.equal(s.sessions.get('b/2').stop, false);
+  assert.equal(s.sessions.get('a/1').turns, 1, 'do not immediately wake the stopped seat');
+  assert.deepEqual(s.tasks(id), ['first done b finished by b', 'second done b finished by b']);
+  await s.rooms.say({ room: id, to: 'a', text: 'resume' });
+  await s.settle();
+  assert.equal(s.sessions.get('a/1').turns, 2);
+});
