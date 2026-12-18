@@ -330,7 +330,7 @@ class NativeChatReader @JvmOverloads constructor(
     private val colors = payload.colors
     private val state = NativeChatReaderState(payload.rows, labels.getValue("subtitle"))
     private val scroll = NativeChatScrollState()
-    private var pendingBottomToken = 0L
+    private var pendingBottom: Runnable? = null
     private var viewCreated = false
     private var closed = false
     private var userScrolling = false
@@ -377,19 +377,6 @@ class NativeChatReader @JvmOverloads constructor(
             currentFirstTop(),
         ) ?: return@Runnable
         applyPlan(plan)
-    }
-    private val bottomRunnable = Runnable {
-        val token = pendingBottomToken
-        if (!scroll.consumeBottom(
-                token = token,
-                closed = closed,
-                empty = state.shown.isEmpty(),
-                userScrolling = userScrolling,
-                follow = state.shouldFollow(),
-                atBottom = isAtBottom(),
-            )
-        ) return@Runnable
-        list.setSelection(state.shown.size)
     }
 
     fun render(rows: List<NativeChatRow>, subtitle: String, changedFrom: Int = -1) {
@@ -496,6 +483,7 @@ class NativeChatReader @JvmOverloads constructor(
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
                 override fun afterTextChanged(s: Editable?) {
+                    cancelPendingBottom()
                     search.removeCallbacks(filter)
                     search.postDelayed(filter, 140)
                 }
@@ -643,14 +631,22 @@ class NativeChatReader @JvmOverloads constructor(
 
     private fun cancelPendingBottom() {
         scroll.invalidate()
-        list.removeCallbacks(bottomRunnable)
+        pendingBottom?.let { list.removeCallbacks(it) }
+        pendingBottom = null
     }
 
     private fun scheduleBottom(explicit: Boolean) {
         cancelPendingBottom()
         if (closed || state.shown.isEmpty()) return
-        pendingBottomToken = scroll.armBottom(explicit)
-        list.post(bottomRunnable)
+        val token = scroll.armBottom(explicit)
+        val retry = Runnable {
+            val jump = scroll.consumeBottom(
+                token, closed, state.shown.isEmpty(), userScrolling, state.shouldFollow(), isAtBottom(),
+            )
+            if (jump) list.setSelection(state.shown.size)
+        }
+        pendingBottom = retry
+        list.post(retry)
     }
 
     private fun scrollToBottom(explicit: Boolean = false) {
