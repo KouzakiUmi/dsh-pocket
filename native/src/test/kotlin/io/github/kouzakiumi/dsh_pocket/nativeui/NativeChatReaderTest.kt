@@ -285,6 +285,9 @@ class NativeChatReaderTest {
             val expected = NativeChatReaderState.filterRows(feed.rows, state.query)
             assertEquals(expected.size, state.shown.size)
             expected.indices.forEach { assertSame(expected[it], state.shown[it]) }
+            assertEquals(rows.map { it["text"] }, feed.rows.map { it.text })
+            val seen = java.util.IdentityHashMap<NativeChatRow, Boolean>()
+            for (row in feed.rows) assertNull(seen.put(row, true))
             assertEquals(500, feed.rows.size)
         }
     }

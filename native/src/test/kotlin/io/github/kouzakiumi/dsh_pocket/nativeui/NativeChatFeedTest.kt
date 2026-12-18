@@ -99,4 +99,18 @@ class NativeChatFeedTest {
         for (i in 0 until 3) assertSame(old[i + 3], feed.rows[i])
         assertNotSame(old.first(), feed.rows.last())
     }
+
+    @Test fun middleSpliceAndRejectedRevisionKeepUnchangedQuoteTargets() {
+        assertTrue(feed.update(patch(1, 1, 0, row("same"), row("same"))))
+        val before = feed.rows
+        assertTrue(feed.update(patch(2, 1, 1, row("same"))))
+        assertSame(before[0], feed.rows[0])
+        assertNotSame(before[1], feed.rows[1])
+        assertSame(before[2], feed.rows[2])
+        val accepted = feed.rows
+        assertFalse(feed.update(patch(3, 0, 1, false)))
+        assertSame(accepted, feed.rows)
+        assertEquals(1, feed.changedFrom)
+        assertEquals("Step 2", feed.subtitle)
+    }
 }
