@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dsh_app/state/native_draft_replay.dart';
@@ -74,6 +75,39 @@ void main() {
     expect((reduced[2].chunk as TextDeltaChunk).text, '🌱' * 64);
     expect((reduced[4].chunk as TextDeltaChunk).text, 'new' * 64);
     expect((reduced[4].chunk as TextDeltaChunk).blockIndex, 12);
+  });
+
+  test('resync fixture keeps identical assistant rows and tool status through the final reply', () async {
+    bus.setMockMethodCallHandler(_channel, (call) async => _reduce(call));
+    final original = ChatTranscript();
+    final reduced = ChatTranscript();
+    final fixture = File('../packages/dsh_client/test/fixtures/follow_approval_with_resync.jsonl');
+    var prepared = 0;
+    for (final line in fixture.readAsLinesSync().where((line) => line.trim().isNotEmpty)) {
+      final frame = jsonDecode(line) as Map<String, dynamic>;
+      final attempt = frame['assistantStream']?['activeAttempt'];
+      final isResync = attempt != null;
+      original.apply(parseFollowFrame('s', frame, isResync: isResync));
+      if (isResync) {
+        final stream = await NativeDraftReplay.prepare(attempt['stream'] as List);
+        expect(stream, isNotNull);
+        attempt['stream'] = stream;
+        prepared++;
+      }
+      reduced.apply(parseFollowFrame('s', frame, isResync: isResync));
+      expect(reduced.items.map((item) => item.key), original.items.map((item) => item.key));
+      expect(
+        reduced.items.whereType<AssistantChatItem>().map((row) => (row.text, row.reasoning, row.streaming)),
+        original.items.whereType<AssistantChatItem>().map((row) => (row.text, row.reasoning, row.streaming)),
+      );
+      expect(
+        reduced.items.whereType<ToolChatItem>().map((tool) => (tool.status, tool.approvalOutcome, tool.resultText)),
+        original.items.whereType<ToolChatItem>().map((tool) => (tool.status, tool.approvalOutcome, tool.resultText)),
+      );
+    }
+    expect(prepared, 1);
+    expect(reduced.running, isFalse);
+    expect(reduced.items.whereType<ToolChatItem>().single.status, ToolStatus.succeeded);
   });
 
   test('small and oversized runs bypass Android', () async {
