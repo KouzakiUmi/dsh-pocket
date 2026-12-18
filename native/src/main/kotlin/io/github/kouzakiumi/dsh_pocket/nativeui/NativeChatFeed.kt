@@ -17,7 +17,9 @@ class NativeChatFeed(val token: Int, initial: NativeChatPayload) {
 
     fun update(patch: Map<*, *>): Boolean {
         if (patch["token"] != token || patch["revision"] != revision + 1) return false
-        val sliding = "drop" in patch
+        val replaceLast = "dropAndReplace" in patch
+        if (replaceLast && "drop" in patch) return false
+        val sliding = replaceLast || "drop" in patch
         if (sliding && ("start" in patch || "delete" in patch || "append" in patch)) return false
         val start = if (sliding) 0 else patch["start"] as? Int ?: return false
         val sub = patch["subtitle"] as? String ?: return false
@@ -31,18 +33,25 @@ class NativeChatFeed(val token: Int, initial: NativeChatPayload) {
             chars += suffix.length
             rows = rows.toMutableList().also { it[start] = old.copy(text = old.text + suffix) }
         } else {
-            val delete = patch[if (sliding) "drop" else "delete"] as? Int ?: return false
+            val countKey = when {
+                replaceLast -> "dropAndReplace"
+                sliding -> "drop"
+                else -> "delete"
+            }
+            val delete = patch[countKey] as? Int ?: return false
             val inserted = patch["rows"] as? List<*> ?: return false
-            if (sliding && (delete !in 1 until rows.size || inserted.isEmpty())) return false
-            if (start !in 0..rows.size || delete !in 0..(rows.size - start) ||
-                inserted.size > 500 - (rows.size - delete)) return false
+            // During a slide the old draft may have changed in the same
+            // revision. Keep [delete, end) by identity, then add the new tail.
+            val end = if (replaceLast) rows.lastIndex else rows.size
+            if (sliding && (delete !in 1 until end || inserted.isEmpty())) return false
+            if (start !in 0..end || delete !in 0..(end - start) ||
+                inserted.size > 500 - (end - delete)) return false
             if (delete != 0 || inserted.isNotEmpty()) {
-                val next = ArrayList<NativeChatRow>(rows.size - delete + inserted.size)
-                // A slide preserves the old suffix in front of the incoming
-                // tail. Validate the entire revision before publishing it.
-                if (sliding) next.addAll(rows.subList(delete, rows.size))
+                val next = ArrayList<NativeChatRow>(end - delete + inserted.size)
+                if (sliding) next.addAll(rows.subList(delete, end))
                 else next.addAll(rows.subList(0, start))
                 var size = chars
+                if (replaceLast) size -= rows.last().text.length
                 for (i in start until start + delete) size -= rows[i].text.length
                 for (value in inserted) {
                     val row = NativeChatRow.parse(value) ?: return false

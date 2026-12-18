@@ -140,4 +140,46 @@ class NativeChatFeedTest {
             "start" to 2, "append" to " draft")))
         assertEquals("same draft", feed.rows.last().text)
     }
+
+    @Test fun slideAndReplacePreservesOnlyTheRetainedMiddle() {
+        assertTrue(feed.update(patch(1, 1, 0, row("same"), row("same"), row("draft"))))
+        val old = feed.rows
+        val slide = mapOf("token" to 7, "revision" to 2, "subtitle" to "slide", "dropAndReplace" to 2,
+            "rows" to listOf(row("draft complete"), row("same")))
+        for (bad in listOf(
+            "drop" to 2, "start" to 0, "delete" to 0, "append" to "x",
+            "dropAndReplace" to 0, "dropAndReplace" to -1, "dropAndReplace" to 3,
+            "dropAndReplace" to Int.MAX_VALUE, "dropAndReplace" to "2",
+            "rows" to emptyList<Any>(), "rows" to listOf(row("valid"), false),
+            "rows" to List(500) { row("x") },
+        )) {
+            assertFalse(feed.update(slide + bad))
+            assertSame(old, feed.rows)
+            assertEquals("Step 1", feed.subtitle)
+            assertEquals(1, feed.changedFrom)
+        }
+        assertTrue(feed.update(slide))
+        assertEquals(0, feed.changedFrom)
+        assertEquals(listOf("same", "draft complete", "same"), feed.rows.map { it.text })
+        assertSame(old[2], feed.rows.first())
+        assertNotSame(old[3], feed.rows[1])
+        assertNotSame(old[1], feed.rows.last())
+        assertFalse(feed.update(slide))
+    }
+
+    @Test fun slideAndReplaceAccountsForBothEndsOnceEvenAfterRejection() {
+        val full = row("x".repeat(16000))
+        assertTrue(feed.update(patch(1, 0, 1) + ("rows" to List(15) { full })))
+        val old = feed.rows
+        val slide = mapOf("token" to 7, "revision" to 2, "subtitle" to "slide", "dropAndReplace" to 1)
+        assertFalse(feed.update(slide + ("rows" to listOf(full, full, row("x")))))
+        assertSame(old, feed.rows)
+        assertTrue(feed.update(slide + ("rows" to listOf(row("y".repeat(15998)), full))))
+        assertSame(old[1], feed.rows.first())
+        assertSame(old[13], feed.rows[12])
+        assertTrue(feed.update(mapOf("token" to 7, "revision" to 3, "subtitle" to "draft",
+            "start" to 13, "append" to "🌱")))
+        assertEquals(240000, feed.rows.sumOf { it.text.length })
+        assertFalse(feed.update(patch(4, 0, 0, row("x"))))
+    }
 }
