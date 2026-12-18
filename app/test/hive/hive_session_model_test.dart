@@ -132,4 +132,163 @@ void main() {
     await tester.pump(const Duration(seconds: 13));
     expect(server.requests.any((r) => r['op'] == 'close'), isFalse);
   });
+
+  testWidgets('reopening mid-switch reuses the pending request and shows the host readback', (tester) async {
+    usePhoneView(tester);
+    final server = FakeAgentServer();
+    final client = server.client();
+    addTearDown(client.close);
+    var model = 'a';
+    server.handlers['capabilities'] = (req, s) => s.push({
+      'id': req['id'],
+      'ok': true,
+      'result': {
+        'models': {
+          'current': model,
+          'options': [
+            {'id': 'a', 'label': 'First'},
+            {'id': 'b', 'label': 'Second'},
+          ],
+        },
+      },
+    });
+    // Hold the switch reply so the request stays in flight across close/reopen.
+    Map<String, Object?>? heldReq;
+    FakeAgentSocket? heldSocket;
+    server.handlers['model'] = (req, s) {
+      heldReq = req;
+      heldSocket = s;
+    };
+    final hive = roomWith(client);
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(
+          body: Builder(
+            builder: (ctx) => TextButton(
+              onPressed: () => showHiveSeatModelSheet(ctx, roomId: 'r9', seatId: 'codex'),
+              child: const Text('models'),
+            ),
+          ),
+        ),
+        overrides: [hiveProvider.overrideWith((ref) => hive)],
+      ),
+    );
+    await pumpFrames(tester);
+    String? current() => tester.widget<Text>(find.byKey(const ValueKey('seat-current-model'))).data;
+    int ops(String op) => server.requests.where((r) => r['op'] == op).length;
+    await tester.tap(find.text('models'));
+    await pumpFrames(tester);
+    expect(current(), 'First');
+    expect(ops('capabilities'), 1);
+
+    await tester.tap(find.byKey(const ValueKey('seat-model-b')));
+    await pumpFrames(tester);
+    expect(ops('model'), 1);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(find.byTooltip(appL10n.commonClose), findsOneWidget);
+    // Selection is disabled while the switch is in flight.
+    await tester.tap(find.byKey(const ValueKey('seat-model-b')));
+    await pumpFrames(tester);
+    expect(ops('model'), 1);
+
+    // Close and reopen before the original reply lands.
+    await tester.tap(find.byTooltip(appL10n.commonClose));
+    await pumpFrames(tester);
+    expect(find.byKey(const ValueKey('seat-current-model')), findsNothing);
+    await tester.tap(find.text('models'));
+    await pumpFrames(tester);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(find.byTooltip(appL10n.commonClose), findsOneWidget);
+    // The reopen reuses the pending task: no extra model/capabilities round trips.
+    expect(ops('model'), 1);
+    expect(ops('capabilities'), 1);
+    await tester.tap(find.byKey(const ValueKey('seat-model-b')));
+    await pumpFrames(tester);
+    expect(ops('model'), 1);
+    expect(ops('capabilities'), 1);
+
+    // The original switch succeeds; the host readback reports the new model.
+    model = 'b';
+    heldSocket!.push({'id': heldReq!['id'], 'ok': true, 'result': {'kind': 'switched'}});
+    await pumpFrames(tester);
+    expect(current(), 'Second');
+    expect(find.text(appL10n.sessionModelMismatch), findsNothing);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(ops('model'), 1);
+    expect(ops('capabilities'), 2);
+  });
+
+  testWidgets('a timed-out switch can be refreshed and retried', (tester) async {
+    usePhoneView(tester);
+    final server = FakeAgentServer();
+    final client = server.client();
+    addTearDown(client.close);
+    var model = 'a';
+    var hang = true;
+    server.handlers['capabilities'] = (req, s) => s.push({
+      'id': req['id'],
+      'ok': true,
+      'result': {
+        'models': {
+          'current': model,
+          'options': [
+            {'id': 'a', 'label': 'First'},
+            {'id': 'b', 'label': 'Second'},
+          ],
+        },
+      },
+    });
+    server.handlers['model'] = (req, s) {
+      if (hang) return;
+      model = req['model'] as String;
+      s.push({'id': req['id'], 'ok': true, 'result': {'kind': 'switched'}});
+    };
+    final hive = roomWith(client);
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(
+          body: Builder(
+            builder: (ctx) => TextButton(
+              onPressed: () => showHiveSeatModelSheet(ctx, roomId: 'r9', seatId: 'codex'),
+              child: const Text('models'),
+            ),
+          ),
+        ),
+        overrides: [hiveProvider.overrideWith((ref) => hive)],
+      ),
+    );
+    await pumpFrames(tester);
+    String? current() => tester.widget<Text>(find.byKey(const ValueKey('seat-current-model'))).data;
+    int ops(String op) => server.requests.where((r) => r['op'] == op).length;
+    await tester.tap(find.text('models'));
+    await pumpFrames(tester);
+    expect(current(), 'First');
+
+    await tester.tap(find.byKey(const ValueKey('seat-model-b')));
+    await pumpFrames(tester);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    // Let the 12s config request timeout elapse.
+    await tester.pump(const Duration(seconds: 13));
+    await pumpFrames(tester);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(find.text(appL10n.stateChatModelSwitchFailed), findsOneWidget);
+    expect(current(), 'First');
+
+    // Refresh is enabled again and re-reads the host without switching.
+    final beforeRefresh = ops('capabilities');
+    await tester.ensureVisible(find.text(appL10n.sessionModelRefresh));
+    await tester.tap(find.text(appL10n.sessionModelRefresh));
+    await pumpFrames(tester);
+    expect(ops('capabilities'), beforeRefresh + 1);
+    expect(current(), 'First');
+    expect(find.text(appL10n.stateChatModelSwitchFailed), findsNothing);
+
+    // Retrying the switch now succeeds and reads back the new model.
+    hang = false;
+    await tester.tap(find.byKey(const ValueKey('seat-model-b')));
+    await pumpFrames(tester);
+    expect(current(), 'Second');
+    expect(find.text(appL10n.stateChatModelSwitchFailed), findsNothing);
+    expect(find.text(appL10n.sessionModelMismatch), findsNothing);
+  });
 }
