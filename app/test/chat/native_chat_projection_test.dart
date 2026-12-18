@@ -320,4 +320,63 @@ void main() {
       'rows': [changed],
     });
   });
+
+  test('512 newer empty stable rows do not evict visible stable rows from cache', () {
+    final visibleUser = sent('visible question', seq: 1);
+    final visibleReply = reply('visible answer', id: 'a-visible', seq: 2);
+    final empties = [for (var i = 0; i < 512; i++) sent('notice $i', source: 'notification', seq: 3 + i)];
+    final projection = NativeChatProjection();
+
+    final first = projection.project(
+      [visibleUser, visibleReply, ...empties, reply('hel', id: 'draft', streaming: true)],
+      you: 'You',
+      assistant: 'DSH',
+    );
+    expect(first.rows.map((r) => r['text']), ['visible question', 'visible answer', 'hel']);
+    expect(projection.debugCachedEntries, 512);
+    expect(projection.debugCachedChars, lessThanOrEqualTo(1024 * 1024));
+    expect(projection.debugCacheHits, 0);
+    expect(projection.debugCacheMisses, 514);
+
+    final second = projection.project(
+      [visibleUser, visibleReply, ...empties, reply('hello', id: 'draft', streaming: true)],
+      you: 'You',
+      assistant: 'DSH',
+    );
+    expect(second.rows.first, same(first.rows.first));
+    expect(second.rows[1], same(first.rows[1]));
+    expect(second.rows.last['text'], 'hello');
+    expect(projection.debugCachedEntries, 512);
+    expect(projection.debugCachedChars, lessThanOrEqualTo(1024 * 1024));
+    // All 510 retained empty rows plus both visible rows hit; only 2 empty rows miss.
+    expect(projection.debugCacheHits, 512);
+    expect(projection.debugCacheMisses, 516);
+  });
+
+  test('empty stable projections are reused when cache slots remain', () {
+    final visibleReply = reply('visible answer', id: 'a-visible', seq: 1);
+    final empties = [for (var i = 0; i < 10; i++) sent('notice $i', source: 'notification', seq: 2 + i)];
+    final projection = NativeChatProjection();
+
+    final first = projection.project(
+      [visibleReply, ...empties, reply('a', id: 'draft', streaming: true)],
+      you: 'You',
+      assistant: 'DSH',
+    );
+    expect(first.rows.map((r) => r['text']), ['visible answer', 'a']);
+    expect(projection.debugCachedEntries, 11);
+    expect(projection.debugCacheMisses, 11);
+    expect(projection.debugCacheHits, 0);
+
+    final second = projection.project(
+      [visibleReply, ...empties, reply('ab', id: 'draft', streaming: true)],
+      you: 'You',
+      assistant: 'DSH',
+    );
+    expect(second.rows.first, same(first.rows.first));
+    expect(second.rows.last['text'], 'ab');
+    expect(projection.debugCachedEntries, 11);
+    expect(projection.debugCacheMisses, 11);
+    expect(projection.debugCacheHits, 11);
+  });
 }
