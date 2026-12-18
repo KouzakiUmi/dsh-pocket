@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../../l10n/l10n.dart';
 import '../common/brief_notice.dart';
 import 'chat_rows.dart';
+import 'native_chat_patch.dart';
 import 'native_chat_projection.dart';
 
 export 'native_chat_projection.dart' show nativeChatSnapshot;
@@ -15,7 +16,7 @@ export 'native_chat_projection.dart' show nativeChatSnapshot;
 const _channel = MethodChannel('io.github.kouzakiumi.dsh_pocket/native_chat_reader');
 bool get nativeChatReaderAvailable => !kIsWeb && Platform.isAndroid;
 
-typedef _Rows = List<Map<String, Object>>;
+typedef _Rows = NativeChatRows;
 
 /// One visible Android window, fed from the chat's existing subscription.
 /// Only bounded, redacted text and a local token cross the platform channel.
@@ -203,7 +204,7 @@ class NativeChatLink with WidgetsBindingObserver {
     if (!isCurrent()) return close();
     _pending = false;
     final next = _snapshot();
-    final delta = _windowSlide(_sent, next.rows) ?? nativeChatDelta(_sent, next.rows);
+    final delta = nativeChatPatch(_sent, next.rows);
     if (delta == null && next.subtitle == _subtitle) return;
     _busy = true;
     // A quote can race an update already queued on the Android main thread.
@@ -214,47 +215,13 @@ class NativeChatLink with WidgetsBindingObserver {
       'token': _token,
       'revision': ++_revision,
       'subtitle': _subtitle,
-      ..._wireDelta(delta, _previous!),
+      ...nativeChatWireDelta(delta, _previous!),
     });
     if (!_visible) return;
     if (!ok) return close();
     _previous = null;
     _busy = false;
     _schedule();
-  }
-
-  // Stable messages reuse their immutable, redacted display maps. Prove
-  // identity before comparing by content so even identical consecutive
-  // messages can advance the window. Fall back on any edit or cache miss.
-  Map<String, Object>? _windowSlide(_Rows previous, _Rows next) {
-    if (previous.length < 2 || next.length < 2 || identical(previous.first, next.first)) return null;
-    final drop = previous.indexWhere((row) => identical(row, next.first), 1);
-    if (drop < 1) return null;
-    final retained = previous.length - drop;
-    if (retained >= next.length) return null;
-    for (var i = 1; i < retained; i++) {
-      if (!identical(previous[drop + i], next[i])) return null;
-    }
-    return {'drop': drop, 'rows': next.sublist(retained)};
-  }
-
-  // Compute prefixes only on already redacted, displayable content. Changes to
-  // masks, roles, truncation or earlier words always replace the affected rows.
-  Map<String, Object> _wireDelta(Map<String, Object>? delta, _Rows previous) {
-    if (delta == null) return const {'start': 0, 'delete': 0, 'rows': []};
-    final rows = delta['rows'] as _Rows;
-    if (delta['delete'] == 1 && rows.length == 1) {
-      final start = delta['start'] as int;
-      final old = previous[start], next = rows.single;
-      final before = old['text'] as String, after = next['text'] as String;
-      if (old['author'] == next['author'] &&
-          old['mine'] == next['mine'] &&
-          after.length > before.length &&
-          after.startsWith(before)) {
-        return {'start': start, 'append': after.substring(before.length)};
-      }
-    }
-    return delta;
   }
 
   @override
