@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dsh_client/dsh_client.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:test/test.dart';
 
 class _Socket extends StreamView<dynamic> implements WebSocket {
@@ -987,6 +988,129 @@ void main() {
       {'op': 'channel-models', 'channelId': 'relay', 'endpoints': {'openai': 'https://override.example.com/v1'}},
     ]);
   });
+
+  test('setModel times out after 12s on WebSocket without closing the socket, ignores late reply and allows retry', () {
+    fakeAsync((async) {
+      final socket = _Socket();
+      final channel = AgentChannel(() async => socket);
+      var down = 0;
+      channel.pushes.listen((push) {
+        if (push is AgentChannelDown) down++;
+      });
+
+      socket.handle = (_) {}; // hang first request
+      Object? error;
+      var completed = false;
+      channel.setModel('opencode/s1', 'm1').then<void>((_) => completed = true, onError: (Object e) => error = e);
+      async.flushMicrotasks();
+
+      async.elapse(const Duration(seconds: 11));
+      expect(completed, isFalse);
+      expect(error, isNull);
+
+      async.elapse(const Duration(seconds: 1));
+      expect(error, isA<DshTransportException>().having((e) => e.message, 'message', 'agent channel: model timed out'));
+      expect(down, 0);
+
+      // Late reply for timed-out request must be ignored.
+      final firstId = socket.sent.first['id'];
+      socket.push({'id': firstId, 'ok': true, 'result': {'kind': 'switched'}});
+      async.flushMicrotasks();
+
+      // Retrying on the same channel still works.
+      socket.handle = null;
+      socket.result = {'kind': 'switched'};
+      bool? retried;
+      channel.setModel('opencode/s1', 'm2').then<void>((value) => retried = value);
+      async.flushMicrotasks();
+      expect(retried, isTrue);
+      expect(socket.sent.map((r) => (r['op'], r['key'], r['model'])), [
+        ('model', 'opencode/s1', 'm1'),
+        ('model', 'opencode/s1', 'm2'),
+      ]);
+
+      channel.dispose();
+      async.flushMicrotasks();
+    });
+  });
+
+  test('setModel passes 12s timeout over remote carrier, clears late reply and allows retry', () {
+    fakeAsync((async) {
+      final timeouts = <Duration?>[];
+      final calls = <Map<String, Object?>>[];
+      Completer<RpcResult>? first;
+      final carrier = _AsyncRemoteCarrier((endpoint, args, {timeout}) {
+        expect(endpoint, agentBackendsCallEndpoint);
+        timeouts.add(timeout);
+        final req = (args['request']! as Map).cast<String, Object?>();
+        calls.add(req);
+        if (first == null) {
+          first = Completer<RpcResult>();
+          return first!.future;
+        }
+        return Future.value(const RpcOk({'ok': true, 'result': {'kind': 'switched'}}));
+      });
+      final client = DshClient.withCarrier(carrier);
+      final channel = client.openAgentChannel();
+      var down = 0;
+      channel.pushes.listen((push) {
+        if (push is AgentChannelDown) down++;
+      });
+
+      Object? error;
+      channel.setModel('opencode/s1', 'm1').then<void>((_) {}, onError: (Object e) => error = e);
+      async.flushMicrotasks();
+      expect(timeouts, [const Duration(seconds: 12)]);
+
+      async.elapse(const Duration(seconds: 11));
+      expect(error, isNull);
+
+      async.elapse(const Duration(seconds: 1));
+      expect(error, isA<DshTransportException>().having((e) => e.message, 'message', 'agent channel: model timed out'));
+      expect(down, 0);
+
+      // Late reply must be ignored without unhandled errors.
+      first!.complete(const RpcOk({'ok': true, 'result': {'kind': 'switched'}}));
+      async.flushMicrotasks();
+
+      // Retry succeeds on the same channel.
+      bool? retried;
+      channel.setModel('opencode/s1', 'm2').then<void>((value) => retried = value);
+      async.flushMicrotasks();
+      expect(retried, isTrue);
+      expect(timeouts, [const Duration(seconds: 12), const Duration(seconds: 12)]);
+      expect(calls, [
+        {'op': 'model', 'key': 'opencode/s1', 'model': 'm1'},
+        {'op': 'model', 'key': 'opencode/s1', 'model': 'm2'},
+      ]);
+
+      channel.dispose();
+      client.close();
+      async.flushMicrotasks();
+    });
+  });
+}
+
+class _AsyncRemoteCarrier extends DshCarrier {
+  _AsyncRemoteCarrier(this._onCall);
+
+  final Future<RpcResult> Function(String endpoint, Map<String, Object?> args, {Duration? timeout}) _onCall;
+
+  @override
+  String get kind => 'remote-test';
+
+  @override
+  DshTracer? get tracer => null;
+
+  @override
+  Future<RpcResult> call(String endpoint, Map<String, Object?> args, {Duration? timeout}) =>
+      _onCall(endpoint, args, timeout: timeout);
+
+  @override
+  Future<DshMuxLink> openLink(MuxOptions options) => Future.error(const DshTransportException('no mux'));
+
+  @override
+  Future<void> close() async {}
 }
 
 class _RemoteCarrier extends DshCarrier {

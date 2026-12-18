@@ -907,7 +907,8 @@ class AgentChannel {
 
   /// Whether the switch happened; the backend may refuse.
   Future<bool> setModel(String key, String model) async =>
-      asMapOrEmpty(await request('model', {'key': key, 'model': model}))['kind'] == 'switched';
+      asMapOrEmpty(await request('model', {'key': key, 'model': model}, timeout: const Duration(seconds: 12)))['kind'] ==
+      'switched';
 
   /// Switches permission mode and returns the effective mode plus whether the
   /// Host enabled synthetic auto-approval fallback (defaults for older Hosts).
