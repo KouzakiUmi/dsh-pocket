@@ -1,5 +1,51 @@
 # DSH Pocket 原生重构接手指南
 
+## 2026-12-19 · 房间 dsghw
+
+本轮在独立工作树 `../pocket-dsghw-codex` 的本地分支 `feature/dsghw-reader` 开发。基线为已核对远端的 `handoff/ep8rr-draft`（`63e75b2`），代码检查点为 `2c355c9`。继续开发请从该本地功能分支建工作树。没有推送或发布。原主工作树中的 `docs/design/pocket-android-performance.md` 仍是未跟踪文件。下方 ep8rr 记录中的起点、待办和测试数字只描述上轮。
+
+- **蜂群成员停止。** 两份 `lib/agents/rooms.js` 的 `ended` 原先在一个成员停止时调用全房 `#pause`。现在单独记录停止的席位，退出自动派单与收尾选择，直到用户再次发言或调整任务。仅将该席位的进行中任务退回列表，保留专属指派和待答问题。房间级 `room-stop` 保留原行为。覆盖普通任务转接、专属任务、全房暂停及重启恢复。
+- **模型切换。** 已复现默认值与目录并发保存时丢失选择、首次目录缺失时未下发默认模型。每个主机和 Agent 的写入按顺序执行，ACP 新会话在目录缺失所选项时多查询一次。单聊与蜂群切换后回读。ACP 配置请求等待 10 秒后移除本地等待项，客户端模型 RPC 的应答超时为 12 秒。超时不会杀死进程，无法保证后端未执行操作。更新运行时依赖时，核对两份 vendor 与 manifest，保留已有 AGY、Codex 补丁及 `pocket-acp-timeout`。
+- **界面。** 禁用的 Android 模型列表让外层面板接收拖动，等待时有关闭键。隔离配置中的 OpenCode 1.19.6 和 Pi 1.10.0（pi-acp 0.0.36）均能切换测试模型。还没有在真机复现整页无法点按。请在单聊和蜂群分别验证搜索后选择、响应超时、返回、关闭后重开和再次切换。确认新会话首条消息的实际模型，避免使用生产会话。旧远端宿主需要同步升级。
+- **原生阅读。** `dropAndReplace` 在一次滑窗中移除旧头部和原末行。只在保留行身份全部匹配时复用中段，其他情况沿用普通拼接。搜索、跳顶、用户拖动和关闭会取消待执行的滚动。
+- **重连草稿。** [跨端测试](../../app/test/chat/native_draft_bridge_test.dart) 通过 [JVM 测试信使](../../tooling/draft-replay/DraftBridge.java) 调用真实 Flutter 编解码器与 Android 插件。重连样本 130 帧逐帧核对行键、正文、思考、流式状态、中断标记、工具状态、审批结果和输出。主聊天实时分片仍由 Dart 处理。下一步补齐实时分片重复、修订跳变和落库顺序的跨端对照，再评估是否批量迁移。
+
+### 本轮复测
+
+按下文第 4 节准备好开发环境后，在根目录运行。只在提供 Flutter embedding 时才编译跨端测试入口。普通独立 Kotlin 构建不依赖 Flutter。
+
+```bash
+set -e
+flutter precache --android
+(
+  cd native
+  mkdir -p .gradle/test-tmp
+  export JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$(pwd -P)/.gradle/test-tmp"
+  ./gradlew --max-workers=2 -PdraftFlutterJar="$FLUTTER_ROOT/bin/cache/artifacts/engine/android-arm64/flutter.jar" \
+    testDebugUnitTest assembleDebug draftBridgeClasspath
+)
+(
+  cd app
+  export DSH_DRAFT_CLASSPATH="$(cat ../native/build/draft-bridge.classpath)"
+  test -n "$DSH_DRAFT_CLASSPATH"
+  export DSH_TEST_FONT_DIR="$(mktemp -d)"
+  for weight in Light Regular Bold; do
+    cp assets/fonts/NotoSansSC-VF.ttf "$DSH_TEST_FONT_DIR/NotoSansCJK-$weight.ttc"
+  done
+  flutter test --no-pub --concurrency=2 -r expanded test/chat/native_draft_bridge_test.dart \
+    test/chat/native_chat_reader_test.dart test/agents/agent_permissions_state_test.dart \
+    test/agents/session_model_picker_test.dart test/hive/hive_session_model_test.dart
+)
+(cd packages/dsh_client && dart test test/agent_backend_ops_test.dart)
+node --test runtime/tests/pocket-acp-model.test.mjs runtime/tests/pocket-agy-model.test.mjs runtime/tests/agent-rooms.test.mjs
+```
+
+本地最终回归通过 96 项 Kotlin 单测及 `assembleDebug`、117 项 Flutter 测试（含 7 项 JVM 联调）、107 项 Dart 客户端测试、249 项 Node 测试。改动的 Dart 文件静态分析通过。上方命令是重点复测子集。未运行 GitHub Actions、完整 APK 构建、Android 触摸调度或真机性能对照。
+
+---
+
+## 历史交接 · ep8rr
+
 更新于 2026-12-19（北京时间） · 房间 `room/ep8rr` · 上轮 18 项任务均已完成
 
 **从 `handoff/ep8rr-draft` 建独立工作树。** 已验证的最新代码是 `201c457`，交接分支在它之上只补了文档。建议下一轮先把重连草稿的跨端测试纳入仓库，再用同一组事件验证实时回复的 Kotlin 处理。应用更新面板的延迟排查已暂停。
