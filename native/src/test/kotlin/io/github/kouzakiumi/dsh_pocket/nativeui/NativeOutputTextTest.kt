@@ -82,7 +82,10 @@ class NativeOutputTextTest {
         assertEquals(5, doc.lines)
         assertNull(doc.carried[0])
         assertEquals("\u001B[1;3;4;38;5;196;48;2;10;20;30m", doc.carried[1])
-        assertEquals("\u001B[38;2;300;0;5;48;2;10;20;30m", doc.carried[2])
+        // Row 1 reset the foreground. The next foreground escape is
+        // part of row 2 itself, not the prefix inherited from row 1.
+        assertEquals("\u001B[48;2;10;20;30m", doc.carried[2])
+        assertTrue(doc.rawRow(2).startsWith("\u001B[38;2;300;0;5m"))
         assertEquals("\u001B[38;2;300;0;5;48;2;10;20;30m", doc.carried[3])
         assertNull(doc.carried[4])
         assertEquals(3, doc.carried.size)

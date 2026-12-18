@@ -16,12 +16,15 @@ class NativeModelPlugin : FlutterPlugin {
                 val picker = NativeModelPicker(context, { revision, id ->
                     channel.invokeMethod("pick", mapOf("revision" to revision, "id" to id))
                 })
+                // Keep the sheet background until the first themed frame is ready.
+                picker.alpha = 0f
                 channel.setMethodCallHandler { call, result ->
                     val state = call.arguments
                     if (call.method != "render" || state !is Map<*, *>) {
                         result.notImplemented()
                     } else {
                         picker.render(state)
+                        picker.alpha = 1f
                         result.success(null)
                     }
                 }

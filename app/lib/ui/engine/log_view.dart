@@ -422,7 +422,7 @@ class _NativeLogViewState extends State<_NativeLogView> {
 /// │ [gateway] listening on 127.0.0.1…   │
 /// ╰──────────────────────────────────────╯
 /// ```
-class TerminalCard extends StatelessWidget {
+class TerminalCard extends StatefulWidget {
   const TerminalCard({
     super.key,
     required this.title,
@@ -432,6 +432,7 @@ class TerminalCard extends StatelessWidget {
     this.command,
     this.countLabel,
     this.shareSubject,
+    this.searchable = false,
   });
 
   final String title;
@@ -443,6 +444,7 @@ class TerminalCard extends StatelessWidget {
   /// Replaces 「N 行」 next to the title.
   final String? countLabel;
   final String? shareSubject;
+  final bool searchable;
 
   /// Fixed height; null fills the parent.
   final double? height;
@@ -454,9 +456,20 @@ class TerminalCard extends StatelessWidget {
       DshColors.forAccent(Brightness.dark, DshSurfaces.of(context).accent);
 
   @override
+  State<TerminalCard> createState() => _TerminalCardState();
+}
+
+class _TerminalCardState extends State<TerminalCard> {
+  String? _filter;
+
+  @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final colors = colorsOf(context);
+    final colors = TerminalCard.colorsOf(context);
+    final lines = widget.lines;
+    final height = widget.height;
+    final query = widget.searchable ? _filter : null;
+    final emptyText = (query?.trim().isNotEmpty ?? false) ? l10n.companionLogNoMatch : widget.emptyText;
     final background = TerminalPalette.of(context).background;
     final theme = Theme.of(context);
     final muted = colors.textTertiary;
@@ -488,29 +501,61 @@ class TerminalCard extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(16, 6, 5, 0),
               child: Row(
                 children: [
-                  Text(title, style: theme.textTheme.titleSmall?.copyWith(color: colors.codeWellFg)),
-                  const SizedBox(width: 8),
-                  Text(
-                    countLabel ?? l10n.phoneLogLineCount(lines.length),
-                    style: AppType.tabular(theme.textTheme.labelSmall!.copyWith(color: muted)),
-                  ),
-                  const Spacer(),
-                  action(
-                    AppIcons.copy,
-                    l10n.phoneLogCopyAll,
-                    lines.isEmpty ? null : () => LogActions.copy(context, lines),
-                  ),
-                  action(
-                    AppIcons.share,
-                    l10n.commonShare,
-                    lines.isEmpty
-                        ? null
-                        : () => LogActions.share(lines, subject: shareSubject ?? l10n.phoneLogShareTitle),
-                  ),
+                  if (query != null) ...[
+                    Expanded(
+                      child: TextField(
+                        key: const ValueKey('engine-log-filter'),
+                        autofocus: true,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        style: theme.textTheme.bodyMedium?.copyWith(color: colors.codeWellFg),
+                        decoration: InputDecoration(
+                          hintText: MaterialLocalizations.of(context).searchFieldLabel,
+                          hintStyle: TextStyle(color: muted),
+                          border: InputBorder.none,
+                          isDense: true,
+                        ),
+                        onChanged: (value) => setState(() => _filter = value),
+                      ),
+                    ),
+                    action(AppIcons.close, l10n.commonClose, () => setState(() => _filter = null)),
+                  ] else ...[
+                    Expanded(
+                      child: Text(
+                        widget.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleSmall?.copyWith(color: colors.codeWellFg),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      widget.countLabel ?? l10n.phoneLogLineCount(lines.length),
+                      style: AppType.tabular(theme.textTheme.labelSmall!.copyWith(color: muted)),
+                    ),
+                    if (widget.searchable)
+                      action(
+                        AppIcons.search,
+                        MaterialLocalizations.of(context).searchFieldLabel,
+                        () => setState(() => _filter = ''),
+                      ),
+                    action(
+                      AppIcons.copy,
+                      l10n.phoneLogCopyAll,
+                      lines.isEmpty ? null : () => LogActions.copy(context, lines),
+                    ),
+                    action(
+                      AppIcons.share,
+                      l10n.commonShare,
+                      lines.isEmpty
+                          ? null
+                          : () => LogActions.share(lines, subject: widget.shareSubject ?? l10n.phoneLogShareTitle),
+                    ),
+                  ],
                 ],
               ),
             ),
-            if (command case final command?)
+            if (widget.command case final command?)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                 child: SelectableText('\$ $command', maxLines: 3, style: AppType.monoSmall(color: colors.codeWellFg)),
@@ -518,7 +563,7 @@ class TerminalCard extends StatelessWidget {
             Expanded(
               // Lines scrolled up melt into the title row instead of being cut.
               child: LogView._useNative
-                  ? LogView(lines: lines, emptyText: emptyText, terminal: true)
+                  ? LogView(lines: lines, emptyText: emptyText, terminal: true, filter: query)
                   : ShaderMask(
                       blendMode: BlendMode.dstIn,
                       shaderCallback: (rect) => const LinearGradient(
@@ -527,7 +572,7 @@ class TerminalCard extends StatelessWidget {
                         colors: [Color(0x00000000), Color(0xFF000000)],
                         stops: [0, 0.12],
                       ).createShader(rect),
-                      child: LogView(lines: lines, emptyText: emptyText, terminal: true),
+                      child: LogView(lines: lines, emptyText: emptyText, terminal: true, filter: query),
                     ),
             ),
           ],

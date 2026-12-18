@@ -194,6 +194,7 @@ class EngineScreen extends ConsumerWidget {
                 child: Consumer(
                   builder: (context, ref, _) => TerminalCard(
                     title: l10n.phoneEngineLogs,
+                    searchable: true,
                     lines: ref.watch(localRuntimeLogsProvider),
                     height: logHeight,
                   ),

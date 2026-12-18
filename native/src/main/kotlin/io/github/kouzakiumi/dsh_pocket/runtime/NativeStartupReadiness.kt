@@ -32,7 +32,7 @@ object NativeStartupReadiness {
     }
 
     /** Preserve the historical root-session log redaction for token parameters. */
-    fun redactToken(line: String): String = TOKEN_PARAM.replace(line) { "token=***" }
+    fun redactToken(line: String): String = TOKEN_PARAM.replace(line) { "${it.value.first()}token=***" }
 
     fun tokenTimeoutMessage(): String = "no startup token received within ${TOKEN_TIMEOUT_MS / 1000}s"
 
@@ -42,7 +42,7 @@ object NativeStartupReadiness {
      * Deterministic probe schedule over a caller-supplied monotonic nanosecond clock.
      * Every failed probe waits in the original 20/50/100/250 ms progression; waits are
      * capped at the deadline so no probe can run after it and the deadline is reported
-     * promptly. Polling before [nextProbeAt] returns WAIT without probing.
+     * promptly. Polling before [nextProbeElapsed] returns WAIT without probing.
      */
     class Probe(
         private val timeoutNanos: Long = READY_TIMEOUT_NANOS,
@@ -51,7 +51,7 @@ object NativeStartupReadiness {
     ) {
         private var started = false
         private var startedAtNanos = 0L
-        private var nextProbeAtNanos = 0L
+        private var nextProbeElapsed = 0L
         private var failedProbes = 0
 
         var probes: Int = 0
@@ -66,7 +66,7 @@ object NativeStartupReadiness {
         fun start(nowNanos: Long) {
             started = true
             startedAtNanos = nowNanos
-            nextProbeAtNanos = nowNanos
+            nextProbeElapsed = 0L
             failedProbes = 0
             probes = 0
         }
@@ -74,9 +74,9 @@ object NativeStartupReadiness {
         fun poll(nowNanos: Long, current: Boolean): Decision {
             require(started) { "readiness probe has not started" }
             if (!current) return Decision(ProbeAction.STALE)
-            val deadline = startedAtNanos + timeoutNanos
-            if (nowNanos >= deadline) return Decision(ProbeAction.TIMED_OUT)
-            if (nowNanos < nextProbeAtNanos) return Decision(ProbeAction.WAIT, waitMillis(nextProbeAtNanos - nowNanos))
+            val elapsed = nowNanos - startedAtNanos
+            if (elapsed >= timeoutNanos) return Decision(ProbeAction.TIMED_OUT)
+            if (elapsed < nextProbeElapsed) return Decision(ProbeAction.WAIT, waitMillis(nextProbeElapsed - elapsed))
             return Decision(ProbeAction.PROBE)
         }
 
@@ -85,14 +85,13 @@ object NativeStartupReadiness {
             probes += 1
             if (!current) return Decision(ProbeAction.STALE)
             if (connected) return Decision(ProbeAction.READY)
-            val deadline = startedAtNanos + timeoutNanos
-            if (nowNanos >= deadline) return Decision(ProbeAction.TIMED_OUT)
+            val elapsed = nowNanos - startedAtNanos
+            if (elapsed >= timeoutNanos) return Decision(ProbeAction.TIMED_OUT)
             val delayMs = if (failedProbes == 0) initialDelayMs
                 else backoffMs[(failedProbes - 1).coerceAtMost(backoffMs.lastIndex)]
             failedProbes += 1
-            val requested = nowNanos + delayMs * 1_000_000L
-            nextProbeAtNanos = minOf(requested, deadline)
-            return Decision(ProbeAction.WAIT, waitMillis(nextProbeAtNanos - nowNanos))
+            nextProbeElapsed = elapsed + minOf(delayMs * 1_000_000L, timeoutNanos - elapsed)
+            return Decision(ProbeAction.WAIT, waitMillis(nextProbeElapsed - elapsed))
         }
 
         private fun waitMillis(waitNanos: Long): Long {

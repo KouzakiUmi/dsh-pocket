@@ -15,7 +15,7 @@ class NativeStartupReadinessTest {
             "first https://example.test/p#token=second then tail"))
         assertFalse(NativeStartupReadiness.redactToken(
             "DSH ready at http://127.0.0.1:3080/?token=sensitive&x=1").contains("sensitive"))
-        assertEquals("DSH ready at http://127.0.0.1:3080/token=***&x=1",
+        assertEquals("DSH ready at http://127.0.0.1:3080/?token=***&x=1",
             NativeStartupReadiness.redactToken("DSH ready at http://127.0.0.1:3080/?token=sensitive&x=1"))
         assertEquals("http://127.0.0.1:3080", NativeStartupReadiness.baseUrl(3080))
         assertEquals(180_000L, NativeStartupReadiness.TOKEN_TIMEOUT_MS)
@@ -85,6 +85,15 @@ class NativeStartupReadinessTest {
         assertEquals(NativeStartupReadiness.ProbeAction.TIMED_OUT,
             probe.poll(start + 91_000L * ms, current = true).action)
         assertEquals(1, probe.probes)
+    }
+
+    @Test fun monotonicClockWrapKeepsTheOriginalDeadline() {
+        val probe = NativeStartupReadiness.Probe(timeoutNanos = 30 * ms)
+        probe.start(Long.MAX_VALUE - 10 * ms + 1)
+        assertEquals(20L, probe.afterProbe(Long.MAX_VALUE - 10 * ms + 1, false, true).waitMs)
+        assertEquals(10L, probe.poll(Long.MIN_VALUE, true).waitMs)
+        assertEquals(NativeStartupReadiness.ProbeAction.PROBE, probe.poll(Long.MIN_VALUE + 10 * ms, true).action)
+        assertEquals(NativeStartupReadiness.ProbeAction.TIMED_OUT, probe.poll(Long.MIN_VALUE + 20 * ms, true).action)
     }
 
     @Test fun staleProcessWinsOverBothConnectedAndDeadline() {

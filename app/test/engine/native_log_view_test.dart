@@ -65,6 +65,38 @@ void main() {
     expect(terminal['background'], isA<int>());
   });
 
+  testWidgets('engine search persists over new lines and exits before sharing the full log', (tester) async {
+    LogView.debugUseNativeOverride = false;
+    addTearDown(() => LogView.debugUseNativeOverride = null);
+    Future<void> show(List<String> lines) async {
+      await tester.pumpWidget(
+        testApp(
+          Scaffold(
+            body: SizedBox(
+              width: 280,
+              child: TerminalCard(height: 260, title: 'Long engine log title', lines: lines, searchable: true),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await show(['before', 'Error one']);
+    final material = MaterialLocalizations.of(tester.element(find.byType(TerminalCard)));
+    await tester.tap(find.byTooltip(material.searchFieldLabel));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('engine-log-filter')), 'error');
+    await show(['before', 'Error one', 'ERROR two']);
+    expect(find.text('ERROR two', findRichText: true), findsOneWidget);
+    expect(find.text('before', findRichText: true), findsNothing);
+    expect(find.byType(IconButton), findsOneWidget);
+    await tester.tap(find.byType(IconButton));
+    await tester.pumpAndSettle();
+    expect(find.text('before', findRichText: true), findsOneWidget);
+    expect(find.byType(IconButton), findsNWidgets(3));
+  });
+
   testWidgets('LogView keeps the Flutter fallback and filters ANSI-free lines', (tester) async {
     LogView.debugUseNativeOverride = false;
     addTearDown(() => LogView.debugUseNativeOverride = null);
