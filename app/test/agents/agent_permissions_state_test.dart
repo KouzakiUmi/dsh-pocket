@@ -647,4 +647,150 @@ void main() {
     expect(permReqs, hasLength(1));
     expect((permReqs.single['requestId'], (permReqs.single['decision'] as Map)['kind']), ('p-old', 'allow-once'));
   });
+
+  test('setMode failure leaves session mode unchanged and allows retry', () async {
+    const host = HostRef.ssh('pc-mode-retry');
+    final tempDir = await Directory.systemTemp.createTemp('agent_mode_retry_');
+    addTearDown(() => tempDir.delete(recursive: true));
+    SharedPreferences.setMockInitialValues({});
+
+    final server = FakeAgentServer();
+    var failMode = true;
+    server.handlers['open'] = (req, s) => s.push({
+      'id': req['id'],
+      'ok': true,
+      'result': _attachment('claude', 's-mode', mode: 'default'),
+    });
+    server.handlers['submit'] = (req, s) => s.push({'id': req['id'], 'ok': true, 'result': {'accepted': true}});
+    server.handlers['mode'] = (req, s) {
+      if (failMode) {
+        s.push({
+          'id': req['id'],
+          'ok': false,
+          'error': {'code': 'failed', 'message': 'agent channel: mode timed out'},
+        });
+        return;
+      }
+      s.push({
+        'id': req['id'],
+        'ok': true,
+        'result': {'mode': req['mode'], 'synthetic': true},
+      });
+    };
+
+    final client = server.client();
+    addTearDown(client.close);
+    final container = ProviderContainer(
+      overrides: [
+        activeHostProvider.overrideWith(() => _FixedHost(host)),
+        agentBackendChoiceProvider.overrideWith(() => _FixedChoice('claude')),
+        agentTranscriptCacheProvider.overrideWithValue(AgentTranscriptCache(root: () async => tempDir)),
+        activeConnectionProvider.overrideWithValue(
+          AsyncData<HostConnection?>(
+            HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: 'pc-mode-retry'),
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final sub = container.listen(agentChatProvider, (_, _) {});
+    addTearDown(sub.close);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+
+    final controller = container.read(agentChatProvider.notifier);
+    expect(await controller.send('hi'), isTrue);
+    expect(container.read(agentChatProvider).mode, 'default');
+    expect(container.read(agentChatProvider).syntheticBypass, isFalse);
+
+    final err = await controller.setMode('plan');
+    expect(err, 'agent channel: mode timed out');
+    final failedView = container.read(agentChatProvider);
+    expect(failedView.error, 'agent channel: mode timed out');
+    expect((failedView.mode, failedView.syntheticBypass), ('default', false));
+    expect((failedView.started, failedView.asleep, failedView.session?.key), (true, false, 'claude/s-mode'));
+
+    failMode = false;
+    expect(await controller.setMode('plan'), isNull);
+    final retriedView = container.read(agentChatProvider);
+    expect(retriedView.error, isNull);
+    expect((retriedView.mode, retriedView.syntheticBypass), ('plan', true));
+    expect(server.requests.where((r) => r['op'] == 'mode').map((r) => r['mode']), ['plan', 'plan']);
+  });
+
+  test('setEffort failure leaves session effort unchanged and allows retry', () async {
+    const host = HostRef.ssh('pc-effort-retry');
+    final tempDir = await Directory.systemTemp.createTemp('agent_effort_retry_');
+    addTearDown(() => tempDir.delete(recursive: true));
+    SharedPreferences.setMockInitialValues({});
+
+    final server = FakeAgentServer();
+    var failEffort = true;
+    server.handlers['open'] = (req, s) => s.push({
+      'id': req['id'],
+      'ok': true,
+      'result': {
+        ..._attachment('claude', 's-effort', mode: 'default'),
+        'capabilities': {
+          'permissions': true,
+          'effort': {
+            'current': 'low',
+            'levels': [
+              {'id': 'low', 'label': 'Low'},
+              {'id': 'high', 'label': 'High'},
+            ],
+          },
+        },
+      },
+    });
+    server.handlers['submit'] = (req, s) => s.push({'id': req['id'], 'ok': true, 'result': {'accepted': true}});
+    server.handlers['effort'] = (req, s) {
+      if (failEffort) {
+        s.push({
+          'id': req['id'],
+          'ok': false,
+          'error': {'code': 'failed', 'message': 'agent channel: effort timed out'},
+        });
+        return;
+      }
+      s.push({'id': req['id'], 'ok': true, 'result': <String, Object?>{}});
+    };
+
+    final client = server.client();
+    addTearDown(client.close);
+    final container = ProviderContainer(
+      overrides: [
+        activeHostProvider.overrideWith(() => _FixedHost(host)),
+        agentBackendChoiceProvider.overrideWith(() => _FixedChoice('claude')),
+        agentTranscriptCacheProvider.overrideWithValue(AgentTranscriptCache(root: () async => tempDir)),
+        activeConnectionProvider.overrideWithValue(
+          AsyncData<HostConnection?>(
+            HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: 'pc-effort-retry'),
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final sub = container.listen(agentChatProvider, (_, _) {});
+    addTearDown(sub.close);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+
+    final controller = container.read(agentChatProvider.notifier);
+    expect(await controller.send('hi'), isTrue);
+    expect(container.read(agentChatProvider).effort, 'low');
+
+    await controller.setEffort('high');
+    final failedView = container.read(agentChatProvider);
+    expect(failedView.error, 'agent channel: effort timed out');
+    expect(failedView.effort, 'low');
+    expect((failedView.started, failedView.asleep, failedView.session?.key), (true, false, 'claude/s-effort'));
+
+    failEffort = false;
+    await controller.setEffort('high');
+    final retriedView = container.read(agentChatProvider);
+    expect(retriedView.error, isNull);
+    expect(retriedView.effort, 'high');
+    expect(server.requests.where((r) => r['op'] == 'effort').map((r) => r['effort']), ['high', 'high']);
+  });
 }
