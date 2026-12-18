@@ -1,0 +1,83 @@
+# DSH Pocket 原生重构交接 · 2026-12-19
+
+**目前先交接，未合并。** 最新代码是 `c31ada8`。交接分支 `handoff/native-20261219` 在此提交之上只增加本文档。请先确认 [CI 50382041555](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50382041555) 的 `verify` 和 `build` 结果，再决定是否合入功能分支。
+
+本批只在功能分支验证。正式版保持 [2.3.0+12190314](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.0%2B12190314)，未发布 2.3.1。待确认实机行为后再决定是否发版。
+
+## 从哪里接手
+
+| 引用 | 用途 |
+| --- | --- |
+| `ci/pocket-session-model` | 待合入的功能分支。交接时远端为 `5093a4b`，本地为 `a19395d`，均早于最终检查点 |
+| [`checkpoint/native-c31ada8`](https://github.com/KouzakiUmi/dsh-pocket/tree/checkpoint/native-c31ada8) | 冻结送验代码，含模型、启动、会话、长输出和日志变更 |
+| `main` · `b733c12` | 正式版主线。推送会触发正式签名和发布 |
+| `reference/flutter` · `8874bc9` | 原 Flutter 架构，仅同步适用的通用修复和上游功能，不发布 |
+| `reference/flutter-2.2.1` · `c9b392c` | 切换前固定对照，保持不动 |
+
+本批没有更新宿主、操作用户会话、修改全局模型默认值或安装 APK。功能分支 CI 的 APK 使用临时签名，不能直接覆盖正式版。请勿为了安装测试包卸载主力应用。
+
+## 检查点与取舍
+
+| 提交 | 变更 | 复查重点 |
+| --- | --- | --- |
+| `19e6da8`、`5093a4b` | 会话模型接口、原生选择器和运行时兼容补丁 | 真实 AGY 回读、拒绝反馈与新对话默认值隔离 |
+| `129bfdd`、`a19395d` | 启动参数规划、阅读字符预算与窄屏适配 | 安全模式及 320dp 布局 |
+| `083c762`、`eaadde4`、`45384d2` | 阅读搜索和长输出索引 | 重复消息、续行、增量替换 |
+| `3581522`、`ff9fc4c`、`68c69e0` | 就绪检测、日志筛选、列表首帧、测试修正 | 旧启动回调、筛选变更、颜色状态和深色模式 |
+| `c31ada8` | 交叉复核后修正 AGY 恢复时的模型优先级、默认值缓存、思考深度及错误提示 | 旧会话和新会话不能串值 |
+
+早期的 `checkpoint/models-129bfdd` 与 `checkpoint/native-6a5be79` 仅供追溯失败用例，不能作为最终验收依据。回滚到上一版正式代码请使用 `b733c12`，保留现有工作树。
+
+## 代码与行为
+
+| 模块 | 入口与实现 | 行为边界 |
+| --- | --- | --- |
+| 已有会话 | `app/lib/state/agent_backend_state.dart`、`agent_settings_state.dart`、`app/lib/ui/chat/agent/agent_model_sheet.dart` | 已有休眠会话手动唤醒后拉取列表。新会话默认值单独保存。Antigravity 切换后回读当前会话，拒绝或未确认时显示提示，丢弃已切走会话的迟到回复 |
+| 蜂群 | `app/lib/ui/hive/hive_model_sheet.dart`、`room_page.dart`、`room_side.dart`、`hive_panel.dart` | 成员列表、侧栏、详情共用入口。按设备、房间、席位、Agent 和会话键匹配。仅对可直连且唯一匹配的活动会话发请求，不创建会话、不代发消息、不切权限。休眠成员需先开始工作 |
+| Android 模型列表 | `app/lib/ui/chat/session_model_picker.dart` → `NativeModelPlugin.kt` → `native/.../NativeModelPicker.kt` | Kotlin 列表复用行，Flutter 管弹窗与会话。超过 8 项可按名称或 ID 搜索。按视图和版本号检查返回的选择。非 Android、大字号或原生渲染失败时保留 Flutter 选项 |
+| 模型协议 | `packages/dsh_client/lib/src/agent_backends_api.dart`，两套运行时的 `lib/agents/{hub,peers,dsh-peer}.js` 和 `lib/vendor/agent-backends/` | 调用 `capabilities` 和 `model`。内置 DSH 按活动会话读写，服务商目录分批读取。AGY 处理旧模型列表、延迟配置和不完整响应。切换不能改变已生成的文字，当前生成中的回复可能仍使用旧模型 |
+| 引擎启动 | `DshProcess.kt` → `NativeGuestLaunch.kt`、`NativeStartupReadiness.kt` | Kotlin 模块处理 PRoot、Direct、tawcroot 共用环境与挂载，保留安全模式、补丁顺序和回退。进程归属与就绪超时按启动代次及单调时钟检查，超时仍为启动令牌 180 秒、端口 90 秒 |
+| 原生阅读 | `NativeChatFeed.kt`、`NativeChatReader.kt`、`NativeChatPlugin.kt` | 按已接受的增量维护字符预算。搜索时末行变化只重查受影响行，未命中的草稿不会反复刷新结果。保留重复消息身份与引用校验。窗口仍限制 500 条、共 24 万 UTF-16 码元 |
+| 长输出与引擎日志 | `NativeOutputText.kt`、`NativeOutputDialog.kt`、`NativeLogView.kt`、`app/lib/ui/engine/log_view.dart` | 长输出按行边界读取样式并复用跨行颜色状态。引擎日志卡片可搜索，筛选时只匹配新增行。退出筛选后恢复整份日志的复制和分享 |
+
+Android 宿主仍保留 Flutter 导航、发送、会话订阅和审批。没有完成全 Kotlin 迁移。没有同设备、相同负载的性能前后对照，因此不报告加速百分比。
+
+## 验证与现场复现
+
+- [功能分支完整验证](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50382041555) 在交接时仍在执行。北京时间 2026-12-19 04:31，`verify` 正执行独立 Kotlin 模块测试，`build` 正在构建临时签名包。尚未确认最终通过。无需轮询，接手时查看一次结果即可。
+- [前一检查点 68c69e0](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50380427404) 的 `verify` 通过，含 178 项 Node、70 项客户端、273 项 Flutter 测试及 Kotlin 模块验证。该结果未覆盖 `c31ada8` 的 AGY 回读修复，不能据此合并最终代码。
+- 本地使用模拟会话跑过 12 项会话、模型和成员界面测试，另有 5 项日志测试。最后一轮另复测 8 项会话相关用例和 31 项 Node 用例，均通过。各轮重复的用例不累计。Flutter 静态分析覆盖修改的应用代码。
+- 先前检查点暴露了 320dp 成员卡片溢出、两个测试环境设置错误及 ANSI 继承色断言错误。窄屏操作按钮已换行，测试分别验证上一行带入的底色与本行设置的前景色。
+- 关键回归分布在 `app/test/agents/`、`app/test/hive/hive_{model_entry,session_model}_test.dart`、`app/test/engine/native_log_view_test.dart`、`native/src/test/` 和 `runtime/tests/pocket-{agy,dsh}-model.test.mjs`。已比对两边的 hub、peers、dsh-peer、Agent 后端包与清单，核对包体字节数、SHA-256 和 6 种语言的键集合。运行时镜像与 manifest 必须同步，更新上游时保留 Codex 上下文和 AGY 兼容补丁。
+
+### 关键故障如何定位
+
+1. 如果旧会话只有模型名且点不开，先看该会话是否休眠，再查目标会话的 `capabilities.models`。AGY 可能先回放历史选项，随后仅在 `models.currentModelId` 提供新的当前值。恢复时只允许本次响应确认的模型覆盖新值。两份 vendor 清单的补丁名为 `pocket-agy-model`。
+2. 单聊或蜂群切换失败时核对两次应答。第一个 `model` 操作要返回 `switched`。第二次 `capabilities` 的当前值要匹配所选 ID。收到 `refused` 或第一步 RPC 失败时提示切换失败，已经接受但读回值不符时提示未确认。不要把新对话默认设置当成现有会话切换成功的证据。
+3. 未连到成员所在设备时不能转发给房主的同名会话。旧远端 Host 可能缺少这批接口，需单独核对远端版本。排查时不要保存密钥、授权链接、聊天正文或真实会话标识。
+4. 若启动时发生停止和就绪竞态，同时检查 `DshProcess` 的进程代次及 `RuntimeController.onReady` 对活动进程、停止代次和重置状态的判断。避免在持有进程锁时回调控制器。
+
+### 待实机确认
+
+1. 在 Antigravity 原有会话与休眠会话各选一次模型，关闭后重开菜单核对实际模型。确认新对话默认值不变，切换失败时不显示虚假成功。
+2. 蜂群中给两个同类 Agent 不同席位分配不同模型。核对单聊、房间和成员详情，检查跨设备、离线、生成中和锁屏恢复后的状态。用测试会话验证真实回复，避免在生产任务中改模型。
+3. 在 320dp、深色和放大字体下打开模型列表。检查搜索、滚动、切后台和返回，确保按钮可点击且无白闪。
+4. 按原引擎选择启动，验证标准 PRoot 和适用的 Direct、Root、安全模式。确认覆盖升级和连续停止再启动时旧进程不会报告新进程已就绪。
+5. 用重复文本、长 ANSI 日志和多轮流式输出测试检索、引用、换行和滚动锚点。检查日志筛选时未命中的追加不会打断阅读。
+
+## 下一位开发者的 Git 操作
+
+从冻结检查点继续，避免从较旧的功能分支漏掉改动。以下命令只检查、拉取和检出，适用于只跟踪 `main` 的克隆。已有本机工作树时，先用 `git worktree list` 确认位置。`pocket-native-next` 保存最终代码，`pocket-handoff` 保存交接文档，`pocket-model-fix` 对应功能分支。
+
+```bash
+gh run view 50382041555 -R KouzakiUmi/dsh-pocket --json headSha,status,conclusion,jobs
+git fetch origin refs/heads/checkpoint/native-c31ada8:refs/remotes/origin/checkpoint/native-c31ada8
+git worktree add -b feature/native-followup ../pocket-native-followup origin/checkpoint/native-c31ada8
+git -C ../pocket-native-followup diff --stat b733c12 HEAD
+```
+
+若验证失败，在新工作树修复并创建新检查点。若验证通过，核对任务的 headSha 为 `c31ada8` 对应的完整提交，确认交接分支与该检查点仅差本文件，再在 `ci/pocket-session-model` 工作树执行 `git merge --ff-only handoff/native-20261219`。先核对远端没有其他新提交，禁止强推。仅推送功能分支，不能推到 `main`。
+
+送验前用新的 `checkpoint/...` 分支固定提交。CI 运行时在另一工作树继续，验证成功后只合入通过验证的提交。合并冲突若改变代码树，重新验证。回看旧实现可直接检出固定检查点，无需重置工作区或重写远端历史。
+
+本轮交付到功能分支即暂停。若将来获准正式发布，需重新核对版本、根目录 `RELEASE_NOTES.md`、真实差异、升级说明和发行证书。禁止把临时签名 APK 当作升级包。
