@@ -34,6 +34,7 @@ import '../../state/agent_known_state.dart' show acpDshBackendId;
 import '../../state/agent_live_state.dart';
 import '../../state/agent_settings_state.dart';
 import '../../state/model_channels_state.dart';
+import '../../state/models_state.dart' show modelSelectionScopeProvider;
 import '../../state/connection_state.dart';
 import '../bots/bots_page.dart' show BotTag;
 import '../chat/agent/agent_mark.dart';
@@ -469,13 +470,22 @@ class _NewChatDefaults extends ConsumerWidget {
     }
 
     Future<void> pickModel() async {
+      final scope = ref.read(modelSelectionScopeProvider);
+      Future<void> applyModel(String? id) async {
+        // The active-host controller can retarget while the sheet is open.
+        if (!context.mounted || !identical(scope, ref.read(modelSelectionScopeProvider))) return;
+        final latest = ref.read(agentChatDefaultsProvider(backendId));
+        if (latest.model != defaults.model || (id != null && !latest.models.any((m) => m.id == id))) return;
+        await controller.pick(model: id);
+      }
+
       if (defaults.models.length <= 8) {
         await pick(
           title: l10n.agentControlModel,
           options: defaults.models,
           current: defaults.model,
           labelOf: (o) => o.label,
-          onPicked: (model) => unawaited(controller.pick(model: model)),
+          onPicked: applyModel,
         );
         return;
       }
@@ -523,7 +533,7 @@ class _NewChatDefaults extends ConsumerWidget {
       );
       if (picked == null || picked == (defaults.model ?? '') || !context.mounted) return;
       Feel.tick();
-      await controller.pick(model: picked.isEmpty ? null : picked);
+      await applyModel(picked.isEmpty ? null : picked);
     }
 
     String valueOf(String? id, List<AgentOption> options, String Function(String id, String? label) name) =>

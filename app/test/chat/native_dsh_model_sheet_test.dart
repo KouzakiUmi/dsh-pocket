@@ -150,6 +150,17 @@ void main() {
     expect(picks.single.model, 'shared-0');
   });
 
+  testWidgets('a native tap during sheet dismissal cannot change the selection', (tester) async {
+    await open(tester);
+    final sheet = tester.element(find.byType(NativeModelList));
+    Navigator.of(sheet).pop();
+    // The platform view is still mounted for the reverse transition.
+    expect(sheet.mounted, isTrue);
+    await pick(tester, 'shared-1');
+    expect(picks, isEmpty);
+    expect(find.byType(NativeModelList), findsNothing);
+  });
+
   testWidgets('cached read-only catalog cannot select through a native event', (tester) async {
     await open(tester, readOnly: true);
     expect(renders.last['enabled'], isFalse);

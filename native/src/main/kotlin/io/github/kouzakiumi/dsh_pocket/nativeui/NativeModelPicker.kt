@@ -229,9 +229,9 @@ class NativeModelPicker(
         val next = ModelPickerLogic.parse(args, if (hasRendered) state else null)
         if (!ModelPickerLogic.shouldApply(hasRendered, state, next)) return
         val colorsChanged = !hasRendered || next.colors != state.colors
+        // Filtering keeps the acknowledged catalog, including its duplicate labels.
+        if (state.catalog !== next.catalog) duplicatedLabels = ModelPickerLogic.duplicateLabels(next.catalog)
         state = next
-        // Judge duplicates against the whole catalog, not the filtered slice.
-        duplicatedLabels = ModelPickerLogic.duplicateLabels(next.catalog)
         hasRendered = true
         if (colorsChanged) {
             applySurfaceColors(next.colors)

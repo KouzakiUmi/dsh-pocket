@@ -57,7 +57,9 @@ void main() {
         'mode': initialMode,
         'effort': initialEffort,
         'learned': true,
-        'models': [for (final m in modelOptions) {'id': m.id, 'label': m.label}],
+        'models': [
+          for (final m in modelOptions) {'id': m.id, 'label': m.label},
+        ],
         'modes': const [
           {'id': 'default', 'label': '默认'},
           {'id': 'plan', 'label': '计划'},
@@ -163,6 +165,24 @@ void main() {
     expect(afterClear.model, isNull);
     expect(afterClear.mode, 'plan');
     expect(afterClear.effort, 'high');
+  });
+
+  testWidgets('switching hosts while a default model sheet is open discards its late pick', (tester) async {
+    SessionModelPicker.debugUseNative = false;
+    final container = await openSettings(tester, modelOptions: models(12), initialModel: 'vendor/model-1');
+    await tester.scrollUntilVisible(find.text('模型'), 200);
+    await tester.tap(find.text('模型'));
+    await pumpFrames(tester);
+    await tester.enterText(find.byType(TextField), 'model-10');
+    await pumpFrames(tester);
+    container.read(activeHostProvider.notifier).select(HostRef.ssh('other-host'));
+    await pumpFrames(tester);
+    await tester.tap(find.byKey(const ValueKey('agent-default-model-vendor/model-10')));
+    await pumpFrames(tester);
+    expect(container.read(agentChatDefaultsProvider('claude')).model, isNull);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.containsKey('agent_defaults.ssh.other-host.claude'), isFalse);
+    expect(jsonDecode(prefs.getString('agent_defaults.ssh.pc-defaults.claude')!)['model'], 'vendor/model-1');
   });
 
   testWidgets('dismissing the long model sheet does not change saved defaults', (tester) async {

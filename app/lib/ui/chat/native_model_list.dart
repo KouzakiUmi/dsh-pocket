@@ -81,6 +81,8 @@ class _NativeModelListState extends State<NativeModelList> {
       ..setMethodCallHandler((call) async {
         final args = call.arguments;
         if (!mounted || call.method != 'pick' || args is! Map || args['revision'] != _revision) return;
+        // A second callback can arrive while the first pick dismisses the sheet.
+        if (ModalRoute.of(context)?.isCurrent == false) return;
         final choice = args['id'];
         if (choice is String && choice != widget.current && widget.visible.any((i) => widget.models[i].id == choice)) {
           widget.onPick?.call(choice);
