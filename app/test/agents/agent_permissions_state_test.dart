@@ -831,4 +831,58 @@ void main() {
     expect((view.started, view.asleep, view.session?.key), (true, false, 'claude/s-second'));
     expect((view.mode, view.effort, view.error), ('acceptEdits', 'medium', null));
   });
+
+  test('repeated model switches in one session wait for the pending request and allow a later switch', () async {
+    final (:server, :container, :controller) = await openClaudeConfigHarness(
+      'pc-model-reentry',
+      openResult: (_) => _attachment('claude', 's-model'),
+    );
+    expect(await controller.send('hi'), isTrue);
+    expect(container.read(agentChatProvider).session?.key, 'claude/s-model');
+
+    final requests = <Map<String, Object?>>[];
+    final firstSent = Completer<void>();
+    final firstReply = Completer<void>();
+    server.handlers['model'] = (req, s) {
+      requests.add(req);
+      if (requests.length == 1) {
+        if (!firstSent.isCompleted) firstSent.complete();
+        unawaited(
+          firstReply.future.then(
+            (_) => s.push({
+              'id': req['id'],
+              'ok': true,
+              'result': {'kind': 'switched'},
+            }),
+          ),
+        );
+        return;
+      }
+      s.push({
+        'id': req['id'],
+        'ok': true,
+        'result': {'kind': 'switched'},
+      });
+    };
+
+    final first = controller.setModel('other');
+    await firstSent.future.timeout(const Duration(seconds: 3));
+    final same = controller.setModel('other');
+    final different = controller.setModel('active');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(requests, hasLength(1));
+
+    firstReply.complete();
+    await Future.wait([first, same, different]);
+    await Future<void>.delayed(Duration.zero);
+    expect(requests, hasLength(1));
+    expect(container.read(agentChatProvider).model, 'other');
+    expect(container.read(agentChatProvider).error, isNull);
+
+    await controller.setModel('active');
+    expect(requests, hasLength(2));
+    expect(requests.last['key'], 'claude/s-model');
+    expect(requests.last['model'], 'active');
+    expect(container.read(agentChatProvider).model, 'active');
+  });
 }
