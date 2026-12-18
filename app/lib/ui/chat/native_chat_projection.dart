@@ -135,8 +135,7 @@ class NativeChatProjection {
     _options = options;
     _entries = {};
     _cachedChars = 0;
-    final nonEmpty = <int, _CacheEntry>{};
-    final empty = <int, _CacheEntry>{};
+    Map<int, _CacheEntry>? empty;
     final rows = <Map<String, Object>>[];
     var remaining = _maxTotalChars;
     var scanBudget = _maxScanChars;
@@ -167,15 +166,15 @@ class NativeChatProjection {
         debugCacheHits++;
       }
       if (entry.parts.isNotEmpty) {
-        if (nonEmpty.length < _maxEntries && !nonEmpty.containsKey(key)) {
+        if (_entries.length < _maxEntries && !_entries.containsKey(key)) {
           final chars = entry.chars;
           if (_cachedChars + chars <= _maxCachedChars) {
-            nonEmpty[key] = entry;
+            _entries[key] = entry;
             _cachedChars += chars;
           }
         }
-      } else if (empty.length < _maxEntries && !empty.containsKey(key) && !nonEmpty.containsKey(key)) {
-        empty[key] = entry;
+      } else if ((empty?.length ?? 0) < _maxEntries && !_entries.containsKey(key)) {
+        (empty ??= {}).putIfAbsent(key, () => entry);
       }
       return entry.parts;
     }
@@ -236,13 +235,12 @@ class NativeChatProjection {
         }
       }
     }
-    if (nonEmpty.length < _maxEntries && empty.isNotEmpty) {
-      for (final entry in empty.entries) {
-        if (nonEmpty.length >= _maxEntries) break;
-        nonEmpty.putIfAbsent(entry.key, () => entry.value);
+    if (empty case final emptyEntries? when _entries.length < _maxEntries) {
+      for (final entry in emptyEntries.entries) {
+        if (_entries.length >= _maxEntries) break;
+        _entries.putIfAbsent(entry.key, () => entry.value);
       }
     }
-    _entries = nonEmpty;
     return (rows: rows.reversed.toList(growable: false), limited: limited);
   }
 }
