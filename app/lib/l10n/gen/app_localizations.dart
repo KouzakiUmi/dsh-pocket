@@ -4417,6 +4417,18 @@ abstract class L10n {
   /// **'Pocket 无法确认此程序由它管理，请在安装处卸载。'**
   String get agentUninstallUnmanaged;
 
+  /// No description provided for @agentCodexExtendedContextTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'扩展上下文'**
+  String get agentCodexExtendedContextTitle;
+
+  /// No description provided for @agentCodexExtendedContextHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台主机默认请求 GPT-6.3 400K、其他 Codex 模型 500K。开启后统一请求 872K。新开或重新启动会话生效，实际容量由 CLI 和服务端决定。'**
+  String get agentCodexExtendedContextHint;
+
   /// No description provided for @channelOfficial.
   ///
   /// In zh, this message translates to:
@@ -27646,6 +27658,18 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'原会话未恢复，已在新会话继续'**
   String get hiveMsgSessionReset;
+
+  /// No description provided for @roomPrivateChat.
+  ///
+  /// In zh, this message translates to:
+  /// **'私聊'**
+  String get roomPrivateChat;
+
+  /// No description provided for @roomMemberChat.
+  ///
+  /// In zh, this message translates to:
+  /// **'成员对话'**
+  String get roomMemberChat;
 
   /// No description provided for @hostDetailsConnectionType.
   ///

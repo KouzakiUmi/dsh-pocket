@@ -253,5 +253,7 @@
   "@hiveMsgTaskDoneBy": {"placeholders": {"who": {"type": "String"}}},
   "hiveMsgTaskDoingBy": "{who} 进行中",
   "@hiveMsgTaskDoingBy": {"placeholders": {"who": {"type": "String"}}},
-  "hiveMsgSessionReset": "原会话未恢复，已在新会话继续"
+  "hiveMsgSessionReset": "原会话未恢复，已在新会话继续",
+  "roomPrivateChat": "私聊",
+  "roomMemberChat": "成员对话"
 }

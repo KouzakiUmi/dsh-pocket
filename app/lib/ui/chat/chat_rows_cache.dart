@@ -107,6 +107,8 @@ class ChatRowsCache {
       final before = previous[i];
       final after = items[i];
       if (!_isDraft(before) || !_isDraft(after) || before.key != after.key) return null;
+      // A renamed call can switch between an ordinary tool and a peer conversation.
+      if (before is ToolChatItem && after is ToolChatItem && before.name != after.name) return null;
       // Made anew but the same: the row keeps the item it has.
       if (_sameDraft(before, after)) continue;
       final next = _replaceDraft(rows, before, after);

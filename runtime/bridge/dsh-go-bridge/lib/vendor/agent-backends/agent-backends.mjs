@@ -21037,11 +21037,18 @@ function forgotten2(current, threadId) {
   if (current.lastSession === threadId) delete next.lastSession;
   return next;
 }
-function resolveCodexStartOptions(prefs, config, sandboxAvailable, mcpServers) {
+function pocketCodexWindow(model, extended) {
+  if (extended === true) return 872000;
+  const name = typeof model === 'string' ? model.trim() : '';
+  // Codex may not name the default model until after thread/start.
+  return !name || /(?:^|\/)(?:gpt[- ]?)?6\.3(?:$|[- :])/i.test(name) ? 400000 : 500000;
+}
+function resolveCodexStartOptions(prefs, config, sandboxAvailable, mcpServers, extended) {
   const mode = prefs.mode === void 0 ? void 0 : codexModeParams(prefs.mode, sandboxAvailable);
   const defaults = CODEX_MODE_PARAMS[sandboxAvailable === false ? "full-access" : DEFAULT_CODEX_MODE];
   const nativeProfile = sandboxAvailable === false && config?.default_permissions != null;
   const threadConfig = prefs.effort === void 0 ? {} : { model_reasoning_effort: prefs.effort };
+  threadConfig.model_context_window = pocketCodexWindow(prefs.model ?? config?.model, extended);
   for (const { name, command, args, env, trusted } of mcpServers ?? []) {
     threadConfig[`mcp_servers.${name}.command`] = command;
     threadConfig[`mcp_servers.${name}.args`] = args;
@@ -24596,7 +24603,7 @@ async function openCodexSession(deps) {
   const actualModel = (id) => Object.hasOwn(channelModels, id) ? channelModels[id] : id;
   const prefs = deps.prefs.read();
   const startPrefs = prefs.model === void 0 ? prefs : { ...prefs, model: actualModel(prefs.model) };
-  const startOverrides = resolveCodexStartOptions(startPrefs, deps.config, deps.host.sandboxAvailable, deps.host.mcpServers);
+  const startOverrides = resolveCodexStartOptions(startPrefs, deps.config, deps.host.sandboxAvailable, deps.host.mcpServers, deps.host.codexExtendedContext);
   const held = [];
   let sink;
   const holding = {
@@ -24652,7 +24659,7 @@ async function openCodexSession(deps) {
     ...isCodexModeId(settings.permissionMode) ? { mode: settings.permissionMode } : {},
     ...settings.effort === null ? {} : { effort: settings.effort },
     ...settings.model === "" ? {} : { model: settings.model }
-  }, void 0, deps.host.sandboxAvailable, deps.host.mcpServers);
+  }, void 0, deps.host.sandboxAvailable, deps.host.mcpServers, deps.host.codexExtendedContext);
   const historyResponse = deps.target.kind === "resume" ? response : { initialTurnsPage: { data: [], nextCursor: null } };
   let history = createCodexTranscriptHistory({ hub, get threadId() {
     return threadId;
@@ -25568,7 +25575,7 @@ async function openCodexBackendSession(target, host, options = {}) {
     ...active,
     target,
     prefs: options.prefs ?? (host.dataDir === void 0 ? memoryCodexPrefs() : fileCodexPrefs(host.dataDir, host.debug)),
-    host: { debug: host.debug, locale: host.locale, sandboxAvailable: host.sandboxAvailable, mcpServers: host.mcpServers },
+    host: { debug: host.debug, locale: host.locale, sandboxAvailable: host.sandboxAvailable, mcpServers: host.mcpServers, codexExtendedContext: host.codexExtendedContext },
     doctor: { get bubblewrapMissing() {
       return active.hub.bubblewrapMissing;
     } }

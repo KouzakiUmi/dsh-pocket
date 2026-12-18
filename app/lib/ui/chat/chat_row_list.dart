@@ -29,6 +29,7 @@ class ChatRowList extends ConsumerStatefulWidget {
     super.key,
     required this.rows,
     required this.buildRow,
+    this.rowIndex,
     this.turns = const [],
     this.waiting = 0,
     this.topInset = 0,
@@ -39,6 +40,10 @@ class ChatRowList extends ConsumerStatefulWidget {
   });
 
   final List<ChatRow> rows;
+
+  /// [ChatRowsCache.index] for these rows. It retains its identity across
+  /// draft-only updates. Without it, rebuild the index on every new list.
+  final Map<String, int>? rowIndex;
   final Widget Function(ChatRow row) buildRow;
 
   /// The conversation's turns: where the running one starts (it stays below
@@ -84,6 +89,17 @@ class _ChatRowListState extends ConsumerState<ChatRowList> with TickerProviderSt
   List<ChatRow> _rows = const [];
   Map<String, int> _index = const {};
   List<TurnTrace> _turns = const [];
+
+  /// Row widgets as last built, by row key, while only a live draft row
+  /// changes: historical rows keep their widget object. Cleared on any
+  /// structural update or a change to what the frames read.
+  static const _maxBuiltRows = 128;
+  final Map<String, ({ChatRow row, double gap, bool divided, Widget widget})> _built = {};
+  Duration? _builtMotion;
+  Locale? _builtLocale;
+  ThemeShapeSpec _builtShapes = const ThemeShapeSpec();
+  ThemeTurnDivider _builtDivider = ThemeTurnDivider.none;
+  Color? _builtDividerColor;
 
   /// As [ChatList]'s: the last row before the center (null: none).
   String? _splitKey;
@@ -135,6 +151,7 @@ class _ChatRowListState extends ConsumerState<ChatRowList> with TickerProviderSt
       if (oldWidget.toTop?.onTap == _goToTop) oldWidget.toTop?.onTap = null;
       widget.toTop?.onTap = _goToTop;
     }
+    if (oldWidget.buildRow != widget.buildRow) _built.clear();
     if (oldWidget.bottomInset != widget.bottomInset && _pinned) _follow();
   }
 
@@ -149,16 +166,36 @@ class _ChatRowListState extends ConsumerState<ChatRowList> with TickerProviderSt
   /// settles, where the center is, and whether to follow.
   void _take(List<ChatRow> rows, List<TurnTrace> turns) {
     if (identical(rows, _taken)) return;
+    final draftOnly = identical(widget.rowIndex, _index);
     _taken = rows;
     _held = false;
     final previousRows = _rows;
     final previousKeys = _index;
     final previousTurns = _turns;
     final hadSplit = _splitChosen;
-    final hadPending = previousRows.any((row) => row is PendingRow);
     _rows = rows;
     _turns = turns;
-    _index = {for (var i = 0; i < rows.length; i++) rows[i].key: i};
+    if (draftOnly) {
+      // Every key and the length are unchanged: only the patched draft rows
+      // have new identities, so nothing is new, prepended or re-split.
+      if (!widget.scrollable) return;
+      if (_pinned) {
+        _follow();
+      } else {
+        final last = turns.lastOrNull;
+        final running = last != null && last.running ? last.startSeq : null;
+        if (running != null) {
+          _afterFrame(() {
+            if (_pinned) return;
+            _hasNew.value = true;
+          });
+        }
+      }
+      return;
+    }
+    _built.clear();
+    final hadPending = previousRows.isNotEmpty && previousRows.last is PendingRow;
+    _index = widget.rowIndex ?? {for (var i = 0; i < rows.length; i++) rows[i].key: i};
 
     // Another conversation in the same place: it opens as if new.
     if (previousRows.isNotEmpty && rows.isNotEmpty && !previousRows.any((row) => _index.containsKey(row.key))) {
@@ -235,24 +272,56 @@ class _ChatRowListState extends ConsumerState<ChatRowList> with TickerProviderSt
     final shapes = style.shapes;
     final divider = style.components.turnDivider;
     final dividerColor = divider == ThemeTurnDivider.none ? null : Theme.of(context).colorScheme.outlineVariant;
+    final motion = AppMotion.of(context, AppMotion.quick);
+    final locale = AppLocale.current;
+    if (motion != _builtMotion ||
+        locale != _builtLocale ||
+        shapes != _builtShapes ||
+        divider != _builtDivider ||
+        dividerColor != _builtDividerColor) {
+      _built.clear();
+      _builtMotion = motion;
+      _builtLocale = locale;
+      _builtShapes = shapes;
+      _builtDivider = divider;
+      _builtDividerColor = dividerColor;
+    }
     Widget frameAt(int index) {
       final row = _rows[index];
       final previous = index > 0 ? _rows[index - 1] : null;
+      final gap = _ChatListState._gapBefore(row, previous, shapes);
       final divided =
           divider != ThemeTurnDivider.none &&
           previous != null &&
           _ChatListState._isUser(row) &&
           !_ChatListState._isUser(previous);
-      return _chatRowFrame(
+      final fresh = _fresh.remove(row.key);
+      final reusable = widget.rowIndex != null && fresh == null && !_settling.contains(row.key);
+      final built = _built[row.key];
+      if (reusable && built != null && identical(built.row, row) && built.gap == gap && built.divided == divided) {
+        if (_built.length >= _maxBuiltRows ~/ 2) {
+          _built.remove(row.key);
+          _built[row.key] = built;
+        }
+        return built.widget;
+      }
+      if (!reusable) _built.remove(row.key);
+      final frame = _chatRowFrame(
         context,
         row,
-        gap: _ChatListState._gapBefore(row, previous, shapes),
-        fresh: _fresh.remove(row.key),
+        gap: gap,
+        fresh: fresh,
         shapes: shapes,
         divider: divided ? divider : ThemeTurnDivider.none,
         dividerColor: dividerColor,
         child: _content(row, shapes),
       );
+      if (reusable) {
+        _built.remove(row.key);
+        _built[row.key] = (row: row, gap: gap, divided: divided, widget: frame);
+        if (_built.length > _maxBuiltRows) _built.remove(_built.keys.first);
+      }
+      return frame;
     }
 
     if (!widget.scrollable) {

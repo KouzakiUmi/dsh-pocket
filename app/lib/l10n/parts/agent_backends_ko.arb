@@ -128,5 +128,7 @@
   "agentUninstallDone": "에이전트를 제거했습니다",
   "agentUninstallBusy": "세션을 닫거나 로그인 또는 설치가 끝날 때까지 기다려 주세요.",
   "agentUninstallFailed": "에이전트를 제거할 수 없습니다. 새로고침한 후 다시 시도하세요.",
-  "agentUninstallUnmanaged": "Pocket에서 관리하는 프로그램인지 확인할 수 없습니다. 설치한 곳에서 제거하세요."
+  "agentUninstallUnmanaged": "Pocket에서 관리하는 프로그램인지 확인할 수 없습니다. 설치한 곳에서 제거하세요.",
+  "agentCodexExtendedContextTitle": "확장 컨텍스트",
+  "agentCodexExtendedContextHint": "이 호스트는 기본적으로 GPT-6.3에 400K, 다른 Codex 모델에 500K를 요청합니다. 켜면 새 세션이나 다시 시작한 세션에 872K를 요청합니다. 실제 한도는 CLI와 서비스에 따라 달라집니다."
 }

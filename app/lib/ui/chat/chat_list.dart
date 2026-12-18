@@ -448,7 +448,9 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     final previousKeys = _index;
     final previousSplit = _split;
     final hadSplit = _splitChosen;
-    final hadPending = previousRows.any((row) => row is PendingRow);
+    // Pending rows always trail the derived list, so one check answers this
+    // without walking a long history on every update.
+    final hadPending = previousRows.isNotEmpty && previousRows.last is PendingRow;
     final previousOldest = _oldestRowSeq;
     _oldestRowSeq = s.items
         .map(
@@ -470,6 +472,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     final prepended = previousOldest != null && _oldestRowSeq != null && _oldestRowSeq! < previousOldest;
     _rows = _rowCache.update(s, foldTurns: foldTurns, artifacts: artifacts, compactTools: compactTools);
     _index = _rowCache.index;
+    final keysUnchanged = identical(previousKeys, _index);
     // Only a draft streaming on keeps the other rows' widgets: anything else
     // may change what a row shows beyond its own item (running, pending,
     // later items, controller lookups).
@@ -485,7 +488,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     // 这一帧没建出来的(在屏幕外)不留到以后:翻回去时不该再播一遍。
     if (_settling.isNotEmpty) _settlePieces(_settling, _rows, _index, _afterFrame);
     _autoAnswered = s.autoAnswered;
-    if (!identical(previousKeys, _index)) {
+    if (!keysUnchanged) {
       _markFresh(previousKeys, hadPending: hadPending, loading: s.loading);
     }
 
@@ -563,7 +566,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     if (_pinned) {
       _follow();
     } else {
-      final added = !s.loading && hadSplit
+      final added = !s.loading && hadSplit && !keysUnchanged
           ? _countAddedTrailingRows(
               previousKeys,
               previousRows: previousRows,
@@ -640,20 +643,15 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     required bool hadPending,
     int? prependedOldest,
   }) {
-    Set<String>? previousFoldedKeys;
-    for (final row in previousRows) {
-      if (row is TurnProcessRow) {
-        final keys = previousFoldedKeys ??= <String>{};
-        for (final child in row.rows) {
-          keys.add(child.key);
-        }
-      }
-    }
+    // Only inspect old folds if a previously unseen row key actually arrives.
+    late final previousFoldedKeys = <String>{
+      for (final row in previousRows.whereType<TurnProcessRow>())
+        for (final child in row.rows) child.key,
+    };
     var added = 0;
     for (var i = split; i < rows.length; i++) {
       final row = rows[i];
-      if (previous.containsKey(row.key)) continue;
-      if (previousFoldedKeys != null && previousFoldedKeys.contains(row.key)) continue;
+      if (previous.containsKey(row.key) || previousFoldedKeys.contains(row.key)) continue;
       final counts = switch (row) {
         PendingRow() ||
         AssistantRow() ||

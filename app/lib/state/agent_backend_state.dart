@@ -460,6 +460,10 @@ class AgentChatController extends Notifier<AgentChatView> {
   /// Detached while the app is away ([_park]); attached again on the way back.
   var _parked = false;
 
+  // A live socket can survive a pause without delivering the last turn.
+  // Keep this separate from _parked: a busy session must stay attached.
+  var _refreshOnResume = false;
+
   /// What 重试 does.
   Future<void> Function()? _again;
 
@@ -489,7 +493,7 @@ class AgentChatController extends Notifier<AgentChatView> {
     final channel = connection.client.openAgentChannel();
     _channel = channel;
     _pushes = channel.pushes.listen(_onPush);
-    final lifecycle = AppLifecycleListener(onResume: () => unawaited(_reattach()), onPause: _park);
+    final lifecycle = AppLifecycleListener(onResume: _foreground, onPause: _park);
     ref.onDispose(() {
       lifecycle.dispose();
       _retryTimer?.cancel();
@@ -512,6 +516,7 @@ class AgentChatController extends Notifier<AgentChatView> {
 
   /// Nothing of a conversation in hand.
   void _blank() {
+    _refreshOnResume = false;
     _cancelFlush();
     _transcript.reset(const []);
     _events = [];
@@ -659,10 +664,37 @@ class AgentChatController extends Notifier<AgentChatView> {
   /// Host, a file it cannot read), and the conversation is resumed instead.
   Future<AgentSessionPreview?> _preview(AgentChannel channel, AgentConversation saved) async {
     try {
-      return await channel.preview(_backend, saved.sessionId, cwd: saved.cwd.isEmpty ? null : saved.cwd);
+      return await channel.preview(
+        _backend,
+        saved.sessionId,
+        cwd: saved.cwd.isEmpty ? null : saved.cwd,
+        limit: _events.isEmpty ? null : min(20000, _events.length + 200),
+      );
     } catch (_) {
       return null;
     }
+  }
+
+  /// Refresh a sleeping session without blocking a new message. A late
+  /// preview must never replace an attachment or a different conversation.
+  Future<void> _refreshSleeping(AgentChannel channel, AgentConversation saved, int generation) async {
+    final sleeping = state;
+    final preview = await _preview(channel, saved);
+    if (!ref.mounted || generation != _generation || !identical(channel, _channel) || !identical(state, sleeping)) {
+      return;
+    }
+    if (preview == null || preview.events.isEmpty || _sameLog(_events, preview.events)) return;
+    // A partial disk replay can be shorter than the live log we already have.
+    if (preview.hasEarlier && preview.events.length < _events.length) return;
+    // Replaying from disk can omit live-only events, so compare committed
+    // replies, not event counts, before discarding a more recent cached answer.
+    int replies(List<AgentEvent> log) => log.where((event) =>
+        event['type'] == 'assistant.message' && event['canonical'] != false && event['parentCallId'] == null).length;
+    if (replies(preview.events) < replies(_events)) return;
+    _take(List.of(preview.events));
+    _unsaved = true;
+    _sleep(saved);
+    _save();
   }
 
   /// Starts [saved]'s agent again on the Host, with its history.
@@ -685,20 +717,13 @@ class AgentChatController extends Notifier<AgentChatView> {
       if (attachment == null) {
         await filling;
         if (!ref.mounted || !identical(channel, _channel) || generation != _generation) return false;
-        if (wake == _Wake.never || (wake == _Wake.unlessKept && _events.isNotEmpty)) {
-          if (_events.isEmpty && quiet) {
-            _conversation++;
-            _blank();
-            state = _fresh();
-            unawaited(_remember(null));
-          } else {
+        if (wake != _Wake.always) {
+          if (_events.isNotEmpty) {
             _sleep(saved);
+            if (wake == _Wake.never) unawaited(_refreshSleeping(channel, saved, generation));
+            return true;
           }
-          return true;
-        }
-        if (wake == _Wake.unlessKept) {
-          // Nothing kept of it: the Host reads its history off the disk, and
-          // its agent stays asleep until there is something to tell it.
+          // Even on a cold restore the Host may have finished while we were away.
           final preview = await _preview(channel, saved);
           if (!ref.mounted || !identical(channel, _channel) || generation != _generation) return false;
           if (preview != null && preview.events.isNotEmpty) {
@@ -706,6 +731,17 @@ class AgentChatController extends Notifier<AgentChatView> {
             _unsaved = true;
             _sleep(saved);
             _save();
+            return true;
+          }
+          if (wake == _Wake.never) {
+            if (quiet) {
+              _conversation++;
+              _blank();
+              state = _fresh();
+              unawaited(_remember(null));
+            } else {
+              _sleep(saved);
+            }
             return true;
           }
         }
@@ -798,6 +834,7 @@ class AgentChatController extends Notifier<AgentChatView> {
   /// one waiting for an answer, stays attached: its events keep coming.
   void _park() {
     if (!ref.mounted) return;
+    _refreshOnResume = state.session != null || state.saved != null;
     _save();
     unawaited(_cache.flush());
     final session = state.session;
@@ -807,6 +844,12 @@ class AgentChatController extends Notifier<AgentChatView> {
     _parked = true;
     _retryTimer?.cancel();
     unawaited(channel.detach(session.key).catchError((_) {}));
+  }
+
+  void _foreground() {
+    final refresh = _refreshOnResume;
+    _refreshOnResume = false;
+    if (!state.opening) unawaited(_reattach(refresh: refresh));
   }
 
   void _adopt(AgentAttachment attachment) {
@@ -933,10 +976,11 @@ class AgentChatController extends Notifier<AgentChatView> {
   /// Whether the conversation is attached again where it runs (or there is
   /// none to attach): after the socket dropped, or the app was away. It is
   /// not woken for this: where it no longer runs, it sleeps.
-  Future<bool> _reattach() => _attaching ??= _attachAgain().whenComplete(() => _attaching = null);
+  Future<bool> _reattach({bool refresh = false}) =>
+      _attaching ??= _attachAgain(refresh: refresh).whenComplete(() => _attaching = null);
 
-  Future<bool> _attachAgain() async {
-    if ((state.connected && !_parked) || _channel == null) return true;
+  Future<bool> _attachAgain({required bool refresh}) async {
+    if ((state.connected && !_parked && !refresh) || _channel == null) return true;
     _parked = false;
     final session = state.session;
     final shown = session == null ? state.saved : _conversationOf(session);

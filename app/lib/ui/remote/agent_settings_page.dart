@@ -31,6 +31,7 @@ import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agent_install_state.dart';
 import '../../state/agent_known_state.dart' show acpDshBackendId;
+import '../../state/agent_live_state.dart';
 import '../../state/agent_settings_state.dart';
 import '../../state/model_channels_state.dart';
 import '../../state/connection_state.dart';
@@ -374,6 +375,7 @@ class AgentSettingsPage extends ConsumerWidget {
               ),
               gap,
               _NewChatDefaults(backendId: _id, label: backend.label),
+              if (_id == 'codex') const _CodexExtendedContextSection(),
               AgentInventoryCard(backendId: _id),
               ListPageCard(
                 children: [
@@ -532,6 +534,84 @@ class _NewChatDefaults extends ConsumerWidget {
             ],
           ),
           FeatureNote(l10n.agentSettingsDefaultsHint(label)),
+        ],
+      ),
+    );
+  }
+}
+
+/// Host-level Codex extended context toggle (shown only when the Host reports
+/// [AgentHostSettings.codexExtendedContext] as non-null).
+class _CodexExtendedContextSection extends ConsumerStatefulWidget {
+  const _CodexExtendedContextSection();
+
+  @override
+  ConsumerState<_CodexExtendedContextSection> createState() => _CodexExtendedContextSectionState();
+}
+
+class _CodexExtendedContextSectionState extends ConsumerState<_CodexExtendedContextSection> {
+  var _saving = false;
+  bool? _optimistic;
+
+  Future<void> _toggle(bool value) async {
+    if (_saving) return;
+    Feel.tick();
+    setState(() {
+      _saving = true;
+      _optimistic = value;
+    });
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final l10n = context.l10n;
+    try {
+      final failure = await setAgentHostSettings(ref, codexExtendedContext: value);
+      if (!mounted) return;
+      if (failure == null) {
+        try {
+          await ref.read(agentHostSettingsProvider.future);
+        } catch (_) {
+          // Keep the control usable if the follow-up refresh fails.
+        }
+      } else if (mounted) {
+        messenger?.showSnackBar(
+          SnackBar(content: Text(failure.isEmpty ? l10n.commonSaveFailedRetry : l10n.agentLimitsFailed(failure))),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _optimistic = null;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final settings = ref.watch(agentHostSettingsProvider).value;
+    final value = _optimistic ?? settings?.codexExtendedContext;
+    if (value == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ListPageCard(
+            children: [
+              ListPageRow(
+                icon: AppIcons.modes,
+                title: l10n.agentCodexExtendedContextTitle,
+                chevron: false,
+                trailing: Switch.adaptive(
+                  key: const ValueKey('codex-extended-context'),
+                  value: value,
+                  onChanged: _saving ? null : (next) => unawaited(_toggle(next)),
+                ),
+              ),
+            ],
+          ),
+          FeatureNote(l10n.agentCodexExtendedContextHint),
         ],
       ),
     );

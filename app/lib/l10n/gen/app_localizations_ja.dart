@@ -2363,6 +2363,13 @@ class L10nJa extends L10n {
   String get agentUninstallUnmanaged => 'Pocket で管理されていることを確認できません。インストール元から削除してください。';
 
   @override
+  String get agentCodexExtendedContextTitle => '拡張コンテキスト';
+
+  @override
+  String get agentCodexExtendedContextHint =>
+      'このホストでは通常、GPT-6.3 に 400K、他の Codex モデルに 500K を要求します。オンにすると新規・再起動したセッションに 872K を要求します。実際の上限は CLI とサービスによって異なります。';
+
+  @override
   String get channelOfficial => '公式ログイン';
 
   @override
@@ -15118,6 +15125,12 @@ class L10nJa extends L10n {
 
   @override
   String get hiveMsgSessionReset => '元のセッションを復元できなかったため、新しいセッションで続行します';
+
+  @override
+  String get roomPrivateChat => '個別チャット';
+
+  @override
+  String get roomMemberChat => 'メンバー間の会話';
 
   @override
   String get hostDetailsConnectionType => '接続方式';

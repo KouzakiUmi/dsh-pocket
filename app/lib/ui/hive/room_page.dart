@@ -26,7 +26,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/hive_private_chat.dart';
 import '../../state/hive_state.dart';
+import '../../state/hive_timeline.dart';
 import '../chat/empty_actions.dart' show quietCardRim;
 import '../chat/render/markdown_body.dart';
 import '../common/empty_view.dart';
@@ -43,7 +45,7 @@ import 'hive_files.dart';
 import 'hive_front.dart';
 import 'hive_map.dart' show HiveTint;
 import 'hive_mode_badge.dart';
-import 'hive_page.dart' show HivePage, hiveClockProvider;
+import 'hive_page.dart' show HiveActiveClockMixin, HivePage, hiveClockProvider;
 import 'hive_panel.dart' show openHiveSession;
 import 'room_dock.dart';
 import 'room_live.dart' show roomSpan;
@@ -68,8 +70,7 @@ class RoomPage extends ConsumerStatefulWidget {
   ConsumerState<RoomPage> createState() => _RoomPageState();
 }
 
-class _RoomPageState extends ConsumerState<RoomPage> {
-  late final Timer _clock;
+class _RoomPageState extends ConsumerState<RoomPage> with WidgetsBindingObserver, HiveActiveClockMixin<RoomPage> {
   final _line = FocusNode();
   final _side = GlobalKey<RoomSideSheetState>();
   final _dial = GlobalKey();
@@ -85,14 +86,10 @@ class _RoomPageState extends ConsumerState<RoomPage> {
   bool _opened = false;
 
   @override
-  void initState() {
-    super.initState();
-    _clock = Timer.periodic(const Duration(seconds: 10), (_) => setState(() {}));
-  }
+  Duration get hiveClockPeriod => const Duration(seconds: 10);
 
   @override
   void dispose() {
-    _clock.cancel();
     _line.dispose();
     super.dispose();
   }
@@ -103,16 +100,18 @@ class _RoomPageState extends ConsumerState<RoomPage> {
         theme = Theme.of(context),
         model = ref.watch(hiveProvider),
         room = model.room(widget.room);
-    final now = ref.read(hiveClockProvider)(), side = AppPage.sideFor(MediaQuery.sizeOf(context).width);
+    syncHiveClock(wantClock: room != null);
     if (room == null) {
       return AppPage.list(
         title: '',
         children: [EmptyView(title: l10n.agentSettingsUnavailable)],
       );
     }
+    final now = ref.read(hiveClockProvider)(), side = AppPage.sideFor(MediaQuery.sizeOf(context).width);
 
     final view = room.view, watch = room.source.watch, limits = room.source.view.attachments;
-    final events = model.events.where((event) => event.room == room.id && hiveEventListed(event)).toList();
+    final privateEvents = ref.watch(hivePrivateChatProvider(room.id));
+    final events = roomTimeline(model, room, privateEvents).where(hiveEventListed).toList();
     // That somebody took a task says nothing more once it is done: the line that it is done says both.
     final finished = {
       for (final event in events)
@@ -315,7 +314,7 @@ class _RoomPageState extends ConsumerState<RoomPage> {
   /// Into [cell]'s own conversation, laid over this room: the room stays as it is to come back to.
   void _enter(HiveModel model, HiveRoom room, HiveCell cell) {
     if (cell.isYou || model.devices.length <= cell.device || cell.device < 0) return;
-    unawaited(openHiveSession(ref, Navigator.of(context), model, cell, from: room.view.title));
+    unawaited(openHiveSession(ref, Navigator.of(context), model, cell, from: room.view.title, roomId: room.id));
   }
 
   /// Who is in the room and what each is at. A tap goes to that one's conversation; the key at
@@ -509,7 +508,11 @@ class _RoomPageState extends ConsumerState<RoomPage> {
         itemCount: events.length,
         itemBuilder: (context, index) {
           final at = events.length - 1 - index, event = events[at], before = at == 0 ? null : events[at - 1];
+          final isSpecial = _isPrivateEvent(event) || _isMemberChatEvent(event);
+          final beforeSpecial = before != null && (_isPrivateEvent(before) || _isMemberChatEvent(before));
           final goesOn =
+              !isSpecial &&
+              !beforeSpecial &&
               before != null &&
               before.kind == HiveEventKind.say &&
               before.from == event.from &&
@@ -705,9 +708,12 @@ class _WordsState extends State<_Words> {
   Widget build(BuildContext context) {
     final l10n = context.l10n, theme = Theme.of(context), scheme = theme.colorScheme, tint = HiveTint.of(context);
     final event = widget.event, cell = widget.model.who(event.from), you = event.from == HiveCell.you;
+    final isPrivate = _isPrivateEvent(event), isMemberChat = _isMemberChatEvent(event);
     final faint = theme.textTheme.labelSmall?.copyWith(color: DshColors.of(context).textTertiary);
-    // To the person goes without saying.
-    final to = event.all || event.to.firstOrNull == HiveCell.you ? null : widget.model.who(event.to.firstOrNull);
+    // To the person goes without saying; private/member chats already name both sides above the bubble.
+    final to = !isPrivate && !isMemberChat && !event.all && event.to.firstOrNull != HiveCell.you
+        ? widget.model.who(event.to.firstOrNull)
+        : null;
     // Whom it is for leads the line, unless the words are more than a line of text.
     final plain = !_long && !event.text.trim().contains(_marked);
     // "@椴树" on a tint: a mark and a name alone would read as who says it, as the line over a bubble does.
@@ -831,6 +837,88 @@ class _WordsState extends State<_Words> {
               HiveSaidFiles(room: widget.room.id, files: files, watch: widget.room.source.watch),
             ],
           );
+    if (isPrivate || isMemberChat) {
+      final typeLabel = isPrivate ? l10n.roomPrivateChat : l10n.roomMemberChat;
+      final accent = isPrivate ? scheme.primary : tint.honey;
+      final fromName = _timelinePartyName(l10n, widget.model, event.from);
+      final toNames = [
+        for (final id in event.to)
+          if (id.isNotEmpty) _timelinePartyName(l10n, widget.model, id),
+      ];
+      final pair = toNames.isEmpty ? fromName : '$fromName → ${toNames.join('、')}';
+      final tapCell = you ? widget.model.who(event.to.firstOrNull) : cell;
+      final markCell = you ? tapCell : cell;
+      final tag = DecoratedBox(
+        decoration: ShapeDecoration(
+          color: accent.withValues(alpha: tint.dark ? 0.2 : 0.12),
+          shape: const RoundedSuperellipseBorder(borderRadius: BorderRadius.all(Radius.circular(6))),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          child: Text(
+            typeLabel,
+            style: theme.textTheme.labelSmall?.copyWith(color: accent, fontWeight: FontWeight.w600),
+          ),
+        ),
+      );
+      final headerRow = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          tag,
+          const SizedBox(width: 6),
+          if (markCell != null) ...[
+            HiveMark.of(markCell, size: 18),
+            const SizedBox(width: 5),
+          ],
+          Flexible(
+            child: Text.rich(
+              TextSpan(
+                text: pair,
+                style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),
+                children: [
+                  TextSpan(
+                    text: '  ${_formatClockHhMm(event.time)}',
+                    style: faint == null ? null : AppType.tabular(faint),
+                  ),
+                ],
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      );
+      final header = Padding(
+        padding: const EdgeInsets.only(bottom: 5),
+        child: tapCell != null && !tapCell.isYou && widget.onOpen != null
+            ? Pressable(
+                onTap: () => widget.onOpen!(tapCell),
+                semanticLabel: l10n.hiveOpenChatOf(tapCell.name),
+                child: headerRow,
+              )
+            : headerRow,
+      );
+      if (you) {
+        return Align(
+          alignment: Alignment.centerRight,
+          child: Padding(
+            padding: const EdgeInsets.only(left: 40),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [header, said],
+            ),
+          ),
+        );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          header,
+          Padding(padding: const EdgeInsets.only(right: 16), child: said),
+        ],
+      );
+    }
     if (you) {
       return Align(
         alignment: Alignment.centerRight,
@@ -944,4 +1032,21 @@ class _QuestionState extends State<_Question> {
       ),
     );
   }
+}
+
+bool _isPrivateEvent(HiveEvent event) => event.id.startsWith('private:');
+
+bool _isMemberChatEvent(HiveEvent event) => !_isPrivateEvent(event) && event.room == null;
+
+String _timelinePartyName(L10n l10n, HiveModel model, String id) {
+  final cell = model.who(id);
+  if (id == HiveCell.you) return cell?.name ?? l10n.hiveYou;
+  return cell?.name ?? id;
+}
+
+String _formatClockHhMm(int ms) {
+  final local = DateTime.fromMillisecondsSinceEpoch(ms).toLocal();
+  final hh = local.hour.toString().padLeft(2, '0');
+  final mm = local.minute.toString().padLeft(2, '0');
+  return '$hh:$mm';
 }

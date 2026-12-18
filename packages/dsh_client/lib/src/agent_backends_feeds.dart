@@ -88,6 +88,9 @@ class _SessionFeed {
 
   /// Completes once everything up to the Host's answer is here.
   Future<void> follow() {
+    // A second attach must wait for a new Host watermark, even when the
+    // socket stayed up during sleep. Keep the copy and request only its tail.
+    if (_ready?.isCompleted ?? false) leave();
     _sub ??= _node.subscribe(
       feed,
       _take,

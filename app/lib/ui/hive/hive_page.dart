@@ -45,6 +45,88 @@ final hiveClockProvider = Provider<int Function()>(
       () => DateTime.now().millisecondsSinceEpoch,
 );
 
+/// Pauses a hive page's periodic clock while offstage, covered by an opaque route,
+/// or in the background, and catches up on return.
+mixin HiveActiveClockMixin<T extends ConsumerStatefulWidget> on ConsumerState<T>, WidgetsBindingObserver {
+  Timer? _clock;
+  bool _tickerEnabled = true;
+  bool _behind = false;
+  bool _wantClock = false;
+
+  /// How often the clock refreshes relative timestamps while visible.
+  Duration get hiveClockPeriod;
+
+  /// Whether the page is both visible in the widget tree and in the foreground.
+  bool get hivePageActive => _tickerEnabled && !_behind;
+
+  /// Whether returning from background should trigger an immediate rebuild.
+  bool get hiveResumeNeedsRefresh => _wantClock;
+
+  /// Called when [hivePageActive] changes.
+  @protected
+  void onHiveActiveChanged(bool active) {}
+
+  /// Updates whether the periodic clock is needed and starts or stops it.
+  void syncHiveClock({required bool wantClock}) {
+    _wantClock = wantClock;
+    _syncHiveClockTimer();
+  }
+
+  void _syncHiveClockTimer() {
+    if (hivePageActive && _wantClock) {
+      _clock ??= Timer.periodic(hiveClockPeriod, (_) {
+        if (mounted && hivePageActive && _wantClock) setState(() {});
+      });
+    } else {
+      _clock?.cancel();
+      _clock = null;
+    }
+  }
+
+  static bool _isBehind(AppLifecycleState? state) => switch (state) {
+    AppLifecycleState.paused || AppLifecycleState.hidden || AppLifecycleState.detached => true,
+    _ => false,
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _behind = _isBehind(WidgetsBinding.instance.lifecycleState);
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final tickerEnabled = TickerMode.valuesOf(context).enabled;
+    if (_tickerEnabled == tickerEnabled) return;
+    final wasActive = hivePageActive;
+    _tickerEnabled = tickerEnabled;
+    _syncHiveClockTimer();
+    if (wasActive != hivePageActive) onHiveActiveChanged(hivePageActive);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final behind = _isBehind(state);
+    if (_behind == behind) return;
+    final wasActive = hivePageActive;
+    final refresh = hiveResumeNeedsRefresh;
+    _behind = behind;
+    _syncHiveClockTimer();
+    if (wasActive != hivePageActive) onHiveActiveChanged(hivePageActive);
+    if (hivePageActive && !wasActive && refresh && mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _clock?.cancel();
+    _clock = null;
+    super.dispose();
+  }
+}
+
 class HivePage extends ConsumerStatefulWidget {
   const HivePage({super.key});
 
@@ -57,32 +139,59 @@ class HivePage extends ConsumerStatefulWidget {
   ConsumerState<HivePage> createState() => _HivePageState();
 }
 
-class _HivePageState extends ConsumerState<HivePage> {
+class _HivePageState extends ConsumerState<HivePage> with WidgetsBindingObserver, HiveActiveClockMixin<HivePage> {
   static const _span = 3600 * 1000;
+  static const _playBeat = Duration(milliseconds: 100);
 
   /// The moment shown while the past is played; null: now.
   int? _head;
   bool _held = false;
   Timer? _play;
-  late final Timer _clock;
   String? _picked;
   int? _device;
 
   int get _now => ref.read(hiveClockProvider)();
 
   @override
-  void initState() {
-    super.initState();
-    // 「刚刚」 does not stay so.
-    _clock = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (_head == null) setState(() {});
-    });
+  Duration get hiveClockPeriod => const Duration(seconds: 5);
+
+  @override
+  bool get hiveResumeNeedsRefresh => super.hiveResumeNeedsRefresh || _head != null;
+
+  @override
+  void onHiveActiveChanged(bool active) {
+    // After a long absence the paused point may have left the one-hour
+    // timeline. Avoid replaying hours of obsolete state at 10 builds/sec.
+    final head = _head;
+    if (active && head != null && _now - head > _span) _head = null;
+    _syncPlay();
+  }
+
+  void _syncPlay() {
+    if (hivePageActive && _head != null && !_held) {
+      _play ??= Timer.periodic(_playBeat, (_) => _stepPlay());
+    } else {
+      _play?.cancel();
+      _play = null;
+    }
+  }
+
+  void _stepPlay() {
+    if (!mounted || !hivePageActive || _held || _head == null) return;
+    final now = _now;
+    final next = _head! + _playBeat.inMilliseconds * 100;
+    if (next >= now) {
+      setState(() => _head = null);
+      _syncPlay();
+    } else {
+      setState(() => _head = next);
+    }
   }
 
   @override
   void dispose() {
     _play?.cancel();
-    _clock.cancel();
+    _play = null;
     super.dispose();
   }
 
@@ -90,25 +199,20 @@ class _HivePageState extends ConsumerState<HivePage> {
     _held = true;
     final now = _now;
     setState(() => _head = part > 0.985 ? null : now - ((1 - part) * _span).round());
+    _syncPlay();
   }
 
   /// Let go: from there it plays on, a hundred times as fast, up to now.
   void _release() {
     _held = false;
     _play?.cancel();
-    if (_head == null) return;
-    const beat = Duration(milliseconds: 100);
-    _play = Timer.periodic(beat, (timer) {
-      if (_held) return;
-      final next = _head! + beat.inMilliseconds * 100;
-      if (next >= _now) timer.cancel();
-      setState(() => _head = next >= _now ? null : next);
-    });
+    _play = null;
+    _syncPlay();
   }
 
   void _live() {
-    _play?.cancel();
     setState(() => _head = null);
+    _syncPlay();
   }
 
   void _open(String room) => unawaited(Navigator.of(context).push(RoomPage.route(room)));
@@ -149,6 +253,12 @@ class _HivePageState extends ConsumerState<HivePage> {
   Widget build(BuildContext context) {
     final l10n = context.l10n, theme = Theme.of(context), now = _now, head = _head;
     final live = ref.watch(hiveProvider), model = head == null ? live : HiveModel.of(live.devices, until: head);
+    final needsClock =
+        live.events.isNotEmpty ||
+        live.rooms.isNotEmpty ||
+        live.cells.values.any((cell) => cell.busy || cell.waiting || cell.still != null);
+    // 「刚刚」 does not stay so while visible and live.
+    syncHiveClock(wantClock: head == null && needsClock);
     final height = (MediaQuery.sizeOf(context).height * 0.38).clamp(270.0, 360.0);
     // That a task was taken says nothing more once it is done.
     final finished = {
@@ -266,7 +376,7 @@ class _HivePageState extends ConsumerState<HivePage> {
                             key: ValueKey(room.id),
                             room: room,
                             model: model,
-                            now: _now,
+                            now: now,
                             onTap: () => _open(room.id),
                           ),
                         );

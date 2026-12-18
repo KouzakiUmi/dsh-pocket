@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/attachments.dart' show splitUploadedFiles;
-import '../../state/chat_state.dart' show CommandNotice, PendingPrompt, SendMode;
+import '../../state/chat_state.dart' show ChatState, CommandNotice, PendingPrompt, SendMode;
 import '../../state/settings_state.dart';
 import '../common/bleed.dart';
 import '../features/feature_format.dart' show formatWhen;
@@ -14,6 +14,7 @@ import 'agent/agent_cards.dart';
 import 'agent/agent_images.dart';
 import 'chat_list.dart' show ChatRowList, StatusBarTop, replyStampOf;
 import 'chat_rows.dart';
+import 'chat_rows_cache.dart';
 import 'widgets/approval_card.dart';
 import 'widgets/assistant_message.dart';
 import 'widgets/attachments.dart' show HeldPicture, SentAttachments;
@@ -115,21 +116,13 @@ class AgentChatList extends ConsumerStatefulWidget {
 }
 
 class _AgentChatListState extends ConsumerState<AgentChatList> {
-  /// The rows, and what they were made of: the same list goes to the list
-  /// while that is unchanged (an agent's status, usage or title moving on),
-  /// so it is not taken for new content.
-  List<ChatRow> _rows = const [];
-  ({
-    List<ChatItem> items,
-    List<ApprovalRequest> approvals,
-    List<UserQuestionRequest> questions,
-    PendingPrompt? pending,
-    bool running,
-    bool fold,
-    List<CommandNotice> commands,
-    List<TurnTrace> turns,
-  })?
-  _made;
+  var _cache = ChatRowsCache();
+  List<CommandNotice> _lastCommands = const [];
+  List<TurnTrace> _lastTurns = const [];
+
+  // The parent supplies a new closure on each build. Cached rows should still
+  // call the current one without invalidating every draft update.
+  void _secondLook() => widget.onSecondLook?.call();
 
   Future<void> _noRespond(ApprovalRequest _, ApprovalDecision _) async {}
 
@@ -142,6 +135,24 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
   void dispose() {
     _stamp.dispose();
     super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(AgentChatList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.transcript != widget.transcript ||
+        oldWidget.readOnly != widget.readOnly ||
+        oldWidget.onRespond != widget.onRespond ||
+        oldWidget.onAllowAlways != widget.onAllowAlways ||
+        oldWidget.onAllowForSession != widget.onAllowForSession ||
+        oldWidget.onAnswer != widget.onAnswer ||
+        oldWidget.onDismissQuestion != widget.onDismissQuestion ||
+        oldWidget.onOpenSubagent != widget.onOpenSubagent ||
+        oldWidget.onQuote != widget.onQuote ||
+        oldWidget.onOpenTurn != widget.onOpenTurn ||
+        (oldWidget.onSecondLook == null) != (widget.onSecondLook == null)) {
+      _cache = ChatRowsCache();
+    }
   }
 
   List<CommandNotice> _commands() {
@@ -209,43 +220,28 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
       identical(a, b) ||
       (a.turn == b.turn &&
           a.startSeq == b.startSeq &&
+          a.start == b.start &&
           a.endSeq == b.endSeq &&
           a.end == b.end &&
           identical(a.endReason, b.endReason) &&
           _same(a.spans, b.spans));
 
   List<ChatRow> _rowsFor({required bool fold, required bool fluid}) {
-    final made = (
-      items: _shown(widget.items, fluid: fluid),
-      approvals: widget.approvals,
-      questions: widget.readOnly ? const <UserQuestionRequest>[] : widget.questions,
-      pending: widget.pending,
-      running: widget.running,
-      fold: fold,
-      commands: _commands(),
-      turns: widget.turns,
-    );
-    final last = _made;
-    if (last != null &&
-        _same(last.items, made.items) &&
-        _same(last.approvals, made.approvals) &&
-        _same(last.questions, made.questions) &&
-        identical(last.pending, made.pending) &&
-        last.running == made.running &&
-        last.fold == made.fold &&
-        _same(last.commands, made.commands, _sameCommand) &&
-        _same(last.turns, made.turns, _sameTurn)) {
-      return _rows;
-    }
-    _made = made;
-    return _rows = deriveRows(
-      items: made.items,
-      approvals: made.approvals,
-      questions: made.questions,
-      pending: [?made.pending],
-      running: made.running,
-      commands: made.commands,
-      turns: made.turns,
+    // AgentTranscript rematerializes commands and turns even for a text
+    // delta. Keep equivalent objects so the shared cache can reuse its index.
+    final commands = _commands();
+    if (!_same(_lastCommands, commands, _sameCommand)) _lastCommands = commands;
+    if (!_same(_lastTurns, widget.turns, _sameTurn)) _lastTurns = widget.turns;
+    return _cache.update(
+      ChatState(
+        items: _shown(widget.items, fluid: fluid),
+        approvals: widget.approvals,
+        questions: widget.readOnly ? const [] : widget.questions,
+        pending: [?widget.pending],
+        running: widget.running,
+        commands: _lastCommands,
+        turns: _lastTurns,
+      ),
       foldTurns: fold,
     );
   }
@@ -259,11 +255,12 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
     if (!widget.scrollable) {
       return Padding(
         padding: EdgeInsets.only(top: widget.topPadding, bottom: widget.bottomPadding),
-        child: ChatRowList(rows: rows, buildRow: _row, turns: widget.turns, scrollable: false),
+        child: ChatRowList(rows: rows, rowIndex: _cache.index, buildRow: _row, turns: widget.turns, scrollable: false),
       );
     }
     return ChatRowList(
       rows: rows,
+      rowIndex: _cache.index,
       buildRow: _row,
       turns: widget.turns,
       waiting: widget.readOnly ? 0 : widget.approvals.length + widget.questions.length,
@@ -321,9 +318,12 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
       showActions: showActions,
       onQuote: widget.readOnly ? null : widget.onQuote,
       onSecondLook:
-          widget.readOnly || widget.running || !identical(widget.items.whereType<AssistantChatItem>().lastOrNull, item)
+          widget.readOnly ||
+              widget.running ||
+              widget.onSecondLook == null ||
+              !identical(widget.items.whereType<AssistantChatItem>().lastOrNull, item)
           ? null
-          : widget.onSecondLook,
+          : _secondLook,
       footnote: footnote == null ? null : TurnFootnote(trace: footnote, onTap: widget.onOpenTurn),
       onTap: stamp == null ? null : () => _toggleStamp(item.key),
       stamp: stamp == null ? null : MessageStampLine(id: item.key, open: _stamp, label: stamp),

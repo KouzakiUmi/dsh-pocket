@@ -180,5 +180,7 @@
   "hiveMsgTaskYours": "진행 중",
   "hiveMsgTaskDoneBy": "{who} 완료",
   "hiveMsgTaskDoingBy": "{who} 진행 중",
-  "hiveMsgSessionReset": "기존 세션을 복구하지 못해 새 세션에서 이어가요"
+  "hiveMsgSessionReset": "기존 세션을 복구하지 못해 새 세션에서 이어가요",
+  "roomPrivateChat": "개인 대화",
+  "roomMemberChat": "멤버 간 대화"
 }

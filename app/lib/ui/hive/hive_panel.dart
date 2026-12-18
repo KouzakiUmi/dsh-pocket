@@ -12,6 +12,7 @@ import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agents_state.dart' show selectConversation;
 import '../../state/hive_state.dart';
+import '../../state/hive_private_chat.dart';
 import '../../state/hosts_state.dart';
 import '../../state/sessions_state.dart';
 import '../../state/settings_state.dart';
@@ -37,7 +38,9 @@ Future<void> openHiveSession(
   HiveModel model,
   HiveCell cell, {
   required String from,
+  String? roomId,
 }) async {
+  final session = cell.session, host = model.devices[cell.device];
   void show() {
     if (!navigator.mounted) return;
     if (isDesktop) {
@@ -45,11 +48,14 @@ Future<void> openHiveSession(
       // 对话 is another part of a computer's window.
       ref.read(desktopSectionProvider.notifier).show(DesktopSection.chat);
     } else {
-      unawaited(navigator.push(hiveConversationRoute(from)));
+      final dismissed = navigator.push(hiveConversationRoute(from));
+      final room = model.room(roomId ?? cell.room);
+      if (room != null && room.cells.containsValue(cell.id)) {
+        ref.read(hivePrivateChatProvider(room.id).notifier).follow(cell, host.host, dismissed);
+      }
     }
   }
 
-  final session = cell.session, host = model.devices[cell.device];
   if (!host.direct) return;
   if (ref.read(activeHostProvider) != host.host) ref.read(activeHostProvider.notifier).select(host.host);
   final choice = ref.read(agentBackendChoiceProvider.notifier);

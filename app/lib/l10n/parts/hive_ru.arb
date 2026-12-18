@@ -180,5 +180,7 @@
   "hiveMsgTaskYours": "ваша",
   "hiveMsgTaskDoneBy": "выполнено: {who}",
   "hiveMsgTaskDoingBy": "в работе: {who}",
-  "hiveMsgSessionReset": "Для этой комнаты начата новая сессия"
+  "hiveMsgSessionReset": "Для этой комнаты начата новая сессия",
+  "roomPrivateChat": "Личный чат",
+  "roomMemberChat": "Диалог участников"
 }

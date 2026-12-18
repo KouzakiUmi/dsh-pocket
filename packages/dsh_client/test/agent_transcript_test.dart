@@ -100,6 +100,67 @@ void main() {
     expect(reply.key, draft.key);
   });
 
+  test('steers precede their reserved replies during streaming and history replay', () {
+    Event start(String id) => {'type': 'assistant.attempt.start', 'attemptId': id, 'turn': 1};
+    Event answer(String id, int seq) => {
+      'type': 'assistant.message',
+      'attemptId': id,
+      'seq': seq,
+      'canonical': true,
+      'blocks': [
+        {'type': 'text', 'text': 'reply $id'},
+      ],
+    };
+    final first = [turnStart(), start('a'), user(1, 'first'), answer('a', 2)];
+    final second = [
+      call(3, 't', 'Bash', {'command': 'pwd'}),
+      result(4, 't'),
+      start('b'),
+    ];
+    final steer = user(5, 'second', id: 'c2');
+    final transcript = AgentTranscript()..reset([...first, ...second]);
+    final key = transcript.items.last.key;
+    transcript.apply([
+      {
+        'type': 'assistant.delta',
+        'attemptId': 'b',
+        'delta': {'kind': 'reasoning', 'text': 'thinking'},
+      },
+      steer,
+      steer,
+    ]);
+    expect(transcript.items.last.key, key);
+    expect((transcript.items.last as AssistantChatItem).reasoning, 'thinking');
+    final end = [answer('b', 6), turnEnd('completed')];
+    transcript.apply(end);
+    for (final view in [transcript, AgentTranscript()..reset([...first, ...second, steer, ...end])]) {
+      expect(view.items, [
+        isA<UserChatItem>().having((row) => row.text, 'first prompt', 'first'),
+        isA<AssistantChatItem>().having((row) => row.text, 'first reply', 'reply a'),
+        isA<ToolChatItem>(),
+        isA<UserChatItem>().having((row) => row.text, 'steer', 'second'),
+        isA<AssistantChatItem>().having((row) => row.key, 'draft key', key),
+      ]);
+      expect((view.items.first as UserChatItem).seq, lessThan(view.turns.single.startSeq));
+      expect((view.items.last as AssistantChatItem).text, 'reply b');
+    }
+  });
+
+  test('steering after visible assistant text does not move the text', () {
+    final transcript = AgentTranscript()
+      ..reset([
+        turnStart(),
+        {
+          'type': 'assistant.delta',
+          'attemptId': 'a',
+          'delta': {'kind': 'text', 'text': 'already shown'},
+        },
+        user(2, 'steer'),
+      ]);
+    expect((transcript.items.first as AssistantChatItem).text, 'already shown');
+    expect((transcript.items.last as UserChatItem).text, 'steer');
+  });
+
   test('a reply that names no model carries the session\'s at the time', () {
     Map<String, Object?> reply(int seq, [String? model]) => {
       'type': 'assistant.message',
@@ -512,6 +573,29 @@ void main() {
     expect(transcript.outputs.single.text, 'diff --git');
     final task = transcript.tasks.single;
     expect((task.live, task.output), (true, 'listening'));
+  });
+
+  test('newer stable Codex hides only the validation list warning on replay and live delivery', () {
+    final drift = {'type': 'notice', 'key': 'codex-drift', 'level': 'warning', 'text': 'version'};
+    final transcript = AgentTranscript()
+      ..reset([
+        {'type': 'session.ready', 'backendVersion': '0.179.0'},
+        drift,
+      ]);
+    expect(transcript.items, isEmpty);
+    transcript.apply([
+      drift,
+      {...drift, 'key': 'codex-bwrap', 'text': 'sandbox'},
+      {...drift, 'level': 'error', 'text': 'failed'},
+    ]);
+    expect(transcript.items.whereType<NoticeChatItem>().map((row) => row.text), ['sandbox', 'failed']);
+    for (final version in ['0.176.0', '0.179.0-alpha.1', 'unknown']) {
+      transcript.reset([
+        {'type': 'session.ready', 'backendVersion': version},
+        drift,
+      ]);
+      expect(only<NoticeChatItem>(transcript).text, 'version');
+    }
   });
 
   test('a cancelled turn closes the draft and leaves one notice; keyed notices replace', () {

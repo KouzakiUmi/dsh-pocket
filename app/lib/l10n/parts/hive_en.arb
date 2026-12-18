@@ -218,5 +218,7 @@
   "@hiveMsgTaskDoneBy": {"placeholders": {"who": {"type": "String"}}},
   "hiveMsgTaskDoingBy": "{who} working",
   "@hiveMsgTaskDoingBy": {"placeholders": {"who": {"type": "String"}}},
-  "hiveMsgSessionReset": "New session started for this room"
+  "hiveMsgSessionReset": "New session started for this room",
+  "roomPrivateChat": "Private chat",
+  "roomMemberChat": "Member chat"
 }

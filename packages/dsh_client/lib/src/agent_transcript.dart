@@ -372,8 +372,14 @@ class AgentTranscript {
 
   _Turn? _turnOf(JsonMap event) => _turns[asInt(event['turn']) ?? _openTurn ?? -1];
 
-  void _put(String key, ChatItem item) {
-    if (!_items.containsKey(key)) _order.add(key);
+  void _put(String key, ChatItem item, {bool beforeLast = false}) {
+    if (!_items.containsKey(key)) {
+      if (beforeLast) {
+        _order.insert(_order.length - 1, key);
+      } else {
+        _order.add(key);
+      }
+    }
     _items[key] = item;
   }
 
@@ -619,6 +625,9 @@ class AgentTranscript {
           case 'error':
             _notice('error', text, key: key);
           case 'warning':
+            // The backend reports its validation list separately from
+            // actual incompatibilities. Keep that detail in diagnostics.
+            if (key == 'codex-drift' && _newerCodexRelease(backendVersion)) return;
             _notice('warning', text, key: key);
           case 'info':
             _notice('info', text, key: key);
@@ -626,6 +635,12 @@ class AgentTranscript {
             if (text.isNotEmpty) _toasts.add(AgentToast(++_toastId, text));
         }
     }
+  }
+
+  static bool _newerCodexRelease(String? version) {
+    // dsh-TUI's bundled Codex adapter validates the 0.177 line.
+    final match = RegExp(r'^0\.(\d+)\.\d+$').firstMatch(version ?? '');
+    return match != null && (int.tryParse(match[1]!) ?? 0) > 177;
   }
 
   // ── turns ─────────────────────────────────────────────────────────────────
@@ -689,6 +704,10 @@ class AgentTranscript {
     final images = [for (final image in asListOrEmpty(event['images'])) ?AgentImage.fromJson(image)];
     if (images.isNotEmpty) _images['u$seq'] = images;
     final sender = asString(event['sender']);
+    // Codex can start an attempt (including reasoning) before echoing a
+    // steer. Keep the draft key, but place the prompt before its first words.
+    // Do not reorder a reply whose text was already visible, or a replayed ID.
+    final tail = _items[_order.lastOrNull];
     _put(
       'u:$id',
       UserChatItem(
@@ -700,6 +719,7 @@ class AgentTranscript {
         requestId: id,
         sourceKind: source,
       ),
+      beforeLast: tail is AssistantChatItem && tail.streaming && tail.text.trim().isEmpty,
     );
   }
 
@@ -709,7 +729,6 @@ class AgentTranscript {
     final key = 'a:$attempt';
     _attemptRow[attempt] = key;
     _put(key, AssistantChatItem(id: 'd$attempt', rowKey: key, text: '', reasoning: '', streaming: true));
-    _open?.hasContent = true;
     return key;
   }
 
@@ -725,6 +744,7 @@ class AgentTranscript {
     final item = _items[key]! as AssistantChatItem;
     if (!item.streaming) return;
     final text = asString(delta['text']) ?? '';
+    if (kind == 'text' && text.isNotEmpty) _open?.hasContent = true;
     _put(
       key,
       _assistant(
@@ -738,6 +758,7 @@ class AgentTranscript {
   void _assistantMessage(JsonMap event) {
     final attempt = asString(event['attemptId']) ?? '';
     final key = _draft(attempt);
+    _open?.hasContent = true;
     final blocks = asListOrEmpty(event['blocks']).map(asMapOrEmpty);
     String join(String type) => blocks.where((b) => b['type'] == type).map((b) => asString(b['text']) ?? '').join();
     final seq = _at(event['seq']);

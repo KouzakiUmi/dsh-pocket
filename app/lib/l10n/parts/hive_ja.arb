@@ -180,5 +180,7 @@
   "hiveMsgTaskYours": "担当中",
   "hiveMsgTaskDoneBy": "{who} が完了",
   "hiveMsgTaskDoingBy": "{who} が進行中",
-  "hiveMsgSessionReset": "元のセッションを復元できなかったため、新しいセッションで続行します"
+  "hiveMsgSessionReset": "元のセッションを復元できなかったため、新しいセッションで続行します",
+  "roomPrivateChat": "個別チャット",
+  "roomMemberChat": "メンバー間の会話"
 }

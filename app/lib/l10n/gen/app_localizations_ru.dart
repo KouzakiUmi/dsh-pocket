@@ -2534,6 +2534,13 @@ class L10nRu extends L10n {
       'Pocket не может подтвердить, что управляет программой. Удалите её там, где она была установлена.';
 
   @override
+  String get agentCodexExtendedContextTitle => 'Расширенный контекст';
+
+  @override
+  String get agentCodexExtendedContextHint =>
+      'По умолчанию хост запрашивает 400K для GPT-6.3 и 500K для других моделей Codex. Включите для запроса 872K в новых и перезапущенных сеансах. Доступный объём зависит от CLI и сервиса.';
+
+  @override
   String get channelOfficial => 'Официальный вход';
 
   @override
@@ -16481,6 +16488,12 @@ class L10nRu extends L10n {
 
   @override
   String get hiveMsgSessionReset => 'Для этой комнаты начата новая сессия';
+
+  @override
+  String get roomPrivateChat => 'Личный чат';
+
+  @override
+  String get roomMemberChat => 'Диалог участников';
 
   @override
   String get hostDetailsConnectionType => 'Тип подключения';

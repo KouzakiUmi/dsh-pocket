@@ -2480,6 +2480,13 @@ class L10nEs extends L10n {
       'Pocket no puede verificar que gestione el programa. Desinstálalo donde lo instalaste.';
 
   @override
+  String get agentCodexExtendedContextTitle => 'Contexto ampliado';
+
+  @override
+  String get agentCodexExtendedContextHint =>
+      'Este host solicita 400K para GPT-6.3 y 500K para otros modelos de Codex. Activa esta opción para solicitar 872K en sesiones nuevas o reiniciadas. El límite depende de la CLI y del servicio.';
+
+  @override
   String get channelOfficial => 'Acceso oficial';
 
   @override
@@ -15993,6 +16000,12 @@ class L10nEs extends L10n {
 
   @override
   String get hiveMsgSessionReset => 'Se inició una nueva sesión para esta sala';
+
+  @override
+  String get roomPrivateChat => 'Chat privado';
+
+  @override
+  String get roomMemberChat => 'Entre miembros';
 
   @override
   String get hostDetailsConnectionType => 'Tipo de conexión';

@@ -155,6 +155,7 @@ export class AgentHub {
   #tokens;
   #custom;
   #settings;
+  #codexExtendedContext = false;
   #sessionModes;
   #detected = new Map();
   #detecting = new Set();
@@ -227,7 +228,7 @@ export class AgentHub {
     this.#appVersion = appVersion;
     this.#maxLive = maxLive ?? (this.#phone ? 2 : 4);
     this.#idleMs = idleMs ?? (this.#phone ? 10 : 30) * 60_000;
-    this.#settings = new SessionSettings(dataRoot, { idleMinutes: this.#idleMs / 60_000, maxLive: this.#maxLive });
+    this.#settings = new SessionSettings(dataRoot, { idleMinutes: this.#idleMs / 60_000, maxLive: this.#maxLive, codexExtendedContext: false });
     this.#sessionModes = new SessionModes(dataRoot);
     this.#load = load ?? (() => import(VENDOR.href));
     this.#gatewayFactory = gatewayFactory ?? (() => import('./gateway.js'));
@@ -359,6 +360,7 @@ export class AgentHub {
     return {
       cwd,
       mcpServers,
+      codexExtendedContext: hub.#codexExtendedContext,
       // proot has neither bubblewrap nor Landlock.
       ...(this.#phone ? { sandboxAvailable: false } : {}),
       dataDir: this.#dataDir(backendId),
@@ -1139,6 +1141,7 @@ export class AgentHub {
     const settings = await this.#settings.update(update);
     this.#idleMs = settings.idleMinutes * 60_000;
     this.#maxLive = settings.maxLive;
+    this.#codexExtendedContext = settings.codexExtendedContext === true;
     if (this.#idleMs === 0) this.#reap();
     return { ...settings, phone: this.#phone };
   }

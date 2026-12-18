@@ -2363,6 +2363,13 @@ class L10nZh extends L10n {
   String get agentUninstallUnmanaged => 'Pocket 无法确认此程序由它管理，请在安装处卸载。';
 
   @override
+  String get agentCodexExtendedContextTitle => '扩展上下文';
+
+  @override
+  String get agentCodexExtendedContextHint =>
+      '这台主机默认请求 GPT-6.3 400K、其他 Codex 模型 500K。开启后统一请求 872K。新开或重新启动会话生效，实际容量由 CLI 和服务端决定。';
+
+  @override
   String get channelOfficial => '官方登录';
 
   @override
@@ -15086,6 +15093,12 @@ class L10nZh extends L10n {
 
   @override
   String get hiveMsgSessionReset => '原会话未恢复，已在新会话继续';
+
+  @override
+  String get roomPrivateChat => '私聊';
+
+  @override
+  String get roomMemberChat => '成员对话';
 
   @override
   String get hostDetailsConnectionType => '连接方式';

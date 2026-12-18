@@ -2363,6 +2363,13 @@ class L10nKo extends L10n {
   String get agentUninstallUnmanaged => 'Pocket에서 관리하는 프로그램인지 확인할 수 없습니다. 설치한 곳에서 제거하세요.';
 
   @override
+  String get agentCodexExtendedContextTitle => '확장 컨텍스트';
+
+  @override
+  String get agentCodexExtendedContextHint =>
+      '이 호스트는 기본적으로 GPT-6.3에 400K, 다른 Codex 모델에 500K를 요청합니다. 켜면 새 세션이나 다시 시작한 세션에 872K를 요청합니다. 실제 한도는 CLI와 서비스에 따라 달라집니다.';
+
+  @override
   String get channelOfficial => '공식 로그인';
 
   @override
@@ -15146,6 +15153,12 @@ class L10nKo extends L10n {
 
   @override
   String get hiveMsgSessionReset => '기존 세션을 복구하지 못해 새 세션에서 이어가요';
+
+  @override
+  String get roomPrivateChat => '개인 대화';
+
+  @override
+  String get roomMemberChat => '멤버 간 대화';
 
   @override
   String get hostDetailsConnectionType => '연결 방식';

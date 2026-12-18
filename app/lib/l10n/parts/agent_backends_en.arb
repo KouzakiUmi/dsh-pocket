@@ -235,5 +235,7 @@
   "agentUninstallDone": "Agent uninstalled",
   "agentUninstallBusy": "Close this agent’s sessions or wait for sign-in or installation to finish.",
   "agentUninstallFailed": "Could not uninstall the agent. Refresh and try again.",
-  "agentUninstallUnmanaged": "Pocket cannot verify that it manages this program. Uninstall it where it was installed."
+  "agentUninstallUnmanaged": "Pocket cannot verify that it manages this program. Uninstall it where it was installed.",
+  "agentCodexExtendedContextTitle": "Extended context",
+  "agentCodexExtendedContextHint": "This host requests 400K for GPT-6.3 and 500K for other Codex models by default. Turn on to request 872K for new or restarted sessions. Actual capacity depends on the CLI and service."
 }

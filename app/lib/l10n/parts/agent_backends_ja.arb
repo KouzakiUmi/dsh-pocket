@@ -128,5 +128,7 @@
   "agentUninstallDone": "エージェントをアンインストールしました",
   "agentUninstallBusy": "セッションを閉じるか、ログインやインストールが完了するまで待ってください。",
   "agentUninstallFailed": "アンインストールできませんでした。更新して再試行してください。",
-  "agentUninstallUnmanaged": "Pocket で管理されていることを確認できません。インストール元から削除してください。"
+  "agentUninstallUnmanaged": "Pocket で管理されていることを確認できません。インストール元から削除してください。",
+  "agentCodexExtendedContextTitle": "拡張コンテキスト",
+  "agentCodexExtendedContextHint": "このホストでは通常、GPT-6.3 に 400K、他の Codex モデルに 500K を要求します。オンにすると新規・再起動したセッションに 872K を要求します。実際の上限は CLI とサービスによって異なります。"
 }

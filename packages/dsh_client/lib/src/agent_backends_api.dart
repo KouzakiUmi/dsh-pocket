@@ -238,7 +238,12 @@ class AgentBackendsSnapshot {
 /// How long the Host keeps an idle session nobody watches before ending it
 /// (0: at once), and how many may be live together.
 class AgentHostSettings {
-  const AgentHostSettings({required this.idleMinutes, required this.maxLive, this.phone = false});
+  const AgentHostSettings({
+    required this.idleMinutes,
+    required this.maxLive,
+    this.phone = false,
+    this.codexExtendedContext,
+  });
 
   factory AgentHostSettings.fromJson(Object? json) {
     final map = asMapOrEmpty(json);
@@ -246,6 +251,7 @@ class AgentHostSettings {
       idleMinutes: asInt(map['idleMinutes']) ?? 10,
       maxLive: asInt(map['maxLive']) ?? 2,
       phone: asBool(map['phone']) ?? false,
+      codexExtendedContext: asBool(map['codexExtendedContext']),
     );
   }
 
@@ -253,6 +259,9 @@ class AgentHostSettings {
 
   final int idleMinutes;
   final int maxLive;
+
+  /// Null for older Hosts that cannot set a Codex context window.
+  final bool? codexExtendedContext;
 
   /// The Host is this phone's own runtime.
   final bool phone;
@@ -795,8 +804,12 @@ class AgentChannel {
       asInt(asMapOrEmpty(await request('close-all', {'backend': ?backend}))['closed']) ?? 0;
 
   /// The Host's session limits; given a value, sets it first.
-  Future<AgentHostSettings> settings({int? idleMinutes, int? maxLive}) async =>
-      AgentHostSettings.fromJson(await request('settings', {'idleMinutes': ?idleMinutes, 'maxLive': ?maxLive}));
+  Future<AgentHostSettings> settings({int? idleMinutes, int? maxLive, bool? codexExtendedContext}) async =>
+      AgentHostSettings.fromJson(await request('settings', {
+        'idleMinutes': ?idleMinutes,
+        'maxLive': ?maxLive,
+        'codexExtendedContext': ?codexExtendedContext,
+      }));
 
   /// [placement] while a turn runs: `steer` (told at its next step) or
   /// `followup` (after it); `turn` when idle. [images] must already be within
@@ -1098,14 +1111,22 @@ class AgentChannel {
     if (_closed) throw const DshClosedException('agent channel closed');
     final remote = _remote;
     if (remote != null) return remote.request(op, args, timeout: timeout);
-    final socket = await (_socket ??= _open());
+    final connection = _socket ??= _open();
+    final socket = await connection;
     final id = _nextId++;
     final reply = Completer<Object?>();
     _pending[id] = reply;
-    socket.add(jsonEncode({'id': id, 'op': op, ...args}));
     try {
+      socket.add(jsonEncode({'id': id, 'op': op, ...args}));
       return await reply.future.timeout(timeout);
     } on TimeoutException {
+      // Android may silently lose a socket in sleep. A retry must not use
+      // that same socket forever. Never replay a submit or other write.
+      if ((op == 'attach' || op == 'link') && identical(connection, _socket) && _pending.length == 1) {
+        _pending.remove(id);
+        _down();
+        unawaited(socket.close().then<void>((_) {}, onError: (_) {}));
+      }
       throw DshTransportException('agent channel: $op timed out');
     } finally {
       _pending.remove(id);
@@ -1115,7 +1136,14 @@ class AgentChannel {
   Future<WebSocket> _open() async {
     try {
       final socket = await _connect!();
-      socket.listen(_receive, onDone: _down, onError: (Object _) => _down(), cancelOnError: true);
+      // The old socket may still report events or close after a retry.
+      final connection = _socket;
+      void dropped() {
+        if (identical(connection, _socket)) _down();
+      }
+      socket.listen((data) {
+        if (identical(connection, _socket)) _receive(data);
+      }, onDone: dropped, onError: (Object _) => dropped(), cancelOnError: true);
       return socket;
     } catch (_) {
       _socket = null;

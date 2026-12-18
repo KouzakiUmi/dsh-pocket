@@ -180,5 +180,7 @@
   "hiveMsgTaskYours": "en curso",
   "hiveMsgTaskDoneBy": "completada por {who}",
   "hiveMsgTaskDoingBy": "{who} trabajando",
-  "hiveMsgSessionReset": "Se inició una nueva sesión para esta sala"
+  "hiveMsgSessionReset": "Se inició una nueva sesión para esta sala",
+  "roomPrivateChat": "Chat privado",
+  "roomMemberChat": "Entre miembros"
 }

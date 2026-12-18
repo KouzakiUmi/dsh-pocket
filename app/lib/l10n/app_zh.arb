@@ -1453,6 +1453,8 @@
   "agentUninstallBusy": "请先关闭此 Agent 的会话，或等待登录、安装完成。",
   "agentUninstallFailed": "无法卸载 Agent，请刷新后再试。",
   "agentUninstallUnmanaged": "Pocket 无法确认此程序由它管理，请在安装处卸载。",
+  "agentCodexExtendedContextTitle": "扩展上下文",
+  "agentCodexExtendedContextHint": "这台主机默认请求 GPT-6.3 400K、其他 Codex 模型 500K。开启后统一请求 872K。新开或重新启动会话生效，实际容量由 CLI 和服务端决定。",
   "channelOfficial": "官方登录",
   "channelOfficialTitle": "官方登录（OAuth）",
   "channelOfficialHint": "用 Agent 自家的账号或订阅",
@@ -9487,6 +9489,8 @@
     }
   },
   "hiveMsgSessionReset": "原会话未恢复，已在新会话继续",
+  "roomPrivateChat": "私聊",
+  "roomMemberChat": "成员对话",
   "hostDetailsConnectionType": "连接方式",
   "hostDetailsSshNetworkHint": "通过 SSH 隧道连接。此连接不提供 LAN / P2P 路径检测或延迟测量。",
   "hubSessionDetails": "对话详情",

@@ -17,9 +17,11 @@ class _Socket extends StreamView<dynamic> implements WebSocket {
   final _Host host;
   final StreamController<dynamic> incoming;
   HiveLink? link;
+  bool suppressData = false;
 
   void send(Object? message) {
     if (incoming.isClosed) return;
+    if (suppressData && message is List<Object?> && message.first == 'data') return;
     final text = jsonEncode(message);
     host.bytes += text.length;
     incoming.add(text);
@@ -37,6 +39,7 @@ class _Socket extends StreamView<dynamic> implements WebSocket {
         answer({'v': 1, 'node': host.node.id});
         link = host.node.link(request['node']! as String, send);
       case 'attach':
+        if (host.stalled) return;
         answer({
           'key': key,
           'sessionId': 's1',
@@ -76,6 +79,7 @@ class _Host {
   final ops = <Object?>[];
   final events = <Object?>[];
   var bytes = 0;
+  bool stalled = false;
   String? already;
   late _Socket socket;
 
@@ -112,6 +116,43 @@ void main() {
     host.say('four');
     await settle();
     expect(pushed, ['three', 'four']);
+  });
+
+  test('reattaching a quiet socket catches up before delivering new events once', () async {
+    final host = _Host()..say('one');
+    final channel = host.channel(), pushed = <Object?>[];
+    channel.pushes.listen((push) => pushed.addAll(texts((push as AgentEventsPush).events)));
+    await channel.attach(key);
+    await settle();
+    host.socket.suppressData = true;
+    host.say('missed');
+    await settle();
+    host.socket.suppressData = false;
+    expect(pushed, isEmpty);
+    final refreshed = await channel.attach(key);
+    expect(texts(refreshed.events), ['one', 'missed']);
+    host.say('next');
+    await settle();
+    expect(pushed, ['next']);
+    expect(host.ops, ['link', 'attach', 'attach']);
+  });
+
+  test('a timed-out attach abandons the silent socket before retrying', () async {
+    final host = _Host()..say('one');
+    final channel = host.channel();
+    await channel.attach(key);
+    await settle();
+    final old = host.socket;
+    host.stalled = true;
+    await expectLater(
+      channel.request('attach', {'key': key}, timeout: const Duration(milliseconds: 20)),
+      throwsA(isA<DshTransportException>()),
+    );
+    host.stalled = false;
+    host.say('two');
+    expect(texts((await channel.attach(key)).events), ['one', 'two']);
+    expect(identical(old, host.socket), isFalse);
+    expect(host.ops, ['link', 'attach', 'attach', 'link', 'attach']);
   });
 
   test('after a dropped socket only what was missed is sent', () async {
