@@ -1397,7 +1397,7 @@ class AgentChatController extends Notifier<AgentChatView> {
     await _guard(() => _channel!.answerQuestion(key, request.eventId, null));
   }
 
-  /// Read just the model fields. Delayed ACP configuration can arrive after
+  /// Refresh capabilities together. Delayed ACP configuration can arrive after
   /// attachment. Never borrow the new-chat default for a restored session.
   Future<bool> refreshSessionModels({String? switchTo}) async {
     final channel = _channel;
@@ -1406,9 +1406,10 @@ class AgentChatController extends Notifier<AgentChatView> {
     if (key == null || channel == null || state.opening || !state.connected) return false;
     bool current() =>
         ref.mounted && generation == _generation && identical(channel, _channel) && state.session?.key == key;
+    var accepted = false;
     try {
       if (switchTo != null) {
-        final accepted = await channel.setModel(key, switchTo);
+        accepted = await channel.setModel(key, switchTo);
         if (!current()) return false;
         if (!accepted) {
           state = _view(error: appL10n.stateChatModelSwitchFailed);
@@ -1418,25 +1419,26 @@ class AgentChatController extends Notifier<AgentChatView> {
       final caps = await channel.sessionCapabilities(key);
       if (!current()) return false;
       final model = caps.model;
-      if (model != null && model.isNotEmpty) _transcript.model = model;
+      _transcript.model = model;
+      _transcript.effort = caps.effort;
+      if (caps.mode != null) {
+        _transcript.mode = caps.mode;
+        _transcript.syntheticBypass = caps.syntheticBypass;
+      }
       final confirmed = switchTo == null || model == switchTo;
-      final next = state.capabilities.copyWith(
-        model: model == null || model.isEmpty ? null : model,
-        models: caps.models,
-      );
       state = _view(
-        capabilities: next,
+        capabilities: caps,
         stopping: state.stopping,
         error: confirmed ? null : appL10n.sessionModelMismatch,
       );
-      if (caps.models.isNotEmpty) {
-        unawaited(ref.read(agentChatDefaultsProvider(_backend).notifier).learn(next));
-      }
+      unawaited(ref.read(agentChatDefaultsProvider(_backend).notifier).learn(caps));
       return confirmed;
     } catch (error) {
       if (!current()) return false;
       if (_notLive(error)) _ended();
-      if (switchTo != null) state = _view(error: appL10n.sessionModelMismatch);
+      if (switchTo != null) {
+        state = _view(error: accepted ? appL10n.sessionModelMismatch : appL10n.stateChatModelSwitchFailed);
+      }
       return false;
     }
   }

@@ -123,6 +123,22 @@ for (const root of ['agent-host', 'bridge/dsh-go-bridge']) {
     assert.equal((await emptyShellConfig.models?.list())?.length, 2);
   });
 
+  test(`${root}: AGY resume current wins over a selector retained from load`, async () => {
+    const base = new URL(`../${root}/lib/vendor/agent-backends/`, import.meta.url);
+    const AcpConfig = loadAcpConfig(readFileSync(new URL('agent-backends.mjs', base), 'utf8'));
+    for (const configOptions of [undefined, [], [makeModeOption()]]) {
+      const config = new AcpConfig(() => {}, () => {}, { agyModelCompat: true });
+      config.seed({ configOptions: [makeModelOption()] });
+      const models = { ...LEGACY_MODELS, currentModelId: 'claude-sonnet-4' };
+      const events = config.seed({ models, configOptions });
+      assert.equal(config.model, models.currentModelId);
+      assert.equal(config.models.current().model, models.currentModelId);
+      assert.equal((await config.models.list()).length, 2);
+      assert.deepEqual(plain(events.filter(e => e.type === 'model.changed')),
+        [{ type: 'model.changed', model: models.currentModelId, source: 'resume' }]);
+    }
+  });
+
   test(`${root}: AGY delayed config_option_update arrival and partial resume snapshots preserve model options`, async () => {
     const base = new URL(`../${root}/lib/vendor/agent-backends/`, import.meta.url);
     const AcpConfig = loadAcpConfig(readFileSync(new URL('agent-backends.mjs', base), 'utf8'));

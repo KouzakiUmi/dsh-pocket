@@ -110,7 +110,14 @@ void main() {
     final dir = await Directory.systemTemp.createTemp('agent_model_test_');
     addTearDown(() => dir.delete(recursive: true));
     SharedPreferences.setMockInitialValues({
-      'agent_defaults.ssh.pc-agy.acp:agy': jsonEncode({'model': 'new-chat-only', 'learned': true}),
+      'agent_defaults.ssh.pc-agy.acp:agy': jsonEncode({
+        'model': 'new-chat-only',
+        'learned': true,
+        'images': true,
+        'models': [
+          {'id': 'new-chat-only', 'label': 'Saved choice'},
+        ],
+      }),
       'agent_session.ssh.pc-agy.acp:agy': jsonEncode({'sessionId': 'old', 'cwd': '/work', 'title': 'Existing'}),
     });
     final cache = AgentTranscriptCache(root: () async => dir);
@@ -123,6 +130,13 @@ void main() {
     var refuse = false;
     var ignore = false;
     Map<String, Object?> caps() => {
+      'effort': {
+        'current': current == 'active' ? 'low' : 'high',
+        'levels': [
+          {'id': current == 'active' ? 'low' : 'high'},
+        ],
+      },
+
       'models': {
         'current': current,
         'options': [
@@ -180,10 +194,17 @@ void main() {
     await controller.wake();
     expect(view().model, 'active');
     expect(view().capabilities.canSwitchModel, isFalse);
+    await Future<void>.delayed(Duration.zero);
+    final cached = await readAgentChatDefaults(host, agent);
+    expect(cached.models.single.id, 'new-chat-only');
+    expect(cached.images, isTrue);
     expect(await controller.refreshSessionModels(), isTrue);
     expect(view().capabilities.canSwitchModel, isTrue);
+    expect(view().effort, 'low');
     await controller.setModel('other');
     expect(view().model, 'other');
+    expect(view().effort, 'high');
+    expect(view().capabilities.efforts.single.id, 'high');
     expect(server.requests.singleWhere((r) => r['op'] == 'model')['key'], 'acp:agy/old');
     refuse = true;
     await controller.setModel('active');
@@ -196,6 +217,9 @@ void main() {
     expect(view().model, 'other');
     expect(container.read(agentChatDefaultsProvider(agent)).model, 'new-chat-only');
     expect(server.requests.where((r) => r['op'] == 'submit'), isEmpty);
+    current = '';
+    await controller.refreshSessionModels();
+    expect(view().model, isNull);
     final late = Completer<void>();
     server.handlers['model'] = (req, socket) {
       unawaited(

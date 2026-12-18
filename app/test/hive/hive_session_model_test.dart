@@ -111,5 +111,15 @@ void main() {
     final ops = server.requests.where((r) => r['op'] != 'link');
     expect(ops.map((r) => r['op']), ['capabilities', 'model', 'capabilities', 'model', 'capabilities']);
     expect(ops.every((r) => r['key'] == 'codex/1'), isTrue);
+    server.handlers['model'] = (req, socket) => socket.push({
+      'id': req['id'],
+      'ok': false,
+      'error': {'code': 'unsupported', 'message': 'unsupported'},
+    });
+    await tester.tap(find.byKey(const ValueKey('seat-model-a')));
+    await pumpFrames(tester);
+    expect(current(), 'Second');
+    expect(find.text(appL10n.stateChatModelSwitchFailed), findsOneWidget);
+    expect(find.text(appL10n.sessionModelMismatch), findsNothing);
   });
 }

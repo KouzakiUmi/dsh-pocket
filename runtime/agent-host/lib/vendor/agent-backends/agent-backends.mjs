@@ -26648,11 +26648,25 @@ var AcpConfig = class {
     this.modeId = state.modes?.currentModeId ?? this.modeId;
     this.modelId = state.models?.currentModelId ?? this.modelId;
     const events = this.replace(state.configOptions, "resume");
-    const currentModel = this.modelOption();
-    if (currentModel !== void 0) {
-      this.modelId = currentModel.current;
-    } else if (this.agyModelCompat && state.models?.currentModelId !== void 0 && state.models.currentModelId !== previousModelId && previousModelId !== void 0) {
-      events.push({ type: "model.changed", model: state.models.currentModelId, source: "resume" });
+    // An AGY resume can follow a load with only the legacy selection.
+    // Do not let a selector inherited from the load override the newer value.
+    const resumed = state.models?.currentModelId;
+    if (this.agyModelCompat && typeof resumed === "string" && resumed &&
+        !events.some((event) => event.type === "model.changed")) {
+      this.modelId = resumed;
+      const retained = this.modelOption();
+      if (retained !== void 0) {
+        if (state.models?.availableModels?.length > 0) {
+          this.options = this.options.filter((item) => item.category !== "model");
+        } else {
+          retained.current = resumed;
+        }
+      }
+      if (resumed !== previousModelId && previousModelId !== void 0) {
+        events.push({ type: "model.changed", model: resumed, source: "resume" });
+      }
+    } else if (this.modelOption() !== void 0) {
+      this.modelId = this.modelOption().current;
     }
     if (this.options === void 0 && this.modeId !== void 0) events.push({ type: "mode.changed", modeId: this.shown(this.modeId) });
     return events;
@@ -26757,7 +26771,7 @@ var AcpConfig = class {
     if (option === void 0 && ((!this.agyModelCompat && this.options !== void 0) || !this.legacyModels)) return void 0;
     const legacyAvailable = () => this.options === void 0 || this.agyModelCompat;
     return {
-      list: () => Promise.resolve(this.modelOption()?.options ?? (legacyAvailable() ? this.legacyModels?.availableModels.map((model) => ({
+      list: () => Promise.resolve(this.modelOption()?.options ?? (legacyAvailable() ? this.legacyModels?.availableModels?.map((model) => ({
         id: model.modelId,
         label: model.name,
         ...model.description ? { description: model.description } : {}

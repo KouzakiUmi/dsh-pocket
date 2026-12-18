@@ -405,13 +405,14 @@ class AgentSessionCapabilities {
   factory AgentSessionCapabilities.fromJson(Object? json) {
     final map = asMapOrEmpty(json);
     final models = asMap(map['models']);
+    final currentModel = asString(models?['current']);
     final modes = asMap(map['modes']);
     final effort = asMap(map['effort']);
     return AgentSessionCapabilities(
       permissions: asBool(map['permissions']) ?? false,
       questions: asBool(map['questions']) ?? false,
       imageLimits: AgentImageLimits.fromJson(map['images']),
-      model: asString(models?['current']),
+      model: currentModel == '' ? null : currentModel,
       models: asListOrEmpty(models?['options']).map(AgentOption.fromJson).toList(growable: false),
       mode: asString(modes?['current']) ?? asString(map['mode']),
       modes: asListOrEmpty(modes?['options']).map(AgentOption.fromJson).toList(growable: false),
@@ -496,7 +497,6 @@ class AgentSessionCapabilities {
   /// [effort] null clears it (the backend's default); omitted keeps it.
   AgentSessionCapabilities copyWith({
     String? model,
-    List<AgentOption>? models,
     String? mode,
     bool? syntheticBypass,
     Object? effort = _keep,
@@ -506,7 +506,7 @@ class AgentSessionCapabilities {
     questions: questions,
     imageLimits: imageLimits,
     model: model ?? this.model,
-    models: models ?? this.models,
+    models: models,
     mode: mode ?? this.mode,
     modes: modes,
     syntheticBypass: syntheticBypass ?? this.syntheticBypass,

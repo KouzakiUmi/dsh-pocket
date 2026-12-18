@@ -100,12 +100,13 @@ class _MemberModelsState extends State<_MemberModels> {
     // Use a separate, short-lived RPC channel. Attaching a chat here would
     // interfere with the user's existing subscription.
     AgentChannel? channel;
+    var accepted = false;
     try {
       channel = target.client.openAgentChannel();
       if (pick != null) {
-        final ok = await channel.setModel(target.key, pick);
+        accepted = await channel.setModel(target.key, pick);
         if (!mounted || !widget.stillHere()) return;
-        _refused = !ok;
+        _refused = !accepted;
       }
       final latest = await channel.sessionCapabilities(target.key);
       if (!mounted || !widget.stillHere()) return;
@@ -113,8 +114,9 @@ class _MemberModelsState extends State<_MemberModels> {
       _unconfirmed = pick != null && !_refused && latest.model != pick;
     } catch (_) {
       if (mounted) {
-        _caps = null;
-        _unconfirmed = pick != null;
+        _refused = pick != null && !accepted;
+        _unconfirmed = accepted;
+        if (!_refused) _caps = null;
       }
     } finally {
       if (mounted) setState(() => _busy = false);
