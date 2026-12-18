@@ -35,6 +35,7 @@ object DshFlutterEngine {
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeLogPlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeChatPlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeModelPlugin())
+            engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeDraftPlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.CredentialImportPlugin())
             engine.plugins.add(PocketGithubPlugin())
             engine.plugins.add(PhonePlugin())
