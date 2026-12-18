@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.nativeui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -290,5 +291,126 @@ class NativeChatReaderTest {
             for (row in feed.rows) assertNull(seen.put(row, true))
             assertEquals(500, feed.rows.size)
         }
+    }
+
+    // A dropAndReplace slide drops the head and the old draft tail while the
+    // middle row objects survive. The window is rebuilt directly so the test
+    // does not depend on the new patch interface; changedFrom=0 marks the
+    // whole front as changed, exactly as the feed reports for such a slide.
+    @Test fun dropAndReplaceKeepsMiddleHitsIdentityAndAnchorWhileHeadAndDraftAreReplaced() {
+        val headHit = NativeChatRow(false, "Codex", "hit middle")
+        val headMiss = NativeChatRow(false, "Codex", "plain")
+        val mid0 = NativeChatRow(false, "Codex", "hit middle")
+        val mid1 = NativeChatRow(true, "You", "hit middle")
+        val draft = NativeChatRow(false, "Codex", "hit draft")
+        val previous = listOf(headHit, headMiss, mid0, mid1, draft)
+        val replacement = NativeChatRow(false, "Codex", "hit draft grown")
+        val appended = NativeChatRow(true, "You", "miss new")
+        val next = listOf(mid0, mid1, replacement, appended)
+
+        val state = NativeChatReaderState(previous, "live")
+        state.applySearch("hit", 0, 0)
+        assertEquals(listOf(headHit, mid0, mid1, draft), state.shown)
+
+        val plan = state.applyRender(next, "slide", firstVisible = 2, firstTop = -42, changedFrom = 0)
+        assertEquals(listOf(mid0, mid1, replacement), state.shown)
+        assertSame(mid0, state.shown[0])
+        assertSame(mid1, state.shown[1])
+        assertSame(replacement, state.shown[2])
+        assertTrue(state.shown.none { it === headHit || it === draft })
+        assertEquals(ReaderScrollAction.KEEP_ANCHOR, plan.action)
+        assertEquals(1, plan.anchorPosition)
+        assertEquals(-42, plan.anchorOffsetTop)
+        assertEquals("slide", state.subtitle)
+    }
+
+    @Test fun dropAndReplaceAnchorsDroppedHeadToEqualTextAndReplacedDraftToGrownPrefix() {
+        val headHit = NativeChatRow(false, "Codex", "hit middle")
+        val headMiss = NativeChatRow(false, "Codex", "plain")
+        val mid0 = NativeChatRow(false, "Codex", "hit middle")
+        val mid1 = NativeChatRow(true, "You", "hit middle")
+        val draft = NativeChatRow(false, "Codex", "hit draft")
+        val previous = listOf(headHit, headMiss, mid0, mid1, draft)
+        val replacement = NativeChatRow(false, "Codex", "hit draft grown")
+        val appended = NativeChatRow(true, "You", "miss new")
+        val next = listOf(mid0, mid1, replacement, appended)
+
+        val headState = NativeChatReaderState(previous, "live")
+        headState.applySearch("hit", 0, 0)
+        val headPlan = headState.applyRender(next, "live", firstVisible = 0, firstTop = -17, changedFrom = 0)
+        assertEquals(ReaderScrollAction.KEEP_ANCHOR, headPlan.action)
+        assertEquals(0, headPlan.anchorPosition)
+        assertEquals(-17, headPlan.anchorOffsetTop)
+        assertSame(mid0, headState.shown[0])
+
+        val draftState = NativeChatReaderState(previous, "live")
+        draftState.applySearch("hit", 0, 0)
+        val draftPlan = draftState.applyRender(next, "live", firstVisible = 3, firstTop = -9, changedFrom = 0)
+        assertEquals(ReaderScrollAction.KEEP_ANCHOR, draftPlan.action)
+        assertEquals(2, draftPlan.anchorPosition)
+        assertEquals(-9, draftPlan.anchorOffsetTop)
+        assertSame(replacement, draftState.shown[2])
+    }
+
+    @Test fun dropAndReplaceDropsReplacedDraftHitAndAddsNewMatchingRows() {
+        val headHit = NativeChatRow(false, "Codex", "hit head")
+        val mid0 = NativeChatRow(false, "Codex", "hit middle")
+        val draft = NativeChatRow(false, "Codex", "hit draft")
+        val previous = listOf(headHit, mid0, draft)
+        val replacement = NativeChatRow(false, "Codex", "draft finished")
+        val appendedHit = NativeChatRow(true, "You", "hit new")
+        val appendedMiss = NativeChatRow(false, "Codex", "miss new")
+        val next = listOf(mid0, replacement, appendedHit, appendedMiss)
+
+        val state = NativeChatReaderState(previous, "live")
+        state.applySearch("hit", 0, 0)
+        assertEquals(listOf(headHit, mid0, draft), state.shown)
+
+        val plan = state.applyRender(next, "live", firstVisible = 0, firstTop = 0, changedFrom = 0)
+        assertEquals(listOf(mid0, appendedHit), state.shown)
+        assertSame(mid0, state.shown[0])
+        assertSame(appendedHit, state.shown[1])
+        assertTrue(state.shown.none { it === draft || it === headHit || it === replacement })
+        assertEquals(ReaderScrollAction.KEEP_ANCHOR, plan.action)
+        assertEquals(0, plan.anchorPosition)
+        assertEquals(0, plan.anchorOffsetTop)
+    }
+
+    @Test fun dropAndReplaceReplacementWithEqualTextStillGetsFreshIdentity() {
+        val headHit = NativeChatRow(false, "Codex", "hit head")
+        val mid0 = NativeChatRow(false, "Codex", "hit middle")
+        val draft = NativeChatRow(false, "Codex", "hit draft")
+        val previous = listOf(headHit, mid0, draft)
+        val replacement = draft.copy()
+        val next = listOf(mid0, replacement)
+
+        val state = NativeChatReaderState(previous, "live")
+        state.applySearch("hit", 0, 0)
+        state.applyRender(next, "live", firstVisible = 0, firstTop = 0, changedFrom = 0)
+        assertEquals(listOf(mid0, replacement), state.shown)
+        assertSame(mid0, state.shown[0])
+        assertSame(replacement, state.shown[1])
+        assertNotSame(draft, state.shown[1])
+    }
+
+    @Test fun dropAndReplaceWithoutSearchKeepsMiddleObjectsAndShiftsAnchor() {
+        val head = NativeChatRow(false, "Codex", "head")
+        val mid0 = NativeChatRow(false, "Codex", "middle")
+        val mid1 = NativeChatRow(true, "You", "middle")
+        val draft = NativeChatRow(false, "Codex", "draft")
+        val previous = listOf(head, mid0, mid1, draft)
+        val replacement = NativeChatRow(false, "Codex", "draft grown")
+        val next = listOf(mid0, mid1, replacement)
+
+        val state = NativeChatReaderState(previous, "live")
+        state.onUserScroll(atBottom = false)
+        val plan = state.applyRender(next, "live", firstVisible = 2, firstTop = -33, changedFrom = 0)
+        assertEquals(listOf(mid0, mid1, replacement), state.shown)
+        assertSame(mid0, state.shown[0])
+        assertSame(mid1, state.shown[1])
+        assertSame(replacement, state.shown[2])
+        assertEquals(ReaderScrollAction.KEEP_ANCHOR, plan.action)
+        assertEquals(1, plan.anchorPosition)
+        assertEquals(-33, plan.anchorOffsetTop)
     }
 }
