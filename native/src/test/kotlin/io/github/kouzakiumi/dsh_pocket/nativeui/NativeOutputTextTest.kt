@@ -52,7 +52,54 @@ class NativeOutputTextTest {
         assertNull(doc.carried[1])
         assertEquals("\u001B[1;31m", doc.carried[2])
         assertNull(doc.carried[3])
+        assertEquals(1, doc.carried.size)
+        assertTrue(doc.carried.containsKey(2))
+        assertFalse(doc.carried.containsKey(0))
+        assertEquals(setOf(2), doc.carried.keys)
 
         assertEquals("ok\nfailed\nhere\nafter", NativeOutputText.stripAnsi(text))
+    }
+
+    @Test fun carriesExtendedColorsAndResetsWithCompactIndex() {
+        val text = buildString {
+            append("\u001B[1;3;4;38;5;196;48;2;10;20;30mline1\n")
+            append("line2\u001B[22;23;24;39mline3\n")
+            append("\u001B[38;2;300;0;5mline4\n")
+            append("line5\u001B[0m\n")
+            append("line6")
+        }
+        val doc = NativeOutputText.prepare(text, ansi = true)
+        assertEquals(5, doc.rowCount)
+        assertEquals(5, doc.lines)
+        assertNull(doc.carried[0])
+        assertEquals("\u001B[1;3;4;38;5;196;48;2;10;20;30m", doc.carried[1])
+        assertEquals("\u001B[38;2;300;0;5;48;2;10;20;30m", doc.carried[2])
+        assertEquals("\u001B[38;2;300;0;5;48;2;10;20;30m", doc.carried[3])
+        assertNull(doc.carried[4])
+        assertEquals(3, doc.carried.size)
+        assertEquals("line1\nline2line3\nline4\nline5\nline6", NativeOutputText.stripAnsi(text))
+    }
+
+    @Test fun preservesOriginalLineCountWhenRemovedOscContainsNewlines() {
+        val input = "a\u001B]0;title\nwith\nbreaks\u0007b\nc"
+        val doc = NativeOutputText.prepare(input, ansi = true)
+        assertEquals(4, doc.lines)
+        assertEquals(4, doc.chars) // "ab\nc"
+        assertEquals(2, doc.rowCount)
+        assertTrue(doc.carried.isEmpty())
+    }
+
+    @Test fun wrapsAndCarriesLargeAnsiOutputWithoutLosingBoundsOrCopyText() {
+        val chunk = "\u001B[32m" + "a".repeat(120) + "\u001B[34m" + "b".repeat(120) + "\n"
+        val lines = 500
+        val input = chunk.repeat(lines)
+        val doc = NativeOutputText.prepare(input, ansi = true)
+        assertEquals(lines + 1, doc.lines)
+        assertEquals(lines + 1, doc.rowCount)
+        assertEquals(lines * 241, doc.chars) // 240 visible chars + '\n'
+        assertEquals("\u001B[34m", doc.carried[1])
+        assertEquals("\u001B[34m", doc.carried[lines])
+        assertEquals(lines, doc.carried.size)
+        assertEquals(chunk.let(NativeOutputText::stripAnsi).repeat(lines), NativeOutputText.stripAnsi(input))
     }
 }

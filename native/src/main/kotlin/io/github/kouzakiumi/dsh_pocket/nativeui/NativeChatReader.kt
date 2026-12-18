@@ -98,7 +98,7 @@ internal class NativeChatReaderState(
     initialRows: List<NativeChatRow>,
     initialSubtitle: String,
 ) {
-    var rows: List<NativeChatRow> = initialRows.toList()
+    var rows: List<NativeChatRow> = initialRows
         private set
     var subtitle: String = initialSubtitle
         private set
@@ -126,6 +126,28 @@ internal class NativeChatReaderState(
         return result
     }
 
+    // A screen full of old search hits should not be rebound for every
+    // nonmatching draft fragment. The feed guarantees an unchanged prefix.
+    private fun filterUpdate(previous: List<NativeChatRow>, changedFrom: Int): List<NativeChatRow> {
+        if (previous === rows) return shown
+        val term = query.trim()
+        if (term.isEmpty()) return rows
+        if (changedFrom < 0 || changedFrom !in (previous.size - 1)..previous.size ||
+            changedFrom !in (rows.size - 1)..rows.size) return filterCurrent()
+        val before = previous.getOrNull(changedFrom)
+        val after = rows.getOrNull(changedFrom)
+        val drop = before != null && shown.lastOrNull() === before
+        if (before != null) matches.remove(before)
+        val add = after != null && matchesTerm(after, term)
+        if (after != null) matches[after] = add
+        if (!drop && !add) return shown
+        val next = ArrayList<NativeChatRow>(shown.size + 1)
+        next.addAll(shown)
+        if (drop) next.removeAt(next.lastIndex)
+        if (add) next.add(checkNotNull(after))
+        return next
+    }
+
     fun shouldFollow(): Boolean = follow && query.trim().isEmpty()
 
     fun onUserScroll(atBottom: Boolean) {
@@ -147,11 +169,13 @@ internal class NativeChatReaderState(
         nextSubtitle: String,
         firstVisible: Int,
         firstTop: Int,
+        changedFrom: Int = -1,
     ): ReaderRenderPlan {
+        val previous = rows
         val prevShown = shown
         rows = nextRows
         subtitle = nextSubtitle
-        val nextShown = filterCurrent()
+        val nextShown = filterUpdate(previous, changedFrom)
         shown = nextShown
         if (nextShown.isEmpty()) {
             return ReaderRenderPlan(nextShown, ReaderScrollAction.NONE)
@@ -327,32 +351,28 @@ class NativeChatReader @JvmOverloads constructor(
         applyPlan(plan)
     }
 
-    fun render(rows: List<NativeChatRow>, subtitle: String) {
+    fun render(rows: List<NativeChatRow>, subtitle: String, changedFrom: Int = -1) {
         if (closed) return
-        val nextRows = rows
         if (!viewCreated) {
-            if (nextRows == state.rows && subtitle == state.subtitle) return
-            state.applyRender(nextRows, subtitle, 0, 0)
+            state.applyRender(rows, subtitle, 0, 0, changedFrom)
             return
         }
         search.removeCallbacks(filter)
         val typedQuery = search.text.toString()
         val queryChanged = typedQuery.trim() != state.query.trim()
-        if (nextRows == state.rows && !queryChanged) {
-            updateSubtitleView(subtitle)
-            state.applyRender(nextRows, subtitle, currentFirstVisible(), currentFirstTop())
-            return
-        }
+        val previous = state.shown
+        if (subtitle != state.subtitle) updateSubtitleView(subtitle)
         val firstVisible = currentFirstVisible()
         val firstTop = currentFirstTop()
-        val renderPlan = state.applyRender(nextRows, subtitle, firstVisible, firstTop)
-        updateSubtitleView(subtitle)
+        val renderPlan = state.applyRender(rows, subtitle, firstVisible, firstTop, changedFrom)
         val plan = if (queryChanged) {
             state.applySearch(typedQuery, firstVisible, firstTop) ?: renderPlan
         } else {
             renderPlan
         }
-        applyPlan(plan)
+        // Equal text may still be a replacement row. Preserve fresh quote
+        // identities, but leave the gesture and selection alone on no change.
+        if (queryChanged || previous !== plan.shown) applyPlan(plan)
     }
 
     @Suppress("DEPRECATION")
@@ -628,6 +648,7 @@ class NativeChatReader @JvmOverloads constructor(
         }
 
         fun bind(row: NativeChatRow) {
+            if (boundRow === row) return
             boundRow = row
             val side = if (row.mine) Gravity.RIGHT else Gravity.LEFT
             gravity = side

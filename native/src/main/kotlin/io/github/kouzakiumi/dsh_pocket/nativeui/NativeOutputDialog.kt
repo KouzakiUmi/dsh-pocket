@@ -490,7 +490,8 @@ class NativeOutputDialog(
             }
             if (convertView != null) tv.clearFocus()
             tv.text = if (!doc.coloured) doc.rawRow(position) else rows.getOrPut(position) {
-                android.text.SpannedString.valueOf(doc.renderRow(position, textColor, ansiPalette))
+                val rendered = doc.renderRow(position, textColor, ansiPalette)
+                if (rendered is android.text.Spanned) android.text.SpannedString.valueOf(rendered) else rendered
             }
             return tv
         }
@@ -501,6 +502,7 @@ class NativeOutputDialog(
         private val color: Int,
         private val sizePx: Float,
     ) : Drawable() {
+        private val path = Path()
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             this.color = this@VectorIconDrawable.color
             style = Paint.Style.STROKE
@@ -521,7 +523,7 @@ class NativeOutputDialog(
             val ox = b.left + (w - s) * 0.5f
             val oy = b.top + (h - s) * 0.5f
             paint.strokeWidth = s * 0.085f
-            val path = Path()
+            path.reset()
             when (kind) {
                 IconKind.BACK -> {
                     path.moveTo(ox + s * 0.62f, oy + s * 0.22f)
