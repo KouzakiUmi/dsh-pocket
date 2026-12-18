@@ -90,6 +90,36 @@ void main() {
     debugPrintSynchronously('B6_DELIVERY_JSON ${jsonEncode(delivered)}');
   });
 
+  test('live overlap counts accepted rows across repeated text, eviction and sequence gaps', () async {
+    c.read(localRuntimeLogsProvider);
+    bridge.snapshots.single.complete(const RuntimeLogSnapshot([], 0));
+    await _settle();
+    bridge.batch([for (var i = 1; i <= 1000; i++) _entry(i, 'same')]);
+    final before = c.read(localRuntimeLogsProvider) as PublishedLogLines;
+    bridge.batch([_entry(1000, 'duplicate'), _entry(1500, 'same'), _entry(2000, 'same')]);
+    final after = c.read(localRuntimeLogsProvider) as PublishedLogLines;
+    expect(after.overlapWith(before), 998);
+    expect(before.overlapWith(after), 0);
+    c.invalidate(localRuntimeLogsProvider);
+    c.read(localRuntimeLogsProvider);
+    bridge.snapshots.last.complete(RuntimeLogSnapshot([_entry(1, 'same')], 1));
+    await _settle();
+    expect((c.read(localRuntimeLogsProvider) as PublishedLogLines).overlapWith(after), 0);
+  });
+
+  test('published log blocks remain immutable across partial writes and eviction', () async {
+    c.read(localRuntimeLogsProvider);
+    bridge.snapshots.single.complete(const RuntimeLogSnapshot([], 0));
+    await _settle();
+    bridge.batch([for (var i = 1; i <= 1031; i++) _entry(i)]);
+    final previous = c.read(localRuntimeLogsProvider);
+    bridge.batch([for (var i = 1032; i <= 2222; i++) _entry(i)]);
+    expect(previous, [for (var i = 32; i <= 1031; i++) 'line $i']);
+    expect(c.read(localRuntimeLogsProvider), [for (var i = 1223; i <= 2222; i++) 'line $i']);
+    expect(() => previous[0] = 'mutated', throwsUnsupportedError);
+    expect(() => previous.add('mutated'), throwsUnsupportedError);
+  });
+
   test('snapshot cutpoint retains distinct equal text, drops overlap, and ignores late duplicate batches', () async {
     c.read(localRuntimeLogsProvider);
     bridge.batch([_entry(1, 'same'), _entry(2, 'same'), _entry(3, 'later')]);

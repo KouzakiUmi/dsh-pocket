@@ -288,7 +288,7 @@ test('raw dot parent slash and relative spellings preserve each original API', (
       assert.deepEqual(outcome(() => f.realpathSync.native(q)), outcome(() => fs.realpathSync.native(q)), q);
       assert.equal(f.existsSync(q), fs.existsSync(q), q);
     }
-    assert.notEqual(fs.realpathSync(raw[0]), fs.realpathSync.native(raw[0]), 'fixture retains the native/JS difference');
+    assert.equal(fs.realpathSync.native(raw[0]), fs.realpathSync.native(t.nm + '/@scope/marker'));
   } finally { stop(); }
 });
 
@@ -361,12 +361,31 @@ test('dot segments hidden in link targets preserve JS and native results with su
   const { f } = spyFs(); const stop = install({ roots: t.roots, fsImpl: f, stdout: fakeStdout() });
   try {
     for (const q of [t.dsh + '/hidden-dot-file', t.dsh + '/hidden-dot-dir', t.dsh + '/hidden-dot-dir/leaf']) {
-      assert.notEqual(fs.realpathSync(q), fs.realpathSync.native(q), 'fixture retains distinct original API results');
+      assert.ok(fs.realpathSync.native(q).startsWith(fs.realpathSync.native(t.dsh + '/store') + '/'));
       for (let round = 0; round < 2; round++) {
         assert.deepEqual(outcome(() => f.realpathSync(q)), outcome(() => fs.realpathSync(q)), q);
         assert.deepEqual(outcome(() => f.realpathSync.native(q)), outcome(() => fs.realpathSync.native(q)), q);
         assert.equal(f.existsSync(q), fs.existsSync(q), q);
       }
+    }
+  } finally { stop(); }
+});
+
+// Some Node versions now agree on these paths. Also exercise the disagreement
+// explicitly so both fallback implementations remain covered on every runtime.
+test('a lexical/native mismatch never seeds a cached symlink or its descendants', context => {
+  const t = tree(context);
+  const { f } = spyFs();
+  const link = t.nm + '/pkg-dir-link';
+  const logical = f.realpathSync;
+  const native = logical.native;
+  f.realpathSync = p => p.startsWith(link) ? p.replace(link, t.nm + '/lexical') : logical(p);
+  f.realpathSync.native = native;
+  const stop = install({ roots: t.roots, fsImpl: f, stdout: fakeStdout() });
+  try {
+    for (const suffix of ['', '/package.json', '']) {
+      assert.equal(f.realpathSync(link + suffix), t.nm + '/lexical' + suffix);
+      assert.equal(f.realpathSync.native(link + suffix), native(link + suffix));
     }
   } finally { stop(); }
 });

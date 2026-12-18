@@ -1,0 +1,144 @@
+package io.github.kouzakiumi.dsh_pocket.nativeui
+
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.TextView
+import kotlin.math.roundToInt
+
+/** Android-only controls. The same preference owner handles startup, thermal changes and resets. */
+class PerformancePanel(context: Context, private val change: (String, Any?) -> Unit) : ScrollView(context) {
+    private fun dp(value: Int) = (resources.displayMetrics.density * value).roundToInt()
+    private val body = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(16), dp(8), dp(16), dp(92))
+    }
+    private var expanded = false
+    private var model: Map<*, *> = emptyMap<String, Any>()
+    private fun text(key: String) = model[key] as? String ?: ""
+    private fun color(key: String) = (model[key] as Number).toInt()
+    private fun flag(key: String) = model[key] == true
+    private fun pill(value: Int) = GradientDrawable().apply {
+        cornerRadius = dp(22).toFloat()
+        setColor(value)
+    }
+
+    init { addView(body, LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }
+
+    private fun label(value: String, size: Float, ink: String = "fg", bold: Boolean = false) =
+        TextView(context).apply {
+            text = value
+            textSize = size
+            setTextColor(color(ink))
+            if (bold) setTypeface(typeface, Typeface.BOLD)
+            if (size < 15) setLineSpacing(dp(1).toFloat(), 1.04f)
+        }
+
+    private fun group(): LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        background = pill(color("card"))
+        clipToOutline = true
+        body.addView(this, MATCH_PARENT, WRAP_CONTENT)
+    }
+
+    private fun note(value: String) {
+        body.addView(label(value, 13f, "muted").apply { setPadding(dp(12), dp(7), dp(12), dp(22)) })
+    }
+
+    private fun row(parent: LinearLayout, id: String, control: View? = null, enabled: Boolean = true, tap: () -> Unit) {
+        val line = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(12), dp(14), dp(12))
+            minimumHeight = dp(54)
+            tag = id
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(label(text(id + "Title"), 16f, if (id == "reset") "accent" else "fg"))
+                val hint = text(id + "Hint")
+                if (hint.isNotEmpty()) addView(label(hint, 13f, "muted"))
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            control?.let {
+                it.isEnabled = enabled
+                it.isClickable = false
+                it.isFocusable = false
+                addView(it)
+            }
+            isEnabled = enabled
+            if (enabled) setOnClickListener { tap() } else alpha = 0.46f
+        }
+        parent.addView(line, MATCH_PARENT, WRAP_CONTENT)
+    }
+
+    private fun toggle(group: LinearLayout, id: String, enabled: Boolean = true) {
+        val control = Switch(context).apply {
+            isChecked = flag(id)
+            contentDescription = text(id + "Title")
+            if (isChecked) {
+                thumbTintList = ColorStateList.valueOf(color("accent"))
+                trackTintList = ColorStateList.valueOf(color("selection"))
+            } else {
+                thumbTintList = ColorStateList.valueOf(color("muted"))
+                trackTintList = ColorStateList.valueOf(color("track"))
+            }
+        }
+        row(group, id, control, enabled) { change(id, !flag(id)) }
+    }
+
+    fun render(data: Map<*, *>) {
+        val y = scrollY
+        model = data
+        body.removeAllViews()
+        val modes = group()
+        for (mode in listOf("auto", "full", "light")) {
+            val radio = RadioButton(context).apply {
+                isChecked = text("mode") == mode
+                contentDescription = text(mode + "Title")
+                buttonTintList = ColorStateList.valueOf(color(if (isChecked) "accent" else "muted"))
+            }
+            row(modes, mode, radio) { change("mode", mode) }
+        }
+        note(text("hint"))
+        val rates = group()
+        rates.addView(label(text("refreshTitle"), 16f).apply { setPadding(dp(16), dp(14), dp(16), dp(6)) })
+        val segments = LinearLayout(context).apply { setPadding(dp(8), 0, dp(8), dp(8)) }
+        for (key in listOf("auto", "max", "system")) {
+            val selected = text("refresh") == key
+            segments.addView(label(text("rate_$key"), 14f, if (selected) "accent" else "fg", selected).apply {
+                isSelected = selected
+                gravity = Gravity.CENTER
+                minimumHeight = dp(48)
+                if (selected) background = pill(color("selection"))
+                setOnClickListener { change("refresh", key) }
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        }
+        rates.addView(segments, MATCH_PARENT, WRAP_CONTENT)
+        note(text("refreshHint"))
+        body.addView(label(text("effects"), 14f, "muted", true).apply { setPadding(dp(12), 0, dp(12), dp(8)) })
+        val effects = group()
+        toggle(effects, "blur")
+        toggle(effects, "animations")
+        if (flag("animations") && flag("motionAllowed")) {
+            toggle(effects, "fluid")
+            val ids = listOf("progressiveBlur", "textShimmer", "textScramble", "dynamicToolbar")
+            val count = ids.count { flag(it) }
+            row(effects, "details", label("$count/4  " + if (expanded) "⌃" else "⌄", 14f, "muted")) {
+                expanded = !expanded
+                render(model)
+            }
+            if (expanded) ids.forEach { toggle(effects, it, it != "progressiveBlur" || flag("blur")) }
+        }
+        if (flag("overrides")) row(effects, "reset") { change("reset", null) }
+        // ScrollView clamps the offset against the new content during layout.
+        scrollTo(0, y)
+    }
+}

@@ -1,0 +1,9 @@
+{
+  "nativeReaderTitle": "Native chat reader",
+  "nativeReaderLive": "Live text",
+  "nativeReaderLimited": "Recent text only. Long messages may be shortened.",
+  "nativeReaderAgent": "Assistant",
+  "nativeReaderSearch": "Search messages",
+  "nativeReaderEmpty": "No matching messages",
+  "nativeReaderUnavailable": "Could not open the chat reader"
+}

@@ -8,6 +8,12 @@ void main() {
   test('upgrade failures explain preservation and backup in both languages', () {
     for (final locale in [AppLocale.zhCN, AppLocale.en]) {
       AppLocale.use(locale);
+      expect(
+        humanizeRuntimeError(
+          'install failed: root session cleanup requires review before starting or changing the runtime',
+        ),
+        appL10n.rootCleanupBlocked,
+      );
       expect(humanizeRuntimeError('install failed: runtime_upgrade_blocked:base'), appL10n.phoneRuntimeUpgradeBase);
       for (final reason in ['transaction', 'legacy_interrupted']) {
         expect(

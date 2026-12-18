@@ -7,10 +7,15 @@
 // Three layers: what stays, under the marks, and over them. Only the last two are
 // painted again, and only while something moves.
 
+import 'dart:async' show unawaited;
 import 'dart:math';
+import 'dart:typed_data' show Float32List;
+import 'dart:ui' show PathMetric;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart' show MethodChannel, PlatformException, MissingPluginException;
 
 import '../../l10n/l10n.dart';
 import '../../state/hive_state.dart';
@@ -20,6 +25,8 @@ import '../theme/theme.dart';
 import 'hive_doing.dart';
 import 'hive_layout.dart';
 import 'hive_motion.dart';
+
+part 'native_hive_canvas.dart';
 
 /// The few colours of the hive. Honey is its only one of its own: work and words.
 class HiveTint {
@@ -87,12 +94,30 @@ class HiveMap extends StatefulWidget {
   /// Placeholder cell key for a connected device that currently reports zero agents.
   static String emptyCell(int deviceIndex) => '\x00empty:$deviceIndex';
 
+  @visibleForTesting
+  static int debugComputeMetricsCount = 0;
+
+  @visibleForTesting
+  static int debugWaitingTextLayoutCount = 0;
+
+  @visibleForTesting
+  static int debugMarkBuildCount = 0;
+
+  @visibleForTesting
+  static void resetDebugCounters() {
+    debugComputeMetricsCount = 0;
+    debugWaitingTextLayoutCount = 0;
+    debugMarkBuildCount = 0;
+  }
+
   @override
   State<HiveMap> createState() => _HiveMapState();
 }
 
 class _HiveMapState extends State<HiveMap> with SingleTickerProviderStateMixin {
   final _motion = HiveMotion();
+  final _hexCache = _HexCache();
+  final _waitingMarkCache = _WaitingMarkCache();
   late final Ticker _ticker = createTicker(_tick);
   var _seen = <String>{};
   Duration _since = Duration.zero;
@@ -112,7 +137,11 @@ class _HiveMapState extends State<HiveMap> with SingleTickerProviderStateMixin {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _motion.still = AppMotion.reduced(context);
+    final still = AppMotion.reduced(context);
+    if (_motion.still != still) {
+      _motion.still = still;
+      _wake();
+    }
   }
 
   @override
@@ -155,6 +184,8 @@ class _HiveMapState extends State<HiveMap> with SingleTickerProviderStateMixin {
   @override
   void dispose() {
     _ticker.dispose();
+    _hexCache.clear();
+    _waitingMarkCache.clear();
     _motion.dispose();
     super.dispose();
   }
@@ -166,7 +197,8 @@ class _HiveMapState extends State<HiveMap> with SingleTickerProviderStateMixin {
     }, picked == null ? null : {picked, ...widget.model.matesOf(picked)});
     // Nobody at work and nothing on its way: the map rests.
     final works = !_motion.still && cells.values.any((cell) => cell.busy || cell.waiting || cell.asked);
-    if (!works && picked == null && !_motion.moving && _motion.now > _settled) _ticker.stop();
+    final activePick = !_motion.still && picked != null;
+    if (!works && !activePick && !_motion.moving && (_motion.still || _motion.now > _settled)) _ticker.stop();
   }
 
   static double _fill(HiveCell cell) => switch (cell.task) {
@@ -234,14 +266,14 @@ class _HiveMapState extends State<HiveMap> with SingleTickerProviderStateMixin {
             clipBehavior: Clip.none,
             children: [
               Positioned.fill(
-                child: RepaintBoundary(child: CustomPaint(painter: _Ground(layout, tint, nests))),
+                child: RepaintBoundary(child: _HiveCanvas(_Ground(layout, tint, nests))),
               ),
               Positioned.fill(
                 child: RepaintBoundary(
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: () => widget.onPick?.call(null),
-                    child: CustomPaint(painter: _Under(layout, tint, _motion, model, widget.picked)),
+                    child: CustomPaint(painter: _Under(layout, tint, _motion, model, widget.picked, _hexCache)),
                   ),
                 ),
               ),
@@ -288,7 +320,9 @@ class _HiveMapState extends State<HiveMap> with SingleTickerProviderStateMixin {
               Positioned.fill(
                 child: IgnorePointer(
                   child: RepaintBoundary(
-                    child: CustomPaint(painter: _Over(layout, tint, _motion, model, theme.textTheme.labelSmall!)),
+                    child: CustomPaint(
+                      painter: _Over(layout, tint, _motion, model, theme.textTheme.labelSmall!, _waitingMarkCache),
+                    ),
                   ),
                 ),
               ),
@@ -429,9 +463,15 @@ class _Mark extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: Center(
-        child: ListenableBuilder(
-          listenable: motion,
-          builder: (context, child) => Opacity(opacity: motion.shown(cell.id), child: child),
+        child: ValueListenableBuilder<double>(
+          valueListenable: motion.shownListenable(cell.id),
+          builder: (context, shown, child) {
+            assert(() {
+              HiveMap.debugMarkBuildCount++;
+              return true;
+            }());
+            return Opacity(opacity: shown, child: child);
+          },
           child: AnimatedSlide(
             // Up a little, to make room for the dots.
             offset: Offset(0, cell.asked ? -0.18 : 0),
@@ -503,35 +543,39 @@ class _Ground extends CustomPainter {
 }
 
 class _Under extends CustomPainter {
-  _Under(this.layout, this.tint, this.motion, this.model, this.picked) : super(repaint: motion);
+  _Under(this.layout, this.tint, this.motion, this.model, this.picked, this.hexCache) : super(repaint: motion);
 
   final HiveLayout layout;
   final HiveTint tint;
   final HiveMotion motion;
   final HiveModel model;
   final String? picked;
+  final _HexCache hexCache;
+
+  final Paint _fill = Paint();
+  final Paint _line = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round;
+  final Path _wave = Path();
 
   @override
   void paint(Canvas canvas, Size size) {
     final radius = layout.radius, now = motion.now;
-    final line = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
+    _line.strokeWidth = 2;
     _rings(canvas, radius, now);
     motion.heat.forEach((index, heat) {
       if (heat > 0.02 && index < layout.links.length) {
-        canvas.drawPath(layout.links[index].whole, line..color = tint.honey.withValues(alpha: heat * 0.55));
+        canvas.drawPath(layout.links[index].whole, _line..color = tint.honey.withValues(alpha: heat * 0.55));
       }
     });
     if (picked case final picked? when layout.cells.containsKey(picked)) {
-      line.color = tint.honey.withValues(alpha: 0.5);
+      _line.color = tint.honey.withValues(alpha: 0.5);
       for (final mate in model.matesOf(picked)) {
         if (!layout.cells.containsKey(mate)) continue;
         final way = layout.route(picked, mate), shift = motion.still ? 0.0 : (now / 60) % 9;
         for (var at = shift; at < way.length; at += 9) {
-          canvas.drawPath(way.part(at, min(at + 2, way.length)), line);
+          canvas.drawPath(way.part(at, min(at + 2, way.length)), _line);
         }
       }
     }
@@ -540,14 +584,12 @@ class _Under extends CustomPainter {
     }
     for (var index = 0; index < model.devices.length; index++) {
       if (layout.cells[HiveMap.emptyCell(index)] case final at?) {
-        final shape = hiveHexagon(at, radius - 3);
+        final shape = hexCache.pathOf(layout, at, radius - 3);
         canvas
-          ..drawPath(shape, Paint()..color = tint.cell.withValues(alpha: tint.cell.a * 0.92))
+          ..drawPath(shape, _fill..color = tint.cell.withValues(alpha: tint.cell.a * 0.92))
           ..drawPath(
             shape,
-            Paint()
-              ..style = PaintingStyle.stroke
-              ..strokeCap = StrokeCap.round
+            _line
               ..strokeWidth = 0.8
               ..color = tint.rim,
           );
@@ -558,7 +600,7 @@ class _Under extends CustomPainter {
   /// Words that arrived go out through the cells around, one ring after another.
   void _rings(Canvas canvas, double radius, double now) {
     if (motion.rings.isEmpty || motion.still) return;
-    final fill = Paint(), line = Paint()..style = PaintingStyle.stroke;
+    _line.strokeWidth = 1;
     for (final ghost in layout.ghosts) {
       var glow = 0.0;
       for (final ring in motion.rings) {
@@ -569,18 +611,25 @@ class _Under extends CustomPainter {
         glow += exp(-off * off) * (1 - age) * 0.55 * ghost.edge;
       }
       if (glow < 0.02) continue;
-      final path = hiveHexagon(ghost.at, radius - 3);
+      final path = hexCache.pathOf(layout, ghost.at, radius - 3);
       canvas
-        ..drawPath(path, fill..color = tint.honey.withValues(alpha: min(1, glow * 0.22)))
-        ..drawPath(path, line..color = tint.honey.withValues(alpha: min(0.7, glow * 0.8)));
+        ..drawPath(path, _fill..color = tint.honey.withValues(alpha: min(1, glow * 0.22)))
+        ..drawPath(path, _line..color = tint.honey.withValues(alpha: min(0.7, glow * 0.8)));
     }
+    _line.strokeWidth = 2;
   }
 
   void _cell(Canvas canvas, HiveCell cell, Offset at, double radius, double now) {
-    final clear = motion.shown(cell.id), mine = picked == cell.id;
-    final outer = radius - 3 + motion.kick(cell.id) * 2.6 + (mine ? 1.5 : 0), shape = hiveHexagon(at, outer);
+    final clear = motion.shown(cell.id), mine = picked == cell.id, kick = motion.kick(cell.id);
+    final outer = radius - 3 + kick * 2.6 + (mine ? 1.5 : 0);
+    final steady = kick == 0;
+    final busyRim = cell.busy && !cell.waiting;
+    final ({Path path, PathMetric? metric, double length})? cachedRim = busyRim
+        ? hexCache.rimOf(layout, at, outer, cache: steady)
+        : null;
+    final shape = cachedRim?.path ?? hexCache.pathOf(layout, at, outer, cache: steady);
     Color faded(Color color, [double alpha = 1]) => color.withValues(alpha: color.a * alpha * clear);
-    canvas.drawPath(shape, Paint()..color = faded(tint.cell));
+    canvas.drawPath(shape, _fill..color = faded(tint.cell));
 
     final level = motion.level(cell.id), full = motion.finish(cell.id);
     if (level > 0.01 || full > 0) {
@@ -588,34 +637,40 @@ class _Under extends CustomPainter {
         ..save()
         ..clipPath(shape);
       if (level > 0.01) {
-        final top = at.dy + outer - level * outer * 2, honey = Path()..moveTo(at.dx - outer, at.dy + outer);
-        for (var x = -outer; x <= outer; x += 4) {
-          final wave = motion.still ? 0 : sin(x / 8 + now / 520 + at.dx) * 1.5;
-          honey.lineTo(at.dx + x, top + wave);
+        final top = at.dy + outer - level * outer * 2;
+        _fill.color = faded(tint.honey, 0.28);
+        if (motion.still) {
+          canvas.drawRect(Rect.fromLTRB(at.dx - outer, top, at.dx + outer, at.dy + outer), _fill);
+        } else {
+          _wave
+            ..reset()
+            ..moveTo(at.dx - outer, at.dy + outer);
+          for (var x = -outer; x <= outer; x += 4) {
+            final wave = sin(x / 8 + now / 520 + at.dx) * 1.5;
+            _wave.lineTo(at.dx + x, top + wave);
+          }
+          _wave
+            ..lineTo(at.dx + outer, at.dy + outer)
+            ..close();
+          canvas.drawPath(_wave, _fill);
         }
-        honey
-          ..lineTo(at.dx + outer, at.dy + outer)
-          ..close();
-        canvas.drawPath(honey, Paint()..color = faded(tint.honey, 0.28));
       }
-      if (full > 0) canvas.drawPath(shape, Paint()..color = faded(tint.honey, 0.75 * full));
+      if (full > 0) canvas.drawPath(shape, _fill..color = faded(tint.honey, 0.75 * full));
       canvas.restore();
     }
 
-    final line = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
+    _line
       ..strokeWidth = mine ? 2 : 0.8
       ..color = mine ? tint.accent : faded(tint.rim);
-    canvas.drawPath(shape, line);
-    if (cell.busy && !cell.waiting) {
+    canvas.drawPath(shape, _line);
+    if (cachedRim != null) {
       // At work: a light goes round the rim.
-      final rim = shape.computeMetrics().first, length = rim.length, from = motion.still ? 0.0 : (now / 26) % length;
-      line
+      final rim = cachedRim.metric!, length = cachedRim.length, from = motion.still ? 0.0 : (now / 26) % length;
+      _line
         ..strokeWidth = 2
         ..color = faded(tint.honey, 0.95);
-      canvas.drawPath(rim.extractPath(from, min(length, from + length * 0.2)), line);
-      if (from > length * 0.8) canvas.drawPath(rim.extractPath(0, from - length * 0.8), line);
+      canvas.drawPath(rim.extractPath(from, min(length, from + length * 0.2)), _line);
+      if (from > length * 0.8) canvas.drawPath(rim.extractPath(0, from - length * 0.8), _line);
     }
   }
 
@@ -625,13 +680,23 @@ class _Under extends CustomPainter {
 }
 
 class _Over extends CustomPainter {
-  _Over(this.layout, this.tint, this.motion, this.model, this.letters) : super(repaint: motion);
+  _Over(this.layout, this.tint, this.motion, this.model, this.letters, this.waitingMarks) : super(repaint: motion);
 
   final HiveLayout layout;
   final HiveTint tint;
   final HiveMotion motion;
   final HiveModel model;
   final TextStyle letters;
+  final _WaitingMarkCache waitingMarks;
+
+  final Paint _fill = Paint();
+  final Paint _line = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round;
+  final Paint _dropGlow = Paint()..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
+  final Paint _dropStroke = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.6;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -646,35 +711,19 @@ class _Over extends CustomPainter {
           canvas.drawCircle(
             at + Offset(-6.0 + i * 6, radius * 0.52 - up * 2),
             1.8,
-            Paint()..color = tint.ink.withValues(alpha: clear * (0.5 + 0.5 * up)),
+            _fill..color = tint.ink.withValues(alpha: clear * (0.5 + 0.5 * up)),
           );
         }
       }
       if (cell.waiting) {
         final corner = at + Offset(radius * 0.63, -radius * 0.53), beat = motion.still ? 1.0 : (now % 1800) / 1800;
         canvas
-          ..drawCircle(corner, 6 + beat * 7, Paint()..color = tint.accent.withValues(alpha: clear * (1 - beat) * 0.35))
-          ..drawCircle(corner, 6.5, Paint()..color = tint.accent.withValues(alpha: clear));
-        final mark = TextPainter(
-          text: TextSpan(
-            text: '?',
-            style: letters.copyWith(
-              fontSize: 9.5,
-              height: 1,
-              fontWeight: FontWeight.w700,
-              color: tint.solid.withValues(alpha: clear),
-            ),
-          ),
-          textDirection: TextDirection.ltr,
-        )..layout();
-        mark
-          ..paint(canvas, corner - Offset(mark.width / 2, mark.height / 2))
-          ..dispose();
+          ..drawCircle(corner, 6 + beat * 7, _fill..color = tint.accent.withValues(alpha: clear * (1 - beat) * 0.35))
+          ..drawCircle(corner, 6.5, _fill..color = tint.accent.withValues(alpha: clear));
+        final mark = waitingMarks.get(letters, tint.solid.withValues(alpha: clear));
+        mark.paint(canvas, corner - Offset(mark.width / 2, mark.height / 2));
       }
     }
-    final line = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
     for (final drop in motion.drops) {
       final at = drop.at(now), head = drop.path.at(at);
       for (var i = 0; i < 9; i++) {
@@ -682,33 +731,121 @@ class _Over extends CustomPainter {
         if (to <= 0) break;
         canvas.drawPath(
           drop.path.part(max(0, to - 4), to),
-          line
+          _line
             ..strokeWidth = 3.4 - i * 0.2
             ..color = tint.honey.withValues(alpha: 0.85 * pow(1 - i / 9, 1.5)),
         );
       }
       canvas
-        ..drawCircle(
-          head,
-          6.5,
-          Paint()
-            ..color = tint.honey.withValues(alpha: 0.55)
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
-        )
-        ..drawCircle(head, 3.6, Paint()..color = Colors.white)
-        ..drawCircle(
-          head,
-          3.6,
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.6
-            ..color = tint.honey,
-        );
+        ..drawCircle(head, 6.5, _dropGlow..color = tint.honey.withValues(alpha: 0.55))
+        ..drawCircle(head, 3.6, _fill..color = Colors.white)
+        ..drawCircle(head, 3.6, _dropStroke..color = tint.honey);
     }
   }
 
   @override
   bool shouldRepaint(_Over old) => old.layout != layout || old.tint != tint || old.model != model;
+}
+
+typedef _HexEntry = ({Path path, PathMetric? metric, double length});
+
+class _HexCache {
+  HiveLayout? _layout;
+  final _entries = <(Offset, double), _HexEntry>{};
+
+  Path pathOf(HiveLayout layout, Offset at, double radius, {bool cache = true}) {
+    if (!identical(_layout, layout)) {
+      _entries.clear();
+      _layout = layout;
+    }
+    if (!cache) return hiveHexagon(at, radius);
+    final key = (at, radius);
+    final existing = _entries[key];
+    if (existing != null) return existing.path;
+    final path = hiveHexagon(at, radius);
+    _entries[key] = (path: path, metric: null, length: 0);
+    return path;
+  }
+
+  ({Path path, PathMetric metric, double length}) rimOf(
+    HiveLayout layout,
+    Offset at,
+    double radius, {
+    bool cache = true,
+  }) {
+    if (!identical(_layout, layout)) {
+      _entries.clear();
+      _layout = layout;
+    }
+    if (!cache) {
+      assert(() {
+        HiveMap.debugComputeMetricsCount++;
+        return true;
+      }());
+      final path = hiveHexagon(at, radius);
+      final metric = path.computeMetrics().first;
+      return (path: path, metric: metric, length: metric.length);
+    }
+    final key = (at, radius);
+    final existing = _entries[key];
+    if (existing?.metric case final metric?) {
+      return (path: existing!.path, metric: metric, length: existing.length);
+    }
+    final path = existing?.path ?? hiveHexagon(at, radius);
+    assert(() {
+      HiveMap.debugComputeMetricsCount++;
+      return true;
+    }());
+    final metric = path.computeMetrics().first;
+    final length = metric.length;
+    _entries[key] = (path: path, metric: metric, length: length);
+    return (path: path, metric: metric, length: length);
+  }
+
+  void clear() {
+    _layout = null;
+    _entries.clear();
+  }
+}
+
+class _WaitingMarkCache {
+  static const _maxEntries = 8;
+  TextStyle? _base;
+  final _painters = <int, TextPainter>{};
+
+  TextPainter get(TextStyle base, Color color) {
+    if (_base != base) {
+      clear();
+      _base = base;
+    }
+    final key = color.toARGB32();
+    final cached = _painters.remove(key);
+    if (cached != null) return _painters[key] = cached;
+    assert(() {
+      HiveMap.debugWaitingTextLayoutCount++;
+      return true;
+    }());
+    final painter = TextPainter(
+      text: TextSpan(
+        text: '?',
+        style: base.copyWith(fontSize: 9.5, height: 1, fontWeight: FontWeight.w700, color: color),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    if (_painters.length >= _maxEntries) {
+      final oldest = _painters.keys.first;
+      _painters.remove(oldest)?.dispose();
+    }
+    return _painters[key] = painter;
+  }
+
+  void clear() {
+    for (final painter in _painters.values) {
+      painter.dispose();
+    }
+    _painters.clear();
+    _base = null;
+  }
 }
 
 /// What was just said, or the step just reached, over its cell for as long as it takes

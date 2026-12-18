@@ -8540,6 +8540,19 @@ class L10nRu extends L10n {
   }
 
   @override
+  String get agentCliConfigured => 'CLI настроен';
+
+  @override
+  String get agentStartLogin => 'Начать вход';
+
+  @override
+  String get agentStartQwen => 'Войти в Qwen Subscription';
+
+  @override
+  String get agentLoginLinkHint =>
+      'Следуйте инструкциям в новом терминале. Ссылку для входа можно открыть или скопировать.';
+
+  @override
   String get commonCancel => 'Отмена';
 
   @override
@@ -11925,6 +11938,49 @@ class L10nRu extends L10n {
   String coreWorktreeRepository(String value) {
     return 'Репозиторий · $value';
   }
+
+  @override
+  String get dshCredentialImport => 'Импорт из DSH';
+
+  @override
+  String get dshCredentialFailed => 'Не удалось импортировать; выберите учётные данные заново';
+
+  @override
+  String get dshCredentialChooseAgents => 'Сначала выберите целевых агентов';
+
+  @override
+  String get dshCredentialSearchHint => 'Поиск идентификатора учётных данных';
+
+  @override
+  String get dshCredentialEmpty => 'На хосте нет доступных идентификаторов учётных данных DSH';
+
+  @override
+  String get dshCredentialNoMatches => 'Нет подходящих идентификаторов';
+
+  @override
+  String get dshCredentialStepRef => 'Выберите идентификатор учётных данных';
+
+  @override
+  String get dshCredentialStepService => 'Выберите сервис или полный адрес API';
+
+  @override
+  String get dshCredentialCustomEndpoint => 'Ввести адрес API и протокол вручную';
+
+  @override
+  String get dshCredentialConfirmTitle => 'Подтвердите импорт в канал';
+
+  @override
+  String get dshCredentialConfirmBody =>
+      'Эти учётные данные будут скопированы в канал и использованы выбранными агентами для обращений к следующим адресам API:';
+
+  @override
+  String get dshCredentialRefLabel => 'Идентификатор';
+
+  @override
+  String get dshCredentialAgentsLabel => 'Выбранные агенты';
+
+  @override
+  String get dshCredentialGeminiDefault => 'Официальный API Google Gemini';
 
   @override
   String get desktopChats => 'Чаты';
@@ -19972,6 +20028,27 @@ class L10nRu extends L10n {
 
   @override
   String get modeStartup => 'Открывать при запуске';
+
+  @override
+  String get nativeReaderTitle => 'Чтение чата в Android';
+
+  @override
+  String get nativeReaderLive => 'Текст в реальном времени';
+
+  @override
+  String get nativeReaderLimited => 'Только недавние сообщения. Длинный текст может быть сокращён.';
+
+  @override
+  String get nativeReaderAgent => 'Ассистент';
+
+  @override
+  String get nativeReaderSearch => 'Поиск по сообщениям';
+
+  @override
+  String get nativeReaderEmpty => 'Сообщения не найдены';
+
+  @override
+  String get nativeReaderUnavailable => 'Не удалось открыть чат для чтения';
 
   @override
   String get nearbyThisChat => 'Этот чат';
@@ -28153,6 +28230,13 @@ class L10nRu extends L10n {
   @override
   String get rootStopSlow =>
       'Остановка не завершена: управляющий процесс не подтвердил выход. Перезапуск и снятие блокировки не запрашивались.';
+
+  @override
+  String get rootCleanupRetry => 'Предыдущий сеанс Root завершается. Через 20 секунд будет одна повторная попытка.';
+
+  @override
+  String get rootCleanupBlocked =>
+      'Завершение предыдущего сеанса Root не подтверждено. Повторите попытку позже. Не удаляйте блокировку и не сбрасывайте данные.';
 
   @override
   String get rootRestartWaiting =>

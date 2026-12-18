@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { AgentHub } from '../agent-host/lib/agents/hub.js';
+import { AgentHub as BridgeHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
 
 function fakeModule() {
   const set = []; let next = 0;
@@ -29,10 +30,10 @@ function fakeModule() {
   return { set, module: { claudeBackend: backend('claude', 'Claude Code'), codexBackend: backend('codex', 'Codex'), ACP_PRESETS: [], createAcpBackend: spec => backend(`acp:${spec.key}`, spec.label), useClaudeSdkModule() {}, closeAllCodexHubs() {} } };
 }
 
-const hubs = t => {
+const hubs = (t, Hub = AgentHub) => {
   const dataRoot = mkdtempSync(join(tmpdir(), 'agent-peer-hub-'));
   const all = []; t.after(async () => { for (const hub of all) await hub.dispose().catch(() => {}); rmSync(dataRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
-  return (fake, options) => { const hub = new AgentHub({ dataRoot, load: async () => fake.module, ...options }); all.push(hub); return hub; };
+  return (fake, options) => { const hub = new Hub({ dataRoot, load: async () => fake.module, ...options }); all.push(hub); return hub; };
 };
 
 test('DSH takes part by its own command, unless the host is DSH', async t => {
@@ -59,6 +60,27 @@ test("sessions agents open for each other start with the person's picks, also af
   await second.peers.open('claude', '/w'); await second.peers.open('codex', '/w');
   assert.deepEqual(fake.set, [['claude', 'model', 'opus'], ['claude', 'mode', 'acceptEdits']]);
 });
+
+for (const [name, Hub] of [['host', AgentHub], ['bridge', BridgeHub]]) {
+  test(`${name}: resuming a private chat after restart restores only its own room seat`, async t => {
+    const hub = hubs(t, Hub);
+    const first = hub(fakeModule(), { peers: [] });
+    const member = await first.start({ backendId: 'codex', target: { kind: 'create', cwd: '/work' } });
+    const view = await first.peers.call(member, 'work', { title: 'Team' });
+    const [from] = view.match(/room\/\w+/);
+    first.rooms.post(member, from, 'before restart');
+    await first.dispose();
+
+    const second = hub(fakeModule(), { peers: [] });
+    // Direct chat opens via the hub, without a room wake or peer delivery.
+    const resume = sessionId => second.start({ backendId: 'codex', target: { kind: 'resume', sessionId, cwd: '/work' } });
+    const restored = await resume(member.split('/')[1]);
+    assert.equal(restored, member);
+    assert.match(await second.peers.call(restored, 'read', { from }), /before restart/);
+    const other = await resume('unrelated');
+    await assert.rejects(second.peers.call(other, 'read', { from }), /you are not in room/);
+  });
+}
 
 test('an evicted acp:agy/<uuid> session remains readable and resumable by address via peers', async t => {
   const events = new Map(), sessions = new Map(), resumedTargets = [], submitted = [];

@@ -14101,6 +14101,30 @@ abstract class L10n {
   /// **'网页「{title}」运行出错：\n{errors}\n请修复后重新给出完整的 HTML。'**
   String chatHtmlFixMessage(String title, String errors);
 
+  /// No description provided for @agentCliConfigured.
+  ///
+  /// In zh, this message translates to:
+  /// **'CLI 已配置'**
+  String get agentCliConfigured;
+
+  /// No description provided for @agentStartLogin.
+  ///
+  /// In zh, this message translates to:
+  /// **'启动登录'**
+  String get agentStartLogin;
+
+  /// No description provided for @agentStartQwen.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录 Qwen Subscription'**
+  String get agentStartQwen;
+
+  /// No description provided for @agentLoginLinkHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在新终端启动。按 CLI 提示选择登录方式，出现授权链接后可以打开或复制。'**
+  String get agentLoginLinkHint;
+
   /// No description provided for @commonCancel.
   ///
   /// In zh, this message translates to:
@@ -20080,6 +20104,90 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'仓库 · {value}'**
   String coreWorktreeRepository(String value);
+
+  /// No description provided for @dshCredentialImport.
+  ///
+  /// In zh, this message translates to:
+  /// **'从 DSH 导入'**
+  String get dshCredentialImport;
+
+  /// No description provided for @dshCredentialFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'导入失败，请重新选择凭据'**
+  String get dshCredentialFailed;
+
+  /// No description provided for @dshCredentialChooseAgents.
+  ///
+  /// In zh, this message translates to:
+  /// **'请先选择目标 Agent'**
+  String get dshCredentialChooseAgents;
+
+  /// No description provided for @dshCredentialSearchHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'搜索凭据标识'**
+  String get dshCredentialSearchHint;
+
+  /// No description provided for @dshCredentialEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'主机上还没有可导入的 DSH 凭据标识'**
+  String get dshCredentialEmpty;
+
+  /// No description provided for @dshCredentialNoMatches.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有匹配的凭据标识'**
+  String get dshCredentialNoMatches;
+
+  /// No description provided for @dshCredentialStepRef.
+  ///
+  /// In zh, this message translates to:
+  /// **'选择凭据标识'**
+  String get dshCredentialStepRef;
+
+  /// No description provided for @dshCredentialStepService.
+  ///
+  /// In zh, this message translates to:
+  /// **'选择对应服务或完整 API 地址'**
+  String get dshCredentialStepService;
+
+  /// No description provided for @dshCredentialCustomEndpoint.
+  ///
+  /// In zh, this message translates to:
+  /// **'手动填写接口地址与协议'**
+  String get dshCredentialCustomEndpoint;
+
+  /// No description provided for @dshCredentialConfirmTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'确认导入到渠道'**
+  String get dshCredentialConfirmTitle;
+
+  /// No description provided for @dshCredentialConfirmBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'该凭据标识对应的内容会被复制到渠道，并用于为所选 Agent 调用以下 API 地址：'**
+  String get dshCredentialConfirmBody;
+
+  /// No description provided for @dshCredentialRefLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'凭据标识'**
+  String get dshCredentialRefLabel;
+
+  /// No description provided for @dshCredentialAgentsLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'所选 Agent'**
+  String get dshCredentialAgentsLabel;
+
+  /// No description provided for @dshCredentialGeminiDefault.
+  ///
+  /// In zh, this message translates to:
+  /// **'Google 官方 Gemini 接口'**
+  String get dshCredentialGeminiDefault;
 
   /// No description provided for @desktopChats.
   ///
@@ -33767,6 +33875,48 @@ abstract class L10n {
   /// **'启动时进入'**
   String get modeStartup;
 
+  /// No description provided for @nativeReaderTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'原生会话阅读'**
+  String get nativeReaderTitle;
+
+  /// No description provided for @nativeReaderLive.
+  ///
+  /// In zh, this message translates to:
+  /// **'实时文字'**
+  String get nativeReaderLive;
+
+  /// No description provided for @nativeReaderLimited.
+  ///
+  /// In zh, this message translates to:
+  /// **'仅显示近期文字，长消息可能已截断'**
+  String get nativeReaderLimited;
+
+  /// No description provided for @nativeReaderAgent.
+  ///
+  /// In zh, this message translates to:
+  /// **'助手'**
+  String get nativeReaderAgent;
+
+  /// No description provided for @nativeReaderSearch.
+  ///
+  /// In zh, this message translates to:
+  /// **'搜索消息'**
+  String get nativeReaderSearch;
+
+  /// No description provided for @nativeReaderEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有匹配的消息'**
+  String get nativeReaderEmpty;
+
+  /// No description provided for @nativeReaderUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂时无法打开会话阅读'**
+  String get nativeReaderUnavailable;
+
   /// No description provided for @nearbyThisChat.
   ///
   /// In zh, this message translates to:
@@ -47104,6 +47254,18 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'停止尚未完成：还没有收到看护的退出确认。不会重启，也不会删除锁。'**
   String get rootStopSlow;
+
+  /// No description provided for @rootCleanupRetry.
+  ///
+  /// In zh, this message translates to:
+  /// **'旧 Root 会话仍在清理，20 秒后将自动重试一次。'**
+  String get rootCleanupRetry;
+
+  /// No description provided for @rootCleanupBlocked.
+  ///
+  /// In zh, this message translates to:
+  /// **'尚未确认旧 Root 会话已退出。请稍后重试，不要删除锁或重置数据。'**
+  String get rootCleanupBlocked;
 
   /// No description provided for @rootRestartWaiting.
   ///

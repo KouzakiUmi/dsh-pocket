@@ -196,6 +196,7 @@ class _RuntimeSetupPageState extends ConsumerState<RuntimeSetupPage> {
       _SetupView.failed => l10n.shellRuntimeIncomplete,
     };
     final body = switch (view) {
+      _SetupView.installing when state.status.rootRestartStep == 'cleanupRetry' => l10n.rootCleanupRetry,
       _SetupView.waiting || _SetupView.installing || _SetupView.choose when widget.waiting => l10n.setupWaitingBody,
       _SetupView.waiting ||
       _SetupView.installing ||

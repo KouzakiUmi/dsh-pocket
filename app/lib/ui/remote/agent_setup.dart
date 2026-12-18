@@ -12,3 +12,12 @@ const terminalAgentSetup = {
 // The current Host also advertises an installer on a timed-out probe.
 bool agentDetectionTimedOut(AgentBackendInfo backend) =>
     !backend.installed && backend.hint?.trim() == 'detection timed out';
+
+/// Only these fixed local actions may be submitted to a new shell. Never
+/// concatenate a server command, provider name, URL or user-supplied argument.
+String? agentLoginCommand(String id) => switch (id) {
+  'acp:qwen' => 'qwen --auth-type qwen-subscription',
+  'acp:gemini' => 'gemini',
+  'acp:opencode' => 'opencode auth login',
+  _ => null,
+};

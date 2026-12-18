@@ -145,12 +145,22 @@ export class Peers {
   async open(agent, cwd, key, afresh, options) {
     if (!this.allows(agent)) throw new PeerError(agent + ' is disabled in Hive');
     if (key && this.describe(key)) {
-      if (options?.mode) await this.setMode(key, options.mode);
+      // Resuming a DSH seat must not overwrite a newer preset selected in direct chat.
+      if (options?.mode && agent !== 'dsh') await this.setMode(key, options.mode);
       return key;
     }
     for (const driver of this.#drivers) {
       if (!(await driver.agents()).some(({ id }) => id === agent)) continue;
-      if (key) try { return await (options ? driver.open(agent, cwd, key.slice(key.indexOf('/') + 1), options) : driver.open(agent, cwd, key.slice(key.indexOf('/') + 1))); } catch { afresh?.(); }
+      if (key) {
+        const id = key.slice(key.indexOf('/') + 1);
+        try {
+          return await (options ? driver.open(agent, cwd, id, options) : driver.open(agent, cwd, id));
+        } catch (error) {
+          if (error?.code === 'dsh-mode-failed') throw error;
+          if (agent === 'dsh' && options?.mode === 'danger-full-access') options = undefined;
+          afresh?.();
+        }
+      }
       return options ? driver.open(agent, cwd, undefined, options) : driver.open(agent, cwd);
     }
     throw new PeerError(`there is no ${agent} on this host`);

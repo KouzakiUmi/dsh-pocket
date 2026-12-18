@@ -8092,6 +8092,19 @@ class L10nEn extends L10n {
   }
 
   @override
+  String get agentCliConfigured => 'CLI configured';
+
+  @override
+  String get agentStartLogin => 'Start sign-in';
+
+  @override
+  String get agentStartQwen => 'Sign in to Qwen Subscription';
+
+  @override
+  String get agentLoginLinkHint =>
+      'A new terminal will open. Follow the CLI prompts, then open or copy the authorization link.';
+
+  @override
   String get commonCancel => 'Cancel';
 
   @override
@@ -11441,6 +11454,49 @@ class L10nEn extends L10n {
   String coreWorktreeRepository(String value) {
     return 'Repository · $value';
   }
+
+  @override
+  String get dshCredentialImport => 'Import from DSH';
+
+  @override
+  String get dshCredentialFailed => 'Import failed; select a credential again';
+
+  @override
+  String get dshCredentialChooseAgents => 'Select target agents first';
+
+  @override
+  String get dshCredentialSearchHint => 'Search credential identifiers';
+
+  @override
+  String get dshCredentialEmpty => 'No DSH credential identifiers available on this Host';
+
+  @override
+  String get dshCredentialNoMatches => 'No matching credential identifiers';
+
+  @override
+  String get dshCredentialStepRef => 'Select a credential';
+
+  @override
+  String get dshCredentialStepService => 'Select a service or full API endpoint';
+
+  @override
+  String get dshCredentialCustomEndpoint => 'Enter the API address and protocol manually';
+
+  @override
+  String get dshCredentialConfirmTitle => 'Confirm credential import';
+
+  @override
+  String get dshCredentialConfirmBody =>
+      'This credential will be copied to the channel and used to call these API endpoints for the selected agents:';
+
+  @override
+  String get dshCredentialRefLabel => 'Credential';
+
+  @override
+  String get dshCredentialAgentsLabel => 'Selected agents';
+
+  @override
+  String get dshCredentialGeminiDefault => 'Official Google Gemini API';
 
   @override
   String get desktopChats => 'Chats';
@@ -19182,6 +19238,27 @@ class L10nEn extends L10n {
 
   @override
   String get modeStartup => 'Open on launch';
+
+  @override
+  String get nativeReaderTitle => 'Native chat reader';
+
+  @override
+  String get nativeReaderLive => 'Live text';
+
+  @override
+  String get nativeReaderLimited => 'Recent text only. Long messages may be shortened.';
+
+  @override
+  String get nativeReaderAgent => 'Assistant';
+
+  @override
+  String get nativeReaderSearch => 'Search messages';
+
+  @override
+  String get nativeReaderEmpty => 'No matching messages';
+
+  @override
+  String get nativeReaderUnavailable => 'Could not open the chat reader';
 
   @override
   String get nearbyThisChat => 'This chat';
@@ -27004,6 +27081,13 @@ class L10nEn extends L10n {
   @override
   String get rootStopSlow =>
       'Stop has not completed: the supervisor has not confirmed exit. No restart or lock removal was requested.';
+
+  @override
+  String get rootCleanupRetry => 'The previous Root session is still closing. One automatic retry in 20 seconds.';
+
+  @override
+  String get rootCleanupBlocked =>
+      'The previous Root session may still be active. Try again later. Keep the lock and your data intact.';
 
   @override
   String get rootRestartWaiting =>

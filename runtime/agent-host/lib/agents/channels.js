@@ -21,6 +21,7 @@ import {
   removeApiKey, restorePiOAuth, storeFailed, writeJson,
 } from './api-keys.js';
 import { syncAcpChannelFiles } from './acp-env.js';
+import { consumeDshImport, validateDshImportRequest } from './credential-import.js';
 
 const ONE_ROUTE_NATIVE = ['claude', 'codex', 'acp:agy'];
 const ACP_BOUND_BUILTIN = ['acp:gemini', 'acp:opencode', 'acp:qwen'];
@@ -805,7 +806,18 @@ export class ModelChannels {
 
   /** Creates a channel, or edits one and applies it again wherever it is used. */
   async save(raw, { targetIds = CHANNEL_TARGETS, ensureGateway } = {}) {
-    const { key, fields } = fieldsOf(this.#module, raw);
+    if (raw.ref !== undefined) throw bad('ref alone cannot import a credential');
+    const importing = validateDshImportRequest(raw, this.#dataRoot);
+    const { key: providedKey, fields } = fieldsOf(this.#module, raw);
+    const key = importing
+      ? consumeDshImport(raw.dshImport, {
+        dataRoot: this.#dataRoot,
+        tokens: this.#tokens,
+        fields,
+        requestName: raw.name,
+        requestEndpoints: raw.endpoints,
+      })
+      : providedKey;
     const store = this.#readStore();
     const { channels } = store;
     if (channels.some(channel => channel.id !== raw.channelId && channel.name.toLowerCase() === fields.name.toLowerCase())) {

@@ -8,52 +8,68 @@ version=$(sed -n 's/^version: \([0-9.]*\)+.*/\1/p' app/pubspec.yaml)
 number=$(python3 -I tooling/build_number.py)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 export DSH_ROOT_RELEASE=1 DSH_MAVEN_MIRRORS=0 FLUTTER_SUPPRESS_ANALYTICS=true
+stage=${1:-all}
+case "$stage" in all|prepare|assemble|test) ;; *) echo 'Unknown build stage' >&2; exit 2 ;; esac
+plugins=${POCKET_PLUGIN_SNAPSHOT:-tooling/pocket-plugins}
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-if [[ -z "${DSH_ROOT_KEY_PROPERTIES:-}" ]]; then
-  mkdir "$work/app"
-  keytool -genkeypair -keystore "$work/app/ci.p12" -storepass temporary -keypass temporary \
-    -alias temporary -keyalg RSA -keysize 2048 -validity 2 -dname CN=Temporary
-  printf '%s\n' storeFile=ci.p12 keyAlias=temporary storePassword=temporary keyPassword=temporary > "$work/key.properties"
-  export DSH_ROOT_KEY_PROPERTIES="$work/key.properties"
-else
-  DSH_ROOT_KEY_PROPERTIES=$(realpath "$DSH_ROOT_KEY_PROPERTIES")
-  export DSH_ROOT_KEY_PROPERTIES
+
+if [[ "$stage" == prepare || "$stage" == all ]]; then
+  boot=()
+  if [[ -n "${POCKET_BOOTSTRAP_APK:-}" ]]; then boot=(--apk "$POCKET_BOOTSTRAP_APK"); fi
+  python3 -I tooling/pocket_release.py bootstrap --out "$work/r26" "${boot[@]}"
+  python3 -I runtime/build-root-from-r20.py --r26 "$work/r26" --npm-cache "$PWD/runtime/.cache/npm" \
+    --out "$PWD/runtime/out/arm64-v8a"
+  python3 -I tooling/check_runtime_bundle.py arm64
+  python3 -I runtime/tawcroot/build.py --ndk "$ndk"
+  python3 -I guardian/build.py --ndk "$ndk" --output app/assets/guardian/dsh-pocket-guardian.zip
+  if [[ -n "${POCKET_PLUGIN_SNAPSHOT:-}" ]]; then
+    python3 -I tooling/resolve_pocket_plugins.py --out "$plugins"
+  fi
+  python3 -I tooling/bundle_plugins.py --source "$plugins"
 fi
 
-boot=()
-if [[ -n "${POCKET_BOOTSTRAP_APK:-}" ]]; then boot=(--apk "$POCKET_BOOTSTRAP_APK"); fi
-python3 -I tooling/pocket_release.py bootstrap --out "$work/r26" "${boot[@]}"
-python3 -I runtime/build-root-from-r20.py --r26 "$work/r26" --npm-cache "$PWD/runtime/.cache/npm" \
-  --out "$PWD/runtime/out/arm64-v8a"
-python3 -I tooling/check_runtime_bundle.py arm64
-python3 -I runtime/tawcroot/build.py --ndk "$ndk"
-python3 -I guardian/build.py --ndk "$ndk" --output app/assets/guardian/dsh-pocket-guardian.zip
-plugins=tooling/pocket-plugins
-if [[ -n "${POCKET_PLUGIN_SNAPSHOT:-}" ]]; then
-  plugins="$POCKET_PLUGIN_SNAPSHOT"
-  python3 -I tooling/resolve_pocket_plugins.py --out "$plugins"
+if [[ "$stage" != prepare ]]; then
+  if [[ -z "${DSH_ROOT_KEY_PROPERTIES:-}" ]]; then
+    mkdir "$work/app"
+    keytool -genkeypair -keystore "$work/app/ci.p12" -storepass temporary -keypass temporary \
+      -alias temporary -keyalg RSA -keysize 2048 -validity 2 -dname CN=Temporary
+    printf '%s\n' storeFile=ci.p12 keyAlias=temporary storePassword=temporary keyPassword=temporary > "$work/key.properties"
+    export DSH_ROOT_KEY_PROPERTIES="$work/key.properties"
+  else
+    DSH_ROOT_KEY_PROPERTIES=$(realpath "$DSH_ROOT_KEY_PROPERTIES")
+    export DSH_ROOT_KEY_PROPERTIES
+  fi
 fi
-python3 -I tooling/bundle_plugins.py --source "$plugins"
-(
-  cd app
-  flutter pub get --enforce-lockfile
-  python3 -I tool/l10n_merge.py
-  flutter build apk --release --no-pub --flavor arm64 --target-platform android-arm64 \
-    --build-name "$version" --build-number "$number" \
-    --dart-define=DSH_ROOT_RELEASE=true "--dart-define=DSH_APP_VERSION=$version+$number"
-)
-# Exercise the packaged guest path repair on a filesystem with POSIX symlinks.
-(
-  export POCKET_TEST_PLUGINS="$PWD/app/android/app/src/main/assets/dsh-pocket-plugins.zip"
-  cd app/android
-  bash gradlew :app:testArm64DebugUnitTest \
-    --tests 'io.github.kouzakiumi.dsh_pocket.runtime.PocketPluginsTest' \
-    --tests 'io.github.kouzakiumi.dsh_pocket.runtime.GuestSetupTest.toolPythonResolvesBundledInterpreterAndPreservesUserInstall'
-)
-apk=app/build/app/outputs/flutter-apk/app-arm64-release.apk
-python3 -I tooling/bundle_plugins.py --source "$plugins" --check-apk "$apk"
-if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-  printf 'version=%s\nnumber=%s\n' "$version" "$number" >> "$GITHUB_OUTPUT"
+
+if [[ "$stage" == assemble || "$stage" == all ]]; then
+  (
+    cd app
+    flutter pub get --enforce-lockfile
+    python3 -I tool/l10n_merge.py
+    flutter build apk --release --no-pub --flavor arm64 --target-platform android-arm64 \
+      --build-name "$version" --build-number "$number" \
+      --dart-define=DSH_ROOT_RELEASE=true "--dart-define=DSH_APP_VERSION=$version+$number"
+  )
+  apk=app/build/app/outputs/flutter-apk/app-arm64-release.apk
+  python3 -I tooling/bundle_plugins.py --source "$plugins" --check-apk "$apk"
+  if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+    printf 'version=%s\nnumber=%s\n' "$version" "$number" >> "$GITHUB_OUTPUT"
+  fi
+  printf 'DSH Pocket %s+%s  %s\n' "$version" "$number" "$apk"
 fi
-printf 'DSH Pocket %s+%s  %s\n' "$version" "$number" "$apk"
+
+if [[ "$stage" == test || "$stage" == all ]]; then
+  # Exercise the packaged guest path repair on a filesystem with POSIX symlinks.
+  (
+    export POCKET_TEST_PLUGINS="$PWD/app/android/app/src/main/assets/dsh-pocket-plugins.zip"
+    cd app/android
+    bash gradlew :app:testArm64DebugUnitTest \
+      --tests 'io.github.kouzakiumi.dsh_pocket.runtime.DirectLaunchTest' \
+      --tests 'io.github.kouzakiumi.dsh_pocket.runtime.RuntimeLaunchRouteTest' \
+      --tests 'io.github.kouzakiumi.dsh_pocket.runtime.ProotTempFilesTest' \
+      --tests 'io.github.kouzakiumi.dsh_pocket.runtime.RootRestartHandoffTest' \
+      --tests 'io.github.kouzakiumi.dsh_pocket.runtime.PocketPluginsTest' \
+      --tests 'io.github.kouzakiumi.dsh_pocket.runtime.GuestSetupTest.toolPythonResolvesBundledInterpreterAndPreservesUserInstall'
+  )
+fi

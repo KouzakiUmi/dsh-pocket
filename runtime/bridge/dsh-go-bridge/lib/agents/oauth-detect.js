@@ -2,7 +2,7 @@
 // Inspects only each CLI's own local credential store without spawning
 // processes or letting an active third-party channel mask sign-in state.
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -30,16 +30,21 @@ function resolveHome(env, home) {
 function expandTilde(path, home) {
   if (path === '~') return home;
   if (path?.startsWith('~/')) return join(home, path.slice(2));
+  if (path?.startsWith('~\\')) return join(home, path.slice(2));
   return path;
 }
 
-function readJsonQuiet(file, { jsonc = false } = {}) {
+const nonEmpty = value => typeof value === 'string' && value.trim().length > 0;
+const finiteNumber = value => typeof value === 'number' && Number.isFinite(value);
+
+function readJsonQuiet(file, { jsonc = false, maxBytes } = {}) {
   let source;
   try {
     source = readFileSync(file, 'utf8');
   } catch {
     return undefined;
   }
+  if (maxBytes !== undefined && source.length > maxBytes) return undefined;
   const text = jsonc
     ? source.replace(/^\uFEFF/, '')
       .replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*/g, match => (match[0] === '"' ? match : ''))
@@ -79,6 +84,57 @@ function detectCodex(env, home) {
   return { status: 'missing' };
 }
 
+const PI_API_ENV_NAMES = new Set([
+  'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_OAUTH_TOKEN',
+  'ANT_LING_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'NVIDIA_API_KEY', 'GEMINI_API_KEY',
+  'COPILOT_GITHUB_TOKEN', 'MISTRAL_API_KEY', 'GROQ_API_KEY', 'CEREBRAS_API_KEY', 'XAI_API_KEY',
+  'OPENROUTER_API_KEY', 'AI_GATEWAY_API_KEY', 'ZAI_API_KEY', 'ZAI_CODING_CN_API_KEY',
+  'OPENCODE_API_KEY', 'RADIUS_API_KEY', 'TYPESAFE_API_KEY', 'HF_TOKEN', 'FIREWORKS_API_KEY',
+  'TOGETHER_API_KEY', 'BASETEN_API_KEY', 'KIMI_API_KEY', 'META_API_KEY', 'MINIMAX_API_KEY',
+  'MINIMAX_CN_API_KEY', 'MOONSHOT_API_KEY',
+  'QWEN_TOKEN_PLAN_TEAM_API_KEY', 'QWEN_TOKEN_PLAN_TEAM_CN_API_KEY',
+  'QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY', 'QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY',
+  'XIAOMI_API_KEY', 'XIAOMI_TOKEN_PLAN_CN_API_KEY', 'XIAOMI_TOKEN_PLAN_AMS_API_KEY',
+  'XIAOMI_TOKEN_PLAN_SGP_API_KEY',
+]);
+
+function piAgentDir(env, home) {
+  const configured = expandTilde(env.PI_CODING_AGENT_DIR?.trim(), home);
+  return configured || join(home, '.pi', 'agent');
+}
+
+function validPiOAuth(entry) {
+  if (!isRecord(entry) || entry.type !== 'oauth' || !nonEmpty(entry.access)) return false;
+  // Pi 1.10 requires refresh/expires as well. Keep accepting the old
+  // access-only fixture shape when neither companion field was written.
+  if (!Object.hasOwn(entry, 'refresh') && !Object.hasOwn(entry, 'expires')) return true;
+  return typeof entry.refresh === 'string' && nonEmpty(entry.refresh) && finiteNumber(entry.expires);
+}
+
+function validPiApiKey(entry) {
+  if (!isRecord(entry) || entry.type !== 'api_key') return false;
+  if (!(entry.key === undefined || typeof entry.key === 'string')) return false;
+  if (!(entry.env === undefined || (isRecord(entry.env) && Object.values(entry.env).every(value => typeof value === 'string')))) {
+    return false;
+  }
+  return true;
+}
+
+function isPiAuthFile(record) {
+  if (record === undefined) return true; // Missing auth.json is an empty store.
+  return Object.values(record).every(entry => validPiOAuth(entry) || validPiApiKey(entry));
+}
+
+function piEnvConfigured(env) {
+  for (const name of PI_API_ENV_NAMES) {
+    if (nonEmpty(env[name])) return true;
+  }
+  // Workload identity federation is a configured API credential, not an account login.
+  return nonEmpty(env.ANTHROPIC_FEDERATION_RULE_ID) &&
+    nonEmpty(env.ANTHROPIC_ORGANIZATION_ID) &&
+    nonEmpty(env.ANTHROPIC_IDENTITY_TOKEN_FILE);
+}
+
 function detectPiBackedUpProviders(env, home, dataDir) {
   if (!dataDir) return [];
   const dshHome = expandTilde(env.DSH_HOME?.trim(), home) || join(home, '.dsh');
@@ -91,17 +147,61 @@ function detectPiBackedUpProviders(env, home, dataDir) {
   return providers;
 }
 
-function detectPi(env, home, dataDir) {
-  const configured = expandTilde(env.PI_CODING_AGENT_DIR?.trim(), home);
-  const agentDir = configured || join(home, '.pi', 'agent');
-  const auth = readJsonQuiet(join(agentDir, 'auth.json'), { jsonc: true }) ?? {};
+function detectPiState(env, home, dataDir) {
+  const agentDir = piAgentDir(env, home);
+  const authPath = join(agentDir, 'auth.json');
+  const authExists = existsSync(authPath);
+  const authRecord = readJsonQuiet(authPath, { jsonc: true });
+  const auth = isPiAuthFile(authRecord) && isRecord(authRecord) ? authRecord : {};
   const legacyBackup = dataDir ? (readJsonQuiet(join(dataDir, 'oauth-backup.json')) ?? {}) : {};
   const providers = new Set(detectPiBackedUpProviders(env, home, dataDir));
+  let configured = providers.size > 0;
+
   for (const source of [auth, legacyBackup]) {
     for (const [provider, entry] of Object.entries(source)) {
-      if (entry === 'oauth' || (isRecord(entry) && entry.type === 'oauth')) providers.add(provider);
+      if (validPiOAuth(entry)) {
+        providers.add(provider);
+        configured = true;
+      } else if (validPiApiKey(entry) && (nonEmpty(entry.key) || (isRecord(entry.env) && Object.keys(entry.env).length > 0))) {
+        configured = true;
+      }
     }
   }
+
+  // Pi 1.10 migrates these legacy stores only while auth.json does not exist.
+  if (!authExists) {
+    const legacyOAuth = readJsonQuiet(join(agentDir, 'oauth.json'), { jsonc: true });
+    if (isRecord(legacyOAuth)) {
+      for (const [provider, entry] of Object.entries(legacyOAuth)) {
+        if (!isRecord(entry)) continue;
+        const migrated = { ...entry, type: 'oauth' };
+        if (validPiOAuth(migrated)) {
+          providers.add(provider);
+          configured = true;
+        }
+      }
+    }
+    const settings = readJsonQuiet(join(agentDir, 'settings.json'), { jsonc: true });
+    if (isRecord(settings?.apiKeys) && Object.values(settings.apiKeys).some(nonEmpty)) configured = true;
+  }
+
+  const models = readJsonQuiet(join(agentDir, 'models.json'), { jsonc: true });
+  if (isRecord(models?.providers)) {
+    for (const provider of Object.values(models.providers)) {
+      if (!isRecord(provider)) continue;
+      if (nonEmpty(provider.baseUrl) || nonEmpty(provider.apiKey) ||
+          (Array.isArray(provider.models) && provider.models.length > 0)) {
+        configured = true;
+        break;
+      }
+    }
+  }
+  if (piEnvConfigured(env)) configured = true;
+  return { providers, configured };
+}
+
+function detectPi(env, home, dataDir) {
+  const { providers } = detectPiState(env, home, dataDir);
   if (providers.size > 0) return { status: 'ok', detail: [...providers].sort().join(',') };
   return { status: 'missing' };
 }
@@ -112,10 +212,132 @@ function detectGemini(home) {
   return { status: 'missing' };
 }
 
-function detectQwen(home) {
-  const creds = readJsonQuiet(join(home, '.qwen', 'oauth_creds.json'));
-  if (creds && Object.keys(creds).length > 0) return { status: 'ok', detail: 'oauth-file' };
+const QWEN_OAUTH_BASE_URL = 'https://auth.qwen.ai';
+const QWEN_OAUTH_CLIENT_ID = 'qwen-code-cli';
+const QWEN_CREDENTIAL_MAX_BYTES = 64 * 1024;
+const QWEN_SETTINGS_MAX_BYTES = 256 * 1024;
+const QWEN_API_AUTH_TYPES = new Set(['openai', 'openai-responses', 'anthropic', 'gemini', 'vertex-ai']);
+const QWEN_PROVIDER_KEY_NAMES = new Set([
+  'DASHSCOPE_API_KEY', 'BAILIAN_CODING_PLAN_API_KEY', 'BAILIAN_TOKEN_PLAN_API_KEY',
+  'QWENCLOUD_API_KEY', 'QWENCLOUD_TOKEN_PLAN_API_KEY', 'QWEN_TOKEN_PLAN_API_KEY',
+  'QWEN_TOKEN_PLAN_TEAM_API_KEY', 'QWEN_TOKEN_PLAN_TEAM_CN_API_KEY',
+  'QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY', 'QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY',
+  'QWEN_CODE_API_KEY', 'QWEN_API_KEY',
+]);
+const QWEN_GLOBAL_KEY_NAMES = new Set([
+  'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY',
+  'OPENROUTER_API_KEY', 'MODELSCOPE_API_KEY', 'DEEPSEEK_API_KEY', 'MOONSHOT_API_KEY', 'KIMI_API_KEY',
+]);
+const QWEN_PROVIDER_KEY_ENV = /^(?:QWEN|QWENCLOUD|DASHSCOPE|BAILIAN).*(?:API_KEY|TOKEN)$/i;
+
+function qwenHome(env, home) {
+  return expandTilde(env.QWEN_HOME?.trim(), home) || join(home, '.qwen');
+}
+
+function validQwenOAuth(record) {
+  if (!isRecord(record) || !nonEmpty(record.access_token)) return false;
+  const companions = ['refresh_token', 'token_type', 'expiry_date'];
+  if (!companions.some(key => Object.hasOwn(record, key))) return true; // Existing minimal fixture shape.
+  return nonEmpty(record.refresh_token) && nonEmpty(record.token_type) &&
+    typeof record.expiry_date === 'number' && Number.isFinite(record.expiry_date) && record.expiry_date > 0;
+}
+
+function validQwenSubscription(record) {
+  if (!isRecord(record) || !nonEmpty(record.revision)) return false;
+  if (record.baseUrl !== QWEN_OAUTH_BASE_URL || record.clientId !== QWEN_OAUTH_CLIENT_ID) return false;
+  const tokens = record.tokens;
+  if (!isRecord(tokens)) return false;
+  if (!nonEmpty(tokens.access_token) || !nonEmpty(tokens.refresh_token)) return false;
+  if (tokens.token_type !== undefined && tokens.token_type !== 'Bearer') return false;
+  if (tokens.scope !== undefined && typeof tokens.scope !== 'string') return false;
+  if (tokens.expires_in !== undefined &&
+      !(typeof tokens.expires_in === 'number' && Number.isFinite(tokens.expires_in) && tokens.expires_in > 0)) {
+    return false;
+  }
+  if (tokens.expiresAt !== undefined && !finiteNumber(tokens.expiresAt)) return false;
+  return true;
+}
+
+function qwenOfficialCreds(dir) {
+  const oauth = readJsonQuiet(join(dir, 'oauth_creds.json'), { maxBytes: QWEN_CREDENTIAL_MAX_BYTES });
+  if (validQwenOAuth(oauth)) return true;
+  const subscription = readJsonQuiet(join(dir, 'subscription_credentials.json'), { maxBytes: QWEN_SETTINGS_MAX_BYTES });
+  return validQwenSubscription(subscription);
+}
+
+function detectQwen(env, home) {
+  if (qwenOfficialCreds(qwenHome(env, home))) return { status: 'ok', detail: 'oauth-file' };
   return { status: 'missing' };
+}
+
+function envHasAnyKey(env, names) {
+  for (const name of names) if (nonEmpty(env[name])) return true;
+  return false;
+}
+
+function envHasQwenProviderKey(env) {
+  if (envHasAnyKey(env, QWEN_PROVIDER_KEY_NAMES)) return true;
+  for (const [key, value] of Object.entries(env)) {
+    if (nonEmpty(value) && QWEN_PROVIDER_KEY_ENV.test(key)) return true;
+  }
+  return false;
+}
+
+function envSelectsQwenApi(env) {
+  const wantsResponses = nonEmpty(env.OPENAI_WIRE_API) && env.OPENAI_WIRE_API.trim().toLowerCase() === 'responses';
+  if (nonEmpty(env.OPENAI_API_KEY) && (nonEmpty(env.OPENAI_MODEL) || nonEmpty(env.QWEN_MODEL)) &&
+      (nonEmpty(env.OPENAI_BASE_URL) || wantsResponses)) return true;
+  if (nonEmpty(env.GEMINI_API_KEY) && nonEmpty(env.GEMINI_MODEL)) return true;
+  if ((nonEmpty(env.GOOGLE_API_KEY) || nonEmpty(env.GOOGLE_CLOUD_PROJECT)) && nonEmpty(env.GOOGLE_MODEL)) return true;
+  if (nonEmpty(env.ANTHROPIC_API_KEY) && nonEmpty(env.ANTHROPIC_MODEL) && nonEmpty(env.ANTHROPIC_BASE_URL)) return true;
+  return false;
+}
+
+function settingsEnvHasQwenKey(settingsEnv) {
+  if (!isRecord(settingsEnv)) return false;
+  for (const [key, value] of Object.entries(settingsEnv)) {
+    if (!nonEmpty(value)) continue;
+    if (QWEN_PROVIDER_KEY_NAMES.has(key) || QWEN_GLOBAL_KEY_NAMES.has(key) ||
+        /(?:^|_)(?:API_KEY|TOKEN)$/i.test(key)) return true;
+  }
+  return false;
+}
+
+function qwenModelProvidersConfigured(providers, settingsEnv, env) {
+  if (!isRecord(providers)) return false;
+  const defaults = {
+    openai: 'OPENAI_API_KEY',
+    'openai-responses': 'OPENAI_API_KEY',
+    anthropic: 'ANTHROPIC_API_KEY',
+    gemini: 'GEMINI_API_KEY',
+    'vertex-ai': 'GOOGLE_API_KEY',
+  };
+  for (const [protocol, list] of Object.entries(providers)) {
+    if (!Array.isArray(list)) continue;
+    for (const model of list) {
+      if (!isRecord(model) || !nonEmpty(model.id)) continue;
+      if (nonEmpty(model.baseUrl)) return true;
+      const envKey = nonEmpty(model.envKey) ? model.envKey.trim() : defaults[protocol];
+      if (envKey && (nonEmpty(settingsEnv?.[envKey]) || nonEmpty(env[envKey]))) return true;
+    }
+  }
+  return false;
+}
+
+function qwenCliConfigured(env, home) {
+  const dir = qwenHome(env, home);
+  if (qwenOfficialCreds(dir)) return true;
+  if (envSelectsQwenApi(env) || envHasQwenProviderKey(env)) return true;
+  const settings = readJsonQuiet(join(dir, 'settings.json'), { maxBytes: QWEN_SETTINGS_MAX_BYTES });
+  if (!settings) return false;
+  const settingsEnv = isRecord(settings.env) ? settings.env : undefined;
+  const auth = isRecord(settings.security) && isRecord(settings.security.auth) ? settings.security.auth : undefined;
+  if (nonEmpty(auth?.apiKey)) return true;
+  if (settingsEnvHasQwenKey(settingsEnv)) return true;
+  const selected = nonEmpty(auth?.selectedType) ? auth.selectedType.trim() : undefined;
+  if (selected && QWEN_API_AUTH_TYPES.has(selected) &&
+      (envHasQwenProviderKey(env) || envHasAnyKey(env, QWEN_GLOBAL_KEY_NAMES))) return true;
+  return qwenModelProvidersConfigured(settings.modelProviders, settingsEnv, env);
 }
 
 function detectOpenCode(env, home, platform) {
@@ -150,8 +372,22 @@ export function detectOAuth(backendId, { env = process.env, home, platform = pro
       return { status: 'unknown' };
     case 'acp:pi': return detectPi(env, resolvedHome, dataDir);
     case 'acp:gemini': return detectGemini(resolvedHome);
-    case 'acp:qwen': return detectQwen(resolvedHome);
+    case 'acp:qwen': return detectQwen(env, resolvedHome);
     case 'acp:opencode': return detectOpenCode(env, resolvedHome, platform);
     default: return { status: 'unknown' };
+  }
+}
+
+/**
+ * Whether a recognized local CLI config exists (official account credentials or
+ * API-key / Token Plan configuration). This never upgrades the official
+ * `oauth`/`auth` status; callers expose it only as an optional `cliConfigured`.
+ */
+export function detectCliConfig(backendId, { env = process.env, home, platform = process.platform, dataDir } = {}) {
+  const resolvedHome = resolveHome(env, home);
+  switch (backendId) {
+    case 'acp:qwen': return qwenCliConfigured(env, resolvedHome);
+    case 'acp:pi': return detectPiState(env, resolvedHome, dataDir).configured;
+    default: return detectOAuth(backendId, { env, home: resolvedHome, platform, dataDir }).status === 'ok';
   }
 }

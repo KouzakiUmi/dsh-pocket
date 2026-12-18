@@ -112,6 +112,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
     private val restartHandoff = RootRestartHandoff<DshProcess>(SystemClock::elapsedRealtime)
     private val rootMarkerReview = RootMarkerReview()
     @Volatile private var rootRestartStep: String? = null
+    @Volatile private var cleanupRetry = false
     // Revoke local GitHub access and phone drafts at the stop request, before ACTION_STOP arrives.
     @Volatile private var localAccessStoppedGeneration = -1
     internal val pocketGithub = PocketGithubBridge(android.os.Process.myUid(), ::PocketGithubSocket)
@@ -216,7 +217,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
             "managedSkillGeneration" to managedSkillGate.generationFor(token),
             // Only an exact, currently attached native Root run can advertise this optional bridge.
             "rootRestartOwner" to if (process?.rootManaged == true && !resetting && phase in setOf(Phase.RUNNING, Phase.STOPPING)) serviceRecovery.runStopOwner else null,
-            "rootRestartStep" to rootRestartStep,
+            "rootRestartStep" to if (cleanupRetry) "cleanupRetry" else rootRestartStep,
             "error" to error,
             "mode" to if (currentModeSafe()) "safe" else "normal",
             "safeState" to safeState.wire,
@@ -411,6 +412,21 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         return if (active) runSafe else safeState == SafeState.ON
     }
 
+    // Run only on the serial worker. Never remove a marker or start a new supervisor here.
+    private fun waitForPreviousRootSession() = checkPreviousRootSession(
+        probe = { PersonalRootSession.markerState(installer.baseDir) },
+    ) { delay ->
+        log("[dsh-app] previous root session still reserved; retrying once in ${delay}ms", "system")
+        cleanupRetry = true
+        try {
+            emitStatus()
+            Thread.sleep(delay)
+        } finally {
+            cleanupRetry = false
+            emitStatus()
+        }
+    }
+
     /** [dropKept]: give up what a reset kept but cannot be put back (see [KeepFailed]). */
     @Synchronized fun install(dropKept: Boolean = false, onDone: (Throwable?) -> Unit) {
         if (safShare.state.runtimeBlocked) return onDone(RootMaintenanceActiveException())
@@ -426,7 +442,11 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         setPhase(Phase.INSTALLING)
         worker.execute {
             try {
-                PersonalRootSession.requireIdle(File(app.filesDir, "runtime"))
+                if (!current && !dropKept && installer.installedVersion() != null &&
+                    waitForPreviousRootSession() != PersonalRootSession.Companion.MarkerState.ABSENT) {
+                    throw IllegalStateException(PersonalRootSession.CLEANUP_REQUIRED)
+                }
+                PersonalRootSession.requireIdle(installer.baseDir)
                 log("[dsh-app] unpacking runtime ${manifest.runtimeVersion} (${manifest.abi})", "system")
                 val started = System.currentTimeMillis()
                 if (installer.rootfs.exists() &&
@@ -476,7 +496,10 @@ class RuntimeController private constructor(private val app: Context) : DshProce
             "stop the engine before starting another session"
         }
         val marker = PersonalRootSession.markerState(File(app.filesDir, "runtime"))
-        if (marker != PersonalRootSession.Companion.MarkerState.ABSENT || rootRestartStep == "review") {
+        // Only defer a cold launch with a known reservation. Explicit restart reviews stay manual.
+        val deferCleanup = phase == Phase.INSTALLED && runGen == 0 && rootRestartStep == null &&
+            marker == PersonalRootSession.Companion.MarkerState.PRESENT
+        if (!deferCleanup && (marker != PersonalRootSession.Companion.MarkerState.ABSENT || rootRestartStep == "review")) {
             if (rootRestartStep != "review") rootMarkerReview.begin(marker)
             rootRestartStep = "review"
             error = "root session requires review before restarting or changing runtime"
@@ -982,7 +1005,18 @@ class RuntimeController private constructor(private val app: Context) : DshProce
             var launched: DshProcess? = null
             var siwcStore: SiwcStoreBridge? = null
             try {
-                PersonalRootSession.requireIdle(File(app.filesDir, "runtime"))
+                if (gen == 1) {
+                    val state = waitForPreviousRootSession()
+                    synchronized(this@RuntimeController) {
+                        if (gen != runGen || stopGen >= gen || resetting || phase != Phase.STARTING) return@execute
+                        if (state != PersonalRootSession.Companion.MarkerState.ABSENT) {
+                            rootMarkerReview.begin(state)
+                            rootRestartStep = "review"
+                            throw IllegalStateException(PersonalRootSession.CLEANUP_REQUIRED)
+                        }
+                    }
+                }
+                PersonalRootSession.requireIdle(installer.baseDir)
                 val prepared = prepareLaunch(safe, repairLabels = personalRoot, enableSiwc = !personalRoot)
                 val storage = prepared.storage
                 val phone = prepared.phone
@@ -1153,6 +1187,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
      */
     @Synchronized fun reset(keep: Set<ResetKeep> = emptySet(), onDone: (Throwable?) -> Unit) {
         if (safShare.state.runtimeBlocked) return onDone(RootMaintenanceActiveException())
+        if (phase == Phase.INSTALLING) return onDone(RuntimeUpgradeBlocked("running"))
         cancelRootRestart()
         serviceRecovery.clear()
         stopGen = runGen

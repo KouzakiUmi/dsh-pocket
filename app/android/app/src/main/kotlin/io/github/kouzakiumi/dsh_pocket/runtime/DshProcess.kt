@@ -232,21 +232,21 @@ class DshProcess(
         chroot: Boolean = false,
         tidyTawcroot: Boolean = false,
     ): ProcessBuilder {
-        val vars = mapOf(
+        val rootPath = rootfs.canonicalPath
+        val template = NativeGuestTemplate(mapOf(
             "{NATIVE_LIB_DIR}" to context.applicationInfo.nativeLibraryDir,
-            "{ROOTFS}" to rootfs.canonicalPath,
+            "{ROOTFS}" to rootPath,
             "{TMP}" to tmp.absolutePath,
             "{FILES_DIR}" to context.filesDir.absolutePath,
             "{PORT}" to port.toString(),
-        )
-        fun expand(s: String) = vars.entries.fold(s) { acc, (k, v) -> acc.replace(k, v) }
-
-        val argv = ArrayList<String>()
+        ))
         val sameBind = DirectLaunch.samePathBind(rootfs)
         val launchArgv = DirectLaunch.prootArguments(rootfs, manifest.launchArgv, direct)
-        val allBinds = binds.filterNot { expand(it) == sameBind }.distinct()
         // PRoot's Node resolves through glibc, which fails A with a refused AAAA (#152): add Direct's resolver.
-        val effectiveGuestEnv = guestEnv + ("DSH_GO_RUNTIME_ROOT" to rootfs.canonicalPath) +
+        val effectiveGuestEnv = guestEnv + mapOf(
+            "DSH_GO_RUNTIME_ROOT" to rootPath,
+            "DSH_GO_STARTUP_TIMING" to "1",
+        ) +
             listOfNotNull(
                 if (direct) null else "NODE_OPTIONS" to DirectLaunch.prootNodeOptions(guestEnv["NODE_OPTIONS"]),
                 // Opt-in is read at launch, including cold starts before Flutter attaches.
@@ -255,9 +255,6 @@ class DshProcess(
                         .getBoolean("flutter.pocket.show.companion", false)
                 }.getOrDefault(false))) "DSH_ROOT_NO_COMPANION" to "1" else null,
             )
-        var guestEnvPlaced = false
-        check(manifest.launchArgv.isNotEmpty()) { "runtime manifest has no launch.argv" }
-        var bindsPlaced = false
         var profileSelected = false
         var personalWebPending = !safe && io.github.kouzakiumi.dsh_pocket.BuildConfig.ROOT_RELEASE
         // Only overlays successfully prepared for this launch; cleanup may leave an old file behind.
@@ -267,42 +264,34 @@ class DshProcess(
         var authPending = !safe && authOverlay && AppAuthGuest.file(rootfs).isFile
         // On-device voice input: the recognizer's phone settings, same rule.
         var speechPending = !safe && speechOverlay && SpeechGuest.file(rootfs).isFile
-        for (arg in launchArgv) {
-            if (!bindsPlaced && arg == "/usr/bin/env") {
-                allBinds.forEach { argv += "-b"; argv += it }
-                bindsPlaced = true
-            }
-            if (arg == GUEST_ENV) {
-                effectiveGuestEnv.forEach { (k, v) -> argv += "$k=$v" }
-                guestEnvPlaced = true
-            } else {
-                val selected = SafeMode.profileArg(arg, safe)
-                if (selected != null) profileSelected = true
-                // Phone control: add its --patch overlay to `dsh web` (never in safe mode).
-                val withPhone = if (phone && !safe && !phoneMounted) PhoneGuest.launchArg(selected ?: arg) else null
-                if (withPhone != null) phoneMounted = true
-                val withSearch = if (searchPending) SessionSearchGuest.launchArg(withPhone ?: selected ?: arg) else null
-                if (withSearch != null) searchPending = false
-                val withAuth = if (authPending) AppAuthGuest.launchArg(withSearch ?: withPhone ?: selected ?: arg) else null
-                if (withAuth != null) authPending = false
-                val withSpeech = if (speechPending) SpeechGuest.launchArg(withAuth ?: withSearch ?: withPhone ?: selected ?: arg) else null
-                if (withSpeech != null) speechPending = false
-                val candidate = withSpeech ?: withAuth ?: withSearch ?: withPhone ?: selected ?: arg
-                val withLocalWeb = if (personalWebPending) LocalWebDefaults.launchArg(candidate) else null
-                if (withLocalWeb != null) personalWebPending = false
-                val mobileLaunch = if (withLocalWeb != null) {
-                    try {
-                        Alpha4BundledSkills.prepare(rootfs, withLocalWeb, manifest.dshVersion) {
-                            context.assets.open("alpha4/office/SKILL.md").use { it.readBytes() }
-                        }
-                    } catch (_: IOException) {
-                        listener.onLog("[dsh-app] mobile skill update unavailable for this launch", "system")
-                        withLocalWeb
+        val launch = template.assemble(launchArgv, binds, sameBind, effectiveGuestEnv) { arg ->
+            val selected = SafeMode.profileArg(arg, safe)
+            if (selected != null) profileSelected = true
+            // Phone control: add its --patch overlay to `dsh web` (never in safe mode).
+            val withPhone = if (phone && !safe && !phoneMounted) PhoneGuest.launchArg(selected ?: arg) else null
+            if (withPhone != null) phoneMounted = true
+            val withSearch = if (searchPending) SessionSearchGuest.launchArg(withPhone ?: selected ?: arg) else null
+            if (withSearch != null) searchPending = false
+            val withAuth = if (authPending) AppAuthGuest.launchArg(withSearch ?: withPhone ?: selected ?: arg) else null
+            if (withAuth != null) authPending = false
+            val withSpeech = if (speechPending) SpeechGuest.launchArg(withAuth ?: withSearch ?: withPhone ?: selected ?: arg) else null
+            if (withSpeech != null) speechPending = false
+            val candidate = withSpeech ?: withAuth ?: withSearch ?: withPhone ?: selected ?: arg
+            val withLocalWeb = if (personalWebPending) LocalWebDefaults.launchArg(candidate) else null
+            if (withLocalWeb != null) personalWebPending = false
+            val mobileLaunch = if (withLocalWeb != null) {
+                try {
+                    Alpha4BundledSkills.prepare(rootfs, withLocalWeb, manifest.dshVersion) {
+                        context.assets.open("alpha4/office/SKILL.md").use { it.readBytes() }
                     }
-                } else withLocalWeb
-                argv += expand(mobileLaunch ?: candidate)
-            }
+                } catch (_: IOException) {
+                    listener.onLog("[dsh-app] mobile skill update unavailable for this launch", "system")
+                    withLocalWeb
+                }
+            } else withLocalWeb
+            mobileLaunch ?: candidate
         }
+        val argv = launch.argv
         check(!safe || profileSelected) { "safe mode: this runtime's launch command has no `dsh web` to replace" }
         check(!personalWebPending) { "unable to apply local web defaults to this runtime" }
 
@@ -315,8 +304,8 @@ class DshProcess(
         env["ANDROID_ROOT"] = System.getenv("ANDROID_ROOT") ?: "/system"
         env["ANDROID_DATA"] = System.getenv("ANDROID_DATA") ?: "/data"
         env["PROOT_TMP_DIR"] = tmp.absolutePath
-        manifest.launchEnv.forEach { (k, v) -> env[k] = expand(v) }
-        if (!guestEnvPlaced) env.putAll(effectiveGuestEnv)
+        manifest.launchEnv.forEach { (k, v) -> env[k] = template.expand(v) }
+        env.putAll(launch.hostExtras)
         val tawcPlan = if (!tawc) null else try {
             TawcrootLaunch.prepare(rootfs.canonicalPath, context.applicationInfo.nativeLibraryDir, argv, env.toMap())
         } catch (e: TawcrootLaunch.Unsupported) {
@@ -336,6 +325,15 @@ class DshProcess(
             builder.command(plan.argv).directory(plan.cwd)
             env.clear()
             env.putAll(plan.environment)
+        }
+        if (!direct && tawcPlan == null && !chroot) {
+            val native = NativeProotLaunch.plan(argv, safe, fallback = directFallbackReason != null) {
+                NativeProotLaunch.bundled(rootfs)
+            }
+            if (native != null) {
+                builder.command(native)
+                listener.onLog("[dsh-app] PRoot web: native argv, no guest shell", "system")
+            }
         }
         if (tawcPlan != null) {
             tawcLaunchAttempted = true
@@ -671,7 +669,6 @@ class DshProcess(
 
     companion object {
         const val DEFAULT_PORT = 3080
-        const val GUEST_ENV = "{GUEST_ENV}"
         // Bootstrap budget (not a device measurement); token-to-port retains its own 90 seconds.
         private const val TOKEN_TIMEOUT_MS = 180_000L
         private val TOKEN_URL = Regex("""https?://[^\s'"]*[?&#]token=[A-Za-z0-9._~%-]+""")

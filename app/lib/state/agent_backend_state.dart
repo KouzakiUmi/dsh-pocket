@@ -93,9 +93,7 @@ final disabledAgentBackendsProvider = AsyncNotifierProvider<DisabledAgentBackend
 /// reactive; the other Hosts use their own saved preferences.
 final hostDisabledAgentBackendsProvider = FutureProvider.autoDispose.family<Set<String>, HostRef>((ref, host) {
   final activeHost = ref.watch(activeHostProvider);
-  return host == activeHost
-      ? ref.watch(disabledAgentBackendsProvider.future)
-      : _readDisabledAgentBackends(host);
+  return host == activeHost ? ref.watch(disabledAgentBackendsProvider.future) : _readDisabledAgentBackends(host);
 });
 
 Future<Set<String>> _readDisabledAgentBackends(HostRef host) async {
@@ -227,7 +225,10 @@ Future<AgentBackendsSnapshot> _detectEnabledAgentBackends(
   required bool refresh,
 }) async {
   final cached = await client.agentBackends(lang: _lang, only: const []);
-  final enabled = [for (final backend in cached.backends) if (!disabled.contains(backend.id)) backend.id];
+  final enabled = [
+    for (final backend in cached.backends)
+      if (!disabled.contains(backend.id)) backend.id,
+  ];
   return enabled.isEmpty ? cached : client.agentBackends(lang: _lang, refresh: refresh, only: enabled);
 }
 
@@ -419,6 +420,7 @@ class AgentChatController extends Notifier<AgentChatView> {
 
   final _transcript = AgentTranscript();
   final _toasts = StreamController<String>.broadcast();
+
   /// Coalescing window for pure streaming deltas, matching [ChatController].
   static const _streamBatchWindow = Duration(milliseconds: 32);
 
@@ -440,6 +442,11 @@ class AgentChatController extends Notifier<AgentChatView> {
   /// The log [_transcript] was made of, and the conversation it is of (as
   /// [AgentLiveSession.key]; null: a new chat).
   List<AgentEvent> _events = [];
+
+  /// Pure streaming deltas waiting for the next 32 ms publication; applied
+  /// together (and coalesced by the transcript) so a fast stream does not
+  /// rewrite the draft once per socket frame.
+  var _pendingDeltas = <AgentEvent>[];
   String? _key;
 
   /// [_events] has grown since the cache took it; its length when the deltas
@@ -493,7 +500,9 @@ class AgentChatController extends Notifier<AgentChatView> {
     final channel = connection.client.openAgentChannel();
     _channel = channel;
     _pushes = channel.pushes.listen(_onPush);
-    final lifecycle = AppLifecycleListener(onResume: _foreground, onPause: _park);
+    // A visible native window may keep Flutter inactive until it closes.
+    // Restore the existing feed on show, even before activity focus returns.
+    final lifecycle = AppLifecycleListener(onShow: _foreground, onResume: _foreground, onPause: _park);
     ref.onDispose(() {
       lifecycle.dispose();
       _retryTimer?.cancel();
@@ -518,6 +527,7 @@ class AgentChatController extends Notifier<AgentChatView> {
   void _blank() {
     _refreshOnResume = false;
     _cancelFlush();
+    _pendingDeltas = [];
     _transcript.reset(const []);
     _events = [];
     _key = null;
@@ -562,6 +572,8 @@ class AgentChatController extends Notifier<AgentChatView> {
   }
 
   void _take(List<AgentEvent> events) {
+    _cancelFlush();
+    _pendingDeltas = [];
     _transcript.reset(events);
     _events = events;
     _settledAt = events.length;
@@ -688,8 +700,12 @@ class AgentChatController extends Notifier<AgentChatView> {
     if (preview.hasEarlier && preview.events.length < _events.length) return;
     // Replaying from disk can omit live-only events, so compare committed
     // replies, not event counts, before discarding a more recent cached answer.
-    int replies(List<AgentEvent> log) => log.where((event) =>
-        event['type'] == 'assistant.message' && event['canonical'] != false && event['parentCallId'] == null).length;
+    int replies(List<AgentEvent> log) => log
+        .where(
+          (event) =>
+              event['type'] == 'assistant.message' && event['canonical'] != false && event['parentCallId'] == null,
+        )
+        .length;
     if (replies(preview.events) < replies(_events)) return;
     _take(List.of(preview.events));
     _unsaved = true;
@@ -853,6 +869,7 @@ class AgentChatController extends Notifier<AgentChatView> {
   }
 
   void _adopt(AgentAttachment attachment) {
+    _flushPendingDeltas();
     final session = attachment.session;
     _turn = session.turn;
     // The log already on screen (kept from last time) changes nothing there,
@@ -1007,10 +1024,19 @@ class AgentChatController extends Notifier<AgentChatView> {
     _flushTimer = null;
   }
 
+  void _flushPendingDeltas() {
+    if (_pendingDeltas.isEmpty) return;
+    final pending = _pendingDeltas;
+    _pendingDeltas = [];
+    _transcript.apply(pending);
+  }
+
   void _scheduleFlush() {
     _flushTimer ??= Timer(_streamBatchWindow, () {
       _flushTimer = null;
-      if (ref.mounted) state = _view(stopping: state.stopping && _transcript.running);
+      if (!ref.mounted) return;
+      _flushPendingDeltas();
+      state = _view(stopping: state.stopping && _transcript.running);
     });
   }
 
@@ -1023,46 +1049,46 @@ class AgentChatController extends Notifier<AgentChatView> {
     switch (push) {
       case AgentEventsPush(:final key, :final events, :final turn, :final reset) when key == state.session?.key:
         _turn = turn;
-        if (reset) {
-          _transcript.reset(events);
-          _events = List.of(events);
-          _settledAt = _events.length;
-        } else {
-          _transcript.apply(events);
-          _events.addAll(events);
-        }
-        _unsaved = true;
-        final hadPending = _pending != null;
-        _settlePending();
-        final pendingSettled = hadPending && _pending == null;
-        var hasToast = false;
-        for (final toast in _transcript.takeToasts()) {
-          hasToast = true;
-          _toasts.add(toast.text);
-        }
-        final commandsChanged = _transcript.commandsRevision != _commandsRevision;
-        final stopping = state.stopping && _transcript.running;
-        // Coalesce bursty streaming deltas so fast output does not rebuild the
-        // transcript on every socket frame; flush immediately for structural or
-        // terminal events.
-        final pureDelta =
+        final canDefer =
             !reset &&
             events.isNotEmpty &&
             events.every(_isStreamDelta) &&
             _transcript.running &&
-            !pendingSettled &&
-            !hasToast &&
-            !commandsChanged &&
-            stopping == state.stopping &&
+            !(_pending != null && _transcript.recorded(_pending!.requestId)) &&
             state.error == null &&
             !state.opening &&
             !state.loading &&
             !state.waking;
-        if (pureDelta) {
+        if (reset) {
+          _cancelFlush();
+          _pendingDeltas = [];
+          _transcript.reset(events);
+          _events = List.of(events);
+          _settledAt = _events.length;
+          _unsaved = true;
+        } else if (canDefer) {
+          _pendingDeltas.addAll(events);
+          _events.addAll(events);
+          _unsaved = true;
+          if (_events.length - _settledAt > 4096) {
+            _events = settleAgentEvents(_events);
+            _settledAt = _events.length;
+          }
           _scheduleFlush();
+          return;
         } else {
-          state = _view(stopping: stopping);
+          _flushPendingDeltas();
+          _transcript.apply(events);
+          _events.addAll(events);
+          _unsaved = true;
         }
+        _settlePending();
+        for (final toast in _transcript.takeToasts()) {
+          _toasts.add(toast.text);
+        }
+        final commandsChanged = _transcript.commandsRevision != _commandsRevision;
+        final stopping = state.stopping && _transcript.running;
+        state = _view(stopping: stopping);
         if (!_transcript.running) {
           // A turn ended, or a fact arrived between turns (the title): kept.
           _save();
@@ -1077,8 +1103,10 @@ class AgentChatController extends Notifier<AgentChatView> {
           unawaited(_refreshCommands());
         }
       case AgentClosedPush(:final key) when key == state.session?.key:
+        _flushPendingDeltas();
         _ended();
       case AgentChannelDown():
+        _flushPendingDeltas();
         state = _view(opening: state.opening, loading: state.loading, connected: false);
         _retry(const Duration(seconds: 2));
       default:
@@ -1103,6 +1131,7 @@ class AgentChatController extends Notifier<AgentChatView> {
     String? error,
     bool retryable = false,
   }) {
+    _flushPendingDeltas();
     _cancelFlush();
     return AgentChatView(
       backendId: _backend,

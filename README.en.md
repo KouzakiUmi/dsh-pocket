@@ -4,6 +4,12 @@
 
 DSH Pocket is an independent Android adaptation of [DSH Go 2.1.0 and subsequent updates](https://github.com/ccch1mneyyy/dsh-Go/tree/08231b70d121ae2431bc8c9469536c4da81412df) by ccch1mneyyy and contributors. KouzakiUmi modified the client, runtime, branding, and release channel on 2026-12-18. The project uses [AGPL-3.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md).
 
+## Development
+
+Starting with 2.3.0, `main` ships Kotlin components in [native/](native/) alongside Flutter. Android renders engine controls, logs, the hive background, long output and live conversation text. Flutter handles navigation, connections, sending and approvals. The package ID, signing certificate and update channel remain unchanged.
+
+The [Flutter reference branch](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter) tracks applicable upstream changes without publishing. The [2.2.1 baseline](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter-2.2.1) records the state before the switch.
+
 ## Running Pocket
 
 This build uses Core 0.3.0-rc.4 and Node 26.15.0. The package ID is `io.github.kouzakiumi.dsh_pocket`. Data is separate from DSH Go. Keep your existing installation until your data migration has been verified.
@@ -15,6 +21,10 @@ Supported hosts can use Claude Code, Codex and ACP backends, including a [standa
 Hive rooms let agents divide tasks or work independently on one host or across paired devices. Set permissions per member and check who can receive messages and files before sending them. Cross-device rooms require a compatible Agent Host. Custom external agent channels are configured separately from the Unified Router plugin; Pocket does not automatically import plugin credentials.
 
 In **Manage agents**, choose OpenCode, Gemini CLI or Qwen Code. Tap **Run in the terminal**, review the command and press Enter. Return after installation to check again, or tap **Check again**. Use **Sign in** to open the terminal instructions. OpenCode offers a provider picker. Gemini CLI and Qwen Code prompt on startup; use `/auth` inside the CLI if a chat opens. Never paste credentials into a chat.
+
+On the local host you can launch sign-in for Qwen Subscription, Gemini CLI or OpenCode and open or copy supported links. When creating a model channel, choose Import from DSH, match a credential identifier to the API endpoints, select agents and confirm. Check the destination domains carefully. The channel receives a copy. Changes to the original credential do not sync.
+
+To install Codex, open **Manage agents**. If npm succeeds but Pocket cannot detect the command, Pocket explicitly installs the native package for your platform and checks again. After installing or upgrading with `npm install -g @openai/codex` in the Pocket terminal, tap **Check again**. Confirming removal uninstalls Codex from the local default global npm directory and keeps credentials, settings and sessions.
 
 PRoot is the default. Android 10 and later support optional tawcroot for normal non-Root launches. The Linux environment includes Git, GitHub CLI, C/C++, Python and Node.
 

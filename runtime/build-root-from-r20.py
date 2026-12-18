@@ -124,8 +124,9 @@ def add_patched_files(entries, installed, inputs):
 def check_session_payload(archive):
     """Check the actual layer, not just the staging area or a working web listener."""
     expected = {DSH + rt.DSH_DELETION_MODULE: file_digest(RUNTIME / "session-deletion/core.mjs")}
+    expected['opt/dsh-go/direct/proot-pid.mjs'] = file_digest(RUNTIME / 'direct/proot-pid.mjs')
     source = RUNTIME / 'bridge/dsh-go-bridge'
-    for name in ('lib/index.js', 'lib/agents/hub.js', 'lib/agents/remote.js', 'lib/agents/agent-install.js',
+    for name in ('lib/agents/dsh-peer.js', 'lib/agents/peers.js', 'lib/index.js', 'lib/agents/hub.js', 'lib/agents/remote.js', 'lib/agents/agent-install.js',
                  'lib/terminals/engine.js',
                  'lib/hive/node.js', 'lib/hive/feed.js', 'lib/hive/room.js', 'lib/agents/rooms.js',
                  'lib/agents/peers-mcp.js', 'lib/agents/gateway.js', 'lib/agents/gateway-translate.js',

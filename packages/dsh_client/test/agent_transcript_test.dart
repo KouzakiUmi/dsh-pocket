@@ -685,4 +685,142 @@ void main() {
     transcript.reset(const []);
     expect((transcript.mode, transcript.syntheticBypass), (null, false));
   });
+
+  test('partial streaming tool arguments skip JSON decoding until complete', () {
+    final transcript = AgentTranscript()
+      ..reset([
+        turnStart(),
+        {'type': 'assistant.attempt.start', 'attemptId': 'a1', 'turn': 1, 'step': 1, 'time': 2},
+      ]);
+    final before = debugAgentTranscriptJsonDecodes;
+    transcript.apply([
+      {
+        'type': 'assistant.delta',
+        'attemptId': 'a1',
+        'time': 2,
+        'delta': {
+          'kind': 'tool-args',
+          'callId': 'w1',
+          'name': 'Write',
+          'partialJson': '{"file_path":"/tmp/a.txt","content":"',
+        },
+      },
+    ]);
+    expect(debugAgentTranscriptJsonDecodes, before);
+    var tool = only<ToolChatItem>(transcript);
+    expect((tool.name, tool.status), ('write', ToolStatus.streaming));
+    expect(tool.arguments, '{"file_path":"/tmp/a.txt","content":"');
+
+    transcript.apply([
+      {
+        'type': 'assistant.delta',
+        'attemptId': 'a1',
+        'time': 2,
+        'delta': {
+          'kind': 'tool-args',
+          'callId': 'w1',
+          'name': 'Write',
+          'partialJson': '{"file_path":"/tmp/a.txt","content":"hello"}',
+        },
+      },
+    ]);
+    expect(debugAgentTranscriptJsonDecodes, before + 1);
+    tool = only<ToolChatItem>(transcript);
+    expect(tool.name, 'write');
+    expect(tool.arguments, jsonEncode({'file_path': '/tmp/a.txt', 'content': 'hello'}));
+  });
+
+  test('consecutive streamed chunks coalesce without crossing boundaries', () {
+    Event delta(String kind, String text) => {
+      'type': 'assistant.delta',
+      'attemptId': 'a1',
+      'time': 2,
+      'delta': {'kind': kind, 'text': text},
+    };
+    final transcript = AgentTranscript()
+      ..reset([
+        turnStart(),
+        {'type': 'assistant.attempt.start', 'attemptId': 'a1', 'turn': 1, 'step': 1, 'time': 2},
+      ]);
+    final writes = debugAgentTranscriptTextWrites;
+    final firstBatch = [
+      delta('text', 'Hel'),
+      delta('text', 'lo'),
+      delta('reasoning', 'Th'),
+      delta('reasoning', 'ink'),
+      delta('text', '!'),
+    ];
+    transcript.apply(firstBatch);
+    expect(debugAgentTranscriptTextWrites - writes, 3, reason: 'one write per contiguous kind run');
+    var draft = only<AssistantChatItem>(transcript);
+    expect((draft.text, draft.reasoning), ('Hello!', 'Think'));
+    // Coalesced copies never alter input events.
+    expect((firstBatch[0]['delta']! as Map)['text'], 'Hel');
+
+    final boundaryWrites = debugAgentTranscriptTextWrites;
+    transcript.apply([delta('text', ' more'), user(3, 'steer', id: 'c2'), delta('text', ' after')]);
+    expect(debugAgentTranscriptTextWrites - boundaryWrites, 2, reason: 'the steer breaks the run');
+    expect(only<AssistantChatItem>(transcript).text, 'Hello! more after');
+
+    transcript.apply([
+      delta('text', 'x'),
+      delta('text', 'y'),
+      turnEnd('interrupted'),
+    ]);
+    draft = only<AssistantChatItem>(transcript);
+    expect((draft.streaming, draft.interrupted, draft.text), (false, true, 'Hello! more afterxy'));
+    expect(transcript.items.whereType<NoticeChatItem>().single.kind, 'interrupted');
+  });
+
+  test('long history snapshots reuse items and turns while a live draft streams', () {
+    final events = <Event>[
+      for (var i = 0; i < 120; i++) ...[
+        {'type': 'turn.start', 'turn': i + 1, 'origin': 'user', 'time': i * 10},
+        user(i * 2 + 1, 'question $i', id: 'u$i'),
+        {
+          'type': 'assistant.message',
+          'attemptId': 'a$i',
+          'seq': i * 2 + 2,
+          'time': i * 2 + 2,
+          'canonical': true,
+          'blocks': [
+            {'type': 'text', 'text': 'answer $i'},
+          ],
+        },
+        turnEnd('completed', i + 1),
+      ],
+      turnStart(121),
+      {'type': 'assistant.attempt.start', 'attemptId': 'live', 'turn': 121, 'step': 1, 'time': 9000},
+    ];
+    final transcript = AgentTranscript()..reset(events);
+    final turnsBuilds = debugAgentTranscriptTurnsBuilds;
+    final itemBuilds = debugAgentTranscriptItemSnapshotBuilds;
+    final items = transcript.items;
+    final turns = transcript.turns;
+    expect(debugAgentTranscriptItemSnapshotBuilds, itemBuilds + 1);
+    expect(debugAgentTranscriptTurnsBuilds, turnsBuilds + 1);
+    expect(identical(transcript.items, items), isTrue);
+    expect(identical(transcript.turns, turns), isTrue);
+
+    for (var i = 0; i < 20; i++) {
+      transcript.apply([
+        {
+          'type': 'assistant.delta',
+          'attemptId': 'live',
+          'delta': {'kind': 'text', 'text': '$i'},
+        },
+      ]);
+      expect(identical(transcript.turns, turns), isTrue, reason: 'turns did not change');
+      expect(debugAgentTranscriptItemSnapshotBuilds, itemBuilds + 1, reason: 'only the live slot is patched');
+      expect(identical(transcript.items.first, items.first), isTrue);
+    }
+    expect(transcript.items.whereType<AssistantChatItem>().last.text, List.generate(20, (i) => '$i').join());
+
+    // A structural event (new turn/user row) rebuilds the base snapshot once.
+    transcript.apply([user(10000, 'new steer', id: 'new')]);
+    final after = transcript.items;
+    expect(debugAgentTranscriptItemSnapshotBuilds, itemBuilds + 2);
+    expect(identical(after.first, items.first), isTrue);
+    expect(after.length, items.length + 1);
+  });
 }

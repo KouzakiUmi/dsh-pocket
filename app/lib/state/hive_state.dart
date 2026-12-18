@@ -13,7 +13,8 @@ import '../desktop/platform.dart';
 import '../desktop/this_computer.dart';
 import '../l10n/l10n.dart';
 import 'agent_settings_state.dart';
-import 'agent_backend_state.dart' show hostDisabledAgentBackendsProvider, hasSavedHiveAvailability, syncHiveAgentAvailability;
+import 'agent_backend_state.dart'
+    show hostDisabledAgentBackendsProvider, hasSavedHiveAvailability, syncHiveAgentAvailability;
 import 'computer_introductions.dart';
 import 'computers_state.dart';
 import 'connection_state.dart';
@@ -86,9 +87,11 @@ final _hiveAvailabilityProvider = Provider.autoDispose.family<void, _HiveHostCli
   final disabled = availability.requireValue;
   var current = true;
   ref.onDispose(() => current = false);
-  unawaited(hasSavedHiveAvailability(target.host).then((saved) async {
-    if (saved && current) await syncHiveAgentAvailability(target.client, {'initial': disabled.toList()..sort()});
-  }));
+  unawaited(
+    hasSavedHiveAvailability(target.host).then((saved) async {
+      if (saved && current) await syncHiveAgentAvailability(target.client, {'initial': disabled.toList()..sort()});
+    }),
+  );
 });
 
 /// Keeps this phone's cross-device [HiveNode] bridge alive while connected to a paired
@@ -142,7 +145,9 @@ class HiveSource {
 
   final Set<String> disabled;
   final bool availabilityLoading;
-  bool allows(String agent) => agent == 'dsh' || agent == 'acp:dsh' ||
+  bool allows(String agent) =>
+      agent == 'dsh' ||
+      agent == 'acp:dsh' ||
       !(view.hasAvailability
           ? view.disabled.contains(agent)
           : availabilityLoading || disabled.contains(agent) || view.disabled.contains(agent));
@@ -790,7 +795,9 @@ class _Device {
     for (final MapEntry(key: agent, value: label) in roster.entries) {
       final working = [
         for (final session in source.view.sessions)
-          if (session.agent == agent && (session.busy || session.waiting || (source.allows(agent) && session.room != null))) session,
+          if (session.agent == agent &&
+              (session.busy || session.waiting || (source.allows(agent) && session.room != null)))
+            session,
       ];
       final name = hiveAgentName(agent, label);
       found['$at/$agent'] = (agent: agent, name: name, session: working.firstOrNull);
@@ -920,7 +927,7 @@ class _HiveRelay {
   _HiveRelay(this._container);
 
   final ProviderContainer _container;
-  ProviderSubscription<List<HiveSource>>? _hold;
+  ProviderSubscription<HiveModel>? _hold;
   Timer? _grace;
   bool _disposed = false;
 
@@ -940,7 +947,7 @@ class _HiveRelay {
   }
 
   void _ensureHeld() {
-    _hold ??= _container.listen(hiveSourcesProvider, (_, next) => sync(HiveModel.of(next)));
+    _hold ??= _container.listen(_sharedHiveModelProvider, (_, next) => sync(next));
   }
 
   void _release() {
@@ -956,13 +963,20 @@ class _HiveRelay {
   }
 }
 
+// One projection per source change, also while the relay holds a background subscription.
+final _sharedHiveModelProvider = Provider.autoDispose<HiveModel>((ref) => HiveModel.of(ref.watch(hiveSourcesProvider)));
+
 /// The hive now. While agents on several devices work together it stays, with no page open
 /// too: they hear each other through this phone.
 final hiveProvider = Provider.autoDispose<HiveModel>((ref) {
-  final model = HiveModel.of(ref.watch(hiveSourcesProvider));
+  final model = ref.watch(_sharedHiveModelProvider);
   ref.read(_hiveRelayProvider).sync(model);
   return model;
 });
+
+/// Only offer the built-in DSH preset when the phone owns the room and the seat.
+bool hiveLocalDshSeat(HiveRoom room, RoomSeat seat) =>
+    seat.agent == 'dsh' && room.source.host == HostRef.local && room.source.direct && seat.node == room.source.view.id;
 
 /// Changes [seatId]'s permission mode in [room] (persisted in the room log and
 /// applied to its live session). Throws when the room's Host is unreachable.

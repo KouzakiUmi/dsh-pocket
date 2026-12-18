@@ -1,0 +1,6 @@
+{
+  "agentCliConfigured": "CLI configured",
+  "agentStartLogin": "Start sign-in",
+  "agentStartQwen": "Sign in to Qwen Subscription",
+  "agentLoginLinkHint": "A new terminal will open. Follow the CLI prompts, then open or copy the authorization link."
+}

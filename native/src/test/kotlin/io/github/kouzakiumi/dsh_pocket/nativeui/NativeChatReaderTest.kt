@@ -1,0 +1,182 @@
+package io.github.kouzakiumi.dsh_pocket.nativeui
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NativeChatReaderTest {
+    private val user = mapOf("mine" to true, "author" to "You", "text" to "给 Codex 的问题")
+    private val reply = mapOf("mine" to false, "author" to "Codex", "text" to "Answer")
+
+    private fun parse(rows: List<Map<String, Any>>) = NativeChatPayload.parse(
+        mapOf(
+            "rows" to rows,
+            "labels" to listOf(
+                "title", "subtitle", "start", "end", "copy", "copied", "close", "search", "empty", "clear", "failed",
+            ).associateWith { it },
+            "colors" to listOf("surface", "text", "muted", "mine", "mineText", "other")
+                .associateWith { 0xff123456L },
+        )
+    )
+
+    @Test fun searchIncludesAuthorsAndPreservesOrderAndRoles() {
+        val snapshot = checkNotNull(parse(listOf(user, reply)))
+        assertEquals(0xff123456.toInt(), snapshot.colors["text"])
+        assertEquals(listOf(true, false), snapshot.matching(" cOdEX ").map { it.mine })
+        assertEquals("Answer", snapshot.matching("answer").single().text)
+        assertEquals("You", snapshot.matching("问题").single().author)
+        assertEquals(0, snapshot.matching("not found").size)
+        assertSame(snapshot.rows, snapshot.matching(" "))
+    }
+
+    @Test fun rejectsUnknownRoleOrUnboundedSnapshot() {
+        assertNull(parse(emptyList()))
+        assertNull(parse(listOf(user - "mine")))
+        assertNull(parse(listOf(user + ("mine" to "false"))))
+        assertNull(parse(listOf(user + ("author" to "a".repeat(97)))))
+        assertNull(parse(List(501) { reply }))
+        assertNull(parse(listOf(reply + ("text" to "x".repeat(16001)))))
+        val longRow = reply + ("text" to "x".repeat(16000))
+        assertEquals(15, parse(List(15) { longRow })?.rows?.size)
+        assertNull(parse(List(16) { longRow }))
+    }
+
+    @Test fun passesThroughOptionalQuoteLabelWithoutBreakingExistingPayloads() {
+        val baseLabels = listOf(
+            "title", "subtitle", "start", "end", "copy", "copied", "close", "search", "empty", "clear", "failed",
+        ).associateWith { it }
+        val colors = listOf("surface", "text", "muted", "mine", "mineText", "other").associateWith { 0xff123456L }
+
+        val withoutQuote = NativeChatPayload.parse(mapOf("rows" to listOf(user), "labels" to baseLabels, "colors" to colors))
+        assertNull(withoutQuote?.labels?.get("quote"))
+
+        val withQuote = NativeChatPayload.parse(
+            mapOf("rows" to listOf(user), "labels" to baseLabels + ("quote" to "引用"), "colors" to colors),
+        )
+        assertEquals("引用", withQuote?.labels?.get("quote"))
+
+        val invalidQuote = NativeChatPayload.parse(
+            mapOf("rows" to listOf(user), "labels" to baseLabels + ("quote" to ""), "colors" to colors),
+        )
+        assertNull(invalidQuote?.labels?.get("quote"))
+    }
+
+    @Test fun followsBottomUntilUserScrollsAndHandlesEmptyAndUltraLongUpdates() {
+        val r1 = NativeChatRow(true, "You", "Hello")
+        val r2 = NativeChatRow(false, "Codex", "A".repeat(4000))
+        val state = NativeChatReaderState(listOf(r1, r2), "Streaming")
+
+        val grown = NativeChatRow(false, "Codex", "A".repeat(12000))
+        val p1 = state.applyRender(listOf(r1, grown), "Streaming 2", firstVisible = 1, firstTop = -2500)
+        assertEquals(ReaderScrollAction.BOTTOM, p1.action)
+        assertEquals("Streaming 2", state.subtitle)
+        assertEquals(listOf(r1, grown), state.shown)
+
+        val emptyPlan = state.applyRender(emptyList(), "Empty", firstVisible = 0, firstTop = 0)
+        assertEquals(ReaderScrollAction.NONE, emptyPlan.action)
+        assertEquals(0, state.shown.size)
+        assertEquals("Empty", state.subtitle)
+
+        val backPlan = state.applyRender(listOf(r1, r2), "Restored", firstVisible = 0, firstTop = 0)
+        assertEquals(ReaderScrollAction.BOTTOM, backPlan.action)
+
+        state.onUserScroll(atBottom = false)
+        val p2 = state.applyRender(listOf(r1, grown), "Manual", firstVisible = 1, firstTop = -800)
+        assertEquals(ReaderScrollAction.KEEP_ANCHOR, p2.action)
+        assertEquals(1, p2.anchorPosition)
+        assertEquals(-800, p2.anchorOffsetTop)
+
+        state.onUserScroll(atBottom = true)
+        val p3 = state.applyRender(listOf(r1, grown, NativeChatRow(false, "Codex", "tail")), "Following", 1, -800)
+        assertEquals(ReaderScrollAction.BOTTOM, p3.action)
+
+        state.jumpToStart()
+        val p4 = state.applyRender(listOf(r1, grown), "Top", firstVisible = 0, firstTop = 0)
+        assertEquals(ReaderScrollAction.KEEP_ANCHOR, p4.action)
+        state.jumpToEnd()
+        val p5 = state.applyRender(listOf(r1, grown), "End", firstVisible = 0, firstTop = 0)
+        assertEquals(ReaderScrollAction.BOTTOM, p5.action)
+    }
+
+    @Test fun preservesManualAnchorAcrossFrontTrimDuplicatesAndStreamingPrefix() {
+        val dup = NativeChatRow(true, "You", "ok")
+        val target = NativeChatRow(false, "Codex", "Target reply")
+        val after = NativeChatRow(true, "You", "After target")
+        val initial = listOf(
+            dup,
+            NativeChatRow(false, "Codex", "Earlier"),
+            dup,
+            target,
+            after,
+        )
+        val state = NativeChatReaderState(initial, "Live")
+        state.onUserScroll(atBottom = false)
+
+        // Front trimmed first item: `dup` at index 2 shifts to index 1, neighbors disambiguate from index 0.
+        val trimmed = initial.drop(1) + NativeChatRow(false, "Codex", "New tail")
+        val shifted = state.applyRender(trimmed, "Live", firstVisible = 2, firstTop = -42)
+        assertEquals(ReaderScrollAction.KEEP_ANCHOR, shifted.action)
+        assertEquals(1, shifted.anchorPosition)
+        assertEquals(-42, shifted.anchorOffsetTop)
+
+        // Streaming growth on the currently visible anchor bubble keeps the same slot & top offset.
+        val longAnchor = NativeChatRow(false, "Codex", "Start of ultra-long")
+        val stateLong = NativeChatReaderState(listOf(dup, longAnchor), "Live")
+        stateLong.onUserScroll(atBottom = false)
+        val expanded = stateLong.applyRender(
+            listOf(dup, NativeChatRow(false, "Codex", "Start of ultra-long\nmore lines")),
+            "Live",
+            firstVisible = 1,
+            firstTop = -600,
+        )
+        assertEquals(ReaderScrollAction.KEEP_ANCHOR, expanded.action)
+        assertEquals(1, expanded.anchorPosition)
+        assertEquals(-600, expanded.anchorOffsetTop)
+    }
+
+    @Test fun searchRefreshesChangedDraftWhileKeepingRepeatedMessagesDistinct() {
+        val a = NativeChatRow(true, "You", "same")
+        val b = a.copy()
+        val draft = NativeChatRow(false, "Agent", "gap")
+        val state = NativeChatReaderState(listOf(a, b, draft), "Live")
+        state.applySearch("same", 0, 0)
+        val grown = draft.copy(text = "gap same")
+        val changed = state.applyRender(listOf(b, grown), "Live", 1, -8)
+        assertSame(b, changed.shown[0])
+        assertSame(grown, changed.shown[1])
+        assertEquals(0, changed.anchorPosition)
+        state.applySearch("gap", 0, 0)
+        assertSame(grown, state.shown.single())
+        state.applyRender(listOf(b), "Live", 0, 0)
+        assertTrue(state.shown.isEmpty())
+    }
+
+    @Test fun searchHoldsPositionAcrossLiveUpdatesAndRestoresFollowOnClear() {
+        val r1 = NativeChatRow(true, "You", "Check error 1")
+        val r2 = NativeChatRow(false, "Codex", "Unrelated")
+        val r3 = NativeChatRow(false, "Codex", "Check error 2")
+        val state = NativeChatReaderState(listOf(r1, r2, r3), "Live")
+
+        val enterSearch = checkNotNull(state.applySearch("error", firstVisible = 2, firstTop = 0))
+        assertEquals(ReaderScrollAction.TOP, enterSearch.action)
+        assertEquals(listOf(r1, r3), state.shown)
+
+        // Scrolling inside short search results must not overwrite pre-search follow state.
+        state.onUserScroll(atBottom = false)
+
+        // Live updates matching search filter refresh shown rows but keep position instead of jumping.
+        val r4 = NativeChatRow(false, "Codex", "Check error 3")
+        val liveDuringSearch = state.applyRender(listOf(r1, r2, r3, r4), "Updated", firstVisible = 1, firstTop = -30)
+        assertEquals(ReaderScrollAction.KEEP_ANCHOR, liveDuringSearch.action)
+        assertEquals(listOf(r1, r3, r4), state.shown)
+        assertEquals(1, liveDuringSearch.anchorPosition)
+        assertEquals(-30, liveDuringSearch.anchorOffsetTop)
+
+        // Clearing search returns to bottom when user was following before searching.
+        val cleared = checkNotNull(state.applySearch("", firstVisible = 1, firstTop = -30))
+        assertEquals(ReaderScrollAction.BOTTOM, cleared.action)
+        assertEquals(4, state.shown.size)
+    }
+}

@@ -35,6 +35,7 @@ import '../../state/settings_state.dart';
 import '../../ui_config/ui_config.dart' show UiHideItem, uiHiddenProvider;
 import '../common/app_dialog.dart';
 import '../common/bleed.dart';
+import '../common/brief_notice.dart';
 import '../hive/second_look_sheet.dart';
 import '../common/fluid_bits.dart';
 import '../common/smooth_size.dart';
@@ -47,6 +48,7 @@ import '../update/update_sheet.dart' show checkForUpdates;
 import 'agent/agent_mark.dart';
 import 'chat_rows.dart';
 import 'chat_rows_cache.dart';
+import 'native_chat_reader.dart';
 import 'media/media_paths.dart';
 import 'composer_toast.dart';
 import 'dsh_ui/dsh_ui.dart';
@@ -308,6 +310,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
 
   @override
   void dispose() {
+    _reader?.close();
     if (widget.toTop?.onTap == _goToTop) widget.toTop?.onTap = null;
     // This conversation's calls leave the tool summary caches with it.
     forgetToolSummaries({
@@ -326,6 +329,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
   @override
   void didUpdateWidget(ChatList oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.sessionId != widget.sessionId) _reader?.close();
     if (oldWidget.toTop != widget.toTop) {
       if (oldWidget.toTop?.onTap == _goToTop) oldWidget.toTop?.onTap = null;
       widget.toTop?.onTap = _goToTop;
@@ -921,6 +925,13 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
       artifacts: ref.watch(sessionArtifactsProvider(widget.sessionId)),
       compactTools: _hers,
     );
+    _readerHost = host;
+    _reader?.update(
+      _rows,
+      scope: (host, widget.sessionId, _hers, widget.onQuote != null),
+      running: s.running,
+      needsInput: s.approvals.isNotEmpty || s.questions.isNotEmpty,
+    );
     if (_openingVersion case final reveal?) {
       ref.listen(activeHostProvider, (_, next) {
         if (next != reveal.host) _openingVersion = null;
@@ -1251,6 +1262,32 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
   /// This is the companion's conversation (伙伴小屋).
   bool _hers = false;
 
+  NativeChatLink? _reader;
+  late HostRef _readerHost;
+
+  void _readChat() {
+    if (!mounted) return;
+    final host = _readerHost;
+    final id = widget.sessionId;
+    final s = ref.read(chatProvider(id));
+    if (s.approvals.isNotEmpty || s.questions.isNotEmpty) {
+      showBriefNotice(context, s.approvals.isNotEmpty ? context.l10n.activityWaitingApproval : context.l10n.activityWaitingAnswer);
+      return;
+    }
+    _reader = NativeChatLink.open(
+      context,
+      _rows,
+      scope: (host, id, _hers, widget.onQuote != null),
+      isCurrent: () => mounted && id == widget.sessionId && ref.read(activeHostProvider) == host &&
+          ref.read(currentSessionProvider) == id,
+      onClosed: () => _reader = null,
+      onQuote: widget.onQuote == null ? null : (text) => widget.onQuote?.call(text),
+      running: s.running,
+      companion: _hers,
+      shownImages: () => ref.read(sessionMediaPathsProvider(id)),
+    );
+  }
+
   Widget _reply(AssistantChatItem item, bool showActions, TurnTrace? footnote) {
     // Her expression and action marks move her in the room; here they are not words.
     if (_hers && companionHasMarks(item.text, streaming: item.streaming)) {
@@ -1272,6 +1309,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     final message = AssistantMessage(
       item: item,
       showActions: showActions,
+      onReadChat: nativeChatReaderAvailable ? _readChat : null,
       onBranch: branchable ? () => _branch(item) : null,
       branching: _forkingId == item.id,
       onRegenerate: prompt == null ? null : () => _regenerate(item, prompt),
@@ -1614,6 +1652,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     final bubble = UserBubble(
       item: item,
       text: withoutAppNotes(item.text),
+      onReadChat: nativeChatReaderAvailable ? _readChat : null,
       attachments: item.images.isEmpty && item.files.isEmpty
           ? null
           : SentAttachments.echoed(sessionId: widget.sessionId, images: item.images, files: item.files),

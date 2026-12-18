@@ -35,6 +35,7 @@ import '../../state/agent_settings_state.dart';
 import '../../state/android_features.dart';
 import '../../state/connection_state.dart';
 import '../../state/model_channels_state.dart';
+import '../../state/terminal_state.dart' show hostTerminalsProvider;
 import '../common/app_dialog.dart';
 import '../common/expand_reveal.dart';
 import '../common/list_page_row.dart';
@@ -47,6 +48,7 @@ import '../providers/provider_widgets.dart';
 import '../providers/providers_page.dart' show LoginCapsule;
 import '../shell/page_frame.dart';
 import '../terminal/terminal_open.dart';
+import '../terminal/terminal_page.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'agent_api_keys_page.dart';
@@ -74,6 +76,9 @@ import 'model_channels_page.dart';
       tone: StatusTone.ok,
     );
   }
+  if (backend.localCliReady && backend.oauth != 'ok' && auth != 'ok') {
+    return (text: l10n.agentCliConfigured, tone: StatusTone.ok);
+  }
   return switch (auth ?? _knownAccountAuth(backend)) {
     'ok' => (text: l10n.agentSignInAccount, tone: StatusTone.ok),
     'missing' => (text: l10n.agentSignInMissing, tone: StatusTone.warn),
@@ -88,6 +93,13 @@ import 'model_channels_page.dart';
 bool agentTakesKeys(String backend) => backend == 'claude' || backend == 'codex' || backend == 'acp:agy';
 
 String? _knownAccountAuth(AgentBackendInfo backend) {
+  if ((backend.id == 'acp:qwen' ||
+          backend.id == 'acp:pi' ||
+          backend.id == 'acp:gemini' ||
+          backend.id == 'acp:opencode') &&
+      backend.oauth == 'ok') {
+    return 'ok';
+  }
   if (backend.id == 'acp:agy' && (backend.oauth == 'ok' || backend.oauth == 'missing')) return backend.oauth;
   return backend.auth;
 }
@@ -98,6 +110,7 @@ bool offerAgentSignIn(AgentBackendInfo backend) =>
     backend.installed &&
     backend.apiKey == null &&
     backend.activeChannel == null &&
+    !backend.localCliReady &&
     _knownAccountAuth(backend) != 'ok' &&
     (agentTakesKeys(backend.id) || agentSignsInPerService(backend.id) || terminalAgentSetup.containsKey(backend.id));
 
@@ -278,7 +291,7 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
   /// detection's, which while a key is on describes the key's route instead.
   String? _auth(AgentBackendInfo backend, {required bool keyActive}) => switch (_view?.auth) {
     'ok' || 'missing' => _view!.auth,
-    _ => keyActive ? null : backend.auth,
+    _ => keyActive ? null : _knownAccountAuth(backend),
   };
 
   /// Whether the Host's channels go to this agent (DSH's own adapter is not one).
@@ -626,6 +639,30 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
     );
   }
 
+  Future<void> _startTerminalLogin() async {
+    final command = agentLoginCommand(_id);
+    final host = ref.read(activeConnectionProvider).value;
+    if (_busy || command == null || host == null || !host.isLocal) return;
+    setState(() => _busy = true);
+    try {
+      final supported = await ref.read(hostTerminalsProvider.future).catchError((Object _) => false);
+      if (!mounted || !identical(ref.read(activeConnectionProvider).value, host)) return;
+      if (supported) {
+        await Navigator.of(context)
+            .push(TerminalPage.route(hostTerminalOwner, input: '$command\r', expectedHost: host));
+      } else {
+        // Older hosts only offer a session terminal. Require manual Enter there.
+        await openTerminal(context, ref, command: command);
+      }
+      if (mounted && identical(ref.read(activeConnectionProvider).value, host)) {
+        _changed();
+        await _check();
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   List<Widget> _body(BuildContext context, AgentBackendInfo backend, AgentApiKeys? keys) {
     final l10n = context.l10n;
     final label = backend.label;
@@ -648,6 +685,18 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (backend.installed &&
+                      agentLoginCommand(_id) != null &&
+                      ref.watch(activeConnectionProvider).value?.isLocal == true) ...[
+                    FilledButton(
+                      key: const ValueKey('agent-start-login'),
+                      onPressed: _busy ? null : () => unawaited(_startTerminalLogin()),
+                      child: Text(_id == 'acp:qwen' ? l10n.agentStartQwen : l10n.agentStartLogin),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(l10n.agentLoginLinkHint),
+                    const SizedBox(height: 16),
+                  ],
                   Text(l10n.agentSignInTerminal, style: Theme.of(context).textTheme.titleSmall),
                   const SizedBox(height: 8),
                   Text(_id == 'acp:opencode' ? l10n.agentProviderPickerHint : l10n.agentInteractiveAuthHint),
@@ -831,9 +880,16 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
     final message = theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant);
     Widget actions(List<Widget> children) => Padding(
       padding: const EdgeInsets.only(top: 14),
-      child: Row(mainAxisAlignment: MainAxisAlignment.end, spacing: 8, children: children),
+      child: Wrap(alignment: WrapAlignment.end, spacing: 8, children: children),
     );
     final cancel = TextButton(onPressed: () => unawaited(_cancel()), child: Text(l10n.commonCancel));
+    final url = _job == null ? null : _loginPage(_job!);
+    final copyLink = url == null
+        ? null
+        : TextButton(
+            onPressed: () => unawaited(Clipboard.setData(ClipboardData(text: url.toString()))),
+            child: Text(l10n.commonCopyLink),
+          );
     return switch (flow) {
       _Flow.none => const SizedBox.shrink(),
       _Flow.starting => Column(
@@ -930,6 +986,7 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
             style: theme.textTheme.labelSmall?.copyWith(color: _copied ? scheme.primary : colors.textTertiary),
           ),
           actions([
+            ?copyLink,
             cancel,
             FilledButton.icon(
               onPressed: _openPage,

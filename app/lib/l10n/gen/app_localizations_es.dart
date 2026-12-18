@@ -8195,6 +8195,19 @@ class L10nEs extends L10n {
   }
 
   @override
+  String get agentCliConfigured => 'CLI configurada';
+
+  @override
+  String get agentStartLogin => 'Iniciar sesión';
+
+  @override
+  String get agentStartQwen => 'Acceder a Qwen Subscription';
+
+  @override
+  String get agentLoginLinkHint =>
+      'Se abrirá otra terminal. Sigue las instrucciones y abre o copia el enlace de autorización.';
+
+  @override
   String get commonCancel => 'Cancelar';
 
   @override
@@ -11586,6 +11599,49 @@ class L10nEs extends L10n {
   String coreWorktreeRepository(String value) {
     return 'Repositorio · $value';
   }
+
+  @override
+  String get dshCredentialImport => 'Importar desde DSH';
+
+  @override
+  String get dshCredentialFailed => 'Error al importar; vuelve a elegir la credencial';
+
+  @override
+  String get dshCredentialChooseAgents => 'Elige primero los agentes de destino';
+
+  @override
+  String get dshCredentialSearchHint => 'Buscar identificador de credencial';
+
+  @override
+  String get dshCredentialEmpty => 'No hay credenciales de DSH disponibles en este host';
+
+  @override
+  String get dshCredentialNoMatches => 'Ningún identificador coincide';
+
+  @override
+  String get dshCredentialStepRef => 'Elige un identificador de credencial';
+
+  @override
+  String get dshCredentialStepService => 'Elige un servicio o dirección API completa';
+
+  @override
+  String get dshCredentialCustomEndpoint => 'Introducir dirección API y protocolo manualmente';
+
+  @override
+  String get dshCredentialConfirmTitle => 'Confirmar importación al canal';
+
+  @override
+  String get dshCredentialConfirmBody =>
+      'Esta credencial se copiará en el canal y se usará con los agentes seleccionados para llamar a las siguientes direcciones API:';
+
+  @override
+  String get dshCredentialRefLabel => 'Credencial';
+
+  @override
+  String get dshCredentialAgentsLabel => 'Agentes seleccionados';
+
+  @override
+  String get dshCredentialGeminiDefault => 'API oficial de Google Gemini';
 
   @override
   String get desktopChats => 'Chats';
@@ -19412,6 +19468,27 @@ class L10nEs extends L10n {
 
   @override
   String get modeStartup => 'Abrir al iniciar';
+
+  @override
+  String get nativeReaderTitle => 'Lector nativo de chat';
+
+  @override
+  String get nativeReaderLive => 'Texto en directo';
+
+  @override
+  String get nativeReaderLimited => 'Solo texto reciente. Los mensajes largos pueden aparecer recortados.';
+
+  @override
+  String get nativeReaderAgent => 'Asistente';
+
+  @override
+  String get nativeReaderSearch => 'Buscar mensajes';
+
+  @override
+  String get nativeReaderEmpty => 'No hay mensajes que coincidan';
+
+  @override
+  String get nativeReaderUnavailable => 'No se pudo abrir el lector de chat';
 
   @override
   String get nearbyThisChat => 'Este chat';
@@ -27354,6 +27431,13 @@ class L10nEs extends L10n {
   @override
   String get rootStopSlow =>
       'La detención no se ha completado: el supervisor no ha confirmado la salida. No se solicitó reinicio ni eliminación del bloqueo.';
+
+  @override
+  String get rootCleanupRetry => 'La sesión Root anterior se está cerrando. Se reintentará una vez en 20 segundos.';
+
+  @override
+  String get rootCleanupBlocked =>
+      'No se ha confirmado el cierre de la sesión Root anterior. Inténtalo más tarde sin borrar el bloqueo ni restablecer los datos.';
 
   @override
   String get rootRestartWaiting =>

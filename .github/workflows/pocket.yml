@@ -33,10 +33,18 @@ jobs:
           node-version: '24'
       - name: Test the local bridge and Agent installer
         run: |
-          node --test runtime/tests/bridge-session-companion-skip.test.mjs \
+          node --test runtime/tests/pocket-cli-recognition.test.mjs runtime/tests/pocket-credential-import.test.mjs \
+            runtime/tests/bridge-session-companion-skip.test.mjs \
             runtime/tests/bridge-http-errors.test.mjs runtime/tests/bridge-agent-remote.test.mjs \
             runtime/tests/agent-host-install.test.mjs runtime/tests/agent-host-settings.test.mjs \
-            runtime/tests/pocket-codex-context.test.mjs
+            runtime/tests/agent-permissions-hive.test.mjs runtime/tests/pocket-dsh-mode.test.mjs runtime/tests/pocket-proot-pid.test.mjs runtime/tests/boot-cache.test.mjs \
+            runtime/tests/pocket-agent-uninstall.test.mjs runtime/tests/agent-peer-hub.test.mjs runtime/tests/pocket-codex-context.test.mjs
+      - name: Test standalone Kotlin module
+        working-directory: native
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|' gradle/wrapper/gradle-wrapper.properties
+          ./gradlew --max-workers=2 testDebugUnitTest assembleDebug
       - name: Verify release notes and session logic
         run: |
           test -s RELEASE_NOTES.md
@@ -58,16 +66,24 @@ jobs:
             cp assets/fonts/NotoSansSC-VF.ttf "$DSH_TEST_FONT_DIR/NotoSansCJK-$weight.ttc"
           done
           flutter test --no-pub --concurrency=2 -r expanded \
-            test/chat/agent_lock_resume_test.dart test/chat/agent_stream_rebuild_test.dart \
-            test/agents/agent_permissions_state_test.dart test/agents/codex_context_test.dart \
-            test/hive/hive_idle_refresh_test.dart test/hive/hive_private_chat_test.dart test/hive/hive_timeline_test.dart \
-            test/performance/performance_state_test.dart test/performance/performance_ui_test.dart test/performance/refresh_rate_test.dart
+            test/terminal/terminal_login_link_test.dart test/agents/agent_setup_test.dart test/agents/dsh_credential_picker_test.dart \
+            test/chat/chat_rows_cache_test.dart test/chat/native_chat_projection_test.dart test/chat/session_quote_scope_test.dart \
+            test/performance/native_performance_test.dart test/performance/performance_state_test.dart \
+            test/performance/performance_ui_test.dart test/performance/refresh_rate_test.dart \
+            test/settings/direct_engine_settings_test.dart test/settings/native_engine_panel_test.dart \
+            test/hive/native_hive_canvas_test.dart test/chat/native_chat_reader_test.dart test/engine/native_log_view_test.dart \
+            test/chat/native_output_page_test.dart test/chat/agent_stream_rebuild_test.dart \
+            test/chat/agent_lock_resume_test.dart test/agents/agent_permissions_state_test.dart test/agents/codex_context_test.dart \
+            test/engine/runtime_upgrade_error_test.dart test/state/root_restart_handoff_test.dart \
+            test/runtime/runtime_logs_test.dart test/hive/hive_map_perf_test.dart \
+            test/hive/hive_relay_keep_alive_test.dart test/hive/hive_permissions_test.dart test/hive/hive_permissions_ui_test.dart \
+            test/hive/hive_idle_refresh_test.dart test/hive/hive_private_chat_test.dart test/hive/hive_timeline_test.dart
+          flutter test --no-pub -r expanded test/remote/model_channels_ui_test.dart --plain-name 'DSH import requires'
 
   build:
-    needs: verify
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 65
+    timeout-minutes: 75
     outputs:
       version: ${{ steps.apk.outputs.version }}
       number: ${{ steps.apk.outputs.number }}
@@ -87,15 +103,34 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '24'
+      - name: Make room for the engine and Android build intermediates
+        if: runner.environment == 'github-hosted'
+        run: |
+          df -h .
+          # Only fixed, unrelated SDKs on the disposable Ubuntu runner.
+          sudo python3 -I - <<'PYTHON'
+          from pathlib import Path
+          import shutil
+
+          for name in ('/usr/share/dotnet', '/usr/share/swift', '/usr/local/.ghcup',
+                       '/opt/ghc', '/opt/hostedtoolcache/CodeQL', '/usr/local/share/boost'):
+              path = Path(name)
+              if path.is_dir() and not path.is_symlink():
+                  shutil.rmtree(path)
+          PYTHON
+          df -h .
       - name: Prepare Android tools
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
           sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|;s|-all.zip|-bin.zip|' app/android/gradle/wrapper/gradle-wrapper.properties
-          # The APK contains the full compressed engine. Packaging it exhausted
-          # the 2.5 GiB local heap; keep CI headroom without changing phone builds.
-          sed -i -e 's/^org.gradle.caching=true$/org.gradle.caching=false/' \
-            -e '/^org.gradle.jvmargs=/s/-Xmx[0-9]*[mg]/-Xmx5g/' app/android/gradle.properties
-          printf '\norg.gradle.workers.max=2\norg.gradle.logging.stacktrace=all\n' >> app/android/gradle.properties
+          free -h
+          df -h .
+          # The private runner builds a test APK. Avoid running R8, a second Kotlin JVM
+          # and multiple Gradle workers alongside the Dart AOT compiler.
+          sed -i -e 's/^org.gradle.parallel=true$/org.gradle.parallel=false/' \
+            -e 's/^org.gradle.caching=true$/org.gradle.caching=false/' \
+            -e '/^org.gradle.jvmargs=/s/-Xmx[0-9]*[mg]/-Xmx3584m/' app/android/gradle.properties
+          printf '\norg.gradle.workers.max=1\nkotlin.compiler.execution.strategy=in-process\nshrink=false\n' >> app/android/gradle.properties
       - name: Test and build with an ephemeral key
         id: apk
         env:
@@ -108,7 +143,9 @@ jobs:
           python3 -I tooling/test_pocket_plugins.py
           python3 tooling/test_apk_delta.py
           python3 tooling/test_pocket_delta_release.py
-          bash tooling/build-pocket.sh
+          bash tooling/build-pocket.sh prepare
+          bash tooling/build-pocket.sh assemble
+          bash tooling/build-pocket.sh test
       - name: Test Pocket update and whole APK fallback
         working-directory: app
         run: |
@@ -148,7 +185,7 @@ jobs:
 
   sign:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'KouzakiUmi/dsh-pocket'
-    needs: build
+    needs: [verify, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -215,7 +252,7 @@ jobs:
           file="dsh-pocket-$VERSION-arm64.apk"
           apk="$RUNNER_TEMP/signed/$file"
           notes="$RUNNER_TEMP/notes/RELEASE_NOTES.md"
-          test -s "$notes"
+          test -s "$notes" && grep -Fq "DSH Pocket $VERSION " "$notes" || exit 1
           sha=$(sha256sum "$apk" | cut -d' ' -f1)
           gh release create "$tag" "$apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "DSH Pocket $VERSION+$NUMBER" --latest \

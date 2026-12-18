@@ -22,6 +22,7 @@ class ChannelUsersSection extends StatelessWidget {
   const ChannelUsersSection({
     super.key,
     required this.draft,
+    this.allowDsh = true,
     required this.targets,
     required this.channel,
     required this.staged,
@@ -31,6 +32,7 @@ class ChannelUsersSection extends StatelessWidget {
   });
 
   final ChannelDraft draft;
+  final bool allowDsh;
   final List<ModelChannelTarget> targets;
 
   /// The saved channel; null while it is new.
@@ -98,7 +100,7 @@ class ChannelUsersSection extends StatelessWidget {
             note: noteOf(target),
             installed: target.installed,
           ),
-      if (fitsDsh || channel?.dsh != null)
+      if (allowDsh && (fitsDsh || channel?.dsh != null))
         row(channelDshId, 'DSH', const AgentMark.dsh(), note: channel == null ? null : l10n.modelChannelDshNote),
     ];
     return Padding(

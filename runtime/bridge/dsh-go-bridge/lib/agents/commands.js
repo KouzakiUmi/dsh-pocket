@@ -209,11 +209,14 @@ export function createAgentCommands(hub, {
       const {
         name, endpoints, models, key, piProvider,
         note, modelSlots, authHeader, headers, extraEnv, transport, fallbackIds,
+        dshImport,
       } = message;
+      if (message.ref !== undefined) throw bad('ref alone cannot import a credential');
       return hub.saveChannel({
         channelId: channelIdOf(message, true),
         name, endpoints, models, key, piProvider,
         note, modelSlots, authHeader, headers, extraEnv, transport, fallbackIds,
+        ...(dshImport === undefined ? {} : { dshImport }),
       });
     },
     async 'channel-use'(message) {

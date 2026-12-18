@@ -1,3 +1,8 @@
+import 'dart:async';
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show Factory, kIsWeb, mapEquals, visibleForTesting;
+import 'package:flutter/gestures.dart' show EagerGestureRecognizer;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show MatrixUtils, RenderBox, SelectedContent;
 import 'package:flutter/services.dart';
@@ -5,12 +10,70 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../diagnostics/ansi.dart';
 import '../../l10n/l10n.dart';
+import '../../runtime/runtime_state.dart' show PublishedLogLines;
 import '../terminal/terminal_palette.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import '../common/brief_notice.dart';
 
 export '../../diagnostics/ansi.dart';
+
+/// Minimal delta from one log snapshot to the next: a ring trim drops lines
+/// from the front and appends only the new tail instead of resending history.
+@visibleForTesting
+Map<String, Object?>? nativeLogDelta(List<String> previous, List<String> next) {
+  if (identical(previous, next)) return null;
+  final overlap = previous is PublishedLogLines && next is PublishedLogLines
+      ? next.overlapWith(previous)
+      : _matchingTail(previous, next);
+  if (overlap == previous.length && overlap == next.length) return null;
+  final reset = overlap == 0 && previous.isNotEmpty && next.isNotEmpty;
+  return {'reset': reset, 'drop': reset ? 0 : previous.length - overlap, 'lines': next.sublist(overlap)};
+}
+
+// Non-runtime lists have no sequence. Match suffix to prefix in linear time
+// even if a process prints hundreds of identical lines in succession.
+int _matchingTail(List<String> previous, List<String> next) {
+  if (previous.isEmpty || next.isEmpty) return 0;
+  final prefix = List<int>.filled(next.length, 0);
+  int advance(int count, String line) {
+    while (count > 0 && (count == next.length || next[count] != line)) {
+      count = prefix[count - 1];
+    }
+    return next[count] == line ? count + 1 : count;
+  }
+
+  for (var i = 1; i < next.length; i++) {
+    prefix[i] = advance(prefix[i - 1], next[i]);
+  }
+  return previous.fold<int>(0, advance);
+}
+
+List<String> _capture(List<String> lines) => lines is PublishedLogLines ? lines : List<String>.of(lines);
+
+/// Translated style/colors passed to the native log view (and its Flutter
+/// fallback) so labels and error/[dsh-app] highlighting stay identical.
+@visibleForTesting
+Map<String, Object?> nativeLogStyleFor({required BuildContext context, required bool terminal, String? emptyText}) {
+  final l10n = context.l10n;
+  final colors = terminal ? TerminalCard.colorsOf(context) : DshColors.of(context);
+  final accent = terminal ? TerminalPalette.of(context).accent : Theme.of(context).colorScheme.primary;
+  final background = terminal ? TerminalPalette.of(context).background : colors.codeWellBg;
+  final textSizePx = MediaQuery.textScalerOf(context).scale(12) * MediaQuery.devicePixelRatioOf(context);
+  return {
+    'emptyText': emptyText ?? l10n.phoneLogEmpty,
+    'terminal': terminal,
+    'textColor': colors.codeWellFg.toARGB32(),
+    'accentColor': accent.toARGB32(),
+    'dangerColor': colors.danger.toARGB32(),
+    'emptyColor': colors.textTertiary.toARGB32(),
+    'background': background.toARGB32(),
+    'borderColor': colors.codeWellBorder.toARGB32(),
+    'borderWidth': terminal ? 0.0 : 0.5,
+    'cornerRadius': AppShape.md,
+    'textSizePx': textSizePx,
+  };
+}
 
 /// Live log well: monospace 12/1.5 in the code-well material, pinned to the newest
 /// line. Built as a reversed list, so it stays at the bottom without jump logic
@@ -19,23 +82,44 @@ export '../../diagnostics/ansi.dart';
 /// [terminal] draws it as a bare dark terminal (dark palette in both themes,
 /// no well of its own) for [TerminalCard].
 class LogView extends StatefulWidget {
-  const LogView({super.key, required this.lines, this.emptyText, this.terminal = false});
+  const LogView({super.key, required this.lines, this.emptyText, this.terminal = false, this.filter});
 
   final List<String> lines;
   final String? emptyText;
   final bool terminal;
+
+  /// Optional case-insensitive substring filter over the displayed (ANSI-free)
+  /// lines; the same filter is applied by both the native view and fallback.
+  final String? filter;
+
+  /// Platform view type registered by `NativeLogPlugin`.
+  static const nativeViewType = 'dsh/native/log';
+
+  /// Test hook to force the Android native path on a host test runner. Null
+  /// follows the real platform: native only on Android, Flutter elsewhere.
+  @visibleForTesting
+  static bool? debugUseNativeOverride;
+
+  static bool get _useNative => debugUseNativeOverride ?? (!kIsWeb && Platform.isAndroid);
 
   @override
   State<LogView> createState() => _LogViewState();
 }
 
 class _LogViewState extends State<LogView> {
-  late List<String> _lines = List.of(widget.lines);
+  late List<String> _lines;
   bool _hasSelection = false;
+  bool _unavailable = false;
   final _viewportKey = GlobalKey();
   final _selectionKey = GlobalKey<SelectionAreaState>();
   Offset? _menuPosition;
   int _selectionRequest = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _lines = LogView._useNative ? widget.lines : List.of(widget.lines);
+  }
 
   Future<void> _selectAllAfterLayout(SelectableRegionState region, VoidCallback selectAll) async {
     final request = ++_selectionRequest;
@@ -94,7 +178,7 @@ class _LogViewState extends State<LogView> {
     // Reversed indices change meaning on every append (and on log-ring trimming).
     // Keep selectable paragraphs intact until the user clears/copies the selection;
     // collection and the card's copy-all/share actions still use the latest logs.
-    if (!_hasSelection) _lines = List.of(widget.lines);
+    if ((!LogView._useNative || _unavailable) && !_hasSelection) _lines = List.of(widget.lines);
   }
 
   void _selectionChanged(SelectedContent? content) {
@@ -107,7 +191,27 @@ class _LogViewState extends State<LogView> {
 
   @override
   Widget build(BuildContext context) {
-    final lines = _lines;
+    if (LogView._useNative && !_unavailable) {
+      return _NativeLogView(
+        onFailure: () {
+          if (!mounted) return;
+          setState(() {
+            _unavailable = true;
+            _lines = _capture(widget.lines);
+          });
+        },
+        lines: widget.lines,
+        style: nativeLogStyleFor(context: context, terminal: widget.terminal, emptyText: widget.emptyText),
+        filter: widget.filter,
+      );
+    }
+    final query = widget.filter?.trim().toLowerCase() ?? '';
+    final lines = query.isEmpty
+        ? _lines
+        : [
+            for (final line in _lines)
+              if (stripAnsi(line).toLowerCase().contains(query)) line,
+          ];
     final terminal = widget.terminal;
     final l10n = context.l10n;
     final colors = terminal ? TerminalCard.colorsOf(context) : DshColors.of(context);
@@ -191,6 +295,122 @@ class _LogViewState extends State<LogView> {
     final lower = line.toLowerCase();
     return lower.contains('error') || lower.contains('fatal') || lower.contains('exception');
   }
+}
+
+/// Android platform-view host for [LogView]. Creation params carry one full
+/// snapshot; later updates carry only a delta plus changed style/filter.
+class _NativeLogView extends StatefulWidget {
+  const _NativeLogView({required this.lines, required this.style, required this.onFailure, this.filter});
+
+  final VoidCallback onFailure;
+
+  final List<String> lines;
+  final Map<String, Object?> style;
+  final String? filter;
+
+  @override
+  State<_NativeLogView> createState() => _NativeLogViewState();
+}
+
+class _NativeLogViewState extends State<_NativeLogView> {
+  static const _name = LogView.nativeViewType;
+  MethodChannel? _channel;
+  late List<String> _sentLines;
+  late Map<String, Object?> _sentStyle;
+  String? _sentFilter;
+  late final Map<String, Object?> _creationParams;
+  Timer? _creationTimeout;
+  bool _canScroll = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _creationTimeout = Timer(const Duration(seconds: 4), () {
+      if (mounted && _channel == null) widget.onFailure();
+    });
+    _sentLines = _capture(widget.lines);
+    _sentStyle = Map<String, Object?>.of(widget.style);
+    _sentFilter = widget.filter;
+    _creationParams = {'lines': _sentLines, 'style': _sentStyle, if (widget.filter != null) 'filter': widget.filter};
+  }
+
+  void _created(int id) {
+    if (!mounted) return;
+    _creationTimeout?.cancel();
+    _channel?.setMethodCallHandler(null);
+    final channel = _channel = MethodChannel('$_name/$id');
+    channel.setMethodCallHandler((call) async {
+      if (call.method == 'scrollable') _scrollable(channel, call.arguments == true);
+      return null;
+    });
+    unawaited(_probe(channel));
+    _push();
+  }
+
+  void _scrollable(MethodChannel channel, bool value) {
+    if (mounted && channel == _channel && value != _canScroll) setState(() => _canScroll = value);
+  }
+
+  Future<void> _probe(MethodChannel channel) async {
+    try {
+      _scrollable(channel, await channel.invokeMethod<bool>('canScroll') == true);
+    } on MissingPluginException {
+      if (mounted && channel == _channel) widget.onFailure();
+    } on PlatformException {
+      if (mounted && channel == _channel) widget.onFailure();
+    }
+  }
+
+  void _push() {
+    final channel = _channel;
+    if (channel == null) return;
+    final update = nativeLogDelta(_sentLines, widget.lines);
+    final styleChanged = !mapEquals(_sentStyle, widget.style);
+    final filterChanged = _sentFilter != widget.filter;
+    if (update == null && !styleChanged && !filterChanged) return;
+    final payload = <String, Object?>{
+      ...?update,
+      if (styleChanged) 'style': widget.style,
+      if (filterChanged) 'filter': widget.filter,
+    };
+    _sentLines = _capture(widget.lines);
+    _sentStyle = Map<String, Object?>.of(widget.style);
+    _sentFilter = widget.filter;
+    unawaited(_invoke(channel, payload));
+  }
+
+  Future<void> _invoke(MethodChannel channel, Map<String, Object?> payload) async {
+    try {
+      await channel.invokeMethod<void>('update', payload);
+    } on MissingPluginException {
+      if (mounted && channel == _channel) widget.onFailure();
+    } on PlatformException {
+      if (mounted && channel == _channel) widget.onFailure();
+    }
+  }
+
+  @override
+  void didUpdateWidget(_NativeLogView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _push();
+  }
+
+  @override
+  void dispose() {
+    _creationTimeout?.cancel();
+    _channel?.setMethodCallHandler(null);
+    _channel = null;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AndroidView(
+    viewType: _name,
+    creationParams: _creationParams,
+    creationParamsCodec: const StandardMessageCodec(),
+    onPlatformViewCreated: _created,
+    gestureRecognizers: _canScroll ? const {Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new)} : const {},
+  );
 }
 
 /// A dark terminal card (dark in light mode too): a title row with a quiet
@@ -297,16 +517,18 @@ class TerminalCard extends StatelessWidget {
               ),
             Expanded(
               // Lines scrolled up melt into the title row instead of being cut.
-              child: ShaderMask(
-                blendMode: BlendMode.dstIn,
-                shaderCallback: (rect) => const LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Color(0x00000000), Color(0xFF000000)],
-                  stops: [0, 0.12],
-                ).createShader(rect),
-                child: LogView(lines: lines, emptyText: emptyText, terminal: true),
-              ),
+              child: LogView._useNative
+                  ? LogView(lines: lines, emptyText: emptyText, terminal: true)
+                  : ShaderMask(
+                      blendMode: BlendMode.dstIn,
+                      shaderCallback: (rect) => const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0x00000000), Color(0xFF000000)],
+                        stops: [0, 0.12],
+                      ).createShader(rect),
+                      child: LogView(lines: lines, emptyText: emptyText, terminal: true),
+                    ),
             ),
           ],
         ),

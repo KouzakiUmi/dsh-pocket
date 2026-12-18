@@ -1,0 +1,9 @@
+{
+  "nativeReaderTitle": "原生会话阅读",
+  "nativeReaderLive": "实时文字",
+  "nativeReaderLimited": "仅显示近期文字，长消息可能已截断",
+  "nativeReaderAgent": "助手",
+  "nativeReaderSearch": "搜索消息",
+  "nativeReaderEmpty": "没有匹配的消息",
+  "nativeReaderUnavailable": "暂时无法打开会话阅读"
+}

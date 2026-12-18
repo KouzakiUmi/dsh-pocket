@@ -1,0 +1,9 @@
+{
+  "nativeReaderTitle": "ネイティブ会話リーダー",
+  "nativeReaderLive": "テキストを随時更新",
+  "nativeReaderLimited": "最近のテキストのみ。長文は省略される場合があります。",
+  "nativeReaderAgent": "アシスタント",
+  "nativeReaderSearch": "メッセージを検索",
+  "nativeReaderEmpty": "一致するメッセージがありません",
+  "nativeReaderUnavailable": "会話リーダーを開けませんでした"
+}

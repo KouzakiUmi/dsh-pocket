@@ -61,6 +61,7 @@ class AssistantMessage extends StatefulWidget {
     this.onRegenerate,
     this.regenerating = false,
     this.onQuote,
+    this.onReadChat,
     this.onSecondLook,
     this.footnote,
     this.onTap,
@@ -86,6 +87,7 @@ class AssistantMessage extends StatefulWidget {
 
   /// 「引用」:整条回复,或「选择文字」里选中的一段,放到输入框上方。
   final ValueChanged<String>? onQuote;
+  final VoidCallback? onReadChat;
 
   /// 「叫别的 Agent 看看」;null = 没有别的 Agent,或这不是对话的最后一条回复。
   final VoidCallback? onSecondLook;
@@ -398,6 +400,7 @@ class _AssistantMessageState extends State<AssistantMessage> {
       actions: [
         MessageAction.copy,
         MessageAction.selectText,
+        if (widget.onReadChat != null) MessageAction.nativeReader,
         if (onQuote != null) MessageAction.quote,
         MessageAction.share,
         if (!isDesktop) MessageAction.readAloud,
@@ -408,6 +411,8 @@ class _AssistantMessageState extends State<AssistantMessage> {
     );
     if (!mounted || action == null) return;
     switch (action) {
+      case MessageAction.nativeReader:
+        widget.onReadChat?.call();
       case MessageAction.copy:
         await copyMessage(context, text);
       case MessageAction.selectText:

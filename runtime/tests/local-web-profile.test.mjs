@@ -26,7 +26,7 @@ print(json.dumps({p: e.read().decode() for p, e in entries.items()
 `, runtime], { encoding: 'utf8' }));
 
 async function fixture(t, mode, manifest) {
-  const root = await mkdtemp(join(tmpdir(), 'local-web-profile-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'local-web-profile-')));
   t.after(() => rm(root, { recursive: true, force: true }));
   for (const [path, content] of Object.entries(files)) {
     await mkdir(dirname(join(root, path)), { recursive: true });
@@ -81,9 +81,9 @@ console.log('profile ready');
   return {
     root,
     manifestPath,
-    start(cache = '1') {
+    start(cache = '1', timing = '0') {
       return spawnSync(...command, { encoding: 'utf8', timeout: 15000, env: {
-        ...process.env, DSH_HOME: home, DSH_GO_BOOT_CACHE: cache,
+        ...process.env, DSH_HOME: home, DSH_GO_BOOT_CACHE: cache, DSH_GO_STARTUP_TIMING: timing,
         DSH_GO_DIRECT_MAIN: mode === 'direct' ? '1' : '0',
       } });
     },
@@ -151,7 +151,12 @@ for (const mode of ['shim', 'direct']) {
     const old = { dsh: { profile: { bundles: ['custom-first', bundle, 'custom-last'] } } };
     const f = await fixture(t, mode, old);
     const before = await readFile(f.manifestPath);
-    started(f.start());
+    const measured = f.start('1', '1');
+    started(measured);
+    assert.match(measured.stderr, /\[dsh-app\] node startup: preload \d+ ms, imports \d+ ms, profile \d+ ms/);
+    const ordinary = f.start();
+    started(ordinary);
+    assert.doesNotMatch(ordinary.stderr, /node startup:/);
     assert.deepEqual(await readFile(f.manifestPath), before);
   });
 

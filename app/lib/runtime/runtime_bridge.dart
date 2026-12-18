@@ -376,6 +376,7 @@ class RuntimeStatus {
     },
     rootRestartStep: switch (map['rootRestartStep']) {
       'stopping' => 'stopping',
+      'cleanupRetry' => 'cleanupRetry',
       'stopSlow' => 'stopSlow',
       'waiting' => 'waiting',
       'timeout' => 'timeout',

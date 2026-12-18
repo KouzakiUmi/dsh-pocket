@@ -181,6 +181,24 @@ void main() {
     });
   }
 
+  testWidgets('Qwen subscription starts only by explicit local action in a new terminal', (tester) async {
+    await open(tester, const AgentsPage(), 'acp:qwen', installed: true);
+    await tester.tap(find.text('登录'));
+    await pumpFrames(tester);
+    expect(terminal.attaches, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('agent-start-login')));
+    await pumpFrames(tester, 10);
+    expect(terminal.attaches.single.written, 'qwen --auth-type qwen-subscription\r');
+  });
+
+  testWidgets('remote hosts keep manual Enter for Qwen', (tester) async {
+    await open(tester, const AgentsPage(), 'acp:qwen', installed: true, isLocal: false);
+    await tester.tap(find.text('登录'));
+    await pumpFrames(tester);
+    expect(find.byKey(const ValueKey('agent-start-login')), findsNothing);
+    expect(terminal.attaches, isEmpty);
+  });
+
   testWidgets('custom ACP instructions never become executable input', (tester) async {
     const id = 'acp:custom-demo';
     const hint = 'Read the setup guide:\nnpm i -g unrelated\necho extra';

@@ -288,4 +288,91 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(debugDeriveRowsCount - derived, greaterThan(0), reason: 'a changed row callback rebuilds rows');
   });
+
+  testWidgets('long transcript streams without rebuilding historical snapshots or rows', (tester) async {
+    usePhoneView(tester);
+    final transcript = AgentTranscript();
+    final events = <Map<String, Object?>>[
+      for (var i = 0; i < 120; i++) ...[
+        {'type': 'turn.start', 'turn': i + 1, 'origin': 'user', 'time': i * 10},
+        {
+          'type': 'user.message',
+          'id': 'u$i',
+          'seq': i * 2 + 1,
+          'time': i * 2 + 1,
+          'source': 'user',
+          'text': 'Question $i',
+          'blocks': <Object?>[],
+        },
+        {
+          'type': 'assistant.message',
+          'attemptId': 'a$i',
+          'seq': i * 2 + 2,
+          'time': i * 2 + 2,
+          'canonical': true,
+          'blocks': [
+            {'type': 'text', 'text': 'Answer $i'},
+          ],
+        },
+        {
+          'type': 'turn.end',
+          'turn': i + 1,
+          'time': i * 2 + 3,
+          'reason': {'kind': 'completed'},
+        },
+      ],
+      {'type': 'turn.start', 'turn': 121, 'origin': 'user', 'time': 9000},
+      {'type': 'assistant.attempt.start', 'attemptId': 'live', 'turn': 121, 'step': 1, 'time': 9001},
+    ];
+    transcript.reset(events);
+    transcript.apply([
+      {
+        'type': 'assistant.delta',
+        'attemptId': 'live',
+        'delta': {'kind': 'text', 'text': 'start'},
+      },
+    ]);
+    final revision = ValueNotifier(0);
+    addTearDown(revision.dispose);
+    final turns = transcript.turns;
+    final turnBuilds = debugAgentTranscriptTurnsBuilds;
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(
+          body: ValueListenableBuilder<int>(
+            valueListenable: revision,
+            builder: (_, _, _) => AgentChatList(
+              transcript: transcript,
+              items: transcript.items,
+              turns: transcript.turns,
+              running: transcript.running,
+            ),
+          ),
+        ),
+        overrides: [settingsProvider.overrideWith(() => TestSettings())],
+      ),
+    );
+    await pumpFrames(tester, 4);
+    final derived = debugDeriveRowsCount;
+    final baseBuilds = debugAgentTranscriptItemSnapshotBuilds;
+    final baseTurns = debugAgentTranscriptTurnsBuilds;
+    expect(baseTurns, turnBuilds);
+    for (var i = 0; i < 20; i++) {
+      transcript.apply([
+        {
+          'type': 'assistant.delta',
+          'attemptId': 'live',
+          'delta': {'kind': 'text', 'text': '$i'},
+        },
+      ]);
+      revision.value++;
+      await tester.pump(const Duration(milliseconds: 32));
+    }
+    expect(tester.takeException(), isNull);
+    expect(debugDeriveRowsCount, derived, reason: 'deltas patch only the live row');
+    expect(debugAgentTranscriptItemSnapshotBuilds, baseBuilds, reason: 'historical item base is reused');
+    expect(debugAgentTranscriptTurnsBuilds, turnBuilds, reason: 'finished turns keep their snapshot');
+    expect(identical(transcript.turns, turns), isTrue);
+    expect(transcript.items.whereType<AssistantChatItem>().last.text, 'start${List.generate(20, (i) => '$i').join()}');
+  });
 }

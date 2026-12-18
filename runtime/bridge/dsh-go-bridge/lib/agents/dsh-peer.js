@@ -3,12 +3,40 @@
 // or the companion's, is left out.
 import { aboutOf, Asks } from './asks.js';
 import { PEER_TOOLS } from './peer-tools.js';
-import { isBypassMode } from './session-modes.js';
 
 const PREFIX = 'dsh/';
 const keyOf = session => PREFIX + session.id;
 const CALLS = 8;
 const textOf = content => (Array.isArray(content) ? content : []).filter(part => part.type === 'text').map(part => part.text).join('');
+const FULL = 'danger-full-access';
+const BYPASS = 'bypassPermissions';
+
+// Permission names are configurable. Never treat a redefined alias as full access.
+const fullAccess = presets => {
+  const spec = presets.specOf(FULL);
+  return spec?.sandbox === FULL && spec.approval === 'never';
+};
+
+// The DSH session log survives both a bridge restart and eviction. Preserve a
+// previous restrictive choice (notably read-only) when leaving full access.
+function restrictedPreset(presets, session) {
+  const safe = name => {
+    const spec = name && presets.specOf(name);
+    return spec?.approval === 'ask' && ['read-only', 'workspace-write'].includes(spec.sandbox);
+  };
+  const previous = session.snapshotEvents().findLast(e => e.type === 'permission/preset' && safe(e.data.preset));
+  if (previous) return previous.data.preset;
+  if (safe(presets.defaultPreset)) return presets.defaultPreset;
+  const choices = presets.names.filter(safe);
+  return choices.find(name => presets.specOf(name).sandbox === 'read-only') ?? choices[0];
+}
+
+function switchPreset(presets, session, preset) {
+  const response = presets.setPreset({ sessionId: session.id, preset });
+  if (response?.currentValue !== preset || presets.current(session) !== preset) {
+    throw new Error('DSH did not confirm the requested permission preset');
+  }
+}
 
 /** `getPeers` may open the hub; `wanted()` says whether there is anybody else to talk to. */
 export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false, peerDefaults }) {
@@ -16,8 +44,18 @@ export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false, peerD
   const asked = new Map(); // session key -> what it waits for the person to decide (asks.js)
   const held = new Map(); // ask id -> { key, kind, settle }
   const calls = new Map(); // session key -> call id -> what that call is about, for what a permission is about
-  const modes = new Map(); // session key -> permission mode
-  const modeOf = key => modes.get(key) ?? 'default';
+  // The legacy bypass is a bridge preference, never a DSH sandbox preset.
+  const bypass = new Set();
+  const modeOf = session => {
+    try {
+      const presets = ctx.get('permissionPresets');
+      if (presets?.current(session) === FULL) return fullAccess(presets) ? FULL : undefined;
+      return bypass.has(keyOf(session)) ? BYPASS : 'default';
+    } catch {
+      // An unavailable permission projection must not take down Hive presence.
+      return undefined;
+    }
+  };
   const defaultsOf = () => (typeof peerDefaults === 'function' ? peerDefaults() : peerDefaults);
   const asksOf = key => asked.get(key) ?? asked.set(key, new Asks(() => peers?.asking())).get(key);
   const agents = () => ctx.get('agents'), controller = () => ctx.get('sessionController');
@@ -43,7 +81,7 @@ export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false, peerD
     const { agent, signal } = request;
     if (!agent || !belongs(agent) || signal?.aborted || !(peers || wanted())) return next();
     const key = keyOf(agent.session);
-    if (kind === 'permission' && isBypassMode(modeOf(key))) return 'allowed-once';
+    if (kind === 'permission' && bypass.has(key)) return 'allowed-once';
     const asks = asksOf(key), id = `r${++numbered}`;
     return new Promise((resolve, reject) => {
       const release = () => { held.delete(id); asks.settle(id); signal?.removeEventListener('abort', release); };
@@ -67,6 +105,11 @@ export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false, peerD
       known.set(event.data.callId, aboutOf(event.data.arguments ?? ''));
       if (known.size > CALLS) known.delete(known.keys().next().value);
     } else if (event.type === 'turn/end') asked.get(key)?.clear();
+    if (event.type === 'permission/preset' || event.type === 'sandbox/mode' || event.type === 'approval/policy') {
+      // Changes through /permission supersede any earlier synthetic bypass.
+      bypass.delete(key);
+      peers?.asking();
+    }
     if (!peers?.knows(key)) return;
     peers.alive(key);
     switch (event.type) {
@@ -87,17 +130,62 @@ export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false, peerD
     asked.get(key)?.clear();
     asked.delete(key);
     calls.delete(key);
-    modes.delete(key);
+    bypass.delete(key);
     peers?.gone(key);
   });
 
   const describe = agent => {
     const key = keyOf(agent.session), asks = asked.get(key)?.list() ?? [];
-    return { key, agent: 'dsh', label: 'DSH', title: null, cwd: agent.session.header.cwd, busy: agent.status !== 'idle', mode: modeOf(key), ...(asks.length > 0 ? { waiting: true, asks } : {}) };
+    return { key, agent: 'dsh', label: 'DSH', title: null, cwd: agent.session.header.cwd, busy: agent.status !== 'idle', mode: modeOf(agent.session), ...(asks.length > 0 ? { waiting: true, asks } : {}) };
   };
   const settleBypass = key => {
     for (const entry of [...held.values()]) {
       if (entry.key === key && entry.kind === 'permission') entry.settle('allowed-once');
+    }
+  };
+  const setMode = async (key, mode) => {
+    try {
+      if (![FULL, BYPASS, 'default'].includes(mode)) throw new Error('unsupported DSH permission mode');
+      const id = key.slice(PREFIX.length);
+      let agent = liveAgent(key);
+      if (!agent) {
+        const found = await controller()?.resolveAgent?.(id);
+        if (found?.error) throw found.error;
+        agent = found?.agent;
+      }
+      if (!agent || !belongs(agent) || agent.session.id !== id || liveAgent(key) !== agent) {
+        throw new Error('DSH session unavailable');
+      }
+      const { session } = agent;
+      const presets = ctx.get('permissionPresets');
+      const current = presets?.current(session);
+      if (mode === FULL) {
+        if (!presets || !fullAccess(presets)) throw new Error('DSH full access preset unavailable');
+        if (current !== FULL) {
+          const fallback = restrictedPreset(presets, session);
+          if (!fallback) throw new Error('DSH has no restricted permission preset to restore');
+          try { switchPreset(presets, session, FULL); }
+          catch (error) {
+            // DSH records the preset before its two knobs. A listener can
+            // veto a later write, leaving a partial grant in the session.
+            let unchanged = false;
+            try { unchanged = presets.current(session) === current; } catch { /* unconfirmed grant */ }
+            if (!unchanged) switchPreset(presets, session, fallback);
+            throw error;
+          }
+        }
+      } else if (current === FULL) {
+        const target = restrictedPreset(presets, session);
+        if (!target) throw new Error('DSH has no restricted permission preset');
+        switchPreset(presets, session, target);
+      }
+      if (mode === BYPASS) bypass.add(key);
+      else bypass.delete(key);
+      if (mode === BYPASS) settleBypass(key);
+      peers?.asking();
+      return { mode };
+    } catch (cause) {
+      throw Object.assign(new Error(cause.message, { cause }), { code: 'dsh-mode-failed' });
     }
   };
   const driver = {
@@ -107,19 +195,18 @@ export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false, peerD
     open: async (_agent, cwd, sessionId, { mode } = {}) => {
       const key = PREFIX + (sessionId ?? (await controller().create({ cwd })).sessionId);
       const targetMode = mode ?? (!sessionId ? (await defaultsOf()?.of?.('dsh'))?.mode : undefined);
-      if (targetMode) {
-        modes.set(key, targetMode);
-        if (isBypassMode(targetMode)) settleBypass(key);
+      // Only a new seat with an explicit choice can request full access here.
+      // Restored seats read the actual session preset instead of replaying a
+      // stale grant after a user has reduced access in a direct conversation.
+      if (!sessionId && mode === FULL) await setMode(key, FULL);
+      else if (targetMode === BYPASS) {
+        bypass.add(key);
+        settleBypass(key);
         peers?.asking();
       }
       return key;
     },
-    setMode: (key, mode) => {
-      modes.set(key, mode);
-      if (isBypassMode(mode)) settleBypass(key);
-      peers?.asking();
-      return { mode };
-    },
+    setMode,
     // Pictures go as image parts. A model that cannot take them refuses the prompt: it is sent again as words,
     // which name where the files are.
     deliver: async (key, requestId, text, pictures = []) => {

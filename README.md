@@ -6,6 +6,12 @@ DSH Pocket 是面向日常工作的非官方 Android arm64 修改版，由 Kouza
 
 [下载最新版 APK](https://github.com/KouzakiUmi/dsh-pocket/releases/latest) · [查看源码](https://github.com/KouzakiUmi/dsh-pocket) · [第三方声明](THIRD_PARTY_NOTICES.md) · [AGPL-3.0](LICENSE)
 
+## 开发主线
+
+从 2.3.0 起，`main` 使用 Android Kotlin 原生组件与 Flutter 协作的架构。原生组件位于 [native/](native/)，负责引擎启动参数、引擎控制、增量日志、蜂巢底图、长输出和会话阅读。Flutter 仍负责导航、会话连接、发送、审批等功能。已安装的正式版可通过原更新渠道覆盖升级。
+
+[原架构参考分支](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter) 继续同步上游适用的变更，仅供对照。切换前的版本保留在 [2.2.1 固定基线](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter-2.2.1)。只有 `main` 发布正式更新。
+
 ## 使用与更新
 
 Pocket 正式构建默认进入工作界面。桌宠、伙伴小屋、酒馆和创意工坊默认隐藏，可在「设置 → 界面 → 精简模式」分别打开。隐藏不会清空已保存的数据。任务通知不依赖桌宠，GitHub 授权和插件市场不依赖创意工坊。伙伴小屋仅提供前台入口，本机引擎在下次启动时读取小屋开关。
@@ -15,6 +21,10 @@ Pocket 正式构建默认进入工作界面。桌宠、伙伴小屋、酒馆和�
 蜂巢支持在同一台主机或已配对的多台设备上建群，选择「分工做」或「各想各的」。请按成员设置权限；群内发送的文字与附件可能交给其他设备上的模型处理。跨设备功能要求对端支持新版 Agent Host。外部 Agent 的自定义渠道与 DSH 的 Unified Router 插件分开设置，不自动导入插件密钥。
 
 在「管理 Agent」里选择 OpenCode、Gemini CLI 或 Qwen Code，点「在终端运行」后确认命令并按回车。安装完成后返回，应用会重新检测；也可点「重新检测」。点「登录」后，OpenCode 会在终端提供服务商选择；Gemini CLI 和 Qwen Code 按启动提示登录，已进入命令行对话时可输入 `/auth`。请勿把密钥发到聊天里。
+
+本机登录可直接启动 Qwen Subscription、Gemini CLI 或 OpenCode 的终端流程。检测到支持的授权链接时，可打开或复制。新建模型渠道时可点「从 DSH 导入」，选择凭据标识、匹配服务地址、勾选 Agent 并确认。请核对目标域名。导入会创建副本，原凭据更改后需要重新配置。
+
+Codex 可直接在「管理 Agent」中安装。Pocket 会先通过 npm 安装，再检测命令是否可用。若 npm 安装成功但检测失败，会显式补装对应平台的原生包并重新检测。在 Pocket 终端通过 `npm install -g @openai/codex` 安装或升级后，也可以点「重新检测」接入。确认卸载时会移除本机默认全局目录中的 Codex 程序，保留登录凭据、配置与会话。
 
 应用包名为 `io.github.kouzakiumi.dsh_pocket`，与 DSH Go 分开安装，使用独立的数据目录。请保留原应用和数据，直到确认迁移完成。
 

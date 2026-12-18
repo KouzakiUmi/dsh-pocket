@@ -297,6 +297,7 @@ class RoomSide extends StatelessWidget {
                         showHiveSeatModeSheet(
                           context,
                           agentId: seat.agent,
+                          localDsh: hiveLocalDshSeat(room, seat),
                           name: cell.name,
                           currentMode: hiveSeatEffectiveMode(room, seat, cell),
                           syntheticBypass: hiveSeatSyntheticBypass(room, cell),

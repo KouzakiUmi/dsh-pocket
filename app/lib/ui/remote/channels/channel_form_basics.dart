@@ -32,6 +32,7 @@ class ChannelBasicsSection extends StatelessWidget {
     required this.enabled,
     required this.isNew,
     this.keyLost = false,
+    this.importing = false,
     this.keyTail,
     this.endpointError,
     this.badProtocol,
@@ -46,6 +47,7 @@ class ChannelBasicsSection extends StatelessWidget {
 
   /// An existing channel whose key the Host no longer has.
   final bool keyLost;
+  final bool importing;
   final String? keyTail;
 
   /// What is wrong with the address of [badProtocol].
@@ -197,7 +199,7 @@ class ChannelBasicsSection extends StatelessWidget {
                       ],
                     ),
                   ),
-                FormFieldBlock(
+                if (!importing) FormFieldBlock(
                   label: 'API Key',
                   error: keyError,
                   helper: isNew

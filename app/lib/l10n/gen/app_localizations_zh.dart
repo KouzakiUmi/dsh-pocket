@@ -7709,6 +7709,18 @@ class L10nZh extends L10n {
   }
 
   @override
+  String get agentCliConfigured => 'CLI 已配置';
+
+  @override
+  String get agentStartLogin => '启动登录';
+
+  @override
+  String get agentStartQwen => '登录 Qwen Subscription';
+
+  @override
+  String get agentLoginLinkHint => '在新终端启动。按 CLI 提示选择登录方式，出现授权链接后可以打开或复制。';
+
+  @override
   String get commonCancel => '取消';
 
   @override
@@ -10907,6 +10919,48 @@ class L10nZh extends L10n {
   String coreWorktreeRepository(String value) {
     return '仓库 · $value';
   }
+
+  @override
+  String get dshCredentialImport => '从 DSH 导入';
+
+  @override
+  String get dshCredentialFailed => '导入失败，请重新选择凭据';
+
+  @override
+  String get dshCredentialChooseAgents => '请先选择目标 Agent';
+
+  @override
+  String get dshCredentialSearchHint => '搜索凭据标识';
+
+  @override
+  String get dshCredentialEmpty => '主机上还没有可导入的 DSH 凭据标识';
+
+  @override
+  String get dshCredentialNoMatches => '没有匹配的凭据标识';
+
+  @override
+  String get dshCredentialStepRef => '选择凭据标识';
+
+  @override
+  String get dshCredentialStepService => '选择对应服务或完整 API 地址';
+
+  @override
+  String get dshCredentialCustomEndpoint => '手动填写接口地址与协议';
+
+  @override
+  String get dshCredentialConfirmTitle => '确认导入到渠道';
+
+  @override
+  String get dshCredentialConfirmBody => '该凭据标识对应的内容会被复制到渠道，并用于为所选 Agent 调用以下 API 地址：';
+
+  @override
+  String get dshCredentialRefLabel => '凭据标识';
+
+  @override
+  String get dshCredentialAgentsLabel => '所选 Agent';
+
+  @override
+  String get dshCredentialGeminiDefault => 'Google 官方 Gemini 接口';
 
   @override
   String get desktopChats => '对话';
@@ -18327,6 +18381,27 @@ class L10nZh extends L10n {
 
   @override
   String get modeStartup => '启动时进入';
+
+  @override
+  String get nativeReaderTitle => '原生会话阅读';
+
+  @override
+  String get nativeReaderLive => '实时文字';
+
+  @override
+  String get nativeReaderLimited => '仅显示近期文字，长消息可能已截断';
+
+  @override
+  String get nativeReaderAgent => '助手';
+
+  @override
+  String get nativeReaderSearch => '搜索消息';
+
+  @override
+  String get nativeReaderEmpty => '没有匹配的消息';
+
+  @override
+  String get nativeReaderUnavailable => '暂时无法打开会话阅读';
 
   @override
   String get nearbyThisChat => '本对话';
@@ -25761,6 +25836,12 @@ class L10nZh extends L10n {
 
   @override
   String get rootStopSlow => '停止尚未完成：还没有收到看护的退出确认。不会重启，也不会删除锁。';
+
+  @override
+  String get rootCleanupRetry => '旧 Root 会话仍在清理，20 秒后将自动重试一次。';
+
+  @override
+  String get rootCleanupBlocked => '尚未确认旧 Root 会话已退出。请稍后重试，不要删除锁或重置数据。';
 
   @override
   String get rootRestartWaiting => '正在等待旧引擎和看护退出，确认清理后才会重启。';

@@ -84,6 +84,9 @@ String? humanizeRuntimeError(String? raw) {
   for (final prefix in const ['install failed: ', 'start failed: ']) {
     if (text.startsWith(prefix)) text = text.substring(prefix.length);
   }
+  if (text == 'root session cleanup requires review before starting or changing the runtime') {
+    return appL10n.rootCleanupBlocked;
+  }
   if (text.startsWith('runtime_upgrade_blocked:')) {
     return switch (text.substring('runtime_upgrade_blocked:'.length)) {
       'base' => appL10n.phoneRuntimeUpgradeBase,

@@ -45,10 +45,11 @@ internal class PersonalRootSession private constructor(private val marker: File,
                 else -> MarkerState.UNKNOWN
             }
         } catch (_: SecurityException) { MarkerState.UNKNOWN }
+        const val CLEANUP_REQUIRED = "root session cleanup requires review before starting or changing the runtime"
         fun requireIdle(runtimeDir: File) {
             // An I/O/permission error is not evidence that the previous owner released its marker.
             check(markerState(runtimeDir) == MarkerState.ABSENT) {
-                "root session cleanup requires review before starting or changing the runtime"
+                CLEANUP_REQUIRED
             }
         }
         fun prepare(runtimeDir: File, rootfs: File, uid: Int, plan: DirectLaunch.Plan, dataRoot: File): PersonalRootSession {

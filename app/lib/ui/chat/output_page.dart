@@ -2,8 +2,11 @@
 // step page): every line of it, built a screenful at a time, ANSI colours
 // kept, selectable, with copy-all and a jump to the end.
 
+import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -41,7 +44,26 @@ class OutputPage extends StatefulWidget {
   /// 文字颜色;默认代码井前景色(报错传危险色)。
   final Color? color;
 
-  static Route<void> route({required String title, required String text, bool ansi = false, Color? color}) =>
+  static const _nativeChannel = MethodChannel('io.github.kouzakiumi.dsh_pocket/native_output');
+
+  /// Test hook to force or disable the Android native output path on host test runners.
+  @visibleForTesting
+  static bool? debugUseNativeOverride;
+
+  static bool get _useNative => debugUseNativeOverride ?? (!kIsWeb && Platform.isAndroid);
+
+  static Route<void> route({required String title, required String text, bool ansi = false, Color? color}) {
+    if (!_useNative) return _flutterRoute(title: title, text: text, ansi: ansi, color: color);
+    return PageRouteBuilder<void>(
+      opaque: false,
+      barrierColor: Colors.transparent,
+      transitionDuration: Duration.zero,
+      reverseTransitionDuration: Duration.zero,
+      pageBuilder: (_, _, _) => _NativeOutputGate(title: title, text: text, ansi: ansi, color: color),
+    );
+  }
+
+  static Route<void> _flutterRoute({required String title, required String text, bool ansi = false, Color? color}) =>
       MaterialPageRoute<void>(
         builder: (_) => OutputPage(title: title, text: text, ansi: ansi, color: color),
       );
@@ -256,4 +278,107 @@ class _OutputPageState extends State<OutputPage> {
       ),
     );
   }
+}
+
+/// Tries the Android native fullscreen output dialog first and falls back to
+/// Flutter [OutputPage] if the plugin is unavailable or fails to show.
+class _NativeOutputGate extends StatefulWidget {
+  const _NativeOutputGate({required this.title, required this.text, required this.ansi, this.color});
+
+  final String title;
+  final String text;
+  final bool ansi;
+  final Color? color;
+
+  @override
+  State<_NativeOutputGate> createState() => _NativeOutputGateState();
+}
+
+class _NativeOutputGateState extends State<_NativeOutputGate> {
+  bool _started = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _started) return;
+      _started = true;
+      unawaited(_openNative());
+    });
+  }
+
+  static Future<Object?> Function(MethodCall) _summaryHandler(L10n l10n) => (call) async {
+    if (call.method != 'formatSummary') throw MissingPluginException();
+    final counts = call.arguments as List;
+    final lines = counts[0] as int;
+    final numbers = NumberFormat.decimalPattern(l10n.localeName);
+    return l10n.chatOutputSummary(lines, numbers.format(lines), numbers.format(counts[1] as int));
+  };
+
+  Future<void> _openNative() async {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final dsh = theme.extension<DshColors>() ?? (dark ? DshColors.dark : DshColors.light);
+    final surfaces = theme.extension<DshSurfaces>();
+
+    // The gate closes as soon as Android shows its dialog. Retain only the
+    // locale, never the route, its context or the potentially huge document.
+    OutputPage._nativeChannel.setMethodCallHandler(_summaryHandler(l10n));
+
+    final args = <String, Object?>{
+      'title': widget.title,
+      'text': widget.text,
+      'ansi': widget.ansi,
+      'backTooltip': l10n.commonBack,
+      'toEndTooltip': l10n.chatOutputToEnd,
+      'toStartTooltip': l10n.chatOutputToStart,
+      'copyAllTooltip': l10n.chatOutputCopyAll,
+      'copiedNotice': l10n.chatOutputCopied,
+      'dark': dark,
+      'bgTop': (surfaces?.backdropTop ?? (dark ? DshPalette.nightTop : DshPalette.mistTop)).toARGB32(),
+      'bgBottom': (surfaces?.backdropBottom ?? (dark ? DshPalette.nightBottom : DshPalette.mistBottom)).toARGB32(),
+      'titleColor': theme.colorScheme.onSurface.toARGB32(),
+      'summaryColor': dsh.textTertiary.toARGB32(),
+      'buttonBg': (surfaces?.chrome.fill ?? (dark ? const Color(0x1AFFFFFF) : const Color(0xB8FFFFFF))).toARGB32(),
+      'buttonBorder': (surfaces?.chrome.hairline ?? (dark ? const Color(0x24FFFFFF) : const Color(0x14000000)))
+          .toARGB32(),
+      'buttonFg': theme.colorScheme.onSurface.toARGB32(),
+      'wellBg': dsh.codeWellBg.toARGB32(),
+      'wellBorder': dsh.codeWellBorder.toARGB32(),
+      'textColor': (widget.color ?? dsh.codeWellFg).toARGB32(),
+      'ansiPalette': [for (final c in dsh.ansi) c.toARGB32()],
+    };
+
+    var opened = false;
+    try {
+      opened = await OutputPage._nativeChannel.invokeMethod<bool>('open', args) ?? false;
+    } on PlatformException {
+      opened = false;
+    } on MissingPluginException {
+      opened = false;
+    }
+
+    if (!mounted) return;
+    final route = ModalRoute.of(context);
+    final navigator = Navigator.of(context);
+    if (route == null || !route.isActive) return;
+
+    if (opened) {
+      navigator.removeRoute(route);
+      return;
+    }
+    navigator.replace(
+      oldRoute: route,
+      newRoute: OutputPage._flutterRoute(
+        title: widget.title,
+        text: widget.text,
+        ansi: widget.ansi,
+        color: widget.color,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }

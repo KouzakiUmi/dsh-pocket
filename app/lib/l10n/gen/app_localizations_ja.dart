@@ -7720,6 +7720,18 @@ class L10nJa extends L10n {
   }
 
   @override
+  String get agentCliConfigured => 'CLI 設定済み';
+
+  @override
+  String get agentStartLogin => 'ログイン開始';
+
+  @override
+  String get agentStartQwen => 'Qwen Subscription にログイン';
+
+  @override
+  String get agentLoginLinkHint => '新しい端末で案内に従ってください。認証リンクを開くかコピーできます。';
+
+  @override
   String get commonCancel => 'キャンセル';
 
   @override
@@ -10926,6 +10938,48 @@ class L10nJa extends L10n {
   String coreWorktreeRepository(String value) {
     return 'リポジトリ · $value';
   }
+
+  @override
+  String get dshCredentialImport => 'DSH からインポート';
+
+  @override
+  String get dshCredentialFailed => 'インポートに失敗しました。認証情報を選び直してください';
+
+  @override
+  String get dshCredentialChooseAgents => '先に対象のエージェントを選択してください';
+
+  @override
+  String get dshCredentialSearchHint => '認証情報 ID を検索';
+
+  @override
+  String get dshCredentialEmpty => 'ホストにインポート可能な DSH 認証情報 ID がありません';
+
+  @override
+  String get dshCredentialNoMatches => '一致する認証情報 ID がありません';
+
+  @override
+  String get dshCredentialStepRef => '認証情報 ID を選択';
+
+  @override
+  String get dshCredentialStepService => 'サービスまたは完全な API アドレスを選択';
+
+  @override
+  String get dshCredentialCustomEndpoint => 'API アドレスとプロトコルを手動入力';
+
+  @override
+  String get dshCredentialConfirmTitle => 'チャネルへのインポートを確認';
+
+  @override
+  String get dshCredentialConfirmBody => 'この認証情報はチャネルにコピーされ、選択したエージェント用に以下の API アドレスへのアクセスに使用されます：';
+
+  @override
+  String get dshCredentialRefLabel => '認証情報 ID';
+
+  @override
+  String get dshCredentialAgentsLabel => '選択したエージェント';
+
+  @override
+  String get dshCredentialGeminiDefault => 'Google 公式 Gemini API';
 
   @override
   String get desktopChats => 'チャット';
@@ -18377,6 +18431,27 @@ class L10nJa extends L10n {
 
   @override
   String get modeStartup => '起動時に開く';
+
+  @override
+  String get nativeReaderTitle => 'ネイティブ会話リーダー';
+
+  @override
+  String get nativeReaderLive => 'テキストを随時更新';
+
+  @override
+  String get nativeReaderLimited => '最近のテキストのみ。長文は省略される場合があります。';
+
+  @override
+  String get nativeReaderAgent => 'アシスタント';
+
+  @override
+  String get nativeReaderSearch => 'メッセージを検索';
+
+  @override
+  String get nativeReaderEmpty => '一致するメッセージがありません';
+
+  @override
+  String get nativeReaderUnavailable => '会話リーダーを開けませんでした';
 
   @override
   String get nearbyThisChat => 'このチャット';
@@ -25841,6 +25916,12 @@ class L10nJa extends L10n {
 
   @override
   String get rootStopSlow => '停止が完了していません: スーパーバイザーが終了を確認していません。再起動やロック解除は要求されていません。';
+
+  @override
+  String get rootCleanupRetry => '前の Root セッションを終了処理中です。20 秒後に一度だけ自動で再試行します。';
+
+  @override
+  String get rootCleanupBlocked => '前の Root セッションの終了を確認できません。ロックの削除やデータの初期化はせず、後で再試行してください。';
 
   @override
   String get rootRestartWaiting => '古いエンジンとスーパーバイザーの終了を待っています。クリーンアップの確認後に再起動します。';

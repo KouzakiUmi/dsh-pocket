@@ -1,0 +1,9 @@
+{
+  "nativeReaderTitle": "Чтение чата в Android",
+  "nativeReaderLive": "Текст в реальном времени",
+  "nativeReaderLimited": "Только недавние сообщения. Длинный текст может быть сокращён.",
+  "nativeReaderAgent": "Ассистент",
+  "nativeReaderSearch": "Поиск по сообщениям",
+  "nativeReaderEmpty": "Сообщения не найдены",
+  "nativeReaderUnavailable": "Не удалось открыть чат для чтения"
+}

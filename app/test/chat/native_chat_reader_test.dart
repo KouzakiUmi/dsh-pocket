@@ -1,0 +1,248 @@
+import 'dart:async';
+
+import 'package:dsh_app/l10n/l10n.dart';
+import 'package:dsh_app/ui/chat/chat_rows.dart';
+import 'package:dsh_app/ui/chat/native_chat_reader.dart';
+import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+UserRow sent(String text, {String? id, String source = 'user'}) => UserRow(
+  UserChatItem(
+    seq: 1,
+    time: DateTime.utc(2026),
+    text: text,
+    images: const [],
+    files: const [],
+    requestId: id,
+    sourceKind: source,
+  ),
+);
+
+AssistantRow reply(String text) =>
+    AssistantRow(AssistantChatItem(id: 'a1', text: text, reasoning: 'private reasoning'));
+
+void main() {
+  test('peer delivery stays left and app notes, reasoning and hidden context stay out', () {
+    final snapshot = nativeChatSnapshot(
+      [
+        sent('<dsh-note>persona</dsh-note>\nquestion'),
+        sent('A note from Codex (codex/1):\nmessage', id: 'peer-1-x'),
+        sent('private notification', source: 'notification'),
+        reply(''),
+        reply('answer'),
+      ],
+      you: 'You',
+      assistant: 'DSH',
+    );
+    expect(snapshot.limited, isFalse);
+    expect(snapshot.rows, [
+      {'mine': true, 'author': 'You', 'text': 'question'},
+      {'mine': false, 'author': 'Codex', 'text': 'message'},
+      {'mine': false, 'author': 'DSH', 'text': 'answer'},
+    ]);
+  });
+
+  test('agent snapshot omits attachment paths and masks credentials before copying', () {
+    const secret = 'sk-4c1f0e7b9a2d4e6f8a1b3c5d7e9fa3f9';
+    final snapshot = nativeChatSnapshot(
+      [sent('hello\n\nAttached file: /private/video'), reply('token: $secret')],
+      you: 'You',
+      assistant: 'Agent',
+      externalAgent: true,
+    );
+    expect(snapshot.rows.first['text'], 'hello');
+    expect(snapshot.rows.last['text'], isNot(contains(secret)));
+    expect(snapshot.rows.toString(), isNot(contains('private')));
+  });
+
+  test('bounds the newest rows, individual strings and total text without splitting emoji', () {
+    final short = nativeChatSnapshot(List.generate(502, (i) => reply('$i')), you: 'You', assistant: 'DSH');
+    expect(short.limited, isTrue);
+    expect(short.rows, hasLength(500));
+    expect(short.rows.first['text'], '2');
+    expect(short.rows.last['text'], '501');
+    final long = nativeChatSnapshot(List.filled(17, reply('${'x' * 15998}🌱end')), you: 'You', assistant: 'DSH');
+    expect(long.limited, isTrue);
+    expect(long.rows.last['text'], '${'x' * 15998}…');
+    expect(long.rows.map((r) => r['text']).join().length, lessThanOrEqualTo(240000));
+  });
+
+  testWidgets('opens a text-only dialog request and keeps the conversation when Android declines', (tester) async {
+    const channel = MethodChannel('io.github.kouzakiumi.dsh_pocket/native_chat_reader');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    MethodCall? opened;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'open') opened = call;
+      return false;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Text('conversation'))));
+    final context = tester.element(find.text('conversation'));
+    NativeChatLink.open(
+      context,
+      [sent('hi'), reply('hey')],
+      scope: 1,
+      isCurrent: () => true,
+      onClosed: () {},
+      running: false,
+    );
+    await tester.pump();
+    expect(opened?.method, 'open');
+    final args = opened!.arguments as Map;
+    expect(args.keys, unorderedEquals(['token', 'rows', 'labels', 'colors']));
+    expect((args['rows'] as List).last['text'], 'hey');
+    expect(find.text('conversation'), findsOneWidget);
+    expect(find.text(context.l10n.nativeReaderUnavailable), findsOneWidget);
+    await tester.pumpAndSettle();
+  });
+  const channel = MethodChannel('io.github.kouzakiumi.dsh_pocket/native_chat_reader');
+  Future<void> closeFromAndroid(WidgetTester tester, int token, String? quote) =>
+      tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(MethodCall('closed', {'token': token, 'quote': quote})),
+        null,
+      );
+
+  testWidgets('coalesces while opening and serializes revisions over slow Android renders', (tester) async {
+    final opened = Completer<bool>(), applied = Completer<bool>();
+    final updates = <Map>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'open') return opened.future;
+      if (call.method == 'update') {
+        updates.add(call.arguments as Map);
+        if (updates.length == 1) return applied.future;
+      }
+      return true;
+    });
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Text('chat'))));
+    final context = tester.element(find.text('chat'));
+    final link = NativeChatLink.open(
+      context,
+      [sent('hi')],
+      scope: 1,
+      isCurrent: () => true,
+      onClosed: () {},
+      running: true,
+    )!;
+    void append(String text, {bool running = true}) =>
+        link.update([sent('hi'), reply(text)], scope: 1, running: running, needsInput: false);
+    append('a');
+    append('ab');
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(updates, isEmpty);
+    opened.complete(true);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(updates.single['revision'], 1);
+    expect(updates.single['start'], 1);
+    expect(updates.single['delete'], 0);
+    expect((updates.single['rows'] as List).single['text'], 'ab');
+    append('abc');
+    append('abcd', running: false);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(updates, hasLength(1));
+    applied.complete(true);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(updates.last['revision'], 2);
+    expect(updates.last['start'], 1);
+    expect(updates.last['append'], 'cd');
+    expect(updates.last.containsKey('rows'), isFalse);
+    expect(updates.last['subtitle'], contains(context.l10n.agentLiveIdle));
+    append('abcd', running: false);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(updates, hasLength(2));
+    link.close();
+    await tester.pump();
+  });
+
+  testWidgets('inactive dialog stays live, background stops work, pending approval returns to original page', (
+    tester,
+  ) async {
+    final methods = <String>[];
+    final patches = <Map>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      methods.add(call.method);
+      if (call.method == 'update') patches.add(call.arguments as Map);
+      return true;
+    });
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Text('chat'))));
+    var closed = 0;
+    final link = NativeChatLink.open(
+      tester.element(find.text('chat')),
+      [sent('hi')],
+      scope: 1,
+      isCurrent: () => true,
+      onClosed: () => closed++,
+      running: true,
+    )!;
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    link.update([sent('hi'), reply('live')], scope: 1, running: true, needsInput: false);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(methods, ['open', 'update']);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    link.update([sent('hi'), reply('done')], scope: 1, running: false, needsInput: false);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(patches, hasLength(1));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect((patches.last['rows'] as List).single['text'], 'done');
+    expect(patches.last.containsKey('append'), isFalse);
+    link.update([], scope: 1, running: true, needsInput: true);
+    await tester.pump();
+    expect(methods, ['open', 'update', 'update', 'close']);
+    expect(closed, 1);
+  });
+
+  testWidgets('stale events and cross-host changes cannot quote or close a different dialog', (tester) async {
+    final tokens = <int>[];
+    final quotes = <String>[];
+    var closed = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'open') {
+        final args = call.arguments as Map;
+        tokens.add(args['token'] as int);
+        expect((args['labels'] as Map)['quote'], isNotEmpty);
+        expect(args.toString(), isNot(contains('private-host')));
+      }
+      return true;
+    });
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Text('chat'))));
+    final context = tester.element(find.text('chat'));
+    NativeChatLink open() => NativeChatLink.open(
+      context,
+      [reply('visible')],
+      scope: 'private-host',
+      isCurrent: () => true,
+      onClosed: () => closed++,
+      onQuote: quotes.add,
+      running: true,
+    )!;
+    final old = open();
+    await tester.pump();
+    final current = open();
+    await tester.pump();
+    old.close();
+    await closeFromAndroid(tester, tokens.first, 'visible');
+    expect(closed, 1);
+    expect(quotes, isEmpty);
+    await closeFromAndroid(tester, tokens.last, 'visible');
+    expect(closed, 2);
+    expect(quotes, ['visible']);
+    current.close();
+    open().update([sent('other')], scope: 'other-host', running: false, needsInput: false);
+    await tester.pump();
+    expect(closed, 3);
+    open();
+    await tester.pump();
+    await closeFromAndroid(tester, tokens.last, 'unknown');
+    expect(quotes, ['visible']);
+    expect(closed, 4);
+  });
+}

@@ -30,7 +30,15 @@ function officialPackage(path, name, version) {
   const file = stat(manifest);
   if (!file?.isFile() || file.size > (1 << 20)) return false;
   const metadata = JSON.parse(readFileSync(manifest, 'utf8'));
-  return metadata.name === name && metadata.version === version;
+  if (metadata.name !== name || typeof metadata.version !== 'string') return false;
+  // Pocket manages the local npm location, including terminal installs
+  // and upgrades. A native alias must match its own OS and architecture.
+  if (name === '@openai/codex') {
+    const release = /^\d+\.\d+\.\d+(?:-(?:alpha|beta|rc|nightly)[.\d]*)?(-linux-(?:arm64|x64))?$/;
+    const installed = release.exec(metadata.version);
+    return !!installed && installed[1] === release.exec(version)?.[1];
+  }
+  return metadata.version === version;
 }
 
 function fileFingerprint(path) {

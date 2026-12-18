@@ -45,6 +45,7 @@ class UserBubble extends StatelessWidget {
     this.pendingActions = const [],
     this.onEdit,
     this.onQuote,
+    this.onReadChat,
     this.onTap,
     this.stamp,
   });
@@ -71,6 +72,7 @@ class UserBubble extends StatelessWidget {
 
   /// "引用" in the long-press menu (and in 选择文字); null leaves it out.
   final ValueChanged<String>? onQuote;
+  final VoidCallback? onReadChat;
 
   /// A tap on the bubble (its text or its padding); the list opens [stamp].
   final VoidCallback? onTap;
@@ -93,12 +95,15 @@ class UserBubble extends StatelessWidget {
       actions: [
         MessageAction.copy,
         MessageAction.selectText,
+        if (onReadChat != null) MessageAction.nativeReader,
         if (onQuote != null) MessageAction.quote,
         if (onEdit != null) MessageAction.edit,
       ],
     );
     if (!context.mounted || action == null) return;
     switch (action) {
+      case MessageAction.nativeReader:
+        onReadChat?.call();
       case MessageAction.copy:
         await copyMessage(context, _shown);
       case MessageAction.selectText:

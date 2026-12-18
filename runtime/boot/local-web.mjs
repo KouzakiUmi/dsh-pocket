@@ -4,6 +4,12 @@ import './boot-cache.mjs';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { isMainThread } from 'node:worker_threads';
+
+// Relative to this Node process only. Do not mix the Android clock with
+// guest timestamps or include paths, arguments or profile data in the log.
+const elapsed = () => Math.floor(process.uptime() * 1000);
+const preloaded = elapsed();
 
 const [{ initProfile, readProfileManifest, resolveProfileDir }, { PROFILE_TEMPLATES }, { withFileLock, writeFileAtomic }, { isMap, isSeq, parseDocument }] =
   await Promise.all([
@@ -12,6 +18,8 @@ const [{ initProfile, readProfileManifest, resolveProfileDir }, { PROFILE_TEMPLA
     import('../dsh/node_modules/@deepseek-ai/dsh-atomic-write/lib/index.js'),
     import('../dsh/node_modules/yaml/dist/index.js'),
   ]);
+
+const imported = elapsed();
 
 // DSH 0.2.x settings writes persisted inherited non-volatile defaults (such as
 // agent-loop.agents: []) into cordis.patch.yml; DSH 0.3.0-rc.1 rejects them with z.never().
@@ -94,4 +102,9 @@ if (name === 'web') {
   if (existsSync(homePatch)) {
     await withFileLock(homePatch, () => migratePatchFile(homePatch));
   }
+}
+
+if (isMainThread && process.env.DSH_GO_STARTUP_TIMING === '1') {
+  console.error(`[dsh-app] node startup: preload ${preloaded} ms, imports ${imported - preloaded} ms, profile ${elapsed() - imported} ms`);
+  delete process.env.DSH_GO_STARTUP_TIMING;
 }

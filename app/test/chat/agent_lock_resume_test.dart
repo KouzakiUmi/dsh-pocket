@@ -280,12 +280,15 @@ void main() {
     });
 
     final requestsBefore = server.requests.length;
-    _resumeApp();
-
+    // The native reader still owns focus after unlock.
+    _setLifecycle(AppLifecycleState.hidden);
+    _setLifecycle(AppLifecycleState.inactive);
     await _waitUntil(() => !container.read(agentChatProvider).running);
+    _setLifecycle(AppLifecycleState.resumed);
+    await Future<void>.delayed(Duration.zero);
 
     final resumedRequests = server.requests.skip(requestsBefore).toList();
-    expect(resumedRequests.where((r) => r['op'] == 'attach' && r['key'] == 'claude/s-run'), isNotEmpty);
+    expect(resumedRequests.where((r) => r['op'] == 'attach' && r['key'] == 'claude/s-run'), hasLength(1));
     expect(resumedRequests.where((r) => r['op'] == 'open' || r['op'] == 'submit'), isEmpty);
 
     final view = container.read(agentChatProvider);
