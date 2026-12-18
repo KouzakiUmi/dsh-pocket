@@ -10,6 +10,8 @@ const CALLS = 8;
 const textOf = content => (Array.isArray(content) ? content : []).filter(part => part.type === 'text').map(part => part.text).join('');
 const FULL = 'danger-full-access';
 const BYPASS = 'bypassPermissions';
+const MODEL_LIMIT = 1000;
+const MODEL_TEXT_LIMIT = 256;
 
 // Permission names are configurable. Never treat a redefined alias as full access.
 const fullAccess = presets => {
@@ -38,6 +40,68 @@ function switchPreset(presets, session, preset) {
   }
 }
 
+const selectionOf = value => {
+  if (!value || typeof value !== 'object') return undefined;
+  const { provider, model } = value;
+  if (typeof provider !== 'string' || provider === '' || typeof model !== 'string' || model === '') return undefined;
+  return {
+    provider,
+    model,
+    ...(typeof value.reasoningEffort === 'string' && value.reasoningEffort !== '' ? { reasoningEffort: value.reasoningEffort } : {}),
+  };
+};
+const modelIdOf = selection => (selection === undefined ? '' : `${selection.provider}/${selection.model}`);
+
+function llmOf(agent) {
+  for (const scope of [agent.loopCtx, agent.ctx]) {
+    if (!scope) continue;
+    try {
+      const llm = typeof scope.get === 'function' ? scope.get('llm') : scope.llm;
+      if (llm !== undefined && llm !== null) return llm;
+    } catch { /* an unready scoped context has no llm yet */ }
+  }
+  return undefined;
+}
+
+async function listModels(llm) {
+  if (!llm || typeof llm.listProviders !== 'function' || typeof llm.listModels !== 'function') return [];
+  let providers;
+  try { providers = llm.listProviders(); } catch { return []; }
+  if (!Array.isArray(providers)) return [];
+  const entries = [];
+  // Provider lookups may involve I/O. Preserve registry order while
+  // bounding concurrent work and tolerating unavailable providers.
+  const seenModels = new Set();
+  const ids = [...new Set(providers.map(p => typeof p === 'string' ? p : p?.id)
+    .filter(id => typeof id === 'string' && id.length > 0))];
+  const batchSize = 6;
+  for (let start = 0; start < ids.length; start += batchSize) {
+    const batch = ids.slice(start, start + batchSize);
+    const groups = await Promise.all(batch.map(async id => {
+      try { return await llm.listModels(id); } catch { return []; }
+    }));
+    for (const [index, models] of groups.entries()) {
+      if (!Array.isArray(models)) continue;
+      const providerId = batch[index];
+      for (const model of models) {
+        const modelId = typeof model === 'string' ? model : model?.id;
+        if (typeof modelId !== 'string' || modelId === '') continue;
+        const id = `${providerId}/${modelId}`;
+        if (id.length > MODEL_TEXT_LIMIT || seenModels.has(id)) continue;
+        seenModels.add(id);
+        const name = typeof model?.name === 'string' && model.name.trim() !== '' ? model.name.trim() : modelId;
+        const description = typeof model?.description === 'string' && model.description.trim() !== '' ? model.description.trim() : undefined;
+        entries.push({
+          id, provider: providerId, model: modelId,
+          option: { id, label: name, ...(description === undefined ? {} : { description }) },
+        });
+        if (entries.length >= MODEL_LIMIT) return entries;
+      }
+    }
+  }
+  return entries;
+}
+
 /** `getPeers` may open the hub; `wanted()` says whether there is anybody else to talk to. */
 export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false, peerDefaults }) {
   let peers, numbered = 0;
@@ -60,7 +124,28 @@ export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false, peerD
   const asksOf = key => asked.get(key) ?? asked.set(key, new Asks(() => peers?.asking())).get(key);
   const agents = () => ctx.get('agents'), controller = () => ctx.get('sessionController');
   const liveAgent = key => agents()?.get(key.slice(PREFIX.length));
-  const belongs = agent => agent.session.header.origin !== 'subagent' && !skips(agent);
+  const belongs = agent => agent.session?.header?.origin !== 'subagent' && !skips(agent);
+  /** A live, accessible DSH agent addressed by `dsh/<session>`; never resolves/resumes a cold session. */
+  const sessionAgent = key => {
+    if (typeof key !== 'string' || !key.startsWith(PREFIX)) return undefined;
+    const id = key.slice(PREFIX.length);
+    if (id === '') return undefined;
+    const agent = liveAgent(key);
+    if (!agent || agent.session?.id !== id || !belongs(agent)) return undefined;
+    const model = agent.model;
+    return model && typeof model.current === 'function' && typeof model.select === 'function' ? agent : undefined;
+  };
+  const currentSelection = agent => {
+    try { return selectionOf(agent.model.current()); } catch { return undefined; }
+  };
+  const modelService = agent => {
+    const llm = llmOf(agent);
+    if (llm !== undefined) return llm;
+    try {
+      const root = ctx.get?.('llm') ?? ctx.llm;
+      return root ?? undefined;
+    } catch { return undefined; }
+  };
 
   ctx.on('agent/created', ({ agent }) => {
     if (!belongs(agent) || !wanted()) return;
@@ -217,6 +302,52 @@ export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false, peerD
       return { accepted: true };
     },
     stop: key => controller().cancel({ sessionId: key.slice(PREFIX.length) }),
+    // Model reads/writes use only the live Session's own selection and its scoped LLM registry.
+    // No global default save, session resume, create or prompt is issued.
+    capabilities: async key => {
+      if (typeof key !== 'string' || !key.startsWith(PREFIX)) return undefined;
+      const agent = liveAgent(key);
+      if (!agent) return undefined;
+      if (!sessionAgent(key)) {
+        if (!belongs(agent) || agent.session?.id !== key.slice(PREFIX.length)) return undefined;
+        return { models: null };
+      }
+      const entries = await listModels(modelService(agent));
+      if (sessionAgent(key) !== agent) return undefined;
+      const current = currentSelection(agent);
+      return { models: { current: modelIdOf(current), options: entries.map(entry => entry.option) } };
+    },
+    setModel: async (key, model) => {
+      const agent = sessionAgent(key);
+      if (!agent) return undefined;
+      if (typeof model !== 'string' || model === '') return { kind: 'refused', reason: 'a model id is required' };
+      const entries = await listModels(modelService(agent));
+      const exact = entries.find(entry => entry.id === model);
+      const byModel = exact === undefined ? entries.filter(entry => entry.model === model) : [];
+      const entry = exact ?? (byModel.length === 1 ? byModel[0] : undefined);
+      if (entry === undefined) {
+        return { kind: 'refused', reason: byModel.length > 1 ? 'the model id is available from more than one provider' : 'model is unavailable' };
+      }
+      if (sessionAgent(key) !== agent) return { kind: 'refused', reason: 'the DSH session changed' };
+      const current = currentSelection(agent);
+      const selection = current && current.provider === entry.provider && current.model === entry.model
+        ? current
+        : { provider: entry.provider, model: entry.model };
+      const llm = modelService(agent);
+      if (typeof llm?.resolveCallConfig === 'function') {
+        try { await llm.resolveCallConfig(selection); }
+        catch (error) {
+          return { kind: 'refused', reason: error instanceof Error && error.message ? error.message.slice(0, 500) : 'model is unavailable' };
+        }
+      }
+      if (sessionAgent(key) !== agent) return { kind: 'refused', reason: 'the DSH session changed' };
+      try {
+        await agent.model.select(selection);
+        return { kind: 'switched' };
+      } catch (error) {
+        return { kind: 'refused', reason: error instanceof Error && error.message ? error.message.slice(0, 500) : 'model could not be selected' };
+      }
+    },
     // The person's answer to a request that is still held; one that is gone is nothing to complain about.
     answer: (key, askId, answer) => {
       const taken = asked.get(key)?.answer(askId, answer);

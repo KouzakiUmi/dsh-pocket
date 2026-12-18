@@ -1129,6 +1129,21 @@ export class AgentHub {
   }
 
   async capabilities(key) {
+    if (!this.#live.has(key) && key.startsWith('dsh/') && this.#peers?.describe(key)) {
+      const peer = await this.#peers.capabilities?.(key);
+      if (peer === undefined) throw new AgentError('unsupported', 'this session cannot switch models');
+      return {
+        ...Object.fromEntries(FLAGS.map(name => [name, false])),
+        ...Object.fromEntries(Object.entries(METHODS).map(([flag]) => [flag, false])),
+        queues: true,
+        images: null,
+        models: peer.models ?? null,
+        modes: null,
+        effort: null,
+        commands: [],
+        auth: null,
+      };
+    }
     const live = this.#require(key), { capabilities } = live.session;
     let modes = null;
     if (capabilities.modes !== undefined) {
@@ -1394,6 +1409,11 @@ export class AgentHub {
   }
 
   async setModel(key, model) {
+    if (!this.#live.has(key) && key.startsWith('dsh/') && this.#peers?.describe(key)) {
+      const result = await this.#peers.setModel?.(key, model);
+      if (result !== undefined) return result;
+      throw new AgentError('unsupported', 'this session cannot switch models');
+    }
     return this.#capability(key, 'models', 'cannot switch models').set({ model });
   }
 

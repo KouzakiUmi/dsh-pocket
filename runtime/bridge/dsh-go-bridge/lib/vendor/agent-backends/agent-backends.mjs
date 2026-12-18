@@ -26602,16 +26602,17 @@ var AcpTranslator = class {
 
 // ../../../../dshtui/wt-agent-backends/src/backends/acp/config.ts
 var record4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-function readSelect(value) {
+function readSelect(value, agyCompat = false) {
   if (!record4(value) || value.type !== "select" || typeof value.id !== "string" || typeof value.currentValue !== "string" || !Array.isArray(value.options)) return void 0;
-  if (value.category !== "mode" && value.category !== "model" && value.category !== "thought_level") return void 0;
+  const category = value.category ?? (agyCompat && (value.id === "model" || value.id === "mode" || value.id === "thought_level") ? value.id : void 0);
+  if (category !== "mode" && category !== "model" && category !== "thought_level") return void 0;
   const values = value.options.flatMap((option) => record4(option) && Array.isArray(option.options) ? option.options : [option]);
   const options = [];
   for (const option of values) {
     if (!record4(option) || typeof option.value !== "string" || typeof option.name !== "string") continue;
     options.push({ id: option.value, label: option.name, ...typeof option.description === "string" ? { description: option.description } : {} });
   }
-  return { id: value.id, category: value.category, current: value.currentValue, options };
+  return { id: value.id, category, current: value.currentValue, options };
 }
 var AcpConfig = class {
   constructor(request, emit, extras = {}) {
@@ -26629,6 +26630,9 @@ var AcpConfig = class {
   modelId;
   bypassing = false;
   picked = {};
+  get agyModelCompat() {
+    return this.extras.agyModelCompat === true;
+  }
   /** The last observed model remains known even if its selector disappears. */
   get model() {
     return this.modelId;
@@ -26638,13 +26642,18 @@ var AcpConfig = class {
     return this.bypassing;
   }
   seed(state) {
+    const previousModelId = this.modelId;
     if (state.modes !== void 0) this.legacyModes = state.modes;
     if (state.models !== void 0) this.legacyModels = state.models;
     this.modeId = state.modes?.currentModeId ?? this.modeId;
     this.modelId = state.models?.currentModelId ?? this.modelId;
     const events = this.replace(state.configOptions, "resume");
-    const currentModel = this.find("model");
-    if (currentModel !== void 0) this.modelId = currentModel.current;
+    const currentModel = this.modelOption();
+    if (currentModel !== void 0) {
+      this.modelId = currentModel.current;
+    } else if (this.agyModelCompat && state.models?.currentModelId !== void 0 && state.models.currentModelId !== previousModelId && previousModelId !== void 0) {
+      events.push({ type: "model.changed", model: state.models.currentModelId, source: "resume" });
+    }
     if (this.options === void 0 && this.modeId !== void 0) events.push({ type: "mode.changed", modeId: this.shown(this.modeId) });
     return events;
   }
@@ -26737,15 +26746,23 @@ var AcpConfig = class {
       }
     };
   }
+  modelOption() {
+    const option = this.find("model");
+    if (option === void 0) return void 0;
+    if (this.agyModelCompat && option.options.length === 0 && (this.legacyModels?.availableModels?.length ?? 0) > 0) return void 0;
+    return option;
+  }
   get models() {
-    if (this.find("model") === void 0 && (this.options !== void 0 || !this.legacyModels)) return void 0;
+    const option = this.modelOption();
+    if (option === void 0 && ((!this.agyModelCompat && this.options !== void 0) || !this.legacyModels)) return void 0;
+    const legacyAvailable = () => this.options === void 0 || this.agyModelCompat;
     return {
-      list: () => Promise.resolve(this.find("model")?.options ?? (this.options === void 0 ? this.legacyModels?.availableModels.map((model) => ({
+      list: () => Promise.resolve(this.modelOption()?.options ?? (legacyAvailable() ? this.legacyModels?.availableModels.map((model) => ({
         id: model.modelId,
         label: model.name,
         ...model.description ? { description: model.description } : {}
       })) ?? [] : [])),
-      current: () => ({ model: this.find("model")?.current ?? (this.options === void 0 ? this.modelId ?? "" : "") }),
+      current: () => ({ model: this.modelOption()?.current ?? (legacyAvailable() ? this.modelId ?? "" : "") }),
       set: async (ref) => {
         try {
           await this.setModel(ref.model);
@@ -26759,9 +26776,51 @@ var AcpConfig = class {
     };
   }
   async setModel(id) {
-    if (this.options !== void 0) return this.set("model", id);
+    const option = this.modelOption();
+    if (option !== void 0 || (!this.agyModelCompat && this.options !== void 0)) return this.set("model", id);
     if (!this.legacyModels) throw new Error("ACP session models are unavailable");
-    await this.request("session/set_model", { modelId: id }, () => {
+    if (this.agyModelCompat) {
+      if (typeof id !== "string" || id === "") throw new Error("ACP model id is required");
+      if (Array.isArray(this.legacyModels.availableModels) && this.legacyModels.availableModels.length > 0 && !this.legacyModels.availableModels.some((model) => model.modelId === id)) {
+        throw new Error(`Unsupported ACP model value: ${id}`);
+      }
+    }
+    await this.request("session/set_model", { modelId: id }, (result) => {
+      if (this.agyModelCompat) {
+        if (record4(result)) {
+          if (result.switched === false || result.accepted === false || result.ok === false) {
+            throw new Error(`session/set_model refused switch to ${id}`);
+          }
+          if (typeof result.currentModelId === "string" && result.currentModelId !== id) {
+            throw new Error(`session/set_model kept model ${result.currentModelId} instead of ${id}`);
+          }
+          if (typeof result.modelId === "string" && result.modelId !== id) {
+            throw new Error(`session/set_model kept model ${result.modelId} instead of ${id}`);
+          }
+          if (record4(result.models) && typeof result.models.currentModelId === "string" && result.models.currentModelId !== id) {
+            throw new Error(`session/set_model kept model ${result.models.currentModelId} instead of ${id}`);
+          }
+          if (Array.isArray(result.configOptions)) {
+            const parsed = this.parseOptions(result.configOptions);
+            const updated = parsed.find((item) => item.category === "model");
+            if (updated !== void 0 && updated.current !== id) {
+              throw new Error(`session/set_model kept model ${updated.current} instead of ${id}`);
+            }
+            if (updated !== void 0 && updated.options.length > 0) {
+              this.emit(this.replace(result.configOptions, "user", { preserveOtherCategories: true }));
+              return;
+            }
+          }
+        }
+        const liveOption = this.modelOption();
+        if (liveOption !== void 0) {
+          if (liveOption.current !== id) throw new Error(`ACP model is ${liveOption.current} instead of ${id}`);
+          return;
+        }
+        this.modelId = id;
+        this.emit([{ type: "model.changed", model: id, source: "user" }]);
+        return;
+      }
       if (this.options !== void 0) return;
       this.modelId = id;
       this.emit([{ type: "model.changed", model: id, source: "user" }]);
@@ -26770,30 +26829,82 @@ var AcpConfig = class {
   find(category) {
     return this.options?.find((option) => option.category === category);
   }
-  replace(value, source) {
-    if (!Array.isArray(value)) return [];
-    this.options = value.flatMap((option) => {
-      const select = readSelect(option);
+  parseOptions(value) {
+    return value.flatMap((option) => {
+      const select = readSelect(option, this.agyModelCompat);
       return select === void 0 ? [] : [select];
     });
+  }
+  replace(value, source, replaceOptions = {}) {
+    if (!Array.isArray(value)) return [];
+    const parsed = this.parseOptions(value);
+    if (!this.agyModelCompat) {
+      this.options = parsed;
+      const events2 = [];
+      const model2 = this.find("model");
+      const mode2 = this.find("mode");
+      const effort2 = this.find("thought_level");
+      if (model2 !== void 0) {
+        this.modelId = model2.current;
+        events2.push({ type: "model.changed", model: model2.current, source });
+      }
+      if (mode2 !== void 0) events2.push({ type: "mode.changed", modeId: this.shown(mode2.current) });
+      if (effort2 !== void 0) events2.push({ type: "effort.changed", effort: effort2.current });
+      return events2;
+    }
+    const previous = this.options ?? [];
+    const prevModel = previous.find((item) => item.category === "model");
+    let incomingModel = parsed.find((item) => item.category === "model");
+    let next = [...parsed];
+    if (incomingModel !== void 0 && incomingModel.options.length === 0 && replaceOptions.fallbackOptions !== void 0 && replaceOptions.fallbackOptions.length > 0) {
+      incomingModel = { ...incomingModel, options: replaceOptions.fallbackOptions };
+      next = next.map((item) => item.category === "model" ? incomingModel : item);
+    }
+    if (incomingModel !== void 0 && incomingModel.options.length === 0 && ((prevModel !== void 0 && prevModel.options.length > 0) || (this.legacyModels?.availableModels?.length ?? 0) > 0)) {
+      incomingModel = void 0;
+      next = next.filter((item) => item.category !== "model");
+    }
+    if (source === "resume" && next.length === 0 && previous.length > 0) {
+      return [];
+    }
+    if (incomingModel === void 0 && prevModel !== void 0 && (source === "resume" || source === "settings" || replaceOptions.preserveModel === true)) {
+      next.push(prevModel);
+    }
+    if (replaceOptions.preserveOtherCategories === true) {
+      for (const prevItem of previous) {
+        if (!next.some((item) => item.category === prevItem.category)) next.push(prevItem);
+      }
+    }
+    this.options = next;
     const events = [];
-    const model = this.find("model");
-    const mode = this.find("mode");
-    const effort = this.find("thought_level");
-    if (model !== void 0) {
-      this.modelId = model.current;
-      events.push({ type: "model.changed", model: model.current, source });
+    const mode = parsed.find((item) => item.category === "mode");
+    const effort = parsed.find((item) => item.category === "thought_level");
+    if (incomingModel !== void 0) {
+      this.modelId = incomingModel.current;
+      events.push({ type: "model.changed", model: incomingModel.current, source });
     }
     if (mode !== void 0) events.push({ type: "mode.changed", modeId: this.shown(mode.current) });
     if (effort !== void 0) events.push({ type: "effort.changed", effort: effort.current });
     return events;
   }
   async set(category, value) {
-    const option = this.find(category);
+    const option = category === "model" ? this.modelOption() : this.find(category);
     if (option === void 0) throw new Error(`ACP ${category} configuration is unavailable`);
     if (!option.options.some((choice) => choice.id === value)) throw new Error(`Unsupported ACP ${category} value: ${value}`);
     await this.request("session/set_config_option", { configId: option.id, value }, (result) => {
       if (!record4(result) || !Array.isArray(result.configOptions)) throw new Error("session/set_config_option returned no configuration snapshot");
+      if (this.agyModelCompat && category === "model") {
+        const parsed = this.parseOptions(result.configOptions);
+        const updated = parsed.find((item) => item.category === "model");
+        if (updated === void 0) throw new Error("session/set_config_option returned no model configuration");
+        if (updated.current !== value) throw new Error(`session/set_config_option kept model ${updated.current} instead of ${value}`);
+        this.emit(this.replace(result.configOptions, "user", { preserveOtherCategories: true, fallbackOptions: option.options }));
+        return;
+      }
+      if (this.agyModelCompat) {
+        this.emit(this.replace(result.configOptions, "user", { preserveModel: true, preserveOtherCategories: true }));
+        return;
+      }
       this.emit(this.replace(result.configOptions, "user"));
     });
   }
@@ -27235,6 +27346,7 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
     });
   }, emit, agy ? {
     bypass: agyBypassMode(host),
+    agyModelCompat: true,
     picked: (settings) => {
       try {
         rememberAgySettings(host, sessionId, settings);

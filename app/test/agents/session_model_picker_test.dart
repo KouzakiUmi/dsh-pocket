@@ -1,0 +1,97 @@
+import 'package:dsh_app/ui/chat/session_model_picker.dart';
+import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../chat/support/harness.dart';
+
+void main() {
+  setUpAll(loadTestFonts);
+  tearDown(() => SessionModelPicker.debugUseNative = null);
+  const choices = [AgentOption(id: 'a', label: 'Alpha'), AgentOption(id: 'b', label: 'Beta')];
+  testWidgets('native picker ignores stale, disabled, unchanged and unlisted picks', (tester) async {
+    SessionModelPicker.debugUseNative = true;
+    final bus = tester.binding.defaultBinaryMessenger;
+    final picks = <String>[];
+    final renders = <Map>[];
+    late MethodChannel channel;
+    bus.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+      if (call.method == 'resize') return call.arguments;
+      if (call.method != 'create') return null;
+      final args = call.arguments as Map;
+      expect(args['viewType'], 'dsh/native/session_models');
+      channel = MethodChannel("dsh/native/session_models/${args['id']}");
+      bus.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'render');
+        renders.add(call.arguments as Map);
+        return null;
+      });
+      return 7;
+    });
+    addTearDown(() {
+      bus.setMockMethodCallHandler(SystemChannels.platform_views, null);
+      bus.setMockMethodCallHandler(channel, null);
+    });
+    Future<void> show(bool enabled) async {
+      await tester.pumpWidget(
+        testApp(
+          Scaffold(
+            body: SessionModelPicker(models: choices, current: 'a', onPick: enabled ? picks.add : null),
+          ),
+        ),
+      );
+      await pumpFrames(tester);
+    }
+
+    Future<void> pick(int rev, String id) async {
+      await bus.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(MethodCall('pick', {'revision': rev, 'id': id})),
+        (_) {},
+      );
+      await tester.pump();
+    }
+
+    await show(true);
+    expect(renders.last['current'], 'a');
+    final first = renders.last['revision'] as int;
+    await pick(first, 'a');
+    await pick(first, 'unknown');
+    await show(false);
+    await pick(renders.last['revision'] as int, 'b');
+    await show(true);
+    await pick(first, 'b');
+    expect(picks, isEmpty);
+    await pick(renders.last['revision'] as int, 'b');
+    expect(picks, ['b']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('long lists filter on model ID and label and keep exact selections', (tester) async {
+    SessionModelPicker.debugUseNative = false;
+    final picks = <String>[];
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(
+          body: SingleChildScrollView(
+            child: SessionModelPicker(
+              models: [for (var i = 0; i < 12; i++) AgentOption(id: 'test/$i', label: 'Model $i')],
+              current: 'test/0',
+              onPick: picks.add,
+            ),
+          ),
+        ),
+      ),
+    );
+    await pumpFrames(tester);
+    await tester.enterText(find.byType(TextField), 'test/11');
+    await tester.pump();
+    expect(find.text('Model 0'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('test/11')));
+    await tester.pump();
+    expect(picks, ['test/11']);
+    await tester.enterText(find.byType(TextField), 'MODEL 9');
+    await tester.pump();
+    expect(find.byKey(const ValueKey('test/9')), findsOneWidget);
+  });
+}

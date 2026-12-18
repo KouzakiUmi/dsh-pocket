@@ -39,7 +39,8 @@ import '../../remote/channels/channel_bits.dart' show agentHasChannels;
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../composer.dart' show Composer;
-import '../model_sheet.dart' show ComposerFootPill, ModelCardGrid, effortLabel;
+import '../model_sheet.dart' show ComposerFootPill, effortLabel;
+import '../session_model_picker.dart';
 
 /// A model id the backend gave no label for, without its vendor path and
 /// release date: `anthropic/claude-sonnet-4-5-20250929` → `claude-sonnet-4-5`.
@@ -314,20 +315,10 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
               SheetSectionLabel(agent),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: inset),
-                child: ModelCardGrid<String>(
-                  entries: [
-                    for (final option in models)
-                      (
-                        value: option.id,
-                        key: ValueKey(option.id),
-                        name: option.label,
-                        description: switch (option.description?.trim()) {
-                          final text? when text.isNotEmpty => text,
-                          _ => null,
-                        },
-                      ),
-                  ],
-                  selected: model == null ? null : ValueKey(model),
+                child: SessionModelPicker(
+                  key: ValueKey((view.backendId, view.conversation, view.conversationKey)),
+                  models: models,
+                  current: model,
                   onPick: locked || caps.models.isEmpty
                       ? null
                       : (id) {

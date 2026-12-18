@@ -6,7 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/hive_state.dart';
-import '../chat/model_sheet.dart' show ModelCardGrid;
+import '../chat/session_model_picker.dart';
 import '../common/app_sheet.dart';
 import '../common/sheet_title_bar.dart';
 
@@ -165,17 +165,10 @@ class _MemberModelsState extends State<_MemberModels> {
                       Text(l10n.agentModelOwn(widget.member))
                     else ...[
                       Text(l10n.sessionModelScope, style: theme.textTheme.bodySmall),
-                      ModelCardGrid<String>(
-                        entries: [
-                          for (final model in models.values)
-                            (
-                              value: model.id,
-                              key: ValueKey('seat-model-${model.id}'),
-                              name: model.label,
-                              description: model.description,
-                            ),
-                        ],
-                        selected: ValueKey('seat-model-$current'),
+                      SessionModelPicker(
+                        models: models.values.toList(growable: false),
+                        current: current,
+                        keyPrefix: 'seat-model-',
                         onPick: _busy ? null : (id) => unawaited(_load(pick: id)),
                       ),
                     ],

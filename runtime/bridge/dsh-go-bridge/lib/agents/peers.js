@@ -172,6 +172,18 @@ export class Peers {
     return this.#driver(key)?.setMode?.(key, mode);
   }
 
+  /** Read a live peer session's capabilities (models/current/options) through its driver. */
+  capabilities(key) {
+    if (this.#away(key)) return undefined;
+    return this.#driver(key)?.capabilities?.(key);
+  }
+
+  /** Switch a live peer session's model through its driver. */
+  setModel(key, model) {
+    if (this.#away(key)) return undefined;
+    return this.#driver(key)?.setModel?.(key, model);
+  }
+
   /** Start a turn, or the next one, with words that are no other agent's. `ctx` carries the budget. */
   wake(key, wake) {
     this.#arrive(key, { kind: 'wake', ...wake });

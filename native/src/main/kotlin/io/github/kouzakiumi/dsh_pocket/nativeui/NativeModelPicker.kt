@@ -1,0 +1,361 @@
+package io.github.kouzakiumi.dsh_pocket.nativeui
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.AbsListView
+import android.widget.BaseAdapter
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.TextView
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/** A single model row parsed from the Dart platform-view payload. */
+internal data class ModelPickerItem(
+    val id: String,
+    val label: String,
+    val description: String?,
+)
+
+/** Theme ARGB colors supplied by Flutter so light and dark modes match the host sheet. */
+internal data class ModelPickerColors(
+    val surface: Int,
+    val primary: Int,
+    val text: Int,
+    val muted: Int,
+    val outline: Int,
+) {
+    companion object {
+        val DEFAULT = ModelPickerColors(
+            surface = 0xFFFFFFFF.toInt(),
+            primary = 0xFF2563EB.toInt(),
+            text = 0xFF111827.toInt(),
+            muted = 0xFF6B7280.toInt(),
+            outline = 0xFFE5E7EB.toInt(),
+        )
+
+        fun parse(raw: Any?): ModelPickerColors {
+            val map = raw as? Map<*, *> ?: return DEFAULT
+            return ModelPickerColors(
+                surface = intColor(map["surface"], DEFAULT.surface),
+                primary = intColor(map["primary"], DEFAULT.primary),
+                text = intColor(map["text"], DEFAULT.text),
+                muted = intColor(map["muted"], DEFAULT.muted),
+                outline = intColor(map["outline"], DEFAULT.outline),
+            )
+        }
+
+        private fun intColor(value: Any?, fallback: Int): Int = when (value) {
+            is Int -> value
+            is Long -> value.toInt()
+            is Number -> value.toInt()
+            else -> fallback
+        }
+    }
+}
+
+/** Immutable view state for [NativeModelPicker]. */
+internal data class ModelPickerState(
+    val revision: Int = 0,
+    val models: List<ModelPickerItem> = emptyList(),
+    val current: String? = null,
+    val enabled: Boolean = true,
+    val colors: ModelPickerColors = ModelPickerColors.DEFAULT,
+)
+
+/** Pure-Kotlin parser and state guard logic for [NativeModelPicker] (unit-testable without Robolectric). */
+internal object ModelPickerLogic {
+    const val ROW_HEIGHT_DP = 68
+    const val MAX_HEIGHT_DP = 340
+
+    fun parse(args: Map<*, *>): ModelPickerState {
+        val revision = (args["revision"] as? Number)?.toInt() ?: 0
+        val currentRaw = args["current"] as? String
+        val current = currentRaw?.takeIf { it.isNotEmpty() }
+        val enabled = args["enabled"] as? Boolean ?: true
+        val colors = ModelPickerColors.parse(args["colors"])
+        val rawModels = args["models"] as? List<*> ?: emptyList<Any?>()
+
+        val seen = LinkedHashSet<String>()
+        val items = ArrayList<ModelPickerItem>(rawModels.size)
+        for (entry in rawModels) {
+            val map = entry as? Map<*, *> ?: continue
+            val id = (map["id"] as? String)?.trim().orEmpty()
+            if (id.isEmpty() || !seen.add(id)) continue
+            val rawLabel = (map["label"] as? String)?.trim().orEmpty()
+            val label = if (rawLabel.isNotEmpty()) rawLabel else id
+            val description = (map["description"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            items.add(ModelPickerItem(id = id, label = label, description = description))
+        }
+
+        return ModelPickerState(
+            revision = revision,
+            models = items,
+            current = current,
+            enabled = enabled,
+            colors = colors,
+        )
+    }
+
+    /** Accept the first render unconditionally; ignore stale out-of-order revisions afterwards. */
+    fun shouldApply(hasRendered: Boolean, current: ModelPickerState, next: ModelPickerState): Boolean {
+        if (!hasRendered) return true
+        if (next.revision < current.revision) return false
+        return next != current
+    }
+
+    /** Compute whether a row click should dispatch `onPick(revision, id)`. */
+    fun pickTarget(disposed: Boolean, state: ModelPickerState, position: Int): Pair<Int, String>? {
+        if (disposed || !state.enabled) return null
+        val item = state.models.getOrNull(position) ?: return null
+        return state.revision to item.id
+    }
+
+    fun isSelected(state: ModelPickerState, item: ModelPickerItem): Boolean =
+        state.current != null && state.current == item.id
+
+    fun rowContentDescription(item: ModelPickerItem): String =
+        if (item.description.isNullOrEmpty()) item.label else "${item.label}, ${item.description}"
+
+    fun withAlpha(color: Int, alpha: Int): Int {
+        val clamped = alpha.coerceIn(0, 255)
+        return (color and 0x00FFFFFF) or (clamped shl 24)
+    }
+
+    fun preferredHeightDp(itemCount: Int): Int =
+        (itemCount.coerceAtLeast(0) * ROW_HEIGHT_DP).coerceAtMost(MAX_HEIGHT_DP)
+}
+
+/**
+ * Android-native scrollable model picker backed by a recycling [ListView].
+ *
+ * Flutter sizes the host container at 68dp per row (capped at 340dp, scrolling beyond that).
+ * Expects `{revision:Int, models:List<{id,label,description?}>, current:String?, enabled:bool,
+ * colors:{surface,primary,text,muted,outline}}` where colors are ARGB integers.
+ */
+class NativeModelPicker(
+    context: Context,
+    private val onPick: (Int, String) -> Unit,
+) : FrameLayout(context) {
+
+    private val listView = ListView(context)
+    private val adapter = ModelAdapter()
+    private var state = ModelPickerState()
+    private var hasRendered = false
+    private var disposed = false
+
+    init {
+        listView.apply {
+            dividerHeight = max(1, (resources.displayMetrics.density * 0.5f).roundToInt())
+            isVerticalScrollBarEnabled = true
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            isFastScrollEnabled = false
+            selector = StateListDrawable()
+            clipToPadding = false
+            adapter = this@NativeModelPicker.adapter
+            setOnItemClickListener { _, _, position, _ ->
+                val target = ModelPickerLogic.pickTarget(disposed, state, position) ?: return@setOnItemClickListener
+                onPick(target.first, target.second)
+            }
+        }
+        addView(listView, LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        applySurfaceColors(state.colors)
+    }
+
+    fun render(args: Map<*, *>) {
+        if (disposed) return
+        val next = ModelPickerLogic.parse(args)
+        if (!ModelPickerLogic.shouldApply(hasRendered, state, next)) return
+        val colorsChanged = !hasRendered || next.colors != state.colors
+        state = next
+        hasRendered = true
+        if (colorsChanged) {
+            applySurfaceColors(next.colors)
+        }
+        listView.isEnabled = next.enabled
+        adapter.notifyDataSetChanged()
+    }
+
+    fun dispose() {
+        if (disposed) return
+        disposed = true
+        listView.onItemClickListener = null
+        state = state.copy(models = emptyList(), enabled = false)
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun applySurfaceColors(colors: ModelPickerColors) {
+        setBackgroundColor(colors.surface)
+        listView.setBackgroundColor(colors.surface)
+        listView.divider = ColorDrawable(ModelPickerLogic.withAlpha(colors.outline, 140))
+        listView.dividerHeight = max(1, (resources.displayMetrics.density * 0.5f).roundToInt())
+    }
+
+    private fun dp(value: Int): Int = (resources.displayMetrics.density * value).roundToInt()
+
+    private inner class ModelAdapter : BaseAdapter() {
+        override fun getCount(): Int = state.models.size
+
+        override fun getItem(position: Int): ModelPickerItem = state.models[position]
+
+        override fun getItemId(position: Int): Long = state.models[position].id.hashCode().toLong()
+
+        override fun areAllItemsEnabled(): Boolean = false
+
+        override fun isEnabled(position: Int): Boolean =
+            !disposed && state.enabled && position in state.models.indices
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+            val holder: RowHolder
+            val row: LinearLayout
+            if (convertView is LinearLayout && convertView.tag is RowHolder) {
+                row = convertView
+                holder = convertView.tag as RowHolder
+            } else {
+                holder = createHolder()
+                row = holder.root
+                row.tag = holder
+            }
+
+            val item = getItem(position)
+            val selected = ModelPickerLogic.isSelected(state, item)
+            val colors = state.colors
+            val enabled = !disposed && state.enabled
+
+            holder.title.text = item.label
+            holder.title.setTextColor(if (selected) colors.primary else colors.text)
+            holder.title.paint.isFakeBoldText = selected
+
+            if (item.description.isNullOrEmpty()) {
+                holder.description.visibility = View.GONE
+                holder.description.text = ""
+            } else {
+                holder.description.visibility = View.VISIBLE
+                holder.description.text = item.description
+                holder.description.setTextColor(colors.muted)
+            }
+
+            holder.check.setColor(colors.primary)
+            holder.check.visibility = if (selected) View.VISIBLE else View.INVISIBLE
+
+            row.isEnabled = enabled
+            row.alpha = if (enabled) 1f else 0.48f
+            row.background = buildRowBackground(colors, selected, enabled)
+            row.contentDescription = ModelPickerLogic.rowContentDescription(item)
+            row.accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.className = "android.widget.RadioButton"
+                    info.isCheckable = true
+                    info.isChecked = selected
+                    info.isEnabled = enabled
+                }
+            }
+            return row
+        }
+
+        private fun createHolder(): RowHolder {
+            val root = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+                minimumHeight = dp(ModelPickerLogic.ROW_HEIGHT_DP)
+                layoutParams = AbsListView.LayoutParams(MATCH_PARENT, dp(ModelPickerLogic.ROW_HEIGHT_DP))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            }
+
+            val textColumn = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+
+            val title = TextView(context).apply {
+                textSize = 15f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                includeFontPadding = false
+            }
+
+            val description = TextView(context).apply {
+                textSize = 12f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, dp(3), 0, 0)
+            }
+
+            textColumn.addView(title, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            textColumn.addView(description, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
+            val check = CheckmarkView(context).apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+
+            root.addView(textColumn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(12)
+            })
+            root.addView(check, LinearLayout.LayoutParams(dp(20), dp(20)))
+
+            return RowHolder(root, title, description, check)
+        }
+
+        private fun buildRowBackground(colors: ModelPickerColors, selected: Boolean, enabled: Boolean): StateListDrawable {
+            val baseColor = if (selected) ModelPickerLogic.withAlpha(colors.primary, 0x1A) else colors.surface
+            val pressedColor = ModelPickerLogic.withAlpha(colors.primary, 0x26)
+            return StateListDrawable().apply {
+                if (enabled) {
+                    addState(intArrayOf(android.R.attr.state_pressed), ColorDrawable(pressedColor))
+                }
+                addState(intArrayOf(), GradientDrawable().apply { setColor(baseColor) })
+            }
+        }
+    }
+
+    private class RowHolder(
+        val root: LinearLayout,
+        val title: TextView,
+        val description: TextView,
+        val check: CheckmarkView,
+    )
+
+    private class CheckmarkView(context: Context) : View(context) {
+        private val path = Path()
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        fun setColor(color: Int) {
+            if (paint.color != color) {
+                paint.color = color
+                invalidate()
+            }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            paint.strokeWidth = max(2f, minOf(w, h) * 0.12f)
+            path.reset()
+            path.moveTo(w * 0.18f, h * 0.52f)
+            path.lineTo(w * 0.40f, h * 0.74f)
+            path.lineTo(w * 0.82f, h * 0.28f)
+            canvas.drawPath(path, paint)
+        }
+    }
+}

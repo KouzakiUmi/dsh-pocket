@@ -33,7 +33,8 @@ jobs:
           node-version: '24'
       - name: Test the local bridge and Agent installer
         run: |
-          node --test runtime/tests/pocket-cli-recognition.test.mjs runtime/tests/pocket-credential-import.test.mjs \
+          node --test runtime/tests/pocket-dsh-model.test.mjs runtime/tests/pocket-agy-model.test.mjs \
+            runtime/tests/pocket-cli-recognition.test.mjs runtime/tests/pocket-credential-import.test.mjs \
             runtime/tests/bridge-session-companion-skip.test.mjs \
             runtime/tests/bridge-http-errors.test.mjs runtime/tests/bridge-agent-remote.test.mjs \
             runtime/tests/agent-host-install.test.mjs runtime/tests/agent-host-settings.test.mjs \
@@ -44,6 +45,8 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
           sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|' gradle/wrapper/gradle-wrapper.properties
+          # Retry the distribution download independently. Never mask test failures.
+          ./gradlew --version || (sleep 5 && ./gradlew --version) || (sleep 15 && ./gradlew --version)
           ./gradlew --max-workers=2 testDebugUnitTest assembleDebug
       - name: Verify release notes and session logic
         run: |
@@ -71,6 +74,7 @@ jobs:
             test/performance/native_performance_test.dart test/performance/performance_state_test.dart \
             test/performance/performance_ui_test.dart test/performance/refresh_rate_test.dart \
             test/settings/direct_engine_settings_test.dart test/settings/native_engine_panel_test.dart \
+            test/agents/session_model_picker_test.dart \
             test/hive/hive_model_entry_test.dart test/hive/hive_session_model_test.dart \
             test/hive/native_hive_canvas_test.dart test/chat/native_chat_reader_test.dart test/engine/native_log_view_test.dart \
             test/chat/native_output_page_test.dart test/chat/agent_stream_rebuild_test.dart \

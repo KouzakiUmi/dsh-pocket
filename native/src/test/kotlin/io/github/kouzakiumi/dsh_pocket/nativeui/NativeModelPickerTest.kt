@@ -1,0 +1,115 @@
+package io.github.kouzakiumi.dsh_pocket.nativeui
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class NativeModelPickerTest {
+    private val darkColors = mapOf(
+        "surface" to 0xFF18181BL,
+        "primary" to 0xFF60A5FAL,
+        "text" to 0xFFF4F4F5L,
+        "muted" to 0xFFA1A1AAL,
+        "outline" to 0xFF3F3F46L,
+    )
+
+    private fun payload(
+        revision: Number = 1,
+        models: List<Any?> = listOf(
+            mapOf("id" to "gemini-2.5-pro", "label" to "Gemini 2.5 Pro", "description" to "Default model"),
+            mapOf("id" to "claude-sonnet-4", "label" to "Claude Sonnet 4"),
+        ),
+        current: String? = "gemini-2.5-pro",
+        enabled: Boolean = true,
+        colors: Any? = darkColors,
+    ): Map<String, Any?> = mapOf(
+        "revision" to revision,
+        "models" to models,
+        "current" to current,
+        "enabled" to enabled,
+        "colors" to colors,
+    )
+
+    @Test fun parsesPayloadAndLongArgbColors() {
+        val state = ModelPickerLogic.parse(payload(revision = 3L))
+        assertEquals(3, state.revision)
+        assertEquals("gemini-2.5-pro", state.current)
+        assertTrue(state.enabled)
+        assertEquals(2, state.models.size)
+        assertEquals("Default model", state.models[0].description)
+        assertNull(state.models[1].description)
+        assertEquals(0xFF18181B.toInt(), state.colors.surface)
+        assertEquals(0xFF60A5FA.toInt(), state.colors.primary)
+        assertEquals(0xFFF4F4F5.toInt(), state.colors.text)
+        assertEquals(0xFFA1A1AA.toInt(), state.colors.muted)
+        assertEquals(0xFF3F3F46.toInt(), state.colors.outline)
+    }
+
+    @Test fun handlesMalformedEntriesDuplicatesAndFallbackLabels() {
+        val state = ModelPickerLogic.parse(
+            payload(
+                models = listOf(
+                    null,
+                    "bad-entry",
+                    mapOf("id" to "   ", "label" to "Blank ID"),
+                    mapOf("id" to "m1", "label" to "  First Label  ", "description" to "   "),
+                    mapOf("id" to "m1", "label" to "Duplicate"),
+                    mapOf("id" to "m2", "label" to ""),
+                    mapOf("id" to "m3", "label" to "Long ".repeat(40).trim(), "description" to "Desc ".repeat(30).trim()),
+                ),
+                current = "",
+                colors = null,
+            ),
+        )
+        assertNull(state.current)
+        assertEquals(ModelPickerColors.DEFAULT, state.colors)
+        assertEquals(listOf("m1", "m2", "m3"), state.models.map { it.id })
+        assertEquals("First Label", state.models[0].label)
+        assertNull(state.models[0].description)
+        assertEquals("m2", state.models[1].label)
+        assertTrue(state.models[2].label.startsWith("Long "))
+        assertTrue(ModelPickerLogic.rowContentDescription(state.models[2]).contains(", Desc "))
+        assertEquals("m2", ModelPickerLogic.rowContentDescription(state.models[1]))
+    }
+
+    @Test fun redrawGuardsIgnoreStaleRevisionsAndIdenticalStates() {
+        val first = ModelPickerLogic.parse(payload(revision = 5))
+        assertTrue(ModelPickerLogic.shouldApply(hasRendered = false, current = ModelPickerState(), next = first))
+
+        val same = ModelPickerLogic.parse(payload(revision = 5))
+        assertFalse(ModelPickerLogic.shouldApply(hasRendered = true, current = first, next = same))
+
+        val stale = ModelPickerLogic.parse(payload(revision = 4, current = "claude-sonnet-4"))
+        assertFalse(ModelPickerLogic.shouldApply(hasRendered = true, current = first, next = stale))
+
+        val updatedSameRevision = ModelPickerLogic.parse(payload(revision = 5, enabled = false))
+        assertTrue(ModelPickerLogic.shouldApply(hasRendered = true, current = first, next = updatedSameRevision))
+
+        val newer = ModelPickerLogic.parse(payload(revision = 6, current = "claude-sonnet-4"))
+        assertTrue(ModelPickerLogic.shouldApply(hasRendered = true, current = first, next = newer))
+    }
+
+    @Test fun pickTargetRespectsEnabledDisposedAndBounds() {
+        val enabledState = ModelPickerLogic.parse(payload(revision = 9, enabled = true))
+        val disabledState = enabledState.copy(enabled = false)
+
+        assertEquals(9 to "claude-sonnet-4", ModelPickerLogic.pickTarget(false, enabledState, 1))
+        assertNull(ModelPickerLogic.pickTarget(true, enabledState, 1))
+        assertNull(ModelPickerLogic.pickTarget(false, disabledState, 1))
+        assertNull(ModelPickerLogic.pickTarget(false, enabledState, -1))
+        assertNull(ModelPickerLogic.pickTarget(false, enabledState, 2))
+
+        assertTrue(ModelPickerLogic.isSelected(enabledState, enabledState.models[0]))
+        assertFalse(ModelPickerLogic.isSelected(enabledState, enabledState.models[1]))
+    }
+
+    @Test fun heightAndAlphaHelpersMatchHostSpec() {
+        assertEquals(0, ModelPickerLogic.preferredHeightDp(-1))
+        assertEquals(68, ModelPickerLogic.preferredHeightDp(1))
+        assertEquals(340, ModelPickerLogic.preferredHeightDp(5))
+        assertEquals(340, ModelPickerLogic.preferredHeightDp(12))
+
+        assertEquals(0x1A60A5FA, ModelPickerLogic.withAlpha(0xFF60A5FA.toInt(), 0x1A))
+        assertEquals(0x0060A5FA, ModelPickerLogic.withAlpha(0xFF60A5FA.toInt(), -5))
+        assertEquals(0xFF60A5FA.toInt(), ModelPickerLogic.withAlpha(0x0060A5FA, 300))
+    }
+}
