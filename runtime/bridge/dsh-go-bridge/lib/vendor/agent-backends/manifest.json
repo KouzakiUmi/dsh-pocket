@@ -3,14 +3,15 @@
   "source": "https://github.com/ccch1mneyyy/dsh-TUI",
   "patches": [
     "pocket-codex-context",
-    "pocket-agy-model"
+    "pocket-agy-model",
+    "pocket-acp-timeout"
   ],
   "version": "0.21.2",
   "commit": "ede33a9878c0a011468fdf54b2f699169f7e8ecf",
   "files": {
     "agent-backends.mjs": {
-      "bytes": 1175866,
-      "sha256": "0e28d4bedf034fbb09c333341b82ff8e29b4bb5fbe45ec10973d5f3bcaa63aa8"
+      "bytes": 1175903,
+      "sha256": "c991b28b57836d1871539e7c81a0542c1210edd9851368a403fc72cf44874845"
     }
   }
 }

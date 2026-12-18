@@ -27357,7 +27357,7 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
     return agent.request(method, { sessionId, ...params }, (result) => {
       if (connection !== agent) throw new Error("The agent connection was replaced");
       receive?.(result);
-    });
+    }, void 0, AbortSignal.timeout(10_000));
   }, emit, agy ? {
     bypass: agyBypassMode(host),
     agyModelCompat: true,
