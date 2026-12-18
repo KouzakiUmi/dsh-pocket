@@ -1030,3 +1030,26 @@ test('stopping a member turn leaves the other seat running and the room open', a
   await s.settle();
   assert.equal(s.sessions.get('a/1').turns, 2);
 });
+
+test('stopping a named seat never hands its reserved work to a different member', async t => {
+  const s = await stage(t, ['a', 'b'], async ({ agent, text, call }) => {
+    if (/opened a room/.test(text)) {
+      const view = await call('work', { add: { title: 'reserved', for: 'a' } });
+      await call('work', { take: idOf(view, 'reserved') });
+      throw Object.assign(new Error('stopped'), { outcome: 'stopped' });
+    }
+    if (agent === 'a' && offered(text)) {
+      await call('work', { take: offered(text) });
+      await call('work', { done: 'resumed' });
+    }
+    return 'PASS';
+  });
+  const id = await s.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'one member only' });
+  await s.settle();
+  assert.deepEqual(s.tasks(id), ['reserved open']);
+  assert.equal(s.sessions.size, 1);
+  assert.equal(s.sessions.get('a/1').turns, 1);
+  await s.rooms.say({ room: id, to: 'a', text: 'resume' });
+  await s.settle();
+  assert.deepEqual(s.tasks(id), ['reserved done a resumed']);
+});

@@ -1,5 +1,3 @@
-import 'native_chat_projection.dart' show nativeChatDelta;
-
 typedef NativeChatRows = List<Map<String, Object>>;
 
 // Stable rows reuse immutable, redacted display maps. Only skip rows
@@ -46,4 +44,44 @@ Map<String, Object> nativeChatWireDelta(Map<String, Object>? delta, NativeChatRo
     }
   }
   return delta;
+}
+
+bool _sameValue(Object? a, Object? b) {
+  if (identical(a, b)) return true;
+  if (a is Map && b is Map) {
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (!b.containsKey(entry.key) || !_sameValue(entry.value, b[entry.key])) return false;
+    }
+    return true;
+  }
+  if (a is List && b is List) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!_sameValue(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  return a == b;
+}
+
+bool _sameRow(Map<String, Object> a, Map<String, Object> b) => _sameValue(a, b);
+
+/// Returns null when [previous] and [next] have equal content, otherwise one
+/// splice `{'start', 'delete', 'rows'}` with equal prefix/suffix omitted.
+/// Applying it to [previous] yields [next] by content.
+Map<String, Object>? nativeChatDelta(List<Map<String, Object>> previous, List<Map<String, Object>> next) {
+  final limit = previous.length < next.length ? previous.length : next.length;
+  var start = 0;
+  while (start < limit && _sameRow(previous[start], next[start])) {
+    start++;
+  }
+  if (start == previous.length && start == next.length) return null;
+  var previousEnd = previous.length;
+  var nextEnd = next.length;
+  while (previousEnd > start && nextEnd > start && _sameRow(previous[previousEnd - 1], next[nextEnd - 1])) {
+    previousEnd--;
+    nextEnd--;
+  }
+  return {'start': start, 'delete': previousEnd - start, 'rows': next.sublist(start, nextEnd)};
 }

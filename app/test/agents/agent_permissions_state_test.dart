@@ -104,296 +104,164 @@ void main() {
     );
   });
 
-  test('Antigravity restores its own model and verifies a live switch without touching new-chat defaults', () async {
-    const agent = 'acp:agy';
-    const host = HostRef.ssh('pc-agy');
-    final dir = await Directory.systemTemp.createTemp('agent_model_test_');
-    addTearDown(() => dir.delete(recursive: true));
-    SharedPreferences.setMockInitialValues({
-      'agent_defaults.ssh.pc-agy.acp:agy': jsonEncode({
-        'model': 'new-chat-only',
-        'learned': true,
-        'images': true,
-        'models': [
-          {'id': 'new-chat-only', 'label': 'Saved choice'},
-        ],
-      }),
-      'agent_session.ssh.pc-agy.acp:agy': jsonEncode({'sessionId': 'old', 'cwd': '/work', 'title': 'Existing'}),
-    });
-    final cache = AgentTranscriptCache(root: () async => dir);
-    final events = <Map<String, Object?>>[
-      {'type': 'session.ready', 'model': 'historical'},
-    ];
-    cache.write('ssh.pc-agy', 'acp:agy/old', events);
-    final server = FakeAgentServer();
-    var current = 'active';
-    var refuse = false;
-    var ignore = false;
-    Map<String, Object?> caps() => {
-      'effort': {
-        'current': current == 'active' ? 'low' : 'high',
-        'levels': [
-          {'id': current == 'active' ? 'low' : 'high'},
-        ],
-      },
-
-      'models': {
-        'current': current,
-        'options': [
-          for (final id in ['active', 'other']) {'id': id, 'label': id},
-        ],
-      },
-    };
-    server.handlers['attach'] = (req, socket) => socket.push({
-      'id': req['id'],
-      'ok': false,
-      'error': {'code': 'not-live', 'message': 'closed'},
-    });
-    server.handlers['open'] = (req, socket) => socket.push({
-      'id': req['id'],
-      'ok': true,
-      'result': {
-        ..._attachment(agent, 'old', events: events),
-        'capabilities': {
-          'models': {'current': current, 'options': []},
+  for (final name in ['agy', 'opencode', 'pi']) {
+    test('$name verifies model changes and recovers after a timeout in the same session', () async {
+      final agent = 'acp:$name';
+      final host = HostRef.ssh('pc-$name');
+      final dir = await Directory.systemTemp.createTemp('agent_model_test_');
+      addTearDown(() => dir.delete(recursive: true));
+      SharedPreferences.setMockInitialValues({
+        'agent_defaults.ssh.pc-$name.acp:$name': jsonEncode({
+          'model': 'new-chat-only',
+          'learned': true,
+          'images': true,
+          'models': [
+            {'id': 'new-chat-only', 'label': 'Saved choice'},
+          ],
+        }),
+        'agent_session.ssh.pc-$name.acp:$name': jsonEncode({'sessionId': 'old', 'cwd': '/work', 'title': 'Existing'}),
+      });
+      final cache = AgentTranscriptCache(root: () async => dir);
+      final events = <Map<String, Object?>>[
+        {'type': 'session.ready', 'model': 'historical'},
+      ];
+      cache.write('ssh.pc-$name', 'acp:$name/old', events);
+      final server = FakeAgentServer();
+      var current = 'active';
+      var mode = 'switched';
+      Map<String, Object?> caps() => {
+        'effort': {
+          'current': current == 'active' ? 'low' : 'high',
+          'levels': [
+            {'id': current == 'active' ? 'low' : 'high'},
+          ],
         },
-      },
-    });
-    server.handlers['capabilities'] = (req, socket) => socket.push({'id': req['id'], 'ok': true, 'result': caps()});
-    server.handlers['model'] = (req, socket) {
-      if (!refuse && !ignore) current = req['model'] as String;
-      socket.push({
+
+        'models': {
+          'current': current,
+          'options': [
+            for (final id in ['active', 'other']) {'id': id, 'label': id},
+          ],
+        },
+      };
+      server.handlers['attach'] = (req, socket) => socket.push({
+        'id': req['id'],
+        'ok': false,
+        'error': {'code': 'not-live', 'message': 'closed'},
+      });
+      server.handlers['open'] = (req, socket) => socket.push({
         'id': req['id'],
         'ok': true,
-        'result': {'kind': refuse ? 'refused' : 'switched'},
-      });
-    };
-    final client = server.client();
-    addTearDown(client.close);
-    final container = ProviderContainer(
-      overrides: [
-        activeHostProvider.overrideWith(() => _FixedHost(host)),
-        agentBackendChoiceProvider.overrideWith(() => _FixedChoice(agent)),
-        agentTranscriptCacheProvider.overrideWithValue(cache),
-        activeConnectionProvider.overrideWithValue(
-          AsyncData<HostConnection?>(
-            HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: 'pc-agy'),
-          ),
-        ),
-      ],
-    );
-    addTearDown(container.dispose);
-    final sub = container.listen(agentChatControlsProvider, (_, _) {});
-    addTearDown(sub.close);
-    await Future<void>.delayed(const Duration(milliseconds: 60));
-    final controller = container.read(agentChatProvider.notifier);
-    AgentChatView view() => container.read(agentChatControlsProvider).view;
-    expect(view().asleep, isTrue);
-    expect(view().model, isNot('new-chat-only'));
-    expect(server.requests.where((r) => r['op'] == 'open'), isEmpty);
-    await controller.wake();
-    expect(view().model, 'active');
-    expect(view().capabilities.canSwitchModel, isFalse);
-    await Future<void>.delayed(Duration.zero);
-    final cached = await readAgentChatDefaults(host, agent);
-    expect(cached.models.single.id, 'new-chat-only');
-    expect(cached.images, isTrue);
-    expect(await controller.refreshSessionModels(), isTrue);
-    expect(view().capabilities.canSwitchModel, isTrue);
-    expect(view().effort, 'low');
-    await controller.setModel('other');
-    expect(view().model, 'other');
-    expect(view().effort, 'high');
-    expect(view().capabilities.efforts.single.id, 'high');
-    expect(server.requests.singleWhere((r) => r['op'] == 'model')['key'], 'acp:agy/old');
-    refuse = true;
-    await controller.setModel('active');
-    expect(view().error, appL10n.stateChatModelSwitchFailed);
-    expect(view().model, 'other');
-    refuse = false;
-    ignore = true;
-    await controller.setModel('active');
-    expect(view().error, appL10n.sessionModelMismatch);
-    expect(view().model, 'other');
-    expect(container.read(agentChatDefaultsProvider(agent)).model, 'new-chat-only');
-    expect(server.requests.where((r) => r['op'] == 'submit'), isEmpty);
-    current = '';
-    await controller.refreshSessionModels();
-    expect(view().model, isNull);
-    final late = Completer<void>();
-    server.handlers['model'] = (req, socket) {
-      unawaited(
-        late.future.then(
-          (_) => socket.push({
-            'id': req['id'],
-            'ok': true,
-            'result': {'kind': 'switched'},
-          }),
-        ),
-      );
-    };
-    final switching = controller.setModel('active');
-    await Future<void>.delayed(Duration.zero);
-    await controller.newChat();
-    late.complete();
-    await switching;
-    expect(view().model, 'new-chat-only');
-    expect(view().error, isNull);
-  });
-
-  test('OpenCode ACP sessions read back switches, keep the session after a timeout and retry', () async {
-    const agent = 'acp:opencode';
-    const host = HostRef.ssh('pc-opencode');
-    final dir = await Directory.systemTemp.createTemp('agent_model_test_');
-    addTearDown(() => dir.delete(recursive: true));
-    SharedPreferences.setMockInitialValues({
-      'agent_defaults.ssh.pc-opencode.acp:opencode': jsonEncode({
-        'model': 'new-chat-only',
-        'learned': true,
-        'images': true,
-        'models': [
-          {'id': 'new-chat-only', 'label': 'Saved choice'},
-        ],
-      }),
-      'agent_session.ssh.pc-opencode.acp:opencode': jsonEncode({
-        'sessionId': 'old',
-        'cwd': '/work',
-        'title': 'Existing',
-      }),
-    });
-    final cache = AgentTranscriptCache(root: () async => dir);
-    final events = <Map<String, Object?>>[
-      {'type': 'session.ready', 'model': 'historical'},
-    ];
-    cache.write('ssh.pc-opencode', 'acp:opencode/old', events);
-    final server = FakeAgentServer();
-    var current = 'active';
-    var mode = 'switched';
-    Map<String, Object?> caps() => {
-      'effort': {
-        'current': current == 'active' ? 'low' : 'high',
-        'levels': [
-          {'id': current == 'active' ? 'low' : 'high'},
-        ],
-      },
-      'models': {
-        'current': current,
-        'options': [
-          for (final id in ['active', 'other']) {'id': id, 'label': id},
-        ],
-      },
-    };
-    server.handlers['attach'] = (req, socket) => socket.push({
-      'id': req['id'],
-      'ok': false,
-      'error': {'code': 'not-live', 'message': 'closed'},
-    });
-    server.handlers['open'] = (req, socket) => socket.push({
-      'id': req['id'],
-      'ok': true,
-      'result': {
-        ..._attachment(agent, 'old', events: events),
-        'capabilities': {
-          'models': {'current': current, 'options': []},
+        'result': {
+          ..._attachment(agent, 'old', events: events),
+          'capabilities': {
+            'models': {'current': current, 'options': []},
+          },
         },
-      },
-    });
-    server.handlers['capabilities'] = (req, socket) => socket.push({'id': req['id'], 'ok': true, 'result': caps()});
-    server.handlers['model'] = (req, socket) {
-      if (mode == 'timeout') {
+      });
+      server.handlers['capabilities'] = (req, socket) => socket.push({'id': req['id'], 'ok': true, 'result': caps()});
+      server.handlers['model'] = (req, socket) {
+        if (mode == 'timeout') {
+          socket.push({
+            'id': req['id'],
+            'ok': false,
+            'error': {'code': 'failed', 'message': 'agent channel: model timed out'},
+          });
+          return;
+        }
+        if (mode == 'switched') current = req['model'] as String;
         socket.push({
           'id': req['id'],
-          'ok': false,
-          'error': {'code': 'failed', 'message': 'agent channel: model timed out'},
+          'ok': true,
+          'result': {'kind': mode == 'refused' ? 'refused' : 'switched'},
         });
-        return;
-      }
-      if (mode == 'switched') current = req['model'] as String;
-      socket.push({
-        'id': req['id'],
-        'ok': true,
-        'result': {'kind': mode == 'refused' ? 'refused' : 'switched'},
-      });
-    };
-    final client = server.client();
-    addTearDown(client.close);
-    final container = ProviderContainer(
-      overrides: [
-        activeHostProvider.overrideWith(() => _FixedHost(host)),
-        agentBackendChoiceProvider.overrideWith(() => _FixedChoice(agent)),
-        agentTranscriptCacheProvider.overrideWithValue(cache),
-        activeConnectionProvider.overrideWithValue(
-          AsyncData<HostConnection?>(
-            HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: 'pc-opencode'),
+      };
+      final client = server.client();
+      addTearDown(client.close);
+      final container = ProviderContainer(
+        overrides: [
+          activeHostProvider.overrideWith(() => _FixedHost(host)),
+          agentBackendChoiceProvider.overrideWith(() => _FixedChoice(agent)),
+          agentTranscriptCacheProvider.overrideWithValue(cache),
+          activeConnectionProvider.overrideWithValue(
+            AsyncData<HostConnection?>(
+              HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: 'pc-$name'),
+            ),
           ),
-        ),
-      ],
-    );
-    addTearDown(container.dispose);
-    final sub = container.listen(agentChatControlsProvider, (_, _) {});
-    addTearDown(sub.close);
-    await Future<void>.delayed(const Duration(milliseconds: 60));
-    final controller = container.read(agentChatProvider.notifier);
-    AgentChatView view() => container.read(agentChatControlsProvider).view;
-    expect(view().asleep, isTrue);
-    expect(view().model, isNot('new-chat-only'));
-    await controller.wake();
-    expect(view().model, 'active');
-    expect(view().capabilities.canSwitchModel, isFalse);
-    expect(await controller.refreshSessionModels(), isTrue);
-    expect(view().capabilities.canSwitchModel, isTrue);
-    await controller.setModel('other');
-    expect(view().model, 'other');
-    expect(view().effort, 'high');
-    expect(view().capabilities.efforts.single.id, 'high');
-    expect(server.requests.singleWhere((r) => r['op'] == 'model')['key'], 'acp:opencode/old');
-
-    mode = 'ignored';
-    await controller.setModel('active');
-    expect(view().error, appL10n.sessionModelMismatch);
-    expect(view().model, 'other');
-    mode = 'refused';
-    await controller.setModel('active');
-    expect(view().error, appL10n.stateChatModelSwitchFailed);
-    expect(view().model, 'other');
-
-    mode = 'timeout';
-    await controller.setModel('active');
-    expect(view().error, appL10n.stateChatModelSwitchFailed);
-    expect(view().model, 'other');
-    expect(view().started, isTrue);
-    expect(view().asleep, isFalse);
-    expect(view().session?.key, 'acp:opencode/old');
-    mode = 'switched';
-    await controller.setModel('active');
-    expect(view().error, isNull);
-    expect(view().model, 'active');
-    expect(view().effort, 'low');
-    expect(container.read(agentChatDefaultsProvider(agent)).model, 'new-chat-only');
-
-    current = '';
-    await controller.refreshSessionModels();
-    expect(view().model, isNull);
-    final late = Completer<void>();
-    server.handlers['model'] = (req, socket) {
-      unawaited(
-        late.future.then(
-          (_) => socket.push({
-            'id': req['id'],
-            'ok': true,
-            'result': {'kind': 'switched'},
-          }),
-        ),
+        ],
       );
-    };
-    final switching = controller.setModel('active');
-    await Future<void>.delayed(Duration.zero);
-    await controller.newChat();
-    late.complete();
-    await switching;
-    expect(view().model, 'new-chat-only');
-    expect(view().error, isNull);
-  });
+      addTearDown(container.dispose);
+      final sub = container.listen(agentChatControlsProvider, (_, _) {});
+      addTearDown(sub.close);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      final controller = container.read(agentChatProvider.notifier);
+      AgentChatView view() => container.read(agentChatControlsProvider).view;
+      expect(view().asleep, isTrue);
+      expect(view().model, isNot('new-chat-only'));
+      expect(server.requests.where((r) => r['op'] == 'open'), isEmpty);
+      await controller.wake();
+      expect(view().model, 'active');
+      expect(view().capabilities.canSwitchModel, isFalse);
+      await Future<void>.delayed(Duration.zero);
+      final cached = await readAgentChatDefaults(host, agent);
+      expect(cached.models.single.id, 'new-chat-only');
+      if (name == 'agy') expect(cached.images, isTrue);
+      expect(await controller.refreshSessionModels(), isTrue);
+      expect(view().capabilities.canSwitchModel, isTrue);
+      expect(view().effort, 'low');
+      await controller.setModel('other');
+      expect(view().model, 'other');
+      expect(view().effort, 'high');
+      expect(view().capabilities.efforts.single.id, 'high');
+      expect(server.requests.singleWhere((r) => r['op'] == 'model')['key'], 'acp:$name/old');
+      mode = 'ignored';
+      await controller.setModel('active');
+      expect(view().error, appL10n.sessionModelMismatch);
+      expect(view().model, 'other');
+      mode = 'refused';
+      await controller.setModel('active');
+      expect(view().error, appL10n.stateChatModelSwitchFailed);
+      expect(view().model, 'other');
+
+      mode = 'timeout';
+      await controller.setModel('active');
+      expect(view().error, appL10n.stateChatModelSwitchFailed);
+      expect(view().model, 'other');
+      expect(view().started, isTrue);
+      expect(view().asleep, isFalse);
+      expect(view().session?.key, 'acp:$name/old');
+      mode = 'switched';
+      await controller.setModel('active');
+      expect(view().error, isNull);
+      expect(view().model, 'active');
+      expect(view().effort, 'low');
+      expect(container.read(agentChatDefaultsProvider(agent)).model, 'new-chat-only');
+
+      expect(server.requests.where((r) => r['op'] == 'submit'), isEmpty);
+      current = '';
+      await controller.refreshSessionModels();
+      expect(view().model, isNull);
+      final late = Completer<void>();
+      server.handlers['model'] = (req, socket) {
+        unawaited(
+          late.future.then(
+            (_) => socket.push({
+              'id': req['id'],
+              'ok': true,
+              'result': {'kind': 'switched'},
+            }),
+          ),
+        );
+      };
+      final switching = controller.setModel('active');
+      await Future<void>.delayed(Duration.zero);
+      await controller.newChat();
+      late.complete();
+      await switching;
+      expect(view().model, 'new-chat-only');
+      expect(view().error, isNull);
+    });
+  }
 
   test('asleep chat stores pending mode without mutating global defaults and applies it on resume', () async {
     const host = HostRef.ssh('pc-asleep');
