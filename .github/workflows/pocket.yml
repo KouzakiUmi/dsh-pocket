@@ -125,7 +125,7 @@ jobs:
           sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|;s|-all.zip|-bin.zip|' app/android/gradle/wrapper/gradle-wrapper.properties
           free -h
           df -h .
-          # The private runner builds a test APK. Avoid running R8, a second Kotlin JVM
+          # Avoid running R8, a second Kotlin JVM
           # and multiple Gradle workers alongside the Dart AOT compiler.
           sed -i -e 's/^org.gradle.parallel=true$/org.gradle.parallel=false/' \
             -e 's/^org.gradle.caching=true$/org.gradle.caching=false/' \

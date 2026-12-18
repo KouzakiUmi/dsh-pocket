@@ -205,6 +205,15 @@ void main() {
       expect(find.text('chat.qwen.ai'), findsNothing);
     });
 
+    testWidgets('a login URL in scrollback is not offered for a restored shell', (tester) async {
+      final backend = FakeTerminalBackend(terminals: [infoJson('a', title: 'qwen', cols: 44, rows: 24)]);
+      backend.screens['a'] = _qwenBoxScreen + ('done\r\n' * 80);
+      await pumpTerminalPage(tester, backend);
+      final terminal = tester.widget<TerminalView>(find.byType(TerminalView)).terminal;
+      expect(terminal.buffer.scrollBack, greaterThan(0));
+      expect(find.byKey(const ValueKey('terminal-login-link-bar')), findsNothing);
+    });
+
     testWidgets('clears bar on tab switch or spoofed output and restores on return', (tester) async {
       final launched = <Uri>[];
       debugTerminalLoginLauncher = (uri) async {
@@ -215,8 +224,10 @@ void main() {
       final tabA = infoJson('a', title: 'qwen', cols: 44, rows: 24);
       final tabB = infoJson('b', title: 'shell', cols: 44, rows: 24);
       final backend = FakeTerminalBackend(terminals: [tabA, tabB]);
-      backend.screens['a'] = _qwenBoxScreen;
-      backend.screens['b'] = 'https://chat.qwen.ai.evil.com/authorize?user_code=BAD\r\n';
+      // The 44-column snapshot reflows on a narrower phone. Keep both
+      // fixtures in the visible viewport after xterm moves rows to scrollback.
+      backend.screens['a'] = ('\r\n' * 12) + _qwenBoxScreen;
+      backend.screens['b'] = ('\r\n' * 12) + 'https://chat.qwen.ai.evil.com/authorize?user_code=BAD\r\n';
 
       await pumpTerminalPage(tester, backend);
       expect(find.byKey(const ValueKey('terminal-login-link-bar')), findsOneWidget);
