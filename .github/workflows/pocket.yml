@@ -45,8 +45,9 @@ jobs:
         run: |
           bash ../tooling/prepare-android-sdk.sh
           sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|' gradle/wrapper/gradle-wrapper.properties
-          # Retry the distribution download independently. Never mask test failures.
-          ./gradlew --version || (sleep 5 && ./gradlew --version) || (sleep 15 && ./gradlew --version)
+          # Resolve the wrapper and build plugins before running tests once.
+          prepare_gradle() { ./gradlew --max-workers=2 help; }
+          prepare_gradle || (sleep 5 && prepare_gradle) || (sleep 15 && prepare_gradle)
           ./gradlew --max-workers=2 testDebugUnitTest assembleDebug
       - name: Verify release notes and session logic
         run: |
