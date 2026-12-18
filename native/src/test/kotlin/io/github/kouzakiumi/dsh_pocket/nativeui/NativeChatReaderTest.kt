@@ -235,4 +235,57 @@ class NativeChatReaderTest {
         assertEquals(ReaderScrollAction.BOTTOM, cleared.action)
         assertEquals(4, state.shown.size)
     }
+
+    @Test fun slidingSearchKeepsTheSelectedDuplicateAndSkipsHiddenWindowChanges() {
+        val hidden = reply + ("text" to "nothing")
+        val hit = reply + ("text" to "hit")
+        val head = reply + ("text" to "first hit")
+        val initial = checkNotNull(parse(listOf(hidden, head, hit, hit)))
+        val feed = NativeChatFeed(7, initial)
+        val state = NativeChatReaderState(initial.rows, "live")
+        state.applySearch("hit", 0, 0)
+        fun update(revision: Int, vararg inserted: Map<String, Any>): ReaderRenderPlan {
+            assertTrue(feed.update(mapOf("token" to 7, "revision" to revision, "subtitle" to "step $revision",
+                "start" to 0, "delete" to feed.rows.size, "rows" to inserted.toList())))
+            return state.applyRender(feed.rows, feed.subtitle, 1, -27, feed.changedFrom)
+        }
+        val selected = state.shown
+        val unchanged = update(1, head, hit, hit, hidden)
+        assertSame(selected, unchanged.shown)
+        assertEquals("step 1", state.subtitle)
+        val shifted = update(2, hit, hit, hidden, hit)
+        assertEquals(ReaderScrollAction.KEEP_ANCHOR, shifted.action)
+        assertEquals(0, shifted.anchorPosition)
+        assertEquals(-27, shifted.anchorOffsetTop)
+        assertSame(selected[1], shifted.shown[0])
+        assertSame(selected[2], shifted.shown[1])
+        assertSame(feed.rows.last(), shifted.shown[2])
+        assertTrue(shifted.shown.none { it === selected[0] })
+
+        state.applySearch("nothing", 0, 0)
+        assertSame(feed.rows[2], state.shown.single())
+        val cleared = checkNotNull(state.applySearch("", 0, 0))
+        assertSame(feed.rows, cleared.shown)
+    }
+
+    @Test fun repeatedFullWindowSlidesMatchFreshSearchAfterEachRevision() {
+        val initial = checkNotNull(parse(List(500) { reply + ("text" to "row $it") }))
+        val feed = NativeChatFeed(3, initial)
+        val state = NativeChatReaderState(initial.rows, "live")
+        state.applySearch("hit", 0, 0)
+        val random = kotlin.random.Random(82)
+        repeat(100) { step ->
+            val old = feed.rows
+            val count = random.nextInt(1, 12)
+            val rows = old.drop(count).map { reply + ("text" to it.text) } +
+                List(count) { reply + ("text" to if (random.nextBoolean()) "hit" else "miss") }
+            assertTrue(feed.update(mapOf("token" to 3, "revision" to step + 1, "subtitle" to "live",
+                "start" to 0, "delete" to old.size, "rows" to rows)))
+            state.applyRender(feed.rows, feed.subtitle, 0, -12, feed.changedFrom)
+            val expected = NativeChatReaderState.filterRows(feed.rows, state.query)
+            assertEquals(expected.size, state.shown.size)
+            expected.indices.forEach { assertSame(expected[it], state.shown[it]) }
+            assertEquals(500, feed.rows.size)
+        }
+    }
 }

@@ -133,7 +133,11 @@ internal class NativeChatReaderState(
         val term = query.trim()
         if (term.isEmpty()) return rows
         if (changedFrom < 0 || changedFrom !in (previous.size - 1)..previous.size ||
-            changedFrom !in (rows.size - 1)..rows.size) return filterCurrent()
+            changedFrom !in (rows.size - 1)..rows.size) {
+            if (changedFrom == 0) filterSlide(previous, term)?.let { return it }
+            val next = filterCurrent()
+            return if (next.size == shown.size && next.indices.all { next[it] === shown[it] }) shown else next
+        }
         val before = previous.getOrNull(changedFrom)
         val after = rows.getOrNull(changedFrom)
         val drop = before != null && shown.lastOrNull() === before
@@ -146,6 +150,28 @@ internal class NativeChatReaderState(
         if (drop) next.removeAt(next.lastIndex)
         if (add) next.add(checkNotNull(after))
         return next
+    }
+
+    // Spliced rows have distinct identities even when their texts are equal.
+    // Leave retained entries in the cache and only test the incoming tail.
+    private fun filterSlide(previous: List<NativeChatRow>, term: String): List<NativeChatRow>? {
+        val first = rows.firstOrNull() ?: return null
+        val drop = previous.indexOfFirst { it === first }
+        if (drop <= 0) return null
+        val retained = previous.size - drop
+        if (retained > rows.size || (0 until retained).any { previous[drop + it] !== rows[it] }) return null
+
+        var removedHits = 0
+        for (i in 0 until drop) if (matches.remove(previous[i]) == true) removedHits++
+        val added = ArrayList<NativeChatRow>()
+        for (i in retained until rows.size) {
+            val row = rows[i]
+            val hit = matchesTerm(row, term)
+            matches[row] = hit
+            if (hit) added.add(row)
+        }
+        if (removedHits == 0 && added.isEmpty()) return shown
+        return shown.subList(removedHits, shown.size) + added
     }
 
     fun shouldFollow(): Boolean = follow && query.trim().isEmpty()
