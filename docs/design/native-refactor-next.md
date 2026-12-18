@@ -1,6 +1,52 @@
 # DSH Pocket 原生重构接手指南
 
-## 2026-12-19 · dsghw 第三轮
+## 2026-12-19 · dsghw 第四轮
+
+**从本地分支 `feature/dsghw-measure` 建独立工作树。** 本轮工作树 `../pocket-dsghw-measure`，基线 `65e2eb2`，代码检查点 `868c2a5`。未推送或发布。以下旧轮次的起点和验证数字仅供追溯。
+
+### 流式合并
+
+[NativeLiveDraft](../../app/lib/state/native_live_draft.dart) 现在等到下一个微任务才开始编码，先核对待合并批次是否仍然有效。当前同步调用中已经刷新、取消、换块或替换的批次不发请求。同批后续分片仍按原始顺序追加，只取前 64 片参与合并。保留第一片直写、32 毫秒刷新和原有回退。
+
+本地使用 [JVM 测量入口](../../app/test/chat/live_draft_probe_test.dart) 重放相同的合成输入。每组预热 10 次，再交替执行两条路径 40 次，核对完整正文、行键和生成状态。下表的立即刷新代表同一次同步调用内执行 flush。调用次数含预热，合并命中只计正式样本。
+
+| 输入 | 修改前调用 | 修改后调用 | 修改后命中 |
+| --- | ---: | ---: | ---: |
+| 8 或 64 片，立即刷新（每组） | 0 | 0 | 0/40 |
+| 65、128 或 256 片，立即刷新（每组） | 50 | 0 | 0/40 |
+| 65 或 128 片，32 毫秒后刷新（每组） | 50 | 50 | 40/40 |
+
+本地一次修改后的独立测量中，64 片往返中位数 970 微秒，第 95 百分位 1208 微秒。65 片、32 毫秒场景的同步处理时间中位数为 Dart 直接写入 48 微秒、走桥接 610 微秒。同步时间只计写入、发起调用和发布，不含刻意等待或异步回包处理。桥接使用 Flutter 测试引擎、真实编解码器及 Kotlin 插件，包含 JVM 进程间标准输入输出和 Base64 开销。当前数据不能说明 Android 真机更快。仓库 8 份 follow 样本的实时正文和思考连续段都短于 65 片，不能用重连快照的长段推断实时命中率。先保留原门槛。
+
+### 复测与下一步
+
+按第一轮命令生成 JVM classpath 并准备字体。在 app 目录执行以下重点测试。
+
+```bash
+export DSH_DRAFT_CLASSPATH="$(cat ../native/build/draft-bridge.classpath)"
+test -n "$DSH_DRAFT_CLASSPATH" || exit 1
+flutter test --no-pub --concurrency=2 -r expanded test/chat/live_draft_probe_test.dart \
+  test/chat/native_live_draft_test.dart test/chat/native_draft_bridge_test.dart \
+  test/chat/native_draft_replay_test.dart test/agents/android_session_probe_test.dart \
+  test/agents/agent_model_reopen_test.dart test/agents/session_model_picker_test.dart
+```
+
+[Android 手动测试入口](../../app/integration_test/android_session_probe.dart) 使用真实单聊控制器、模型面板和注册的原生插件，以内存里的模拟宿主代替 Agent。用空白测试设备及独立调试包，不要覆盖已有测试数据。原生 MainActivity 在 Dart 入口之前就会检查本安装的运行时自动启动设置。以下构建命令从仓库根目录运行。
+
+```bash
+tooling/build-apk.sh --debug -f arm64 -t integration_test/android_session_probe.dart -- --dart-define=DSH_FRAME_PROBE=true
+```
+
+- 选择模拟 OpenCode 或 Pi，搜索 `model-1` 并选择 `model-11`。在写入和回读各 3 秒的等待期间关闭重开，检查键盘、关闭键、返回、列表滚动和请求计数。再验证拒绝、无应答和重试。此入口不检查真实 Agent 的模型服务。
+- 点击「测量分片合并」查看 JSON 对照。日志前缀为 `DSH_DRAFT_PROBE`，帧诊断为 `DSH_FRAME_PROBE`。调试构建适合查手势和流程，正式性能结论需在独立的 profile 构建及目标设备上复测。
+
+本地通过 96 项 Kotlin 测试、88 项 Flutter 测试（含 JVM 对照与测量）、变更文件静态分析、原生模块构建以及 Android arm64 离线调试包构建。上面两段命令是复测入口。本次 APK 由本地 Gradle 离线构建，未运行 GitHub Actions。ADB 无在线设备，本地没有可用模拟器。尚未验证 Android 实际触控、实际模型或真机性能。
+
+本轮工作树内的测试包位于 `app/build/app/outputs/flutter-apk/app-arm64-debug.apk`。核验包名 `io.github.kouzakiumi.dsh_pocket.rootdev`、V2 调试签名和离线入口。Gradle 直接构建的版本名为 `1.0`，没有捆绑运行时，不能替代正式包。该文件仅在本地构建目录，后续构建可能覆盖。SHA-256 为 `20cf4ecf36b4a8e35dde3c2d5627d0ee91dec79c2465194cca9628bec39132c8`。
+
+---
+
+## 2026-12-19 · dsghw 第三轮（历史）
 
 **从本地分支 `feature/dsghw-picker` 新建工作树继续。** 本轮工作树 `../pocket-dsghw-picker`，基线 `8130808`，代码检查点 `b145518`。未推送或发布。原主工作树的未跟踪文档保持原样。下列前两轮是历史记录。
 
