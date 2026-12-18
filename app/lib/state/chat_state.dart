@@ -19,6 +19,7 @@ import 'chat_error_text.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
 import 'models_state.dart';
+import 'native_draft_replay.dart';
 import 'notify_state.dart' show appForegroundProvider, callChatProvider, chatAlertsProvider;
 import 'run_pulse.dart';
 import 'sessions_state.dart';
@@ -974,6 +975,7 @@ class ChatController extends Notifier<ChatState> {
           sessionId,
           options: WatchOptions(
             assistantStream: !_quiet,
+            prepareActiveStream: !_quiet && NativeDraftReplay.enabled ? NativeDraftReplay.prepare : null,
             includeSyncEvents: true,
             activate: true,
             activationAllowed: () {
