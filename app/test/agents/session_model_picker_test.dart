@@ -11,34 +11,42 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../chat/support/harness.dart';
 
+MethodChannel Function() mockSessionModelPicker(
+  WidgetTester tester,
+  List<Map> renders, {
+  Future<void> Function()? onRender,
+}) {
+  late MethodChannel channel;
+  var nextViewId = 7;
+  SessionModelPicker.debugUseNative = true;
+  final bus = tester.binding.defaultBinaryMessenger;
+  bus.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+    if (call.method == 'resize') return call.arguments;
+    if (call.method != 'create') return null;
+    final args = call.arguments as Map;
+    expect(args['viewType'], 'dsh/native/session_models');
+    final created = channel = MethodChannel("dsh/native/session_models/${args['id']}");
+    addTearDown(() => bus.setMockMethodCallHandler(created, null));
+    bus.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'render');
+      renders.add(call.arguments as Map);
+      await onRender?.call();
+      return null;
+    });
+    return nextViewId++;
+  });
+  addTearDown(() {
+    bus.setMockMethodCallHandler(SystemChannels.platform_views, null);
+  });
+  return () => channel;
+}
+
 void main() {
   setUpAll(loadTestFonts);
   tearDown(() => SessionModelPicker.debugUseNative = null);
   const choices = [AgentOption(id: 'a', label: 'Alpha'), AgentOption(id: 'b', label: 'Beta')];
-  MethodChannel Function() mockPicker(WidgetTester tester, List<Map> renders, {Future<void> Function()? onRender}) {
-    late MethodChannel channel;
-    SessionModelPicker.debugUseNative = true;
-    final bus = tester.binding.defaultBinaryMessenger;
-    bus.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
-      if (call.method == 'resize') return call.arguments;
-      if (call.method != 'create') return null;
-      final args = call.arguments as Map;
-      expect(args['viewType'], 'dsh/native/session_models');
-      final created = channel = MethodChannel("dsh/native/session_models/${args['id']}");
-      addTearDown(() => bus.setMockMethodCallHandler(created, null));
-      bus.setMockMethodCallHandler(channel, (call) async {
-        expect(call.method, 'render');
-        renders.add(call.arguments as Map);
-        await onRender?.call();
-        return null;
-      });
-      return 7;
-    });
-    addTearDown(() {
-      bus.setMockMethodCallHandler(SystemChannels.platform_views, null);
-    });
-    return () => channel;
-  }
+  MethodChannel Function() mockPicker(WidgetTester tester, List<Map> renders, {Future<void> Function()? onRender}) =>
+      mockSessionModelPicker(tester, renders, onRender: onRender);
 
   testWidgets('native picker ignores stale, disabled, unchanged and unlisted picks', (tester) async {
     final bus = tester.binding.defaultBinaryMessenger;

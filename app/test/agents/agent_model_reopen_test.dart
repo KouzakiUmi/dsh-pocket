@@ -11,12 +11,14 @@ import 'package:dsh_app/ui/chat/session_model_picker.dart';
 import 'package:dsh_app/ui/common/sheet_title_bar.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../chat/support/harness.dart';
 import 'fake_agent_server.dart';
+import 'session_model_picker_test.dart' show mockSessionModelPicker;
 
 const _backendId = 'acp:opencode';
 const _models = [
@@ -39,11 +41,11 @@ class _FixedHost extends ActiveHostController {
   HostRef build() => _host;
 }
 
-Map<String, Object?> _caps(String current) => {
+Map<String, Object?> _caps(String current, {List<AgentOption> models = _models}) => {
   'models': {
     'current': current,
     'options': [
-      for (final m in _models) {'id': m.id, 'label': m.label},
+      for (final m in models) {'id': m.id, 'label': m.label},
     ],
   },
   'effort': {
@@ -55,13 +57,18 @@ Map<String, Object?> _caps(String current) => {
   },
 };
 
-Map<String, Object?> _attachment(String sessionId, String current) => {
-  'key': '$_backendId/$sessionId',
-  'backendId': _backendId,
+Map<String, Object?> _attachment(
+  String sessionId,
+  String current, {
+  String backendId = _backendId,
+  List<AgentOption> models = _models,
+}) => {
+  'key': '$backendId/$sessionId',
+  'backendId': backendId,
   'sessionId': sessionId,
   'cwd': '/work',
   'status': 'idle',
-  'capabilities': _caps(current),
+  'capabilities': _caps(current, models: models),
   'events': const <Object?>[],
 };
 
@@ -80,17 +87,26 @@ void main() {
   Future<({FakeAgentServer server, ProviderContainer container})> mountHarness(
     WidgetTester tester,
     String hostId,
-    String sessionId,
-  ) async {
+    String sessionId, {
+    String backendId = _backendId,
+    String label = 'OpenCode',
+    List<AgentOption> models = _models,
+    String initialModel = 'm1',
+    bool useNative = false,
+  }) async {
     usePhoneView(tester);
-    SessionModelPicker.debugUseNative = false;
+    SessionModelPicker.debugUseNative = useNative;
     final host = HostRef.ssh(hostId);
     final tempDir = (await tester.runAsync(() => Directory.systemTemp.createTemp('agent_reopen_${hostId}_')))!;
     addTearDown(() => tester.runAsync(() => tempDir.delete(recursive: true)));
     SharedPreferences.setMockInitialValues({});
 
     final server = FakeAgentServer();
-    server.handlers['open'] = (req, s) => s.push({'id': req['id'], 'ok': true, 'result': _attachment(sessionId, 'm1')});
+    server.handlers['open'] = (req, s) => s.push({
+      'id': req['id'],
+      'ok': true,
+      'result': _attachment(sessionId, initialModel, backendId: backendId, models: models),
+    });
     server.handlers['submit'] = (req, s) => s.push({
       'id': req['id'],
       'ok': true,
@@ -101,7 +117,7 @@ void main() {
     final client = server.client();
     addTearDown(client.close);
     final snapshot = AgentBackendsSnapshot(
-      backends: [const AgentBackendInfo(id: _backendId, label: 'OpenCode', acp: true, installed: true)],
+      backends: [AgentBackendInfo(id: backendId, label: label, acp: true, installed: true)],
       live: const [],
     );
 
@@ -121,7 +137,7 @@ void main() {
         ),
         overrides: [
           activeHostProvider.overrideWith(() => _FixedHost(host)),
-          agentBackendChoiceProvider.overrideWith(() => _FixedChoice(_backendId)),
+          agentBackendChoiceProvider.overrideWith(() => _FixedChoice(backendId)),
           agentTranscriptCacheProvider.overrideWithValue(AgentTranscriptCache(root: () async => tempDir)),
           activeConnectionProvider.overrideWithValue(
             AsyncData<HostConnection?>(
@@ -140,8 +156,8 @@ void main() {
     final sent = await container.read(agentChatProvider.notifier).send('hi');
     expect(sent, isTrue);
     await pumpFrames(tester, 3);
-    expect(container.read(agentChatProvider).session?.key, '$_backendId/$sessionId');
-    expect(container.read(agentChatProvider).model, 'm1');
+    expect(container.read(agentChatProvider).session?.key, '$backendId/$sessionId');
+    expect(container.read(agentChatProvider).model, initialModel);
     return (server: server, container: container);
   }
 
@@ -359,5 +375,151 @@ void main() {
     await pumpFrames(tester, 3);
     expect(countOp('model'), 1);
     expect(container.read(agentChatProvider).model, 'm2');
+  });
+
+  testWidgets('Pi native long list search, pick, reopen and stale callback guard', (tester) async {
+    final catalog = [for (var i = 0; i < 12; i++) AgentOption(id: 'pi/model-$i', label: 'Pi Model $i')];
+    final renders = <Map>[];
+    final getChannel = mockSessionModelPicker(tester, renders);
+    final bus = tester.binding.defaultBinaryMessenger;
+
+    Future<void> sendPick(int rev, String id) async {
+      final channel = getChannel();
+      await bus.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(MethodCall('pick', {'revision': rev, 'id': id})),
+        (_) {},
+      );
+      await tester.pump();
+    }
+
+    final (:server, :container) = await mountHarness(
+      tester,
+      'pc-pi-native-reopen',
+      's-pi',
+      backendId: 'acp:pi',
+      label: 'Pi',
+      models: catalog,
+      initialModel: 'pi/model-0',
+      useNative: true,
+    );
+
+    var current = 'pi/model-0';
+    final modelSent = Completer<void>();
+    final modelReply = Completer<void>();
+    final capsSent = Completer<void>();
+    final capsReply = Completer<void>();
+
+    server.handlers['model'] = (req, s) {
+      if (req['model'] == 'pi/model-11' && !modelSent.isCompleted) {
+        modelSent.complete();
+        unawaited(
+          modelReply.future.then((_) {
+            current = 'pi/model-11';
+            s.push({
+              'id': req['id'],
+              'ok': true,
+              'result': {'kind': 'switched'},
+            });
+          }),
+        );
+        return;
+      }
+      current = req['model']! as String;
+      s.push({
+        'id': req['id'],
+        'ok': true,
+        'result': {'kind': 'switched'},
+      });
+    };
+    server.handlers['capabilities'] = (req, s) {
+      if (current == 'pi/model-11' && !capsSent.isCompleted) {
+        capsSent.complete();
+        unawaited(
+          capsReply.future.then(
+            (_) => s.push({'id': req['id'], 'ok': true, 'result': _caps(current, models: catalog)}),
+          ),
+        );
+        return;
+      }
+      s.push({'id': req['id'], 'ok': true, 'result': _caps(current, models: catalog)});
+    };
+
+    int countOp(String op) => server.requests.where((r) => r['op'] == op).length;
+
+    await _openSheet(tester);
+    expect(find.byType(AndroidView), findsOneWidget);
+    expect(renders.last['models'], hasLength(12));
+    expect(renders.last['current'], 'pi/model-0');
+    expect(renders.last['enabled'], isTrue);
+
+    await tester.enterText(find.byType(TextField), 'model-1');
+    await pumpFrames(tester, 3);
+    expect(renders.last['visible'], [1, 10, 11]);
+    final filteredRev = renders.last['revision'] as int;
+
+    await sendPick(filteredRev, 'pi/model-11');
+    expect(modelSent.isCompleted, isTrue);
+    await pumpFrames(tester, 2);
+
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(renders.last['enabled'], isFalse);
+    expect(_sheetCloseButton(), findsOneWidget);
+    expect(tester.widget<TextButton>(_refreshButton()).onPressed, isNull);
+    expect(countOp('model'), 1);
+
+    // Stale pick from before the switch began is ignored.
+    await sendPick(filteredRev, 'pi/model-10');
+    await pumpFrames(tester, 2);
+    expect(countOp('model'), 1);
+
+    // Close and reopen while the model switch is still pending.
+    await tester.tap(_sheetCloseButton());
+    await pumpFrames(tester, 4);
+    expect(find.byType(SheetTitleBar), findsNothing);
+
+    await _openSheet(tester);
+    expect(find.byType(AndroidView), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(renders.last['enabled'], isFalse);
+    expect(_sheetCloseButton(), findsOneWidget);
+    expect(tester.widget<TextButton>(_refreshButton()).onPressed, isNull);
+    final busyRev = renders.last['revision'] as int;
+
+    await sendPick(filteredRev, 'pi/model-10');
+    await sendPick(busyRev, 'pi/model-10');
+    await pumpFrames(tester, 2);
+    expect(countOp('model'), 1);
+    expect(countOp('capabilities'), 0);
+
+    // Complete write, hold capabilities readback: still busy and stale callbacks ignored.
+    modelReply.complete();
+    await tester.pump();
+    expect(capsSent.isCompleted, isTrue);
+    await pumpFrames(tester, 2);
+
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(renders.last['enabled'], isFalse);
+    await sendPick(busyRev, 'pi/model-10');
+    await pumpFrames(tester, 2);
+    expect(countOp('model'), 1);
+    expect(countOp('capabilities'), 1);
+
+    // Complete readback: native list recovers and accepts a new selection.
+    capsReply.complete();
+    await pumpFrames(tester, 3);
+
+    expect(container.read(agentChatProvider).model, 'pi/model-11');
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(_sheetCloseButton(), findsOneWidget);
+    expect(tester.widget<TextButton>(_refreshButton()).onPressed, isNotNull);
+    expect(renders.last['enabled'], isTrue);
+    expect(renders.last['current'], 'pi/model-11');
+
+    final readyRev = renders.last['revision'] as int;
+    await sendPick(readyRev, 'pi/model-10');
+    await pumpFrames(tester, 3);
+    expect(server.requests.where((r) => r['op'] == 'model').map((r) => r['model']), ['pi/model-11', 'pi/model-10']);
+    expect(container.read(agentChatProvider).model, 'pi/model-10');
   });
 }
