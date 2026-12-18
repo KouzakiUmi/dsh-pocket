@@ -26647,6 +26647,27 @@ class L10nJa extends L10n {
   String get shellDeleteFailed => 'ホストから削除結果を確認できませんでした。一覧を更新してから判断してください。';
 
   @override
+  String get sessionModelWake => 'このセッションを起動してモデルを取得';
+
+  @override
+  String get sessionModelRefresh => '現在のモデルを更新';
+
+  @override
+  String get sessionModelDormant => 'このメンバーに実行中のセッションはありません。作業が始まるとモデルの確認と変更ができます。';
+
+  @override
+  String get sessionModelUnknown => '現在のモデルは未確認です';
+
+  @override
+  String get sessionModelMismatch => '切り替えを確認できません。更新して現在のモデルを確認してください。';
+
+  @override
+  String get sessionModelUnavailable => 'モデルを取得できません。接続とホストの対応状況を確認してください。';
+
+  @override
+  String get sessionModelScope => '変更はこのセッションのみです。生成中の返信には以前のモデルが使われる場合があります。';
+
+  @override
   String get setupAppearanceTitle => '外観を選択';
 
   @override

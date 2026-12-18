@@ -345,12 +345,12 @@ final agentChatControlsProvider = Provider<({AgentChatView view, bool unknown})>
   return (
     view: view.withCapabilities(
       AgentSessionCapabilities(
-        model: defaults.model,
-        models: defaults.models,
+        model: view.saved == null ? defaults.model : view.capabilities.model,
+        models: view.saved == null ? defaults.models : view.capabilities.models,
         mode: view.saved != null ? (view.pendingMode ?? view.transcript.mode) : defaults.mode,
         modes: modes,
-        effort: defaults.effort,
-        efforts: defaults.efforts,
+        effort: view.saved == null ? defaults.effort : view.capabilities.effort,
+        efforts: view.saved == null ? defaults.efforts : view.capabilities.efforts,
       ),
     ),
     unknown: !defaults.learned,
@@ -362,6 +362,7 @@ final agentChatControlsProvider = Provider<({AgentChatView view, bool unknown})>
 Future<void> pickAgentModel(WidgetRef ref, String model) {
   final view = ref.read(agentChatProvider);
   if (view.started) return ref.read(agentChatProvider.notifier).setModel(model);
+  if (view.saved != null || view.opening) return Future.value();
   return ref.read(agentChatDefaultsProvider(view.backendId).notifier).pick(model: model);
 }
 
@@ -369,6 +370,7 @@ Future<void> pickAgentModel(WidgetRef ref, String model) {
 Future<void> pickAgentEffort(WidgetRef ref, String? effort) {
   final view = ref.read(agentChatProvider);
   if (view.started) return ref.read(agentChatProvider.notifier).setEffort(effort);
+  if (view.saved != null || view.opening) return Future.value();
   return ref.read(agentChatDefaultsProvider(view.backendId).notifier).pick(effort: effort);
 }
 

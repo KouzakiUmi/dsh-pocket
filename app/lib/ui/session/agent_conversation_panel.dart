@@ -638,19 +638,22 @@ class _Basics extends ConsumerWidget {
     ].firstWhere((c) => c?.isNotEmpty ?? false, orElse: () => null);
     final workspace = folderLabel(cwd);
     final connection = ref.watch(activeConnectionProvider).value;
-    final model = view.model;
-    final modelName = caps.models.where((o) => o.id == model).firstOrNull?.label ?? agentShortModel(model);
+    final controls = ref.watch(agentChatControlsProvider).view;
+    final model = controls.model;
+    final sessionModel = controls.saved != null || (controls.backendId == 'acp:agy' && controls.started);
+    final modelName =
+        controls.capabilities.models.where((o) => o.id == model).firstOrNull?.label ??
+        agentShortModel(model) ??
+        (sessionModel ? l10n.viewModelSelect : null);
     final effort = switch (view.effort) {
       final id? => effortLabel(id, caps.efforts.where((o) => o.id == id).firstOrNull?.label),
       null => null,
     };
-    final controls = ref.watch(agentChatControlsProvider).view;
     final modeOptions = controls.capabilities.modes;
     final modeId = controls.mode;
     final mode = switch (modeId) {
       final id? => modeOptions.where((o) => o.id == id).firstOrNull?.label ?? id,
-      null when modeOptions.isNotEmpty =>
-        agentActiveModeOption(controls)?.label ?? l10n.commonDefault,
+      null when modeOptions.isNotEmpty => agentActiveModeOption(controls)?.label ?? l10n.commonDefault,
       null => null,
     };
     AgentRateWindow? limit;
@@ -711,7 +714,7 @@ class _Basics extends ConsumerWidget {
                 icon: AppIcons.model,
                 title: l10n.shellPanelModel,
                 value: modelName,
-                onTap: caps.canSwitchModel ? sheet(showAgentModelSheet) : null,
+                onTap: sessionModel || controls.capabilities.canSwitchModel ? sheet(showAgentModelSheet) : null,
               ),
             if (effort != null)
               setting(

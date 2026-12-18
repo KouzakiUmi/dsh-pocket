@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/agent_backend_state.dart';
 import 'package:dsh_app/state/agent_settings_state.dart';
 import 'package:dsh_app/state/agent_transcript_cache.dart';
@@ -16,59 +17,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _AgentSocket extends StreamView<dynamic> implements WebSocket {
-  _AgentSocket(_FakeAgentServer host) : this._(host, StreamController<dynamic>());
-  _AgentSocket._(this.host, this.incoming) : super(incoming.stream);
-
-  final _FakeAgentServer host;
-  final StreamController<dynamic> incoming;
-
-  void push(Map<String, Object?> frame) {
-    if (!incoming.isClosed) incoming.add(jsonEncode(frame));
-  }
-
-  @override
-  void add(dynamic data) {
-    final req = jsonDecode(data as String) as Map<String, Object?>;
-    host.requests.add(req);
-    final op = req['op'];
-    if (op == 'link') {
-      push({'id': req['id'], 'ok': false, 'error': {'code': 'unknown-op', 'message': 'no links'}});
-      return;
-    }
-    final handler = host.handlers[op];
-    if (handler != null) {
-      handler(req, this);
-    } else {
-      push({'id': req['id'], 'ok': true, 'result': <String, Object?>{}});
-    }
-  }
-
-  @override
-  Future<void> close([int? code, String? reason]) async {
-    if (!incoming.isClosed) unawaited(incoming.close());
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _FakeAgentServer {
-  final requests = <Map<String, Object?>>[];
-  final handlers = <String, void Function(Map<String, Object?> req, _AgentSocket socket)>{};
-  _AgentSocket? lastSocket;
-
-  DshClient client() => DshClient(_FakeAgentConn(this));
-}
-
-class _FakeAgentConn extends DshConnection {
-  _FakeAgentConn(this.server) : super(Uri.parse('http://127.0.0.1:9'));
-  final _FakeAgentServer server;
-
-  @override
-  Future<WebSocket> connectWebSocket(String path, {Duration? timeout}) async =>
-      server.lastSocket = _AgentSocket(server);
-}
+import 'fake_agent_server.dart';
 
 class _FixedChoice extends AgentBackendChoiceController {
   _FixedChoice(this._backend);
@@ -155,6 +104,119 @@ void main() {
     );
   });
 
+  test('Antigravity restores its own model and verifies a live switch without touching new-chat defaults', () async {
+    const agent = 'acp:agy';
+    const host = HostRef.ssh('pc-agy');
+    final dir = await Directory.systemTemp.createTemp('agent_model_test_');
+    addTearDown(() => dir.delete(recursive: true));
+    SharedPreferences.setMockInitialValues({
+      'agent_defaults.ssh.pc-agy.acp:agy': jsonEncode({'model': 'new-chat-only'}),
+      'agent_session.ssh.pc-agy.acp:agy': jsonEncode({'sessionId': 'old', 'cwd': '/work', 'title': 'Existing'}),
+    });
+    final cache = AgentTranscriptCache(root: () async => dir);
+    final events = <Map<String, Object?>>[
+      {'type': 'session.ready', 'model': 'historical'},
+    ];
+    cache.write('ssh.pc-agy', 'acp:agy/old', events);
+    final server = FakeAgentServer();
+    var current = 'active';
+    var refuse = false;
+    var ignore = false;
+    Map<String, Object?> caps() => {
+      'models': {
+        'current': current,
+        'options': [
+          for (final id in ['active', 'other']) {'id': id, 'label': id},
+        ],
+      },
+    };
+    server.handlers['attach'] = (req, socket) => socket.push({
+      'id': req['id'],
+      'ok': false,
+      'error': {'code': 'not-live', 'message': 'closed'},
+    });
+    server.handlers['open'] = (req, socket) => socket.push({
+      'id': req['id'],
+      'ok': true,
+      'result': {
+        ..._attachment(agent, 'old', events: events),
+        'capabilities': {
+          'models': {'current': current, 'options': []},
+        },
+      },
+    });
+    server.handlers['capabilities'] = (req, socket) => socket.push({'id': req['id'], 'ok': true, 'result': caps()});
+    server.handlers['model'] = (req, socket) {
+      if (!refuse && !ignore) current = req['model'] as String;
+      socket.push({
+        'id': req['id'],
+        'ok': true,
+        'result': {'kind': refuse ? 'refused' : 'switched'},
+      });
+    };
+    final client = server.client();
+    addTearDown(client.close);
+    final container = ProviderContainer(
+      overrides: [
+        activeHostProvider.overrideWith(() => _FixedHost(host)),
+        agentBackendChoiceProvider.overrideWith(() => _FixedChoice(agent)),
+        agentTranscriptCacheProvider.overrideWithValue(cache),
+        activeConnectionProvider.overrideWithValue(
+          AsyncData<HostConnection?>(
+            HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: 'pc-agy'),
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    final sub = container.listen(agentChatControlsProvider, (_, _) {});
+    addTearDown(sub.close);
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    final controller = container.read(agentChatProvider.notifier);
+    AgentChatView view() => container.read(agentChatControlsProvider).view;
+    expect(view().asleep, isTrue);
+    expect(view().model, isNot('new-chat-only'));
+    expect(server.requests.where((r) => r['op'] == 'open'), isEmpty);
+    await controller.wake();
+    expect(view().model, 'active');
+    expect(view().capabilities.canSwitchModel, isFalse);
+    expect(await controller.refreshSessionModels(), isTrue);
+    expect(view().capabilities.canSwitchModel, isTrue);
+    await controller.setModel('other');
+    expect(view().model, 'other');
+    expect(server.requests.singleWhere((r) => r['op'] == 'model')['key'], 'acp:agy/old');
+    refuse = true;
+    await controller.setModel('active');
+    expect(view().error, appL10n.stateChatModelSwitchFailed);
+    expect(view().model, 'other');
+    refuse = false;
+    ignore = true;
+    await controller.setModel('active');
+    expect(view().error, appL10n.sessionModelMismatch);
+    expect(view().model, 'other');
+    expect(container.read(agentChatDefaultsProvider(agent)).model, 'new-chat-only');
+    expect(server.requests.where((r) => r['op'] == 'submit'), isEmpty);
+    final late = Completer<void>();
+    server.handlers['model'] = (req, socket) {
+      unawaited(
+        late.future.then(
+          (_) => socket.push({
+            'id': req['id'],
+            'ok': true,
+            'result': {'kind': 'switched'},
+          }),
+        ),
+      );
+    };
+    final switching = controller.setModel('active');
+    await Future<void>.delayed(Duration.zero);
+    await controller.newChat();
+    late.complete();
+    await switching;
+    expect(view().model, 'new-chat-only');
+    expect(view().error, isNull);
+  });
+
   test('asleep chat stores pending mode without mutating global defaults and applies it on resume', () async {
     const host = HostRef.ssh('pc-asleep');
     final tempDir = await Directory.systemTemp.createTemp('agent_perm_test_');
@@ -171,7 +233,7 @@ void main() {
       {'type': 'user.message', 'id': 'u1', 'seq': 1, 'time': 1, 'source': 'user', 'text': 'hello', 'blocks': <Object?>[]},
     ]);
 
-    final server = _FakeAgentServer();
+    final server = FakeAgentServer();
     server.handlers['attach'] = (req, s) => s.push({
       'id': req['id'],
       'ok': false,
@@ -254,7 +316,7 @@ void main() {
       {'type': 'user.message', 'id': 'u1', 'seq': 1, 'time': 1, 'source': 'user', 'text': 'hi', 'blocks': <Object?>[]},
     ]);
 
-    final server = _FakeAgentServer();
+    final server = FakeAgentServer();
     server.handlers['attach'] = (req, s) => s.push({
       'id': req['id'],
       'ok': false,
@@ -339,7 +401,7 @@ void main() {
       'agent_defaults.ssh.pc-live.claude': jsonEncode({'mode': 'acceptEdits'}),
     });
 
-    final server = _FakeAgentServer();
+    final server = FakeAgentServer();
     server.handlers['open'] = (req, s) => s.push({
       'id': req['id'],
       'ok': true,

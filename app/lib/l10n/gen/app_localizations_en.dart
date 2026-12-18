@@ -27851,6 +27851,28 @@ class L10nEn extends L10n {
   String get shellDeleteFailed => 'Host couldn’t confirm deletion. Refresh before retrying.';
 
   @override
+  String get sessionModelWake => 'Wake this session and load models';
+
+  @override
+  String get sessionModelRefresh => 'Refresh current model';
+
+  @override
+  String get sessionModelDormant =>
+      'This member has no active session. Check or change the model when it starts working.';
+
+  @override
+  String get sessionModelUnknown => 'Current model unconfirmed';
+
+  @override
+  String get sessionModelMismatch => 'Could not confirm the switch. Refresh to check the current model.';
+
+  @override
+  String get sessionModelUnavailable => 'Cannot read models for this session. Check the connection and host support.';
+
+  @override
+  String get sessionModelScope => 'Only this session changes. A response in progress may still use the previous model.';
+
+  @override
   String get setupAppearanceTitle => 'Choose a look';
 
   @override

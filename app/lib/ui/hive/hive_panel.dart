@@ -27,6 +27,8 @@ import 'hive_bits.dart';
 import 'hive_doing.dart';
 import 'hive_map.dart' show HiveTint, hiveCellState;
 import 'hive_mode_badge.dart';
+import 'hive_model_sheet.dart' show showHiveSeatModelSheet;
+import 'room_side.dart' show HiveSeatModelButton;
 
 /// Shows the conversation [cell] works in, or a new one with it when it has none: its Host
 /// becomes the App's, its agent the chat's. It is laid over the page it was asked from
@@ -180,6 +182,7 @@ class _HivePanelState extends ConsumerState<HivePanel> {
     required String name,
     required String about,
     Widget? badge,
+    Widget? modelButton,
     Widget? action,
   }) {
     final theme = Theme.of(context);
@@ -197,8 +200,14 @@ class _HivePanelState extends ConsumerState<HivePanel> {
                 spacing: 6,
                 runSpacing: 4,
                 children: [
-                  Text(name, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+                  Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                  ),
                   ?badge,
+                  ?modelButton,
                 ],
               ),
               Text(
@@ -268,6 +277,10 @@ class _HivePanelState extends ConsumerState<HivePanel> {
         );
       }
     }
+    VoidCallback? modelTap;
+    if (!cell.isYou && room != null && seatId != null && room.source.watch != null && cell.device >= 0) {
+      modelTap = () => unawaited(showHiveSeatModelSheet(context, roomId: room.id, seatId: seatId));
+    }
     final talk = [
       for (final event in model.events.reversed)
         if (event.kind == HiveEventKind.say && (event.from == cell.id || event.to.contains(cell.id))) event,
@@ -290,6 +303,13 @@ class _HivePanelState extends ConsumerState<HivePanel> {
                   syntheticBypass: effectiveSynthetic,
                   compact: true,
                   onTap: modeTap,
+                ),
+          modelButton: modelTap == null
+              ? null
+              : HiveSeatModelButton(
+                  key: ValueKey('hive-panel-model-${cell.id}'),
+                  memberName: cell.name,
+                  onTap: modelTap,
                 ),
           about: [
             if (!cell.isYou) device.name,

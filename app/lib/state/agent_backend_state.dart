@@ -885,6 +885,9 @@ class AgentChatController extends Notifier<AgentChatView> {
     _again = null;
     _pendingMode = null;
     _commandsRevision = _transcript.commandsRevision;
+    // A resumed log may begin with an old session.ready and omit later switches.
+    final activeModel = attachment.capabilities.model;
+    if (activeModel != null && activeModel.isNotEmpty) _transcript.model = activeModel;
     if (attachment.capabilities.mode case final mode?) _transcript.mode = mode;
     _transcript.syntheticBypass = attachment.capabilities.syntheticBypass;
     _settlePending();
@@ -1394,12 +1397,76 @@ class AgentChatController extends Notifier<AgentChatView> {
     await _guard(() => _channel!.answerQuestion(key, request.eventId, null));
   }
 
-  // The transcript's value wins in the view, so a change shows at once.
-  Future<void> setModel(String model) => _control((key) async {
-    if (!await _channel!.setModel(key, model)) return;
-    _transcript.model = model;
-    state = _view(capabilities: state.capabilities.copyWith(model: model));
-  });
+  /// Read just the model fields. Delayed ACP configuration can arrive after
+  /// attachment. Never borrow the new-chat default for a restored session.
+  Future<bool> refreshSessionModels({String? switchTo}) async {
+    final channel = _channel;
+    final key = state.session?.key;
+    final generation = _generation;
+    if (key == null || channel == null || state.opening || !state.connected) return false;
+    bool current() =>
+        ref.mounted && generation == _generation && identical(channel, _channel) && state.session?.key == key;
+    try {
+      if (switchTo != null) {
+        final accepted = await channel.setModel(key, switchTo);
+        if (!current()) return false;
+        if (!accepted) {
+          state = _view(error: appL10n.stateChatModelSwitchFailed);
+          return false;
+        }
+      }
+      final caps = await channel.sessionCapabilities(key);
+      if (!current()) return false;
+      final model = caps.model;
+      if (model != null && model.isNotEmpty) _transcript.model = model;
+      final confirmed = switchTo == null || model == switchTo;
+      final next = state.capabilities.copyWith(
+        model: model == null || model.isEmpty ? null : model,
+        models: caps.models,
+      );
+      state = _view(
+        capabilities: next,
+        stopping: state.stopping,
+        error: confirmed ? null : appL10n.sessionModelMismatch,
+      );
+      if (caps.models.isNotEmpty) {
+        unawaited(ref.read(agentChatDefaultsProvider(_backend).notifier).learn(next));
+      }
+      return confirmed;
+    } catch (error) {
+      if (!current()) return false;
+      if (_notLive(error)) _ended();
+      if (switchTo != null) state = _view(error: appL10n.sessionModelMismatch);
+      return false;
+    }
+  }
+
+  Future<void> setModel(String model) async {
+    if (state.backendId == 'acp:agy') {
+      await refreshSessionModels(switchTo: model);
+      return;
+    }
+    final generation = _generation;
+    final channel = _channel;
+    final key = state.session?.key;
+    if (key == null || channel == null) return;
+    bool current() =>
+        ref.mounted && generation == _generation && identical(channel, _channel) && state.session?.key == key;
+    try {
+      final switched = await channel.setModel(key, model);
+      if (!current()) return;
+      if (!switched) {
+        state = _view(error: appL10n.stateChatModelSwitchFailed);
+        return;
+      }
+      _transcript.model = model;
+      state = _view(capabilities: state.capabilities.copyWith(model: model));
+    } catch (error) {
+      if (!current()) return;
+      if (_notLive(error)) _ended();
+      state = _view(error: _describe(error));
+    }
+  }
 
   /// Stores a permission mode to apply when this asleep conversation wakes,
   /// without mutating global new-chat defaults.

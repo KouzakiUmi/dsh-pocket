@@ -29018,6 +29018,28 @@ class L10nRu extends L10n {
   String get shellDeleteFailed => 'Хост не подтвердил удаление. Обновите список перед повторной попыткой.';
 
   @override
+  String get sessionModelWake => 'Пробудить сеанс и загрузить модели';
+
+  @override
+  String get sessionModelRefresh => 'Обновить текущую модель';
+
+  @override
+  String get sessionModelDormant =>
+      'У участника нет активного сеанса. Модель можно проверить или сменить после начала работы.';
+
+  @override
+  String get sessionModelUnknown => 'Текущая модель не подтверждена';
+
+  @override
+  String get sessionModelMismatch => 'Не удалось подтвердить смену модели. Обновите данные.';
+
+  @override
+  String get sessionModelUnavailable => 'Модели недоступны. Проверьте соединение и поддержку на хосте.';
+
+  @override
+  String get sessionModelScope => 'Изменится только этот сеанс. Текущий ответ может использовать прежнюю модель.';
+
+  @override
   String get setupAppearanceTitle => 'Выберите оформление';
 
   @override

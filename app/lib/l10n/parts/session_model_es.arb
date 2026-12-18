@@ -1,0 +1,9 @@
+{
+  "sessionModelWake": "Activar la sesión y cargar modelos",
+  "sessionModelRefresh": "Actualizar modelo actual",
+  "sessionModelDormant": "Este miembro no tiene una sesión activa. Podrás consultar o cambiar el modelo cuando empiece a trabajar.",
+  "sessionModelUnknown": "Modelo actual sin confirmar",
+  "sessionModelMismatch": "No se pudo confirmar el cambio. Actualiza el modelo actual.",
+  "sessionModelUnavailable": "No se pueden leer los modelos. Revisa la conexión y el soporte del servidor.",
+  "sessionModelScope": "Solo cambia esta sesión. Las respuestas en curso podrían seguir usando el modelo anterior."
+}

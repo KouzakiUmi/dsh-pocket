@@ -26556,6 +26556,27 @@ class L10nZh extends L10n {
   String get shellDeleteFailed => '主机没确认删没删成，先刷新看看再决定。';
 
   @override
+  String get sessionModelWake => '唤醒此会话并读取模型';
+
+  @override
+  String get sessionModelRefresh => '刷新当前模型';
+
+  @override
+  String get sessionModelDormant => '该成员暂无活动会话。成员开始工作后可查询或切换模型。';
+
+  @override
+  String get sessionModelUnknown => '尚未确认当前模型';
+
+  @override
+  String get sessionModelMismatch => '未能确认切换成功，请刷新后核对当前模型。';
+
+  @override
+  String get sessionModelUnavailable => '无法读取该会话的模型，请检查连接和宿主支持。';
+
+  @override
+  String get sessionModelScope => '仅更改此会话。正在生成的回复可能仍使用原模型。';
+
+  @override
   String get setupAppearanceTitle => '选择外观';
 
   @override

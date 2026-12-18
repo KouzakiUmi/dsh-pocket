@@ -153,8 +153,44 @@ class _ModelSheet extends ConsumerStatefulWidget {
 }
 
 class _ModelSheetState extends ConsumerState<_ModelSheet> {
-  /// Picked here and not yet switched (the check moves at once).
-  String? _model;
+  bool _busy = false;
+  String? _failure;
+
+  @override
+  void initState() {
+    super.initState();
+    final view = ref.read(agentChatControlsProvider).view;
+    if (view.started && view.backendId == 'acp:agy' && view.connected) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ref.read(agentChatControlsProvider).view.conversationKey == view.conversationKey) {
+          unawaited(_refresh());
+        }
+      });
+    }
+  }
+
+  Future<void> _refresh() async {
+    if (_busy) return;
+    final view = ref.read(agentChatProvider);
+    final controller = ref.read(agentChatProvider.notifier);
+    setState(() {
+      _busy = true;
+      _failure = null;
+    });
+    try {
+      if (view.asleep) await controller.wake();
+      if (!mounted || ref.read(agentChatProvider).conversationKey != view.conversationKey) return;
+      final live = ref.read(agentChatProvider);
+      if (!live.started ||
+          ((!view.asleep || !live.capabilities.canSwitchModel) && !await controller.refreshSessionModels())) {
+        if (mounted && ref.read(agentChatProvider).conversationKey == view.conversationKey) {
+          _failure = context.l10n.sessionModelUnavailable;
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   /// Picked here and not yet applied; `(null,)` is the agent's default.
   (String?,)? _effort;
@@ -169,10 +205,23 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
   }
 
   Future<void> _pickModel(String id) async {
+    if (_busy) return;
+    final view = ref.read(agentChatProvider);
     Feel.tick();
-    setState(() => _model = id);
-    await pickAgentModel(ref, id);
-    if (mounted) setState(() => _model = null);
+    setState(() {
+      _busy = true;
+      _failure = null;
+    });
+    try {
+      await pickAgentModel(ref, id);
+      if (!mounted) return;
+      final now = ref.read(agentChatProvider);
+      if (view.started && now.conversationKey == view.conversationKey && (now.model != id || now.error != null)) {
+        _failure = now.error ?? context.l10n.sessionModelMismatch;
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _pickEffort(String? effort) async {
@@ -207,7 +256,9 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     final models = caps.models.isNotEmpty
         ? caps.models
         : [if (view.model case final id?) AgentOption(id: id, label: agentShortModel(id) ?? id)];
-    final model = _model ?? view.model;
+    final model = view.model;
+    final saved = view.saved != null;
+    final locked = _busy || view.opening || saved || (view.started && !view.connected);
     final efforts = caps.efforts;
     final effort = _effort == null ? view.effort : _effort!.$1;
     const inset = SheetTitleBar.inset;
@@ -238,7 +289,19 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
               ),
             // Nothing to pick from: no session of this agent seen yet, or one
             // that offers no choice.
-            if (unknown || (caps.models.isEmpty && efforts.isEmpty))
+            if (saved || (view.started && (view.backendId == 'acp:agy' || caps.models.isEmpty)))
+              TextButton(
+                key: const ValueKey('agent-session-model-refresh'),
+                onPressed: _busy || view.opening || !view.connected ? null : _refresh,
+                child: Text(saved ? l10n.sessionModelWake : l10n.sessionModelRefresh),
+              ),
+            if (_busy) const LinearProgressIndicator(),
+            if (_failure case final failure?)
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text(failure, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              ),
+            if (!saved && !_busy && _failure == null && (unknown || (caps.models.isEmpty && efforts.isEmpty)))
               Padding(
                 padding: const EdgeInsets.fromLTRB(inset, 4, inset, 4),
                 child: Text(
@@ -247,7 +310,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
                 ),
               ),
-            if (models.isNotEmpty) ...[
+            if (!saved && models.isNotEmpty) ...[
               SheetSectionLabel(agent),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: inset),
@@ -265,7 +328,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
                       ),
                   ],
                   selected: model == null ? null : ValueKey(model),
-                  onPick: caps.models.isEmpty
+                  onPick: locked || caps.models.isEmpty
                       ? null
                       : (id) {
                           if (id != model) unawaited(_pickModel(id));
@@ -273,7 +336,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
                 ),
               ),
             ],
-            if (efforts.isNotEmpty) ...[
+            if (!saved && efforts.isNotEmpty) ...[
               if (models.isNotEmpty) const SizedBox(height: 16),
               SheetSectionLabel(l10n.viewModelEffort),
               Padding(
@@ -285,7 +348,9 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
                     for (final e in efforts) PillSegment(e.id, effortLabel(e.id, e.label)),
                   ],
                   selected: efforts.any((e) => e.id == effort) ? effort : null,
-                  onChanged: (next) => unawaited(_pickEffort(next)),
+                  onChanged: (next) {
+                    if (!locked) unawaited(_pickEffort(next));
+                  },
                 ),
               ),
             ],

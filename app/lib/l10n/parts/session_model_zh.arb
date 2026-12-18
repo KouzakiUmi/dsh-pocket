@@ -1,0 +1,9 @@
+{
+  "sessionModelWake": "唤醒此会话并读取模型",
+  "sessionModelRefresh": "刷新当前模型",
+  "sessionModelDormant": "该成员暂无活动会话。成员开始工作后可查询或切换模型。",
+  "sessionModelUnknown": "尚未确认当前模型",
+  "sessionModelMismatch": "未能确认切换成功，请刷新后核对当前模型。",
+  "sessionModelUnavailable": "无法读取该会话的模型，请检查连接和宿主支持。",
+  "sessionModelScope": "仅更改此会话。正在生成的回复可能仍使用原模型。"
+}

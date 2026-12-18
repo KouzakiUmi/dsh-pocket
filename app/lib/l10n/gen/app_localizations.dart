@@ -48623,6 +48623,48 @@ abstract class L10n {
   /// **'主机没确认删没删成，先刷新看看再决定。'**
   String get shellDeleteFailed;
 
+  /// No description provided for @sessionModelWake.
+  ///
+  /// In zh, this message translates to:
+  /// **'唤醒此会话并读取模型'**
+  String get sessionModelWake;
+
+  /// No description provided for @sessionModelRefresh.
+  ///
+  /// In zh, this message translates to:
+  /// **'刷新当前模型'**
+  String get sessionModelRefresh;
+
+  /// No description provided for @sessionModelDormant.
+  ///
+  /// In zh, this message translates to:
+  /// **'该成员暂无活动会话。成员开始工作后可查询或切换模型。'**
+  String get sessionModelDormant;
+
+  /// No description provided for @sessionModelUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'尚未确认当前模型'**
+  String get sessionModelUnknown;
+
+  /// No description provided for @sessionModelMismatch.
+  ///
+  /// In zh, this message translates to:
+  /// **'未能确认切换成功，请刷新后核对当前模型。'**
+  String get sessionModelMismatch;
+
+  /// No description provided for @sessionModelUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法读取该会话的模型，请检查连接和宿主支持。'**
+  String get sessionModelUnavailable;
+
+  /// No description provided for @sessionModelScope.
+  ///
+  /// In zh, this message translates to:
+  /// **'仅更改此会话。正在生成的回复可能仍使用原模型。'**
+  String get sessionModelScope;
+
   /// No description provided for @setupAppearanceTitle.
   ///
   /// In zh, this message translates to:

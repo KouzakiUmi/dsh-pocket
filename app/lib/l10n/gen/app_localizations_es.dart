@@ -28212,6 +28212,29 @@ class L10nEs extends L10n {
   String get shellDeleteFailed => 'El host no confirmó la eliminación. Actualiza antes de reintentar.';
 
   @override
+  String get sessionModelWake => 'Activar la sesión y cargar modelos';
+
+  @override
+  String get sessionModelRefresh => 'Actualizar modelo actual';
+
+  @override
+  String get sessionModelDormant =>
+      'Este miembro no tiene una sesión activa. Podrás consultar o cambiar el modelo cuando empiece a trabajar.';
+
+  @override
+  String get sessionModelUnknown => 'Modelo actual sin confirmar';
+
+  @override
+  String get sessionModelMismatch => 'No se pudo confirmar el cambio. Actualiza el modelo actual.';
+
+  @override
+  String get sessionModelUnavailable => 'No se pueden leer los modelos. Revisa la conexión y el soporte del servidor.';
+
+  @override
+  String get sessionModelScope =>
+      'Solo cambia esta sesión. Las respuestas en curso podrían seguir usando el modelo anterior.';
+
+  @override
   String get setupAppearanceTitle => 'Elige la apariencia';
 
   @override

@@ -45,6 +45,7 @@ import 'hive_files.dart';
 import 'hive_front.dart';
 import 'hive_map.dart' show HiveTint;
 import 'hive_mode_badge.dart';
+import 'hive_model_sheet.dart' show showHiveSeatModelSheet;
 import 'hive_page.dart' show HiveActiveClockMixin, HivePage, hiveClockProvider;
 import 'hive_panel.dart' show openHiveSession;
 import 'room_dock.dart';
@@ -364,6 +365,15 @@ class _RoomPageState extends ConsumerState<RoomPage> with WidgetsBindingObserver
                                       currentMode: hiveSeatEffectiveMode(liveRoom, seat, cell),
                                       syntheticBypass: hiveSeatSyntheticBypass(liveRoom, cell),
                                       onApply: (next) => setHiveSeatMode(liveRoom, seat.id, next),
+                                    ),
+                                  ),
+                            onModelTap: liveRoom.source.watch == null || cell.device < 0 || cell.isYou
+                                ? null
+                                : () => unawaited(
+                                    showHiveSeatModelSheet(
+                                      context,
+                                      roomId: liveRoom.id,
+                                      seatId: seat.id,
                                     ),
                                   ),
                           ),

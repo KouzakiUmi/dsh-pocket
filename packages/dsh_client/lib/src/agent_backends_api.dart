@@ -496,6 +496,7 @@ class AgentSessionCapabilities {
   /// [effort] null clears it (the backend's default); omitted keeps it.
   AgentSessionCapabilities copyWith({
     String? model,
+    List<AgentOption>? models,
     String? mode,
     bool? syntheticBypass,
     Object? effort = _keep,
@@ -505,7 +506,7 @@ class AgentSessionCapabilities {
     questions: questions,
     imageLimits: imageLimits,
     model: model ?? this.model,
-    models: models,
+    models: models ?? this.models,
     mode: mode ?? this.mode,
     modes: modes,
     syntheticBypass: syntheticBypass ?? this.syntheticBypass,
@@ -898,6 +899,11 @@ class AgentChannel {
                 ],
               },
       });
+
+  /// Query the live session without attaching to (or detaching) its feed.
+  Future<AgentSessionCapabilities> sessionCapabilities(String key) async => AgentSessionCapabilities.fromJson(
+    await request('capabilities', {'key': key}, timeout: const Duration(seconds: 12)),
+  );
 
   /// Whether the switch happened; the backend may refuse.
   Future<bool> setModel(String key, String model) async =>

@@ -71,6 +71,7 @@ jobs:
             test/performance/native_performance_test.dart test/performance/performance_state_test.dart \
             test/performance/performance_ui_test.dart test/performance/refresh_rate_test.dart \
             test/settings/direct_engine_settings_test.dart test/settings/native_engine_panel_test.dart \
+            test/hive/hive_model_entry_test.dart test/hive/hive_session_model_test.dart \
             test/hive/native_hive_canvas_test.dart test/chat/native_chat_reader_test.dart test/engine/native_log_view_test.dart \
             test/chat/native_output_page_test.dart test/chat/agent_stream_rebuild_test.dart \
             test/chat/agent_lock_resume_test.dart test/agents/agent_permissions_state_test.dart test/agents/codex_context_test.dart \

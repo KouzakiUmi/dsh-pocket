@@ -30,6 +30,7 @@ import 'hive_doing.dart';
 import 'hive_files.dart';
 import 'hive_map.dart' show hiveCellState;
 import 'hive_mode_badge.dart';
+import 'hive_model_sheet.dart' show showHiveSeatModelSheet;
 import 'room_chronicle.dart';
 import 'room_live.dart' show roomSpan;
 import 'room_made.dart';
@@ -172,6 +173,61 @@ class RoomSideSheetState extends State<RoomSideSheet> with SingleTickerProviderS
   }
 }
 
+/// Compact pill button opening the per-seat model selector beside [HiveModeBadge]
+/// without crowding it out on narrow screens.
+class HiveSeatModelButton extends StatelessWidget {
+  const HiveSeatModelButton({super.key, required this.memberName, required this.onTap});
+
+  final String memberName;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final fg = scheme.onSurfaceVariant;
+    final bg = scheme.onSurface.withValues(alpha: dark ? 0.08 : 0.055);
+    const shape = StadiumBorder();
+    final body = SizedBox(
+      height: 22.0,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 7),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 4,
+          children: [
+            Icon(AppIcons.model, size: 11.5, color: fg),
+            Flexible(
+              child: Text(
+                l10n.shellPanelModel,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall?.copyWith(color: fg, fontWeight: FontWeight.w500, height: 1.1),
+              ),
+            ),
+            Icon(AppIcons.dropdown, size: 10, color: fg.withValues(alpha: 0.78)),
+          ],
+        ),
+      ),
+    );
+    return Semantics(
+      button: true,
+      label: '$memberName · ${l10n.shellPanelModel}',
+      onTap: onTap,
+      excludeSemantics: true,
+      child: Material(
+        color: bg,
+        shape: shape,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(onTap: feelTap(onTap), customBorder: shape, child: body),
+      ),
+    );
+  }
+}
+
 class _SideDrag extends QuickPanelDragRecognizer {
   _SideDrag({
     required this.keepOut,
@@ -304,6 +360,9 @@ class RoomSide extends StatelessWidget {
                           onApply: (next) => setHiveSeatMode(room, seat.id, next),
                         ),
                       ),
+                onModelTap: watch == null || cell.device < 0 || cell.isYou
+                    ? null
+                    : () => unawaited(showHiveSeatModelSheet(context, roomId: room.id, seatId: seat.id)),
               ),
           // What the tasks came to: what was said of each, and the files it named.
           if (RoomMadeList.of(room).isNotEmpty) ...[title(l10n.roomMade), RoomMadeList(room: room, now: now)],
@@ -426,6 +485,7 @@ class RoomMemberRow extends StatelessWidget {
     this.onTap,
     this.onSayTo,
     this.onModeTap,
+    this.onModelTap,
   });
 
   final HiveCell cell;
@@ -438,6 +498,7 @@ class RoomMemberRow extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onSayTo;
   final VoidCallback? onModeTap;
+  final VoidCallback? onModelTap;
 
   /// Tasks it finished and times it spoke in the room; shown when there are any.
   final int done;
@@ -472,7 +533,12 @@ class RoomMemberRow extends StatelessWidget {
                     spacing: 6,
                     runSpacing: 4,
                     children: [
-                      Text(cell.name, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+                      Text(
+                        cell.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                      ),
                       if (!cell.isYou)
                         HiveModeBadge(
                           mode: mode ?? cell.mode,
@@ -480,6 +546,12 @@ class RoomMemberRow extends StatelessWidget {
                           syntheticBypass: syntheticBypass || cell.syntheticBypass,
                           compact: true,
                           onTap: onModeTap,
+                        ),
+                      if (!cell.isYou && onModelTap != null)
+                        HiveSeatModelButton(
+                          key: ValueKey('room-member-model-${cell.id}'),
+                          memberName: cell.name,
+                          onTap: onModelTap!,
                         ),
                     ],
                   ),
