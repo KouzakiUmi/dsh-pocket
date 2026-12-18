@@ -329,6 +329,8 @@ class NativeChatReader @JvmOverloads constructor(
     private val labels = payload.labels
     private val colors = payload.colors
     private val state = NativeChatReaderState(payload.rows, labels.getValue("subtitle"))
+    private val scroll = NativeChatScrollState()
+    private var pendingBottomToken = 0L
     private var viewCreated = false
     private var closed = false
     private var userScrolling = false
@@ -375,6 +377,19 @@ class NativeChatReader @JvmOverloads constructor(
             currentFirstTop(),
         ) ?: return@Runnable
         applyPlan(plan)
+    }
+    private val bottomRunnable = Runnable {
+        val token = pendingBottomToken
+        if (!scroll.consumeBottom(
+                token = token,
+                closed = closed,
+                empty = state.shown.isEmpty(),
+                userScrolling = userScrolling,
+                follow = state.shouldFollow(),
+                atBottom = isAtBottom(),
+            )
+        ) return@Runnable
+        list.setSelection(state.shown.size)
     }
 
     fun render(rows: List<NativeChatRow>, subtitle: String, changedFrom: Int = -1) {
@@ -506,6 +521,7 @@ class NativeChatReader @JvmOverloads constructor(
                 userScrolling = active
                 if (active) {
                     sawUserScroll = true
+                    cancelPendingBottom()
                 } else if (sawUserScroll) {
                     sawUserScroll = false
                     if (list.childCount > 0) state.onUserScroll(isAtBottom())
@@ -519,10 +535,13 @@ class NativeChatReader @JvmOverloads constructor(
                 totalItemCount: Int,
             ) {
                 if (userScrolling && list.childCount > 0) {
+                    cancelPendingBottom()
                     state.onUserScroll(isAtBottom())
                 }
             }
         })
+        // Share the deferred bottom path with explicit jumps so height changes,
+        // searches, jumps, drags and close all invalidate stale callbacks.
         list.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
             if ((bottom - top) != (oldBottom - oldTop) &&
                 !closed &&
@@ -531,11 +550,7 @@ class NativeChatReader @JvmOverloads constructor(
                 state.shown.isNotEmpty() &&
                 !isAtBottom()
             ) {
-                list.post {
-                    if (!closed && state.shouldFollow() && !userScrolling && state.shown.isNotEmpty() && !isAtBottom()) {
-                        list.setSelection(state.shown.size)
-                    }
-                }
+                scheduleBottom(explicit = false)
             }
         }
         root.addView(list, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
@@ -561,6 +576,7 @@ class NativeChatReader @JvmOverloads constructor(
 
     override fun dismiss() {
         closed = true
+        cancelPendingBottom()
         search.removeCallbacks(filter)
         list.setOnScrollListener(null)
         super.dismiss()
@@ -577,6 +593,7 @@ class NativeChatReader @JvmOverloads constructor(
     }
 
     private fun applyPlan(plan: ReaderRenderPlan) {
+        cancelPendingBottom()
         adapter.notifyDataSetChanged()
         updateEmptyVisibility(plan.shown)
         // Moving selection programmatically cancels a drag or kinetic scroll.
@@ -603,6 +620,7 @@ class NativeChatReader @JvmOverloads constructor(
 
     private fun jumpToStart() {
         state.jumpToStart()
+        cancelPendingBottom()
         if (state.shown.isEmpty()) return
         if (list.hasFocus()) root.requestFocus()
         list.setSelection(0)
@@ -623,16 +641,28 @@ class NativeChatReader @JvmOverloads constructor(
         return child.bottom <= list.height - list.paddingBottom + dp(4)
     }
 
+    private fun cancelPendingBottom() {
+        scroll.invalidate()
+        list.removeCallbacks(bottomRunnable)
+    }
+
+    private fun scheduleBottom(explicit: Boolean) {
+        cancelPendingBottom()
+        if (closed || state.shown.isEmpty()) return
+        pendingBottomToken = scroll.armBottom(explicit)
+        list.post(bottomRunnable)
+    }
+
     private fun scrollToBottom(explicit: Boolean = false) {
-        if (state.shown.isEmpty()) return
-        if (list.hasFocus()) root.requestFocus()
-        list.setSelection(state.shown.size)
-        list.post {
-            if (closed || state.shown.isEmpty() || userScrolling) return@post
-            if ((explicit || state.shouldFollow()) && !isAtBottom()) {
-                list.setSelection(state.shown.size)
-            }
+        if (closed || state.shown.isEmpty()) {
+            cancelPendingBottom()
+            return
         }
+        if (list.hasFocus()) root.requestFocus()
+        // Anchor the bottom on the short footer even when the last bubble fills
+        // several screens; the deferred pass only retries after layout settles.
+        list.setSelection(state.shown.size)
+        scheduleBottom(explicit)
     }
 
     private inner class Bubble : LinearLayout(this@NativeChatReader.context) {
