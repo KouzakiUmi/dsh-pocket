@@ -110,7 +110,7 @@ void main() {
     final dir = await Directory.systemTemp.createTemp('agent_model_test_');
     addTearDown(() => dir.delete(recursive: true));
     SharedPreferences.setMockInitialValues({
-      'agent_defaults.ssh.pc-agy.acp:agy': jsonEncode({'model': 'new-chat-only'}),
+      'agent_defaults.ssh.pc-agy.acp:agy': jsonEncode({'model': 'new-chat-only', 'learned': true}),
       'agent_session.ssh.pc-agy.acp:agy': jsonEncode({'sessionId': 'old', 'cwd': '/work', 'title': 'Existing'}),
     });
     final cache = AgentTranscriptCache(root: () async => dir);

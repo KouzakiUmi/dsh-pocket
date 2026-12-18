@@ -186,7 +186,7 @@ class _HivePanelState extends ConsumerState<HivePanel> {
     Widget? action,
   }) {
     final theme = Theme.of(context);
-    return Row(
+    Widget header({Widget? trailing}) => Row(
       spacing: 12,
       children: [
         ?mark,
@@ -219,7 +219,7 @@ class _HivePanelState extends ConsumerState<HivePanel> {
             ],
           ),
         ),
-        ?action,
+        ?trailing,
         IconButton(
           tooltip: context.l10n.hiveClose,
           visualDensity: VisualDensity.compact,
@@ -229,6 +229,20 @@ class _HivePanelState extends ConsumerState<HivePanel> {
           icon: const Icon(AppIcons.close),
         ),
       ],
+    );
+    if (action == null) return header();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 340 && MediaQuery.textScalerOf(context).scale(14) <= 18) {
+          return header(trailing: action);
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          spacing: 8,
+          children: [header(), action],
+        );
+      },
     );
   }
 

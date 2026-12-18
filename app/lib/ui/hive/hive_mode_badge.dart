@@ -110,15 +110,17 @@ class HiveModeBadge extends StatelessWidget {
           spacing: 4,
           children: [
             Icon(icon, size: iconSize, color: fg),
-            Text(
-              label,
-              maxLines: 1,
-              softWrap: false,
-              overflow: TextOverflow.ellipsis,
-              style: (compact ? theme.textTheme.labelSmall : theme.textTheme.labelMedium)?.copyWith(
-                color: fg,
-                fontWeight: bypass ? FontWeight.w600 : FontWeight.w500,
-                height: 1.1,
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                style: (compact ? theme.textTheme.labelSmall : theme.textTheme.labelMedium)?.copyWith(
+                  color: fg,
+                  fontWeight: bypass ? FontWeight.w600 : FontWeight.w500,
+                  height: 1.1,
+                ),
               ),
             ),
             if (onTap != null) Icon(AppIcons.dropdown, size: compact ? 10 : 11, color: fg.withValues(alpha: 0.78)),

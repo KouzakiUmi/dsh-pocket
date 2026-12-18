@@ -154,6 +154,8 @@ void main() {
     expect(find.descendant(of: find.byType(RoomSide), matching: find.byType(HiveModeBadge)), findsNWidgets(3));
     expect(find.descendant(of: find.byType(RoomSide), matching: find.byType(HiveSeatModelButton)), findsNWidgets(3));
 
+    // The panel harness has a different set of ProviderScope overrides.
+    await tester.pumpWidget(const SizedBox.shrink());
     // 3) HivePanel: dormant room member keeps both HiveModeBadge and HiveSeatModelButton; standalone cell has none.
     final model = HiveModel.of(sources);
     final dormantCodex = model.cells.values.firstWhere((c) => c.agent == 'codex' && c.session == null);
