@@ -1,6 +1,35 @@
 # DSH Pocket 原生重构交接 · 2026-12-19
 
-> 本文保留 2.3.1 发布前各轮开发现场。下文的分支位置、构建状态和合入步骤均为当时记录。后续开发请从最新主线创建独立工作树，发行说明见根目录 [RELEASE_NOTES.md](../../RELEASE_NOTES.md)。
+> 第四轮为 2.3.1 之后的独立开发。前三轮保留发布前的现场记录，其分支位置、构建状态和合入步骤仅供追溯。发行说明见根目录 [RELEASE_NOTES.md](../../RELEASE_NOTES.md)。
+
+## 已发布的主线
+
+[2.3.1+12190522](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.1%2B12190522) 对应 `0418bca91ced29ecc38476f63f6ebf9f15839d20`。[主线工作流](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50390611466) 已通过测试、构建、正式签名和发布。确认了标签、发行说明、唯一的 arm64 APK 及 GitHub 摘要。增量作业也已通过，清单包含两份补丁，已对照发布资产的大小与摘要。2.3.0 的更新解析器接受正式版完整包和对应增量包，分别为 421979883 和 222577033 字节。未在真实设备上覆盖安装。具体变更以 [2.3.1 发行说明](https://github.com/KouzakiUmi/dsh-pocket/blob/0418bca/RELEASE_NOTES.md) 为准。
+
+## 重连时恢复长回复 · 第四轮独立开发
+
+本轮从 2.3.1 主线提交 `0418bca` 分出，**不在 2.3.1 的 APK 中**。重连迁移代码固定在 [`checkpoint/native-c33a20c`](https://github.com/KouzakiUmi/dsh-pocket/tree/checkpoint/native-c33a20c)，[独立工作流](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50392326326) 不签发正式包。本轮另有默认模型修复，后续开发请从下文的最新检查点创建独立工作树。再次发版时先把未发布段改为对应版本的实际变更，核对升级注意、版本号和根目录发行说明。
+
+**最新代码检查点** 为 [`201c457`](https://github.com/KouzakiUmi/dsh-pocket/tree/ci/pocket-verify-201c457)，包含上述迁移和 [默认模型回归修复](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50394308194)。该工作流只验证，不发布。首轮在 Gradle 解析 Kotlin 2.4.0 插件时失败，已重试，结果以链接为准。`c33a20c` 的独立工作流已通过 verify，临时 APK 构建结果同样以对应链接为准。
+
+- 额外测试中的 9 项失败已在 2.3.0 的 `b733c12` 和 2.3.1 的 `0418bca` 同环境逐项复现。两版均有一个操作问题。默认模型原有的思考深度被移除时，控制条会高亮推荐档位，但直接点击高亮项不会更新待保存的值。旧版可先选择其他可用档位，再切回需要的档位。
+- `207d213` 只在显式确认模式下允许重新点选失效档位对应的建议值。仍需手动保存。同步更新渠道菜单测试，核对远端面板取消和重新打开后不会误写。保留空目录前往渠道管理的覆盖。
+- 另 4 个设置用例对齐当前索引与默认关闭的宠物设置，新增无宠物时的折叠检查。未改设置功能。本地在 `201c457` 复测同一组额外测试及新增用例，150 项通过。修改的 Dart 文件静态分析通过。
+
+### 接线与数据边界
+
+1. `app/lib/state/chat_state.dart` 在 Android 非静默主会话的现有 `watch` 中设置 `prepareActiveStream`。没有创建第二条订阅。客户端仅在首次连接和重连的开场快照中处理 `assistantStream.activeAttempt.stream`，保持历史记录、游标、修订号和 `nextIndex`。等待期间如果会话已关闭或连接代次失效，则丢弃过期结果。
+2. `app/lib/state/native_draft_replay.dart` 只取至少 64 个分片的连续正文或思考记录。通道负载含类型、记录位置和文本分片，不传会话标识、工具参数或整份快照。重复块号按记录位置隔开。上限为输入 4096 条、送往原生的记录 128 条、分片 16384 个、文本共 256000 个 UTF-16 码元。
+3. 共享 `DshFlutterEngine` 注册 `NativeDraftPlugin`，通过 `dsh/native/draft_replay` 的 `reduce` 在串行后台队列上调用 Kotlin 的 `NativeDraftReplay` 和 `Draft`。Dart 校验返回的记录数、位置、类型和每个分片的内容。缺少插件、超时 500 毫秒、无效返回或字符损失均使用整份原始快照。分片横跨表情的代理对时须检查这一回退。
+4. 合并后每段只保留首个时间戳。主会话恢复时只消费分片内容，不能将此回调直接用于逐词计时、导出或历史回放。后续实时消息、工具事件、审批、发送和主时间线仍由 Dart 与 Flutter 处理。原生模块中的完整协议解析和消息投影尚未接管主会话。
+
+### 回归与复测
+
+- `201c457` 按工作流的本地 Flutter 测试通过 344 项，分组为 324、19、1。与上述 150 项有重叠，不能累加。原生代码与 `c33a20c` 一致，独立 Kotlin 模块通过 84 项测试和 `assembleDebug`。
+- `app/test/chat/native_draft_replay_test.dart` 对仓库的 `follow_approval_with_resync.jsonl` 逐帧比较 130 帧，覆盖角色行标识、正文、思考、工具状态和结果。回环 HTTP 与 WebSocket 用例验证旧序号去重、恢复后续写和最终消息替换。
+- `packages/dsh_client/test/session_watch_prepare_stream_test.dart` 覆盖空输入、异常、超时、取消和过期代次。离线客户端套件通过 3183 项，另有 5 项因缺少老版 SQLite、索引样本或独立服务而跳过。复测客户端时在 `packages/dsh_client` 运行 `dart test --exclude-tags live --concurrency=2`，不要设置真实主机地址。
+- 在本机容器内，根文件系统的挂载号未列入 `/proc/self/mountinfo`。两项 SQLite 已删除硬链接的测试依赖可见的挂载号。使用独立的临时目录重测即可，例如 `TMPDIR=$(mktemp -d /dev/shm/dsh-test.XXXXXX) dart test test/companion_screen_memory_store_test.dart`。不要修改生产恢复逻辑或断言来绕过环境差异。
+- 本地额外用 Flutter 标准编解码器、Android Flutter embedding、编译后的 Kotlin 插件和独立模块 AAR 做了 JVM 往返验证。测试使用模拟消息信使，未实际运行 Android 调度器。仍需在测试设备上切后台、断网、重连和退出会话，检查重复块号、思考段、表情、审批卡以及提交后行位置。不报告尚未实测的性能收益。
 
 ## 模型面板迁移 · 12 月 19 日第三轮
 
