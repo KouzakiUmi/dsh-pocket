@@ -5,8 +5,9 @@ import 'dart:io';
 import 'package:dsh_app/state/native_draft_replay.dart';
 import 'package:dsh_app/state/native_live_draft.dart';
 import 'package:dsh_client/dsh_client.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'support/draft_bridge.dart';
 
 // Cross-end regression for reconnect and live drafts. Instead of a Dart
 // mock that re-implements the merge, the raw StandardMethodCodec bytes are
@@ -104,72 +105,15 @@ List<List<Object?>> _rows(ChatTranscript transcript) => [
     ],
 ];
 
-class _DraftBridge {
-  _DraftBridge(this._process)
-    : _lines = StreamIterator<String>(_process.stdout.transform(utf8.decoder).transform(const LineSplitter()));
-
-  final Process _process;
-  final StreamIterator<String> _lines;
-
-  // Optional hook to corrupt an otherwise valid native result before it is
-  // handed back to Dart, exercising the whole-batch fallback on a lossy reply.
-  Object? Function(Object? result)? transform;
-  int calls = 0;
-
-  static Future<_DraftBridge> start(String classpath) async {
-    final process = await Process.start('java', ['-cp', classpath, 'DraftBridge']);
-    unawaited(process.stderr.drain<void>());
-    return _DraftBridge(process);
-  }
-
-  Future<ByteData?> call(ByteData? message) async {
-    if (message == null) return null;
-    calls++;
-    final bytes = message.buffer.asUint8List(message.offsetInBytes, message.lengthInBytes);
-    _process.stdin.writeln(base64.encode(bytes));
-    await _process.stdin.flush();
-    if (!await _lines.moveNext()) return null;
-    final line = _lines.current;
-    if (line == 'missing') return null;
-    var envelope = ByteData.sublistView(Uint8List.fromList(base64.decode(line)));
-    final hook = transform;
-    if (hook != null) {
-      final result = const StandardMethodCodec().decodeEnvelope(envelope);
-      envelope = const StandardMethodCodec().encodeSuccessEnvelope(hook(result));
-    }
-    return envelope;
-  }
-
-  Future<Object?> project(Map<String, dynamic> frame) async {
-    _process.stdin.writeln(jsonEncode(frame));
-    await _process.stdin.flush();
-    expect(await _lines.moveNext(), isTrue);
-    return jsonDecode(_lines.current);
-  }
-
-  Future<void> detach() async {
-    _process.stdin.writeln('detach');
-    await _process.stdin.flush();
-    expect(await _lines.moveNext(), isTrue);
-    expect(_lines.current, 'detached');
-  }
-
-  Future<void> close() async {
-    await _process.stdin.close();
-    await _lines.cancel();
-    expect(await _process.exitCode, 0);
-  }
-}
-
 void main() {
   final classpath = Platform.environment['DSH_DRAFT_CLASSPATH'];
   final bus = TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
 
   group('native draft bridge (JVM)', () {
-    late _DraftBridge bridge;
+    late DraftBridge bridge;
 
     setUp(() async {
-      bridge = await _DraftBridge.start(classpath!);
+      bridge = await DraftBridge.start(classpath!);
       bus.setMockMessageHandler(_channelName, bridge.call);
     });
 
