@@ -7,6 +7,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NativeOutputTextTest {
+    @Test fun plainRowsBeforeALateAnsiRunUseTheirOwnBounds() {
+        val doc = NativeOutputText.prepare("line\n".repeat(10000) + "\u001B[31mred", ansi = true)
+        assertTrue(doc.coloured)
+        assertEquals(10001, doc.rowCount)
+        for (index in listOf(0, 1, 9000, 9999)) {
+            assertEquals("line", doc.renderRow(index, 0, IntArray(16)).toString())
+        }
+    }
+
     @Test fun splitsLongLinesWithin4000CharsWithoutBreakingSurrogatesOrEscapes() {
         val plain = "x".repeat(9000)
         val doc = NativeOutputText.prepare(plain, ansi = false)

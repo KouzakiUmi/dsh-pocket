@@ -534,7 +534,16 @@ internal object NativeOutputText {
         baseColor: Int,
         ansi16: IntArray,
     ): CharSequence {
-        val firstEsc = source.indexOf("\u001B[", rangeStart)
+        // Rendering one plain row must never scan the rest of a large log.
+        fun nextCsi(from: Int): Int {
+            var i = from
+            while (i + 1 < rangeEnd) {
+                if (source[i] == '\u001B' && source[i + 1] == '[') return i
+                i++
+            }
+            return -1
+        }
+        val firstEsc = nextCsi(rangeStart)
         val hasEscInRange = firstEsc in rangeStart until rangeEnd
         if (!hasEscInRange && prefix == null) {
             return source.substring(rangeStart, rangeEnd)
@@ -626,7 +635,7 @@ internal object NativeOutputText {
                 if ((c in '0'..'9') || c == ';' || c == '?') p++ else break
             }
             if (p >= rangeEnd || !(source[p] in 'A'..'Z' || source[p] in 'a'..'z')) {
-                esc = source.indexOf("\u001B[", esc + 2)
+                esc = nextCsi(esc + 2)
                 continue
             }
             flush(esc)
@@ -634,7 +643,7 @@ internal object NativeOutputText {
             if (source[p] == 'm') {
                 applySgr(source, esc + 2, p)
             }
-            esc = source.indexOf("\u001B[", last)
+            esc = nextCsi(last)
         }
         flush(rangeEnd)
         return out
