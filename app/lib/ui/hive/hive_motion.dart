@@ -44,6 +44,7 @@ class HiveMotion extends ChangeNotifier {
   final _finished = <String, double>{};
   final _levels = <String, double>{};
   final _shown = <String, double>{};
+  final _shownNotifiers = <String, ValueNotifier<double>>{};
   final captions = ValueNotifier<List<HiveCaption>>(const []);
   final _captionEnds = <String, double>{};
   final _noted = <String, double>{};
@@ -54,19 +55,35 @@ class HiveMotion extends ChangeNotifier {
   double level(String cell) => _levels[cell] ?? 0;
   double shown(String cell) => _shown[cell] ?? 1;
 
+  /// Opacity updates scoped to a single [cell] so unrelated marks do not rebuild
+  /// on every tick.
+  ValueListenable<double> shownListenable(String cell) =>
+      _shownNotifiers.putIfAbsent(cell, () => ValueNotifier<double>(shown(cell)));
+
   /// 0 → 1 → 0 as a cell is touched.
-  double kick(String cell) => sin(pi * ((now - (_kicks[cell] ?? -1e9)) / _kickSpan).clamp(0.0, 1.0));
+  double kick(String cell) {
+    if (still) return 0;
+    final elapsed = now - (_kicks[cell] ?? -1e9);
+    if (elapsed <= 0 || elapsed >= _kickSpan) return 0;
+    return sin(pi * (elapsed / _kickSpan));
+  }
 
   /// 0 → 1 → 0 as its work is done.
-  double finish(String cell) => sin(pi * sqrt(((now - (_finished[cell] ?? -1e9)) / _finishSpan).clamp(0.0, 1.0)));
+  double finish(String cell) {
+    if (still) return 0;
+    final elapsed = now - (_finished[cell] ?? -1e9);
+    if (elapsed <= 0 || elapsed >= _finishSpan) return 0;
+    return sin(pi * sqrt(elapsed / _finishSpan));
+  }
 
   bool get moving =>
       drops.isNotEmpty ||
-      rings.isNotEmpty ||
       _captionEnds.isNotEmpty ||
-      heat.values.any((each) => each > 0.02) ||
-      _kicks.values.any((at) => now - at < _kickSpan) ||
-      _finished.values.any((at) => now - at < _finishSpan);
+      (!still &&
+          (rings.isNotEmpty ||
+              heat.values.any((each) => each > 0.02) ||
+              _kicks.values.any((at) => now - at < _kickSpan) ||
+              _finished.values.any((at) => now - at < _finishSpan)));
 
   void touch(String cell) => _kicks[cell] = now;
 
@@ -139,8 +156,18 @@ class HiveMotion extends ChangeNotifier {
     for (final MapEntry(:key, :value) in filled.entries) {
       final from = _levels[key];
       _levels[key] = from == null || still ? value : from + (value - from) * (1 - exp(-span / 320));
-      final shown = picked == null || picked.contains(key) ? 1.0 : 0.32, was = _shown[key] ?? shown;
-      _shown[key] = still ? shown : was + (shown - was) * (1 - exp(-span / 110));
+      final targetShown = picked == null || picked.contains(key) ? 1.0 : 0.32;
+      final was = _shown[key] ?? targetShown;
+      final double nextShown;
+      if (still) {
+        nextShown = targetShown;
+      } else {
+        final stepped = was + (targetShown - was) * (1 - exp(-span / 110));
+        nextShown = (targetShown - stepped).abs() < 0.002 ? targetShown : stepped;
+      }
+      _shown[key] = nextShown;
+      final notifier = _shownNotifiers[key];
+      if (notifier != null && notifier.value != nextShown) notifier.value = nextShown;
     }
     for (final drop in drops) {
       for (final link in drop.path.links) {
@@ -173,6 +200,10 @@ class HiveMotion extends ChangeNotifier {
 
   @override
   void dispose() {
+    for (final notifier in _shownNotifiers.values) {
+      notifier.dispose();
+    }
+    _shownNotifiers.clear();
     captions.dispose();
     super.dispose();
   }

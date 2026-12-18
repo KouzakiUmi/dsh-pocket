@@ -47,6 +47,7 @@ String shortRuntimeVersion(String? v) {
 /// One line under the engine's name: what it is doing right now.
 String engineDetail(RuntimeStatus status) => switch (status.rootRestartStep) {
   'stopping' => appL10n.rootStopWaiting,
+  'cleanupRetry' => appL10n.rootCleanupRetry,
   'stopSlow' => appL10n.rootStopSlow,
   'waiting' => appL10n.rootRestartWaiting,
   'timeout' => appL10n.rootRestartTimeout,

@@ -22,6 +22,7 @@ import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'terminal_keyboard.dart';
 import 'terminal_keys.dart';
+import 'terminal_login_link.dart';
 import 'terminal_palette.dart';
 
 /// The card shell: the engine log card's dark surface (dark in both themes),
@@ -116,6 +117,8 @@ class TerminalScreenState extends ConsumerState<TerminalScreen> with FieldPaste<
   double? _pinchSpan;
   double _pinchFont = TerminalFontSize.fallback;
   final _composing = ValueNotifier<String?>(null);
+  final _loginLink = ValueNotifier<Uri?>(null);
+  Timer? _linkScanTimer;
   Object? _pasteRequest;
 
   /// Kept while the size stays: a new one makes xterm measure its cell again and
@@ -130,6 +133,14 @@ class TerminalScreenState extends ConsumerState<TerminalScreen> with FieldPaste<
   TerminalWorkspace get _workspace => ref.read(terminalWorkspaceProvider(widget.sessionId).notifier);
 
   @override
+  void initState() {
+    super.initState();
+    _terminal.addListener(_scheduleLinkScan);
+    _scroll.addListener(_scheduleLinkScan);
+    _scheduleLinkScan();
+  }
+
+  @override
   void didUpdateWidget(TerminalScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     // Anchors belong to the old screen buffer.
@@ -137,6 +148,12 @@ class TerminalScreenState extends ConsumerState<TerminalScreen> with FieldPaste<
     if (changedAttachment) {
       _selection.clearSelection();
       _cancelKeyboardTap();
+      _cancelLinkScan();
+      _loginLink.value = null;
+    }
+    if (oldWidget.tab.terminal != _terminal) {
+      oldWidget.tab.terminal.removeListener(_scheduleLinkScan);
+      _terminal.addListener(_scheduleLinkScan);
     }
     if (changedAttachment || !_canType) {
       // A clipboard reply cannot revive if the user switches away and back.
@@ -150,18 +167,83 @@ class TerminalScreenState extends ConsumerState<TerminalScreen> with FieldPaste<
       // goes once the old view has let go of it.
       _view = GlobalKey<TerminalViewState>();
       final old = _scroll;
-      _scroll = ScrollController();
+      old.removeListener(_scheduleLinkScan);
+      _scroll = ScrollController()..addListener(_scheduleLinkScan);
       WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+    }
+    if (changedAttachment || oldWidget.tab.phase != _tab.phase) {
+      if (_blocked() != null) {
+        _cancelLinkScan();
+        _loginLink.value = null;
+      } else {
+        _scheduleLinkScan();
+      }
     }
   }
 
   @override
   void dispose() {
     _cancelKeyboardTap();
+    _cancelLinkScan();
+    _terminal.removeListener(_scheduleLinkScan);
+    _scroll.removeListener(_scheduleLinkScan);
     _composing.dispose();
+    _loginLink.dispose();
     _selection.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  void _cancelLinkScan() {
+    _linkScanTimer?.cancel();
+    _linkScanTimer = null;
+  }
+
+  void _scheduleLinkScan() {
+    if (!mounted || _linkScanTimer != null) return;
+    _linkScanTimer = Timer(const Duration(milliseconds: 150), () {
+      _linkScanTimer = null;
+      if (mounted) _scanVisibleLoginLink();
+    });
+  }
+
+  void _scanVisibleLoginLink() {
+    if (!mounted || _blocked() != null) {
+      _loginLink.value = null;
+      return;
+    }
+    final render = _view.currentState?.renderTerminal;
+    int? firstLine;
+    int? lastLine;
+    if (render != null && render.hasSize && render.cellSize.height > 0 && _scroll.hasClients) {
+      final cellHeight = render.cellSize.height;
+      final offset = _scroll.offset;
+      firstLine = (offset / cellHeight).floor();
+      lastLine = ((offset + render.size.height) / cellHeight).floor();
+    }
+    final lines = extractVisibleTerminalLines(
+      _terminal,
+      firstVisibleLine: firstLine,
+      lastVisibleLine: lastLine,
+    );
+    final detected = detectTerminalLoginLink(lines);
+    if (_loginLink.value != detected) {
+      _loginLink.value = detected;
+    }
+  }
+
+  Future<void> _openLoginLink(Uri uri) async {
+    final ok = await launchTerminalLoginUrl(uri);
+    if (!mounted || ok) return;
+    showBriefNotice(context, context.l10n.commonFailed);
+  }
+
+  Future<void> _copyLoginLink(Uri uri) async {
+    final safe = parseTrustedLoginUri(uri.toString());
+    if (safe == null) return;
+    await Clipboard.setData(ClipboardData(text: safe.toString()));
+    if (!mounted) return;
+    showBriefNotice(context, context.l10n.commonCopied);
   }
 
   // ── Input ──
@@ -516,6 +598,24 @@ class TerminalScreenState extends ConsumerState<TerminalScreen> with FieldPaste<
                 ),
             ],
           ),
+        ),
+        ValueListenableBuilder<Uri?>(
+          valueListenable: _loginLink,
+          builder: (context, uri, _) {
+            if (uri == null || blocked != null) return const SizedBox.shrink();
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _Divider(),
+                TerminalLoginLinkBar(
+                  host: uri.host,
+                  onOpen: () => unawaited(_openLoginLink(uri)),
+                  onCopy: () => unawaited(_copyLoginLink(uri)),
+                ),
+              ],
+            );
+          },
         ),
         if (bottom != null) ...[
           _Divider(),

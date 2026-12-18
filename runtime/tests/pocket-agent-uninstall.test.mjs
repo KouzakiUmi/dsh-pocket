@@ -45,6 +45,33 @@ test('known partial Codex is removable only inside Android managed prefix; crede
   assert.equal(readFileSync(auth, 'utf8'), 'fixture');
 });
 
+test('a manually upgraded Codex with nested native dependency stays removable', t => {
+  const f = fixture(t), spec = installationOf('codex', {});
+  const wrapper = f.pkg('@openai/codex', '0.180.1');
+  const native = join(wrapper, 'node_modules/@openai/codex-linux-arm64/package.json');
+  f.write(native, '{"name":"@openai/codex","version":"0.180.1-linux-arm64"}');
+  const plan = planManagedRemoval('codex', spec, f.data, { root: f.root });
+  assert.deepEqual(plan, [wrapper]);
+  removeManagedPaths(plan);
+  assert.equal(existsSync(native), false);
+});
+
+test('a legacy native sibling must match the expected architecture', t => {
+  const f = fixture(t);
+  const spec = { packages: [
+    { name: '@openai/codex', version: '0.179.0' },
+    { name: '@openai/codex-linux-arm64', version: 'npm:@openai/codex@0.179.0-linux-arm64' },
+  ] };
+  const wrapper = f.pkg('@openai/codex', '0.179.0');
+  const name = '@openai/codex-linux-arm64';
+  const native = f.pkg(name, '0.177.4-linux-arm64', '@openai/codex');
+  assert.deepEqual(planManagedRemoval('codex', spec, f.data, { root: f.root }), [wrapper, native]);
+  for (const version of ['0.179.0-linux-x64', '0.179.0', 'bad']) {
+    f.pkg(name, version, '@openai/codex');
+    assert.deepEqual(planManagedRemoval('codex', spec, f.data, { root: f.root }), []);
+  }
+});
+
 test('both verified Codex native package and wrapper are selected, unrelated executable untouched', t => {
   const f = fixture(t);
   const spec = { kind: 'npm-global', packages: [

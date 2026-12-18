@@ -23,8 +23,11 @@ String hiveDefaultModeFor(String agentId) => agentId == 'codex' ? 'auto' : 'defa
 
 /// Selectable permission modes for [agentId] in Hive (falls back to
 /// `[default, bypassPermissions]` for any generic ACP agent).
-List<AgentOption> hiveModeOptionsFor(L10n l10n, String agentId) {
+List<AgentOption> hiveModeOptionsFor(L10n l10n, String agentId, {bool localDsh = false}) {
   final known = agentKnownModes(agentId);
+  if (localDsh && agentId == 'dsh') {
+    return [...known, AgentOption(id: 'danger-full-access', label: l10n.agentModeFullAccess)];
+  }
   if (known.isNotEmpty) return known;
   return [
     AgentOption(id: 'default', label: l10n.commonDefault),
@@ -34,6 +37,7 @@ List<AgentOption> hiveModeOptionsFor(L10n l10n, String agentId) {
 
 /// Maps any backend mode id to a concise human-readable badge label.
 String hiveModeLabel(L10n l10n, String? mode) {
+  if (mode == 'danger-full-access') return l10n.agentModeFullAccess;
   if (agentModeIsBypass(mode)) return l10n.hiveModeBypass;
   return switch (mode) {
     'acceptEdits' || 'accept-edits' || 'auto' => l10n.hiveModeAuto,
@@ -130,13 +134,7 @@ class HiveModeBadge extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: onTap == null ? body : InkWell(onTap: feelTap(onTap!), customBorder: shape, child: body),
     );
-    return Semantics(
-      button: onTap != null,
-      label: semanticsLabel,
-      onTap: onTap,
-      excludeSemantics: true,
-      child: pill,
-    );
+    return Semantics(button: onTap != null, label: semanticsLabel, onTap: onTap, excludeSemantics: true, child: pill);
   }
 }
 
@@ -149,6 +147,7 @@ class HiveModeBadge extends StatelessWidget {
 Future<String?> showHiveSeatModeSheet(
   BuildContext context, {
   required String agentId,
+  bool localDsh = false,
   required String name,
   required String? currentMode,
   bool syntheticBypass = false,
@@ -158,6 +157,7 @@ Future<String?> showHiveSeatModeSheet(
   isScrollControlled: true,
   builder: (_) => _HiveSeatModeSheet(
     agentId: agentId,
+    localDsh: localDsh,
     name: name,
     currentMode: currentMode,
     syntheticBypass: syntheticBypass,
@@ -168,6 +168,7 @@ Future<String?> showHiveSeatModeSheet(
 class _HiveSeatModeSheet extends StatefulWidget {
   const _HiveSeatModeSheet({
     required this.agentId,
+    required this.localDsh,
     required this.name,
     required this.currentMode,
     required this.syntheticBypass,
@@ -175,6 +176,7 @@ class _HiveSeatModeSheet extends StatefulWidget {
   });
 
   final String agentId;
+  final bool localDsh;
   final String name;
   final String? currentMode;
   final bool syntheticBypass;
@@ -232,7 +234,7 @@ class _HiveSeatModeSheetState extends State<_HiveSeatModeSheet> {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
-    final options = hiveModeOptionsFor(l10n, widget.agentId);
+    final options = hiveModeOptionsFor(l10n, widget.agentId, localDsh: widget.localDsh);
     final current = _picking ?? _effectiveCurrent(options);
 
     Widget busyGlyph() => AppMotion.fluid(context)
@@ -255,10 +257,7 @@ class _HiveSeatModeSheetState extends State<_HiveSeatModeSheet> {
                 padding: const EdgeInsets.fromLTRB(kSheetGutter, 0, kSheetGutter, 10),
                 child: DecoratedBox(
                   key: const ValueKey('hive-seat-mode-error'),
-                  decoration: BoxDecoration(
-                    color: dsh.danger.withValues(alpha: 0.10),
-                    borderRadius: AppShape.radiusSm,
-                  ),
+                  decoration: BoxDecoration(color: dsh.danger.withValues(alpha: 0.10), borderRadius: AppShape.radiusSm),
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
                     child: Row(

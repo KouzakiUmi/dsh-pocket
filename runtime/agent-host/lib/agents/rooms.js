@@ -79,6 +79,9 @@ export class Rooms {
   #files;
   #logger;
   #rooms = new Map(); // id -> { id, log, seats: Map(id -> seat), ctx, tried, nudged, told }
+  // New local DSH seats can be granted full access once by an explicit request.
+  // Replicated records and persisted seat settings are not grants.
+  #pendingDshFull = new WeakSet();
   #writing = Promise.resolve();
   #stateDirty = false;
   /** The other hosts (neighbours.js), when there can be any. */
@@ -239,7 +242,9 @@ export class Rooms {
       const seat = room.seats.get(record.seatMode.seat);
       if (seat && seat.mode !== prevMode) {
         this.look();
-        if (applyMode && seat.node === this.#self && seat.key && seat.mode) {
+        if (seat.agent === 'dsh' && seat.mode !== 'danger-full-access') this.#pendingDshFull.delete(seat);
+        if (applyMode && seat.node === this.#self && seat.key && seat.mode &&
+            !(seat.agent === 'dsh' && seat.mode === 'danger-full-access')) {
           void Promise.resolve(this.#peers.setMode(seat.key, seat.mode))
             .then(() => this.look(), error => this.#logger?.warn?.(`rooms: ${seat.id} did not take mode ${seat.mode} (${error?.message ?? error})`));
         }
@@ -704,6 +709,9 @@ export class Rooms {
     const name = seatName(room.log.about?.title, named(room), new Set([...this.#rooms.values()].flatMap(each => [...named(each)])));
     this.#put(room, by, { seat: { id, agent, node: host, label, ...(name ? { name } : {}), ...(cwd ? { cwd } : {}), ...(mode ? { mode } : {}) } });
     const seat = room.seats.get(id);
+    if (by === YOU && agent === 'dsh' && host === this.#self && mode === 'danger-full-access') {
+      this.#pendingDshFull.add(seat);
+    }
     if (key) this.#bind(room, seat, key);
     return seat;
   }
@@ -727,10 +735,11 @@ export class Rooms {
     if (seat.key) return seat.key;
     seat.opening ??= (async () => {
       const cwd = await Promise.resolve(seat.at ?? seat.cwd ?? this.#peers.folder?.(room.log.about?.cwd) ?? room.log.about?.cwd);
-      const initialMode = seat.mode;
+      const initialMode = seat.agent === 'dsh' && seat.mode === 'danger-full-access' &&
+        !this.#pendingDshFull.delete(seat) ? undefined : seat.mode;
       const key = await this.#peers.open(seat.agent, cwd, seat.handle, () => this.#lost(room, seat), initialMode ? { mode: initialMode } : undefined);
       this.#bind(room, seat, key);
-      if (seat.mode && seat.mode !== initialMode) {
+      if (seat.mode && seat.mode !== initialMode && !(seat.agent === 'dsh' && seat.mode === 'danger-full-access')) {
         await Promise.resolve(this.#peers.setMode(key, seat.mode))
           .then(() => this.look(), error => this.#logger?.warn?.(`rooms: ${seat.id} did not take mode ${seat.mode} (${error?.message ?? error})`));
       }
@@ -1422,7 +1431,25 @@ export class Rooms {
     if (!seat) throw new PeerError(`there is no ${seatId} in this room`);
     const clean = str(mode);
     if (!clean) throw new PeerError('mode is required');
-    if (seat.node === this.#self && seat.key) await this.#peers.setMode(seat.key, clean);
+    if (seat.agent === 'dsh' && clean === 'danger-full-access' && seat.node !== this.#self) {
+      throw new PeerError('choose full access on the device running DSH');
+    }
+    if (seat.node === this.#self && seat.agent === 'dsh') {
+      if (seat.opening) await seat.opening;
+      const key = seat.key ?? seat.handle;
+      if (key) {
+        const result = await this.#peers.setMode(key, clean);
+        if (clean === 'danger-full-access' && result?.mode !== clean) {
+          throw new PeerError('DSH did not confirm full access');
+        }
+      } else if (clean === 'danger-full-access') {
+        this.#pendingDshFull.add(seat);
+      } else {
+        this.#pendingDshFull.delete(seat);
+      }
+    } else if (seat.node === this.#self && seat.key) {
+      await this.#peers.setMode(seat.key, clean);
+    }
     this.#put(room, YOU, { seatMode: { seat: seat.id, mode: clean } }, { applyMode: false });
     if (seat.node === this.#self && seat.key) this.look();
   }

@@ -8195,6 +8195,19 @@ class L10nEs extends L10n {
   }
 
   @override
+  String get agentCliConfigured => 'CLI configurada';
+
+  @override
+  String get agentStartLogin => 'Iniciar sesión';
+
+  @override
+  String get agentStartQwen => 'Acceder a Qwen Subscription';
+
+  @override
+  String get agentLoginLinkHint =>
+      'Se abrirá otra terminal. Sigue las instrucciones y abre o copia el enlace de autorización.';
+
+  @override
   String get commonCancel => 'Cancelar';
 
   @override
@@ -27354,6 +27367,13 @@ class L10nEs extends L10n {
   @override
   String get rootStopSlow =>
       'La detención no se ha completado: el supervisor no ha confirmado la salida. No se solicitó reinicio ni eliminación del bloqueo.';
+
+  @override
+  String get rootCleanupRetry => 'La sesión Root anterior se está cerrando. Se reintentará una vez en 20 segundos.';
+
+  @override
+  String get rootCleanupBlocked =>
+      'No se ha confirmado el cierre de la sesión Root anterior. Inténtalo más tarde sin borrar el bloqueo ni restablecer los datos.';
 
   @override
   String get rootRestartWaiting =>

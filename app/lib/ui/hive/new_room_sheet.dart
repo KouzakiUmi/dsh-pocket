@@ -10,7 +10,7 @@ import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart' show agentNewChatCwdProvider;
 import '../../state/hive_state.dart';
-import '../../state/hosts_state.dart' show activeHostProvider;
+import '../../state/hosts_state.dart' show HostRef, activeHostProvider;
 import '../../state/settings_state.dart';
 import '../common/expand_reveal.dart';
 import '../common/app_sheet.dart';
@@ -53,14 +53,16 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
     final key = _pickKey(pick);
     if (_modes[key] case final chosen?) return chosen;
     final saved = pick.device.defaultModes[pick.agent.id];
+    if (pick.agent.id == 'dsh' && saved == 'danger-full-access') return 'default';
     if (saved != null && saved.isNotEmpty) return saved;
     return hiveDefaultModeFor(pick.agent.id);
   }
 
-  Future<void> _pickMode(_Pick pick) async {
+  Future<void> _pickMode(_Pick pick, {required bool localRoom}) async {
     final chosen = await showHiveSeatModeSheet(
       context,
       agentId: pick.agent.id,
+      localDsh: localRoom && pick.device.host == HostRef.local && pick.device.direct,
       name: hiveAgentName(pick.agent.id, pick.agent.label),
       currentMode: _modeOf(pick),
     );
@@ -77,8 +79,9 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
   Future<void> _start(List<_Pick> picked, List<_Pick> first) async {
     if (_opening) return;
     final devices = ref.read(hiveSourcesProvider);
-    if (picked.any((pick) => !devices.any((device) =>
-        device.host == pick.device.host && device.allows(pick.agent.id)))) return;
+    if (picked.any((pick) => !devices.any((device) => device.host == pick.device.host && device.allows(pick.agent.id)))) {
+      return;
+    }
     Feel.press();
     setState(() => _opening = true);
     final navigator = Navigator.of(context), cwd = ref.read(agentNewChatCwdProvider);
@@ -95,7 +98,12 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
         agents: picked.map(name).toList(),
         cwd: cwd,
         folders: {if (cwd != null && cwd.isNotEmpty && far.isNotEmpty) far.first.view.id: cwd},
-        modes: {for (final pick in picked) name(pick): _modeOf(pick)},
+        modes: {
+          for (final pick in picked)
+            name(pick): pick.agent.id == 'dsh' && home.host != HostRef.local && _modeOf(pick) == 'danger-full-access'
+                ? 'default'
+                : _modeOf(pick),
+        },
         each: _each,
         first: _each ? const [] : first.map(name).toList(),
       );
@@ -122,10 +130,9 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
     final all = roster.values.expand((agents) => agents).toList();
     bool same(_Pick a, _Pick b) => a.device.host == b.device.host && a.agent.id == b.agent.id;
     // Where most can join, unless the person says otherwise.
-    final preferred = devices.isEmpty
-        ? null
-        : devices.reduce((a, b) => roster[b]!.length >= roster[a]!.length ? b : a);
-    final wanted = _picked ?? (preferred == null ? const <_Pick>[] : all.where((pick) => pick.device == preferred).take(3));
+    final preferred = devices.isEmpty ? null : devices.reduce((a, b) => roster[b]!.length >= roster[a]!.length ? b : a);
+    final wanted =
+        _picked ?? (preferred == null ? const <_Pick>[] : all.where((pick) => pick.device == preferred).take(3));
     final picked = [for (final pick in wanted) ?all.where((each) => same(each, pick)).firstOrNull];
     void toggle(_Pick pick) => setState(() {
       final on = picked.any((each) => same(each, pick));
@@ -278,11 +285,7 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
                                             text: named(pick),
                                             style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
                                           ),
-                                          if (spread)
-                                            TextSpan(
-                                              text: ' · ${pick.device.name}',
-                                              style: quiet,
-                                            ),
+                                          if (spread) TextSpan(text: ' · ${pick.device.name}', style: quiet),
                                         ],
                                       ),
                                       maxLines: 1,
@@ -293,7 +296,9 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
                                     key: ValueKey('new-room-mode-${pick.device.view.id}/${pick.agent.id}'),
                                     mode: _modeOf(pick),
                                     memberName: named(pick),
-                                    onTap: () => unawaited(_pickMode(pick)),
+                                    onTap: () => unawaited(
+                                      _pickMode(pick, localRoom: picked.firstOrNull?.device.host == HostRef.local),
+                                    ),
                                   ),
                                 ],
                               ),

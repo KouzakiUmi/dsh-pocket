@@ -8092,6 +8092,19 @@ class L10nEn extends L10n {
   }
 
   @override
+  String get agentCliConfigured => 'CLI configured';
+
+  @override
+  String get agentStartLogin => 'Start sign-in';
+
+  @override
+  String get agentStartQwen => 'Sign in to Qwen Subscription';
+
+  @override
+  String get agentLoginLinkHint =>
+      'A new terminal will open. Follow the CLI prompts, then open or copy the authorization link.';
+
+  @override
   String get commonCancel => 'Cancel';
 
   @override
@@ -27004,6 +27017,13 @@ class L10nEn extends L10n {
   @override
   String get rootStopSlow =>
       'Stop has not completed: the supervisor has not confirmed exit. No restart or lock removal was requested.';
+
+  @override
+  String get rootCleanupRetry => 'The previous Root session is still closing. One automatic retry in 20 seconds.';
+
+  @override
+  String get rootCleanupBlocked =>
+      'The previous Root session may still be active. Try again later. Keep the lock and your data intact.';
 
   @override
   String get rootRestartWaiting =>

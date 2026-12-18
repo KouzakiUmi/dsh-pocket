@@ -7709,6 +7709,18 @@ class L10nZh extends L10n {
   }
 
   @override
+  String get agentCliConfigured => 'CLI 已配置';
+
+  @override
+  String get agentStartLogin => '启动登录';
+
+  @override
+  String get agentStartQwen => '登录 Qwen Subscription';
+
+  @override
+  String get agentLoginLinkHint => '在新终端启动。按 CLI 提示选择登录方式，出现授权链接后可以打开或复制。';
+
+  @override
   String get commonCancel => '取消';
 
   @override
@@ -25761,6 +25773,12 @@ class L10nZh extends L10n {
 
   @override
   String get rootStopSlow => '停止尚未完成：还没有收到看护的退出确认。不会重启，也不会删除锁。';
+
+  @override
+  String get rootCleanupRetry => '旧 Root 会话仍在清理，20 秒后将自动重试一次。';
+
+  @override
+  String get rootCleanupBlocked => '尚未确认旧 Root 会话已退出。请稍后重试，不要删除锁或重置数据。';
 
   @override
   String get rootRestartWaiting => '正在等待旧引擎和看护退出，确认清理后才会重启。';

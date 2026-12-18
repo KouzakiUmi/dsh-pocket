@@ -8540,6 +8540,19 @@ class L10nRu extends L10n {
   }
 
   @override
+  String get agentCliConfigured => 'CLI настроен';
+
+  @override
+  String get agentStartLogin => 'Начать вход';
+
+  @override
+  String get agentStartQwen => 'Войти в Qwen Subscription';
+
+  @override
+  String get agentLoginLinkHint =>
+      'Следуйте инструкциям в новом терминале. Ссылку для входа можно открыть или скопировать.';
+
+  @override
   String get commonCancel => 'Отмена';
 
   @override
@@ -28153,6 +28166,13 @@ class L10nRu extends L10n {
   @override
   String get rootStopSlow =>
       'Остановка не завершена: управляющий процесс не подтвердил выход. Перезапуск и снятие блокировки не запрашивались.';
+
+  @override
+  String get rootCleanupRetry => 'Предыдущий сеанс Root завершается. Через 20 секунд будет одна повторная попытка.';
+
+  @override
+  String get rootCleanupBlocked =>
+      'Завершение предыдущего сеанса Root не подтверждено. Повторите попытку позже. Не удаляйте блокировку и не сбрасывайте данные.';
 
   @override
   String get rootRestartWaiting =>

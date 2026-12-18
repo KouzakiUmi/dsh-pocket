@@ -14101,6 +14101,30 @@ abstract class L10n {
   /// **'网页「{title}」运行出错：\n{errors}\n请修复后重新给出完整的 HTML。'**
   String chatHtmlFixMessage(String title, String errors);
 
+  /// No description provided for @agentCliConfigured.
+  ///
+  /// In zh, this message translates to:
+  /// **'CLI 已配置'**
+  String get agentCliConfigured;
+
+  /// No description provided for @agentStartLogin.
+  ///
+  /// In zh, this message translates to:
+  /// **'启动登录'**
+  String get agentStartLogin;
+
+  /// No description provided for @agentStartQwen.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录 Qwen Subscription'**
+  String get agentStartQwen;
+
+  /// No description provided for @agentLoginLinkHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在新终端启动。按 CLI 提示选择登录方式，出现授权链接后可以打开或复制。'**
+  String get agentLoginLinkHint;
+
   /// No description provided for @commonCancel.
   ///
   /// In zh, this message translates to:
@@ -47104,6 +47128,18 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'停止尚未完成：还没有收到看护的退出确认。不会重启，也不会删除锁。'**
   String get rootStopSlow;
+
+  /// No description provided for @rootCleanupRetry.
+  ///
+  /// In zh, this message translates to:
+  /// **'旧 Root 会话仍在清理，20 秒后将自动重试一次。'**
+  String get rootCleanupRetry;
+
+  /// No description provided for @rootCleanupBlocked.
+  ///
+  /// In zh, this message translates to:
+  /// **'尚未确认旧 Root 会话已退出。请稍后重试，不要删除锁或重置数据。'**
+  String get rootCleanupBlocked;
 
   /// No description provided for @rootRestartWaiting.
   ///

@@ -1,4 +1,6 @@
-# DSH Pocket
+# DSH Pocket · reference/flutter
+
+> This branch tracks shared fixes on the Flutter architecture. Its workflow supports manual checks only. [Main](https://github.com/KouzakiUmi/dsh-pocket/tree/main) carries active development and official releases. The [2.2.1 baseline](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter-2.2.1) stays fixed.
 
 [简体中文](README.md) · [Download the Android arm64 APK](https://github.com/KouzakiUmi/dsh-pocket/releases/latest)
 
@@ -15,6 +17,8 @@ Supported hosts can use Claude Code, Codex and ACP backends, including a [standa
 Hive rooms let agents divide tasks or work independently on one host or across paired devices. Set permissions per member and check who can receive messages and files before sending them. Cross-device rooms require a compatible Agent Host. Custom external agent channels are configured separately from the Unified Router plugin; Pocket does not automatically import plugin credentials.
 
 In **Manage agents**, choose OpenCode, Gemini CLI or Qwen Code. Tap **Run in the terminal**, review the command and press Enter. Return after installation to check again, or tap **Check again**. Use **Sign in** to open the terminal instructions. OpenCode offers a provider picker. Gemini CLI and Qwen Code prompt on startup; use `/auth` inside the CLI if a chat opens. Never paste credentials into a chat.
+
+To install Codex, open **Manage agents**. If npm succeeds but Pocket cannot detect the command, Pocket explicitly installs the native package for your platform and checks again. After installing or upgrading with `npm install -g @openai/codex` in the Pocket terminal, tap **Check again**. Confirming removal uninstalls Codex from the local default global npm directory and keeps credentials, settings and sessions.
 
 PRoot is the default. Android 10 and later support optional tawcroot for normal non-Root launches. The Linux environment includes Git, GitHub CLI, C/C++, Python and Node.
 

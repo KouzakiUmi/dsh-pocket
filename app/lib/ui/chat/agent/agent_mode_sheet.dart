@@ -68,6 +68,7 @@ String? agentModeHint(L10n l10n, String backend, String mode) => switch ((backen
   ('claude', 'bypassPermissions') => l10n.agentControlModeBypass,
   ('codex', 'read-only') => l10n.agentControlModeReadOnly,
   ('codex', 'auto') => !isDesktop ? l10n.agentControlModeCodexPhone : l10n.agentControlModeWorkspace,
+  ('dsh', 'danger-full-access') => l10n.agentControlModeFullAccess,
   ('codex', 'full-access' || 'danger-full-access') => l10n.agentControlModeFullAccess,
   ('codex', 'plan') => l10n.agentControlModeCodexPlan,
   ('codex', 'custom') => l10n.agentControlModeCustom,
@@ -428,10 +429,7 @@ class _ModeSheetState extends ConsumerState<_ModeSheet> {
                 padding: const EdgeInsets.fromLTRB(kSheetGutter, 0, kSheetGutter, 10),
                 child: DecoratedBox(
                   key: const ValueKey('agent-mode-error'),
-                  decoration: BoxDecoration(
-                    color: dsh.danger.withValues(alpha: 0.10),
-                    borderRadius: AppShape.radiusSm,
-                  ),
+                  decoration: BoxDecoration(color: dsh.danger.withValues(alpha: 0.10), borderRadius: AppShape.radiusSm),
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
                     child: Row(

@@ -30,7 +30,7 @@ if (args[0] === 'config') {
 }
 if (args[0] === 'root') { console.log(path.join(root, 'global', 'node_modules')); return; }
 const native = '@openai/codex-' + process.env.FIXTURE_PLATFORM + '-' + process.env.FIXTURE_ARCH;
-const nativeSpec = native + '@npm:@openai/codex@0.177.4-' + process.env.FIXTURE_PLATFORM + '-' + process.env.FIXTURE_ARCH;
+const nativeSpec = native + '@npm:@openai/codex@0.179.0-' + process.env.FIXTURE_PLATFORM + '-' + process.env.FIXTURE_ARCH;
 const packages = args.filter(arg => ['@openai/codex@', '@earendil-works/pi-coding-agent@', 'pi-acp@'].some(prefix => arg.startsWith(prefix)));
 const id = packages.some(p => p.startsWith('@openai/')) ? 'codex' : 'pi';
 if (process.env.STUBBORN) {
@@ -106,7 +106,7 @@ async function fixture(body, options = {}) {
           const name = id.startsWith('acp:') ? id === 'acp:pi' ? 'pi-acp' : 'agy' : id;
           const nativeInstalled = id !== 'codex' || !process.env.REQUIRE_NATIVE || fs.existsSync(join(
             root, 'global', 'node_modules', '@openai/codex-' + process.platform + '-' + process.arch, 'package.json'));
-          return {installed:nativeInstalled && fs.existsSync(name === 'agy' ? join(agyDir,'agy') : command(name)), ...(id === 'codex' ? {version:'0.177.4'} : {})};
+          return {installed:nativeInstalled && fs.existsSync(name === 'agy' ? join(agyDir,'agy') : command(name)), ...(id === 'codex' ? {version:'0.179.0'} : {})};
         },
         async open() {throw new Error('installation must not open a session');},
       });
@@ -139,13 +139,13 @@ async function fixture(body, options = {}) {
 
 test('missing Codex and Pi advertise their fixed installation versions', async () => {
   const { rows } = await fixture('console.log(JSON.stringify({rows:await hub.list()}));');
-  assert.equal(rows.find(row => row.id === 'codex').install.version, '0.177.4');
+  assert.equal(rows.find(row => row.id === 'codex').install.version, '0.179.0');
   assert.equal(rows.find(row => row.id === 'acp:pi').install.version, '1.10.0');
 });
 
 const officialCodexTarget = ['linux', 'darwin', 'win32'].includes(process.platform) && ['x64', 'arm64'].includes(process.arch);
 for (const bridge of [false, true]) {
-  test(`Codex requires the native npm artifact and retries its download (${bridge ? 'bridge' : 'agent host'})`,
+  test(`Codex repairs a skipped native dependency and retries its download (${bridge ? 'bridge' : 'agent host'})`,
     { skip: !officialCodexTarget }, async () => {
       const result = await fixture(`
         const stages=[];
@@ -154,11 +154,13 @@ for (const bridge of [false, true]) {
       `, { bridge, nativeNetworkError: true, requireNative: true });
       assert.equal(result.result.ok, true, JSON.stringify(result.result));
       assert.equal(result.rows.find(row => row.id === 'codex').installed, true);
-      const artifact = `@openai/codex-${process.platform}-${process.arch}@npm:@openai/codex@0.177.4-${process.platform}-${process.arch}`;
+      const artifact = `@openai/codex-${process.platform}-${process.arch}@npm:@openai/codex@0.179.0-${process.platform}-${process.arch}`;
       const calls = result.calls.filter(call => call.args[0] === 'install');
-      assert.equal(calls.length, 2);
-      assert.ok(calls.every(call => call.args.includes(artifact)));
-      assert.ok(calls[1].args.includes('--registry=https://registry.npmmirror.com/'));
+      assert.equal(calls.length, 3);
+      assert.ok(calls.every(call => call.args.includes('@openai/codex@0.179.0')));
+      assert.equal(calls[0].args.includes(artifact), false);
+      assert.ok(calls.slice(1).every(call => call.args.includes(artifact)));
+      assert.ok(calls[2].args.includes('--registry=https://registry.npmmirror.com/'));
       assert.ok(result.stages.includes('retrying'));
       assert.equal(result.stages.at(-1), 'complete');
     });
@@ -177,7 +179,9 @@ test('per-backend installs coalesce requests and isolate progress while refreshi
   const installs = result.calls.filter(call => call.args[0] === 'install');
   assert.equal(installs.length, 2);
   assert.ok(installs.every(call => call.args.includes('--global')));
-  assert.ok(installs.some(call => call.args.includes('@openai/codex@0.177.4')));
+  const codex = installs.find(call => call.args.includes('@openai/codex@0.179.0'));
+  assert.ok(codex.args.includes('--include=optional'));
+  assert.equal(codex.args.some(arg => arg.startsWith('@openai/codex-')), false);
   assert.ok(installs.some(call => call.args.includes('@earendil-works/pi-coding-agent@1.10.0') && call.args.includes('pi-acp@0.0.36')));
   assert.ok(installs.every(call => !call.args.includes('--omit=optional')));
   assert.ok(result.a.some(e => e.text === 'package:codex'));

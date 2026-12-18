@@ -1,6 +1,8 @@
 {
   "rootStopWaiting": "Stopping the current engine and waiting for its supervisor to confirm exit.",
   "rootStopSlow": "Stop has not completed: the supervisor has not confirmed exit. No restart or lock removal was requested.",
+  "rootCleanupRetry": "The previous Root session is still closing. One automatic retry in 20 seconds.",
+  "rootCleanupBlocked": "The previous Root session may still be active. Try again later. Keep the lock and your data intact.",
   "rootRestartWaiting": "Waiting for the old engine and its supervisor to exit. Restart follows confirmed cleanup.",
   "rootRestartTimeout": "This restart expired and will not start another engine. Cleanup is still pending; keep the lock and data in place.",
   "rootRestartReview": "The supervisor did not confirm cleanup. No new engine was started. Review the stop log; do not remove the lock or reset data.",

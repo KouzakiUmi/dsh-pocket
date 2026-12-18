@@ -9,6 +9,7 @@
 import 'dart:async';
 
 import 'package:dsh_app/state/agent_backend_state.dart' show agentNewChatCwdProvider;
+import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/hive_state.dart';
 import 'package:dsh_app/state/risk_notice_store.dart';
 import 'package:dsh_app/state/settings_state.dart';
@@ -78,6 +79,18 @@ class _RecordingHiveWatch extends HiveWatch {
 
 void main() {
   setUpAll(loadTestFonts);
+
+  test('only local built-in DSH offers a distinct full access preset', () {
+    final options = hiveModeOptionsFor(appL10n, 'dsh', localDsh: true);
+    expect(options.map((o) => o.id), ['default', 'bypassPermissions', 'danger-full-access']);
+    expect(hiveModeLabel(appL10n, 'danger-full-access'), appL10n.agentModeFullAccess);
+    expect(hiveModeLabel(appL10n, 'bypassPermissions'), appL10n.hiveModeBypass);
+    expect(hiveModeOptionsFor(appL10n, 'dsh').map((o) => o.id), isNot(contains('danger-full-access')));
+    expect(
+      hiveModeOptionsFor(appL10n, 'acp:dsh', localDsh: true).map((o) => o.id),
+      isNot(contains('danger-full-access')),
+    );
+  });
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});

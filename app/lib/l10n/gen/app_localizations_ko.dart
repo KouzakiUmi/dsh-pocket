@@ -7738,6 +7738,18 @@ class L10nKo extends L10n {
   }
 
   @override
+  String get agentCliConfigured => 'CLI 설정됨';
+
+  @override
+  String get agentStartLogin => '로그인 시작';
+
+  @override
+  String get agentStartQwen => 'Qwen Subscription 로그인';
+
+  @override
+  String get agentLoginLinkHint => '새 터미널에서 안내를 따르세요. 인증 링크를 열거나 복사할 수 있습니다.';
+
+  @override
   String get commonCancel => '취소';
 
   @override
@@ -25885,6 +25897,12 @@ class L10nKo extends L10n {
 
   @override
   String get rootStopSlow => '중지가 완료되지 않았습니다. 수퍼바이저가 종료를 확인하지 않았습니다. 재시작이나 잠금 제거는 요청되지 않았습니다.';
+
+  @override
+  String get rootCleanupRetry => '이전 Root 세션을 정리하고 있습니다. 20초 후 한 번 자동으로 다시 시도합니다.';
+
+  @override
+  String get rootCleanupBlocked => '이전 Root 세션의 종료가 확인되지 않았습니다. 잠금을 삭제하거나 데이터를 초기화하지 말고 나중에 다시 시도하세요.';
 
   @override
   String get rootRestartWaiting => '이전 엔진과 수퍼바이저가 종료되기를 기다리는 중입니다. 정리가 확인되면 재시작합니다.';

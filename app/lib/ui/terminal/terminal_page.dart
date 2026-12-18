@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/android_features.dart';
+import '../../state/connection_state.dart' show HostConnection, activeConnectionProvider;
 import '../../state/runtime_capabilities_state.dart';
 import '../../state/terminal_state.dart';
 import '../common/app_dialog.dart';
@@ -36,9 +37,10 @@ import 'terminal_screen.dart';
 /// Leaving the page only disconnects: the terminal keeps running in the engine
 /// and reattaches on return. Only closing a tab ends its process.
 class TerminalPage extends ConsumerStatefulWidget {
-  const TerminalPage({super.key, required this.sessionId, this.input, this.cwd});
+  const TerminalPage({super.key, required this.sessionId, this.input, this.cwd, this.expectedHost});
 
   final String sessionId;
+  final HostConnection? expectedHost;
 
   /// Typed once into a terminal of its own as the page opens (a `cd`, a
   /// command to run): never into one that may be in the middle of something.
@@ -49,9 +51,10 @@ class TerminalPage extends ConsumerStatefulWidget {
   /// starting another, unless there is [input] to type.
   final String? cwd;
 
-  static Route<void> route(String sessionId, {String? input, String? cwd}) => MaterialPageRoute<void>(
-    builder: (_) => TerminalPage(sessionId: sessionId, input: input, cwd: cwd),
-  );
+  static Route<void> route(String sessionId, {String? input, String? cwd, HostConnection? expectedHost}) =>
+      MaterialPageRoute<void>(
+        builder: (_) => TerminalPage(sessionId: sessionId, input: input, cwd: cwd, expectedHost: expectedHost),
+      );
 
   /// Side and bottom inset of the card; the top bar's buttons sit on the same
   /// 12 line.
@@ -87,6 +90,10 @@ class _TerminalPageState extends ConsumerState<TerminalPage> {
       var settled = false;
       ref.listenManual(_provider, fireImmediately: true, (previous, next) {
         if (settled || next.loading) return;
+        if (widget.expectedHost != null && !identical(ref.read(activeConnectionProvider).value, widget.expectedHost)) {
+          settled = true;
+          return;
+        }
         if (own == null) {
           if (next.tabs.isEmpty) return; // The workspace creates its first tab after an empty list.
           // Restored tabs are still connecting when the list arrives. Neither

@@ -1,0 +1,6 @@
+{
+  "agentCliConfigured": "CLI 設定済み",
+  "agentStartLogin": "ログイン開始",
+  "agentStartQwen": "Qwen Subscription にログイン",
+  "agentLoginLinkHint": "新しい端末で案内に従ってください。認証リンクを開くかコピーできます。"
+}

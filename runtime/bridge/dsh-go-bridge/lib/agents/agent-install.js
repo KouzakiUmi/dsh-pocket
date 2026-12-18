@@ -14,12 +14,12 @@ import { cleanAgentDiagnostic } from './diagnostics.js';
 import { installPackages, runManager } from './package-install.js';
 import { managedAgyFingerprint } from './agent-uninstall.js';
 
-const CODEX_VERSION = '0.177.4';
+const CODEX_VERSION = '0.179.0';
 const PI_VERSION = '1.10.0';
 const PI_ACP_VERSION = '0.0.36';
 const MB = 1 << 20;
 
-/** Make the official native artifact required, so npm cannot silently skip its failed download. */
+/** The normal CLI package followed by its platform-specific repair package, if available. */
 function codexPackages(platform = process.platform, arch = process.arch) {
   const packages = [{ name: '@openai/codex', version: CODEX_VERSION }];
   if (['linux', 'darwin', 'win32'].includes(platform) && ['x64', 'arm64'].includes(arch)) {
@@ -147,15 +147,23 @@ export async function installAgent(id, module, dataRoot, { signal, onProgress, v
   if (id === 'claude') return installClaudeSdk(dataRoot, spec.version, { signal, onProgress });
   const manager = spec.kind === 'agy-release' ? 'agy' : 'npm';
   try {
-    const result = spec.kind === 'agy-release'
+    // Start with the same layout as npm install -g @openai/codex. Some npm
+    // versions skip a failed optional download and still report success.
+    const repairable = id === 'codex' && spec.packages.length > 1;
+    const install = packages => installPackages(packages, { global: true, signal, onProgress });
+    let result = spec.kind === 'agy-release'
       ? await installAgy(dataRoot, { signal, onProgress })
-      : await installPackages(spec.packages, { global: true, signal, onProgress });
-    let ok = result.code === 0 && !signal?.aborted;
-    if (ok) {
-      const detected = await verify();
-      ok = detected.installed;
-      if (!ok) result.tail.push(cleanAgentDiagnostic(detected.hint ?? 'The installed command was not found on this host.'));
+      : await install(repairable ? spec.packages.slice(0, 1) : spec.packages);
+    let detected = result.code === 0 && !signal?.aborted ? await verify() : undefined;
+    if (repairable && detected && !detected.installed && !signal?.aborted) {
+      // Require the exact native alias on retry so registry failures are
+      // visible to the package manager's normal retry and mirror policy.
+      onProgress?.({ stage: 'output', manager, text: `Checking Codex failed. Installing ${spec.packages[1].name}.` });
+      result = await install(spec.packages);
+      detected = result.code === 0 && !signal?.aborted ? await verify() : undefined;
     }
+    let ok = detected?.installed === true;
+    if (detected && !ok) result.tail.push(cleanAgentDiagnostic(detected.hint ?? 'The installed command was not found on this host.'));
     if (signal?.aborted) {
       ok = false;
       result.tail.push('Agent installation was cancelled.');

@@ -62,6 +62,7 @@ class AgentBackendInfo {
     this.apiKey,
     this.activeChannel,
     this.oauth,
+    this.cliConfigured = false,
   });
 
   factory AgentBackendInfo.fromJson(Object? json) {
@@ -85,6 +86,7 @@ class AgentBackendInfo {
       apiKey: map['apiKey'] == null ? null : AgentApiKey.fromJson(map['apiKey']),
       activeChannel: activeChannelMap == null ? null : AgentActiveChannelSummary.fromJson(activeChannelMap),
       oauth: asString(map['oauth']),
+      cliConfigured: asBool(map['cliConfigured']) ?? false,
     );
   }
 
@@ -125,7 +127,11 @@ class AgentBackendInfo {
   /// Independent local official OAuth state (`ok`, `missing` or `unknown`), null on older Hosts.
   final String? oauth;
 
-  bool get signInMissing => auth == 'missing' && apiKey == null && activeChannel == null;
+  /// An API configuration or account found on the host, not a network validation.
+  final bool cliConfigured;
+
+  bool get localCliReady => (id == 'acp:qwen' || id == 'acp:pi') && cliConfigured;
+  bool get signInMissing => auth == 'missing' && !localCliReady && apiKey == null && activeChannel == null;
 }
 
 /// A session running on the Host.

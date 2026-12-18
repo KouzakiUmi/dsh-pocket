@@ -11,11 +11,18 @@
 /// the same attempt, so a replay and the live stream converge.
 library;
 
+import 'dart:collection';
 import 'dart:convert';
 
 import 'json.dart';
 import 'models.dart';
 import 'transcript.dart';
+
+/// Work-count hooks for regression tests: these count work, not wall time.
+int debugAgentTranscriptJsonDecodes = 0;
+int debugAgentTranscriptTextWrites = 0;
+int debugAgentTranscriptItemSnapshotBuilds = 0;
+int debugAgentTranscriptTurnsBuilds = 0;
 
 /// A subagent's lane: its own transcript under the tool call that started it.
 class AgentLane {
@@ -225,6 +232,13 @@ class AgentTranscript {
   var _cursor = 0;
   var _toastId = 0;
   int? _openTurn;
+  List<ChatItem>? _itemsView;
+  List<ChatItem>? _itemsBase;
+  Map<String, int>? _itemsPositions;
+  Map<int, ChatItem>? _itemsPatches;
+  List<TurnTrace>? _turnsView;
+  List<ApprovalRequest>? _approvalsView;
+  List<UserQuestionRequest>? _questionsView;
 
   /// `idle` / `running` / `requires-action` / `disposed`.
   String status = 'idle';
@@ -247,10 +261,33 @@ class AgentTranscript {
   /// Bumped when the command list changed: the screen reads it again.
   int commandsRevision = 0;
 
-  List<ChatItem> get items => [for (final key in _order) _items[key]!];
-  List<TurnTrace> get turns => [for (final turn in _turns.values) turn.trace()];
-  List<ApprovalRequest> get approvals => _approvals.values.toList(growable: false);
-  List<UserQuestionRequest> get questions => _questions.values.toList(growable: false);
+  /// Historical rows are reused between snapshots; a streaming item replacement
+  /// only patches its slot instead of copying every row.
+  List<ChatItem> get items {
+    if (_itemsView == null) {
+      if (_itemsBase == null) {
+        assert(() { debugAgentTranscriptItemSnapshotBuilds++; return true; }());
+        _itemsBase = [for (final key in _order) _items[key]!];
+        _itemsPositions = {for (var i = 0; i < _order.length; i++) _order[i]: i};
+        _itemsPatches = <int, ChatItem>{};
+      }
+      _itemsView = _AgentItemsView(_itemsBase!, _itemsPatches!);
+    }
+    return _itemsView!;
+  }
+
+  /// Finished turns keep their snapshot object while only a live draft grows.
+  List<TurnTrace> get turns {
+    final cached = _turnsView;
+    if (cached != null) return cached;
+    assert(() { debugAgentTranscriptTurnsBuilds++; return true; }());
+    return _turnsView = List<TurnTrace>.unmodifiable([for (final turn in _turns.values) turn.trace()]);
+  }
+
+  List<ApprovalRequest> get approvals =>
+      _approvalsView ??= _approvals.isEmpty ? const [] : List<ApprovalRequest>.unmodifiable(_approvals.values);
+  List<UserQuestionRequest> get questions =>
+      _questionsView ??= _questions.isEmpty ? const [] : List<UserQuestionRequest>.unmodifiable(_questions.values);
   Map<String, AgentLane> get lanes => _lanes;
   List<AgentTask> get tasks => [
     for (final task in _tasks.values)
@@ -320,6 +357,10 @@ class AgentTranscript {
   }
 
   void _clear() {
+    _invalidateItemsSnapshot();
+    _turnsView = null;
+    _approvalsView = null;
+    _questionsView = null;
     _order.clear();
     _items.clear();
     _attemptRow.clear();
@@ -344,16 +385,80 @@ class AgentTranscript {
   }
 
   void apply(List<JsonMap> events) {
-    for (final event in events) {
+    var i = 0;
+    while (i < events.length) {
+      final event = events[i];
       // A subagent's own lifecycle names its lane: the owner keeps it.
       final lifecycle = asString(event['type'])?.startsWith('subagent.') ?? false;
       final parent = lane || lifecycle ? null : asString(event['parentCallId']);
       if (parent != null) {
-        _lane(parent).transcript.apply([event]);
-      } else {
-        _apply(event);
+        // Keep a lane's consecutive chunks together so their deltas coalesce too.
+        var end = i + 1;
+        while (end < events.length) {
+          final next = events[end];
+          final nextLifecycle = asString(next['type'])?.startsWith('subagent.') ?? false;
+          final nextParent = lane || nextLifecycle ? null : asString(next['parentCallId']);
+          if (nextParent != parent) break;
+          end++;
+        }
+        final batch = end == i + 1 ? [event] : events.sublist(i, end);
+        _lane(parent).transcript.apply(batch);
+        i = end;
+        continue;
+      }
+      final coalesced = _coalesce(events, i);
+      _apply(coalesced.event);
+      i = coalesced.next;
+    }
+  }
+
+  /// Merges a contiguous run of streamed fragments into one event so one
+  /// update writes the draft instead of one update per fragment.
+  ({JsonMap event, int next}) _coalesce(List<JsonMap> events, int start) {
+    final first = events[start];
+    final type = asString(first['type']);
+    final parent = lane ? null : asString(first['parentCallId']);
+    bool joins(JsonMap candidate, String expectedType) {
+      if (asString(candidate['type']) != expectedType) return false;
+      if (!lane && asString(candidate['parentCallId']) != parent) return false;
+      return true;
+    }
+
+    if (type == 'assistant.delta') {
+      final delta = asMapOrEmpty(first['delta']);
+      final kind = asString(delta['kind']);
+      if (kind == 'text' || kind == 'reasoning') {
+        final attempt = asString(first['attemptId']) ?? '';
+        final buffer = StringBuffer(asString(delta['text']) ?? '');
+        var end = start + 1;
+        while (end < events.length) {
+          final candidate = events[end];
+          if (!joins(candidate, 'assistant.delta')) break;
+          final next = asMapOrEmpty(candidate['delta']);
+          if (asString(next['kind']) != kind) break;
+          if ((asString(candidate['attemptId']) ?? '') != attempt) break;
+          buffer.write(asString(next['text']) ?? '');
+          end++;
+        }
+        if (end == start + 1) return (event: first, next: start + 1);
+        return (event: {...first, 'delta': {...delta, 'text': buffer.toString()}}, next: end);
+      }
+    } else if (type == 'tool.output' || type == 'task.output') {
+      final key = type == 'tool.output' ? 'callId' : 'taskId';
+      final id = asString(first[key]);
+      if (id != null) {
+        final buffer = StringBuffer(asString(first['text']) ?? '');
+        var end = start + 1;
+        while (end < events.length) {
+          final candidate = events[end];
+          if (!joins(candidate, type!) || asString(candidate[key]) != id) break;
+          buffer.write(asString(candidate['text']) ?? '');
+          end++;
+        }
+        if (end > start + 1) return (event: {...first, 'text': buffer.toString()}, next: end);
       }
     }
+    return (event: first, next: start + 1);
   }
 
   AgentLane _lane(String callId) => _lanes.putIfAbsent(callId, () => AgentLane(callId));
@@ -373,18 +478,45 @@ class AgentTranscript {
   _Turn? _turnOf(JsonMap event) => _turns[asInt(event['turn']) ?? _openTurn ?? -1];
 
   void _put(String key, ChatItem item, {bool beforeLast = false}) {
-    if (!_items.containsKey(key)) {
+    final existing = _items.containsKey(key);
+    if (!existing) {
       if (beforeLast) {
         _order.insert(_order.length - 1, key);
       } else {
         _order.add(key);
       }
+      _items[key] = item;
+      _invalidateItemsSnapshot();
+      return;
     }
     _items[key] = item;
+    if (_itemsBase == null) return;
+    final position = _itemsPositions![key];
+    if (position == null) {
+      _invalidateItemsSnapshot();
+      return;
+    }
+    final patches = Map<int, ChatItem>.of(_itemsPatches!)..[position] = item;
+    _itemsPatches = patches;
+    _itemsView = _AgentItemsView(_itemsBase!, patches);
   }
 
   void _remove(String key) {
-    if (_items.remove(key) != null) _order.remove(key);
+    if (_items.remove(key) != null) {
+      _order.remove(key);
+      _invalidateItemsSnapshot();
+    }
+  }
+
+  void _invalidateItemsSnapshot() {
+    _itemsView = null;
+    _itemsBase = null;
+    _itemsPositions = null;
+    _itemsPatches = null;
+  }
+
+  void _invalidateTurns() {
+    _turnsView = null;
   }
 
   void _notice(String kind, String text, {String? key}) {
@@ -445,6 +577,7 @@ class AgentTranscript {
         final number = asInt(event['turn']) ?? (_turns.keys.lastOrNull ?? 0) + 1;
         _openTurn = number;
         _turns[number] = _Turn(number, ++_cursor, _time(event));
+        _invalidateTurns();
         if (status == 'idle') status = 'running';
       case 'turn.end':
         _turnEnd(event);
@@ -485,12 +618,16 @@ class AgentTranscript {
           _attemptRow.remove(attempt);
         }
       case 'usage':
-        _turnOf(event)?.span(
-          seq: _at(event['seq']),
-          time: _time(event),
-          usage: _usage(event['usage']),
-          model: asString(event['model']) ?? model,
-        );
+        final turn = _turnOf(event);
+        if (turn != null) {
+          turn.span(
+            seq: _at(event['seq']),
+            time: _time(event),
+            usage: _usage(event['usage']),
+            model: asString(event['model']) ?? model,
+          );
+          _invalidateTurns();
+        }
       case 'tool.call':
         _toolCall(event);
       case 'tool.output':
@@ -501,6 +638,7 @@ class AgentTranscript {
         _permission(asMapOrEmpty(event['request']));
       case 'permission.settled':
         final ask = _approvals.remove(asString(event['requestId']));
+        _approvalsView = null;
         final rejected = event['outcome'] == 'rejected' || event['outcome'] == 'cancelled';
         _setTool(
           ask?.callId,
@@ -516,7 +654,7 @@ class AgentTranscript {
         _question(asMapOrEmpty(event['request']), asEpochMs(event['time']));
       case 'question.settled':
         final requestId = asString(event['requestId']);
-        _questions.remove(requestId);
+        if (_questions.remove(requestId) != null) _questionsView = null;
         _plans[requestId]?.open = false;
       case 'agent.message':
         _relay(asMapOrEmpty(event['message']));
@@ -674,6 +812,7 @@ class AgentTranscript {
         _notice(label.contains('max') ? 'max-tokens' : 'error', label);
     }
     turn?.close(++_cursor, _time(event), TurnEndReason(kind == 'aborted' ? 'interrupted' : kind, raw: reason));
+    if (turn != null) _invalidateTurns();
   }
 
   // ── messages ──────────────────────────────────────────────────────────────
@@ -700,7 +839,10 @@ class AgentTranscript {
     _userIds.add(id);
     // The prompt that opened the turn sits before it, not inside as a steer.
     final open = _open;
-    if (open != null && !open.hasContent) open.startSeq = seq + 1;
+    if (open != null && !open.hasContent) {
+      open.startSeq = seq + 1;
+      _invalidateTurns();
+    }
     final images = [for (final image in asListOrEmpty(event['images'])) ?AgentImage.fromJson(image)];
     if (images.isNotEmpty) _images['u$seq'] = images;
     final sender = asString(event['sender']);
@@ -753,6 +895,7 @@ class AgentTranscript {
         reasoning: kind == 'reasoning' ? item.reasoning + text : null,
       ),
     );
+    assert(() { debugAgentTranscriptTextWrites++; return true; }());
   }
 
   void _assistantMessage(JsonMap event) {
@@ -783,7 +926,13 @@ class AgentTranscript {
     );
     final images = [for (final image in asListOrEmpty(event['images'])) ?AgentImage.fromJson(image)];
     if (images.isNotEmpty) _images[key] = images;
-    if (usage != null) _turnOf(event)?.span(seq: seq, time: _time(event), usage: usage, model: model ?? this.model);
+    if (usage != null) {
+      final turn = _turnOf(event);
+      if (turn != null) {
+        turn.span(seq: seq, time: _time(event), usage: usage, model: model ?? this.model);
+        _invalidateTurns();
+      }
+    }
   }
 
   // ── tools ─────────────────────────────────────────────────────────────────
@@ -824,8 +973,11 @@ class AgentTranscript {
     }
     _toolRow[callId] = key;
     final turn = _turns[asInt(event['turn']) ?? _openTurn];
-    turn?.hasContent = true;
-    turn?.tool(seq, _time(event), callId, normal.name, normal.encoded);
+    if (turn != null) {
+      turn.hasContent = true;
+      turn.tool(seq, _time(event), callId, normal.name, normal.encoded);
+      _invalidateTurns();
+    }
     final pending = _approvals.values.where((a) => a.callId == callId).firstOrNull;
     _put(
       key,
@@ -855,7 +1007,11 @@ class AgentTranscript {
   void _toolResult(JsonMap event) {
     final callId = asString(event['callId']);
     final failed = event['isError'] == true;
-    _turns[asInt(event['turn']) ?? _openTurn]?.toolEnd(callId, _time(event), failed);
+    final turn = _turns[asInt(event['turn']) ?? _openTurn];
+    if (turn != null) {
+      turn.toolEnd(callId, _time(event), failed);
+      _invalidateTurns();
+    }
     _setTool(callId, (tool) {
       final result = _resultOf(tool, event);
       final images = [for (final image in asListOrEmpty(event['images'])) ?AgentImage.fromJson(image)];
@@ -938,6 +1094,7 @@ class AgentTranscript {
       raw: {...request, 'arguments': tool?.arguments ?? normal.encoded},
     );
     _approvals[requestId] = approval;
+    _approvalsView = null;
     _setTool(callId, (tool) => _tool(tool, status: ToolStatus.awaitingApproval, approval: approval));
   }
 
@@ -964,6 +1121,7 @@ class AgentTranscript {
       ],
       raw: request,
     );
+    _questionsView = null;
     // A plan stays on record after its card is answered.
     final first = raw.firstOrNull;
     if (asMap(first?['intent'])?['kind'] == 'plan-review') {
@@ -1188,7 +1346,16 @@ class AgentTranscript {
   }
 
   static _Normal _normalize(String name, String argsJson, JsonMap? view) {
-    final args = asMapOrEmpty(tryDecodeJson(argsJson));
+    // Tool arguments stream in as partial JSON. Decoding every half-written
+    // fragment only to catch a FormatException is O(n^2) on large files; an
+    // object can only decode once its closing brace has arrived.
+    final Map<String, Object?> args;
+    if (argsJson.trimRight().endsWith('}')) {
+      assert(() { debugAgentTranscriptJsonDecodes++; return true; }());
+      args = asMapOrEmpty(tryDecodeJson(argsJson));
+    } else {
+      args = const <String, Object?>{};
+    }
     final title = asString(view?['title']);
     final display = asString(view?['displayKey']) ?? '';
     String? first(List<String> keys) => keys.map((k) => asString(args[k])).nonNulls.firstOrNull;
@@ -1312,6 +1479,26 @@ class AgentTranscript {
       ],
     };
   }
+}
+
+/// Immutable row snapshot with a few replaced slots over a reused base list.
+final class _AgentItemsView extends ListBase<ChatItem> {
+  _AgentItemsView(this._base, this._patches);
+
+  final List<ChatItem> _base;
+  final Map<int, ChatItem> _patches;
+
+  @override
+  int get length => _base.length;
+
+  @override
+  set length(int value) => throw UnsupportedError('read-only');
+
+  @override
+  ChatItem operator [](int index) => _patches[index] ?? _base[index];
+
+  @override
+  void operator []=(int index, ChatItem value) => throw UnsupportedError('read-only');
 }
 
 class _Normal {

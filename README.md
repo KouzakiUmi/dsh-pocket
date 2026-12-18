@@ -1,4 +1,6 @@
-# DSH Pocket
+# DSH Pocket · reference/flutter
+
+> 本分支保留 2.2.1 的 Flutter 架构，供对照与同步通用修复使用。这里只支持手动运行验证，不签名、不发布。正式开发与更新请看 [main](https://github.com/KouzakiUmi/dsh-pocket/tree/main)。[固定基线](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter-2.2.1) 保留切换前的版本。
 
 [English](README.en.md)
 
@@ -15,6 +17,8 @@ Pocket 正式构建默认进入工作界面。桌宠、伙伴小屋、酒馆和�
 蜂巢支持在同一台主机或已配对的多台设备上建群，选择「分工做」或「各想各的」。请按成员设置权限；群内发送的文字与附件可能交给其他设备上的模型处理。跨设备功能要求对端支持新版 Agent Host。外部 Agent 的自定义渠道与 DSH 的 Unified Router 插件分开设置，不自动导入插件密钥。
 
 在「管理 Agent」里选择 OpenCode、Gemini CLI 或 Qwen Code，点「在终端运行」后确认命令并按回车。安装完成后返回，应用会重新检测；也可点「重新检测」。点「登录」后，OpenCode 会在终端提供服务商选择；Gemini CLI 和 Qwen Code 按启动提示登录，已进入命令行对话时可输入 `/auth`。请勿把密钥发到聊天里。
+
+Codex 可直接在「管理 Agent」中安装。Pocket 会先通过 npm 安装，再检测命令是否可用。若 npm 安装成功但检测失败，会显式补装对应平台的原生包并重新检测。在 Pocket 终端通过 `npm install -g @openai/codex` 安装或升级后，也可以点「重新检测」接入。确认卸载时会移除本机默认全局目录中的 Codex 程序，保留登录凭据、配置与会话。
 
 应用包名为 `io.github.kouzakiumi.dsh_pocket`，与 DSH Go 分开安装，使用独立的数据目录。请保留原应用和数据，直到确认迁移完成。
 

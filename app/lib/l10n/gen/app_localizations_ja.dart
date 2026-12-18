@@ -7720,6 +7720,18 @@ class L10nJa extends L10n {
   }
 
   @override
+  String get agentCliConfigured => 'CLI 設定済み';
+
+  @override
+  String get agentStartLogin => 'ログイン開始';
+
+  @override
+  String get agentStartQwen => 'Qwen Subscription にログイン';
+
+  @override
+  String get agentLoginLinkHint => '新しい端末で案内に従ってください。認証リンクを開くかコピーできます。';
+
+  @override
   String get commonCancel => 'キャンセル';
 
   @override
@@ -25841,6 +25853,12 @@ class L10nJa extends L10n {
 
   @override
   String get rootStopSlow => '停止が完了していません: スーパーバイザーが終了を確認していません。再起動やロック解除は要求されていません。';
+
+  @override
+  String get rootCleanupRetry => '前の Root セッションを終了処理中です。20 秒後に一度だけ自動で再試行します。';
+
+  @override
+  String get rootCleanupBlocked => '前の Root セッションの終了を確認できません。ロックの削除やデータの初期化はせず、後で再試行してください。';
 
   @override
   String get rootRestartWaiting => '古いエンジンとスーパーバイザーの終了を待っています。クリーンアップの確認後に再起動します。';

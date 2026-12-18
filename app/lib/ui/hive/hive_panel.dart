@@ -243,6 +243,7 @@ class _HivePanelState extends ConsumerState<HivePanel> {
             name: cell.name,
             currentMode: effectiveMode,
             syntheticBypass: effectiveSynthetic,
+            localDsh: seat != null && hiveLocalDshSeat(room, seat),
             onApply: (next) => setHiveSeatMode(room, seatId, next),
           ),
         );
@@ -254,6 +255,7 @@ class _HivePanelState extends ConsumerState<HivePanel> {
             name: cell.name,
             currentMode: effectiveMode,
             syntheticBypass: effectiveSynthetic,
+            localDsh: device.host == HostRef.local && device.direct,
             onApply: (next) async {
               final channel = device.client!.openAgentChannel();
               try {
@@ -446,25 +448,25 @@ class _HivePanelState extends ConsumerState<HivePanel> {
           )
         else
           for (final cell in cells)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 5),
-            child: Row(
-              spacing: 10,
-              children: [
-                HiveMark.of(cell),
-                Text(cell.name, style: theme.textTheme.bodyMedium),
-                Expanded(
-                  child: Text(
-                    hiveCellState(l10n, cell),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.end,
-                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Row(
+                spacing: 10,
+                children: [
+                  HiveMark.of(cell),
+                  Text(cell.name, style: theme.textTheme.bodyMedium),
+                  Expanded(
+                    child: Text(
+                      hiveCellState(l10n, cell),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.end,
+                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
         if (widget.model.devices.length > 1) ...[
           const SizedBox(height: 8),
           const _Across(),

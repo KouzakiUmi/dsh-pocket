@@ -1,0 +1,6 @@
+{
+  "agentCliConfigured": "CLI настроен",
+  "agentStartLogin": "Начать вход",
+  "agentStartQwen": "Войти в Qwen Subscription",
+  "agentLoginLinkHint": "Следуйте инструкциям в новом терминале. Ссылку для входа можно открыть или скопировать."
+}

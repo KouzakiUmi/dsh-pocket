@@ -349,9 +349,7 @@ class _RoomPageState extends ConsumerState<RoomPage> with WidgetsBindingObserver
                             now: now,
                             mode: hiveSeatEffectiveMode(liveRoom, seat, cell),
                             syntheticBypass: hiveSeatSyntheticBypass(liveRoom, cell),
-                            onTap: cell.device < 0
-                                ? null
-                                : () => Navigator.of(context).pop((enter: cell, sayTo: null)),
+                            onTap: cell.device < 0 ? null : () => Navigator.of(context).pop((enter: cell, sayTo: null)),
                             onSayTo: liveRoom.source.watch == null
                                 ? null
                                 : () => Navigator.of(context).pop((enter: null, sayTo: seat.id)),
@@ -361,6 +359,7 @@ class _RoomPageState extends ConsumerState<RoomPage> with WidgetsBindingObserver
                                     showHiveSeatModeSheet(
                                       context,
                                       agentId: seat.agent,
+                                      localDsh: hiveLocalDshSeat(liveRoom, seat),
                                       name: cell.name,
                                       currentMode: hiveSeatEffectiveMode(liveRoom, seat, cell),
                                       syntheticBypass: hiveSeatSyntheticBypass(liveRoom, cell),
@@ -866,10 +865,7 @@ class _WordsState extends State<_Words> {
         children: [
           tag,
           const SizedBox(width: 6),
-          if (markCell != null) ...[
-            HiveMark.of(markCell, size: 18),
-            const SizedBox(width: 5),
-          ],
+          if (markCell != null) ...[HiveMark.of(markCell, size: 18), const SizedBox(width: 5)],
           Flexible(
             child: Text.rich(
               TextSpan(

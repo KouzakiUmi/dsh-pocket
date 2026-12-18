@@ -1,6 +1,8 @@
 {
   "rootStopWaiting": "正在停止当前引擎，等待看护确认退出。",
   "rootStopSlow": "停止尚未完成：还没有收到看护的退出确认。不会重启，也不会删除锁。",
+  "rootCleanupRetry": "旧 Root 会话仍在清理，20 秒后将自动重试一次。",
+  "rootCleanupBlocked": "尚未确认旧 Root 会话已退出。请稍后重试，不要删除锁或重置数据。",
   "rootRestartWaiting": "正在等待旧引擎和看护退出，确认清理后才会重启。",
   "rootRestartTimeout": "这次重启已超时，不会再自动启动。旧引擎仍在清理，请保留锁和数据。",
   "rootRestartReview": "看护未确认清理，未启动新引擎。请先查看停止日志，不要删除锁或重置数据。",

@@ -589,7 +589,7 @@ class _ProviderLoginPageState extends ConsumerState<_ProviderLoginPage> {
     );
     Widget actions(List<Widget> children) => Padding(
       padding: const EdgeInsets.only(top: 16),
-      child: Row(mainAxisAlignment: MainAxisAlignment.end, spacing: 8, children: children),
+      child: Wrap(alignment: WrapAlignment.end, spacing: 8, children: children),
     );
 
     switch (_step) {
@@ -673,6 +673,11 @@ class _ProviderLoginPageState extends ConsumerState<_ProviderLoginPage> {
               _field(context, prompt),
             ],
             actions([
+              if (url != null && Uri.tryParse(url)?.scheme == 'https')
+                TextButton(
+                  onPressed: () => unawaited(Clipboard.setData(ClipboardData(text: url))),
+                  child: Text(l10n.commonCopyLink),
+                ),
               if (url != null)
                 (code != null || prompt == null)
                     ? FilledButton(

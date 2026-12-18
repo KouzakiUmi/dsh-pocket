@@ -157,7 +157,16 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
           state = state.copyWith(relocation: const {});
         }
         _statusRevision++;
-        state = state.copyWith(status: status, loaded: true, clearProgress: status.phase != RuntimePhase.installing);
+        final retrying =
+            status.phase == RuntimePhase.starting &&
+            status.rootRestartStep == 'cleanupRetry' &&
+            state.status.rootRestartStep != 'cleanupRetry';
+        state = state.copyWith(
+          status: status,
+          loaded: true,
+          clearProgress: status.phase != RuntimePhase.installing,
+          notice: retrying ? RuntimeNotice((state.notice?.seq ?? 0) + 1, appL10n.rootCleanupRetry) : null,
+        );
       case RuntimeProgressEvent():
         state = state.copyWith(progress: event);
       case RuntimeLogsEvent(:final entries):
@@ -312,6 +321,73 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
 
 final localRuntimeProvider = NotifierProvider<LocalRuntimeController, LocalRuntimeState>(LocalRuntimeController.new);
 
+/// Completed blocks can be shared by every subsequent snapshot. The single
+/// writable tail is copied when publishing, so old readers never see a mutation.
+class _LogTail {
+  final _source = Object();
+  int _accepted = 0;
+  static const _block = 32;
+  final _blocks = ListQueue<List<String>>();
+  var _tail = <String>[];
+  int _offset = 0;
+  int _length = 0;
+
+  void add(String line, int limit) {
+    _accepted++;
+    _tail.add(line);
+    if (_tail.length == _block) {
+      _blocks.addLast(_tail);
+      _tail = [];
+    }
+    if (_length < limit) {
+      _length++;
+    } else if (++_offset == _block) {
+      _blocks.removeFirst();
+      _offset = 0;
+    }
+  }
+
+  List<String> snapshot() => PublishedLogLines._(
+    [..._blocks, if (_tail.isNotEmpty) List.of(_tail)],
+    _offset,
+    _length,
+    _source,
+    _accepted,
+  );
+}
+
+/// Immutable tail with an opaque stream identity. Counts accepted rows, not
+/// sequence numbers, because missing sequence ranges need not be contiguous.
+final class PublishedLogLines extends ListBase<String> {
+  PublishedLogLines._(this._blocks, this._offset, this.length, this._source, this._accepted);
+  final Object _source;
+  final int _accepted;
+
+  int overlapWith(PublishedLogLines previous) {
+    if (!identical(_source, previous._source) || _accepted < previous._accepted) return 0;
+    return (length - (_accepted - previous._accepted)).clamp(0, previous.length);
+  }
+
+  final List<List<String>> _blocks;
+  final int _offset;
+
+  @override
+  final int length;
+
+  @override
+  String operator [](int index) {
+    RangeError.checkValidIndex(index, this);
+    final at = _offset + index;
+    return _blocks[at ~/ _LogTail._block][at % _LogTail._block];
+  }
+
+  @override
+  set length(int value) => throw UnsupportedError('immutable log snapshot');
+
+  @override
+  void operator []=(int index, String value) => throw UnsupportedError('immutable log snapshot');
+}
+
 /// The last 1000 engine log lines. The native snapshot and the live batches share
 /// one sequence, so batches that arrive while the snapshot is read are neither lost
 /// nor shown twice.
@@ -322,7 +398,7 @@ class LocalRuntimeLogsController extends Notifier<List<String>> {
   List<String> build() {
     final r = ref;
     final bridge = r.read(runtimeBridgeProvider);
-    final lines = ListQueue<String>();
+    final lines = _LogTail();
     final pending = ListQueue<RuntimeLogEntry>();
     var loading = true;
     var throughSeq = 0;
@@ -331,8 +407,7 @@ class LocalRuntimeLogsController extends Notifier<List<String>> {
       var changed = false;
       for (final entry in entries) {
         if (entry.seq <= throughSeq) continue;
-        lines.addLast(entry.line);
-        if (lines.length > _maxLogs) lines.removeFirst();
+        lines.add(entry.line, _maxLogs);
         throughSeq = entry.seq;
         changed = true;
       }
@@ -347,7 +422,7 @@ class LocalRuntimeLogsController extends Notifier<List<String>> {
           pending.removeFirst();
         }
       } else if (append(event.entries)) {
-        state = List.unmodifiable(lines);
+        state = lines.snapshot();
       }
     }, onError: (_) {});
     r.onDispose(sub.cancel);
@@ -365,7 +440,7 @@ class LocalRuntimeLogsController extends Notifier<List<String>> {
       append(pending);
       pending.clear();
       loading = false;
-      state = List.unmodifiable(lines);
+      state = lines.snapshot();
     }
 
     unawaited(bootstrap());

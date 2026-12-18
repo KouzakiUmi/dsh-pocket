@@ -38,7 +38,7 @@ import { CustomAcpAgents, customAgentRow } from './custom-acp.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
 import { activeApiKey, agyApiKeyEnv, API_KEY_BACKENDS, listApiKeys, removeApiKey, saveApiKey, useApiKey } from './api-keys.js';
 import { attachCustomAcpEnv, attachPresetAcpChannel, channelHomeSlug, cleanChannelHome, resolveAcpChannelEnv, resolveQwenArgs } from './acp-env.js';
-import { detectOAuth, nativeProtocolOf } from './oauth-detect.js';
+import { detectCliConfig, detectOAuth, nativeProtocolOf } from './oauth-detect.js';
 import { Asks, permissionOf } from './asks.js';
 import { AgentError } from './errors.js';
 import { createHandoff } from './handoff.js';
@@ -399,10 +399,14 @@ export class AgentHub {
         // official account is signed in. Share the same probe as the detail.
         await this.#readAgyOauth(refresh).catch(() => {});
       }
-      const oauth = detectOAuth(backend.id, {
+      const oauthInfo = detectOAuth(backend.id, {
         dataDir: this.#dataDir(backend.id),
         cachedStatus: agy ? this.#agyOauthStatus : undefined,
-      }).status;
+      });
+      const oauth = oauthInfo.status;
+      const cliConfigured = oauth === 'ok' ||
+        ((backend.id === 'acp:qwen' || backend.id === 'acp:pi') &&
+          detectCliConfig(backend.id, { dataDir: this.#dataDir(backend.id) }));
       return {
         id: backend.id,
         label: backend.descriptor.label,
@@ -420,6 +424,7 @@ export class AgentHub {
         ...(apiKey ? { apiKey } : {}),
         activeChannel,
         oauth,
+        ...(cliConfigured ? { cliConfigured: true } : {}),
         // ACP detection may clear its catalog while another list uses the previous result.
         resumable: kindOf(backend.id) === 'acp' ? detection?.installed === true : backend.catalog !== undefined,
       };
@@ -439,7 +444,8 @@ export class AgentHub {
 
   #probe(backend, host) {
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
-    const detecting = backend.detect(host).catch(() => ({ installed: false }))
+    const detecting = backend.detect(host).then(detection => this.#acpDetection(backend.id, detection))
+      .catch(() => ({ installed: false }))
       .finally(() => this.#detecting.delete(detecting));
     this.#detecting.add(detecting);
     return withTimeout(
@@ -536,9 +542,32 @@ export class AgentHub {
   }
 
   #installedOnDisk(id) {
-    if (id === 'claude' || id === 'codex' || id === 'acp:agy' || id === 'acp:pi') return this.#login.installed(id);
+    if (id === 'claude' || id === 'codex' || id === 'acp:agy') return this.#login.installed(id);
+    if (id === 'acp:pi') {
+      const command = this.#specs.get(id)?.command;
+      if (command === 'pi-acp') return commandExistsOnPath('pi-acp') && commandExistsOnPath('pi');
+      return command ? commandExistsOnPath(command) : this.#login.installed(id);
+    }
     const command = this.#specs.get(id)?.command;
     return command ? commandExistsOnPath(command) : false;
+  }
+
+  /** Pi 1.10's ACP adapter needs both the pi CLI and pi-acp; Qwen 0.30 keeps qwen as the ACP binary. */
+  #acpDetection(id, detection) {
+    if (!detection || detection.installed !== true) return detection;
+    const spec = this.#specs.get(id);
+    if (id === 'acp:pi' && spec?.command === 'pi-acp' &&
+        !(commandExistsOnPath('pi-acp') && commandExistsOnPath('pi'))) {
+      return {
+        ...detection,
+        installed: false,
+        hint: spec.hint ?? 'Install Pi and its ACP adapter: npm i -g @earendil-works/pi-coding-agent pi-acp. Run `pi` to sign in.',
+      };
+    }
+    if (id === 'acp:qwen' && spec?.command === 'qwen' && !commandExistsOnPath('qwen')) {
+      return { ...detection, installed: false, hint: spec.hint ?? detection.hint };
+    }
+    return detection;
   }
 
   #targetView(id, backend, active, gatewayActive) {
@@ -547,6 +576,8 @@ export class AgentHub {
       dataDir: this.#dataDir(id),
       cachedStatus: id === 'acp:agy' ? this.#agyOauthStatus : undefined,
     });
+    const cliConfigured = oauth.status === 'ok' ||
+      ((id === 'acp:qwen' || id === 'acp:pi') && detectCliConfig(id, { dataDir: this.#dataDir(id) }));
     return {
       backend: id,
       label: backend.descriptor.label,
@@ -555,6 +586,7 @@ export class AgentHub {
       active,
       account: detection?.auth ?? 'unknown',
       oauth: oauth.status,
+      ...(cliConfigured ? { cliConfigured: true } : {}),
       ...(oauth.detail ? { oauthDetail: oauth.detail } : {}),
       nativeProtocol: nativeProtocolOf(id),
       gatewayActive,
@@ -1016,6 +1048,8 @@ export class AgentHub {
     try {
       live.unsubscribe = session.subscribe(batch => (buffered ? buffered.push(batch) : this.#receive(live, batch)));
       history = await session.history();
+      // A direct chat may reopen before persisted seats finish loading.
+      if (requestedKey === key && this.#peers) await this.#peers.rooms.ready;
       if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     } catch (error) {
       live.unsubscribe?.();
@@ -1034,6 +1068,8 @@ export class AgentHub {
     this.#tellState(live, { instanceId: live.instanceId, activeTurn: live.activeTurn, cost: live.cost.snapshot() });
     live.feed.onLeft = () => { live.lastActive = Date.now(); this.#notifySlot(); if (this.#idleMs === 0) this.#reap(); };
     this.#live.set(key, live);
+    // Room wakes already rebind via Peers. The direct resume path skips it.
+    if (requestedKey === key) this.#peers?.rooms.resumed(key);
     this.#closedLogs.delete(key);
     this.#mcpKeys.set(key, mcpKey);
     for (const batch of buffered) {

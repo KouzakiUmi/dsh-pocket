@@ -32,6 +32,17 @@ internal class RootRestartHandoff<T : Any>(private val now: () -> Long) {
     }
 }
 
+/** Only the cold-start/upgrade worker uses this grace period. A delay alone never proves release. */
+internal fun checkPreviousRootSession(
+    probe: () -> PersonalRootSession.Companion.MarkerState,
+    delayRetry: (Long) -> Unit,
+): PersonalRootSession.Companion.MarkerState {
+    val state = probe()
+    if (state != PersonalRootSession.Companion.MarkerState.PRESENT) return state
+    delayRetry(20_000L)
+    return probe()
+}
+
 /** A manual, read-only check after a refusal. Only an observed reservation that later
  * disappeared may return the UI to idle. Missing both times is not an exit acknowledgment. */
 internal class RootMarkerReview {

@@ -68,6 +68,7 @@ void main() {
   test('shows progress, timeout and refusal without claiming a lock was removed', () {
     RuntimeStatus status(String step) =>
         RuntimeStatus.fromMap({'phase': step == 'review' ? 'error' : 'stopping', 'rootRestartStep': step});
+    expect(engineDetail(status('cleanupRetry')), appL10n.rootCleanupRetry);
     expect(engineDetail(status('waiting')), appL10n.rootRestartWaiting);
     expect(engineDetail(status('timeout')), appL10n.rootRestartTimeout);
     expect(engineDetail(status('review')), appL10n.rootRestartReview);
