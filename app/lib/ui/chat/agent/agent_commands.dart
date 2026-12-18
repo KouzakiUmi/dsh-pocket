@@ -77,7 +77,7 @@ List<SlashCommand> agentSlashCommands(L10n l10n, AgentChatView view, {required S
     if (caps.canSwitchModel ||
         caps.efforts.isNotEmpty ||
         view.saved != null ||
-        (view.started && view.backendId == 'acp:agy'))
+        (view.started && view.backendId.startsWith('acp:')))
       'model',
     if (caps.modes.isNotEmpty) mode,
     if (caps.context || caps.compact || transcript.contextMax != null || transcript.rateLimits.isNotEmpty) 'context',

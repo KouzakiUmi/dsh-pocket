@@ -102,6 +102,38 @@ void main() {
     expect(renders.last.containsKey('models'), isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  testWidgets('a busy native model list lets the enclosing sheet handle drags', (tester) async {
+    final renders = <Map>[];
+    mockPicker(tester, renders);
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(
+          body: SingleChildScrollView(
+            controller: controller,
+            child: Column(
+              children: [
+                SessionModelPicker(
+                  models: [for (var i = 0; i < 12; i++) AgentOption(id: 'test/$i', label: 'Model $i')],
+                  current: 'test/0',
+                  onPick: null,
+                ),
+                const SizedBox(height: 900),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await pumpFrames(tester);
+    expect(renders.last['enabled'], isFalse);
+    await tester.dragFrom(tester.getCenter(find.byType(AndroidView)), const Offset(0, -140));
+    await tester.pump();
+    expect(controller.offset, greaterThan(0));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('overlapping renders resend the catalog and a failed delta keeps the filtered fallback', (tester) async {
     final renders = <Map>[];
     final pending = Completer<void>();

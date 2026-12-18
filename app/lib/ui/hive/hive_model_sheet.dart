@@ -148,7 +148,17 @@ class _MemberModelsState extends State<_MemberModels> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            SheetTitleBar(l10n.viewModelSelect),
+            SheetTitleBar(
+              l10n.viewModelSelect,
+              actions: [
+                if (_busy)
+                  SheetIconButton(
+                    icon: Icons.close,
+                    tooltip: l10n.commonClose,
+                    onPressed: () => Navigator.of(context).maybePop(),
+                  ),
+              ],
+            ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: SheetTitleBar.inset),
               child: Column(

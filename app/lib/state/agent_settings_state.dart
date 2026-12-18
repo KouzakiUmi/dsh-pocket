@@ -253,9 +253,9 @@ class AgentHostDefaultsController extends Notifier<AgentChatDefaults> {
       effort: d.effort,
       loaded: true,
       learned: true,
-      // AGY sometimes sends an incomplete snapshot before its first
-      // config_option_update. Only the defaults cache may retain old choices.
-      models: _arg.backend == 'acp:agy' && caps.models.isEmpty ? d.models : caps.models,
+      // ACP can announce the catalog after session creation. Keep the
+      // last offered choices in settings only until that update arrives.
+      models: _arg.backend.startsWith('acp:') && caps.models.isEmpty ? d.models : caps.models,
       modes: _arg.backend == 'acp:agy' && caps.modes.isEmpty ? d.modes : caps.modes,
       efforts: _arg.backend == 'acp:agy' && caps.models.isEmpty && caps.efforts.isEmpty ? d.efforts : caps.efforts,
       images: _arg.backend == 'acp:agy' && caps.models.isEmpty && !caps.images ? d.images : caps.images,
@@ -279,9 +279,15 @@ class AgentHostDefaultsController extends Notifier<AgentChatDefaults> {
     ),
   );
 
-  /// Read, change and write against storage, not [state], which may not have
-  /// loaded yet.
-  Future<void> _update(AgentChatDefaults Function(AgentChatDefaults) change) async {
+  // A live session can publish its catalog while a pick is being saved.
+  // Serialize the entire read/modify/write per (host, agent), so learning
+  // commands or capabilities never writes a stale model back over a pick.
+  Future<void> _writes = Future.value();
+
+  Future<void> _update(AgentChatDefaults Function(AgentChatDefaults) change) =>
+      _writes = _writes.then((_) => _save(change));
+
+  Future<void> _save(AgentChatDefaults Function(AgentChatDefaults) change) async {
     final next = change(await readAgentChatDefaults(_arg.host, _arg.backend));
     try {
       await (await SharedPreferences.getInstance()).setString(

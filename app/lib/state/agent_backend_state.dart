@@ -967,6 +967,25 @@ class AgentChatController extends Notifier<AgentChatView> {
     _adopt(attachment);
     bool differs(List<AgentOption> options, String? current, String? pick) =>
         pick != null && pick != current && options.any((option) => option.id == pick);
+    void checkSession() {
+      if (!ref.mounted ||
+          generation != _generation ||
+          !identical(channel, _channel) ||
+          state.session?.key != attachment.session.key) {
+        throw const _Superseded();
+      }
+    }
+
+    // Some ACP agents announce their model catalog just after session/new.
+    // Re-read once before deciding whether the saved model is still offered.
+    final wanted = defaults.model;
+    if (_backend.startsWith('acp:') &&
+        wanted != null &&
+        wanted != state.model &&
+        !state.capabilities.models.any((option) => option.id == wanted)) {
+      await refreshSessionModels();
+      checkSession();
+    }
     final caps = state.capabilities;
     final needMode =
         defaults.mode != null &&
@@ -975,13 +994,17 @@ class AgentChatController extends Notifier<AgentChatView> {
     // Together: the first message waits for the slowest of them, not their sum.
     await Future.wait([
       () async {
-        if (differs(caps.models, caps.model, defaults.model)) await setModel(defaults.model!);
+        if (differs(caps.models, caps.model, wanted)) {
+          await setModel(wanted!);
+          checkSession();
+        }
         // After the model: its thinking levels are the ones that count.
         final now = state.capabilities;
         if (differs(now.efforts, now.effort, defaults.effort)) await setEffort(defaults.effort);
       }(),
       if (needMode) setMode(defaults.mode!),
     ]);
+    checkSession();
   }
 
   void _retry(Duration delay) {

@@ -272,7 +272,17 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            SheetTitleBar(l10n.viewModelSelect),
+            SheetTitleBar(
+              l10n.viewModelSelect,
+              actions: [
+                if (_busy)
+                  SheetIconButton(
+                    icon: Icons.close,
+                    tooltip: l10n.commonClose,
+                    onPressed: () => Navigator.of(context).maybePop(),
+                  ),
+              ],
+            ),
             // What the models below come from; a tap switches it.
             if (routes)
               Padding(
@@ -290,7 +300,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
               ),
             // Nothing to pick from: no session of this agent seen yet, or one
             // that offers no choice.
-            if (saved || (view.started && (view.backendId == 'acp:agy' || caps.models.isEmpty)))
+            if (saved || (view.started && (view.backendId.startsWith('acp:') || caps.models.isEmpty)))
               TextButton(
                 key: const ValueKey('agent-session-model-refresh'),
                 onPressed: _busy || view.opening || !view.connected ? null : _refresh,

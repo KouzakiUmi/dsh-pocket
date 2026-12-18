@@ -121,5 +121,15 @@ void main() {
     expect(current(), 'Second');
     expect(find.text(appL10n.stateChatModelSwitchFailed), findsOneWidget);
     expect(find.text(appL10n.sessionModelMismatch), findsNothing);
+
+    // A missing reply must not trap the user inside a modal route.
+    server.handlers['model'] = (_, _) {};
+    await tester.tap(find.byKey(const ValueKey('seat-model-a')));
+    await tester.pump();
+    await tester.tap(find.byTooltip(appL10n.commonClose));
+    await pumpFrames(tester);
+    expect(find.byKey(const ValueKey('seat-current-model')), findsNothing);
+    await tester.pump(const Duration(seconds: 13));
+    expect(server.requests.any((r) => r['op'] == 'close'), isFalse);
   });
 }

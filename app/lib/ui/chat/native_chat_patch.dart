@@ -20,8 +20,9 @@ Map<String, Object>? _slide(NativeChatRows previous, NativeChatRows next) {
   if (last == 0 ||
       before['author'] != after['author'] ||
       before['mine'] != after['mine'] ||
-      before['text'] == after['text'])
+      before['text'] == after['text']) {
     return null;
+  }
   return {'dropAndReplace': drop, 'rows': next.sublist(last)};
 }
 

@@ -137,12 +137,17 @@ class _NativeModelListState extends State<NativeModelList> {
   @override
   Widget build(BuildContext context) => SizedBox(
     height: 68.0 * widget.visible.length.clamp(1, 5),
-    child: AndroidView(
-      viewType: _name,
-      onPlatformViewCreated: _created,
-      gestureRecognizers: widget.visible.length > 5
-          ? const {Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new)}
-          : const {},
+    // A disabled Android list must not win the gesture arena while the
+    // sheet is waiting for a model switch. Let Flutter scroll or dismiss it.
+    child: IgnorePointer(
+      ignoring: widget.onPick == null,
+      child: AndroidView(
+        viewType: _name,
+        onPlatformViewCreated: _created,
+        gestureRecognizers: widget.visible.length > 5
+            ? const {Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new)}
+            : const {},
+      ),
     ),
   );
 }
