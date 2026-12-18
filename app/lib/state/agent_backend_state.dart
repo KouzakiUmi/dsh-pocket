@@ -1444,7 +1444,7 @@ class AgentChatController extends Notifier<AgentChatView> {
   }
 
   Future<void> setModel(String model) async {
-    if (state.backendId == 'acp:agy') {
+    if (state.backendId.startsWith('acp:')) {
       await refreshSessionModels(switchTo: model);
       return;
     }
