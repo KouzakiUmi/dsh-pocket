@@ -1,5 +1,7 @@
 # DSH Pocket 原生重构交接 · 2026-12-19
 
+> 本文保留 2.3.1 发布前各轮开发现场。下文的分支位置、构建状态和合入步骤均为当时记录。后续开发请从最新主线创建独立工作树，发行说明见根目录 [RELEASE_NOTES.md](../../RELEASE_NOTES.md)。
+
 ## 模型面板迁移 · 12 月 19 日第三轮
 
 **最新检查点为 `checkpoint/native-7e92cae`**，对应 `7e92cae504951584e3865592000f4f4d5c0e08ef`。[本轮 GitHub Actions](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50388606606) 在记录时仍在执行。接手请从此检查点继续，旧轮次的命令和状态仅供追溯。远端功能分支 `ci/pocket-session-model` 在记录时是 `19f3fb2`，主线未动，未发布。
