@@ -10,49 +10,18 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../chat/support/harness.dart';
-
-MethodChannel Function() mockSessionModelPicker(
-  WidgetTester tester,
-  List<Map> renders, {
-  Future<void> Function()? onRender,
-}) {
-  late MethodChannel channel;
-  var nextViewId = 7;
-  SessionModelPicker.debugUseNative = true;
-  final bus = tester.binding.defaultBinaryMessenger;
-  bus.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
-    if (call.method == 'resize') return call.arguments;
-    if (call.method != 'create') return null;
-    final args = call.arguments as Map;
-    expect(args['viewType'], 'dsh/native/session_models');
-    final created = channel = MethodChannel("dsh/native/session_models/${args['id']}");
-    addTearDown(() => bus.setMockMethodCallHandler(created, null));
-    bus.setMockMethodCallHandler(channel, (call) async {
-      expect(call.method, 'render');
-      renders.add(call.arguments as Map);
-      await onRender?.call();
-      return null;
-    });
-    return nextViewId++;
-  });
-  addTearDown(() {
-    bus.setMockMethodCallHandler(SystemChannels.platform_views, null);
-  });
-  return () => channel;
-}
+import 'mock_session_model_picker.dart';
 
 void main() {
   setUpAll(loadTestFonts);
   tearDown(() => SessionModelPicker.debugUseNative = null);
   const choices = [AgentOption(id: 'a', label: 'Alpha'), AgentOption(id: 'b', label: 'Beta')];
-  MethodChannel Function() mockPicker(WidgetTester tester, List<Map> renders, {Future<void> Function()? onRender}) =>
-      mockSessionModelPicker(tester, renders, onRender: onRender);
 
   testWidgets('native picker ignores stale, disabled, unchanged and unlisted picks', (tester) async {
     final bus = tester.binding.defaultBinaryMessenger;
     final picks = <String>[];
     final renders = <Map>[];
-    final getChannel = mockPicker(tester, renders);
+    final getChannel = mockSessionModelPicker(tester, renders);
     Future<void> show(bool enabled, {List<AgentOption> models = choices}) async {
       await tester.pumpWidget(
         testApp(
@@ -114,7 +83,7 @@ void main() {
   });
   testWidgets('a busy native model list lets the enclosing sheet handle drags', (tester) async {
     final renders = <Map>[];
-    mockPicker(tester, renders);
+    mockSessionModelPicker(tester, renders);
     final controller = ScrollController();
     addTearDown(controller.dispose);
     await tester.pumpWidget(
@@ -147,7 +116,7 @@ void main() {
   testWidgets('a busy native catalog keeps its close button reachable above the search keyboard', (tester) async {
     usePhoneView(tester);
     final renders = <Map>[];
-    mockPicker(tester, renders);
+    mockSessionModelPicker(tester, renders);
     await tester.pumpWidget(
       testApp(
         Scaffold(
@@ -194,7 +163,7 @@ void main() {
   testWidgets('overlapping renders resend the catalog and a failed delta keeps the filtered fallback', (tester) async {
     final renders = <Map>[];
     final pending = Completer<void>();
-    mockPicker(
+    mockSessionModelPicker(
       tester,
       renders,
       onRender: () async {

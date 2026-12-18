@@ -18,7 +18,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../chat/support/harness.dart';
 import 'fake_agent_server.dart';
-import 'session_model_picker_test.dart' show mockSessionModelPicker;
+import 'mock_session_model_picker.dart';
 
 const _backendId = 'acp:opencode';
 const _models = [
@@ -71,6 +71,55 @@ Map<String, Object?> _attachment(
   'capabilities': _caps(current, models: models),
   'events': const <Object?>[],
 };
+
+({Completer<void> modelSent, Completer<void> modelReply, Completer<void> capsSent, Completer<void> capsReply})
+_holdModelThenCapabilities(
+  FakeAgentServer server, {
+  required String initialModel,
+  required String heldModel,
+  List<AgentOption> models = _models,
+}) {
+  var current = initialModel;
+  final modelSent = Completer<void>();
+  final modelReply = Completer<void>();
+  final capsSent = Completer<void>();
+  final capsReply = Completer<void>();
+
+  server.handlers['model'] = (req, s) {
+    if (req['model'] == heldModel && !modelSent.isCompleted) {
+      modelSent.complete();
+      unawaited(
+        modelReply.future.then((_) {
+          current = heldModel;
+          s.push({
+            'id': req['id'],
+            'ok': true,
+            'result': {'kind': 'switched'},
+          });
+        }),
+      );
+      return;
+    }
+    current = req['model']! as String;
+    s.push({
+      'id': req['id'],
+      'ok': true,
+      'result': {'kind': 'switched'},
+    });
+  };
+  server.handlers['capabilities'] = (req, s) {
+    if (current == heldModel && !capsSent.isCompleted) {
+      capsSent.complete();
+      unawaited(
+        capsReply.future.then((_) => s.push({'id': req['id'], 'ok': true, 'result': _caps(current, models: models)})),
+      );
+      return;
+    }
+    s.push({'id': req['id'], 'ok': true, 'result': _caps(current, models: models)});
+  };
+
+  return (modelSent: modelSent, modelReply: modelReply, capsSent: capsSent, capsReply: capsReply);
+}
 
 Future<void> _openSheet(WidgetTester tester) async {
   await tester.tap(find.byKey(const ValueKey('open-agent-model-sheet')));
@@ -163,43 +212,11 @@ void main() {
 
   testWidgets('reopening single-chat model sheet keeps busy state across switch and readback phases', (tester) async {
     final (:server, :container) = await mountHarness(tester, 'pc-reopen-busy', 's1');
-
-    var current = 'm1';
-    final modelSent = Completer<void>();
-    final modelReply = Completer<void>();
-    final capsSent = Completer<void>();
-    final capsReply = Completer<void>();
-
-    server.handlers['model'] = (req, s) {
-      if (req['model'] == 'm2' && !modelSent.isCompleted) {
-        modelSent.complete();
-        unawaited(
-          modelReply.future.then((_) {
-            current = 'm2';
-            s.push({
-              'id': req['id'],
-              'ok': true,
-              'result': {'kind': 'switched'},
-            });
-          }),
-        );
-        return;
-      }
-      current = req['model']! as String;
-      s.push({
-        'id': req['id'],
-        'ok': true,
-        'result': {'kind': 'switched'},
-      });
-    };
-    server.handlers['capabilities'] = (req, s) {
-      if (current == 'm2' && !capsSent.isCompleted) {
-        capsSent.complete();
-        unawaited(capsReply.future.then((_) => s.push({'id': req['id'], 'ok': true, 'result': _caps(current)})));
-        return;
-      }
-      s.push({'id': req['id'], 'ok': true, 'result': _caps(current)});
-    };
+    final (:modelSent, :modelReply, :capsSent, :capsReply) = _holdModelThenCapabilities(
+      server,
+      initialModel: 'm1',
+      heldModel: 'm2',
+    );
 
     int countOp(String op) => server.requests.where((r) => r['op'] == op).length;
 
@@ -403,47 +420,12 @@ void main() {
       initialModel: 'pi/model-0',
       useNative: true,
     );
-
-    var current = 'pi/model-0';
-    final modelSent = Completer<void>();
-    final modelReply = Completer<void>();
-    final capsSent = Completer<void>();
-    final capsReply = Completer<void>();
-
-    server.handlers['model'] = (req, s) {
-      if (req['model'] == 'pi/model-11' && !modelSent.isCompleted) {
-        modelSent.complete();
-        unawaited(
-          modelReply.future.then((_) {
-            current = 'pi/model-11';
-            s.push({
-              'id': req['id'],
-              'ok': true,
-              'result': {'kind': 'switched'},
-            });
-          }),
-        );
-        return;
-      }
-      current = req['model']! as String;
-      s.push({
-        'id': req['id'],
-        'ok': true,
-        'result': {'kind': 'switched'},
-      });
-    };
-    server.handlers['capabilities'] = (req, s) {
-      if (current == 'pi/model-11' && !capsSent.isCompleted) {
-        capsSent.complete();
-        unawaited(
-          capsReply.future.then(
-            (_) => s.push({'id': req['id'], 'ok': true, 'result': _caps(current, models: catalog)}),
-          ),
-        );
-        return;
-      }
-      s.push({'id': req['id'], 'ok': true, 'result': _caps(current, models: catalog)});
-    };
+    final (:modelSent, :modelReply, :capsSent, :capsReply) = _holdModelThenCapabilities(
+      server,
+      initialModel: 'pi/model-0',
+      heldModel: 'pi/model-11',
+      models: catalog,
+    );
 
     int countOp(String op) => server.requests.where((r) => r['op'] == op).length;
 
