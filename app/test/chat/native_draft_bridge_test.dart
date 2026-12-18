@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:dsh_app/state/native_draft_replay.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -27,9 +26,7 @@ Map<String, Object> _run(String text, {int index = 0, int count = 64, String typ
 
 class _DraftBridge {
   _DraftBridge(this._process)
-    : _lines = StreamIterator<String>(
-        _process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
-      );
+    : _lines = StreamIterator<String>(_process.stdout.transform(utf8.decoder).transform(const LineSplitter()));
 
   final Process _process;
   final StreamIterator<String> _lines;
@@ -63,6 +60,13 @@ class _DraftBridge {
     return envelope;
   }
 
+  Future<Object?> project(Map<String, dynamic> frame) async {
+    _process.stdin.writeln(jsonEncode(frame));
+    await _process.stdin.flush();
+    expect(await _lines.moveNext(), isTrue);
+    return jsonDecode(_lines.current);
+  }
+
   Future<void> detach() async {
     _process.stdin.writeln('detach');
     await _process.stdin.flush();
@@ -72,7 +76,8 @@ class _DraftBridge {
 
   Future<void> close() async {
     await _process.stdin.close();
-    await _process.exitCode;
+    await _lines.cancel();
+    expect(await _process.exitCode, 0);
   }
 }
 
@@ -91,6 +96,40 @@ void main() {
     tearDown(() async {
       bus.setMockMessageHandler(_channelName, null);
       await bridge.close();
+    });
+
+    test('Kotlin and Dart agree at every frame of the resync fixture', () async {
+      final transcript = ChatTranscript();
+      final fixture = File('../packages/dsh_client/test/fixtures/follow_approval_with_resync.jsonl');
+      var number = 0;
+      for (final line in fixture.readAsLinesSync().where((line) => line.trim().isNotEmpty)) {
+        number++;
+        final frame = jsonDecode(line) as Map<String, dynamic>;
+        final nativeRows = await bridge.project(frame);
+        final attempt = frame['assistantStream']?['activeAttempt'];
+        if (attempt != null) {
+          final reduced = await NativeDraftReplay.prepare(attempt['stream'] as List);
+          expect(reduced, isNotNull, reason: 'snapshot at frame $number');
+          attempt['stream'] = reduced;
+        }
+        transcript.apply(parseFollowFrame('s', frame, isResync: attempt != null));
+        final rows = [
+          for (final item in transcript.items)
+            [
+              item.key,
+              if (item is AssistantChatItem) ...[item.text, item.reasoning, item.streaming, item.interrupted],
+              if (item is ToolChatItem) ...[
+                item.status.name.toLowerCase(),
+                item.approvalOutcome?.name.toLowerCase() ?? '',
+                item.resultText,
+              ],
+            ],
+        ];
+        expect(nativeRows, rows, reason: 'frame $number');
+      }
+      expect(number, 130);
+      expect(bridge.calls, 1);
+      expect(transcript.running, isFalse);
     });
 
     test('normal text and reasoning runs merge through the JVM', () async {
@@ -115,17 +154,10 @@ void main() {
     });
 
     test('a split surrogate pair in the native result falls back as a unit', () async {
-      bridge.transform = (result) {
-        final row = (result as List).single as Map;
-        final text = row['text'] as String;
-        // A lossy merge that split the first emoji's surrogate pair collapses it
-        // to replacement characters, so the merged UTF-16 no longer matches the
-        // original fragments exactly and the whole batch must fall back.
-        return [
-          {...row, 'text': '\uFFFD\uFFFD' + text.substring(2)},
-        ];
-      };
-      expect(await NativeDraftReplay.prepare([_run('🌱')]), isNull);
+      // The standard codec encodes each fragment separately. Send the two
+      // halves separately and let the codec itself expose any data loss.
+      final split = _run('x')..['texts'] = ['\ud83c', '\udf31', ...List.filled(62, 'x')];
+      expect(await NativeDraftReplay.prepare([_run('ok'), split]), isNull);
       expect(bridge.calls, 1);
     });
 
@@ -149,7 +181,12 @@ void main() {
       final blocks = await NativeDraftReplay.prepare(List.filled(128, _run('x')));
       expect(blocks, isNotNull);
       expect(blocks!.length, 128);
-      expect(bridge.calls, 2);
+      final sparse = List<Object?>.filled(4096, null)..last = _run('x' * 4000, index: 42);
+      final atLimit = await NativeDraftReplay.prepare(sparse);
+      expect(atLimit, isNotNull);
+      expect((atLimit!.last as Map)['chunk']['index'], 42);
+      expect((atLimit.last as Map)['chunk']['text'].length, 256000);
+      expect(bridge.calls, 3);
     });
 
     test('detaching the plugin makes later reductions fall back', () async {

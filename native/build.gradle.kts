@@ -23,3 +23,22 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }
+
+// The optional bridge test compiles the real host plugin against the installed
+// Flutter SDK. Standalone Android builds do not need Flutter.
+providers.gradleProperty("draftFlutterJar").orNull?.let { jar ->
+    require(file(jar).isFile) { "Flutter embedding not found at $jar" }
+    android.sourceSets.getByName("test").java.srcDir("../tooling/draft-replay")
+    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+        if (name == "compileDebugUnitTestKotlin") {
+            source(fileTree("../app/android/app/src/main/kotlin") { include("**/NativeDraftPlugin.kt") })
+        }
+    }
+    dependencies { testImplementation(files(jar)) }
+    tasks.register("draftBridgeClasspath") {
+        val classes = tasks.named<Test>("testDebugUnitTest").get().classpath
+        dependsOn(classes)
+        val output = layout.buildDirectory.file("draft-bridge.classpath")
+        doLast { output.get().asFile.writeText(classes.asPath) }
+    }
+}

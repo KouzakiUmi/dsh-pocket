@@ -1,154 +1,90 @@
 import io.flutter.embedding.engine.plugins.FlutterPlugin;
 import io.flutter.plugin.common.BinaryMessenger;
+import io.github.kouzakiumi.dsh_pocket.nativeclient.*;
 import io.github.kouzakiumi.dsh_pocket.nativeui.NativeDraftPlugin;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.io.BufferedReader;
-import java.io.BufferedWriter;
 import java.io.InputStreamReader;
-import java.io.OutputStreamWriter;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayDeque;
 import java.util.Base64;
+import java.util.Locale;
 
-/**
- * Test bridge for NativeDraftPlugin. Each stdin line is a base64
- * StandardMethodCodec binary message; each stdout line is a base64 reply,
- * "detached" after detach, or "missing" when no reply is available.
- */
-public final class DraftBridge {
-    private static final String CHANNEL = "dsh/native/draft_replay";
+/** Stand-in for the engine. stdin serializes calls, the plugin and codecs are real. */
+public final class DraftBridge implements BinaryMessenger {
+    private final TaskQueue background = new TaskQueue() {};
+    private BinaryMessageHandler handler;
+    private final ChatTranscript transcript = new ChatTranscript();
 
-    private static final class SerialQueue implements BinaryMessenger.TaskQueue {
-        private final ArrayDeque<Runnable> tasks = new ArrayDeque<>();
-        private boolean draining;
+    @Override public TaskQueue makeBackgroundTaskQueue() { return background; }
+    @Override public void send(String channel, ByteBuffer data) { throw new AssertionError(); }
+    @Override public void send(String channel, ByteBuffer data, BinaryReply callback) { throw new AssertionError(); }
+    @Override public void setMessageHandler(String channel, BinaryMessageHandler handler) {
+        setMessageHandler(channel, handler, null);
+    }
+    @Override public void setMessageHandler(String channel, BinaryMessageHandler handler, TaskQueue queue) {
+        if (!"dsh/native/draft_replay".equals(channel) || (handler != null && queue != background)) {
+            throw new AssertionError("Unexpected channel or queue");
+        }
+        this.handler = handler;
+    }
 
-        void enqueue(Runnable task) {
-            tasks.add(task);
-            if (draining) return;
-            draining = true;
-            try {
-                Runnable next;
-                while ((next = tasks.poll()) != null) next.run();
-            } finally {
-                draining = false;
+    private String reduce(String line) {
+        if (handler == null) return "missing";
+        var response = new String[1];
+        handler.onMessage(ByteBuffer.wrap(Base64.getDecoder().decode(line)), buffer -> {
+            if (response[0] != null) throw new AssertionError("Duplicate plugin response");
+            if (buffer != null) {
+                byte[] bytes = new byte[buffer.position()];
+                buffer.flip();
+                buffer.get(bytes);
+                response[0] = Base64.getEncoder().encodeToString(bytes);
+            } else response[0] = "missing";
+        });
+        if (response[0] == null) throw new AssertionError("No plugin response");
+        return response[0];
+    }
+
+    // Replay repository fixtures through the Kotlin transcript independently
+    // of the Dart snapshot reducer. No user session or network is involved.
+    private String project(String line) throws org.json.JSONException {
+        var frame = new JSONObject(line);
+        var stream = frame.optJSONObject("assistantStream");
+        boolean resync = stream != null && stream.optJSONObject("activeAttempt") != null;
+        transcript.apply(DshEventsKt.parseFollowFrame("s", frame, resync));
+        var rows = new JSONArray();
+        for (ChatItem item : transcript.getItems()) {
+            var row = new JSONArray().put(item.getKey());
+            if (item instanceof AssistantChatItem a) {
+                row.put(a.getText()).put(a.getReasoning()).put(a.getStreaming()).put(a.getInterrupted());
+            } else if (item instanceof ToolChatItem tool) {
+                row.put(tag(tool.getStatus())).put(tag(tool.getApprovalOutcome())).put(tool.getResultText());
             }
+            rows.put(row);
         }
+        return rows.toString();
     }
 
-    private static final class BridgeMessenger implements BinaryMessenger {
-        private final SerialQueue background = new SerialQueue();
-        private BinaryMessageHandler handler;
-
-        @Override
-        public TaskQueue makeBackgroundTaskQueue() {
-            return background;
-        }
-
-        @Override
-        public TaskQueue makeBackgroundTaskQueue(TaskQueueOptions options) {
-            return background;
-        }
-
-        @Override
-        public void send(String channel, ByteBuffer message) {
-            send(channel, message, null);
-        }
-
-        @Override
-        public void send(String channel, ByteBuffer message, BinaryReply callback) {
-            if (callback != null) callback.reply(null);
-        }
-
-        @Override
-        public void setMessageHandler(String channel, BinaryMessageHandler handler) {
-            setMessageHandler(channel, handler, null);
-        }
-
-        @Override
-        public void setMessageHandler(String channel, BinaryMessageHandler handler, TaskQueue taskQueue) {
-            if (CHANNEL.equals(channel)) {
-                this.handler = handler;
-            } else {
-                this.handler = null;
-            }
-        }
-
-        void dispatch(ByteBuffer message, ReplyWaiter waiter) {
-            Runnable task = () -> {
-                BinaryMessageHandler current = handler;
-                if (current == null) return;
-                try {
-                    current.onMessage(message, waiter::complete);
-                } catch (RuntimeException ignored) {
-                    waiter.complete(null);
-                }
-            };
-            background.enqueue(task);
-        }
-    }
-
-    private static final class ReplyWaiter {
-        private ByteBuffer reply;
-        private boolean replied;
-
-        void complete(ByteBuffer buffer) {
-            if (replied) return;
-            replied = true;
-            reply = buffer;
-        }
-
-        byte[] bytes() {
-            if (reply == null) return null;
-            ByteBuffer copy = reply.duplicate();
-            copy.flip();
-            byte[] bytes = new byte[copy.remaining()];
-            copy.get(bytes);
-            return bytes;
-        }
-    }
-
-    private static void writeLine(BufferedWriter writer, String line) throws Exception {
-        writer.write(line);
-        writer.newLine();
-        writer.flush();
+    private static String tag(Enum<?> value) {
+        return value == null ? "" : value.name().toLowerCase(Locale.ROOT).replace("_", "");
     }
 
     public static void main(String[] args) throws Exception {
-        BridgeMessenger messenger = new BridgeMessenger();
-        NativeDraftPlugin plugin = new NativeDraftPlugin();
-        FlutterPlugin.FlutterPluginBinding binding =
-                new FlutterPlugin.FlutterPluginBinding(null, null, messenger, null, null, null, null);
+        var bridge = new DraftBridge();
+        var plugin = new NativeDraftPlugin();
+        var binding = new FlutterPlugin.FlutterPluginBinding(null, null, bridge, null, null, null, null);
         plugin.onAttachedToEngine(binding);
-
-        BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
-        BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(System.out, StandardCharsets.UTF_8));
-        String line;
-        while ((line = reader.readLine()) != null) {
-            String trimmed = line.trim();
-            if (trimmed.isEmpty()) continue;
-            if (trimmed.equals("detach")) {
-                try {
-                    plugin.onDetachedFromEngine(binding);
-                } finally {
-                    writeLine(writer, "detached");
-                }
-                continue;
-            }
-            final byte[] message;
-            try {
-                message = Base64.getDecoder().decode(trimmed);
-            } catch (IllegalArgumentException ignored) {
-                writeLine(writer, "missing");
-                continue;
-            }
-            ReplyWaiter waiter = new ReplyWaiter();
-            messenger.dispatch(ByteBuffer.wrap(message), waiter);
-            byte[] reply = waiter.bytes();
-            if (reply == null) {
-                writeLine(writer, "missing");
+        var reader = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+        for (String line; (line = reader.readLine()) != null;) {
+            if (line.equals("detach")) {
+                plugin.onDetachedFromEngine(binding);
+                System.out.println("detached");
+            } else if (line.startsWith("{")) {
+                System.out.println(bridge.project(line));
             } else {
-                writeLine(writer, Base64.getEncoder().encodeToString(reply));
+                System.out.println(bridge.reduce(line));
             }
         }
     }
