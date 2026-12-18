@@ -43,7 +43,7 @@ jobs:
       - name: Test standalone Kotlin module
         working-directory: native
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          bash ../tooling/prepare-android-sdk.sh
           sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|' gradle/wrapper/gradle-wrapper.properties
           # Retry the distribution download independently. Never mask test failures.
           ./gradlew --version || (sleep 5 && ./gradlew --version) || (sleep 15 && ./gradlew --version)
@@ -59,7 +59,6 @@ jobs:
       - name: Exercise chat, room and settings screens
         working-directory: app
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;28.2.13676358'
           python3 -I ../guardian/build.py --ndk "$ANDROID_HOME/ndk/28.2.13676358" --output assets/guardian/dsh-pocket-guardian.zip
           flutter pub get --enforce-lockfile
           python3 -I tool/l10n_merge.py
@@ -126,7 +125,7 @@ jobs:
           df -h .
       - name: Prepare Android tools
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          bash tooling/prepare-android-sdk.sh
           sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|;s|-all.zip|-bin.zip|' app/android/gradle/wrapper/gradle-wrapper.properties
           free -h
           df -h .
