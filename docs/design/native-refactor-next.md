@@ -1,6 +1,54 @@
 # DSH Pocket 原生重构接手指南
 
-## 2026-12-19 · dsghw 第四轮
+## 2026-12-19 · dsghw 第五轮
+
+### 2.3.2 交接与装机验收
+
+**下次开发从更新后的 `main` 新建独立工作树。** 2.3.1 的主线起点为 `0418bca`，本轮集成分支为 `feature/dsghw-reader-search`，第五轮基线为 `e99f3e3`，阅读器代码为 `dac29ce`，离线回放为 `48d1797`。下面旧轮次中的分支起点和构建状态仅作历史记录。
+
+[主线工作流](https://github.com/KouzakiUmi/dsh-pocket/actions/workflows/pocket.yml?query=branch%3Amain) 在推送主线后执行验证和构建，两项通过才会正式签名、发布并生成可选增量包。按提交核对工作流、标签和[正式发布页](https://github.com/KouzakiUmi/dsh-pocket/releases/latest)。发布说明使用根目录 [RELEASE_NOTES.md](../../RELEASE_NOTES.md)。源码版本为 `2.3.2+1`，正式版后缀由 CI 按构建分钟生成。安装时确认发布标题以 `DSH Pocket 2.3.2+` 开头，选择 `dsh-pocket-2.3.2-arm64.apk`。先保存任务并备份，覆盖安装后等待引擎完成更新。遇到签名冲突或版本降级提示请保留原应用和数据。远端宿主需要单独更新。
+
+真机验收建议使用测试会话，记录版本、主机类型、操作顺序和实际结果。以下项目尚待实机验证。
+
+1. 分别在 OpenCode 和 Pi 的活跃会话切换模型。等待时关闭面板，确认聊天界面可以点按，重开后进度仍在，完成后核对当前模型。若超时，在同一会话重试。切换和回读各有自己的 12 秒客户端应答超时。
+2. 设置 Pi 新对话默认模型并保存，退出设置再进入确认。新开会话，核对宿主实际报告的模型。已有会话保留自身选择。
+3. 在临时蜂群中让两位成员分别运行独立任务，在其中一位的对话面板停止回复。确认另一位仍在工作，原任务回到列表，指定成员的任务未被其他人接走。另测房间的“全部停止”。
+4. 在 Android 原生阅读窗口搜索流式回复中的词，滚离底部后清空搜索，检查阅读位置、引用选择和手动滚动。重连长回复后检查正文与思考无重复，审批或停止后无迟到的草稿。
+
+### 搜索与缓存
+
+- [NativeChatSearch](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeChatSearch.kt) 按当前搜索词保存每个行对象的匹配结果。同文消息分别处理。只有作者不变、旧正文确为新正文前缀时才复用旧命中，旧内容未命中时从接缝前最多「关键词长度减一」个 UTF-16 码元起查。仍要检查前缀，不能把查找范围的缩减当作总耗时比例。重写、改名、查询变化及中间行更新均有对照测试。
+- 原生窗口丢头和换尾同时发生时，核对保留段的对象身份，移除旧头部和旧草稿的匹配状态，补查新尾部。命中行未变时保留显示列表。若清空搜索与消息更新同帧到达，使用用户此前看到的结果定位，避免列表滑动导致锚点偏到下一行。
+- [Flutter 投影](../../app/lib/ui/chat/native_chat_projection.dart) 优先保留可见消息的缓存，再用剩余位置保存空投影。保留 512 项和 1,048,576 个 UTF-16 码元的缓存预算，原有脱敏、弱引用、会话清理和窗口限制不变。没有改平台通道协议。
+- [查找范围测试](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeChatSearchTest.kt) 在 15000 个字符后分段追加「日本🌱eND」，追加后的四次关键词查找范围依次为 7、9、8、7 个 UTF-16 码元，命中后再次追加无需查找。固定种子另对照 250 步窗口更新与查询变更，逐行核对身份和顺序。
+
+### 验证与下一步
+
+本地通过 105 项 Kotlin 单元测试、93 项 Flutter 测试和 56 项房间、权限与 ACP 运行时测试。变更的 Dart 文件静态分析、原生模块和离线调试包构建通过。两项引用截图测试使用改动前的 e99f3e3 生成四张临时基准图，比对一致，未提交这些图。ADB 无在线设备，尚无真机性能结论。
+
+按下文准备字体与依赖后，在根目录重点复测。单独的引用卡片截图测试在仓库内无基准图，不能直接运行并假定其结果可用。
+
+```bash
+(cd native && ./gradlew --max-workers=2 testDebugUnitTest assembleDebug)
+(
+  cd app
+  export DSH_TEST_FONT_DIR="$(mktemp -d)"
+  for weight in Light Regular Bold; do
+    cp assets/fonts/NotoSansSC-VF.ttf "$DSH_TEST_FONT_DIR/NotoSansCJK-$weight.ttc"
+  done
+  flutter test --no-pub --concurrency=2 -r expanded test/chat/native_chat_projection_test.dart \
+    test/chat/native_chat_reader_test.dart test/chat/session_quote_scope_test.dart \
+    test/agents/android_session_probe_test.dart
+)
+```
+
+[离线测试入口](../../app/integration_test/android_session_probe.dart) 保留模拟 OpenCode、Pi 和分片测量，新增「回放 500 条消息，搜索『春风』」。每 250 毫秒追加一个字，每四次更新一起移除旧行、提交上一条并开始新草稿，最多 240 次，关闭窗口即停止。建议手动滚离底部，搜索「春风」，在列表滑动时清空查询，核对同一条消息与顶部偏移。该入口使用合成文本，构建命令沿用第四轮。下一步需在 Android 实机核对列表锚点、文本选择、输入法和模型面板触控。
+
+本轮本地离线包位于集成工作树的 `app/build/app/outputs/flutter-apk/app-arm64-debug.apk`。已核对 `io.github.kouzakiumi.dsh_pocket.rootdev`、arm64、V2 调试签名和回放入口。该包版本名为 `1.0`，未捆绑运行时，仅供隔离调试。SHA-256 为 `c0989beed3f8126b2faabf7c7966ad0a8f7d97841c48662c870827df3925db80`。
+
+---
+
+## 2026-12-19 · dsghw 第四轮（历史）
 
 **从本地分支 `feature/dsghw-measure` 建独立工作树。** 本轮工作树 `../pocket-dsghw-measure`，基线 `65e2eb2`，代码检查点 `868c2a5`。未推送或发布。以下旧轮次的起点和验证数字仅供追溯。
 
