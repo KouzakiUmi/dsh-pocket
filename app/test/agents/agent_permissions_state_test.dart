@@ -648,20 +648,51 @@ void main() {
     expect((permReqs.single['requestId'], (permReqs.single['decision'] as Map)['kind']), ('p-old', 'allow-once'));
   });
 
-  test('setMode failure leaves session mode unchanged and allows retry', () async {
-    const host = HostRef.ssh('pc-mode-retry');
-    final tempDir = await Directory.systemTemp.createTemp('agent_mode_retry_');
+  Future<({FakeAgentServer server, ProviderContainer container, AgentChatController controller})>
+  openClaudeConfigHarness(
+    String hostId, {
+    required Map<String, Object?> Function(Map<String, Object?> req) openResult,
+  }) async {
+    final host = HostRef.ssh(hostId);
+    final tempDir = await Directory.systemTemp.createTemp('agent_cfg_${hostId}_');
     addTearDown(() => tempDir.delete(recursive: true));
     SharedPreferences.setMockInitialValues({});
 
     final server = FakeAgentServer();
-    var failMode = true;
-    server.handlers['open'] = (req, s) => s.push({
+    server.handlers['open'] = (req, s) => s.push({'id': req['id'], 'ok': true, 'result': openResult(req)});
+    server.handlers['submit'] = (req, s) => s.push({
       'id': req['id'],
       'ok': true,
-      'result': _attachment('claude', 's-mode', mode: 'default'),
+      'result': {'accepted': true},
     });
-    server.handlers['submit'] = (req, s) => s.push({'id': req['id'], 'ok': true, 'result': {'accepted': true}});
+
+    final client = server.client();
+    addTearDown(client.close);
+    final container = ProviderContainer(
+      overrides: [
+        activeHostProvider.overrideWith(() => _FixedHost(host)),
+        agentBackendChoiceProvider.overrideWith(() => _FixedChoice('claude')),
+        agentTranscriptCacheProvider.overrideWithValue(AgentTranscriptCache(root: () async => tempDir)),
+        activeConnectionProvider.overrideWithValue(
+          AsyncData<HostConnection?>(HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: hostId)),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final sub = container.listen(agentChatProvider, (_, _) {});
+    addTearDown(sub.close);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+
+    return (server: server, container: container, controller: container.read(agentChatProvider.notifier));
+  }
+
+  test('setMode failure leaves session mode unchanged and allows retry', () async {
+    final (:server, :container, :controller) = await openClaudeConfigHarness(
+      'pc-mode-retry',
+      openResult: (_) => _attachment('claude', 's-mode', mode: 'default'),
+    );
+    var failMode = true;
     server.handlers['mode'] = (req, s) {
       if (failMode) {
         s.push({
@@ -674,31 +705,10 @@ void main() {
       s.push({
         'id': req['id'],
         'ok': true,
-        'result': {'mode': req['mode'], 'synthetic': true},
+        'result': {'mode': req['mode'], 'synthetic': false},
       });
     };
 
-    final client = server.client();
-    addTearDown(client.close);
-    final container = ProviderContainer(
-      overrides: [
-        activeHostProvider.overrideWith(() => _FixedHost(host)),
-        agentBackendChoiceProvider.overrideWith(() => _FixedChoice('claude')),
-        agentTranscriptCacheProvider.overrideWithValue(AgentTranscriptCache(root: () async => tempDir)),
-        activeConnectionProvider.overrideWithValue(
-          AsyncData<HostConnection?>(
-            HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: 'pc-mode-retry'),
-          ),
-        ),
-      ],
-    );
-    addTearDown(container.dispose);
-
-    final sub = container.listen(agentChatProvider, (_, _) {});
-    addTearDown(sub.close);
-    await Future<void>.delayed(const Duration(milliseconds: 30));
-
-    final controller = container.read(agentChatProvider.notifier);
     expect(await controller.send('hi'), isTrue);
     expect(container.read(agentChatProvider).mode, 'default');
     expect(container.read(agentChatProvider).syntheticBypass, isFalse);
@@ -714,22 +724,14 @@ void main() {
     expect(await controller.setMode('plan'), isNull);
     final retriedView = container.read(agentChatProvider);
     expect(retriedView.error, isNull);
-    expect((retriedView.mode, retriedView.syntheticBypass), ('plan', true));
+    expect((retriedView.mode, retriedView.syntheticBypass), ('plan', false));
     expect(server.requests.where((r) => r['op'] == 'mode').map((r) => r['mode']), ['plan', 'plan']);
   });
 
   test('setEffort failure leaves session effort unchanged and allows retry', () async {
-    const host = HostRef.ssh('pc-effort-retry');
-    final tempDir = await Directory.systemTemp.createTemp('agent_effort_retry_');
-    addTearDown(() => tempDir.delete(recursive: true));
-    SharedPreferences.setMockInitialValues({});
-
-    final server = FakeAgentServer();
-    var failEffort = true;
-    server.handlers['open'] = (req, s) => s.push({
-      'id': req['id'],
-      'ok': true,
-      'result': {
+    final (:server, :container, :controller) = await openClaudeConfigHarness(
+      'pc-effort-retry',
+      openResult: (_) => {
         ..._attachment('claude', 's-effort', mode: 'default'),
         'capabilities': {
           'permissions': true,
@@ -742,8 +744,8 @@ void main() {
           },
         },
       },
-    });
-    server.handlers['submit'] = (req, s) => s.push({'id': req['id'], 'ok': true, 'result': {'accepted': true}});
+    );
+    var failEffort = true;
     server.handlers['effort'] = (req, s) {
       if (failEffort) {
         s.push({
@@ -756,27 +758,6 @@ void main() {
       s.push({'id': req['id'], 'ok': true, 'result': <String, Object?>{}});
     };
 
-    final client = server.client();
-    addTearDown(client.close);
-    final container = ProviderContainer(
-      overrides: [
-        activeHostProvider.overrideWith(() => _FixedHost(host)),
-        agentBackendChoiceProvider.overrideWith(() => _FixedChoice('claude')),
-        agentTranscriptCacheProvider.overrideWithValue(AgentTranscriptCache(root: () async => tempDir)),
-        activeConnectionProvider.overrideWithValue(
-          AsyncData<HostConnection?>(
-            HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: 'pc-effort-retry'),
-          ),
-        ),
-      ],
-    );
-    addTearDown(container.dispose);
-
-    final sub = container.listen(agentChatProvider, (_, _) {});
-    addTearDown(sub.close);
-    await Future<void>.delayed(const Duration(milliseconds: 30));
-
-    final controller = container.read(agentChatProvider.notifier);
     expect(await controller.send('hi'), isTrue);
     expect(container.read(agentChatProvider).effort, 'low');
 
@@ -792,5 +773,74 @@ void main() {
     expect(retriedView.error, isNull);
     expect(retriedView.effort, 'high');
     expect(server.requests.where((r) => r['op'] == 'effort').map((r) => r['effort']), ['high', 'high']);
+  });
+
+  test('late mode and effort replies from a previous session do not affect a new session', () async {
+    var openCount = 0;
+    final (:server, :container, :controller) = await openClaudeConfigHarness(
+      'pc-cross-session',
+      openResult: (_) {
+        openCount++;
+        final second = openCount > 1;
+        return {
+          ..._attachment('claude', second ? 's-second' : 's-first', mode: second ? 'acceptEdits' : 'default'),
+          'capabilities': {
+            'permissions': true,
+            'effort': {
+              'current': second ? 'medium' : 'low',
+              'levels': [
+                {'id': 'low', 'label': 'Low'},
+                {'id': 'medium', 'label': 'Medium'},
+                {'id': 'high', 'label': 'High'},
+              ],
+            },
+          },
+        };
+      },
+    );
+
+    final effortSent = Completer<void>();
+    final effortReply = Completer<void>();
+    final modeSent = Completer<void>();
+    final modeReply = Completer<void>();
+    server.handlers['detach'] = (req, s) => s.push({'id': req['id'], 'ok': true, 'result': <String, Object?>{}});
+    server.handlers['effort'] = (req, s) {
+      if (!effortSent.isCompleted) effortSent.complete();
+      unawaited(
+        effortReply.future.then((_) => s.push({'id': req['id'], 'ok': true, 'result': <String, Object?>{}})),
+      );
+    };
+    server.handlers['mode'] = (req, s) {
+      if (!modeSent.isCompleted) modeSent.complete();
+      unawaited(
+        modeReply.future.then(
+          (_) => s.push({
+            'id': req['id'],
+            'ok': false,
+            'error': {'code': 'not-live', 'message': 'old session closed'},
+          }),
+        ),
+      );
+    };
+
+    expect(await controller.send('hi first'), isTrue);
+    expect(container.read(agentChatProvider).session?.key, 'claude/s-first');
+
+    final oldEffort = controller.setEffort('high');
+    final oldMode = controller.setMode('plan');
+    await Future.wait([effortSent.future, modeSent.future]);
+
+    await controller.newChat();
+    expect(await controller.send('hi second'), isTrue);
+    expect(container.read(agentChatProvider).session?.key, 'claude/s-second');
+    expect(container.read(agentChatProvider).effort, 'medium');
+
+    effortReply.complete();
+    modeReply.complete();
+    await Future.wait([oldEffort, oldMode]);
+
+    final view = container.read(agentChatProvider);
+    expect((view.started, view.asleep, view.session?.key), (true, false, 'claude/s-second'));
+    expect((view.mode, view.effort, view.error), ('acceptEdits', 'medium', null));
   });
 }
