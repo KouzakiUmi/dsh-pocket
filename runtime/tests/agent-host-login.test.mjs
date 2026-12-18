@@ -85,7 +85,11 @@ const fs = require('node:fs'), path = require('node:path');
 const root = process.env.FAKE_AGY_ROOT, signedIn = path.join(root, 'agy-signed-in');
 const [, , command, flag] = process.argv;
 fs.appendFileSync(path.join(root, 'agy-calls'), JSON.stringify([command, flag]) + '\\n');
-if (command === 'login' && flag === '--status') process.exit(fs.existsSync(signedIn) ? 0 : 1);
+if (command === '--version') { console.log('agy 1.5.30'); process.exit(0); }
+if (command === 'login' && flag === '--status') {
+  if (fs.existsSync(path.join(root, 'agy-failure'))) process.exit(2);
+  process.exit(fs.existsSync(signedIn) ? 0 : 1);
+}
 if (command === 'login' && flag === '--no-browser') {
   // The pid is whole (renamed into place) before the link that ends the host's wait.
   const ready = path.join(root, 'agy-ready'), partial = ready + '.' + process.pid;
@@ -131,7 +135,7 @@ if (command === 'auth' && flag === 'login') {
 }
 `;
 
-function fixture(t, { url, holdStatus = false, holdFirstStatus = false, impl, bundledClaude } = {}) {
+function fixture(t, { url, holdStatus = false, holdFirstStatus = false, impl, bundledClaude, load } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'agent-login-'));
   if (holdStatus) writeFileSync(join(root, 'hold-status'), '');
   if (holdFirstStatus) writeFileSync(join(root, 'hold-first-status'), '');
@@ -167,7 +171,7 @@ function fixture(t, { url, holdStatus = false, holdFirstStatus = false, impl, bu
   delete process.env.CODEX_API_KEY;
   const completed = [];
   const login = impl
-    ? new impl.Hub({ dataRoot: join(root, 'host'), load: async () => { throw new Error('host login must not load an agent'); } })
+    ? new impl.Hub({ dataRoot: join(root, 'host'), load: load ?? (async () => { throw new Error('host login must not load an agent'); }) })
     : new AgentLogin({ onComplete: id => completed.push(id), bundledClaude });
   t.after(async () => {
     await login.dispose();
@@ -524,6 +528,29 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
     mkdirSync(join(first, process.platform === 'win32' ? 'codex.exe' : 'codex'), { recursive: true });
     process.env.PATH = `${first}${delimiter}${process.env.PATH}`;
     assert.equal((await auth({ backend: 'codex', action: 'status' })).auth, 'missing');
+  });
+
+  test(`${name}: fresh Antigravity list and details share real CLI status, not ACP unknown`, async t => {
+    const load = name === 'host'
+      ? () => import('../agent-host/lib/vendor/agent-backends/agent-backends.mjs')
+      : () => import('../bridge/dsh-go-bridge/lib/vendor/agent-backends/agent-backends.mjs');
+    const { root, login, auth, needsAgy } = fixture(t, { impl, load });
+    if (!needsAgy()) return;
+    const row = async (refresh = false) => (await login.list({ only: ['acp:agy'], refresh })).find(item => item.id === 'acp:agy');
+    const attempts = () => readFileSync(join(root, 'agy-calls'), 'utf8').trim().split('\n').map(JSON.parse)
+      .filter(([command, flag]) => command === 'login' && flag === '--status').length;
+    writeFileSync(join(root, 'agy-signed-in'), '');
+    const [first, detail] = await Promise.all([row(), auth({ backend: 'acp:agy', action: 'status' })]);
+    assert.deepEqual([first.installed, first.auth, first.oauth, detail.auth], [true, 'ok', 'ok', 'ok']);
+    assert.equal(attempts(), 1);
+    assert.equal((await row()).auth, 'ok');
+    assert.equal(attempts(), 1);
+
+    rmSync(join(root, 'agy-signed-in'));
+    assert.equal((await row(true)).auth, 'missing', 'manual refresh sees sign-out');
+    writeFileSync(join(root, 'agy-failure'), '');
+    assert.equal((await row(true)).oauth, 'unknown', 'non-login error does not invent a logout');
+    assert.equal((await auth({ backend: 'acp:agy', action: 'status' })).auth, 'unknown');
   });
 
   test(`${name}: agy takes a pasted callback URL through the channel`, async t => {

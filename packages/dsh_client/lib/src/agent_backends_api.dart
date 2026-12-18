@@ -57,6 +57,7 @@ class AgentBackendInfo {
     this.stale = false,
     this.loginInSession = false,
     this.installVersion,
+    this.canUninstall = false,
     this.resumable = false,
     this.apiKey,
     this.activeChannel,
@@ -79,6 +80,7 @@ class AgentBackendInfo {
       stale: asBool(map['stale']) ?? false,
       loginInSession: asBool(map['loginInSession']) ?? false,
       installVersion: asString(asMapOrEmpty(map['install'])['version']),
+      canUninstall: asBool(map['canUninstall']) ?? false,
       resumable: asBool(map['resumable']) ?? false,
       apiKey: map['apiKey'] == null ? null : AgentApiKey.fromJson(map['apiKey']),
       activeChannel: activeChannelMap == null ? null : AgentActiveChannelSummary.fromJson(activeChannelMap),
@@ -109,6 +111,9 @@ class AgentBackendInfo {
 
   /// The Host can install the missing component itself (the Claude SDK).
   final String? installVersion;
+
+  /// The Host vouches for a Pocket-managed executable, including partial installs.
+  final bool canUninstall;
   final bool resumable;
 
   /// The API key new sessions run on instead of the account sign-in (no tail here).
@@ -1077,6 +1082,10 @@ class AgentChannel {
   );
 
   Future<void> removeCustomAgent(String id) => request('custom-agent-remove', {'backend': id});
+
+  Future<void> uninstallBackend(String backend) async {
+    await request('uninstall', {'backend': backend, 'confirm': true});
+  }
 
   Future<AgentInstallResult> installBackend(String backend) async =>
       AgentInstallResult.fromJson(await request('install', {'backend': backend}, timeout: const Duration(minutes: 10)));

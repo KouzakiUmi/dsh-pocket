@@ -33,6 +33,7 @@ import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { bundledClaude, useInstalledClaudeSdk } from './claude-sdk.js';
 import { installationOf, installAgent } from './agent-install.js';
+import { planManagedRemoval, removeManagedPaths } from './agent-uninstall.js';
 import { CustomAcpAgents, customAgentRow } from './custom-acp.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
 import { activeApiKey, agyApiKeyEnv, API_KEY_BACKENDS, listApiKeys, removeApiKey, saveApiKey, useApiKey } from './api-keys.js';
@@ -45,7 +46,7 @@ import { decodeImages, imageLimits, StagedImages } from './image-input.js';
 import { AgentLogin } from './login.js';
 import { Neighbours } from './neighbours.js';
 import { PeerServer } from './peer-server.js';
-import { PeerDefaults } from './peer-defaults.js';
+import { PeerAvailability, PeerDefaults } from './peer-defaults.js';
 import { Peers } from './peers.js';
 import { Rooms } from './rooms.js';
 import { activeChannelSummary, listChannelModels, ModelChannels, targetIdsOf } from './channels.js';
@@ -171,7 +172,7 @@ export class AgentHub {
   #installing = new Map();
   #stopInstall = new AbortController();
   #login = new AgentLogin({ onComplete: id => {
-    if (id === 'acp:agy') this.#agyOauthStatus = undefined;
+    if (id === 'acp:agy') this.#clearAgyOauth();
     this.#invalidateDetection(id);
     this.#catalogs.delete(id);
   }, bundledClaude: () => bundledClaude(this.#dataRoot) });
@@ -184,6 +185,8 @@ export class AgentHub {
   #backendMap;
   #specs = new Map();
   #agyOauthStatus;
+  #agyOauthCheckedAt = 0;
+  #agyOauthInFlight;
   #mcpServers;
   #mcpKeys = new Map(); // hub key -> the MCP key its reopened sessions keep
   #channels;
@@ -192,6 +195,7 @@ export class AgentHub {
   #peers; // how its sessions talk to each other, when the host lets them
   #peerServer;
   #peerDefaults; // what sessions opened for each other start with
+  #peerAvailability;
   #dshAgent = false; // DSH takes part as an agent process of its own
   #neighbours;
   /** This host among the nodes it is linked to; each live session is its feed `s/<key>`. */
@@ -229,7 +233,8 @@ export class AgentHub {
     this.#gatewayFactory = gatewayFactory ?? (() => import('./gateway.js'));
     this.#mcpServers = mcpServers;
     if (peers) {
-      this.#peers = new Peers([this.#driver(), ...peers], { logger });
+      this.#peerAvailability = new PeerAvailability(dataRoot);
+      this.#peers = new Peers([this.#driver(), ...peers], { logger, availability: this.#peerAvailability });
       this.#peerDefaults = new PeerDefaults(dataRoot);
       this.#dshAgent = !peers.some(driver => driver.owns('dsh/'));
       this.#peerServer = new PeerServer(this.#peers, dataRoot);
@@ -386,9 +391,15 @@ export class AgentHub {
       const install = detection?.installed === false && installationOf(backend.id, module);
       const apiKey = API_KEY_BACKENDS.has(backend.id) ? activeApiKey(this.#dataDir(backend.id), backend.id) : undefined;
       const activeChannel = activeChannelSummary(join(this.#dataRoot, 'model-channels.json'), id => this.#dataDir(id), backend.id);
+      const agy = backend.id === 'acp:agy';
+      if (agy && selected && detection?.installed) {
+        // Detection finds the ACP binary; only the CLI can tell whether its
+        // official account is signed in. Share the same probe as the detail.
+        await this.#readAgyOauth(refresh).catch(() => {});
+      }
       const oauth = detectOAuth(backend.id, {
         dataDir: this.#dataDir(backend.id),
-        cachedStatus: backend.id === 'acp:agy' ? this.#agyOauthStatus : undefined,
+        cachedStatus: agy ? this.#agyOauthStatus : undefined,
       }).status;
       return {
         id: backend.id,
@@ -396,10 +407,13 @@ export class AgentHub {
         kind: kindOf(backend.id),
         ...(backend.id.startsWith('acp:custom-') ? { custom: true } : {}),
         ...(detection ?? { unknown: true }),
+        ...(agy && detection?.installed && !apiKey && !activeChannel && oauth !== 'unknown' ? { auth: oauth } : {}),
         // Claude's in-session login needs a browser callback on the host and pi's a terminal,
         // which the App cannot give: it signs them in on the host (login.js).
         ...(backend.id === 'claude' || backend.id === 'acp:pi' ? { loginInSession: false } : {}),
         ...(install ? { install: { kind: install.kind, version: install.version } } : {}),
+        ...(!this.#installing.has(backend.id) && this.#managedRemoval(backend.id, module).length
+          ? { canUninstall: true } : {}),
         // What new sessions run on instead of the account sign-in.
         ...(apiKey ? { apiKey } : {}),
         activeChannel,
@@ -753,6 +767,38 @@ export class AgentHub {
         this.#catalogs.delete(id);
       }
     }
+  }
+
+  #managedRemoval(id, module) {
+    try {
+      return planManagedRemoval(id, installationOf(id, module), this.#dataRoot);
+    } catch {
+      // Unknown ownership or an unreadable installation never qualifies.
+      return [];
+    }
+  }
+
+  /** Do not retire live sessions to remove an executable they might still use. */
+  uninstall(id) {
+    const step = this.#opening.then(async () => {
+      const { module } = await this.#backends();
+      if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+      if (this.#installing.has(id) || this.#liveCount(id) || this.#closing.size || this.#login.active(id)) {
+        throw new AgentError('agent-in-use', 'stop this agent’s sessions, sign-in or installation before uninstalling it');
+      }
+      const paths = this.#managedRemoval(id, module);
+      if (!paths.length) throw new AgentError('unmanaged-installation', 'this agent is not a verified Pocket-managed installation');
+      try {
+        removeManagedPaths(paths);
+        if (id === 'claude') module.useClaudeSdkModule?.(undefined, undefined);
+      } finally {
+        this.#invalidateDetection(id);
+        this.#catalogs.delete(id);
+      }
+      return {};
+    });
+    this.#opening = step.catch(() => {});
+    return step;
   }
 
   /** Each backend owns one install job; joining callers share only that job's progress. */
@@ -1490,15 +1536,43 @@ export class AgentHub {
     return {};
   }
 
+  #clearAgyOauth() {
+    this.#agyOauthStatus = undefined;
+    this.#agyOauthCheckedAt = 0;
+    this.#agyOauthInFlight = undefined;
+  }
+
+  async #readAgyOauth(refresh) {
+    if (this.#agyOauthInFlight) return this.#agyOauthInFlight;
+    if (!refresh && Date.now() - this.#agyOauthCheckedAt < DETECT_TTL_MS) return;
+    const request = this.#login.auth('acp:agy', 'status');
+    this.#agyOauthInFlight = request;
+    try {
+      const result = await request;
+      if (this.#agyOauthInFlight === request) {
+        const auth = result?.auth;
+        this.#agyOauthStatus = auth === 'ok' || auth === 'missing' ? auth : undefined;
+      }
+      return result;
+    } catch (error) {
+      if (this.#agyOauthInFlight === request) this.#agyOauthStatus = undefined;
+      throw error;
+    } finally {
+      if (this.#agyOauthInFlight === request) {
+        this.#agyOauthCheckedAt = Date.now();
+        this.#agyOauthInFlight = undefined;
+      }
+    }
+  }
+
   /** Signs a backend's CLI in on this host, before any session (login.js). */
   async authBackend(backend, action, loginId, force = false, code = undefined, provider = undefined, type = undefined) {
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
-    const result = await this.#login.auth(backend, action, loginId, force, code, provider, type);
-    if (backend === 'acp:agy' && action === 'status' && loginId === undefined
-      && (result?.auth === 'ok' || result?.auth === 'missing')) {
-      this.#agyOauthStatus = result.auth;
+    if (backend === 'acp:agy') {
+      if (action === 'status' && loginId === undefined) return this.#readAgyOauth(true);
+      if (action === 'login') this.#clearAgyOauth();
     }
-    return result;
+    return this.#login.auth(backend, action, loginId, force, code, provider, type);
   }
 
   async close(key, { park = false } = {}) {
@@ -1533,7 +1607,7 @@ export class AgentHub {
     clearInterval(this.#reaper);
     this.#neighbours?.dispose();
     this.#stopInstall.abort();
-    await Promise.all([this.#opening, this.#channelOps, this.#settings.pending, this.#sessionModes.pending, this.#peerDefaults?.pending, ...this.#detecting, ...this.#querying, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
+    await Promise.all([this.#opening, this.#channelOps, this.#settings.pending, this.#sessionModes.pending, this.#peerDefaults?.pending, this.#peerAvailability?.pending, ...this.#detecting, ...this.#querying, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
     await Promise.all(this.#closing);
     await this.#gateway?.close().catch(() => {});
     await this.#peerServer?.close();
@@ -1767,6 +1841,12 @@ export class AgentHub {
   get peers() { return this.#peers; }
 
   get peerDefaults() { return this.#peerDefaults; }
+
+  /** Host-local preferences for admission of new Hive work. */
+  async keepHiveAvailability(disabled) {
+    if (!this.#peerAvailability) throw new AgentError('unsupported', 'this host keeps no Hive availability');
+    await this.#peerAvailability.keep(disabled, () => this.rooms.availabilityChanged(this.rooms.self));
+  }
 
   /** What the person lets sessions of each agent start with, also when an agent opens them. */
   async keepPeerDefaults(defaults) {

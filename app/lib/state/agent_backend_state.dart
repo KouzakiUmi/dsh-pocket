@@ -47,7 +47,18 @@ class DisabledAgentBackends extends AsyncNotifier<Set<String>> {
       throw StateError('Could not save Agent availability');
     }
     if (!ref.mounted || ref.read(activeHostProvider) != host) return;
-    state = AsyncData(Set.unmodifiable(prefs.getStringList(key) ?? const <String>[]));
+    final stored = Set<String>.unmodifiable(prefs.getStringList(key) ?? const <String>[]);
+    state = AsyncData(stored);
+    final active = ref.read(activeConnectionProvider).value;
+    if (active != null && active.client.canReachAgentBackends) {
+      // Persist the host admission policy even when no Hive page is open.
+      await syncHiveAgentAvailability(active.client, {
+        'backend': backend,
+        'disabled': disabled,
+        'initial': stored.toList()..sort(),
+      });
+    }
+    if (!ref.mounted || ref.read(activeHostProvider) != host) return;
     if (disabled && ref.read(agentBackendChoiceProvider) == backend) {
       final connection = ref.read(activeConnectionProvider).value;
       String? fallback;
@@ -93,6 +104,28 @@ Future<Set<String>> _readDisabledAgentBackends(HostRef host) async {
     return Set.unmodifiable(prefs.getStringList(DisabledAgentBackends.keyFor(host)) ?? const <String>[]);
   } catch (_) {
     return const {};
+  }
+}
+
+/// Applies Pocket's saved Host preference to Hive admission; older Hosts still
+/// honour the Pocket picker filter but cannot apply it to autonomous dispatch.
+Future<void> syncHiveAgentAvailability(DshClient client, Map<String, Object?> update) async {
+  final channel = client.openAgentChannel();
+  try {
+    await channel.request('hive-availability', update);
+  } on DshException {
+    // Unsupported Hosts and dropped links are retried when Hive follows the Host.
+  } finally {
+    unawaited(channel.dispose());
+  }
+}
+
+/// Whether this installation has set an availability policy for this Host.
+Future<bool> hasSavedHiveAvailability(HostRef host) async {
+  try {
+    return (await SharedPreferences.getInstance()).containsKey(DisabledAgentBackends.keyFor(host));
+  } catch (_) {
+    return false;
   }
 }
 

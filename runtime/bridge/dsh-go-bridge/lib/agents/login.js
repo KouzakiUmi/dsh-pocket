@@ -148,7 +148,7 @@ async function checkStatus(backend, [file, ...args], signal, job) {
         // agy and Claude Code exit 1 when signed out; a kill or spawn failure tells nothing.
         else if (backend === 'codex'
           ? code === 1 && stripVTControlCharacters(`${stdout}${stderr}`).trim() === 'Not logged in'
-          : Number.isInteger(code)) auth = 'missing';
+          : backend === 'acp:agy' ? code === 1 : Number.isInteger(code)) auth = 'missing';
       }
       resolve(auth);
     });
@@ -256,6 +256,8 @@ export class AgentLogin {
     this.#onComplete = onComplete;
     this.#bundledClaude = bundledClaude;
   }
+
+  active(backend) { return unfinished(this.#jobs.get(backend)); }
 
   /** Whether the CLI is on this host, found without running it. */
   installed(backend) {

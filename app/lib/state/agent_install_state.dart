@@ -2,6 +2,8 @@
 // so an install outlives the sheet or page that started it (agy is a 100 MB
 // download) and every surface listing the agent shows the same progress.
 
+import 'dart:async';
+
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -54,3 +56,35 @@ class AgentInstalls extends Notifier<Map<String, String>> {
 }
 
 final agentInstallsProvider = NotifierProvider<AgentInstalls, Map<String, String>>(AgentInstalls.new);
+
+/// Mirrors only removals initiated on the current connection.
+class AgentUninstalls extends Notifier<Set<String>> {
+  Object _host = Object();
+
+  @override
+  Set<String> build() {
+    ref.watch(activeHostProvider);
+    _host = Object();
+    return const {};
+  }
+
+  Future<void> uninstall(String backend, DshClient client) async {
+    if (!identical(ref.read(activeConnectionProvider).value?.client, client) || state.contains(backend)) {
+      throw StateError('The agent host changed or removal is already running.');
+    }
+    final host = _host;
+    state = {...state, backend};
+    final channel = client.openAgentChannel();
+    try {
+      await channel.uninstallBackend(backend);
+    } finally {
+      unawaited(channel.dispose());
+      if (ref.mounted && identical(_host, host)) {
+        state = {...state}..remove(backend);
+        ref.read(agentBackendsRefreshProvider.notifier).refresh();
+      }
+    }
+  }
+}
+
+final agentUninstallsProvider = NotifierProvider<AgentUninstalls, Set<String>>(AgentUninstalls.new);

@@ -8,8 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
-import '../../state/agent_backend_state.dart' show agentNewChatCwdProvider, hostDisabledAgentBackendsProvider;
-import '../../state/agent_known_state.dart' show acpDshBackendId;
+import '../../state/agent_backend_state.dart' show agentNewChatCwdProvider;
 import '../../state/hive_state.dart';
 import '../../state/hosts_state.dart' show activeHostProvider;
 import '../../state/settings_state.dart';
@@ -77,6 +76,9 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
   /// The room lives on the device of the first agent; the others are named with theirs.
   Future<void> _start(List<_Pick> picked, List<_Pick> first) async {
     if (_opening) return;
+    final devices = ref.read(hiveSourcesProvider);
+    if (picked.any((pick) => !devices.any((device) =>
+        device.host == pick.device.host && device.allows(pick.agent.id)))) return;
     Feel.press();
     setState(() => _opening = true);
     final navigator = Navigator.of(context), cwd = ref.read(agentNewChatCwdProvider);
@@ -109,14 +111,9 @@ class _NewRoomSheetState extends ConsumerState<_NewRoomSheet> {
     final roster = <HiveSource, List<_Pick>>{};
     for (final device in ref.watch(hiveSourcesProvider)) {
       if (device.watch == null || device.view.agents.isEmpty) continue;
-      // A mesh-only neighbour has no direct Pocket Host preference.
-      final availability = device.direct ? ref.watch(hostDisabledAgentBackendsProvider(device.host)) : null;
       final allowed = [
         for (final agent in device.view.agents)
-          if (agent.id == 'dsh' ||
-              agent.id == acpDshBackendId ||
-              (availability?.isLoading != true && availability?.value?.contains(agent.id) != true))
-            (device: device, agent: agent),
+          if (device.allows(agent.id)) (device: device, agent: agent),
       ];
       if (allowed.isNotEmpty) roster[device] = allowed;
     }

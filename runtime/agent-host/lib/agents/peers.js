@@ -38,6 +38,7 @@ const open = ask => ask.state === 'open';
 
 export class Peers {
   #drivers;
+  #availability;
   #parties = new Map(); // session key -> party
   #asks = new Map(); // id -> ask, until its author has the answer
   #long = new Map(); // id -> the whole of an answer that was cut
@@ -59,8 +60,9 @@ export class Peers {
    * running one, `idle(key)`, `describe(key)` and `read(key)` tell about it, and `agents()`
    * lists who can be opened. It reports back through started/took/said/ended/gone.
    */
-  constructor(drivers, { logger } = {}) {
+  constructor(drivers, { logger, availability } = {}) {
     this.#drivers = drivers;
+    this.#availability = availability;
     this.#logger = logger;
   }
 
@@ -112,8 +114,12 @@ export class Peers {
 
   // ── for rooms ──────────────────────────────────────────────────────────────
 
+  allows(agent) { return this.#availability?.allows(agent) ?? true; }
+  get disabled() { return this.#availability?.disabled; }
+
   async around() {
-    const agents = (await Promise.all(this.#drivers.map(driver => driver.agents().catch(() => [])))).flat();
+    const agents = (await Promise.all(this.#drivers.map(driver => driver.agents().catch(() => [])))).flat()
+      .filter(({ id }) => this.allows(id));
     const sessions = this.#drivers.flatMap(driver => driver.sessions()).map(session => {
       const { doing, heard } = this.#parties.get(session.key)?.turn ?? {}, still = session.busy && !session.waiting && Date.now() - heard > STILL;
       return { ...session, ...(doing ? { doing } : {}), ...(still ? { still: heard } : {}) };
@@ -137,6 +143,7 @@ export class Peers {
 
   /** A session with `agent`: the one `key` names while it can be had, else a new one, of which `afresh` is told. */
   async open(agent, cwd, key, afresh, options) {
+    if (!this.allows(agent)) throw new PeerError(agent + ' is disabled in Hive');
     if (key && this.describe(key)) {
       if (options?.mode) await this.setMode(key, options.mode);
       return key;
@@ -292,7 +299,8 @@ export class Peers {
   }
 
   async #list(me) {
-    const agents = [...(await Promise.all(this.#drivers.map(driver => driver.agents()))).flat(), ...this.others?.agents() ?? []];
+    const agents = [...(await Promise.all(this.#drivers.map(driver => driver.agents()))).flat()
+      .filter(({ id }) => this.allows(id)), ...this.others?.agents() ?? []];
     const sessions = this.#drivers.flatMap(driver => driver.sessions()).filter(({ key }) => key !== me);
     const liveKeys = new Set([me, ...sessions.map(({ key }) => key)]);
     const asleep = (this.rooms?.asleep?.(me) ?? []).filter(({ key }) => !liveKeys.has(key));
@@ -369,6 +377,7 @@ export class Peers {
 
   /** An address as it is, or a new session with an agent: in `folder`, else where its caller works. */
   async #reach(to, from, folder) {
+    if (!this.#away(to) && !this.allows(to.split('/')[0])) throw new PeerError('this agent is disabled in Hive');
     if (this.describe(to)) return to;
     const fallbackCwd = folder ?? (from && this.describe(from)?.cwd);
     if (!this.#away(to) && to.includes('/')) {

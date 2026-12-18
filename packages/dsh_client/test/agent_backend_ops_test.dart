@@ -311,6 +311,19 @@ void main() {
     expect((keyed.signInMissing, keyed.apiKey?.name, keyed.apiKey?.keyTail), (false, 'Kimi', null));
   });
 
+  test('only explicit Host eligibility enables uninstall and the request learns no filesystem path', () async {
+    final (socket, channel) = fixture();
+    addTearDown(channel.dispose);
+    final old = AgentBackendInfo.fromJson({'id': 'codex', 'installed': false});
+    final partial = AgentBackendInfo.fromJson({'id': 'codex', 'installed': false, 'canUninstall': true});
+    expect(old.canUninstall, isFalse);
+    expect(partial.canUninstall, isTrue);
+    socket.result = {};
+    await channel.uninstallBackend('codex');
+    final request = {...socket.sent.single}..remove('id');
+    expect(request, {'op': 'uninstall', 'backend': 'codex', 'confirm': true});
+  });
+
   test('install broadcasts progress before the result, preserves legacy results and closes its stream', () async {
     final socket = _Socket();
     final channel = AgentChannel(() async => socket);

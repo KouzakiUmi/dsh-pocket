@@ -13,6 +13,7 @@ import '../desktop/platform.dart';
 import '../desktop/this_computer.dart';
 import '../l10n/l10n.dart';
 import 'agent_settings_state.dart';
+import 'agent_backend_state.dart' show hostDisabledAgentBackendsProvider, hasSavedHiveAvailability, syncHiveAgentAvailability;
 import 'computer_introductions.dart';
 import 'computers_state.dart';
 import 'connection_state.dart';
@@ -78,6 +79,18 @@ final _hiveDefaultsProvider = Provider.autoDispose.family<void, _HiveHostClient>
   unawaited(ref.read(hiveWatchProvider(target.client)).keepDefaults(defaults).then((_) {}, onError: (Object _) {}));
 });
 
+/// Migrates saved per-Host availability and reapplies it when reconnecting.
+final _hiveAvailabilityProvider = Provider.autoDispose.family<void, _HiveHostClient>((ref, target) {
+  final availability = ref.watch(hostDisabledAgentBackendsProvider(target.host));
+  if (availability.isLoading || !availability.hasValue) return;
+  final disabled = availability.requireValue;
+  var current = true;
+  ref.onDispose(() => current = false);
+  unawaited(hasSavedHiveAvailability(target.host).then((saved) async {
+    if (saved && current) await syncHiveAgentAvailability(target.client, {'initial': disabled.toList()..sort()});
+  }));
+});
+
 /// Keeps this phone's cross-device [HiveNode] bridge alive while connected to a paired
 /// computer with [AppSettings.hiveAcross] enabled, so the computer keeps seeing this phone
 /// in Hive even when [HivePage] is not open on the phone.
@@ -109,6 +122,8 @@ class HiveSource {
     this.client,
     this.watch,
     this.defaultModes = const {},
+    this.disabled = const {},
+    this.availabilityLoading = false,
     this.direct = true,
     this.mobileDevice,
   });
@@ -124,6 +139,13 @@ class HiveSource {
 
   /// Saved new-chat permission mode on this Host, by agent id.
   final Map<String, String> defaultModes;
+
+  final Set<String> disabled;
+  final bool availabilityLoading;
+  bool allows(String agent) => agent == 'dsh' || agent == 'acp:dsh' ||
+      !(view.hasAvailability
+          ? view.disabled.contains(agent)
+          : availabilityLoading || disabled.contains(agent) || view.disabled.contains(agent));
 
   /// False for a mesh neighbour or gateway-only paired device that has no direct [DshClient]
   /// from this app (its chat cannot be switched to directly, though rooms reach its agents via [watch]).
@@ -156,7 +178,12 @@ List<GatewayDevice> _gatewayDevices(Ref ref) {
 List<HiveSource> _hiveSources(Ref ref, {required bool across}) {
   HiveSource source(HostRef host, HostConnection? connection, {required bool phone}) {
     final client = connection?.client, reach = client != null && client.canReachAgentBackends;
-    if (reach) ref.watch(_hiveDefaultsProvider((host: host, client: client)));
+    if (reach) {
+      final target = (host: host, client: client);
+      ref.watch(_hiveDefaultsProvider(target));
+      ref.watch(_hiveAvailabilityProvider(target));
+    }
+    final availability = reach ? ref.watch(hostDisabledAgentBackendsProvider(host)) : null;
     final view = reach ? ref.watch(_hiveViewProvider(client)).value : null;
     final defaultModes = <String, String>{
       for (final agent in view?.agents ?? const <({String id, String label})>[])
@@ -173,6 +200,8 @@ List<HiveSource> _hiveSources(Ref ref, {required bool across}) {
       client: client,
       watch: reach ? ref.watch(hiveWatchProvider(client)) : null,
       defaultModes: defaultModes,
+      disabled: availability?.value ?? const {},
+      availabilityLoading: availability?.isLoading ?? false,
     );
   }
 
@@ -422,6 +451,7 @@ class HiveRoom {
     required this.view,
     required this.cells,
     this.places = const {},
+    this.disabledSeats = const {},
   });
 
   final String id;
@@ -436,6 +466,7 @@ class HiveRoom {
 
   /// The names of the devices its members are on, by seat; null for one out of reach.
   final Map<String, String?> places;
+  final Set<String> disabledSeats;
 
   /// Its members are on more than one device.
   bool get spread => {for (final seat in view.seats.values) seat.node}.length > 1;
@@ -586,6 +617,10 @@ class HiveModel {
           view: shown,
           cells: seats,
           places: {for (final seat in shown.seats.values) seat.id: deviceOf(seat.node)?.source.name},
+          disabledSeats: {
+            for (final seat in shown.seats.values)
+              if (homes[seat.id]?.source.allows(seat.agent) == false) seat.id,
+          },
         ),
       );
       for (final seat in shown.seats.values) {
@@ -742,17 +777,27 @@ class HiveModel {
 /// it at work.
 class _Device {
   _Device(this.index, this.source) : at = '${source.host.kind.name}:${source.host.id}' {
-    for (final agent in source.view.agents) {
+    final roster = <String, String>{
+      for (final agent in source.view.agents)
+        if (source.allows(agent.id)) agent.id: agent.label,
+    };
+    // A hidden backend's already-running turn and permission asks remain visible.
+    for (final session in source.view.sessions) {
+      if (!source.allows(session.agent) && (session.busy || session.waiting)) {
+        roster.putIfAbsent(session.agent, () => session.label);
+      }
+    }
+    for (final MapEntry(key: agent, value: label) in roster.entries) {
       final working = [
         for (final session in source.view.sessions)
-          if (session.agent == agent.id && (session.busy || session.waiting || session.room != null)) session,
+          if (session.agent == agent && (session.busy || session.waiting || (source.allows(agent) && session.room != null))) session,
       ];
-      final name = hiveAgentName(agent.id, agent.label);
-      found['$at/${agent.id}'] = (agent: agent.id, name: name, session: working.firstOrNull);
+      final name = hiveAgentName(agent, label);
+      found['$at/$agent'] = (agent: agent, name: name, session: working.firstOrNull);
       for (final (n, session) in working.indexed) {
-        final id = n == 0 ? '$at/${agent.id}' : '$at/${session.key}';
+        final id = n == 0 ? '$at/$agent' : '$at/${session.key}';
         _bySession[session.key] = id;
-        found[id] = (agent: agent.id, name: name, session: session);
+        found[id] = (agent: agent, name: name, session: session);
       }
     }
   }
@@ -768,9 +813,10 @@ class _Device {
   /// [seat] of [room] has a session here.
   bool sits(String room, RoomSeat seat) => source.view.sessions.any((s) => s.room == room && s.seat == seat.id);
 
-  String cellOfSeat(String room, RoomSeat seat) {
+  String? cellOfSeat(String room, RoomSeat seat) {
     final session = source.view.sessions.where((s) => s.room == room && s.seat == seat.id).firstOrNull;
-    return session == null ? '$at/${seat.agent}' : cellOf(session.key);
+    final id = session == null ? '$at/${seat.agent}' : cellOf(session.key);
+    return found.containsKey(id) ? id : null;
   }
 }
 

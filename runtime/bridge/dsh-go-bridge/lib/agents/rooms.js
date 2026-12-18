@@ -392,6 +392,10 @@ export class Rooms {
     const seat = room.seats.get(wake?.seat ?? passed);
     if (!seat) return true;
     if (passed) { this.#passed(room, seat); this.#offer(room); return true; }
+    if (!this.#available(seat)) {
+      if (wake.offer) this.#toHost(room, host, { passed: seat.id });
+      return true;
+    }
     if (wake.offer) {
       const task = room.log.board().get(wake.offer);
       if (task?.state !== 'open' || seat.out || room.log.paused) {
@@ -477,6 +481,27 @@ export class Rooms {
     return seat.node === this.#self || Boolean(this.others?.reaches(seat.node));
   }
 
+  #available(seat) {
+    return seat.node === this.#self
+      ? (this.#peers.allows?.(seat.agent) ?? true)
+      : (this.others?.allows?.(seat.node, seat.agent) ?? true);
+  }
+
+  availabilityChanged(host) {
+    for (const room of this.#rooms.values()) {
+      const seats = [...room.seats.values()].filter(seat => seat.node === host);
+      if (seats.length === 0) continue;
+      for (const seat of seats) {
+        if (this.#available(seat)) continue;
+        this.#passed(room, seat);
+        if (room.finishing?.seat === seat.id) room.finishing = undefined;
+      }
+      if (this.#leads(room) && this.#openingPending(room)) this.#start(room);
+      this.#offerSoon(room);
+    }
+    this.look();
+  }
+
   // ── who is here ────────────────────────────────────────────────────────────
 
   /** Somebody came, went, started or stopped: tell whoever follows `hive`, once it settles. */
@@ -498,7 +523,7 @@ export class Rooms {
       .map(({ key, room, seat }) => ({ key, agent: seat.agent, label: seat.label, cwd: seat.at ?? seat.cwd ?? room.log.about?.cwd, busy: false, ...(seat.mode ? { mode: seat.mode } : {}), room: room.id, seat: seat.id }));
     // A phone knows itself as localhost, which tells the others nothing.
     const host = hostname().trim();
-    const here = { id: this.#self, name: !host || /^localhost\b/i.test(host) ? `device ${this.#self}` : host, ...(this.#phone ? { phone: true } : {}), files: FILE_LIMITS, agents, sessions: [...sessions.map(session => ({ ...session, ...seatOf(session.key) })), ...asleep] }, text = JSON.stringify(here);
+    const here = { id: this.#self, name: !host || /^localhost\b/i.test(host) ? `device ${this.#self}` : host, ...(this.#phone ? { phone: true } : {}), files: FILE_LIMITS, agents, ...(this.#peers.disabled !== undefined ? { disabled: this.#peers.disabled } : {}), sessions: [...sessions.map(session => ({ ...session, ...seatOf(session.key) })), ...asleep] }, text = JSON.stringify(here);
     // Who falls silent says nothing that would make anybody look.
     clearTimeout(this.#again);
     if (sessions.some(({ busy }) => busy)) (this.#again = setTimeout(() => this.look(), STILL / 3)).unref?.();
@@ -563,6 +588,13 @@ export class Rooms {
     const key = seat.key ?? seat.handle;
     if (key && this.#peers.expects(key)) return false;
     if (seat.key && !this.#peers.free(seat.key)) return false;
+    if (!this.#available(seat)) {
+      // Do not wake disabled members; free unfinished work only after their turn ends.
+      if (this.#holds(room, seat).length === 0) return false;
+      this.#letGo(room, seat, 'this agent was disabled in Hive');
+      this.#offerSoon(room);
+      return true;
+    }
     const mine = this.#holds(room, seat).filter(task => task.state === 'doing');
     if (mine.length === 0) return false;
     const held = mine.find(task => !room.nudged.has(task.rev));
@@ -710,6 +742,7 @@ export class Rooms {
   // ── keeping it going ───────────────────────────────────────────────────────
 
   #wake(room, seat, text, { reply = false, offer, finish, direct, files } = {}) {
+    if (!this.#available(seat)) return;
     if (room.ctx.spent >= BUDGET) {
       if (!room.log.paused) {
         this.#pause(room, seat.id);
@@ -726,11 +759,12 @@ export class Rooms {
       .then(async key => {
         // The room as it is when this is read, not when it was sent: the member may be busy till then.
         // An offer or finish review that no longer stands by then is dropped before delivery.
-        const stale = offer !== undefined
+        const outdated = offer !== undefined
           ? () => seat.out || room.log.paused || room.offers.get(offer) !== seat.id || room.log.board().get(offer)?.state !== 'open'
           : finish !== undefined
           ? () => seat.out || room.log.paused || this.#finishRev(room) !== finish.rev || this.#isFinished(room) || room.finishing?.rev !== finish.rev || room.finishing?.seat !== seat.id
           : undefined;
+        const stale = () => !this.#available(seat) || (outdated?.() ?? false);
         const textOf = undo => {
           const wasLost = seat.lost;
           const lost = wasLost ? 'The session you worked in here could not be opened again: this one is new. Of the room you know what follows, and what is in its folder.\n\n' : '';
@@ -765,7 +799,7 @@ export class Rooms {
   /** A task meant for one member is that one's, unless it cannot be had: then anybody's. */
   #may(room, task, seat) {
     const owner = task.for && task.for !== seat.id ? room.seats.get(task.for) : undefined;
-    return !owner || owner.out || !this.#reached(owner);
+    return this.#available(seat) && (!owner || owner.out || !this.#reached(owner) || !this.#available(owner));
   }
 
   #idleSeat(room, seat) {
@@ -784,7 +818,7 @@ export class Rooms {
     if (room.resting || room.log.paused) return;
     for (const seat of room.seats.values()) if (seat.node === this.#self) this.#checkHeld(room, seat);
     if (!this.#leads(room)) return;
-    const able = [...room.seats.values()].filter(seat => this.#reached(seat) && !seat.out), asked = new Set(room.offers.values());
+    const able = [...room.seats.values()].filter(seat => this.#reached(seat) && this.#available(seat) && !seat.out), asked = new Set(room.offers.values());
     const idle = able.filter(seat => !asked.has(seat.id) && !this.#held(room, seat) && this.#idleSeat(room, seat));
     for (const task of room.log.ready()) {
       if (room.offers.has(task.id)) continue;
@@ -829,7 +863,7 @@ export class Rooms {
   #finish(room) {
     const rev = this.#finishRev(room);
     if (!rev || this.#isFinished(room) || room.finishing?.rev === rev) return;
-    const first = [...room.seats.values()].find(seat => this.#reached(seat) && !seat.out);
+    const first = [...room.seats.values()].find(seat => this.#reached(seat) && this.#available(seat) && !seat.out);
     if (!first) return;
     const tasks = [...room.log.board().values()], finish = { count: tasks.length, rev };
     room.finishing = { seat: first.id, ...finish };
@@ -865,7 +899,7 @@ export class Rooms {
   #start(room) {
     const openingText = this.#openingText(room);
     if (!openingText || room.log.board().size > 0 || room.log.paused) return;
-    const able = [...room.seats.values()].filter(seat => this.#reached(seat) && !seat.out);
+    const able = [...room.seats.values()].filter(seat => this.#reached(seat) && this.#available(seat) && !seat.out);
     const [first = able[0], ...along] = able.filter(seat => room.starters?.includes(seat.id));
     if (!first) return;
     const fresh = [first, ...along].filter(seat => !room.started.has(seat.id));
@@ -931,6 +965,7 @@ export class Rooms {
     if (!seatRef) return undefined;
     const seat = findSeat(room.seats, seatRef);
     if (!seat) throw new PeerError(`${this.#address(room)} has no ${seatRef}; there are ${[...room.seats.keys()].join(', ')}`);
+    if (!this.#available(seat)) throw new PeerError(seat.id + ' is disabled in Hive');
     if (seat.node === this.#self) return this.#session(room, seat);
     if (!this.#reached(seat)) throw new PeerError(`${seat.id} is on ${this.others?.nameOf(seat.node) ?? 'another device'}, which is out of reach now`);
     return `${this.#address(room, seat)}@${seat.node}`;
@@ -1020,11 +1055,13 @@ export class Rooms {
 
   async #begin(key, { title, with: others = [] }) {
     const { cwd, agent, label } = this.#peers.describe(key), agents = await this.#agents();
+    if (this.#peers.allows?.(agent) === false) throw new PeerError(agent + ' is disabled in Hive');
     const names = (Array.isArray(others) ? others : [others]).map(str).filter(Boolean);
     const liveKeys = new Set([key]);
     const specs = names.map(name => {
       const open = this.#peers.describe(name);
       if (open?.agent && !open.out) {
+        if (!this.#available({ agent: open.agent, node: open.host ?? this.#self })) throw new PeerError(open.agent + ' is disabled in Hive');
         if (open.host && open.host !== this.#self) {
           const rawLabel = agents.find(each => each.agent === open.agent && each.host === open.host)?.label ?? open.label;
           return { agent: open.agent, label: rawLabel, host: open.host };
@@ -1073,6 +1110,7 @@ export class Rooms {
         if (!title) throw new PeerError('a task needs a title');
         const target = item.for !== undefined ? findSeat(room.seats, item.for) : undefined;
         if (item.for !== undefined && !target) throw new PeerError(`${this.#address(room)} has no ${item.for}`);
+        if (target && !this.#available(target)) throw new PeerError(target.id + ' is disabled in Hive');
         const id = nextTaskId(taken);
         taken.add(id);
         return {
@@ -1113,6 +1151,7 @@ export class Rooms {
       }
     }
     if (take !== undefined) {
+      if (!this.#available(seat)) throw new PeerError(seat.id + ' is disabled in Hive');
       const task = board().get(take), held = this.#held(room, seat);
       if (!task) throw new PeerError(`there is no task ${take}`);
       if (held) throw new PeerError(`finish or drop ${held.id} first`);
@@ -1264,6 +1303,7 @@ export class Rooms {
     await this.ready;
     const room = this.#known(id), seat = to ? findSeat(room.seats, to) : undefined;
     if (to && !seat) throw new PeerError(`there is no ${to} in this room`);
+    if (seat && !this.#available(seat)) throw new PeerError(seat.id + ' is disabled in Hive');
     const kept = await this.#keep(room, decodeAttachments(files));
     this.#resume(room);
     this.#say(room, YOU, text, seat ? [seat.id] : [], kept.length > 0 ? { files: kept } : {});
@@ -1343,6 +1383,7 @@ export class Rooms {
   async add({ room: id, title, to }) {
     await this.ready;
     const room = this.#known(id), seat = to ? findSeat(room.seats, to) : undefined;
+    if (seat && !this.#available(seat)) throw new PeerError(seat.id + ' is disabled in Hive');
     this.#resume(room);
     this.#put(room, YOU, { add: { id: nextTaskId(room.log.board()), title: title.slice(0, 200), steps: [], needs: [], ...(seat ? { for: seat.id } : {}) } });
   }
@@ -1351,7 +1392,7 @@ export class Rooms {
   async assign({ room: id, task: taskId, to }) {
     await this.ready;
     const room = this.#known(id), task = room.log.board().get(taskId), seat = findSeat(room.seats, to);
-    if (!task || !seat || task.state === 'done') throw new PeerError('this task cannot be given to it');
+    if (!task || !seat || task.state === 'done' || !this.#available(seat)) throw new PeerError('this task cannot be given to it');
     const held = this.#held(room, seat);
     if (held && held.id !== taskId) throw new PeerError(`${seat.id} is still at "${held.title}"`);
     this.#resume(room);

@@ -67,7 +67,11 @@ export class Neighbours {
         const nextSessions = here.sessions ?? [];
         const freed = before === entry && prev?.sessions?.some(old => old.room && (old.busy || old.waiting)
           && !nextSessions.some(cur => cur.room === old.room && cur.seat === old.seat && (cur.busy || cur.waiting)));
-        this.#hosts.set(here.id, { id: here.id, name: here.name, agents: here.agents ?? [], sessions: nextSessions, at: entry });
+        const disabled = Array.isArray(here.disabled) ? here.disabled.filter(id => typeof id === 'string') : [];
+        this.#hosts.set(here.id, { id: here.id, name: here.name, agents: here.agents ?? [], disabled, sessions: nextSessions, at: entry });
+        if (JSON.stringify(prev?.disabled ?? []) !== JSON.stringify(disabled)) {
+          queueMicrotask(() => this.#rooms.availabilityChanged(here.id));
+        }
         entry.inbox ??= this.#node.listen(entry.node);
         if (before !== entry) queueMicrotask(() => this.#rooms.reachChanged(here.id, true));
         else if (freed) queueMicrotask(() => this.#rooms.hostIdle?.(here.id));
@@ -96,6 +100,8 @@ export class Neighbours {
     const at = this.#hosts.get(host)?.at;
     return at !== undefined && this.#node.reaches(at.node);
   }
+
+  allows(host, agent) { return !this.#hosts.get(host)?.disabled?.includes(agent); }
 
   nameOf(host) {
     return this.#hosts.get(host)?.name ?? 'another device';

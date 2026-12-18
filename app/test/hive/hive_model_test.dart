@@ -189,6 +189,24 @@ Future<void> _waitFor(bool Function() check, {Duration timeout = const Duration(
 void main() {
   setUpAll(loadTestFonts);
 
+  test('disabled Hive agent is hidden when idle but its current turn stays visible', () {
+    final host = hiveSample().last.host;
+    HiveModel view({required bool disabled, required bool busy}) => HiveModel.of([
+      HiveSource(
+        host: host, name: 'PC', phone: false,
+        view: HiveHostView(
+          id: 'pc', name: 'PC', disabled: disabled ? const {'codex'} : const {}, hasAvailability: true,
+          agents: const [(id: 'codex', label: 'Codex'), (id: 'dsh', label: 'DSH')],
+          sessions: [hiveSession('codex/1', busy: busy)], rooms: const {}, talk: const [],
+        ),
+      ),
+    ]);
+    Iterable<String> backends(HiveModel model) => model.cells.values.map((cell) => cell.agent);
+    expect(backends(view(disabled: true, busy: false)), unorderedEquals(['you', 'dsh']));
+    expect(backends(view(disabled: true, busy: true)), contains('codex'));
+    expect(backends(view(disabled: false, busy: false)), contains('codex'));
+  });
+
   test('a cell for every agent, and one more for each further session at work', () {
     final model = HiveModel.of(hiveSample());
     final pc = model.cells.values.where((cell) => cell.device == 1).toList();

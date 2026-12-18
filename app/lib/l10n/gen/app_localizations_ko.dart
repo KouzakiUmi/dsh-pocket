@@ -2345,6 +2345,24 @@ class L10nKo extends L10n {
   String get agentLoginFailed => '로그인을 완료하지 못했어요';
 
   @override
+  String get agentUninstallTitle => '에이전트 제거';
+
+  @override
+  String get agentUninstallBody => 'Pocket에서 관리하는 프로그램만 제거합니다. 계정 인증 정보, 설정, 대화 기록은 유지됩니다. 사용 중에는 제거할 수 없습니다.';
+
+  @override
+  String get agentUninstallDone => '에이전트를 제거했습니다';
+
+  @override
+  String get agentUninstallBusy => '세션을 닫거나 로그인 또는 설치가 끝날 때까지 기다려 주세요.';
+
+  @override
+  String get agentUninstallFailed => '에이전트를 제거할 수 없습니다. 새로고침한 후 다시 시도하세요.';
+
+  @override
+  String get agentUninstallUnmanaged => 'Pocket에서 관리하는 프로그램인지 확인할 수 없습니다. 설치한 곳에서 제거하세요.';
+
+  @override
   String get channelOfficial => '공식 로그인';
 
   @override

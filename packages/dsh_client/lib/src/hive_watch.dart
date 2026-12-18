@@ -77,6 +77,8 @@ class HiveHostView {
     required this.rooms,
     required this.talk,
     this.attachments,
+    this.disabled = const {},
+    this.hasAvailability = false,
     this.isPhone = false,
     this.neighbours = const [],
   });
@@ -89,6 +91,8 @@ class HiveHostView {
 
   /// Agents that can be asked for something here.
   final List<({String id, String label})> agents;
+  final Set<String> disabled;
+  final bool hasAvailability;
   final List<HiveSession> sessions;
 
   /// Rooms by id, the one last spoken in first.
@@ -350,6 +354,8 @@ class HiveWatch {
     return HiveHostView(
       id: asString(here['id']) ?? '',
       name: asString(here['name']) ?? '',
+      disabled: Set.unmodifiable(asListOrEmpty(here['disabled']).whereType<String>()),
+      hasAvailability: here['disabled'] is List,
       agents: [
         for (final agent in asListOrEmpty(here['agents']).map(asMapOrEmpty))
           if (asString(agent['id']) case final id?) (id: id, label: asString(agent['label']) ?? id),

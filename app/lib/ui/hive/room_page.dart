@@ -204,6 +204,7 @@ class _RoomPageState extends ConsumerState<RoomPage> {
                           sendEmpty: _files.isNotEmpty,
                           hint: hiveSayTo(l10n, to == null ? l10n.hiveEverybody : hiveSeatName(to)),
                           onSend: (text) async {
+                            if (to != null && room.disabledSeats.contains(to.id)) return false;
                             final sent = await hiveTry(
                               context,
                               () => watch.say(
@@ -445,7 +446,8 @@ class _RoomPageState extends ConsumerState<RoomPage> {
             semanticLabel: l10n.hiveRecipientKey(to == null ? l10n.hiveEverybody : hiveSeatName(to)),
             options: [
               (id: null, agent: '', name: l10n.hiveEverybody),
-              for (final seat in room.view.seats.values) (id: seat.id, agent: seat.agent, name: hiveSeatName(seat)),
+              for (final seat in room.view.seats.values)
+                if (!room.disabledSeats.contains(seat.id)) (id: seat.id, agent: seat.agent, name: hiveSeatName(seat)),
             ],
             selected: to?.id,
             onChanged: (id) {

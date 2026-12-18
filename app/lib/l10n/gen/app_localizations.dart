@@ -4381,6 +4381,42 @@ abstract class L10n {
   /// **'这次没能登录'**
   String get agentLoginFailed;
 
+  /// No description provided for @agentUninstallTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'卸载 Agent'**
+  String get agentUninstallTitle;
+
+  /// No description provided for @agentUninstallBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'仅移除 Pocket 管理的程序，保留账号凭据、设置与会话记录。正在使用时不会卸载。'**
+  String get agentUninstallBody;
+
+  /// No description provided for @agentUninstallDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'Agent 已卸载'**
+  String get agentUninstallDone;
+
+  /// No description provided for @agentUninstallBusy.
+  ///
+  /// In zh, this message translates to:
+  /// **'请先关闭此 Agent 的会话，或等待登录、安装完成。'**
+  String get agentUninstallBusy;
+
+  /// No description provided for @agentUninstallFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法卸载 Agent，请刷新后再试。'**
+  String get agentUninstallFailed;
+
+  /// No description provided for @agentUninstallUnmanaged.
+  ///
+  /// In zh, this message translates to:
+  /// **'Pocket 无法确认此程序由它管理，请在安装处卸载。'**
+  String get agentUninstallUnmanaged;
+
   /// No description provided for @channelOfficial.
   ///
   /// In zh, this message translates to:

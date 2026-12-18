@@ -464,6 +464,18 @@ test('Hive room-open with per-agent modes and room-seat-mode (live + asleep + cr
   for (let i = 0; i < 200 && desk.fake.sessions.length < 2; i++) await sleep(10);
   assert.equal(desk.fake.sessions.length, 2);
   assert.equal((await desk.hub.capabilities(codexKey)).modes.current, 'auto');
+  // A desk's settings change is enforced in rooms led by another Host.
+  ok(await hostRun(desk.ops, { op: 'hive-availability', initial: [], backend: 'codex', disabled: true }));
+  for (let i = 0; i < 200 && home.hub.rooms.others.agents().some(a => a.agent === 'codex'); i++) await sleep(10);
+  assert.equal(home.hub.rooms.others.agents().some(a => a.agent === 'codex'), false);
+  await desk.hub.close(codexKey);
+  const blockedSay = await hostRun(home.ops, { op: 'room-say', room: roomId, to: 'codex', text: 'must not wake' });
+  assert.equal(blockedSay.ok, false);
+  assert.match(blockedSay.error.message, /disabled in Hive/);
+  assert.equal(desk.fake.sessions.length, 2);
+  ok(await hostRun(desk.ops, { op: 'hive-availability', initial: ['codex'], backend: 'codex', disabled: false }));
+  for (let i = 0; i < 200 && !home.hub.rooms.others.agents().some(a => a.agent === 'codex'); i++) await sleep(10);
+  assert.equal(home.hub.rooms.others.agents().some(a => a.agent === 'codex'), true);
 });
 
 test('Phone dsh-peer.js: tracks per-session mode, consults peerDefaults, bypasses approvals, settles held approvals, never auto-answers questions', async t => {

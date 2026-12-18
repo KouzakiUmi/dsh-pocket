@@ -122,5 +122,11 @@
   "agentLoginOnHost": "{name} はホスト側でのログインが必要です。ホストのターミナルでこのコマンドを実行してください。",
   "agentLoginBusy": "別のログイン処理がまだ完了していません",
   "agentLoginExpired": "ログインコードの有効期限が切れました。もう一度お試しください",
-  "agentLoginFailed": "ログインできませんでした"
+  "agentLoginFailed": "ログインできませんでした",
+  "agentUninstallTitle": "エージェントをアンインストール",
+  "agentUninstallBody": "Pocket が管理するプログラムのみを削除します。認証情報、設定、会話履歴は保持されます。使用中は削除できません。",
+  "agentUninstallDone": "エージェントをアンインストールしました",
+  "agentUninstallBusy": "セッションを閉じるか、ログインやインストールが完了するまで待ってください。",
+  "agentUninstallFailed": "アンインストールできませんでした。更新して再試行してください。",
+  "agentUninstallUnmanaged": "Pocket で管理されていることを確認できません。インストール元から削除してください。"
 }

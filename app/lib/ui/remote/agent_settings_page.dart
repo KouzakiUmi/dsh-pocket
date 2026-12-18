@@ -39,6 +39,7 @@ import '../chat/agent/agent_mark.dart';
 import '../chat/agent/agent_mode_sheet.dart' show agentModeSubtitle;
 import '../chat/agent/agent_model_sheet.dart' show agentShortModel;
 import '../chat/model_sheet.dart' show effortLabel;
+import '../common/app_dialog.dart';
 import '../common/list_page_row.dart';
 import '../common/page_hero.dart';
 import '../common/risk_notice.dart';
@@ -93,6 +94,39 @@ Future<void> installAgentWithNotice(BuildContext context, WidgetRef ref, AgentBa
       ),
     ),
   );
+}
+
+Future<void> _uninstallAgent(BuildContext context, WidgetRef ref, AgentBackendInfo backend) async {
+  // Never apply the confirmation on a different host, even if its IDs match.
+  final client = ref.read(activeConnectionProvider).value?.client;
+  if (client == null) return;
+  final l10n = context.l10n;
+  final accepted = await showAppDialog<bool>(
+    context: context,
+    builder: (dialog) => AlertDialog(
+      title: Text('${l10n.agentUninstallTitle}: ${backend.label}'),
+      content: Text(l10n.agentUninstallBody),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(l10n.commonCancel)),
+        FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.agentUninstallTitle)),
+      ],
+    ),
+  );
+  if (accepted != true || !context.mounted) return;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  try {
+    await ref.read(agentUninstallsProvider.notifier).uninstall(backend.id, client);
+    if (context.mounted) {
+      Feel.finished();
+      messenger?.showSnackBar(SnackBar(content: Text(l10n.agentUninstallDone)));
+    }
+  } catch (error) {
+    if (!context.mounted) return;
+    final key = error is DshRemoteException ? error.code : '';
+    messenger?.showSnackBar(SnackBar(content: Text(
+      key == 'agent-backends/agent-in-use' ? l10n.agentUninstallBusy : l10n.agentUninstallFailed,
+    )));
+  }
 }
 
 class AgentSettingsPage extends ConsumerWidget {
@@ -151,6 +185,7 @@ class AgentSettingsPage extends ConsumerWidget {
     final signIn = agentSignInSummary(l10n, backend, keys: keys);
     final progress = ref.watch(agentInstallsProvider)[_id];
     final installing = progress != null;
+    final removing = ref.watch(agentUninstallsProvider).contains(_id);
     final (tone, state) = agentBackendStatus(l10n, backend, installing: installing);
     final keyHint = agentApiKeyHint(l10n, _id);
     final channels = ref.watch(modelChannelsProvider).value;
@@ -218,6 +253,22 @@ class AgentSettingsPage extends ConsumerWidget {
                   ),
                 ],
               ),
+            if (backend.canUninstall)
+              ListPageCard(
+                children: [
+                  ListPageRow(
+                    key: const ValueKey('agent-settings-uninstall'),
+                    icon: AppIcons.delete,
+                    danger: true,
+                    title: l10n.agentUninstallTitle,
+                    trailing: removing ? const AgentRowSpinner() : null,
+                    chevron: false,
+                    onTap: installing || removing ? null : () => unawaited(_uninstallAgent(context, ref, backend)),
+                  ),
+                ],
+              )
+            else if (backend.installed && _installable.contains(_id))
+              FeatureNote(l10n.agentUninstallUnmanaged),
             if (!backend.installed) ...[
               // Nothing else applies until it is on the Host.
               if (canInstall && !timedOut)
@@ -229,7 +280,7 @@ class AgentSettingsPage extends ConsumerWidget {
                       subtitle: installing && progress.isNotEmpty ? progress : l10n.agentsInstallHint(backend.label),
                       trailing: installing ? const AgentRowSpinner() : null,
                       chevron: false,
-                      onTap: installing ? null : () => unawaited(installAgentWithNotice(context, ref, backend)),
+                      onTap: installing || removing ? null : () => unawaited(installAgentWithNotice(context, ref, backend)),
                     ),
                   ],
                 )
@@ -336,7 +387,7 @@ class AgentSettingsPage extends ConsumerWidget {
                       subtitle: installing && progress.isNotEmpty ? progress : l10n.agentSettingsUpdateHint,
                       trailing: installing ? const AgentRowSpinner() : null,
                       chevron: false,
-                      onTap: installing ? null : () => unawaited(installAgentWithNotice(context, ref, backend)),
+                      onTap: installing || removing ? null : () => unawaited(installAgentWithNotice(context, ref, backend)),
                     ),
                 ],
               ),
