@@ -869,7 +869,7 @@ void main() {
     await firstSent.future.timeout(const Duration(seconds: 3));
     final same = controller.setModel('other');
     final different = controller.setModel('active');
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await Future<void>.delayed(Duration.zero);
     expect(requests, hasLength(1));
 
     firstReply.complete();
@@ -884,5 +884,41 @@ void main() {
     expect(requests.last['key'], 'claude/s-model');
     expect(requests.last['model'], 'active');
     expect(container.read(agentChatProvider).model, 'active');
+  });
+
+  test('a replacement chat with the same session key owns a separate pending switch', () async {
+    final (:server, :container, :controller) = await openClaudeConfigHarness(
+      'pc-model-generation',
+      openResult: (_) => _attachment('claude', 'reused'),
+    );
+    final replies = <void Function()>[];
+    server.handlers['model'] = (req, socket) {
+      replies.add(
+        () => socket.push({
+          'id': req['id'],
+          'ok': true,
+          'result': {'kind': 'switched'},
+        }),
+      );
+    };
+    expect(await controller.send('first'), isTrue);
+    final old = controller.setModel('old');
+    await Future<void>.delayed(Duration.zero);
+    expect(replies, hasLength(1));
+    await controller.newChat();
+    expect(await controller.send('replacement'), isTrue);
+    final current = controller.setModel('new');
+    await Future<void>.delayed(Duration.zero);
+    expect(replies, hasLength(2));
+    replies.first();
+    await old;
+    expect(container.read(agentChatProvider).model, isNot('old'));
+    expect(controller.pendingModelRequest, isNotNull);
+    await controller.setModel('overlap');
+    expect(replies, hasLength(2));
+    replies.last();
+    await current;
+    expect(container.read(agentChatProvider).model, 'new');
+    expect(controller.pendingModelRequest, isNull);
   });
 }

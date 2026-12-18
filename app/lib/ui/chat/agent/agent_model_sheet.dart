@@ -143,17 +143,30 @@ class AgentModelChip extends ConsumerWidget {
   }
 }
 
-Future<void> showAgentModelSheet(BuildContext context) =>
-    showAppSheet<void>(context, isScrollControlled: true, builder: (_) => const _ModelSheet());
+(String, int, String?) _owner(AgentChatView view) => (view.backendId, view.conversation, view.conversationKey);
+
+Future<void> showAgentModelSheet(BuildContext context) => showAppSheet<void>(
+  context,
+  isScrollControlled: true,
+  builder: (_) => Consumer(
+    builder: (context, ref, _) {
+      return _ModelSheet(ref.watch(agentChatProvider.select(_owner)));
+    },
+  ),
+);
 
 class _ModelSheet extends ConsumerStatefulWidget {
-  const _ModelSheet();
+  _ModelSheet(this.owner) : super(key: ValueKey(owner));
+  final (String, int, String?) owner;
 
   @override
   ConsumerState<_ModelSheet> createState() => _ModelSheetState();
 }
 
 class _ModelSheetState extends ConsumerState<_ModelSheet> {
+  // A provider can change before the keyed sheet is rebuilt.
+  bool get _sameConversation => _owner(ref.read(agentChatProvider)) == widget.owner;
+
   bool _busy = false;
   String? _failure;
 
@@ -161,17 +174,34 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
   void initState() {
     super.initState();
     final view = ref.read(agentChatControlsProvider).view;
+    final pending = ref.read(agentChatProvider.notifier).pendingModelRequest;
+    if (pending != null) {
+      _busy = true;
+      unawaited(_resume(pending));
+      return;
+    }
     if (view.started && view.backendId == 'acp:agy' && view.connected) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && ref.read(agentChatControlsProvider).view.conversationKey == view.conversationKey) {
-          unawaited(_refresh());
-        }
+        if (mounted && _sameConversation) unawaited(_refresh());
       });
     }
   }
 
+  Future<void> _resume(({bool refresh, Future<bool> result}) pending) async {
+    try {
+      final success = await pending.result;
+      if (!mounted || !_sameConversation || success) return;
+      final view = ref.read(agentChatProvider);
+      _failure = pending.refresh
+          ? context.l10n.sessionModelUnavailable
+          : view.error ?? context.l10n.sessionModelMismatch;
+    } finally {
+      if (mounted && _sameConversation) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _refresh() async {
-    if (_busy) return;
+    if (!mounted || !_sameConversation || _busy) return;
     final view = ref.read(agentChatProvider);
     final controller = ref.read(agentChatProvider.notifier);
     setState(() {
@@ -180,16 +210,16 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     });
     try {
       if (view.asleep) await controller.wake();
-      if (!mounted || ref.read(agentChatProvider).conversationKey != view.conversationKey) return;
+      if (!mounted || !_sameConversation) return;
       final live = ref.read(agentChatProvider);
       if (!live.started ||
           ((!view.asleep || !live.capabilities.canSwitchModel) && !await controller.refreshSessionModels())) {
-        if (mounted && ref.read(agentChatProvider).conversationKey == view.conversationKey) {
+        if (mounted && _sameConversation) {
           _failure = context.l10n.sessionModelUnavailable;
         }
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && _sameConversation) setState(() => _busy = false);
     }
   }
 
@@ -206,7 +236,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
   }
 
   Future<void> _pickModel(String id) async {
-    if (_busy) return;
+    if (!mounted || !_sameConversation || _busy) return;
     final view = ref.read(agentChatProvider);
     Feel.tick();
     setState(() {
@@ -215,25 +245,38 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     });
     try {
       await pickAgentModel(ref, id);
-      if (!mounted) return;
+      if (!mounted || !_sameConversation) return;
       final now = ref.read(agentChatProvider);
-      if (view.started && now.conversationKey == view.conversationKey && (now.model != id || now.error != null)) {
+      if (view.started && (now.model != id || now.error != null)) {
         _failure = now.error ?? context.l10n.sessionModelMismatch;
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && _sameConversation) setState(() => _busy = false);
     }
   }
 
   Future<void> _pickEffort(String? effort) async {
-    setState(() => _effort = (effort,));
+    if (!mounted || !_sameConversation || _busy) return;
+    final live = ref.read(agentChatProvider).started;
+    setState(() {
+      _effort = (effort,);
+      _busy = live;
+    });
     _close?.cancel();
     final settle = AppMotion.reduced(context) ? Duration.zero : AppMotion.standard + const Duration(milliseconds: 120);
     _close = Timer(settle, () {
-      if (mounted) Navigator.of(context).maybePop();
+      if (mounted && _sameConversation && ModalRoute.of(context)?.isCurrent == true) Navigator.of(context).maybePop();
     });
-    await pickAgentEffort(ref, effort);
-    if (mounted) setState(() => _effort = null);
+    try {
+      await pickAgentEffort(ref, effort);
+    } finally {
+      if (mounted && _sameConversation && _effort == (effort,)) {
+        setState(() {
+          _effort = null;
+          _busy = false;
+        });
+      }
+    }
   }
 
   @override
@@ -264,115 +307,96 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     final effort = _effort == null ? view.effort : _effort!.$1;
     const inset = SheetTitleBar.inset;
 
-    return SafeArea(
-      top: false,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.only(bottom: 20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SheetTitleBar(
-              l10n.viewModelSelect,
-              actions: [
-                if (_busy)
-                  SheetIconButton(
-                    icon: Icons.close,
-                    tooltip: l10n.commonClose,
-                    onPressed: () => Navigator.of(context).maybePop(),
-                  ),
-              ],
-            ),
-            // What the models below come from; a tap switches it.
-            if (routes)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(inset, 0, inset, 8),
-                child: Row(
-                  spacing: 8,
-                  children: [
-                    Text(
-                      l10n.channelCurrent,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
-                    ),
-                    Flexible(child: AgentRouteChip(backendId: view.backendId, height: 28)),
-                  ],
-                ),
-              ),
-            // Nothing to pick from: no session of this agent seen yet, or one
-            // that offers no choice.
-            if (saved || (view.started && (view.backendId.startsWith('acp:') || caps.models.isEmpty)))
-              TextButton(
-                key: const ValueKey('agent-session-model-refresh'),
-                onPressed: _busy || view.opening || !view.connected ? null : _refresh,
-                child: Text(saved ? l10n.sessionModelWake : l10n.sessionModelRefresh),
-              ),
-            if (_busy) const LinearProgressIndicator(),
-            if (_failure case final failure?)
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(failure, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-              ),
-            if (!saved && !_busy && _failure == null && (unknown || (caps.models.isEmpty && efforts.isEmpty)))
-              Padding(
-                padding: const EdgeInsets.fromLTRB(inset, 4, inset, 4),
-                child: Text(
-                  unknown ? l10n.agentModelLater(agent) : l10n.agentModelOwn(agent),
-                  textAlign: TextAlign.center,
+    return SessionModelSheet(
+      children: [
+        // What the models below come from; a tap switches it.
+        if (routes)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(inset, 0, inset, 8),
+            child: Row(
+              spacing: 8,
+              children: [
+                Text(
+                  l10n.channelCurrent,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
                 ),
-              ),
-            if (!saved && models.isNotEmpty) ...[
-              SheetSectionLabel(agent),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: inset),
-                child: SessionModelPicker(
-                  key: ValueKey((view.backendId, view.conversation, view.conversationKey)),
-                  models: models,
-                  current: model,
-                  onPick: locked || caps.models.isEmpty
-                      ? null
-                      : (id) {
-                          if (id != model) unawaited(_pickModel(id));
-                        },
-                ),
-              ),
-            ],
-            if (!saved && efforts.isNotEmpty) ...[
-              if (models.isNotEmpty) const SizedBox(height: 16),
-              SheetSectionLabel(l10n.viewModelEffort),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: inset),
-                child: SegmentedPill<String?>(
-                  height: 40,
-                  segments: [
-                    PillSegment(null, l10n.commonDefault),
-                    for (final e in efforts) PillSegment(e.id, effortLabel(e.id, e.label)),
-                  ],
-                  selected: efforts.any((e) => e.id == effort) ? effort : null,
-                  onChanged: (next) {
-                    if (!locked) unawaited(_pickEffort(next));
-                  },
-                ),
-              ),
-            ],
-            const SizedBox(height: 12),
-            // As 「管理模型 ›」 under DSH's: the agent's settings, over the sheet.
-            Center(
-              child: TextButton(
-                onPressed: () => unawaited(Navigator.of(context).push(AgentSettingsPage.route(view.backendId))),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(l10n.agentSettingsTitle),
-                    const SizedBox(width: 2),
-                    const Icon(AppIcons.disclosure, size: 14),
-                  ],
-                ),
-              ),
+                Flexible(child: AgentRouteChip(backendId: view.backendId, height: 28)),
+              ],
             ),
-          ],
+          ),
+        // Nothing to pick from: no session of this agent seen yet, or one
+        // that offers no choice.
+        if (saved || (view.started && (view.backendId.startsWith('acp:') || caps.models.isEmpty)))
+          TextButton(
+            key: const ValueKey('agent-session-model-refresh'),
+            onPressed: _busy || view.opening || !view.connected ? null : _refresh,
+            child: Text(saved ? l10n.sessionModelWake : l10n.sessionModelRefresh),
+          ),
+        if (_busy) const LinearProgressIndicator(),
+        if (_failure case final failure?)
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Text(failure, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          ),
+        if (!saved && !_busy && _failure == null && (unknown || (caps.models.isEmpty && efforts.isEmpty)))
+          Padding(
+            padding: const EdgeInsets.fromLTRB(inset, 4, inset, 4),
+            child: Text(
+              unknown ? l10n.agentModelLater(agent) : l10n.agentModelOwn(agent),
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
+            ),
+          ),
+        if (!saved && models.isNotEmpty) ...[
+          SheetSectionLabel(agent),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: inset),
+            child: SessionModelPicker(
+              key: ValueKey((view.backendId, view.conversation, view.conversationKey)),
+              models: models,
+              current: model,
+              onPick: locked || caps.models.isEmpty
+                  ? null
+                  : (id) {
+                      if (id != model) unawaited(_pickModel(id));
+                    },
+            ),
+          ),
+        ],
+        if (!saved && efforts.isNotEmpty) ...[
+          if (models.isNotEmpty) const SizedBox(height: 16),
+          SheetSectionLabel(l10n.viewModelEffort),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: inset),
+            child: SegmentedPill<String?>(
+              height: 40,
+              segments: [
+                PillSegment(null, l10n.commonDefault),
+                for (final e in efforts) PillSegment(e.id, effortLabel(e.id, e.label)),
+              ],
+              selected: efforts.any((e) => e.id == effort) ? effort : null,
+              onChanged: (next) {
+                if (!locked) unawaited(_pickEffort(next));
+              },
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
+        // As 「管理模型 ›」 under DSH's: the agent's settings, over the sheet.
+        Center(
+          child: TextButton(
+            onPressed: () => unawaited(Navigator.of(context).push(AgentSettingsPage.route(view.backendId))),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(l10n.agentSettingsTitle),
+                const SizedBox(width: 2),
+                const Icon(AppIcons.disclosure, size: 14),
+              ],
+            ),
+          ),
         ),
-      ),
+      ],
     );
   }
 }

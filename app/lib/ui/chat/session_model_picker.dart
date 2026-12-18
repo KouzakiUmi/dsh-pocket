@@ -2,8 +2,51 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 
 import '../../l10n/l10n.dart';
+import '../common/sheet_title_bar.dart';
 import 'model_sheet.dart' show ModelCardGrid;
 import 'native_model_list.dart';
+
+/// Keep dismissal outside the scrollable catalog, even with the search
+/// keyboard up or an Android list handling its own vertical gestures.
+class SessionModelSheet extends StatelessWidget {
+  const SessionModelSheet({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    top: false,
+    child: Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SheetTitleBar(
+            context.l10n.viewModelSelect,
+            actions: [
+              SheetIconButton(
+                icon: Icons.close,
+                tooltip: context.l10n.commonClose,
+                onPressed: () => Navigator.of(context).maybePop(),
+              ),
+            ],
+          ),
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(bottom: 20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: children,
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
 
 /// Shared by Hive and Agent conversations. Keys stay scoped to the open
 /// sheet. Only display options cross the platform boundary.

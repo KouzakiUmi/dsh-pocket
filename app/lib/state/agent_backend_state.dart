@@ -396,6 +396,10 @@ class AgentChatView {
   }
 }
 
+enum _ModelAction { refresh, switchModel, effort }
+
+typedef _ConfigTarget = ({AgentChannel channel, String key, bool Function() current});
+
 /// One external-agent conversation on the active Host. The session lives on
 /// the Host: leaving the screen or losing the socket only detaches, and the
 /// controller attaches again to read what happened meanwhile.
@@ -1364,7 +1368,7 @@ class AgentChatController extends Notifier<AgentChatView> {
 
   // Capture both the connection and the conversation. A late not-live
   // failure must never put the replacement conversation to sleep.
-  ({AgentChannel channel, String key, bool Function() current})? get _configTarget {
+  _ConfigTarget? get _configTarget {
     final channel = _channel;
     final key = state.session?.key;
     final generation = _generation;
@@ -1435,11 +1439,48 @@ class AgentChatController extends Notifier<AgentChatView> {
     await _guard(() => _channel!.answerQuestion(key, request.eventId, null));
   }
 
+  ({_ConfigTarget target, _ModelAction action, String? value, Future<bool> result})? _modelRequest;
+
+  /// A sheet may reopen during a write or its readback. Join only work
+  /// belonging to this exact channel and conversation.
+  ({bool refresh, Future<bool> result})? get pendingModelRequest {
+    final pending = _modelRequest;
+    if (pending == null || !pending.target.current()) return null;
+    return (refresh: pending.action == _ModelAction.refresh, result: pending.result);
+  }
+
   /// Refresh capabilities together. Delayed ACP configuration can arrive after
   /// attachment. Never borrow the new-chat default for a restored session.
-  Future<bool> refreshSessionModels({String? switchTo}) async {
+  Future<bool> refreshSessionModels({String? switchTo}) =>
+      _requestModel(switchTo == null ? _ModelAction.refresh : _ModelAction.switchModel, switchTo, readBack: true);
+
+  Future<void> setModel(String model) async {
+    await _requestModel(_ModelAction.switchModel, model, readBack: state.backendId.startsWith('acp:'));
+  }
+
+  Future<void> setEffort(String? effort) async {
+    await _requestModel(_ModelAction.effort, effort);
+  }
+
+  Future<bool> _requestModel(_ModelAction action, String? value, {bool readBack = false}) {
+    final pending = _modelRequest;
+    if (pending != null && pending.target.current()) {
+      // A second choice must not queue a surprise write after the first one.
+      if (action != pending.action || value != pending.value) return Future.value(false);
+      return pending.result;
+    }
     final target = _configTarget;
-    if (target == null || state.opening || !state.connected) return false;
+    if (target == null || (readBack && (state.opening || !state.connected))) return Future.value(false);
+    final result = action == _ModelAction.effort
+        ? _updateEffort(target, value)
+        : _updateModel(target, value, readBack: readBack);
+    _modelRequest = (target: target, action: action, value: value, result: result);
+    return result.whenComplete(() {
+      if (identical(_modelRequest?.result, result)) _modelRequest = null;
+    });
+  }
+
+  Future<bool> _updateModel(_ConfigTarget target, String? switchTo, {required bool readBack}) async {
     var accepted = false;
     final (:channel, :key, :current) = target;
     try {
@@ -1449,6 +1490,11 @@ class AgentChatController extends Notifier<AgentChatView> {
         if (!accepted) {
           state = _view(error: appL10n.stateChatModelSwitchFailed);
           return false;
+        }
+        if (!readBack) {
+          _transcript.model = switchTo;
+          state = _view(capabilities: state.capabilities.copyWith(model: switchTo));
+          return true;
         }
       }
       final caps = await channel.sessionCapabilities(key);
@@ -1471,34 +1517,12 @@ class AgentChatController extends Notifier<AgentChatView> {
     } catch (error) {
       if (!current()) return false;
       if (_notLive(error)) _ended();
-      if (switchTo != null) {
+      if (!readBack) {
+        state = _view(error: _describe(error));
+      } else if (switchTo != null) {
         state = _view(error: accepted ? appL10n.sessionModelMismatch : appL10n.stateChatModelSwitchFailed);
       }
       return false;
-    }
-  }
-
-  Future<void> setModel(String model) async {
-    if (state.backendId.startsWith('acp:')) {
-      await refreshSessionModels(switchTo: model);
-      return;
-    }
-    final target = _configTarget;
-    if (target == null) return;
-    final (:channel, :key, :current) = target;
-    try {
-      final switched = await channel.setModel(key, model);
-      if (!current()) return;
-      if (!switched) {
-        state = _view(error: appL10n.stateChatModelSwitchFailed);
-        return;
-      }
-      _transcript.model = model;
-      state = _view(capabilities: state.capabilities.copyWith(model: model));
-    } catch (error) {
-      if (!current()) return;
-      if (_notLive(error)) _ended();
-      state = _view(error: _describe(error));
     }
   }
 
@@ -1542,18 +1566,18 @@ class AgentChatController extends Notifier<AgentChatView> {
     }
   }
 
-  Future<void> setEffort(String? effort) async {
-    final target = _configTarget;
-    if (target == null) return;
+  Future<bool> _updateEffort(_ConfigTarget target, String? effort) async {
     try {
       await target.channel.setEffort(target.key, effort);
-      if (!target.current()) return;
+      if (!target.current()) return false;
       _transcript.effort = effort;
       state = _view(capabilities: state.capabilities.copyWith(effort: effort));
+      return true;
     } catch (error) {
-      if (!target.current()) return;
+      if (!target.current()) return false;
       if (_notLive(error)) _ended();
       state = _view(error: _describe(error));
+      return false;
     }
   }
 

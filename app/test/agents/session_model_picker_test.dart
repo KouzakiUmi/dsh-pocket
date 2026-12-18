@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:dsh_app/ui/chat/session_model_picker.dart';
+import 'package:dsh_app/ui/common/app_sheet.dart';
+import 'package:dsh_app/ui/common/sheet_title_bar.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -132,6 +134,53 @@ void main() {
     await tester.pump();
     expect(controller.offset, greaterThan(0));
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a busy native catalog keeps its close button reachable above the search keyboard', (tester) async {
+    usePhoneView(tester);
+    final renders = <Map>[];
+    mockPicker(tester, renders);
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showAppSheet<void>(
+                context,
+                isScrollControlled: true,
+                builder: (_) => SessionModelSheet(
+                  children: [
+                    SessionModelPicker(
+                      models: [for (var i = 0; i < 12; i++) AgentOption(id: 'test/$i', label: 'Model $i')],
+                      current: 'test/0',
+                      onPick: null,
+                    ),
+                  ],
+                ),
+              ),
+              child: const Text('models'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('models'));
+    await pumpFrames(tester);
+    await tester.enterText(find.byType(TextField), 'Model');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 900);
+    await pumpFrames(tester);
+    expect(renders.last['enabled'], isFalse);
+    final close = find.descendant(of: find.byType(SheetTitleBar), matching: find.byIcon(Icons.close));
+    final before = tester.getCenter(close);
+    final list = find.byType(AndroidView);
+    final top = tester.getTopLeft(list).dy;
+    await tester.dragFrom(tester.getCenter(list), const Offset(0, -160));
+    await pumpFrames(tester);
+    expect(tester.getTopLeft(list).dy, lessThan(top));
+    expect(tester.getCenter(close), before);
+    await tester.tap(close);
+    await pumpFrames(tester);
+    expect(find.byType(SessionModelSheet), findsNothing);
   });
 
   testWidgets('overlapping renders resend the catalog and a failed delta keeps the filtered fallback', (tester) async {

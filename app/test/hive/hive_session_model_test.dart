@@ -3,6 +3,7 @@ import 'package:dsh_app/state/hive_state.dart';
 import 'package:dsh_app/ui/hive/hive_model_sheet.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -51,19 +52,21 @@ void main() {
     expect(resolve([live, hiveSession('codex/duplicate', room: 'r9')]), isNull);
   });
 
-  testWidgets('member model selection confirms the host state without attaching or sending a message', (tester) async {
+  Future<FakeAgentServer> mountMember(
+    WidgetTester tester,
+    String Function() model, {
+    HiveModel? Function()? replacement,
+  }) async {
     usePhoneView(tester);
     final server = FakeAgentServer();
     final client = server.client();
     addTearDown(client.close);
-    var model = 'a';
-    var ignore = true;
     server.handlers['capabilities'] = (req, s) => s.push({
       'id': req['id'],
       'ok': true,
       'result': {
         'models': {
-          'current': model,
+          'current': model(),
           'options': [
             {'id': 'a', 'label': 'First'},
             {'id': 'b', 'label': 'Second'},
@@ -71,14 +74,6 @@ void main() {
         },
       },
     });
-    server.handlers['model'] = (req, s) {
-      if (!ignore) model = req['model'] as String;
-      s.push({
-        'id': req['id'],
-        'ok': true,
-        'result': {'kind': 'switched'},
-      });
-    };
     final hive = roomWith(client);
     await tester.pumpWidget(
       testApp(
@@ -90,10 +85,25 @@ void main() {
             ),
           ),
         ),
-        overrides: [hiveProvider.overrideWith((ref) => hive)],
+        overrides: [hiveProvider.overrideWith((ref) => replacement?.call() ?? hive)],
       ),
     );
     await pumpFrames(tester);
+    return server;
+  }
+
+  testWidgets('member model selection confirms the host state without attaching or sending a message', (tester) async {
+    var model = 'a';
+    var ignore = true;
+    final server = await mountMember(tester, () => model);
+    server.handlers['model'] = (req, s) {
+      if (!ignore) model = req['model'] as String;
+      s.push({
+        'id': req['id'],
+        'ok': true,
+        'result': {'kind': 'switched'},
+      });
+    };
     expect(server.requests, isEmpty);
     await tester.tap(find.text('models'));
     await pumpFrames(tester);
@@ -134,24 +144,8 @@ void main() {
   });
 
   testWidgets('reopening mid-switch reuses the pending request and shows the host readback', (tester) async {
-    usePhoneView(tester);
-    final server = FakeAgentServer();
-    final client = server.client();
-    addTearDown(client.close);
     var model = 'a';
-    server.handlers['capabilities'] = (req, s) => s.push({
-      'id': req['id'],
-      'ok': true,
-      'result': {
-        'models': {
-          'current': model,
-          'options': [
-            {'id': 'a', 'label': 'First'},
-            {'id': 'b', 'label': 'Second'},
-          ],
-        },
-      },
-    });
+    final server = await mountMember(tester, () => model);
     // Hold the switch reply so the request stays in flight across close/reopen.
     Map<String, Object?>? heldReq;
     FakeAgentSocket? heldSocket;
@@ -159,21 +153,6 @@ void main() {
       heldReq = req;
       heldSocket = s;
     };
-    final hive = roomWith(client);
-    await tester.pumpWidget(
-      testApp(
-        Scaffold(
-          body: Builder(
-            builder: (ctx) => TextButton(
-              onPressed: () => showHiveSeatModelSheet(ctx, roomId: 'r9', seatId: 'codex'),
-              child: const Text('models'),
-            ),
-          ),
-        ),
-        overrides: [hiveProvider.overrideWith((ref) => hive)],
-      ),
-    );
-    await pumpFrames(tester);
     String? current() => tester.widget<Text>(find.byKey(const ValueKey('seat-current-model'))).data;
     int ops(String op) => server.requests.where((r) => r['op'] == op).length;
     await tester.tap(find.text('models'));
@@ -209,7 +188,11 @@ void main() {
 
     // The original switch succeeds; the host readback reports the new model.
     model = 'b';
-    heldSocket!.push({'id': heldReq!['id'], 'ok': true, 'result': {'kind': 'switched'}});
+    heldSocket!.push({
+      'id': heldReq!['id'],
+      'ok': true,
+      'result': {'kind': 'switched'},
+    });
     await pumpFrames(tester);
     expect(current(), 'Second');
     expect(find.text(appL10n.sessionModelMismatch), findsNothing);
@@ -219,45 +202,18 @@ void main() {
   });
 
   testWidgets('a timed-out switch can be refreshed and retried', (tester) async {
-    usePhoneView(tester);
-    final server = FakeAgentServer();
-    final client = server.client();
-    addTearDown(client.close);
     var model = 'a';
     var hang = true;
-    server.handlers['capabilities'] = (req, s) => s.push({
-      'id': req['id'],
-      'ok': true,
-      'result': {
-        'models': {
-          'current': model,
-          'options': [
-            {'id': 'a', 'label': 'First'},
-            {'id': 'b', 'label': 'Second'},
-          ],
-        },
-      },
-    });
+    final server = await mountMember(tester, () => model);
     server.handlers['model'] = (req, s) {
       if (hang) return;
       model = req['model'] as String;
-      s.push({'id': req['id'], 'ok': true, 'result': {'kind': 'switched'}});
+      s.push({
+        'id': req['id'],
+        'ok': true,
+        'result': {'kind': 'switched'},
+      });
     };
-    final hive = roomWith(client);
-    await tester.pumpWidget(
-      testApp(
-        Scaffold(
-          body: Builder(
-            builder: (ctx) => TextButton(
-              onPressed: () => showHiveSeatModelSheet(ctx, roomId: 'r9', seatId: 'codex'),
-              child: const Text('models'),
-            ),
-          ),
-        ),
-        overrides: [hiveProvider.overrideWith((ref) => hive)],
-      ),
-    );
-    await pumpFrames(tester);
     String? current() => tester.widget<Text>(find.byKey(const ValueKey('seat-current-model'))).data;
     int ops(String op) => server.requests.where((r) => r['op'] == op).length;
     await tester.tap(find.text('models'));
@@ -290,5 +246,45 @@ void main() {
     expect(current(), 'Second');
     expect(find.text(appL10n.stateChatModelSwitchFailed), findsNothing);
     expect(find.text(appL10n.sessionModelMismatch), findsNothing);
+  });
+
+  testWidgets('a replacement host with the same seat and session key never joins an old switch', (tester) async {
+    HiveModel? replacement;
+    final original = await mountMember(tester, () => 'a', replacement: () => replacement);
+    late VoidCallback reply;
+    original.handlers['model'] = (req, socket) {
+      reply = () => socket.push({
+        'id': req['id'],
+        'ok': true,
+        'result': {'kind': 'refused'},
+      });
+    };
+    final container = ProviderScope.containerOf(tester.element(find.text('models')), listen: false);
+    await tester.tap(find.text('models'));
+    await pumpFrames(tester);
+    await tester.tap(find.byKey(const ValueKey('seat-model-b')));
+    await pumpFrames(tester);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+
+    final next = FakeAgentServer();
+    final client = next.client();
+    addTearDown(client.close);
+    next.handlers['capabilities'] = (req, socket) => socket.push({
+      'id': req['id'],
+      'ok': true,
+      'result': {
+        'models': {'current': 'different-host'},
+      },
+    });
+    replacement = roomWith(client);
+    container.invalidate(hiveProvider);
+    await pumpFrames(tester);
+    expect(find.text('different-host'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    reply();
+    await pumpFrames(tester);
+    expect(find.text('different-host'), findsOneWidget);
+    expect(find.text(appL10n.stateChatModelSwitchFailed), findsNothing);
+    expect(next.requests.where((r) => r['op'] != 'link').map((r) => r['op']), ['capabilities']);
   });
 }

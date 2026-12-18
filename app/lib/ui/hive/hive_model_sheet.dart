@@ -60,7 +60,37 @@ Future<void> showHiveSeatModelSheet(BuildContext context, {required String roomI
       ),
     );
 
-class _MemberModels extends StatefulWidget {
+typedef _ModelResult = ({AgentSessionCapabilities? caps, bool refused, bool unconfirmed});
+
+/// Only pending RPCs outlive their sheet. A different client, node or session
+/// never joins them and a later visit always fetches fresh capabilities.
+typedef _MemberRequest = ({AgentSessionCapabilities? previous, Future<_ModelResult> result});
+final _memberRequests = Provider((_) => <HiveModelTarget, _MemberRequest>{});
+
+Future<_ModelResult> _requestModels(HiveModelTarget target, String? pick, AgentSessionCapabilities? previous) async {
+  // Do not attach to the member's chat or depend on the original route still
+  // being mounted when a write needs its readback.
+  AgentChannel? channel;
+  var accepted = false;
+  try {
+    channel = target.client.openAgentChannel();
+    if (pick != null) {
+      accepted = await channel.setModel(target.key, pick);
+    }
+    final latest = await channel.sessionCapabilities(target.key);
+    return (caps: latest, refused: pick != null && !accepted, unconfirmed: accepted && latest.model != pick);
+  } catch (_) {
+    return (
+      caps: pick != null && !accepted ? previous : null,
+      refused: pick != null && !accepted,
+      unconfirmed: accepted,
+    );
+  } finally {
+    if (channel != null) unawaited(channel.dispose());
+  }
+}
+
+class _MemberModels extends ConsumerStatefulWidget {
   const _MemberModels({
     super.key,
     required this.target,
@@ -74,10 +104,10 @@ class _MemberModels extends StatefulWidget {
   final bool Function() stillHere;
 
   @override
-  State<_MemberModels> createState() => _MemberModelsState();
+  ConsumerState<_MemberModels> createState() => _MemberModelsState();
 }
 
-class _MemberModelsState extends State<_MemberModels> {
+class _MemberModelsState extends ConsumerState<_MemberModels> {
   AgentSessionCapabilities? _caps;
   bool _busy = false;
   bool _unconfirmed = false;
@@ -93,35 +123,29 @@ class _MemberModelsState extends State<_MemberModels> {
     final target = widget.target;
     if (target == null || _busy || !widget.stillHere()) return;
     if (pick != null && (_caps?.model == pick || !_caps!.models.any((m) => m.id == pick))) return;
+    final pending = ref.read(_memberRequests);
+    final request = pending.putIfAbsent(
+      target,
+      () => (
+        previous: _caps,
+        result: _requestModels(target, pick, _caps).whenComplete(() {
+          pending.remove(target);
+        }),
+      ),
+    );
     setState(() {
       _busy = true;
+      _caps = request.previous;
       _unconfirmed = _refused = false;
     });
-    // Use a separate, short-lived RPC channel. Attaching a chat here would
-    // interfere with the user's existing subscription.
-    AgentChannel? channel;
-    var accepted = false;
-    try {
-      channel = target.client.openAgentChannel();
-      if (pick != null) {
-        accepted = await channel.setModel(target.key, pick);
-        if (!mounted || !widget.stillHere()) return;
-        _refused = !accepted;
-      }
-      final latest = await channel.sessionCapabilities(target.key);
-      if (!mounted || !widget.stillHere()) return;
-      _caps = latest;
-      _unconfirmed = pick != null && !_refused && latest.model != pick;
-    } catch (_) {
-      if (mounted) {
-        _refused = pick != null && !accepted;
-        _unconfirmed = accepted;
-        if (!_refused) _caps = null;
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-      if (channel != null) unawaited(channel.dispose());
-    }
+    final result = await request.result;
+    if (!mounted || !widget.stillHere()) return;
+    setState(() {
+      _busy = false;
+      _caps = result.caps;
+      _refused = result.refused;
+      _unconfirmed = result.unconfirmed;
+    });
   }
 
   @override
@@ -140,62 +164,40 @@ class _MemberModelsState extends State<_MemberModels> {
         : _unconfirmed
         ? l10n.sessionModelMismatch
         : null;
-    return SafeArea(
-      top: false,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.only(bottom: 20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SheetTitleBar(
-              l10n.viewModelSelect,
-              actions: [
-                if (_busy)
-                  SheetIconButton(
-                    icon: Icons.close,
-                    tooltip: l10n.commonClose,
-                    onPressed: () => Navigator.of(context).maybePop(),
+    return SessionModelSheet(
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: SheetTitleBar.inset),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            spacing: 12,
+            children: [
+              Text(widget.member, style: theme.textTheme.titleMedium),
+              if (_busy) const LinearProgressIndicator(),
+              if (error != null) Text(error, style: TextStyle(color: theme.colorScheme.error)),
+              if (caps == null && !_busy && error == null)
+                Text(widget.dormant ? l10n.sessionModelDormant : l10n.sessionModelUnavailable),
+              if (caps != null) ...[
+                Text(label, key: const ValueKey('seat-current-model'), style: theme.textTheme.titleSmall),
+                if (models.isEmpty)
+                  Text(l10n.agentModelOwn(widget.member))
+                else ...[
+                  Text(l10n.sessionModelScope, style: theme.textTheme.bodySmall),
+                  SessionModelPicker(
+                    models: models.values.toList(growable: false),
+                    current: current,
+                    keyPrefix: 'seat-model-',
+                    onPick: _busy ? null : (id) => unawaited(_load(pick: id)),
                   ),
-              ],
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: SheetTitleBar.inset),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                spacing: 12,
-                children: [
-                  Text(widget.member, style: theme.textTheme.titleMedium),
-                  if (_busy) const LinearProgressIndicator(),
-                  if (error != null) Text(error, style: TextStyle(color: theme.colorScheme.error)),
-                  if (caps == null && !_busy && error == null)
-                    Text(widget.dormant ? l10n.sessionModelDormant : l10n.sessionModelUnavailable),
-                  if (caps != null) ...[
-                    Text(label, key: const ValueKey('seat-current-model'), style: theme.textTheme.titleSmall),
-                    if (models.isEmpty)
-                      Text(l10n.agentModelOwn(widget.member))
-                    else ...[
-                      Text(l10n.sessionModelScope, style: theme.textTheme.bodySmall),
-                      SessionModelPicker(
-                        models: models.values.toList(growable: false),
-                        current: current,
-                        keyPrefix: 'seat-model-',
-                        onPick: _busy ? null : (id) => unawaited(_load(pick: id)),
-                      ),
-                    ],
-                  ],
-                  if (widget.target != null)
-                    TextButton(
-                      onPressed: _busy ? null : () => unawaited(_load()),
-                      child: Text(l10n.sessionModelRefresh),
-                    ),
                 ],
-              ),
-            ),
-          ],
+              ],
+              if (widget.target != null)
+                TextButton(onPressed: _busy ? null : () => unawaited(_load()), child: Text(l10n.sessionModelRefresh)),
+            ],
+          ),
         ),
-      ),
+      ],
     );
   }
 }
