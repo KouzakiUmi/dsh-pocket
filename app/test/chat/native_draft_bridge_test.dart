@@ -24,6 +24,83 @@ Map<String, Object> _run(String text, {int index = 0, int count = 64, String typ
   'dt': List.filled(count - 1, 1),
 };
 
+// Minimal follow frames for the live-ordering comparison. Both codecs tolerate
+// absent header/projections, so a snapshot only needs cursor, records and the
+// assistantStream baseline. Shapes mirror follow_approval_with_resync.jsonl.
+Map<String, Object?> _snap({
+  required int cursor,
+  List<Object?> records = const [],
+  Map<String, Object?>? activeAttempt,
+  int revision = 0,
+}) => {
+  'type': 'snapshot',
+  'cursor': cursor,
+  'records': records,
+  'hasMore': false,
+  'assistantStream': {
+    'revision': revision,
+    if (activeAttempt != null) 'activeAttempt': activeAttempt,
+  },
+};
+
+Map<String, Object?> _ev(String type, int seq, Map<String, Object?> data) => {
+  'type': 'event',
+  'event': {'type': type, 'seq': seq, 'time': 1000 + seq, 'data': data},
+};
+
+Map<String, Object?> _start(String attempt, int revision, int turn, int step, int after) => {
+  'type': 'assistant-stream',
+  'frame': {'type': 'start', 'attemptId': attempt, 'revision': revision, 'turn': turn, 'step': step, 'startedAfterSeq': after},
+};
+
+Map<String, Object?> _chunk(String attempt, int revision, int index, Map<String, Object?> chunk) => {
+  'type': 'assistant-stream',
+  'frame': {'type': 'chunk', 'attemptId': attempt, 'revision': revision, 'index': index, 'time': 1000 + revision, 'chunk': chunk},
+};
+
+Map<String, Object?> _end(String attempt, int revision, int index, Map<String, Object?> outcome) => {
+  'type': 'assistant-stream',
+  'frame': {'type': 'end', 'attemptId': attempt, 'revision': revision, 'index': index, 'outcome': outcome},
+};
+
+Map<String, Object?> _msg(int seq, int turn, int step, String text, {String reasoning = ''}) => _ev('assistant/message', seq, {
+  'turn': turn,
+  'step': step,
+  'message': {
+    'role': 'assistant',
+    'content': [
+      if (reasoning.isNotEmpty) {'type': 'reasoning', 'text': reasoning},
+      {'type': 'text', 'text': text},
+    ],
+    'source': {'kind': 'model'},
+    'id': 'msg$seq',
+  },
+});
+
+// The row projection the JVM bridge returns for the Kotlin transcript.
+List<List<Object?>> _rows(ChatTranscript transcript) => [
+  for (final item in transcript.items)
+    [
+      item.key,
+      if (item is AssistantChatItem) ...[item.text, item.reasoning, item.streaming, item.interrupted],
+      if (item is ToolChatItem) ...[
+        item.status.name.toLowerCase(),
+        item.approvalOutcome?.name.toLowerCase() ?? '',
+        item.resultText,
+      ],
+    ],
+];
+
+// Feed one frame to the Kotlin transcript (bridge.project) and the Dart
+// transcript, then require identical rows. Resync is keyed on activeAttempt,
+// exactly as the bridge derives it.
+Future<void> _compare(_DraftBridge bridge, ChatTranscript transcript, Map<String, Object?> frame, int number) async {
+  final nativeRows = await bridge.project(frame);
+  final attempt = (frame['assistantStream'] as Map?)?['activeAttempt'];
+  transcript.apply(parseFollowFrame('s', frame, isResync: attempt != null));
+  expect(nativeRows, _rows(transcript), reason: 'frame $number');
+}
+
 class _DraftBridge {
   _DraftBridge(this._process)
     : _lines = StreamIterator<String>(_process.stdout.transform(utf8.decoder).transform(const LineSplitter()));
@@ -193,6 +270,149 @@ void main() {
       expect(await NativeDraftReplay.prepare([_run('a')]), isNotNull);
       await bridge.detach();
       expect(await NativeDraftReplay.prepare([_run('a')]), isNull);
+    });
+
+    test('reconnect redelivers the same index without duplicating text or reasoning', () async {
+      final transcript = ChatTranscript();
+      const attempt = 'attempt-1';
+      final durable = [_ev('turn/start', 0, {'turn': 1}), _ev('step/start', 1, {'turn': 1, 'step': 1})];
+      final chunks = [
+        _chunk(attempt, 2, 0, {'type': 'block-start', 'index': 0, 'blockType': 'reasoning'}),
+        _chunk(attempt, 3, 1, {'type': 'reasoning-delta', 'index': 0, 'text': '思'}),
+        _chunk(attempt, 4, 2, {'type': 'block-start', 'index': 1, 'blockType': 'text'}),
+        _chunk(attempt, 5, 3, {'type': 'text-delta', 'index': 1, 'text': '答'}),
+        _chunk(attempt, 6, 4, {'type': 'text-delta', 'index': 1, 'text': '案'}),
+      ];
+      var n = 0;
+      await _compare(bridge, transcript, _snap(cursor: 1, records: durable), ++n);
+      await _compare(bridge, transcript, _start(attempt, 1, 1, 1, 1), ++n);
+      for (final chunk in chunks) {
+        await _compare(bridge, transcript, chunk, ++n);
+      }
+      var draft = transcript.items.whereType<AssistantChatItem>().single;
+      expect(draft.key, 'm1.1');
+      expect(draft.text, '答案');
+      expect(draft.reasoning, '思');
+
+      // Reconnect: the resync snapshot rebuilds the same draft at nextIndex 5.
+      final resync = _snap(
+        cursor: 1,
+        revision: 6,
+        records: durable,
+        activeAttempt: {
+          'attemptId': attempt,
+          'startedAfterSeq': 1,
+          'turn': 1,
+          'step': 1,
+          'nextIndex': 5,
+          'stream': [
+            for (final chunk in chunks)
+              {'type': 'chunk', 'time': (chunk['frame'] as Map)['time'], 'chunk': (chunk['frame'] as Map)['chunk']},
+          ],
+        },
+      );
+      await _compare(bridge, transcript, resync, ++n);
+      draft = transcript.items.whereType<AssistantChatItem>().single;
+      expect(draft.text, '答案');
+      expect(draft.reasoning, '思');
+
+      // The same index 4 arrives again after reconnect and must be ignored.
+      await _compare(bridge, transcript, _chunk(attempt, 7, 4, {'type': 'text-delta', 'index': 1, 'text': '案'}), ++n);
+      expect(transcript.items.whereType<AssistantChatItem>().single.text, '答案');
+      await _compare(bridge, transcript, _chunk(attempt, 8, 5, {'type': 'text-delta', 'index': 1, 'text': '。'}), ++n);
+      await _compare(bridge, transcript, _end(attempt, 9, 6, {'kind': 'committed', 'eventType': 'assistant/message', 'seq': 2}), ++n);
+      await _compare(bridge, transcript, _msg(2, 1, 1, '答案。', reasoning: '思'), ++n);
+
+      final rows = transcript.items.whereType<AssistantChatItem>().toList();
+      expect(rows.single.key, 'm1.1');
+      expect(rows.single.text, '答案。');
+      expect(rows.single.reasoning, '思');
+      expect(rows.single.streaming, isFalse);
+    });
+
+    test('durable message landing before stream/end keeps a single row key', () async {
+      final transcript = ChatTranscript();
+      const attempt = 'attempt-1';
+      var n = 0;
+      await _compare(bridge, transcript, _snap(cursor: 1, records: [_ev('turn/start', 0, {'turn': 1}), _ev('step/start', 1, {'turn': 1, 'step': 1})]), ++n);
+      await _compare(bridge, transcript, _start(attempt, 1, 1, 1, 1), ++n);
+      await _compare(bridge, transcript, _chunk(attempt, 2, 0, {'type': 'block-start', 'index': 0, 'blockType': 'text'}), ++n);
+      await _compare(bridge, transcript, _chunk(attempt, 3, 1, {'type': 'text-delta', 'index': 0, 'text': '你好'}), ++n);
+      expect(transcript.items.whereType<AssistantChatItem>().single.key, 'm1.1');
+
+      // The durable message commits while the draft is still streaming.
+      await _compare(bridge, transcript, _msg(2, 1, 1, '你好'), ++n);
+      var rows = transcript.items.whereType<AssistantChatItem>().toList();
+      expect(rows.single.key, 'm1.1');
+      expect(rows.single.streaming, isFalse);
+      expect(rows.single.text, '你好');
+
+      // The later stream/end is a no-op because the draft already committed.
+      await _compare(bridge, transcript, _end(attempt, 4, 2, {'kind': 'committed', 'eventType': 'assistant/message', 'seq': 2}), ++n);
+      rows = transcript.items.whereType<AssistantChatItem>().toList();
+      expect(rows.single.key, 'm1.1');
+      expect(transcript.items.map((item) => item.key).toSet().length, transcript.items.length);
+    });
+
+    test('stream/end arriving before the durable message keeps the same row key', () async {
+      final transcript = ChatTranscript();
+      const attempt = 'attempt-1';
+      var n = 0;
+      await _compare(bridge, transcript, _snap(cursor: 1, records: [_ev('turn/start', 0, {'turn': 1}), _ev('step/start', 1, {'turn': 1, 'step': 1})]), ++n);
+      await _compare(bridge, transcript, _start(attempt, 1, 1, 1, 1), ++n);
+      await _compare(bridge, transcript, _chunk(attempt, 2, 0, {'type': 'block-start', 'index': 0, 'blockType': 'text'}), ++n);
+      await _compare(bridge, transcript, _chunk(attempt, 3, 1, {'type': 'text-delta', 'index': 0, 'text': '你好'}), ++n);
+
+      // end first: committed seq 2 is not in the log yet, so the draft stays.
+      await _compare(bridge, transcript, _end(attempt, 4, 2, {'kind': 'committed', 'eventType': 'assistant/message', 'seq': 2}), ++n);
+      final draft = transcript.items.whereType<AssistantChatItem>().single;
+      expect(draft.key, 'm1.1');
+      expect(draft.streaming, isFalse);
+      expect(draft.text, '你好');
+
+      // The durable message then replaces the draft on the same row key.
+      await _compare(bridge, transcript, _msg(2, 1, 1, '你好'), ++n);
+      final rows = transcript.items.whereType<AssistantChatItem>().toList();
+      expect(rows.single.key, 'm1.1');
+      expect(rows.single.streaming, isFalse);
+      expect(rows.single.text, '你好');
+      expect(transcript.items.map((item) => item.key).toSet().length, transcript.items.length);
+    });
+
+    test('an uncommitted end drops the draft without leaving a reply', () async {
+      final transcript = ChatTranscript();
+      const attempt = 'attempt-1';
+      var n = 0;
+      await _compare(bridge, transcript, _snap(cursor: 1, records: [_ev('turn/start', 0, {'turn': 1}), _ev('step/start', 1, {'turn': 1, 'step': 1})]), ++n);
+      await _compare(bridge, transcript, _start(attempt, 1, 1, 1, 1), ++n);
+      await _compare(bridge, transcript, _chunk(attempt, 2, 0, {'type': 'block-start', 'index': 0, 'blockType': 'text'}), ++n);
+      await _compare(bridge, transcript, _chunk(attempt, 3, 1, {'type': 'text-delta', 'index': 0, 'text': 'partial'}), ++n);
+      expect(transcript.items.whereType<AssistantChatItem>().single.text, 'partial');
+
+      await _compare(bridge, transcript, _end(attempt, 4, 2, {'kind': 'abandoned'}), ++n);
+      expect(transcript.items.whereType<AssistantChatItem>(), isEmpty);
+      expect(transcript.items, isEmpty);
+    });
+
+    test('consecutive steps commit to distinct row keys without duplicates', () async {
+      final transcript = ChatTranscript();
+      var n = 0;
+      await _compare(bridge, transcript, _snap(cursor: 1, records: [_ev('turn/start', 0, {'turn': 1}), _ev('step/start', 1, {'turn': 1, 'step': 1})]), ++n);
+      await _compare(bridge, transcript, _start('a1', 1, 1, 1, 1), ++n);
+      await _compare(bridge, transcript, _chunk('a1', 2, 0, {'type': 'text-delta', 'index': 0, 'text': '一'}), ++n);
+      await _compare(bridge, transcript, _msg(2, 1, 1, '一'), ++n);
+      await _compare(bridge, transcript, _end('a1', 3, 1, {'kind': 'committed', 'eventType': 'assistant/message', 'seq': 2}), ++n);
+
+      await _compare(bridge, transcript, _ev('step/start', 3, {'turn': 1, 'step': 2}), ++n);
+      await _compare(bridge, transcript, _start('a2', 4, 1, 2, 3), ++n);
+      await _compare(bridge, transcript, _chunk('a2', 5, 0, {'type': 'text-delta', 'index': 0, 'text': '二'}), ++n);
+      await _compare(bridge, transcript, _msg(4, 1, 2, '二'), ++n);
+      await _compare(bridge, transcript, _end('a2', 6, 1, {'kind': 'committed', 'eventType': 'assistant/message', 'seq': 4}), ++n);
+
+      final rows = transcript.items.whereType<AssistantChatItem>().toList();
+      expect(rows.map((row) => row.key), ['m1.1', 'm1.2']);
+      expect(rows.map((row) => row.text), ['一', '二']);
+      expect(transcript.items.map((item) => item.key).toSet().length, transcript.items.length);
     });
   }, skip: classpath == null || classpath.isEmpty ? 'DSH_DRAFT_CLASSPATH is not set' : null);
 }
