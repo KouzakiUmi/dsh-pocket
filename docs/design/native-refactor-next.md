@@ -1,0 +1,115 @@
+# DSH Pocket 原生重构接手指南
+
+更新于 2026-12-19（北京时间） · 房间 `room/ep8rr` · 上轮 18 项任务均已完成
+
+**从 `handoff/ep8rr-draft` 建独立工作树。** 已验证的最新代码是 `201c457`，交接分支在它之上只补了文档。建议下一轮先把重连草稿的跨端测试纳入仓库，再用同一组事件验证实时回复的 Kotlin 处理。应用更新面板的延迟排查已暂停。
+
+## 1. 先确认版本
+
+| 位置 | 已有内容 | 验证范围 |
+| --- | --- | --- |
+| [正式版 2.3.1+12190522](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.1%2B12190522) · `main` 在交接时为 `0418bca` | 会话、蜂群和新对话的模型选择，原生列表、阅读搜索、日志筛选、长输出和引擎启动调整 | [主线五项作业通过](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50390611466)，含签名、发布和增量包 |
+| [重连检查点 `c33a20c`](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50392326326) | Android 主会话恢复长回复时，Kotlin 合并符合条件的正文和思考分片 | 验证和临时 APK 构建通过。临时包不能覆盖正式版 |
+| [最新代码 `201c457`](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50394308194) · `ci/pocket-verify-201c457` | 包含前两行代码，另修复默认思考深度失效后点选推荐档位不能保存的问题，更新设置回归用例 | 同一提交第 2 次验证通过。该提交尚未构建完整 APK，也未发布 |
+
+**不要从旧交接记录中的 `c31ada8`、`2b6bafe` 或 `7e92cae` 重新拼分支。** 这些改动已在正式版中。先前的 [分轮记录](native-handoff-2026-12-19.md) 保留了具体实现、现场复现方法和历史构建状态。
+
+### 新建工作树
+
+在仓库根目录用 Bash 执行。命令会检查远端交接分支是否仍基于已验证的代码，若出现额外代码差异，先核对差异和新的 CI 结果。分支名或目录已占用时换一个新名称。
+
+```bash
+set -e
+git status --short --branch
+git worktree list
+git fetch origin refs/heads/handoff/ep8rr-draft:refs/remotes/origin/handoff/ep8rr-draft
+base=201c457e260a1bb8b5a95efbae25f7072d6cf770
+tip=refs/remotes/origin/handoff/ep8rr-draft
+git merge-base --is-ancestor "$base" "$tip"
+git diff --exit-code "$base" "$tip" -- . ':!docs/'
+git worktree add -b feature/native-stream-next ../pocket-native-stream-next "$tip"
+cd ../pocket-native-stream-next
+git diff --stat 0418bca "$base"
+```
+
+本机主工作树为 `/root/workspace/dsh-pocket`。同级的 `pocket-ep8rr-draft` 保留了已配置的 `201c457` 测试环境，`pocket-ep8rr-draft-handoff` 用于交接文档。主工作树里原有未跟踪的 `docs/design/pocket-android-performance.md`，请保留。多人协作时按文件划分工作树，避免同时编辑会话控制器。
+
+## 2. 当前架构和入口
+
+主会话仍由 Flutter 展示、Dart 管理连接和会话状态。Android 宿主注册插件，独立的 `native/` 模块提供 Kotlin 组件。已有原生阅读窗口与主聊天时间线是两个入口。修改阅读窗口不会自动改变主聊天列表。
+
+| 要改的行为 | 从哪里跟进去 | 目前谁负责 |
+| --- | --- | --- |
+| 会话订阅与重连 | [ChatController._listen](../../app/lib/state/chat_state.dart) → [WatchOptions 和 _SessionWatch](../../packages/dsh_client/lib/src/session_api.dart) | Dart 维护唯一的 `session/follow` 订阅，校验连接代次、历史游标和流修订号 |
+| 恢复生成中的长回复 | [NativeDraftReplay.prepare](../../app/lib/state/native_draft_replay.dart) → [NativeDraftPlugin](../../app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeDraftPlugin.kt) → [NativeDraftReplay.reduce](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/NativeDraftReplay.kt) | Android 非静默主会话可走 Kotlin 后台队列。注册点在 [DshFlutterEngine](../../app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/DshFlutterEngine.kt) |
+| 实时回复与正式消息替换 | [Dart ChatTranscript.apply 和 _Draft](../../packages/dsh_client/lib/src/transcript.dart) → [主聊天列表](../../app/lib/ui/chat/chat_list.dart) | Dart 仍处理实时分片、工具、审批、取消和历史合并。[Kotlin ChatTranscript](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/ChatTranscript.kt) 已有对应实现和测试，主会话尚未整体切换 |
+| 阅读、日志、长输出、模型选择 | [原生阅读入口](../../app/lib/ui/chat/native_chat_reader.dart)、[模型列表入口](../../app/lib/ui/chat/native_model_list.dart) → [Kotlin 组件](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui) | 优先复用现有组件。Flutter 保留弹窗、会话归属、选择确认、发送和审批 |
+
+### 已接通的快照路径
+
+`_prepareSnapshotFrame` 只处理首次连接和重连时的开场快照。它从 `assistantStream.activeAttempt.stream` 取出记录，通过 `dsh/native/draft_replay` 的 `reduce` 方法发送符合条件的分片。后续实时帧经 `_onFrame` 处理。
+
+- 单条 `text-chunks` 或 `reasoning-chunks` 至少 64 个分片才进入原生批次。输入最多 4096 条，原生批次最多 128 条、16384 个分片、256000 个 UTF-16 码元。
+- 通道传记录类型、位置和分片。相同块号可能在新块开始后复用，因此按记录位置隔离，返回后恢复原块号。工具参数、会话标识、凭据和整份快照不进入该通道。不要记录聊天正文或思考内容。
+- 超过限制、插件不可用、等待超过 500 毫秒或内容校验失败时，仍有效的订阅使用原始快照。连接已失效或会话已取消时丢弃过期结果。合并只保留每段的首个时间戳，逐词计时或导出不能使用该结果。
+
+## 3. 下一轮建议按这个顺序做
+
+以下是待办建议，尚未实现。第一项可以直接开始，不需要先发布新版本。
+
+1. **把跨端回归留下来。** 现有 [Flutter 用例](../../app/test/chat/native_draft_replay_test.dart) 用模拟通道验证回环会话，[Kotlin 用例](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/NativeDraftReplayTest.kt) 单独运行。上轮把两端编解码器和实际插件串起来的 7 项检查只在临时环境跑过。建议将测试固定到仓库，覆盖正常返回、故意损坏返回文本、超限、拆开的表情代理对和插件解绑。使用脱敏样本，不依赖个人会话或上轮的临时文件。
+2. **先对照实时事件，再切换主会话。** 复用 [130 帧重连样本](../../packages/dsh_client/test/fixtures/follow_approval_with_resync.jsonl) 和 [FollowProtocolTest](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/FollowProtocolTest.kt)。逐帧对比 Dart 与 Kotlin 的正文、思考、行键、工具状态和最终结果。补上重连后重复分片、修订号跳变、消息先落库和流先结束两种顺序。首次出现差异时定位到事件序号。
+3. **小范围迁移实时正文和思考。** 先测现有路径，再决定是否批量处理连续文本。沿用当前订阅，避免每个 token 单独往返平台通道。遇到块边界、工具调用、取消和最终消息时保持原事件顺序。网络连接、审批、发送和历史补齐继续走原路径，直到相应回归覆盖充分。
+4. **实机验证后再扩大范围。** 同一设备、同一负载比较首段显示时间、长回复卡顿和重连耗时。检查锁屏恢复、断网、切换会话、向上翻历史、引用重复文本及审批卡可操作性。现有结果尚不能证明实机性能提升。
+
+验收时特别区分三个数。持久消息用 `seq`，助手流用 `revision` 检查连续性，草稿用 `nextIndex` 去重。不能用合并后的记录数重算其中任意一个。最终消息应替换同一轮同一步的草稿，保留行键 `m<turn>.<step>`，不能多出一条回复。切换主机或会话后，旧请求不得回写。
+
+## 4. 最小回归和构建
+
+以下命令从新工作树根目录执行。CI 使用 JDK 17、Flutter 3.47.7 和 Android NDK 28.2.13676358。首次准备依赖参考 [pocket.yml](../../.github/workflows/pocket.yml)。本机可先加载 `/root/dev/env.sh`。已配置好的工作树可以跳过依赖准备。
+
+```bash
+set -e
+if [ -f /root/dev/env.sh ]; then source /root/dev/env.sh; fi
+(cd packages/dsh_client && dart pub get --enforce-lockfile)
+(
+  cd app
+  python3 -I ../guardian/build.py --ndk "$ANDROID_HOME/ndk/28.2.13676358" --output assets/guardian/dsh-pocket-guardian.zip
+  flutter pub get --enforce-lockfile
+  python3 -I tool/l10n_merge.py
+)
+```
+
+```bash
+set -e
+(
+  cd native
+  mkdir -p .gradle/test-tmp
+  export JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$(pwd -P)/.gradle/test-tmp"
+  ./gradlew --max-workers=2 testDebugUnitTest assembleDebug
+)
+(
+  cd packages/dsh_client
+  dart test test/session_watch_prepare_stream_test.dart test/watch_history_ownership_test.dart test/watch_generation_recovery_test.dart
+)
+(
+  cd app
+  export DSH_TEST_FONT_DIR="$(mktemp -d)"
+  for weight in Light Regular Bold; do
+    cp assets/fonts/NotoSansSC-VF.ttf "$DSH_TEST_FONT_DIR/NotoSansCJK-$weight.ttc"
+  done
+  flutter test --no-pub --concurrency=1 -r expanded \
+    test/chat/native_draft_replay_test.dart test/chat/stream_rebuild_guard_test.dart \
+    test/chat/chat_host_approval_test.dart test/chat/chat_completion_anchor_test.dart
+)
+git diff --check
+git status --short
+```
+
+上轮基线包括 84 项 Kotlin、344 项 Flutter、105 项客户端和 180 项 Node 测试。上面的最小回归在 `201c457` 上覆盖 84 项 Kotlin、35 项客户端和 47 项 Flutter 测试。离线客户端扩展套件通过 3183 项，跳过 5 项。各轮用例有重叠。若遇到本机 SQLite 已删除硬链接用例失败，参阅[分轮记录](native-handoff-2026-12-19.md)中的挂载环境说明。
+
+## 5. 暂停事项和发布边界
+
+- **更新面板暂缓。** 用户反馈检测到新版本后，点击有时无法进入更新面板，随后恢复，已明确先搁置。网络复查和本地 APK 哈希等待是排查线索，根因未确认。没有提交修复。若以后恢复排查，从 [checkForUpdates](../../app/lib/ui/update/update_sheet.dart) 和 [AppUpdateController.check](../../app/lib/state/update_state.dart) 区分点击、元数据请求、哈希完成和弹窗打开四个时点。
+- **验证与发布分开。** 推送 `ci/pocket-*` 只触发验证。完整临时构建可在固定的开发分支上手动运行 `pocket.yml`。核对工作流的 `headSha`，构建期间在另一工作树继续独立任务。推送 `main` 会触发正式签名和公开发布。上次授权的 2.3.1 已发布，本次交接不发版。
+- **下次发布前**按 [AGENTS.md](../../AGENTS.md) 核对版本号、实际差异和根目录 [RELEASE_NOTES.md](../../RELEASE_NOTES.md)。开发分支还有未发布段，须按目标版本整理新增、修复、破坏性变化和升级注意。原架构保留在 `reference/flutter`，固定参考点为 `reference/flutter-2.2.1`，不用于发版。
