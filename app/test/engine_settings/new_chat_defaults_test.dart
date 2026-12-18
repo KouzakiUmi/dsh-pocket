@@ -260,14 +260,19 @@ void main() {
     expect(find.text(appL10n.engineNewChatDefaultsFixed), findsOneWidget);
   });
 
+  Future<void> pickGatewayModel(WidgetTester tester) async {
+    // The providers page behind the modal also contains the channel names.
+    for (final label in ['DeepSeek', 'My Gateway', 'Qwen3 Coder']) {
+      await tester.tap(find.text(label).hitTestable());
+      await settle(tester);
+    }
+  }
+
   testWidgets('picker saves only after explicit confirmation', (tester) async {
     final host = await pumpDefaults(tester);
     await tester.tap(find.text('DeepSeek-V4.1-Flash'));
     await settle(tester);
-    await tester.tap(find.text('My Gateway'));
-    await settle(tester);
-    await tester.tap(find.text('Qwen3 Coder'));
-    await settle(tester);
+    await pickGatewayModel(tester);
     expect(host.mutates(), isEmpty);
     await tester.tap(find.text(appL10n.commonSave));
     await flush(tester);
@@ -308,23 +313,24 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('populated picker resumes after model management and saves only on confirmation', (tester) async {
+  testWidgets('populated remote picker discards unsaved changes on back and saves only on confirmation', (
+    tester,
+  ) async {
     final host = FakeSettingsHost(describe: defaultsDescribe());
     await _pumpRemoteProviders(tester, host);
     await tester.tap(find.text('DeepSeek-V4.1-Flash'));
     await settle(tester);
-    await tester.tap(find.text('My Gateway'));
-    await settle(tester);
-    await tester.tap(find.text('Qwen3 Coder'));
-    await settle(tester);
-    await tester.tap(find.text(appL10n.nearbyManageModels));
-    await flush(tester);
+    await pickGatewayModel(tester);
     expect(host.mutates(), isEmpty);
 
     await tester.binding.handlePopRoute();
     await settle(tester);
+    expect(find.byType(BottomSheet, skipOffstage: false), findsNothing);
+    expect(host.mutates(), isEmpty);
+    await tester.tap(find.text('DeepSeek-V4.1-Flash'));
+    await settle(tester);
     expect(find.byType(BottomSheet), findsOneWidget);
-    expect(find.text('Qwen3 Coder'), findsOneWidget);
+    await pickGatewayModel(tester);
     expect(host.mutates(), isEmpty);
     await tester.tap(find.text(appL10n.commonSave));
     await flush(tester);
@@ -339,10 +345,7 @@ void main() {
     final host = await pumpDefaults(tester, effort: 'high');
     await tester.tap(find.text('DeepSeek-V4.1-Flash · ${appL10n.viewModelThinkingHigh}'));
     await settle(tester);
-    await tester.tap(find.text('My Gateway'));
-    await settle(tester);
-    await tester.tap(find.text('Qwen3 Coder'));
-    await settle(tester);
+    await pickGatewayModel(tester);
     await tester.tap(find.text(appL10n.commonSave));
     await flush(tester);
     expect(host.mutates(), isEmpty);

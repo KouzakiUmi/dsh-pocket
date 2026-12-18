@@ -850,6 +850,14 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
   }
 
   Widget _effortSelector(List<ReasoningEffort> efforts, ModelInfo? selected, bool readOnly) {
+    final effort = _selection?.reasoningEffort;
+    final supported = efforts.any((entry) => entry.id == effort);
+    void pick(String value) {
+      if (identical(findModel(ref.read(modelListViewProvider).value, _selection), selected)) {
+        _pickEffort(value);
+      }
+    }
+
     final quick = AppMotion.of(context, AppMotion.quick);
     // Fades out first, then the height folds away (and the reverse on the
     // way in), so nothing below jumps.
@@ -878,16 +886,11 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
                     segments: [
                       for (final e in efforts) PillSegment(e.id, _pickerEffort(selected?.provider, e.id, e.name)),
                     ],
-                    selected: efforts.any((e) => e.id == _selection?.reasoningEffort)
-                        ? _selection!.reasoningEffort!
-                        : startingEffort(selected!)!,
-                    onChanged: readOnly
-                        ? null
-                        : (effort) {
-                            if (identical(findModel(ref.read(modelListViewProvider).value, _selection), selected)) {
-                              _pickEffort(effort);
-                            }
-                          },
+                    selected: supported ? effort! : startingEffort(selected!)!,
+                    onChanged: readOnly ? null : pick,
+                    // A removed effort leaves the thumb on a suggested fallback.
+                    // A tap there must explicitly select it before Save is enabled.
+                    onReselect: widget.confirmSelection && !readOnly && effort != null && !supported ? pick : null,
                   ),
                 ],
               ),
