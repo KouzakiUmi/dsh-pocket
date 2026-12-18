@@ -152,8 +152,29 @@ internal object ModelPickerLogic {
     fun isSelected(state: ModelPickerState, item: ModelPickerItem): Boolean =
         state.current != null && state.current == item.id
 
-    fun rowContentDescription(item: ModelPickerItem): String =
-        if (item.description.isNullOrEmpty()) item.label else "${item.label}, ${item.description}"
+    /** Labels shared by several catalog entries; those rows must show their IDs to stay apart. */
+    fun duplicateLabels(catalog: List<ModelPickerItem>): Set<String> {
+        val seen = HashSet<String>()
+        val duplicates = HashSet<String>()
+        for (item in catalog) {
+            if (!seen.add(item.label)) duplicates.add(item.label)
+        }
+        return duplicates
+    }
+
+    /** Secondary line: the description, plus the full ID when the label alone is ambiguous. */
+    fun rowSubtitle(item: ModelPickerItem, duplicateLabel: Boolean): String? = when {
+        !duplicateLabel -> item.description
+        item.description.isNullOrEmpty() -> item.id
+        else -> "${item.description} · ${item.id}"
+    }
+
+    /** Spoken row text: full label, description and complete identifier, never the ellipsized form. */
+    fun rowContentDescription(item: ModelPickerItem): String = buildString {
+        append(item.label)
+        if (!item.description.isNullOrEmpty()) append(", ").append(item.description)
+        if (item.id != item.label) append(", ").append(item.id)
+    }
 
     fun withAlpha(color: Int, alpha: Int): Int {
         val clamped = alpha.coerceIn(0, 255)
@@ -179,6 +200,7 @@ class NativeModelPicker(
     private val listView = ListView(context)
     private val adapter = ModelAdapter()
     private var state = ModelPickerState()
+    private var duplicatedLabels: Set<String> = emptySet()
     private var hasRendered = false
     private var disposed = false
 
@@ -208,6 +230,8 @@ class NativeModelPicker(
         if (!ModelPickerLogic.shouldApply(hasRendered, state, next)) return
         val colorsChanged = !hasRendered || next.colors != state.colors
         state = next
+        // Judge duplicates against the whole catalog, not the filtered slice.
+        duplicatedLabels = ModelPickerLogic.duplicateLabels(next.catalog)
         hasRendered = true
         if (colorsChanged) {
             applySurfaceColors(next.colors)
@@ -221,6 +245,7 @@ class NativeModelPicker(
         disposed = true
         listView.onItemClickListener = null
         state = ModelPickerState(enabled = false)
+        duplicatedLabels = emptySet()
         adapter.notifyDataSetChanged()
     }
 
@@ -264,16 +289,19 @@ class NativeModelPicker(
 
             holder.revision = state.revision
             holder.id = item.id
+            holder.selected = selected
+            holder.rowEnabled = enabled
             holder.title.text = item.label
             holder.title.setTextColor(if (selected) colors.primary else colors.text)
             holder.title.paint.isFakeBoldText = selected
 
-            if (item.description.isNullOrEmpty()) {
+            val subtitle = ModelPickerLogic.rowSubtitle(item, item.label in duplicatedLabels)
+            if (subtitle.isNullOrEmpty()) {
                 holder.description.visibility = View.GONE
                 holder.description.text = ""
             } else {
                 holder.description.visibility = View.VISIBLE
-                holder.description.text = item.description
+                holder.description.text = subtitle
                 holder.description.setTextColor(colors.muted)
             }
 
@@ -284,15 +312,6 @@ class NativeModelPicker(
             row.alpha = if (enabled) 1f else 0.48f
             row.background = buildRowBackground(colors, selected, enabled)
             row.contentDescription = ModelPickerLogic.rowContentDescription(item)
-            row.accessibilityDelegate = object : View.AccessibilityDelegate() {
-                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                    super.onInitializeAccessibilityNodeInfo(host, info)
-                    info.className = "android.widget.RadioButton"
-                    info.isCheckable = true
-                    info.isChecked = selected
-                    info.isEnabled = enabled
-                }
-            }
             return row
         }
 
@@ -311,18 +330,21 @@ class NativeModelPicker(
                 gravity = Gravity.CENTER_VERTICAL
             }
 
+            // Model names differ at the tail (version, date); keep both ends visible.
             val title = TextView(context).apply {
                 textSize = 15f
                 maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
+                ellipsize = TextUtils.TruncateAt.MIDDLE
                 includeFontPadding = false
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
 
             val description = TextView(context).apply {
                 textSize = 12f
                 maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
+                ellipsize = TextUtils.TruncateAt.MIDDLE
                 setPadding(0, dp(3), 0, 0)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
 
             textColumn.addView(title, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -337,7 +359,18 @@ class NativeModelPicker(
             })
             root.addView(check, LinearLayout.LayoutParams(dp(20), dp(20)))
 
-            return RowHolder(root, title, description, check)
+            val holder = RowHolder(root, title, description, check)
+            // One delegate per recycled row; it reads the holder's current binding.
+            root.accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.className = "android.widget.RadioButton"
+                    info.isCheckable = true
+                    info.isChecked = holder.selected
+                    info.isEnabled = holder.rowEnabled
+                }
+            }
+            return holder
         }
 
         private fun buildRowBackground(colors: ModelPickerColors, selected: Boolean, enabled: Boolean): StateListDrawable {
@@ -359,6 +392,8 @@ class NativeModelPicker(
         val check: CheckmarkView,
         var revision: Int = 0,
         var id: String = "",
+        var selected: Boolean = false,
+        var rowEnabled: Boolean = true,
     )
 
     private class CheckmarkView(context: Context) : View(context) {
