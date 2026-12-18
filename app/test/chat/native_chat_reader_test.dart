@@ -203,6 +203,69 @@ void main() {
     await tester.pump();
   });
 
+  testWidgets('a sliding 500-row dialog can replace its changed last row before appending', (tester) async {
+    const secret = 'sk-4c1f0e7b9a2d4e6f8a1b3c5d7e9fa3f9';
+    final updates = <Map>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'update') updates.add(call.arguments as Map);
+      return true;
+    });
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Text('chat'))));
+    final initial = [for (var i = 0; i < 500; i++) sent('same', id: 'private-$i')];
+    final link = NativeChatLink.open(
+      tester.element(find.text('chat')),
+      initial,
+      scope: 1,
+      isCurrent: () => true,
+      onClosed: () {},
+      running: true,
+    )!;
+    await tester.pump();
+    Future<void> update(List<ChatRow> next) async {
+      link.update(next, scope: 1, running: true, needsInput: false);
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    final source = [...initial];
+    source[499] = sent('same token: $secret', id: 'private-499');
+    source.addAll([sent('same', id: 'private-500'), sent('same', id: 'private-501')]);
+    await update(source);
+    expect(updates.single.keys, unorderedEquals(['token', 'revision', 'subtitle', 'dropAndReplace', 'rows']));
+    expect(updates.single['revision'], 1);
+    expect(updates.single['dropAndReplace'], 2);
+    final replaced = updates.single['rows'] as List;
+    expect(replaced, hasLength(3));
+    expect(replaced[0]['text'], isNot(contains(secret)));
+    expect(replaced[0]['text'], contains('same token: '));
+    expect(replaced[0]['text'], contains('•'));
+    expect(replaced[1]['text'], 'same');
+    expect(replaced[2]['text'], 'same');
+    expect(updates.single.toString(), isNot(contains(secret)));
+    expect(updates.single.toString(), isNot(contains('private-')));
+
+    final appended = [...source];
+    appended[appended.length - 1] = sent('same more', id: 'private-501');
+    await update(appended);
+    expect(updates.last['revision'], 2);
+    expect(updates.last['start'], 499);
+    expect(updates.last['append'], ' more');
+    expect(updates.last.containsKey('rows'), isFalse);
+    expect(updates.last.containsKey('dropAndReplace'), isFalse);
+
+    final edited = [...appended, sent('same', id: 'private-502'), sent('same', id: 'private-503')];
+    edited[20] = sent('changed', id: 'private-20');
+    await update(edited);
+    expect(updates.last['revision'], 3);
+    expect(updates.last.containsKey('dropAndReplace'), isFalse);
+    expect(updates.last.containsKey('drop'), isFalse);
+    expect(updates.last.containsKey('append'), isFalse);
+    expect(updates.last.containsKey('start'), isTrue);
+    expect(updates.last.containsKey('delete'), isTrue);
+    expect((updates.last['rows'] as List).any((row) => row['text'] == 'changed'), isTrue);
+    link.close();
+    await tester.pump();
+  });
+
   testWidgets('inactive dialog stays live, background stops work, pending approval returns to original page', (
     tester,
   ) async {
