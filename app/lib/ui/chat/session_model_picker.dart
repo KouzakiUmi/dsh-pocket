@@ -37,16 +37,30 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
   String _filter = '';
   bool _fallback = false;
 
+  // Keep the same order in both renderers. Search only needs to change
+  // which rows are visible, even when labels or descriptions are long.
+  late List<AgentOption> _catalog = _uniqueModels();
+
+  List<AgentOption> _uniqueModels() => <String, AgentOption>{
+    for (final m in widget.models)
+      if (m.id.trim().isNotEmpty) m.id: m,
+  }.values.toList(growable: false);
+
+  @override
+  void didUpdateWidget(SessionModelPicker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _catalog = _uniqueModels();
+    if (widget.models.length <= 8) _filter = '';
+  }
+
   @override
   Widget build(BuildContext context) {
     final searchable = widget.models.length > 8;
     final query = searchable ? _filter : '';
-    final visible = <String, AgentOption>{
-      for (final m in widget.models)
-        if (m.id.isNotEmpty &&
-            (query.isEmpty || m.id.toLowerCase().contains(query) || m.label.toLowerCase().contains(query)))
-          m.id: m,
-    };
+    final visible = [
+      for (final (i, m) in _catalog.indexed)
+        if (query.isEmpty || m.id.toLowerCase().contains(query) || m.label.toLowerCase().contains(query)) i,
+    ];
     final useNative =
         (SessionModelPicker.debugUseNative ?? (!kIsWeb && Platform.isAndroid)) &&
         !_fallback &&
@@ -70,7 +84,8 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
           Text(context.l10n.engineProviderNoMatchingModels)
         else if (useNative)
           _NativePicker(
-            models: visible.values.toList(growable: false),
+            models: _catalog,
+            visible: visible,
             current: widget.current,
             onPick: widget.onPick,
             onFailure: () {
@@ -80,7 +95,7 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
         else
           ModelCardGrid<String>(
             entries: [
-              for (final m in visible.values)
+              for (final m in visible.map((i) => _catalog[i]))
                 (
                   value: m.id,
                   key: ValueKey('${widget.keyPrefix}${m.id}'),
@@ -97,11 +112,18 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
 }
 
 class _NativePicker extends StatefulWidget {
-  const _NativePicker({required this.models, required this.current, required this.onPick, required this.onFailure});
+  const _NativePicker({
+    required this.models,
+    required this.visible,
+    required this.current,
+    required this.onPick,
+    required this.onFailure,
+  });
   final List<AgentOption> models;
   final String? current;
   final ValueChanged<String>? onPick;
   final VoidCallback onFailure;
+  final List<int> visible;
   @override
   State<_NativePicker> createState() => _NativePickerState();
 }
@@ -112,6 +134,9 @@ class _NativePickerState extends State<_NativePicker> {
   Timer? _timeout;
   int _revision = 0;
   ColorScheme? _theme;
+  // Only reuse an acknowledged catalog. A new view or overlapping render
+  // gets a complete snapshot even if an earlier render is still in flight.
+  List<AgentOption>? _acknowledged;
 
   @override
   void initState() {
@@ -135,6 +160,7 @@ class _NativePickerState extends State<_NativePicker> {
     if (_channel != null &&
         (widget.current != old.current ||
             (widget.onPick == null) != (old.onPick == null) ||
+            !listEquals(old.visible, widget.visible) ||
             !listEquals(old.models, widget.models))) {
       unawaited(_render());
     }
@@ -143,12 +169,13 @@ class _NativePickerState extends State<_NativePicker> {
   void _created(int id) {
     if (!mounted) return;
     _channel?.setMethodCallHandler(null);
+    _acknowledged = null;
     _channel = MethodChannel('$_name/$id')
       ..setMethodCallHandler((call) async {
         final args = call.arguments;
         if (!mounted || call.method != 'pick' || args is! Map || args['revision'] != _revision) return;
         final choice = args['id'];
-        if (choice is String && choice != widget.current && widget.models.any((m) => m.id == choice)) {
+        if (choice is String && choice != widget.current && widget.visible.any((i) => widget.models[i].id == choice)) {
           widget.onPick?.call(choice);
         }
       });
@@ -158,13 +185,20 @@ class _NativePickerState extends State<_NativePicker> {
   Future<void> _render() async {
     final colors = _theme!;
     final revision = ++_revision;
+    final models = widget.models;
+    final reuse = listEquals(_acknowledged, models);
+    _acknowledged = null;
     try {
       await _channel!
           .invokeMethod<void>('render', {
             'revision': revision,
-            'models': [
-              for (final m in widget.models) {'id': m.id, 'label': m.label, 'description': ?m.description},
-            ],
+            if (reuse)
+              'baseRevision': revision - 1
+            else
+              'models': [
+                for (final m in models) {'id': m.id, 'label': m.label, 'description': ?m.description},
+              ],
+            if (widget.visible.length != models.length) 'visible': Int32List.fromList(widget.visible),
             'current': widget.current,
             'enabled': widget.onPick != null,
             'colors': {
@@ -176,6 +210,8 @@ class _NativePickerState extends State<_NativePicker> {
             },
           })
           .timeout(const Duration(seconds: 4));
+      if (!mounted || revision != _revision) return;
+      _acknowledged = models;
       _timeout?.cancel();
     } on Object {
       if (mounted && revision == _revision) widget.onFailure();
@@ -191,11 +227,11 @@ class _NativePickerState extends State<_NativePicker> {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-    height: 68.0 * widget.models.length.clamp(1, 5),
+    height: 68.0 * widget.visible.length.clamp(1, 5),
     child: AndroidView(
       viewType: _name,
       onPlatformViewCreated: _created,
-      gestureRecognizers: widget.models.length > 5
+      gestureRecognizers: widget.visible.length > 5
           ? const {Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new)}
           : const {},
     ),

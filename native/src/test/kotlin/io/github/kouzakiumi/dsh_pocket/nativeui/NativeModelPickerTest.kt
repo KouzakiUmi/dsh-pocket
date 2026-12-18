@@ -92,14 +92,46 @@ class NativeModelPickerTest {
         val enabledState = ModelPickerLogic.parse(payload(revision = 9, enabled = true))
         val disabledState = enabledState.copy(enabled = false)
 
-        assertEquals(9 to "claude-sonnet-4", ModelPickerLogic.pickTarget(false, enabledState, 1))
-        assertNull(ModelPickerLogic.pickTarget(true, enabledState, 1))
-        assertNull(ModelPickerLogic.pickTarget(false, disabledState, 1))
-        assertNull(ModelPickerLogic.pickTarget(false, enabledState, -1))
-        assertNull(ModelPickerLogic.pickTarget(false, enabledState, 2))
+        val id = "claude-sonnet-4"
+        assertEquals(9 to id, ModelPickerLogic.pickTarget(false, enabledState, 1, 9, id))
+        assertNull(ModelPickerLogic.pickTarget(true, enabledState, 1, 9, id))
+        assertNull(ModelPickerLogic.pickTarget(false, disabledState, 1, 9, id))
+        assertNull(ModelPickerLogic.pickTarget(false, enabledState, -1, 9, id))
+        assertNull(ModelPickerLogic.pickTarget(false, enabledState, 2, 9, id))
+        assertNull(ModelPickerLogic.pickTarget(false, enabledState, 1, 8, id))
+        assertNull(ModelPickerLogic.pickTarget(false, enabledState, 1, 9, "other"))
+        assertNull(ModelPickerLogic.pickTarget(false, enabledState, 0, 9, "gemini-2.5-pro"))
 
         assertTrue(ModelPickerLogic.isSelected(enabledState, enabledState.models[0]))
         assertFalse(ModelPickerLogic.isSelected(enabledState, enabledState.models[1]))
+    }
+
+    @Test fun filteredRendersReferToTheOriginalCatalogAndCanClearTheFilter() {
+        val initial = ModelPickerLogic.parse(payload())
+        val delta = (payload(revision = 2) - "models") + ("baseRevision" to 1)
+        val filtered = ModelPickerLogic.parse(delta + ("visible" to intArrayOf(1)), initial)
+        assertSame(initial.catalog, filtered.catalog)
+        assertSame(initial.models[1], filtered.models.single())
+        assertEquals(2 to "claude-sonnet-4", ModelPickerLogic.pickTarget(false, filtered, 0, 2, "claude-sonnet-4"))
+        val cleared = ModelPickerLogic.parse((payload(revision = 3) - "models") + ("baseRevision" to 2), filtered)
+        assertSame(initial.catalog, cleared.models)
+        val replaced = ModelPickerLogic.parse(
+            payload(revision = 4, models = listOf(mapOf("id" to "new"))) + ("visible" to intArrayOf(0)),
+            cleared,
+        )
+        assertEquals("new", replaced.models.single().id)
+    }
+
+    @Test fun deltasRequireTheRightViewStateAndValidIndices() {
+        val initial = ModelPickerLogic.parse(payload())
+        val delta = (payload(revision = 2) - "models") + ("baseRevision" to 1)
+        assertThrows(IllegalArgumentException::class.java) { ModelPickerLogic.parse(delta) }
+        assertThrows(IllegalArgumentException::class.java) {
+            ModelPickerLogic.parse(delta + ("baseRevision" to 0), initial)
+        }
+        assertThrows(IndexOutOfBoundsException::class.java) {
+            ModelPickerLogic.parse(delta + ("visible" to intArrayOf(2)), initial)
+        }
     }
 
     @Test fun heightAndAlphaHelpersMatchHostSpec() {
