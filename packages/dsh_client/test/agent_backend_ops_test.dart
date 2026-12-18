@@ -989,105 +989,184 @@ void main() {
     ]);
   });
 
-  test('setModel times out after 12s on WebSocket without closing the socket, ignores late reply and allows retry', () {
-    fakeAsync((async) {
-      final socket = _Socket();
-      final channel = AgentChannel(() async => socket);
-      var down = 0;
-      channel.pushes.listen((push) {
-        if (push is AgentChannelDown) down++;
+  final configCases = <({
+    String op,
+    Map<String, Object?> firstArgs,
+    Map<String, Object?> retryArgs,
+    Object? reply,
+    Future<Object?> Function(AgentChannel channel) callFirst,
+    Future<Object?> Function(AgentChannel channel) callRetry,
+    Object? expectedRetry,
+  })>[
+    (
+      op: 'capabilities',
+      firstArgs: {'op': 'capabilities', 'key': 'opencode/s1'},
+      retryArgs: {'op': 'capabilities', 'key': 'opencode/s1'},
+      reply: {
+        'models': {
+          'current': 'm2',
+          'options': [
+            {'id': 'm2', 'label': 'M2'},
+          ],
+        },
+      },
+      callFirst: (c) => c.sessionCapabilities('opencode/s1').then((caps) => caps.model),
+      callRetry: (c) => c.sessionCapabilities('opencode/s1').then((caps) => caps.model),
+      expectedRetry: 'm2',
+    ),
+    (
+      op: 'model',
+      firstArgs: {'op': 'model', 'key': 'opencode/s1', 'model': 'm1'},
+      retryArgs: {'op': 'model', 'key': 'opencode/s1', 'model': 'm2'},
+      reply: {'kind': 'switched'},
+      callFirst: (c) => c.setModel('opencode/s1', 'm1'),
+      callRetry: (c) => c.setModel('opencode/s1', 'm2'),
+      expectedRetry: true,
+    ),
+    (
+      op: 'mode',
+      firstArgs: {'op': 'mode', 'key': 'opencode/s1', 'mode': 'plan'},
+      retryArgs: {'op': 'mode', 'key': 'opencode/s1', 'mode': 'acceptEdits'},
+      reply: {'mode': 'acceptEdits', 'synthetic': true},
+      callFirst: (c) => c.setMode('opencode/s1', 'plan'),
+      callRetry: (c) => c.setMode('opencode/s1', 'acceptEdits'),
+      expectedRetry: (mode: 'acceptEdits', synthetic: true),
+    ),
+    (
+      op: 'effort',
+      firstArgs: {'op': 'effort', 'key': 'opencode/s1', 'effort': 'high'},
+      retryArgs: {'op': 'effort', 'key': 'opencode/s1', 'effort': null},
+      reply: <String, Object?>{},
+      callFirst: (c) => c.setEffort('opencode/s1', 'high').then<Object?>((_) => null),
+      callRetry: (c) => c.setEffort('opencode/s1', null).then<Object?>((_) => null),
+      expectedRetry: null,
+    ),
+  ];
+
+  for (final c in configCases) {
+    test('${c.op} times out after 12s on WebSocket without closing the socket, ignores late reply and allows retry', () {
+      fakeAsync((async) {
+        final socket = _Socket();
+        final channel = AgentChannel(() async => socket);
+        var down = 0;
+        channel.pushes.listen((push) {
+          if (push is AgentChannelDown) down++;
+        });
+
+        socket.handle = (_) {}; // hang first request
+        Object? error;
+        var completed = false;
+        c.callFirst(channel).then<void>((_) => completed = true, onError: (Object e) => error = e);
+        async.flushMicrotasks();
+
+        async.elapse(const Duration(seconds: 11));
+        expect(completed, isFalse);
+        expect(error, isNull);
+
+        async.elapse(const Duration(seconds: 1));
+        expect(error, isA<DshTransportException>().having((e) => e.message, 'message', 'agent channel: ${c.op} timed out'));
+        expect(down, 0);
+
+        // Late reply for timed-out request must be ignored.
+        final firstId = socket.sent.first['id'];
+        socket.push({'id': firstId, 'ok': true, 'result': c.reply});
+        async.flushMicrotasks();
+
+        // Retrying on the same channel still works.
+        socket.handle = null;
+        socket.result = c.reply;
+        var retryDone = false;
+        Object? retried;
+        c.callRetry(channel).then<void>((value) {
+          retryDone = true;
+          retried = value;
+        });
+        async.flushMicrotasks();
+        expect(retryDone, isTrue);
+        expect(retried, c.expectedRetry);
+        expect(socket.sent.map((r) => {...r}..remove('id')), [c.firstArgs, c.retryArgs]);
+
+        channel.dispose();
+        async.flushMicrotasks();
       });
-
-      socket.handle = (_) {}; // hang first request
-      Object? error;
-      var completed = false;
-      channel.setModel('opencode/s1', 'm1').then<void>((_) => completed = true, onError: (Object e) => error = e);
-      async.flushMicrotasks();
-
-      async.elapse(const Duration(seconds: 11));
-      expect(completed, isFalse);
-      expect(error, isNull);
-
-      async.elapse(const Duration(seconds: 1));
-      expect(error, isA<DshTransportException>().having((e) => e.message, 'message', 'agent channel: model timed out'));
-      expect(down, 0);
-
-      // Late reply for timed-out request must be ignored.
-      final firstId = socket.sent.first['id'];
-      socket.push({'id': firstId, 'ok': true, 'result': {'kind': 'switched'}});
-      async.flushMicrotasks();
-
-      // Retrying on the same channel still works.
-      socket.handle = null;
-      socket.result = {'kind': 'switched'};
-      bool? retried;
-      channel.setModel('opencode/s1', 'm2').then<void>((value) => retried = value);
-      async.flushMicrotasks();
-      expect(retried, isTrue);
-      expect(socket.sent.map((r) => (r['op'], r['key'], r['model'])), [
-        ('model', 'opencode/s1', 'm1'),
-        ('model', 'opencode/s1', 'm2'),
-      ]);
-
-      channel.dispose();
-      async.flushMicrotasks();
     });
-  });
 
-  test('setModel passes 12s timeout over remote carrier, clears late reply and allows retry', () {
-    fakeAsync((async) {
-      final timeouts = <Duration?>[];
-      final calls = <Map<String, Object?>>[];
-      Completer<RpcResult>? first;
-      final carrier = _AsyncRemoteCarrier((endpoint, args, {timeout}) {
-        expect(endpoint, agentBackendsCallEndpoint);
-        timeouts.add(timeout);
-        final req = (args['request']! as Map).cast<String, Object?>();
-        calls.add(req);
-        if (first == null) {
-          first = Completer<RpcResult>();
-          return first!.future;
-        }
-        return Future.value(const RpcOk({'ok': true, 'result': {'kind': 'switched'}}));
+    test('${c.op} passes 12s timeout over remote carrier, clears late reply and allows retry', () {
+      fakeAsync((async) {
+        final timeouts = <Duration?>[];
+        final calls = <Map<String, Object?>>[];
+        Completer<RpcResult>? first;
+        final carrier = _AsyncRemoteCarrier((endpoint, args, {timeout}) {
+          expect(endpoint, agentBackendsCallEndpoint);
+          timeouts.add(timeout);
+          final req = (args['request']! as Map).cast<String, Object?>();
+          calls.add(req);
+          if (first == null) {
+            first = Completer<RpcResult>();
+            return first!.future;
+          }
+          return Future.value(RpcOk({'ok': true, 'result': c.reply}));
+        });
+        final client = DshClient.withCarrier(carrier);
+        final channel = client.openAgentChannel();
+        var down = 0;
+        channel.pushes.listen((push) {
+          if (push is AgentChannelDown) down++;
+        });
+
+        Object? error;
+        c.callFirst(channel).then<void>((_) {}, onError: (Object e) => error = e);
+        async.flushMicrotasks();
+        expect(timeouts, [const Duration(seconds: 12)]);
+
+        async.elapse(const Duration(seconds: 11));
+        expect(error, isNull);
+
+        async.elapse(const Duration(seconds: 1));
+        expect(error, isA<DshTransportException>().having((e) => e.message, 'message', 'agent channel: ${c.op} timed out'));
+        expect(down, 0);
+
+        // Late reply must be ignored without unhandled errors.
+        first!.complete(RpcOk({'ok': true, 'result': c.reply}));
+        async.flushMicrotasks();
+
+        // Retry succeeds on the same channel.
+        var retryDone = false;
+        Object? retried;
+        c.callRetry(channel).then<void>((value) {
+          retryDone = true;
+          retried = value;
+        });
+        async.flushMicrotasks();
+        expect(retryDone, isTrue);
+        expect(retried, c.expectedRetry);
+        expect(timeouts, [const Duration(seconds: 12), const Duration(seconds: 12)]);
+        expect(calls, [c.firstArgs, c.retryArgs]);
+
+        channel.dispose();
+        client.close();
+        async.flushMicrotasks();
       });
-      final client = DshClient.withCarrier(carrier);
-      final channel = client.openAgentChannel();
-      var down = 0;
-      channel.pushes.listen((push) {
-        if (push is AgentChannelDown) down++;
-      });
-
-      Object? error;
-      channel.setModel('opencode/s1', 'm1').then<void>((_) {}, onError: (Object e) => error = e);
-      async.flushMicrotasks();
-      expect(timeouts, [const Duration(seconds: 12)]);
-
-      async.elapse(const Duration(seconds: 11));
-      expect(error, isNull);
-
-      async.elapse(const Duration(seconds: 1));
-      expect(error, isA<DshTransportException>().having((e) => e.message, 'message', 'agent channel: model timed out'));
-      expect(down, 0);
-
-      // Late reply must be ignored without unhandled errors.
-      first!.complete(const RpcOk({'ok': true, 'result': {'kind': 'switched'}}));
-      async.flushMicrotasks();
-
-      // Retry succeeds on the same channel.
-      bool? retried;
-      channel.setModel('opencode/s1', 'm2').then<void>((value) => retried = value);
-      async.flushMicrotasks();
-      expect(retried, isTrue);
-      expect(timeouts, [const Duration(seconds: 12), const Duration(seconds: 12)]);
-      expect(calls, [
-        {'op': 'model', 'key': 'opencode/s1', 'model': 'm1'},
-        {'op': 'model', 'key': 'opencode/s1', 'model': 'm2'},
-      ]);
-
-      channel.dispose();
-      client.close();
-      async.flushMicrotasks();
     });
+
+    test('${c.op} preserves Host refusal errors on WebSocket', () async {
+      final (socket, channel) = fixture();
+      socket.error = {'code': 'refused', 'message': '${c.op} denied'};
+      await expectLater(
+        c.callFirst(channel),
+        throwsA(
+          isA<DshRemoteException>()
+              .having((e) => e.code, 'code', 'agent-backends/refused')
+              .having((e) => e.message, 'message', '${c.op} denied'),
+        ),
+      );
+    });
+  }
+
+  test('setModel returns false when the backend refuses to switch', () async {
+    final (socket, channel) = fixture();
+    socket.result = {'kind': 'refused'};
+    expect(await channel.setModel('opencode/s1', 'm1'), isFalse);
   });
 }
 

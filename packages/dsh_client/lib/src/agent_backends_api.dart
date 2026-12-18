@@ -900,20 +900,22 @@ class AgentChannel {
               },
       });
 
+  static const _configRequestTimeout = Duration(seconds: 12);
+
   /// Query the live session without attaching to (or detaching) its feed.
   Future<AgentSessionCapabilities> sessionCapabilities(String key) async => AgentSessionCapabilities.fromJson(
-    await request('capabilities', {'key': key}, timeout: const Duration(seconds: 12)),
+    await request('capabilities', {'key': key}, timeout: _configRequestTimeout),
   );
 
   /// Whether the switch happened; the backend may refuse.
   Future<bool> setModel(String key, String model) async =>
-      asMapOrEmpty(await request('model', {'key': key, 'model': model}, timeout: const Duration(seconds: 12)))['kind'] ==
+      asMapOrEmpty(await request('model', {'key': key, 'model': model}, timeout: _configRequestTimeout))['kind'] ==
       'switched';
 
   /// Switches permission mode and returns the effective mode plus whether the
   /// Host enabled synthetic auto-approval fallback (defaults for older Hosts).
   Future<({String mode, bool synthetic})> setMode(String key, String mode) async {
-    final reply = asMap(await request('mode', {'key': key, 'mode': mode}));
+    final reply = asMap(await request('mode', {'key': key, 'mode': mode}, timeout: _configRequestTimeout));
     return (
       mode: asString(reply?['mode']) ?? mode,
       synthetic: asBool(reply?['synthetic']) ?? asBool(reply?['syntheticBypass']) ?? false,
@@ -921,7 +923,8 @@ class AgentChannel {
   }
 
   /// Null goes back to the backend's default.
-  Future<void> setEffort(String key, String? effort) => request('effort', {'key': key, 'effort': effort});
+  Future<void> setEffort(String key, String? effort) =>
+      request('effort', {'key': key, 'effort': effort}, timeout: _configRequestTimeout);
 
   Future<void> compact(String key) => request('compact', {'key': key}, timeout: const Duration(minutes: 5));
 
