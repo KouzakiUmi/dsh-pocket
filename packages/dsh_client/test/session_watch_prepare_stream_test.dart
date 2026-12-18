@@ -140,6 +140,100 @@ void main() {
     expect(originalActive['stream'], same(originalStream));
   });
 
+  test('resyncs after a live revision jump following a prepared snapshot and continues at the new nextIndex', () async {
+    final firstStream = <Object?>[
+      {
+        'type': 'text-chunks',
+        'index': 0,
+        'texts': ['hel', 'lo '],
+      },
+      {
+        'type': 'text-chunks',
+        'index': 0,
+        'texts': ['wor', 'ld'],
+      },
+    ];
+    final secondStream = <Object?>[
+      {
+        'type': 'text-chunks',
+        'index': 0,
+        'texts': ['hello ', 'world'],
+      },
+      {
+        'type': 'text-chunks',
+        'index': 0,
+        'texts': ['!'],
+      },
+    ];
+    final firstSnapshot = snapshotFrame(cursor: 3, assistantRevision: 5, nextIndex: 4, stream: firstStream);
+    final secondSnapshot = snapshotFrame(cursor: 3, assistantRevision: 9, nextIndex: 5, stream: secondStream);
+    var opens = 0;
+    final (host, client) = await startHost(
+      onFollow: (socket, id, _) {
+        opens++;
+        if (opens == 1) {
+          socket.item(id, firstSnapshot);
+          socket.item(id, liveTextChunk(revision: 6, index: 4, text: '!'));
+          socket.item(id, liveTextChunk(revision: 8, index: 5, text: 'stale'));
+        } else if (opens == 2) {
+          socket.item(id, secondSnapshot);
+          socket.item(id, liveTextChunk(revision: 10, index: 5, text: '?'));
+        }
+      },
+    );
+
+    final transcript = ChatTranscript();
+    final events = <DshEvent>[];
+    final done = Completer<void>();
+    var calls = 0;
+    final sub = client
+        .watch(
+          's',
+          options: WatchOptions(
+            includeConnectionEvents: false,
+            prepareActiveStream: (records) async {
+              calls++;
+              expect(records, hasLength(2));
+              return <Object?>[
+                {
+                  'type': 'text-chunks',
+                  'index': 0,
+                  'texts': [calls == 1 ? 'hello world' : 'hello world!'],
+                },
+              ];
+            },
+          ),
+        )
+        .listen((event) {
+          transcript.apply(event);
+          events.add(event);
+          if (event is AssistantChunkEvent && event.revision == 10 && !done.isCompleted) done.complete();
+        });
+    addTearDown(sub.cancel);
+
+    await done.future.timeout(const Duration(seconds: 3));
+    expect(opens, 2);
+    expect(calls, 2);
+    final snapshots = events.whereType<SessionSnapshotEvent>().toList();
+    expect(snapshots, hasLength(2));
+    expect(snapshots.first.isResync, isFalse);
+    expect(snapshots.last.isResync, isTrue);
+    expect(snapshots.first.activeAttempt!.nextIndex, 4);
+    expect(snapshots.last.activeAttempt!.nextIndex, 5);
+    expect(
+      snapshots.last.activeAttempt!.chunks.map((c) => (c.chunk as TextDeltaChunk).text).toList(),
+      ['hello world!'],
+    );
+    final chunks = events.whereType<AssistantChunkEvent>().toList();
+    expect(chunks.map((e) => e.revision), [6, 10]);
+    expect(chunks.map((e) => e.index), [4, 5]);
+    expect(chunks.map((e) => (e.chunk as TextDeltaChunk).text), ['!', '?']);
+    expect(events.whereType<AssistantChunkEvent>().where((e) => e.revision == 8), isEmpty);
+    expect(events.toString(), isNot(contains('stale')));
+    expect(host.sockets.single.received.where((f) => f['type'] == 'cancel'), hasLength(1));
+    expect(transcript.items.whereType<AssistantChatItem>().single.text, 'hello world!?');
+  });
+
   test('shallow-copies enclosing maps without mutating the exact frame object received from mux', () async {
     final originalStream = <Object?>[
       {
