@@ -67,11 +67,17 @@ final class NativeLiveDraft {
   };
 
   Future<void> _prepare(_LiveMerge merge, bool reasoning) async {
+    // A synchronous burst can already be published, cancelled or replaced
+    // before the platform could answer. Skip encoding such batches entirely.
+    await Future<void>.value();
+    if (!identical(_merge, merge)) return;
     _busy = true;
     try {
       final texts = [
-        for (final event in _pending)
-          switch (event.chunk) {
+        // More chunks may have arrived in the same event-loop turn.
+        // Only the first batch is replaced by flush().
+        for (var i = 0; i < _batchSize; i++)
+          switch (_pending[i].chunk) {
             TextDeltaChunk(:final text) || ReasoningDeltaChunk(:final text) => text,
             _ => throw StateError('Unexpected live draft chunk'),
           },

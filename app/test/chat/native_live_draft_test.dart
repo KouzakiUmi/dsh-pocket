@@ -21,11 +21,7 @@ AssistantChunkEvent _delta(int i, {StreamChunk? chunk, int? revision, String id 
 );
 
 Object _reduce(MethodCall call) {
-  expect(call.method, 'reduce');
   final row = (call.arguments as List).single as Map;
-  expect(row.keys, unorderedEquals(['type', 'index', 'texts']));
-  expect(row['index'], 0);
-  expect(row['texts'], hasLength(64));
   return [
     {
       'index': 0,
@@ -57,6 +53,15 @@ void main() {
   tearDown(() {
     bus.setMockMethodCallHandler(_channel, null);
     NativeDraftReplay.debugEnabled = null;
+    // Check after dispatch. Assertions inside an async mock would be caught
+    // by the same fallback that handles a platform error.
+    for (final call in calls) {
+      expect(call.method, 'reduce');
+      final row = (call.arguments as List).single as Map;
+      expect(row.keys, unorderedEquals(['type', 'index', 'texts']));
+      expect(row['index'], 0);
+      expect(row['texts'], hasLength(64));
+    }
   });
 
   AssistantChatItem draft() => transcript.items.whereType<AssistantChatItem>().single;
@@ -111,6 +116,29 @@ void main() {
     expect(applied, hasLength(147));
   });
 
+  test('immediate publication or cancellation skips dispatch without losing the next burst', () async {
+    for (var i = 0; i < 256; i++) {
+      live.apply(_delta(i));
+    }
+    live.flush();
+    expect(draft().text, List.generate(256, (i) => '$i/').join());
+    for (var i = 256; i <= 320; i++) {
+      live.apply(_delta(i));
+    }
+    live.apply(const AssistantStreamEnded('private', 323, index: 321, committed: false));
+    expect(transcript.items, isEmpty);
+    live.apply(_start);
+    for (var i = 0; i < 70; i++) {
+      live.apply(_delta(i, chunk: ReasoningDeltaChunk(5, 'next$i/')));
+    }
+    await Future<void>.delayed(Duration.zero);
+    live.flush();
+    final record = (calls.single.arguments as List).single as Map;
+    expect(record['type'], 'reasoning-chunks');
+    expect(record['texts'], List.generate(64, (i) => 'next${i + 1}/'));
+    expect(draft().reasoning, List.generate(70, (i) => 'next$i/').join());
+  });
+
   test('a pending merge never blocks approval or overwrites a replacement attempt', () async {
     final reply = Completer<void>();
     bus.setMockMethodCallHandler(_channel, (call) async {
@@ -121,6 +149,8 @@ void main() {
     for (var i = 0; i <= 64; i++) {
       live.apply(_delta(i));
     }
+    await Future<void>.delayed(Duration.zero);
+    expect(calls, hasLength(1));
     live.apply(const ApprovalRequestedEvent(ApprovalRequest(eventId: 'ask', sessionId: 's', toolName: 'test')));
     expect(transcript.pendingApprovals, contains('ask'));
     expect(draft().text, endsWith('64/'));
@@ -149,6 +179,8 @@ void main() {
     for (var i = 0; i <= 64; i++) {
       live.apply(_delta(i));
     }
+    await tester.pump();
+    expect(calls, hasLength(1));
     live.apply(
       SessionSnapshotEvent.fromJson('s', {
         'assistantStream': {

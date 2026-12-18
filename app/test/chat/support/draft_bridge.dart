@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,8 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 /// base64 StandardMethodCodec message; a JSON line projects a follow frame
 /// through the Kotlin transcript. The literal `detach` unbinds the plugin
 /// (ack `detached`), an unbound or absent reply is `missing`, and closing
-/// stdin (EOF) exits the harness. Extracted verbatim from the cross-end
-/// regression so benchmark and regression cases drive the same bridge.
+/// stdin (EOF) exits the harness.
 class DraftBridge {
   DraftBridge(this._process)
     : _lines = StreamIterator<String>(_process.stdout.transform(utf8.decoder).transform(const LineSplitter()));
