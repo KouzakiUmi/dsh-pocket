@@ -58,6 +58,7 @@ Map<String, Object?> _attachment(
   String sessionId, {
   String mode = 'default',
   bool syntheticBypass = false,
+  String? effort,
   List<Map<String, Object?>> events = const [],
 }) => {
   'key': '$backend/$sessionId',
@@ -74,6 +75,13 @@ Map<String, Object?> _attachment(
       ],
     },
     if (syntheticBypass) 'syntheticBypass': true,
+    if (effort != null)
+      'effort': {
+        'current': effort,
+        'levels': [
+          for (final id in ['low', 'medium', 'high']) {'id': id, 'label': id},
+        ],
+      },
   },
   'events': events,
 };
@@ -731,19 +739,7 @@ void main() {
   test('setEffort failure leaves session effort unchanged and allows retry', () async {
     final (:server, :container, :controller) = await openClaudeConfigHarness(
       'pc-effort-retry',
-      openResult: (_) => {
-        ..._attachment('claude', 's-effort', mode: 'default'),
-        'capabilities': {
-          'permissions': true,
-          'effort': {
-            'current': 'low',
-            'levels': [
-              {'id': 'low', 'label': 'Low'},
-              {'id': 'high', 'label': 'High'},
-            ],
-          },
-        },
-      },
+      openResult: (_) => _attachment('claude', 's-effort', effort: 'low'),
     );
     var failEffort = true;
     server.handlers['effort'] = (req, s) {
@@ -782,20 +778,9 @@ void main() {
       openResult: (_) {
         openCount++;
         final second = openCount > 1;
-        return {
-          ..._attachment('claude', second ? 's-second' : 's-first', mode: second ? 'acceptEdits' : 'default'),
-          'capabilities': {
-            'permissions': true,
-            'effort': {
-              'current': second ? 'medium' : 'low',
-              'levels': [
-                {'id': 'low', 'label': 'Low'},
-                {'id': 'medium', 'label': 'Medium'},
-                {'id': 'high', 'label': 'High'},
-              ],
-            },
-          },
-        };
+        return second
+            ? _attachment('claude', 's-second', mode: 'acceptEdits', effort: 'medium')
+            : _attachment('claude', 's-first', effort: 'low');
       },
     );
 
@@ -836,8 +821,11 @@ void main() {
     expect(container.read(agentChatProvider).effort, 'medium');
 
     effortReply.complete();
+    await oldEffort;
+    final afterEffort = container.read(agentChatProvider).effort;
     modeReply.complete();
-    await Future.wait([oldEffort, oldMode]);
+    await oldMode;
+    expect(afterEffort, 'medium');
 
     final view = container.read(agentChatProvider);
     expect((view.started, view.asleep, view.session?.key), (true, false, 'claude/s-second'));

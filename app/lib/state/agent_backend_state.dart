@@ -1362,18 +1362,33 @@ class AgentChatController extends Notifier<AgentChatView> {
   Future<void> allowAlways(ApprovalRequest request, {String? optionId}) =>
       _respond(request, 'allow-always', optionId: optionId);
 
+  // Capture both the connection and the conversation. A late not-live
+  // failure must never put the replacement conversation to sleep.
+  ({AgentChannel channel, String key, bool Function() current})? get _configTarget {
+    final channel = _channel;
+    final key = state.session?.key;
+    final generation = _generation;
+    if (channel == null || key == null) return null;
+    return (
+      channel: channel,
+      key: key,
+      current: () =>
+          ref.mounted && generation == _generation && identical(channel, _channel) && state.session?.key == key,
+    );
+  }
+
   /// Switches this conversation into its backend's bypass mode so subsequent
   /// tool calls run without prompting, settling [request] immediately (with an
   /// `allow-once` fallback for older Hosts). Returns null on success, or an
   /// error message if switching failed.
   Future<String?> allowForSession(ApprovalRequest request) async {
-    final key = state.session?.key;
-    final channel = _channel;
-    if (key == null || channel == null) return null;
+    final target = _configTarget;
+    if (target == null) return null;
+    final (:channel, :key, :current) = target;
     final bypassMode = agentBypassModeFor(state.backendId, state.capabilities.modes);
     final error = await setMode(bypassMode);
     if (error != null) return error;
-    if (!ref.mounted || state.session?.key != key) return null;
+    if (!current()) return null;
     // Updated Hosts settle parked permissions inside `setMode`; older Hosts do not.
     if (state.approvals.any((a) => a.eventId == request.eventId)) {
       final option = request.agentOptions.where((o) => o.kind == 'allow-once').firstOrNull;
@@ -1423,13 +1438,10 @@ class AgentChatController extends Notifier<AgentChatView> {
   /// Refresh capabilities together. Delayed ACP configuration can arrive after
   /// attachment. Never borrow the new-chat default for a restored session.
   Future<bool> refreshSessionModels({String? switchTo}) async {
-    final channel = _channel;
-    final key = state.session?.key;
-    final generation = _generation;
-    if (key == null || channel == null || state.opening || !state.connected) return false;
-    bool current() =>
-        ref.mounted && generation == _generation && identical(channel, _channel) && state.session?.key == key;
+    final target = _configTarget;
+    if (target == null || state.opening || !state.connected) return false;
     var accepted = false;
+    final (:channel, :key, :current) = target;
     try {
       if (switchTo != null) {
         accepted = await channel.setModel(key, switchTo);
@@ -1471,12 +1483,9 @@ class AgentChatController extends Notifier<AgentChatView> {
       await refreshSessionModels(switchTo: model);
       return;
     }
-    final generation = _generation;
-    final channel = _channel;
-    final key = state.session?.key;
-    if (key == null || channel == null) return;
-    bool current() =>
-        ref.mounted && generation == _generation && identical(channel, _channel) && state.session?.key == key;
+    final target = _configTarget;
+    if (target == null) return;
+    final (:channel, :key, :current) = target;
     try {
       final switched = await channel.setModel(key, model);
       if (!current()) return;
@@ -1511,12 +1520,12 @@ class AgentChatController extends Notifier<AgentChatView> {
   /// Switches the open session's permission mode. Returns null on success,
   /// or a user-facing error message when switching fails.
   Future<String?> setMode(String mode) async {
-    final key = state.session?.key;
-    final channel = _channel;
-    if (key == null || channel == null) return null;
+    final target = _configTarget;
+    if (target == null) return null;
+    final (:channel, :key, :current) = target;
     try {
       final result = await channel.setMode(key, mode);
-      if (!ref.mounted || state.session?.key != key) return null;
+      if (!current()) return null;
       _transcript.mode = result.mode;
       _transcript.syntheticBypass = result.synthetic;
       state = _view(
@@ -1525,7 +1534,7 @@ class AgentChatController extends Notifier<AgentChatView> {
       );
       return null;
     } catch (error) {
-      if (!ref.mounted) return null;
+      if (!current()) return null;
       if (_notLive(error)) _ended();
       final message = _describe(error);
       state = _view(error: message);
@@ -1533,11 +1542,20 @@ class AgentChatController extends Notifier<AgentChatView> {
     }
   }
 
-  Future<void> setEffort(String? effort) => _control((key) async {
-    await _channel!.setEffort(key, effort);
-    _transcript.effort = effort;
-    state = _view(capabilities: state.capabilities.copyWith(effort: effort));
-  });
+  Future<void> setEffort(String? effort) async {
+    final target = _configTarget;
+    if (target == null) return;
+    try {
+      await target.channel.setEffort(target.key, effort);
+      if (!target.current()) return;
+      _transcript.effort = effort;
+      state = _view(capabilities: state.capabilities.copyWith(effort: effort));
+    } catch (error) {
+      if (!target.current()) return;
+      if (_notLive(error)) _ended();
+      state = _view(error: _describe(error));
+    }
+  }
 
   Future<void> compact() => _control((key) => _channel!.compact(key));
 
