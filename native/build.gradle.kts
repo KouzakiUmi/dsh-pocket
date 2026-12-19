@@ -34,7 +34,7 @@ providers.gradleProperty("draftFlutterJar").orNull?.let { jar ->
     tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
         if (name == "compileDebugUnitTestKotlin") {
             source(fileTree("../app/android/app/src/main/kotlin") {
-                include("**/NativeDraftPlugin.kt", "**/NativeSessionProbePlugin.kt")
+                include("**/NativeDraftPlugin.kt", "**/NativeSessionProbePlugin.kt", "**/NativeSessionPlugin.kt")
             })
         }
     }

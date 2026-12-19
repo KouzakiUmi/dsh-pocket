@@ -4,7 +4,7 @@ import java.io.Closeable
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
-/** Engine-scoped, loopback-only lifecycle for the isolated read-only probe.
+/** Engine-scoped lifecycle for passive read-only sessions.
  * The monitor protects registrations, not the transcript: only the transport
  * queue reads that, copying the cursor before posting to the UI queue. */
 class SessionOwner(
@@ -12,6 +12,7 @@ class SessionOwner(
     private val onPublish: (Int, String, Int) -> Unit = { _, _, _ -> },
     private val onAuthRequired: (Int) -> Unit = {},
     private val onStopped: (Int, String, SessionWatch.Reason) -> Unit = { _, _, _ -> },
+    private val loopbackOnly: Boolean = true,
 ) : Closeable {
     private val sessions = mutableMapOf<String, SessionWatch>()
     private var host: HttpUrl? = null
@@ -32,7 +33,7 @@ class SessionOwner(
     @Synchronized
     fun open(host: String, cookie: String?, session: String): Int {
         val url = host.toHttpUrl()
-        require(url.host in setOf("127.0.0.1", "::1", "localhost"))
+        if (loopbackOnly) require(url.host in setOf("127.0.0.1", "::1", "localhost"))
         require(url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null)
         require(session.isNotBlank())
         require(cookie == null || (cookie.isNotBlank() && cookie.all { it in ' '..'~' }))

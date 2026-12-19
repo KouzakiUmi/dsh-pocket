@@ -24,11 +24,12 @@ class SessionOwnerTest {
     private val published = LinkedBlockingQueue<Triple<Int, String, Int>>()
     private val auth = LinkedBlockingQueue<Int>()
     private val stopped = LinkedBlockingQueue<Triple<Int, String, SessionWatch.Reason>>()
-    private fun owner(queue: LinkedBlockingQueue<() -> Unit>? = null) = SessionOwner(
+    private fun owner(queue: LinkedBlockingQueue<() -> Unit>? = null, loopbackOnly: Boolean = true) = SessionOwner(
         publishExecutor = queue?.let { { task -> it.add(task) } },
         onPublish = { gen, session, cursor -> published.add(Triple(gen, session, cursor)) },
         onStopped = { gen, session, reason -> stopped.add(Triple(gen, session, reason)) },
         onAuthRequired = { auth.add(it) },
+        loopbackOnly = loopbackOnly,
     )
 
     // MockWebServer 4 waits for its listener to reply to a closing handshake.
@@ -97,6 +98,44 @@ class SessionOwnerTest {
         assertEquals("/api/session/page", server.request().path)
         assertEquals(1, stats()["pages"])
         return a to b
+    }
+
+    @Test fun loopbackOwnerRejectsNonLoopbackHostWithoutOpeningTransport() {
+        owner().use { owner ->
+            assertThrows(IllegalArgumentException::class.java) {
+                owner.open("https://example.com", null, "a")
+            }
+            assertEquals(0, owner.stats()["generation"])
+            assertTrue((owner.stats()["sessions"] as List<*>).isEmpty())
+        }
+    }
+
+    @Test fun productionOwnerRejectsNonLoopbackPlainHttpWithoutOpeningTransport() {
+        owner(loopbackOnly = false).use { owner ->
+            assertThrows(IllegalArgumentException::class.java) {
+                owner.open("http://example.com", null, "a")
+            }
+            assertTrue((owner.stats()["sessions"] as List<*>).isEmpty())
+        }
+    }
+
+    @Test fun productionOwnerStillRejectsUrlCredentialsWithoutOpeningTransport() {
+        owner(loopbackOnly = false).use { owner ->
+            assertThrows(IllegalArgumentException::class.java) {
+                owner.open("https://user:pass@example.com", null, "a")
+            }
+            assertEquals(0, owner.stats()["generation"])
+            assertTrue((owner.stats()["sessions"] as List<*>).isEmpty())
+        }
+    }
+
+    @Test fun productionOwnerStillAllowsLoopback() {
+        server().use { server ->
+            owner(loopbackOnly = false).use { owner ->
+                assertEquals(1, owner.open(server.host, null, "a"))
+                assertEquals(listOf("a"), owner.stats()["sessions"])
+            }
+        }
     }
 
     @Test fun repeatedOpenDoesNotSubscribeTwiceAndCloseCancelsOnlyItsPage() {
