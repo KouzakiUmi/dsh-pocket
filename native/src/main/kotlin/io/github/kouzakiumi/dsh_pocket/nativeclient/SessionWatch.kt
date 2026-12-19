@@ -37,7 +37,7 @@ class SessionWatch @JvmOverloads constructor(sessionId: String, parent: Parent? 
         ) : Action
     }
 
-    enum class Reason { CANCELLED, LOST, ENDED, ERROR, PROTOCOL, RESYNC, OVERFLOW }
+    enum class Reason { CANCELLED, LOST, ENDED, ERROR, PROTOCOL, RESYNC, OVERFLOW, REFUSED, TIMEOUT }
 
     internal fun attach(): Link {
         check(current == null) { "Retire the previous subscription before reattaching" }

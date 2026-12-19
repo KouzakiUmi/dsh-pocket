@@ -1,0 +1,325 @@
+package io.github.kouzakiumi.dsh_pocket.nativeclient
+
+import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionWatch.Action
+import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionWatch.Reason
+import java.io.Closeable
+import java.io.IOException
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import org.json.JSONException
+import org.json.JSONObject
+
+/**
+ * A passive reader for one engine. The owner supplies the complete Cookie
+ * header for that engine. All watch mutations and callbacks are serialized
+ * off the UI thread. Read the transcript inside onPublish, or copy its rows.
+ */
+class SessionTransport(
+    baseUrl: String,
+    cookie: String? = null,
+    private val readyTimeoutMs: Long = 15_000,
+    private val retryDelayMs: Long = 500,
+    private val snapshotTimeoutMs: Long = 15_000,
+    private val onStopped: (SessionWatch, Reason) -> Unit = { _, _ -> },
+    private val onAuthRequired: () -> Unit = {},
+    private val onPublish: (SessionWatch) -> Unit,
+) : Closeable {
+    private val base = baseUrl.toHttpUrl().apply {
+        require(username.isEmpty() && password.isEmpty() && query == null && fragment == null)
+        require(isHttps || host in setOf("127.0.0.1", "::1", "localhost"))
+    }
+    private var credential = cookie?.also(::validateCookie)
+    private val client = OkHttpClient.Builder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .pingInterval(30, TimeUnit.SECONDS)
+        .build()
+
+    private val closed = AtomicBoolean()
+    private val queue = ScheduledThreadPoolExecutor(1) { task ->
+        Thread(task, "session-transport").apply { isDaemon = true }
+    }.apply {
+        removeOnCancelPolicy = true
+        setExecuteExistingDelayedTasksAfterShutdownPolicy(false)
+    }
+
+    private class Subscription {
+        var retry: ScheduledFuture<*>? = null
+        var deadline: ScheduledFuture<*>? = null
+        var failures = 0
+
+        fun clearTimers() {
+            retry?.cancel(false)
+            retry = null
+            deadline?.cancel(false)
+            deadline = null
+        }
+    }
+
+    private val subscriptions = mutableMapOf<SessionWatch, Subscription>()
+    private var active: Connection? = null
+    private var reconnect: ScheduledFuture<*>? = null
+    private var failures = 0
+    private var needsAuth = false
+
+    init {
+        require(readyTimeoutMs > 0 && snapshotTimeoutMs > 0 && retryDelayMs in 1..30_000)
+    }
+
+    fun subscribe(watch: SessionWatch) = post {
+        if (watch in subscriptions) return@post
+        subscriptions[watch] = Subscription()
+        val connection = active
+        if (connection == null) connect() else connection.subscribe(watch)
+    }
+
+    fun cancel(watch: SessionWatch) = post {
+        subscriptions.remove(watch)?.clearTimers()
+        active?.cancel(watch)
+        if (subscriptions.isEmpty()) {
+            disconnect()
+            failures = 0
+        }
+    }
+
+    /** Only an explicit credential refresh may restart a refused connection. */
+    fun resume(cookie: String) {
+        validateCookie(cookie)
+        post {
+            if (!needsAuth) return@post
+            credential = cookie
+            needsAuth = false
+            failures = 0
+            connect()
+        }
+    }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        queue.execute {
+            disconnect()
+            subscriptions.clear()
+            credential = null
+            client.dispatcher.cancelAll()
+            client.connectionPool.evictAll()
+            client.dispatcher.executorService.shutdown()
+            queue.shutdown()
+        }
+    }
+
+    private fun post(run: () -> Unit) {
+        if (closed.get()) return
+        try {
+            queue.execute { if (!closed.get()) run() }
+        } catch (e: RejectedExecutionException) {
+            if (!closed.get()) throw e
+        }
+    }
+
+    private fun later(delay: Long, run: () -> Unit) =
+        queue.schedule({ if (!closed.get()) run() }, delay, TimeUnit.MILLISECONDS)
+
+    private fun delay(attempt: Int) = (retryDelayMs shl attempt.coerceIn(0, 6)).coerceAtMost(30_000)
+
+    private fun connect() {
+        if (subscriptions.isEmpty() || active != null || reconnect != null || needsAuth || closed.get()) return
+        val connection = Connection()
+        active = connection
+        connection.open()
+    }
+
+    private fun disconnect() {
+        reconnect?.cancel(false)
+        reconnect = null
+        active?.dispose()
+        active = null
+        subscriptions.values.forEach { it.clearTimers() }
+    }
+
+    private fun request(path: String): Request.Builder {
+        val url = base.newBuilder().addPathSegments(path).build()
+        return Request.Builder().url(url).apply { credential?.let { header("Cookie", it) } }
+    }
+
+    /** Every socket, page call and timer belongs to exactly one generation. */
+    private inner class Connection : WebSocketListener() {
+        private val mux = SessionMux()
+        private lateinit var socket: WebSocket
+        private val pages = mutableMapOf<String, Call>()
+        private var deadline: ScheduledFuture<*>? = null
+
+        fun open() {
+            socket = client.newWebSocket(request("api/remote.mux").build(), this)
+            deadline = later(readyTimeoutMs) { failed() }
+            subscriptions.keys.forEach(::subscribe)
+        }
+
+        fun subscribe(watch: SessionWatch) {
+            mux.subscribe(watch)?.let { dispatch(SessionMux.Delivery(watch, it)) }
+        }
+
+        fun cancel(watch: SessionWatch) {
+            mux.cancel(watch)?.let { stop(it) }
+        }
+
+        fun dispose() {
+            deadline?.cancel(false)
+            mux.close()
+            for (call in pages.values) call.cancel()
+            pages.clear()
+            socket.cancel()
+        }
+
+        private fun failed(status: Int? = null) {
+            if (active !== this || closed.get()) return
+            disconnect()
+            if (status == 401 || status == 403) {
+                credential = null
+                needsAuth = true
+                onAuthRequired()
+            } else if (subscriptions.isNotEmpty()) {
+                reconnect = later(delay(failures++)) {
+                    reconnect = null
+                    connect()
+                }
+            }
+        }
+
+        private fun send(frame: JSONObject) {
+            if (active === this && !socket.send(frame.toString())) failed()
+        }
+
+        override fun onOpen(webSocket: WebSocket, response: Response) = post {
+            send(mux.opening)
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            val status = response?.code
+            post { failed(status) }
+        }
+
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = post { failed() }
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = post { failed() }
+        override fun onMessage(webSocket: WebSocket, bytes: ByteString) = post { failed() }
+
+        override fun onMessage(webSocket: WebSocket, text: String) = post {
+            if (active !== this) return@post
+            val frame = try { JSONObject(text) } catch (_: JSONException) { return@post failed() }
+            if (jStr(frame, "streamId").isNullOrEmpty() || jStr(frame, "type") !in FRAME_TYPES) {
+                return@post failed()
+            }
+            val deliveries = mux.receive(frame)
+            if (mux.closed) return@post failed()
+            if (mux.ready) {
+                deadline?.cancel(false)
+                deadline = null
+            }
+            deliveries.forEach(::dispatch)
+        }
+
+        private fun stop(action: Action.Stop) {
+            action.cancelRpcId?.let { pages.remove(it)?.cancel() }
+            action.cancels.forEach(::send)
+        }
+
+        private fun dispatch(delivery: SessionMux.Delivery) {
+            if (active !== this || closed.get()) return
+            val watch = delivery.watch ?: return
+            val sub = subscriptions[watch] ?: return
+            when (val action = delivery.action) {
+                is Action.Send -> {
+                    sub.deadline = later(snapshotTimeoutMs) {
+                        if (active === this && subscriptions[watch] === sub) {
+                            mux.cancel(watch)?.let { stopped(watch, sub, it.copy(reason = Reason.TIMEOUT)) }
+                        }
+                    }
+                    send(action.frame)
+                }
+                is Action.Page -> {
+                    sub.clearTimers()
+                    page(action)
+                }
+                is Action.Publish -> {
+                    // Reopening and immediately encountering the same gap
+                    // must still count toward the consecutive resync limit.
+                    if (sub.deadline == null) sub.failures = 0
+                    sub.clearTimers()
+                    failures = 0
+                    onPublish(watch)
+                }
+                is Action.Stop -> stopped(watch, sub, action)
+            }
+        }
+
+        private fun stopped(watch: SessionWatch, sub: Subscription, action: Action.Stop) {
+            sub.clearTimers()
+            stop(action)
+            if (action.publish) onPublish(watch)
+            if (active !== this || closed.get()) return
+            if (action.reason == Reason.REFUSED || ++sub.failures >= 6) {
+                subscriptions.remove(watch)
+                if (subscriptions.isEmpty()) disconnect()
+                onStopped(watch, action.reason)
+                return
+            }
+            sub.retry = later(delay(sub.failures - 1)) {
+                sub.retry = null
+                if (active === this && subscriptions[watch] === sub) subscribe(watch)
+            }
+        }
+
+        private fun page(action: Action.Page) {
+            val id = action.rpcId
+            val request = request("api/session/page")
+                .post(action.body.toString().toRequestBody(JSON)).build()
+            val call = client.newCall(request)
+            call.timeout().timeout(30, TimeUnit.SECONDS)
+            pages[id] = call
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) = complete(null, null)
+
+                override fun onResponse(call: Call, response: Response) {
+                    val data = response.use {
+                        if (!it.isSuccessful) null else try {
+                            it.body?.string()?.let(::JSONObject)
+                        } catch (_: IOException) {
+                            null
+                        } catch (_: JSONException) {
+                            null
+                        }
+                    }
+                    complete(response.code, data)
+                }
+
+                private fun complete(status: Int?, data: JSONObject?) = post {
+                    if (active !== this@Connection || pages.remove(id) !== call) return@post
+                    if (status == 401 || status == 403) return@post failed(status)
+                    mux.page(id, data)?.let(::dispatch)
+                }
+            })
+        }
+    }
+
+    private companion object {
+        val JSON = "application/json; charset=utf-8".toMediaType()
+        val FRAME_TYPES = setOf("item", "end", "error")
+
+        fun validateCookie(value: String) {
+            require(value.isNotBlank() && value.all { it in ' '..'~' }) { "Invalid session cookie header" }
+        }
+    }
+}

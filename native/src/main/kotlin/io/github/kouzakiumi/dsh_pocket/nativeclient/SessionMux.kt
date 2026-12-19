@@ -18,7 +18,8 @@ class SessionMux {
     private val readers = mutableMapOf<SessionWatch, SessionWatch.Link>()
     private val streams = mutableMapOf<String, SessionWatch>()
     private val pages = mutableMapOf<String, SessionWatch>()
-    private var ready = false
+    internal var ready = false
+        private set
     var closed = false
         private set
 
@@ -44,7 +45,12 @@ class SessionMux {
         val reason = when (jStr(frame, "type")) {
             "item" -> if (jObj(frame, "value") == null) Reason.PROTOCOL else null
             "end" -> Reason.ENDED
-            "error" -> Reason.ERROR
+            "error" -> {
+                val error = jObj(frame, "error")
+                val retryable = jStr(error, "code") == "gateway/internal" ||
+                    jBool(jObj(error, "details"), "retryable") == true
+                if (retryable || id == events) Reason.ERROR else Reason.REFUSED
+            }
             else -> Reason.PROTOCOL
         }
         if (id == events) {
