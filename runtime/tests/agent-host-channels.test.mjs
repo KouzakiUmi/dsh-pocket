@@ -259,3 +259,31 @@ test('a service is asked which models it serves, with the key typed or the saved
   assert.deepEqual((await ask({ channelId: 'relay', endpoints: { openai: `${base}/v1` } })).result, { models: ['a-model', 'b-model'] });
   assert.equal((await ask({ channelId: 'nope', endpoints: { openai: `${base}/v1` } })).error.code, 'unknown-channel');
 });
+
+test('pi reasoning models are saved, read back, and marked only for the chosen ids', async t => {
+  const f = fixture(t);
+  const base = { name: 'Relay', endpoints: { responses: 'https://relay.example.com/v1' }, models: ['m1', 'm2', 'm3'], key: OTHER };
+  const saved = await f.run({ op: 'channel-save', ...base, piReasoningModels: ['m1', 'm3'] });
+  assert.deepEqual(saved.result.channel.piReasoningModels, ['m1', 'm3']);
+  // The channels readback carries the new field too.
+  const listed = (await f.run({ op: 'channels' })).result.channels.find(each => each.id === 'relay');
+  assert.deepEqual(listed.piReasoningModels, ['m1', 'm3']);
+
+  // Enabling acp:pi marks only the chosen models; the rest carry no reasoning field.
+  await f.run({ op: 'channel-use', channelId: 'relay', backend: 'acp:pi', on: true });
+  assert.deepEqual(f.piModels()['dsh-go-relay'].models, [
+    { id: 'm1', reasoning: true }, { id: 'm2' }, { id: 'm3', reasoning: true },
+  ]);
+
+  // An old client that omits the field keeps the ids still present in models.
+  const trimmed = await f.run({ op: 'channel-save', channelId: 'relay', ...base, models: ['m1', 'm2'], key: OTHER });
+  assert.deepEqual(trimmed.result.channel.piReasoningModels, ['m1']);
+  assert.deepEqual(f.piModels()['dsh-go-relay'].models, [{ id: 'm1', reasoning: true }, { id: 'm2' }]);
+
+  // An explicit empty list clears the marking.
+  await f.run({ op: 'channel-save', channelId: 'relay', ...base, models: ['m1', 'm2'], piReasoningModels: [], key: OTHER });
+  assert.deepEqual(f.piModels()['dsh-go-relay'].models, [{ id: 'm1' }, { id: 'm2' }]);
+
+  // An id outside the model list is rejected.
+  assert.equal((await f.run({ op: 'channel-save', channelId: 'relay', ...base, piReasoningModels: ['nope'], key: OTHER })).error.code, 'bad-request');
+});
