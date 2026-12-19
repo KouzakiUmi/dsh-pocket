@@ -249,6 +249,7 @@ class ModelChannel {
     this.models = const [],
     this.keyTail,
     this.piProvider,
+    this.piReasoningModels = const [],
     this.dsh,
     this.fits = const {},
     this.uses = const {},
@@ -272,6 +273,7 @@ class ModelChannel {
       models: asStringList(map['models']),
       keyTail: keyTail,
       piProvider: asString(map['piProvider']),
+      piReasoningModels: asStringList(map['piReasoningModels']),
       dsh: asString(map['dsh']),
       fits: asStringList(map['fits']).toSet(),
       uses: asStringList(map['uses']).toSet(),
@@ -298,6 +300,9 @@ class ModelChannel {
 
   /// The provider of pi's own this is the key of, when it is one.
   final String? piProvider;
+
+  /// Models that need a reasoning parameter when routed through pi.
+  final List<String> piReasoningModels;
 
   /// The DSH engine route it was also given to (the App manages that one).
   final String? dsh;

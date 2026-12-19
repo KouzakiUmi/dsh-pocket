@@ -466,6 +466,63 @@ void main() {
     ]);
   });
 
+  test('ModelChannel piReasoningModels defaults, parses and round-trips on channel-save', () async {
+    final (socket, channel) = fixture();
+    const draft = ModelChannel(id: 'draft', name: 'Draft');
+    expect(draft.piReasoningModels, isEmpty);
+    final legacy = ModelChannel.fromJson({'id': 'legacy', 'name': 'Legacy'});
+    expect(legacy.piReasoningModels, isEmpty);
+    final parsed = ModelChannel.fromJson({
+      'id': 'pi',
+      'name': 'Pi Relay',
+      'piReasoningModels': ['reason-1', 'reason-2'],
+    });
+    expect(parsed.piReasoningModels, ['reason-1', 'reason-2']);
+
+    socket.result = {
+      'channels': [
+        {
+          'id': 'pi',
+          'name': 'Pi Relay',
+          'endpoints': {'openai': 'https://relay.example.com/v1'},
+          'models': ['m1'],
+          'piReasoningModels': ['reason-1', 'm2'],
+        },
+      ],
+      'targets': [],
+    };
+    final all = await channel.modelChannels();
+    expect(all.channels.single.piReasoningModels, ['reason-1', 'm2']);
+
+    const endpoints = {'openai': 'https://relay.example.com/v1'};
+    socket.result = {
+      'channel': {
+        'id': 'pi',
+        'name': 'Pi Relay',
+        'endpoints': endpoints,
+        'models': ['m1'],
+        'piReasoningModels': ['reason-1', 'm2'],
+      },
+    };
+    final saved = await channel.saveModelChannel(
+      name: 'Pi Relay',
+      endpoints: endpoints,
+      models: const ['m1'],
+      piProvider: 'pi',
+      piReasoningModels: const ['reason-1', 'm2'],
+    );
+    expect(saved.piReasoningModels, ['reason-1', 'm2']);
+    await channel.saveModelChannel(name: 'No Pi Models', endpoints: endpoints, models: const ['m1']);
+    await channel.saveModelChannel(name: 'Clear Pi Models', endpoints: endpoints, models: const ['m1'], piReasoningModels: const []);
+
+    final saves = socket.sent.where((request) => request['op'] == 'channel-save').toList();
+    expect(saves, hasLength(3));
+    expect(saves[0]['piReasoningModels'], ['reason-1', 'm2']);
+    expect(saves[1].containsKey('piReasoningModels'), isFalse);
+    expect(saves[2].containsKey('piReasoningModels'), isTrue);
+    expect(saves[2]['piReasoningModels'], isEmpty);
+  });
+
   test('outer request failures stay exceptions and never become successful operation results', () async {
     final (socket, channel) = fixture();
     socket.error = {'code': 'unsupported', 'message': 'host refused'};
