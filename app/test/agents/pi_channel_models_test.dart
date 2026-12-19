@@ -77,6 +77,26 @@ void main() {
     expect(scope.allows('other/a'), isTrue);
   });
 
+  test('only new chats gain configured models absent from the last live catalog', () {
+    final scope = PiChannelModels(channels);
+    const keep = AgentOption(id: 'dsh-go-alpha/gpt-4o', label: 'ACP name', description: 'ACP hint');
+    const learned = [
+      keep,
+      AgentOption(id: 'dsh-go-alpha/removed', label: 'Removed'),
+      AgentOption(id: 'external/gpt-4o', label: 'External'),
+    ];
+    final fresh = scope.forNewChat(learned);
+    expect(fresh.map((m) => m.id), [
+      'dsh-go-alpha/gpt-4o',
+      'external/gpt-4o',
+      'dsh-go-alpha/org/model-v1',
+      'dsh-go-slot-only/deepseek/r1',
+    ]);
+    expect(fresh.first, same(keep));
+    expect(fresh[2].label, 'org/model-v1 (Alpha)');
+    expect(scope.filter(learned), [keep, learned.last]);
+  });
+
   test('empty channels block all dsh-go models while preserving external Pi logins', () {
     final scope = PiChannelModels(const ModelChannels(channels: [], targets: []));
     expect(scope.allows('dsh-go-alpha/gpt-4o'), isFalse);

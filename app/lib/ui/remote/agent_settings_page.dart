@@ -458,12 +458,19 @@ class _NewChatDefaults extends ConsumerWidget {
     final l10n = context.l10n;
     final defaults = ref.watch(agentChatDefaultsProvider(backendId));
     final scopeModels = backendId == 'acp:pi' ? ref.watch(piChannelModelsProvider) : null;
-    final models = scopeModels?.filter(defaults.models) ?? defaults.models;
+    final models = backendId == 'acp:pi' ? ref.watch(piDefaultModelsProvider) : defaults.models;
     final unavailable = defaults.model != null && scopeModels?.allows(defaults.model!) == false;
     final controller = ref.read(agentChatDefaultsProvider(backendId).notifier);
-    if (!unavailable && defaults.learned && models.isEmpty && defaults.modes.isEmpty && defaults.efforts.isEmpty) {
+    // A previous thinking default must remain clearable even after the new
+    // model reports no levels at all.
+    final showEffort = defaults.efforts.isNotEmpty || (backendId == 'acp:pi' && defaults.effort != null);
+    if (!unavailable && defaults.learned && models.isEmpty && defaults.modes.isEmpty && !showEffort) {
       return const SizedBox.shrink();
     }
+
+    // A sheet can outlive the host or connection that supplied its choices.
+    final scope = ref.watch(modelSelectionScopeProvider);
+    bool stillHere() => context.mounted && identical(scope, ref.read(modelSelectionScopeProvider));
 
     // The choice sheet: 「默认」 first ('' stands for it; null is a dismissed sheet).
     Future<void> pick({
@@ -493,19 +500,17 @@ class _NewChatDefaults extends ConsumerWidget {
             ),
         ],
       );
-      if (picked == null || picked == (current ?? '') || !context.mounted) return;
+      if (picked == null || picked == (current ?? '') || !stillHere()) return;
       Feel.tick();
       await onPicked(picked.isEmpty ? null : picked);
     }
 
     Future<void> pickModel() async {
-      final scope = ref.read(modelSelectionScopeProvider);
       Future<void> applyModel(String? id) async {
-        // The active-host controller can retarget while the sheet is open.
-        if (!context.mounted || !identical(scope, ref.read(modelSelectionScopeProvider))) return;
+        if (!stillHere()) return;
         final latest = ref.read(agentChatDefaultsProvider(backendId));
-        if (latest.model != defaults.model || (id != null && !latest.models.any((m) => m.id == id))) return;
-        if (id != null && backendId == 'acp:pi' && ref.read(piChannelModelsProvider)?.allows(id) == false) return;
+        final available = backendId == 'acp:pi' ? ref.read(piDefaultModelsProvider) : latest.models;
+        if (latest.model != defaults.model || (id != null && !available.any((m) => m.id == id))) return;
         await controller.pick(model: id);
       }
 
@@ -578,7 +583,7 @@ class _NewChatDefaults extends ConsumerWidget {
           ListPageCard(
             title: l10n.agentSettingsDefaults,
             children: [
-              if (!defaults.learned)
+              if (!defaults.learned && models.isEmpty)
                 ListPageRow(
                   icon: AppIcons.model,
                   iconColor: DshColors.of(context).textTertiary,
@@ -596,7 +601,7 @@ class _NewChatDefaults extends ConsumerWidget {
                       : valueOf(defaults.model, models, (id, name) => name ?? agentShortModel(id) ?? id),
                   onTap: () => unawaited(pickModel()),
                 ),
-              if (defaults.efforts.isNotEmpty)
+              if (showEffort)
                 ListPageRow(
                   leading: ThinkGlyph(size: 20, color: iconColor),
                   title: l10n.engineFieldReasoningEffort,
@@ -606,7 +611,12 @@ class _NewChatDefaults extends ConsumerWidget {
                     options: defaults.efforts,
                     current: defaults.effort,
                     labelOf: (o) => effortLabel(o.id, o.label),
-                    onPicked: (effort) => unawaited(controller.pick(effort: effort)),
+                    onPicked: (effort) async {
+                      final latest = ref.read(agentChatDefaultsProvider(backendId));
+                      if (latest.model != defaults.model || latest.effort != defaults.effort) return;
+                      if (effort != null && !latest.efforts.any((option) => option.id == effort)) return;
+                      await controller.pick(effort: effort);
+                    },
                   ),
                 ),
               if (defaults.modes.isNotEmpty)
@@ -623,7 +633,7 @@ class _NewChatDefaults extends ConsumerWidget {
                       subtitleOf: (o) => agentModeSubtitle(l10n, backendId, o),
                       onPicked: (mode) async {
                         if (agentModeIsBypass(mode) && !await confirmRisk(context, RiskNotices.fullAccess)) return;
-                        await controller.pick(mode: mode);
+                        if (stillHere()) await controller.pick(mode: mode);
                       },
                     ),
                   ),

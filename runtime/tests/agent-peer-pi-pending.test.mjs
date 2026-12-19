@@ -11,14 +11,8 @@ import { AgentHub } from '../agent-host/lib/agents/hub.js';
 import { AgentHub as BridgeHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
 
 const hubTypes = [['host', AgentHub], ['bridge', BridgeHub]];
-const gate = () => {
-  let resolve, reject;
-  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
-};
-
-function fakeModule({ piModelSet } = {}) {
-  const submitted = [], disposed = [], instances = [];
+function fakeModule({ piModelSet, piEffortSet } = {}) {
+  const submitted = [], disposed = [], instances = [], calls = [];
   const makeBackend = (id, label, onModelSet) => {
     let next = 0;
     return {
@@ -28,9 +22,8 @@ function fakeModule({ piModelSet } = {}) {
       async open(target) {
         const sessionId = target.kind === 'resume' ? target.sessionId : `${id.replace(/^acp:/, '')}-${++next}`;
         const state = { model: target.kind === 'resume' ? 'kept-model' : 'initial-model', effort: 'low' };
-        const instance = { id: instances.length + 1, sessionId, state, submitted: [] };
+        const instance = { id: instances.length + 1, sessionId, state };
         instances.push(instance);
-        const listeners = new Set();
         return {
           ref: { backendId: id, sessionId },
           cwd: target.cwd,
@@ -41,6 +34,7 @@ function fakeModule({ piModelSet } = {}) {
               list: async () => [],
               current: () => ({ model: state.model }),
               set: async ({ model }) => {
+                calls.push([sessionId, 'model', model]);
                 if (onModelSet) await onModelSet({ instance, state, model });
                 else state.model = model;
                 return { kind: 'switched' };
@@ -49,13 +43,16 @@ function fakeModule({ piModelSet } = {}) {
             effort: {
               levels: () => ['low', 'high'],
               current: () => state.effort,
-              set: async effort => { state.effort = effort; },
+              set: async effort => {
+                calls.push([sessionId, 'effort', effort]);
+                if (id === 'acp:pi' && piEffortSet) await piEffortSet({ state, effort });
+                else state.effort = effort;
+              },
             },
           },
           history: async () => [],
-          subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+          subscribe: () => () => {},
           submit: async input => {
-            instance.submitted.push(input.text);
             submitted.push([instance.id, input.text]);
             return { accepted: true };
           },
@@ -75,6 +72,7 @@ function fakeModule({ piModelSet } = {}) {
       useClaudeSdkModule() {},
       closeAllCodexHubs() {},
     },
+    calls,
     submitted,
     disposed,
     instances,
@@ -91,9 +89,40 @@ function openHub(t, Hub, fake) {
   return hub;
 }
 
-test('pending Pi defaults refuse submit without delivery and leave another agent openable', async t => {
+for (const [name, Hub] of hubTypes) {
+  test(`${name}: new Pi peers confirm model before effort and leave resumed defaults untouched`, async t => {
+    let confirmModel = false, confirmEffort = true;
+    const fake = fakeModule({
+      piModelSet: ({ state, model }) => { if (confirmModel) state.model = model; },
+      piEffortSet: ({ state, effort }) => { if (confirmEffort) state.effort = effort; },
+    });
+    const hub = openHub(t, Hub, fake);
+    const model = 'dsh-go-alpha/org/model-v1';
+    await hub.keepPeerDefaults({ 'acp:pi': { model, effort: 'high' } });
+    const open = () => hub.peers.open('acp:pi', '/work');
+    await assert.rejects(open(), { code: 'pi-config-unconfirmed' });
+    assert.deepEqual(fake.disposed, [1]);
+    assert.deepEqual(fake.calls.splice(0), [['pi-1', 'model', model]]);
+
+    confirmModel = true;
+    confirmEffort = false;
+    await assert.rejects(open(), { code: 'pi-config-unconfirmed' });
+    assert.deepEqual(fake.disposed, [1, 2]);
+    assert.deepEqual(fake.calls.splice(0), [['pi-2', 'model', model], ['pi-2', 'effort', 'high']]);
+
+    confirmEffort = true;
+    assert.equal(await open(), 'acp:pi/pi-3');
+    assert.deepEqual(fake.calls.splice(0), [['pi-3', 'model', model], ['pi-3', 'effort', 'high']]);
+    assert.deepEqual(fake.disposed, [1, 2]);
+    assert.equal(await hub.peers.open('acp:pi', '/work', 'acp:pi/kept'), 'acp:pi/kept');
+    assert.deepEqual(fake.calls, []);
+    assert.deepEqual(fake.instances.at(-1).state, { model: 'kept-model', effort: 'low' });
+  });
+}
+
+test('pending Pi defaults refuse submit without delivery and leave another agent openable', { timeout: 10000 }, async t => {
   for (const [name, Hub] of hubTypes) {
-    const entered = gate(), release = gate();
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
     const fake = fakeModule({
       piModelSet: async ({ state, model }) => {
         entered.resolve();
@@ -123,9 +152,9 @@ test('pending Pi defaults refuse submit without delivery and leave another agent
   }
 });
 
-test('reopening a pending Pi key survives the old setup failure and keeps the new instance', async t => {
+test('reopening a pending Pi key survives the old setup failure and keeps the new instance', { timeout: 10000 }, async t => {
   for (const [name, Hub] of hubTypes) {
-    const entered = gate(), release = gate();
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
     const fake = fakeModule({
       piModelSet: async ({ instance, state, model }) => {
         if (instance.id === 1) {

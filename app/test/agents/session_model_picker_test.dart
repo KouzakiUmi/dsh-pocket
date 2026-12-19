@@ -177,7 +177,7 @@ void main() {
       testApp(
         Scaffold(
           body: SessionModelPicker(
-            models: [for (var i = 0; i < 12; i++) AgentOption(id: 'test/$i', label: 'Model $i')],
+            models: [for (var i = 0; i < 1000; i++) AgentOption(id: 'test/$i', label: 'Model $i')],
             current: null,
             onPick: picks.add,
           ),
@@ -186,18 +186,21 @@ void main() {
     );
     await pumpFrames(tester);
     expect(renders, hasLength(1));
+    expect(renders.single['models'], hasLength(1000));
     final firstRevision = renders[0]['revision'] as int;
 
-    await tester.enterText(find.byType(TextField), 'MODEL 1');
-    await pumpFrames(tester);
-    await tester.enterText(find.byType(TextField), 'test/1');
+    for (var i = 0; i < 19; i++) {
+      await tester.enterText(find.byType(TextField), 'MODEL ${i % 9 + 2}');
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.enterText(find.byType(TextField), 'test/999');
     await pumpFrames(tester);
     expect(renders, hasLength(1), reason: 'only one render may stay in flight');
 
     final channel = getChannel();
     await bus.handlePlatformMessage(
       channel.name,
-      channel.codec.encodeMethodCall(MethodCall('pick', {'revision': firstRevision, 'id': 'test/1'})),
+      channel.codec.encodeMethodCall(MethodCall('pick', {'revision': firstRevision, 'id': 'test/999'})),
       (_) {},
     );
     await tester.pump();
@@ -206,19 +209,20 @@ void main() {
     pending.complete();
     await pumpFrames(tester);
     expect(renders, hasLength(2), reason: 'queued edits coalesce into a single follow-up render');
+    expect(renders[1]['revision'], greaterThan(firstRevision + 1));
     expect(renders[1]['baseRevision'], firstRevision);
     expect(renders[1].containsKey('models'), isFalse);
-    expect(renders[1]['visible'], [1, 10, 11]);
+    expect(renders[1]['visible'], [999]);
 
-    await tester.enterText(find.byType(TextField), 'test/10');
+    await tester.enterText(find.byType(TextField), 'test/988');
     await pumpFrames(tester);
     expect(renders, hasLength(3));
     expect(renders.last['baseRevision'], renders[1]['revision']);
     expect(find.byType(AndroidView), findsNothing);
-    expect(find.byKey(const ValueKey('test/1')), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('test/10')));
+    expect(find.byKey(const ValueKey('test/999')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('test/988')));
     await tester.pump();
-    expect(picks, ['test/10']);
+    expect(picks, ['test/988']);
   });
 
   testWidgets('native picker skips identical option copies and resends when a description changes', (tester) async {

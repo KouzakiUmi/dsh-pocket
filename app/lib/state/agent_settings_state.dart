@@ -2,9 +2,9 @@
 // them: the API keys the Host keeps for it, installing it again, and what new
 // chats with it start with.
 //
-// New-chat defaults live on this phone, per Host and agent. A backend only
-// lists its models, modes and thinking levels once a session is open, so the
-// choices its last session offered are kept beside the picks.
+// New-chat defaults live on this phone, per Host and agent. Keep the last
+// live catalog beside the picks. Pi can also offer configured endpoints
+// before its first session opens.
 
 import 'dart:async';
 import 'dart:convert';
@@ -18,6 +18,7 @@ import '../l10n/l10n.dart';
 import 'agent_backend_state.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
+import 'pi_channel_models.dart';
 
 /// [backend]'s saved API keys on the active Host; null without a connection,
 /// or from a Host that predates API keys.
@@ -167,10 +168,7 @@ List<AgentOption> agentKnownModes(String backend) {
   final l10n = appL10n;
   AgentOption mode(String id, String label) => AgentOption(id: id, label: label);
   return switch (backend) {
-    'dsh' || 'acp:dsh' => [
-      mode('default', l10n.commonDefault),
-      mode('bypassPermissions', l10n.agentModeBypass),
-    ],
+    'dsh' || 'acp:dsh' => [mode('default', l10n.commonDefault), mode('bypassPermissions', l10n.agentModeBypass)],
     'claude' => [
       mode('default', l10n.commonDefault),
       mode('acceptEdits', l10n.agentModeAcceptEdits),
@@ -203,8 +201,13 @@ Future<AgentChatDefaults> readAgentChatDefaults(HostRef host, String backend) as
     if (stored != null) {
       final defaults = AgentChatDefaults.fromJson(jsonDecode(stored));
       if (defaults.learned) return defaults;
-      // A mode picked before any session keeps its place among the known ones.
-      return AgentChatDefaults(mode: defaults.mode, modes: agentKnownModes(backend), loaded: true);
+      // Pi can pick a configured channel before ACP has ever listed models.
+      return AgentChatDefaults(
+        model: backend == 'acp:pi' ? defaults.model : null,
+        mode: defaults.mode,
+        modes: agentKnownModes(backend),
+        loaded: true,
+      );
     }
   } catch (_) {}
   return AgentChatDefaults(modes: agentKnownModes(backend), loaded: true);
@@ -284,6 +287,12 @@ class AgentHostDefaultsController extends Notifier<AgentChatDefaults> {
   // commands or capabilities never writes a stale model back over a pick.
   Future<void> _writes = Future.value();
 
+  /// A send immediately after dismissing the picker must see the queued pick.
+  Future<AgentChatDefaults> forNewChat() async {
+    await _writes;
+    return readAgentChatDefaults(_arg.host, _arg.backend);
+  }
+
   Future<void> _update(AgentChatDefaults Function(AgentChatDefaults) change) =>
       _writes = _writes.then((_) => _save(change));
 
@@ -338,6 +347,13 @@ final agentChatDefaultsProvider = NotifierProvider.family<AgentChatDefaultsContr
   AgentChatDefaultsController.new,
 );
 
+/// New Pi chats combine the last live catalog with the active Host's
+/// configured endpoints. Do not persist this projection as an ACP response.
+final piDefaultModelsProvider = Provider.autoDispose<List<AgentOption>>((ref) {
+  final learned = ref.watch(agentChatDefaultsProvider('acp:pi').select((d) => d.models));
+  return ref.watch(piChannelModelsProvider)?.forNewChat(learned) ?? learned;
+});
+
 /// What the chat's model, thinking-depth and mode controls show and offer: the
 /// open session's own, or before one opens, what a new chat will start on (the
 /// new-chat defaults, among the choices the agent's last session offered).
@@ -350,18 +366,23 @@ final agentChatControlsProvider = Provider<({AgentChatView view, bool unknown})>
   if (view.started) return (view: view, unknown: false);
   final defaults = ref.watch(agentChatDefaultsProvider(view.backendId));
   final modes = defaults.modes.isNotEmpty ? defaults.modes : agentKnownModes(view.backendId);
+  final models = view.saved != null
+      ? view.capabilities.models
+      : view.backendId == 'acp:pi'
+      ? ref.watch(piDefaultModelsProvider)
+      : defaults.models;
   return (
     view: view.withCapabilities(
       AgentSessionCapabilities(
         model: view.saved == null ? defaults.model : view.capabilities.model,
-        models: view.saved == null ? defaults.models : view.capabilities.models,
+        models: models,
         mode: view.saved != null ? (view.pendingMode ?? view.transcript.mode) : defaults.mode,
         modes: modes,
         effort: view.saved == null ? defaults.effort : view.capabilities.effort,
         efforts: view.saved == null ? defaults.efforts : view.capabilities.efforts,
       ),
     ),
-    unknown: !defaults.learned,
+    unknown: !defaults.learned && models.isEmpty,
   );
 });
 

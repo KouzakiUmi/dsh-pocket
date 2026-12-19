@@ -11,11 +11,32 @@ final class PiChannelModels {
       if (!channel.uses.contains('acp:pi')) continue;
       final provider = channel.piModelProvider ?? 'dsh-go-${channel.id}';
       final ids = channel.models.isEmpty ? <String>[?channel.modelSlots['default']] : channel.models;
-      if (ids.isNotEmpty) _models[provider] = ids.toSet();
+      if (ids.isEmpty) continue;
+      _models[provider] = ids.toSet();
+      // Pocket writes these exact provider/model pairs into Pi's models.json.
+      // A built-in login must advertise its own catalog before we offer it.
+      if (provider.startsWith('dsh-go-')) _names[provider] = channel.name;
     }
   }
 
   final _models = <String, Set<String>>{};
+  final _names = <String, String>{};
+
+  /// Only a new chat can rely on newly configured endpoints. A running
+  /// process may still be using the catalog loaded before the channel edit.
+  List<AgentOption> forNewChat(List<AgentOption> learned) {
+    final options = <String, AgentOption>{
+      for (final option in learned)
+        if (allows(option.id)) option.id: option,
+    };
+    for (final MapEntry(key: provider, value: name) in _names.entries) {
+      for (final model in _models[provider]!) {
+        final id = '$provider/$model';
+        options[id] ??= AgentOption(id: id, label: '$model ($name)');
+      }
+    }
+    return options.values.toList(growable: false);
+  }
 
   bool allows(String id) {
     final slash = id.indexOf('/');

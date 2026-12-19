@@ -243,7 +243,13 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
   Future<void> _pickModel(String id) async {
     if (!mounted || !_sameConversation || _busy) return;
     final view = ref.read(agentChatProvider);
-    if (view.backendId == 'acp:pi' && ref.read(piChannelModelsProvider)?.allows(id) == false) return;
+    if (view.backendId == 'acp:pi') {
+      if (view.started) {
+        if (ref.read(piChannelModelsProvider)?.allows(id) == false) return;
+      } else if (!ref.read(piDefaultModelsProvider).any((m) => m.id == id)) {
+        return;
+      }
+    }
     _close?.cancel();
     Feel.tick();
     setState(() {
@@ -318,7 +324,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     // An agent that picks its model itself still shows which one it runs.
     final channelModels = view.backendId == 'acp:pi' ? ref.watch(piChannelModelsProvider) : null;
     final models =
-        channelModels?.filter(caps.models) ??
+        (view.started ? channelModels?.filter(caps.models) : null) ??
         (caps.models.isNotEmpty
             ? caps.models
             : [if (view.model case final id?) AgentOption(id: id, label: agentShortModel(id) ?? id)]);

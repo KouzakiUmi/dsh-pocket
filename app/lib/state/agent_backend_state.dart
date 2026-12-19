@@ -973,7 +973,7 @@ class AgentChatController extends Notifier<AgentChatView> {
 
   /// Opens a new session, set up as the agent's settings choose for new chats.
   Future<void> _create(AgentChannel channel, int generation) async {
-    final defaults = await readAgentChatDefaults(_host, _backend);
+    final defaults = await ref.read(agentHostDefaultsProvider((host: _host, backend: _backend)).notifier).forNewChat();
     if (!ref.mounted || !identical(channel, _channel) || generation != _generation) throw const _Superseded();
     final attachment = await channel.create(_backend, cwd: _cwd(), lang: _lang, mode: defaults.mode);
     if (!ref.mounted || !identical(channel, _channel)) throw const _Superseded();
@@ -1018,6 +1018,8 @@ class AgentChatController extends Notifier<AgentChatView> {
         }
         // After the model: its thinking levels are the ones that count.
         final now = state.capabilities;
+        // A failed switch must not change the effort of the fallback model.
+        if (_backend == 'acp:pi' && wanted != null && now.model != wanted) return;
         if (differs(now.efforts, now.effort, defaults.effort)) await setEffort(defaults.effort);
       }(),
       if (needMode) setMode(defaults.mode!),

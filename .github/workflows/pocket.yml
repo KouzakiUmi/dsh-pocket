@@ -41,7 +41,7 @@ jobs:
             runtime/tests/agent-host-channels.test.mjs runtime/tests/agent-host-gateway-server.test.mjs runtime/tests/agent-host-selective-detection.test.mjs \
             runtime/tests/agent-host-install.test.mjs runtime/tests/agent-host-settings.test.mjs \
             runtime/tests/agent-permissions-hive.test.mjs runtime/tests/pocket-dsh-mode.test.mjs runtime/tests/pocket-proot-pid.test.mjs runtime/tests/boot-cache.test.mjs \
-            runtime/tests/pocket-agent-uninstall.test.mjs runtime/tests/agent-peer-hub.test.mjs runtime/tests/pocket-codex-context.test.mjs
+            runtime/tests/pocket-agent-uninstall.test.mjs runtime/tests/agent-peer-hub.test.mjs runtime/tests/agent-peer-pi-pending.test.mjs runtime/tests/pocket-codex-context.test.mjs
       - name: Test standalone Kotlin module
         working-directory: native
         run: |
@@ -79,7 +79,7 @@ jobs:
           flutter test --no-pub --concurrency=2 -r expanded \
             test/terminal/terminal_login_link_test.dart test/agents/agent_setup_test.dart test/agents/dsh_credential_picker_test.dart \
             test/agents/agent_uninstall_test.dart test/agents/agent_disable_test.dart test/remote/pi_reasoning_test.dart \
-            test/agents/pi_channel_models_test.dart test/chat/agent_item_filter_test.dart \
+            test/agents/pi_channel_models_test.dart test/agents/pi_new_chat_models_test.dart test/chat/agent_item_filter_test.dart \
             test/chat/chat_rows_cache_test.dart test/chat/native_chat_projection_test.dart test/chat/session_quote_scope_test.dart \
             test/chat/native_draft_replay_test.dart test/chat/native_draft_bridge_test.dart test/chat/native_live_draft_test.dart test/chat/live_draft_probe_test.dart \
             test/chat/stream_rebuild_guard_test.dart test/chat/activation_discovery_test.dart \

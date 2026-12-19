@@ -41,14 +41,24 @@ class _NativeModelListState extends State<NativeModelList> {
   Timer? _timeout;
   int _revision = 0;
   ColorScheme? _theme;
-  // Only reuse an acknowledged catalog. A new view or overlapping render
-  // gets a complete snapshot even if an earlier render is still in flight.
+  // Edits invalidate taps immediately, even if the platform is still drawing
+  // an older revision. Only the latest state is sent after it acknowledges.
+  bool _rendering = false;
+  bool _failed = false;
+  int _ackRevision = 0;
   List<AgentOption>? _acknowledged;
 
   @override
   void initState() {
     super.initState();
-    _timeout = Timer(const Duration(seconds: 4), widget.onFailure);
+    _timeout = Timer(const Duration(seconds: 4), _fail);
+  }
+
+  void _fail() {
+    if (!mounted || _failed) return;
+    _failed = true;
+    _timeout?.cancel();
+    widget.onFailure();
   }
 
   @override
@@ -57,52 +67,59 @@ class _NativeModelListState extends State<NativeModelList> {
     final colors = Theme.of(context).colorScheme;
     if (_theme != colors) {
       _theme = colors;
-      if (_channel != null) unawaited(_render());
+      _scheduleRender();
     }
   }
 
   @override
   void didUpdateWidget(NativeModelList old) {
     super.didUpdateWidget(old);
-    if (_channel != null &&
-        (widget.current != old.current ||
-            (widget.onPick == null) != (old.onPick == null) ||
-            !listEquals(old.visible, widget.visible) ||
-            !listEquals(old.models, widget.models))) {
-      unawaited(_render());
+    if (widget.current != old.current ||
+        (widget.onPick == null) != (old.onPick == null) ||
+        !listEquals(old.visible, widget.visible) ||
+        !listEquals(old.models, widget.models)) {
+      _scheduleRender();
     }
   }
 
   void _created(int id) {
-    if (!mounted) return;
+    if (!mounted || _failed) return;
     _channel?.setMethodCallHandler(null);
     _acknowledged = null;
-    _channel = MethodChannel('$_name/$id')
-      ..setMethodCallHandler((call) async {
-        final args = call.arguments;
-        if (!mounted || call.method != 'pick' || args is! Map || args['revision'] != _revision) return;
-        // A second callback can arrive while the first pick dismisses the sheet.
-        if (ModalRoute.of(context)?.isCurrent == false) return;
-        final choice = args['id'];
-        if (choice is String && choice != widget.current && widget.visible.any((i) => widget.models[i].id == choice)) {
-          widget.onPick?.call(choice);
-        }
-      });
-    unawaited(_render());
+    _rendering = false;
+    final channel = _channel = MethodChannel('$_name/$id');
+    channel.setMethodCallHandler((call) async {
+      if (!mounted || _failed || !identical(channel, _channel)) return;
+      final args = call.arguments;
+      if (call.method != 'pick' || args is! Map || args['revision'] != _revision) return;
+      if (ModalRoute.of(context)?.isCurrent == false) return;
+      final choice = args['id'];
+      if (choice is String && choice != widget.current && widget.visible.any((i) => widget.models[i].id == choice)) {
+        widget.onPick?.call(choice);
+      }
+    });
+    _scheduleRender();
   }
 
-  Future<void> _render() async {
+  void _scheduleRender() {
+    final channel = _channel;
+    if (channel == null || _failed) return;
+    _revision++;
+    if (!_rendering) unawaited(_render(channel));
+  }
+
+  Future<void> _render(MethodChannel channel) async {
+    _rendering = true;
     final colors = _theme!;
-    final revision = ++_revision;
+    final revision = _revision;
     final models = widget.models;
     final reuse = listEquals(_acknowledged, models);
-    _acknowledged = null;
     try {
-      await _channel!
+      await channel
           .invokeMethod<void>('render', {
             'revision': revision,
             if (reuse)
-              'baseRevision': revision - 1
+              'baseRevision': _ackRevision
             else
               'models': [
                 for (final m in models) {'id': m.id, 'label': m.label, 'description': ?m.description},
@@ -119,12 +136,16 @@ class _NativeModelListState extends State<NativeModelList> {
             },
           })
           .timeout(const Duration(seconds: 4));
-      if (!mounted || revision != _revision) return;
-      _acknowledged = models;
-      _timeout?.cancel();
     } on Object {
-      if (mounted && revision == _revision) widget.onFailure();
+      if (identical(channel, _channel)) _fail();
+      return;
     }
+    if (!mounted || _failed || !identical(channel, _channel)) return;
+    _timeout?.cancel();
+    _acknowledged = models;
+    _ackRevision = revision;
+    _rendering = false;
+    if (revision != _revision) unawaited(_render(channel));
   }
 
   @override

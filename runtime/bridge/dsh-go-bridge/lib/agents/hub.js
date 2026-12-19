@@ -965,13 +965,20 @@ export class AgentHub {
 
   /** Open a session (or find the live one) and return its key; attach to receive its events. */
   async start(options) {
+    return (await this.#acquire(options)).key;
+  }
+
+  // Keep a reference to the exact session created by this call. A backend
+  // may resolve a create to an existing key, which must not be reconfigured.
+  async #acquire(options, configurePi = false) {
     for (;;) {
       // One start at a time: capacity check, eviction, open and publish cannot interleave,
       // but waiting for a busy slot releases `#opening` so other starts/reattaches are never blocked.
-      const step = this.#opening.then(() => this.#start(options));
-      this.#opening = step.catch(() => {});
+      const step = this.#opening.then(() => this.#start(options, configurePi));
+      // Keep only the ordering barrier, not a reference to the created session.
+      this.#opening = step.then(() => {}, () => {});
       const result = await step;
-      if (typeof result === 'string') return result;
+      if ('key' in result) return result;
       try { await result.wait; }
       finally {
         if (options.requesterKey) {
@@ -984,12 +991,12 @@ export class AgentHub {
     }
   }
 
-  async #start({ backendId, target, locale, mode, waitForSlot = false, requesterKey }) {
+  async #start({ backendId, target, locale, mode, waitForSlot = false, requesterKey }, configurePi) {
     // Removing a registration only prevents future processes, not reattachment.
     const requestedKey = target.kind === 'resume' ? `${backendId}/${target.sessionId}` : undefined;
     if (this.#live.has(requestedKey)) {
       if (mode) await this.#applyStartMode(requestedKey, mode, true);
-      return requestedKey;
+      return { key: requestedKey };
     }
     await this.settings();
     const backend = (await this.#backends()).backends.get(backendId);
@@ -1037,10 +1044,11 @@ export class AgentHub {
       // The backend resolved the target to a session that is already live.
       await session.dispose().catch(() => {});
       if (mode) await this.#applyStartMode(key, mode, true);
-      return key;
+      return { key };
     }
     const startedAt = Date.now();
     const live = {
+      piDefaultsPending: configurePi,
       key, backendId, label: backend.descriptor?.label ?? backendId, session, viaGateway, feed: this.node.feed(`s/${key}`, { maxEntries: MAX_LOG }), awaited: 0, claiming: Boolean(waitForSlot), settled: new Map(), lent, images: new Map(), submissions: new Map(), clients: new Set(), lastActive: startedAt, startedAt,
       staged: new StagedImages(), inputImages: new Map(), cost: new SessionCost(), asks: new Asks(() => this.#peers?.asking()),
       instructionPaths: new Set(),
@@ -1091,7 +1099,7 @@ export class AgentHub {
     const targetMode = mode ?? savedMode;
     if (targetMode) await this.#applyStartMode(key, targetMode, mode !== undefined);
     if (this.#idleMs === 0) this.#reap();
-    return key;
+    return { key, created: live };
   }
 
   async #applyStartMode(key, mode, explicit) {
@@ -1247,6 +1255,11 @@ export class AgentHub {
 
   /** Stage the images, then hand the input to the backend unless the session closed or a cancel fences it. */
   async #deliver(live, input, images, placement) {
+    // Reject before staging or queueing follow-ups. The opening peer still
+    // owns this slot until confirmation, even after a premature submit.
+    if (live.piDefaultsPending) {
+      return { accepted: false, dropped: true, reason: 'Pi session defaults are still being confirmed' };
+    }
     const refuse = async (reason, staged) => {
       await staged?.release();
       if (live.claiming) { live.claiming = false; this.#notifySlot(); }
@@ -1999,21 +2012,31 @@ export class AgentHub {
       owns: key => !key.startsWith('dsh/'),
       agents,
       open: async (backendId, cwd, sessionId, { mode, requesterKey } = {}) => {
-        const key = await this.start({
+        const configurePi = backendId === 'acp:pi' && !sessionId;
+        const { key, created } = await this.#acquire({
           backendId,
           target: { kind: sessionId ? 'resume' : 'create', cwd: cwd ?? process.cwd(), ...(sessionId ? { sessionId } : {}) },
           ...(mode ? { mode } : {}),
           waitForSlot: true,
           requesterKey,
-        });
+        }, configurePi);
         try {
-          if (!sessionId) {
+          if (!sessionId && created) {
             const defaults = await this.#peerDefaults.of(backendId);
-            await this.#setUp(key, mode ? { model: defaults.model, effort: defaults.effort } : defaults);
+            const picks = mode ? { model: defaults.model, effort: defaults.effort } : defaults;
+            if (configurePi) {
+              await this.#confirmPiDefaults(created, picks);
+              created.piDefaultsPending = false;
+            } else {
+              await this.#setUp(key, picks);
+            }
           }
           return key;
+        } catch (error) {
+          if (configurePi && created && live(key) === created) await this.close(key);
+          throw error;
         } finally {
-          setImmediate(() => unclaim(key));
+          if (created) setImmediate(() => { if (live(key) === created) unclaim(key); });
         }
       },
       // Re-open an evicted/asleep `<backend>/<sessionId>` address rather than failing `send` on stale live keys.
@@ -2063,6 +2086,33 @@ export class AgentHub {
       try { decodeImages([...images, image], limits); images.push(image); } catch { /* over a limit: it stays a file */ }
     }
     return images;
+  }
+
+  // Outside the serialized open queue: a slow ACP reply must not block
+  // another backend from opening. Refuse delivery until both picks hold.
+  async #confirmPiDefaults(live, { model, effort, mode }) {
+    const { key } = live;
+    const matches = () => this.#live.get(key) === live;
+    const currentModel = () => live.session.capabilities.models?.current()?.model;
+    const currentEffort = () => live.session.capabilities.effort?.current();
+    const confirmed = () => matches() && (!model ||
+      (currentModel() === model && this.#piModelFilter(live)?.(model) !== false));
+    const failure = () => new AgentError('pi-config-unconfirmed', 'Pi did not confirm the default model or thinking level');
+    try {
+      if (!matches()) throw failure();
+      if (model && currentModel() !== model) {
+        const result = await this.setModel(key, model);
+        if (result?.kind === 'refused') throw failure();
+      }
+      if (!confirmed()) throw failure();
+      if (mode) await this.#setUp(key, { mode });
+      if (!matches()) throw failure();
+      if (effort && currentEffort() !== effort) await this.setEffort(key, effort);
+      if (!confirmed() || (effort && currentEffort() !== effort)) throw failure();
+    } catch (error) {
+      if (error?.code === 'pi-config-unconfirmed') throw error;
+      throw failure();
+    }
   }
 
   /** A session another agent opened starts as the person's own new ones do; what it cannot take is left. */

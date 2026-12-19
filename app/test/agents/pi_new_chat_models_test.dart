@@ -56,8 +56,16 @@ void main() {
 
     final server = FakeAgentServer();
     server.handlers['open'] = (req, s) => s.push({'id': req['id'], 'ok': true, 'result': <String, Object?>{}});
-    server.handlers['model'] = (req, s) => s.push({'id': req['id'], 'ok': true, 'result': {'kind': 'switched'}});
-    server.handlers['submit'] = (req, s) => s.push({'id': req['id'], 'ok': true, 'result': {'accepted': true}});
+    server.handlers['model'] = (req, s) => s.push({
+      'id': req['id'],
+      'ok': true,
+      'result': {'kind': 'switched'},
+    });
+    server.handlers['submit'] = (req, s) => s.push({
+      'id': req['id'],
+      'ok': true,
+      'result': {'accepted': true},
+    });
 
     final client = server.client();
     addTearDown(client.close);
@@ -83,7 +91,9 @@ void main() {
           agentBackendChoiceProvider.overrideWith(() => _FixedChoice(_backendId)),
           agentTranscriptCacheProvider.overrideWithValue(AgentTranscriptCache(root: () async => tempDir)),
           activeConnectionProvider.overrideWithValue(
-            AsyncData<HostConnection?>(HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: hostId)),
+            AsyncData<HostConnection?>(
+              HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: hostId),
+            ),
           ),
           agentBackendsProvider.overrideWith((_) async => snapshot),
           modelChannelsProvider.overrideWith((_) async => channels),
@@ -137,7 +147,9 @@ void main() {
       tester,
       'pc-pi-new-reopen',
       channels: const ModelChannels(
-        channels: [ModelChannel(id: 'alpha', name: 'Alpha', models: ['m1', 'm2'], uses: {'acp:pi'})],
+        channels: [
+          ModelChannel(id: 'alpha', name: 'Alpha', models: ['m1', 'm2'], uses: {'acp:pi'}),
+        ],
       ),
     );
     await openSheet(tester);

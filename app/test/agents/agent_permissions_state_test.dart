@@ -470,7 +470,12 @@ void main() {
       final tempDir = await Directory.systemTemp.createTemp('pi-default-');
       addTearDown(() => tempDir.delete(recursive: true));
       SharedPreferences.setMockInitialValues({
-        'agent_defaults.ssh.${host.id}.acp:pi': jsonEncode({'model': 'custom/name', 'learned': true}),
+        if (!confirmed)
+          'agent_defaults.ssh.${host.id}.acp:pi': jsonEncode({
+            'model': 'custom/name',
+            'learned': true,
+            'effort': 'high',
+          }),
       });
       final server = FakeAgentServer();
       var current = 'other/name';
@@ -479,6 +484,13 @@ void main() {
         'id': req['id'],
         'ok': true,
         'result': {
+          if (!confirmed)
+            'effort': {
+              'current': 'low',
+              'levels': [
+                {'id': 'high', 'label': 'High'},
+              ],
+            },
           'models': {
             'current': current,
             'options': [
@@ -518,13 +530,19 @@ void main() {
       final sub = container.listen(agentChatProvider, (_, _) {});
       addTearDown(sub.close);
       await Future<void>.delayed(const Duration(milliseconds: 30));
+      // Queue the first pick before any session has supplied a catalog.
+      // Send without waiting for storage, as when the sheet closes at once.
+      final save = confirmed
+          ? container.read(agentChatDefaultsProvider(agent).notifier).pick(model: 'custom/name')
+          : null;
       expect(await container.read(agentChatProvider.notifier).send('hi'), confirmed);
+      await save;
       if (!confirmed) {
         expect(
           server.requests.map((r) => r['op']),
           containsAllInOrder(['open', 'capabilities', 'model', 'capabilities']),
         );
-        expect(server.requests.where((r) => r['op'] == 'submit'), isEmpty);
+        expect(server.requests.where((r) => r['op'] == 'submit' || r['op'] == 'effort'), isEmpty);
         expect(container.read(agentChatProvider).error, contains(appL10n.piConfigUnconfirmed));
         return;
       }

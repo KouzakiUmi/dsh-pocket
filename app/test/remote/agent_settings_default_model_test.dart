@@ -174,9 +174,7 @@ void main() {
     expect(saved.model, 'dsh-go-alpha/org/model-v1');
   });
 
-  testWidgets('Pi settings keep cached external options while adding newly configured channel models', (
-    tester,
-  ) async {
+  testWidgets('Pi settings keep cached external options while adding newly configured channel models', (tester) async {
     await openSettings(
       tester,
       modelOptions: const [AgentOption(id: 'external/keep-me', label: 'External Model')],
@@ -196,6 +194,27 @@ void main() {
     expect(find.text('org/model-v1 (Alpha)'), findsOneWidget);
     expect(find.text('unused/model (Beta)'), findsNothing);
     expect(find.text('unused/model'), findsNothing);
+  });
+
+  testWidgets('Pi can clear a saved effort even when the new session offers no levels', (tester) async {
+    const hostId = 'pc-pi-clear-effort';
+    final container = await openSettings(
+      tester,
+      modelOptions: const [],
+      hostId: hostId,
+      piChannels: const ModelChannels(),
+    );
+    final provider = agentChatDefaultsProvider('acp:pi');
+    await container.read(provider.notifier).learn(const AgentSessionCapabilities());
+    await pumpFrames(tester);
+    expect(container.read(provider).effort, 'high');
+    expect(container.read(provider).efforts, isEmpty);
+    await tester.scrollUntilVisible(find.text('思考深度'), 200);
+    await tester.tap(find.text('思考深度'));
+    await pumpFrames(tester);
+    await tester.tap(find.text('默认').last);
+    await pumpFrames(tester);
+    expect((await readAgentChatDefaults(const HostRef.ssh(hostId), 'acp:pi')).effort, isNull);
   });
 
   testWidgets('long default model list uses native SessionModelPicker, keeps clear and leaves mode/effort intact', (
@@ -270,6 +289,40 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.containsKey('agent_defaults.ssh.other-host.claude'), isFalse);
     expect(jsonDecode(prefs.getString('agent_defaults.ssh.pc-defaults.claude')!)['model'], 'vendor/model-1');
+  });
+
+  testWidgets('a stale Pi effort sheet cannot overwrite another host or a new model', (tester) async {
+    const hostId = 'pc-pi-effort-owner';
+    final container = await openSettings(
+      tester,
+      hostId: hostId,
+      modelOptions: models(2),
+      initialModel: 'vendor/model-0',
+      piChannels: const ModelChannels(),
+    );
+    final provider = agentChatDefaultsProvider('acp:pi');
+    Future<void> openEffort() async {
+      await tester.scrollUntilVisible(find.text('思考深度'), 200);
+      await tester.tap(find.text('思考深度'));
+      await pumpFrames(tester);
+    }
+
+    await openEffort();
+    await container.read(provider.notifier).pick(model: 'vendor/model-1');
+    await pumpFrames(tester);
+    await tester.tap(find.text('低'));
+    await pumpFrames(tester);
+    expect(container.read(provider).effort, 'high');
+
+    await openEffort();
+    container.read(activeHostProvider.notifier).select(const HostRef.ssh('pi-other-host'));
+    await pumpFrames(tester);
+    await tester.tap(find.text('低'));
+    await pumpFrames(tester);
+    expect(container.read(provider).effort, isNull);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.containsKey('agent_defaults.ssh.pi-other-host.acp:pi'), isFalse);
+    expect((await readAgentChatDefaults(const HostRef.ssh(hostId), 'acp:pi')).effort, 'high');
   });
 
   testWidgets('dismissing the long model sheet does not change saved defaults', (tester) async {
