@@ -188,4 +188,60 @@ class NativeModelPickerTest {
         assertEquals(0x0060A5FA, ModelPickerLogic.withAlpha(0xFF60A5FA.toInt(), -5))
         assertEquals(0xFF60A5FA.toInt(), ModelPickerLogic.withAlpha(0x0060A5FA, 300))
     }
+
+    @Test fun reuseVisibleKeepsTheFilteredModelsReferenceAndAppliesControlUpdates() {
+        val initial = ModelPickerLogic.parse(payload())
+        val filtered = ModelPickerLogic.parse(
+            (payload(revision = 2) - "models") + ("baseRevision" to 1) + ("visible" to intArrayOf(1)),
+            initial,
+        )
+        val reuse = (payload(revision = 3, current = "claude-sonnet-4", enabled = false) - "models") +
+            ("baseRevision" to 2) + ("reuseVisible" to true)
+        val next = ModelPickerLogic.parse(reuse, filtered)
+        // The acknowledged delta reuses the exact filtered list, not a rebuilt copy.
+        assertSame(filtered.models, next.models)
+        assertSame(filtered.catalog, next.catalog)
+        assertEquals(3, next.revision)
+        assertEquals("claude-sonnet-4", next.current)
+        assertFalse(next.enabled)
+        assertEquals(listOf("claude-sonnet-4"), next.models.map { it.id })
+        assertTrue(ModelPickerLogic.isSelected(next, next.models.single()))
+        assertNull(ModelPickerLogic.pickTarget(false, next, 0, 3, "claude-sonnet-4"))
+    }
+
+    @Test fun omittingReuseVisibleResetsTheVisibleSliceToTheCatalog() {
+        val initial = ModelPickerLogic.parse(payload())
+        val filtered = ModelPickerLogic.parse(
+            (payload(revision = 2) - "models") + ("baseRevision" to 1) + ("visible" to intArrayOf(1)),
+            initial,
+        )
+        assertEquals(1, filtered.models.size)
+        // Without the field a delta resets the slice back to the full catalog.
+        val reset = ModelPickerLogic.parse((payload(revision = 3) - "models") + ("baseRevision" to 2), filtered)
+        assertSame(initial.catalog, reset.catalog)
+        assertSame(reset.catalog, reset.models)
+        assertEquals(2, reset.models.size)
+    }
+
+    @Test fun reuseVisibleRejectsFullCatalogVisibleSliceAndStaleBase() {
+        val initial = ModelPickerLogic.parse(payload())
+        val filtered = ModelPickerLogic.parse(
+            (payload(revision = 2) - "models") + ("baseRevision" to 1) + ("visible" to intArrayOf(1)),
+            initial,
+        )
+        val reuse = (payload(revision = 3) - "models") + ("baseRevision" to 2) + ("reuseVisible" to true)
+        assertThrows(IllegalArgumentException::class.java) {
+            ModelPickerLogic.parse(reuse + ("models" to listOf(mapOf("id" to "x"))), filtered)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ModelPickerLogic.parse(reuse + ("visible" to intArrayOf(0)), filtered)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ModelPickerLogic.parse((reuse - "baseRevision") + ("baseRevision" to 1), filtered)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ModelPickerLogic.parse((reuse - "revision") + ("revision" to 2), filtered)
+        }
+        assertThrows(IllegalArgumentException::class.java) { ModelPickerLogic.parse(reuse) }
+    }
 }
