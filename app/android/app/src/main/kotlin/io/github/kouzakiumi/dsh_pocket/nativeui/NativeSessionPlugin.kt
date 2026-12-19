@@ -12,6 +12,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionOwner
 class NativeSessionPlugin : FlutterPlugin {
     private var channel: MethodChannel? = null
     private var owner: SessionOwner? = null
+    private val pendingRows = mutableSetOf<MethodChannel.Result>()
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         val main = Handler(Looper.getMainLooper())
@@ -47,6 +48,19 @@ class NativeSessionPlugin : FlutterPlugin {
                     return result.success(mapOf("generation" to generation))
                 }
                 "close" -> sessionOwner.close(string("session"))
+                "rows" -> {
+                    val session = string("session")
+                    pendingRows.add(result)
+                    sessionOwner.rows(session) { rows ->
+                        if (!pendingRows.remove(result)) return@rows
+                        if (rows == null) {
+                            result.error("no_session", "No readable native session", null)
+                        } else {
+                            result.success(rows)
+                        }
+                    }
+                    return
+                }
                 "resume" -> sessionOwner.resume(string("cookie"))
                 "background", "foreground", "dispose", "stats" -> {
                     require(call.arguments == null || args?.isEmpty() == true)
@@ -61,13 +75,15 @@ class NativeSessionPlugin : FlutterPlugin {
             }
             result.success(null)
         } catch (_: IllegalArgumentException) {
-            result.error("bad_args", "Invalid session probe arguments", null)
+            result.error("bad_args", "Invalid native session arguments", null)
         }
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         channel?.setMethodCallHandler(null)
         channel = null
+        pendingRows.forEach { it.error("detached", "Native session plugin detached", null) }
+        pendingRows.clear()
         owner?.close()
         owner = null
     }

@@ -138,6 +138,39 @@ class SessionOwnerTest {
         }
     }
 
+    @Test fun repeatedInvalidProductionHostLeavesOwnerStateUnchanged() {
+        owner(loopbackOnly = false).use { owner ->
+            repeat(2) {
+                assertThrows(IllegalArgumentException::class.java) {
+                    owner.open("http://example.org", null, "a")
+                }
+                assertEquals(0, owner.stats()["generation"])
+                assertEquals(emptyList<String>(), owner.stats()["sessions"])
+                assertEquals(0, owner.stats()["connections"])
+            }
+        }
+    }
+
+    @Test fun invalidProductionHostCannotRetireTheCurrentSession() {
+        server().use { server ->
+            val peer = SessionPeer(server)
+            owner(loopbackOnly = false).use { owner ->
+                assertEquals(1, owner.open(server.host, null, "a"))
+                peer.ready()
+                val id = peer.follow("a")
+                peer.snapshot(id, 1)
+                assertEquals(Triple(1, "a", 1), published.next())
+                val before = owner.stats()
+                assertThrows(IllegalArgumentException::class.java) {
+                    owner.open("http://example.org", null, "a")
+                }
+                assertEquals(before, owner.stats())
+                peer.event(id, 2)
+                assertEquals(Triple(1, "a", 2), published.next())
+            }
+        }
+    }
+
     @Test fun repeatedOpenDoesNotSubscribeTwiceAndCloseCancelsOnlyItsPage() {
         val peers = Peers()
         server(peers).use { server ->
@@ -425,6 +458,28 @@ class SessionOwnerTest {
         }
     }
 
+    @Test fun disposeCompletesPendingRowsReadWithNullExactlyOnce() {
+        server().use { server ->
+            val peer = SessionPeer(server)
+            val queue = LinkedBlockingQueue<() -> Unit>()
+            owner(queue).use { owner ->
+                owner.open(server.host, null, "a")
+                peer.ready()
+                peer.snapshot(peer.follow("a"), 1)
+                queue.next().invoke()
+                assertEquals(Triple(1, "a", 1), published.next())
+                var result: Map<String, Any>? = null
+                var callbacks = 0
+                owner.rows("a") { callbacks++; result = it }
+                val pending = queue.next()
+                owner.close()
+                pending()
+                assertEquals(1, callbacks)
+                assertNull(result)
+            }
+        }
+    }
+
     private fun Peers.awaitGapSocketFailure() {
         opened.next()
         val active = opened.next()
@@ -449,11 +504,13 @@ class SessionOwnerTest {
                 assertEquals(0, disposed["subscriptions"])
                 owner.open(server.host, null, "a")
                 assertThrows(IllegalArgumentException::class.java) { owner.open(server.host + "?q=1", null, "a") }
+                assertThrows(IllegalArgumentException::class.java) { owner.open("http://example.org", null, "a") }
                 assertThrows(IllegalArgumentException::class.java) { owner.open(server.host, "x\ny", "a") }
                 assertThrows(IllegalArgumentException::class.java) { owner.open(server.host, null, " ") }
                 owner.close("b")
                 owner.background()
                 owner.foreground()
+                assertThrows(IllegalArgumentException::class.java) { owner.resume("x\ny") }
                 owner.resume("probe=new")
                 owner.close()
                 assertNull(server.takeRequest(200, TimeUnit.MILLISECONDS))
@@ -533,6 +590,104 @@ class SessionOwnerTest {
                 assertEquals(listOf("b"), owner.stats()["sessions"])
                 peer.event(b, 2)
                 assertEquals(Triple(1, "b", 2), published.next())
+            }
+        }
+    }
+
+    private fun userSnapshot(session: String, text: String, cursor: Int = 0): JSONObject = JSONObject()
+        .put("type", "snapshot")
+        .put("header", JSONObject().put("id", session))
+        .put("cursor", cursor)
+        .put("records", JSONArray().put(
+            JSONObject().put("type", "event").put(
+                "event",
+                JSONObject().put("type", "user/message").put("seq", cursor).put("time", 1000L)
+                    .put("data", JSONObject().put("id", "u$cursor").put("role", "user")
+                        .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", text)))
+                        .put("source", JSONObject().put("kind", "user"))),
+            ),
+        ))
+
+    private fun userEvent(session: String, text: String, seq: Int): JSONObject =
+        userSnapshot(session, text, seq).getJSONArray("records").getJSONObject(0)
+
+    @Test fun rowsReadTheRequestedSessionWithoutExpandingPublishedEvents() {
+        server().use { server ->
+            val peer = SessionPeer(server)
+            owner().use { owner ->
+                owner.open(server.host, null, "a")
+                owner.open(server.host, null, "b")
+                val (a, b) = peer.baseline()
+                peer.item(a, userEvent("a", "only a", 2))
+                peer.item(b, userEvent("b", "only b", 2))
+                assertEquals(Triple(1, "a", 2), published.next())
+                assertEquals(Triple(1, "b", 2), published.next())
+                var result: Map<String, Any>? = null
+                val completed = CountDownLatch(1)
+                owner.rows("a") { result = it; completed.countDown() }
+                assertTrue(completed.await(5, TimeUnit.SECONDS))
+                assertNotNull(result)
+                assertEquals(1, result!!["generation"])
+                assertEquals("a", result!!["session"])
+                @Suppress("UNCHECKED_CAST")
+                val items = result!!["items"] as List<Map<String, Any?>>
+                assertEquals("only a", items.single()["text"])
+                assertTrue(published.isEmpty())
+            }
+        }
+    }
+
+    @Test fun rowsAreCopiedBeforeDeliveryAndFencedBySessionAndGeneration() {
+        server().use { old ->
+            server().use { new ->
+                val first = SessionPeer(old)
+                val second = SessionPeer(new)
+                val queue = LinkedBlockingQueue<() -> Unit>()
+                owner(queue).use { owner ->
+                    owner.open(old.host, null, "a")
+                    first.ready()
+                    val id = first.follow("a")
+                    first.item(id, userSnapshot("a", "old"))
+                    queue.next().invoke()
+                    assertEquals(Triple(1, "a", 0), published.next())
+                    var result: Map<String, Any>? = null
+                    var callbacks = 0
+                    owner.rows("a") { callbacks++; result = it }
+                    val pending = queue.next()
+                    assertEquals(0, callbacks)
+                    owner.close("a")
+                    pending()
+                    assertEquals(1, callbacks)
+                    assertNull(result)
+
+                    owner.open(old.host, null, "a")
+                    first.cancel(id)
+                    val replacement = SessionPeer(old)
+                    replacement.ready()
+                    val reopened = replacement.follow("a")
+                    replacement.item(reopened, userSnapshot("a", "old again"))
+                    queue.next().invoke()
+                    assertEquals(Triple(1, "a", 0), published.next())
+                    owner.rows("a") { callbacks++; result = it }
+                    val staleGeneration = queue.next()
+                    assertEquals(2, owner.open(new.host, null, "a"))
+                    staleGeneration()
+                    assertEquals(2, callbacks)
+                    assertNull(result)
+
+                    second.ready()
+                    val current = second.follow("a")
+                    second.item(current, userSnapshot("a", "new"))
+                    queue.next().invoke()
+                    assertEquals(Triple(2, "a", 0), published.next())
+                    owner.rows("a") { callbacks++; result = it }
+                    queue.next()()
+                    assertEquals(3, callbacks)
+                    assertEquals(2, result!!["generation"])
+                    @Suppress("UNCHECKED_CAST")
+                    val items = result!!["items"] as List<Map<String, Any?>>
+                    assertEquals("new", items.single()["text"])
+                }
             }
         }
     }

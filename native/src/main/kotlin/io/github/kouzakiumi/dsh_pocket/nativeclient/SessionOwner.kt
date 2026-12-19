@@ -34,18 +34,22 @@ class SessionOwner(
     fun open(host: String, cookie: String?, session: String): Int {
         val url = host.toHttpUrl()
         if (loopbackOnly) require(url.host in setOf("127.0.0.1", "::1", "localhost"))
+        require(url.isHttps || url.host in setOf("127.0.0.1", "::1", "localhost"))
         require(url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null)
         require(session.isNotBlank())
         require(cookie == null || (cookie.isNotBlank() && cookie.all { it in ' '..'~' }))
         if (disposed) return generation
         if (url != this.host) {
+            // SessionTransport validates HTTPS/loopback in its constructor.
+            // Build first: a rejected candidate must not retire the live one.
+            val candidate = createTransport(url, cookie, generation + 1)
             // Never move a watch between transport queues, even for identical IDs.
             transport?.close()
             sessions.clear()
             paused = false
             this.host = url
             generation++
-            transport = createTransport(url, cookie, generation)
+            transport = candidate
         }
         if (session !in sessions) {
             val watch = SessionWatch(session)
@@ -79,6 +83,7 @@ class SessionOwner(
 
     @Synchronized
     fun resume(cookie: String) {
+        require(cookie.isNotBlank() && cookie.all { it in ' '..'~' })
         if (disposed || !paused) return
         transport!!.resume(cookie)
         paused = false
@@ -102,6 +107,33 @@ class SessionOwner(
         "connections" to connections, "pages" to pages, "pagesCanceled" to pagesCanceled,
         "publishes" to publishes, "staleDrops" to staleDrops, "authPauses" to authPauses,
     )
+
+    /** Copies rows on the transport queue, then applies the same generation and
+     * subscription fence as published events before delivering to the caller. */
+    @Synchronized
+    fun rows(session: String, onRows: (Map<String, Any>?) -> Unit) {
+        val watch = sessions[session]
+        val source = generation
+        val subscription = connectionEpoch
+        if (disposed || watch == null || !foreground || paused || transport == null) {
+            deliver { onRows(null) }
+            return
+        }
+        transport!!.readRows(watch) { readable ->
+            val snapshot = readable?.let {
+                SessionRows.snapshot(source, session, it.transcript, it.revision)
+            }
+            deliver {
+                if (disposed || source != generation || !foreground || paused || subscription != epoch ||
+                    sessions[session] !== watch
+                ) {
+                    onRows(null)
+                } else {
+                    onRows(snapshot)
+                }
+            }
+        }
+    }
 
     private fun createTransport(url: HttpUrl, cookie: String?, source: Int) = SessionTransport(
         url.toString(), cookie,

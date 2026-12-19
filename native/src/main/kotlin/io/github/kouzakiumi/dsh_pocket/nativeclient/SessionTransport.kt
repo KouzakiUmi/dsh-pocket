@@ -104,6 +104,22 @@ class SessionTransport(
         }
     }
 
+    /** Pure read on the serial transport queue; never opens or mutates a watch. */
+    fun readRows(watch: SessionWatch, onRows: (SessionWatch?) -> Unit) {
+        if (closed.get()) {
+            onRows(null)
+            return
+        }
+        try {
+            queue.execute {
+                onRows(if (!closed.get() && watch in subscriptions) watch else null)
+            }
+        } catch (e: RejectedExecutionException) {
+            if (!closed.get()) throw e
+            onRows(null)
+        }
+    }
+
     /** Only an explicit credential refresh may restart a refused connection. */
     fun resume(cookie: String) {
         validateCookie(cookie)
