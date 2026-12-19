@@ -131,7 +131,7 @@ void main() {
       'snapshot': {'type': 'snapshot', 'cursor': 7, 'isResync': true, 'records': <Object?>[]},
       'draft': {'durableCursor': 7, 'items': <Object?>[], 'truncated': false},
     };
-    final sync = await bridge.sync('a', 1, sinceSeq: 6);
+    final sync = await bridge.sync('a', 1, sinceSeq: 6, baseline: true);
     expect((sync.baseline, sync.cursor, sync.draft.durableCursor), (true, 7, 7));
     expect(() => sync.snapshot!.clear(), throwsA(isA<UnsupportedError>()));
     await bridge.dispose();
@@ -164,7 +164,13 @@ void main() {
     expect(channel.calls[5].arguments, {'lifetime': 1, 'cookie': 'auth=2'});
     expect(channel.calls[6].arguments, {'lifetime': 1});
     expect(channel.calls[7].arguments, {'lifetime': 1, 'session': 'a'});
-    expect(channel.calls[8].arguments, {'lifetime': 1, 'session': 'a', 'registration': 1, 'sinceSeq': 6});
+    expect(channel.calls[8].arguments, {
+      'lifetime': 1,
+      'session': 'a',
+      'registration': 1,
+      'sinceSeq': 6,
+      'baseline': true,
+    });
     expect(channel.calls[9].arguments, {'lifetime': 1});
     expect(stats['generation'], 1);
     expect(rows.generation, 1);

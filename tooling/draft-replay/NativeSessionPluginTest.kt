@@ -56,7 +56,7 @@ class NativeSessionPluginTest {
 
             val sync = Result()
             handle(plugin, owner, "sync", mapOf(
-                "lifetime" to lifetime, "session" to "a", "registration" to registration, "sinceSeq" to 1,
+                "lifetime" to lifetime, "session" to "a", "registration" to registration, "sinceSeq" to 1, "baseline" to true,
             ), sync)
             val pending = queue.poll(5, TimeUnit.SECONDS)!!
             when (retire) {
@@ -104,7 +104,7 @@ class NativeSessionPluginTest {
             queue.poll(5, TimeUnit.SECONDS)!!.invoke()
             val sync = Result()
             handle(plugin, owner, "sync", mapOf(
-                "lifetime" to lifetime, "session" to "a", "registration" to registration, "sinceSeq" to 1,
+                "lifetime" to lifetime, "session" to "a", "registration" to registration, "sinceSeq" to 1, "baseline" to true,
             ), sync)
             queue.poll(5, TimeUnit.SECONDS)!!.invoke()
             assertEquals(1, sync.successes)

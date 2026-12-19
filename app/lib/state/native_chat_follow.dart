@@ -21,6 +21,7 @@ class NativeChatFollow {
   });
 
   static const _syncCoalescing = Duration(milliseconds: 32);
+  static const _baselineTimeout = Duration(seconds: 15);
   static final _assistantRowKey = RegExp(r'^m[0-9]+\.[0-9]+$');
 
   final NativeSessionBridge bridge;
@@ -53,6 +54,7 @@ class NativeChatFollow {
   var _fallbackReported = false;
   var _lifecycle = 0;
   var _epochFresh = false;
+  var _baselineReceived = false;
 
   StreamSubscription<NativeSessionPublished>? _publishedSubscription;
   StreamSubscription<int>? _authSubscription;
@@ -120,6 +122,7 @@ class NativeChatFollow {
     paused = false;
     _earlyPublished = null;
     _earlyStopped = null;
+    _baselineReceived = false;
     _ready = Completer<void>();
     try {
       if (bridge.lifetime == null) await bridge.ensureAttached();
@@ -172,6 +175,11 @@ class NativeChatFollow {
       if (!identical(_owner, token) || epoch != _lifecycle || bridge.lifetime != lifetime) {
         throw StateError('Native chat follow changed while waiting for its baseline');
       }
+      await requestSync(immediate: true, baseline: true).timeout(_baselineTimeout);
+      if (!identical(_owner, token) || epoch != _lifecycle || bridge.lifetime != lifetime) {
+        throw StateError('Native chat follow changed while waiting for its baseline');
+      }
+      if (!_baselineReceived) throw StateError('Native chat follow did not return its first baseline');
       return opened;
     } on Object catch (error, stack) {
       if (identical(_owner, token)) await _fail(token, error, stack);
@@ -179,13 +187,23 @@ class NativeChatFollow {
     }
   }
 
-  Future<void> rebaseline({bool immediate = true}) {
-    if (!_isOpen || paused) return Future<void>.value();
+  Future<void> rebaseline({bool immediate = true}) async {
+    if (!_isOpen || paused) return;
+    final token = _owner;
+    if (token == null) return;
+    _baselineReceived = false;
     _epoch?.retire();
     _epoch = SessionFollowEpoch(generation: client.mux.generation);
     _epochFresh = true;
     _eventsController.add(SessionSyncEvent(_epoch!));
-    return requestSync(immediate: immediate, baseline: true);
+    try {
+      await requestSync(immediate: immediate, baseline: true).timeout(_baselineTimeout);
+      if (identical(_owner, token) && !paused && !_baselineReceived) {
+        throw StateError('Native chat follow did not return a fresh baseline');
+      }
+    } on Object catch (error, stack) {
+      if (identical(_owner, token)) await _fail(token, error, stack);
+    }
   }
 
   Future<void> requestSync({bool immediate = false, bool baseline = false}) {
@@ -241,28 +259,32 @@ class NativeChatFollow {
   Future<void> _syncOnce(Object token, int lifetime, int generation, int registration, {required bool baseline}) async {
     try {
       final cursor = sinceSeq();
-      if (cursor < -1 || cursor == 0x7fffffff && baseline) {
-        throw StateError('Invalid native chat follow cursor');
+      if (cursor < -1) throw StateError('Invalid native chat follow cursor');
+      final requestEpoch = _epoch;
+      if (requestEpoch == null ||
+          !requestEpoch.isCurrent ||
+          !identical(requestEpoch.generation, client.mux.generation)) {
+        throw StateError('Invalid native chat follow request epoch');
       }
-      final since = baseline ? cursor + 1 : cursor;
 
-      final result = await bridge.sync(sessionId, registration, sinceSeq: since);
+      final result = await bridge.sync(sessionId, registration, sinceSeq: cursor, baseline: baseline);
       if (!identical(_owner, token)) return;
       if (bridge.lifetime != lifetime) throw StateError('Native chat follow lifetime changed');
       if (!_syncIsCurrent(token, lifetime, generation, registration) || paused) return;
+      if (!identical(_epoch, requestEpoch) || !requestEpoch.isCurrent) return;
+      if (baseline && !result.baseline) {
+        throw StateError('Native chat follow baseline was not returned');
+      }
       if (result.generation != generation ||
           result.registration != registration ||
           result.session != sessionId ||
           result.cursor < -1 ||
           result.draft.durableCursor != result.cursor ||
-          !result.baseline && result.cursor < since) {
+          !result.baseline && result.cursor < cursor) {
         throw StateError('Invalid native chat follow sync result');
       }
 
-      var epoch = _epoch;
-      if (epoch == null || !epoch.isCurrent || !identical(epoch.generation, client.mux.generation)) {
-        throw StateError('Native chat follow epoch changed');
-      }
+      var epoch = requestEpoch;
 
       final List<DshEvent> pending;
       if (result.baseline) {
@@ -281,9 +303,11 @@ class NativeChatFollow {
           _eventsController.add(SessionSyncEvent(epoch));
         }
         _epochFresh = false;
+        _baselineReceived = true;
         pending = [frame.withEvents(frame.events, followEpoch: epoch)];
       } else {
-        var expected = since + 1;
+        _epochFresh = false;
+        var expected = cursor + 1;
         final events = <SessionLogEvent>[];
         for (final raw in result.events) {
           final event = SessionLogEvent.fromJson(raw);
@@ -441,6 +465,7 @@ class NativeChatFollow {
     _epoch?.retire();
     _epoch = null;
     _epochFresh = false;
+    _baselineReceived = false;
     _earlyPublished = null;
     _earlyStopped = null;
     _completeReady();

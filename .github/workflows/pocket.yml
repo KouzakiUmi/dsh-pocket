@@ -82,6 +82,7 @@ jobs:
             test/agents/pi_channel_models_test.dart test/agents/pi_new_chat_models_test.dart test/chat/agent_item_filter_test.dart \
             test/chat/chat_rows_cache_test.dart test/chat/native_chat_projection_test.dart test/chat/session_quote_scope_test.dart \
             test/chat/native_draft_replay_test.dart test/chat/native_draft_bridge_test.dart test/chat/native_live_draft_test.dart test/chat/live_draft_probe_test.dart \
+            test/chat/chat_host_approval_test.dart test/chat/session_sync_draft_test.dart test/chat/session_sync_network_test.dart test/chat/session_sync_screen_test.dart \
             test/chat/stream_rebuild_guard_test.dart test/chat/activation_discovery_test.dart test/chat/native_chat_wiring_test.dart \
             test/performance/native_performance_test.dart test/performance/performance_state_test.dart \
             test/performance/performance_ui_test.dart test/performance/refresh_rate_test.dart \

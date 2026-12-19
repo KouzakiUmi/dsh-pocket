@@ -243,7 +243,14 @@ class SessionOwner(
     /** Atomically drains durable events after [sinceSeq] and copies the live
      * draft tail on the transport queue. Both entry and delivery are fenced by
      * the lifetime, generation, subscription epoch, watch and registration. */
-    fun sync(life: Int, session: String, registration: Int, sinceSeq: Int, onSync: (Map<String, Any?>?) -> Unit) {
+    fun sync(
+        life: Int,
+        session: String,
+        registration: Int,
+        sinceSeq: Int,
+        baseline: Boolean = false,
+        onSync: (Map<String, Any?>?) -> Unit,
+    ) {
         require(session.isNotBlank())
         require(sinceSeq >= -1)
         var rejected = false
@@ -257,7 +264,7 @@ class SessionOwner(
                 rejected = true
             } else {
                 transport!!.readRows(watch) { readable ->
-                    val synced = readable?.readSync(sinceSeq)
+                    val synced = readable?.readSync(sinceSeq, baseline)
                     val snapshot = synced?.let {
                         mapOf("generation" to source, "registration" to registration) + it
                     }

@@ -30,8 +30,8 @@ class SessionWatch @JvmOverloads constructor(
     internal val ready get() = follow.ready
 
     /** Called only on the transport queue, together with the transcript copy. */
-    internal fun readSync(sinceSeq: Int): Map<String, Any?>? =
-        follow.sync.read(sinceSeq, transcript, follow.revision, follow.ready)
+    internal fun readSync(sinceSeq: Int, requestBaseline: Boolean = false): Map<String, Any?>? =
+        follow.sync.read(sinceSeq, transcript, follow.revision, follow.ready, requestBaseline)
 
     private var current: Link? = null
 
