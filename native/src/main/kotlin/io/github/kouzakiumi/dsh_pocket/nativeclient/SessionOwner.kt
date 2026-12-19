@@ -5,21 +5,49 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /** Engine-scoped lifecycle for passive read-only sessions.
+ * [attach] starts a fresh lifetime and retires every registration, socket and
+ * page of the previous one; [detach] closes the current lifetime but leaves
+ * the owner ready for the next attach, while [close] is terminal (engine
+ * shutdown). Every call names its lifetime and a mismatch throws
+ * [StaleLifetimeException] without running; every callback carries the
+ * lifetime and is dropped once that lifetime is retired.
  * The monitor protects registrations, not the transcript: only the transport
  * queue reads that, copying the cursor before posting to the UI queue. */
 class SessionOwner(
     private val publishExecutor: ((() -> Unit) -> Unit)? = null,
-    private val onPublish: (Int, String, Int) -> Unit = { _, _, _ -> },
-    private val onAuthRequired: (Int) -> Unit = {},
-    private val onStopped: (Int, String, SessionWatch.Reason) -> Unit = { _, _, _ -> },
+    private val onPublish: (Published) -> Unit = {},
+    private val onAuthRequired: (lifetime: Int, generation: Int) -> Unit = { _, _ -> },
+    private val onStopped: (Stopped) -> Unit = {},
     private val loopbackOnly: Boolean = true,
 ) : Closeable {
-    private val sessions = mutableMapOf<String, SessionWatch>()
+    data class Attached(val lifetime: Int, val generation: Int)
+    data class Opened(val generation: Int, val registration: Int)
+    data class Published(
+        val lifetime: Int, val generation: Int, val session: String, val cursor: Int, val registration: Int,
+    )
+    data class Stopped(
+        val lifetime: Int, val generation: Int, val session: String, val registration: Int,
+        val reason: SessionWatch.Reason,
+    )
+
+    /** The call named a lifetime other than the attached one. Nothing ran. */
+    class StaleLifetimeException : IllegalStateException("Stale native session lifetime")
+
+    /** One holder of a session. Reopening keeps the watch but takes a new id,
+     * so an older holder's close cannot cancel the newer holder's follow. */
+    private class Registration(val watch: SessionWatch, var id: Int, var quiet: Boolean)
+
+    private val sessions = mutableMapOf<String, Registration>()
     private var host: HttpUrl? = null
+    private var binding: Int? = null
+    private var hostHeader: String? = null
     private var transport: SessionTransport? = null
+    private var lifetime = 0
+    private var attached = false
+    private var closed = false
     private var generation = 0
+    private var registrations = 0
     private var foreground = true
-    private var disposed = false
     private var paused = false
     private var epoch = 0L
     private var connectionEpoch = -1L
@@ -30,76 +58,140 @@ class SessionOwner(
     private var staleDrops = 0
     private var authPauses = 0
 
+    /** Retires the current lifetime (if any) and starts the next one, as a
+     * freshly constructed owner: generation 0, foreground, counters cleared.
+     * Throws [IllegalStateException] once the owner is [close]d. */
     @Synchronized
-    fun open(host: String, cookie: String?, session: String): Int {
+    fun attach(): Attached {
+        check(!closed) { "SessionOwner is closed" }
+        retire()
+        lifetime++
+        attached = true
+        generation = 0
+        registrations = 0
+        foreground = true
+        paused = false
+        connectionEpoch = -1L
+        connections = 0
+        pages = 0
+        pagesCanceled = 0
+        publishes = 0
+        staleDrops = 0
+        authPauses = 0
+        return Attached(lifetime, generation)
+    }
+
+    /** Closes the current lifetime. A retired caller cannot close its successor. */
+    @Synchronized
+    fun detach(life: Int) {
+        checkLifetime(life)
+        retire()
+    }
+
+    /** [binding] and [hostHeader] are host identity: a change switches hosts
+     * even for the same URL. A new cookie under the same binding is ignored
+     * (use [resume]). [quiet] is recorded only; the follow still streams. */
+    @Synchronized
+    fun open(
+        life: Int,
+        binding: Int,
+        host: String,
+        hostHeader: String?,
+        cookie: String?,
+        session: String,
+        quiet: Boolean = false,
+    ): Opened {
         val url = host.toHttpUrl()
-        if (loopbackOnly) require(url.host in setOf("127.0.0.1", "::1", "localhost"))
-        require(url.isHttps || url.host in setOf("127.0.0.1", "::1", "localhost"))
+        val loopback = url.host in LOOPBACK
+        if (loopbackOnly) require(loopback)
+        require(url.isHttps || loopback)
         require(url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null)
         require(session.isNotBlank())
         require(cookie == null || (cookie.isNotBlank() && cookie.all { it in ' '..'~' }))
-        if (disposed) return generation
-        if (url != this.host) {
+        // An override names another authority for the cookie: loopback forwards only.
+        require(hostHeader == null || (loopback && hostHeader.isNotEmpty() && hostHeader.all(::authorityChar)))
+        checkLifetime(life)
+        if (url != this.host || binding != this.binding || hostHeader != this.hostHeader) {
             // SessionTransport validates HTTPS/loopback in its constructor.
             // Build first: a rejected candidate must not retire the live one.
-            val candidate = createTransport(url, cookie, generation + 1)
+            val candidate = createTransport(url, cookie, life, generation + 1)
             // Never move a watch between transport queues, even for identical IDs.
             transport?.close()
             sessions.clear()
             paused = false
             this.host = url
+            this.binding = binding
+            this.hostHeader = hostHeader
             generation++
             transport = candidate
         }
-        if (session !in sessions) {
+        val id = ++registrations
+        val current = sessions[session]
+        if (current != null) {
+            current.id = id
+            current.quiet = quiet
+        } else {
             val watch = SessionWatch(session)
-            sessions[session] = watch
+            sessions[session] = Registration(watch, id, quiet)
             if (foreground) transport!!.subscribe(watch)
         }
-        return generation
+        return Opened(generation, id)
+    }
+
+    /** Returns false, without cancelling, unless [registration] is the session's current holder. */
+    @Synchronized
+    fun close(life: Int, session: String, registration: Int): Boolean {
+        require(session.isNotBlank())
+        checkLifetime(life)
+        val current = sessions[session]
+        if (current == null || current.id != registration) return false
+        sessions.remove(session)
+        transport!!.cancel(current.watch)
+        return true
     }
 
     @Synchronized
-    fun close(session: String) {
-        val watch = sessions.remove(session) ?: return
-        transport!!.cancel(watch)
-    }
-
-    @Synchronized
-    fun background() {
-        if (disposed || !foreground) return
+    fun background(life: Int) {
+        checkLifetime(life)
+        if (!foreground) return
         foreground = false
         epoch++
         // cancel and subsequent subscribe run FIFO on the same transport.
-        sessions.values.forEach { transport!!.cancel(it) }
+        sessions.values.forEach { transport!!.cancel(it.watch) }
     }
 
     @Synchronized
-    fun foreground() {
-        if (disposed || foreground) return
+    fun foreground(life: Int) {
+        checkLifetime(life)
+        if (foreground) return
         foreground = true
-        sessions.values.forEach { transport!!.subscribe(it) }
+        sessions.values.forEach { transport!!.subscribe(it.watch) }
     }
 
     @Synchronized
-    fun resume(cookie: String) {
+    fun resume(life: Int, cookie: String) {
         require(cookie.isNotBlank() && cookie.all { it in ' '..'~' })
-        if (disposed || !paused) return
+        checkLifetime(life)
+        if (!paused) return
         transport!!.resume(cookie)
         paused = false
     }
 
+    /** Engine shutdown: closes whichever lifetime is attached and refuses any
+     * later attach, so every call afterwards is stale. Idempotent. */
     @Synchronized
     override fun close() {
-        if (disposed) return
-        disposed = true
-        foreground = false
-        sessions.clear()
-        transport?.close()
-        transport = null
-        host = null
+        closed = true
+        retire()
     }
 
+    @Synchronized
+    fun stats(life: Int): Map<String, Any> {
+        checkLifetime(life)
+        return stats()
+    }
+
+    /** Diagnostic counters of the current or last lifetime, without the lifetime gate. */
     @Synchronized
     fun stats(): Map<String, Any> = mapOf(
         "generation" to generation, "foreground" to foreground, "sessions" to sessions.keys.toList(),
@@ -108,16 +200,23 @@ class SessionOwner(
         "publishes" to publishes, "staleDrops" to staleDrops, "authPauses" to authPauses,
     )
 
-    /** Copies rows on the transport queue, then applies the same generation and
-     * subscription fence as published events before delivering to the caller. */
-    fun rows(session: String, onRows: (Map<String, Any>?) -> Unit) {
+    /** The quiet flag recorded by the session's latest open, or null when not
+     * registered. Recorded only: assistantStream is not switched yet. */
+    @Synchronized
+    fun quiet(session: String): Boolean? = sessions[session]?.quiet
+
+    /** Copies rows on the transport queue, then applies the same lifetime,
+     * generation and subscription fence as published events before delivering
+     * to the caller. A stale lifetime throws instead of calling back. */
+    fun rows(life: Int, session: String, onRows: (Map<String, Any>?) -> Unit) {
         var rejected = false
         // Enqueue while holding the monitor so readRows and close stay ordered.
         synchronized(this) {
-            val watch = sessions[session]
+            checkLifetime(life)
+            val watch = sessions[session]?.watch
             val source = generation
             val subscription = connectionEpoch
-            if (disposed || watch == null || !foreground || paused || transport == null) {
+            if (watch == null || !foreground || paused || transport == null) {
                 rejected = true
             } else {
                 transport!!.readRows(watch) { readable ->
@@ -126,8 +225,8 @@ class SessionOwner(
                     }
                     deliver {
                         val allowed = synchronized(this) {
-                            !disposed && source == generation && foreground && !paused &&
-                                subscription == epoch && sessions[session] === watch
+                            live(life, source) && foreground && !paused &&
+                                subscription == epoch && sessions[session]?.watch === watch
                         }
                         // Callback encoding can be large; never run it under the owner monitor.
                         onRows(if (allowed) snapshot else null)
@@ -138,21 +237,39 @@ class SessionOwner(
         if (rejected) deliver { onRows(null) }
     }
 
-    private fun createTransport(url: HttpUrl, cookie: String?, source: Int) = SessionTransport(
+    private fun retire() {
+        attached = false
+        foreground = false
+        sessions.clear()
+        transport?.close()
+        transport = null
+        host = null
+        binding = null
+        hostHeader = null
+    }
+
+    private fun checkLifetime(life: Int) {
+        if (!attached || life != lifetime) throw StaleLifetimeException()
+    }
+
+    private fun live(life: Int, source: Int) = attached && life == lifetime && source == generation
+
+    private fun createTransport(url: HttpUrl, cookie: String?, life: Int, source: Int) = SessionTransport(
         url.toString(), cookie,
         onConnectionStarted = {
             synchronized(this) {
-                if (!disposed && source == generation) {
+                if (live(life, source)) {
                     connections++
                     connectionEpoch = epoch
                 }
             }
         },
-        onPageStarted = { synchronized(this) { pages++ } },
-        onPageCanceled = { synchronized(this) { pagesCanceled++ } },
-        onPublish = { watch -> publish(source, watch, watch.transcript.cursor) },
-        onAuthRequired = { authRequired(source) },
-        onStopped = { watch, reason -> stopped(source, watch, reason) },
+        // Counters describe the current lifetime only.
+        onPageStarted = { synchronized(this) { if (life == lifetime) pages++ } },
+        onPageCanceled = { synchronized(this) { if (life == lifetime) pagesCanceled++ } },
+        onPublish = { watch -> publish(life, source, watch, watch.transcript.cursor) },
+        onAuthRequired = { authRequired(life, source) },
+        onStopped = { watch, reason -> stopped(life, source, watch, reason) },
     )
 
     private fun deliver(action: () -> Unit) {
@@ -161,54 +278,66 @@ class SessionOwner(
     }
 
     @Synchronized
-    private fun publish(source: Int, watch: SessionWatch, cursor: Int) {
-        val session = sessions.entries.firstOrNull { it.value === watch }?.key
+    private fun publish(life: Int, source: Int, watch: SessionWatch, cursor: Int) {
+        val session = sessions.entries.firstOrNull { it.value.watch === watch }?.key
         // A quick background/foreground pair can complete before the old
         // transport queue has reached cancel. Only a fresh socket may publish.
         val subscription = connectionEpoch
-        if (session == null || !foreground || subscription != epoch) {
+        if (!live(life, source) || session == null || !foreground || subscription != epoch) {
             staleDrops++
             return
         }
         deliver {
-            val allowed = synchronized(this) {
-                if (source != generation || subscription != epoch || sessions[session] !== watch) {
+            val registration = synchronized(this) {
+                val holder = sessions[session]?.takeIf { it.watch === watch }
+                if (holder == null || !live(life, source) || subscription != epoch) {
+                    // Retired lifetimes are counted too: they are drops seen by this owner.
                     staleDrops++
-                    false
+                    null
                 } else {
                     publishes++
-                    true
+                    // A reopen keeps the watch, so report its current holder.
+                    holder.id
                 }
             }
-            if (allowed) {
-                onPublish(source, session, cursor)
+            if (registration != null) {
+                onPublish(Published(life, source, session, cursor, registration))
             }
         }
     }
 
     @Synchronized
-    private fun authRequired(source: Int) {
-        if (disposed || source != generation) return
+    private fun authRequired(life: Int, source: Int) {
+        if (!live(life, source)) return
         paused = true
         val pause = ++authPauses
         deliver {
             val allowed = synchronized(this) {
-                !disposed && source == generation && paused && pause == authPauses
+                live(life, source) && paused && pause == authPauses
             }
-            if (allowed) onAuthRequired(source)
+            if (allowed) onAuthRequired(life, source)
         }
     }
 
     @Synchronized
-    private fun stopped(source: Int, watch: SessionWatch, reason: SessionWatch.Reason) {
-        if (!foreground || connectionEpoch != epoch) return
-        val session = sessions.entries.firstOrNull { it.value === watch }?.key ?: return
+    private fun stopped(life: Int, source: Int, watch: SessionWatch, reason: SessionWatch.Reason) {
+        if (!live(life, source) || !foreground || connectionEpoch != epoch) return
+        val entry = sessions.entries.firstOrNull { it.value.watch === watch } ?: return
+        val session = entry.key
+        val registration = entry.value.id
         sessions.remove(session)
         deliver {
             val allowed = synchronized(this) {
-                !disposed && source == generation && session !in sessions
+                live(life, source) && session !in sessions
             }
-            if (allowed) onStopped(source, session, reason)
+            if (allowed) onStopped(Stopped(life, source, session, registration, reason))
         }
+    }
+
+    private companion object {
+        val LOOPBACK = setOf("127.0.0.1", "::1", "localhost")
+
+        /** host[:port] characters: printable ASCII without space, '/' or '@'. */
+        fun authorityChar(c: Char) = c in '!'..'~' && c != '/' && c != '@'
     }
 }

@@ -8,7 +8,12 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionOwner
 
-/** Production passive session channel. No native session is opened on engine startup. */
+/** Production passive session channel. No native session is opened on engine startup.
+ * A Dart bridge instance calls `attach` first and passes the returned lifetime
+ * on every call; `detach` ends that lifetime, and the next `attach` may start
+ * another one in the same engine. Every [MethodChannel.Result] is answered
+ * exactly once, including rows reads still pending at attach, detach or engine
+ * detach. Runs on the platform thread only. */
 class NativeSessionPlugin : FlutterPlugin {
     private var channel: MethodChannel? = null
     private var owner: SessionOwner? = null
@@ -19,15 +24,19 @@ class NativeSessionPlugin : FlutterPlugin {
         val methods = MethodChannel(binding.binaryMessenger, "dsh/native/session", StandardMethodCodec.INSTANCE)
         val sessionOwner = SessionOwner(
             publishExecutor = { task -> main.post { task() } },
-            onPublish = { generation, session, cursor ->
+            onPublish = { event ->
                 methods.invokeMethod("published", mapOf(
-                    "generation" to generation, "session" to session, "cursor" to cursor,
+                    "lifetime" to event.lifetime, "generation" to event.generation, "session" to event.session,
+                    "cursor" to event.cursor, "registration" to event.registration,
                 ))
             },
-            onAuthRequired = { methods.invokeMethod("authRequired", mapOf("generation" to it)) },
-            onStopped = { generation, session, reason ->
+            onAuthRequired = { lifetime, generation ->
+                methods.invokeMethod("authRequired", mapOf("lifetime" to lifetime, "generation" to generation))
+            },
+            onStopped = { event ->
                 methods.invokeMethod("stopped", mapOf(
-                    "generation" to generation, "session" to session, "reason" to reason.name,
+                    "lifetime" to event.lifetime, "generation" to event.generation, "session" to event.session,
+                    "registration" to event.registration, "reason" to event.reason.name,
                 ))
             },
             loopbackOnly = false,
@@ -40,50 +49,93 @@ class NativeSessionPlugin : FlutterPlugin {
     private fun handle(sessionOwner: SessionOwner, call: MethodCall, result: MethodChannel.Result) {
         val args = call.arguments as? Map<*, *>
         fun string(key: String) = requireNotNull((args?.get(key) as? String)?.takeIf { it.isNotBlank() })
+        fun optionalString(key: String) = args?.get(key)?.let { string(key) }
+        fun int(key: String): Int = when (val value = args?.get(key)) {
+            is Int -> value
+            is Long -> value.toInt().also { require(it.toLong() == value) }
+            else -> throw IllegalArgumentException(key)
+        }
+        fun only(vararg keys: String) = require(call.arguments == null || args?.keys?.all { it in keys } == true)
         try {
             when (call.method) {
-                "open" -> {
-                    val cookie = args?.get("cookie")?.let { string("cookie") }
-                    val generation = sessionOwner.open(string("host"), cookie, string("session"))
-                    return result.success(mapOf("generation" to generation))
+                "attach" -> {
+                    only()
+                    val attached = sessionOwner.attach()
+                    failPendingRows("stale_lifetime", "Native session lifetime was replaced")
+                    return result.success(mapOf("lifetime" to attached.lifetime, "generation" to attached.generation))
                 }
-                "close" -> sessionOwner.close(string("session"))
+                "detach" -> {
+                    only("lifetime")
+                    sessionOwner.detach(int("lifetime"))
+                    failPendingRows("detached", "Native session lifetime detached")
+                }
+                "open" -> {
+                    only("lifetime", "binding", "host", "hostHeader", "cookie", "session", "quiet")
+                    val quiet = args?.get("quiet")?.let { requireNotNull(it as? Boolean) } ?: false
+                    val opened = sessionOwner.open(
+                        int("lifetime"), int("binding"), string("host"), optionalString("hostHeader"),
+                        optionalString("cookie"), string("session"), quiet,
+                    )
+                    return result.success(mapOf("generation" to opened.generation, "registration" to opened.registration))
+                }
+                "close" -> {
+                    only("lifetime", "session", "registration")
+                    return result.success(sessionOwner.close(int("lifetime"), string("session"), int("registration")))
+                }
                 "rows" -> {
+                    only("lifetime", "session")
+                    val lifetime = int("lifetime")
                     val session = string("session")
                     pendingRows.add(result)
-                    sessionOwner.rows(session) { rows ->
-                        if (!pendingRows.remove(result)) return@rows
-                        if (rows == null) {
-                            result.error("no_session", "No readable native session", null)
-                        } else {
-                            result.success(rows)
+                    try {
+                        sessionOwner.rows(lifetime, session) { rows ->
+                            if (!pendingRows.remove(result)) return@rows
+                            if (rows == null) {
+                                result.error("no_session", "No readable native session", null)
+                            } else {
+                                result.success(rows)
+                            }
                         }
+                    } catch (error: RuntimeException) {
+                        // Rejected before enqueueing: the outer handler answers instead.
+                        pendingRows.remove(result)
+                        throw error
                     }
                     return
                 }
-                "resume" -> sessionOwner.resume(string("cookie"))
-                "background", "foreground", "dispose", "stats" -> {
-                    require(call.arguments == null || args?.isEmpty() == true)
+                "resume" -> {
+                    only("lifetime", "cookie")
+                    sessionOwner.resume(int("lifetime"), string("cookie"))
+                }
+                "background", "foreground", "stats" -> {
+                    only("lifetime")
+                    val lifetime = int("lifetime")
                     when (call.method) {
-                        "background" -> sessionOwner.background()
-                        "foreground" -> sessionOwner.foreground()
-                        "dispose" -> sessionOwner.close()
-                        "stats" -> return result.success(sessionOwner.stats())
+                        "background" -> sessionOwner.background(lifetime)
+                        "foreground" -> sessionOwner.foreground(lifetime)
+                        "stats" -> return result.success(sessionOwner.stats(lifetime) + ("lifetime" to lifetime))
                     }
                 }
                 else -> return result.notImplemented()
             }
             result.success(null)
+        } catch (_: SessionOwner.StaleLifetimeException) {
+            result.error("stale_lifetime", "Native session lifetime is no longer attached", null)
         } catch (_: IllegalArgumentException) {
             result.error("bad_args", "Invalid native session arguments", null)
         }
     }
 
+    private fun failPendingRows(code: String, message: String) {
+        val pending = pendingRows.toList()
+        pendingRows.clear()
+        pending.forEach { it.error(code, message, null) }
+    }
+
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         channel?.setMethodCallHandler(null)
         channel = null
-        pendingRows.forEach { it.error("detached", "Native session plugin detached", null) }
-        pendingRows.clear()
+        failPendingRows("detached", "Native session plugin detached")
         owner?.close()
         owner = null
     }
