@@ -170,7 +170,7 @@ function fixture(t, { realAcp = false, gatewayOpts } = {}) {
   const script = join(root, 'fake-acp.cjs');
   writeFileSync(script, [
     "const fs = require('node:fs');",
-    "const keys = ['GEMINI_API_KEY','GOOGLE_GEMINI_BASE_URL','GEMINI_CLI_HOME','GEMINI_MODEL','GOOGLE_API_KEY','GOOGLE_GENAI_USE_VERTEXAI','OPENCODE_CONFIG','DSH_GO_OPENCODE_API_KEY','OPENAI_BASE_URL','OPENAI_API_KEY','OPENAI_MODEL','QWEN_MODEL','ANTHROPIC_BASE_URL','ANTHROPIC_AUTH_TOKEN','ANTHROPIC_API_KEY','MY_CUSTOM_FLAG'];",
+    "const keys = ['GEMINI_API_KEY','GOOGLE_GEMINI_BASE_URL','GEMINI_CLI_HOME','GEMINI_MODEL','GOOGLE_API_KEY','GOOGLE_GENAI_USE_VERTEXAI','OPENCODE_CONFIG','DSH_GO_OPENCODE_API_KEY','OPENAI_BASE_URL','OPENAI_API_KEY','OPENAI_MODEL','QWEN_MODEL','ANTHROPIC_BASE_URL','ANTHROPIC_AUTH_TOKEN','ANTHROPIC_API_KEY','MY_CUSTOM_FLAG','PI_ACP_PI_COMMAND'];",
     "const snapEnv = () => Object.fromEntries(keys.filter(k => Object.hasOwn(process.env, k)).map(k => [k, process.env[k]]));",
     "const record = (method) => fs.appendFileSync(process.argv[2], JSON.stringify({ tag: process.argv[3], method, argv: process.argv.slice(4), env: snapEnv() }) + '\\n');",
     "if (process.argv[4] === '--version') { record('version'); console.log('1.0.0'); process.exit(0); }",
@@ -326,6 +326,14 @@ test('oauth-detect probes local OAuth independently and is never masked by activ
     protocol: 'anthropic',
     host: 'relay.example.com',
   });
+});
+
+test('acp:pi passes the resolved pi executable to the ACP child environment', { timeout: 20_000 }, async t => {
+  const f = fixture(t, { realAcp: true });
+  const key = await f.hub.start({ backendId: 'acp:pi', target: { kind: 'create', cwd: f.root } });
+  const call = f.calls().filter(c => c.tag === 'pi' && c.method === 'session/new').at(-1);
+  assert.equal(call.env.PI_ACP_PI_COMMAND, join(f.root, 'bin', 'pi'));
+  await f.hub.close(key);
 });
 
 test('acp:agy injects custom GOOGLE_GEMINI_BASE_URL, cleans agy-auth.json on unbind, and keeps parent key when inactive', { timeout: 20_000 }, async t => {
