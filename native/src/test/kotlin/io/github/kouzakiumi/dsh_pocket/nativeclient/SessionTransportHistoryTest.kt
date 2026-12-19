@@ -73,4 +73,74 @@ class SessionTransportHistoryTest {
             }
         }
     }
+
+    private fun runCancelDuringPage(replyFor: (String) -> MockResponse) {
+        MockWebServer().use { server ->
+            val initial = SessionPeer(server)
+            val next = SessionPeer(server)
+            val updates = LinkedBlockingQueue<Update>()
+            val watch = SessionWatch("main")
+            val other = SessionWatch("other")
+            val cookie = "dsh-auth-test=temporary"
+            fun take() = checkNotNull(updates.poll(5, TimeUnit.SECONDS))
+            SessionTransport(server.url("/").toString(), cookie, retryDelayMs = 20) { owner ->
+                val t = owner.transcript
+                updates.add(Update(owner, t.cursor, t.events.map { it.seq }, t.title))
+            }.use { transport ->
+                transport.subscribe(watch)
+                transport.subscribe(other)
+                initial.ready()
+                initial.snapshot(initial.follow("main"), 4)
+                initial.follow("other")
+                assertEquals(4, take().cursor)
+                initial.restart()
+
+                next.ready()
+                val stream = next.follow("main")
+                val neighbour = next.follow("other")
+                next.item(stream, JSONObject().put("type", "snapshot").put("cursor", 7)
+                    .put("records", JSONArray().put(record(7))))
+                repeat(2) {
+                    val ws = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+                    assertEquals("/api/remote.mux", ws.path)
+                }
+                val page = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+                assertEquals("/api/session/page", page.path)
+                val rpcId = JSONObject(page.body.readUtf8()).getString("rpcId")
+
+                transport.cancel(watch)
+                val cancelFrame = next.next()
+                assertEquals("cancel", cancelFrame.getString("type"))
+                assertEquals(stream, cancelFrame.getString("streamId"))
+
+                // Neighbour keeps advancing on the shared socket while the cancelled page settles.
+                next.snapshot(neighbour, 1)
+                assertEquals(Update(other, 1, emptyList(), null), take())
+                next.item(neighbour, record(2))
+                assertEquals(Update(other, 2, listOf(2), "title-2"), take())
+
+                server.enqueue(replyFor(rpcId))
+
+                // Use the neighbour as a serial barrier after releasing the late HTTP reply.
+                next.item(neighbour, record(3))
+                assertEquals(Update(other, 3, listOf(2, 3), "title-3"), take())
+
+                assertNull(updates.poll(250, TimeUnit.MILLISECONDS))
+                assertEquals(4, watch.transcript.cursor)
+                assertEquals(3, server.requestCount)
+            }
+        }
+    }
+
+    @Test fun cancelDuringPageIgnoresLateReplyAndKeepsNeighbourAlive() = runCancelDuringPage { rpcId ->
+        val value = JSONObject().put("records", JSONArray().put(record(5)).put(record(6)))
+            .put("hasMore", false)
+        val reply = JSONObject().put("type", "server-response").put("rpcId", rpcId)
+            .put("result", JSONObject().put("ok", true).put("value", value))
+        MockResponse().setHeader("Content-Type", "application/json").setBody(reply.toString())
+    }
+
+    @Test fun cancelDuringPageIgnoresFailureAndKeepsNeighbourAlive() = runCancelDuringPage {
+        MockResponse().setResponseCode(500).setBody("server error")
+    }
 }
