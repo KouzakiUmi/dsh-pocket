@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.nativeclient
 
+import java.util.Collections
 import java.util.TreeMap
 
 /// Folds session/follow frames into renderable chat items + live state.
@@ -101,9 +102,7 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
                     )
                 }
             }
-            val result = ArrayList<ChatItem>(durable.size + tail.size)
-            result.addAll(durable)
-            result.addAll(tail)
+            val result = LiveChatItems(durable, tail)
             liveItems = result
             return result
         }
@@ -532,7 +531,7 @@ private class DurableFold(private val showSyntheticUserMessages: Boolean) {
             if (item is ToolPlaceholder) out.add(item.builder.build(pendingByOwner[item.builder]))
             else out.add(item as ChatItem)
         }
-        return out
+        return Collections.unmodifiableList(out)
     }
 
     companion object {
