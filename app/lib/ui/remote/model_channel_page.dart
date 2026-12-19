@@ -41,7 +41,7 @@ import 'channels/channel_ops.dart' show removeChannelWithConfirm;
 import 'channels/channel_switch_flow.dart';
 
 class ModelChannelPage extends ConsumerStatefulWidget {
-  const ModelChannelPage({super.key, this.existing, required this.all, this.forBackend});
+  const ModelChannelPage({super.key, this.existing, required this.all, this.forBackend, this.focusPiModel});
 
   /// The channel being edited; its key is typed again only to change it.
   final ModelChannel? existing;
@@ -51,6 +51,9 @@ class ModelChannelPage extends ConsumerStatefulWidget {
 
   /// The agent the channel is being added for: ticked from the start.
   final String? forBackend;
+
+  /// Opened from the thinking-depth picker for this exact channel model.
+  final String? focusPiModel;
 
   @override
   ConsumerState<ModelChannelPage> createState() => _ModelChannelPageState();
@@ -460,6 +463,7 @@ class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldP
               onModelsEdited: () => setState(() => _modelError = null),
             ),
             ChannelAdvancedSection(
+              focusPiModel: widget.focusPiModel,
               draft: _draft,
               enabled: enabled,
               others: [
@@ -468,9 +472,7 @@ class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldP
               ],
               initiallyOpen:
                   channel != null &&
-                  (channel.modelSlots.isNotEmpty ||
-                      channel.headers.isNotEmpty ||
-                      channel.piReasoningModels.isNotEmpty),
+                  (channel.modelSlots.isNotEmpty || channel.headers.isNotEmpty || channel.piReasoningModels.isNotEmpty),
             ),
             ChannelUsersSection(
               allowDsh: _credential == null,

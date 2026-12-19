@@ -204,6 +204,7 @@ Future<AgentChatDefaults> readAgentChatDefaults(HostRef host, String backend) as
       // Pi can pick a configured channel before ACP has ever listed models.
       return AgentChatDefaults(
         model: backend == 'acp:pi' ? defaults.model : null,
+        effort: backend == 'acp:pi' && defaults.model?.startsWith('dsh-go-') == true ? defaults.effort : null,
         mode: defaults.mode,
         modes: agentKnownModes(backend),
         loaded: true,

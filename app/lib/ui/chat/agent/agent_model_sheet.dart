@@ -428,6 +428,11 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
                     },
                   ),
           ),
+          if (!livePi && channelModels?.offOnly(model) == true)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(inset, 8, inset, 0),
+              child: Text(l10n.piThinkingOffOnly, style: Theme.of(context).textTheme.bodySmall),
+            ),
         ],
         const SizedBox(height: 12),
         // As 「管理模型 ›」 under DSH's: the agent's settings, over the sheet.

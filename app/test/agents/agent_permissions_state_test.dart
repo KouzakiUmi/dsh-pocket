@@ -464,7 +464,7 @@ void main() {
   });
 
   for (final confirmed in [true, false]) {
-    test('Pi delayed catalog submits only after model confirmation (confirmed=$confirmed)', () async {
+    test('Pi delayed catalog submits only after model and effort confirmation (confirmed=$confirmed)', () async {
       const agent = 'acp:pi';
       final host = HostRef.ssh('pi-new-$confirmed');
       final tempDir = await Directory.systemTemp.createTemp('pi-default-');
@@ -472,29 +472,29 @@ void main() {
       SharedPreferences.setMockInitialValues({
         if (!confirmed)
           'agent_defaults.ssh.${host.id}.acp:pi': jsonEncode({
-            'model': 'custom/name',
+            'model': 'dsh-go-ant/flash',
             'learned': true,
             'effort': 'high',
           }),
       });
       final server = FakeAgentServer();
       var current = 'other/name';
+      var depth = 'low';
       server.handlers['open'] = (req, s) => s.push({'id': req['id'], 'ok': true, 'result': _attachment(agent, 'new')});
       server.handlers['capabilities'] = (req, s) => s.push({
         'id': req['id'],
         'ok': true,
         'result': {
-          if (!confirmed)
-            'effort': {
-              'current': 'low',
-              'levels': [
-                {'id': 'high', 'label': 'High'},
-              ],
-            },
+          'effort': {
+            'current': depth,
+            'levels': [
+              for (final id in ['low', 'high']) {'id': id, 'label': id},
+            ],
+          },
           'models': {
             'current': current,
             'options': [
-              for (final id in ['custom/name', 'other/name']) {'id': id, 'label': 'Name'},
+              for (final id in ['dsh-go-ant/flash', 'other/name']) {'id': id, 'label': 'Name'},
             ],
           },
         },
@@ -506,6 +506,10 @@ void main() {
           'ok': true,
           'result': {'kind': 'switched'},
         });
+      };
+      server.handlers['effort'] = (req, s) {
+        depth = req['effort']! as String;
+        s.push({'id': req['id'], 'ok': true, 'result': <String, Object?>{}});
       };
       server.handlers['submit'] = (req, s) => s.push({
         'id': req['id'],
@@ -533,7 +537,7 @@ void main() {
       // Queue the first pick before any session has supplied a catalog.
       // Send without waiting for storage, as when the sheet closes at once.
       final save = confirmed
-          ? container.read(agentChatDefaultsProvider(agent).notifier).pick(model: 'custom/name')
+          ? container.read(agentChatDefaultsProvider(agent).notifier).pick(model: 'dsh-go-ant/flash', effort: 'high')
           : null;
       expect(await container.read(agentChatProvider.notifier).send('hi'), confirmed);
       await save;
@@ -546,12 +550,12 @@ void main() {
         expect(container.read(agentChatProvider).error, contains(appL10n.piConfigUnconfirmed));
         return;
       }
-      expect(current, 'custom/name');
+      expect((current, depth), ('dsh-go-ant/flash', 'high'));
       expect(
         server.requests.map((r) => r['op']),
-        containsAllInOrder(['open', 'capabilities', 'model', 'capabilities', 'submit']),
+        containsAllInOrder(['open', 'capabilities', 'model', 'capabilities', 'effort', 'capabilities', 'submit']),
       );
-      expect(container.read(agentChatProvider).model, 'custom/name');
+      expect(container.read(agentChatProvider).model, 'dsh-go-ant/flash');
     });
   }
 

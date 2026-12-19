@@ -144,6 +144,36 @@ void main() {
     expect(container.read(agentChatProvider).started, isFalse);
   });
 
+  testWidgets('a blank Pi chat offers the configured depths and saves the first pick before any ACP catalog', (
+    tester,
+  ) async {
+    const host = 'pi-first-effort';
+    final (:server, :container) = await mountNewChat(
+      tester,
+      host,
+      channels: const ModelChannels(
+        channels: [
+          ModelChannel(id: 'ant', name: 'Ant', models: ['flash'], piReasoningModels: ['flash'], uses: {'acp:pi'}),
+        ],
+      ),
+    );
+    await openSheet(tester);
+    await tester.tap(find.byKey(const ValueKey('dsh-go-ant/flash')));
+    await pumpFrames(tester);
+    expect(container.read(agentChatControlsProvider).view.capabilities.efforts.map((e) => e.id), [
+      'off',
+      'minimal',
+      'low',
+      'medium',
+      'high',
+    ]);
+    await tester.tap(find.text('高'));
+    await pumpFrames(tester, 10);
+    final saved = await readAgentChatDefaults(const HostRef.ssh(host), _backendId);
+    expect((saved.model, saved.effort, saved.learned), ('dsh-go-ant/flash', 'high', false));
+    expect(server.requests.where((r) => ['open', 'model', 'effort', 'submit'].contains(r['op'])), isEmpty);
+  });
+
   testWidgets('a queued effort cannot leak into a Pi endpoint without thinking', (tester) async {
     final (:container, :server) = await mountNewChat(
       tester,

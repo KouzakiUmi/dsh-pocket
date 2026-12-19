@@ -37,6 +37,7 @@ class ChannelAdvancedSection extends StatefulWidget {
     required this.enabled,
     required this.others,
     this.initiallyOpen = false,
+    this.focusPiModel,
   });
 
   final ChannelDraft draft;
@@ -45,13 +46,14 @@ class ChannelAdvancedSection extends StatefulWidget {
   /// The Host's other channels, to fall back to.
   final List<ModelChannel> others;
   final bool initiallyOpen;
+  final String? focusPiModel;
 
   @override
   State<ChannelAdvancedSection> createState() => _ChannelAdvancedSectionState();
 }
 
 class _ChannelAdvancedSectionState extends State<ChannelAdvancedSection> {
-  late var _open = widget.initiallyOpen;
+  late var _open = widget.initiallyOpen || widget.focusPiModel != null;
 
   ChannelDraft get _draft => widget.draft;
 
@@ -185,7 +187,7 @@ class _ChannelAdvancedSectionState extends State<ChannelAdvancedSection> {
                     ],
                   ),
                 ),
-              _PiReasoningBlock(draft: _draft, enabled: enabled),
+              _PiReasoningBlock(draft: _draft, enabled: enabled, focusModel: widget.focusPiModel),
               _Pairs(
                 label: l10n.channelHeaders,
                 helper: l10n.channelHeadersHint,
@@ -212,7 +214,9 @@ class _ChannelAdvancedSectionState extends State<ChannelAdvancedSection> {
 
 /// Lazy-rendered per-model checklist for Pi reasoning capability.
 class _PiReasoningBlock extends StatefulWidget {
-  const _PiReasoningBlock({required this.draft, required this.enabled});
+  const _PiReasoningBlock({required this.draft, required this.enabled, this.focusModel});
+
+  final String? focusModel;
 
   final ChannelDraft draft;
   final bool enabled;
@@ -224,6 +228,16 @@ class _PiReasoningBlock extends StatefulWidget {
 class _PiReasoningBlockState extends State<_PiReasoningBlock> {
   static const _rowHeight = 44.0;
   static const _maxVisibleRows = 6;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.focusModel != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) Scrollable.ensureVisible(context, alignment: 0.2);
+      });
+    }
+  }
 
   final _filter = TextEditingController();
   String _query = '';
@@ -240,7 +254,9 @@ class _PiReasoningBlockState extends State<_PiReasoningBlock> {
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
     final mono = AppType.mono(size: 13, color: theme.colorScheme.onSurface, height: 1.3);
-    final models = {...widget.draft.models}.toList(growable: false);
+    final models = {...widget.draft.models}.toList();
+    final focus = widget.focusModel;
+    if (focus != null && models.remove(focus)) models.insert(0, focus);
     final selected = widget.draft.piReasoningModelList.length;
     final visible = models.length <= 8 || _query.isEmpty
         ? models

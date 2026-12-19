@@ -16,7 +16,7 @@ final class PiChannelModels {
       // Pocket writes these exact provider/model pairs into Pi's models.json.
       // A built-in login must advertise its own catalog before we offer it.
       if (provider.startsWith('dsh-go-')) {
-        _names[provider] = channel.name;
+        _endpoints[provider] = channel;
         final reasoning = channel.piReasoningModels.toSet();
         for (final id in _models[provider]!) {
           if (!reasoning.contains(id)) _offOnly.add('$provider/$id');
@@ -26,16 +26,35 @@ final class PiChannelModels {
   }
 
   final _models = <String, Set<String>>{};
-  final _names = <String, String>{};
+  final _endpoints = <String, ModelChannel>{};
   final _offOnly = <String>{};
 
   // Only Pocket endpoints declare this here. Do not infer capabilities for
   // a built-in provider, an independent login or an already running session.
   bool offOnly(String? id) => _offOnly.contains(id);
 
+  ModelChannel? endpointFor(String? id) {
+    if (id == null || !allows(id)) return null;
+    final slash = id.indexOf('/');
+    return slash < 0 ? null : _endpoints[id.substring(0, slash)];
+  }
+
+  // Pi's getSupportedThinkingLevels for a custom endpoint without a
+  // thinkingLevelMap. The live session still has to confirm the pick.
+  static const _off = AgentOption(id: 'off', label: 'Off');
+  static const _reasoning = [
+    _off,
+    AgentOption(id: 'minimal', label: 'Minimal'),
+    AgentOption(id: 'low', label: 'Low'),
+    AgentOption(id: 'medium', label: 'Medium'),
+    AgentOption(id: 'high', label: 'High'),
+  ];
+
   List<AgentOption> defaultEfforts(String? id, List<AgentOption> learned) {
     if (id != null && !allows(id)) return const [];
-    return offOnly(id) ? learned.where((e) => e.id == 'off').toList(growable: false) : learned;
+    if (endpointFor(id) == null) return learned;
+    if (!offOnly(id)) return _reasoning;
+    return [learned.where((e) => e.id == 'off').firstOrNull ?? _off];
   }
 
   /// Only a new chat can rely on newly configured endpoints. A running
@@ -45,10 +64,10 @@ final class PiChannelModels {
       for (final option in learned)
         if (allows(option.id)) option.id: option,
     };
-    for (final MapEntry(key: provider, value: name) in _names.entries) {
+    for (final MapEntry(key: provider, value: channel) in _endpoints.entries) {
       for (final model in _models[provider]!) {
         final id = '$provider/$model';
-        options[id] ??= AgentOption(id: id, label: '$model ($name)');
+        options[id] ??= AgentOption(id: id, label: '$model (${channel.name})');
       }
     }
     return options.values.toList(growable: false);

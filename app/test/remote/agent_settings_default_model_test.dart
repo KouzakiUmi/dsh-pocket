@@ -235,7 +235,45 @@ void main() {
     expect(saved.model, 'dsh-go-alpha/plain');
     expect(saved.effort, isNull);
     expect(saved.mode, 'plan');
-    expect(find.text('思考深度'), findsNothing);
+    expect(find.text('思考深度'), findsOneWidget);
+  });
+
+  testWidgets('off-only Pi default links to the right channel and focuses the exact model without enabling it', (
+    tester,
+  ) async {
+    const id = 'org/deepseek-v4.1-flash-1214';
+    const hostId = 'pc-pi-channel-link';
+    await openSettings(
+      tester,
+      hostId: hostId,
+      modelOptions: const [],
+      initialModel: 'dsh-go-ant/$id',
+      initialEffort: 'off',
+      piChannels: ModelChannels(
+        channels: [
+          const ModelChannel(id: 'other', name: 'Other', models: [id], uses: {'acp:pi'}, piReasoningModels: [id]),
+          ModelChannel(
+            id: 'ant-plan',
+            name: 'Ant',
+            piModelProvider: 'dsh-go-ant',
+            endpoints: const {'openai': 'https://example.invalid/v1'},
+            hasKey: true,
+            uses: const {'acp:pi'},
+            models: [for (var i = 0; i < 50; i++) 'model-$i', id],
+          ),
+        ],
+      ),
+    );
+    await tester.scrollUntilVisible(find.text('思考深度'), 200);
+    await tester.tap(find.text('思考深度'));
+    await pumpFrames(tester);
+    expect(find.text('高'), findsNothing);
+    await tester.tap(find.text('Pi 思考模型'));
+    await pumpFrames(tester);
+    final row = find.byKey(const ValueKey('channel-pi-reasoning-$id'));
+    expect(row.hitTestable(), findsOneWidget);
+    expect(tester.widget<CheckboxListTile>(row).value, isFalse);
+    expect((await readAgentChatDefaults(const HostRef.ssh(hostId), 'acp:pi')).effort, 'off');
   });
 
   testWidgets('Pi can clear a saved effort even when the new session offers no levels', (tester) async {

@@ -20,10 +20,11 @@ Future<void> openChannelForm(
   ModelChannels all, {
   ModelChannel? channel,
   String? forBackend,
+  String? focusPiModel,
 }) async {
   await Navigator.of(context).push(
     MaterialPageRoute<void>(
-      builder: (_) => ModelChannelPage(existing: channel, all: all, forBackend: forBackend),
+      builder: (_) => ModelChannelPage(existing: channel, all: all, forBackend: forBackend, focusPiModel: focusPiModel),
     ),
   );
   if (context.mounted) ref.read(agentBackendsRefreshProvider.notifier).refresh();

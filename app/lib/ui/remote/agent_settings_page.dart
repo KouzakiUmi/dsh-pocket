@@ -64,6 +64,7 @@ import 'agent_providers_page.dart' show agentSignsInPerService;
 import 'agent_setup.dart';
 import 'agent_sign_in_page.dart';
 import 'channels/channel_bits.dart' show agentRouteLabel;
+import 'channels/channel_ops.dart' show openChannelForm;
 import 'model_channels_page.dart';
 
 /// The host sheet's dot and word for [backend].
@@ -464,6 +465,9 @@ class _NewChatDefaults extends ConsumerWidget {
     // A previous thinking default must remain clearable even after the new
     // model reports no levels at all.
     final efforts = backendId == 'acp:pi' ? ref.watch(piDefaultEffortsProvider) : defaults.efforts;
+    final configureThinking = scopeModels?.offOnly(defaults.model) == true
+        ? scopeModels?.endpointFor(defaults.model)
+        : null;
     final showEffort = efforts.isNotEmpty || (backendId == 'acp:pi' && defaults.effort != null);
     if (!unavailable && defaults.learned && models.isEmpty && defaults.modes.isEmpty && !showEffort) {
       return const SizedBox.shrink();
@@ -480,9 +484,10 @@ class _NewChatDefaults extends ConsumerWidget {
       required String? current,
       required String Function(AgentOption option) labelOf,
       String? Function(AgentOption option)? subtitleOf,
+      ModelChannel? thinkingChannel,
       required FutureOr<void> Function(String? picked) onPicked,
     }) async {
-      final picked = await showChoiceSheet<String>(
+      final picked = await showChoiceSheet<Object>(
         context,
         title: title,
         selected: current ?? '',
@@ -499,10 +504,28 @@ class _NewChatDefaults extends ConsumerWidget {
                       _ => null,
                     },
             ),
+          if (thinkingChannel != null)
+            Choice(thinkingChannel, l10n.channelPiReasoning, icon: AppIcons.settings, subtitle: l10n.piThinkingOffOnly),
         ],
       );
       if (picked == null || picked == (current ?? '') || !stillHere()) return;
       Feel.tick();
+      if (picked is ModelChannel) {
+        final model = defaults.model;
+        if (model == null || model != ref.read(agentChatDefaultsProvider(backendId)).model) return;
+        final all = ref.read(modelChannelsProvider).value;
+        final channel = ref.read(piChannelModelsProvider)?.endpointFor(model);
+        if (all == null || channel == null || channel.id != picked.id || !context.mounted) return;
+        await openChannelForm(
+          context,
+          ref,
+          all,
+          channel: channel,
+          focusPiModel: model.substring(model.indexOf('/') + 1),
+        );
+        return;
+      }
+      if (picked is! String) return;
       await onPicked(picked.isEmpty ? null : picked);
     }
 
@@ -610,6 +633,7 @@ class _NewChatDefaults extends ConsumerWidget {
                   onTap: () => pick(
                     title: l10n.engineFieldReasoningEffort,
                     options: efforts,
+                    thinkingChannel: configureThinking,
                     current: defaults.effort,
                     labelOf: (o) => effortLabel(o.id, o.label),
                     onPicked: (effort) async {
