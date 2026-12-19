@@ -75,7 +75,14 @@ class _NativeChannel {
           _generation++;
           final registration = ++_registrationCounter;
           _registrations[session] = registration;
-          unawaited(_emit('published', {'session': session, 'cursor': 0, 'registration': registration}));
+          // Native publishes only after the open reply has updated the
+          // bridge's generation gate. Emitting before that reply is dropped.
+          unawaited(
+            Future<void>.delayed(
+              Duration.zero,
+              () => _emit('published', {'session': session, 'cursor': 0, 'registration': registration}),
+            ),
+          );
           return {'generation': _generation, 'registration': registration};
         case 'close':
           final session = args['session'] as String;
@@ -597,7 +604,14 @@ void main() {
 
         // Native keeps receiving while the Dart mux is down; its cursor is now
         // ahead of the controller's last applied durable cursor.
-        nativeChannel.syncResult = _baselineSync(cursor: 2, records: [_turnStart(), _assistantMessage(), _turnEnd()]);
+        nativeChannel.syncResult = _baselineSync(
+          cursor: 2,
+          records: [
+            _turnStart(),
+            {'type': 'event', 'event': _assistantMessage()},
+            {'type': 'event', 'event': _turnEnd()},
+          ],
+        );
         await nativeChannel.publish(cursor: 2);
         await h.settle();
         expect(nativeChannel.openCalls, hasLength(1));

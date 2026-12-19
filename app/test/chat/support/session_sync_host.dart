@@ -107,7 +107,10 @@ class SyncHarness {
       final connection = DshConnection(host.baseUri);
       await connection.login(FakeDsh.token);
       final carrier = DshHttpCarrier(connection);
-      final transport = hold == null ? carrier : HeldReplyCarrier(carrier, hold);
+      // These admission/recovery cases exercise the Dart follow path. Keep the
+      // real loopback HTTP/WS carrier, but hide its concrete type so a global
+      // native-session test build cannot switch this harness to native transport.
+      final transport = hold == null ? DartSyncCarrier(carrier) : HeldReplyCarrier(carrier, hold);
       final client = observe == null
           ? DshClient.withCarrier(transport, muxOptions: _muxOptions)
           : ObservedSyncClient(transport, observe);
@@ -311,6 +314,30 @@ class HeldReplyCarrier extends DshCarrier {
     hold.finish();
     await inner.close();
   }
+}
+
+/// Delegates every operation to the real loopback carrier without opting the
+/// chat controller into the native HTTP-carrier path.
+class DartSyncCarrier extends DshCarrier {
+  DartSyncCarrier(this.inner);
+
+  final DshCarrier inner;
+
+  @override
+  String get kind => inner.kind;
+
+  @override
+  DshTracer? get tracer => inner.tracer;
+
+  @override
+  Future<RpcResult> call(String endpoint, Map<String, Object?> args, {Duration? timeout}) =>
+      inner.call(endpoint, args, timeout: timeout);
+
+  @override
+  Future<DshMuxLink> openLink(MuxOptions options) => inner.openLink(options);
+
+  @override
+  Future<void> close() => inner.close();
 }
 
 // A passive tap only: all watch frames still come from the real implementation.

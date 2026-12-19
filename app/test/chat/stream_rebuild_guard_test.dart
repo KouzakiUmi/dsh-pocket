@@ -31,11 +31,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/composer_fakes.dart';
 import 'support/harness.dart';
 import 'support/pending_notice_harness.dart';
 
 class _Client extends DshClient {
-  _Client() : super(DshConnection(Uri.parse('http://127.0.0.1:9')));
+  _Client() : super.withCarrier(FakeRpcCarrier({}));
 
   final events = StreamController<DshEvent>.broadcast();
 

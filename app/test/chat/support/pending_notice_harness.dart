@@ -10,11 +10,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'composer_fakes.dart';
 import 'harness.dart';
 
 /// Only transport is controlled: parsing, transcript, controller and list are real.
 class PendingNoticeClient extends DshClient {
-  PendingNoticeClient() : super(DshConnection(Uri.parse('http://127.0.0.1:9')));
+  PendingNoticeClient() : super.withCarrier(FakeRpcCarrier({}));
 
   final events = StreamController<DshEvent>.broadcast();
   final calls = <String>[];
