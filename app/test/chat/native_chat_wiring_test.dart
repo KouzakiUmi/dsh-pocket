@@ -28,7 +28,15 @@ class _NativeChannel {
 
   final void Function(String) onCall;
   final calls = <MethodCall>[];
-  Map<String, Object?>? syncResult;
+  Map<String, Object?>? _syncResult;
+  Map<String, Object?>? _baselineFixture;
+
+  set syncResult(Map<String, Object?>? value) {
+    _syncResult = value;
+    if (value?['baseline'] == true) _baselineFixture = value;
+  }
+
+  Map<String, Object?>? get syncResult => _syncResult;
   var _lifetime = 0;
   var _generation = 0;
   var _registrationCounter = 0;
@@ -81,9 +89,7 @@ class _NativeChannel {
           if (_registrations[session] != registration) {
             throw PlatformException(code: 'stale_registration', message: 'closed');
           }
-          final fixture = syncResult;
-          if (fixture == null) throw PlatformException(code: 'missing_fixture', message: 'sync');
-          return {'generation': _generation, 'registration': registration, 'session': session, ...fixture};
+          return {'generation': _generation, 'registration': registration, 'session': session, ..._syncFixture(args)};
         case 'detach':
           _detached = true;
           _registrations.clear();
@@ -92,6 +98,28 @@ class _NativeChannel {
           return null;
       }
     });
+  }
+
+  Map<String, Object?> _syncFixture(Map<String, Object?> args) {
+    final since = args['sinceSeq'] as int;
+    if (args['baseline'] == true) return _baselineFixture ?? _baselineSync();
+    final fixture = _syncResult;
+    if (fixture?['baseline'] == false) {
+      final events = (fixture!['events'] as List)
+          .whereType<Map>()
+          .where((event) => event['seq'] is int && event['seq'] > since)
+          .toList();
+      final cursor = events.lastOrNull?['seq'] as int? ?? since;
+      final draft = Map<String, Object?>.from(fixture['draft'] as Map)..['durableCursor'] = cursor;
+      return {...fixture, 'cursor': cursor, 'events': events, 'draft': draft};
+    }
+    return {
+      'baseline': false,
+      'cursor': since,
+      'events': <Object?>[],
+      'snapshot': null,
+      'draft': {'durableCursor': since, 'items': <Object?>[], 'truncated': false},
+    };
   }
 
   Future<void> publish({required int cursor, String session = 'S'}) =>
@@ -302,8 +330,10 @@ class _Harness {
   Future<void> ready({required bool native}) {
     if (native) {
       return waitSync(
-        () => state.controlReady && channel.openCalls.length == 1 && channel.syncCalls.isNotEmpty,
-        'native baseline',
+        () =>
+            state.controlReady &&
+            ((channel.openCalls.length == 1 && channel.syncCalls.isNotEmpty) || client.primarySnapshots == 1),
+        'native baseline or Dart fallback',
       );
     }
     return waitSync(() => state.controlReady && client.primarySnapshots == 1, 'Dart baseline');

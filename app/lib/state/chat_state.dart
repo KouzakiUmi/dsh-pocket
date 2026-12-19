@@ -749,8 +749,8 @@ class ChatController extends Notifier<ChatState> {
       _watchEnded = true;
       _flush?.cancel();
       _flush = null;
+      final previousReady = _syncReady;
       _markSyncing();
-      if (!_syncReady.isCompleted) _syncReady.complete(false);
       appErrorLog.record(AppErrorSource.session, error, stack);
       await _cancelFollow();
       try {
@@ -759,6 +759,9 @@ class ChatController extends Notifier<ChatState> {
         // The Dart baseline below remains the authoritative recovery path.
       }
       if (ref.mounted && identical(client, _client)) _listen(client, pulse, forceDart: true);
+      // Wake old waiters only after the replacement Dart listener and its
+      // readiness future exist; waitForSync follows the listener change.
+      if (!previousReady.isCompleted) previousReady.complete(false);
     } finally {
       _fallingBack = false;
     }
@@ -1107,18 +1110,26 @@ class ChatController extends Notifier<ChatState> {
     if (_canControl) return true;
     final owner = ref;
     final client = _client;
-    final listener = _listenOwner;
     if (client == null) return false;
-    final ready = await _syncReady.future.timeout(const Duration(seconds: 10), onTimeout: () => false);
-    if (!owner.mounted ||
-        !identical(client, _client) ||
-        !identical(listener, _listenOwner) ||
-        isCurrent?.call() == false) {
+    final deadline = DateTime.now().add(const Duration(seconds: 10));
+    while (true) {
+      if (!owner.mounted || !identical(client, _client) || isCurrent?.call() == false) return false;
+      if (_canControl) return true;
+      final listener = _listenOwner;
+      final remaining = deadline.difference(DateTime.now());
+      if (remaining <= Duration.zero) {
+        state = state.copyWith(notice: appL10n.stateChatSyncRequired);
+        return false;
+      }
+      final ready = await _syncReady.future.timeout(remaining, onTimeout: () => false);
+      if (!owner.mounted || !identical(client, _client) || isCurrent?.call() == false) return false;
+      // A native fallback or resync replaces the listener and its readiness
+      // future. A first send remains valid and waits for the replacement.
+      if (!identical(listener, _listenOwner)) continue;
+      if (ready && _canControl) return true;
+      state = state.copyWith(notice: appL10n.stateChatSyncRequired);
       return false;
     }
-    if (ready && _canControl) return true;
-    state = state.copyWith(notice: appL10n.stateChatSyncRequired);
-    return false;
   }
 
   /// Reopens the actual follow, even when the mux itself never disconnected.
