@@ -4,6 +4,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionWatch.Action
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionWatch.Reason
 import java.io.Closeable
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -36,7 +37,7 @@ class SessionTransport(
     private val readyTimeoutMs: Long = 15_000,
     private val retryDelayMs: Long = 500,
     private val snapshotTimeoutMs: Long = 15_000,
-    private val onStopped: (SessionWatch, Reason) -> Unit = { _, _ -> },
+    private val onStopped: (SessionWatch, Reason, String?) -> Unit = { _, _, _ -> },
     private val onAuthRequired: () -> Unit = {},
     private val onConnectionStarted: () -> Unit = {},
     private val onPageStarted: () -> Unit = {},
@@ -77,7 +78,15 @@ class SessionTransport(
         }
     }
 
+    private class PendingRead(val watch: SessionWatch, val callback: (SessionWatch?) -> Unit) {
+        private val done = AtomicBoolean()
+        fun complete(value: SessionWatch?) {
+            if (done.compareAndSet(false, true)) callback(value)
+        }
+    }
+
     private val subscriptions = mutableMapOf<SessionWatch, Subscription>()
+    private val pendingReads = ConcurrentHashMap.newKeySet<PendingRead>()
     private val draining = mutableMapOf<WebSocket, ScheduledFuture<*>>()
     private var active: Connection? = null
     private var reconnect: ScheduledFuture<*>? = null
@@ -104,7 +113,31 @@ class SessionTransport(
         }
     }
 
-    /** Only an explicit credential refresh may restart a refused connection. */
+    /**
+     * Pure read on the serial transport queue; never opens or mutates a watch.
+     * Callers must serialize this with [close] (the owner monitor does). The
+     * close task compensates reads cancelled by Android libcore's STPE shutdown.
+     */
+    fun readRows(watch: SessionWatch, onRows: (SessionWatch?) -> Unit) {
+        if (closed.get()) {
+            onRows(null)
+            return
+        }
+        val read = PendingRead(watch, onRows)
+        pendingReads.add(read)
+        try {
+            queue.execute {
+                pendingReads.remove(read)
+                read.complete(if (!closed.get() && watch in subscriptions) watch else null)
+            }
+        } catch (e: RejectedExecutionException) {
+            pendingReads.remove(read)
+            read.complete(null)
+            if (!closed.get()) throw e
+        }
+    }
+
+    /** Only an explicit credential refresh may restart an auth-refused connection. */
     fun resume(cookie: String) {
         validateCookie(cookie)
         post {
@@ -123,6 +156,8 @@ class SessionTransport(
             draining.keys.forEach { it.cancel() }
             draining.clear()
             subscriptions.clear()
+            pendingReads.forEach { it.complete(null) }
+            pendingReads.clear()
             credential = null
             client.dispatcher.cancelAll()
             client.connectionPool.evictAll()
@@ -227,6 +262,10 @@ class SessionTransport(
                 credential = null
                 needsAuth = true
                 onAuthRequired()
+            } else if (status != null && status in 400..499) {
+                val refused = subscriptions.keys.toList()
+                subscriptions.clear()
+                refused.forEach { onStopped(it, Reason.REFUSED, null) }
             } else if (subscriptions.isNotEmpty()) {
                 reconnect = later(delay(failures++)) {
                     reconnect = null
@@ -328,8 +367,8 @@ class SessionTransport(
             }
             if (action.reason == Reason.REFUSED || attempt >= 6) {
                 subscriptions.remove(watch)
-                if (subscriptions.isEmpty()) disconnect()
-                onStopped(watch, action.reason)
+                if (subscriptions.isEmpty()) disconnect(idle = true)
+                onStopped(watch, action.reason, action.code)
                 return
             }
             sub.retry = later(delay(attempt - 1)) {

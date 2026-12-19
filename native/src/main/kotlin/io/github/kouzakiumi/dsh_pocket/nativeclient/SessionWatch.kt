@@ -8,7 +8,11 @@ import java.util.UUID
  * returned actions and posts replies on the same serial queue. No credentials,
  * sockets, activation, submissions or permission responses belong here.
  */
-class SessionWatch @JvmOverloads constructor(sessionId: String, parent: Parent? = null) {
+class SessionWatch @JvmOverloads constructor(
+    sessionId: String,
+    parent: Parent? = null,
+    internal var quiet: Boolean = false,
+) {
     data class Parent(val id: String, val mode: Mode = Mode.UNKNOWN)
     enum class Mode(val wire: String) { ONE_SHOT("one-shot"), CONTINUABLE("continuable"), UNKNOWN("unknown") }
 
@@ -22,6 +26,13 @@ class SessionWatch @JvmOverloads constructor(sessionId: String, parent: Parent? 
 
     private val follow = SessionFollow(sessionId)
     val transcript get() = follow.transcript
+    internal val revision get() = follow.revision ?: 0
+    internal val ready get() = follow.ready
+
+    /** Called only on the transport queue, together with the transcript copy. */
+    internal fun readSync(sinceSeq: Int): Map<String, Any?>? =
+        follow.sync.read(sinceSeq, transcript, follow.revision, follow.ready)
+
     private var current: Link? = null
 
     sealed interface Action {
@@ -34,6 +45,7 @@ class SessionWatch @JvmOverloads constructor(sessionId: String, parent: Parent? 
             val cancels: List<JSONObject>,
             val cancelRpcId: String?,
             val publish: Boolean = false,
+            val code: String? = null,
         ) : Action
     }
 
@@ -49,7 +61,7 @@ class SessionWatch @JvmOverloads constructor(sessionId: String, parent: Parent? 
         private var rpcId: String? = null
         private val deferred = ArrayDeque<JSONObject>()
 
-        fun open() = Action.Send(SessionWire.follow(streamId, address))
+        fun open() = Action.Send(SessionWire.follow(streamId, address, assistantStream = !quiet))
 
         fun receive(value: JSONObject): Action? {
             if (current !== this) return null
@@ -65,10 +77,10 @@ class SessionWatch @JvmOverloads constructor(sessionId: String, parent: Parent? 
 
         /** Pair the callback with its request before touching a potentially
          * large reply. A failed HTTP request arrives with a null envelope. */
-        fun page(id: String, envelope: JSONObject?, failure: Reason?): Action? {
+        fun page(id: String, envelope: JSONObject?, failure: Reason?, code: String? = null): Action? {
             if (current !== this || id != rpcId) return null
             rpcId = null
-            if (failure != null) return stop(failure)
+            if (failure != null) return stop(failure, code)
             val request = epoch.history ?: return stop(Reason.PROTOCOL)
             val page = envelope?.let { SessionPageReply.decode(it, id) } ?: return stop(Reason.ERROR)
             return consume(epoch.repair(request, page))
@@ -94,13 +106,13 @@ class SessionWatch @JvmOverloads constructor(sessionId: String, parent: Parent? 
             }
         }
 
-        fun stop(reason: Reason): Action.Stop {
+        fun stop(reason: Reason, code: String? = null): Action.Stop {
             check(current === this)
             current = null
             epoch.retire()
             deferred.clear()
             val cancels = if (reason == Reason.LOST) emptyList() else listOf(SessionWire.cancel(streamId))
-            return Action.Stop(reason, cancels, rpcId).also { rpcId = null }
+            return Action.Stop(reason, cancels, rpcId, code = code).also { rpcId = null }
         }
     }
 

@@ -1,0 +1,404 @@
+package io.github.kouzakiumi.dsh_pocket.nativeclient
+
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import okhttp3.mockwebserver.MockWebServer
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+/** Bounded native row projection over the same SessionFollow/ChatTranscript fold. */
+class SessionRowsTest {
+    private fun event(seq: Int, type: String, data: JSONObject): JSONObject = JSONObject()
+        .put("type", "event")
+        .put(
+            "event",
+            JSONObject().put("type", type).put("seq", seq).put("time", 1_000L + seq).put("data", data),
+        )
+
+    private fun user(seq: Int, text: String): JSONObject = event(
+        seq,
+        "user/message",
+        JSONObject()
+            .put("id", "u$seq")
+            .put("role", "user")
+            .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", text)))
+            .put("source", JSONObject().put("kind", "user")),
+    )
+
+    private fun assistant(seq: Int, text: String): JSONObject = event(
+        seq,
+        "assistant/message",
+        JSONObject().put("turn", 1).put("step", seq).put(
+            "message",
+            JSONObject().put("id", "m$seq").put("role", "assistant")
+                .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", text)))
+                .put("source", JSONObject().put("kind", "model")),
+        ),
+    )
+
+    private fun snapshot(vararg records: JSONObject, revision: Int = 0): JSONObject = JSONObject()
+        .put("type", "snapshot")
+        .put("header", JSONObject().put("id", "s").put("createdAt", 0))
+        .put("cursor", records.size - 1)
+        .put("records", JSONArray().also { array -> records.forEach(array::put) })
+        .put("hasMore", false)
+        .put("assistantStream", JSONObject().put("revision", revision))
+
+    private fun stream(frame: JSONObject): JSONObject = JSONObject()
+        .put("type", "assistant-stream")
+        .put("frame", frame)
+
+    private fun chunk(revision: Int, index: Int, chunk: JSONObject, attemptId: String = "draft"): JSONObject = stream(
+        JSONObject()
+            .put("type", "chunk")
+            .put("attemptId", attemptId)
+            .put("revision", revision)
+            .put("index", index)
+            .put("chunk", chunk),
+    )
+
+    private fun follow(records: List<JSONObject>): SessionFollow {
+        val follow = SessionFollow("s")
+        val epoch = follow.begin()
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot(*records.toTypedArray())))
+        return follow
+    }
+
+    private fun rows(follow: SessionFollow): Map<String, Any> =
+        checkNotNull(SessionRows.snapshot(7, "s", follow.transcript, follow.revision ?: 0, follow.ready))
+
+    @Suppress("UNCHECKED_CAST")
+    private fun Map<String, Any>.items(): List<Map<String, Any?>> = get("items") as List<Map<String, Any?>>
+
+    @Test
+    fun projectsAllDurableTypesAndTheLiveDraftTailInOrder() {
+        val signature = JSONObject().put("v", 1).put("phase", "final_answer").put("id", "final").toString()
+        val assistantData = JSONObject()
+            .put("turn", 1)
+            .put("step", 1)
+            .put(
+                "message",
+                JSONObject()
+                    .put("id", "message")
+                    .put("role", "assistant")
+                    .put(
+                        "content",
+                        JSONArray()
+                            .put(JSONObject().put("type", "text").put("text", "answer"))
+                            .put(JSONObject().put("type", "reasoning").put("text", "reason"))
+                            .put(
+                                JSONObject().put("type", "tool-call")
+                                    .put("id", "call").put("name", "read").put("arguments", "{}"),
+                            ),
+                    )
+                    .put(
+                        "source",
+                        JSONObject().put("kind", "model").put("model", "model-a").put(
+                            "replayState",
+                            JSONObject().put(
+                                "response",
+                                JSONObject().put("kind", "pi-ai").put("version", 2),
+                            ).put(
+                                "blocks",
+                                JSONArray()
+                                    .put(JSONObject().put("type", "text").put("textSignature", signature))
+                                    .put(JSONObject().put("type", "reasoning"))
+                                    .put(JSONObject().put("type", "toolCall")),
+                            ),
+                        ),
+                    ),
+            )
+        val records = listOf(
+            user(0, "hello"),
+            event(1, "assistant/message", assistantData),
+            event(2, "tool/call", JSONObject().put("turn", 1).put("step", 1)
+                .put("callId", "call").put("name", "read").put("arguments", "{}")),
+            event(
+                3,
+                "tool/result",
+                JSONObject().put("turn", 1).put("step", 1).put(
+                    "message",
+                    JSONObject().put("id", "result").put("role", "tool").put("toolCallId", "call")
+                        .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", "done"))),
+                ),
+            ).let { result ->
+                // The result's source event identifies the dispatched call.
+                JSONObject(result.toString()).put("sourceEventSeqs", JSONArray().put(2))
+            },
+            event(4, "turn/end", JSONObject().put("turn", 1)
+                .put("reason", JSONObject().put("kind", "aborted"))),
+        )
+        val follow = SessionFollow("s")
+        val epoch = follow.begin()
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot(*records.toTypedArray())))
+        assertEquals(
+            SessionFollow.Result.APPLIED,
+            epoch.accept(stream(JSONObject().put("type", "start").put("attemptId", "draft")
+                .put("revision", 1).put("turn", 2).put("step", 1).put("startedAfterSeq", 4))),
+        )
+        assertEquals(
+            SessionFollow.Result.APPLIED,
+            epoch.accept(chunk(2, 0, JSONObject().put("type", "text-delta").put("index", 0).put("text", "draft"))),
+        )
+        assertEquals(
+            SessionFollow.Result.APPLIED,
+            epoch.accept(chunk(3, 1, JSONObject().put("type", "reasoning-delta").put("index", 1).put("text", "think"))),
+        )
+        assertEquals(
+            SessionFollow.Result.APPLIED,
+            epoch.accept(chunk(4, 2, JSONObject().put("type", "tool-call-delta").put("index", 2)
+                .put("id", "draft-call").put("name", "write").put("argumentsDelta", "{\"x\":"))),
+        )
+
+        val rows = rows(follow)
+        assertEquals(7, rows["generation"])
+        assertEquals("s", rows["session"])
+        assertEquals(4, rows["cursor"])
+        assertEquals(4, rows["revision"])
+        assertEquals(true, rows["ready"])
+        assertEquals(4, rows["durableLength"])
+        assertEquals(6, rows["totalLength"])
+        assertEquals(0, rows["windowStart"])
+        assertEquals(false, rows["truncated"])
+        val items = rows.items()
+        assertEquals(listOf("user", "assistant", "tool", "notice", "assistant", "tool"), items.map { it["type"] })
+        assertEquals(listOf("u0", "m1.1", "tool-call:2:call", "n4", "m2.1", "tdraft-call"), items.map { it["key"] })
+        assertEquals("hello", items[0]["text"])
+        assertEquals("user", items[0]["sourceKind"])
+        assertEquals(1_000L, items[0]["time"])
+        assertEquals("a1", items[1]["id"])
+        assertEquals("answer", items[1]["text"])
+        assertEquals("reason", items[1]["reasoning"])
+        assertEquals(true, items[1]["isFinalAnswer"])
+        assertEquals("model-a", items[1]["model"])
+        assertEquals(false, items[1]["streaming"])
+        assertEquals("call", items[2]["callId"])
+        assertEquals("SUCCEEDED", items[2]["status"])
+        assertEquals("done", items[2]["resultText"])
+        assertEquals(1, items[2]["seq"])
+        assertEquals("aborted", items[3]["kind"])
+        assertEquals("Stopped", items[3]["text"])
+        assertEquals("ddraft", items[4]["id"])
+        assertEquals(true, items[4]["streaming"])
+        assertEquals("think", items[4]["reasoning"])
+        assertEquals("STREAMING", items[5]["status"])
+        assertEquals("{\"x\":", items[5]["arguments"])
+        assertThrows(UnsupportedOperationException::class.java) { (rows["items"] as MutableList<*>).clear() }
+        assertThrows(UnsupportedOperationException::class.java) { (items[0] as MutableMap<String, Any?>).clear() }
+    }
+
+    @Test
+    fun emptySessionHasAnEmptyWindowAndZeroDurableLength() {
+        val notReady = rows(SessionFollow("s"))
+        assertEquals(false, notReady["ready"])
+        val rows = rows(follow(emptyList()))
+        assertEquals(-1, rows["cursor"])
+        assertEquals(0, rows["revision"])
+        assertEquals(true, rows["ready"])
+        assertEquals(0, rows["durableLength"])
+        assertEquals(0, rows["totalLength"])
+        assertEquals(0, rows["windowStart"])
+        assertEquals(false, rows["truncated"])
+        assertTrue(rows.items().isEmpty())
+    }
+
+    @Test
+    fun rowLimitDropsOldestRowsAndKeepsTheOriginalDurableLength() {
+        val rows = rows(follow((0..500).map { user(it, "row $it") }))
+        assertEquals(500, rows.items().size)
+        assertEquals(501, rows["durableLength"])
+        assertEquals(501, rows["totalLength"])
+        assertEquals(1, rows["windowStart"])
+        assertEquals(true, rows["truncated"])
+        assertEquals("u1", rows.items().first()["key"])
+        assertEquals("u500", rows.items().last()["key"])
+    }
+
+    @Test
+    fun utf16LimitDropsTheOldestRowsWithoutSplittingText() {
+        val rows = rows(follow((0..4).map { user(it, "${'a' + it}".repeat(SessionRows.MAX_FIELD_UTF16)) }))
+        assertEquals(3, rows.items().size)
+        assertEquals(5, rows["durableLength"])
+        assertEquals(5, rows["totalLength"])
+        assertEquals(2, rows["windowStart"])
+        assertEquals(true, rows["truncated"])
+        assertEquals("u2", rows.items().first()["key"])
+        assertEquals(SessionRows.MAX_FIELD_UTF16, (rows.items().first()["text"] as String).length)
+
+        val oversized = rows(follow(listOf(user(0, "x".repeat(SessionRows.MAX_UTF16)))))
+        assertEquals(1, oversized.items().size)
+        assertEquals(1, oversized["durableLength"])
+        assertEquals(false, oversized["truncated"])
+        assertEquals(true, oversized.items().single()["textTruncated"])
+        assertEquals(SessionRows.MAX_FIELD_UTF16, (oversized.items().single()["text"] as String).length)
+        assertTrue((oversized.items().single()["text"] as String).endsWith(SessionRows.TRUNCATION_MARKER))
+    }
+
+    @Test
+    fun tooLargeToolResultKeepsTheRowAndTruncatesOnlyItsField() {
+        val result = event(
+            2,
+            "tool/result",
+            JSONObject().put("turn", 1).put("step", 2).put(
+                "message",
+                JSONObject().put("id", "result").put("role", "tool").put("toolCallId", "call")
+                    .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", "x".repeat(1_000_000)))),
+            ),
+        )
+        val rows = rows(follow(listOf(user(0, "hello"), assistant(1, "answer"), result)))
+        val items = rows.items()
+        assertEquals(listOf("u0", "m1.1", "tcall"), items.map { it["key"] })
+        assertEquals(3, rows["totalLength"])
+        assertEquals(0, rows["windowStart"])
+        assertEquals(false, rows["truncated"])
+        val tool = items[2]
+        assertEquals(true, tool["resultTruncated"])
+        assertEquals(SessionRows.MAX_FIELD_UTF16, (tool["resultText"] as String).length)
+        assertTrue((tool["resultText"] as String).endsWith(SessionRows.TRUNCATION_MARKER))
+        val utf16 = tool.entries.fold(0L) { sum, (name, value) ->
+            sum + name.length + ((value as? String)?.length ?: 0)
+        }
+        assertTrue(utf16 <= SessionRows.MAX_UTF16)
+    }
+
+    private var streamRevision = 0
+
+    @Suppress("UNCHECKED_CAST")
+    private fun draftItems(map: Map<*, *>): List<Map<String, Any?>> = map["items"] as List<Map<String, Any?>>
+
+    private fun startDraft(epoch: SessionFollow.Epoch, attempt: String, turn: Int, text: String) {
+        val revision = ++streamRevision
+        assertEquals(
+            SessionFollow.Result.APPLIED,
+            epoch.accept(stream(JSONObject().put("type", "start").put("attemptId", attempt)
+                .put("revision", revision).put("turn", turn).put("step", 1).put("startedAfterSeq", -1))),
+        )
+        assertEquals(
+            SessionFollow.Result.APPLIED,
+            epoch.accept(chunk(++streamRevision, 0, JSONObject().put("type", "text-delta").put("index", 0).put("text", text), attempt)),
+        )
+    }
+
+    @Test
+    fun draftReturnsOnlyTheLiveTailAndIgnoresDurableHistoryWindowPressure() {
+        val follow = SessionFollow("s")
+        val epoch = follow.begin()
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot(*Array(501) { user(it, "row $it") })))
+        startDraft(epoch, "live", 2, "draft")
+        assertEquals(2, follow.revision)
+        assertEquals(502, follow.transcript.items.size)
+        assertEquals(501, (follow.transcript.items as LiveChatItems).durableLength)
+        val draft = checkNotNull(SessionRows.draft(follow.transcript))
+        assertEquals(500, draft["durableCursor"])
+        assertEquals(false, draft["truncated"])
+        val items = draftItems(draft)
+        assertEquals(listOf("assistant"), items.map { it["type"] })
+        assertEquals("draft", items.single()["text"])
+        assertEquals(true, items.single()["streaming"])
+        assertThrows(UnsupportedOperationException::class.java) { (draft["items"] as MutableList<*>).clear() }
+        assertThrows(UnsupportedOperationException::class.java) { (items.single() as MutableMap<String, Any?>).clear() }
+    }
+
+    @Test
+    fun draftFieldTruncationKeepsTheRowAndDoesNotReportMissingDraftRows() {
+        val follow = SessionFollow("s")
+        val epoch = follow.begin()
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot()))
+        startDraft(epoch, "live", 1, "x".repeat(SessionRows.MAX_FIELD_UTF16 + 1))
+        val draft = checkNotNull(SessionRows.draft(follow.transcript))
+        assertEquals(false, draft["truncated"])
+        val item = draftItems(draft).single()
+        assertEquals(true, item["textTruncated"])
+        assertEquals(SessionRows.MAX_FIELD_UTF16, (item["text"] as String).length)
+        assertTrue((item["text"] as String).endsWith(SessionRows.TRUNCATION_MARKER))
+    }
+
+    @Test
+    fun draftRowLimitDropsOnlyTheOldestDraftRows() {
+        val follow = SessionFollow("s")
+        val epoch = follow.begin()
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot()))
+        repeat(SessionRows.MAX_ROWS + 1) { turn -> startDraft(epoch, "live$turn", turn + 1, "draft $turn") }
+        val draft = checkNotNull(SessionRows.draft(follow.transcript))
+        assertEquals(true, draft["truncated"])
+        val items = draftItems(draft)
+        assertEquals(SessionRows.MAX_ROWS, items.size)
+        assertEquals("draft 1", items.first()["text"])
+        assertEquals("draft 500", items.last()["text"])
+    }
+
+    @Test
+    fun draftUtf16LimitMarksOmittedRowsRatherThanFieldTruncation() {
+        val follow = SessionFollow("s")
+        val epoch = follow.begin()
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot()))
+        repeat(5) { turn -> startDraft(epoch, "live$turn", turn + 1, "x".repeat(SessionRows.MAX_FIELD_UTF16)) }
+        val draft = checkNotNull(SessionRows.draft(follow.transcript))
+        assertEquals(true, draft["truncated"])
+        val items = draftItems(draft)
+        assertTrue(items.size in 1 until 5)
+        assertTrue(items.all { it["textTruncated"] == null })
+    }
+
+    @Test
+    fun draftWithoutALiveTailIsEmptyAndNotTruncated() {
+        val follow = follow(listOf(user(0, "hello")))
+        val draft = checkNotNull(SessionRows.draft(follow.transcript))
+        assertEquals(0, draft["durableCursor"])
+        assertEquals(false, draft["truncated"])
+        assertTrue(draftItems(draft).isEmpty())
+    }
+
+    @Test
+    fun closedOrUnsubscribedTransportReadReturnsNullWithoutWireSideEffects() {
+        MockWebServer().use { server ->
+            val transport = SessionTransport(server.url("/").toString(), onPublish = {})
+            transport.use {
+                val unsubscribed = CountDownLatch(1)
+                var missing: SessionWatch? = SessionWatch("s")
+                it.readRows(SessionWatch("s")) { watch -> missing = watch; unsubscribed.countDown() }
+                assertTrue(unsubscribed.await(5, TimeUnit.SECONDS))
+                assertNull(missing)
+                assertEquals(0, server.requestCount)
+                it.close()
+                val closed = CountDownLatch(1)
+                var retired: SessionWatch? = SessionWatch("s")
+                it.readRows(SessionWatch("s")) { watch -> retired = watch; closed.countDown() }
+                assertTrue(closed.await(5, TimeUnit.SECONDS))
+                assertNull(retired)
+                assertEquals(0, server.requestCount)
+            }
+        }
+    }
+
+    @Test
+    fun queuedReadStillCompletesWhenCloseRunsBeforeTheQueueIsReleased() {
+        MockWebServer().use { server ->
+            val started = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val transport = SessionTransport(
+                server.url("/").toString(),
+                onConnectionStarted = {
+                    started.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                },
+                onPublish = {},
+            )
+            transport.use {
+                val watch = SessionWatch("s")
+                it.subscribe(watch)
+                assertTrue(started.await(5, TimeUnit.SECONDS))
+                val completed = CountDownLatch(1)
+                var result: SessionWatch? = SessionWatch("s")
+                it.readRows(watch) { read -> result = read; completed.countDown() }
+                it.close()
+                release.countDown()
+                assertTrue(completed.await(5, TimeUnit.SECONDS))
+                assertNull(result)
+                assertEquals(0, server.requestCount)
+            }
+        }
+    }
+}

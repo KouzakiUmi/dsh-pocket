@@ -598,6 +598,11 @@ final class SessionLogView extends IterableBase<SessionLogEvent> {
 final class LiveChatItems extends ListBase<ChatItem> {
   LiveChatItems._(this._durable, this._drafts);
 
+  /// Reuses an existing durable prefix with a different live tail. The prefix
+  /// list is not copied, so row-cache identity checks keep working.
+  factory LiveChatItems.fromDurable(List<ChatItem> durable, {List<ChatItem> draft = const []}) =>
+      LiveChatItems._(durable, draft);
+
   final List<ChatItem> _durable;
   final List<ChatItem> _drafts;
 
@@ -606,6 +611,9 @@ final class LiveChatItems extends ListBase<ChatItem> {
 
   /// Whether [other] shares the exact same durable prefix list instance.
   bool sharesDurablePrefix(LiveChatItems other) => identical(_durable, other._durable);
+
+  /// Replaces only the draft tail while retaining this exact durable prefix.
+  LiveChatItems withDraftTail(List<ChatItem> draft) => LiveChatItems._(_durable, draft);
 
   @override
   int get length => _durable.length + _drafts.length;

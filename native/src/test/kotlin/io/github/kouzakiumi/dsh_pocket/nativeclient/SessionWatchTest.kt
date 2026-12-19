@@ -95,6 +95,24 @@ class SessionWatchTest {
         assertEquals(Reason.ERROR, refusal("session/not-found", stale = true))
     }
 
+    @Test fun remoteFailureCarriesItsCodeIntoTheStop() {
+        val host = Host()
+        val refusal = host.link.receive(JSONObject().put("type", "error").put("streamId", host.follow)
+            .put("error", JSONObject().put("code", "session/not-found"))).single().action as Action.Stop
+        assertEquals(Reason.REFUSED, refusal.reason)
+        assertEquals("session/not-found", refusal.code)
+    }
+
+    @Test fun pageFailureCarriesItsRemoteCodeIntoTheStop() {
+        val (host, read) = gap()
+        val error = JSONObject().put("code", "session/not-found")
+        val reply = JSONObject().put("type", "server-response").put("rpcId", read.rpcId)
+            .put("result", JSONObject().put("ok", false).put("error", error))
+        val refusal = host.link.page(read.rpcId, reply)!!.action as Action.Stop
+        assertEquals(Reason.REFUSED, refusal.reason)
+        assertEquals("session/not-found", refusal.code)
+    }
+
     @Test fun cancellationDropsBufferedFramesAndLateHistory() {
         val (host, read) = gap()
         assertNull(host.send(event(7)))

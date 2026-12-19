@@ -84,7 +84,7 @@ class SessionTransportHistoryTest {
             val stopped = LinkedBlockingQueue<Pair<SessionWatch, SessionWatch.Reason>>()
             val main = SessionWatch("main")
             SessionTransport(server.url("/").toString(), retryDelayMs = 10,
-                onStopped = { watch, reason -> stopped.add(watch to reason) }) {
+                onStopped = { watch, reason, _ -> stopped.add(watch to reason) }) {
                 updates.add(it.transcript.cursor)
             }.use { transport ->
                 transport.subscribe(main)
