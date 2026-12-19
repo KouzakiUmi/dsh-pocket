@@ -72,7 +72,7 @@ class SessionWireTest {
         assertEquals(20, request.getInt("throughSeq"))
         assertEquals(12L, request.getLong("beforeSeq"))
         assertFalse(request.has("from"))
-        assertFalse(request.has("maxMessages"))
+        assertEquals(500, request.getInt("maxMessages"))
         assertFalse(request.has("turnWindow"))
     }
 }

@@ -62,7 +62,8 @@ object SessionWire {
                     JSONObject()
                         .put("address", JSONObject(address.toString()))
                         .put("throughSeq", request.through)
-                        .put("beforeSeq", request.before),
+                        .put("beforeSeq", request.before)
+                        .put("maxMessages", DEFAULT_MAX_MESSAGES),
                 ),
             ),
         )

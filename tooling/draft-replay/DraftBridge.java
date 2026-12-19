@@ -16,8 +16,9 @@ import java.util.Locale;
 public final class DraftBridge implements BinaryMessenger {
     private final TaskQueue background = new TaskQueue() {};
     private BinaryMessageHandler handler;
-    private final SessionFollow follow = new SessionFollow("s");
-    private SessionFollow.Epoch epoch = follow.begin();
+    private final SessionWatch watch = new SessionWatch("s");
+    private SessionWatch.Link link;
+    private String streamId;
 
     @Override public TaskQueue makeBackgroundTaskQueue() { return background; }
     @Override public void send(String channel, ByteBuffer data) { throw new AssertionError(); }
@@ -48,18 +49,27 @@ public final class DraftBridge implements BinaryMessenger {
         return response[0];
     }
 
-    // Replay repository fixtures through the Kotlin transcript independently
-    // of the Dart snapshot reducer. No user session or network is involved.
+    private static JSONObject item(String id, JSONObject value) throws org.json.JSONException {
+        return new JSONObject().put("type", "item").put("streamId", id).put("value", value);
+    }
+
+    // Replay the mux handshake and each fixture as a passive session. A
+    // snapshot after the first one represents a new physical connection.
     private String project(String line) throws org.json.JSONException {
         var frame = new JSONObject(line);
-        // Each fixture snapshot starts a new transport connection. No
-        // active draft is required to recognize a reconnect.
-        if ("snapshot".equals(frame.optString("type"))) epoch = follow.begin();
-        var status = epoch.accept(frame);
-        if (status != SessionFollow.Result.APPLIED && status != SessionFollow.Result.DUPLICATE) {
-            throw new AssertionError("Unexpected follow result " + status);
+        if ("snapshot".equals(frame.optString("type"))) {
+            if (link != null) link.lost();
+            link = watch.connect();
+            String events = link.getOpening().getString("streamId");
+            var ready = new JSONObject().put("type", "ready").put("clientId", "fixture");
+            var open = (SessionWatch.Action.Send) link.receive(item(events, ready));
+            streamId = open.getFrame().getString("streamId");
         }
-        var transcript = follow.getTranscript();
+        var action = link.receive(item(streamId, frame));
+        if (action != null && !(action instanceof SessionWatch.Action.Publish)) {
+            throw new AssertionError("Unexpected follow action " + action.getClass().getSimpleName());
+        }
+        var transcript = watch.getTranscript();
         var rows = new JSONArray();
         for (ChatItem item : transcript.getItems()) {
             var row = new JSONArray().put(item.getKey());
