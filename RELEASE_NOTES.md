@@ -11,9 +11,10 @@
 
 - 修复 Pi 经 UI 安装完成后仍报「Could not start pi: executable not found (command: pi)」：direct 运行时把 `direct/bin` 从子进程 PATH 过滤，pi-acp 内部 spawn `pi` 时找不到只装在 `direct/bin` 的 pi（引擎本身探测得到 Pi）。现按绝对路径向 pi-acp 传 `PI_ACP_PI_COMMAND`（chroot 下做 rootfs→guest 路径映射，尊重用户显式覆盖），已有安装无需重装。
 - 修复 ACP 代理（如 OpenCode）bash 执行中收到新指令会中断/卡住：`Peers.halt()` 要求丢弃后续队列却错用 user cancel（保留 ACP 队列），改为 interrupt cancel，使 halt 后排队的指令不再执行；真实 ACP 后端处理 session/cancel 正常，问题在 wrapper。
+- 修复蜂群/智能体团队消息回流：成员先回复「收到」后再发完成报告时，因原询问已结束而被拒收、退化为不唤醒的通知，导致发起方收不到完成回报；现允许原接收方对已结束的询问继续发送后续报告并按回复唤醒发起方（普通通知仍不唤醒）。并修复返回的成员会话丢失房间资格的问题。
 
 ## 破坏性变化与升级注意
 
 - 无已知数据格式破坏性变化，无需迁移会话记录。支持 Android arm64，覆盖安装前请保存当前工作。
 - 远端宿主无需配套更新；本版本不改变客户端与宿主之间的协议。
-- Pi 与 ACP 修复随本包内置运行时更新，覆盖安装并重启引擎后生效。
+- Pi、ACP 与蜂群消息修复随本包内置运行时更新，覆盖安装并重启引擎后生效。
