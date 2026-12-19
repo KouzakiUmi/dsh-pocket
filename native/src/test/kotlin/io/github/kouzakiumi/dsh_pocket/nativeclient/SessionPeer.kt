@@ -50,6 +50,10 @@ internal class SessionPeer(server: MockWebServer) : WebSocketListener() {
     fun event(id: String, seq: Int) = item(id, JSONObject().put("type", "event")
         .put("event", JSONObject().put("type", "test").put("seq", seq)))
 
+    fun end(id: String) {
+        assertTrue(socket.send(JSONObject().put("type", "end").put("streamId", id).toString()))
+    }
+
     fun refuse(id: String) {
         val error = JSONObject().put("code", "session/not-found")
         assertTrue(socket.send(JSONObject().put("type", "error").put("streamId", id).put("error", error).toString()))

@@ -127,6 +127,33 @@ class SessionTransportTest {
         }
     }
 
+    @Test fun anIdleRecoveredSnapshotResetsEarlierOpenFailures() {
+        MockWebServer().use { server ->
+            val peer = SessionPeer(server)
+            val updates = LinkedBlockingQueue<Int>()
+            SessionTransport(server.url("/").toString(), retryDelayMs = 1,
+                onStopped = { _, _ -> updates.add(-1) }) {
+                updates.add(it.transcript.cursor)
+            }.use { transport ->
+                transport.subscribe(SessionWatch("idle"))
+                peer.ready()
+                repeat(5) {
+                    val id = peer.follow("idle")
+                    peer.end(id)
+                    assertEquals(id, peer.next().getString("streamId"))
+                }
+                val recovered = peer.follow("idle")
+                peer.snapshot(recovered, 3)
+                assertEquals(3, updates.poll(5, TimeUnit.SECONDS))
+                peer.end(recovered)
+                assertEquals(recovered, peer.next().getString("streamId"))
+                assertNull(updates.poll(100, TimeUnit.MILLISECONDS))
+                peer.snapshot(peer.follow("idle"), 3)
+                assertEquals(3, updates.poll(5, TimeUnit.SECONDS))
+            }
+        }
+    }
+
     @Test fun permanentRefusalAndRepeatedGapsRetireOnlyTheAffectedWatch() {
         MockWebServer().use { server ->
             val peer = SessionPeer(server)

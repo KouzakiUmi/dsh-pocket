@@ -8,6 +8,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.Call
 import okhttp3.Callback
@@ -40,13 +41,13 @@ class SessionTransport(
 ) : Closeable {
     private val base = baseUrl.toHttpUrl().apply {
         require(username.isEmpty() && password.isEmpty() && query == null && fragment == null)
-        require(isHttps || host in setOf("127.0.0.1", "::1", "localhost"))
+        require(isHttps || host in LOOPBACK)
     }
     private var credential = cookie?.also(::validateCookie)
     private val client = OkHttpClient.Builder()
         .followRedirects(false)
         .followSslRedirects(false)
-        .pingInterval(30, TimeUnit.SECONDS)
+        .pingInterval(if (base.host in LOOPBACK) 0 else 15, TimeUnit.SECONDS)
         .build()
 
     private val closed = AtomicBoolean()
@@ -61,6 +62,8 @@ class SessionTransport(
         var retry: ScheduledFuture<*>? = null
         var deadline: ScheduledFuture<*>? = null
         var failures = 0
+        var resyncs = 0
+        var opening = false
 
         fun clearTimers() {
             retry?.cancel(false)
@@ -133,7 +136,10 @@ class SessionTransport(
     private fun later(delay: Long, run: () -> Unit) =
         queue.schedule({ if (!closed.get()) run() }, delay, TimeUnit.MILLISECONDS)
 
-    private fun delay(attempt: Int) = (retryDelayMs shl attempt.coerceIn(0, 6)).coerceAtMost(30_000)
+    private fun delay(attempt: Int): Long {
+        val cap = (retryDelayMs shl attempt.coerceIn(0, 14)).coerceAtMost(10_000)
+        return ThreadLocalRandom.current().nextLong((cap + 1) / 2, cap + 1)
+    }
 
     private fun connect() {
         if (subscriptions.isEmpty() || active != null || reconnect != null || needsAuth || closed.get()) return
@@ -242,6 +248,7 @@ class SessionTransport(
             val sub = subscriptions[watch] ?: return
             when (val action = delivery.action) {
                 is Action.Send -> {
+                    sub.opening = true
                     sub.deadline = later(snapshotTimeoutMs) {
                         if (active === this && subscriptions[watch] === sub) {
                             mux.cancel(watch)?.let { stopped(watch, sub, it.copy(reason = Reason.TIMEOUT)) }
@@ -254,9 +261,11 @@ class SessionTransport(
                     page(action)
                 }
                 is Action.Publish -> {
-                    // Reopening and immediately encountering the same gap
-                    // must still count toward the consecutive resync limit.
-                    if (sub.deadline == null) sub.failures = 0
+                    // A snapshot establishes a healthy baseline. Only a
+                    // subsequent clean live frame ends a sequence of gaps.
+                    sub.failures = 0
+                    if (!sub.opening) sub.resyncs = 0
+                    sub.opening = false
                     sub.clearTimers()
                     failures = 0
                     onPublish(watch)
@@ -270,13 +279,17 @@ class SessionTransport(
             stop(action)
             if (action.publish) onPublish(watch)
             if (active !== this || closed.get()) return
-            if (action.reason == Reason.REFUSED || ++sub.failures >= 6) {
+            val attempt = when (action.reason) {
+                Reason.RESYNC, Reason.OVERFLOW -> ++sub.resyncs
+                else -> ++sub.failures
+            }
+            if (action.reason == Reason.REFUSED || attempt >= 6) {
                 subscriptions.remove(watch)
                 if (subscriptions.isEmpty()) disconnect()
                 onStopped(watch, action.reason)
                 return
             }
-            sub.retry = later(delay(sub.failures - 1)) {
+            sub.retry = later(delay(attempt - 1)) {
                 sub.retry = null
                 if (active === this && subscriptions[watch] === sub) subscribe(watch)
             }
@@ -315,6 +328,7 @@ class SessionTransport(
     }
 
     private companion object {
+        val LOOPBACK = setOf("127.0.0.1", "::1", "localhost")
         val JSON = "application/json; charset=utf-8".toMediaType()
         val FRAME_TYPES = setOf("item", "end", "error")
 
