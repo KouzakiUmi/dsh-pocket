@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dsh_app/state/agent_backend_state.dart';
@@ -46,13 +47,14 @@ void main() {
     WidgetTester tester,
     String hostId, {
     required ModelChannels channels,
+    Map<String, Object> initialPrefs = const {},
   }) async {
     usePhoneView(tester);
     SessionModelPicker.debugUseNative = false;
     final host = HostRef.ssh(hostId);
     final tempDir = (await tester.runAsync(() => Directory.systemTemp.createTemp('pi_new_chat_${hostId}_')))!;
     addTearDown(() => tester.runAsync(() => tempDir.delete(recursive: true)));
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues(initialPrefs);
 
     final server = FakeAgentServer();
     server.handlers['open'] = (req, s) => s.push({'id': req['id'], 'ok': true, 'result': <String, Object?>{}});
@@ -196,5 +198,47 @@ void main() {
     expect(container.read(agentChatDefaultsProvider(_backendId)).model, 'dsh-go-alpha/m2');
     expect(server.requests.where((r) => ['open', 'model', 'submit'].contains(r['op'])), isEmpty);
     expect(container.read(agentChatProvider).started, isFalse);
+  });
+
+  testWidgets('a blank Pi chat with empty catalog hides an unchecked saved default and old high effort', (
+    tester,
+  ) async {
+    const hostId = 'pc-pi-empty-catalog';
+    final (:server, :container) = await mountNewChat(
+      tester,
+      hostId,
+      channels: const ModelChannels(
+        channels: [
+          ModelChannel(id: 'alpha', name: 'Alpha', models: [], uses: {'acp:pi'}),
+        ],
+      ),
+      initialPrefs: {
+        'agent_defaults.ssh.$hostId.$_backendId': jsonEncode({
+          'model': 'dsh-go-alpha/old',
+          'effort': 'high',
+          'learned': true,
+          'models': const [
+            {'id': 'dsh-go-alpha/old', 'label': 'Old'},
+          ],
+          'efforts': const [
+            {'id': 'off', 'label': 'Off'},
+            {'id': 'high', 'label': 'High'},
+          ],
+        }),
+      },
+    );
+
+    await openSheet(tester);
+    expect(find.byType(SessionModelSheet), findsOneWidget);
+    expect(find.byType(SessionModelPicker), findsNothing);
+    expect(find.text('dsh-go-alpha/old'), findsNothing);
+    expect(find.text('Old'), findsNothing);
+    expect(find.text('High'), findsNothing);
+    expect(server.requests.where((r) => ['open', 'model', 'submit'].contains(r['op'])), isEmpty);
+    expect(container.read(agentChatProvider).started, isFalse);
+
+    await tester.binding.handlePopRoute();
+    await pumpFrames(tester, 4);
+    expect(find.byType(SessionModelSheet), findsNothing);
   });
 }
