@@ -743,6 +743,15 @@ class DshClient {
   Stream<DshEvent> watch(String sessionId, {WatchOptions options = const WatchOptions()}) =>
       _SessionWatch(this, sessionId, options).stream;
 
+  /// Live Host requests and session status for [sessionId], without opening a
+  /// `session/follow` stream.
+  ///
+  /// The Host-event filtering, pending-request replay and ready-generation
+  /// reconciliation are shared with [watch]. Use this alongside a separate
+  /// read-only follow source; do not combine it with a [watch] that also has
+  /// [WatchOptions.includeHostEvents] enabled.
+  Stream<HostEvent> watchHostRequests(String sessionId) => _HostRequestWatch(this, sessionId).stream;
+
   // ---------------------------------------------------------------------------
   // Approvals and questions
 
@@ -1112,82 +1121,34 @@ class _Resync implements Exception {
   final String reason;
 }
 
-/// Implements [DshClient.watch].
-///
-/// Guarantees:
-/// 1. Every follow generation starts with a [SessionSnapshotEvent]. On a
-///    resync its `events` cover everything after the last durable event this
-///    stream delivered (gaps are filled from `session/page`), so merging by
-///    `seq` never leaves holes.
-/// 2. Durable [SessionLogEvent]s after a snapshot are strictly contiguous
-///    (`seq == previous + 1`); duplicates are dropped, holes are repaired
-///    from history before delivery.
-/// 3. Assistant-stream frames are checked for revision continuity; a skipped
-///    revision forces a resync (new snapshot with `activeAttempt`).
-/// 4. Host requests for this session ([ApprovalRequestedEvent],
-///    [UserQuestionRequestedEvent]) are forwarded, including ones already
-///    pending when the stream was opened; after a reconnect they may repeat
-///    with the same `eventId` (dedupe by it).
-class _SessionWatch {
-  _SessionWatch(this.client, this.sessionId, this.options) {
-    _controller = StreamController<DshEvent>(onListen: _start, onCancel: _stop);
-  }
+/// Shared Host-event delivery for [DshClient.watch] and
+/// [DshClient.watchHostRequests].
+class _HostRequestForwarder {
+  _HostRequestForwarder(this.client, this.sessionId, this.hostRequestGrace, this._emit);
 
   final DshClient client;
   final String sessionId;
-  final WatchOptions options;
-  late final StreamController<DshEvent> _controller;
+  final Duration hostRequestGrace;
+  final void Function(HostEvent) _emit;
   final Set<String> _forwarded = {};
   StreamSubscription<HostEvent>? _hostSub;
-  StreamSubscription<DshConnectionState>? _stateSub;
-  MuxReadyWait? _readyWait;
-  MuxStream? _current;
-  bool _stopped = false;
-  int _lastSeq = -1;
-  int? _assistantRevision;
-  int _failures = 0;
-  int _resyncs = 0;
-  final Random _random = Random();
-  Completer<bool>? _wake;
   Timer? _reconcileTimer;
-  SessionFollowEpoch? _epoch;
-  MuxGeneration? _epochGeneration;
 
-  Stream<DshEvent> get stream => _controller.stream;
-
-  void _emit(DshEvent event) {
-    if (event is SessionSyncEvent && !options.includeSyncEvents) return;
-    if (!_stopped && !_controller.isClosed) _controller.add(event);
+  void start() {
+    for (final pending in client.mux.pendingRequests) {
+      _forward(pending);
+    }
+    _hostSub = client.mux.hostEvents.listen(_forward);
   }
 
-  void _start() {
-    if (options.includeHostEvents) {
-      for (final pending in client.mux.pendingRequests) {
-        _forwardHost(pending);
-      }
-      _hostSub = client.mux.hostEvents.listen(_forwardHost);
-    }
-    if (options.includeConnectionEvents) {
-      _stateSub = client.mux.states.listen((state) {
-        if (state != DshConnectionState.connected) _epoch?.retire();
-        _emit(ConnectionStateEvent(state, error: client.mux.lastError));
-      });
-    }
-    unawaited(_loop());
-  }
-
-  Future<void> _stop() async {
-    _stopped = true;
-    _readyWait?.cancel();
-    _epoch?.retire();
-    if (_wake case final wake? when !wake.isCompleted) wake.complete(false);
+  Future<void> stop() async {
     _reconcileTimer?.cancel();
+    _reconcileTimer = null;
     await _hostSub?.cancel();
-    await _stateSub?.cancel();
-    await _current?.cancel();
+    _hostSub = null;
   }
 
-  void _forwardHost(HostEvent event) {
+  void _forward(HostEvent event) {
     switch (event) {
       case HostReadyEvent():
         // Requests settled elsewhere while disconnected are not redelivered:
@@ -1195,7 +1156,7 @@ class _SessionWatch {
         final generation = client.mux.provenanceFor(event)?.generation;
         final stale = Set<String>.of(_forwarded);
         _reconcileTimer?.cancel();
-        _reconcileTimer = Timer(options.hostRequestGrace, () {
+        _reconcileTimer = Timer(hostRequestGrace, () {
           // Loss clears pendingRequests; only this ready's live generation
           // can prove a previously forwarded request was not redelivered.
           if (generation == null || !identical(client.mux.generation, generation)) return;
@@ -1236,6 +1197,138 @@ class _SessionWatch {
       default:
         break;
     }
+  }
+}
+
+/// Host-request-only counterpart to [_SessionWatch].
+class _HostRequestWatch {
+  _HostRequestWatch(this.client, this.sessionId) {
+    _forwarder = _HostRequestForwarder(
+      client,
+      sessionId,
+      const Duration(seconds: 3),
+      (event) {
+        if (!_stopped && !_controller.isClosed) _controller.add(event);
+      },
+    );
+    _controller = StreamController<HostEvent>(onListen: _start, onCancel: _stop);
+  }
+
+  final DshClient client;
+  final String sessionId;
+  late final StreamController<HostEvent> _controller;
+  late final _HostRequestForwarder _forwarder;
+  StreamSubscription<MuxGeneration>? _generationSub;
+  MuxReadyWait? _readyWait;
+  bool _stopped = false;
+
+  Stream<HostEvent> get stream => _controller.stream;
+
+  void _start() {
+    _forwarder.start();
+    _generationSub = client.mux.generations.listen(
+      (_) {},
+      onDone: () {
+        if (!_stopped && !_controller.isClosed) unawaited(_controller.close());
+      },
+    );
+    unawaited(_ensureReady());
+  }
+
+  Future<void> _ensureReady() async {
+    final wait = _readyWait = client.mux.waitReady();
+    try {
+      await wait.future;
+    } on Object catch (error) {
+      if (_stopped) return;
+      if (client.mux.state == DshConnectionState.closed) {
+        if (!_controller.isClosed) {
+          _controller.addError(error);
+          await _controller.close();
+        }
+      }
+      // Unauthorized connections wait for the next login generation, matching
+      // [DshClient.watch]. The generation subscription also owns close above.
+    } finally {
+      _readyWait = null;
+    }
+  }
+
+  Future<void> _stop() async {
+    _stopped = true;
+    _readyWait?.cancel();
+    await _generationSub?.cancel();
+    await _forwarder.stop();
+  }
+}
+
+/// Implements [DshClient.watch].
+///
+/// Guarantees:
+/// 1. Every follow generation starts with a [SessionSnapshotEvent]. On a
+///    resync its `events` cover everything after the last durable event this
+///    stream delivered (gaps are filled from `session/page`), so merging by
+///    `seq` never leaves holes.
+/// 2. Durable [SessionLogEvent]s after a snapshot are strictly contiguous
+///    (`seq == previous + 1`); duplicates are dropped, holes are repaired
+///    from history before delivery.
+/// 3. Assistant-stream frames are checked for revision continuity; a skipped
+///    revision forces a resync (new snapshot with `activeAttempt`).
+/// 4. Host requests for this session ([ApprovalRequestedEvent],
+///    [UserQuestionRequestedEvent]) are forwarded, including ones already
+///    pending when the stream was opened; after a reconnect they may repeat
+///    with the same `eventId` (consumers needing one card per request dedupe
+///    by it).
+class _SessionWatch {
+  _SessionWatch(this.client, this.sessionId, this.options) {
+    _hostForwarder = _HostRequestForwarder(client, sessionId, options.hostRequestGrace, (event) => _emit(event));
+    _controller = StreamController<DshEvent>(onListen: _start, onCancel: _stop);
+  }
+
+  final DshClient client;
+  final String sessionId;
+  final WatchOptions options;
+  late final StreamController<DshEvent> _controller;
+  late final _HostRequestForwarder _hostForwarder;
+  StreamSubscription<DshConnectionState>? _stateSub;
+  MuxReadyWait? _readyWait;
+  MuxStream? _current;
+  bool _stopped = false;
+  int _lastSeq = -1;
+  int? _assistantRevision;
+  int _failures = 0;
+  int _resyncs = 0;
+  final Random _random = Random();
+  Completer<bool>? _wake;
+  SessionFollowEpoch? _epoch;
+  MuxGeneration? _epochGeneration;
+
+  Stream<DshEvent> get stream => _controller.stream;
+
+  void _emit(DshEvent event) {
+    if (event is SessionSyncEvent && !options.includeSyncEvents) return;
+    if (!_stopped && !_controller.isClosed) _controller.add(event);
+  }
+
+  void _start() {
+    if (options.includeHostEvents) _hostForwarder.start();
+    if (options.includeConnectionEvents) {
+      _stateSub = client.mux.states.listen((state) {
+        if (state != DshConnectionState.connected) _epoch?.retire();
+        _emit(ConnectionStateEvent(state, error: client.mux.lastError));
+      });
+    }
+    unawaited(_loop());
+  }
+
+  Future<void> _stop() async {
+    _stopped = true;
+    _readyWait?.cancel();
+    _epoch?.retire();
+    if (_wake case final wake? when !wake.isCompleted) wake.complete(false);
+    await _hostForwarder.stop();
+    await _stateSub?.cancel();
+    await _current?.cancel();
   }
 
   Map<String, Object?> _followRequest() => {
@@ -1398,8 +1491,7 @@ class _SessionWatch {
       }
     }
     _epoch?.retire();
-    _reconcileTimer?.cancel();
-    await _hostSub?.cancel();
+    await _hostForwarder.stop();
     await _stateSub?.cancel();
     if (!_controller.isClosed) await _controller.close();
   }
