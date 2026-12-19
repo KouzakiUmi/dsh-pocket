@@ -42,6 +42,7 @@ void main() {
     String initialMode = 'plan',
     String initialEffort = 'high',
     String hostId = 'pc-defaults',
+    bool seedPrefs = true,
     TextScaler textScaler = TextScaler.noScaling,
   }) async {
     usePhoneView(tester);
@@ -55,25 +56,29 @@ void main() {
         ? backend
         : const AgentBackendInfo(id: 'acp:pi', label: 'Pi', acp: true, installed: true);
     final defaultsKey = 'agent_defaults.ssh.$hostId.${selected.id}';
-    SharedPreferences.setMockInitialValues({
-      defaultsKey: jsonEncode({
-        'model': ?initialModel,
-        'mode': initialMode,
-        'effort': initialEffort,
-        'learned': true,
-        'models': [
-          for (final m in modelOptions) {'id': m.id, 'label': m.label},
-        ],
-        'modes': const [
-          {'id': 'default', 'label': '默认'},
-          {'id': 'plan', 'label': '计划'},
-        ],
-        'efforts': const [
-          {'id': 'low', 'label': '低'},
-          {'id': 'high', 'label': '高'},
-        ],
-      }),
-    });
+    SharedPreferences.setMockInitialValues(
+      seedPrefs
+          ? {
+              defaultsKey: jsonEncode({
+                'model': ?initialModel,
+                'mode': initialMode,
+                'effort': initialEffort,
+                'learned': true,
+                'models': [
+                  for (final m in modelOptions) {'id': m.id, 'label': m.label},
+                ],
+                'modes': const [
+                  {'id': 'default', 'label': '默认'},
+                  {'id': 'plan', 'label': '计划'},
+                ],
+                'efforts': const [
+                  {'id': 'low', 'label': '低'},
+                  {'id': 'high', 'label': '高'},
+                ],
+              }),
+            }
+          : {},
+    );
 
     await tester.pumpWidget(
       testApp(
@@ -137,6 +142,60 @@ void main() {
     await pumpFrames(tester);
     expect(find.text('Allowed'), findsOneWidget);
     expect(find.text('Unchecked'), findsNothing);
+  });
+
+  testWidgets('Pi settings offer channel models without cached catalog and persist selection', (tester) async {
+    const hostId = 'pc-pi-empty-cache';
+    final container = await openSettings(
+      tester,
+      modelOptions: const [],
+      hostId: hostId,
+      seedPrefs: false,
+      piChannels: const ModelChannels(
+        channels: [
+          ModelChannel(id: 'alpha', name: 'Alpha', models: ['org/model-v1'], uses: {'acp:pi'}),
+          ModelChannel(id: 'beta', name: 'Beta', models: ['unused/model'], uses: {'claude'}),
+        ],
+      ),
+    );
+    await tester.scrollUntilVisible(find.text('模型'), 200);
+    await tester.tap(find.text('模型'));
+    await pumpFrames(tester);
+
+    expect(find.text('org/model-v1 (Alpha)'), findsOneWidget);
+    expect(find.text('unused/model (Beta)'), findsNothing);
+    expect(find.text('unused/model'), findsNothing);
+
+    await tester.tap(find.text('org/model-v1 (Alpha)'));
+    await pumpFrames(tester);
+
+    expect(container.read(agentChatDefaultsProvider('acp:pi')).model, 'dsh-go-alpha/org/model-v1');
+    final saved = await readAgentChatDefaults(HostRef.ssh(hostId), 'acp:pi');
+    expect(saved.model, 'dsh-go-alpha/org/model-v1');
+  });
+
+  testWidgets('Pi settings keep cached external options while adding newly configured channel models', (
+    tester,
+  ) async {
+    await openSettings(
+      tester,
+      modelOptions: const [AgentOption(id: 'external/keep-me', label: 'External Model')],
+      hostId: 'pc-pi-merge-cache',
+      piChannels: const ModelChannels(
+        channels: [
+          ModelChannel(id: 'alpha', name: 'Alpha', models: ['org/model-v1'], uses: {'acp:pi'}),
+          ModelChannel(id: 'beta', name: 'Beta', models: ['unused/model'], uses: {'codex'}),
+        ],
+      ),
+    );
+    await tester.scrollUntilVisible(find.text('模型'), 200);
+    await tester.tap(find.text('模型'));
+    await pumpFrames(tester);
+
+    expect(find.text('External Model'), findsOneWidget);
+    expect(find.text('org/model-v1 (Alpha)'), findsOneWidget);
+    expect(find.text('unused/model (Beta)'), findsNothing);
+    expect(find.text('unused/model'), findsNothing);
   });
 
   testWidgets('long default model list uses native SessionModelPicker, keeps clear and leaves mode/effort intact', (
