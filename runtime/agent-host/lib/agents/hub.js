@@ -2062,7 +2062,8 @@ export class AgentHub {
         const images = this.#seen(live(key), pictures);
         return this.submit(key, { text, clientMessageId, ...(images.length > 0 ? { images } : {}) }, 'followup');
       },
-      stop: key => live(key)?.activeTurn && this.cancel(key, 'user', { instanceId: live(key).instanceId, turnToken: live(key).activeTurn.turnToken }),
+      // A peer halt/withdraw ends the turn and its queued follow-ups; a plain user stop keeps them.
+      stop: key => live(key)?.activeTurn && this.cancel(key, 'interrupt', { instanceId: live(key).instanceId, turnToken: live(key).activeTurn.turnToken }),
       idle: key => live(key) !== undefined && resting(live(key)),
       describe: key => live(key) && describe(live(key)),
       sessions: () => [...this.#live.values()].map(describe),
