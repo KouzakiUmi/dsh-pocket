@@ -1267,3 +1267,66 @@ test('Pi exact catalog picks survive shared channel slots in both inference and 
   }
   assert.deepEqual(seen, [['vendor/sonnet-2', 4096], ['vendor/sonnet-2', 4096]]);
 });
+
+test('Pi Responses to Chat forwards reasoning_effort only for models listed in piReasoningModels', async t => {
+  const seen = [];
+  const upstream = await startMockServer(async (req, res) => {
+    const body = await readJson(req);
+    seen.push({
+      model: body.model,
+      hasReasoningEffort: Object.hasOwn(body, 'reasoning_effort'),
+      reasoning_effort: body.reasoning_effort,
+    });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({
+      id: 'chatcmpl-pi-reasoning',
+      object: 'chat.completion',
+      model: body.model,
+      choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+    }));
+  });
+  t.after(() => upstream.close());
+
+  const channel = {
+    id: 'pi-reasoning-test',
+    endpoints: { openai: `${upstream.url}/v1` },
+    models: ['reason-m', 'plain-m'],
+    piReasoningModels: ['reason-m'],
+  };
+
+  const gw = createChannelGateway({
+    resolveRoute: slug => {
+      if (slug === 'pi') {
+        return { backendId: 'acp:pi', nativeProtocol: 'multi', token: 'test-key', channel };
+      }
+      if (slug === 'codex') {
+        return { backendId: 'codex', nativeProtocol: 'responses', token: 'test-key', channel };
+      }
+      return null;
+    },
+  });
+  t.after(() => gw.close());
+  await gw.ensureStarted();
+
+  const piEp = gw.endpointFor('acp:pi');
+  const codexEp = gw.endpointFor('codex');
+
+  for (const [ep, model] of [
+    [piEp, 'reason-m'],
+    [piEp, 'plain-m'],
+    [codexEp, 'reason-m'],
+  ]) {
+    const response = await fetch(`${ep.rootUrl}/responses`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ep.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model, input: 'hi', reasoning: { effort: 'high' }, stream: false }),
+    });
+    assert.equal(response.status, 200, await response.text());
+  }
+
+  assert.deepEqual(seen, [
+    { model: 'reason-m', hasReasoningEffort: true, reasoning_effort: 'high' },
+    { model: 'plain-m', hasReasoningEffort: false, reasoning_effort: undefined },
+    { model: 'reason-m', hasReasoningEffort: false, reasoning_effort: undefined },
+  ]);
+});
