@@ -88,7 +88,8 @@ internal object ModelPickerLogic {
         val current = currentRaw?.takeIf { it.isNotEmpty() }
         val enabled = args["enabled"] as? Boolean ?: true
         val colors = ModelPickerColors.parse(args["colors"])
-        val catalog = if ("models" in args) {
+        val hasModels = "models" in args
+        val catalog = if (hasModels) {
             parseCatalog(args["models"] as? List<*> ?: emptyList<Any?>())
         } else {
             // A failed delta must reach the channel as an error so Flutter
@@ -96,10 +97,22 @@ internal object ModelPickerLogic {
             require(previous != null && args["baseRevision"] == previous.revision && revision > previous.revision)
             previous.catalog
         }
-        val visible = args["visible"]
-        val items = if (visible == null) catalog else {
-            require(visible is IntArray)
-            visible.map { catalog[it] }
+        val reuseVisible = if ("reuseVisible" in args) {
+            val raw = args["reuseVisible"]
+            require(raw is Boolean)
+            raw
+        } else {
+            false
+        }
+        val items = if (reuseVisible) {
+            require(!hasModels && "visible" !in args)
+            checkNotNull(previous).models
+        } else {
+            val visible = args["visible"]
+            if (visible == null) catalog else {
+                require(visible is IntArray)
+                visible.map { catalog[it] }
+            }
         }
 
         return ModelPickerState(
