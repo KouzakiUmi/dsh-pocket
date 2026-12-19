@@ -246,7 +246,8 @@ class _Harness {
       final container = openedContainer = ProviderContainer(
         overrides: [...overrides, activeConnectionProvider.overrideWithValue(connectionValue(client))],
       );
-      final harness = _Harness(host, client, channel, bridge, overrides, timeline, answers, prompts);
+      final harness = _Harness(host, client, channel, bridge, overrides, timeline, answers, prompts)
+        ..container = container;
       host.onOpen = harness._onOpen;
       container.listen(chatProvider('S'), (_, _) {});
       if (activate) {
