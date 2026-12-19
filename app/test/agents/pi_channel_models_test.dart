@@ -1,0 +1,82 @@
+import 'package:dsh_app/state/pi_channel_models.dart';
+import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  const channels = ModelChannels(
+    channels: [
+      ModelChannel(
+        id: 'alpha',
+        name: 'Alpha',
+        models: ['gpt-4o', 'org/model-v1'],
+        uses: {'acp:pi'},
+      ),
+      ModelChannel(
+        id: 'beta',
+        name: 'Beta',
+        models: ['gpt-4o', 'beta-only'],
+        uses: {'codex'},
+      ),
+      ModelChannel(
+        id: 'slot-only',
+        name: 'Slot Only',
+        models: [],
+        modelSlots: {'default': 'deepseek/r1'},
+        uses: {'acp:pi'},
+      ),
+    ],
+    targets: [],
+  );
+
+  test('allows only configured models from Pi-enabled dsh-go channels and keeps external providers', () {
+    final scope = PiChannelModels(channels);
+
+    // Enabled channel models, including slash-separated model IDs.
+    expect(scope.allows('dsh-go-alpha/gpt-4o'), isTrue);
+    expect(scope.allows('dsh-go-alpha/org/model-v1'), isTrue);
+    expect(scope.allows('dsh-go-alpha/unlisted'), isFalse);
+
+    // Same model name under a different (disabled) provider must not leak through.
+    expect(scope.allows('dsh-go-beta/gpt-4o'), isFalse);
+    expect(scope.allows('dsh-go-beta/beta-only'), isFalse);
+    expect(scope.allows('dsh-go-unknown/gpt-4o'), isFalse);
+
+    // Channel with empty models falls back to modelSlots.default.
+    expect(scope.allows('dsh-go-slot-only/deepseek/r1'), isTrue);
+    expect(scope.allows('dsh-go-slot-only/other'), isFalse);
+
+    // External independent Pi sign-in providers remain allowed.
+    expect(scope.allows('openai/gpt-4o'), isTrue);
+    expect(scope.allows('anthropic/claude-sonnet-4'), isTrue);
+  });
+
+  test('filter keeps allowed AgentOptions in order and drops disallowed dsh-go models', () {
+    final scope = PiChannelModels(channels);
+    const options = [
+      AgentOption(id: 'dsh-go-alpha/gpt-4o', label: 'Alpha GPT-4o'),
+      AgentOption(id: 'dsh-go-beta/gpt-4o', label: 'Beta GPT-4o'),
+      AgentOption(id: 'dsh-go-alpha/org/model-v1', label: 'Alpha Org v1'),
+      AgentOption(id: 'dsh-go-alpha/unlisted', label: 'Alpha Unlisted'),
+      AgentOption(id: 'dsh-go-slot-only/deepseek/r1', label: 'Slot Default'),
+      AgentOption(id: 'dsh-go-missing/model', label: 'Missing Channel'),
+      AgentOption(id: 'openai/gpt-4o', label: 'OpenAI Direct'),
+    ];
+
+    expect(
+      scope.filter(options).map((o) => o.id).toList(),
+      [
+        'dsh-go-alpha/gpt-4o',
+        'dsh-go-alpha/org/model-v1',
+        'dsh-go-slot-only/deepseek/r1',
+        'openai/gpt-4o',
+      ],
+    );
+  });
+
+  test('empty channels block all dsh-go models while preserving external Pi logins', () {
+    final scope = PiChannelModels(const ModelChannels(channels: [], targets: []));
+    expect(scope.allows('dsh-go-alpha/gpt-4o'), isFalse);
+    expect(scope.allows('dsh-go-slot-only/deepseek/r1'), isFalse);
+    expect(scope.allows('openai/gpt-4o'), isTrue);
+  });
+}
