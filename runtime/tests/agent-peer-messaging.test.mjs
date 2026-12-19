@@ -99,4 +99,32 @@ for (const [name, Hub] of [['host', AgentHub], ['bridge', BridgeHub]]) {
     await f.wait(() => f.sessions.get(aKey)?.submitted.some(text => text.includes('answer')) ?? false, 'resumed asker reply');
     assert.equal(f.hub.liveSessions().some(session => session.key === aKey), true);
   });
+
+  test(`${name}: a later report from the answering member wakes the asker again`, async t => {
+    const f = fixture(t, Hub, 4);
+    const aKey = await f.open('a'), bKey = await f.open('b');
+    const id = await ask(f, aKey, bKey);
+    const a = f.sessions.get(aKey), b = f.sessions.get(bKey);
+    a.finish(); // the asker ends its turn after asking
+    await f.wait(() => a.status === 'idle', 'asker idle');
+
+    // The member acknowledges the ask first; this settles it and wakes the asker.
+    assert.match(await f.hub.peers.call(bKey, 'send', { reply_to: id, message: 'ack', expect_reply: false }), /is answered, back to/);
+    await f.wait(() => a.submitted.some(text => /answered a\d+:\n\nack/.test(text)), 'asker ack wake');
+    a.finish();
+    await f.wait(() => a.status === 'idle', 'asker idle after ack');
+
+    // Its later completion report uses the same reply_to; it must still reach and wake the asker.
+    assert.match(await f.hub.peers.call(bKey, 'send', { reply_to: id, message: 'done: fixed', expect_reply: false }), /is settled; the follow-up went to/);
+    await f.wait(() => a.submitted.some(text => /answered a\d+:\n\ndone: fixed/.test(text)), 'asker report wake');
+    assert.equal(a.submitted.length, 3);
+    a.finish();
+    await f.wait(() => a.status === 'idle', 'asker idle after report');
+
+    // A plain note still wakes nobody.
+    await f.hub.peers.call(bKey, 'send', { to: aKey, message: 'only a note', expect_reply: false });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(a.submitted.length, 3);
+    b.finish();
+  });
 }
