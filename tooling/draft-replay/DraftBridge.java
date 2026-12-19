@@ -17,7 +17,7 @@ public final class DraftBridge implements BinaryMessenger {
     private final TaskQueue background = new TaskQueue() {};
     private BinaryMessageHandler handler;
     private final SessionWatch watch = new SessionWatch("s");
-    private SessionWatch.Link link;
+    private SessionMux link;
     private String streamId;
 
     @Override public TaskQueue makeBackgroundTaskQueue() { return background; }
@@ -58,14 +58,16 @@ public final class DraftBridge implements BinaryMessenger {
     private String project(String line) throws org.json.JSONException {
         var frame = new JSONObject(line);
         if ("snapshot".equals(frame.optString("type"))) {
-            if (link != null) link.lost();
-            link = watch.connect();
+            if (link != null) link.close(SessionWatch.Reason.LOST);
+            link = new SessionMux();
+            link.subscribe(watch);
             String events = link.getOpening().getString("streamId");
             var ready = new JSONObject().put("type", "ready").put("clientId", "fixture");
-            var open = (SessionWatch.Action.Send) link.receive(item(events, ready));
+            var open = (SessionWatch.Action.Send) link.receive(item(events, ready)).get(0).getAction();
             streamId = open.getFrame().getString("streamId");
         }
-        var action = link.receive(item(streamId, frame));
+        var outputs = link.receive(item(streamId, frame));
+        var action = outputs.isEmpty() ? null : outputs.get(0).getAction();
         if (action != null && !(action instanceof SessionWatch.Action.Publish)) {
             throw new AssertionError("Unexpected follow action " + action.getClass().getSimpleName());
         }

@@ -30,19 +30,19 @@ class SessionWatchTest {
     }
 
     private inner class Host(owner: SessionWatch = watch) {
-        val link = owner.connect()
+        val link = SessionMux().also { assertNull(it.subscribe(owner)) }
         val events = link.opening.getString("streamId")
-        val request = (link.receive(item(events, ready)) as Action.Send).frame
+        val request = (link.receive(item(events, ready)).single().action as Action.Send).frame
         val follow = request.getString("streamId")
-        fun send(frame: JSONObject) = link.receive(item(follow, frame))
+        fun send(frame: JSONObject) = link.receive(item(follow, frame)).singleOrNull()?.action
     }
 
     private fun gap(): Pair<Host, Action.Page> {
         val initial = Host()
         assertSame(Action.Publish, initial.send(snapshot(1)))
-        assertEquals(Reason.LOST, initial.link.lost()!!.reason)
+        assertEquals(Reason.LOST, (initial.link.close().first().action as Action.Stop).reason)
         val host = Host()
-        assertNull(initial.link.receive(item(host.follow, snapshot(70))))
+        assertTrue(initial.link.receive(item(host.follow, snapshot(70))).isEmpty())
         return host to (host.send(snapshot(6)) as Action.Page)
     }
 
@@ -50,14 +50,14 @@ class SessionWatchTest {
         val host = Host()
         assertEquals("session/follow", host.request.getString("endpoint"))
         assertNotEquals(host.events, host.follow)
-        assertNull(host.link.receive(item(host.events, ready)))
-        assertNull(host.link.receive(item("other", snapshot(40))))
+        assertTrue(host.link.receive(item(host.events, ready)).isEmpty())
+        assertTrue(host.link.receive(item("other", snapshot(40))).isEmpty())
         assertSame(Action.Publish, host.send(snapshot(2)))
         assertNull(host.send(event(2)))
         assertSame(Action.Publish, host.send(event(3)))
         val stop = host.send(event(5)) as Action.Stop
         assertEquals(Reason.RESYNC, stop.reason)
-        assertEquals(listOf(host.follow, host.events), stop.cancels.map { it.getString("streamId") })
+        assertEquals(listOf(host.follow), stop.cancels.map { it.getString("streamId") })
         assertNull(host.send(event(4)))
         assertEquals(3, watch.transcript.cursor)
     }
@@ -68,12 +68,12 @@ class SessionWatchTest {
         assertEquals(6, request.getInt("beforeSeq"))
         assertEquals(6, request.getInt("throughSeq"))
         assertNull(host.send(event(7)))
-        val second = host.link.page(first.rpcId, page(first.rpcId, 4, 5, more = true)) as Action.Page
+        val second = host.link.page(first.rpcId, page(first.rpcId, 4, 5, more = true))!!.action as Action.Page
         assertNotEquals(first.rpcId, second.rpcId)
         assertNull(host.link.page(first.rpcId, null))
         assertNull(host.send(event(8)))
         assertEquals(1, watch.transcript.cursor)
-        assertSame(Action.Publish, host.link.page(second.rpcId, page(second.rpcId, 2, 3)))
+        assertSame(Action.Publish, host.link.page(second.rpcId, page(second.rpcId, 2, 3))!!.action)
         assertEquals((1..8).toList(), watch.transcript.events.map { it.seq })
         assertEquals(8, watch.transcript.cursor)
     }
@@ -81,10 +81,10 @@ class SessionWatchTest {
     @Test fun cancellationDropsBufferedFramesAndLateHistory() {
         val (host, read) = gap()
         assertNull(host.send(event(7)))
-        val stop = host.link.cancel()!!
+        val stop = host.link.cancel(watch)!!
         assertEquals(Reason.CANCELLED, stop.reason)
         assertEquals(read.rpcId, stop.cancelRpcId)
-        assertNull(host.link.cancel())
+        assertNull(host.link.cancel(watch))
         val replacement = Host()
         assertSame(Action.Publish, replacement.send(snapshot(2)))
         assertNull(host.link.page(read.rpcId, page(read.rpcId, 2, 3, 4, 5)))
@@ -95,6 +95,7 @@ class SessionWatchTest {
         val child = SessionWatch("sub", SessionWatch.Parent("main", SessionWatch.Mode.ONE_SHOT))
         val initial = Host(child)
         assertSame(Action.Publish, initial.send(snapshot(1)))
+        initial.link.close()
         val next = Host(child)
         assertNull(initial.send(event(2)))
         val page = next.send(snapshot(4)) as Action.Page
@@ -111,25 +112,91 @@ class SessionWatchTest {
     @Test fun losingTheEventsStreamRetiresPendingReadsEvenWhenThePeerIdIsReused() {
         val (host, read) = gap()
         val end = JSONObject().put("streamId", host.events).put("type", "end")
-        val stop = host.link.receive(end) as Action.Stop
+        val stop = host.link.receive(end).first().action as Action.Stop
         assertEquals(Reason.ENDED, stop.reason)
         assertEquals(read.rpcId, stop.cancelRpcId)
         val next = Host()
         assertNull(host.link.page(read.rpcId, page(read.rpcId, 2, 3, 4, 5)))
-        assertNull(next.link.receive(item(host.follow, snapshot(8))))
+        assertTrue(next.link.receive(item(host.follow, snapshot(8))).isEmpty())
         assertSame(Action.Publish, next.send(snapshot(2)))
         assertEquals(2, watch.transcript.cursor)
     }
 
     @Test fun invalidHandshakeAndFailedPageCannotPublish() {
-        val link = watch.connect()
-        val first = link.receive(item(link.opening.getString("streamId"), event(1))) as Action.Stop
+        val link = SessionMux()
+        val first = link.receive(item(link.opening.getString("streamId"), event(1))).single().action as Action.Stop
         assertEquals(Reason.PROTOCOL, first.reason)
         assertEquals(1, first.cancels.size)
         val (host, read) = gap()
-        val refusal = host.link.page(read.rpcId, page("wrong", 2, 3, 4, 5)) as Action.Stop
+        val refusal = host.link.page(read.rpcId, page("wrong", 2, 3, 4, 5))!!.action as Action.Stop
         assertEquals(Reason.ERROR, refusal.reason)
         assertEquals(1, watch.transcript.cursor)
+    }
+
+    @Test fun oneHandshakeServesIndependentSubscriptionsAndCancelsOnlyTheirOwnStreams() {
+        val one = SessionWatch("one")
+        val two = SessionWatch("two")
+        val mux = SessionMux()
+        val events = mux.opening.getString("streamId")
+        assertNull(mux.subscribe(one))
+        assertNull(mux.subscribe(two))
+        val opened = mux.receive(item(events, ready))
+        assertEquals(2, opened.size)
+        val streams = opened.associate { it.watch to (it.action as Action.Send).frame.getString("streamId") }
+        val a = streams.getValue(one)
+        val b = streams.getValue(two)
+        assertNotEquals(a, b)
+        assertNull(mux.subscribe(one))
+        assertSame(one, mux.receive(item(a, snapshot(1))).single().watch)
+        assertSame(two, mux.receive(item(b, snapshot(8))).single().watch)
+        assertEquals(a, mux.cancel(one)!!.cancels.single().getString("streamId"))
+        assertTrue(mux.receive(item(a, event(2))).isEmpty())
+        assertSame(two, mux.receive(item(b, event(9))).single().watch)
+        assertEquals(1, one.transcript.cursor)
+        assertEquals(9, two.transcript.cursor)
+        val fresh = mux.subscribe(one)!!.frame.getString("streamId")
+        assertNotEquals(a, fresh)
+        val read = mux.receive(item(fresh, snapshot(7))).single().action as Action.Page
+        assertSame(two, mux.receive(item(b, event(10))).single().watch)
+        assertEquals(read.rpcId, mux.cancel(one)!!.cancelRpcId)
+        assertNull(mux.page(read.rpcId, page(read.rpcId, 2, 3, 4, 5, 6)))
+        assertEquals(10, two.transcript.cursor)
+        val stopped = mux.close(Reason.CANCELLED)
+        assertEquals(listOf(two, null), stopped.map { it.watch })
+        assertEquals(listOf(b, events), stopped.map { (it.action as Action.Stop).cancels.single().getString("streamId") })
+        assertTrue(mux.closed)
+        assertTrue(mux.close().isEmpty())
+    }
+
+    @Test fun cancellingBeforeReadyNeverOpensTheAbandonedWatch() {
+        val mux = SessionMux()
+        mux.subscribe(watch)
+        assertTrue(mux.cancel(watch)!!.cancels.isEmpty())
+        assertTrue(mux.receive(item(mux.opening.getString("streamId"), ready)).isEmpty())
+        assertNotNull(mux.subscribe(watch))
+    }
+
+    @Test fun lossReturnsThePageCancellationBeforeAnotherConnectionCanOwnTheWatch() {
+        val (host, read) = gap()
+        val next = SessionMux()
+        assertThrows(IllegalStateException::class.java) { next.subscribe(watch) }
+        val stopped = host.link.close().first().action as Action.Stop
+        assertEquals(read.rpcId, stopped.cancelRpcId)
+        assertTrue(stopped.cancels.isEmpty())
+        assertNull(next.subscribe(watch))
+        assertNull(host.link.page(read.rpcId, page(read.rpcId, 2, 3, 4, 5)))
+        assertEquals(1, watch.transcript.cursor)
+    }
+
+    @Test fun gapDuringDrainPublishesTheValidPrefixAndDiscardsTheRest() {
+        val (host, read) = gap()
+        for (seq in listOf(7, 9, 8)) assertNull(host.send(event(seq)))
+        val stop = host.link.page(read.rpcId, page(read.rpcId, 2, 3, 4, 5))!!.action as Action.Stop
+        assertEquals(Reason.RESYNC, stop.reason)
+        assertTrue(stop.publish)
+        assertEquals((1..7).toList(), watch.transcript.events.map { it.seq })
+        assertNull(host.send(event(8)))
+        assertNotNull(host.link.subscribe(watch))
     }
 
     @Test fun stalledHistoryCannotAccumulateUnboundedFrames() {
