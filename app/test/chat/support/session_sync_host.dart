@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
+import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,6 +16,16 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../../../packages/dsh_client/test/support/fake_dsh.dart';
 
 class RealSyncHttp extends HttpOverrides {}
+
+/// Keep the real HTTP carrier for release discovery, but make the host
+/// explicitly non-local so native-session builds still exercise Dart follows.
+class _DartSyncHost extends ActiveHostController {
+  @override
+  HostRef build() => const HostRef.computer('dart-sync-test');
+
+  @override
+  Future<void> get ready async {}
+}
 
 const _muxOptions = MuxOptions(readyTimeout: Duration(seconds: 2), retryCaps: [Duration(milliseconds: 20)]);
 
@@ -107,10 +118,7 @@ class SyncHarness {
       final connection = DshConnection(host.baseUri);
       await connection.login(FakeDsh.token);
       final carrier = DshHttpCarrier(connection);
-      // These admission/recovery cases exercise the Dart follow path. Keep the
-      // real loopback HTTP/WS carrier, but hide its concrete type so a global
-      // native-session test build cannot switch this harness to native transport.
-      final transport = hold == null ? DartSyncCarrier(carrier) : HeldReplyCarrier(carrier, hold);
+      final transport = hold == null ? carrier : HeldReplyCarrier(carrier, hold);
       final client = observe == null
           ? DshClient.withCarrier(transport, muxOptions: _muxOptions)
           : ObservedSyncClient(transport, observe);
@@ -163,6 +171,7 @@ class SyncHarness {
       h.container = ProviderContainer(
         overrides: [
           ...overrides,
+          activeHostProvider.overrideWith(_DartSyncHost.new),
           activeConnectionProvider.overrideWithValue(
             AsyncData(HostConnection(client: client, label: 'G54 loopback', isLocal: true)),
           ),
@@ -314,30 +323,6 @@ class HeldReplyCarrier extends DshCarrier {
     hold.finish();
     await inner.close();
   }
-}
-
-/// Delegates every operation to the real loopback carrier without opting the
-/// chat controller into the native HTTP-carrier path.
-class DartSyncCarrier extends DshCarrier {
-  DartSyncCarrier(this.inner);
-
-  final DshCarrier inner;
-
-  @override
-  String get kind => inner.kind;
-
-  @override
-  DshTracer? get tracer => inner.tracer;
-
-  @override
-  Future<RpcResult> call(String endpoint, Map<String, Object?> args, {Duration? timeout}) =>
-      inner.call(endpoint, args, timeout: timeout);
-
-  @override
-  Future<DshMuxLink> openLink(MuxOptions options) => inner.openLink(options);
-
-  @override
-  Future<void> close() => inner.close();
 }
 
 // A passive tap only: all watch frames still come from the real implementation.
