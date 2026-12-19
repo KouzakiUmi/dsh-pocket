@@ -1,0 +1,809 @@
+import 'dart:async';
+
+import 'package:dsh_app/state/native_session_bridge.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const _channel = MethodChannel('dsh/native/session');
+
+class _BridgeChannel {
+  final calls = <MethodCall>[];
+  var lifetime = 0;
+  var generation = 0;
+  var registration = 0;
+  var detached = false;
+  Object? openResult;
+  Map<String, Object?>? rowsResult;
+  Map<String, Object?>? syncResult;
+  Completer<void>? rowsGate;
+  Completer<void>? syncGate;
+
+  void install() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(_channel, (call) async {
+      calls.add(call);
+      if (call.method == 'attach') {
+        lifetime++;
+        generation = 0;
+        detached = false;
+        return {'lifetime': lifetime, 'generation': generation};
+      }
+      final args = call.arguments as Map?;
+      // Rows may be held in flight; native checks the lifetime when it answers.
+      if (call.method == 'rows') await rowsGate?.future;
+      if (call.method == 'sync') await syncGate?.future;
+      if (args?['lifetime'] != lifetime || detached) {
+        throw PlatformException(code: 'stale_lifetime', message: 'stale');
+      }
+      switch (call.method) {
+        case 'open':
+          generation++;
+          registration++;
+          return openResult ?? {'generation': generation, 'registration': registration};
+        case 'close':
+          return args!['registration'] == registration;
+        case 'detach':
+          detached = true;
+          return null;
+        case 'stats':
+          return {
+            'lifetime': lifetime,
+            'generation': generation,
+            'foreground': true,
+            'sessions': <String>[],
+            'subscriptions': 0,
+            'connections': 0,
+            'pages': 0,
+            'pagesCanceled': 0,
+            'publishes': 0,
+            'staleDrops': 0,
+            'authPauses': 0,
+          };
+        case 'rows':
+          return rowsResult;
+        case 'sync':
+          return syncResult;
+      }
+      return null;
+    });
+  }
+
+  Future<void> event(String method, Map<String, Object?> args) async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    await messenger.handlePlatformMessage(
+      _channel.name,
+      _channel.codec.encodeMethodCall(MethodCall(method, args)),
+      (_) {},
+    );
+    await Future<void>.delayed(Duration.zero);
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(_channel, null);
+  });
+
+  test('native session bridge follows the compile-time switch', () {
+    expect(NativeSessionBridge.enabled, const bool.fromEnvironment('DSH_NATIVE_SESSION'));
+  });
+
+  test('forwards every method with the probe-compatible arguments', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    final attached = await bridge.attach();
+    expect((attached.lifetime, attached.generation), (1, 0));
+    expect(bridge.lifetime, 1);
+    final opened = await bridge.open(
+      binding: 4,
+      host: 'http://127.0.0.1:9',
+      hostHeader: '127.0.0.1:22',
+      cookie: 'auth=1',
+      session: 'a',
+      quiet: true,
+    );
+    expect((opened.generation, opened.registration), (1, 1));
+    expect(await bridge.close('a', 1), isTrue);
+    await bridge.background();
+    await bridge.foreground();
+    await bridge.resume('auth=2');
+    final stats = await bridge.stats();
+    channel.rowsResult = {
+      'generation': 1,
+      'session': 'a',
+      'cursor': 7,
+      'revision': 3,
+      'ready': true,
+      'durableLength': 4,
+      'totalLength': 4,
+      'windowStart': 4,
+      'truncated': true,
+      'items': <Object?>[],
+    };
+    final rows = await bridge.rows('a');
+    channel.syncResult = {
+      'generation': 1,
+      'registration': 1,
+      'baseline': true,
+      'cursor': 7,
+      'events': <Object?>[],
+      'snapshot': {'type': 'snapshot', 'cursor': 7, 'isResync': true, 'records': <Object?>[]},
+      'draft': {'durableCursor': 7, 'items': <Object?>[], 'truncated': false},
+    };
+    final sync = await bridge.sync('a', 1, sinceSeq: 6, baseline: true);
+    expect((sync.baseline, sync.cursor, sync.draft.durableCursor), (true, 7, 7));
+    expect(() => sync.snapshot!.clear(), throwsA(isA<UnsupportedError>()));
+    await bridge.dispose();
+
+    expect(channel.calls.map((call) => call.method), [
+      'attach',
+      'open',
+      'close',
+      'background',
+      'foreground',
+      'resume',
+      'stats',
+      'rows',
+      'sync',
+      'detach',
+    ]);
+    expect(channel.calls[0].arguments, isNull);
+    expect(channel.calls[1].arguments, {
+      'lifetime': 1,
+      'binding': 4,
+      'host': 'http://127.0.0.1:9',
+      'hostHeader': '127.0.0.1:22',
+      'cookie': 'auth=1',
+      'session': 'a',
+      'quiet': true,
+    });
+    expect(channel.calls[2].arguments, {'lifetime': 1, 'session': 'a', 'registration': 1});
+    expect(channel.calls[3].arguments, {'lifetime': 1});
+    expect(channel.calls[4].arguments, {'lifetime': 1});
+    expect(channel.calls[5].arguments, {'lifetime': 1, 'cookie': 'auth=2'});
+    expect(channel.calls[6].arguments, {'lifetime': 1});
+    expect(channel.calls[7].arguments, {'lifetime': 1, 'session': 'a'});
+    expect(channel.calls[8].arguments, {
+      'lifetime': 1,
+      'session': 'a',
+      'registration': 1,
+      'sinceSeq': 6,
+      'baseline': true,
+    });
+    expect(channel.calls[9].arguments, {'lifetime': 1});
+    expect(stats['generation'], 1);
+    expect(rows.generation, 1);
+    expect(rows.session, 'a');
+    expect(rows.cursor, 7);
+    expect(rows.revision, 3);
+    expect(rows.ready, isTrue);
+    expect(rows.durableLength, 4);
+    expect(rows.totalLength, 4);
+    expect(rows.windowStart, 4);
+    expect(rows.windowDurableLength, 0);
+    expect(rows.truncated, isTrue);
+    expect(rows.items, isEmpty);
+    expect(channel.detached, isTrue);
+    expect(bridge.lifetime, isNull);
+  });
+
+  test('maps every native row type without importing the client transcript', () async {
+    final channel = _BridgeChannel()
+      ..install()
+      ..rowsResult = {
+        'generation': 1,
+        'session': 'a',
+        'cursor': 9,
+        'revision': 2,
+        'ready': true,
+        'durableLength': 4,
+        'totalLength': 4,
+        'windowStart': 0,
+        'truncated': false,
+        'items': [
+          {
+            'type': 'user',
+            'key': 'u1',
+            'seq': 1,
+            'time': 1234,
+            'text': 'hello',
+            'sourceKind': 'user',
+            'textTruncated': true,
+          },
+          {
+            'type': 'assistant',
+            'key': 'm1.1',
+            'id': 'draft',
+            'seq': null,
+            'text': 'answer',
+            'reasoning': 'think',
+            'streaming': true,
+            'interrupted': false,
+            'isFinalAnswer': true,
+            'model': 'model-a',
+            'reasoningTruncated': true,
+          },
+          {
+            'type': 'tool',
+            'key': 'tool-call:3:call',
+            'callId': 'call',
+            'name': 'read',
+            'arguments': '{}',
+            'status': 'SUCCEEDED',
+            'resultText': 'result',
+            'seq': 3,
+            'argumentsTruncated': true,
+            'resultTruncated': true,
+          },
+          {'type': 'notice', 'key': 'n4', 'seq': 4, 'kind': 'aborted', 'text': 'Stopped', 'textTruncated': true},
+        ],
+      };
+    final bridge = NativeSessionBridge();
+    await bridge.attach();
+    await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    final rows = await bridge.rows('a');
+    expect(channel.calls.last.method, 'rows');
+    expect(channel.calls.last.arguments, {'lifetime': 1, 'session': 'a'});
+    expect(rows.items, hasLength(4));
+    expect(rows.ready, isTrue);
+    expect(rows.totalLength, 4);
+    expect(rows.windowStart, 0);
+    expect(rows.windowDurableLength, 4);
+
+    final user = rows.items[0] as NativeSessionUserRow;
+    expect(user.key, 'u1');
+    expect(user.seq, 1);
+    expect(user.time, DateTime.fromMillisecondsSinceEpoch(1234));
+    expect(user.text, 'hello');
+    expect(user.sourceKind, 'user');
+    expect(user.textTruncated, isTrue);
+    final assistant = rows.items[1] as NativeSessionAssistantRow;
+    expect(assistant.key, 'm1.1');
+    expect(assistant.id, 'draft');
+    expect(assistant.seq, isNull);
+    expect(assistant.text, 'answer');
+    expect(assistant.reasoning, 'think');
+    expect(assistant.streaming, isTrue);
+    expect(assistant.interrupted, isFalse);
+    expect(assistant.isFinalAnswer, isTrue);
+    expect(assistant.model, 'model-a');
+    expect(assistant.reasoningTruncated, isTrue);
+    final tool = rows.items[2] as NativeSessionToolRow;
+    expect(tool.key, 'tool-call:3:call');
+    expect(tool.callId, 'call');
+    expect(tool.name, 'read');
+    expect(tool.arguments, '{}');
+    expect(tool.status, 'SUCCEEDED');
+    expect(tool.resultText, 'result');
+    expect(tool.seq, 3);
+    expect(tool.argumentsTruncated, isTrue);
+    expect(tool.resultTruncated, isTrue);
+    final notice = rows.items[3] as NativeSessionNoticeRow;
+    expect(notice.key, 'n4');
+    expect(notice.seq, 4);
+    expect(notice.kind, 'aborted');
+    expect(notice.text, 'Stopped');
+    expect(notice.textTruncated, isTrue);
+    expect(() => rows.items.clear(), throwsUnsupportedError);
+    await bridge.dispose();
+  });
+
+  test('rejects stale rows generations and wrong session ownership', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    await bridge.attach();
+    await bridge.open(binding: 1, host: 'https://one.example', session: 'a');
+    channel.rowsResult = {
+      'generation': 0,
+      'session': 'a',
+      'cursor': 1,
+      'revision': 0,
+      'ready': false,
+      'durableLength': 0,
+      'totalLength': 0,
+      'windowStart': 0,
+      'truncated': false,
+      'items': <Object?>[],
+    };
+    await expectLater(bridge.rows('a'), throwsStateError);
+    channel.rowsResult = Map<String, Object?>.from(channel.rowsResult!)..['generation'] = 1;
+    await expectLater(bridge.rows('b'), throwsStateError);
+    final notReady = await bridge.rows('a');
+    expect(notReady.ready, isFalse);
+    await bridge.open(binding: 2, host: 'https://two.example', session: 'a');
+    channel.rowsResult = Map<String, Object?>.from(channel.rowsResult!)..['generation'] = 1;
+    await expectLater(bridge.rows('a'), throwsStateError);
+    await bridge.dispose();
+  });
+
+  test('omits an absent cookie', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    await bridge.attach();
+    await bridge.open(binding: 3, host: 'https://example.com', session: 'a');
+    await bridge.dispose();
+    expect(channel.calls[1].arguments, {'lifetime': 1, 'binding': 3, 'host': 'https://example.com', 'session': 'a'});
+  });
+
+  test('ignores stale generations and malformed events', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    final publishedEvents = <Object?>[];
+    final authEvents = <Object?>[];
+    final stoppedEvents = <Object?>[];
+    final subscriptions = [
+      bridge.published.listen(publishedEvents.add),
+      bridge.authRequired.listen(authEvents.add),
+      bridge.stopped.listen(stoppedEvents.add),
+    ];
+    await bridge.attach();
+    await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    await channel.event('published', {
+      'lifetime': 1,
+      'generation': 0,
+      'session': 'old',
+      'cursor': 1,
+      'registration': 1,
+    });
+    await channel.event('authRequired', {'lifetime': 1, 'generation': 0});
+    await channel.event('stopped', {
+      'lifetime': 1,
+      'generation': 0,
+      'session': 'old',
+      'reason': 'closed',
+      'registration': 1,
+    });
+    await channel.event('published', {'lifetime': 1, 'generation': 1});
+    expect(publishedEvents, isEmpty);
+    expect(authEvents, isEmpty);
+    expect(stoppedEvents, isEmpty);
+
+    await channel.event('published', {'lifetime': 1, 'generation': 1, 'session': 'a', 'cursor': 7, 'registration': 1});
+    await channel.event('published', {
+      'lifetime': 1,
+      'generation': 1.9,
+      'session': 'a',
+      'cursor': 8,
+      'registration': 1,
+    });
+    await channel.event('published', {
+      'lifetime': 1,
+      'generation': double.nan,
+      'session': 'a',
+      'cursor': 9,
+      'registration': 1,
+    });
+    await channel.event('published', {'lifetime': 1, 'generation': 1, 'session': '', 'cursor': 10, 'registration': 1});
+    await channel.event('published', {'lifetime': 1, 'generation': 1, 'session': 'a', 'cursor': 11});
+    await channel.event('authRequired', {'lifetime': 1, 'generation': 1});
+    await channel.event('stopped', {
+      'lifetime': 1,
+      'generation': 1,
+      'session': 'a',
+      'reason': 'rejected',
+      'registration': 1,
+      'code': 'session/not-found',
+    });
+    await channel.event('stopped', {
+      'lifetime': 1,
+      'generation': 1,
+      'session': 'a',
+      'reason': 'rejected',
+      'registration': 1,
+      'code': 7,
+    });
+    await channel.event('stopped', {'lifetime': 1, 'generation': 1, 'session': 'a', 'reason': '', 'registration': 1});
+    await channel.event('stopped', {'lifetime': 1, 'generation': 1, 'session': 'a', 'reason': 'rejected'});
+    expect(publishedEvents.single, isA<NativeSessionPublished>());
+    expect((publishedEvents.single as NativeSessionPublished).session, 'a');
+    expect((publishedEvents.single as NativeSessionPublished).cursor, 7);
+    expect((publishedEvents.single as NativeSessionPublished).registration, 1);
+    expect(authEvents, [1]);
+    expect(stoppedEvents.single, isA<NativeSessionStopped>());
+    expect((stoppedEvents.single as NativeSessionStopped).session, 'a');
+    expect((stoppedEvents.single as NativeSessionStopped).reason, 'rejected');
+    expect((stoppedEvents.single as NativeSessionStopped).registration, 1);
+    expect((stoppedEvents.single as NativeSessionStopped).code, 'session/not-found');
+    for (final subscription in subscriptions) {
+      await subscription.cancel();
+    }
+    await bridge.dispose();
+  });
+
+  test('advances the generation gate on host reopen and stats', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    final events = <Object?>[];
+    final subscription = bridge.published.listen(events.add);
+    Future<void> publish(int generation, int cursor) => channel.event('published', {
+      'lifetime': 1,
+      'generation': generation,
+      'session': 'a',
+      'cursor': cursor,
+      'registration': 1,
+    });
+    await bridge.attach();
+    await bridge.open(binding: 1, host: 'https://one.example', session: 'a');
+    await publish(1, 1);
+    await bridge.open(binding: 2, host: 'https://two.example', session: 'a');
+    await publish(1, 2);
+    await publish(2, 3);
+    channel.generation = 9;
+    await bridge.stats();
+    await publish(2, 4);
+    await publish(9, 5);
+    expect(events.map((event) => (event as NativeSessionPublished).cursor), [1, 3, 5]);
+    await subscription.cancel();
+    await bridge.dispose();
+  });
+
+  test('dispose removes the handler and is idempotent', () async {
+    _BridgeChannel().install();
+    final bridge = NativeSessionBridge();
+    await bridge.dispose();
+    await bridge.dispose();
+    expect(() => bridge.stats(), throwsStateError);
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    await messenger.handlePlatformMessage(
+      _channel.name,
+      _channel.codec.encodeMethodCall(
+        const MethodCall('published', {'lifetime': 1, 'generation': 1, 'session': 'a', 'cursor': 1, 'registration': 1}),
+      ),
+      (_) {},
+    );
+  });
+
+  test('rejects non-integer generations and empty rows sessions', () async {
+    final channel = _BridgeChannel()
+      ..install()
+      ..openResult = {'generation': 1.9, 'registration': 1};
+    final bridge = NativeSessionBridge();
+    await bridge.attach();
+    await expectLater(bridge.open(binding: 1, host: 'https://example.com', session: 'a'), throwsFormatException);
+    channel.openResult = {'generation': 1};
+    await expectLater(bridge.open(binding: 1, host: 'https://example.com', session: 'a'), throwsFormatException);
+    channel.openResult = null;
+    expect((await bridge.open(binding: 1, host: 'https://example.com', session: 'a')).generation, 3);
+    await expectLater(bridge.rows(''), throwsArgumentError);
+    await bridge.dispose();
+  });
+
+  test('drops events from other lifetimes and before attach', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    final events = <NativeSessionPublished>[];
+    final auth = <int>[];
+    final subscriptions = [bridge.published.listen(events.add), bridge.authRequired.listen(auth.add)];
+    Future<void> publish(Object? lifetime, int cursor) => channel.event('published', {
+      'lifetime': ?lifetime,
+      'generation': 1,
+      'session': 'a',
+      'cursor': cursor,
+      'registration': 1,
+    });
+    await publish(0, 1);
+    await expectLater(bridge.stats(), throwsStateError);
+    await bridge.attach();
+    await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    await publish(null, 2);
+    await publish(1.0, 3);
+    await publish(2, 4);
+    await channel.event('authRequired', {'lifetime': 0, 'generation': 1});
+    await publish(1, 5);
+
+    // A second attach (for example after an isolate restart) retires lifetime 1.
+    final next = await bridge.attach();
+    expect((next.lifetime, next.generation), (2, 0));
+    await publish(1, 6);
+    await channel.event('authRequired', {'lifetime': 1, 'generation': 1});
+    await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    await publish(2, 7);
+    await bridge.detach();
+    expect(bridge.lifetime, isNull);
+    await publish(2, 8);
+    expect(events.map((event) => event.cursor), [5, 7]);
+    expect(auth, isEmpty);
+    await expectLater(bridge.open(binding: 1, host: 'https://example.com', session: 'a'), throwsStateError);
+    expect((await bridge.attach()).lifetime, 3);
+    for (final subscription in subscriptions) {
+      await subscription.cancel();
+    }
+    await bridge.dispose();
+  });
+
+  test('stale_lifetime retires only the lifetime the call named', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    final events = <NativeSessionPublished>[];
+    final subscription = bridge.published.listen(events.add);
+    await bridge.attach();
+    await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    // Another bridge instance attaches natively behind this one's back.
+    channel.lifetime = 2;
+    await expectLater(
+      bridge.close('a', 1),
+      throwsA(isA<NativeSessionStaleLifetime>().having((error) => error.lifetime, 'lifetime', 1)),
+    );
+    expect(bridge.lifetime, isNull);
+    await channel.event('published', {'lifetime': 1, 'generation': 1, 'session': 'a', 'cursor': 1, 'registration': 1});
+    await channel.event('published', {'lifetime': 2, 'generation': 1, 'session': 'a', 'cursor': 2, 'registration': 1});
+    expect(events, isEmpty);
+    await expectLater(bridge.stats(), throwsStateError);
+    // detach of an already replaced lifetime is a no-op, not an error.
+    await bridge.detach();
+    expect(channel.calls.where((call) => call.method == 'detach'), isEmpty);
+
+    // A stale reply that lands after a newer attach must not clear the new lifetime.
+    expect((await bridge.attach()).lifetime, 3);
+    channel.rowsGate = Completer<void>();
+    final staleRows = bridge.rows('a');
+    await Future<void>.delayed(Duration.zero);
+    final newer = await bridge.attach();
+    channel.rowsGate!.complete();
+    await expectLater(
+      staleRows,
+      throwsA(isA<NativeSessionStaleLifetime>().having((error) => error.lifetime, 'lifetime', 3)),
+    );
+    expect(bridge.lifetime, newer.lifetime);
+    expect(newer.lifetime, 4);
+    channel.rowsGate = null;
+    await subscription.cancel();
+    await bridge.dispose();
+  });
+
+  test('rows reply from a replaced lifetime is rejected', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    await bridge.attach();
+    await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    channel.rowsResult = {
+      'generation': 0,
+      'session': 'a',
+      'cursor': 1,
+      'revision': 0,
+      'ready': true,
+      'durableLength': 0,
+      'totalLength': 0,
+      'windowStart': 0,
+      'truncated': false,
+      'items': <Object?>[],
+    };
+    channel.rowsGate = Completer<void>();
+    final pending = bridge.rows('a');
+    await Future<void>.delayed(Duration.zero);
+    // The bridge re-attaches while the read is in flight; even if native
+    // answered it (the plugin fails it as stale_lifetime), Dart rejects it.
+    final mock = channel.lifetime;
+    await bridge.attach();
+    channel.lifetime = mock;
+    channel.rowsGate!.complete();
+    await expectLater(pending, throwsStateError);
+    channel.rowsGate = null;
+    await bridge.dispose();
+  });
+
+  test('close reports whether the registration still held the session', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    await bridge.attach();
+    final older = await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    final newer = await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    expect(newer.registration, greaterThan(older.registration));
+    expect(await bridge.close('a', older.registration), isFalse);
+    expect(await bridge.close('a', newer.registration), isTrue);
+    expect(channel.calls.last.arguments, {'lifetime': 1, 'session': 'a', 'registration': newer.registration});
+    await bridge.dispose();
+  });
+
+  test('bindings change for a new client even on the same host', () {
+    final bindings = NativeSessionBindings();
+    final client = Object();
+    final restarted = Object();
+    final first = bindings.of('local', client);
+    expect(bindings.of('local', client), first);
+    final second = bindings.of('local', restarted);
+    expect(second, greaterThan(first));
+    final third = bindings.of('ssh', restarted);
+    expect(third, greaterThan(second));
+    expect(bindings.of('local', client), greaterThan(third));
+  });
+
+  test('dispose detaches the attached lifetime', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    await bridge.attach();
+    await bridge.dispose();
+    expect(channel.calls.map((call) => call.method), ['attach', 'detach']);
+    expect(channel.calls.last.arguments, {'lifetime': 1});
+    expect(channel.detached, isTrue);
+    await expectLater(bridge.attach(), throwsStateError);
+  });
+
+  test('dispose closes other streams while a published subscriber is paused', () async {
+    _BridgeChannel().install();
+    final bridge = NativeSessionBridge();
+    final paused = bridge.published.listen((_) {});
+    paused.pause();
+    var stoppedDone = false;
+    final stopped = bridge.stopped.listen((_) {}, onDone: () => stoppedDone = true);
+    final disposing = bridge.dispose();
+    await Future<void>.delayed(Duration.zero);
+    expect(stoppedDone, isTrue);
+    expect(identical(disposing, bridge.dispose()), isTrue);
+    paused.resume();
+    await disposing;
+    await stopped.cancel();
+  });
+
+  test('parses incremental sync events and the typed draft tail', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    await bridge.attach();
+    await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    channel.syncResult = {
+      'generation': 1,
+      'registration': 1,
+      'baseline': false,
+      'cursor': 8,
+      'events': [
+        {
+          'seq': 7,
+          'time': 1007,
+          'type': 'test/7',
+          'data': {'value': null},
+        },
+        {
+          'seq': 8,
+          'time': 1008,
+          'type': 'test/8',
+          'data': {'value': 'kept'},
+          'sourceEventSeqs': [7],
+        },
+      ],
+      'snapshot': null,
+      'draft': {
+        'durableCursor': 8,
+        'truncated': false,
+        'items': [
+          {
+            'type': 'assistant',
+            'key': 'm2.1',
+            'id': 'draft',
+            'text': 'live',
+            'reasoning': 'think',
+            'streaming': true,
+            'interrupted': false,
+            'isFinalAnswer': false,
+          },
+        ],
+      },
+    };
+    final sync = await bridge.sync('a', 1, sinceSeq: 6);
+    expect((sync.generation, sync.registration, sync.session), (1, 1, 'a'));
+    expect((sync.baseline, sync.cursor, sync.snapshot), (false, 8, null));
+    expect(sync.events.map((event) => event['seq']), [7, 8]);
+    expect(sync.events.last['sourceEventSeqs'], [7]);
+    expect((sync.events.first['data'] as Map)['value'], isNull);
+    expect(sync.draft.durableCursor, 8);
+    expect(sync.draft.truncated, isFalse);
+    final draft = sync.draft.items.single as NativeSessionAssistantRow;
+    expect((draft.text, draft.reasoning, draft.streaming), ('live', 'think', true));
+    expect(() => sync.events.clear(), throwsA(isA<UnsupportedError>()));
+    expect(() => (sync.events.first as Map).clear(), throwsA(isA<UnsupportedError>()));
+    expect(() => sync.draft.items.clear(), throwsA(isA<UnsupportedError>()));
+    await bridge.dispose();
+  });
+
+  test('rejects malformed sync envelopes and cursor sequences', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    await bridge.attach();
+    await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    Map<String, Object?> valid() => {
+      'generation': 1,
+      'registration': 1,
+      'baseline': false,
+      'cursor': 7,
+      'events': [
+        {'seq': 7, 'time': 1007, 'type': 'test/7', 'data': <String, Object?>{}},
+      ],
+      'snapshot': null,
+      'draft': {'durableCursor': 7, 'items': <Object?>[], 'truncated': false},
+    };
+    final malformed = <Map<String, Object?>>[
+      {...(valid()..remove('baseline'))},
+      {...(valid()..remove('events'))},
+      {...(valid()..remove('draft'))},
+      {...valid(), 'baseline': 'false'},
+      {...valid(), 'cursor': 8},
+      {...valid(), 'snapshot': <String, Object?>{}},
+      {
+        ...valid(),
+        'events': [
+          {'seq': 8, 'time': 1008, 'type': 'test/8'},
+        ],
+      },
+      {
+        ...valid(),
+        'events': [
+          {'seq': 7, 'time': 1008},
+        ],
+      },
+      {
+        ...valid(),
+        'draft': {'durableCursor': 6, 'items': <Object?>[], 'truncated': false},
+      },
+      {
+        ...valid(),
+        'draft': {
+          'durableCursor': 7,
+          'items': [
+            {'type': 'unknown', 'key': 'x'},
+          ],
+          'truncated': false,
+        },
+      },
+      {...valid(), 'baseline': true},
+      {
+        ...valid(),
+        'baseline': true,
+        'events': <Object?>[],
+        'snapshot': {'cursor': 7, 'isResync': true},
+      },
+      {
+        ...valid(),
+        'baseline': true,
+        'events': <Object?>[],
+        'snapshot': {'cursor': 7, 'isResync': false, 'records': <Object?>[]},
+      },
+    ];
+    for (final result in malformed) {
+      channel.syncResult = result;
+      await expectLater(bridge.sync('a', 1, sinceSeq: 6), throwsFormatException);
+    }
+    channel.syncResult = {...valid(), 'generation': 2};
+    await expectLater(bridge.sync('a', 1, sinceSeq: 6), throwsStateError);
+    channel.syncResult = {...valid(), 'registration': 2};
+    await expectLater(bridge.sync('a', 1, sinceSeq: 6), throwsStateError);
+    await bridge.dispose();
+  });
+
+  test('sync reply from a replaced lifetime cannot retire the newer one', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    await bridge.attach();
+    channel.syncResult = {
+      'generation': 0,
+      'registration': 1,
+      'baseline': false,
+      'cursor': -1,
+      'events': <Object?>[],
+      'snapshot': null,
+      'draft': {'durableCursor': -1, 'items': <Object?>[], 'truncated': false},
+    };
+    channel.syncGate = Completer<void>();
+    final pending = bridge.sync('a', 1, sinceSeq: -1);
+    await Future<void>.delayed(Duration.zero);
+    final newer = await bridge.attach();
+    channel.syncGate!.complete();
+    await expectLater(
+      pending,
+      throwsA(isA<NativeSessionStaleLifetime>().having((error) => error.lifetime, 'lifetime', 1)),
+    );
+    expect(bridge.lifetime, newer.lifetime);
+    channel.syncGate = null;
+    await bridge.dispose();
+  });
+
+  test('rejects invalid sync arguments before invoking native', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    await bridge.attach();
+    await expectLater(bridge.sync('', 1, sinceSeq: -1), throwsArgumentError);
+    await expectLater(bridge.sync('a', 0, sinceSeq: -1), throwsArgumentError);
+    await expectLater(bridge.sync('a', 1, sinceSeq: -2), throwsArgumentError);
+    expect(channel.calls.map((call) => call.method), ['attach']);
+    await bridge.dispose();
+  });
+}

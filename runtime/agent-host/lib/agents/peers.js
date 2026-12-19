@@ -42,7 +42,7 @@ export class Peers {
   #parties = new Map(); // session key -> party
   #asks = new Map(); // id -> ask, until its author has the answer
   #long = new Map(); // id -> the whole of an answer that was cut
-  #settled = new Map(); // id -> who asked, for an ask that had its answer
+  #settled = new Map(); // Retain the outcome as well as the route after delivery.
   #labels = new Map(); // address on another host -> what its agent is called
   #numbered = 0;
   /** A folder of this host for one another host names; undefined for the usual one. */
@@ -349,8 +349,19 @@ export class Peers {
     if (message.length > MAX_TEXT) throw new PeerError(`message is longer than ${MAX_TEXT} characters; put it in a file and name the file`);
     if (replyTo !== undefined) {
       const ask = this.#asks.get(replyTo);
-      const from = ask && !open(ask) ? ask.from : this.#settled.get(replyTo);
-      if (from) throw new PeerError(`${replyTo} has had its answer. To add something, send to "${from}" with expect_reply: false`);
+      const done = ask && !open(ask) ? ask : this.#settled.get(replyTo);
+      if (done) {
+        if (done.to !== party.key) throw new PeerError(`nobody asked you ${replyTo}`);
+        if (done.state !== 'answered' || !this.#parties.has(done.from)) {
+          throw new PeerError(`${replyTo} no longer accepts replies`);
+        }
+        // A later report from the member that answered belongs to this ask. Deliver it
+        // as a reply so the asker wakes instead of having to send a non-waking note.
+        const ctx = done.root ?? done.ctx;
+        this.rooms?.heard({ from: party.key, to: done.from, kind: 'answer', ask: replyTo, text: message, room: ctx?.room });
+        this.#arrive(done.from, { kind: 'reply', ask: { id: replyTo, from: done.from, to: party.key, ctx, root: ctx, answer: message, state: 'answered' } });
+        return `${replyTo} is settled; the follow-up went to ${this.#name(done.from)}.`;
+      }
       if (ask?.to !== party.key) throw new PeerError(`nobody asked you ${replyTo}`);
       this.#settle(ask, 'answered', message);
       return `${replyTo} is answered, back to ${this.#name(ask.from)}.`;
@@ -704,7 +715,7 @@ export class Peers {
 
   #answered(ask) {
     this.#asks.delete(ask.id);
-    this.#settled.set(ask.id, ask.from);
+    this.#settled.set(ask.id, { from: ask.from, to: ask.to, state: ask.state, root: ask.root ?? ask.ctx });
     if (this.#settled.size > SETTLED_KEPT) this.#settled.delete(this.#settled.keys().next().value);
     const who = this.#name(ask.to);
     switch (ask.state) {

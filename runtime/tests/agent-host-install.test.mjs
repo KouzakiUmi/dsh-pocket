@@ -111,11 +111,12 @@ async function fixture(body, options = {}) {
         async open() {throw new Error('installation must not open a session');},
       });
       const diagnostics = [];
+      const specs = [];
       const dataRoot = join(root,'data');
       const diagnosticLog = createDiagnosticLog(dataRoot,{debug:line=>diagnostics.push(line),warn:line=>diagnostics.push(line)});
       const hub = new AgentHub({dataRoot,logger:diagnosticLog,load:async()=>({
         CLAUDE_SDK_VERSION:'0.3.346',claudeBackend:backend('claude'),codexBackend:backend('codex'),
-        ACP_PRESETS:[{key:'pi',label:'Pi',command:'pi-acp'},{key:'agy',label:'Antigravity'}],createAcpBackend:spec=>backend('acp:'+spec.key),
+        ACP_PRESETS:[{key:'pi',label:'Pi',command:'pi-acp'},{key:'agy',label:'Antigravity'}],createAcpBackend:spec=>{specs.push(spec);return backend('acp:'+spec.key);},
         useClaudeSdkModule(){},
       })});
       try {${body}} finally {await hub.dispose();await diagnosticLog.close();}
@@ -124,6 +125,7 @@ async function fixture(body, options = {}) {
       timeout: 20_000,
       env: {
         ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PATH')),
+        PI_ACP_PI_COMMAND: '', DSH_GO_DIRECT_ROOTFS: '', DSH_GO_CHROOT: '',
         PATH: bin, FIXTURE_ROOT: root, FIXTURE_PLATFORM: process.platform, FIXTURE_ARCH: process.arch,
         NATIVE_NETWORK_ERROR: options.nativeNetworkError ? '1' : '', REQUIRE_NATIVE: options.requireNative ? '1' : '',
         SKIP_PACKAGE: options.skipPackage ?? '', SKIP_COMMAND: options.skipCommand ?? '',
@@ -368,4 +370,33 @@ for (const bridge of [false, true]) test(`Pi rechecks both commands on a cached 
   assert.equal(missing.install.version, '1.10.0');
   assert.equal(repaired.ok, true);
   assert.equal(after.installed, true);
+});
+
+for (const bridge of [false, true]) test(`Pi adapter receives the resolved pi executable without overriding an explicit command (${bridge ? 'bridge' : 'host'})`, async () => {
+  const { resolved, custom, expected } = await fixture(`
+    fs.writeFileSync(join(bin, 'pi'), '', {mode:0o755});
+    await hub.list({only:['acp:pi']});
+    const piSpec = specs.find(spec => spec.key === 'pi');
+    const resolved = { ...piSpec.env };
+    process.env.PI_ACP_PI_COMMAND = '/custom/pi';
+    const custom = { ...piSpec.env };
+    console.log(JSON.stringify({resolved,custom,expected:join(bin,'pi')}));
+  `, { bridge });
+  assert.deepEqual(resolved, { PI_ACP_PI_COMMAND: expected });
+  assert.deepEqual(custom, {});
+});
+
+for (const bridge of [false, true]) test(`Pi adapter maps a direct-runtime rootfs path to the chroot guest path (${bridge ? 'bridge' : 'host'})`, { skip: WINDOWS }, async () => {
+  const { resolved, expected } = await fixture(`
+    const direct = join(root, 'rootfs', 'opt', 'dsh-app', 'direct', 'bin');
+    fs.mkdirSync(direct, {recursive:true});
+    fs.writeFileSync(join(direct, 'pi'), '', {mode:0o755});
+    process.env.PATH = direct + ':' + process.env.PATH;
+    process.env.DSH_GO_DIRECT_ROOTFS = join(root, 'rootfs');
+    process.env.DSH_GO_CHROOT = '1';
+    await hub.list({only:['acp:pi']});
+    const resolved = { ...specs.find(spec => spec.key === 'pi').env };
+    console.log(JSON.stringify({resolved,expected:'/opt/dsh-app/direct/bin/pi'}));
+  `, { bridge });
+  assert.deepEqual(resolved, { PI_ACP_PI_COMMAND: expected });
 });

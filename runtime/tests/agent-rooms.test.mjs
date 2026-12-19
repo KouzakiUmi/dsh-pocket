@@ -125,6 +125,16 @@ test('what an agent told the room reaches a member with the next thing that does
   await assert.rejects(s.peers.call(await s.open('c'), 'read', { from: `room/${id}` }), /you are not in/);
 });
 
+test('a returning session keeps room membership before an explicit resume callback', async t => {
+  const s = await stage(undefined, ['a', 'b'], async () => 'PASS');
+  const id = await s.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'membership survives return' });
+  await s.settle();
+  const key = 'a/1';
+  s.peers.gone(key); // transport/session teardown cleared seat.key but kept seat.handle
+  assert.match(await s.peers.call(key, 'read', { from: `room/${id}` }), /membership survives return/);
+  assert.match(await s.peers.call(key, 'work', { room: `room/${id}` }), /You are a "/);
+});
+
 test('those the person has start are woken at once: the first works out the parts, the rest read up', async t => {
   const heard = {};
   const s = await stage(t, ['a', 'b', 'c'], async ({ agent, text }) => { (heard[agent] ??= []).push(text); return 'PASS'; });

@@ -46,6 +46,15 @@ class SessionWireTest {
     }
 
     @Test
+    fun followCanDisableAssistantStream() {
+        val frame = SessionWire.follow("sub-1", sessionAddress(), assistantStream = false)
+        val request = frame.getJSONObject("payload")
+            .getJSONObject("args")
+            .getJSONObject("request")
+        assertFalse(request.getBoolean("assistantStream"))
+    }
+
+    @Test
     fun cancelEncodesStreamId() {
         val frame = SessionWire.cancel("sub-1")
         assertEquals(2, frame.length())

@@ -535,7 +535,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       await tester.tap(find.byKey(const ValueKey('composer-model')));
       await pumpFrames(tester, 4);
-      expect(find.text('选择模型'), findsOneWidget);
+      expect(find.text('V41 Flash'), findsOneWidget);
       await tester.tap(find.text('V41 Flash'));
       await pumpFrames(tester, 2);
       final pending = containerOf(tester).read(pendingModelProvider)!;

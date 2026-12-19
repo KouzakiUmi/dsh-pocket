@@ -74,16 +74,16 @@ void main() {
     expect(find.byType(UserBubble), findsOneWidget);
     expect(find.text('后台任务通知'), findsNothing);
     expect(h.state.pending.single.resendable, isTrue);
-    for (final action in ['改为插话', '撤回']) {
+    for (final action in ['立即发送', '改为插话', '撤回']) {
       expect(find.text(action), findsOneWidget);
     }
-    expect(find.text('立即发送'), findsNothing);
+    await tester.tap(find.text('立即发送'));
     await tester.tap(find.text('改为插话'));
     await tester.tap(find.text('撤回'));
     await h.settle(tester);
     expect(h.sentNow.single.text, backgroundNoticeBody);
     expect(h.withdrawn.single.text, backgroundNoticeBody);
-    expect(h.client.calls, isEmpty, reason: 'Exactly one promotion callback, no implicit queue rewrite');
+    expect(h.client.calls, ['steer:notice-1'], reason: 'Only the explicit steer rewrites the queue');
   });
 
   for (final source in [
@@ -103,10 +103,13 @@ void main() {
       expect(find.text('后台任务消息'), findsNothing);
       expect(find.text('立即发送'), findsNothing);
       expect(find.text('改为插话'), findsOneWidget);
-      expect(find.text('撤回'), findsNothing);
+      expect(find.text('撤回'), findsOneWidget);
       expect(await h.chat.steerQueued(h.state.pending.single), isTrue);
-      expect(await h.chat.withdrawQueued(h.state.pending.single), isFalse);
-      expect(h.client.calls, ['steer:notice-1']);
+      expect(await h.chat.withdrawQueued(h.state.pending.single), isTrue);
+      expect(h.client.calls, ['steer:notice-1', 'remove:notice-1']);
+      h.splice(const [], slot: 'next-turn', removed: 1);
+      await h.settle(tester);
+      expect(h.state.pending, isEmpty);
     });
   }
 }

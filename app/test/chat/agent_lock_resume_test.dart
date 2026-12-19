@@ -175,6 +175,8 @@ void main() {
     });
 
     final cache = AgentTranscriptCache(root: () async => tempDir);
+    // Disposal schedules a final write. Join it before removing the directory.
+    addTearDown(cache.flush);
     final server = _FakeAgentServer();
     server.handlers['attach'] = (req, s) => s.push({
       'id': req['id'],
@@ -342,6 +344,7 @@ void main() {
     ];
 
     final cache = AgentTranscriptCache(root: () async => tempDir);
+    addTearDown(cache.flush);
     cache.write('ssh.pc-lock-sleep', 'claude/s-sleep', cachedEvents);
 
     final server = _FakeAgentServer();

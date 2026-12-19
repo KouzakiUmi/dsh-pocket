@@ -439,6 +439,9 @@ void main() {
     );
     expect(state().error, '审批提交失败');
     const question = UserQuestionRequest(eventId: 'q', sessionId: 's1', questions: []);
+    client.events.add(const UserQuestionRequestedEvent(question));
+    await settle();
+    expect(state().questions, contains(question));
     expect(await chat().answer(question, const []), isFalse);
     expect(state().error, '回答提交失败');
   });

@@ -74,7 +74,10 @@ void main() {
     final directory = await Directory.systemTemp.createTemp('artifact-whitespace-');
     addTearDown(() => directory.delete(recursive: true));
     final ordinary = File('${directory.path}/report.pdf')..writeAsStringSync('ordinary sibling');
-    final spaced = File('${directory.path}/report.pdf ')..writeAsStringSync('requested trailing-space file');
+    // Keep distinct local targets even where Win32 normalizes trailing spaces.
+    // The guest paths below must still differ only by the trailing space.
+    final spaced = File('${directory.path}/${Platform.isWindows ? 'spaced.pdf' : 'report.pdf '}')
+      ..writeAsStringSync('requested trailing-space file');
     const channel = MethodChannel('dsh/files');
     final requests = <String>[];
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;

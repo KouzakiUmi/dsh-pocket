@@ -13,7 +13,11 @@ class SessionFollow(private val sessionId: String) {
     data class HistoryRequest(val from: Int, val before: Long, val through: Int)
 
     val transcript = ChatTranscript()
+    internal val sync = SessionSync()
     var revision: Int? = null
+        private set
+    /** A snapshot has established a baseline, even when it contains no rows. */
+    var ready: Boolean = false
         private set
     private var current: Epoch? = null
 
@@ -25,11 +29,13 @@ class SessionFollow(private val sessionId: String) {
     inner class Epoch internal constructor() {
         private var opened = false
         private var pending: SessionSnapshotEvent? = null
+        private var snapshotFrame: JSONObject? = null
         private val pages = ArrayDeque<List<SessionLogEvent>>()
         var history: HistoryRequest? = null
             private set
 
         fun retire() {
+            sync.retire()
             if (current === this) current = null
             pending = null
             history = null
@@ -66,16 +72,18 @@ class SessionFollow(private val sessionId: String) {
                     if (before > cursor + 1L) {
                         pending = event
                         history = HistoryRequest(cursor + 1, before, event.cursor)
+                        snapshotFrame = frame
                         return Result.HISTORY
                     }
                 }
-                return publish(event)
+                return publish(event, frame)
             }
             when (event) {
                 is SessionSnapshotEvent -> return resync()
                 is SessionLogEvent -> {
                     if (event.seq <= cursor) return Result.DUPLICATE
                     if (event.seq != cursor + 1) return resync()
+                    sync.add(event, frame.opt("event"))
                 }
                 is AssistantStreamEvent -> {
                     if (event.revision.toLong() != (revision ?: 0) + 1L) return resync()
@@ -115,12 +123,15 @@ class SessionFollow(private val sessionId: String) {
             return publish(snapshot.withEvents(events))
         }
 
-        private fun publish(snapshot: SessionSnapshotEvent): Result {
+        private fun publish(snapshot: SessionSnapshotEvent, frame: JSONObject? = null): Result {
             transcript.apply(snapshot)
             revision = snapshot.assistantRevision
+            ready = true
             opened = true
+            sync.snapshot(snapshot, frame ?: snapshotFrame ?: JSONObject())
             pending = null
             history = null
+            snapshotFrame = null
             pages.clear()
             return Result.APPLIED
         }

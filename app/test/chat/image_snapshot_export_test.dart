@@ -49,7 +49,7 @@ void main() {
     final entries = await cache.list(followLinks: false).toList();
     return entries
         .whereType<Directory>()
-        .where((entry) => entry.path.split('/').last.startsWith('image-snapshot-export-'))
+        .where((entry) => entry.path.split(Platform.pathSeparator).last.startsWith('image-snapshot-export-'))
         .toList();
   }
 
@@ -94,7 +94,7 @@ void main() {
     await overwrite('current image');
     final nativeCopies = <File>[];
     native = (method, path) async {
-      expect(path, startsWith('${cache.path}/image-snapshot-export-'));
+      expect(path, startsWith('${cache.path}${Platform.pathSeparator}image-snapshot-export-'));
       expect(path, isNot(startsWith('${support.path}/')));
       expect(File(path).uri.pathSegments.last, 'chart.png');
       // The real Harmony handlers copy before settling their Dart Future.

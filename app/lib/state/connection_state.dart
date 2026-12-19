@@ -37,6 +37,7 @@ class HostConnection {
     this.name,
     this.workingDirectory,
     this.hasDsh = true,
+    this.supportsNativeSession = false,
   });
 
   final DshClient client;
@@ -44,6 +45,10 @@ class HostConnection {
   /// False for a computer that has agents but no DSH: [client] then reaches its agents alone, and
   /// what needs DSH (conversations, files) says so.
   final bool hasDsh;
+
+  /// Only the on-device engine offers a second, native read transport.
+  /// A local clock or a loopback HTTP address alone does not imply one.
+  final bool supportsNativeSession;
 
   /// A fixed label (tests); null builds it from [kind] and [name].
   final String? _label;
@@ -148,7 +153,7 @@ class LocalConnectionController extends AsyncNotifier<HostConnection?> {
     if (apiKey.isNotEmpty) await _pushKey(client, apiKey);
     if (!r.mounted) return null;
     if (readyFailure case final failure?) Error.throwWithStackTrace(failure.$1, failure.$2);
-    final connection = HostConnection(client: client, isLocal: true);
+    final connection = HostConnection(client: client, isLocal: true, supportsNativeSession: true);
     // HTTP is usable now; keep build pending so ready failures retain Riverpod's retry policy.
     state = AsyncData(connection);
     await ready;

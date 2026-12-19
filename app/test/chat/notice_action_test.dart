@@ -133,7 +133,7 @@ void main() {
       final container = ProviderScope.containerOf(tester.element(find.byType(ChatScreen)));
       await tester.tap(find.widgetWithText(TextButton, '换模型'));
       await pumpFrames(tester, 4);
-      expect(find.text('选择模型'), findsOneWidget);
+      expect(find.text('V41 Flash'), findsOneWidget);
       expect(harness.controllers['s1']!.models, isEmpty, reason: 'Opening the picker does not choose a model.');
       expect(harness.controllers['s1']!.sent, isEmpty, reason: 'The oversized request must not be replayed.');
       expect(container.read(chatProvider('s1')).pending, hasLength(pending ? 1 : 0));
@@ -153,7 +153,7 @@ void main() {
     expect(harness.controllers['s1']!.models, isEmpty);
     await tester.tap(find.widgetWithText(TextButton, '换模型'));
     await pumpFrames(tester, 4);
-    expect(find.text('选择模型'), findsOneWidget);
+    expect(find.text('V41 Flash'), findsOneWidget);
     expect(harness.controllers['s1']!.models, isEmpty, reason: 'Opening the picker must not change the selection.');
     expect(harness.controllers['s1']!.sent, isEmpty);
   });
@@ -256,7 +256,7 @@ void main() {
       await tester.tap(find.widgetWithText(TextButton, '换模型'));
       await pumpFrames(tester, 4);
       expect(harness.catalogReads, reads + 1);
-      expect(find.text('选择模型'), findsOneWidget);
+      expect(find.text('V41 Flash'), findsOneWidget);
       await tester.tap(find.text('V41 Flash'));
       await pumpFrames(tester, 2);
       expect(harness.controllers['s1']!.models.single.model, 'deepseek-flash');
@@ -273,8 +273,11 @@ void main() {
         harness.catalogHold = Completer<void>();
         await tester.tap(find.widgetWithText(TextButton, '换模型'));
         await pumpFrames(tester, 4);
-        // Still reading: the last catalog shows, read-only, its heading says so.
-        expect(find.textContaining('选择模型 · '), findsOneWidget);
+        // The previous catalog stays visible but cannot apply a selection during refresh.
+        expect(find.text('V41 Flash'), findsOneWidget);
+        await tester.tap(find.text('V41 Flash'));
+        await pumpFrames(tester, 2);
+        expect(harness.controllers['s1']!.models, isEmpty);
 
         c.read(currentSessionProvider.notifier).select(next);
         harness.catalogHold!.complete();
@@ -295,7 +298,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       await tester.tap(find.byKey(const ValueKey('composer-model')));
       await pumpFrames(tester, 4);
-      expect(find.text('选择模型'), findsOneWidget);
+      expect(find.text('V41 Flash'), findsOneWidget);
 
       c.read(currentSessionProvider.notifier).select('s2');
       await pumpFrames(tester, 2);

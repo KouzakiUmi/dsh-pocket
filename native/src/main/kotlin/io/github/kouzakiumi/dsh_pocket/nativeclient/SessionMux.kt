@@ -42,10 +42,14 @@ class SessionMux {
         val id = jStr(frame, "streamId") ?: return close(Reason.PROTOCOL)
         val watch = streams[id]
         if (id != events && watch == null) return emptyList()
+        var code: String? = null
         val reason = when (jStr(frame, "type")) {
             "item" -> if (jObj(frame, "value") == null) Reason.PROTOCOL else null
             "end" -> Reason.ENDED
-            "error" -> if (id == events) Reason.ERROR else remoteFailure(jObj(frame, "error"))
+            "error" -> if (id == events) Reason.ERROR else remoteFailure(jObj(frame, "error")).let {
+                code = it.code
+                it.reason
+            }
             else -> Reason.PROTOCOL
         }
         if (id == events) {
@@ -58,15 +62,18 @@ class SessionMux {
         }
         if (!ready || watch == null) return emptyList()
         val link = readers.getValue(watch)
-        val action = if (reason != null) link.stop(reason) else link.receive(frame.getJSONObject("value"))
+        val action = if (reason != null) link.stop(reason, code) else link.receive(frame.getJSONObject("value"))
         return listOfNotNull(dispatch(watch, action))
     }
 
-    private fun remoteFailure(error: JSONObject?): Reason {
-        val code = jStr(error, "code") ?: return Reason.ERROR
-        return if (code == "gateway/internal" || jBool(jObj(error, "details"), "retryable") == true) {
+    private data class Failure(val reason: Reason, val code: String?)
+
+    private fun remoteFailure(error: JSONObject?): Failure {
+        val code = jStr(error, "code")?.takeIf { it.isNotBlank() } ?: return Failure(Reason.ERROR, null)
+        val reason = if (code == "gateway/internal" || jBool(jObj(error, "details"), "retryable") == true) {
             Reason.ERROR
         } else Reason.REFUSED
+        return Failure(reason, code)
     }
 
     fun page(id: String, envelope: JSONObject?, httpStatus: Int? = null): Delivery? {
@@ -76,13 +83,15 @@ class SessionMux {
         // A permanent page rejection ends only the requesting subscription.
         val result = jObj(envelope, "result")
         val failure = when {
-            httpStatus != null && httpStatus !in 200..299 ->
-                if (httpStatus >= 500 || httpStatus == 408 || httpStatus == 429) Reason.ERROR else Reason.REFUSED
+            httpStatus != null && httpStatus !in 200..299 -> Failure(
+                if (httpStatus >= 500 || httpStatus == 408 || httpStatus == 429) Reason.ERROR else Reason.REFUSED,
+                null,
+            )
             jStr(envelope, "type") == "server-response" && jStr(envelope, "rpcId") == id &&
                 jBool(result, "ok") == false -> remoteFailure(jObj(result, "error"))
             else -> null
         }
-        return dispatch(watch, link.page(id, envelope, failure))
+        return dispatch(watch, link.page(id, envelope, failure?.reason, failure?.code))
     }
 
     private fun dispatch(watch: SessionWatch, action: Action?): Delivery? {

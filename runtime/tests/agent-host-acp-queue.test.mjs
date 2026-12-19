@@ -69,7 +69,7 @@ function nativeSession(backendId, sessionId, cwd) {
   return session;
 }
 
-function fixture(t, Hub, commands, run) {
+function fixture(t, Hub, commands, run, peers) {
   const root = mkdtempSync(join(tmpdir(), 'agent-acp-queue-'));
   const sessions = new Map();
   let opened = 0;
@@ -78,7 +78,7 @@ function fixture(t, Hub, commands, run) {
     sessions.set(`${id}/${session.ref.sessionId}`, session);
     return session;
   } });
-  const hub = new Hub({ dataRoot: root, maxLive: 8, load: async () => ({
+  const hub = new Hub({ dataRoot: root, maxLive: 8, peers, load: async () => ({
     claudeBackend: backend('claude', nativeSession), codexBackend: backend('codex', nativeSession),
     ACP_PRESETS: [{ key: 'fake' }], createAcpBackend: spec => backend(`acp:${spec.key}`, acpSession),
   }) });
@@ -177,6 +177,32 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
     session.finish();
     await tick();
     assert.deepEqual(session.submitted, ['a', 'b']);
+  });
+
+  test(`${name}: halting a peer turn discards ACP input queued behind its bash command`, async t => {
+    const f = fixture(t, Hub, commands, run, []);
+    const { key, session, seen, pending } = await f.open();
+    const ctx = {};
+    const causes = [];
+    session.cancel = async cause => {
+      causes.push(cause);
+      session.finish();
+      return { stillQueued: [], outcome: 'confirmed' };
+    };
+    f.hub.peers.wake(key, { ctx, text: 'bash: sleep 30' });
+    await tick();
+    assert.deepEqual(session.submitted, ['bash: sleep 30']);
+    // A user instruction arriving during the long command waits in the ACP hub queue.
+    assert.deepEqual(ok(await f.submit(key, 'new instruction')), { accepted: true });
+    assert.deepEqual(pending().at(-1), { type: 'pending.changed', items: items('new instruction') });
+
+    f.hub.peers.halt(key, ctx);
+    await tick();
+    await tick();
+    assert.deepEqual(causes, ['interrupt']);
+    assert.deepEqual(session.submitted, ['bash: sleep 30'], 'the queued instruction must not run after halt');
+    assert.deepEqual(pending().at(-1), { type: 'pending.changed', items: [], discarded: ['new instruction'] });
+    assert.ok(seen.some(event => event.type === 'turn.end'));
   });
 
   test(`${name}: a late attach sees the queue; closing forgets it, an agent exit drops it`, async t => {

@@ -88,6 +88,7 @@ void main() {
     pending.last.complete(current);
     await until(c, localConnectionProvider, (s) => s.value != null, what: '新本机连接');
     expect(c.read(localConnectionProvider).value!.client, same(current));
+    expect(c.read(localConnectionProvider).value!.supportsNativeSession, isTrue);
     expect(current.closed, isFalse);
   });
 

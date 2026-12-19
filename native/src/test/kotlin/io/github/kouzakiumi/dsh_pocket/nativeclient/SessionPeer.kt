@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.nativeclient
 
+import java.util.Collections
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import okhttp3.WebSocket
@@ -12,14 +13,20 @@ import org.junit.Assert.*
 // Tests control each protocol transition, including withholding ready.
 internal class SessionPeer(server: MockWebServer) : WebSocketListener() {
     private val frames = LinkedBlockingQueue<Pair<WebSocket, JSONObject>>()
+    private val received = Collections.synchronizedList(mutableListOf<JSONObject>())
     private lateinit var socket: WebSocket
+
+    val receivedFrames: List<JSONObject>
+        get() = synchronized(received) { received.toList() }
 
     init {
         server.enqueue(MockResponse().withWebSocketUpgrade(this))
     }
 
     override fun onMessage(webSocket: WebSocket, text: String) {
-        frames.add(webSocket to JSONObject(text))
+        val frame = JSONObject(text)
+        received.add(frame)
+        frames.add(webSocket to frame)
     }
 
     fun next(): JSONObject {
@@ -34,13 +41,15 @@ internal class SessionPeer(server: MockWebServer) : WebSocketListener() {
         item(frame.getString("streamId"), JSONObject().put("type", "ready").put("clientId", "test"))
     }
 
-    fun follow(id: String): String {
+    fun followFrame(id: String): JSONObject {
         val frame = next()
         assertEquals("session/follow", frame.getString("endpoint"))
         val request = frame.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
         assertEquals(id, request.getJSONObject("address").getString("sessionId"))
-        return frame.getString("streamId")
+        return frame
     }
+
+    fun follow(id: String): String = followFrame(id).getString("streamId")
 
     fun item(id: String, value: JSONObject) {
         assertTrue(socket.send(JSONObject().put("type", "item").put("streamId", id).put("value", value).toString()))

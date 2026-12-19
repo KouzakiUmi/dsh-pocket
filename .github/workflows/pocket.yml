@@ -33,7 +33,8 @@ jobs:
           node-version: '24'
       - name: Test the local bridge and Agent installer
         run: |
-          node --test runtime/tests/agent-rooms.test.mjs runtime/tests/pocket-acp-model.test.mjs \
+          node --test runtime/tests/agent-rooms.test.mjs runtime/tests/agent-peer-messaging.test.mjs runtime/tests/pocket-acp-model.test.mjs \
+            runtime/tests/agent-peers.test.mjs runtime/tests/agent-host-acp-queue.test.mjs \
             runtime/tests/pocket-dsh-model.test.mjs runtime/tests/pocket-agy-model.test.mjs \
             runtime/tests/pocket-cli-recognition.test.mjs runtime/tests/pocket-credential-import.test.mjs \
             runtime/tests/bridge-session-companion-skip.test.mjs \
@@ -62,7 +63,8 @@ jobs:
           cd packages/dsh_client
           dart pub get --enforce-lockfile
           dart test test/agent_feeds_test.dart test/agent_transcript_test.dart test/agent_backend_ops_test.dart \
-            test/session_watch_prepare_stream_test.dart test/watch_history_ownership_test.dart test/watch_generation_recovery_test.dart
+            test/session_watch_prepare_stream_test.dart test/watch_history_ownership_test.dart test/watch_generation_recovery_test.dart \
+            test/host_request_forwarder_test.dart
       - name: Exercise chat, room and settings screens
         working-directory: app
         run: |
@@ -76,13 +78,23 @@ jobs:
           for weight in Light Regular Bold; do
             cp assets/fonts/NotoSansSC-VF.ttf "$DSH_TEST_FONT_DIR/NotoSansCJK-$weight.ttc"
           done
-          flutter test --no-pub --concurrency=2 -r expanded \
+          # Use the same session contracts with and without native reads.
+          session_tests=(
+            test/chat/native_chat_wiring_test.dart test/state/native_session_bridge_test.dart
+            test/chat/activation_discovery_test.dart test/chat/chat_host_approval_test.dart
+            test/chat/session_sync_draft_test.dart test/chat/session_sync_network_test.dart
+            test/chat/session_sync_screen_test.dart test/chat/stream_rebuild_guard_test.dart
+            test/chat/phone_skill_composer_test.dart test/remote/local_connection_test.dart
+            test/chat/auto_approve_test.dart test/chat/chat_lifecycle_test.dart test/chat/command_history_test.dart
+            test/chat/reply_lookup_snapshot_test.dart test/chat/session_quote_scope_test.dart
+            test/chat/model_selection_scope_test.dart test/chat/session_creation_scope_test.dart
+          )
+          flutter test --no-pub --concurrency=2 -r expanded "${session_tests[@]}" \
             test/terminal/terminal_login_link_test.dart test/agents/agent_setup_test.dart test/agents/dsh_credential_picker_test.dart \
             test/agents/agent_uninstall_test.dart test/agents/agent_disable_test.dart test/remote/pi_reasoning_test.dart \
             test/agents/pi_channel_models_test.dart test/agents/pi_new_chat_models_test.dart test/chat/agent_item_filter_test.dart \
-            test/chat/chat_rows_cache_test.dart test/chat/native_chat_projection_test.dart test/chat/session_quote_scope_test.dart \
+            test/chat/chat_rows_cache_test.dart test/chat/native_chat_projection_test.dart \
             test/chat/native_draft_replay_test.dart test/chat/native_draft_bridge_test.dart test/chat/native_live_draft_test.dart test/chat/live_draft_probe_test.dart \
-            test/chat/stream_rebuild_guard_test.dart test/chat/activation_discovery_test.dart \
             test/performance/native_performance_test.dart test/performance/performance_state_test.dart \
             test/performance/performance_ui_test.dart test/performance/refresh_rate_test.dart \
             test/settings/direct_engine_settings_test.dart test/settings/native_engine_panel_test.dart \
@@ -98,6 +110,7 @@ jobs:
             test/runtime/runtime_logs_test.dart test/hive/hive_map_perf_test.dart \
             test/hive/hive_relay_keep_alive_test.dart test/hive/hive_permissions_test.dart test/hive/hive_permissions_ui_test.dart \
             test/hive/hive_idle_refresh_test.dart test/hive/hive_private_chat_test.dart test/hive/hive_timeline_test.dart
+          flutter test --no-pub --concurrency=2 -r expanded --dart-define=DSH_NATIVE_SESSION=true "${session_tests[@]}"
           # The project does not track reference images for this suite.
           flutter test --no-pub -r expanded test/chat/model_sheet_test.dart --name '^(?!.*goldens).*'
           flutter test --no-pub -r expanded test/remote/model_channels_ui_test.dart

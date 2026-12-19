@@ -1,0 +1,215 @@
+package io.github.kouzakiumi.dsh_pocket.nativeclient
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+/** Event buffering and lossless sync projection over the real follow fold. */
+class SessionSyncTest {
+    private fun event(seq: Int, data: JSONObject = JSONObject().put("value", seq)): JSONObject = JSONObject()
+        .put("type", "event")
+        .put(
+            "event",
+            JSONObject().put("type", "test/$seq").put("seq", seq).put("time", 1_000L + seq)
+                .put("data", data).put("sourceEventSeqs", JSONArray().put(seq)),
+        )
+
+    private fun snapshot(vararg records: JSONObject, cursor: Int = records.size - 1): JSONObject = JSONObject()
+        .put("type", "snapshot")
+        .put("header", JSONObject().put("id", "s").put("title", "kept"))
+        .put("cursor", cursor)
+        .put("hasMore", true)
+        .put("projections", JSONObject().put("title", "projection"))
+        .put("records", JSONArray().also { array -> records.forEach(array::put) })
+        .put("assistantStream", JSONObject().put("revision", 7))
+
+    private fun follow(): SessionFollow = SessionFollow("s").also { follow ->
+        assertEquals(SessionFollow.Result.APPLIED, follow.begin().accept(snapshot()))
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun Map<String, Any?>.events(): List<Map<String, Any?>> = get("events") as List<Map<String, Any?>>
+
+    @Suppress("UNCHECKED_CAST")
+    private fun Map<String, Any?>.snapshot(): Map<String, Any?> = get("snapshot") as Map<String, Any?>
+
+    @Suppress("UNCHECKED_CAST")
+    private fun Map<String, Any?>.draft(): Map<String, Any?> = get("draft") as Map<String, Any?>
+
+    @Test
+    fun firstSnapshotIsAResyncBaselineAndAnEmptyIncrementalReadKeepsItsCursor() {
+        val follow = follow()
+        val baseline = checkNotNull(follow.sync.read(-1, follow.transcript, follow.revision, follow.ready))
+        assertEquals(true, baseline["baseline"])
+        assertEquals(-1, baseline["cursor"])
+        assertTrue(baseline.events().isEmpty())
+        val snapshot = baseline.snapshot()
+        assertEquals(true, snapshot["isResync"])
+        assertEquals(true, snapshot["hasMore"])
+        assertEquals("kept", (snapshot["header"] as Map<*, *>)["title"])
+        assertEquals("projection", (snapshot["projections"] as Map<*, *>)["title"])
+        assertEquals(7, ((snapshot["assistantStream"] as Map<*, *>)["revision"]))
+        assertFalse((snapshot["assistantStream"] as Map<*, *>).containsKey("activeAttempt"))
+        assertEquals(-1, baseline.draft()["durableCursor"])
+        assertEquals(false, baseline.draft()["truncated"])
+        assertTrue((baseline.draft()["items"] as List<*>).isEmpty())
+
+        val empty = checkNotNull(follow.sync.read(-1, follow.transcript, follow.revision, follow.ready))
+        assertEquals(false, empty["baseline"])
+        assertEquals(-1, empty["cursor"])
+        assertNull(empty["snapshot"])
+        assertTrue(empty.events().isEmpty())
+    }
+
+    @Test
+    fun incrementalEventsRetainRawFieldsNestedNullsAndTheLastCursor() {
+        val follow = follow()
+        val epoch = follow.begin()
+        // begin retires the previous epoch; establish the real baseline again.
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot()))
+        val raw = event(0, JSONObject().put("nested", JSONArray().put(JSONObject.NULL).put("value")))
+            .getJSONObject("event")
+        val frame = JSONObject().put("type", "event").put("event", raw)
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(frame))
+        val result = checkNotNull(follow.sync.read(-1, follow.transcript, follow.revision, follow.ready))
+        // The first read after this snapshot is a baseline, including its raw record.
+        assertEquals(true, result["baseline"])
+        val records = result.snapshot()["records"] as List<*>
+        val record = records.single() as Map<*, *>
+        val wire = record["event"] as Map<*, *>
+        assertEquals(listOf(0), wire["sourceEventSeqs"])
+        val data = wire["data"] as Map<*, *>
+        val nested = data["nested"] as List<*>
+        assertNull(nested[0])
+        assertEquals("value", nested[1])
+
+        val next = event(1)
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(next))
+        val incremental = checkNotNull(follow.sync.read(0, follow.transcript, follow.revision, follow.ready))
+        assertEquals(false, incremental["baseline"])
+        assertEquals(1, incremental["cursor"])
+        assertNull(incremental["snapshot"])
+        val event = incremental.events().single()
+        val expected = next.getJSONObject("event")
+        assertEquals(expected.getInt("seq"), event["seq"])
+        assertEquals(expected.getLong("time"), (event["time"] as Number).toLong())
+        assertEquals(expected.getString("type"), event["type"])
+        assertEquals(listOf(1), event["sourceEventSeqs"])
+        assertEquals(mapOf("value" to 1), event["data"])
+    }
+
+    @Test
+    fun explicitBaselineSnapshotsAnAdvancedCursorWhetherBufferedOrAlreadyDrained() {
+        val follow = follow()
+        val epoch = follow.begin()
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot(event(0), cursor = 0)))
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(event(1)))
+        val buffered = checkNotNull(follow.sync.read(0, follow.transcript, follow.revision, follow.ready, requestBaseline = true))
+        assertEquals(true, buffered["baseline"])
+        assertEquals(1, buffered["cursor"])
+        assertTrue(buffered.events().isEmpty())
+        assertEquals(2, (buffered.snapshot()["records"] as List<*>).size)
+
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(event(2)))
+        val incremental = checkNotNull(follow.sync.read(1, follow.transcript, follow.revision, follow.ready))
+        assertEquals(false, incremental["baseline"])
+        assertEquals(2, incremental["cursor"])
+        assertEquals(1, incremental.events().size)
+
+        val drained = checkNotNull(follow.sync.read(1, follow.transcript, follow.revision, follow.ready, requestBaseline = true))
+        assertEquals(true, drained["baseline"])
+        assertEquals(2, drained["cursor"])
+        assertTrue(drained.events().isEmpty())
+        assertEquals(3, (drained.snapshot()["records"] as List<*>).size)
+    }
+
+    @Test
+    fun gapsAheadBehindAndRepeatedOldCursorsRequestAFreshBaseline() {
+        val follow = follow()
+        val epoch = follow.begin()
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot(event(0), cursor = 0)))
+        val first = checkNotNull(follow.sync.read(-1, follow.transcript, follow.revision, follow.ready))
+        assertEquals(true, first["baseline"])
+
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(event(1)))
+        val ahead = checkNotNull(follow.sync.read(2, follow.transcript, follow.revision, follow.ready))
+        assertEquals(true, ahead["baseline"])
+        assertEquals(1, ahead["cursor"])
+        assertTrue(ahead.events().isEmpty())
+
+        val repeated = checkNotNull(follow.sync.read(-1, follow.transcript, follow.revision, follow.ready))
+        assertEquals(true, repeated["baseline"])
+        val records = repeated.snapshot()["records"] as List<*>
+        assertEquals(2, records.size)
+    }
+
+    @Test
+    fun reconnectsDiscardBufferedEventsAndMarkTheNextReadAsBaseline() {
+        val follow = follow()
+        val first = follow.begin()
+        assertEquals(SessionFollow.Result.APPLIED, first.accept(snapshot(event(0), cursor = 0)))
+        assertEquals(SessionFollow.Result.APPLIED, first.accept(event(1)))
+        val second = follow.begin()
+        assertEquals(
+            SessionFollow.Result.APPLIED,
+            second.accept(snapshot(*(0..5).map { event(it) }.toTypedArray(), cursor = 5)),
+        )
+        val result = checkNotNull(follow.sync.read(1, follow.transcript, follow.revision, follow.ready))
+        assertEquals(true, result["baseline"])
+        assertEquals(5, result["cursor"])
+        assertTrue(result.events().isEmpty())
+        assertEquals(6, (result.snapshot()["records"] as List<*>).size)
+    }
+
+    @Test
+    fun eventCountOverflowFallsBackToBaselineAndThenRecovers() {
+        val follow = follow()
+        val epoch = follow.begin()
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot()))
+        repeat(SessionSync.MAX_EVENTS + 1) { seq ->
+            assertEquals(SessionFollow.Result.APPLIED, epoch.accept(event(seq)))
+        }
+        val baseline = checkNotNull(follow.sync.read(-1, follow.transcript, follow.revision, follow.ready))
+        assertEquals(true, baseline["baseline"])
+        assertEquals(SessionSync.MAX_EVENTS, baseline["cursor"])
+        assertTrue(baseline.events().isEmpty())
+        assertEquals(SessionSync.MAX_EVENTS + 1, (baseline.snapshot()["records"] as List<*>).size)
+
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(event(SessionSync.MAX_EVENTS + 1)))
+        val incremental = checkNotNull(
+            follow.sync.read(SessionSync.MAX_EVENTS, follow.transcript, follow.revision, follow.ready),
+        )
+        assertEquals(false, incremental["baseline"])
+        assertEquals(SessionSync.MAX_EVENTS + 1, incremental["cursor"])
+        assertEquals(1, incremental.events().size)
+    }
+
+    @Test
+    fun encodedByteOverflowFallsBackToBaseline() {
+        val follow = follow()
+        val epoch = follow.begin()
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot()))
+        assertEquals(
+            SessionFollow.Result.APPLIED,
+            epoch.accept(event(0, JSONObject().put("text", "x".repeat(SessionSync.MAX_BYTES)))),
+        )
+        val baseline = checkNotNull(follow.sync.read(-1, follow.transcript, follow.revision, follow.ready))
+        assertEquals(true, baseline["baseline"])
+        assertEquals(0, baseline["cursor"])
+        assertTrue(baseline.events().isEmpty())
+    }
+
+    @Test
+    fun unreadyFollowsCannotReadAndMapsAreCodecSafeAndImmutable() {
+        assertNull(SessionFollow("s").sync.read(-1, ChatTranscript(), null, false))
+        val follow = follow()
+        val baseline = checkNotNull(follow.sync.read(-1, follow.transcript, follow.revision, follow.ready))
+        assertThrows(UnsupportedOperationException::class.java) {
+            (baseline.snapshot() as MutableMap<String, Any?>).clear()
+        }
+        assertThrows(UnsupportedOperationException::class.java) {
+            (baseline.draft()["items"] as MutableList<*>).clear()
+        }
+    }
+}

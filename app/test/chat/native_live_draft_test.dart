@@ -249,13 +249,33 @@ void main() {
         await reply.future;
         return _reduce(call);
       });
-      final h = await SyncHarness.start();
+      // Socket delivery can span several UI frames on a loaded runner. Hold
+      // the first publication until the test has a native call in flight,
+      // then let the real publication timer run without waiting for its reply.
+      final publish = Completer<void>();
+      final h = await runZoned(
+        () => SyncHarness.start(),
+        zoneSpecification: ZoneSpecification(
+          createTimer: (self, parent, zone, duration, callback) {
+            if (duration != const Duration(milliseconds: 32) || publish.isCompleted) {
+              return parent.createTimer(zone, duration, callback);
+            }
+            return parent.createTimer(zone, duration, () => publish.future.then((_) => callback()));
+          },
+        ),
+      );
       try {
         final follow = h.follows.single;
         void send(Map<String, Object> frame) =>
             follow.socket.item(follow.id, {'type': 'assistant-stream', 'frame': frame});
         send({'type': 'start', 'attemptId': 'private', 'revision': 1, 'turn': 1, 'step': 1, 'startedAfterSeq': 0});
         for (var i = 0; i < 256; i++) {
+          // A single socket delivery can flush two full batches before the
+          // async merge starts. Establish the held call before sending the tail.
+          if (i == 128) {
+            await waitSync(() => calls.isNotEmpty, 'live merge dispatched');
+            publish.complete();
+          }
           send({
             'type': 'chunk',
             'attemptId': 'private',
@@ -284,6 +304,7 @@ void main() {
         expect(h.state.items.whereType<AssistantChatItem>(), isEmpty);
         expect(h.boundary, isEmpty);
       } finally {
+        if (!publish.isCompleted) publish.complete();
         if (!reply.isCompleted) reply.complete();
         await h.close();
       }

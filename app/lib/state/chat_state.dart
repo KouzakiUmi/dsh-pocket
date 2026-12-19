@@ -6,6 +6,7 @@ import 'package:clock/clock.dart' show clock;
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:dsh_client/dsh_client.dart';
 import 'package:dsh_remote/dsh_remote.dart' show RemoteHostSession, RemoteRpcException, RemoteTunnelCarrier;
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../companion/companion_state.dart';
@@ -19,8 +20,11 @@ import 'chat_error_text.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
 import 'models_state.dart';
+import 'native_chat_follow.dart';
 import 'native_draft_replay.dart';
 import 'native_live_draft.dart';
+import 'native_session_bridge.dart';
+import 'native_session_provider.dart';
 import 'notify_state.dart' show appForegroundProvider, callChatProvider, chatAlertsProvider;
 import 'run_pulse.dart';
 import 'sessions_state.dart';
@@ -28,6 +32,20 @@ import 'session_detail_state.dart';
 import 'talk_days_state.dart';
 
 part 'chat_compaction.dart';
+
+sealed class _FollowSource {
+  const _FollowSource();
+}
+
+final class _DartSource extends _FollowSource {
+  const _DartSource();
+}
+
+final class _NativeSource extends _FollowSource {
+  const _NativeSource(this.follow);
+
+  final NativeChatFollow follow;
+}
 
 /// An explicit choice for the selected child on this connection and visit.
 final subagentSendGrantProvider = NotifierProvider<SubagentSendGrant, (DshClient, String, int)?>(SubagentSendGrant.new);
@@ -234,8 +252,19 @@ class PendingPrompt {
       other.failureSeq == failureSeq;
 
   @override
-  int get hashCode =>
-      Object.hash(requestId, text, time, mode, inboxId, slot, resendable, sourceKind, sourceForm, failureSeq, retrySameId);
+  int get hashCode => Object.hash(
+    requestId,
+    text,
+    time,
+    mode,
+    inboxId,
+    slot,
+    resendable,
+    sourceKind,
+    sourceForm,
+    failureSeq,
+    retrySameId,
+  );
 
   static bool _sameAttachments(List<DraftAttachment> a, List<DraftAttachment> b) {
     if (identical(a, b)) return true;
@@ -549,7 +578,19 @@ class ChatController extends Notifier<ChatState> {
   void Function(UsageOutcome, {UsageOperation? actual})? _usageTurnEnd;
   void Function(UsageOutcome, {UsageOperation? actual})? _usageFirstText;
   StreamSubscription<DshEvent>? _sub;
+  StreamSubscription<DshEvent>? _nativeSub;
+  StreamSubscription<HostEvent>? _hostSub;
+  StreamSubscription<NativeSessionStopped>? _nativeStoppedSub;
+  StreamController<DshEvent>? _merged;
   StreamSubscription<DshConnectionState>? _states;
+  Future<void>? _cancelFuture;
+  _FollowSource? _source;
+  bool _nativeDisabled = false;
+  bool _fallingBack = false;
+  DshClient? _nativeClient;
+  HostRef? _nativeHost;
+  List<ChatItem>? _durableKeyItems;
+  Set<String>? _durableKeys;
   Timer? _flush;
   Timer? _stopTimeout;
   _ChatOperation? _stoppingOperation;
@@ -620,7 +661,8 @@ class ChatController extends Notifier<ChatState> {
     return event is AssistantMessageEvent && event.seq == seq && !event.interrupted ? event.message.id : null;
   }
 
-  bool get isSubagentRecipient => header?.origin == 'subagent' ||
+  bool get isSubagentRecipient =>
+      header?.origin == 'subagent' ||
       _client?.subagentRoute(sessionId) != null ||
       (ref.exists(hostSessionsProvider) && ref.read(hostSessionsProvider)[sessionId]?.isSubagent == true);
 
@@ -631,17 +673,162 @@ class ChatController extends Notifier<ChatState> {
             ref.read(subagentParentProvider(sessionId))?.address.mode == SubagentMode.oneShot)) {
       return false;
     }
-    return ref.read(subagentSendGrantProvider) == (_client, sessionId, ref.read(currentSessionProvider.notifier).selectionRevision);
+    return ref.read(subagentSendGrantProvider) ==
+        (_client, sessionId, ref.read(currentSessionProvider.notifier).selectionRevision);
   }
 
   bool get _canControl =>
       _synchronized && (_followEpoch?.isCurrent ?? true) && identical(_snapshotGeneration, _client?.mux.generation);
 
+  bool _nativeEligible(DshClient client) {
+    if (!NativeSessionBridge.enabled || kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
+    if (_nativeDisabled || NativeSessionFallbackCircuit.open || _quiet || isSubagentRecipient) return false;
+    final connection = ref.read(activeConnectionProvider).value;
+    if (connection == null || !connection.supportsNativeSession || !connection.isLocal) return false;
+    if (!identical(connection.client, client) || ref.read(activeHostProvider).kind != HostKind.local) return false;
+    final carrier = client.carrier;
+    if (carrier is! DshHttpCarrier) return false;
+    final uri = carrier.connection.baseUri;
+    final host = uri.host.toLowerCase();
+    final loopback = host == '127.0.0.1' || host == 'localhost';
+    return uri.scheme == 'https' || loopback;
+  }
+
+  NativeChatFollowKey _nativeKey(DshClient client) {
+    final connection = (client.carrier as DshHttpCarrier).connection;
+    final host = ref.read(activeHostProvider);
+    return (
+      client: client,
+      host: host,
+      sessionId: sessionId,
+      binding: ref.read(nativeSessionBindingsProvider).of(host, client),
+      baseUri: connection.baseUri.toString(),
+      hostHeader: connection.hostHeader,
+      cookie: connection.cookie?.header,
+    );
+  }
+
+  Future<void> _cancelFollow() {
+    final existing = _cancelFuture;
+    if (existing != null) return existing;
+    late final Future<void> tracked;
+    tracked = _cancelFollowOnce().whenComplete(() {
+      if (identical(_cancelFuture, tracked)) _cancelFuture = null;
+    });
+    _cancelFuture = tracked;
+    return tracked;
+  }
+
+  Future<void> _cancelFollowOnce() async {
+    final sub = _sub;
+    final nativeSub = _nativeSub;
+    final hostSub = _hostSub;
+    final nativeStoppedSub = _nativeStoppedSub;
+    final merged = _merged;
+    _sub = null;
+    _nativeSub = null;
+    _hostSub = null;
+    _nativeStoppedSub = null;
+    _merged = null;
+    await Future.wait([
+      if (sub != null) sub.cancel(),
+      if (nativeSub != null) nativeSub.cancel(),
+      if (hostSub != null) hostSub.cancel(),
+      if (nativeStoppedSub != null) nativeStoppedSub.cancel(),
+    ]);
+    if (merged != null && !merged.isClosed) await merged.close();
+  }
+
+  Future<void> _fallbackToDart(DshClient client, RunPulse pulse, Object error, StackTrace stack) async {
+    final source = _source;
+    if (source is! _NativeSource || _fallingBack) return;
+    _fallingBack = true;
+    try {
+      _nativeDisabled = true;
+      NativeSessionFallbackCircuit.record(sessionId);
+      _source = const _DartSource();
+      _listenOwner = Object();
+      _watchEnded = true;
+      _flush?.cancel();
+      _flush = null;
+      final previousReady = _syncReady;
+      _markSyncing();
+      appErrorLog.record(AppErrorSource.session, error, stack);
+      await _cancelFollow();
+      try {
+        await source.follow.close();
+      } on Object {
+        // The Dart baseline below remains the authoritative recovery path.
+      }
+      if (ref.mounted && identical(client, _client)) _listen(client, pulse, forceDart: true);
+      // Wake old waiters only after the replacement Dart listener and its
+      // readiness future exist; waitForSync follows the listener change.
+      if (!previousReady.isCompleted) previousReady.complete(false);
+    } finally {
+      _fallingBack = false;
+    }
+  }
+
+  Future<void> _nativeStopped(
+    DshClient client,
+    RunPulse pulse,
+    NativeChatFollow follow,
+    NativeSessionStopped stopped,
+  ) async {
+    final source = _source;
+    if (source is! _NativeSource || !identical(source.follow, follow) || _fallingBack) return;
+    if (stopped.code == 'session/not-found') {
+      _nativeDisabled = true;
+      _source = const _DartSource();
+      _listenOwner = Object();
+      _markSyncing();
+      if (!_syncReady.isCompleted) _syncReady.complete(false);
+      await _cancelFollow();
+      await source.follow.close();
+      if (ref.mounted && ref.read(currentSessionProvider) == sessionId) {
+        ref.read(currentSessionProvider.notifier).select(null);
+      }
+      return;
+    }
+    await _fallbackToDart(client, pulse, StateError('Native session stopped: ${stopped.reason}'), StackTrace.current);
+  }
+
+  List<ChatItem> _chatItems() {
+    final base = _transcript.items;
+    final source = _source;
+    if (source is! _NativeSource) return base;
+    List<ChatItem> draft;
+    try {
+      draft = source.follow.draftItems;
+    } on StateError catch (error, stack) {
+      final client = _client;
+      if (ref.mounted && client != null && !_nativeDisabled) {
+        _nativeDisabled = true;
+        scheduleMicrotask(() {
+          if (ref.mounted && identical(client, _client)) {
+            unawaited(_fallbackToDart(client, ref.read(runPulseProvider(sessionId)), error, stack));
+          }
+        });
+      }
+      draft = const [];
+    }
+    final durable = base is LiveChatItems ? base : LiveChatItems.fromDurable(base);
+    if (!identical(_durableKeyItems, base)) {
+      _durableKeyItems = base;
+      _durableKeys = {for (var i = 0; i < durable.durableLength; i++) durable[i].key};
+    }
+    final keys = _durableKeys ?? const <String>{};
+    final tail = draft.where((item) => !keys.contains(item.key)).toList(growable: false);
+    return durable.withDraftTail(tail);
+  }
+
   // A Notifier survives dependency rebuilds. The captured Ref expires even
   // after A → B → A; the mux identity also changes when one client reconnects.
   // A later stop supersedes an earlier stop even within the same generation.
   _ChatOperation _inputOperation(DshClient client) => _ChatOperation(
-    ref, client, _syncScope,
+    ref,
+    client,
+    _syncScope,
     inputVisit: isSubagentRecipient ? ref.read(currentSessionProvider.notifier).selectionRevision : null,
   );
 
@@ -708,6 +895,12 @@ class ChatController extends Notifier<ChatState> {
       _autoApprove = false;
       _autoAnswered = const {};
     }
+    final client = ref.watch(activeConnectionProvider.select((c) => c.value?.client));
+    if (!identical(_nativeClient, client) || _nativeHost != host) {
+      _nativeDisabled = false;
+      _nativeClient = client;
+      _nativeHost = host;
+    }
     // Async continuations from the previous build no longer own these marks.
     _modelChange = null;
     _conversationContinuation = null;
@@ -736,7 +929,6 @@ class ChatController extends Notifier<ChatState> {
 
     ref.onCancel(releaseLater);
     ref.onResume(() => release?.cancel());
-    final client = ref.watch(activeConnectionProvider.select((c) => c.value?.client));
     ref.onDispose(() {
       // Invalidation runs before a lazy rebuild replaces the still-mounted Ref.
       _modelChange = null;
@@ -744,14 +936,14 @@ class ChatController extends Notifier<ChatState> {
       _liveDraft?.flush();
       _liveDraft = null;
       _finishUsageTurn(UsageOutcome.unknown);
-      _followEpoch?.retire();
+      if (_source is! _NativeSource) _followEpoch?.retire();
       if (!_syncReady.isCompleted) _syncReady.complete(false);
       release?.cancel();
       _flush?.cancel();
       _flush = null;
       _stopTimeout?.cancel();
       _awayTimer?.cancel();
-      unawaited(_sub?.cancel());
+      unawaited(_cancelFollow());
       unawaited(_states?.cancel());
     });
     // Not connected is a screen state (the composer explains it), not an
@@ -793,18 +985,34 @@ class ChatController extends Notifier<ChatState> {
     }
     // Token speed and compaction for the activity pill (see run_pulse.dart).
     final pulse = ref.watch(runPulseProvider(sessionId));
-    _listen(client, pulse, building: true);
+    final nativeFollow = _nativeEligible(client) ? ref.watch(nativeChatFollowProvider(_nativeKey(client))) : null;
+    _listen(client, pulse, building: true, nativeFollow: nativeFollow);
     // The stream gives up after a long outage: follow again once reconnected.
     final buildOwner = ref;
+    unawaited(_states?.cancel());
     _states = client.mux.states.listen((connection) {
       if (!buildOwner.mounted || !identical(client, _client)) return;
-      if (connection != DshConnectionState.connected) {
+      final source = _source;
+      if (source is _NativeSource) {
+        _transcript.apply(ConnectionStateEvent(connection));
+        if (connection != DshConnectionState.connected) {
+          source.follow.paused = true;
+          _markSyncing();
+          _schedule();
+        } else {
+          source.follow.paused = false;
+          // The native subscription is independent of the Dart mux. Rebind
+          // control to a fresh baseline without opening a second native follow.
+          unawaited(source.follow.rebaseline());
+          _schedule();
+        }
+      } else if (connection != DshConnectionState.connected) {
         _markSyncing();
         _compaction?.disconnected();
       }
       final stopping = _stoppingOperation;
       if (stopping != null && !_currentOperation(stopping)) _endStopping();
-      if (connection == DshConnectionState.connected && _watchEnded) {
+      if (source is! _NativeSource && connection == DshConnectionState.connected && _watchEnded) {
         _listen(client, pulse);
       }
     });
@@ -845,13 +1053,17 @@ class ChatController extends Notifier<ChatState> {
 
   void _relisten() {
     final client = _client;
-    if (client != null) _listen(client, ref.read(runPulseProvider(sessionId)));
+    final source = _source;
+    final nativeFollow = client != null && source is _NativeSource && _nativeEligible(client) ? source.follow : null;
+    if (client != null) {
+      _listen(client, ref.read(runPulseProvider(sessionId)), nativeFollow: nativeFollow);
+    }
   }
 
   /// The loaded conversation without its live parts (running, approvals,
   /// questions), across a new or a lost connection.
   ChatState _retained({required bool loading}) => ChatState(
-    items: _transcript.items,
+    items: _chatItems(),
     title: _transcript.title,
     turns: _transcript.turns,
     todos: _transcript.todos,
@@ -900,18 +1112,26 @@ class ChatController extends Notifier<ChatState> {
     if (_canControl) return true;
     final owner = ref;
     final client = _client;
-    final listener = _listenOwner;
     if (client == null) return false;
-    final ready = await _syncReady.future.timeout(const Duration(seconds: 10), onTimeout: () => false);
-    if (!owner.mounted ||
-        !identical(client, _client) ||
-        !identical(listener, _listenOwner) ||
-        isCurrent?.call() == false) {
+    final deadline = DateTime.now().add(const Duration(seconds: 10));
+    while (true) {
+      if (!owner.mounted || !identical(client, _client) || isCurrent?.call() == false) return false;
+      if (_canControl) return true;
+      final listener = _listenOwner;
+      final remaining = deadline.difference(DateTime.now());
+      if (remaining <= Duration.zero) {
+        state = state.copyWith(notice: appL10n.stateChatSyncRequired);
+        return false;
+      }
+      final ready = await _syncReady.future.timeout(remaining, onTimeout: () => false);
+      if (!owner.mounted || !identical(client, _client) || isCurrent?.call() == false) return false;
+      // A native fallback or resync replaces the listener and its readiness
+      // future. A first send remains valid and waits for the replacement.
+      if (!identical(listener, _listenOwner)) continue;
+      if (ready && _canControl) return true;
+      state = state.copyWith(notice: appL10n.stateChatSyncRequired);
       return false;
     }
-    if (ready && _canControl) return true;
-    state = state.copyWith(notice: appL10n.stateChatSyncRequired);
-    return false;
   }
 
   /// Reopens the actual follow, even when the mux itself never disconnected.
@@ -922,8 +1142,12 @@ class ChatController extends Notifier<ChatState> {
     if (client == null) return Future.value(false);
     final owner = ref;
     final attempt = _resyncOwner = Object();
+    final pulse = ref.read(runPulseProvider(sessionId));
+    final source = _source;
+    final nativeFollow = source is _NativeSource ? source.follow : null;
+    final native = nativeFollow != null;
     state = state.copyWith(resyncing: true);
-    _listen(client, ref.read(runPulseProvider(sessionId)));
+    _listen(client, pulse, nativeFollow: nativeFollow, forceNativeReopen: nativeFollow != null);
     final listener = _listenOwner;
     if (client.mux.state != DshConnectionState.connected) client.mux.reconnect();
     final ready = _syncReady.future;
@@ -933,12 +1157,18 @@ class ChatController extends Notifier<ChatState> {
               const Duration(seconds: 10),
               onTimeout: () {
                 if (owner.mounted && identical(client, _client) && identical(listener, _listenOwner)) {
-                  _listenOwner = Object();
-                  _watchEnded = true;
-                  _markSyncing();
-                  if (!_syncReady.isCompleted) _syncReady.complete(false);
-                  unawaited(_sub?.cancel());
-                  state = state.copyWith(streamLost: true, loading: false);
+                  if (native) {
+                    unawaited(
+                      _fallbackToDart(client, pulse, StateError('Native session resync timed out'), StackTrace.current),
+                    );
+                  } else {
+                    _listenOwner = Object();
+                    _watchEnded = true;
+                    _markSyncing();
+                    if (!_syncReady.isCompleted) _syncReady.complete(false);
+                    unawaited(_cancelFollow());
+                    state = state.copyWith(streamLost: true, loading: false);
+                  }
                 }
                 return false;
               },
@@ -962,19 +1192,222 @@ class ChatController extends Notifier<ChatState> {
     }
   }
 
-  void _listen(DshClient client, RunPulse pulse, {bool building = false}) {
-    final owner = ref;
+  void _listen(
+    DshClient client,
+    RunPulse pulse, {
+    bool building = false,
+    bool forceDart = false,
+    bool forceNativeReopen = false,
+    NativeChatFollow? nativeFollow,
+  }) {
     final listener = _listenOwner = Object();
+    final follow = nativeFollow;
+    final previous = _source;
+    final _FollowSource source;
+    final reuseNative = follow != null && !forceDart && previous is _NativeSource && identical(previous.follow, follow);
+    if (follow != null && !forceDart) {
+      source = previous is _NativeSource && identical(previous.follow, follow) ? previous : _NativeSource(follow);
+    } else {
+      source = const _DartSource();
+    }
+    _source = source;
     _watchEnded = false;
-    bool current() => owner.mounted && identical(listener, _listenOwner) && identical(client, _client);
+    bool current() =>
+        ref.mounted && identical(listener, _listenOwner) && identical(client, _client) && identical(source, _source);
+    final preserveControl =
+        reuseNative &&
+        !building &&
+        !forceNativeReopen &&
+        _followEpoch?.isCurrent == true &&
+        identical(_snapshotGeneration, client.mux.generation);
     if (!_syncReady.isCompleted) _syncReady.complete(false);
-    _syncReady = Completer<bool>();
-    _markSyncing(building: building);
-    unawaited(_sub?.cancel());
+    if (preserveControl) {
+      _synchronized = true;
+      _syncScope = Object();
+      _syncReady = Completer<bool>()..complete(true);
+    } else {
+      _syncReady = Completer<bool>();
+      _markSyncing(building: building);
+    }
+    final cancellation = _cancelFollow();
     // A new watch replays its own mux's pending requests. It cannot retract
     // cards forwarded only by the previous watch and settled while it was away.
     // Retire local cards before replay; consent and in-flight answers stay intact.
     _retireHostRequests();
+
+    void onData(DshEvent event) {
+      if (!current()) return;
+      if (event is SessionErrorEvent) {
+        // Remote hosts have no local engine log in the diagnostics ZIP.
+        appErrorLog.record(AppErrorSource.session, event.message, StackTrace.empty);
+      }
+      if (event is SessionSyncEvent) {
+        _markSyncing(epoch: event.epoch);
+        return;
+      }
+      if (event is ConnectionStateEvent && event.state != DshConnectionState.connected) {
+        _markSyncing();
+      }
+      if (event is SessionSnapshotEvent) {
+        if (!identical(event.followEpoch, _followEpoch) || !(event.followEpoch?.isCurrent ?? true)) return;
+        // Recheck at delivery, not only when watch() emitted the frame.
+        // A queued old snapshot cannot adopt a newer (or null) mux.
+        if (event.followEpoch case final epoch?) {
+          final generation = client.mux.generation;
+          if (generation == null || !identical(epoch.generation, generation)) return;
+        }
+      }
+      if (event is SessionSnapshotEvent ||
+          event is AssistantMessageEvent && event.message.text.contains('action-card') ||
+          event is SessionLogEvent &&
+              (event.type == 'action-cards/decision' ||
+                  event.type == 'plugin:action-cards/decision' ||
+                  event.data['type'] == 'plugin:action-cards/decision')) {
+        ref.invalidate(actionCardViewsProvider((client, sessionId)));
+      }
+      _trackClock(event);
+      pulse.observe(event, skew: _sameClock ? Duration.zero : _skew);
+      _trackModel(event);
+      _trackCommands(event);
+      _observeUsageTurn(event);
+      _countTokens(event);
+      final reconcile =
+          (event is InboxSplicedEvent && event.seq > _transcript.cursor) ||
+          (event is SessionSnapshotEvent && event.isResync);
+      final before = reconcile ? _inboxIds() : const <String>{};
+      if (event is SessionSnapshotEvent) _trackSnapshotClaims(event.events);
+      final changed = _liveDraft?.apply(event) ?? _transcript.apply(event);
+      if (_awayLong && !_quiet && _transcript.running) scheduleMicrotask(_quietIfRunning);
+      if (reconcile) {
+        final removed = before.difference(_inboxIds());
+        if (event is InboxSplicedEvent && !event.canceled) {
+          for (final prompt in _pending) {
+            if (removed.contains(prompt.requestId)) _claimedAt[prompt.requestId] = event.seq;
+          }
+        } else if (event is! SessionSnapshotEvent) {
+          _withdrawn.addAll(removed);
+        }
+        // A restored claim is waiting again, not a failed submission.
+        // The recovery splice can arrive before or after turn/end.
+        final inbox = {for (final q in _transcript.inbox) ?q.requestId: q};
+        _claimedAt.removeWhere((id, _) => inbox.containsKey(id));
+        _withdrawn.removeAll(inbox.keys);
+        final restored = event is InboxSplicedEvent
+            ? {for (final message in event.inserted) ?message.source.requestId}
+            : inbox.keys.toSet();
+        _pending = List.unmodifiable([
+          for (final prompt in _pending)
+            if (prompt.failed && restored.contains(prompt.requestId))
+              // Keep local prompts unplaced: _placePending derives the
+              // current inbox slot, or hides it while a move is in flight.
+              prompt.placed(null, null)
+            else
+              prompt,
+        ]);
+      }
+      // A plugin may deliberately consume input without a user echo.
+      // Only failed/cancelled claims need the older-Host recovery card.
+      final endings = switch (event) {
+        final TurnEndedEvent end => [end],
+        SessionSnapshotEvent(:final events) =>
+          events.whereType<TurnEndedEvent>().toList()..sort((a, b) => a.seq.compareTo(b.seq)),
+        _ => <TurnEndedEvent>[],
+      };
+      for (final end in endings) {
+        _settleClaims(end);
+      }
+      if (event is UserMessageEvent) {
+        _dropEchoed([event]);
+      } else if (event is SessionSnapshotEvent) {
+        _dropEchoed(event.events);
+      }
+      // The stopped turn is over, even when what waited in the inbox
+      // starts the next one at once (running never reads false).
+      if (event is TurnEndedEvent && state.stopping) _endStopping();
+      _trackApprovals(event);
+      if (event is SessionSnapshotEvent) {
+        // A replacement transcript may have the same sequence bounds.
+        _lookupKey = null;
+        _snapshotGeneration = client.mux.generation;
+        _followSnapshot = event;
+        _synchronized = true;
+        // One publication: no ready state containing the old inbox.
+        _publish(freshSnapshot: true);
+        if (!_syncReady.isCompleted) _syncReady.complete(true);
+        _activateInteraction();
+      } else if (changed) {
+        _schedule();
+      }
+    }
+
+    void onError(Object e, StackTrace stack) {
+      if (!current()) return;
+      if (source is _NativeSource) {
+        final follow = source.follow;
+        _watchEnded = true;
+        if (e is DshRemoteException && e.code == 'session/not-found') {
+          _nativeDisabled = true;
+          _source = const _DartSource();
+          _listenOwner = Object();
+          _markSyncing();
+          if (!_syncReady.isCompleted) _syncReady.complete(false);
+          unawaited(() async {
+            await _cancelFollow();
+            await follow.close();
+            if (ref.read(currentSessionProvider) == sessionId) {
+              ref.read(currentSessionProvider.notifier).select(null);
+            }
+          }());
+          return;
+        }
+        unawaited(_fallbackToDart(client, pulse, e, stack));
+        return;
+      }
+      _watchEnded = true;
+      _markSyncing();
+      if (!_syncReady.isCompleted) _syncReady.complete(false);
+      // Deleted elsewhere: back to a new chat, nothing to report.
+      if (e is DshRemoteException && e.code == 'session/not-found') {
+        if (ref.read(currentSessionProvider) == sessionId) {
+          ref.read(currentSessionProvider.notifier).select(null);
+        }
+        return;
+      }
+      appErrorLog.record(AppErrorSource.session, e, stack);
+      final message = chatErrorText(e, action: appL10n.stateChatSyncInterrupted);
+      state = state.copyWith(error: message, syncError: message, streamLost: true, loading: false);
+    }
+
+    void onDone() {
+      if (!current()) return;
+      if (source is _NativeSource) {
+        unawaited(_fallbackToDart(client, pulse, StateError('Native chat follow ended'), StackTrace.current));
+        return;
+      }
+      _watchEnded = true;
+      _markSyncing();
+      if (!_syncReady.isCompleted) _syncReady.complete(false);
+      state = state.copyWith(streamLost: true, loading: false);
+    }
+
+    if (source is _NativeSource) {
+      _liveDraft?.flush();
+      _liveDraft = null;
+      _listenNative(
+        client,
+        pulse,
+        source.follow,
+        current,
+        onData,
+        onError,
+        onDone,
+        forceNativeReopen: forceNativeReopen,
+        rebaselineNative: reuseNative && !forceNativeReopen,
+        readyToOpen: cancellation,
+      );
+      return;
+    }
+
     final nativeDraft = !_quiet && NativeDraftReplay.enabled;
     _liveDraft = nativeDraft ? NativeLiveDraft(_transcript.apply) : null;
     _sub = client
@@ -991,134 +1424,51 @@ class ChatController extends Notifier<ChatState> {
             },
           ),
         )
-        .listen(
-          (event) {
-            if (!current()) return;
-            if (event is SessionErrorEvent) {
-              // Remote hosts have no local engine log in the diagnostics ZIP.
-              appErrorLog.record(AppErrorSource.session, event.message, StackTrace.empty);
-            }
-            if (event is SessionSyncEvent) {
-              _markSyncing(epoch: event.epoch);
-              return;
-            }
-            if (event is ConnectionStateEvent && event.state != DshConnectionState.connected) {
-              _markSyncing();
-            }
-            if (event is SessionSnapshotEvent) {
-              if (!identical(event.followEpoch, _followEpoch) || !(event.followEpoch?.isCurrent ?? true)) return;
-              // Recheck at delivery, not only when watch() emitted the frame.
-              // A queued old snapshot cannot adopt a newer (or null) mux.
-              if (event.followEpoch case final epoch?) {
-                final generation = client.mux.generation;
-                if (generation == null || !identical(epoch.generation, generation)) return;
-              }
-            }
-            if (event is SessionSnapshotEvent ||
-                event is AssistantMessageEvent && event.message.text.contains('action-card') ||
-                event is SessionLogEvent && (event.type == 'action-cards/decision' ||
-                    event.type == 'plugin:action-cards/decision' ||
-                    event.data['type'] == 'plugin:action-cards/decision')) {
-              ref.invalidate(actionCardViewsProvider((client, sessionId)));
-            }
-            _trackClock(event);
-            pulse.observe(event, skew: _sameClock ? Duration.zero : _skew);
-            _trackModel(event);
-            _trackCommands(event);
-            _observeUsageTurn(event);
-            _countTokens(event);
-            final reconcile =
-                (event is InboxSplicedEvent && event.seq > _transcript.cursor) ||
-                (event is SessionSnapshotEvent && event.isResync);
-            final before = reconcile ? _inboxIds() : const <String>{};
-            if (event is SessionSnapshotEvent) _trackSnapshotClaims(event.events);
-            final changed = _liveDraft?.apply(event) ?? _transcript.apply(event);
-            if (_awayLong && !_quiet && _transcript.running) scheduleMicrotask(_quietIfRunning);
-            if (reconcile) {
-              final removed = before.difference(_inboxIds());
-              if (event is InboxSplicedEvent && !event.canceled) {
-                for (final prompt in _pending) {
-                  if (removed.contains(prompt.requestId)) _claimedAt[prompt.requestId] = event.seq;
-                }
-              } else if (event is! SessionSnapshotEvent) {
-                _withdrawn.addAll(removed);
-              }
-              // A restored claim is waiting again, not a failed submission.
-              // The recovery splice can arrive before or after turn/end.
-              final inbox = {for (final q in _transcript.inbox) ?q.requestId: q};
-              _claimedAt.removeWhere((id, _) => inbox.containsKey(id));
-              _withdrawn.removeAll(inbox.keys);
-              final restored = event is InboxSplicedEvent
-                  ? {for (final message in event.inserted) ?message.source.requestId}
-                  : inbox.keys.toSet();
-              _pending = List.unmodifiable([
-                for (final prompt in _pending)
-                  if (prompt.failed && restored.contains(prompt.requestId))
-                    // Keep local prompts unplaced: _placePending derives the
-                    // current inbox slot, or hides it while a move is in flight.
-                    prompt.placed(null, null)
-                  else
-                    prompt,
-              ]);
-            }
-            // A plugin may deliberately consume input without a user echo.
-            // Only failed/cancelled claims need the older-Host recovery card.
-            final endings = switch (event) {
-              final TurnEndedEvent end => [end],
-              SessionSnapshotEvent(:final events) =>
-                events.whereType<TurnEndedEvent>().toList()..sort((a, b) => a.seq.compareTo(b.seq)),
-              _ => <TurnEndedEvent>[],
-            };
-            for (final end in endings) {
-              _settleClaims(end);
-            }
-            if (event is UserMessageEvent) {
-              _dropEchoed([event]);
-            } else if (event is SessionSnapshotEvent) {
-              _dropEchoed(event.events);
-            }
-            // The stopped turn is over, even when what waited in the inbox
-            // starts the next one at once (running never reads false).
-            if (event is TurnEndedEvent && state.stopping) _endStopping();
-            _trackApprovals(event);
-            if (event is SessionSnapshotEvent) {
-              // A replacement transcript may have the same sequence bounds.
-              _lookupKey = null;
-              _snapshotGeneration = client.mux.generation;
-              _followSnapshot = event;
-              _synchronized = true;
-              // One publication: no ready state containing the old inbox.
-              _publish(freshSnapshot: true);
-              if (!_syncReady.isCompleted) _syncReady.complete(true);
-              _activateInteraction();
-            } else if (changed) {
-              _schedule();
-            }
-          },
-          onError: (Object e, StackTrace stack) {
-            if (!current()) return;
-            _watchEnded = true;
-            _markSyncing();
-            if (!_syncReady.isCompleted) _syncReady.complete(false);
-            // Deleted elsewhere: back to a new chat, nothing to report.
-            if (e is DshRemoteException && e.code == 'session/not-found') {
-              if (ref.read(currentSessionProvider) == sessionId) {
-                ref.read(currentSessionProvider.notifier).select(null);
-              }
-              return;
-            }
-            appErrorLog.record(AppErrorSource.session, e, stack);
-            final message = chatErrorText(e, action: appL10n.stateChatSyncInterrupted);
-            state = state.copyWith(error: message, syncError: message, streamLost: true, loading: false);
-          },
-          onDone: () {
-            if (!current()) return;
-            _watchEnded = true;
-            _markSyncing();
-            if (!_syncReady.isCompleted) _syncReady.complete(false);
-            state = state.copyWith(streamLost: true, loading: false);
-          },
-        );
+        .listen(onData, onError: onError, onDone: onDone);
+  }
+
+  void _listenNative(
+    DshClient client,
+    RunPulse pulse,
+    NativeChatFollow follow,
+    bool Function() current,
+    void Function(DshEvent event) onData,
+    void Function(Object error, StackTrace stack) onError,
+    void Function() onDone, {
+    required bool forceNativeReopen,
+    required bool rebaselineNative,
+    required Future<void> readyToOpen,
+  }) {
+    follow.sinceSeq = () => _transcript.cursor;
+    follow.onDraft = (_) {
+      if (current()) _schedule();
+    };
+    follow.onFallback = (error, stack) {
+      if (current()) unawaited(_fallbackToDart(client, pulse, error, stack));
+    };
+
+    Future<void> open() async {
+      try {
+        await readyToOpen;
+        if (!current()) return;
+        final merged = StreamController<DshEvent>();
+        _merged = merged;
+        _nativeSub = follow.events.listen(merged.add, onError: merged.addError);
+        _hostSub = client.watchHostRequests(sessionId).listen(merged.add, onError: merged.addError);
+        _nativeStoppedSub = follow.stopped.listen((event) {
+          if (!current()) return;
+          unawaited(_nativeStopped(client, pulse, follow, event));
+        });
+        _sub = merged.stream.listen(onData, onError: onError, onDone: onDone);
+        await follow.open(force: forceNativeReopen);
+        if (!current()) return;
+        if (rebaselineNative) await follow.rebaseline();
+      } on Object catch (error, stack) {
+        if (current()) unawaited(_fallbackToDart(client, pulse, error, stack));
+      }
+    }
+
+    unawaited(open());
   }
 
   Set<String> _inboxIds() => {for (final q in _transcript.inbox) ?q.requestId};
@@ -1364,7 +1714,7 @@ class ChatController extends Notifier<ChatState> {
     _liveDraft?.flush();
     _dirty = false;
     _moving.removeWhere((_, operation) => !_currentOperation(operation));
-    final items = _transcript.items;
+    final items = _chatItems();
     final running = _transcript.running;
     if (!running) {
       _stopTimeout?.cancel();
@@ -1727,7 +2077,8 @@ class ChatController extends Notifier<ChatState> {
 
   void _keepFailedRow(PendingPrompt row) {
     final id = row.requestId;
-    if (_pending.any((p) => p.requestId == id) || _inboxIds().contains(id) ||
+    if (_pending.any((p) => p.requestId == id) ||
+        _inboxIds().contains(id) ||
         _transcript.items.whereType<UserChatItem>().any((item) => item.requestId == id)) {
       return;
     }
@@ -1921,7 +2272,9 @@ class ChatController extends Notifier<ChatState> {
         throw const DshRemoteException('subagent/file-unsupported', 'Child prompt requires text or an inline image');
       }
       try {
-        final receipt = routed ? null : await client.tryStagePromptFile(sessionId, attachment.bytes, name: attachment.name);
+        final receipt = routed
+            ? null
+            : await client.tryStagePromptFile(sessionId, attachment.bytes, name: attachment.name);
         if (receipt != null) {
           receipts.add(receipt.receiptId);
         } else {
@@ -1968,7 +2321,11 @@ class ChatController extends Notifier<ChatState> {
           : [if (text.isNotEmpty) text, '${appL10n.stateWorkspaceFilesHint}\n$paths'].join('\n\n');
       if (client.subagentRoute(sessionId) case final route?) {
         return client.promptSubagent(
-          route, content, images: images, requestId: requestId, mode: mode,
+          route,
+          content,
+          images: images,
+          requestId: requestId,
+          mode: mode,
           beforeDispatch: () => _requireCurrent(operation),
         );
       }
@@ -2239,7 +2596,12 @@ class ChatController extends Notifier<ChatState> {
   /// could not be put back (the screen returns it to the composer).
   Future<List<PendingPrompt>> sendNow(PendingPrompt prompt) async {
     final client = _client;
-    if (client == null || !canSendInput || !_canControl || prompt.isAutomatic || prompt.inboxId == null || !prompt.resendable) {
+    if (client == null ||
+        !canSendInput ||
+        !_canControl ||
+        prompt.isAutomatic ||
+        prompt.inboxId == null ||
+        !prompt.resendable) {
       return const [];
     }
     final operation = _inputOperation(client);

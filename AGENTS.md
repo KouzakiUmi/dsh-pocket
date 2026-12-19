@@ -14,6 +14,12 @@
 - `reference/flutter` 保留原架构，单独同步上游通用改动和兼容性修复，不发布。切换时的固定参考点为 `reference/flutter-2.2.1`。
 - 多人协作使用独立 worktree，按文件分工。集成前核对真实接线、回归测试和发布说明，构建优先使用 GitHub Actions。
 
+## 主聊天读取路径
+
+- [本机引擎连接](app/lib/state/connection_state.dart)声明 `supportsNativeSession`。普通连接、脚本客户端和 HTTP 回环默认不提供原生读取；测试保留实际主机身份与版本探测。
+- [ChatController](app/lib/state/chat_state.dart) 选择唯一主订阅。`DSH_NATIVE_SESSION` 默认关闭；开启时仍须满足 Android、本机引擎和传输资格。原生只接管读取，发送、审批及宿主请求仍走 Dart。
+- [自动检查](.github/workflows/pocket.yml) 共用 `session_tests` 双态清单。新增会话回归放入这份清单；真机验收与发布状态见 [2.3.6 交接](docs/design/native-release-2.3.6-handoff.md)。
+
 ## 蜂群协作
 
 - 拆单前参考[成员默认模型、适合工作与验收方式](docs/design/agent-routing.md)，以用户最新指示和当前主机配置为准。

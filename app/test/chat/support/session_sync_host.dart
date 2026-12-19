@@ -127,10 +127,7 @@ class SyncHarness {
           return {'ok': true};
         };
       }
-      host.handlers['session/projections'] = (_) => {
-        'ok': true,
-        'value': syncSnapshot(h.backendRun)['projections'],
-      };
+      host.handlers['session/projections'] = (_) => {'ok': true, 'value': syncSnapshot(h.backendRun)['projections']};
       host.handlers['session/page'] = (args) => {
         'ok': true,
         'value': {'records': <Object?>[], 'hasMore': false},
@@ -141,7 +138,10 @@ class SyncHarness {
         // land on a closed socket.
         if (endpoint == 'job/list' || endpoint == 'remoteAccess/follow') return;
         if (endpoint == 'session/control') {
-          socket.item(id, {'type': 'baseline', 'value': {'projections': <String, Object?>{}}});
+          socket.item(id, {
+            'type': 'baseline',
+            'value': {'projections': <String, Object?>{}},
+          });
           return;
         }
         if (endpoint != 'session/follow') throw StateError('Unexpected stream $endpoint');
@@ -160,6 +160,7 @@ class SyncHarness {
       h.container = ProviderContainer(
         overrides: [
           ...overrides,
+          // Real HTTP release discovery, but no native engine behind this loopback.
           activeConnectionProvider.overrideWithValue(
             AsyncData(HostConnection(client: client, label: 'G54 loopback', isLocal: true)),
           ),
@@ -184,7 +185,11 @@ class SyncHarness {
       try {
         if (hasContainer) openedHarness!.container.dispose();
       } finally {
-        try { await openedClient?.close(); } finally { await host.close(); }
+        try {
+          await openedClient?.close();
+        } finally {
+          await host.close();
+        }
       }
       rethrow;
     }

@@ -13,6 +13,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 const _artifact = Artifact(path: '/home/me/a.png', origin: ArtifactOrigin.linked, turn: 1);
 
+// createTemp uses the platform separator; the child file can use '/'.
+final _separator = RegExp(r'[/\\]');
+bool _inStaging(String path) => path.split(_separator).any((part) => part.startsWith('.part-'));
+
 class _Carrier extends DshCarrier {
   String version = 'v1';
   int? size = 4;
@@ -91,10 +95,7 @@ class _Rig {
   );
 
   Future<void> noStagingLeft() async {
-    final staging = await cache
-        .list(recursive: true)
-        .where((entry) => entry.path.split('/').last.startsWith('.part-'))
-        .toList();
+    final staging = await cache.list(recursive: true).where((entry) => _inStaging(entry.path)).toList();
     expect(staging, isEmpty);
   }
 }
@@ -318,9 +319,7 @@ void main() {
           },
           createFile: (path) {
             final file = realFile(path);
-            return path.split('/').any((part) => part.startsWith('.part-'))
-                ? _FaultFile(file, openFailure: openFailure, makeFile: realFile)
-                : file;
+            return _inStaging(path) ? _FaultFile(file, openFailure: openFailure, makeFile: realFile) : file;
           },
         ),
         (error, _) {
@@ -345,7 +344,7 @@ void main() {
       final filesBeforePeer = await rig.cache.list(recursive: true).where((f) => f is File).toList();
       final stagesBeforePeer = await rig.cache
           .list(recursive: true)
-          .where((f) => f is Directory && f.path.split('/').last.startsWith('.part-'))
+          .where((f) => f is Directory && f.path.split(_separator).last.startsWith('.part-'))
           .toList();
       // The peer must issue a fresh window after the failure has fully settled.
       final peerWindow = Completer<int>();
@@ -365,7 +364,7 @@ void main() {
         expect(
           failure,
           isA<FileSystemException>()
-              .having((e) => e.osError?.errorCode, 'errno', 2)
+              .having((e) => e.osError?.errorCode, 'missing parent', Platform.isWindows ? 3 : 2)
               .having((e) => e.path, 'path', endsWith('.missing-parent/clip')),
         );
       } else {
@@ -381,7 +380,7 @@ void main() {
       expect(rig.carrier.requestSessions.where((s) => s == 'peer'), hasLength(2));
       expect(successful, isA<File>());
       expect(
-        filesBeforePeer.where((f) => !f.path.contains('/.part-')),
+        filesBeforePeer.where((f) => !_inStaging(f.path)),
         isEmpty,
         reason: 'No target or version marker is published by the failed download',
       );
