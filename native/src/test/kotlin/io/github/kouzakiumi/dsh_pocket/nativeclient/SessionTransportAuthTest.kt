@@ -36,4 +36,29 @@ class SessionTransportAuthTest {
 
     @Test fun handshake401PausesUntilNewCookie() = runAuthScenario(401)
     @Test fun handshake403PausesUntilNewCookie() = runAuthScenario(403)
+
+    @Test fun webSocketDoesNotFollowCrossOrigin302Redirect() {
+        MockWebServer().use { primary ->
+            MockWebServer().use { secondary ->
+                primary.enqueue(
+                    MockResponse()
+                        .setResponseCode(302)
+                        .setHeader("Location", secondary.url("/api/remote.mux").toString()),
+                )
+                SessionTransport(
+                    baseUrl = primary.url("/").toString(),
+                    cookie = "dsh-auth-test=fake-token",
+                    retryDelayMs = 5_000,
+                ) {}.use { transport ->
+                    transport.subscribe(SessionWatch("s1"))
+                    val first = primary.takeRequest(5, TimeUnit.SECONDS)
+                    assertNotNull(first)
+                    assertEquals("/api/remote.mux", first!!.path)
+                    assertEquals("dsh-auth-test=fake-token", first.getHeader("Cookie"))
+                    assertNull(secondary.takeRequest(300, TimeUnit.MILLISECONDS))
+                    assertEquals(0, secondary.requestCount)
+                }
+            }
+        }
+    }
 }
