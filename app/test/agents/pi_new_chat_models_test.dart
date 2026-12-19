@@ -234,6 +234,7 @@ void main() {
     expect(find.text('dsh-go-alpha/old'), findsNothing);
     expect(find.text('Old'), findsNothing);
     expect(find.text('High'), findsNothing);
+    expect(find.text('高'), findsNothing);
     expect(server.requests.where((r) => ['open', 'model', 'submit'].contains(r['op'])), isEmpty);
     expect(container.read(agentChatProvider).started, isFalse);
 

@@ -273,6 +273,12 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     final view = ref.read(agentChatProvider);
     final live = view.started;
     final verify = live && view.backendId == 'acp:pi';
+    if (view.backendId == 'acp:pi') {
+      final current = ref.read(agentChatControlsProvider).view;
+      final model = current.model;
+      if (model != null && ref.read(piChannelModelsProvider)?.allows(model) == false) return;
+      if (effort != null && !current.capabilities.efforts.any((e) => e.id == effort)) return;
+    }
     setState(() {
       _failure = null;
       _effort = (effort,);
@@ -321,18 +327,18 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
         (s) => agentHasChannels(s.value?.backends.where((b) => b.id == view.backendId).firstOrNull),
       ),
     );
-    // An agent that picks its model itself still shows which one it runs.
     final channelModels = view.backendId == 'acp:pi' ? ref.watch(piChannelModelsProvider) : null;
-    final models =
-        (view.started ? channelModels?.filter(caps.models) : null) ??
-        (caps.models.isNotEmpty
-            ? caps.models
-            : [if (view.model case final id?) AgentOption(id: id, label: agentShortModel(id) ?? id)]);
     final model = view.model;
     final unavailable = model != null && channelModels?.allows(model) == false;
+    // A blank Pi chat already has a channel-scoped catalog. Never repopulate
+    // an empty one from a stale preference. Live chats use only ACP options.
+    final options = view.started ? channelModels?.filter(caps.models) ?? caps.models : caps.models;
+    final models = options.isEmpty && model != null && !unavailable
+        ? [AgentOption(id: model, label: agentShortModel(model) ?? model)]
+        : options;
     final saved = view.saved != null;
     final locked = _busy || view.opening || saved || (view.started && !view.connected);
-    final efforts = caps.efforts;
+    final efforts = unavailable ? const <AgentOption>[] : caps.efforts;
     final livePi = view.started && view.backendId == 'acp:pi';
     final effort = _effort == null ? view.effort : _effort!.$1;
     const inset = SheetTitleBar.inset;
@@ -369,7 +375,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
             padding: const EdgeInsets.all(12),
             child: Text(failure, style: TextStyle(color: Theme.of(context).colorScheme.error)),
           ),
-        if (!saved && !_busy && _failure == null && (unknown || (caps.models.isEmpty && efforts.isEmpty)))
+        if (!saved && !unavailable && !_busy && _failure == null && (unknown || (options.isEmpty && efforts.isEmpty)))
           Padding(
             padding: const EdgeInsets.fromLTRB(inset, 4, inset, 4),
             child: Text(
@@ -390,8 +396,8 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
             child: SessionModelPicker(
               key: ValueKey((view.backendId, view.conversation, view.conversationKey)),
               models: models,
-              current: model,
-              onPick: locked || caps.models.isEmpty
+              current: unavailable ? null : model,
+              onPick: locked || options.isEmpty
                   ? null
                   : (id) {
                       if (id != model) unawaited(_pickModel(id));

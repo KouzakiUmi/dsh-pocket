@@ -1,8 +1,17 @@
 # DSH Pocket 原生重构接手指南
 
+## 2026-12-19 · 2.3.3 发布交接
+
+本次将第六轮、第七轮和最后的空目录修复合入 `main`。发布前基线为 `0cec132`，集成分支为 `feature/dsghw-transcript`。下一轮从更新后的 `main` 建独立工作树。下面各轮记录中的开发分支和发布状态仅供追溯。
+
+- 核对[主线发布工作流](https://github.com/KouzakiUmi/dsh-pocket/actions/workflows/pocket.yml?query=branch%3Amain)与[正式发布页](https://github.com/KouzakiUmi/dsh-pocket/releases/latest)的提交。源码版本为 `2.3.3+1`，构建号由 CI 生成。安装包名为 `dsh-pocket-2.3.3-arm64.apk`。升级说明见[发行说明](../../RELEASE_NOTES.md)。
+- 空白 Pi 会话使用当前渠道允许的目录，不能从已失效的默认值补回最后一个模型或旧思考档位。保留设置页的清空入口。已有会话不能通过新设置凭空添加当前进程未提供的选项。
+- 优先验证 Pi 卸载后重新检测与界面重装、取消最后一项、首次发送和蜂群新建成员。使用临时渠道核对上游收到的模型和思考参数，不记录凭据或聊天内容。客户端与远端宿主需分别更新，设备安装由用户操作。
+- 性能回归继续使用隔离回放和长目录搜索。模拟通道验证了重建与传输次数，仍需在同一设备测量帧耗时和手势响应。
+
 ## 2026-12-19 · dsghw 第七轮
 
-继续使用本地分支 `feature/dsghw-transcript`。本轮从 `961a914` 开始，第七轮集成代码为 `eceb8ff`，收尾修复为 `635aeff`。请取分支最新提交以包含渠道界面测试与 CI 更新。第六轮和第七轮都尚未合入主线或发布。发布前核对 [未发布说明](../../RELEASE_NOTES.md)，客户端和远端宿主需要配套更新。
+继续使用本地分支 `feature/dsghw-transcript`。本轮从 `961a914` 开始，第七轮集成代码为 `eceb8ff`，收尾修复为 `635aeff`。请取分支最新提交以包含渠道界面测试与 CI 更新。这两轮改动纳入 2.3.3，客户端和远端宿主需要配套更新。
 
 - **首次选择。** `PiChannelModels.forNewChat` 保留仍可用的已学习模型，再补齐已启用的 Pocket 自定义端点。设置页和空白会话共享 `piDefaultModelsProvider`。内置登录的模型依赖 Pi 实际提供的目录。已有会话只过滤实时目录，不能凭新渠道配置给旧进程添加可选项。首次保存模型时不需要先发送消息。立即发送时等同一主机、同一 Agent 的偏好写入完成。
 - **蜂群新成员。** 两份 `hub.js` 在会话创建队列外核对 Pi 的模型和思考深度。未确认前拒绝投递，失败时只关闭这次新建的实例。恢复已有会话不重设默认值。保持 `agent-peer-pi-pending.test.mjs` 的同键重开与跨 Agent 并发测试。
@@ -16,7 +25,7 @@
 
 ### 当前进度
 
-从本地分支 `feature/dsghw-transcript` 继续，首批集成代码为 `ce04a73`，请取分支最新提交以包含后续网关思考参数修复。基线为 `main` 的 `0cec132`。本轮尚未发布。[2.3.2+12190815](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.2%2B12190815) 和[对应工作流](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50413916903) 仅供核对上一版。根目录发布说明已分出未发布段，发版前要核对版本、实际差异及远端宿主更新。
+从本地分支 `feature/dsghw-transcript` 继续，首批集成代码为 `ce04a73`，请取分支最新提交以包含后续网关思考参数修复。基线为 `main` 的 `0cec132`。本轮改动纳入 2.3.3。[2.3.2+12190815](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.2%2B12190815) 和[对应工作流](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50413916903) 仅供核对上一版。
 
 - Pi 自定义渠道的模型范围由 `app/lib/state/pi_channel_models.dart` 和宿主 `channels.js` 共同约束。按提供商与完整 ID 匹配，保留 ID 内部的斜杠。旧会话仍可能报告已移除的当前模型，选择器提示重新确认，宿主同时拦截过期切换和提交。旧版宿主不具备该保护。
 - `agent_backend_state.dart` 在首次提交前核对默认模型和思考档位，切换等待期间发送也会等待确认。自定义渠道可通过 `piReasoningModels` 逐个声明思考支持。网关推理和 token 计数优先使用 Pi 明确选择的目录模型，避免分档别名覆盖。协议转换到 OpenAI Chat 时要用当前候选渠道的 `piReasoningModels` 和映射后的 `targetModel` 判断是否传递 `reasoning_effort`。隔离回环复现了主渠道返回 503、备用渠道更换模型后该参数丢失的问题，修复后验证了勾选与未勾选两种请求体。

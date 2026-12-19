@@ -33,8 +33,10 @@ final class PiChannelModels {
   // a built-in provider, an independent login or an already running session.
   bool offOnly(String? id) => _offOnly.contains(id);
 
-  List<AgentOption> defaultEfforts(String? id, List<AgentOption> learned) =>
-      offOnly(id) ? learned.where((e) => e.id == 'off').toList(growable: false) : learned;
+  List<AgentOption> defaultEfforts(String? id, List<AgentOption> learned) {
+    if (id != null && !allows(id)) return const [];
+    return offOnly(id) ? learned.where((e) => e.id == 'off').toList(growable: false) : learned;
+  }
 
   /// Only a new chat can rely on newly configured endpoints. A running
   /// process may still be using the catalog loaded before the channel edit.

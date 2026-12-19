@@ -101,6 +101,14 @@ void main() {
     expect(scope.filter(learned), [keep, learned.last]);
   });
 
+  test('a removed Pi model cannot reuse the old effort list', () {
+    const levels = [AgentOption(id: 'off', label: 'Off'), AgentOption(id: 'high', label: 'High')];
+    final scope = PiChannelModels(channels);
+    expect(scope.defaultEfforts('dsh-go-alpha/unlisted', levels), isEmpty);
+    expect(scope.defaultEfforts('dsh-go-alpha/gpt-4o', levels), [levels.first]);
+    expect(scope.defaultEfforts('other/gpt-4o', levels), same(levels));
+  });
+
   test('empty channels block all dsh-go models while preserving external Pi logins', () {
     final scope = PiChannelModels(const ModelChannels(channels: [], targets: []));
     expect(scope.allows('dsh-go-alpha/gpt-4o'), isFalse);
