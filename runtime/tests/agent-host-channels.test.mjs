@@ -44,7 +44,7 @@ export const ModelRuntime = { async create() { return {
 }; } };
 `;
 
-function fixture(t) {
+function fixture(t, { piDirectory } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'agent-channels-'));
   const bin = join(root, 'bin');
   const agentDir = join(root, 'pi');
@@ -64,7 +64,23 @@ function fixture(t) {
   const dataRoot = join(root, 'agents');
   const hub = new AgentHub({ dataRoot, load: async () => ({
     ...vendor, claudeBackend: backend('claude'), codexBackend: backend('codex'),
-    ACP_PRESETS: [{ key: 'agy' }, { key: 'pi' }], createAcpBackend: spec => backend(`acp:${spec.key}`),
+    ACP_PRESETS: [{ key: 'agy' }, { key: 'pi' }], createAcpBackend: spec => {
+      const base = backend(`acp:${spec.key}`);
+      if (spec.key !== 'pi' || piDirectory === undefined) return base;
+      // Simulate acp:pi opening a session whose model catalog is the raw old
+      // directory (pi models.json); the hub filters it against channel state.
+      return { ...base, async open(target) {
+        return {
+          ref: { backendId: 'acp:pi', sessionId: target.sessionId ?? 'pi-live' }, cwd: agentDir, status: 'idle',
+          capabilities: { models: {
+            current() { return { model: piDirectory[0]?.id ?? null }; },
+            async list() { return piDirectory; },
+            async set({ model }) { return { model }; },
+          } },
+          history: async () => [], subscribe: () => () => {}, dispose: async () => {},
+        };
+      } };
+    },
   }) });
   const commands = createAgentCommands(hub);
   t.after(async () => {
@@ -286,4 +302,38 @@ test('pi reasoning models are saved, read back, and marked only for the chosen i
 
   // An id outside the model list is rejected.
   assert.equal((await f.run({ op: 'channel-save', channelId: 'relay', ...base, piReasoningModels: ['nope'], key: OTHER })).error.code, 'bad-request');
+});
+
+test('hub capabilities drop unchecked Pi directory models and setModel refuses them', async t => {
+  // The raw old directory (pi models.json) still carries entries the channel no
+  // longer checks, a channel that is not enabled for acp:pi, and an external login.
+  const directory = [
+    { id: 'dsh-go-relay/m1', label: 'm1' },
+    { id: 'dsh-go-relay/m2', label: 'm2' },
+    { id: 'dsh-go-relay/m3', label: 'm3' },
+    { id: 'dsh-go-relay/org/model-v1', label: 'org/model-v1' },
+    { id: 'dsh-go-beta/mx', label: 'mx' },
+    { id: 'openai/gpt-external', label: 'gpt-external' },
+  ];
+  const f = fixture(t, { piDirectory: directory });
+  await f.run({ op: 'channel-save', name: 'Relay', endpoints: { responses: 'https://relay.example.com/v1' }, models: ['m1', 'm2', 'org/model-v1'], key: OTHER });
+  await f.run({ op: 'channel-use', channelId: 'relay', backend: 'acp:pi', on: true });
+  // Beta serves models but is not enabled for acp:pi.
+  await f.run({ op: 'channel-save', name: 'Beta', endpoints: { responses: 'https://beta.example.com/v1' }, models: ['mx'], key: OTHER });
+
+  const key = await f.hub.start({ backendId: 'acp:pi', target: { kind: 'create', cwd: '/work' } });
+  const caps = await f.hub.capabilities(key);
+  // Checked relay models (including a slashed id) and the external login stay;
+  // the unchecked relay model and the non-enabled beta model are filtered out.
+  assert.deepEqual(caps.models.options.map(option => option.id), [
+    'dsh-go-relay/m1', 'dsh-go-relay/m2', 'dsh-go-relay/org/model-v1', 'openai/gpt-external',
+  ]);
+
+  // setModel refuses the stale directory entries.
+  await assert.rejects(() => f.hub.setModel(key, 'dsh-go-relay/m3'));
+  await assert.rejects(() => f.hub.setModel(key, 'dsh-go-beta/mx'));
+  // Checked and external models are still selectable.
+  await f.hub.setModel(key, 'dsh-go-relay/m1');
+  await f.hub.setModel(key, 'dsh-go-relay/org/model-v1');
+  await f.hub.setModel(key, 'openai/gpt-external');
 });
