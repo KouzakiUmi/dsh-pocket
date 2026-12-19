@@ -26,10 +26,10 @@ S1c 实现要点（主控代码审查通过）：`SessionTransport` 握手非 40
 
 ## 3. 验证（CI 为准）
 
-- **CI 运行 50499564644**（`ci/pocket-native-full`，完整集成 + CI 桥测试）：node 测试（含 Pi `agent-host-install`）+ Kotlin `testDebugUnitTest`/`assembleDebug`/`draftBridgeClasspath` + dsh_client session 测试 + flutter 屏幕套件（含新纳入的 `native_session_bridge_test.dart`）。结果待核对。
-- 旧运行 50499294584（`ci/pocket-native-s1bc`）已取消（被完整集成取代）。
+- **CI 全绿**：refactor 运行 `50500349860`（`ci/pocket-native-full` @ `f21208c`，含 refusal cancel flush 修复）verify 7m10s 全过（node + Kotlin `BUILD SUCCESSFUL` + session 逻辑 + flutter 屏幕套件含桥测试）；Pi 运行 `50500436219`（`ci/pocket-pi-fix` @ `4c0eac4`）verify 6m52s 全过。旧运行 50499294584/50499564644 已取消/取代。
 - CI 缺口已补：`native_session_bridge_test.dart` 原不在 flutter 套件，本轮纳入（`d3dea63`）。
-- 独立复核：opencode（ds1214，与 claude/qwen step-5 不同型且非 S1c 实现者）复核 S1b 进行中，S1c 复核排队。agy 写过白名单测试，不算 S1c 独立复核者。
+- 独立复核（ds1214，与 claude/qwen step-5 不同型）：**S1b 7/7 PASS**（opencode a8，整体接受）；**S1c 佐证 13 项无阻断**（s1bc-review 子代理读码审查）；opencode S1c 最终复核进行中。
+- 非阻塞备注（S2 需知）：①4MiB 按 UTF-8 字节略严于契约；②baseline 快照 header/projections 沿用原快照模板，event 期间投影变化可能偏旧；③quiet 仅对新 Link 生效（静默切换需 close+open，符合 S4）。
 - 本机已验（重启前/轻量）：S1b Dart 27/27、Pi install 25/25、集成基线 Kotlin fresh 196/196 + Dart 23/23。**此后测试一律 CI。**
 
 ## 4. Pi 修复（顺带）
@@ -38,7 +38,7 @@ S1c 实现要点（主控代码审查通过）：`SessionTransport` 握手非 40
 
 ## 5. 下一步
 
-1. 核对 CI 50499564644 结果；opencode S1b/S1c 独立复核结论；问题转实现者修（轻量验证，测试上 CI）。
+1. opencode S1c 最终复核回报后结项 S1 复核；opencode bash 卡住+发指令 bug 由 claude 修复中（`fix/opencode-bash-hang`，`peers.js` halt 中断路径）。
 2. S2 本机引擎主聊天接线（设计 §8）：`ChatController._listen` 源令牌互斥、原生适配器与 Dart watch 同事件契约、仅 `HostKind.local`、只替换草稿尾部、可回退、单有效读源。完整集成 `integration/native-full` 已备 S2 前置。
 3. S3 隔离真机验收（用户安装）；S4 SSH/电脑；S5 无收益不启用。
 4. Pi 修复部署（用户同意）；`fix/pi-detection` 提交并走 CI。
