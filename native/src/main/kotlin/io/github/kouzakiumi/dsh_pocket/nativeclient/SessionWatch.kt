@@ -23,6 +23,7 @@ class SessionWatch @JvmOverloads constructor(sessionId: String, parent: Parent? 
     private val follow = SessionFollow(sessionId)
     val transcript get() = follow.transcript
     internal val revision get() = follow.revision ?: 0
+    internal val ready get() = follow.ready
     private var current: Link? = null
 
     sealed interface Action {

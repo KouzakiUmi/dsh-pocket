@@ -131,7 +131,10 @@ class NativeSessionRows {
     required this.session,
     required this.cursor,
     required this.revision,
+    required this.ready,
     required this.durableLength,
+    required this.totalLength,
+    required this.windowStart,
     required this.truncated,
     required this.items,
   });
@@ -143,7 +146,10 @@ class NativeSessionRows {
       session: _field<String>(map, 'session'),
       cursor: _field<int>(map, 'cursor'),
       revision: _field<int>(map, 'revision'),
+      ready: _field<bool>(map, 'ready'),
       durableLength: _field<int>(map, 'durableLength'),
+      totalLength: _field<int>(map, 'totalLength'),
+      windowStart: _field<int>(map, 'windowStart'),
       truncated: _field<bool>(map, 'truncated'),
       items: List.unmodifiable(rawItems.map(_rowFromMap)),
     );
@@ -153,11 +159,19 @@ class NativeSessionRows {
   final String session;
   final int cursor;
   final int revision;
+  final bool ready;
 
   /// Durable row count before the bounded window was applied.
   final int durableLength;
+
+  /// Row count and absolute first-row index before/after windowing.
+  final int totalLength;
+  final int windowStart;
   final bool truncated;
   final List<NativeSessionRow> items;
+
+  /// Durable rows actually present at the start of [items].
+  int get windowDurableLength => (durableLength - windowStart).clamp(0, items.length).toInt();
 }
 
 sealed class NativeSessionRow {
@@ -173,12 +187,14 @@ final class NativeSessionUserRow extends NativeSessionRow {
     required this.time,
     required this.text,
     required this.sourceKind,
+    this.textTruncated = false,
   });
 
   final int seq;
   final DateTime time;
   final String text;
   final String sourceKind;
+  final bool textTruncated;
 }
 
 final class NativeSessionAssistantRow extends NativeSessionRow {
@@ -192,6 +208,8 @@ final class NativeSessionAssistantRow extends NativeSessionRow {
     required this.interrupted,
     required this.isFinalAnswer,
     required this.model,
+    this.textTruncated = false,
+    this.reasoningTruncated = false,
   });
 
   final String id;
@@ -202,6 +220,8 @@ final class NativeSessionAssistantRow extends NativeSessionRow {
   final bool interrupted;
   final bool isFinalAnswer;
   final String? model;
+  final bool textTruncated;
+  final bool reasoningTruncated;
 }
 
 final class NativeSessionToolRow extends NativeSessionRow {
@@ -213,6 +233,8 @@ final class NativeSessionToolRow extends NativeSessionRow {
     required this.status,
     required this.resultText,
     required this.seq,
+    this.argumentsTruncated = false,
+    this.resultTruncated = false,
   });
 
   final String callId;
@@ -223,14 +245,23 @@ final class NativeSessionToolRow extends NativeSessionRow {
   final String status;
   final String resultText;
   final int? seq;
+  final bool argumentsTruncated;
+  final bool resultTruncated;
 }
 
 final class NativeSessionNoticeRow extends NativeSessionRow {
-  const NativeSessionNoticeRow({required super.key, required this.seq, required this.kind, required this.text});
+  const NativeSessionNoticeRow({
+    required super.key,
+    required this.seq,
+    required this.kind,
+    required this.text,
+    this.textTruncated = false,
+  });
 
   final int seq;
   final String kind;
   final String text;
+  final bool textTruncated;
 }
 
 T _field<T>(Map<Object?, Object?> map, String name) {
@@ -255,6 +286,14 @@ String? _optionalString(Map<Object?, Object?> map, String name) {
   return value as String?;
 }
 
+bool _optionalBool(Map<Object?, Object?> map, String name) {
+  final value = map[name];
+  if (value != null && value is! bool) {
+    throw FormatException('Invalid native session rows field: $name');
+  }
+  return value as bool? ?? false;
+}
+
 NativeSessionRow _rowFromMap(Object? value) {
   if (value is! Map) throw const FormatException('Invalid native session row');
   final map = Map<Object?, Object?>.from(value);
@@ -266,6 +305,7 @@ NativeSessionRow _rowFromMap(Object? value) {
       time: DateTime.fromMillisecondsSinceEpoch(_field<int>(map, 'time')),
       text: _field<String>(map, 'text'),
       sourceKind: _field<String>(map, 'sourceKind'),
+      textTruncated: _optionalBool(map, 'textTruncated'),
     ),
     'assistant' => NativeSessionAssistantRow(
       key: key,
@@ -277,6 +317,8 @@ NativeSessionRow _rowFromMap(Object? value) {
       interrupted: _field<bool>(map, 'interrupted'),
       isFinalAnswer: _field<bool>(map, 'isFinalAnswer'),
       model: _optionalString(map, 'model'),
+      textTruncated: _optionalBool(map, 'textTruncated'),
+      reasoningTruncated: _optionalBool(map, 'reasoningTruncated'),
     ),
     'tool' => NativeSessionToolRow(
       key: key,
@@ -286,12 +328,15 @@ NativeSessionRow _rowFromMap(Object? value) {
       status: _field<String>(map, 'status'),
       resultText: _field<String>(map, 'resultText'),
       seq: _optionalInt(map, 'seq'),
+      argumentsTruncated: _optionalBool(map, 'argumentsTruncated'),
+      resultTruncated: _optionalBool(map, 'resultTruncated'),
     ),
     'notice' => NativeSessionNoticeRow(
       key: key,
       seq: _field<int>(map, 'seq'),
       kind: _field<String>(map, 'kind'),
       text: _field<String>(map, 'text'),
+      textTruncated: _optionalBool(map, 'textTruncated'),
     ),
     _ => throw const FormatException('Unknown native session row type'),
   };

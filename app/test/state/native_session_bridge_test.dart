@@ -78,7 +78,10 @@ void main() {
       'session': 'a',
       'cursor': 7,
       'revision': 3,
+      'ready': true,
       'durableLength': 4,
+      'totalLength': 4,
+      'windowStart': 4,
       'truncated': true,
       'items': <Object?>[],
     };
@@ -108,7 +111,11 @@ void main() {
     expect(rows.session, 'a');
     expect(rows.cursor, 7);
     expect(rows.revision, 3);
+    expect(rows.ready, isTrue);
     expect(rows.durableLength, 4);
+    expect(rows.totalLength, 4);
+    expect(rows.windowStart, 4);
+    expect(rows.windowDurableLength, 0);
     expect(rows.truncated, isTrue);
     expect(rows.items, isEmpty);
     expect(channel.disposed, isTrue);
@@ -122,10 +129,21 @@ void main() {
         'session': 'a',
         'cursor': 9,
         'revision': 2,
+        'ready': true,
         'durableLength': 4,
+        'totalLength': 4,
+        'windowStart': 0,
         'truncated': false,
         'items': [
-          {'type': 'user', 'key': 'u1', 'seq': 1, 'time': 1234, 'text': 'hello', 'sourceKind': 'user'},
+          {
+            'type': 'user',
+            'key': 'u1',
+            'seq': 1,
+            'time': 1234,
+            'text': 'hello',
+            'sourceKind': 'user',
+            'textTruncated': true,
+          },
           {
             'type': 'assistant',
             'key': 'm1.1',
@@ -137,6 +155,7 @@ void main() {
             'interrupted': false,
             'isFinalAnswer': true,
             'model': 'model-a',
+            'reasoningTruncated': true,
           },
           {
             'type': 'tool',
@@ -147,8 +166,10 @@ void main() {
             'status': 'SUCCEEDED',
             'resultText': 'result',
             'seq': 3,
+            'argumentsTruncated': true,
+            'resultTruncated': true,
           },
-          {'type': 'notice', 'key': 'n4', 'seq': 4, 'kind': 'aborted', 'text': 'Stopped'},
+          {'type': 'notice', 'key': 'n4', 'seq': 4, 'kind': 'aborted', 'text': 'Stopped', 'textTruncated': true},
         ],
       };
     final bridge = NativeSessionBridge();
@@ -157,6 +178,10 @@ void main() {
     expect(channel.calls.last.method, 'rows');
     expect(channel.calls.last.arguments, {'session': 'a'});
     expect(rows.items, hasLength(4));
+    expect(rows.ready, isTrue);
+    expect(rows.totalLength, 4);
+    expect(rows.windowStart, 0);
+    expect(rows.windowDurableLength, 4);
 
     final user = rows.items[0] as NativeSessionUserRow;
     expect(user.key, 'u1');
@@ -164,6 +189,7 @@ void main() {
     expect(user.time, DateTime.fromMillisecondsSinceEpoch(1234));
     expect(user.text, 'hello');
     expect(user.sourceKind, 'user');
+    expect(user.textTruncated, isTrue);
     final assistant = rows.items[1] as NativeSessionAssistantRow;
     expect(assistant.key, 'm1.1');
     expect(assistant.id, 'draft');
@@ -174,6 +200,7 @@ void main() {
     expect(assistant.interrupted, isFalse);
     expect(assistant.isFinalAnswer, isTrue);
     expect(assistant.model, 'model-a');
+    expect(assistant.reasoningTruncated, isTrue);
     final tool = rows.items[2] as NativeSessionToolRow;
     expect(tool.key, 'tool-call:3:call');
     expect(tool.callId, 'call');
@@ -182,11 +209,14 @@ void main() {
     expect(tool.status, 'SUCCEEDED');
     expect(tool.resultText, 'result');
     expect(tool.seq, 3);
+    expect(tool.argumentsTruncated, isTrue);
+    expect(tool.resultTruncated, isTrue);
     final notice = rows.items[3] as NativeSessionNoticeRow;
     expect(notice.key, 'n4');
     expect(notice.seq, 4);
     expect(notice.kind, 'aborted');
     expect(notice.text, 'Stopped');
+    expect(notice.textTruncated, isTrue);
     expect(() => rows.items.clear(), throwsUnsupportedError);
     await bridge.dispose();
   });
@@ -200,13 +230,18 @@ void main() {
       'session': 'a',
       'cursor': 1,
       'revision': 0,
+      'ready': false,
       'durableLength': 0,
+      'totalLength': 0,
+      'windowStart': 0,
       'truncated': false,
       'items': <Object?>[],
     };
     await expectLater(bridge.rows('a'), throwsStateError);
     channel.rowsResult = Map<String, Object?>.from(channel.rowsResult!)..['generation'] = 1;
     await expectLater(bridge.rows('b'), throwsStateError);
+    final notReady = await bridge.rows('a');
+    expect(notReady.ready, isFalse);
     await bridge.open(host: 'https://two.example', session: 'a');
     channel.rowsResult = Map<String, Object?>.from(channel.rowsResult!)..['generation'] = 1;
     await expectLater(bridge.rows('a'), throwsStateError);

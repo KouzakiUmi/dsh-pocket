@@ -27,6 +27,17 @@ class SessionRowsTest {
             .put("source", JSONObject().put("kind", "user")),
     )
 
+    private fun assistant(seq: Int, text: String): JSONObject = event(
+        seq,
+        "assistant/message",
+        JSONObject().put("turn", 1).put("step", seq).put(
+            "message",
+            JSONObject().put("id", "m$seq").put("role", "assistant")
+                .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", text)))
+                .put("source", JSONObject().put("kind", "model")),
+        ),
+    )
+
     private fun snapshot(vararg records: JSONObject, revision: Int = 0): JSONObject = JSONObject()
         .put("type", "snapshot")
         .put("header", JSONObject().put("id", "s").put("createdAt", 0))
@@ -56,7 +67,7 @@ class SessionRowsTest {
     }
 
     private fun rows(follow: SessionFollow): Map<String, Any> =
-        SessionRows.snapshot(7, "s", follow.transcript, follow.revision ?: 0)
+        checkNotNull(SessionRows.snapshot(7, "s", follow.transcript, follow.revision ?: 0, follow.ready))
 
     @Suppress("UNCHECKED_CAST")
     private fun Map<String, Any>.items(): List<Map<String, Any?>> = get("items") as List<Map<String, Any?>>
@@ -146,7 +157,10 @@ class SessionRowsTest {
         assertEquals("s", rows["session"])
         assertEquals(4, rows["cursor"])
         assertEquals(4, rows["revision"])
+        assertEquals(true, rows["ready"])
         assertEquals(4, rows["durableLength"])
+        assertEquals(6, rows["totalLength"])
+        assertEquals(0, rows["windowStart"])
         assertEquals(false, rows["truncated"])
         val items = rows.items()
         assertEquals(listOf("user", "assistant", "tool", "notice", "assistant", "tool"), items.map { it["type"] })
@@ -177,10 +191,15 @@ class SessionRowsTest {
 
     @Test
     fun emptySessionHasAnEmptyWindowAndZeroDurableLength() {
+        val notReady = rows(SessionFollow("s"))
+        assertEquals(false, notReady["ready"])
         val rows = rows(follow(emptyList()))
         assertEquals(-1, rows["cursor"])
         assertEquals(0, rows["revision"])
+        assertEquals(true, rows["ready"])
         assertEquals(0, rows["durableLength"])
+        assertEquals(0, rows["totalLength"])
+        assertEquals(0, rows["windowStart"])
         assertEquals(false, rows["truncated"])
         assertTrue(rows.items().isEmpty())
     }
@@ -190,6 +209,8 @@ class SessionRowsTest {
         val rows = rows(follow((0..500).map { user(it, "row $it") }))
         assertEquals(500, rows.items().size)
         assertEquals(501, rows["durableLength"])
+        assertEquals(501, rows["totalLength"])
+        assertEquals(1, rows["windowStart"])
         assertEquals(true, rows["truncated"])
         assertEquals("u1", rows.items().first()["key"])
         assertEquals("u500", rows.items().last()["key"])
@@ -197,17 +218,49 @@ class SessionRowsTest {
 
     @Test
     fun utf16LimitDropsTheOldestRowsWithoutSplittingText() {
-        val rows = rows(follow(listOf(user(0, "a".repeat(100_000)), user(1, "b".repeat(100_000)), user(2, "c".repeat(100_000)))))
-        assertEquals(2, rows.items().size)
-        assertEquals(3, rows["durableLength"])
+        val rows = rows(follow((0..4).map { user(it, "${'a' + it}".repeat(SessionRows.MAX_FIELD_UTF16)) }))
+        assertEquals(3, rows.items().size)
+        assertEquals(5, rows["durableLength"])
+        assertEquals(5, rows["totalLength"])
+        assertEquals(2, rows["windowStart"])
         assertEquals(true, rows["truncated"])
-        assertEquals("u1", rows.items().first()["key"])
-        assertEquals(100_000, (rows.items().first()["text"] as String).length)
+        assertEquals("u2", rows.items().first()["key"])
+        assertEquals(SessionRows.MAX_FIELD_UTF16, (rows.items().first()["text"] as String).length)
 
         val oversized = rows(follow(listOf(user(0, "x".repeat(SessionRows.MAX_UTF16)))))
-        assertTrue(oversized.items().isEmpty())
+        assertEquals(1, oversized.items().size)
         assertEquals(1, oversized["durableLength"])
-        assertEquals(true, oversized["truncated"])
+        assertEquals(false, oversized["truncated"])
+        assertEquals(true, oversized.items().single()["textTruncated"])
+        assertEquals(SessionRows.MAX_FIELD_UTF16, (oversized.items().single()["text"] as String).length)
+        assertTrue((oversized.items().single()["text"] as String).endsWith(SessionRows.TRUNCATION_MARKER))
+    }
+
+    @Test
+    fun tooLargeToolResultKeepsTheRowAndTruncatesOnlyItsField() {
+        val result = event(
+            2,
+            "tool/result",
+            JSONObject().put("turn", 1).put("step", 2).put(
+                "message",
+                JSONObject().put("id", "result").put("role", "tool").put("toolCallId", "call")
+                    .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", "x".repeat(1_000_000)))),
+            ),
+        )
+        val rows = rows(follow(listOf(user(0, "hello"), assistant(1, "answer"), result)))
+        val items = rows.items()
+        assertEquals(listOf("u0", "m1.1", "tcall"), items.map { it["key"] })
+        assertEquals(3, rows["totalLength"])
+        assertEquals(0, rows["windowStart"])
+        assertEquals(false, rows["truncated"])
+        val tool = items[2]
+        assertEquals(true, tool["resultTruncated"])
+        assertEquals(SessionRows.MAX_FIELD_UTF16, (tool["resultText"] as String).length)
+        assertTrue((tool["resultText"] as String).endsWith(SessionRows.TRUNCATION_MARKER))
+        val utf16 = tool.entries.fold(0L) { sum, (name, value) ->
+            sum + name.length + ((value as? String)?.length ?: 0)
+        }
+        assertTrue(utf16 <= SessionRows.MAX_UTF16)
     }
 
     @Test

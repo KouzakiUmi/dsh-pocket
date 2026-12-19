@@ -110,29 +110,32 @@ class SessionOwner(
 
     /** Copies rows on the transport queue, then applies the same generation and
      * subscription fence as published events before delivering to the caller. */
-    @Synchronized
     fun rows(session: String, onRows: (Map<String, Any>?) -> Unit) {
-        val watch = sessions[session]
-        val source = generation
-        val subscription = connectionEpoch
-        if (disposed || watch == null || !foreground || paused || transport == null) {
-            deliver { onRows(null) }
-            return
-        }
-        transport!!.readRows(watch) { readable ->
-            val snapshot = readable?.let {
-                SessionRows.snapshot(source, session, it.transcript, it.revision)
-            }
-            deliver {
-                if (disposed || source != generation || !foreground || paused || subscription != epoch ||
-                    sessions[session] !== watch
-                ) {
-                    onRows(null)
-                } else {
-                    onRows(snapshot)
+        var rejected = false
+        // Enqueue while holding the monitor so readRows and close stay ordered.
+        synchronized(this) {
+            val watch = sessions[session]
+            val source = generation
+            val subscription = connectionEpoch
+            if (disposed || watch == null || !foreground || paused || transport == null) {
+                rejected = true
+            } else {
+                transport!!.readRows(watch) { readable ->
+                    val snapshot = readable?.let {
+                        SessionRows.snapshot(source, session, it.transcript, it.revision, it.ready)
+                    }
+                    deliver {
+                        val allowed = synchronized(this) {
+                            !disposed && source == generation && foreground && !paused &&
+                                subscription == epoch && sessions[session] === watch
+                        }
+                        // Callback encoding can be large; never run it under the owner monitor.
+                        onRows(if (allowed) snapshot else null)
+                    }
                 }
             }
         }
+        if (rejected) deliver { onRows(null) }
     }
 
     private fun createTransport(url: HttpUrl, cookie: String?, source: Int) = SessionTransport(
@@ -153,7 +156,7 @@ class SessionOwner(
     )
 
     private fun deliver(action: () -> Unit) {
-        val task = { synchronized(this) { action() } }
+        val task = { action() }
         if (publishExecutor == null) task() else publishExecutor.invoke(task)
     }
 
@@ -168,10 +171,16 @@ class SessionOwner(
             return
         }
         deliver {
-            if (source != generation || subscription != epoch || sessions[session] !== watch) {
-                staleDrops++
-            } else {
-                publishes++
+            val allowed = synchronized(this) {
+                if (source != generation || subscription != epoch || sessions[session] !== watch) {
+                    staleDrops++
+                    false
+                } else {
+                    publishes++
+                    true
+                }
+            }
+            if (allowed) {
                 onPublish(source, session, cursor)
             }
         }
@@ -183,7 +192,10 @@ class SessionOwner(
         paused = true
         val pause = ++authPauses
         deliver {
-            if (!disposed && source == generation && paused && pause == authPauses) onAuthRequired(source)
+            val allowed = synchronized(this) {
+                !disposed && source == generation && paused && pause == authPauses
+            }
+            if (allowed) onAuthRequired(source)
         }
     }
 
@@ -193,7 +205,10 @@ class SessionOwner(
         val session = sessions.entries.firstOrNull { it.value === watch }?.key ?: return
         sessions.remove(session)
         deliver {
-            if (!disposed && source == generation && session !in sessions) onStopped(source, session, reason)
+            val allowed = synchronized(this) {
+                !disposed && source == generation && session !in sessions
+            }
+            if (allowed) onStopped(source, session, reason)
         }
     }
 }

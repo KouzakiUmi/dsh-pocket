@@ -623,16 +623,53 @@ class SessionOwnerTest {
                 assertEquals(Triple(1, "a", 2), published.next())
                 assertEquals(Triple(1, "b", 2), published.next())
                 var result: Map<String, Any>? = null
+                var callbackWasLockFree = false
                 val completed = CountDownLatch(1)
-                owner.rows("a") { result = it; completed.countDown() }
+                owner.rows("a") {
+                    result = it
+                    val observed = CountDownLatch(1)
+                    Thread { owner.stats(); observed.countDown() }.start()
+                    callbackWasLockFree = observed.await(1, TimeUnit.SECONDS)
+                    completed.countDown()
+                }
                 assertTrue(completed.await(5, TimeUnit.SECONDS))
                 assertNotNull(result)
                 assertEquals(1, result!!["generation"])
                 assertEquals("a", result!!["session"])
+                assertEquals(true, result!!["ready"])
+                assertTrue(callbackWasLockFree)
                 @Suppress("UNCHECKED_CAST")
                 val items = result!!["items"] as List<Map<String, Any?>>
                 assertEquals("only a", items.single()["text"])
                 assertTrue(published.isEmpty())
+            }
+        }
+    }
+
+    @Test fun rowsRejectBackgroundAndDisposedSessionsAtEntry() {
+        server().use { server ->
+            owner().use { owner ->
+                owner.background()
+                owner.open(server.host, null, "a")
+                var callbacks = 0
+                owner.rows("a") { assertNull(it); callbacks++ }
+                assertEquals(1, callbacks)
+                owner.close()
+                owner.rows("a") { assertNull(it); callbacks++ }
+                assertEquals(2, callbacks)
+            }
+        }
+    }
+
+    @Test fun rowsRejectAuthPausedSessionsAtEntry() {
+        server().use { server ->
+            server.enqueue(MockResponse().setResponseCode(401))
+            owner().use { owner ->
+                owner.open(server.host, null, "a")
+                assertEquals(1, auth.next())
+                var callbacks = 0
+                owner.rows("a") { assertNull(it); callbacks++ }
+                assertEquals(1, callbacks)
             }
         }
     }
