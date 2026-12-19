@@ -373,7 +373,7 @@ P2 行字段与界面实际读取的字段差距较大。界面在 `ui/chat`、`
 | --- | --- |
 | 文件 | `packages/dsh_client/lib/src/session_api.dart`（抽出 `_HostRequestForwarder`，`_SessionWatch` 改为组合它）、新增 `DshClient.watchHostRequests(sessionId)` |
 | 契约 | 输出与 `watch(includeHostEvents: true)` 中宿主事件部分逐条相同：开流时先回放 `mux.pendingRequests`，ready 后 `hostRequestGrace` 对账撤回未重投的请求，`HostRequestCancelledEvent` 只对已转发的 `eventId` 发出 |
-| 测试 | 在 `packages/dsh_client/test/` 新增 `host_request_forwarder_test.dart`：同一组 mux 脚本分别驱动 `watch` 与 `watchHostRequests`，比较宿主事件序列；重连后同 `eventId` 重投只转发一次；其他会话的请求不转发。运行既有 `watch_generation_recovery_test.dart`、`session_watch_close_gap_test.dart`、`watch_activation_test.dart` 作回归 |
+| 测试 | 在 `packages/dsh_client/test/` 新增 `host_request_forwarder_test.dart`：同一组 mux 脚本分别驱动 `watch` 与 `watchHostRequests`，比较宿主事件序列；重连新 ready 重投同 `eventId` 会再次转发（与 watch 一致，`client_test.dart` 断言 `['evt-1','evt-1']`），稳定代次内 pending 回放不重复转发同一 `eventId`；其他会话的请求不转发。运行既有 `watch_generation_recovery_test.dart`、`session_watch_close_gap_test.dart`、`watch_activation_test.dart` 作回归 |
 | 反例 | 抽取后 `_SessionWatch` 行为有任何变化（既有测试失败即不通过） |
 
 ### S1 · 原生生产契约（Kotlin + 插件，Dart 桥只加类型）
