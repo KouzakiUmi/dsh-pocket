@@ -14,6 +14,7 @@ import '../features/feature_format.dart' show formatWhen;
 import '../theme/theme.dart';
 import 'agent/agent_cards.dart';
 import 'agent/agent_images.dart';
+import 'agent_item_filter.dart';
 import 'chat_list.dart' show ChatRowList, StatusBarTop, replyStampOf;
 import 'chat_rows.dart';
 import 'chat_rows_cache.dart';
@@ -191,20 +192,7 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
     ];
   }
 
-  /// What a DSH conversation would hold: a step that said nothing (only
-  /// called tools) has no reply row, as DSH never makes one; neither has a
-  /// reply that has not begun. On the fluid tier a reply that has not begun
-  /// keeps its place, drawn as nothing (see [_row]), so its first words are
-  /// revealed as they arrive instead of appearing in a lump.
-  static List<ChatItem> _shown(List<ChatItem> items, {required bool fluid}) {
-    bool empty(AssistantChatItem item) =>
-        item.text.trim().isEmpty && item.reasoning.trim().isEmpty && !item.interrupted && !(fluid && item.streaming);
-    if (!items.any((item) => item is AssistantChatItem && empty(item))) return items;
-    return [
-      for (final item in items)
-        if (item is! AssistantChatItem || !empty(item)) item,
-    ];
-  }
+  final _itemFilter = AgentItemFilter();
 
   static bool _same<T>(List<T> a, List<T> b, [bool Function(T a, T b)? equal]) {
     if (identical(a, b)) return true;
@@ -272,7 +260,7 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
     if (!_same(_lastTurns, widget.turns, _sameTurn)) _lastTurns = widget.turns;
     return _cache.update(
       ChatState(
-        items: _shown(widget.items, fluid: fluid),
+        items: _itemFilter.project(widget.items, fluid: fluid),
         approvals: widget.approvals,
         questions: widget.readOnly ? const [] : widget.questions,
         pending: [?widget.pending],
@@ -350,7 +338,7 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
   Widget _reply(AssistantChatItem item, {required bool showActions, TurnTrace? footnote}) {
     final stamp = replyStampOf(item);
     return AssistantMessage(
-      // A reply that has not begun ([_shown]): mounted with nothing to
+      // A reply that has not begun ([AgentItemFilter]): mounted with nothing to
       // show, so it reveals its first words, and no dots in between.
       item: item.streaming && item.text.trim().isEmpty && item.reasoning.trim().isEmpty
           ? AssistantChatItem(id: item.id, rowKey: item.rowKey, text: '', reasoning: '')
