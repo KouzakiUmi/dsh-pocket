@@ -823,4 +823,80 @@ void main() {
     expect(identical(after.first, items.first), isTrue);
     expect(after.length, items.length + 1);
   });
+
+  test('items views report their first changed index across patches and snapshots', () {
+    Event delta(String text) => {
+      'type': 'assistant.delta',
+      'attemptId': 'live',
+      'delta': {'kind': 'text', 'text': text},
+    };
+    final events = <Event>[
+      turnStart(),
+      user(1, 'question', id: 'u1'),
+      call(2, 't1', 'Bash', {'command': 'ls'}),
+      {'type': 'assistant.attempt.start', 'attemptId': 'live', 'turn': 1, 'step': 1, 'time': 3},
+      delta('start'),
+    ];
+    final transcript = AgentTranscript()..reset(events);
+    final initial = transcript.items as AgentItemsView;
+    expect(transcript.items, isA<AgentItemsView>());
+    expect(identical(transcript.items, initial), isTrue);
+    expect(initial.firstChangedIndex(initial), initial.length);
+
+    final toolIndex = initial.indexWhere((item) => item is ToolChatItem && item.callId == 't1');
+    final draftIndex = initial.indexWhere((item) => item is AssistantChatItem && item.streaming);
+    expect(toolIndex, isNonNegative);
+    expect(draftIndex, isNonNegative);
+    expect(toolIndex, isNot(draftIndex));
+    final initialDraft = initial[draftIndex];
+    final initialLength = initial.length;
+
+    transcript.apply([result(3, 't1', text: 'out')]);
+    final afterResult = transcript.items as AgentItemsView;
+    expect(afterResult.firstChangedIndex(initial), toolIndex);
+    expect(initial.firstChangedIndex(afterResult), toolIndex);
+    expect(identical(afterResult[toolIndex], initial[toolIndex]), isFalse);
+
+    transcript.apply([delta(' one')]);
+    final afterDelta = transcript.items as AgentItemsView;
+    expect(afterDelta.firstChangedIndex(afterResult), draftIndex);
+    final firstPatched = toolIndex < draftIndex ? toolIndex : draftIndex;
+    expect(afterDelta.firstChangedIndex(initial), firstPatched);
+
+    var previous = afterDelta;
+    for (var i = 0; i < 4; i++) {
+      transcript.apply([delta('$i')]);
+      final current = transcript.items as AgentItemsView;
+      expect(identical(transcript.items, current), isTrue);
+      expect(current.firstChangedIndex(previous), draftIndex);
+      expect(previous.firstChangedIndex(current), draftIndex);
+      expect(current.firstChangedIndex(current), current.length);
+      expect(previous.firstChangedIndex(previous), previous.length);
+      previous = current;
+    }
+
+    // A structural change starts a new base list, so old views cannot be diffed.
+    final beforeStructural = previous;
+    transcript.apply([user(4, 'later', id: 'u2')]);
+    final afterStructural = transcript.items as AgentItemsView;
+    expect(afterStructural.length, beforeStructural.length + 1);
+    expect(afterStructural.firstChangedIndex(beforeStructural), isNull);
+    expect(beforeStructural.firstChangedIndex(afterStructural), isNull);
+
+    // Old snapshots keep their rows and length after later updates.
+    expect((initial[draftIndex] as AssistantChatItem).text, 'start');
+    expect(initial[draftIndex], same(initialDraft));
+    expect(initial.length, initialLength);
+    expect(beforeStructural[draftIndex], isA<AssistantChatItem>());
+
+    // A different transcript or a reset conversation never shares a base.
+    final other = AgentTranscript()..reset(events);
+    final otherView = other.items as AgentItemsView;
+    expect(otherView.firstChangedIndex(initial), isNull);
+    expect(initial.firstChangedIndex(otherView), isNull);
+    transcript.reset(events);
+    final reopened = transcript.items as AgentItemsView;
+    expect(reopened.firstChangedIndex(afterStructural), isNull);
+    expect(afterStructural.firstChangedIndex(reopened), isNull);
+  });
 }

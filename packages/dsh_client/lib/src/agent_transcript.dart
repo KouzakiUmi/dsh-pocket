@@ -271,7 +271,7 @@ class AgentTranscript {
         _itemsPositions = {for (var i = 0; i < _order.length; i++) _order[i]: i};
         _itemsPatches = <int, ChatItem>{};
       }
-      _itemsView = _AgentItemsView(_itemsBase!, _itemsPatches!);
+      _itemsView = AgentItemsView._(_itemsBase!, _itemsPatches!);
     }
     return _itemsView!;
   }
@@ -498,7 +498,7 @@ class AgentTranscript {
     }
     final patches = Map<int, ChatItem>.of(_itemsPatches!)..[position] = item;
     _itemsPatches = patches;
-    _itemsView = _AgentItemsView(_itemsBase!, patches);
+    _itemsView = AgentItemsView._(_itemsBase!, patches);
   }
 
   void _remove(String key) {
@@ -1482,8 +1482,8 @@ class AgentTranscript {
 }
 
 /// Immutable row snapshot with a few replaced slots over a reused base list.
-final class _AgentItemsView extends ListBase<ChatItem> {
-  _AgentItemsView(this._base, this._patches);
+final class AgentItemsView extends ListBase<ChatItem> {
+  AgentItemsView._(this._base, this._patches);
 
   final List<ChatItem> _base;
   final Map<int, ChatItem> _patches;
@@ -1499,6 +1499,26 @@ final class _AgentItemsView extends ListBase<ChatItem> {
 
   @override
   void operator []=(int index, ChatItem value) => throw UnsupportedError('read-only');
+
+  /// The first slot whose row identity differs from [previous], or the length
+  /// when both views share the same base and patches. Null when the views do
+  /// not share a base list (a structural change or another conversation).
+  int? firstChangedIndex(AgentItemsView previous) {
+    if (!identical(_base, previous._base)) return null;
+    if (identical(_patches, previous._patches)) return length;
+    var first = length;
+    for (final entry in _patches.entries) {
+      if (entry.key < first && !identical(entry.value, previous._patches[entry.key] ?? previous._base[entry.key])) {
+        first = entry.key;
+      }
+    }
+    for (final entry in previous._patches.entries) {
+      if (entry.key < first && !identical(_patches[entry.key] ?? _base[entry.key], entry.value)) {
+        first = entry.key;
+      }
+    }
+    return first;
+  }
 }
 
 class _Normal {
