@@ -167,8 +167,8 @@ test('a long answer comes cut at a line, and whole when asked for', async () => 
   assert.deepEqual(s.sessions.get(dsh).said, ['done']);
 });
 
-test('an ask that had its answer says how to add to it; what an agent does right now is told', async () => {
-  let told;
+test('an ask that had its answer takes a later report from its receiver; what an agent does right now is told', async () => {
+  let told, followUp;
   const s = stage(['dsh', 'codex'], async ({ key, agent, call }) => {
     if (agent === 'codex') {
       s.peers.doing(key, 'Edit', JSON.stringify({ file_path: 'src/a.js', old_string: 'x'.repeat(500) }));
@@ -176,16 +176,18 @@ test('an ask that had its answer says how to add to it; what an agent does right
       told = (await s.peers.around()).sessions.find(session => session.key === key).doing;
       await call('send', { reply_to: 'a1', message: 'yes' });
       await tick(); await tick(); await tick();
-      await assert.rejects(call('send', { reply_to: 'a1', message: 'and also' }), /a1 has had its answer\. To add something, send to "dsh\/1" with expect_reply: false/);
+      assert.match(await call('send', { reply_to: 'a1', message: 'and also' }), /a1 is settled; the follow-up went to DSH \(dsh\/1\)/);
       return 'ok';
     }
     await call('send', { to: 'codex', message: 'fine?' });
     await call('wait'); await settle();
+    followUp = await call('wait', { seconds: 1 });
     return 'done';
   });
   const dsh = s.open('dsh');
   await s.person(dsh, 'go'); await settle();
   assert.deepEqual(told, { name: 'Edit', args: { file_path: 'src/a.js' } });
+  assert.match(followUp, /CODEX \(codex\/2\) answered a1:\n\nand also/);
   assert.equal((await s.peers.around()).sessions.some(session => session.doing), false, 'nothing once the turn is over');
   assert.deepEqual(s.sessions.get(dsh).said, ['done']);
 });
