@@ -1,5 +1,14 @@
 # DSH Pocket 原生重构接手指南
 
+## 2026-12-19 · 只读订阅开发分支
+
+**正式包与本节代码的边界**　[2.3.4+12191510](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.4%2B12191510) 对应主线 `ad9bdca`。以下内容在 `feature/dsghw-native-follow` 的 `4288ea1`，不在该安装包中。整体架构见下节。
+
+- [SessionWatch](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionWatch.kt) 是单个会话的只读订阅。传输层先发送 `Link.opening`，收到 `$events` 的 ready 后才打开 `session/follow`。普通会话和子会话的地址各自固定，重连和分页保持同一条路由。每条新连接都要创建新的 Link，旧连接的帧和分页回包不会更新当前会话。
+- [SessionWire](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionWire.kt) 生成订阅、取消、历史请求。[SessionPageReply](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionPageReply.kt) 校验历史请求编号及成功响应。补历史时最多暂存 512 帧，超限后退回重新同步。连接拥有者负责实际取消流与请求，按错误类型决定重新连接或结束。
+- 本地 Kotlin 136 项、Flutter/JVM 草稿与会话相关测试 33 项通过。回放桥用模拟连接握手驱动 8 组 267 帧，未连接个人主机或真实会话。现有测试不能证明真实网络、鉴权、后台保活或性能。
+- **接下来先补传输。** 目前每个只读会话假设独立的模拟连接。真实传输接入前，将 ready、超时、断连及流编号分派提升到连接层，多个会话共享同一个 `$events` 流。测试取消一个会话不影响其他会话，再接隔离 WebSocket 和 HTTP 端点。当前不转发审批和提问，禁止将只读实例直接替换正式聊天的控制通道。
+
 ## 2026-12-19 · 2.3.4 架构与交接
 
 **Pocket 仍是 Flutter 主应用，Android 系统集成和部分高频操作已由 Kotlin 执行。** 下面按正式包的执行路径划分。回放验证表示已有 Kotlin 实现和测试，线上控制权仍在 Dart。服务端 DSH 与 Agent Host 保持独立，客户端原生化无需同时重写服务端。
