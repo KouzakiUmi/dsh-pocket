@@ -367,7 +367,7 @@ class SessionTransport(
             }
             if (action.reason == Reason.REFUSED || attempt >= 6) {
                 subscriptions.remove(watch)
-                if (subscriptions.isEmpty()) disconnect()
+                if (subscriptions.isEmpty()) disconnect(idle = true)
                 onStopped(watch, action.reason, action.code)
                 return
             }
