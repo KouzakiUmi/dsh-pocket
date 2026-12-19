@@ -1,10 +1,77 @@
 # DSH Pocket 原生重构交接 · 2026-12-19
 
-**继续重构请先读 [原生重构接手指南](native-refactor-next.md)**，其中列出了起点、下一轮任务和最小回归命令。
+**从本机工作树 `/root/workspace/pocket-dsghw-follow` 的 `feature/dsghw-native-follow` 继续。下一项是让 Android 隔离入口管理 Kotlin 只读订阅的前后台和销毁。** 当前已用本机回环服务跑通传输。正式聊天仍由 Dart 建立连接、订阅会话、发送消息和处理审批。
 
-> 最新架构边界、开发起点和 2.3.4 装机验收见[发布交接](native-refactor-next.md)。本页以下内容为历史记录。
+## 从哪里接手
 
-## 已发布的主线
+| 位置 | 交接时的基线 | 内容 |
+| --- | --- | --- |
+| [正式版 2.3.4+12191510](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.4%2B12191510) 与 `origin/main` | `ad9bdca` | Pi 思考深度、新对话默认值和模型搜索修复。正式 APK 与两份增量包已发布。[发行说明](../../RELEASE_NOTES.md) |
+| 本机 `main`，目录 `/root/workspace/dsh-pocket` | 本次交接前为 `2ea8fa1` | 已加入[蜂群分工](agent-routing.md)和项目入口。此工作树的 `docs/design/pocket-android-performance.md` 是原有未跟踪文件，保留原样 |
+| 本机 `feature/dsghw-native-follow` | 数据层 `152c44b`，验收记录 `2bfc184` | 包含原生网络层和测试，尚未推送或发布。需要开发分支中的 `docs/design/native-session-coverage.md` 对照逐项验收 |
+
+提交号用于核对基线，开发请使用分支最新提交。新克隆只有远端历史，缺少本机开发提交时，先从上述工作树取得分支。推送 `main` 会触发正式发布，发布前遵循 [AGENTS.md](../../AGENTS.md) 的版本与发行说明要求。
+
+```bash
+cd /root/workspace/pocket-dsghw-follow
+git status -sb
+git merge-base --is-ancestor 2bfc184 HEAD
+git log -5 --oneline
+```
+
+## 已完成的底层链路
+
+从开发分支的 `native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/` 进入。以下约定决定了 Android 接线时如何处理连接、界面和会话的生命周期。
+
+- `SessionTransport` 对应一个宿主。它通过 OkHttp 打开 `/api/remote.mux`，按需请求 `/api/session/page`。调用方提供与该宿主匹配的 Cookie。握手或补页遇到 401、403 时暂停整条连接，凭据更新后调用 `resume`。目前只测过临时凭据，登录和凭据存储仍由应用负责。
+- `SessionMux` 让多个会话共用一次 `$events` 握手。`SessionWatch` 只管理自身订阅。退出单个会话调用 `cancel(watch)`，只有连接拥有者才能关闭整个传输。补页返回 404 或明确的永久拒绝时只停对应会话，408、429 和服务端临时错误可重试。收到有效快照会清除普通失败计数，后续连续帧才清除丢帧重试计数。
+- `SessionFollow` 检查会话 ID、快照窗口和回包归属。持久记录按 `seq` 排序，流按 `revision` 判断连续性，草稿按 `nextIndex` 去重。补页期间暂存实时帧，补齐后按原顺序处理。若中途跳号，先展示已校验的部分，再重新同步。
+- 发布回调在串行后台线程执行。先复制界面所需数据，再切到主线程。切换宿主、退出页面或重新挂接时，主线程消费前再次检查归属，防止已排队的旧更新写进新页面。
+
+## 下一轮的验收顺序
+
+1. **隔离入口。** 从 [Android 离线探针](../../app/integration_test/android_session_probe.dart) 增加只读测试入口，使用临时主机与合成数据。当前探针覆盖模型面板、分片和阅读回放，尚未驱动新的网络层。先观察订阅、连接和请求数量，不记录凭据或聊天正文。
+2. **前后台与销毁。** 同时打开 A、B，令 A 补页，切后台再恢复，随后关闭 A。核对 A 的在途请求已取消，B 仍能收到下一帧。连续进出页面或锁屏恢复后，每个会话只能保留一个有效订阅。
+3. **切主机与重新登录。** 两个测试主机使用相同会话 ID，故意延迟旧主机回包。新页面只显示新主机数据。分别在握手和补页时返回 401、403，确认等待新凭据期间没有重试，恢复后只打开仍被订阅的会话。
+4. **真机对照。** 用同一设备和负载记录首段时间、长回复帧耗时、断网恢复、内存峰值及退出后的活动请求数。SSH 转发、中继、真实登录、审批与提问尚未接管。接入主聊天前先验证不会重复发送或重复审批。安装由用户操作。
+
+分工见[协作与派单](agent-routing.md)。唢呐优先接连续短单，芦笙在额度恢复后承担跨模块验收。古琴待用户完成渠道切换并确认新会话模型，扬琴仍暂停派单。按当前主机状态和用户最新指示调整。
+
+## 如何复测
+
+交接前原生库 Debug 和 Release 均构建成功，Kotlin 157 项通过，Flutter/JVM 相关测试 33 项通过。8 组脱敏样本共 267 帧，逐帧对照了消息行和工具状态。网络用例使用真实回环连接和模拟服务端。这些结果未覆盖正式设备上的登录和前后台切换。
+
+下列命令适用于本机已经准备好 Flutter 依赖、Guardian 资源、测试字体和 Gradle 缓存的开发工作树。新环境先按[主线工作流](../../.github/workflows/pocket.yml)准备工具链和资源，首次解析依赖时去掉 `--offline`。新工作树需重新生成 JVM 类路径。
+
+```bash
+set -e
+cd /root/workspace/pocket-dsghw-follow
+source /root/dev/env.sh
+export TMPDIR="$PWD/native/.gradle/temp"
+mkdir -p "$TMPDIR"
+export JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$TMPDIR"
+(
+  cd native
+  ./gradlew --offline --max-workers=2 \
+    -Pandroid.aapt2FromMavenOverride="$ANDROID_HOME/build-tools/36.0.0/aapt2" \
+    -PdraftFlutterJar="$FLUTTER_ROOT/bin/cache/artifacts/engine/android-arm64/flutter.jar" \
+    testDebugUnitTest assembleDebug assembleRelease draftBridgeClasspath
+)
+test -s native/build/draft-bridge.classpath
+export DSH_DRAFT_CLASSPATH="$(cat native/build/draft-bridge.classpath)"
+export DSH_TEST_FONT_DIR="$PWD/native/.gradle/fonts"
+cd app
+flutter test --no-pub --concurrency=2 -r expanded \
+  test/chat/native_draft_bridge_test.dart \
+  test/chat/native_draft_replay_test.dart \
+  test/chat/native_live_draft_test.dart
+```
+
+若跨端用例显示跳过，先检查 `DSH_DRAFT_CLASSPATH` 及其中的路径是否属于本工作树。若需要回顾整体架构和过往各轮决策，见[原生重构接手指南](native-refactor-next.md)。
+
+---
+
+## 历史记录 · 2.3.1
 
 [2.3.1+12190522](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.1%2B12190522) 对应 `0418bca91ced29ecc38476f63f6ebf9f15839d20`。[主线工作流](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50390611466) 已通过测试、构建、正式签名和发布。确认了标签、发行说明、唯一的 arm64 APK 及 GitHub 摘要。增量作业也已通过，清单包含两份补丁，已对照发布资产的大小与摘要。2.3.0 的更新解析器接受正式版完整包和对应增量包，分别为 421979883 和 222577033 字节。未在真实设备上覆盖安装。具体变更以 [2.3.1 发行说明](https://github.com/KouzakiUmi/dsh-pocket/blob/0418bca/RELEASE_NOTES.md) 为准。
 
