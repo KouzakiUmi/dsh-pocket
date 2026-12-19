@@ -1,6 +1,6 @@
 # DSH Pocket 原生重构交接 · 2026-12-19
 
-**从本机工作树 `/root/workspace/pocket-dsghw-follow` 的 `feature/dsghw-native-follow` 继续。下一项是让 Android 隔离入口管理 Kotlin 只读订阅的前后台和销毁。** 当前已用本机回环服务跑通传输。正式聊天仍由 Dart 建立连接、订阅会话、发送消息和处理审批。
+**从本机工作树 `/root/workspace/pocket-dsghw-follow` 的 `feature/dsghw-native-follow` 继续。Android 隔离入口的生命周期宿主与探针已实现并通过 JVM 回环验证，下一项是真机验收（下方验收顺序 1–3 的实机复核与第 4 项对照）。** 正式聊天仍由 Dart 建立连接、订阅会话、发送消息和处理审批。
 
 ## 从哪里接手
 
@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | [正式版 2.3.4+12191510](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.4%2B12191510) 与 `origin/main` | `ad9bdca` | Pi 思考深度、新对话默认值和模型搜索修复。正式 APK 与两份增量包已发布。[发行说明](../../RELEASE_NOTES.md) |
 | 本机 `main`，目录 `/root/workspace/dsh-pocket` | 本次交接前为 `2ea8fa1` | 已加入[蜂群分工](agent-routing.md)和项目入口。此工作树的 `docs/design/pocket-android-performance.md` 是原有未跟踪文件，保留原样 |
-| 本机 `feature/dsghw-native-follow` | 数据层 `152c44b`，验收记录 `2bfc184` | 包含原生网络层和测试，尚未推送或发布。需要开发分支中的 `docs/design/native-session-coverage.md` 对照逐项验收 |
+| 本机 `feature/dsghw-native-follow` | 数据层 `152c44b`，生命周期 `e8dac1e`，探针 `063b734` | 包含原生网络层、Android 生命周期宿主、隔离探针和测试，尚未推送或发布。需要开发分支中的 `docs/design/native-session-coverage.md` 对照逐项验收 |
 
 提交号用于核对基线，开发请使用分支最新提交。新克隆只有远端历史，缺少本机开发提交时，先从上述工作树取得分支。推送 `main` 会触发正式发布，发布前遵循 [AGENTS.md](../../AGENTS.md) 的版本与发行说明要求。
 
@@ -30,16 +30,18 @@ git log -5 --oneline
 
 ## 下一轮的验收顺序
 
-1. **隔离入口。** 从 [Android 离线探针](../../app/integration_test/android_session_probe.dart) 增加只读测试入口，使用临时主机与合成数据。当前探针覆盖模型面板、分片和阅读回放，尚未驱动新的网络层。先观察订阅、连接和请求数量，不记录凭据或聊天正文。
-2. **前后台与销毁。** 同时打开 A、B，令 A 补页，切后台再恢复，随后关闭 A。核对 A 的在途请求已取消，B 仍能收到下一帧。连续进出页面或锁屏恢复后，每个会话只能保留一个有效订阅。
-3. **切主机与重新登录。** 两个测试主机使用相同会话 ID，故意延迟旧主机回包。新页面只显示新主机数据。分别在握手和补页时返回 401、403，确认等待新凭据期间没有重试，恢复后只打开仍被订阅的会话。
+第 1–3 项已在 JVM 回环与组件测试中实现并验证（见下文「Android 生命周期与隔离探针」），以下是真机复核清单。第 4 项仍待实机。
+
+1. **隔离入口。** [Android 离线探针](../../app/integration_test/android_session_probe.dart) 的只读会话段已驱动新网络层，使用两台合成回环主机。真机核对订阅、连接和请求计数与服务端计数一致，不记录凭据或聊天正文。
+2. **前后台与销毁。** 同一主机打开会话 A、B，开「延迟补页」，切后台再恢复触发 A 补页，随后关闭 A。核对 A 的在途请求已取消（取消补页计数），B 仍能收到下一帧。连续进出页面或锁屏恢复后，每个会话只能保留一个有效订阅。
+3. **切主机与重新登录。** 「切换主机」把已打开会话同名重开到另一台主机，故意延迟旧主机回包。新页面只显示新主机数据。开「下次握手/补页 401」后切后台再恢复，确认等待新凭据期间没有重试，「恢复凭据」后只打开仍被订阅的会话。
 4. **真机对照。** 用同一设备和负载记录首段时间、长回复帧耗时、断网恢复、内存峰值及退出后的活动请求数。SSH 转发、中继、真实登录、审批与提问尚未接管。接入主聊天前先验证不会重复发送或重复审批。安装由用户操作。
 
 分工见[协作与派单](agent-routing.md)。唢呐优先接连续短单，芦笙在额度恢复后承担跨模块验收。古琴待用户完成渠道切换并确认新会话模型，扬琴仍暂停派单。按当前主机状态和用户最新指示调整。
 
 ## 如何复测
 
-交接前原生库 Debug 和 Release 均构建成功，Kotlin 157 项通过，Flutter/JVM 相关测试 33 项通过。8 组脱敏样本共 267 帧，逐帧对照了消息行和工具状态。网络用例使用真实回环连接和模拟服务端。这些结果未覆盖正式设备上的登录和前后台切换。
+原生库 Debug 和 Release 均构建成功，Kotlin 172 项通过（含生命周期宿主 15 项），Flutter 探针三份测试 12 项、跨端草稿桥 33 项通过。8 组脱敏样本共 267 帧，逐帧对照了消息行和工具状态。网络用例使用真实回环连接和模拟服务端。这些结果未覆盖正式设备上的登录和前后台切换。
 
 下列命令适用于本机已经准备好 Flutter 依赖、Guardian 资源、测试字体和 Gradle 缓存的开发工作树。新环境先按[主线工作流](../../.github/workflows/pocket.yml)准备工具链和资源，首次解析依赖时去掉 `--offline`。新工作树需重新生成 JVM 类路径。
 
@@ -68,6 +70,41 @@ flutter test --no-pub --concurrency=2 -r expanded \
 ```
 
 若跨端用例显示跳过，先检查 `DSH_DRAFT_CLASSPATH` 及其中的路径是否属于本工作树。若需要回顾整体架构和过往各轮决策，见[原生重构接手指南](native-refactor-next.md)。
+
+## Android 生命周期与隔离探针 · 12 月 19 日续
+
+**本轮代码为 `e8dac1e`（Kotlin 生命周期）与 `063b734`（Dart 探针与 CI），未推送或发布。** 独立复核由不同模型完成：9 项清单全过、无阻断缺陷，4 项建议（UI 单主机建模、建连钩子竞态、同主机 open 误清鉴权高亮、dispose 后校验顺序）均已修复并复验。
+
+### 接线与边界
+
+- [SessionOwner](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt) 是探针专用生命周期宿主，仅接受回环地址。一次一个主机代次：同主机同会话 open 幂等；切主机先关旧传输、清空旧注册、代次加一，每代次新建 SessionWatch，绝不跨传输队列复用 watch。后台取消全部订阅但保留注册与 transcript，前台重订并由新快照修复历史。401、403 暂停后 resume 只重开仍注册会话。dispose 终态，之后合法调用 no-op、非法参数仍报错。
+- 发布门控两层：传输串行线程复制 cursor，主线程消费前在 owner 监视器内再查代次、订阅 epoch 与 watch 身份，过期计入 staleDrops；Dart 侧再忽略非当前代次事件。
+- [NativeSessionProbePlugin](../../app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSessionProbePlugin.kt) 在主线程注册 `dsh/native/session_probe` 通道，attach 新建 owner、detach 关闭；引擎注册但启动不打开任何原生会话。正式聊天路径未改。
+- [SessionTransport](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt) 仅经批准的最小扩展：建连、补页开始、补页取消三个无内容聚合钩子（只计当前代次）；最后订阅主动取消且已 ready 时先分离 active 再 close(1000)，1 秒兜底硬取消，定时器在正常关闭、失败、dispose 时撤销；建连钩子返回后复查 closed/disposed，杜绝滞留握手。失败重连、切主机、dispose 仍硬取消。
+- [探针入口](../../app/integration_test/support/native_session_probe.dart) 按「当前主机 + 多会话」建模：两台[合成回环主机](../../app/integration_test/support/probe_session_server.dart)懒绑端口，打开/关闭会话、前后台、切主机（同名重开全部已打开会话）、延迟补页与 401 开关、恢复凭据、销毁；显示订阅/连接/补页/取消/发布/丢弃/鉴权计数与每主机连接/跟随/取消/补页计数，事件日志 50 行。凭据为合成值，不显示不记录。
+
+### 验证与未覆盖
+
+- Kotlin 172/172（既有 157 + SessionOwnerTest 15），Debug/Release 构建成功。新测试覆盖：幂等订阅与关闭只取消自身补页、后台 flush 两条 cancel 且恰好重订一次、补页取消后保留基线再补页、排队发布不跨越切主机/后台/关闭重开、握手 401 与补页 403 暂停无重试、dispose 终态与迟到发布丢弃、后台 open 延迟建连、1 秒兜底窗口内立即重开且原始 TCP 流 EOF、阻塞建连钩子后关闭无滞留连接、切主机取消在途补页。
+- Flutter 探针三份 12/12（widget 7、合成服务协议 3、既有入口 2），跨端草稿桥 33/33，变更文件静态分析通过。widget mock 与宿主单主机语义一致。
+- 未覆盖：真机通道线程与真实前后台、引擎重新挂接、真实登录与 SSH 转发；插件坏参无 JVM/widget 自动化测试（通道层转 bad_args）。
+
+### 探针包与复测
+
+探针包构建（工作树根目录，调试签名、未捆绑运行时，仅供隔离调试，安装由用户操作）：
+
+```bash
+tooling/build-apk.sh --debug -f arm64 -t integration_test/android_session_probe.dart -- --dart-define=DSH_FRAME_PROBE=true
+```
+
+在上一节命令之后追加复测（app 目录，字体与类路径已就绪）：
+
+```bash
+flutter test --no-pub --concurrency=2 -r expanded \
+  test/agents/native_session_probe_test.dart \
+  test/agents/probe_session_server_test.dart \
+  test/agents/android_session_probe_test.dart
+```
 
 ---
 

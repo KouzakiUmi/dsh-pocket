@@ -2,7 +2,7 @@
 
 ## 2026-12-19 · 只读订阅开发分支
 
-**正式包与本节代码的边界**　[2.3.4+12191510](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.4%2B12191510) 对应主线 `ad9bdca`。以下内容在 `feature/dsghw-native-follow` 的 `152c44b`，不在该安装包中。整体架构见下节。
+**正式包与本节代码的边界**　[2.3.4+12191510](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.4%2B12191510) 对应主线 `ad9bdca`。以下内容在 `feature/dsghw-native-follow` 分支（传输层 `152c44b`，Android 生命周期 `e8dac1e`，隔离探针 `063b734`），不在该安装包中。整体架构见下节。
 
 - [SessionMux](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionMux.kt) 负责一条物理连接的只读协议。连接拥有者发送一次 `opening`，收到 `$events` 的 ready 后才为每个 [SessionWatch](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionWatch.kt) 打开 `session/follow`。同一会话的子任务路由在重连和翻页时保持不变。一次订阅出错或被取消，其他会话仍可读取。
 - [SessionWire](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionWire.kt) 生成订阅、取消、历史请求。[SessionPageReply](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionPageReply.kt) 校验请求编号和响应。补历史时每个会话最多暂存 512 帧，超限后重新同步。补齐后若暂存区出现跳号，先按 `Stop.publish` 展示已通过校验的部分。
@@ -10,8 +10,8 @@
 - 原生订阅在发布快照前核对声明的会话 ID、游标和记录窗口。非空窗口必须连续并结束于快照游标。若窗口内部缺失记录，只让对应订阅重新同步，保留原有历史和流修订号。窗口之前的缺口仍通过分页补齐。
 - [SessionTransport](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt) 使用 OkHttp 连接同一宿主挂载路径下的 WebSocket 和历史 HTTP 端点。构造时传入与该宿主匹配的 Cookie 请求头。握手或补页收到 401、403 后暂停整个连接，回调调用方，等待调用方通过 `resume` 提供新凭据。补页遇到 HTTP 408、429 或服务端临时错误时退避重试。明确拒绝时只停止对应订阅。重定向关闭，明文仅用于回环。
 - 连接和首张快照分别有 15 秒期限。重试随机退避，最长 10 秒。单个会话被拒绝或同类失败连续 6 次会停止并回调，其他会话继续。收到有效快照后清除普通失败计数，后续连续帧通过才清除丢帧重试计数。WebSocket 读线程最多排队 32 条待处理文本帧，历史补齐时另按会话限量。回调在串行后台线程执行，界面需复制所需状态后再切到主线程。
-- 本地 Kotlin 157 项、Flutter/JVM 草稿与会话相关测试 33 项通过。回放桥驱动 8 组 267 帧，网络测试使用真实回环连接与临时数据。未使用个人主机或真实会话。
-- **下一步接 Android 生命周期。** 按[原生会话迁移验收清单](native-session-coverage.md)在隔离测试入口验证前后台切换、主机切换、关闭和重新登录。传输层尚未接入正式聊天，未接管登录、SSH 转发、中继、发送、审批或提问。继续按[协作分工](agent-routing.md)安排实现和独立验收。
+- 本地 Kotlin 172 项（含生命周期宿主 15 项）、Flutter 探针三份 12 项、跨端草稿桥 33 项通过。回放桥驱动 8 组 267 帧，网络测试使用真实回环连接与临时数据。未使用个人主机或真实会话。
+- **Android 生命周期已接隔离探针，下一步真机验收。** [SessionOwner](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt) 管理主机代次、前后台、鉴权暂停与销毁，发布双层门控；[离线探针](../../app/integration_test/support/native_session_probe.dart)用合成回环主机驱动只读订阅并显示计数。独立复核无阻断，建议项已修。按[原生会话迁移验收清单](native-session-coverage.md)在真机复核前后台、切主机、关闭与重新登录，再记录性能对照。传输层尚未接入正式聊天，未接管登录、SSH 转发、中继、发送、审批或提问。
 
 ## 2026-12-19 · 2.3.4 架构与交接
 
