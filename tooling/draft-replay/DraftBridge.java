@@ -16,7 +16,7 @@ import java.util.Locale;
 public final class DraftBridge implements BinaryMessenger {
     private final TaskQueue background = new TaskQueue() {};
     private BinaryMessageHandler handler;
-    private final SessionWatch watch = new SessionWatch("s");
+    private SessionWatch watch;
     private SessionMux link;
     private String streamId;
 
@@ -58,6 +58,11 @@ public final class DraftBridge implements BinaryMessenger {
     private String project(String line) throws org.json.JSONException {
         var frame = new JSONObject(line);
         if ("snapshot".equals(frame.optString("type"))) {
+            // Bind once to the fixture's session. Reconnects must match it.
+            if (watch == null) {
+                var header = frame.optJSONObject("header");
+                watch = new SessionWatch(header == null ? "s" : header.optString("id", "s"));
+            }
             if (link != null) link.close(SessionWatch.Reason.LOST);
             link = new SessionMux();
             link.subscribe(watch);

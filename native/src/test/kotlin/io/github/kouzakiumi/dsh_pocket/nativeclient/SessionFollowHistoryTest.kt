@@ -67,6 +67,25 @@ class SessionFollowHistoryTest {
         assertEquals(30, follow.revision)
     }
 
+    @Test fun invalidSnapshotWindowsNeverAdvanceTheCursorOrStartPageRepair() {
+        assertEquals(Result.APPLIED, follow.begin().accept(snapshot(2, 10, 1, 2)))
+        for (invalid in listOf(
+            snapshot(5, 20, 3, 5),
+            snapshot(6, 20, 4, 4, 5, 6),
+            snapshot(5, 20, 3, 4),
+            snapshot(5, 20, 6),
+            snapshot(5, 20).put("cursor", "broken"),
+            snapshot(5, 20).put("records", "broken"),
+        )) {
+            val next = follow.begin()
+            assertEquals(Result.RESYNC, next.accept(invalid))
+            assertNull(next.history)
+            assertEquals(2, follow.transcript.cursor)
+            assertEquals(10, follow.revision)
+            assertEquals(listOf(1, 2), follow.transcript.events.map { it.seq })
+        }
+    }
+
     @Test fun emptyTailIncludesTheSnapshotCursorEvenAtTheLastInt() {
         val end = Int.MAX_VALUE
         follow.begin().accept(snapshot(end - 1, 1, end - 1))

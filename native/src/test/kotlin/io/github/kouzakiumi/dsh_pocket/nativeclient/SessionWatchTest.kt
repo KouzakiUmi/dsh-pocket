@@ -199,6 +199,20 @@ class SessionWatchTest {
         assertNotNull(host.link.subscribe(watch))
     }
 
+    @Test fun aMisroutedSnapshotCannotReplaceTheCurrentSessionOrStopItsNeighbour() {
+        val other = SessionWatch("other")
+        val host = Host()
+        val otherId = host.link.subscribe(other)!!.frame.getString("streamId")
+        val wrong = snapshot(3).put("header", JSONObject().put("id", "other"))
+        val refusal = host.send(wrong) as Action.Stop
+        assertEquals(Reason.RESYNC, refusal.reason)
+        assertEquals(-1, watch.transcript.cursor)
+        assertTrue(watch.transcript.events.isEmpty())
+        assertFalse(host.link.closed)
+        assertSame(other, host.link.receive(item(otherId, wrong)).single().watch)
+        assertEquals(3, other.transcript.cursor)
+    }
+
     @Test fun stalledHistoryCannotAccumulateUnboundedFrames() {
         val (host, read) = gap()
         repeat(512) { assertNull(host.send(event(it + 7))) }

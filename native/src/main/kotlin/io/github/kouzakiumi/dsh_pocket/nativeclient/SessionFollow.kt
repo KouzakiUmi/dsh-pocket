@@ -44,10 +44,23 @@ class SessionFollow(private val sessionId: String) {
         fun accept(frame: JSONObject): Result {
             if (current !== this) return Result.RETIRED
             if (pending != null) return resync()
+            if (!opened) {
+                // The parser tolerates incomplete offline samples. A live
+                // baseline must not silently turn invalid fields into an
+                // empty session or apply another stream's snapshot.
+                if (jStr(frame, "type") != "snapshot") return resync()
+                val header = jObj(frame, "header")
+                if (header?.has("id") == true && jStr(header, "id") != sessionId) return resync()
+                if ((jInt(frame, "cursor") ?: return resync()) < -1) return resync()
+                if (frame.has("records") && jArr(frame, "records") == null) return resync()
+            }
             val cursor = transcript.cursor
             val event = parseFollowFrame(sessionId, frame, isResync = !opened && cursor >= 0)
             if (!opened) {
                 if (event !is SessionSnapshotEvent) return resync()
+                // Paging can fill a missing prefix only. A nonempty tail
+                // must itself be consecutive and end at the advertised cut.
+                if (!endsAt(event.events, event.cursor + 1L)) return resync()
                 if (cursor >= 0 && event.cursor > cursor) {
                     val before = event.events.firstOrNull()?.seq?.toLong() ?: (event.cursor + 1L)
                     if (before > cursor + 1L) {
@@ -76,17 +89,19 @@ class SessionFollow(private val sessionId: String) {
             return Result.APPLIED
         }
 
+        private fun endsAt(events: List<SessionLogEvent>, before: Long): Boolean {
+            val first = before - events.size
+            return first >= 0 && events.indices.all { events[it].seq.toLong() == first + it }
+        }
+
         /** Feed pages newest first, in ascending seq order within each page.
          * No partial snapshot or revision is visible while any gap remains. */
         fun repair(request: HistoryRequest, page: HistoryPage): Result {
             if (current !== this || request !== history) return Result.RETIRED
             val snapshot = pending ?: return resync()
             val usable = page.events.filter { it.seq >= request.from && it.seq < request.before }
-            if (usable.isEmpty()) return resync()
-            var expected = request.before
-            for (i in usable.indices.reversed()) {
-                if (usable[i].seq.toLong() != --expected) return resync()
-            }
+            if (usable.isEmpty() || !endsAt(usable, request.before)) return resync()
+            val expected = usable.first().seq.toLong()
             pages.addFirst(usable)
             if (expected > request.from) {
                 if (!page.hasMore) return resync()
