@@ -16,7 +16,8 @@ import java.util.Locale;
 public final class DraftBridge implements BinaryMessenger {
     private final TaskQueue background = new TaskQueue() {};
     private BinaryMessageHandler handler;
-    private final ChatTranscript transcript = new ChatTranscript();
+    private final SessionFollow follow = new SessionFollow("s");
+    private SessionFollow.Epoch epoch = follow.begin();
 
     @Override public TaskQueue makeBackgroundTaskQueue() { return background; }
     @Override public void send(String channel, ByteBuffer data) { throw new AssertionError(); }
@@ -51,9 +52,14 @@ public final class DraftBridge implements BinaryMessenger {
     // of the Dart snapshot reducer. No user session or network is involved.
     private String project(String line) throws org.json.JSONException {
         var frame = new JSONObject(line);
-        var stream = frame.optJSONObject("assistantStream");
-        boolean resync = stream != null && stream.optJSONObject("activeAttempt") != null;
-        transcript.apply(DshEventsKt.parseFollowFrame("s", frame, resync));
+        // Each fixture snapshot starts a new transport connection. No
+        // active draft is required to recognize a reconnect.
+        if ("snapshot".equals(frame.optString("type"))) epoch = follow.begin();
+        var status = epoch.accept(frame);
+        if (status != SessionFollow.Result.APPLIED && status != SessionFollow.Result.DUPLICATE) {
+            throw new AssertionError("Unexpected follow result " + status);
+        }
+        var transcript = follow.getTranscript();
         var rows = new JSONArray();
         for (ChatItem item : transcript.getItems()) {
             var row = new JSONArray().put(item.getKey());

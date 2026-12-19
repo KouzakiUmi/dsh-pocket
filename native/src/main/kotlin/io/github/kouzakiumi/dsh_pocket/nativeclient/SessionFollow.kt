@@ -1,0 +1,113 @@
+package io.github.kouzakiumi.dsh_pocket.nativeclient
+
+import org.json.JSONObject
+
+/**
+ * Session/follow ordering for one session. Like the Dart watch with sync events
+ * enabled, only a snapshot can establish a baseline. Calls are serialized on
+ * the consumer's queue. The transport owns reconnects and history requests.
+ */
+class SessionFollow(private val sessionId: String) {
+    enum class Result { APPLIED, DUPLICATE, HISTORY, RESYNC, RETIRED }
+
+    data class HistoryRequest(val from: Int, val before: Long, val through: Int)
+
+    val transcript = ChatTranscript()
+    var revision: Int? = null
+        private set
+    private var current: Epoch? = null
+
+    fun begin(): Epoch {
+        current?.retire()
+        return Epoch().also { current = it }
+    }
+
+    inner class Epoch internal constructor() {
+        private var opened = false
+        private var pending: SessionSnapshotEvent? = null
+        private val pages = ArrayDeque<List<SessionLogEvent>>()
+        var history: HistoryRequest? = null
+            private set
+
+        fun retire() {
+            if (current === this) current = null
+            pending = null
+            history = null
+            pages.clear()
+        }
+
+        private fun resync(): Result {
+            retire()
+            return Result.RESYNC
+        }
+
+        fun accept(frame: JSONObject): Result {
+            if (current !== this) return Result.RETIRED
+            if (pending != null) return resync()
+            val cursor = transcript.cursor
+            val event = parseFollowFrame(sessionId, frame, isResync = !opened && cursor >= 0)
+            if (!opened) {
+                if (event !is SessionSnapshotEvent) return resync()
+                if (cursor >= 0 && event.cursor > cursor) {
+                    val before = event.events.firstOrNull()?.seq?.toLong() ?: (event.cursor + 1L)
+                    if (before > cursor + 1L) {
+                        pending = event
+                        history = HistoryRequest(cursor + 1, before, event.cursor)
+                        return Result.HISTORY
+                    }
+                }
+                return publish(event)
+            }
+            when (event) {
+                is SessionSnapshotEvent -> return resync()
+                is SessionLogEvent -> {
+                    if (event.seq <= cursor) return Result.DUPLICATE
+                    if (event.seq != cursor + 1) return resync()
+                }
+                is AssistantStreamEvent -> {
+                    if (event.revision.toLong() != (revision ?: 0) + 1L) return resync()
+                    // Revision tracks transport delivery. A redelivered chunk
+                    // index can still be ignored by the transcript's draft.
+                    revision = event.revision
+                }
+                else -> Unit
+            }
+            transcript.apply(event)
+            return Result.APPLIED
+        }
+
+        /** Feed pages newest first, in ascending seq order within each page.
+         * No partial snapshot or revision is visible while any gap remains. */
+        fun repair(request: HistoryRequest, page: HistoryPage): Result {
+            if (current !== this || request !== history) return Result.RETIRED
+            val snapshot = pending ?: return resync()
+            val usable = page.events.filter { it.seq >= request.from && it.seq < request.before }
+            if (usable.isEmpty()) return resync()
+            var expected = request.before
+            for (i in usable.indices.reversed()) {
+                if (usable[i].seq.toLong() != --expected) return resync()
+            }
+            pages.addFirst(usable)
+            if (expected > request.from) {
+                if (!page.hasMore) return resync()
+                history = request.copy(before = expected)
+                return Result.HISTORY
+            }
+            val events = buildList {
+                for (older in pages) addAll(older)
+                addAll(snapshot.events)
+            }
+            return publish(snapshot.withEvents(events))
+        }
+
+        private fun publish(snapshot: SessionSnapshotEvent): Result {
+            transcript.apply(snapshot)
+            revision = snapshot.assistantRevision
+            opened = true
+            pending = null
+            history = null
+            pages.clear()
+            return Result.APPLIED
+        }
+    }
+}

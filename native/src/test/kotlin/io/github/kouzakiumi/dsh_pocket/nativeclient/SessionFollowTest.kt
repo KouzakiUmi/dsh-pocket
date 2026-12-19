@@ -206,7 +206,12 @@ class SessionFollowTest {
 
         assertEquals(
             SessionFollow.Result.APPLIED,
-            newEpoch.accept(snapshotFrame(cursor = 10, assistantRevision = 2, title = "New")),
+            newEpoch.accept(
+                snapshotFrame(cursor = 10, assistantRevision = 2, title = "New")
+                    .put("records", JSONArray().also { records ->
+                        for (seq in 6..10) records.put(eventFrame(seq, "New"))
+                    }),
+            ),
         )
         assertEquals(10, follow.transcript.cursor)
         assertEquals(2, follow.revision)

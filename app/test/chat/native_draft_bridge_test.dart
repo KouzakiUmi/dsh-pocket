@@ -144,6 +144,29 @@ void main() {
       expect(transcript.running, isFalse);
     });
 
+    for (final fixture in [
+      'blank_session',
+      'cancel',
+      'presented',
+      'reply_ok',
+      'reply_ok_no_assistant_stream',
+      'tool_call_identity',
+      'tool_pruned',
+    ]) {
+      test('native follow and Dart agree at every frame of $fixture', () async {
+        final transcript = ChatTranscript();
+        final file = File('../packages/dsh_client/test/fixtures/follow_$fixture.jsonl');
+        var number = 0;
+        for (final line in file.readAsLinesSync().where((line) => line.trim().isNotEmpty)) {
+          final frame = jsonDecode(line) as Map<String, dynamic>;
+          final nativeRows = await bridge.project(frame);
+          transcript.apply(parseFollowFrame('s', frame, isResync: transcript.cursor >= 0));
+          expect(nativeRows, _rows(transcript), reason: '$fixture frame ${++number}');
+        }
+        expect(number, greaterThan(0));
+      });
+    }
+
     test('live bursts use the JVM result at the original last index', () async {
       // Do not include JVM startup in the live request timeout.
       expect(await NativeDraftReplay.prepare([_run('warm')]), isNotNull);
