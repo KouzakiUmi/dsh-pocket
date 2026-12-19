@@ -1,5 +1,29 @@
 # DSH Pocket 原生重构接手指南
 
+## 2026-12-19 · 2.3.4 架构与交接
+
+**Pocket 仍是 Flutter 主应用，Android 系统集成和部分高频操作已由 Kotlin 执行。** 下面按正式包的执行路径划分。回放验证表示已有 Kotlin 实现和测试，线上控制权仍在 Dart。服务端 DSH 与 Agent Host 保持独立，客户端原生化无需同时重写服务端。
+
+| 层次 | 当前 Android 原生职责 | 仍在 Dart、Flutter 或宿主的职责 |
+| --- | --- | --- |
+| 本机引擎与系统服务 | [DshProcess](../../app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/runtime/DshProcess.kt) 使用 Kotlin 生成启动计划、启动进程并探测就绪。文件授权、通知、后台服务、APK 安装和部分音视频能力也在 Android | 安装引导、引擎状态与界面调度、更新查询和下载仍有 Dart 逻辑。DSH 和 Agent Host 在运行时执行 |
+| 连接与传输 | Android 维持远程后台服务 | [SSH](../../app/lib/remote/ssh/ssh_transport.dart)、[多路复用传输](../../packages/dsh_client/lib/src/carrier.dart)、连接代次、鉴权恢复和断线重试由 Dart 负责 |
+| 主会话数据 | Android 后台合并部分长快照和实时分片。Kotlin 已有 [SessionFollow](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionFollow.kt)、协议解析和消息状态实现，完整链路用于回放验证 | 正式包仍由 [Dart 订阅](../../packages/dsh_client/lib/src/session_api.dart) 请求快照与历史，处理重连，交给 [ChatController](../../app/lib/state/chat_state.dart) 和 Dart ChatTranscript。发送、取消、工具、审批和提问仍走现有路径 |
+| 外部 Agent 与蜂群 | 模型长列表、蜂群画布、部分凭据导入 | [Agent 会话](../../app/lib/state/agent_backend_state.dart)、[蜂群状态](../../app/lib/state/hive_state.dart)、消息与审批在 Dart。渠道、ACP 进程和任务在宿主 |
+| 应用与页面 | 独立阅读窗口、部分日志和输出、性能和引擎面板等 [Kotlin 组件](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui) | [应用根](../../app/lib/app.dart)、[主导航](../../app/lib/ui/shell/home_shell.dart)、[聊天列表](../../app/lib/ui/chat/chat_list.dart)、输入框、设置、渠道、文件浏览、终端和插件等页面仍以 Flutter 为主。独立阅读窗口与主聊天列表是两个入口 |
+
+### 底层先行
+
+1. 本轮在 Kotlin 增加单会话订阅代次、首帧检查、持久序号去重、流修订号校验和多页历史补齐。新连接使旧代次失效。收到 HISTORY 后暂停读帧，按当前请求对象回填历史，补齐后再发布快照。只有回放桥调用完整状态机。8 组脱敏样本 267 帧已逐帧对照 Dart 的行键、正文、思考、流式与中断标志及工具结果。
+2. 下一步接隔离传输，验证首连、断线、鉴权恢复、历史请求取消与前后台切换。先只读，在相同输入下核对游标、工具和审批状态。正式连接保持单一订阅，禁止重复发送、审批或调用工具。
+3. 依次迁移主会话历史与状态、发送与审批、外部 Agent 和蜂群客户端。再切换主时间线及其余页面。真机需测首段显示时间、长回复帧耗时、断线恢复与旧会话隔离。回放通过不能替代真机验收。
+
+### 2.3.4 装机检查
+
+- 从 [正式发布页](https://github.com/KouzakiUmi/dsh-pocket/releases/latest) 核对版本和签名 APK，源码版本 `2.3.4+1`，正式构建号由 CI 生成。以 [发行说明](../../RELEASE_NOTES.md) 为准。下面旧版本的任务与状态仅供追溯。
+- 对支持思考的自定义模型，从「思考深度 → Pi 思考模型」核对勾选并保存。无需预先开聊，重开设置后应能选择高档。用测试渠道核对首发实际模型与档位。保留未勾选、同名跨渠道和旧会话回归。
+- 模型搜索由主会话、Agent 和蜂群共享。1000 项样本中从 “model 99” 追加到 “model 999” 只扫描原有 11 项。清空搜索恢复全量，原生增量拒绝错误的基线版本。
+
 ## 2026-12-19 · 2.3.3 发布交接
 
 本次将第六轮、第七轮和最后的空目录修复合入 `main`。发布前基线为 `0cec132`，集成分支为 `feature/dsghw-transcript`。下一轮从更新后的 `main` 建独立工作树。下面各轮记录中的开发分支和发布状态仅供追溯。
