@@ -65,9 +65,10 @@ class SessionWatch @JvmOverloads constructor(sessionId: String, parent: Parent? 
 
         /** Pair the callback with its request before touching a potentially
          * large reply. A failed HTTP request arrives with a null envelope. */
-        fun page(id: String, envelope: JSONObject?): Action? {
+        fun page(id: String, envelope: JSONObject?, failure: Reason?): Action? {
             if (current !== this || id != rpcId) return null
             rpcId = null
+            if (failure != null) return stop(failure)
             val request = epoch.history ?: return stop(Reason.PROTOCOL)
             val page = envelope?.let { SessionPageReply.decode(it, id) } ?: return stop(Reason.ERROR)
             return consume(epoch.repair(request, page))

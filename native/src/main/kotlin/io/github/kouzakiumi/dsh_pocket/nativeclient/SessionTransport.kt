@@ -336,7 +336,7 @@ class SessionTransport(
                 private fun complete(status: Int?, data: JSONObject?) = post {
                     if (active !== this@Connection || pages.remove(id) !== call) return@post
                     if (status == 401 || status == 403) return@post failed(status)
-                    mux.page(id, data)?.let(::dispatch)
+                    mux.page(id, data, status)?.let(::dispatch)
                 }
             })
         }

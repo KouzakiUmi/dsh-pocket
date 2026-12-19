@@ -74,6 +74,42 @@ class SessionTransportHistoryTest {
         }
     }
 
+    @Test fun transientPageFailureRetriesButMissingHistoryStopsOnlyItsOwnWatch() {
+        MockWebServer().use { server ->
+            val initial = SessionPeer(server)
+            val next = SessionPeer(server)
+            server.enqueue(MockResponse().setResponseCode(429))
+            server.enqueue(MockResponse().setResponseCode(404))
+            val updates = LinkedBlockingQueue<Int>()
+            val stopped = LinkedBlockingQueue<Pair<SessionWatch, SessionWatch.Reason>>()
+            val main = SessionWatch("main")
+            SessionTransport(server.url("/").toString(), retryDelayMs = 10,
+                onStopped = { watch, reason -> stopped.add(watch to reason) }) {
+                updates.add(it.transcript.cursor)
+            }.use { transport ->
+                transport.subscribe(main)
+                transport.subscribe(SessionWatch("other"))
+                initial.ready()
+                initial.snapshot(initial.follow("main"), 1)
+                initial.follow("other")
+                assertEquals(1, updates.poll(5, TimeUnit.SECONDS))
+                initial.restart()
+                next.ready()
+                val stream = next.follow("main")
+                val neighbour = next.follow("other")
+                next.snapshot(stream, 4)
+                assertEquals(stream, next.next().getString("streamId"))
+                val retry = next.follow("main")
+                next.snapshot(retry, 4)
+                assertEquals(main to SessionWatch.Reason.REFUSED, stopped.poll(2, TimeUnit.SECONDS))
+                assertEquals(1, main.transcript.cursor)
+                next.snapshot(neighbour, 9)
+                assertEquals(9, updates.poll(5, TimeUnit.SECONDS))
+                assertEquals(4, server.requestCount)
+            }
+        }
+    }
+
     private fun runCancelDuringPage(replyFor: (String) -> MockResponse) {
         MockWebServer().use { server ->
             val initial = SessionPeer(server)

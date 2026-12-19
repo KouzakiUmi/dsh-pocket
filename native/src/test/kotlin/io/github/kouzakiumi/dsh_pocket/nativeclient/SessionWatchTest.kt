@@ -78,6 +78,23 @@ class SessionWatchTest {
         assertEquals(8, watch.transcript.cursor)
     }
 
+    @Test fun pageRejectionsMatchStreamRetryPolicyAndRequireTheRightRpcId() {
+        fun refusal(code: String, retry: Boolean = false, stale: Boolean = false): Reason {
+            val (host, read) = gap()
+            val error = JSONObject().put("code", code).put("details", JSONObject().put("retryable", retry))
+            val reply = JSONObject().put("type", "server-response").put("rpcId", if (stale) "other" else read.rpcId)
+                .put("result", JSONObject().put("ok", false).put("error", error))
+            val stop = host.link.page(read.rpcId, reply)!!.action as Action.Stop
+            assertFalse(host.link.closed)
+            assertEquals(1, watch.transcript.cursor)
+            return stop.reason
+        }
+        assertEquals(Reason.REFUSED, refusal("session/not-found"))
+        assertEquals(Reason.ERROR, refusal("gateway/internal"))
+        assertEquals(Reason.ERROR, refusal("session/busy", retry = true))
+        assertEquals(Reason.ERROR, refusal("session/not-found", stale = true))
+    }
+
     @Test fun cancellationDropsBufferedFramesAndLateHistory() {
         val (host, read) = gap()
         assertNull(host.send(event(7)))

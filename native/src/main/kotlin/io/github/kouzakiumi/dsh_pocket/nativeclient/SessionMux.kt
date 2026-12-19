@@ -45,12 +45,7 @@ class SessionMux {
         val reason = when (jStr(frame, "type")) {
             "item" -> if (jObj(frame, "value") == null) Reason.PROTOCOL else null
             "end" -> Reason.ENDED
-            "error" -> {
-                val error = jObj(frame, "error")
-                val retryable = jStr(error, "code") == "gateway/internal" ||
-                    jBool(jObj(error, "details"), "retryable") == true
-                if (retryable || id == events) Reason.ERROR else Reason.REFUSED
-            }
+            "error" -> if (id == events) Reason.ERROR else remoteFailure(jObj(frame, "error"))
             else -> Reason.PROTOCOL
         }
         if (id == events) {
@@ -67,9 +62,27 @@ class SessionMux {
         return listOfNotNull(dispatch(watch, action))
     }
 
-    fun page(id: String, envelope: JSONObject?): Delivery? {
+    private fun remoteFailure(error: JSONObject?): Reason {
+        val code = jStr(error, "code") ?: return Reason.ERROR
+        return if (code == "gateway/internal" || jBool(jObj(error, "details"), "retryable") == true) {
+            Reason.ERROR
+        } else Reason.REFUSED
+    }
+
+    fun page(id: String, envelope: JSONObject?, httpStatus: Int? = null): Delivery? {
         val watch = pages.remove(id) ?: return null
-        return dispatch(watch, readers.getValue(watch).page(id, envelope))
+        val link = readers.getValue(watch)
+        // The transport handles credential refusal for the entire connection.
+        // A permanent page rejection ends only the requesting subscription.
+        val result = jObj(envelope, "result")
+        val failure = when {
+            httpStatus != null && httpStatus !in 200..299 ->
+                if (httpStatus >= 500 || httpStatus == 408 || httpStatus == 429) Reason.ERROR else Reason.REFUSED
+            jStr(envelope, "type") == "server-response" && jStr(envelope, "rpcId") == id &&
+                jBool(result, "ok") == false -> remoteFailure(jObj(result, "error"))
+            else -> null
+        }
+        return dispatch(watch, link.page(id, envelope, failure))
     }
 
     private fun dispatch(watch: SessionWatch, action: Action?): Delivery? {
