@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dsh_app/state/native_session_bridge.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,24 +8,42 @@ const _channel = MethodChannel('dsh/native/session');
 
 class _BridgeChannel {
   final calls = <MethodCall>[];
+  var lifetime = 0;
   var generation = 0;
-  var disposed = false;
+  var registration = 0;
+  var detached = false;
   Object? openResult;
   Map<String, Object?>? rowsResult;
+  Completer<void>? rowsGate;
 
   void install() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(_channel, (call) async {
       calls.add(call);
+      if (call.method == 'attach') {
+        lifetime++;
+        generation = 0;
+        detached = false;
+        return {'lifetime': lifetime, 'generation': generation};
+      }
+      final args = call.arguments as Map?;
+      // Rows may be held in flight; native checks the lifetime when it answers.
+      if (call.method == 'rows') await rowsGate?.future;
+      if (args?['lifetime'] != lifetime || detached) {
+        throw PlatformException(code: 'stale_lifetime', message: 'stale');
+      }
       switch (call.method) {
         case 'open':
           generation++;
-          disposed = false;
-          return openResult ?? {'generation': generation};
-        case 'dispose':
-          disposed = true;
+          registration++;
+          return openResult ?? {'generation': generation, 'registration': registration};
+        case 'close':
+          return args!['registration'] == registration;
+        case 'detach':
+          detached = true;
           return null;
         case 'stats':
           return {
+            'lifetime': lifetime,
             'generation': generation,
             'foreground': true,
             'sessions': <String>[],
@@ -67,8 +87,19 @@ void main() {
   test('forwards every method with the probe-compatible arguments', () async {
     final channel = _BridgeChannel()..install();
     final bridge = NativeSessionBridge();
-    expect(await bridge.open(host: 'https://example.com', cookie: 'auth=1', session: 'a'), 1);
-    await bridge.close('a');
+    final attached = await bridge.attach();
+    expect((attached.lifetime, attached.generation), (1, 0));
+    expect(bridge.lifetime, 1);
+    final opened = await bridge.open(
+      binding: 4,
+      host: 'http://127.0.0.1:9',
+      hostHeader: '127.0.0.1:22',
+      cookie: 'auth=1',
+      session: 'a',
+      quiet: true,
+    );
+    expect((opened.generation, opened.registration), (1, 1));
+    expect(await bridge.close('a', 1), isTrue);
     await bridge.background();
     await bridge.foreground();
     await bridge.resume('auth=2');
@@ -89,6 +120,7 @@ void main() {
     await bridge.dispose();
 
     expect(channel.calls.map((call) => call.method), [
+      'attach',
       'open',
       'close',
       'background',
@@ -96,16 +128,25 @@ void main() {
       'resume',
       'stats',
       'rows',
-      'dispose',
+      'detach',
     ]);
-    expect(channel.calls[0].arguments, {'host': 'https://example.com', 'cookie': 'auth=1', 'session': 'a'});
-    expect(channel.calls[1].arguments, {'session': 'a'});
-    expect(channel.calls[2].arguments, isNull);
-    expect(channel.calls[3].arguments, isNull);
-    expect(channel.calls[4].arguments, {'cookie': 'auth=2'});
-    expect(channel.calls[5].arguments, isNull);
-    expect(channel.calls[6].arguments, {'session': 'a'});
-    expect(channel.calls[7].arguments, isNull);
+    expect(channel.calls[0].arguments, isNull);
+    expect(channel.calls[1].arguments, {
+      'lifetime': 1,
+      'binding': 4,
+      'host': 'http://127.0.0.1:9',
+      'hostHeader': '127.0.0.1:22',
+      'cookie': 'auth=1',
+      'session': 'a',
+      'quiet': true,
+    });
+    expect(channel.calls[2].arguments, {'lifetime': 1, 'session': 'a', 'registration': 1});
+    expect(channel.calls[3].arguments, {'lifetime': 1});
+    expect(channel.calls[4].arguments, {'lifetime': 1});
+    expect(channel.calls[5].arguments, {'lifetime': 1, 'cookie': 'auth=2'});
+    expect(channel.calls[6].arguments, {'lifetime': 1});
+    expect(channel.calls[7].arguments, {'lifetime': 1, 'session': 'a'});
+    expect(channel.calls[8].arguments, {'lifetime': 1});
     expect(stats['generation'], 1);
     expect(rows.generation, 1);
     expect(rows.session, 'a');
@@ -118,7 +159,8 @@ void main() {
     expect(rows.windowDurableLength, 0);
     expect(rows.truncated, isTrue);
     expect(rows.items, isEmpty);
-    expect(channel.disposed, isTrue);
+    expect(channel.detached, isTrue);
+    expect(bridge.lifetime, isNull);
   });
 
   test('maps every native row type without importing the client transcript', () async {
@@ -173,10 +215,11 @@ void main() {
         ],
       };
     final bridge = NativeSessionBridge();
-    await bridge.open(host: 'https://example.com', session: 'a');
+    await bridge.attach();
+    await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
     final rows = await bridge.rows('a');
     expect(channel.calls.last.method, 'rows');
-    expect(channel.calls.last.arguments, {'session': 'a'});
+    expect(channel.calls.last.arguments, {'lifetime': 1, 'session': 'a'});
     expect(rows.items, hasLength(4));
     expect(rows.ready, isTrue);
     expect(rows.totalLength, 4);
@@ -224,7 +267,8 @@ void main() {
   test('rejects stale rows generations and wrong session ownership', () async {
     final channel = _BridgeChannel()..install();
     final bridge = NativeSessionBridge();
-    await bridge.open(host: 'https://one.example', session: 'a');
+    await bridge.attach();
+    await bridge.open(binding: 1, host: 'https://one.example', session: 'a');
     channel.rowsResult = {
       'generation': 0,
       'session': 'a',
@@ -242,7 +286,7 @@ void main() {
     await expectLater(bridge.rows('b'), throwsStateError);
     final notReady = await bridge.rows('a');
     expect(notReady.ready, isFalse);
-    await bridge.open(host: 'https://two.example', session: 'a');
+    await bridge.open(binding: 2, host: 'https://two.example', session: 'a');
     channel.rowsResult = Map<String, Object?>.from(channel.rowsResult!)..['generation'] = 1;
     await expectLater(bridge.rows('a'), throwsStateError);
     await bridge.dispose();
@@ -251,9 +295,10 @@ void main() {
   test('omits an absent cookie', () async {
     final channel = _BridgeChannel()..install();
     final bridge = NativeSessionBridge();
-    await bridge.open(host: 'https://example.com', session: 'a');
+    await bridge.attach();
+    await bridge.open(binding: 3, host: 'https://example.com', session: 'a');
     await bridge.dispose();
-    expect(channel.calls.first.arguments, {'host': 'https://example.com', 'session': 'a'});
+    expect(channel.calls[1].arguments, {'lifetime': 1, 'binding': 3, 'host': 'https://example.com', 'session': 'a'});
   });
 
   test('ignores stale generations and malformed events', () async {
@@ -267,29 +312,64 @@ void main() {
       bridge.authRequired.listen(authEvents.add),
       bridge.stopped.listen(stoppedEvents.add),
     ];
-    await bridge.open(host: 'https://example.com', session: 'a');
-    await channel.event('published', {'generation': 0, 'session': 'old', 'cursor': 1});
-    await channel.event('authRequired', {'generation': 0});
-    await channel.event('stopped', {'generation': 0, 'session': 'old', 'reason': 'closed'});
-    await channel.event('published', {'generation': 1});
+    await bridge.attach();
+    await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    await channel.event('published', {
+      'lifetime': 1,
+      'generation': 0,
+      'session': 'old',
+      'cursor': 1,
+      'registration': 1,
+    });
+    await channel.event('authRequired', {'lifetime': 1, 'generation': 0});
+    await channel.event('stopped', {
+      'lifetime': 1,
+      'generation': 0,
+      'session': 'old',
+      'reason': 'closed',
+      'registration': 1,
+    });
+    await channel.event('published', {'lifetime': 1, 'generation': 1});
     expect(publishedEvents, isEmpty);
     expect(authEvents, isEmpty);
     expect(stoppedEvents, isEmpty);
 
-    await channel.event('published', {'generation': 1, 'session': 'a', 'cursor': 7});
-    await channel.event('published', {'generation': 1.9, 'session': 'a', 'cursor': 8});
-    await channel.event('published', {'generation': double.nan, 'session': 'a', 'cursor': 9});
-    await channel.event('published', {'generation': 1, 'session': '', 'cursor': 10});
-    await channel.event('authRequired', {'generation': 1});
-    await channel.event('stopped', {'generation': 1, 'session': 'a', 'reason': 'rejected'});
-    await channel.event('stopped', {'generation': 1, 'session': 'a', 'reason': ''});
+    await channel.event('published', {'lifetime': 1, 'generation': 1, 'session': 'a', 'cursor': 7, 'registration': 1});
+    await channel.event('published', {
+      'lifetime': 1,
+      'generation': 1.9,
+      'session': 'a',
+      'cursor': 8,
+      'registration': 1,
+    });
+    await channel.event('published', {
+      'lifetime': 1,
+      'generation': double.nan,
+      'session': 'a',
+      'cursor': 9,
+      'registration': 1,
+    });
+    await channel.event('published', {'lifetime': 1, 'generation': 1, 'session': '', 'cursor': 10, 'registration': 1});
+    await channel.event('published', {'lifetime': 1, 'generation': 1, 'session': 'a', 'cursor': 11});
+    await channel.event('authRequired', {'lifetime': 1, 'generation': 1});
+    await channel.event('stopped', {
+      'lifetime': 1,
+      'generation': 1,
+      'session': 'a',
+      'reason': 'rejected',
+      'registration': 1,
+    });
+    await channel.event('stopped', {'lifetime': 1, 'generation': 1, 'session': 'a', 'reason': '', 'registration': 1});
+    await channel.event('stopped', {'lifetime': 1, 'generation': 1, 'session': 'a', 'reason': 'rejected'});
     expect(publishedEvents.single, isA<NativeSessionPublished>());
     expect((publishedEvents.single as NativeSessionPublished).session, 'a');
     expect((publishedEvents.single as NativeSessionPublished).cursor, 7);
+    expect((publishedEvents.single as NativeSessionPublished).registration, 1);
     expect(authEvents, [1]);
     expect(stoppedEvents.single, isA<NativeSessionStopped>());
     expect((stoppedEvents.single as NativeSessionStopped).session, 'a');
     expect((stoppedEvents.single as NativeSessionStopped).reason, 'rejected');
+    expect((stoppedEvents.single as NativeSessionStopped).registration, 1);
     for (final subscription in subscriptions) {
       await subscription.cancel();
     }
@@ -301,15 +381,23 @@ void main() {
     final bridge = NativeSessionBridge();
     final events = <Object?>[];
     final subscription = bridge.published.listen(events.add);
-    await bridge.open(host: 'https://one.example', session: 'a');
-    await channel.event('published', {'generation': 1, 'session': 'a', 'cursor': 1});
-    await bridge.open(host: 'https://two.example', session: 'a');
-    await channel.event('published', {'generation': 1, 'session': 'a', 'cursor': 2});
-    await channel.event('published', {'generation': 2, 'session': 'a', 'cursor': 3});
+    Future<void> publish(int generation, int cursor) => channel.event('published', {
+      'lifetime': 1,
+      'generation': generation,
+      'session': 'a',
+      'cursor': cursor,
+      'registration': 1,
+    });
+    await bridge.attach();
+    await bridge.open(binding: 1, host: 'https://one.example', session: 'a');
+    await publish(1, 1);
+    await bridge.open(binding: 2, host: 'https://two.example', session: 'a');
+    await publish(1, 2);
+    await publish(2, 3);
     channel.generation = 9;
     await bridge.stats();
-    await channel.event('published', {'generation': 2, 'session': 'a', 'cursor': 4});
-    await channel.event('published', {'generation': 9, 'session': 'a', 'cursor': 5});
+    await publish(2, 4);
+    await publish(9, 5);
     expect(events.map((event) => (event as NativeSessionPublished).cursor), [1, 3, 5]);
     await subscription.cancel();
     await bridge.dispose();
@@ -324,7 +412,9 @@ void main() {
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     await messenger.handlePlatformMessage(
       _channel.name,
-      _channel.codec.encodeMethodCall(const MethodCall('published', {'generation': 1, 'session': 'a', 'cursor': 1})),
+      _channel.codec.encodeMethodCall(
+        const MethodCall('published', {'lifetime': 1, 'generation': 1, 'session': 'a', 'cursor': 1, 'registration': 1}),
+      ),
       (_) {},
     );
   });
@@ -332,13 +422,167 @@ void main() {
   test('rejects non-integer generations and empty rows sessions', () async {
     final channel = _BridgeChannel()
       ..install()
-      ..openResult = {'generation': 1.9};
+      ..openResult = {'generation': 1.9, 'registration': 1};
     final bridge = NativeSessionBridge();
-    await expectLater(bridge.open(host: 'https://example.com', session: 'a'), throwsFormatException);
+    await bridge.attach();
+    await expectLater(bridge.open(binding: 1, host: 'https://example.com', session: 'a'), throwsFormatException);
+    channel.openResult = {'generation': 1};
+    await expectLater(bridge.open(binding: 1, host: 'https://example.com', session: 'a'), throwsFormatException);
     channel.openResult = null;
-    expect(await bridge.open(host: 'https://example.com', session: 'a'), 2);
+    expect((await bridge.open(binding: 1, host: 'https://example.com', session: 'a')).generation, 3);
     await expectLater(bridge.rows(''), throwsArgumentError);
     await bridge.dispose();
+  });
+
+  test('drops events from other lifetimes and before attach', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    final events = <NativeSessionPublished>[];
+    final auth = <int>[];
+    final subscriptions = [bridge.published.listen(events.add), bridge.authRequired.listen(auth.add)];
+    Future<void> publish(Object? lifetime, int cursor) => channel.event('published', {
+      'lifetime': ?lifetime,
+      'generation': 1,
+      'session': 'a',
+      'cursor': cursor,
+      'registration': 1,
+    });
+    await publish(0, 1);
+    await expectLater(bridge.stats(), throwsStateError);
+    await bridge.attach();
+    await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    await publish(null, 2);
+    await publish(1.0, 3);
+    await publish(2, 4);
+    await channel.event('authRequired', {'lifetime': 0, 'generation': 1});
+    await publish(1, 5);
+
+    // A second attach (for example after an isolate restart) retires lifetime 1.
+    final next = await bridge.attach();
+    expect((next.lifetime, next.generation), (2, 0));
+    await publish(1, 6);
+    await channel.event('authRequired', {'lifetime': 1, 'generation': 1});
+    await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    await publish(2, 7);
+    await bridge.detach();
+    expect(bridge.lifetime, isNull);
+    await publish(2, 8);
+    expect(events.map((event) => event.cursor), [5, 7]);
+    expect(auth, isEmpty);
+    await expectLater(bridge.open(binding: 1, host: 'https://example.com', session: 'a'), throwsStateError);
+    expect((await bridge.attach()).lifetime, 3);
+    for (final subscription in subscriptions) {
+      await subscription.cancel();
+    }
+    await bridge.dispose();
+  });
+
+  test('stale_lifetime retires only the lifetime the call named', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    final events = <NativeSessionPublished>[];
+    final subscription = bridge.published.listen(events.add);
+    await bridge.attach();
+    await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    // Another bridge instance attaches natively behind this one's back.
+    channel.lifetime = 2;
+    await expectLater(
+      bridge.close('a', 1),
+      throwsA(isA<NativeSessionStaleLifetime>().having((error) => error.lifetime, 'lifetime', 1)),
+    );
+    expect(bridge.lifetime, isNull);
+    await channel.event('published', {'lifetime': 1, 'generation': 1, 'session': 'a', 'cursor': 1, 'registration': 1});
+    await channel.event('published', {'lifetime': 2, 'generation': 1, 'session': 'a', 'cursor': 2, 'registration': 1});
+    expect(events, isEmpty);
+    await expectLater(bridge.stats(), throwsStateError);
+    // detach of an already replaced lifetime is a no-op, not an error.
+    await bridge.detach();
+    expect(channel.calls.where((call) => call.method == 'detach'), isEmpty);
+
+    // A stale reply that lands after a newer attach must not clear the new lifetime.
+    expect((await bridge.attach()).lifetime, 3);
+    channel.rowsGate = Completer<void>();
+    final staleRows = bridge.rows('a');
+    await Future<void>.delayed(Duration.zero);
+    final newer = await bridge.attach();
+    channel.rowsGate!.complete();
+    await expectLater(
+      staleRows,
+      throwsA(isA<NativeSessionStaleLifetime>().having((error) => error.lifetime, 'lifetime', 3)),
+    );
+    expect(bridge.lifetime, newer.lifetime);
+    expect(newer.lifetime, 4);
+    channel.rowsGate = null;
+    await subscription.cancel();
+    await bridge.dispose();
+  });
+
+  test('rows reply from a replaced lifetime is rejected', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    await bridge.attach();
+    await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    channel.rowsResult = {
+      'generation': 0,
+      'session': 'a',
+      'cursor': 1,
+      'revision': 0,
+      'ready': true,
+      'durableLength': 0,
+      'totalLength': 0,
+      'windowStart': 0,
+      'truncated': false,
+      'items': <Object?>[],
+    };
+    channel.rowsGate = Completer<void>();
+    final pending = bridge.rows('a');
+    await Future<void>.delayed(Duration.zero);
+    // The bridge re-attaches while the read is in flight; even if native
+    // answered it (the plugin fails it as stale_lifetime), Dart rejects it.
+    final mock = channel.lifetime;
+    await bridge.attach();
+    channel.lifetime = mock;
+    channel.rowsGate!.complete();
+    await expectLater(pending, throwsStateError);
+    channel.rowsGate = null;
+    await bridge.dispose();
+  });
+
+  test('close reports whether the registration still held the session', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    await bridge.attach();
+    final older = await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    final newer = await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    expect(newer.registration, greaterThan(older.registration));
+    expect(await bridge.close('a', older.registration), isFalse);
+    expect(await bridge.close('a', newer.registration), isTrue);
+    expect(channel.calls.last.arguments, {'lifetime': 1, 'session': 'a', 'registration': newer.registration});
+    await bridge.dispose();
+  });
+
+  test('bindings change for a new client even on the same host', () {
+    final bindings = NativeSessionBindings();
+    final client = Object();
+    final restarted = Object();
+    final first = bindings.of('local', client);
+    expect(bindings.of('local', client), first);
+    final second = bindings.of('local', restarted);
+    expect(second, greaterThan(first));
+    final third = bindings.of('ssh', restarted);
+    expect(third, greaterThan(second));
+    expect(bindings.of('local', client), greaterThan(third));
+  });
+
+  test('dispose detaches the attached lifetime', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    await bridge.attach();
+    await bridge.dispose();
+    expect(channel.calls.map((call) => call.method), ['attach', 'detach']);
+    expect(channel.calls.last.arguments, {'lifetime': 1});
+    expect(channel.detached, isTrue);
+    await expectLater(bridge.attach(), throwsStateError);
   });
 
   test('dispose closes other streams while a published subscriber is paused', () async {

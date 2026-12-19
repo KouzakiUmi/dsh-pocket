@@ -3,6 +3,12 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 
 /// Passive native session transport. Disabled by default and not wired to chat.
+///
+/// Call [attach] first: it starts a fresh native lifetime, retiring whatever an
+/// earlier bridge instance (or isolate) left open. Every later call carries
+/// that lifetime, and events from any other lifetime or generation are dropped.
+/// When native reports `stale_lifetime` (another instance attached since), the
+/// bridge stops accepting events and throws [NativeSessionStaleLifetime].
 class NativeSessionBridge {
   NativeSessionBridge({MethodChannel? channel}) : _channel = channel ?? const MethodChannel('dsh/native/session') {
     _channel.setMethodCallHandler(_onMethod);
@@ -14,6 +20,7 @@ class NativeSessionBridge {
   final _published = StreamController<NativeSessionPublished>.broadcast();
   final _authRequired = StreamController<int>.broadcast();
   final _stopped = StreamController<NativeSessionStopped>.broadcast();
+  int? _lifetime;
   var _generation = 0;
   var _disposed = false;
   Future<void>? _disposeFuture;
@@ -22,12 +29,69 @@ class NativeSessionBridge {
   Stream<int> get authRequired => _authRequired.stream;
   Stream<NativeSessionStopped> get stopped => _stopped.stream;
 
-  Future<int> open({required String host, String? cookie, required String session}) async {
-    final result = await _invoke('open', {'host': host, 'cookie': ?cookie, 'session': session});
-    return _updateGeneration(result);
+  /// The attached native lifetime, or null before [attach], after [detach] or
+  /// once native reported this lifetime stale.
+  int? get lifetime => _lifetime;
+
+  Future<NativeSessionAttached> attach() async {
+    if (_disposed) throw StateError('NativeSessionBridge is disposed');
+    // Drop events while the switch is in flight; the reply names the new lifetime.
+    _lifetime = null;
+    final result = await _channel.invokeMethod<Object?>('attach');
+    if (result is! Map || result['lifetime'] is! int || result['generation'] is! int) {
+      throw const FormatException('Invalid native session lifetime');
+    }
+    _lifetime = result['lifetime'] as int;
+    _generation = result['generation'] as int;
+    return NativeSessionAttached(_lifetime!, _generation);
   }
 
-  Future<void> close(String session) => _invoke('close', {'session': session});
+  /// Ends the attached lifetime; a later [attach] may start another one.
+  Future<void> detach() async {
+    final lifetime = _lifetime;
+    if (_disposed) throw StateError('NativeSessionBridge is disposed');
+    if (lifetime == null) return;
+    _lifetime = null;
+    try {
+      await _channel.invokeMethod<Object?>('detach', {'lifetime': lifetime});
+    } on PlatformException catch (error) {
+      // Someone else already replaced this lifetime: nothing left to close.
+      if (error.code != 'stale_lifetime') rethrow;
+    }
+  }
+
+  /// [binding] names the host identity (see [NativeSessionBindings]); a new
+  /// binding or [hostHeader] makes native switch hosts even for the same URL.
+  /// [quiet] is recorded natively but does not switch streaming yet.
+  Future<NativeSessionOpened> open({
+    required int binding,
+    required String host,
+    String? hostHeader,
+    String? cookie,
+    required String session,
+    bool quiet = false,
+  }) async {
+    final result = await _invoke('open', {
+      'binding': binding,
+      'host': host,
+      'hostHeader': ?hostHeader,
+      'cookie': ?cookie,
+      'session': session,
+      if (quiet) 'quiet': true,
+    });
+    if (result is! Map || result['registration'] is! int) {
+      throw const FormatException('Invalid native session registration');
+    }
+    return NativeSessionOpened(_updateGeneration(result), result['registration'] as int);
+  }
+
+  /// Closes [session] only while [registration] is still its current holder;
+  /// returns whether native cancelled the follow.
+  Future<bool> close(String session, int registration) async {
+    final result = await _invoke('close', {'session': session, 'registration': registration});
+    if (result is! bool) throw const FormatException('Invalid native session close result');
+    return result;
+  }
 
   Future<void> background() => _invoke('background');
 
@@ -39,8 +103,12 @@ class NativeSessionBridge {
 
   Future<void> _dispose() async {
     _disposed = true;
+    final lifetime = _lifetime;
+    _lifetime = null;
     try {
-      await _channel.invokeMethod<Object?>('dispose');
+      if (lifetime != null) await _channel.invokeMethod<Object?>('detach', {'lifetime': lifetime});
+    } on PlatformException catch (error) {
+      if (error.code != 'stale_lifetime') rethrow;
     } finally {
       _channel.setMethodCallHandler(null);
       // Start all closes together: a paused subscriber on one stream must not
@@ -61,8 +129,12 @@ class NativeSessionBridge {
   Future<NativeSessionRows> rows(String session) async {
     if (session.trim().isEmpty) throw ArgumentError.value(session, 'session');
     final requestGeneration = _generation;
+    final requestLifetime = _lifetime;
     final result = await _invoke('rows', {'session': session});
     if (result is! Map) throw const FormatException('Invalid native session rows');
+    if (_lifetime != requestLifetime) {
+      throw StateError('Native session rows lifetime changed');
+    }
     if (result['generation'] is! int || result['generation'] != requestGeneration) {
       throw StateError('Native session rows generation changed');
     }
@@ -72,9 +144,18 @@ class NativeSessionBridge {
     return NativeSessionRows._fromMap(result, requestGeneration);
   }
 
-  Future<Object?> _invoke(String method, [Map<String, Object?>? args]) {
+  Future<Object?> _invoke(String method, [Map<String, Object?>? args]) async {
     if (_disposed) throw StateError('NativeSessionBridge is disposed');
-    return _channel.invokeMethod<Object?>(method, args);
+    final lifetime = _lifetime;
+    if (lifetime == null) throw StateError('NativeSessionBridge is not attached');
+    try {
+      return await _channel.invokeMethod<Object?>(method, {'lifetime': lifetime, ...?args});
+    } on PlatformException catch (error) {
+      if (error.code != 'stale_lifetime') rethrow;
+      // Only retire the lifetime this call named; a newer attach stays live.
+      if (_lifetime == lifetime) _lifetime = null;
+      throw NativeSessionStaleLifetime(lifetime);
+    }
   }
 
   int _updateGeneration(Object? result) {
@@ -87,40 +168,94 @@ class NativeSessionBridge {
 
   Future<Object?> _onMethod(MethodCall call) async {
     final args = call.arguments;
-    if (_disposed || args is! Map || args['generation'] is! int) return null;
-    if (args['generation'] != _generation) return null;
+    if (_disposed || _lifetime == null || args is! Map) return null;
+    if (args['lifetime'] is! int || args['lifetime'] != _lifetime) return null;
+    if (args['generation'] is! int || args['generation'] != _generation) return null;
     switch (call.method) {
       case 'published':
         final session = args['session'];
         final cursor = args['cursor'];
-        if (session is String && session.trim().isNotEmpty && cursor is int) {
-          _published.add(NativeSessionPublished(session, cursor));
+        final registration = args['registration'];
+        if (session is String && session.trim().isNotEmpty && cursor is int && registration is int) {
+          _published.add(NativeSessionPublished(session, cursor, registration));
         }
       case 'authRequired':
         _authRequired.add(_generation);
       case 'stopped':
         final session = args['session'];
         final reason = args['reason'];
-        if (session is String && session.trim().isNotEmpty && reason is String && reason.trim().isNotEmpty) {
-          _stopped.add(NativeSessionStopped(session, reason));
+        final registration = args['registration'];
+        if (session is String &&
+            session.trim().isNotEmpty &&
+            reason is String &&
+            reason.trim().isNotEmpty &&
+            registration is int) {
+          _stopped.add(NativeSessionStopped(session, reason, registration));
         }
     }
     return null;
   }
 }
 
+/// Thrown when native no longer has the lifetime this bridge called with.
+class NativeSessionStaleLifetime implements Exception {
+  const NativeSessionStaleLifetime(this.lifetime);
+
+  final int lifetime;
+
+  @override
+  String toString() => 'NativeSessionStaleLifetime($lifetime)';
+}
+
+class NativeSessionAttached {
+  const NativeSessionAttached(this.lifetime, this.generation);
+
+  final int lifetime;
+  final int generation;
+}
+
+class NativeSessionOpened {
+  const NativeSessionOpened(this.generation, this.registration);
+
+  final int generation;
+
+  /// Per-session holder id; pass it back to [NativeSessionBridge.close].
+  final int registration;
+}
+
+/// Allocates the `binding` passed to [NativeSessionBridge.open]: one
+/// increasing id per (host reference, client object) pair. The native owner
+/// serves one host at a time, so only the latest pair is remembered; any
+/// change, including a new client for the same host, yields a fresh id.
+class NativeSessionBindings {
+  var _id = 0;
+  Object? _host;
+  Object? _client;
+
+  int of(Object host, Object client) {
+    if (_id == 0 || host != _host || !identical(client, _client)) {
+      _id++;
+      _host = host;
+      _client = client;
+    }
+    return _id;
+  }
+}
+
 class NativeSessionPublished {
-  const NativeSessionPublished(this.session, this.cursor);
+  const NativeSessionPublished(this.session, this.cursor, this.registration);
 
   final String session;
   final int cursor;
+  final int registration;
 }
 
 class NativeSessionStopped {
-  const NativeSessionStopped(this.session, this.reason);
+  const NativeSessionStopped(this.session, this.reason, this.registration);
 
   final String session;
   final String reason;
+  final int registration;
 }
 
 /// Read-only native projection. These typed rows mirror the display fields of
