@@ -808,7 +808,11 @@ export function createChannelGateway({
               thoughtSignatureStore,
               omitStreamOptions,
               legacyMaxTokens,
-              passReasoningEffort: Boolean(cand.channel?.passReasoningEffort),
+              // A fallback may map Pi's selection to a different model. Only
+              // the destination channel can opt that model into Chat effort.
+              passReasoningEffort: Boolean(cand.channel?.passReasoningEffort) ||
+                (route.backendId === 'acp:pi' && Array.isArray(cand.channel.piReasoningModels) &&
+                  cand.channel.piReasoningModels.includes(targetModel)),
             });
             ir = resObj.ir;
             outgoingBody = JSON.stringify(resObj.body);

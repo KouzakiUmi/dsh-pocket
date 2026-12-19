@@ -1330,3 +1330,47 @@ test('Pi Responses to Chat forwards reasoning_effort only for models listed in p
     { model: 'reason-m', hasReasoningEffort: false, reasoning_effort: undefined },
   ]);
 });
+
+test('Pi failover uses the fallback channel and mapped model for Chat reasoning', async t => {
+  const seen = [];
+  const upstream = await startMockServer(async (req, res) => {
+    const body = await readJson(req);
+    if (req.url === '/v1/responses') {
+      res.writeHead(503, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'overloaded' } }));
+      return;
+    }
+    seen.push([req.url, body.model, body.reasoning_effort]);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({
+      id: 'fb', object: 'chat.completion', model: body.model,
+      choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+    }));
+  });
+  t.after(() => upstream.close());
+  const base = upstream.url + '/v1';
+  for (const enabled of [true, false]) {
+    const gw = createChannelGateway({
+      resolveRoute: () => ({
+        backendId: 'acp:pi', nativeProtocol: 'multi', token: 'test',
+        channel: { id: 'p', endpoints: { responses: base }, models: ['original'], piReasoningModels: ['original'] },
+        fallbacks: [{ token: 'second', channel: {
+          id: 'fb', endpoints: { openai: base }, models: ['mapped', 'other'],
+          piReasoningModels: [enabled ? 'mapped' : 'other'],
+        } }],
+      }),
+    });
+    t.after(() => gw.close());
+    await gw.ensureStarted();
+    const ep = gw.endpointFor('acp:pi:p');
+    const response = await fetch(ep.v1Url + '/responses', {
+      method: 'POST', headers: { authorization: 'Bearer ' + ep.token, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'original', input: 'hi', reasoning: { effort: 'high' } }),
+    });
+    assert.equal(response.status, 200, await response.text());
+  }
+  assert.deepEqual(seen, [
+    ['/v1/chat/completions', 'mapped', 'high'],
+    ['/v1/chat/completions', 'mapped', undefined],
+  ]);
+});

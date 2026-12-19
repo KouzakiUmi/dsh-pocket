@@ -4,16 +4,16 @@
 
 ### 当前进度
 
-从本地分支 `feature/dsghw-transcript` 继续，集成代码为 `ce04a73`，基线为 `main` 的 `0cec132`。本轮尚未发布。[2.3.2+12190815](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.2%2B12190815) 和[对应工作流](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50413916903) 仅供核对上一版。根目录发布说明已分出未发布段，发版前要核对版本、实际差异及远端宿主更新。
+从本地分支 `feature/dsghw-transcript` 继续，首批集成代码为 `ce04a73`，请取分支最新提交以包含后续网关思考参数修复。基线为 `main` 的 `0cec132`。本轮尚未发布。[2.3.2+12190815](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.2%2B12190815) 和[对应工作流](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50413916903) 仅供核对上一版。根目录发布说明已分出未发布段，发版前要核对版本、实际差异及远端宿主更新。
 
 - Pi 自定义渠道的模型范围由 `app/lib/state/pi_channel_models.dart` 和宿主 `channels.js` 共同约束。按提供商与完整 ID 匹配，保留 ID 内部的斜杠。旧会话仍可能报告已移除的当前模型，选择器提示重新确认，宿主同时拦截过期切换和提交。旧版宿主不具备该保护。
-- `agent_backend_state.dart` 在首次提交前核对默认模型和思考档位，切换等待期间发送也会等待确认。自定义渠道可通过 `piReasoningModels` 逐个声明思考支持。网关推理和 token 计数优先使用 Pi 明确选择的目录模型，避免分档别名覆盖。
+- `agent_backend_state.dart` 在首次提交前核对默认模型和思考档位，切换等待期间发送也会等待确认。自定义渠道可通过 `piReasoningModels` 逐个声明思考支持。网关推理和 token 计数优先使用 Pi 明确选择的目录模型，避免分档别名覆盖。协议转换到 OpenAI Chat 时要用当前候选渠道的 `piReasoningModels` 和映射后的 `targetModel` 判断是否传递 `reasoning_effort`。隔离回环复现了主渠道返回 503、备用渠道更换模型后该参数丢失的问题，修复后验证了勾选与未勾选两种请求体。
 - Agent 详情区分尚未检测、未安装和已安装。禁用项可手动重检，保留启用偏好。修改 `agent-uninstall.js` 时要同步核对标准与 Direct 两个安装目录的包名、版本、实际路径和链接目标。不要清除登录、渠道或会话目录。两份运行时的共享文件保持一致。
 - Kotlin `LiveChatItems` 复用历史前缀。Dart `AgentItemsView.firstChangedIndex`、`AgentItemFilter` 和 `ChatRowsCache` 复用可见行映射，覆盖隐藏行、插话和换会话。600 条历史追加 20 次的组件测试中，历史行重建与行列表重新推导均为 0。
 
 ### 已验证与待验收
 
-本地 Kotlin 109 项、Dart 客户端 109 项、Flutter 138 项、Node 149 项通过。修改的 Dart 源码与测试静态分析通过。已运行 Kotlin 调试构建与跨端草稿桥接测试。Pi 1.10.0 与 pi-acp 0.0.36 在隔离回环服务中验证了模型切换和思考参数。该结果不代表用户上游的实际路由。
+本地 Kotlin 109 项、Dart 客户端 109 项、Flutter 138 项、Node 151 项通过。修改的 Dart 源码与测试静态分析通过。已运行 Kotlin 调试构建与跨端草稿桥接测试。Pi 1.10.0 与 pi-acp 0.0.36 在隔离回环服务中验证了模型切换和思考参数。该结果不代表用户上游的实际路由。
 
 1. 更新客户端与宿主后，在测试环境检验 Pi 仅剩一个命令时的重新检测、修复及卸载。确认未安装时没有启用开关或使用按钮，安装完成后可手动启用。设备安装由用户操作。
 2. 同一自定义渠道保留 A、取消 B，分别查看 Agent 新对话默认值与已打开的 Pi 会话。B 应不可选，旧会话若仍在 B 上应拦截发送。改选 A，确认独立登录的同名模型仍在正确的服务商下。
