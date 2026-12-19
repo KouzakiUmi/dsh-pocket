@@ -99,7 +99,7 @@ jobs:
             test/hive/hive_idle_refresh_test.dart test/hive/hive_private_chat_test.dart test/hive/hive_timeline_test.dart
           # The project does not track reference images for this suite.
           flutter test --no-pub -r expanded test/chat/model_sheet_test.dart --name '^(?!.*goldens).*'
-          flutter test --no-pub -r expanded test/remote/model_channels_ui_test.dart --plain-name 'DSH import requires'
+          flutter test --no-pub -r expanded test/remote/model_channels_ui_test.dart
 
   build:
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'

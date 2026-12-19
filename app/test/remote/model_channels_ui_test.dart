@@ -115,6 +115,7 @@ class _FakeActions extends ModelChannelActions {
     String? key,
     String? dshImport,
     String? piProvider,
+    List<String>? piReasoningModels,
     String note = '',
     Map<String, String> modelSlots = const {},
     String authHeader = 'auto',
@@ -130,12 +131,20 @@ class _FakeActions extends ModelChannelActions {
       'key': key,
       'dshImport': ?dshImport,
       'piProvider': piProvider,
+      'piReasoningModels': ?piReasoningModels,
       'note': note,
       'transport': transport,
       'authHeader': authHeader,
       'modelSlots': modelSlots,
     });
-    return ModelChannel(id: id ?? 'new', name: name, endpoints: endpoints, models: models, transport: transport);
+    return ModelChannel(
+      id: id ?? 'new',
+      name: name,
+      endpoints: endpoints,
+      models: models,
+      piReasoningModels: piReasoningModels ?? const [],
+      transport: transport,
+    );
   }
 
   @override
@@ -465,6 +474,7 @@ void main() {
         name: 'Tiered',
         endpoints: {'anthropic': 'https://relay.example.com'},
         models: ['m'],
+        piReasoningModels: ['m'],
         keyTail: '1111',
         transport: 'gateway',
         modelSlots: {'opus': 'big', 'fast': 'quick', 'future-tier': 'x'},
@@ -474,6 +484,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('channel-save')));
       await _settle(tester);
       expect(host.saves.single['modelSlots'], {'future-tier': 'x', 'opus': 'big', 'fast': 'quick'});
+      expect(host.saves.single['piReasoningModels'], ['m']);
       expect(host.saves.single['key'], isNull);
     });
 
