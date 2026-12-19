@@ -12,8 +12,8 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionOwner
  * A Dart bridge instance calls `attach` first and passes the returned lifetime
  * on every call; `detach` ends that lifetime, and the next `attach` may start
  * another one in the same engine. Every [MethodChannel.Result] is answered
- * exactly once, including rows reads still pending at attach, detach or engine
- * detach. Runs on the platform thread only. */
+ * exactly once, including rows and sync reads still pending at attach, detach
+ * or engine detach. Runs on the platform thread only. */
 class NativeSessionPlugin : FlutterPlugin {
     private var channel: MethodChannel? = null
     private var owner: SessionOwner? = null
@@ -94,6 +94,29 @@ class NativeSessionPlugin : FlutterPlugin {
                                 result.error("no_session", "No readable native session", null)
                             } else {
                                 result.success(rows)
+                            }
+                        }
+                    } catch (error: RuntimeException) {
+                        // Rejected before enqueueing: the outer handler answers instead.
+                        pendingRows.remove(result)
+                        throw error
+                    }
+                    return
+                }
+                "sync" -> {
+                    only("lifetime", "session", "registration", "sinceSeq")
+                    val lifetime = int("lifetime")
+                    val session = string("session")
+                    val registration = int("registration")
+                    val sinceSeq = int("sinceSeq")
+                    pendingRows.add(result)
+                    try {
+                        sessionOwner.sync(lifetime, session, registration, sinceSeq) { synced ->
+                            if (!pendingRows.remove(result)) return@sync
+                            if (synced == null) {
+                                result.error("no_session", "No readable native session", null)
+                            } else {
+                                result.success(synced)
                             }
                         }
                     } catch (error: RuntimeException) {

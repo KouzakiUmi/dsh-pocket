@@ -54,6 +54,9 @@ class SessionOwnerTest {
         fun resume(cookie: String) = real.resume(lifetime, cookie)
         fun stats() = real.stats()
         fun rows(session: String, onRows: (Map<String, Any>?) -> Unit) = real.rows(lifetime, session, onRows)
+        fun sync(session: String, sinceSeq: Int, onSync: (Map<String, Any?>?) -> Unit) {
+            registrations[session]?.let { real.sync(lifetime, session, it, sinceSeq, onSync) }
+        }
         override fun close() = real.close()
     }
 
@@ -957,6 +960,192 @@ class SessionOwnerTest {
                     val items = result!!["items"] as List<Map<String, Any?>>
                     assertEquals("new", items.single()["text"])
                 }
+            }
+        }
+    }
+
+    private fun awaitSync(owner: Legacy, session: String, sinceSeq: Int): Map<String, Any?>? {
+        var result: Map<String, Any?>? = null
+        var callbacks = 0
+        val completed = CountDownLatch(1)
+        owner.sync(session, sinceSeq) { callbacks++; result = it; completed.countDown() }
+        assertTrue(completed.await(5, TimeUnit.SECONDS))
+        assertEquals(1, callbacks)
+        return result
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun Map<String, Any?>.syncEvents(): List<Map<String, Any?>> = get("events") as List<Map<String, Any?>>
+
+    @Suppress("UNCHECKED_CAST")
+    private fun Map<String, Any?>.syncDraft(): Map<String, Any?> = get("draft") as Map<String, Any?>
+
+    @Test
+    fun syncReturnsBaselineThenContiguousEventsForOnlyTheRequestedSession() {
+        server().use { server ->
+            val peer = SessionPeer(server)
+            owner().use { owner ->
+                owner.open(server.host, null, "a")
+                owner.open(server.host, null, "b")
+                val (a, b) = peer.baseline()
+                val baseline = checkNotNull(awaitSync(owner, "a", -1))
+                assertEquals(1, baseline["generation"])
+                assertEquals(1, baseline["registration"])
+                assertEquals(true, baseline["baseline"])
+                assertEquals(1, baseline["cursor"])
+                assertTrue(baseline.syncEvents().isEmpty())
+                assertEquals(1, (baseline["snapshot"] as Map<*, *>)["cursor"])
+
+                peer.item(a, userEvent("a", "only a", 2))
+                assertEquals(Triple(1, "a", 2), published.next())
+                val incremental = checkNotNull(awaitSync(owner, "a", 1))
+                assertEquals(false, incremental["baseline"])
+                assertEquals(2, incremental["cursor"])
+                assertNull(incremental["snapshot"])
+                assertEquals(2, incremental.syncEvents().single()["seq"])
+                assertEquals("u2", (incremental.syncEvents().single()["data"] as Map<*, *>)["id"])
+
+                val empty = checkNotNull(awaitSync(owner, "a", 2))
+                assertEquals(false, empty["baseline"])
+                assertEquals(2, empty["cursor"])
+                assertTrue(empty.syncEvents().isEmpty())
+                peer.item(b, userEvent("b", "only b", 2))
+                assertEquals(Triple(1, "b", 2), published.next())
+                assertTrue(checkNotNull(awaitSync(owner, "a", 2)).syncEvents().isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun syncCopiesDurableEventsAndTheDraftTailInOneTransportTask() {
+        server().use { server ->
+            val peer = SessionPeer(server)
+            owner().use { owner ->
+                owner.open(server.host, null, "a")
+                peer.ready()
+                val id = peer.follow("a")
+                peer.snapshot(id, 1)
+                assertEquals(Triple(1, "a", 1), published.next())
+                checkNotNull(awaitSync(owner, "a", 1))
+                peer.item(id, JSONObject().put("type", "assistant-stream").put("frame", JSONObject()
+                    .put("type", "start").put("attemptId", "draft").put("revision", 1)
+                    .put("turn", 2).put("step", 1).put("startedAfterSeq", 1)))
+                peer.item(id, JSONObject().put("type", "assistant-stream").put("frame", JSONObject()
+                    .put("type", "chunk").put("attemptId", "draft").put("revision", 2).put("index", 0)
+                    .put("chunk", JSONObject().put("type", "text-delta").put("index", 0).put("text", "live"))))
+                peer.item(id, userEvent("a", "durable", 2))
+                repeat(3) { assertEquals(true, published.next().third >= 1) }
+                val result = checkNotNull(awaitSync(owner, "a", 1))
+                assertEquals(false, result["baseline"])
+                assertEquals(1, result.syncEvents().size)
+                val draft = result.syncDraft()
+                assertEquals(2, draft["durableCursor"])
+                assertEquals(false, draft["truncated"])
+                val items = draft["items"] as List<Map<String, Any?>>
+                assertEquals("live", items.single()["text"])
+            }
+        }
+    }
+
+    @Test
+    fun syncRegistrationFencesEntryAndQueuedDeliveryExactlyOnce() {
+        server().use { server ->
+            val peer = SessionPeer(server)
+            val queue = LinkedBlockingQueue<() -> Unit>()
+            sessionOwner(queue).use { owner ->
+                val life = owner.attach().lifetime
+                val older = owner.open(life, 1, server.host, null, null, "a")
+                peer.ready()
+                val id = peer.follow("a")
+                peer.snapshot(id, 1)
+                queue.next().invoke()
+                publishedEvents.next()
+                val newer = owner.open(life, 1, server.host, null, null, "a")
+                var staleCallbacks = 0
+                owner.sync(life, "a", older.registration, 1) { assertNull(it); staleCallbacks++ }
+                // Rejected at entry, delivery is queued just like rows.
+                queue.next().invoke()
+                assertEquals(1, staleCallbacks)
+
+                peer.item(id, userEvent("a", "next", 2))
+                queue.next().invoke()
+                publishedEvents.next()
+                var result: Map<String, Any?>? = null
+                var callbacks = 0
+                owner.sync(life, "a", newer.registration, 1) { callbacks++; result = it }
+                val pending = queue.next()
+                val current = owner.open(life, 1, server.host, null, null, "a")
+                pending()
+                assertEquals(1, callbacks)
+                assertNull(result)
+
+                var baseline: Map<String, Any?>? = null
+                owner.sync(life, "a", current.registration, 1) { callbacks++; baseline = it }
+                queue.next().invoke()
+                assertEquals(2, callbacks)
+                assertEquals(true, baseline!!["baseline"])
+                assertEquals(2, baseline!!["cursor"])
+            }
+        }
+    }
+
+    @Test
+    fun syncPendingAtAttachCompletesNullOnceAndOldLifetimeCallsThrow() {
+        server().use { server ->
+            val peer = SessionPeer(server)
+            val queue = LinkedBlockingQueue<() -> Unit>()
+            sessionOwner(queue).use { owner ->
+                val old = owner.attach()
+                owner.open(old.lifetime, 1, server.host, null, null, "a")
+                peer.ready()
+                val id = peer.follow("a")
+                peer.snapshot(id, 1)
+                queue.next().invoke()
+                publishedEvents.next()
+                var callbacks = 0
+                owner.sync(old.lifetime, "a", 1, 1) { assertNull(it); callbacks++ }
+                val pending = queue.next()
+                val current = owner.attach()
+                pending()
+                assertEquals(1, callbacks)
+                assertThrows(SessionOwner.StaleLifetimeException::class.java) {
+                    owner.sync(old.lifetime, "a", 1, 1) { callbacks++ }
+                }
+                assertEquals(1, callbacks)
+                assertEquals(emptyList<String>(), owner.stats(current.lifetime)["sessions"])
+            }
+        }
+    }
+
+    @Test
+    fun syncRejectsBackgroundAndMissingRegistrationsWithoutHanging() {
+        server().use { server ->
+            owner().use { owner ->
+                owner.background()
+                owner.open(server.host, null, "a")
+                var callbacks = 0
+                owner.sync("a", -1) { assertNull(it); callbacks++ }
+                assertEquals(1, callbacks)
+                owner.real.sync(owner.lifetime, "missing", 1, -1) { assertNull(it); callbacks++ }
+                assertEquals(2, callbacks)
+                assertThrows(IllegalArgumentException::class.java) {
+                    owner.real.sync(owner.lifetime, "a", 1, -2) { callbacks++ }
+                }
+                assertEquals(2, callbacks)
+            }
+        }
+    }
+
+    @Test
+    fun syncRejectsAuthPausedSessionsAtEntry() {
+        server().use { server ->
+            server.enqueue(MockResponse().setResponseCode(401))
+            owner().use { owner ->
+                owner.open(server.host, "probe=old", "a")
+                assertEquals(1, auth.next())
+                var callbacks = 0
+                owner.sync("a", -1) { assertNull(it); callbacks++ }
+                assertEquals(1, callbacks)
             }
         }
     }

@@ -66,6 +66,33 @@ internal object SessionRows {
         null
     }
 
+    /** The live draft tail only. Durable history never consumes the draft
+     * budget, so historical windowing cannot make a healthy draft look empty.
+     * `truncated` means draft rows were omitted; oversized text fields stay on
+     * their row and are reported by the existing `*Truncated` flags. */
+    fun draft(transcript: ChatTranscript): Map<String, Any>? = try {
+        val items = transcript.items
+        val durableLength = (items as? LiveChatItems)?.durableLength ?: items.size
+        var first = items.size
+        var total = 0L
+        for (index in items.lastIndex downTo maxOf(durableLength, items.size - MAX_ROWS)) {
+            val size = measure(items[index])
+            if (total + size > MAX_UTF16) break
+            total += size
+            first = index
+        }
+        val bounded = (first until items.size).map { serialize(items[it]) }
+        Collections.unmodifiableMap(
+            linkedMapOf(
+                "durableCursor" to transcript.cursor,
+                "items" to Collections.unmodifiableList(bounded),
+                "truncated" to (first > durableLength),
+            ),
+        )
+    } catch (_: Throwable) {
+        null
+    }
+
     private fun measure(item: ChatItem): Long = when (item) {
         is UserChatItem -> {
             val truncated = item.text.length > MAX_FIELD_UTF16

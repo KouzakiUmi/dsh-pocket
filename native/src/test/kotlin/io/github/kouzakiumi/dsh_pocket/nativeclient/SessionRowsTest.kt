@@ -50,10 +50,10 @@ class SessionRowsTest {
         .put("type", "assistant-stream")
         .put("frame", frame)
 
-    private fun chunk(revision: Int, index: Int, chunk: JSONObject): JSONObject = stream(
+    private fun chunk(revision: Int, index: Int, chunk: JSONObject, attemptId: String = "draft"): JSONObject = stream(
         JSONObject()
             .put("type", "chunk")
-            .put("attemptId", "draft")
+            .put("attemptId", attemptId)
             .put("revision", revision)
             .put("index", index)
             .put("chunk", chunk),
@@ -261,6 +261,94 @@ class SessionRowsTest {
             sum + name.length + ((value as? String)?.length ?: 0)
         }
         assertTrue(utf16 <= SessionRows.MAX_UTF16)
+    }
+
+    private var streamRevision = 0
+
+    @Suppress("UNCHECKED_CAST")
+    private fun draftItems(map: Map<*, *>): List<Map<String, Any?>> = map["items"] as List<Map<String, Any?>>
+
+    private fun startDraft(epoch: SessionFollow.Epoch, attempt: String, turn: Int, text: String) {
+        val revision = ++streamRevision
+        assertEquals(
+            SessionFollow.Result.APPLIED,
+            epoch.accept(stream(JSONObject().put("type", "start").put("attemptId", attempt)
+                .put("revision", revision).put("turn", turn).put("step", 1).put("startedAfterSeq", -1))),
+        )
+        assertEquals(
+            SessionFollow.Result.APPLIED,
+            epoch.accept(chunk(++streamRevision, 0, JSONObject().put("type", "text-delta").put("index", 0).put("text", text), attempt)),
+        )
+    }
+
+    @Test
+    fun draftReturnsOnlyTheLiveTailAndIgnoresDurableHistoryWindowPressure() {
+        val follow = SessionFollow("s")
+        val epoch = follow.begin()
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot(*Array(501) { user(it, "row $it") })))
+        startDraft(epoch, "live", 2, "draft")
+        assertEquals(2, follow.revision)
+        assertEquals(502, follow.transcript.items.size)
+        assertEquals(501, (follow.transcript.items as LiveChatItems).durableLength)
+        val draft = checkNotNull(SessionRows.draft(follow.transcript))
+        assertEquals(500, draft["durableCursor"])
+        assertEquals(false, draft["truncated"])
+        val items = draftItems(draft)
+        assertEquals(listOf("assistant"), items.map { it["type"] })
+        assertEquals("draft", items.single()["text"])
+        assertEquals(true, items.single()["streaming"])
+        assertThrows(UnsupportedOperationException::class.java) { (draft["items"] as MutableList<*>).clear() }
+        assertThrows(UnsupportedOperationException::class.java) { (items.single() as MutableMap<String, Any?>).clear() }
+    }
+
+    @Test
+    fun draftFieldTruncationKeepsTheRowAndDoesNotReportMissingDraftRows() {
+        val follow = SessionFollow("s")
+        val epoch = follow.begin()
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot()))
+        startDraft(epoch, "live", 1, "x".repeat(SessionRows.MAX_FIELD_UTF16 + 1))
+        val draft = checkNotNull(SessionRows.draft(follow.transcript))
+        assertEquals(false, draft["truncated"])
+        val item = draftItems(draft).single()
+        assertEquals(true, item["textTruncated"])
+        assertEquals(SessionRows.MAX_FIELD_UTF16, (item["text"] as String).length)
+        assertTrue((item["text"] as String).endsWith(SessionRows.TRUNCATION_MARKER))
+    }
+
+    @Test
+    fun draftRowLimitDropsOnlyTheOldestDraftRows() {
+        val follow = SessionFollow("s")
+        val epoch = follow.begin()
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot()))
+        repeat(SessionRows.MAX_ROWS + 1) { turn -> startDraft(epoch, "live$turn", turn + 1, "draft $turn") }
+        val draft = checkNotNull(SessionRows.draft(follow.transcript))
+        assertEquals(true, draft["truncated"])
+        val items = draftItems(draft)
+        assertEquals(SessionRows.MAX_ROWS, items.size)
+        assertEquals("draft 1", items.first()["text"])
+        assertEquals("draft 500", items.last()["text"])
+    }
+
+    @Test
+    fun draftUtf16LimitMarksOmittedRowsRatherThanFieldTruncation() {
+        val follow = SessionFollow("s")
+        val epoch = follow.begin()
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot()))
+        repeat(5) { turn -> startDraft(epoch, "live$turn", turn + 1, "x".repeat(SessionRows.MAX_FIELD_UTF16)) }
+        val draft = checkNotNull(SessionRows.draft(follow.transcript))
+        assertEquals(true, draft["truncated"])
+        val items = draftItems(draft)
+        assertTrue(items.size in 1 until 5)
+        assertTrue(items.all { it["textTruncated"] == null })
+    }
+
+    @Test
+    fun draftWithoutALiveTailIsEmptyAndNotTruncated() {
+        val follow = follow(listOf(user(0, "hello")))
+        val draft = checkNotNull(SessionRows.draft(follow.transcript))
+        assertEquals(0, draft["durableCursor"])
+        assertEquals(false, draft["truncated"])
+        assertTrue(draftItems(draft).isEmpty())
     }
 
     @Test

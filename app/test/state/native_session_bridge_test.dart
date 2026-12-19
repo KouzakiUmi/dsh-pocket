@@ -14,7 +14,9 @@ class _BridgeChannel {
   var detached = false;
   Object? openResult;
   Map<String, Object?>? rowsResult;
+  Map<String, Object?>? syncResult;
   Completer<void>? rowsGate;
+  Completer<void>? syncGate;
 
   void install() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(_channel, (call) async {
@@ -28,6 +30,7 @@ class _BridgeChannel {
       final args = call.arguments as Map?;
       // Rows may be held in flight; native checks the lifetime when it answers.
       if (call.method == 'rows') await rowsGate?.future;
+      if (call.method == 'sync') await syncGate?.future;
       if (args?['lifetime'] != lifetime || detached) {
         throw PlatformException(code: 'stale_lifetime', message: 'stale');
       }
@@ -57,6 +60,8 @@ class _BridgeChannel {
           };
         case 'rows':
           return rowsResult;
+        case 'sync':
+          return syncResult;
       }
       return null;
     });
@@ -117,6 +122,18 @@ void main() {
       'items': <Object?>[],
     };
     final rows = await bridge.rows('a');
+    channel.syncResult = {
+      'generation': 1,
+      'registration': 1,
+      'baseline': true,
+      'cursor': 7,
+      'events': <Object?>[],
+      'snapshot': {'type': 'snapshot', 'cursor': 7, 'isResync': true, 'records': <Object?>[]},
+      'draft': {'durableCursor': 7, 'items': <Object?>[], 'truncated': false},
+    };
+    final sync = await bridge.sync('a', 1, sinceSeq: 6);
+    expect((sync.baseline, sync.cursor, sync.draft.durableCursor), (true, 7, 7));
+    expect(() => sync.snapshot!.clear(), throwsA(isA<UnsupportedError>()));
     await bridge.dispose();
 
     expect(channel.calls.map((call) => call.method), [
@@ -128,6 +145,7 @@ void main() {
       'resume',
       'stats',
       'rows',
+      'sync',
       'detach',
     ]);
     expect(channel.calls[0].arguments, isNull);
@@ -146,7 +164,8 @@ void main() {
     expect(channel.calls[5].arguments, {'lifetime': 1, 'cookie': 'auth=2'});
     expect(channel.calls[6].arguments, {'lifetime': 1});
     expect(channel.calls[7].arguments, {'lifetime': 1, 'session': 'a'});
-    expect(channel.calls[8].arguments, {'lifetime': 1});
+    expect(channel.calls[8].arguments, {'lifetime': 1, 'session': 'a', 'registration': 1, 'sinceSeq': 6});
+    expect(channel.calls[9].arguments, {'lifetime': 1});
     expect(stats['generation'], 1);
     expect(rows.generation, 1);
     expect(rows.session, 'a');
@@ -599,5 +618,176 @@ void main() {
     paused.resume();
     await disposing;
     await stopped.cancel();
+  });
+
+  test('parses incremental sync events and the typed draft tail', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    await bridge.attach();
+    await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    channel.syncResult = {
+      'generation': 1,
+      'registration': 1,
+      'baseline': false,
+      'cursor': 8,
+      'events': [
+        {
+          'seq': 7,
+          'time': 1007,
+          'type': 'test/7',
+          'data': {'value': null},
+        },
+        {
+          'seq': 8,
+          'time': 1008,
+          'type': 'test/8',
+          'data': {'value': 'kept'},
+          'sourceEventSeqs': [7],
+        },
+      ],
+      'snapshot': null,
+      'draft': {
+        'durableCursor': 8,
+        'truncated': false,
+        'items': [
+          {
+            'type': 'assistant',
+            'key': 'm2.1',
+            'id': 'draft',
+            'text': 'live',
+            'reasoning': 'think',
+            'streaming': true,
+            'interrupted': false,
+            'isFinalAnswer': false,
+          },
+        ],
+      },
+    };
+    final sync = await bridge.sync('a', 1, sinceSeq: 6);
+    expect((sync.generation, sync.registration, sync.session), (1, 1, 'a'));
+    expect((sync.baseline, sync.cursor, sync.snapshot), (false, 8, null));
+    expect(sync.events.map((event) => event['seq']), [7, 8]);
+    expect(sync.events.last['sourceEventSeqs'], [7]);
+    expect((sync.events.first['data'] as Map)['value'], isNull);
+    expect(sync.draft.durableCursor, 8);
+    expect(sync.draft.truncated, isFalse);
+    final draft = sync.draft.items.single as NativeSessionAssistantRow;
+    expect((draft.text, draft.reasoning, draft.streaming), ('live', 'think', true));
+    expect(() => sync.events.clear(), throwsA(isA<UnsupportedError>()));
+    expect(() => (sync.events.first as Map).clear(), throwsA(isA<UnsupportedError>()));
+    expect(() => sync.draft.items.clear(), throwsA(isA<UnsupportedError>()));
+    await bridge.dispose();
+  });
+
+  test('rejects malformed sync envelopes and cursor sequences', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    await bridge.attach();
+    await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    Map<String, Object?> valid() => {
+      'generation': 1,
+      'registration': 1,
+      'baseline': false,
+      'cursor': 7,
+      'events': [
+        {'seq': 7, 'time': 1007, 'type': 'test/7', 'data': <String, Object?>{}},
+      ],
+      'snapshot': null,
+      'draft': {'durableCursor': 7, 'items': <Object?>[], 'truncated': false},
+    };
+    final malformed = <Map<String, Object?>>[
+      {...(valid()..remove('baseline'))},
+      {...(valid()..remove('events'))},
+      {...(valid()..remove('draft'))},
+      {...valid(), 'baseline': 'false'},
+      {...valid(), 'cursor': 8},
+      {...valid(), 'snapshot': <String, Object?>{}},
+      {
+        ...valid(),
+        'events': [
+          {'seq': 8, 'time': 1008, 'type': 'test/8'},
+        ],
+      },
+      {
+        ...valid(),
+        'events': [
+          {'seq': 7, 'time': 1008},
+        ],
+      },
+      {
+        ...valid(),
+        'draft': {'durableCursor': 6, 'items': <Object?>[], 'truncated': false},
+      },
+      {
+        ...valid(),
+        'draft': {
+          'durableCursor': 7,
+          'items': [
+            {'type': 'unknown', 'key': 'x'},
+          ],
+          'truncated': false,
+        },
+      },
+      {...valid(), 'baseline': true},
+      {
+        ...valid(),
+        'baseline': true,
+        'events': <Object?>[],
+        'snapshot': {'cursor': 7, 'isResync': true},
+      },
+      {
+        ...valid(),
+        'baseline': true,
+        'events': <Object?>[],
+        'snapshot': {'cursor': 7, 'isResync': false, 'records': <Object?>[]},
+      },
+    ];
+    for (final result in malformed) {
+      channel.syncResult = result;
+      await expectLater(bridge.sync('a', 1, sinceSeq: 6), throwsFormatException);
+    }
+    channel.syncResult = {...valid(), 'generation': 2};
+    await expectLater(bridge.sync('a', 1, sinceSeq: 6), throwsStateError);
+    channel.syncResult = {...valid(), 'registration': 2};
+    await expectLater(bridge.sync('a', 1, sinceSeq: 6), throwsStateError);
+    await bridge.dispose();
+  });
+
+  test('sync reply from a replaced lifetime cannot retire the newer one', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    await bridge.attach();
+    channel.syncResult = {
+      'generation': 0,
+      'registration': 1,
+      'baseline': false,
+      'cursor': -1,
+      'events': <Object?>[],
+      'snapshot': null,
+      'draft': {'durableCursor': -1, 'items': <Object?>[], 'truncated': false},
+    };
+    channel.syncGate = Completer<void>();
+    final pending = bridge.sync('a', 1, sinceSeq: -1);
+    await Future<void>.delayed(Duration.zero);
+    final newer = await bridge.attach();
+    channel.syncGate!.complete();
+    await expectLater(
+      pending,
+      throwsA(isA<NativeSessionStaleLifetime>().having((error) => error.lifetime, 'lifetime', 1)),
+    );
+    expect(bridge.lifetime, newer.lifetime);
+    channel.syncGate = null;
+    await bridge.dispose();
+  });
+
+  test('rejects invalid sync arguments before invoking native', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    await bridge.attach();
+    await expectLater(bridge.sync('', 1, sinceSeq: -1), throwsArgumentError);
+    await expectLater(bridge.sync('a', 0, sinceSeq: -1), throwsArgumentError);
+    await expectLater(bridge.sync('a', 1, sinceSeq: -2), throwsArgumentError);
+    expect(channel.calls.map((call) => call.method), ['attach']);
+    await bridge.dispose();
   });
 }

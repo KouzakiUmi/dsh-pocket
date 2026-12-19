@@ -29,6 +29,7 @@ class SessionFollow(private val sessionId: String) {
     inner class Epoch internal constructor() {
         private var opened = false
         private var pending: SessionSnapshotEvent? = null
+        private var snapshotFrame: JSONObject? = null
         private val pages = ArrayDeque<List<SessionLogEvent>>()
         var history: HistoryRequest? = null
             private set

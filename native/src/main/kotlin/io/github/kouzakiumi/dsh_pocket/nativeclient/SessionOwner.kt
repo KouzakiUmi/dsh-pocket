@@ -237,6 +237,42 @@ class SessionOwner(
         if (rejected) deliver { onRows(null) }
     }
 
+    /** Atomically drains durable events after [sinceSeq] and copies the live
+     * draft tail on the transport queue. Both entry and delivery are fenced by
+     * the lifetime, generation, subscription epoch, watch and registration. */
+    fun sync(life: Int, session: String, registration: Int, sinceSeq: Int, onSync: (Map<String, Any?>?) -> Unit) {
+        require(session.isNotBlank())
+        require(sinceSeq >= -1)
+        var rejected = false
+        synchronized(this) {
+            checkLifetime(life)
+            val holder = sessions[session]
+            val watch = holder?.watch
+            val source = generation
+            val subscription = connectionEpoch
+            if (watch == null || holder.id != registration || !foreground || paused || transport == null) {
+                rejected = true
+            } else {
+                transport!!.readRows(watch) { readable ->
+                    val synced = readable?.readSync(sinceSeq)
+                    val snapshot = synced?.let {
+                        mapOf("generation" to source, "registration" to registration) + it
+                    }
+                    deliver {
+                        val allowed = synchronized(this) {
+                            live(life, source) && foreground && !paused &&
+                                subscription == epoch && sessions[session]?.watch === watch &&
+                                sessions[session]?.id == registration
+                        }
+                        // As with rows, codec encoding stays outside the monitor.
+                        onSync(if (allowed) snapshot else null)
+                    }
+                }
+            }
+        }
+        if (rejected) deliver { onSync(null) }
+    }
+
     private fun retire() {
         attached = false
         foreground = false

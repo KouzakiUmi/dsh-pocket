@@ -16,11 +16,7 @@ internal class SessionSync {
     private var baselineReason: String? = null
 
     fun add(event: SessionLogEvent, raw: Any?) {
-        val wire = raw as? JSONObject ?: JSONObject()
-            .put("seq", event.seq)
-            .put("time", event.time)
-            .put("type", event.type)
-            .put("data", event.data)
+        val wire = raw as? JSONObject ?: wire(event)
         val encoded = JSONObject(wire.toString())
         val size = encoded.toString().toByteArray(Charsets.UTF_8).size
         if (entries.size >= MAX_EVENTS || bytes + size > MAX_BYTES) {
@@ -57,9 +53,19 @@ internal class SessionSync {
         baselineReason = "retired"
     }
 
-    fun read(sinceSeq: Int, transcript: ChatTranscript, revision: Int?, ready: Boolean): Map<String, Any>? {
+    fun read(sinceSeq: Int, transcript: ChatTranscript, revision: Int?, ready: Boolean): Map<String, Any?>? {
         if (!ready || template == null) return null
-        val baseline = baselineReason != null || sinceSeq > transcript.cursor || missingGap(sinceSeq)
+        var baseline = baselineReason != null || sinceSeq > transcript.cursor
+        if (!baseline) {
+            while (entries.isNotEmpty() && entries.first().seq <= sinceSeq) {
+                val removed = entries.removeFirst()
+                bytes -= removed.bytes
+            }
+            // A repeated older request cannot be answered incrementally once
+            // its events have been consumed, even if the buffer is now empty.
+            baseline = if (entries.isEmpty()) sinceSeq < transcript.cursor else missingGap(sinceSeq)
+        }
+        val draft = SessionRows.draft(transcript) ?: return null
         if (baseline) {
             entries.clear()
             bytes = 0
@@ -69,14 +75,11 @@ internal class SessionSync {
                 "cursor" to transcript.cursor,
                 "events" to emptyList<Map<String, Any?>>(),
                 "snapshot" to currentSnapshot(transcript, revision),
-                "draft" to SessionRows.draft(transcript),
+                "draft" to draft,
             )
         }
-        while (entries.isNotEmpty() && entries.first().seq <= sinceSeq) {
-            val removed = entries.removeFirst()
-            bytes -= removed.bytes
-        }
-        val selected = entries.filter { it.seq > sinceSeq }.map { javaValue(it.wire) }
+        val selected = entries.filter { it.seq > sinceSeq }
+            .map { javaValue(it.wire) as Map<String, Any?> }
         entries.clear()
         bytes = 0
         val cursor = selected.lastOrNull()?.get("seq") as? Int ?: sinceSeq
@@ -85,7 +88,7 @@ internal class SessionSync {
             "cursor" to cursor,
             "events" to Collections.unmodifiableList(selected),
             "snapshot" to null,
-            "draft" to SessionRows.draft(transcript),
+            "draft" to draft,
         )
     }
 
@@ -118,14 +121,15 @@ internal class SessionSync {
 
     private fun records(events: List<SessionLogEvent>): JSONArray = JSONArray().also { array ->
         for (event in events) {
-            val wire = event.wire ?: JSONObject()
-                .put("seq", event.seq)
-                .put("time", event.time)
-                .put("type", event.type)
-                .put("data", event.data)
-            array.put(JSONObject().put("type", "event").put("event", JSONObject(wire.toString())))
+            array.put(JSONObject().put("type", "event").put("event", wire(event)))
         }
     }
+
+    private fun wire(event: SessionLogEvent): JSONObject = event.wire ?: JSONObject()
+        .put("seq", event.seq)
+        .put("time", event.time)
+        .put("type", event.type)
+        .put("data", event.rawData ?: event.data)
 
     private fun JSONObject.optJSONObject(key: String): JSONObject? = opt(key) as? JSONObject
 

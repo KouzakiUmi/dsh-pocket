@@ -89,7 +89,9 @@ class NativeSessionBridge {
   /// returns whether native cancelled the follow.
   Future<bool> close(String session, int registration) async {
     final result = await _invoke('close', {'session': session, 'registration': registration});
-    if (result is! bool) throw const FormatException('Invalid native session close result');
+    if (result is! bool) {
+      throw const FormatException('Invalid native session close result');
+    }
     return result;
   }
 
@@ -106,7 +108,9 @@ class NativeSessionBridge {
     final lifetime = _lifetime;
     _lifetime = null;
     try {
-      if (lifetime != null) await _channel.invokeMethod<Object?>('detach', {'lifetime': lifetime});
+      if (lifetime != null) {
+        await _channel.invokeMethod<Object?>('detach', {'lifetime': lifetime});
+      }
     } on PlatformException catch (error) {
       if (error.code != 'stale_lifetime') rethrow;
     } finally {
@@ -131,7 +135,9 @@ class NativeSessionBridge {
     final requestGeneration = _generation;
     final requestLifetime = _lifetime;
     final result = await _invoke('rows', {'session': session});
-    if (result is! Map) throw const FormatException('Invalid native session rows');
+    if (result is! Map) {
+      throw const FormatException('Invalid native session rows');
+    }
     if (_lifetime != requestLifetime) {
       throw StateError('Native session rows lifetime changed');
     }
@@ -144,10 +150,42 @@ class NativeSessionBridge {
     return NativeSessionRows._fromMap(result, requestGeneration);
   }
 
+  /// Drains durable events after [sinceSeq] and returns the current live draft
+  /// tail from the same native queue task. A baseline response also carries the
+  /// full wire snapshot; incremental responses carry `snapshot: null`.
+  ///
+  /// Like [rows], the response is rejected if its lifetime, generation or
+  /// registration changed while native was copying it.
+  Future<NativeSessionSync> sync(String session, int registration, {required int sinceSeq}) async {
+    if (session.trim().isEmpty) throw ArgumentError.value(session, 'session');
+    if (registration < 1) {
+      throw ArgumentError.value(registration, 'registration');
+    }
+    if (sinceSeq < -1) throw ArgumentError.value(sinceSeq, 'sinceSeq');
+    final requestGeneration = _generation;
+    final requestLifetime = _lifetime;
+    final result = await _invoke('sync', {'session': session, 'registration': registration, 'sinceSeq': sinceSeq});
+    if (result is! Map) {
+      throw const FormatException('Invalid native session sync');
+    }
+    if (_lifetime != requestLifetime) {
+      throw StateError('Native session sync lifetime changed');
+    }
+    if (_field<int>(result, 'generation') != requestGeneration) {
+      throw StateError('Native session sync generation changed');
+    }
+    if (_field<int>(result, 'registration') != registration) {
+      throw StateError('Native session sync registration changed');
+    }
+    return NativeSessionSync._fromMap(result, session, sinceSeq);
+  }
+
   Future<Object?> _invoke(String method, [Map<String, Object?>? args]) async {
     if (_disposed) throw StateError('NativeSessionBridge is disposed');
     final lifetime = _lifetime;
-    if (lifetime == null) throw StateError('NativeSessionBridge is not attached');
+    if (lifetime == null) {
+      throw StateError('NativeSessionBridge is not attached');
+    }
     try {
       return await _channel.invokeMethod<Object?>(method, {'lifetime': lifetime, ...?args});
     } on PlatformException catch (error) {
@@ -170,7 +208,9 @@ class NativeSessionBridge {
     final args = call.arguments;
     if (_disposed || _lifetime == null || args is! Map) return null;
     if (args['lifetime'] is! int || args['lifetime'] != _lifetime) return null;
-    if (args['generation'] is! int || args['generation'] != _generation) return null;
+    if (args['generation'] is! int || args['generation'] != _generation) {
+      return null;
+    }
     switch (call.method) {
       case 'published':
         final session = args['session'];
@@ -307,6 +347,125 @@ class NativeSessionRows {
 
   /// Durable rows actually present at the start of [items].
   int get windowDurableLength => (durableLength - windowStart).clamp(0, items.length).toInt();
+}
+
+/// One atomic native sync response. [events] retain the original wire fields
+/// for `SessionLogEvent.fromJson`; [snapshot] is the original baseline frame
+/// without a live `activeAttempt`, because [draft] already owns that tail.
+class NativeSessionSync {
+  NativeSessionSync._({
+    required this.generation,
+    required this.registration,
+    required this.session,
+    required this.baseline,
+    required this.cursor,
+    required this.events,
+    required this.snapshot,
+    required this.draft,
+  });
+
+  static NativeSessionSync _fromMap(Map<Object?, Object?> map, String session, int sinceSeq) {
+    final generation = _field<int>(map, 'generation');
+    final baseline = _field<bool>(map, 'baseline');
+    final cursor = _field<int>(map, 'cursor');
+    if (cursor < -1) {
+      throw const FormatException('Invalid native session sync cursor');
+    }
+    final events = _field<List>(map, 'events').map(_eventFromMap).toList(growable: false);
+    final rawSnapshot = map['snapshot'];
+    final Map<String, Object?>? snapshot;
+    if (baseline) {
+      if (events.isNotEmpty || rawSnapshot is! Map) {
+        throw const FormatException('Invalid native session sync baseline');
+      }
+      snapshot = _stringMap(rawSnapshot, 'snapshot');
+      _field<List>(snapshot, 'records');
+      if (_field<int>(snapshot, 'cursor') != cursor || _field<bool>(snapshot, 'isResync') != true) {
+        throw const FormatException('Invalid native session sync snapshot');
+      }
+    } else {
+      if (rawSnapshot != null) {
+        throw const FormatException('Invalid native session sync snapshot');
+      }
+      var expected = sinceSeq + 1;
+      for (final event in events) {
+        if (_field<int>(event, 'seq') != expected) {
+          throw const FormatException('Invalid native session sync event sequence');
+        }
+        expected++;
+      }
+      if (cursor != expected - 1) {
+        throw const FormatException('Invalid native session sync event cursor');
+      }
+      snapshot = null;
+    }
+    final draft = NativeSessionDraft._fromMap(_field<Map>(map, 'draft'), cursor);
+    return NativeSessionSync._(
+      generation: generation,
+      registration: _field<int>(map, 'registration'),
+      session: session,
+      baseline: baseline,
+      cursor: cursor,
+      events: List<Map<String, Object?>>.unmodifiable(events),
+      snapshot: snapshot == null ? null : Map<String, Object?>.unmodifiable(snapshot),
+      draft: draft,
+    );
+  }
+
+  final int generation;
+  final int registration;
+  final String session;
+  final bool baseline;
+  final int cursor;
+  final List<Map<String, Object?>> events;
+  final Map<String, Object?>? snapshot;
+
+  /// Live draft tail only; persistent rows continue to come from Dart.
+  final NativeSessionDraft draft;
+}
+
+/// Bounded native draft tail. [truncated] reports omitted draft rows, not
+/// historical windowing or the per-row `*Truncated` text-field flags.
+class NativeSessionDraft {
+  NativeSessionDraft._({required this.durableCursor, required this.items, required this.truncated});
+
+  static NativeSessionDraft _fromMap(Map<Object?, Object?> map, int cursor) {
+    final durableCursor = _field<int>(map, 'durableCursor');
+    if (durableCursor != cursor) {
+      throw const FormatException('Invalid native session draft cursor');
+    }
+    return NativeSessionDraft._(
+      durableCursor: durableCursor,
+      items: List<NativeSessionRow>.unmodifiable(_field<List>(map, 'items').map(_rowFromMap)),
+      truncated: _field<bool>(map, 'truncated'),
+    );
+  }
+
+  /// Cursor of the durable prefix this draft belongs to.
+  final int durableCursor;
+  final List<NativeSessionRow> items;
+
+  /// Whether any draft rows were omitted by the row/UTF-16 budget.
+  final bool truncated;
+}
+
+Map<String, Object?> _eventFromMap(Object? value) {
+  final event = _stringMap(value, 'event');
+  _field<int>(event, 'seq');
+  _field<int>(event, 'time');
+  _field<String>(event, 'type');
+  return event;
+}
+
+Map<String, Object?> _stringMap(Object? value, String name) {
+  if (value is! Map) throw FormatException('Invalid native session $name');
+  final result = <String, Object?>{};
+  for (final entry in value.entries) {
+    final key = entry.key;
+    if (key is! String) throw FormatException('Invalid native session $name');
+    result[key] = entry.value;
+  }
+  return Map<String, Object?>.unmodifiable(result);
 }
 
 sealed class NativeSessionRow {
