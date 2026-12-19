@@ -233,7 +233,7 @@ class AgentHostDefaultsController extends Notifier<AgentChatDefaults> {
   }
 
   /// A pick for new chats; null leaves that one to the agent.
-  Future<void> pick({Object? model = _keep, Object? mode = _keep, Object? effort = _keep, bool offOnly = false}) =>
+  Future<void> pick({Object? model = _keep, Object? mode = _keep, Object? effort = _keep, PiEndpointModel? endpoint}) =>
       _update((d) {
         // Check inside the serialized update: an earlier effort write may
         // have been waiting when the model was picked.
@@ -241,7 +241,7 @@ class AgentHostDefaultsController extends Notifier<AgentChatDefaults> {
         return AgentChatDefaults(
           model: identical(model, _keep) ? d.model : model as String?,
           mode: identical(mode, _keep) ? d.mode : mode as String?,
-          effort: offOnly && nextEffort != 'off' ? null : nextEffort,
+          effort: endpoint == null ? nextEffort : endpoint.compatibleEffort(nextEffort),
           loaded: true,
           learned: d.learned,
           models: d.models,
@@ -333,14 +333,12 @@ class AgentChatDefaultsController extends Notifier<AgentChatDefaults> {
 
   /// A pick for new chats; null leaves that one to the agent.
   Future<void> pick({Object? model = _keep, Object? mode = _keep, Object? effort = _keep}) {
-    final offOnly =
-        _backend == 'acp:pi' &&
-        model is String &&
-        model.startsWith('dsh-go-') &&
-        ref.read(piChannelModelsProvider)?.offOnly(model) == true;
+    final endpoint = _backend == 'acp:pi' && model is String && model.startsWith('dsh-go-')
+        ? ref.read(piChannelModelsProvider)?.endpointFor(model)
+        : null;
     return ref
         .read(agentHostDefaultsProvider((host: _host, backend: _backend)).notifier)
-        .pick(model: model, mode: mode, effort: effort, offOnly: offOnly);
+        .pick(model: model, mode: mode, effort: effort, endpoint: endpoint);
   }
 
   /// Keeps what an open session of this agent offers. A session that listed

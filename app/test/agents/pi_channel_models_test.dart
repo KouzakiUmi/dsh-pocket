@@ -101,6 +101,39 @@ void main() {
     expect(scope.filter(learned), [keep, learned.last]);
   });
 
+  test('Pi endpoint efforts depend on the exact configured model, not the previous login', () {
+    final scope = PiChannelModels(
+      const ModelChannels(
+        channels: [
+          ModelChannel(
+            id: 'ant',
+            name: 'Ant',
+            models: ['org/flash', 'plain'],
+            uses: {'acp:pi'},
+            piReasoningModels: ['org/flash'],
+          ),
+          ModelChannel(id: 'other', name: 'Other', models: ['org/flash'], uses: {'acp:pi'}),
+        ],
+      ),
+    );
+    const old = [AgentOption(id: 'max', label: 'Max')];
+    final endpoint = scope.endpointFor('dsh-go-ant/org/flash')!;
+    expect(endpoint.model, 'org/flash');
+    expect(endpoint.compatibleEffort('max'), isNull);
+    expect(endpoint.compatibleEffort('high'), 'high');
+    expect(scope.defaultEfforts('dsh-go-ant/org/flash', old).map((e) => e.id), [
+      'off',
+      'minimal',
+      'low',
+      'medium',
+      'high',
+    ]);
+    expect(scope.defaultEfforts('dsh-go-other/org/flash', old).single.id, 'off');
+    expect(scope.defaultEfforts('other/org/flash', old), same(old));
+    expect(scope.endpointFor('dsh-go-ant/plain')!.compatibleEffort('off'), 'off');
+    expect(scope.endpointFor('dsh-go-ant/plain')!.compatibleEffort('low'), isNull);
+  });
+
   test('a removed Pi model cannot reuse the old effort list', () {
     const levels = [AgentOption(id: 'off', label: 'Off'), AgentOption(id: 'high', label: 'High')];
     final scope = PiChannelModels(channels);

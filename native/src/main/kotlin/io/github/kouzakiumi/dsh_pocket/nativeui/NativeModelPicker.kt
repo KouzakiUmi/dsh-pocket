@@ -97,19 +97,17 @@ internal object ModelPickerLogic {
             require(previous != null && args["baseRevision"] == previous.revision && revision > previous.revision)
             previous.catalog
         }
-        val reuseVisible = if ("reuseVisible" in args) {
-            val raw = args["reuseVisible"]
-            require(raw is Boolean)
-            raw
-        } else {
-            false
-        }
-        val items = if (reuseVisible) {
-            require(!hasModels && "visible" !in args)
-            checkNotNull(previous).models
-        } else {
-            val visible = args["visible"]
-            if (visible == null) catalog else {
+        val reuse = args["reuseVisible"]
+        require("reuseVisible" !in args || reuse is Boolean)
+        val visible = args["visible"]
+        val items = when {
+            reuse == true -> {
+                // A control-only update can reuse the last acknowledged slice.
+                require(!hasModels && previous != null && "visible" !in args)
+                previous.models
+            }
+            visible == null -> catalog
+            else -> {
                 require(visible is IntArray)
                 visible.map { catalog[it] }
             }

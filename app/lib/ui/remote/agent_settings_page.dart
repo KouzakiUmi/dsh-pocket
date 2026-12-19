@@ -465,9 +465,7 @@ class _NewChatDefaults extends ConsumerWidget {
     // A previous thinking default must remain clearable even after the new
     // model reports no levels at all.
     final efforts = backendId == 'acp:pi' ? ref.watch(piDefaultEffortsProvider) : defaults.efforts;
-    final configureThinking = scopeModels?.offOnly(defaults.model) == true
-        ? scopeModels?.endpointFor(defaults.model)
-        : null;
+    final endpoint = scopeModels?.endpointFor(defaults.model);
     final showEffort = efforts.isNotEmpty || (backendId == 'acp:pi' && defaults.effort != null);
     if (!unavailable && defaults.learned && models.isEmpty && defaults.modes.isEmpty && !showEffort) {
       return const SizedBox.shrink();
@@ -514,15 +512,9 @@ class _NewChatDefaults extends ConsumerWidget {
         final model = defaults.model;
         if (model == null || model != ref.read(agentChatDefaultsProvider(backendId)).model) return;
         final all = ref.read(modelChannelsProvider).value;
-        final channel = ref.read(piChannelModelsProvider)?.endpointFor(model);
-        if (all == null || channel == null || channel.id != picked.id || !context.mounted) return;
-        await openChannelForm(
-          context,
-          ref,
-          all,
-          channel: channel,
-          focusPiModel: model.substring(model.indexOf('/') + 1),
-        );
+        final target = ref.read(piChannelModelsProvider)?.endpointFor(model);
+        if (all == null || target == null || target.channel.id != picked.id || !context.mounted) return;
+        await openChannelForm(context, ref, all, channel: target.channel, focusPiModel: target.model);
         return;
       }
       if (picked is! String) return;
@@ -633,7 +625,7 @@ class _NewChatDefaults extends ConsumerWidget {
                   onTap: () => pick(
                     title: l10n.engineFieldReasoningEffort,
                     options: efforts,
-                    thinkingChannel: configureThinking,
+                    thinkingChannel: endpoint?.reasoning == false ? endpoint?.channel : null,
                     current: defaults.effort,
                     labelOf: (o) => effortLabel(o.id, o.label),
                     onPicked: (effort) async {

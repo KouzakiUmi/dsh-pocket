@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../l10n/l10n.dart';
 import '../common/sheet_title_bar.dart';
 import 'model_sheet.dart' show ModelCardGrid;
+import 'model_search_index.dart';
 import 'native_model_list.dart';
 
 /// Keep dismissal outside the scrollable catalog, even with the search
@@ -89,7 +90,7 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
   @override
   Widget build(BuildContext context) {
     final searchable = widget.models.length > 8;
-    final visible = _catalog.visible(searchable ? _filter : '');
+    final visible = _catalog.search.visible(searchable ? _filter : '');
     final models = _catalog.models;
     final useNative =
         !_fallback && NativeModelList.supported(context, platformOverride: SessionModelPicker.debugUseNative);
@@ -105,7 +106,7 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
                 hintText: context.l10n.engineProviderSearchModels,
                 prefixIcon: const Icon(Icons.search),
               ),
-              onChanged: (text) => setState(() => _filter = text.trim().toLowerCase()),
+              onChanged: (text) => setState(() => _filter = text),
             ),
           ),
         if (visible.isEmpty)
@@ -149,10 +150,7 @@ class _ModelCatalog {
       }.values.toList(growable: false);
 
   final List<AgentOption> models;
-  late final _keys = [for (final m in models) (m.id.toLowerCase(), m.label.toLowerCase())];
-  late final _all = List<int>.generate(models.length, (i) => i, growable: false);
-  String? _query;
-  late List<int> _filtered;
+  late final search = ModelSearchIndex(models.length, (i) => (models[i].id, models[i].label));
 
   bool matches(List<AgentOption> options) {
     if (options.length != models.length) return false;
@@ -161,17 +159,5 @@ class _ModelCatalog {
       if (!identical(a, b) && (a.id != b.id || a.label != b.label || a.description != b.description)) return false;
     }
     return true;
-  }
-
-  List<int> visible(String query) {
-    if (query.isEmpty) return _all;
-    if (query != _query) {
-      _query = query;
-      _filtered = [
-        for (final (i, (id, label)) in _keys.indexed)
-          if (id.contains(query) || label.contains(query)) i,
-      ];
-    }
-    return _filtered;
   }
 }

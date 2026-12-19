@@ -1,6 +1,7 @@
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/models_state.dart';
 import 'package:dsh_app/state/read_list_cache.dart';
+import 'package:dsh_app/ui/chat/model_search_index.dart';
 import 'package:dsh_app/ui/chat/model_sheet.dart';
 import 'package:dsh_app/ui/chat/native_model_list.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -106,6 +107,33 @@ void main() {
     );
     await pumpFrames(tester);
   }
+
+  test('model search narrows hits, keeps prior indices stable and restores wider queries', () {
+    var reads = 0;
+    final index = ModelSearchIndex(1000, (i) {
+      reads++;
+      return ('Model $i', i == 99 ? '多模态 🌱' : null);
+    });
+    final all = index.visible('');
+    expect(reads, 0);
+    final prefix = index.visible('MODEL 99');
+    expect(reads, 1000);
+    expect(prefix, [99, for (var i = 990; i < 1000; i++) i]);
+    expect(index.visible('model 999'), [999]);
+    expect(index.lastScanCount, 11);
+    expect(index.visible('model 9999'), isEmpty);
+    expect(index.lastScanCount, 1);
+    expect(index.visible('model 99990'), isEmpty);
+    expect(index.lastScanCount, 0);
+    expect(index.visible('model 99'), prefix);
+    expect(index.lastScanCount, 1000);
+    final single = index.visible('多模态 🌱');
+    expect(single, [99]);
+    expect(index.visible('  多模态 🌱 '), same(single));
+    expect(index.visible(''), same(all));
+    expect(reads, 1000);
+    expect(prefix, hasLength(11));
+  });
 
   testWidgets('DSH search keeps one native list and preserves effort while rejecting stale and hidden picks', (
     tester,

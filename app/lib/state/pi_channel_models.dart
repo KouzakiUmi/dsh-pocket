@@ -3,41 +3,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'model_channels_state.dart';
 
-/// Pi may advertise older models until its process restarts. A selection
-/// belongs to one provider, even when another channel has the same model id.
-final class PiChannelModels {
-  PiChannelModels(ModelChannels channels) {
-    for (final channel in channels.channels) {
-      if (!channel.uses.contains('acp:pi')) continue;
-      final provider = channel.piModelProvider ?? 'dsh-go-${channel.id}';
-      final ids = channel.models.isEmpty ? <String>[?channel.modelSlots['default']] : channel.models;
-      if (ids.isEmpty) continue;
-      _models[provider] = ids.toSet();
-      // Pocket writes these exact provider/model pairs into Pi's models.json.
-      // A built-in login must advertise its own catalog before we offer it.
-      if (provider.startsWith('dsh-go-')) {
-        _endpoints[provider] = channel;
-        final reasoning = channel.piReasoningModels.toSet();
-        for (final id in _models[provider]!) {
-          if (!reasoning.contains(id)) _offOnly.add('$provider/$id');
-        }
-      }
-    }
-  }
+/// One explicitly configured model. Live ACP capabilities take precedence
+/// after session creation, even when the channel has since been edited.
+final class PiEndpointModel {
+  const PiEndpointModel(this.channel, this.model, this.reasoning);
 
-  final _models = <String, Set<String>>{};
-  final _endpoints = <String, ModelChannel>{};
-  final _offOnly = <String>{};
-
-  // Only Pocket endpoints declare this here. Do not infer capabilities for
-  // a built-in provider, an independent login or an already running session.
-  bool offOnly(String? id) => _offOnly.contains(id);
-
-  ModelChannel? endpointFor(String? id) {
-    if (id == null || !allows(id)) return null;
-    final slash = id.indexOf('/');
-    return slash < 0 ? null : _endpoints[id.substring(0, slash)];
-  }
+  final ModelChannel channel;
+  final String model;
+  final bool reasoning;
 
   // Pi's getSupportedThinkingLevels for a custom endpoint without a
   // thinkingLevelMap. The live session still has to confirm the pick.
@@ -50,11 +23,46 @@ final class PiChannelModels {
     AgentOption(id: 'high', label: 'High'),
   ];
 
+  List<AgentOption> get efforts => reasoning ? _reasoning : const [_off];
+
+  String? compatibleEffort(String? effort) => efforts.any((level) => level.id == effort) ? effort : null;
+}
+
+/// Pi may advertise older models until its process restarts. A selection
+/// belongs to one provider, even when another channel has the same model id.
+final class PiChannelModels {
+  PiChannelModels(ModelChannels channels) {
+    for (final channel in channels.channels) {
+      if (!channel.uses.contains('acp:pi')) continue;
+      final provider = channel.piModelProvider ?? 'dsh-go-${channel.id}';
+      final ids = channel.models.isEmpty ? <String>[?channel.modelSlots['default']] : channel.models;
+      if (ids.isEmpty) continue;
+      if (provider.startsWith('dsh-go-')) {
+        final reasoning = channel.piReasoningModels.toSet();
+        _endpoints[provider] = {
+          for (final model in ids) model: PiEndpointModel(channel, model, reasoning.contains(model)),
+        };
+      } else {
+        _logins[provider] = ids.toSet();
+      }
+    }
+  }
+
+  final _logins = <String, Set<String>>{};
+  final _endpoints = <String, Map<String, PiEndpointModel>>{};
+
+  PiEndpointModel? endpointFor(String? id) {
+    if (id == null || !id.startsWith('dsh-go-')) return null;
+    final slash = id.indexOf('/');
+    return slash < 0 ? null : _endpoints[id.substring(0, slash)]?[id.substring(slash + 1)];
+  }
+
+  bool offOnly(String? id) => endpointFor(id)?.reasoning == false;
+
   List<AgentOption> defaultEfforts(String? id, List<AgentOption> learned) {
-    if (id != null && !allows(id)) return const [];
-    if (endpointFor(id) == null) return learned;
-    if (!offOnly(id)) return _reasoning;
-    return [learned.where((e) => e.id == 'off').firstOrNull ?? _off];
+    if (id == null) return learned;
+    if (id.startsWith('dsh-go-')) return endpointFor(id)?.efforts ?? const [];
+    return allows(id) ? learned : const [];
   }
 
   /// Only a new chat can rely on newly configured endpoints. A running
@@ -64,8 +72,8 @@ final class PiChannelModels {
       for (final option in learned)
         if (allows(option.id)) option.id: option,
     };
-    for (final MapEntry(key: provider, value: channel) in _endpoints.entries) {
-      for (final model in _models[provider]!) {
+    for (final MapEntry(key: provider, value: endpoints) in _endpoints.entries) {
+      for (final PiEndpointModel(:model, :channel) in endpoints.values) {
         final id = '$provider/$model';
         options[id] ??= AgentOption(id: id, label: '$model (${channel.name})');
       }
@@ -74,10 +82,11 @@ final class PiChannelModels {
   }
 
   bool allows(String id) {
+    if (id.startsWith('dsh-go-')) return endpointFor(id) != null;
     final slash = id.indexOf('/');
     final provider = slash < 0 ? id : id.substring(0, slash);
-    final enabled = _models[provider];
-    if (enabled == null) return !provider.startsWith('dsh-go-');
+    final enabled = _logins[provider];
+    if (enabled == null) return true;
     return slash >= 0 && enabled.contains(id.substring(slash + 1));
   }
 

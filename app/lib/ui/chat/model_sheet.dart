@@ -31,6 +31,7 @@ import '../providers/providers_page.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'composer.dart';
+import 'model_search_index.dart';
 import 'native_model_list.dart';
 
 /// 模型名的短写:去掉重复的厂商路径(`deepseek/deepseek-…`)和 "DeepSeek-" 前缀,连字符换空格,
@@ -534,6 +535,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
   String _searchQuery = '';
   ProviderGroup? _nativeGroup;
   List<AgentOption>? _nativeOptions;
+  late ModelSearchIndex _search;
   bool _nativeFailed = false;
   late final TextEditingController _searchController = TextEditingController();
 
@@ -788,14 +790,15 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     if (!identical(_nativeGroup, group)) {
       _nativeGroup = group;
       _nativeOptions = null;
+      _search = ModelSearchIndex(group.models.length, (i) {
+        final model = group.models[i];
+        return (_nativeOptions?.elementAtOrNull(i)?.label ?? shortModelName(model.name), model.description);
+      });
     }
     if (!_nativeFailed && group.models.length > 8 && NativeModelList.supported(context)) {
       final options = _nativeOptions ??= _optionsFor(group);
       if (options.isNotEmpty) {
-        final visible = [
-          for (final (i, option) in options.indexed)
-            if (_matches(option.label, option.description, query)) i,
-        ];
+        final visible = _search.visible(query);
         if (visible.isEmpty) return const _EmptySearch();
         return NativeModelList(
           key: ObjectKey(group),
@@ -815,15 +818,10 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
         );
       }
     }
-    final filtered = query.isEmpty
-        ? group.models
-        : group.models.where((m) => _matches(shortModelName(m.name), m.description, query)).toList();
+    final filtered = query.isEmpty ? group.models : [for (final i in _search.visible(query)) group.models[i]];
     if (filtered.isEmpty) return const _EmptySearch();
     return _modelGrid(filtered, selected, readOnly, ValueKey('${group.id}:$query'));
   }
-
-  bool _matches(String name, String? description, String query) =>
-      query.isEmpty || name.toLowerCase().contains(query) || (description ?? '').toLowerCase().contains(query);
 
   Widget _modelGrid(List<ModelInfo> models, ModelInfo? selected, bool readOnly, Key key) {
     final quick = AppMotion.of(context, AppMotion.quick);

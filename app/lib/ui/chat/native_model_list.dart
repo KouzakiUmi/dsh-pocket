@@ -45,8 +45,7 @@ class _NativeModelListState extends State<NativeModelList> {
   // an older revision. Only the latest state is sent after it acknowledges.
   bool _rendering = false;
   bool _failed = false;
-  int _ackRevision = 0;
-  List<AgentOption>? _acknowledged;
+  ({int revision, List<AgentOption> models, List<int> visible})? _acknowledged;
 
   @override
   void initState() {
@@ -113,18 +112,24 @@ class _NativeModelListState extends State<NativeModelList> {
     final colors = _theme!;
     final revision = _revision;
     final models = widget.models;
-    final reuse = listEquals(_acknowledged, models);
+    final visible = widget.visible;
+    final base = _acknowledged;
+    final reuse = base != null && listEquals(base.models, models);
     try {
       await channel
           .invokeMethod<void>('render', {
             'revision': revision,
             if (reuse)
-              'baseRevision': _ackRevision
+              'baseRevision': base.revision
             else
               'models': [
                 for (final m in models) {'id': m.id, 'label': m.label, 'description': ?m.description},
               ],
-            if (widget.visible.length != models.length) 'visible': Int32List.fromList(widget.visible),
+            if (visible.length != models.length)
+              if (reuse && listEquals(base.visible, visible))
+                'reuseVisible': true
+              else
+                'visible': Int32List.fromList(visible),
             'current': widget.current,
             'enabled': widget.onPick != null,
             'colors': {
@@ -142,8 +147,7 @@ class _NativeModelListState extends State<NativeModelList> {
     }
     if (!mounted || _failed || !identical(channel, _channel)) return;
     _timeout?.cancel();
-    _acknowledged = models;
-    _ackRevision = revision;
+    _acknowledged = (revision: revision, models: models, visible: visible);
     _rendering = false;
     if (revision != _revision) unawaited(_render(channel));
   }
