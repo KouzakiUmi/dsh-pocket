@@ -43,6 +43,7 @@ void main() {
     String initialEffort = 'high',
     String hostId = 'pc-defaults',
     bool seedPrefs = true,
+    List<AgentOption>? effortOptions,
     TextScaler textScaler = TextScaler.noScaling,
   }) async {
     usePhoneView(tester);
@@ -71,10 +72,14 @@ void main() {
                   {'id': 'default', 'label': '默认'},
                   {'id': 'plan', 'label': '计划'},
                 ],
-                'efforts': const [
-                  {'id': 'low', 'label': '低'},
-                  {'id': 'high', 'label': '高'},
-                ],
+                'efforts': effortOptions == null
+                    ? const [
+                        {'id': 'low', 'label': '低'},
+                        {'id': 'high', 'label': '高'},
+                      ]
+                    : [
+                        for (final e in effortOptions) {'id': e.id, 'label': e.label},
+                      ],
               }),
             }
           : {},
@@ -252,6 +257,76 @@ void main() {
     await tester.tap(find.text('默认').last);
     await pumpFrames(tester);
     expect((await readAgentChatDefaults(const HostRef.ssh(hostId), 'acp:pi')).effort, isNull);
+  });
+
+  testWidgets('Pi reasoning model can pick and persist high effort without prior chat cache', (tester) async {
+    const hostId = 'pc-pi-reasoning-no-cache';
+    final container = await openSettings(
+      tester,
+      hostId: hostId,
+      modelOptions: const [],
+      seedPrefs: false,
+      piChannels: const ModelChannels(
+        channels: [
+          ModelChannel(
+            id: 'alpha',
+            name: 'Alpha',
+            uses: {'acp:pi'},
+            models: ['reason-v1'],
+            piReasoningModels: ['reason-v1'],
+          ),
+        ],
+      ),
+    );
+    await tester.scrollUntilVisible(find.text('模型'), 200);
+    await tester.tap(find.text('模型'));
+    await pumpFrames(tester);
+    await tester.tap(find.text('reason-v1 (Alpha)'));
+    await pumpFrames(tester);
+
+    await tester.scrollUntilVisible(find.text('思考深度'), 200);
+    await tester.tap(find.text('思考深度'));
+    await pumpFrames(tester);
+    await tester.tap(find.text('高'));
+    await pumpFrames(tester);
+
+    expect(container.read(agentChatDefaultsProvider('acp:pi')).effort, 'high');
+    final saved = await readAgentChatDefaults(const HostRef.ssh(hostId), 'acp:pi');
+    expect(saved.model, 'dsh-go-alpha/reason-v1');
+    expect(saved.effort, 'high');
+  });
+
+  testWidgets('Pi reasoning model can pick and persist high effort when cached efforts only had off', (tester) async {
+    const hostId = 'pc-pi-reasoning-off-only-cache';
+    final container = await openSettings(
+      tester,
+      hostId: hostId,
+      modelOptions: const [],
+      initialModel: 'dsh-go-alpha/reason-v1',
+      initialEffort: 'off',
+      effortOptions: const [AgentOption(id: 'off', label: '关闭')],
+      piChannels: const ModelChannels(
+        channels: [
+          ModelChannel(
+            id: 'alpha',
+            name: 'Alpha',
+            uses: {'acp:pi'},
+            models: ['reason-v1'],
+            piReasoningModels: ['reason-v1'],
+          ),
+        ],
+      ),
+    );
+    await tester.scrollUntilVisible(find.text('思考深度'), 200);
+    await tester.tap(find.text('思考深度'));
+    await pumpFrames(tester);
+    await tester.tap(find.text('高'));
+    await pumpFrames(tester);
+
+    expect(container.read(agentChatDefaultsProvider('acp:pi')).effort, 'high');
+    final saved = await readAgentChatDefaults(const HostRef.ssh(hostId), 'acp:pi');
+    expect(saved.model, 'dsh-go-alpha/reason-v1');
+    expect(saved.effort, 'high');
   });
 
   testWidgets('long default model list uses native SessionModelPicker, keeps clear and leaves mode/effort intact', (
