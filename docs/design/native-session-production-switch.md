@@ -4,7 +4,7 @@
 
 本文只设计「Android 主聊天的会话订阅（历史、状态、流式正文）由 Kotlin 执行」这一步。发送、停止、审批、提问、工具和模型切换继续走 Dart。原生路径默认关闭，可随时回退到现有 Dart 订阅，真机验收后再启用。
 
-引用的行号以 `7252631` 为准。第二阶段的行投影位于 `feature/native-session-bridge` 的 `29b0d1f`（开发中），引用时标注「P2」。
+引用的行号以 `7252631` 为准。第二阶段的行投影位于 `feature/native-session-bridge` 的 `b89f5bb`（已完成加固：逐字段截断、ready/totalLength/windowStart），引用时标注「P2」。7 项决策已确认（见交接文档），S0–S2 实施中。
 
 ## 0. 结论摘要
 
@@ -293,7 +293,7 @@ ChatController.onDispose
 
 ### 6.3 行投影
 
-P2 的 `rows` 返回最新的整行后缀，上限 500 行、240000 个 UTF-16 码元，`durableLength` 记录裁剪前的持久行数，`truncated` 表示有行被丢弃（`29b0d1f` 新增的 `native/.../nativeclient/SessionRows.kt`；Dart 侧解析见同提交 `native_session_bridge.dart` 第 61-72、128-158 行）。
+P2 的 `rows` 返回最新的整行后缀，上限 500 行、240000 个 UTF-16 码元（预算计字段名与字符串值），`durableLength` 记录裁剪前持久行数，`totalLength` 裁剪前总行数，`windowStart` 窗口首行绝对索引，`ready` 区分已建基线的空会话与首快照未到，`truncated` 仅表示窗口丢弃了行（`b89f5bb` 的 `native/.../nativeclient/SessionRows.kt`；Dart 侧解析见同提交 `native_session_bridge.dart`）。每个展示文本字段上限 60000 码元，超限只截断该字段并带 `*Truncated` 标志（`textTruncated`/`reasoningTruncated`/`argumentsTruncated`/`resultTruncated`），不丢整行。
 
 原生模式下 `ChatState.items` 的组成：
 
@@ -315,8 +315,13 @@ P2 行字段与界面实际读取的字段差距较大。界面在 `ui/chat`、`
 
 ### 6.4 截断对界面的影响
 
-- 草稿尾部的单行可以超过 240000 码元（长回复）。P2 不拆行，整行被丢弃（P2 `SessionRows.snapshot` 循环从最旧行开始丢，单行超限时结果为空，`truncated=true`）。界面会看到草稿消失。设计要求草稿行改为**逐字段截断**：保留文本末尾 N 个码元并带 `textTruncatedFrom` 字段，界面显示「仅显示末尾」提示；或单行超限时回退为 Dart 折叠。S2 采用后者：`truncated` 且草稿为空而 `running` 为真时，本控制器回退 Dart。
-- 工具结果超过上限时 P2 用 `forceTooLarge` 让整行被丢（P2 `SessionRows.kt` 工具分支）。由于持久行在 S2 仍用 Dart 构建，这一行为不影响界面。
+`b89f5bb` 已把 P2 的整行丢弃改为逐字段截断，须分清三种情形，不能只用顶层 `truncated` 判断：
+
+- **历史裁窗**：超过 500 行或 240000 码元时从最旧整行丢弃，`truncated=true`、`windowStart>0`。这是窗口边界，不是草稿不完整；更早历史由 Dart `loadOlder` 提供。
+- **字段截断**：单个展示文本字段超 60000 码元时保留末尾并带 `textTruncated` 等标志，行仍在。长回复草稿可能带 `textTruncated=true`，界面显示「仅显示末尾」提示。
+- **草稿缺行**：草稿尾部行因窗口预算被丢（与历史裁窗同源）。S2 回退条件须基于草稿是否完整：当 `running` 为真而草稿尾部缺失或关键草稿字段被截断到无法呈现时回退 Dart，而非仅 `truncated && 草稿为空`（字段截断现在保留行，旧判据失效）。
+
+工具结果超 60000 码元时只截断 `resultText` 并带 `resultTruncated=true`，不再丢整行；持久工具行在 S2 仍由 Dart 构建，呈现不受影响。S1 须在契约中分清历史裁窗、草稿缺行、字段截断三者，S2 草稿不完整即回退，避免长回复看似停更。
 
 ### 6.5 审批卡与工具状态的只读呈现
 
