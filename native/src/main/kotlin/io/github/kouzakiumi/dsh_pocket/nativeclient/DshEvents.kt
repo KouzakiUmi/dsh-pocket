@@ -135,6 +135,10 @@ sealed class SessionLogEvent(
     val data: JSONObject,
     val rawData: Any? = null,
 ) : DshEvent {
+    /** Original validated wire object, retained for lossless sync forwarding. */
+    internal var wire: JSONObject? = null
+        private set
+
     companion object {
         /// Parses one SessionWireEvent; never throws.
         fun fromJson(json: Any?): SessionLogEvent {
@@ -146,7 +150,7 @@ sealed class SessionLogEvent(
             val data = jsonObject(rawData) ?: JSONObject()
             fun turn(): Int = jInt(data, "turn") ?: 0
             fun step(): Int = jInt(data, "step") ?: 0
-            return when (type) {
+            val event = when (type) {
                 "turn/start" -> TurnStartedEvent(seq, time, data, turn())
                 "turn/end" -> TurnEndedEvent(seq, time, data, turn(), TurnEndReason.fromJson(data.opt("reason")))
                 "step/start" -> StepStartedEvent(seq, time, data, turn(), step())
@@ -247,6 +251,8 @@ sealed class SessionLogEvent(
                 )
                 else -> UnknownEvent(seq, time, type, data, rawData)
             }
+            event.wire = map
+            return event
         }
     }
 }

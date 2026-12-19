@@ -1,0 +1,146 @@
+package io.github.kouzakiumi.dsh_pocket.nativeclient
+
+import java.util.Collections
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Transport-queue-confined durable event buffer and sync wire projection.
+ * Snapshot publication retires the old buffer; overflow or a requested cursor
+ * gap turns the next read into a full baseline resync. */
+internal class SessionSync {
+    private data class Entry(val seq: Int, val wire: JSONObject, val bytes: Int)
+
+    private val entries = ArrayDeque<Entry>()
+    private var bytes = 0L
+    private var template: JSONObject? = null
+    private var baselineReason: String? = null
+
+    fun add(event: SessionLogEvent, raw: Any?) {
+        val wire = raw as? JSONObject ?: JSONObject()
+            .put("seq", event.seq)
+            .put("time", event.time)
+            .put("type", event.type)
+            .put("data", event.data)
+        val encoded = JSONObject(wire.toString())
+        val size = encoded.toString().toByteArray(Charsets.UTF_8).size
+        if (entries.size >= MAX_EVENTS || bytes + size > MAX_BYTES) {
+            overflow()
+            return
+        }
+        entries.addLast(Entry(event.seq, encoded, size))
+        bytes += size
+    }
+
+    fun snapshot(snapshot: SessionSnapshotEvent, frame: JSONObject) {
+        entries.clear()
+        bytes = 0
+        template = JSONObject(frame.toString()).apply {
+            put("type", "snapshot")
+            put("cursor", snapshot.cursor)
+            put("hasMore", snapshot.hasMore)
+            put("isResync", snapshot.isResync)
+            put("records", records(snapshot.events))
+            val stream = optJSONObject("assistantStream")
+            if (stream != null) {
+                if (snapshot.assistantRevision == null) stream.remove("revision")
+                else stream.put("revision", snapshot.assistantRevision)
+                put("assistantStream", stream)
+            }
+        }
+        baselineReason = "snapshot"
+    }
+
+    fun retire() {
+        entries.clear()
+        bytes = 0
+        template = null
+        baselineReason = "retired"
+    }
+
+    fun read(sinceSeq: Int, transcript: ChatTranscript, revision: Int?, ready: Boolean): Map<String, Any>? {
+        if (!ready || template == null) return null
+        val baseline = baselineReason != null || sinceSeq > transcript.cursor || missingGap(sinceSeq)
+        if (baseline) {
+            entries.clear()
+            bytes = 0
+            baselineReason = null
+            return mapOf(
+                "baseline" to true,
+                "cursor" to transcript.cursor,
+                "events" to emptyList<Map<String, Any?>>(),
+                "snapshot" to currentSnapshot(transcript, revision),
+                "draft" to SessionRows.draft(transcript),
+            )
+        }
+        while (entries.isNotEmpty() && entries.first().seq <= sinceSeq) {
+            val removed = entries.removeFirst()
+            bytes -= removed.bytes
+        }
+        val selected = entries.filter { it.seq > sinceSeq }.map { javaValue(it.wire) }
+        entries.clear()
+        bytes = 0
+        val cursor = selected.lastOrNull()?.get("seq") as? Int ?: sinceSeq
+        return mapOf(
+            "baseline" to false,
+            "cursor" to cursor,
+            "events" to Collections.unmodifiableList(selected),
+            "snapshot" to null,
+            "draft" to SessionRows.draft(transcript),
+        )
+    }
+
+    private fun overflow() {
+        entries.clear()
+        bytes = 0
+        baselineReason = "overflow"
+    }
+
+    private fun missingGap(sinceSeq: Int): Boolean =
+        entries.isNotEmpty() && entries.first().seq > sinceSeq + 1L
+
+    private fun currentSnapshot(transcript: ChatTranscript, revision: Int?): Map<String, Any?> {
+        val snapshot = JSONObject(template.toString()).apply {
+            put("cursor", transcript.cursor)
+            put("hasMore", transcript.hasMoreHistory)
+            put("isResync", true)
+            put("records", records(transcript.events))
+            val stream = optJSONObject("assistantStream")
+            if (stream != null) {
+                // The draft tail is returned atomically by SessionRows, not by
+                // a potentially stale activeAttempt copied from the template.
+                stream.remove("activeAttempt")
+                if (revision == null) stream.remove("revision") else stream.put("revision", revision)
+                put("assistantStream", stream)
+            }
+        }
+        return javaValue(snapshot) as Map<String, Any?>
+    }
+
+    private fun records(events: List<SessionLogEvent>): JSONArray = JSONArray().also { array ->
+        for (event in events) {
+            val wire = event.wire ?: JSONObject()
+                .put("seq", event.seq)
+                .put("time", event.time)
+                .put("type", event.type)
+                .put("data", event.data)
+            array.put(JSONObject().put("type", "event").put("event", JSONObject(wire.toString())))
+        }
+    }
+
+    private fun JSONObject.optJSONObject(key: String): JSONObject? = opt(key) as? JSONObject
+
+    companion object {
+        const val MAX_EVENTS = 2048
+        const val MAX_BYTES = 4 * 1024 * 1024
+
+        /** StandardMethodCodec accepts Java collections, not org.json nodes. */
+        fun javaValue(value: Any?): Any? = when (value) {
+            null, JSONObject.NULL -> null
+            is JSONObject -> Collections.unmodifiableMap(linkedMapOf<String, Any?>().apply {
+                for (key in value.keys()) put(key, javaValue(value.opt(key)))
+            })
+            is JSONArray -> Collections.unmodifiableList((0 until value.length()).map { javaValue(value.opt(it)) })
+            else -> value
+        }
+    }
+}
