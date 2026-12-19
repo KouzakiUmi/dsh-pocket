@@ -771,6 +771,85 @@ void main() {
     expect(server.requests.where((r) => r['op'] == 'effort').map((r) => r['effort']), ['high', 'high']);
   });
 
+  test('Pi effort switch trusts the capabilities readback and allows retry', () async {
+    const agent = 'acp:pi';
+    const hostId = 'pi-effort-readback';
+    const host = HostRef.ssh(hostId);
+    final tempDir = await Directory.systemTemp.createTemp('pi_effort_readback_');
+    addTearDown(() => tempDir.delete(recursive: true));
+    SharedPreferences.setMockInitialValues({});
+
+    final server = FakeAgentServer();
+    // The host's real effort only changes once it actually applies the switch.
+    var actualEffort = 'low';
+    var applyEffort = false;
+    server.handlers['open'] = (req, s) => s.push({
+      'id': req['id'],
+      'ok': true,
+      'result': _attachment(agent, 's-effort', effort: actualEffort),
+    });
+    server.handlers['submit'] = (req, s) => s.push({
+      'id': req['id'],
+      'ok': true,
+      'result': {'accepted': true},
+    });
+    server.handlers['capabilities'] = (req, s) => s.push({
+      'id': req['id'],
+      'ok': true,
+      'result': {
+        'effort': {
+          'current': actualEffort,
+          'levels': [
+            for (final id in ['low', 'medium', 'high']) {'id': id, 'label': id},
+          ],
+        },
+      },
+    });
+    // The effort request itself succeeds even when the host keeps the old value.
+    server.handlers['effort'] = (req, s) {
+      if (applyEffort) actualEffort = req['effort']! as String;
+      s.push({'id': req['id'], 'ok': true, 'result': <String, Object?>{}});
+    };
+
+    final client = server.client();
+    addTearDown(client.close);
+    final container = ProviderContainer(
+      overrides: [
+        activeHostProvider.overrideWith(() => _FixedHost(host)),
+        agentBackendChoiceProvider.overrideWith(() => _FixedChoice(agent)),
+        agentTranscriptCacheProvider.overrideWithValue(AgentTranscriptCache(root: () async => tempDir)),
+        activeConnectionProvider.overrideWithValue(
+          AsyncData<HostConnection?>(HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: hostId)),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    final sub = container.listen(agentChatProvider, (_, _) {});
+    addTearDown(sub.close);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    final controller = container.read(agentChatProvider.notifier);
+
+    expect(await controller.send('hi'), isTrue);
+    expect(container.read(agentChatProvider).effort, 'low');
+    final readsBefore = server.requests.where((r) => r['op'] == 'capabilities').length;
+
+    // Request succeeds, but the readback still reports the old effort: the
+    // readback wins, so the session keeps the old value and surfaces an error.
+    await controller.setEffort('high');
+    final stale = container.read(agentChatProvider);
+    expect(stale.effort, 'low');
+    expect(stale.error, isNotNull);
+    expect(server.requests.where((r) => r['op'] == 'capabilities').length, greaterThan(readsBefore));
+
+    // Retrying once the host actually applies it confirms via the readback.
+    applyEffort = true;
+    await controller.setEffort('high');
+    final confirmed = container.read(agentChatProvider);
+    expect(confirmed.effort, 'high');
+    expect(confirmed.error, isNull);
+    expect(server.requests.where((r) => r['op'] == 'effort').map((r) => r['effort']), ['high', 'high']);
+  });
+
   test('late mode and effort replies from a previous session do not affect a new session', () async {
     var openCount = 0;
     final (:server, :container, :controller) = await openClaudeConfigHarness(
