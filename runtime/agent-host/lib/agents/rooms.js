@@ -694,7 +694,9 @@ export class Rooms {
 
   #seatOf(room, key) {
     if (key?.startsWith(`room/${room.id}/`)) return findSeat(room.seats, key.slice(room.id.length + 6));
-    return key === undefined ? undefined : [...room.seats.values()].find(seat => seat.key === key);
+    // A returning live session can call before Rooms.resumed rebinds seat.key;
+    // its persisted handle is still the same room identity.
+    return key === undefined ? undefined : [...room.seats.values()].find(seat => seat.key === key || (!seat.key && seat.handle === key));
   }
 
   #seatsOf(key, preferredRoom) {
