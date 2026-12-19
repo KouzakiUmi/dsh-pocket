@@ -15,6 +15,9 @@ class SessionFollow(private val sessionId: String) {
     val transcript = ChatTranscript()
     var revision: Int? = null
         private set
+    /** A snapshot has established a baseline, even when it contains no rows. */
+    var ready: Boolean = false
+        private set
     private var current: Epoch? = null
 
     fun begin(): Epoch {
@@ -118,6 +121,7 @@ class SessionFollow(private val sessionId: String) {
         private fun publish(snapshot: SessionSnapshotEvent): Result {
             transcript.apply(snapshot)
             revision = snapshot.assistantRevision
+            ready = true
             opened = true
             pending = null
             history = null

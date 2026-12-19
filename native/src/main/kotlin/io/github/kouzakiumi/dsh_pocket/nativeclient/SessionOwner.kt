@@ -4,7 +4,7 @@ import java.io.Closeable
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
-/** Engine-scoped, loopback-only lifecycle for the isolated read-only probe.
+/** Engine-scoped lifecycle for passive read-only sessions.
  * The monitor protects registrations, not the transcript: only the transport
  * queue reads that, copying the cursor before posting to the UI queue. */
 class SessionOwner(
@@ -12,6 +12,7 @@ class SessionOwner(
     private val onPublish: (Int, String, Int) -> Unit = { _, _, _ -> },
     private val onAuthRequired: (Int) -> Unit = {},
     private val onStopped: (Int, String, SessionWatch.Reason) -> Unit = { _, _, _ -> },
+    private val loopbackOnly: Boolean = true,
 ) : Closeable {
     private val sessions = mutableMapOf<String, SessionWatch>()
     private var host: HttpUrl? = null
@@ -32,19 +33,23 @@ class SessionOwner(
     @Synchronized
     fun open(host: String, cookie: String?, session: String): Int {
         val url = host.toHttpUrl()
-        require(url.host in setOf("127.0.0.1", "::1", "localhost"))
+        if (loopbackOnly) require(url.host in setOf("127.0.0.1", "::1", "localhost"))
+        require(url.isHttps || url.host in setOf("127.0.0.1", "::1", "localhost"))
         require(url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null)
         require(session.isNotBlank())
         require(cookie == null || (cookie.isNotBlank() && cookie.all { it in ' '..'~' }))
         if (disposed) return generation
         if (url != this.host) {
+            // SessionTransport validates HTTPS/loopback in its constructor.
+            // Build first: a rejected candidate must not retire the live one.
+            val candidate = createTransport(url, cookie, generation + 1)
             // Never move a watch between transport queues, even for identical IDs.
             transport?.close()
             sessions.clear()
             paused = false
             this.host = url
             generation++
-            transport = createTransport(url, cookie, generation)
+            transport = candidate
         }
         if (session !in sessions) {
             val watch = SessionWatch(session)
@@ -78,6 +83,7 @@ class SessionOwner(
 
     @Synchronized
     fun resume(cookie: String) {
+        require(cookie.isNotBlank() && cookie.all { it in ' '..'~' })
         if (disposed || !paused) return
         transport!!.resume(cookie)
         paused = false
@@ -102,6 +108,36 @@ class SessionOwner(
         "publishes" to publishes, "staleDrops" to staleDrops, "authPauses" to authPauses,
     )
 
+    /** Copies rows on the transport queue, then applies the same generation and
+     * subscription fence as published events before delivering to the caller. */
+    fun rows(session: String, onRows: (Map<String, Any>?) -> Unit) {
+        var rejected = false
+        // Enqueue while holding the monitor so readRows and close stay ordered.
+        synchronized(this) {
+            val watch = sessions[session]
+            val source = generation
+            val subscription = connectionEpoch
+            if (disposed || watch == null || !foreground || paused || transport == null) {
+                rejected = true
+            } else {
+                transport!!.readRows(watch) { readable ->
+                    val snapshot = readable?.let {
+                        SessionRows.snapshot(source, session, it.transcript, it.revision, it.ready)
+                    }
+                    deliver {
+                        val allowed = synchronized(this) {
+                            !disposed && source == generation && foreground && !paused &&
+                                subscription == epoch && sessions[session] === watch
+                        }
+                        // Callback encoding can be large; never run it under the owner monitor.
+                        onRows(if (allowed) snapshot else null)
+                    }
+                }
+            }
+        }
+        if (rejected) deliver { onRows(null) }
+    }
+
     private fun createTransport(url: HttpUrl, cookie: String?, source: Int) = SessionTransport(
         url.toString(), cookie,
         onConnectionStarted = {
@@ -120,7 +156,7 @@ class SessionOwner(
     )
 
     private fun deliver(action: () -> Unit) {
-        val task = { synchronized(this) { action() } }
+        val task = { action() }
         if (publishExecutor == null) task() else publishExecutor.invoke(task)
     }
 
@@ -135,10 +171,16 @@ class SessionOwner(
             return
         }
         deliver {
-            if (source != generation || subscription != epoch || sessions[session] !== watch) {
-                staleDrops++
-            } else {
-                publishes++
+            val allowed = synchronized(this) {
+                if (source != generation || subscription != epoch || sessions[session] !== watch) {
+                    staleDrops++
+                    false
+                } else {
+                    publishes++
+                    true
+                }
+            }
+            if (allowed) {
                 onPublish(source, session, cursor)
             }
         }
@@ -150,7 +192,10 @@ class SessionOwner(
         paused = true
         val pause = ++authPauses
         deliver {
-            if (!disposed && source == generation && paused && pause == authPauses) onAuthRequired(source)
+            val allowed = synchronized(this) {
+                !disposed && source == generation && paused && pause == authPauses
+            }
+            if (allowed) onAuthRequired(source)
         }
     }
 
@@ -160,7 +205,10 @@ class SessionOwner(
         val session = sessions.entries.firstOrNull { it.value === watch }?.key ?: return
         sessions.remove(session)
         deliver {
-            if (!disposed && source == generation && session !in sessions) onStopped(source, session, reason)
+            val allowed = synchronized(this) {
+                !disposed && source == generation && session !in sessions
+            }
+            if (allowed) onStopped(source, session, reason)
         }
     }
 }

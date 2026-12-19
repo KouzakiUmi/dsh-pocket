@@ -4,6 +4,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionWatch.Action
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionWatch.Reason
 import java.io.Closeable
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -77,7 +78,15 @@ class SessionTransport(
         }
     }
 
+    private class PendingRead(val watch: SessionWatch, val callback: (SessionWatch?) -> Unit) {
+        private val done = AtomicBoolean()
+        fun complete(value: SessionWatch?) {
+            if (done.compareAndSet(false, true)) callback(value)
+        }
+    }
+
     private val subscriptions = mutableMapOf<SessionWatch, Subscription>()
+    private val pendingReads = ConcurrentHashMap.newKeySet<PendingRead>()
     private val draining = mutableMapOf<WebSocket, ScheduledFuture<*>>()
     private var active: Connection? = null
     private var reconnect: ScheduledFuture<*>? = null
@@ -104,6 +113,30 @@ class SessionTransport(
         }
     }
 
+    /**
+     * Pure read on the serial transport queue; never opens or mutates a watch.
+     * Callers must serialize this with [close] (the owner monitor does). The
+     * close task compensates reads cancelled by Android libcore's STPE shutdown.
+     */
+    fun readRows(watch: SessionWatch, onRows: (SessionWatch?) -> Unit) {
+        if (closed.get()) {
+            onRows(null)
+            return
+        }
+        val read = PendingRead(watch, onRows)
+        pendingReads.add(read)
+        try {
+            queue.execute {
+                pendingReads.remove(read)
+                read.complete(if (!closed.get() && watch in subscriptions) watch else null)
+            }
+        } catch (e: RejectedExecutionException) {
+            pendingReads.remove(read)
+            read.complete(null)
+            if (!closed.get()) throw e
+        }
+    }
+
     /** Only an explicit credential refresh may restart a refused connection. */
     fun resume(cookie: String) {
         validateCookie(cookie)
@@ -123,6 +156,8 @@ class SessionTransport(
             draining.keys.forEach { it.cancel() }
             draining.clear()
             subscriptions.clear()
+            pendingReads.forEach { it.complete(null) }
+            pendingReads.clear()
             credential = null
             client.dispatcher.cancelAll()
             client.connectionPool.evictAll()
