@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.nativeclient
 
+import java.io.Closeable
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -24,13 +25,37 @@ class SessionOwnerTest {
     private val published = LinkedBlockingQueue<Triple<Int, String, Int>>()
     private val auth = LinkedBlockingQueue<Int>()
     private val stopped = LinkedBlockingQueue<Triple<Int, String, SessionWatch.Reason>>()
-    private fun owner(queue: LinkedBlockingQueue<() -> Unit>? = null, loopbackOnly: Boolean = true) = SessionOwner(
+    private val publishedEvents = LinkedBlockingQueue<SessionOwner.Published>()
+    private val stoppedEvents = LinkedBlockingQueue<SessionOwner.Stopped>()
+    private val authEvents = LinkedBlockingQueue<Pair<Int, Int>>()
+    private fun sessionOwner(queue: LinkedBlockingQueue<() -> Unit>? = null, loopbackOnly: Boolean = true) = SessionOwner(
         publishExecutor = queue?.let { { task -> it.add(task) } },
-        onPublish = { gen, session, cursor -> published.add(Triple(gen, session, cursor)) },
-        onStopped = { gen, session, reason -> stopped.add(Triple(gen, session, reason)) },
-        onAuthRequired = { auth.add(it) },
+        onPublish = { publishedEvents.add(it); published.add(Triple(it.generation, it.session, it.cursor)) },
+        onStopped = { stoppedEvents.add(it); stopped.add(Triple(it.generation, it.session, it.reason)) },
+        onAuthRequired = { lifetime, generation -> authEvents.add(lifetime to generation); auth.add(generation) },
         loopbackOnly = loopbackOnly,
     )
+    private fun owner(queue: LinkedBlockingQueue<() -> Unit>? = null, loopbackOnly: Boolean = true) =
+        Legacy(sessionOwner(queue, loopbackOnly))
+
+    /** Pre-lifetime call shape for the transport scenarios: one attached
+     * lifetime, one fixed binding (hosts switch by URL), and close by the
+     * session's latest registration. Lifetime tests use [SessionOwner] directly. */
+    private class Legacy(val real: SessionOwner) : Closeable {
+        val lifetime = real.attach().lifetime
+        private val registrations = mutableMapOf<String, Int>()
+        fun open(host: String, cookie: String?, session: String): Int =
+            real.open(lifetime, 1, host, null, cookie, session).also { registrations[session] = it.registration }.generation
+        fun close(session: String) {
+            registrations.remove(session)?.let { real.close(lifetime, session, it) }
+        }
+        fun background() = real.background(lifetime)
+        fun foreground() = real.foreground(lifetime)
+        fun resume(cookie: String) = real.resume(lifetime, cookie)
+        fun stats() = real.stats()
+        fun rows(session: String, onRows: (Map<String, Any>?) -> Unit) = real.rows(lifetime, session, onRows)
+        override fun close() = real.close()
+    }
 
     // MockWebServer 4 waits for its listener to reply to a closing handshake.
     // Keep SessionPeer unchanged; observe real close frames and TCP failures here.
@@ -83,7 +108,7 @@ class SessionOwnerTest {
         return a to b
     }
 
-    private fun SessionOwner.gap(server: MockWebServer, initial: SessionPeer, next: SessionPeer): Pair<String, String> {
+    private fun Legacy.gap(server: MockWebServer, initial: SessionPeer, next: SessionPeer): Pair<String, String> {
         open(server.host, "probe=old", "a")
         open(server.host, "probe=old", "b")
         initial.baseline()
@@ -502,16 +527,20 @@ class SessionOwnerTest {
                 assertEquals(1, disposed["pagesCanceled"])
                 assertEquals(emptyList<String>(), disposed["sessions"])
                 assertEquals(0, disposed["subscriptions"])
-                owner.open(server.host, null, "a")
+                // Terminal: every lifetime call is stale; argument checks still run first.
+                assertThrows(SessionOwner.StaleLifetimeException::class.java) { owner.open(server.host, null, "a") }
                 assertThrows(IllegalArgumentException::class.java) { owner.open(server.host + "?q=1", null, "a") }
                 assertThrows(IllegalArgumentException::class.java) { owner.open("http://example.org", null, "a") }
                 assertThrows(IllegalArgumentException::class.java) { owner.open(server.host, "x\ny", "a") }
                 assertThrows(IllegalArgumentException::class.java) { owner.open(server.host, null, " ") }
-                owner.close("b")
-                owner.background()
-                owner.foreground()
+                assertThrows(SessionOwner.StaleLifetimeException::class.java) { owner.close("b") }
+                assertThrows(SessionOwner.StaleLifetimeException::class.java) { owner.background() }
+                assertThrows(SessionOwner.StaleLifetimeException::class.java) { owner.foreground() }
                 assertThrows(IllegalArgumentException::class.java) { owner.resume("x\ny") }
-                owner.resume("probe=new")
+                assertThrows(SessionOwner.StaleLifetimeException::class.java) { owner.resume("probe=new") }
+                assertThrows(SessionOwner.StaleLifetimeException::class.java) { owner.real.stats(owner.lifetime) }
+                val reattach = assertThrows(IllegalStateException::class.java) { owner.real.attach() }
+                assertFalse(reattach is SessionOwner.StaleLifetimeException)
                 owner.close()
                 assertNull(server.takeRequest(200, TimeUnit.MILLISECONDS))
                 assertEquals(disposed, owner.stats())
@@ -594,6 +623,207 @@ class SessionOwnerTest {
         }
     }
 
+    private fun assertStale(call: () -> Unit) {
+        assertThrows(SessionOwner.StaleLifetimeException::class.java) { call() }
+    }
+
+    @Test fun attachRetiresOldLifetimeAndDropsItsQueuedCallbacks() {
+        val peers = Peers()
+        server(peers).use { server ->
+            val first = SessionPeer(server)
+            val queue = LinkedBlockingQueue<() -> Unit>()
+            sessionOwner(queue).use { owner ->
+                val old = owner.attach()
+                assertEquals(SessionOwner.Attached(1, 0), old)
+                assertEquals(SessionOwner.Opened(1, 1), owner.open(old.lifetime, 7, server.host, null, null, "a"))
+                first.ready()
+                val id = first.follow("a")
+                first.snapshot(id, 1)
+                val pendingPublish = queue.next()
+                var rows: Map<String, Any>? = mapOf()
+                var rowsCallbacks = 0
+                owner.rows(old.lifetime, "a") { rowsCallbacks++; rows = it }
+                val pendingRows = queue.next()
+
+                // A new bridge instance attaches: everything of lifetime 1 is retired.
+                val second = SessionPeer(server)
+                val current = owner.attach()
+                assertEquals(SessionOwner.Attached(2, 0), current)
+                assertSame(peers.opened.next(), peers.failed.next())
+                assertEquals(emptyList<String>(), owner.stats()["sessions"])
+                pendingPublish()
+                pendingRows()
+                assertTrue(publishedEvents.isEmpty())
+                assertEquals(1, rowsCallbacks)
+                assertNull(rows)
+                assertEquals(1, owner.stats()["staleDrops"])
+                assertEquals(0, owner.stats()["publishes"])
+
+                // Every call naming the retired lifetime is rejected without running.
+                assertStale { owner.open(old.lifetime, 7, server.host, null, null, "a") }
+                assertStale { owner.close(old.lifetime, "a", 1) }
+                assertStale { owner.background(old.lifetime) }
+                assertStale { owner.foreground(old.lifetime) }
+                assertStale { owner.resume(old.lifetime, "probe=new") }
+                assertStale { owner.stats(old.lifetime) }
+                assertStale { owner.rows(old.lifetime, "a") { rowsCallbacks++ } }
+                assertStale { owner.detach(old.lifetime) }
+                assertEquals(1, rowsCallbacks)
+                assertEquals(true, owner.stats(current.lifetime)["foreground"])
+
+                // The new lifetime starts like a fresh owner; only its callbacks pass.
+                assertEquals(SessionOwner.Opened(1, 1), owner.open(current.lifetime, 7, server.host, null, null, "a"))
+                second.ready()
+                second.snapshot(second.follow("a"), 5)
+                queue.next().invoke()
+                assertEquals(SessionOwner.Published(2, 1, "a", 5, 1), publishedEvents.next())
+
+                // detach is not terminal: the next attach serves again.
+                owner.detach(current.lifetime)
+                assertSame(peers.opened.next(), peers.failed.next())
+                assertStale { owner.stats(current.lifetime) }
+                assertStale { owner.open(current.lifetime, 7, server.host, null, null, "a") }
+                val next = owner.attach()
+                assertEquals(SessionOwner.Attached(3, 0), next)
+                assertEquals(emptyList<String>(), owner.stats(next.lifetime)["sessions"])
+                assertTrue(queue.isEmpty())
+                assertTrue(publishedEvents.isEmpty())
+            }
+        }
+    }
+
+    @Test fun attachDropsQueuedAuthPauseOfRetiredLifetime() {
+        server().use { server ->
+            server.enqueue(MockResponse().setResponseCode(401))
+            val queue = LinkedBlockingQueue<() -> Unit>()
+            sessionOwner(queue).use { owner ->
+                val old = owner.attach().lifetime
+                owner.open(old, 1, server.host, null, "probe=old", "a")
+                assertEquals("probe=old", server.request().getHeader("Cookie"))
+                val pendingAuth = queue.next()
+                val current = owner.attach().lifetime
+                pendingAuth()
+                assertTrue(authEvents.isEmpty())
+                assertEquals(0, owner.stats(current)["authPauses"])
+                // The new lifetime is not paused by the old 401.
+                val peer = SessionPeer(server)
+                owner.open(current, 1, server.host, null, "probe=new", "a")
+                peer.ready()
+                assertEquals("probe=new", server.request().getHeader("Cookie"))
+            }
+        }
+    }
+
+    @Test fun sameUrlWithNewBindingOrHostHeaderSwitchesGeneration() {
+        val peers = Peers()
+        server(peers).use { server ->
+            val first = SessionPeer(server)
+            val second = SessionPeer(server)
+            sessionOwner().use { owner ->
+                val life = owner.attach().lifetime
+                assertEquals(SessionOwner.Opened(1, 1), owner.open(life, 1, server.host, null, "probe=old", "a"))
+                first.ready()
+                assertEquals("probe=old", server.request().getHeader("Cookie"))
+                first.snapshot(first.follow("a"), 1)
+                assertEquals(SessionOwner.Published(life, 1, "a", 1, 1), publishedEvents.next())
+                // Same binding: a different cookie is not a host switch (resume refreshes it).
+                assertEquals(SessionOwner.Opened(1, 2), owner.open(life, 1, server.host, null, "probe=other", "a"))
+                assertEquals(1, owner.stats()["connections"])
+
+                // Same URL, new binding (for example an engine restart on a reused port).
+                assertEquals(SessionOwner.Opened(2, 3), owner.open(life, 2, server.host, null, "probe=new", "a"))
+                assertSame(peers.opened.next(), peers.failed.next())
+                second.ready()
+                assertEquals("probe=new", server.request().getHeader("Cookie"))
+                second.snapshot(second.follow("a"), 9)
+                assertEquals(SessionOwner.Published(life, 2, "a", 9, 3), publishedEvents.next())
+                assertEquals(listOf("a"), owner.stats()["sessions"])
+
+                // Same URL and binding, new Host override: also a different host.
+                val third = SessionPeer(server)
+                assertEquals(SessionOwner.Opened(3, 4), owner.open(life, 2, server.host, "127.0.0.1:9", null, "a"))
+                assertSame(peers.opened.next(), peers.failed.next())
+                third.ready()
+                third.snapshot(third.follow("a"), 3)
+                assertEquals(SessionOwner.Published(life, 3, "a", 3, 4), publishedEvents.next())
+                assertEquals(SessionOwner.Opened(3, 5), owner.open(life, 2, server.host, "127.0.0.1:9", null, "a"))
+                assertEquals(3, owner.stats()["connections"])
+            }
+        }
+    }
+
+    @Test fun hostHeaderIsOnlyAcceptedForLoopbackAuthorities() {
+        server().use { server ->
+            sessionOwner(loopbackOnly = false).use { owner ->
+                val life = owner.attach().lifetime
+                for (header in listOf("", " ", "a b", "a/b", "user@a", "a\nb", "é")) {
+                    assertThrows(IllegalArgumentException::class.java) {
+                        owner.open(life, 1, server.host, header, null, "a")
+                    }
+                }
+                assertThrows(IllegalArgumentException::class.java) {
+                    owner.open(life, 1, "https://example.com", "127.0.0.1:1", null, "a")
+                }
+                assertEquals(0, owner.stats()["generation"])
+                assertEquals(emptyList<String>(), owner.stats()["sessions"])
+                // Recorded only for now: quiet does not change the follow yet.
+                SessionPeer(server)
+                owner.open(life, 1, server.host, "[::1]:8080", null, "a", quiet = true)
+                assertEquals(true, owner.quiet("a"))
+                assertNull(owner.quiet("b"))
+            }
+        }
+    }
+
+    @Test fun registrationKeepsAnOlderHolderFromClosingTheNewerOne() {
+        val peers = Peers()
+        server(peers).use { server ->
+            val peer = SessionPeer(server)
+            sessionOwner().use { owner ->
+                val life = owner.attach().lifetime
+                val older = owner.open(life, 1, server.host, null, null, "a")
+                peer.ready()
+                val id = peer.follow("a")
+                peer.snapshot(id, 1)
+                assertEquals(1, publishedEvents.next().registration)
+                // A rebuilt controller opens again before the old one's dispose runs.
+                val newer = owner.open(life, 1, server.host, null, null, "a")
+                assertEquals(older.generation, newer.generation)
+                assertTrue(newer.registration > older.registration)
+                assertFalse(owner.close(life, "a", older.registration))
+                assertFalse(owner.close(life, "unknown", newer.registration))
+                assertEquals(listOf("a"), owner.stats()["sessions"])
+                assertEquals(1, owner.stats()["subscriptions"])
+                peer.event(id, 2)
+                assertEquals(SessionOwner.Published(life, 1, "a", 2, newer.registration), publishedEvents.next())
+                assertEquals(1, peers.follows.size)
+
+                assertTrue(owner.close(life, "a", newer.registration))
+                peer.cancel(id)
+                assertFalse(owner.close(life, "a", newer.registration))
+                assertEquals(emptyList<String>(), owner.stats()["sessions"])
+            }
+        }
+    }
+
+    @Test fun stoppedCarriesTheCurrentRegistration() {
+        server().use { server ->
+            val peer = SessionPeer(server)
+            sessionOwner().use { owner ->
+                val life = owner.attach().lifetime
+                owner.open(life, 1, server.host, null, null, "a")
+                val reopened = owner.open(life, 1, server.host, null, null, "a").registration
+                peer.ready()
+                val id = peer.follow("a")
+                peer.snapshot(id, 1)
+                publishedEvents.next()
+                peer.refuse(id)
+                assertEquals(SessionOwner.Stopped(life, 1, "a", reopened, SessionWatch.Reason.REFUSED), stoppedEvents.next())
+                assertFalse(owner.close(life, "a", reopened))
+            }
+        }
+    }
+
     private fun userSnapshot(session: String, text: String, cursor: Int = 0): JSONObject = JSONObject()
         .put("type", "snapshot")
         .put("header", JSONObject().put("id", session))
@@ -655,8 +885,10 @@ class SessionOwnerTest {
                 owner.rows("a") { assertNull(it); callbacks++ }
                 assertEquals(1, callbacks)
                 owner.close()
-                owner.rows("a") { assertNull(it); callbacks++ }
-                assertEquals(2, callbacks)
+                assertThrows(SessionOwner.StaleLifetimeException::class.java) {
+                    owner.rows("a") { callbacks++ }
+                }
+                assertEquals(1, callbacks)
             }
         }
     }
