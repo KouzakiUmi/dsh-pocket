@@ -1,0 +1,544 @@
+import 'dart:async';
+
+import 'package:dsh_client/dsh_client.dart';
+
+import 'native_session_bridge.dart';
+
+/// Adapts the passive native session bridge to the Dart chat event contract.
+///
+/// The adapter owns one native registration, but never owns the shared bridge.
+/// Opening only establishes the registration and emits a sync marker; the
+/// controller explicitly calls [requestSync] when it wants a snapshot or tail.
+class NativeChatFollow {
+  NativeChatFollow({
+    required this.bridge,
+    required this.client,
+    required this.sessionId,
+    required this.binding,
+    required this.host,
+    this.hostHeader,
+    this.cookie,
+  });
+
+  static const _syncCoalescing = Duration(milliseconds: 32);
+  static final _assistantRowKey = RegExp(r'^m[0-9]+\.[0-9]+$');
+
+  final NativeSessionBridge bridge;
+  final DshClient client;
+  final String sessionId;
+  final int binding;
+  final String host;
+  final String? hostHeader;
+  final String? cookie;
+
+  int Function() sinceSeq = () => -1;
+  void Function(NativeSessionDraft?)? onDraft;
+  void Function(Object error, StackTrace stack)? onFallback;
+
+  bool paused = false;
+
+  StreamController<DshEvent> _eventsController = StreamController<DshEvent>.broadcast();
+  StreamController<NativeSessionStopped> _stoppedController = StreamController<NativeSessionStopped>.broadcast();
+
+  Object? _owner;
+  int? _lifetime;
+  int? _generation;
+  int? _registration;
+  SessionFollowEpoch? _epoch;
+  NativeSessionDraft? _draft;
+  NativeSessionPublished? _earlyPublished;
+  NativeSessionStopped? _earlyStopped;
+  Completer<void>? _ready;
+  var _isOpen = false;
+  var _fallbackReported = false;
+  var _lifecycle = 0;
+  var _epochFresh = false;
+
+  StreamSubscription<NativeSessionPublished>? _publishedSubscription;
+  StreamSubscription<int>? _authSubscription;
+  StreamSubscription<NativeSessionStopped>? _stoppedSubscription;
+
+  Future<NativeSessionOpened>? _openFuture;
+  Future<void>? _closeFuture;
+  Timer? _syncTimer;
+  var _syncRequested = false;
+  var _baselineRequested = false;
+  var _syncing = false;
+  Completer<void>? _syncCompletion;
+  Object? _syncCompletionOwner;
+
+  Stream<DshEvent> get events => _eventsController.stream;
+  Stream<NativeSessionStopped> get stopped => _stoppedController.stream;
+  NativeSessionDraft? get draft => _draft;
+  bool get isOpen => _isOpen;
+
+  Future<NativeSessionOpened> open({bool force = false}) {
+    if (!force && _openFuture != null) return _openFuture!;
+    if (!force && _isOpen && _generation != null && _registration != null) {
+      return Future.value(NativeSessionOpened(_generation!, _registration!));
+    }
+
+    final epoch = ++_lifecycle;
+    final previous = _openFuture;
+    final closing = _closeFuture;
+    late final Future<NativeSessionOpened> tracked;
+    tracked = _openSession(epoch, previous: previous, closing: closing).whenComplete(() {
+      if (identical(_openFuture, tracked)) _openFuture = null;
+    });
+    _openFuture = tracked;
+    return tracked;
+  }
+
+  Future<NativeSessionOpened> _openSession(
+    int epoch, {
+    Future<NativeSessionOpened>? previous,
+    Future<void>? closing,
+  }) async {
+    if (previous != null) {
+      try {
+        await previous;
+      } on Object {
+        // A forced open replaces a failed predecessor as well as a live one.
+      }
+    }
+    if (closing != null) {
+      try {
+        await closing;
+      } on Object {
+        // Close is best effort; a later explicit open may still attach again.
+      }
+    }
+    if (epoch != _lifecycle) throw StateError('Native chat follow was closed while opening');
+
+    await _shutdown(closeNative: true);
+    if (epoch != _lifecycle) throw StateError('Native chat follow was closed while opening');
+
+    final token = Object();
+    _owner = token;
+    _fallbackReported = false;
+    _isOpen = true;
+    paused = false;
+    _earlyPublished = null;
+    _earlyStopped = null;
+    _ready = Completer<void>();
+    try {
+      if (bridge.lifetime == null) await bridge.ensureAttached();
+      if (!identical(_owner, token) || epoch != _lifecycle) {
+        throw StateError('Native chat follow was closed while attaching');
+      }
+      final lifetime = bridge.lifetime;
+      if (lifetime == null) throw StateError('Native session bridge is not attached');
+      _lifetime = lifetime;
+      _subscribe(token);
+
+      final opened = await bridge.open(
+        binding: binding,
+        host: host,
+        hostHeader: hostHeader,
+        cookie: cookie,
+        session: sessionId,
+      );
+      if (!identical(_owner, token) || epoch != _lifecycle || bridge.lifetime != lifetime) {
+        if (bridge.lifetime == lifetime) {
+          try {
+            await bridge.close(sessionId, opened.registration);
+          } on Object {
+            // The replacement may already have retired this registration.
+          }
+        }
+        throw StateError('Native chat follow was closed while opening');
+      }
+
+      _generation = opened.generation;
+      _registration = opened.registration;
+      _epoch = SessionFollowEpoch(generation: client.mux.generation);
+      _epochFresh = true;
+      _eventsController.add(SessionSyncEvent(_epoch!));
+      final earlyStopped = _earlyStopped;
+      if (earlyStopped != null) {
+        if (earlyStopped.registration == opened.registration) {
+          throw StateError('Native session stopped while opening');
+        }
+        _earlyStopped = null;
+      }
+      final earlyPublished = _earlyPublished;
+      if (earlyPublished != null) {
+        if (earlyPublished.registration == opened.registration) {
+          _completeReady();
+        }
+        _earlyPublished = null;
+      }
+      await _ready!.future.timeout(const Duration(seconds: 10));
+      if (!identical(_owner, token) || epoch != _lifecycle || bridge.lifetime != lifetime) {
+        throw StateError('Native chat follow changed while waiting for its baseline');
+      }
+      return opened;
+    } on Object catch (error, stack) {
+      if (identical(_owner, token)) await _fail(token, error, stack);
+      rethrow;
+    }
+  }
+
+  Future<void> rebaseline({bool immediate = true}) {
+    if (!_isOpen || paused) return Future<void>.value();
+    _epoch?.retire();
+    _epoch = SessionFollowEpoch(generation: client.mux.generation);
+    _epochFresh = true;
+    _eventsController.add(SessionSyncEvent(_epoch!));
+    return requestSync(immediate: immediate, baseline: true);
+  }
+
+  Future<void> requestSync({bool immediate = false, bool baseline = false}) {
+    if (!_isOpen || paused || _ready?.isCompleted != true) return Future<void>.value();
+    if (baseline) _baselineRequested = true;
+
+    final completion = _syncCompletion ??= Completer<void>();
+    _syncCompletionOwner ??= _owner;
+    _syncRequested = true;
+    if (immediate) {
+      _syncTimer?.cancel();
+      _syncTimer = null;
+      _startSync();
+    } else if (!_syncing && _syncTimer == null) {
+      _syncTimer = Timer(_syncCoalescing, () {
+        _syncTimer = null;
+        _startSync();
+      });
+    }
+    return completion.future;
+  }
+
+  void _startSync() {
+    if (_syncing || !_syncRequested || !_isOpen || paused) return;
+    _syncing = true;
+    unawaited(_drainSync());
+  }
+
+  Future<void> _drainSync() async {
+    final completionOwner = _owner;
+    try {
+      while (_isOpen && !paused && _syncRequested) {
+        final baseline = _baselineRequested;
+        _baselineRequested = false;
+        _syncRequested = false;
+        final token = _owner;
+        final lifetime = _lifetime;
+        final generation = _generation;
+        final registration = _registration;
+        if (token == null || lifetime == null || generation == null || registration == null) break;
+        await _syncOnce(token, lifetime, generation, registration, baseline: baseline);
+      }
+    } on Object catch (error, stack) {
+      final token = _owner;
+      if (token != null) await _fail(token, error, stack);
+    } finally {
+      _syncing = false;
+      _completeSync(completionOwner);
+      if (_isOpen && _syncRequested) _startSync();
+    }
+  }
+
+  Future<void> _syncOnce(Object token, int lifetime, int generation, int registration, {required bool baseline}) async {
+    try {
+      final cursor = sinceSeq();
+      if (cursor < -1 || cursor == 0x7fffffff && baseline) {
+        throw StateError('Invalid native chat follow cursor');
+      }
+      final since = baseline ? cursor + 1 : cursor;
+
+      final result = await bridge.sync(sessionId, registration, sinceSeq: since);
+      if (!identical(_owner, token)) return;
+      if (bridge.lifetime != lifetime) throw StateError('Native chat follow lifetime changed');
+      if (!_syncIsCurrent(token, lifetime, generation, registration) || paused) return;
+      if (result.generation != generation ||
+          result.registration != registration ||
+          result.session != sessionId ||
+          result.cursor < -1 ||
+          result.draft.durableCursor != result.cursor ||
+          !result.baseline && result.cursor < since) {
+        throw StateError('Invalid native chat follow sync result');
+      }
+
+      var epoch = _epoch;
+      if (epoch == null || !epoch.isCurrent || !identical(epoch.generation, client.mux.generation)) {
+        throw StateError('Native chat follow epoch changed');
+      }
+
+      final List<DshEvent> pending;
+      if (result.baseline) {
+        final frame = parseFollowFrame(sessionId, result.snapshot, isResync: true);
+        if (frame is! SessionSnapshotEvent ||
+            frame.sessionId != sessionId ||
+            frame.cursor != result.cursor ||
+            !frame.isResync) {
+          throw const FormatException('Invalid native chat follow baseline');
+        }
+        if (!_epochFresh) {
+          epoch.retire();
+          epoch = SessionFollowEpoch(generation: client.mux.generation);
+          _epoch = epoch;
+          _epochFresh = true;
+          _eventsController.add(SessionSyncEvent(epoch));
+        }
+        _epochFresh = false;
+        pending = [frame.withEvents(frame.events, followEpoch: epoch)];
+      } else {
+        var expected = since + 1;
+        final events = <SessionLogEvent>[];
+        for (final raw in result.events) {
+          final event = SessionLogEvent.fromJson(raw);
+          if (event.seq != expected) throw const FormatException('Invalid native chat follow event sequence');
+          expected++;
+          events.add(event);
+        }
+        if (result.cursor != expected - 1) {
+          throw const FormatException('Invalid native chat follow event cursor');
+        }
+        pending = events;
+      }
+
+      if (!_syncIsCurrent(token, lifetime, generation, registration)) return;
+      _draft = result.draft;
+      onDraft?.call(result.draft);
+      if (!_syncIsCurrent(token, lifetime, generation, registration)) return;
+      for (final event in pending) {
+        _eventsController.add(event);
+      }
+    } on Object catch (error, stack) {
+      if (identical(_owner, token)) await _fail(token, error, stack);
+    }
+  }
+
+  bool _syncIsCurrent(Object token, int lifetime, int generation, int registration) =>
+      identical(_owner, token) &&
+      _isOpen &&
+      _lifetime == lifetime &&
+      _generation == generation &&
+      _registration == registration;
+
+  void _subscribe(Object token) {
+    _publishedSubscription = bridge.published.listen((event) {
+      if (!_matches(token, session: event.session, registration: event.registration)) return;
+      if (_registration == null) {
+        _earlyPublished = event;
+        return;
+      }
+      final wasReady = _ready?.isCompleted ?? false;
+      _completeReady();
+      if (wasReady) unawaited(requestSync());
+    });
+    _authSubscription = bridge.authRequired.listen((generation) {
+      if (!_matchesGeneration(token, generation)) return;
+      unawaited(_fail(token, StateError('Native session authorization required'), StackTrace.current));
+    });
+    _stoppedSubscription = bridge.stopped.listen((event) {
+      if (!_matches(token, session: event.session, registration: event.registration)) return;
+      if (_registration == null) {
+        _earlyStopped = event;
+        return;
+      }
+      unawaited(_retireStopped(token, event));
+    });
+  }
+
+  bool _matches(Object token, {required String session, required int registration}) =>
+      identical(_owner, token) &&
+      _isOpen &&
+      session == sessionId &&
+      (_registration == null || registration == _registration) &&
+      bridge.lifetime == _lifetime;
+
+  bool _matchesGeneration(Object token, int generation) =>
+      identical(_owner, token) &&
+      _isOpen &&
+      _generation != null &&
+      generation == _generation &&
+      bridge.lifetime == _lifetime;
+
+  Future<void> _retireStopped(Object token, NativeSessionStopped event) async {
+    if (!identical(_owner, token) || !_isOpen) return;
+    _isOpen = false;
+    paused = true;
+    _syncTimer?.cancel();
+    _syncTimer = null;
+    final registration = _registration;
+    final lifetime = _lifetime;
+    if (registration != null && lifetime != null && bridge.lifetime == lifetime) {
+      try {
+        await bridge.close(sessionId, registration);
+      } on Object {
+        // Native already retired this registration; local retirement is final.
+      }
+    }
+    final subscriptions = _clearLocal(completeSync: true);
+    _stoppedController.add(event);
+    await _cancelSubscriptions(subscriptions);
+  }
+
+  void _completeReady() {
+    final ready = _ready;
+    if (ready != null && !ready.isCompleted) ready.complete();
+  }
+
+  Future<void> _fail(Object token, Object error, StackTrace stack) async {
+    if (!identical(_owner, token) || _fallbackReported) return;
+    _fallbackReported = true;
+    await _shutdown(closeNative: true, completeSync: false);
+    try {
+      onFallback?.call(error, stack);
+    } on Object {
+      // Fallback is diagnostic; cleanup and the original failure remain primary.
+    }
+  }
+
+  Future<void> close() {
+    final existing = _closeFuture;
+    if (existing != null) return existing;
+
+    _lifecycle++;
+    late final Future<void> tracked;
+    tracked = _closeInternal().whenComplete(() {
+      if (identical(_closeFuture, tracked)) _closeFuture = null;
+    });
+    _closeFuture = tracked;
+    return tracked;
+  }
+
+  Future<void> _closeInternal() async {
+    final opening = _openFuture;
+    await _shutdown(closeNative: true);
+    if (opening != null) {
+      try {
+        await opening;
+      } on Object {
+        // An open retired by close has already discarded its registration.
+      }
+    }
+    unawaited(_eventsController.close());
+    unawaited(_stoppedController.close());
+    _eventsController = StreamController<DshEvent>.broadcast();
+    _stoppedController = StreamController<NativeSessionStopped>.broadcast();
+  }
+
+  Future<void> _shutdown({required bool closeNative, bool completeSync = true}) async {
+    final registration = _registration;
+    final lifetime = _lifetime;
+    final shouldClose =
+        closeNative && _isOpen && registration != null && lifetime != null && bridge.lifetime == lifetime;
+    final subscriptions = _clearLocal(completeSync: completeSync);
+    await _cancelSubscriptions(subscriptions);
+    if (!shouldClose || bridge.lifetime != lifetime) return;
+    try {
+      await bridge.close(sessionId, registration);
+    } on Object {
+      // Local retirement is final even when native already replaced the holder.
+    }
+  }
+
+  List<StreamSubscription<dynamic>> _clearLocal({required bool completeSync}) {
+    _owner = null;
+    _isOpen = false;
+    _epoch?.retire();
+    _epoch = null;
+    _epochFresh = false;
+    _earlyPublished = null;
+    _earlyStopped = null;
+    _completeReady();
+    _ready = null;
+    _lifetime = null;
+    _generation = null;
+    _registration = null;
+    _draft = null;
+    _syncTimer?.cancel();
+    _syncTimer = null;
+    _syncRequested = false;
+    _baselineRequested = false;
+    if (completeSync) _completeSync();
+
+    final subscriptions = <StreamSubscription<dynamic>>[
+      ?_publishedSubscription,
+      ?_authSubscription,
+      ?_stoppedSubscription,
+    ];
+    _publishedSubscription = null;
+    _authSubscription = null;
+    _stoppedSubscription = null;
+    return subscriptions;
+  }
+
+  Future<void> _cancelSubscriptions(List<StreamSubscription<dynamic>> subscriptions) async {
+    await Future.wait([for (final subscription in subscriptions) subscription.cancel().catchError((Object _) {})]);
+  }
+
+  void _completeSync([Object? owner]) {
+    if (owner != null && !identical(_syncCompletionOwner, owner)) return;
+    final completion = _syncCompletion;
+    _syncCompletion = null;
+    _syncCompletionOwner = null;
+    if (completion != null && !completion.isCompleted) completion.complete();
+  }
+
+  List<ChatItem> get draftItems {
+    final draft = _draft;
+    if (draft == null) return const [];
+    if (draft.truncated) throw StateError('Native chat draft is truncated');
+
+    final items = <ChatItem>[];
+    final keys = <String>{};
+    for (final row in draft.items) {
+      final ChatItem item;
+      switch (row) {
+        case NativeSessionAssistantRow():
+          if (row.textTruncated ||
+              row.reasoningTruncated ||
+              row.id.isEmpty ||
+              row.key != row.id && !_assistantRowKey.hasMatch(row.key)) {
+            throw StateError('Invalid native assistant draft row');
+          }
+          item = AssistantChatItem(
+            id: row.id,
+            rowKey: row.key,
+            seq: row.seq,
+            text: row.text,
+            reasoning: row.reasoning,
+            streaming: row.streaming,
+            interrupted: row.interrupted,
+            isFinalAnswer: row.isFinalAnswer,
+            model: row.model,
+          );
+        case NativeSessionToolRow():
+          if (row.argumentsTruncated || row.resultTruncated || row.callId.isEmpty || row.key != 't${row.callId}') {
+            throw StateError('Invalid native tool draft row');
+          }
+          item = ToolChatItem(
+            callId: row.callId,
+            name: row.name,
+            arguments: row.arguments,
+            status: _toolStatus(row.status),
+            seq: row.seq,
+            resultParts: row.resultText.isEmpty ? const [] : [TextPart(row.resultText)],
+          );
+          if (item.key != row.key || item.key != 't${row.callId}') {
+            throw StateError('Inconsistent native tool draft key');
+          }
+        case NativeSessionUserRow():
+        case NativeSessionNoticeRow():
+          throw StateError('Unexpected native chat draft row');
+      }
+      if (!keys.add(item.key)) throw StateError('Duplicate native chat draft key');
+      items.add(item);
+    }
+    return List.unmodifiable(items);
+  }
+
+  static ToolStatus _toolStatus(String status) => switch (status) {
+    'STREAMING' => ToolStatus.streaming,
+    'RUNNING' => ToolStatus.running,
+    'AWAITING_APPROVAL' => ToolStatus.awaitingApproval,
+    'SUCCEEDED' => ToolStatus.succeeded,
+    'FAILED' => ToolStatus.failed,
+    'DENIED' => ToolStatus.denied,
+    'CANCELLED' => ToolStatus.cancelled,
+    _ => throw StateError('Unknown native tool status'),
+  };
+}

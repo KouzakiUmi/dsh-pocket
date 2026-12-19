@@ -24,6 +24,7 @@ class NativeSessionBridge {
   var _generation = 0;
   var _disposed = false;
   Future<void>? _disposeFuture;
+  Future<NativeSessionAttached>? _attachFuture;
 
   Stream<NativeSessionPublished> get published => _published.stream;
   Stream<int> get authRequired => _authRequired.stream;
@@ -44,6 +45,14 @@ class NativeSessionBridge {
     _lifetime = result['lifetime'] as int;
     _generation = result['generation'] as int;
     return NativeSessionAttached(_lifetime!, _generation);
+  }
+
+  /// Shares one cold attach between concurrent followers without changing
+  /// [attach]'s explicit lifetime-restart semantics.
+  Future<NativeSessionAttached> ensureAttached() {
+    if (_disposed) return Future<NativeSessionAttached>.error(StateError('NativeSessionBridge is disposed'));
+    if (_lifetime != null) return Future<NativeSessionAttached>.value(NativeSessionAttached(_lifetime!, _generation));
+    return _attachFuture ??= attach().whenComplete(() => _attachFuture = null);
   }
 
   /// Ends the attached lifetime; a later [attach] may start another one.

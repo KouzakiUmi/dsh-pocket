@@ -85,8 +85,8 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(_channel, null);
   });
 
-  test('native session bridge is disabled by default', () {
-    expect(NativeSessionBridge.enabled, isFalse);
+  test('native session bridge follows the compile-time switch', () {
+    expect(NativeSessionBridge.enabled, const bool.fromEnvironment('DSH_NATIVE_SESSION'));
   });
 
   test('forwards every method with the probe-compatible arguments', () async {
