@@ -1,6 +1,50 @@
 # DSH Pocket 原生重构交接 · 2026-12-19
 
-**从本机工作树 `/root/workspace/pocket-dsghw-follow` 的 `feature/dsghw-native-follow` 继续。Android 隔离入口的生命周期宿主与探针已实现并通过 JVM 回环验证，下一项是真机验收（下方验收顺序 1–3 的实机复核与第 4 项对照）。** 正式聊天仍由 Dart 建立连接、订阅会话、发送消息和处理审批。
+## 2.3.5 发布与生产桥 · 12 月 19 日晚（最新）
+
+**2.3.5 已正式发布；生产只读桥第一/二阶段与加固已完成并推送 `feature/native-session-bridge`；第三阶段迁移设计在 `feature/native-switch-design`。下一项是按设计实施 S0–S5，需先定下方待决问题。** 正式聊天仍由 Dart 订阅、发送、审批；原生只读路径默认关闭，未接正式聊天。
+
+### 发布记录
+
+- [2.3.5+12191731](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.5%2B12191731) 对应 main `4ec067c`。CI 运行 50470827882 的 verify/build/sign/release/delta 全 success。唯一资产 `dsh-pocket-2.3.5-arm64.apk`（422344602 字节，sha256:`e2e0bd1ed5b567e5b4b54998e72bf91782e20e6f8290de1a0784073ce2851dcf`）。[发行说明](../../RELEASE_NOTES.md)如实描述新增传输层与探针、正式行为不变。
+- 2.3.5 含探针专用生命周期宿主（loopbackOnly=true）与隔离探针；**不含生产通道插件**（生产桥在功能分支，未发布）。
+
+### 生产桥（feature/native-session-bridge，已推送）
+
+| 提交 | 内容 | 验证 |
+| --- | --- | --- |
+| `7252631` | 第一阶段：SessionOwner loopbackOnly 参数、生产通道 `dsh/native/session`（NativeSessionPlugin）、Dart NativeSessionBridge 默认关闭封装 | Kotlin 176、Dart 6 |
+| `29b0d1f` | 第二阶段：有界 rows 行投影（SessionRows）、readRows 队列纯读、SessionWatch.revision；修复 open 先构造后换状态（阻断） | Kotlin 187、Dart 10 |
+| `b89f5bb` | 加固 A–H：字段 60k 截断不丢整行、预扫描+Throwable 回 null、锁外回调、预算计字段名、ready/totalLength/windowStart、PendingRead+close 补偿保 STPE 恰好一次 | Kotlin 190、Dart 10 |
+
+- 独立复核：第一阶段（Astra）发现 open 状态污染阻断，已修；第二阶段（Opus）无阻断，A–H 建议已采纳。整合者每阶段亲自复跑。
+- 契约：open/close/background/foreground/resume/dispose/stats + `rows{session}`→{generation,session,cursor,revision,ready,durableLength,totalLength,windowStart,truncated,items}；事件 published/authRequired/stopped。rows 文本字段可带 *Truncated。省略 assistant.time/usage、tool 审批元数据、notice failure/details（有意范围，见 SessionRows KDoc）。
+- 默认关闭（`DSH_NATIVE_SESSION`），未接 chat_state/dsh_client，探针未改。
+
+### 第三阶段设计（feature/native-switch-design @ dc58d82，已推送）
+
+[native-session-production-switch.md](native-session-production-switch.md)（490 行，S0–S5 分期，22 项真机清单）。核心：单数据源源令牌互斥（chat_state._listen 切换点）；原生输出与 Dart watch 同事件契约（持久事件转交 Dart，_listen 照用）；审批/提问/会话状态只走 Dart（原生 mux ready 后丢弃宿主请求，无写端点，无双发送/双审批来源）；S2 仅替换流式草稿行（已落库行仍 Dart）；首步仅本机引擎（SSH/电脑待 Host 覆盖 S4，中继永久 Dart，::1 不放行）；attach/detach+lifetime 取代终态 dispose，主机绑定序号+注册序号。
+关键风险：两份 transcript 并存（按行键去重、Dart 已落库为准）、握手 4xx 无限重试（现状）、会话删除后用户留原地、超 240k 草稿整行丢（S2 回退 Dart）、速度/首字指标缺失、OkHttp Host 头与宿主双 follow 限制待验证。
+
+### 待用户决策（实施 S0–S5 前）
+
+1. 开关仅编译期常量，还是加运行时隐藏开关便于同包对照？
+2. 首步仅本机引擎、中继永久 Dart，是否同意？
+3. 速度/首字计时是否保留（保留需 sync 多返回不含内容的统计字段）？
+4. 是否把「已落库行也切原生、最终去 Dart transcript」定为第四阶段（需先补行投影字段）？
+5. 是否要多主机同时实时（需每主机一个 owner）？
+6. 后台是否全暂停订阅省电（改变后台回显与伙伴小屋行为）？
+7. 设计要求的 sync 方法与 lifetime/binding/registration 接口：在 P2 一起改还是留 S1 统一改（两线都动 SessionOwner/NativeSessionPlugin，需协调）？
+
+### 如何继续
+
+- 实施从 `feature/native-session-bridge`（b89f5bb，含全部实现）取代码，设计见 `feature/native-switch-design`（dc58d82）。两分支均未合 main（合 main 会触发发布）。
+- 复测：native 全量 `./gradlew --offline ... testDebugUnitTest`（190 项）；Dart `flutter test test/state/native_session_bridge_test.dart`（10 项）。
+- 本机构建完整 APK 受 bash 工具槽内存限额限制，用持久终端 + 低内存内联 Kotlin 配置（见下文探针包段落）。
+
+---
+
+**（2.3.5 前交接，保留追溯）从本机工作树 `/root/workspace/pocket-dsghw-follow` 的 `feature/dsghw-native-follow` 继续。Android 隔离入口的生命周期宿主与探针已实现并通过 JVM 回环验证，下一项是真机验收（下方验收顺序 1–3 的实机复核与第 4 项对照）。** 正式聊天仍由 Dart 建立连接、订阅会话、发送消息和处理审批。
 
 ## 从哪里接手
 
