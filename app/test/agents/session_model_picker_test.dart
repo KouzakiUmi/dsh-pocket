@@ -160,10 +160,11 @@ void main() {
     expect(find.byType(SessionModelSheet), findsNothing);
   });
 
-  testWidgets('overlapping renders resend the catalog and a failed delta keeps the filtered fallback', (tester) async {
+  testWidgets('overlapping renders coalesce in flight and a failed delta keeps the filtered fallback', (tester) async {
+    final bus = tester.binding.defaultBinaryMessenger;
     final renders = <Map>[];
     final pending = Completer<void>();
-    mockSessionModelPicker(
+    final getChannel = mockSessionModelPicker(
       tester,
       renders,
       onRender: () async {
@@ -184,20 +185,71 @@ void main() {
       ),
     );
     await pumpFrames(tester);
+    expect(renders, hasLength(1));
+    final firstRevision = renders[0]['revision'] as int;
+
     await tester.enterText(find.byType(TextField), 'MODEL 1');
     await pumpFrames(tester);
-    expect(renders.last['models'], hasLength(12));
-    expect(renders.last['visible'], [1, 10, 11]);
-    pending.complete();
+    await tester.enterText(find.byType(TextField), 'test/1');
+    await pumpFrames(tester);
+    expect(renders, hasLength(1), reason: 'only one render may stay in flight');
+
+    final channel = getChannel();
+    await bus.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(MethodCall('pick', {'revision': firstRevision, 'id': 'test/1'})),
+      (_) {},
+    );
     await tester.pump();
+    expect(picks, isEmpty, reason: 'stale pick from an unacknowledged render must be ignored');
+
+    pending.complete();
+    await pumpFrames(tester);
+    expect(renders, hasLength(2), reason: 'queued edits coalesce into a single follow-up render');
+    expect(renders[1]['baseRevision'], firstRevision);
+    expect(renders[1].containsKey('models'), isFalse);
+    expect(renders[1]['visible'], [1, 10, 11]);
+
     await tester.enterText(find.byType(TextField), 'test/10');
     await pumpFrames(tester);
+    expect(renders, hasLength(3));
     expect(renders.last['baseRevision'], renders[1]['revision']);
     expect(find.byType(AndroidView), findsNothing);
     expect(find.byKey(const ValueKey('test/1')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('test/10')));
     await tester.pump();
     expect(picks, ['test/10']);
+  });
+
+  testWidgets('native picker skips identical option copies and resends when a description changes', (tester) async {
+    final renders = <Map>[];
+    mockSessionModelPicker(tester, renders);
+    List<AgentOption> catalog(String description) => [
+      for (var i = 0; i < 12; i++)
+        AgentOption(id: 'test/$i', label: 'Model $i', description: i == 0 ? description : 'shared'),
+    ];
+    Future<void> show(String description) async {
+      await tester.pumpWidget(
+        testApp(
+          Scaffold(
+            body: SessionModelPicker(models: catalog(description), current: 'test/0', onPick: (_) {}),
+          ),
+        ),
+      );
+      await pumpFrames(tester);
+    }
+
+    await show('first description');
+    expect(renders, hasLength(1));
+    expect(renders.last['models'], hasLength(12));
+
+    await show('first description');
+    expect(renders, hasLength(1), reason: 'new AgentOption instances with identical content must not resend');
+
+    await show('updated description');
+    expect(renders, hasLength(2), reason: 'description changes must resend the catalog');
+    expect(renders.last['models'], hasLength(12));
+    await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('long lists filter on model ID and label and keep exact selections', (tester) async {
     SessionModelPicker.debugUseNative = false;
