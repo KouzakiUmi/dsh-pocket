@@ -15,12 +15,26 @@ final class PiChannelModels {
       _models[provider] = ids.toSet();
       // Pocket writes these exact provider/model pairs into Pi's models.json.
       // A built-in login must advertise its own catalog before we offer it.
-      if (provider.startsWith('dsh-go-')) _names[provider] = channel.name;
+      if (provider.startsWith('dsh-go-')) {
+        _names[provider] = channel.name;
+        final reasoning = channel.piReasoningModels.toSet();
+        for (final id in _models[provider]!) {
+          if (!reasoning.contains(id)) _offOnly.add('$provider/$id');
+        }
+      }
     }
   }
 
   final _models = <String, Set<String>>{};
   final _names = <String, String>{};
+  final _offOnly = <String>{};
+
+  // Only Pocket endpoints declare this here. Do not infer capabilities for
+  // a built-in provider, an independent login or an already running session.
+  bool offOnly(String? id) => _offOnly.contains(id);
+
+  List<AgentOption> defaultEfforts(String? id, List<AgentOption> learned) =>
+      offOnly(id) ? learned.where((e) => e.id == 'off').toList(growable: false) : learned;
 
   /// Only a new chat can rely on newly configured endpoints. A running
   /// process may still be using the catalog loaded before the channel edit.

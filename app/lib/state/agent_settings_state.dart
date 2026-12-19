@@ -232,20 +232,24 @@ class AgentHostDefaultsController extends Notifier<AgentChatDefaults> {
   }
 
   /// A pick for new chats; null leaves that one to the agent.
-  Future<void> pick({Object? model = _keep, Object? mode = _keep, Object? effort = _keep}) => _update(
-    (d) => AgentChatDefaults(
-      model: identical(model, _keep) ? d.model : model as String?,
-      mode: identical(mode, _keep) ? d.mode : mode as String?,
-      effort: identical(effort, _keep) ? d.effort : effort as String?,
-      loaded: true,
-      learned: d.learned,
-      models: d.models,
-      modes: d.modes,
-      efforts: d.efforts,
-      images: d.images,
-      commands: d.commands,
-    ),
-  );
+  Future<void> pick({Object? model = _keep, Object? mode = _keep, Object? effort = _keep, bool offOnly = false}) =>
+      _update((d) {
+        // Check inside the serialized update: an earlier effort write may
+        // have been waiting when the model was picked.
+        final nextEffort = identical(effort, _keep) ? d.effort : effort as String?;
+        return AgentChatDefaults(
+          model: identical(model, _keep) ? d.model : model as String?,
+          mode: identical(mode, _keep) ? d.mode : mode as String?,
+          effort: offOnly && nextEffort != 'off' ? null : nextEffort,
+          loaded: true,
+          learned: d.learned,
+          models: d.models,
+          modes: d.modes,
+          efforts: d.efforts,
+          images: d.images,
+          commands: d.commands,
+        );
+      });
 
   /// Keeps what an open session of this agent offers. A session that listed
   /// no commands (it may not have got to it yet) leaves the last list alone.
@@ -327,9 +331,16 @@ class AgentChatDefaultsController extends Notifier<AgentChatDefaults> {
   }
 
   /// A pick for new chats; null leaves that one to the agent.
-  Future<void> pick({Object? model = _keep, Object? mode = _keep, Object? effort = _keep}) => ref
-      .read(agentHostDefaultsProvider((host: _host, backend: _backend)).notifier)
-      .pick(model: model, mode: mode, effort: effort);
+  Future<void> pick({Object? model = _keep, Object? mode = _keep, Object? effort = _keep}) {
+    final offOnly =
+        _backend == 'acp:pi' &&
+        model is String &&
+        model.startsWith('dsh-go-') &&
+        ref.read(piChannelModelsProvider)?.offOnly(model) == true;
+    return ref
+        .read(agentHostDefaultsProvider((host: _host, backend: _backend)).notifier)
+        .pick(model: model, mode: mode, effort: effort, offOnly: offOnly);
+  }
 
   /// Keeps what an open session of this agent offers. A session that listed
   /// no commands (it may not have got to it yet) leaves the last list alone.
@@ -352,6 +363,11 @@ final agentChatDefaultsProvider = NotifierProvider.family<AgentChatDefaultsContr
 final piDefaultModelsProvider = Provider.autoDispose<List<AgentOption>>((ref) {
   final learned = ref.watch(agentChatDefaultsProvider('acp:pi').select((d) => d.models));
   return ref.watch(piChannelModelsProvider)?.forNewChat(learned) ?? learned;
+});
+
+final piDefaultEffortsProvider = Provider.autoDispose<List<AgentOption>>((ref) {
+  final defaults = ref.watch(agentChatDefaultsProvider('acp:pi'));
+  return ref.watch(piChannelModelsProvider)?.defaultEfforts(defaults.model, defaults.efforts) ?? defaults.efforts;
 });
 
 /// What the chat's model, thinking-depth and mode controls show and offer: the
@@ -379,7 +395,11 @@ final agentChatControlsProvider = Provider<({AgentChatView view, bool unknown})>
         mode: view.saved != null ? (view.pendingMode ?? view.transcript.mode) : defaults.mode,
         modes: modes,
         effort: view.saved == null ? defaults.effort : view.capabilities.effort,
-        efforts: view.saved == null ? defaults.efforts : view.capabilities.efforts,
+        efforts: view.saved != null
+            ? view.capabilities.efforts
+            : view.backendId == 'acp:pi'
+            ? ref.watch(piDefaultEffortsProvider)
+            : defaults.efforts,
       ),
     ),
     unknown: !defaults.learned && models.isEmpty,

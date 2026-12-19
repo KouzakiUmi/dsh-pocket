@@ -142,6 +142,35 @@ void main() {
     expect(container.read(agentChatProvider).started, isFalse);
   });
 
+  testWidgets('a queued effort cannot leak into a Pi endpoint without thinking', (tester) async {
+    final (:container, :server) = await mountNewChat(
+      tester,
+      'pi-pending-effort',
+      channels: const ModelChannels(
+        channels: [
+          ModelChannel(id: 'alpha', name: 'Alpha', models: ['plain'], uses: {'acp:pi'}),
+        ],
+      ),
+    );
+    await openSheet(tester);
+    final defaults = container.read(agentChatDefaultsProvider(_backendId).notifier);
+    await defaults.learn(
+      const AgentSessionCapabilities(
+        efforts: [
+          AgentOption(id: 'off', label: 'Off'),
+          AgentOption(id: 'high', label: 'High'),
+        ],
+      ),
+    );
+    await Future.wait([defaults.pick(effort: 'high'), defaults.pick(model: 'dsh-go-alpha/plain')]);
+    await pumpFrames(tester);
+    final snapshot = await readAgentChatDefaults(const HostRef.ssh('pi-pending-effort'), _backendId);
+    expect(snapshot.model, 'dsh-go-alpha/plain');
+    expect(snapshot.effort, isNull);
+    expect(container.read(agentChatControlsProvider).view.capabilities.efforts.map((e) => e.id), ['off']);
+    expect(server.requests.where((r) => ['open', 'model', 'submit'].contains(r['op'])), isEmpty);
+  });
+
   testWidgets('the saved new-chat default shows on reopen and further picks stay local', (tester) async {
     final (:server, :container) = await mountNewChat(
       tester,

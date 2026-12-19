@@ -196,6 +196,43 @@ void main() {
     expect(find.text('unused/model'), findsNothing);
   });
 
+  testWidgets('changing Pi defaults keeps compatible effort but drops it on an off-only endpoint', (tester) async {
+    const hostId = 'pc-pi-effort-switch';
+    final container = await openSettings(
+      tester,
+      hostId: hostId,
+      modelOptions: const [],
+      initialModel: 'dsh-go-alpha/first',
+      piChannels: const ModelChannels(
+        channels: [
+          ModelChannel(
+            id: 'alpha',
+            name: 'Alpha',
+            uses: {'acp:pi'},
+            models: ['first', 'second', 'plain'],
+            piReasoningModels: ['first', 'second'],
+          ),
+        ],
+      ),
+    );
+    Future<void> selectModel(String name) async {
+      await tester.scrollUntilVisible(find.text('模型'), 200);
+      await tester.tap(find.text('模型'));
+      await pumpFrames(tester);
+      await tester.tap(find.text('$name (Alpha)'));
+      await pumpFrames(tester);
+    }
+
+    await selectModel('second');
+    expect(container.read(agentChatDefaultsProvider('acp:pi')).effort, 'high');
+    await selectModel('plain');
+    final saved = await readAgentChatDefaults(const HostRef.ssh(hostId), 'acp:pi');
+    expect(saved.model, 'dsh-go-alpha/plain');
+    expect(saved.effort, isNull);
+    expect(saved.mode, 'plan');
+    expect(find.text('思考深度'), findsNothing);
+  });
+
   testWidgets('Pi can clear a saved effort even when the new session offers no levels', (tester) async {
     const hostId = 'pc-pi-clear-effort';
     final container = await openSettings(

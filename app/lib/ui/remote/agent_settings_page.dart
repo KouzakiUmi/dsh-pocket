@@ -463,7 +463,8 @@ class _NewChatDefaults extends ConsumerWidget {
     final controller = ref.read(agentChatDefaultsProvider(backendId).notifier);
     // A previous thinking default must remain clearable even after the new
     // model reports no levels at all.
-    final showEffort = defaults.efforts.isNotEmpty || (backendId == 'acp:pi' && defaults.effort != null);
+    final efforts = backendId == 'acp:pi' ? ref.watch(piDefaultEffortsProvider) : defaults.efforts;
+    final showEffort = efforts.isNotEmpty || (backendId == 'acp:pi' && defaults.effort != null);
     if (!unavailable && defaults.learned && models.isEmpty && defaults.modes.isEmpty && !showEffort) {
       return const SizedBox.shrink();
     }
@@ -605,16 +606,17 @@ class _NewChatDefaults extends ConsumerWidget {
                 ListPageRow(
                   leading: ThinkGlyph(size: 20, color: iconColor),
                   title: l10n.engineFieldReasoningEffort,
-                  value: valueOf(defaults.effort, defaults.efforts, effortLabel),
+                  value: valueOf(defaults.effort, efforts, effortLabel),
                   onTap: () => pick(
                     title: l10n.engineFieldReasoningEffort,
-                    options: defaults.efforts,
+                    options: efforts,
                     current: defaults.effort,
                     labelOf: (o) => effortLabel(o.id, o.label),
                     onPicked: (effort) async {
                       final latest = ref.read(agentChatDefaultsProvider(backendId));
                       if (latest.model != defaults.model || latest.effort != defaults.effort) return;
-                      if (effort != null && !latest.efforts.any((option) => option.id == effort)) return;
+                      final available = backendId == 'acp:pi' ? ref.read(piDefaultEffortsProvider) : latest.efforts;
+                      if (effort != null && !available.any((option) => option.id == effort)) return;
                       await controller.pick(effort: effort);
                     },
                   ),

@@ -343,3 +343,18 @@ test('hub capabilities drop unchecked Pi directory models and setModel refuses t
   await f.hub.setModel(key, 'dsh-go-relay/org/model-v1');
   await f.hub.setModel(key, 'openai/gpt-external');
 });
+
+test('Pi endpoint to built-in login keeps the model selection scoped to the new provider', async t => {
+  const ids = ['dsh-go-deepseek/deepseek-chat', 'deepseek/deepseek-chat', 'deepseek/unlisted', 'other/deepseek-chat'];
+  const f = fixture(t, { piDirectory: ids.map(id => ({ id, label: id })) });
+  await f.run({ op: 'channel-save', ...DEEPSEEK, key: KEY });
+  await f.run({ op: 'channel-use', channelId: 'deepseek', backend: 'acp:pi', on: true });
+  const key = await f.hub.start({ backendId: 'acp:pi', target: { kind: 'create', cwd: '/work' } });
+  const visible = async () => (await f.hub.capabilities(key)).models.options.map(m => m.id);
+  assert.ok((await visible()).includes(ids[0]));
+  const updated = await f.run({ op: 'channel-save', channelId: 'deepseek', ...DEEPSEEK, piProvider: 'deepseek' });
+  assert.equal(updated.result.channel.piModelProvider, 'deepseek');
+  assert.deepEqual(await visible(), [ids[1], ids[3]]);
+  for (const id of [ids[0], ids[2]]) assert.equal((await f.hub.setModel(key, id)).kind, 'refused');
+  assert.equal((await f.hub.setModel(key, ids[1])).model, ids[1]);
+});

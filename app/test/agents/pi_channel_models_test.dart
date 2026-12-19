@@ -75,6 +75,10 @@ void main() {
     expect(scope.allows('openai/a'), isFalse);
     expect(scope.allows('openai/b'), isTrue);
     expect(scope.allows('other/a'), isTrue);
+    expect(scope.offOnly('dsh-go-ds/a'), isTrue);
+    expect(scope.offOnly('openai/b'), isFalse);
+    expect(scope.offOnly('other/a'), isFalse);
+    expect(scope.offOnly('dsh-go-legacy/a'), isFalse);
   });
 
   test('only new chats gain configured models absent from the last live catalog', () {
