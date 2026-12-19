@@ -154,6 +154,32 @@ class SessionTransportTest {
         }
     }
 
+    @Test fun aSlowConsumerStillReceivesTheWholeBurstInOrder() {
+        MockWebServer().use { server ->
+            val peer = SessionPeer(server)
+            val updates = LinkedBlockingQueue<Int>()
+            val allow = java.util.concurrent.CountDownLatch(1)
+            SessionTransport(server.url("/").toString()) {
+                val cursor = it.transcript.cursor
+                updates.add(cursor)
+                if (cursor == 0) allow.await(5, TimeUnit.SECONDS)
+            }.use { transport ->
+                transport.subscribe(SessionWatch("burst"))
+                peer.ready()
+                val id = peer.follow("burst")
+                peer.snapshot(id, 0)
+                assertEquals(0, updates.poll(5, TimeUnit.SECONDS))
+                try {
+                    for (seq in 1..256) peer.event(id, seq)
+                } finally {
+                    allow.countDown()
+                }
+                for (seq in 1..256) assertEquals(seq, updates.poll(5, TimeUnit.SECONDS))
+                assertEquals(1, server.requestCount)
+            }
+        }
+    }
+
     @Test fun permanentRefusalAndRepeatedGapsRetireOnlyTheAffectedWatch() {
         MockWebServer().use { server ->
             val peer = SessionPeer(server)

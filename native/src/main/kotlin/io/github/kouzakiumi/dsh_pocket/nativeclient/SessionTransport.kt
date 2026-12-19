@@ -7,8 +7,9 @@ import java.io.IOException
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.Semaphore
 import java.util.concurrent.ThreadLocalRandom
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.Call
 import okhttp3.Callback
@@ -164,6 +165,10 @@ class SessionTransport(
     /** Every socket, page call and timer belongs to exactly one generation. */
     private inner class Connection : WebSocketListener() {
         private val mux = SessionMux()
+        // OkHttp calls onMessage serially on its reader. Backpressure here
+        // bounds queued JSON strings before the per-watch history buffer.
+        private val incoming = Semaphore(32)
+        @Volatile private var disposed = false
         private lateinit var socket: WebSocket
         private val pages = mutableMapOf<String, Call>()
         private var deadline: ScheduledFuture<*>? = null
@@ -183,6 +188,8 @@ class SessionTransport(
         }
 
         fun dispose() {
+            disposed = true
+            incoming.release() // Wake a reader even when shutdown skips queued work.
             deadline?.cancel(false)
             mux.close()
             for (call in pages.values) call.cancel()
@@ -222,14 +229,22 @@ class SessionTransport(
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = post { failed() }
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) = post { failed() }
 
-        override fun onMessage(webSocket: WebSocket, text: String) = post {
-            if (active !== this) return@post
-            val frame = try { JSONObject(text) } catch (_: JSONException) { return@post failed() }
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            if (disposed) return
+            incoming.acquireUninterruptibly()
+            post {
+                incoming.release()
+                if (active === this) receive(text)
+            }
+        }
+
+        private fun receive(text: String) {
+            val frame = try { JSONObject(text) } catch (_: JSONException) { return failed() }
             if (jStr(frame, "streamId").isNullOrEmpty() || jStr(frame, "type") !in FRAME_TYPES) {
-                return@post failed()
+                return failed()
             }
             val deliveries = mux.receive(frame)
-            if (mux.closed) return@post failed()
+            if (mux.closed) return failed()
             if (mux.ready) {
                 deadline?.cancel(false)
                 deadline = null
