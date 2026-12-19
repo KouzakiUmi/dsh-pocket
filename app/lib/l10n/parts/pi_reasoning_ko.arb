@@ -1,0 +1,8 @@
+{
+  "channelPiReasoning": "Pi 추론 모델",
+  "channelPiReasoningHint": "추론을 지원하는 모델만 선택하세요. 저장 후 새 Pi 세션부터 적용됩니다.",
+  "channelPiReasoningEmpty": "먼저 위에서 모델을 추가하세요.",
+  "channelPiReasoningSearch": "모델 필터",
+  "channelPiReasoningCount": "{selected} / {total}",
+  "@channelPiReasoningCount": {"placeholders": {"selected": {"type": "int"}, "total": {"type": "int"}}}
+}

@@ -1,0 +1,8 @@
+{
+  "channelPiReasoning": "Модели рассуждения Pi",
+  "channelPiReasoningHint": "Отмечайте только модели с поддержкой рассуждения. Применится к новым сессиям Pi после сохранения.",
+  "channelPiReasoningEmpty": "Сначала добавьте модели выше.",
+  "channelPiReasoningSearch": "Фильтр моделей",
+  "channelPiReasoningCount": "{selected} / {total}",
+  "@channelPiReasoningCount": {"placeholders": {"selected": {"type": "int"}, "total": {"type": "int"}}}
+}

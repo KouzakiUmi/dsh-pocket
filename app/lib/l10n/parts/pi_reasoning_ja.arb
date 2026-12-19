@@ -1,0 +1,8 @@
+{
+  "channelPiReasoning": "Pi 思考モデル",
+  "channelPiReasoningHint": "思考対応モデルのみ選択してください。保存後の新規 Pi セッションに適用されます。",
+  "channelPiReasoningEmpty": "先に上でモデルを追加してください。",
+  "channelPiReasoningSearch": "モデルを絞り込む",
+  "channelPiReasoningCount": "{selected} / {total}",
+  "@channelPiReasoningCount": {"placeholders": {"selected": {"type": "int"}, "total": {"type": "int"}}}
+}

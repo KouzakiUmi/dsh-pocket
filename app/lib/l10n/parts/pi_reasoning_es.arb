@@ -1,0 +1,8 @@
+{
+  "channelPiReasoning": "Modelos de razonamiento de Pi",
+  "channelPiReasoningHint": "Marca solo modelos compatibles con razonamiento. Se aplica a nuevas sesiones de Pi tras guardar.",
+  "channelPiReasoningEmpty": "Añade modelos arriba primero.",
+  "channelPiReasoningSearch": "Filtrar modelos",
+  "channelPiReasoningCount": "{selected} / {total}",
+  "@channelPiReasoningCount": {"placeholders": {"selected": {"type": "int"}, "total": {"type": "int"}}}
+}

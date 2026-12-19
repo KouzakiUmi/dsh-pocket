@@ -262,6 +262,7 @@ class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldP
         name: _draft.resolvedName,
         endpoints: endpoints,
         models: _draft.models,
+        piReasoningModels: _draft.piReasoningModelList,
         key: key.isEmpty ? null : key,
         dshImport: ticket,
         piProvider: _draft.piProvider,
@@ -465,7 +466,11 @@ class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldP
                 for (final other in widget.all.channels)
                   if (other.id != channel?.id) other,
               ],
-              initiallyOpen: channel != null && (channel.modelSlots.isNotEmpty || channel.headers.isNotEmpty),
+              initiallyOpen:
+                  channel != null &&
+                  (channel.modelSlots.isNotEmpty ||
+                      channel.headers.isNotEmpty ||
+                      channel.piReasoningModels.isNotEmpty),
             ),
             ChannelUsersSection(
               allowDsh: _credential == null,

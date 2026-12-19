@@ -1,0 +1,8 @@
+{
+  "channelPiReasoning": "Pi 思考模型",
+  "channelPiReasoningHint": "仅勾选支持思考的模型，保存后新建 Pi 会话生效。",
+  "channelPiReasoningEmpty": "请先在上方添加模型。",
+  "channelPiReasoningSearch": "筛选模型",
+  "channelPiReasoningCount": "{selected} / {total}",
+  "@channelPiReasoningCount": {"placeholders": {"selected": {"type": "int"}, "total": {"type": "int"}}}
+}

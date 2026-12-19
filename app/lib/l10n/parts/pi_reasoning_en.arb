@@ -1,0 +1,8 @@
+{
+  "channelPiReasoning": "Pi thinking models",
+  "channelPiReasoningHint": "Check only models that support thinking. Applies to new Pi sessions after saving.",
+  "channelPiReasoningEmpty": "Add models above first.",
+  "channelPiReasoningSearch": "Filter models",
+  "channelPiReasoningCount": "{selected} / {total}",
+  "@channelPiReasoningCount": {"placeholders": {"selected": {"type": "int"}, "total": {"type": "int"}}}
+}

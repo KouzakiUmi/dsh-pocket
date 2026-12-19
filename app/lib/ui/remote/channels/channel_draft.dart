@@ -50,6 +50,7 @@ class ChannelDraft extends ChangeNotifier {
       note.text = channel.note;
       endpoints.addAll([for (final entry in channel.endpoints.entries) _endpoint(entry.key, entry.value)]);
       models = [...channel.models];
+      piReasoningModels.addAll(channel.piReasoningModels.where(models.contains));
       for (final slot in channelModelSlots) {
         slots[slot]!.text = channel.modelSlots[slot] ?? '';
       }
@@ -83,6 +84,7 @@ class ChannelDraft extends ChangeNotifier {
   final key = MaskedTextController();
   final endpoints = <EndpointDraft>[];
   var models = <String>[];
+  final piReasoningModels = <String>{};
   final slots = {for (final slot in channelModelSlots) slot: TextEditingController()};
   var authHeader = 'auto';
   var transport = 'gateway';
@@ -107,6 +109,7 @@ class ChannelDraft extends ChangeNotifier {
         for (final entry in preset.endpoints.entries) _endpoint(entry.key, entry.value),
     ]);
     models = [...?preset?.models];
+    piReasoningModels.clear();
     notifyListeners();
   }
 
@@ -175,6 +178,11 @@ class ChannelDraft extends ChangeNotifier {
 
   String get typedKey => normalizeProviderKey(key.text);
 
+  List<String> get piReasoningModelList => [
+    for (final model in {...models})
+      if (piReasoningModels.contains(model)) model,
+  ];
+
   Map<String, String> get slotMap => {
     ..._otherSlots,
     for (final MapEntry(key: slot, value: field) in slots.entries)
@@ -207,6 +215,7 @@ class ChannelDraft extends ChangeNotifier {
     key.text,
     [for (final e in endpoints) '${e.protocol}=${e.url.text}'],
     models,
+    piReasoningModelList,
     slotMap,
     authHeader,
     transport,

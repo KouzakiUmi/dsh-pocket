@@ -185,6 +185,7 @@ class _ChannelAdvancedSectionState extends State<ChannelAdvancedSection> {
                     ],
                   ),
                 ),
+              _PiReasoningBlock(draft: _draft, enabled: enabled),
               _Pairs(
                 label: l10n.channelHeaders,
                 helper: l10n.channelHeadersHint,
@@ -205,6 +206,111 @@ class _ChannelAdvancedSectionState extends State<ChannelAdvancedSection> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Lazy-rendered per-model checklist for Pi reasoning capability.
+class _PiReasoningBlock extends StatefulWidget {
+  const _PiReasoningBlock({required this.draft, required this.enabled});
+
+  final ChannelDraft draft;
+  final bool enabled;
+
+  @override
+  State<_PiReasoningBlock> createState() => _PiReasoningBlockState();
+}
+
+class _PiReasoningBlockState extends State<_PiReasoningBlock> {
+  static const _rowHeight = 44.0;
+  static const _maxVisibleRows = 6;
+
+  final _filter = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _filter.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final colors = DshColors.of(context);
+    final mono = AppType.mono(size: 13, color: theme.colorScheme.onSurface, height: 1.3);
+    final models = {...widget.draft.models}.toList(growable: false);
+    final selected = widget.draft.piReasoningModelList.length;
+    final visible = _query.isEmpty
+        ? models
+        : [
+            for (final id in models)
+              if (id.toLowerCase().contains(_query)) id,
+          ];
+    final rows = visible.length.clamp(1, _maxVisibleRows);
+
+    return FormFieldBlock(
+      key: const ValueKey('channel-pi-reasoning'),
+      label: l10n.channelPiReasoning,
+      helper: l10n.channelPiReasoningHint,
+      trailing: models.isEmpty
+          ? null
+          : Text(
+              l10n.channelPiReasoningCount(selected, models.length),
+              style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+            ),
+      child: models.isEmpty
+          ? Text(
+              l10n.channelPiReasoningEmpty,
+              style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 8,
+              children: [
+                if (models.length > 8)
+                  TextField(
+                    key: const ValueKey('channel-pi-reasoning-search'),
+                    controller: _filter,
+                    enabled: widget.enabled,
+                    autocorrect: false,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: l10n.channelPiReasoningSearch,
+                      prefixIcon: const Icon(Icons.search, size: 18),
+                    ),
+                    onChanged: (value) => setState(() => _query = value.trim().toLowerCase()),
+                  ),
+                if (visible.isNotEmpty)
+                  SizedBox(
+                    height: rows * _rowHeight,
+                    child: ListView.builder(
+                      itemCount: visible.length,
+                      itemExtent: _rowHeight,
+                      itemBuilder: (context, index) {
+                        final id = visible[index];
+                        final checked = widget.draft.piReasoningModels.contains(id);
+                        return CheckboxListTile(
+                          key: ValueKey('channel-pi-reasoning-$id'),
+                          dense: true,
+                          controlAffinity: ListTileControlAffinity.leading,
+                          contentPadding: EdgeInsets.zero,
+                          value: checked,
+                          title: Text(id, maxLines: 1, overflow: TextOverflow.ellipsis, style: mono),
+                          onChanged: widget.enabled
+                              ? (on) => widget.draft.edit(
+                                  () => on == true
+                                      ? widget.draft.piReasoningModels.add(id)
+                                      : widget.draft.piReasoningModels.remove(id),
+                                )
+                              : null,
+                        );
+                      },
+                    ),
+                  ),
+              ],
+            ),
     );
   }
 }
