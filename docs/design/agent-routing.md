@@ -12,7 +12,7 @@
 | 唢呐 · Antigravity | Gemini Helium · `medium` | 高频执行首选。按已定接口拆组件、补 Kotlin 或 Flutter 测试、写回环场景、做局部修复和独立复核 | 一单一个验收目标，列明允许改的文件。先跑反例，再查正常路径与邻近回归。涉及协议变更或跨服务取舍时交回集成者 |
 | 古筝 · OpenCode | DeepSeek V4.1 Flash 1214 · 未指定 | 能回放的调度和重试、受限终端任务、请求解码、按契约修补和补测试 | 留下输入、原始错误、退出状态和修复后结果。错误分支需另一人核对，尤其是资源释放和跨会话写入 |
 | 芦笙 · Qwen Code | Qwen4 Max · 未指定 | 优先负责大范围工作。跨模块调用链梳理、整批迁移验收、全仓一致性检查、长日志和多份协议对照 | 先列覆盖清单，再逐项交付入口、证据、反例与漏项。大批量改动分组验证，注明未覆盖的平台和路径 |
-| 古琴 · DSH | GLM 5.4 · 用户确认当前模型 | 固定输入的局部优化、界面对图、只读检查实际调用路径、按清单复核异常分支 | 给出文件位置、触发步骤和可复现反例。性能用同一负载前后对照，界面用同尺寸截图复核 |
+| 古琴 · DSH | 原 GLM 5.4 渠道额度用尽，用户计划改用另一渠道的 DeepSeek V4.1 Flash 1214，待确认 | 暂缓派单。确认切换后优先分担独立终端复现、日志与协议字段核对、可回放的调度测试 | 核对新会话实际模型、可用档位与额度。保留输入、异常和退出状态。同型号跨渠道不算独立模型复核 |
 | 扬琴 · Pi | DeepSeek V4.1 Flash 1214 · 未指定 | 目前暂停派单。恢复后可安排独立样本回放、字段核对和范围明确的小修复 | 先确认用户恢复派单，并核对新会话的完整模型 ID 和思考深度。与古筝同模型时，关键结论另找不同模型复核 |
 
 ## 怎样并行
@@ -24,7 +24,7 @@
 
 ## 默认值与证据
 
-- 默认值来源为宿主的 [PeerDefaults](../../runtime/agent-host/lib/agents/peer-defaults.js) 和 [Pocket 同步逻辑](../../app/lib/state/hive_state.dart)。更新此表时只读当前宿主 `hive/defaults.json` 的模型和档位。DSH 在该表没有指定模型，此处采用用户说明。Pi 自身的本机默认模型为 `ling-3.2-flash`，与蜂群选择不同，不能据此断定某次请求实际使用了哪个模型。
+- 默认值来源为宿主的 [PeerDefaults](../../runtime/agent-host/lib/agents/peer-defaults.js) 和 [Pocket 同步逻辑](../../app/lib/state/hive_state.dart)。更新此表时只读当前宿主 `hive/defaults.json` 的模型和档位。内置 [DSH 新建会话](../../runtime/agent-host/lib/agents/dsh-peer.js) 由宿主选择模型与思考档位，蜂群偏好只参与权限模式选择。更换渠道后以新会话回读为准。古琴若切换到 1214，将与古筝、扬琴同型号，关键改动交给箜篌、唢呐或芦笙复核。Pi 自身的本机默认模型为 `ling-3.2-flash`，与蜂群选择不同，不能据此断定某次请求实际使用了哪个模型。
 - Helium 另查了 2026-12-18 的 [Antigravity 官方说明](https://antigravity.google/blog/gemini-helium-in-google-antigravity/)。官方将它用于按计划执行任务，受阻时由规划者重新检查。项目中它已交付模型选择、历史补页和取消测试，因此优先派可独立检验的短单。
 - [Artificial Analysis 分档数据](https://artificialanalysis.ai/models/gemini-helium)显示，Intelligence Index v5.1 的 `medium`、`high`、`xhigh` 分别为 40、50、55。对应每题平均耗时约 2.9、6.4、10.8 分钟。[专项评测](https://artificialanalysis.ai/articles/gemini-helium)中的 Terminal-Bench 4.1 得分 62% 属于 `xhigh`。这些数据来自公开评测，本项目的耗时和通过率须单独记录。
 - 改模型或改档位后，先按同类任务的交付与返工记录调整分工。套餐余额和可用档位随时变化，不在仓库保存账号、密钥、用量明细或会话内容。
