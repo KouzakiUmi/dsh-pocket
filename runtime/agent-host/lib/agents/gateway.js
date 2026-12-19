@@ -235,11 +235,14 @@ function selectUpstreamProtocol(inboundProtocol, channel) {
   return null;
 }
 
-function resolveTargetModel(requestedModel, channel, translated, { routeChanged = false } = {}) {
+function resolveTargetModel(requestedModel, channel, translated, { routeChanged = false, backendId } = {}) {
   const reqModel = typeof requestedModel === 'string' ? requestedModel.trim() : '';
   const slots = channel?.modelSlots && typeof channel.modelSlots === 'object' ? channel.modelSlots : null;
   const models = Array.isArray(channel?.models) ? channel.models : [];
 
+  // Pi chooses a concrete provider/model. Shared aliases for other agents
+  // (e.g. the Sonnet slot) must not rewrite an explicit catalog entry.
+  if (backendId === 'acp:pi' && reqModel && models.includes(reqModel)) return reqModel;
   if (slots) {
     if (reqModel && typeof slots[reqModel] === 'string' && slots[reqModel].trim()) {
       return slots[reqModel].trim();
@@ -690,7 +693,7 @@ export function createChannelGateway({
       if (!url) return sendJson(res, 200, { input_tokens: estimateAnthropicInputTokens(body) });
 
       const { routeChanged } = routeChangeState(backendKey, cand, route, i, body.model);
-      const targetModel = resolveTargetModel(body.model, cand.channel, false, { routeChanged });
+      const targetModel = resolveTargetModel(body.model, cand.channel, false, { routeChanged, backendId: route.backendId });
       const outBody = targetModel && targetModel !== body.model ? JSON.stringify({ ...body, model: targetModel }) : rawBody;
       const headers = buildUpstreamHeaders('anthropic', cand.token, cand.channel, req.headers, false, true);
       const t0 = performance.now();
@@ -774,7 +777,7 @@ export function createChannelGateway({
 
       const { protocol: upstreamProtocol, baseUrl, translated } = chosen;
       const { isFailover, routeChanged } = routeChangeState(backendKey, cand, route, i, requestedModel);
-      const targetModel = resolveTargetModel(requestedModel, cand.channel, translated, { routeChanged });
+      const targetModel = resolveTargetModel(requestedModel, cand.channel, translated, { routeChanged, backendId: route.backendId });
       statFor(backendKey, cand.channel, upstreamProtocol, translated);
 
       const url = upstreamInferenceUrl(upstreamProtocol, baseUrl, targetModel, isStream);

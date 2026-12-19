@@ -242,7 +242,7 @@ class _PiReasoningBlockState extends State<_PiReasoningBlock> {
     final mono = AppType.mono(size: 13, color: theme.colorScheme.onSurface, height: 1.3);
     final models = {...widget.draft.models}.toList(growable: false);
     final selected = widget.draft.piReasoningModelList.length;
-    final visible = _query.isEmpty
+    final visible = models.length <= 8 || _query.isEmpty
         ? models
         : [
             for (final id in models)
@@ -261,10 +261,7 @@ class _PiReasoningBlockState extends State<_PiReasoningBlock> {
               style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
             ),
       child: models.isEmpty
-          ? Text(
-              l10n.channelPiReasoningEmpty,
-              style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
-            )
+          ? Text(l10n.channelPiReasoningEmpty, style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary))
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: 8,
@@ -286,6 +283,7 @@ class _PiReasoningBlockState extends State<_PiReasoningBlock> {
                   SizedBox(
                     height: rows * _rowHeight,
                     child: ListView.builder(
+                      primary: false,
                       itemCount: visible.length,
                       itemExtent: _rowHeight,
                       itemBuilder: (context, index) {

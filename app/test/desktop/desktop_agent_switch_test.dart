@@ -95,6 +95,7 @@ Future<ProviderContainer> _pumpDesktop(
   List<KnownAgent> knownAgents = _knownWithAcpDsh,
   List<AgentLiveSession> liveAgents = const [],
   DshPresence? dsh = sampleDsh,
+  HostConnection? connection,
   List<Override> extra = const [],
 }) async {
   useDesktop(tester, size);
@@ -103,7 +104,7 @@ Future<ProviderContainer> _pumpDesktop(
     desktopApp(
       overrides: [
         ...desktopOverrides(
-          layout: layout,
+          connection: connection,          layout: layout,
           firstRunDone: firstRunDone,
           agents: agents,
           knownAgents: knownAgents,
@@ -186,8 +187,11 @@ void main() {
   });
 
   testWidgets('Agent settings can disable and restore an installed backend in the desktop picker', (tester) async {
+    final client = DshClient.withCarrier(_SessionCarrier((_, _, _) async => []));
+    addTearDown(client.close);
     final container = await _pumpDesktop(
       tester,
+      connection: HostConnection(client: client, isLocal: true),
       extra: [agentApiKeysProvider.overrideWith((ref, id) async => null)],
     );
     final pill = find.byKey(const ValueKey('desktop-agent-pill-codex'), skipOffstage: false);

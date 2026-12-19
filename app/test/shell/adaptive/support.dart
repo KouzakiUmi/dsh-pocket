@@ -130,11 +130,12 @@ const sampleUsage = SessionUsage(
 );
 
 List<Override> homeOverrides({
+  HostConnection? connection,
   String? session = 's1',
   LayoutPrefs prefs = const LayoutPrefs(loaded: true),
   ChatState Function(String id)? chat,
 }) => [
-  activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(fakeConnection)),
+  activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(connection ?? fakeConnection)),
   localConnectionProvider.overrideWith(NoLocalEngine.new),
   localRuntimeProvider.overrideWith(StaticRuntime.new),
   modelCatalogProvider.overrideWith((ref) async => testCatalog),

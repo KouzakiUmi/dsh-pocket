@@ -118,16 +118,20 @@ class KnownAgent {
 /// The installed agents of the active Host, as of the last detection.
 class KnownAgents extends Notifier<List<KnownAgent>> {
   late HostRef _host;
+  int _revision = 0;
+  bool _loading = false;
 
   static String _key(HostRef host) => 'agent_known.${host.kind.name}.${host.id}';
 
   @override
   List<KnownAgent> build() {
     final host = _host = ref.watch(activeHostProvider);
+    final revision = ++_revision;
+    _loading = true;
     unawaited(() async {
       try {
         final stored = (await SharedPreferences.getInstance()).getString(_key(host));
-        if (stored == null || !ref.mounted || _host != host) return;
+        if (stored == null || !ref.mounted || _host != host || revision != _revision) return;
         state = [
           for (final row in jsonDecode(stored) as List)
             KnownAgent(
@@ -136,7 +140,11 @@ class KnownAgents extends Notifier<List<KnownAgent>> {
               signInMissing: row['signInMissing'] == true,
             ),
         ];
-      } catch (_) {}
+      } catch (_) {
+        // A later detection replaces an unreadable list.
+      } finally {
+        if (revision == _revision) _loading = false;
+      }
     }());
     return const [];
   }
@@ -144,7 +152,11 @@ class KnownAgents extends Notifier<List<KnownAgent>> {
   /// What a detection just found.
   void keep(List<AgentBackendInfo> backends) {
     final next = knownAgentsFromBackends(backends);
-    if (listEquals(next, state)) return;
+    // A completed scan supersedes even an in-flight load of a stale nonempty
+    // list when the last installed agent has just been removed.
+    if (!_loading && listEquals(next, state)) return;
+    _loading = false;
+    ++_revision;
     state = next;
     final host = _host;
     unawaited(() async {

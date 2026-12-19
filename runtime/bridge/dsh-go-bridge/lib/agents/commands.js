@@ -207,14 +207,14 @@ export function createAgentCommands(hub, {
     },
     async 'channel-save'(message) {
       const {
-        name, endpoints, models, key, piProvider,
+        name, endpoints, models, key, piProvider, piReasoningModels,
         note, modelSlots, authHeader, headers, extraEnv, transport, fallbackIds,
         dshImport,
       } = message;
       if (message.ref !== undefined) throw bad('ref alone cannot import a credential');
       return hub.saveChannel({
         channelId: channelIdOf(message, true),
-        name, endpoints, models, key, piProvider,
+        name, endpoints, models, key, piProvider, piReasoningModels,
         note, modelSlots, authHeader, headers, extraEnv, transport, fallbackIds,
         ...(dshImport === undefined ? {} : { dshImport }),
       });

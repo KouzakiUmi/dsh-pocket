@@ -15,6 +15,20 @@ void main() {
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test('an empty detection wins over the old installed list still loading', () async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    await container.read(activeHostProvider.notifier).ready;
+    final host = container.read(activeHostProvider);
+    final key = 'agent_known.${host.kind.name}.${host.id}';
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(key, '[{"id":"acp:pi","label":"Pi"}]');
+    container.read(knownAgentsProvider.notifier).keep(const []);
+    await Future<void>.delayed(Duration.zero);
+    expect(container.read(knownAgentsProvider), isEmpty);
+    expect(prefs.getString(key), '[]');
+  });
+
   test('disabling the selected agent returns to DSH and is scoped to one host', () async {
     final container = ProviderContainer(
       overrides: [activeConnectionProvider.overrideWithValue(const AsyncData<HostConnection?>(null))],

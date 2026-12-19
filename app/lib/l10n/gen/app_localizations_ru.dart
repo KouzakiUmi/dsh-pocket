@@ -3978,6 +3978,15 @@ class L10nRu extends L10n {
   String get agentDetectionTimeout => 'Время проверки истекло';
 
   @override
+  String get agentNotChecked => 'Не проверено';
+
+  @override
+  String get agentRepairInstall => 'Восстановить установку';
+
+  @override
+  String get agentRepairPiHint => 'Переустановить Pi и адаптер ACP с сохранением аккаунтов, настроек и сеансов.';
+
+  @override
   String get agentCheckAgain => 'Проверить снова';
 
   @override
@@ -23250,6 +23259,32 @@ class L10nRu extends L10n {
   @override
   String get searchKwPhoneUnlock =>
       'снятие ограничений,разблокировка,пароли,коды,системные настройки,сам DSH Pocket,риски,отказ от ответственности';
+
+  @override
+  String get piConfigUnconfirmed =>
+      'Pi не подтвердил модель или уровень рассуждения. Обновите и проверьте перед отправкой.';
+
+  @override
+  String get piThinkingOffOnly =>
+      'В Pi доступно только отключение. Если модель поддерживает рассуждение, отметьте её в расширенных настройках канала, сохраните и начните новый сеанс.';
+
+  @override
+  String get channelPiReasoning => 'Модели рассуждения Pi';
+
+  @override
+  String get channelPiReasoningHint =>
+      'Отмечайте только модели с поддержкой рассуждения. Применится к новым сессиям Pi после сохранения.';
+
+  @override
+  String get channelPiReasoningEmpty => 'Сначала добавьте модели выше.';
+
+  @override
+  String get channelPiReasoningSearch => 'Фильтр моделей';
+
+  @override
+  String channelPiReasoningCount(int selected, int total) {
+    return '$selected / $total';
+  }
 
   @override
   String get pluginConfigUnsaved => 'Не сохранено';

@@ -1,4 +1,6 @@
 {
+  "piConfigUnconfirmed": "Pi 未确认所选模型或思考深度。请刷新并核对后再发送。",
+  "piThinkingOffOnly": "Pi 仅提供关闭档位。如果自定义模型支持思考，请在渠道的高级配置中勾选该模型，保存后新建会话。",
   "channelPiReasoning": "Pi 思考模型",
   "channelPiReasoningHint": "仅勾选支持思考的模型，保存后新建 Pi 会话生效。",
   "channelPiReasoningEmpty": "请先在上方添加模型。",

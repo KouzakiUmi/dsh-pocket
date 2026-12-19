@@ -401,12 +401,14 @@ function piView() {
 }
 
 /** Adds or replaces the hub-owned provider `dsh-go-<id>`. */
-export function putPiEndpoint({ id, name, key, url, api, models }) {
+export function putPiEndpoint({ id, name, key, url, api, models, piReasoningModels }) {
   if (typeof key !== 'string' || !key) throw new AgentError('missing-key', 'the channel API key is missing on this host');
   const file = piModelsFile();
   const data = readPiJson(file);
+  const reasoning = new Set(piReasoningModels);
   data.providers = { ...data.providers, [PI_OWNED + id]: {
-    name, baseUrl: url.replace(/\/$/, ''), api, apiKey: piKey(key), models: models.map(model => ({ id: model })),
+    name, baseUrl: url.replace(/\/$/, ''), api, apiKey: piKey(key),
+    models: models.map(id => reasoning.has(id) ? { id, reasoning: true } : { id }),
   } };
   writeJson(file, data);
   return piView();

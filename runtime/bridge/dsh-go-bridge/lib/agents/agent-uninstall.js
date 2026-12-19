@@ -76,24 +76,32 @@ export function planManagedRemoval(id, spec, dataRoot, { root = pocketGuestRoot(
     return [];
   }
   if (id !== 'codex' && id !== 'acp:pi') return [];
-  const packages = join(prefix, 'lib/node_modules');
-  const bins = join(prefix, 'bin');
+  // Direct wraps process.execPath under opt/dsh-app/direct/bin, so npm
+  // can install there as well as in the standard guest prefix. Check both
+  // before selecting any files. A conflicting package invalidates the plan.
+  const prefixes = [prefix, join(root, 'opt/dsh-app/direct')];
   const removals = [];
-  for (const { name, version } of spec.packages) {
-    const path = join(packages, name);
-    if (!stat(path)) continue;
-    const alias = /^npm:(@openai\/codex)@([\d.]+-linux-(?:arm64|x64))$/.exec(version);
-    if (!officialPackage(path, alias?.[1] ?? name, alias?.[2] ?? version)) return [];
-    removals.push(path);
+  for (const base of prefixes) {
+    for (const { name, version } of spec.packages) {
+      const path = join(base, 'lib/node_modules', name);
+      if (!stat(path)) continue;
+      const alias = /^npm:(@openai\/codex)@([\d.]+-linux-(?:arm64|x64))$/.exec(version);
+      if (!officialPackage(path, alias?.[1] ?? name, alias?.[2] ?? version)) return [];
+      removals.push(path);
+    }
   }
-  if (removals.length === 0) return [];
+  if (!removals.length) return [];
   const shims = [];
   const names = id === 'codex' ? ['codex'] : ['pi', 'pi-acp'];
-  for (const name of names) {
-    const file = join(bins, name);
-    if (!stat(file)?.isSymbolicLink() || !realDirectory(bins)) continue;
-    const target = resolve(bins, readlinkSync(file));
-    if (removals.some(owned => target.startsWith(owned + '/'))) shims.push(file);
+  for (const base of prefixes) {
+    const bins = join(base, 'bin');
+    if (!realDirectory(bins)) continue;
+    for (const name of names) {
+      const file = join(bins, name);
+      if (!stat(file)?.isSymbolicLink()) continue;
+      const target = resolve(bins, readlinkSync(file));
+      if (removals.some(owned => target.startsWith(owned + '/'))) shims.push(file);
+    }
   }
   return [...shims, ...removals];
 }

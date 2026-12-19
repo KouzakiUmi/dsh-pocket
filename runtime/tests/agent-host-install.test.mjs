@@ -115,7 +115,7 @@ async function fixture(body, options = {}) {
       const diagnosticLog = createDiagnosticLog(dataRoot,{debug:line=>diagnostics.push(line),warn:line=>diagnostics.push(line)});
       const hub = new AgentHub({dataRoot,logger:diagnosticLog,load:async()=>({
         CLAUDE_SDK_VERSION:'0.3.346',claudeBackend:backend('claude'),codexBackend:backend('codex'),
-        ACP_PRESETS:[{key:'pi',label:'Pi'},{key:'agy',label:'Antigravity'}],createAcpBackend:spec=>backend('acp:'+spec.key),
+        ACP_PRESETS:[{key:'pi',label:'Pi',command:'pi-acp'},{key:'agy',label:'Antigravity'}],createAcpBackend:spec=>backend('acp:'+spec.key),
         useClaudeSdkModule(){},
       })});
       try {${body}} finally {await hub.dispose();await diagnosticLog.close();}
@@ -352,3 +352,20 @@ for (const bridge of [false, true]) {
     assert.deepEqual([r.installed, r.temp], [false, []]);
   });
 }
+
+for (const bridge of [false, true]) test(`Pi rechecks both commands on a cached hit and can repair a partial install (${bridge ? 'bridge' : 'host'})`, async () => {
+  const { before, missing, repaired, after } = await fixture(`
+    const pi = async opts => (await hub.list(opts)).find(row => row.id === 'acp:pi');
+    await hub.install('acp:pi');
+    const before = await pi();
+    fs.unlinkSync(command('pi'));
+    const missing = await pi({only: []});
+    const repaired = await hub.install('acp:pi');
+    console.log(JSON.stringify({before,missing,repaired,after:await pi()}));
+  `, { bridge });
+  assert.equal(before.installed, true);
+  assert.equal(missing.installed, false);
+  assert.equal(missing.install.version, '1.10.0');
+  assert.equal(repaired.ok, true);
+  assert.equal(after.installed, true);
+});

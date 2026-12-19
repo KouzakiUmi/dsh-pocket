@@ -148,7 +148,7 @@ class AgentsPage extends ConsumerWidget {
       final signIn = agentSignInSummary(l10n, backend);
       final install = !backend.installed && backend.installVersion != null && !agentDetectionTimedOut(backend);
       final login = offerAgentSignIn(backend);
-      final off = disabled.contains(backend.id);
+      final off = backend.installed && disabled.contains(backend.id);
       final canQuickUse = !off && !installing && backend.installed && choice != backend.id && tone == StatusTone.ok;
       final about = off
           ? l10n.agentMcpDisabled
@@ -171,7 +171,7 @@ class AgentsPage extends ConsumerWidget {
         leading: AgentMark(id: backend.id, label: backend.label),
         title: backend.label,
         subtitle: about,
-        badge: choice == backend.id && !off ? inUseBadge() : null,
+        badge: backend.installed && choice == backend.id && !off ? inUseBadge() : null,
         trailing: installing
             ? const AgentRowSpinner()
             : install

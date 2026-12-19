@@ -1,4 +1,6 @@
 {
+  "piConfigUnconfirmed": "Pi에서 모델이나 사고 수준을 확인하지 못했습니다. 새로고침한 후 확인하고 보내세요.",
+  "piThinkingOffOnly": "Pi에서 끄기만 지원합니다. 사용자 지정 모델이 사고를 지원하면 채널 고급 설정에서 선택하고 저장한 뒤 새 세션을 시작하세요.",
   "channelPiReasoning": "Pi 추론 모델",
   "channelPiReasoningHint": "추론을 지원하는 모델만 선택하세요. 저장 후 새 Pi 세션부터 적용됩니다.",
   "channelPiReasoningEmpty": "먼저 위에서 모델을 추가하세요.",

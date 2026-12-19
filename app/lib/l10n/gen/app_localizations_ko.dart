@@ -3718,6 +3718,15 @@ class L10nKo extends L10n {
   String get agentDetectionTimeout => '감지 시간이 초과되었습니다';
 
   @override
+  String get agentNotChecked => '확인되지 않음';
+
+  @override
+  String get agentRepairInstall => '설치 복구';
+
+  @override
+  String get agentRepairPiHint => '계정, 설정, 세션을 유지한 채 Pi와 ACP 어댑터를 다시 설치합니다.';
+
+  @override
   String get agentCheckAgain => '다시 확인';
 
   @override
@@ -21470,6 +21479,29 @@ class L10nKo extends L10n {
 
   @override
   String get searchKwPhoneUnlock => '제한 해제,잠금 해제,비밀번호,인증 코드,시스템 설정,자체 화면,위험,면책,unlock,lift limits';
+
+  @override
+  String get piConfigUnconfirmed => 'Pi에서 모델이나 사고 수준을 확인하지 못했습니다. 새로고침한 후 확인하고 보내세요.';
+
+  @override
+  String get piThinkingOffOnly => 'Pi에서 끄기만 지원합니다. 사용자 지정 모델이 사고를 지원하면 채널 고급 설정에서 선택하고 저장한 뒤 새 세션을 시작하세요.';
+
+  @override
+  String get channelPiReasoning => 'Pi 추론 모델';
+
+  @override
+  String get channelPiReasoningHint => '추론을 지원하는 모델만 선택하세요. 저장 후 새 Pi 세션부터 적용됩니다.';
+
+  @override
+  String get channelPiReasoningEmpty => '먼저 위에서 모델을 추가하세요.';
+
+  @override
+  String get channelPiReasoningSearch => '모델 필터';
+
+  @override
+  String channelPiReasoningCount(int selected, int total) {
+    return '$selected / $total';
+  }
 
   @override
   String get pluginConfigUnsaved => '저장 안 됨';

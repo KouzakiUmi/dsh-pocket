@@ -3718,6 +3718,15 @@ class L10nZh extends L10n {
   String get agentDetectionTimeout => '检测超时';
 
   @override
+  String get agentNotChecked => '尚未检测';
+
+  @override
+  String get agentRepairInstall => '修复安装';
+
+  @override
+  String get agentRepairPiHint => '重新安装 Pi 和 ACP 适配器，保留账号、设置与会话记录。';
+
+  @override
   String get agentCheckAgain => '重新检测';
 
   @override
@@ -21363,6 +21372,29 @@ class L10nZh extends L10n {
 
   @override
   String get searchKwPhoneUnlock => '解除限制,放开限制,密码,验证码,系统设置,自身,风险,免责';
+
+  @override
+  String get piConfigUnconfirmed => 'Pi 未确认所选模型或思考深度。请刷新并核对后再发送。';
+
+  @override
+  String get piThinkingOffOnly => 'Pi 仅提供关闭档位。如果自定义模型支持思考，请在渠道的高级配置中勾选该模型，保存后新建会话。';
+
+  @override
+  String get channelPiReasoning => 'Pi 思考模型';
+
+  @override
+  String get channelPiReasoningHint => '仅勾选支持思考的模型，保存后新建 Pi 会话生效。';
+
+  @override
+  String get channelPiReasoningEmpty => '请先在上方添加模型。';
+
+  @override
+  String get channelPiReasoningSearch => '筛选模型';
+
+  @override
+  String channelPiReasoningCount(int selected, int total) {
+    return '$selected / $total';
+  }
 
   @override
   String get pluginConfigUnsaved => '未保存';

@@ -29,6 +29,7 @@ import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/agent_backend_state.dart';
 import '../../../state/agent_settings_state.dart';
+import '../../../state/pi_channel_models.dart';
 import '../../common/app_sheet.dart';
 import '../../common/segmented_pill.dart';
 import '../../common/sheet_title_bar.dart';
@@ -49,9 +50,13 @@ String? agentShortModel(String? id) => id?.split('/').last.replaceFirst(RegExp(r
 /// What the model capsules say ([agentChatControlsProvider]): the model and
 /// the depth; 「默认模型」 where the agent picks it itself (a new chat that
 /// leaves it to the agent or knows none yet, an agent that names none).
-({String name, String? effort}) _modelLabel(L10n l10n, AgentChatView view) {
+({String name, String? effort}) _modelLabel(L10n l10n, WidgetRef ref) {
+  final view = ref.watch(agentChatControlsProvider).view;
   final caps = view.capabilities;
   final model = view.model;
+  if (view.backendId == 'acp:pi' && model != null && ref.watch(piChannelModelsProvider)?.allows(model) == false) {
+    return (name: l10n.sessionModelUnknown, effort: null);
+  }
   final name =
       caps.models.where((o) => o.id == model).firstOrNull?.label ??
       agentShortModel(model) ??
@@ -71,7 +76,7 @@ class AgentModelChip extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final (name: label, :effort) = _modelLabel(l10n, ref.watch(agentChatControlsProvider).view);
+    final (name: label, :effort) = _modelLabel(l10n, ref);
     final theme = Theme.of(context);
     final em = MediaQuery.textScalerOf(context).scale(13);
     void open() => unawaited(showAgentModelSheet(context));
@@ -238,6 +243,8 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
   Future<void> _pickModel(String id) async {
     if (!mounted || !_sameConversation || _busy) return;
     final view = ref.read(agentChatProvider);
+    if (view.backendId == 'acp:pi' && ref.read(piChannelModelsProvider)?.allows(id) == false) return;
+    _close?.cancel();
     Feel.tick();
     setState(() {
       _busy = true;
@@ -257,18 +264,30 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
 
   Future<void> _pickEffort(String? effort) async {
     if (!mounted || !_sameConversation || _busy) return;
-    final live = ref.read(agentChatProvider).started;
+    final view = ref.read(agentChatProvider);
+    final live = view.started;
+    final verify = live && view.backendId == 'acp:pi';
     setState(() {
+      _failure = null;
       _effort = (effort,);
       _busy = live;
     });
     _close?.cancel();
     final settle = AppMotion.reduced(context) ? Duration.zero : AppMotion.standard + const Duration(milliseconds: 120);
-    _close = Timer(settle, () {
+    void closeAfterPick() => _close = Timer(settle, () {
       if (mounted && _sameConversation && ModalRoute.of(context)?.isCurrent == true) Navigator.of(context).maybePop();
     });
+    if (!verify) closeAfterPick();
     try {
       await pickAgentEffort(ref, effort);
+      if (verify && mounted && _sameConversation) {
+        final now = ref.read(agentChatProvider);
+        if (now.error == null && now.effort == effort) {
+          closeAfterPick();
+        } else {
+          _failure = now.error ?? context.l10n.piConfigUnconfirmed;
+        }
+      }
     } finally {
       if (mounted && _sameConversation && _effort == (effort,)) {
         setState(() {
@@ -297,13 +316,18 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
       ),
     );
     // An agent that picks its model itself still shows which one it runs.
-    final models = caps.models.isNotEmpty
-        ? caps.models
-        : [if (view.model case final id?) AgentOption(id: id, label: agentShortModel(id) ?? id)];
+    final channelModels = view.backendId == 'acp:pi' ? ref.watch(piChannelModelsProvider) : null;
+    final models =
+        channelModels?.filter(caps.models) ??
+        (caps.models.isNotEmpty
+            ? caps.models
+            : [if (view.model case final id?) AgentOption(id: id, label: agentShortModel(id) ?? id)]);
     final model = view.model;
+    final unavailable = model != null && channelModels?.allows(model) == false;
     final saved = view.saved != null;
     final locked = _busy || view.opening || saved || (view.started && !view.connected);
     final efforts = caps.efforts;
+    final livePi = view.started && view.backendId == 'acp:pi';
     final effort = _effort == null ? view.effort : _effort!.$1;
     const inset = SheetTitleBar.inset;
 
@@ -333,6 +357,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
             child: Text(saved ? l10n.sessionModelWake : l10n.sessionModelRefresh),
           ),
         if (_busy) const LinearProgressIndicator(),
+        if (unavailable) Text(l10n.piConfigUnconfirmed),
         if (_failure case final failure?)
           Padding(
             padding: const EdgeInsets.all(12),
@@ -349,6 +374,11 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
           ),
         if (!saved && models.isNotEmpty) ...[
           SheetSectionLabel(agent),
+          if (livePi && !unavailable)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: inset, vertical: 4),
+              child: Text(model ?? l10n.sessionModelUnknown, key: const ValueKey('pi-current-model')),
+            ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: inset),
             child: SessionModelPicker(
@@ -368,17 +398,23 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
           SheetSectionLabel(l10n.viewModelEffort),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: inset),
-            child: SegmentedPill<String?>(
-              height: 40,
-              segments: [
-                PillSegment(null, l10n.commonDefault),
-                for (final e in efforts) PillSegment(e.id, effortLabel(e.id, e.label)),
-              ],
-              selected: efforts.any((e) => e.id == effort) ? effort : null,
-              onChanged: (next) {
-                if (!locked) unawaited(_pickEffort(next));
-              },
-            ),
+            child: livePi && efforts.length == 1
+                ? Text(
+                    efforts.single.id == 'off'
+                        ? l10n.piThinkingOffOnly
+                        : effortLabel(efforts.single.id, efforts.single.label),
+                  )
+                : SegmentedPill<String?>(
+                    height: 40,
+                    segments: [
+                      if (!livePi) PillSegment(null, l10n.commonDefault),
+                      for (final e in efforts) PillSegment(e.id, effortLabel(e.id, e.label)),
+                    ],
+                    selected: efforts.any((e) => e.id == effort) ? effort : null,
+                    onChanged: (next) {
+                      if (!locked) unawaited(_pickEffort(next));
+                    },
+                  ),
           ),
         ],
         const SizedBox(height: 12),
@@ -409,7 +445,7 @@ class AgentComposerModelPill extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final (:name, :effort) = _modelLabel(l10n, ref.watch(agentChatControlsProvider).view);
+    final (:name, :effort) = _modelLabel(l10n, ref);
     return ComposerFootPill(
       label: effort == null ? name : '$name $effort',
       semanticsLabel: [

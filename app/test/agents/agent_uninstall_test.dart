@@ -16,6 +16,46 @@ import '../chat/support/harness.dart';
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  testWidgets('removing the selected Pi clears the active choice and offers reinstall', (tester) async {
+    usePhoneView(tester);
+    final host = _Host();
+    final client = DshClient.withCarrier(host);
+    addTearDown(client.close);
+    await tester.pumpWidget(testApp(
+      const AgentSettingsPage(backendId: 'acp:pi'),
+      overrides: [
+        activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(HostConnection(client: client, isLocal: true))),
+        agentBackendsProvider.overrideWith((ref) async {
+          ref.watch(agentBackendsRefreshProvider);
+          return AgentBackendsSnapshot.fromJson({
+            'backends': [
+              {'id': 'acp:pi', 'label': 'Pi', 'kind': 'acp', 'installed': !host.removed, 'canUninstall': !host.removed},
+            ],
+          });
+        }),
+        agentApiKeysProvider.overrideWith((ref, id) async => null),
+        modelChannelsProvider.overrideWith((ref) async => null),
+      ],
+    ));
+    await pumpFrames(tester);
+    final container = ProviderScope.containerOf(tester.element(find.byType(AgentSettingsPage)));
+    await container.read(agentBackendChoiceProvider.notifier).select('acp:pi');
+    await pumpFrames(tester);
+    expect(container.read(agentBackendChoiceProvider), 'acp:pi');
+    expect(find.byKey(const ValueKey('agent-settings-enabled')), findsOneWidget);
+    expect(find.byKey(const ValueKey('agent-settings-repair')), findsOneWidget);
+    expect(find.byKey(const ValueKey('agent-settings-detect')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('agent-settings-uninstall')));
+    await pumpFrames(tester);
+    await tester.tap(find.widgetWithText(FilledButton, '卸载 Agent'));
+    await pumpFrames(tester);
+    expect(host.removed, isTrue);
+    expect(container.read(agentBackendChoiceProvider), isNull);
+    expect(find.text('安装'), findsOneWidget);
+    expect(find.byKey(const ValueKey('agent-settings-enabled')), findsNothing);
+    expect(find.byKey(const ValueKey('agent-settings-repair')), findsNothing);
+  });
+
   testWidgets('a partially installed agent can be uninstalled only after confirmation', (tester) async {
     usePhoneView(tester);
     final host = _Host();

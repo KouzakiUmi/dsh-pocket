@@ -300,6 +300,12 @@ function fieldsOf(module, raw) {
   if (!name) throw bad('a channel needs a name');
   const models = raw.models ?? [];
   if (!Array.isArray(models) || models.length > 1000 || !models.every(model => text(model, 256))) throw bad('models is a list of model ids');
+  const modelIds = new Set(models.map(model => model.trim()));
+  const thinking = raw.piReasoningModels;
+  if (thinking !== undefined && (!Array.isArray(thinking) || thinking.length > 1000 ||
+      !thinking.every(id => typeof id === 'string' && modelIds.has(id)))) {
+    throw bad('piReasoningModels must contain only model ids from this channel');
+  }
   const piProvider = raw.piProvider ?? undefined;
   if (piProvider !== undefined && !/^[a-z0-9][a-z0-9.-]{0,63}$/.test(piProvider)) throw bad('piProvider is a pi provider id');
   const transport = transportOf(raw.transport);
@@ -315,7 +321,8 @@ function fieldsOf(module, raw) {
     fields: {
       name,
       endpoints: endpointsOf(module, raw.endpoints, { allowEmpty: isGateway, allowLanHttp: isGateway }),
-      models: [...new Set(models.map(model => model.trim()))],
+      models: [...modelIds],
+      ...(thinking?.length ? { piReasoningModels: [...new Set(thinking)] } : {}),
       ...(piProvider === undefined ? {} : { piProvider }),
       ...(note === undefined ? {} : { note }),
       ...(modelSlots === undefined ? {} : { modelSlots }),
@@ -468,14 +475,47 @@ export class ModelChannels {
     return channel;
   }
 
+  // ACP can keep the model catalog from process startup after a channel
+  // edit. Match the provider and the entire id, including any embedded slash.
+  piModelFilter() {
+    const { channels } = this.#readStore();
+    const endpoints = readPiJson(piFile('models.json')).providers ?? {};
+    const owned = new Map();
+    let auth;
+    for (const channel of channels) {
+      const provider = 'dsh-go-' + nativeId(channel, 'acp:pi');
+      const models = channel.models.length ? channel.models : [channel.modelSlots?.default].filter(Boolean);
+      if (Object.hasOwn(endpoints, provider)) {
+        owned.set(provider, new Set(models));
+      } else if (channel.piProvider && models.length) {
+        auth ??= readPiJson(piFile('auth.json'));
+        if (piSignedIn(channel, this.#key(channel), auth)) owned.set(channel.piProvider, new Set(models));
+      }
+    }
+    return id => {
+      const slash = id.indexOf('/');
+      const provider = slash < 0 ? id : id.slice(0, slash);
+      const selected = owned.get(provider);
+      if (selected) return selected.has(id.slice(slash + 1));
+      if (!provider.startsWith('dsh-go-')) return true;
+      // Legacy endpoint created before the channel store adopted it.
+      return endpoints[provider]?.models?.some(model => model.id === id.slice(slash + 1)) === true;
+    };
+  }
+
   #view(channel, natives, offers, targetIds) {
     const key = this.#key(channel);
     const transport = channel.transport ?? 'direct';
+    const piId = nativeId(channel, 'acp:pi');
+    const piEndpoint = natives.rows['acp:pi']?.keys.some(row => row.id === piId);
+    const piModelProvider = piEndpoint ? 'dsh-go-' + piId : piSignedIn(channel, key, natives.auth) ? channel.piProvider : null;
     return {
       id: channel.id,
+      ...(piModelProvider && piModelProvider !== 'dsh-go-' + channel.id ? { piModelProvider } : {}),
       name: channel.name,
       endpoints: channel.endpoints,
       models: channel.models,
+      ...(channel.piReasoningModels?.length ? { piReasoningModels: channel.piReasoningModels } : {}),
       keyTail: (key ?? '').slice(-4),
       ...(channel.piProvider === undefined ? {} : { piProvider: channel.piProvider }),
       ...(channel.dsh === undefined ? {} : { dsh: channel.dsh }),
@@ -756,6 +796,7 @@ export class ModelChannels {
           url,
           api: PI_APIS[protocol],
           models: modelsList,
+          piReasoningModels: channel.piReasoningModels,
         });
       } else {
         const hadOAuth = piHasOAuth(natives.auth, channel.piProvider);
@@ -833,6 +874,11 @@ export class ModelChannels {
     }
     const before = this.#find(channels, raw.channelId);
     const natives = this.#natives(store.bindings);
+    // Older clients do not send the field. An explicit [] clears it.
+    if (raw.piReasoningModels === undefined && before.piReasoningModels?.length) {
+      const keep = before.piReasoningModels.filter(id => fields.models.includes(id));
+      if (keep.length) fields.piReasoningModels = keep;
+    }
     const oldKey = this.#key(before);
     const allTargets = [...new Set([...targetIds, ...Object.keys(store.bindings)])];
     const used = usesOf(before, oldKey, natives, allTargets);

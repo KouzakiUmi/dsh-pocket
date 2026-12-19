@@ -15,6 +15,7 @@ import 'package:dsh_app/state/adaptive_layout_state.dart';
 import 'package:dsh_app/state/agent_backend_state.dart';
 import 'package:dsh_app/state/agent_known_state.dart';
 import 'package:dsh_app/state/agent_live_state.dart';
+import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hive_state.dart';
 import 'package:dsh_app/state/model_channels_state.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
@@ -251,6 +252,7 @@ class FakeDsh extends DshPresenceController {
 const sampleDsh = DshPresence(installed: true, version: '0.3.0-rc.1');
 
 List<Override> desktopOverrides({
+  HostConnection? connection,
   String? session = 's1',
   ThisComputer? computer,
   FakeComputer? fake,
@@ -264,7 +266,7 @@ List<Override> desktopOverrides({
   DshPresence? dsh = sampleDsh,
 }) => [
   ...homeOverrides(
-    session: session,
+    connection: connection,    session: session,
     prefs: LayoutPrefs(loaded: true, panelOpen: panelOpen),
   ),
   thisComputerProvider.overrideWith(

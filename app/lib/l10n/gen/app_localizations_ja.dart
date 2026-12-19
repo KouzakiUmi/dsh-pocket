@@ -3718,6 +3718,15 @@ class L10nJa extends L10n {
   String get agentDetectionTimeout => '検出がタイムアウトしました';
 
   @override
+  String get agentNotChecked => '未確認';
+
+  @override
+  String get agentRepairInstall => 'インストールを修復';
+
+  @override
+  String get agentRepairPiHint => 'アカウント、設定、セッションを残し、Pi と ACP アダプターを再インストールします。';
+
+  @override
   String get agentCheckAgain => '再確認';
 
   @override
@@ -21432,6 +21441,29 @@ class L10nJa extends L10n {
 
   @override
   String get searchKwPhoneUnlock => '制限解除,制限を解除,パスワード,認証コード,システム設定,DSH Pocket 自身,リスク,免責';
+
+  @override
+  String get piConfigUnconfirmed => 'Pi でモデルまたは思考レベルを確認できませんでした。更新し、確認してから送信してください。';
+
+  @override
+  String get piThinkingOffOnly => 'Pi ではオフのみ選択できます。思考に対応したカスタムモデルはチャンネルの詳細設定で選択し、保存後に新しいセッションを開始してください。';
+
+  @override
+  String get channelPiReasoning => 'Pi 思考モデル';
+
+  @override
+  String get channelPiReasoningHint => '思考対応モデルのみ選択してください。保存後の新規 Pi セッションに適用されます。';
+
+  @override
+  String get channelPiReasoningEmpty => '先に上でモデルを追加してください。';
+
+  @override
+  String get channelPiReasoningSearch => 'モデルを絞り込む';
+
+  @override
+  String channelPiReasoningCount(int selected, int total) {
+    return '$selected / $total';
+  }
 
   @override
   String get pluginConfigUnsaved => '未保存';

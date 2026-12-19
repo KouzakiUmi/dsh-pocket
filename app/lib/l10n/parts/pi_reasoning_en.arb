@@ -1,4 +1,6 @@
 {
+  "piConfigUnconfirmed": "Pi did not confirm the model or thinking level. Refresh and check before sending.",
+  "piThinkingOffOnly": "Pi offers only Off. If your custom model supports thinking, select it in the channel’s advanced settings, save and start a new session.",
   "channelPiReasoning": "Pi thinking models",
   "channelPiReasoningHint": "Check only models that support thinking. Applies to new Pi sessions after saving.",
   "channelPiReasoningEmpty": "Add models above first.",

@@ -38,6 +38,7 @@ void main() {
     WidgetTester tester, {
     required List<AgentOption> modelOptions,
     String? initialModel,
+    ModelChannels? piChannels,
     String initialMode = 'plan',
     String initialEffort = 'high',
     String hostId = 'pc-defaults',
@@ -50,7 +51,10 @@ void main() {
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     }
     final host = HostRef.ssh(hostId);
-    final defaultsKey = 'agent_defaults.ssh.$hostId.claude';
+    final selected = piChannels == null
+        ? backend
+        : const AgentBackendInfo(id: 'acp:pi', label: 'Pi', acp: true, installed: true);
+    final defaultsKey = 'agent_defaults.ssh.$hostId.${selected.id}';
     SharedPreferences.setMockInitialValues({
       defaultsKey: jsonEncode({
         'model': ?initialModel,
@@ -76,13 +80,15 @@ void main() {
         overrides: [
           activeHostProvider.overrideWith(() => _FixedHost(host)),
           activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(fakeConnection)),
-          agentBackendsProvider.overrideWith((ref) async => const AgentBackendsSnapshot(backends: [backend], live: [])),
-          modelChannelsProvider.overrideWith((ref) async => null),
+          agentBackendsProvider.overrideWith(
+            (ref) async => AgentBackendsSnapshot(backends: [selected], live: const []),
+          ),
+          modelChannelsProvider.overrideWith((ref) async => piChannels),
           agentApiKeysProvider.overrideWith((ref, id) async => null),
           agentInventoryProvider.overrideWith((ref, id) async => null),
-          agentBackendChoiceProvider.overrideWith(() => _FixedChoice('claude')),
+          agentBackendChoiceProvider.overrideWith(() => _FixedChoice(selected.id)),
         ],
-        const AgentSettingsPage(backendId: 'claude'),
+        AgentSettingsPage(backendId: selected.id),
       ),
     );
     await pumpFrames(tester);
@@ -110,6 +116,28 @@ void main() {
     addTearDown(() => bus.setMockMethodCallHandler(SystemChannels.platform_views, null));
     return () => channel;
   }
+
+  testWidgets('Pi settings drop an unchecked saved default from the cached catalog', (tester) async {
+    await openSettings(
+      tester,
+      modelOptions: const [
+        AgentOption(id: 'dsh-go-alpha/old', label: 'Unchecked'),
+        AgentOption(id: 'dsh-go-alpha/keep', label: 'Allowed'),
+      ],
+      initialModel: 'dsh-go-alpha/old',
+      piChannels: const ModelChannels(
+        channels: [
+          ModelChannel(id: 'alpha', name: 'Alpha', models: ['keep'], uses: {'acp:pi'}),
+        ],
+      ),
+    );
+    await tester.scrollUntilVisible(find.text('模型'), 200);
+    expect(find.text('Unchecked'), findsNothing);
+    await tester.tap(find.text('模型'));
+    await pumpFrames(tester);
+    expect(find.text('Allowed'), findsOneWidget);
+    expect(find.text('Unchecked'), findsNothing);
+  });
 
   testWidgets('long default model list uses native SessionModelPicker, keeps clear and leaves mode/effort intact', (
     tester,

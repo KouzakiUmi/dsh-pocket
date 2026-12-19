@@ -3835,6 +3835,15 @@ class L10nEn extends L10n {
   String get agentDetectionTimeout => 'Detection timed out';
 
   @override
+  String get agentNotChecked => 'Not checked';
+
+  @override
+  String get agentRepairInstall => 'Repair installation';
+
+  @override
+  String get agentRepairPiHint => 'Reinstall Pi and its ACP adapter while keeping accounts, settings and sessions.';
+
+  @override
   String get agentCheckAgain => 'Check again';
 
   @override
@@ -22376,6 +22385,31 @@ class L10nEn extends L10n {
 
   @override
   String get searchKwPhoneUnlock => 'lift limits,unlock,passwords,codes,system settings,itself,risk,disclaimer';
+
+  @override
+  String get piConfigUnconfirmed => 'Pi did not confirm the model or thinking level. Refresh and check before sending.';
+
+  @override
+  String get piThinkingOffOnly =>
+      'Pi offers only Off. If your custom model supports thinking, select it in the channel’s advanced settings, save and start a new session.';
+
+  @override
+  String get channelPiReasoning => 'Pi thinking models';
+
+  @override
+  String get channelPiReasoningHint =>
+      'Check only models that support thinking. Applies to new Pi sessions after saving.';
+
+  @override
+  String get channelPiReasoningEmpty => 'Add models above first.';
+
+  @override
+  String get channelPiReasoningSearch => 'Filter models';
+
+  @override
+  String channelPiReasoningCount(int selected, int total) {
+    return '$selected / $total';
+  }
 
   @override
   String get pluginConfigUnsaved => 'Unsaved';

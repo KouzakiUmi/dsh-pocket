@@ -5,18 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   const channels = ModelChannels(
     channels: [
-      ModelChannel(
-        id: 'alpha',
-        name: 'Alpha',
-        models: ['gpt-4o', 'org/model-v1'],
-        uses: {'acp:pi'},
-      ),
-      ModelChannel(
-        id: 'beta',
-        name: 'Beta',
-        models: ['gpt-4o', 'beta-only'],
-        uses: {'codex'},
-      ),
+      ModelChannel(id: 'alpha', name: 'Alpha', models: ['gpt-4o', 'org/model-v1'], uses: {'acp:pi'}),
+      ModelChannel(id: 'beta', name: 'Beta', models: ['gpt-4o', 'beta-only'], uses: {'codex'}),
       ModelChannel(
         id: 'slot-only',
         name: 'Slot Only',
@@ -62,15 +52,29 @@ void main() {
       AgentOption(id: 'openai/gpt-4o', label: 'OpenAI Direct'),
     ];
 
-    expect(
-      scope.filter(options).map((o) => o.id).toList(),
-      [
-        'dsh-go-alpha/gpt-4o',
-        'dsh-go-alpha/org/model-v1',
-        'dsh-go-slot-only/deepseek/r1',
-        'openai/gpt-4o',
-      ],
+    expect(scope.filter(options).map((o) => o.id).toList(), [
+      'dsh-go-alpha/gpt-4o',
+      'dsh-go-alpha/org/model-v1',
+      'dsh-go-slot-only/deepseek/r1',
+      'openai/gpt-4o',
+    ]);
+  });
+
+  test('uses the provider id reported by the host for legacy and direct channels', () {
+    final scope = PiChannelModels(
+      const ModelChannels(
+        channels: [
+          ModelChannel(id: 'legacy', name: 'Legacy', piModelProvider: 'dsh-go-ds', models: ['a'], uses: {'acp:pi'}),
+          ModelChannel(id: 'direct', name: 'Direct', piModelProvider: 'openai', models: ['b'], uses: {'acp:pi'}),
+        ],
+      ),
     );
+    expect(scope.allows('dsh-go-legacy/a'), isFalse);
+    expect(scope.allows('dsh-go-ds/a'), isTrue);
+    expect(scope.allows('dsh-go-ds/b'), isFalse);
+    expect(scope.allows('openai/a'), isFalse);
+    expect(scope.allows('openai/b'), isTrue);
+    expect(scope.allows('other/a'), isTrue);
   });
 
   test('empty channels block all dsh-go models while preserving external Pi logins', () {

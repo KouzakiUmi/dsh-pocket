@@ -69,6 +69,8 @@ void main() {
     await tester.pumpWidget(_host(draft));
     await pumpFrames(tester);
 
+    await tester.ensureVisible(find.byKey(const ValueKey('channel-pi-reasoning')));
+    await tester.pump();
     expect(find.byKey(const ValueKey('channel-pi-reasoning')), findsOneWidget);
     expect(find.byKey(const ValueKey('channel-pi-reasoning-search')), findsNothing);
 
@@ -117,6 +119,8 @@ void main() {
     expect(target, findsOneWidget);
     expect(tester.widget<CheckboxListTile>(target).value, isTrue);
 
+    await tester.ensureVisible(target);
+    await tester.pump();
     await tester.tap(target);
     await pumpFrames(tester, 2);
     expect(tester.widget<CheckboxListTile>(target).value, isFalse);

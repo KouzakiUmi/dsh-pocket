@@ -204,7 +204,7 @@ test('keys saved through the older ops become channels, one per service and key,
   const listed = (await f.run({ op: 'channels' })).result.channels;
   assert.deepEqual(listed, [
     { id: 'kimi', name: 'Kimi', endpoints: { anthropic: 'https://api.moonshot.cn/anthropic' }, models: ['kimi-k2'], keyTail: 'oooo', dsh: 'kimi', fits: ['claude', 'acp:pi'], uses: [] },
-    { id: 'deepseek', name: 'DeepSeek', endpoints: { anthropic: 'https://api.deepseek.com/anthropic', openai: 'https://api.deepseek.com' },
+    { id: 'deepseek', piModelProvider: 'dsh-go-ds', name: 'DeepSeek', endpoints: { anthropic: 'https://api.deepseek.com/anthropic', openai: 'https://api.deepseek.com' },
       models: ['deepseek-chat', 'deepseek-reasoner'], keyTail: 'wxyz', fits: ['claude', 'acp:pi'], uses: ['claude', 'acp:pi'] },
     { id: 'gemini', name: 'Gemini', endpoints: { gemini: '' }, models: [], keyTail: 'oooo', fits: ['acp:agy'], uses: [] },
   ]);
@@ -330,10 +330,16 @@ test('hub capabilities drop unchecked Pi directory models and setModel refuses t
   ]);
 
   // setModel refuses the stale directory entries.
-  await assert.rejects(() => f.hub.setModel(key, 'dsh-go-relay/m3'));
-  await assert.rejects(() => f.hub.setModel(key, 'dsh-go-beta/mx'));
+  assert.equal((await f.hub.setModel(key, 'dsh-go-relay/m3')).kind, 'refused');
+  assert.equal((await f.hub.setModel(key, 'dsh-go-beta/mx')).kind, 'refused');
+  // The active model can become unavailable while the ACP process is live.
+  await f.run({ op: 'channel-save', channelId: 'relay', name: 'Relay',
+    endpoints: { responses: 'https://relay.example.com/v1' }, models: ['m2', 'org/model-v1'] });
+  const receipt = await f.hub.submit(key, { text: 'check', clientMessageId: 'disabled' });
+  assert.equal(receipt.accepted, false);
+  assert.match(receipt.reason, /enabled Pi channel model/);
   // Checked and external models are still selectable.
-  await f.hub.setModel(key, 'dsh-go-relay/m1');
+  assert.equal((await f.hub.setModel(key, 'dsh-go-relay/m2')).model, 'dsh-go-relay/m2');
   await f.hub.setModel(key, 'dsh-go-relay/org/model-v1');
   await f.hub.setModel(key, 'openai/gpt-external');
 });

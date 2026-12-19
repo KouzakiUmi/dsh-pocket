@@ -1236,3 +1236,34 @@ test('Upstream SSE error and non-2xx responses strictly redact candidate.token b
     await leakyUpstream.close();
   }
 });
+
+test('Pi exact catalog picks survive shared channel slots in both inference and token counting', async t => {
+  const seen = [];
+  const upstream = await startMockServer(async (req, res) => {
+    const body = await readJson(req);
+    seen.push([body.model, body.thinking?.budget_tokens]);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ input_tokens: 1 }));
+  });
+  t.after(() => upstream.close());
+  const gw = createChannelGateway({
+    resolveRoute: () => ({
+      backendId: 'acp:pi', nativeProtocol: 'multi', token: 'test-key',
+      channel: {
+        id: 'test', endpoints: { anthropic: upstream.url },
+        models: ['vendor/sonnet-2', 'other'], modelSlots: { sonnet: 'other', default: 'other' },
+      },
+    }),
+  });
+  t.after(() => gw.close());
+  await gw.ensureStarted();
+  const ep = gw.endpointFor('acp:pi');
+  for (const path of ['messages', 'messages/count_tokens']) {
+    const response = await fetch(`${ep.v1Url}/${path}`, {
+      method: 'POST', headers: { 'x-api-key': ep.token, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'vendor/sonnet-2', messages: [], thinking: { type: 'enabled', budget_tokens: 4096 } }),
+    });
+    assert.equal(response.status, 200, await response.text());
+  }
+  assert.deepEqual(seen, [['vendor/sonnet-2', 4096], ['vendor/sonnet-2', 4096]]);
+});

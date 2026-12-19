@@ -89,7 +89,7 @@ class LiveChatItemsTest {
         assertEquals("history 0", (live[0] as AssistantChatItem).text)
         assertEquals("history 4", (live[live.durableLength - 1] as AssistantChatItem).text)
         val firstDraft = live[live.durableLength] as AssistantChatItem
-        assertEquals("draft", firstDraft.text)
+        assertEquals("one", firstDraft.text)
         assertTrue(firstDraft.streaming)
         assertEquals("m1.6", firstDraft.key)
         assertSame(firstDraft, live[live.size - 1])

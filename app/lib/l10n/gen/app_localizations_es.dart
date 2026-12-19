@@ -3887,6 +3887,15 @@ class L10nEs extends L10n {
   String get agentDetectionTimeout => 'La detección superó el tiempo de espera';
 
   @override
+  String get agentNotChecked => 'Sin comprobar';
+
+  @override
+  String get agentRepairInstall => 'Reparar instalación';
+
+  @override
+  String get agentRepairPiHint => 'Reinstala Pi y su adaptador ACP sin perder cuentas, ajustes ni sesiones.';
+
+  @override
   String get agentCheckAgain => 'Comprobar de nuevo';
 
   @override
@@ -22672,6 +22681,32 @@ class L10nEs extends L10n {
   @override
   String get searchKwPhoneUnlock =>
       'quitar límites,desbloquear,contraseñas,códigos,ajustes del sistema,propio,riesgo,descargo';
+
+  @override
+  String get piConfigUnconfirmed =>
+      'Pi no confirmó el modelo o el nivel de razonamiento. Actualiza y comprueba antes de enviar.';
+
+  @override
+  String get piThinkingOffOnly =>
+      'Pi solo ofrece Desactivado. Si el modelo admite razonamiento, selecciónalo en los ajustes avanzados del canal, guarda e inicia una sesión.';
+
+  @override
+  String get channelPiReasoning => 'Modelos de razonamiento de Pi';
+
+  @override
+  String get channelPiReasoningHint =>
+      'Marca solo modelos compatibles con razonamiento. Se aplica a nuevas sesiones de Pi tras guardar.';
+
+  @override
+  String get channelPiReasoningEmpty => 'Añade modelos arriba primero.';
+
+  @override
+  String get channelPiReasoningSearch => 'Filtrar modelos';
+
+  @override
+  String channelPiReasoningCount(int selected, int total) {
+    return '$selected / $total';
+  }
 
   @override
   String get pluginConfigUnsaved => 'Sin guardar';

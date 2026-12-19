@@ -1,4 +1,6 @@
 {
+  "piConfigUnconfirmed": "Pi でモデルまたは思考レベルを確認できませんでした。更新し、確認してから送信してください。",
+  "piThinkingOffOnly": "Pi ではオフのみ選択できます。思考に対応したカスタムモデルはチャンネルの詳細設定で選択し、保存後に新しいセッションを開始してください。",
   "channelPiReasoning": "Pi 思考モデル",
   "channelPiReasoningHint": "思考対応モデルのみ選択してください。保存後の新規 Pi セッションに適用されます。",
   "channelPiReasoningEmpty": "先に上でモデルを追加してください。",

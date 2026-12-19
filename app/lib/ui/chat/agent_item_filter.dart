@@ -24,13 +24,6 @@ int _lowerBound(List<int> sorted, int target) {
   return low;
 }
 
-bool _tailMatches(List<int> previous, int start, List<int> tail) {
-  for (var i = 0; i < tail.length; i++) {
-    if (previous[start + i] != tail[i]) return false;
-  }
-  return true;
-}
-
 final class _FilteredAgentItems extends ListBase<ChatItem> {
   _FilteredAgentItems(this.source, this.indices);
 
@@ -58,130 +51,65 @@ int? agentUnchangedPrefix(List<ChatItem> previous, List<ChatItem> items) {
   if (previous is AgentItemsView && items is AgentItemsView) {
     return items.firstChangedIndex(previous);
   }
-  if (previous is _FilteredAgentItems && items is _FilteredAgentItems) {
-    final sourceChanged = items.source.firstChangedIndex(previous.source);
-    if (sourceChanged == null) return null;
-    if (identical(previous.indices, items.indices)) return _lowerBound(items.indices, sourceChanged);
-    final limit = previous.indices.length < items.indices.length ? previous.indices.length : items.indices.length;
-    var count = 0;
-    while (count < limit &&
-        previous.indices[count] == items.indices[count] &&
-        items.indices[count] < sourceChanged) {
-      count++;
-    }
-    return count;
+  if (previous is _FilteredAgentItems && items is _FilteredAgentItems && identical(previous.indices, items.indices)) {
+    final changed = items.source.firstChangedIndex(previous.source);
+    if (changed != null) return _lowerBound(items.indices, changed);
   }
-  if (previous is _FilteredAgentItems && items is AgentItemsView) {
-    final sourceChanged = items.firstChangedIndex(previous.source);
-    if (sourceChanged == null) return null;
-    final limit = previous.indices.length < items.length ? previous.indices.length : items.length;
-    var count = 0;
-    while (count < limit && previous.indices[count] == count && count < sourceChanged) {
-      count++;
-    }
-    return count;
-  }
-  if (previous is AgentItemsView && items is _FilteredAgentItems) {
-    final sourceChanged = items.source.firstChangedIndex(previous);
-    if (sourceChanged == null) return null;
-    final limit = previous.length < items.indices.length ? previous.length : items.indices.length;
-    var count = 0;
-    while (count < limit && items.indices[count] == count && count < sourceChanged) {
-      count++;
-    }
-    return count;
-  }
+  // If rows appeared or disappeared, let the caller compare visible identities.
   return null;
 }
 
-/// Incrementally hides empty external-agent assistant rows, mirroring DSH.
-///
-/// For [AgentItemsView] snapshots that share a base list, only slots from
-/// [AgentItemsView.firstChangedIndex] onward are checked. Unchanged snapshots
-/// perform zero visibility checks. When nothing is hidden, the original
-/// [items] instance is returned.
+/// Keeps the mapping from visible rows to immutable agent snapshot slots.
+/// Ordinary lists have no proof of shared history and are filtered afresh.
 class AgentItemFilter {
   AgentItemsView? _source;
-  List<int>? _indices;
   List<ChatItem>? _output;
   bool? _fluid;
-  int _debugChecks = 0;
 
-  /// Number of visibility checks performed by the most recent [project] call.
   @visibleForTesting
-  int get debugChecks => _debugChecks;
+  int debugChecks = 0;
 
-  /// Projects [items] with empty assistant rows removed (unless [fluid] keeps
-  /// an unstarted streaming reply in place).
   List<ChatItem> project(List<ChatItem> items, {required bool fluid}) {
-    _debugChecks = 0;
+    debugChecks = 0;
     if (items is! AgentItemsView) {
       _source = null;
-      _indices = null;
       _output = null;
-      _fluid = null;
-      return _projectPlain(items, fluid: fluid);
-    }
-
-    final prevSource = _source;
-    final prevIndices = _indices;
-    final prevOutput = _output;
-    if (identical(prevSource, items) && _fluid == fluid && prevOutput != null) {
-      return prevOutput;
-    }
-
-    if (prevSource != null && prevIndices != null && prevOutput != null && _fluid == fluid) {
-      final changed = items.firstChangedIndex(prevSource);
-      if (changed != null) {
-        if (changed == items.length) {
-          _source = items;
-          final output = prevIndices.length == items.length ? items : _FilteredAgentItems(items, prevIndices);
-          _output = output;
-          return output;
+      List<ChatItem>? filtered;
+      for (var i = 0; i < items.length; i++) {
+        final item = items[i];
+        debugChecks++;
+        if (_isHidden(item, fluid: fluid)) {
+          filtered ??= items.take(i).toList();
+        } else {
+          filtered?.add(item);
         }
-        final keptCount = _lowerBound(prevIndices, changed);
-        final tailIndices = <int>[];
-        for (var i = changed; i < items.length; i++) {
-          _debugChecks++;
-          if (!_isHidden(items[i], fluid: fluid)) tailIndices.add(i);
-        }
-        final sameIndices =
-            keptCount + tailIndices.length == prevIndices.length && _tailMatches(prevIndices, keptCount, tailIndices);
-        final nextIndices = sameIndices
-            ? prevIndices
-            : <int>[...prevIndices.sublist(0, keptCount), ...tailIndices];
-        _source = items;
-        _indices = nextIndices;
-        final output = nextIndices.length == items.length ? items : _FilteredAgentItems(items, nextIndices);
-        _output = output;
-        return output;
       }
+      return filtered ?? items;
     }
 
-    final indices = <int>[];
-    for (var i = 0; i < items.length; i++) {
-      _debugChecks++;
-      if (!_isHidden(items[i], fluid: fluid)) indices.add(i);
+    final old = _source;
+    final previous = _output;
+    final changed = old != null && fluid == _fluid ? items.firstChangedIndex(old) : null;
+    if (changed == items.length && previous != null) return previous;
+
+    // No index array for unfiltered histories. Allocate one only on the first
+    // hidden row, or when a changed slot actually changes visibility.
+    final indices = changed != null && previous is _FilteredAgentItems ? previous.indices : null;
+    var visible = indices == null ? changed ?? 0 : _lowerBound(indices, changed!);
+    List<int>? next;
+    for (var i = changed ?? 0; i < items.length; i++) {
+      debugChecks++;
+      final show = !_isHidden(items[i], fluid: fluid);
+      final wasShown = indices == null || (visible < indices.length && indices[visible] == i);
+      if (next == null && show != wasShown) {
+        next = indices == null ? List<int>.generate(i, (j) => j) : indices.sublist(0, visible);
+      }
+      if (show) next?.add(i);
+      if (wasShown) visible++;
     }
     _source = items;
-    _indices = indices;
     _fluid = fluid;
-    final output = indices.length == items.length ? items : _FilteredAgentItems(items, indices);
-    _output = output;
-    return output;
-  }
-
-  List<ChatItem> _projectPlain(List<ChatItem> items, {required bool fluid}) {
-    List<ChatItem>? filtered;
-    for (var i = 0; i < items.length; i++) {
-      final item = items[i];
-      _debugChecks++;
-      if (_isHidden(item, fluid: fluid)) {
-        filtered ??= items.sublist(0, i);
-      } else {
-        filtered?.add(item);
-      }
-    }
-    return filtered ?? items;
+    final slots = next ?? indices;
+    return _output = slots == null || slots.length == items.length ? items : _FilteredAgentItems(items, slots);
   }
 }

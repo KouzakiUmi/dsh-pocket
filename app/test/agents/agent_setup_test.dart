@@ -207,6 +207,20 @@ void main() {
     expect(find.byType(AgentCommandBox), findsNothing);
   });
 
+  testWidgets('a missing Pi must be detected as installed before enabling it', (tester) async {
+    const id = 'acp:pi';
+    await open(tester, const AgentSettingsPage(backendId: id), id);
+    final toggle = find.byKey(const ValueKey('agent-settings-enabled'));
+    expect(toggle, findsNothing);
+    expect(find.text('安装'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('agent-settings-detect')));
+    await pumpFrames(tester);
+    expect(refreshes, 1);
+    expect(toggle, findsOneWidget);
+    expect(find.text('安装'), findsNothing);
+    expect(find.byKey(const ValueKey('agent-settings-detect')), findsOneWidget);
+  });
+
   testWidgets('a detection timeout keeps re-check and the manual install command one expansion away', (tester) async {
     const id = 'acp:gemini';
     const command = 'npm i -g @google/gemini-cli';

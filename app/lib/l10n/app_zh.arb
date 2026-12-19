@@ -2339,6 +2339,9 @@
   "agentSettingsDefaultsUnknownModels": "模型和思考深度",
   "agentsAfterInstall": "安装完成后，回到这里登录并设置新对话的模型和权限。",
   "agentDetectionTimeout": "检测超时",
+  "agentNotChecked": "尚未检测",
+  "agentRepairInstall": "修复安装",
+  "agentRepairPiHint": "重新安装 Pi 和 ACP 适配器，保留账号、设置与会话记录。",
   "agentCheckAgain": "重新检测",
   "agentDetectionTimeoutHint": "检测超时不代表没有安装。请先重新检测，确认没有安装后再手动安装。",
   "agentManualSetup": "手动安装",
@@ -12750,6 +12753,23 @@
     }
   },
   "searchKwPhoneUnlock": "解除限制,放开限制,密码,验证码,系统设置,自身,风险,免责",
+  "piConfigUnconfirmed": "Pi 未确认所选模型或思考深度。请刷新并核对后再发送。",
+  "piThinkingOffOnly": "Pi 仅提供关闭档位。如果自定义模型支持思考，请在渠道的高级配置中勾选该模型，保存后新建会话。",
+  "channelPiReasoning": "Pi 思考模型",
+  "channelPiReasoningHint": "仅勾选支持思考的模型，保存后新建 Pi 会话生效。",
+  "channelPiReasoningEmpty": "请先在上方添加模型。",
+  "channelPiReasoningSearch": "筛选模型",
+  "channelPiReasoningCount": "{selected} / {total}",
+  "@channelPiReasoningCount": {
+    "placeholders": {
+      "selected": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
   "pluginConfigUnsaved": "未保存",
   "pluginConfigSecretSet": "已设置",
   "pluginConfigAdvanced": "高级",

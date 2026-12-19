@@ -95,6 +95,46 @@ void main() {
     );
   });
 
+  testWidgets('agent snapshots with hidden history update a draft before a steer and reset on switch', (tester) async {
+    usePhoneView(tester);
+    final transcript = AgentTranscript()..reset([
+      for (var i = 0; i < 300; i++)
+        {'type': 'assistant.message', 'attemptId': 'a$i', 'seq': i + 1, 'blocks': [
+          {'type': 'text', 'text': i.isEven ? '' : 'history $i'},
+        ]},
+      {'type': 'assistant.delta', 'attemptId': 'draft', 'delta': {'kind': 'text', 'text': 'first'}},
+      {'type': 'user.message', 'seq': 301, 'id': 'steer', 'text': 'next'},
+    ]);
+    final initial = transcript.items;
+    final key = GlobalKey<_ProbeState>();
+    await tester.pumpWidget(testApp(
+      _Probe(key: key, items: (_) => transcript.items),
+      overrides: [settingsProvider.overrideWith(() => TestSettings())],
+    ));
+    await pumpFrames(tester, 4);
+    List<String> replies() => tester.widgetList<AssistantMessage>(find.byType(AssistantMessage))
+        .map((w) => w.item.text).toList();
+    expect(replies(), contains('first'));
+    expect(replies(), isNot(contains('')));
+    final derives = debugDeriveRowsCount;
+    for (var i = 0; i < 5; i++) {
+      transcript.apply([
+        {'type': 'assistant.delta', 'attemptId': 'draft', 'delta': {'kind': 'text', 'text': '$i'}},
+      ]);
+      key.currentState!.tick();
+      await tester.pump(const Duration(milliseconds: 32));
+    }
+    expect(debugDeriveRowsCount, derives);
+    expect(replies(), contains('first01234'));
+    expect((initial[initial.length - 2] as AssistantChatItem).text, 'first');
+    transcript.reset([
+      {'type': 'assistant.delta', 'attemptId': 'draft', 'delta': {'kind': 'text', 'text': 'new session'}},
+    ]);
+    key.currentState!.tick();
+    await pumpFrames(tester, 4);
+    expect(replies(), ['new session']);
+  });
+
   testWidgets('agent streaming tool arguments rebuild only the live tool row', (tester) async {
     usePhoneView(tester);
     final durable = _history();

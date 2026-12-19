@@ -463,68 +463,79 @@ void main() {
     expect((await readAgentChatDefaults(host, agent)).model, 'custom/name');
   });
 
-  test('a new Pi chat refreshes a delayed catalog and confirms the default before submitting', () async {
-    const agent = 'acp:pi';
-    const host = HostRef.ssh('pi-new');
-    final tempDir = await Directory.systemTemp.createTemp('pi-default-');
-    addTearDown(() => tempDir.delete(recursive: true));
-    SharedPreferences.setMockInitialValues({
-      'agent_defaults.ssh.pi-new.acp:pi': jsonEncode({'model': 'custom/name', 'learned': true}),
-    });
-    final server = FakeAgentServer();
-    var current = 'other/name';
-    server.handlers['open'] = (req, s) => s.push({'id': req['id'], 'ok': true, 'result': _attachment(agent, 'new')});
-    server.handlers['capabilities'] = (req, s) => s.push({
-      'id': req['id'],
-      'ok': true,
-      'result': {
-        'models': {
-          'current': current,
-          'options': [
-            for (final id in ['custom/name', 'other/name']) {'id': id, 'label': 'Name'},
-          ],
-        },
-      },
-    });
-    server.handlers['model'] = (req, s) {
-      current = req['model']! as String;
-      s.push({
+  for (final confirmed in [true, false]) {
+    test('Pi delayed catalog submits only after model confirmation (confirmed=$confirmed)', () async {
+      const agent = 'acp:pi';
+      final host = HostRef.ssh('pi-new-$confirmed');
+      final tempDir = await Directory.systemTemp.createTemp('pi-default-');
+      addTearDown(() => tempDir.delete(recursive: true));
+      SharedPreferences.setMockInitialValues({
+        'agent_defaults.ssh.${host.id}.acp:pi': jsonEncode({'model': 'custom/name', 'learned': true}),
+      });
+      final server = FakeAgentServer();
+      var current = 'other/name';
+      server.handlers['open'] = (req, s) => s.push({'id': req['id'], 'ok': true, 'result': _attachment(agent, 'new')});
+      server.handlers['capabilities'] = (req, s) => s.push({
         'id': req['id'],
         'ok': true,
-        'result': {'kind': 'switched'},
+        'result': {
+          'models': {
+            'current': current,
+            'options': [
+              for (final id in ['custom/name', 'other/name']) {'id': id, 'label': 'Name'},
+            ],
+          },
+        },
       });
-    };
-    server.handlers['submit'] = (req, s) => s.push({
-      'id': req['id'],
-      'ok': true,
-      'result': {'accepted': true},
-    });
-    final client = server.client();
-    addTearDown(client.close);
-    final container = ProviderContainer(
-      overrides: [
-        activeHostProvider.overrideWith(() => _FixedHost(host)),
-        agentBackendChoiceProvider.overrideWith(() => _FixedChoice(agent)),
-        agentTranscriptCacheProvider.overrideWithValue(AgentTranscriptCache(root: () async => tempDir)),
-        activeConnectionProvider.overrideWithValue(
-          AsyncData<HostConnection?>(
-            HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: 'pi-new'),
+      server.handlers['model'] = (req, s) {
+        if (confirmed) current = req['model']! as String;
+        s.push({
+          'id': req['id'],
+          'ok': true,
+          'result': {'kind': 'switched'},
+        });
+      };
+      server.handlers['submit'] = (req, s) => s.push({
+        'id': req['id'],
+        'ok': true,
+        'result': {'accepted': true},
+      });
+      final client = server.client();
+      addTearDown(client.close);
+      final container = ProviderContainer(
+        overrides: [
+          activeHostProvider.overrideWith(() => _FixedHost(host)),
+          agentBackendChoiceProvider.overrideWith(() => _FixedChoice(agent)),
+          agentTranscriptCacheProvider.overrideWithValue(AgentTranscriptCache(root: () async => tempDir)),
+          activeConnectionProvider.overrideWithValue(
+            AsyncData<HostConnection?>(
+              HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: host.id),
+            ),
           ),
-        ),
-      ],
-    );
-    addTearDown(container.dispose);
-    final sub = container.listen(agentChatProvider, (_, _) {});
-    addTearDown(sub.close);
-    await Future<void>.delayed(const Duration(milliseconds: 30));
-    expect(await container.read(agentChatProvider.notifier).send('hi'), isTrue);
-    expect(current, 'custom/name');
-    expect(
-      server.requests.map((r) => r['op']),
-      containsAllInOrder(['open', 'capabilities', 'model', 'capabilities', 'submit']),
-    );
-    expect(container.read(agentChatProvider).model, 'custom/name');
-  });
+        ],
+      );
+      addTearDown(container.dispose);
+      final sub = container.listen(agentChatProvider, (_, _) {});
+      addTearDown(sub.close);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(await container.read(agentChatProvider.notifier).send('hi'), confirmed);
+      if (!confirmed) {
+        expect(
+          server.requests.map((r) => r['op']),
+          containsAllInOrder(['open', 'capabilities', 'model', 'capabilities']),
+        );
+        expect(server.requests.where((r) => r['op'] == 'submit'), isEmpty);
+        expect(container.read(agentChatProvider).error, contains(appL10n.piConfigUnconfirmed));
+        return;
+      }
+      expect(current, 'custom/name');
+      expect(
+        server.requests.map((r) => r['op']),
+        containsAllInOrder(['open', 'capabilities', 'model', 'capabilities', 'submit']),
+      );
+      expect(container.read(agentChatProvider).model, 'custom/name');
+    });
+  }
 
   test('create passes default mode, setMode surfaces errors, and allowForSession switches to bypass with fallback', () async {
     const host = HostRef.ssh('pc-live');

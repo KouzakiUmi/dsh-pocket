@@ -6841,6 +6841,24 @@ abstract class L10n {
   /// **'检测超时'**
   String get agentDetectionTimeout;
 
+  /// No description provided for @agentNotChecked.
+  ///
+  /// In zh, this message translates to:
+  /// **'尚未检测'**
+  String get agentNotChecked;
+
+  /// No description provided for @agentRepairInstall.
+  ///
+  /// In zh, this message translates to:
+  /// **'修复安装'**
+  String get agentRepairInstall;
+
+  /// No description provided for @agentRepairPiHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'重新安装 Pi 和 ACP 适配器，保留账号、设置与会话记录。'**
+  String get agentRepairPiHint;
+
   /// No description provided for @agentCheckAgain.
   ///
   /// In zh, this message translates to:
@@ -39244,6 +39262,48 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'解除限制,放开限制,密码,验证码,系统设置,自身,风险,免责'**
   String get searchKwPhoneUnlock;
+
+  /// No description provided for @piConfigUnconfirmed.
+  ///
+  /// In zh, this message translates to:
+  /// **'Pi 未确认所选模型或思考深度。请刷新并核对后再发送。'**
+  String get piConfigUnconfirmed;
+
+  /// No description provided for @piThinkingOffOnly.
+  ///
+  /// In zh, this message translates to:
+  /// **'Pi 仅提供关闭档位。如果自定义模型支持思考，请在渠道的高级配置中勾选该模型，保存后新建会话。'**
+  String get piThinkingOffOnly;
+
+  /// No description provided for @channelPiReasoning.
+  ///
+  /// In zh, this message translates to:
+  /// **'Pi 思考模型'**
+  String get channelPiReasoning;
+
+  /// No description provided for @channelPiReasoningHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'仅勾选支持思考的模型，保存后新建 Pi 会话生效。'**
+  String get channelPiReasoningHint;
+
+  /// No description provided for @channelPiReasoningEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'请先在上方添加模型。'**
+  String get channelPiReasoningEmpty;
+
+  /// No description provided for @channelPiReasoningSearch.
+  ///
+  /// In zh, this message translates to:
+  /// **'筛选模型'**
+  String get channelPiReasoningSearch;
+
+  /// No description provided for @channelPiReasoningCount.
+  ///
+  /// In zh, this message translates to:
+  /// **'{selected} / {total}'**
+  String channelPiReasoningCount(int selected, int total);
 
   /// No description provided for @pluginConfigUnsaved.
   ///

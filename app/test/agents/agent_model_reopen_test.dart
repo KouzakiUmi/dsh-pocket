@@ -6,6 +6,7 @@ import 'package:dsh_app/state/agent_backend_state.dart';
 import 'package:dsh_app/state/agent_transcript_cache.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
+import 'package:dsh_app/state/model_channels_state.dart';
 import 'package:dsh_app/ui/chat/agent/agent_model_sheet.dart';
 import 'package:dsh_app/ui/chat/session_model_picker.dart';
 import 'package:dsh_app/ui/common/sheet_title_bar.dart';
@@ -142,6 +143,7 @@ void main() {
     List<AgentOption> models = _models,
     String initialModel = 'm1',
     bool useNative = false,
+    ModelChannels? channels,
   }) async {
     usePhoneView(tester);
     SessionModelPicker.debugUseNative = useNative;
@@ -194,6 +196,7 @@ void main() {
             ),
           ),
           agentBackendsProvider.overrideWith((_) async => snapshot),
+          if (channels != null) modelChannelsProvider.overrideWith((_) async => channels),
         ],
       ),
     );
@@ -392,6 +395,32 @@ void main() {
     await pumpFrames(tester, 3);
     expect(countOp('model'), 1);
     expect(container.read(agentChatProvider).model, 'm2');
+  });
+
+  testWidgets('Pi sheet filters a stale live ACP catalog by exact channel and model', (tester) async {
+    await mountHarness(
+      tester,
+      'pc-pi-list',
+      's-list',
+      backendId: 'acp:pi',
+      label: 'Pi',
+      initialModel: 'dsh-go-alpha/old',
+      channels: const ModelChannels(
+        channels: [
+          ModelChannel(id: 'alpha', name: 'Alpha', models: ['keep'], uses: {'acp:pi'}),
+        ],
+      ),
+      models: const [
+        AgentOption(id: 'dsh-go-alpha/old', label: 'Unchecked'),
+        AgentOption(id: 'dsh-go-alpha/keep', label: 'Allowed'),
+        AgentOption(id: 'external/old', label: 'External'),
+      ],
+    );
+    await _openSheet(tester);
+    final picker = tester.widget<SessionModelPicker>(find.byType(SessionModelPicker));
+    expect(picker.models.map((m) => m.id), ['dsh-go-alpha/keep', 'external/old']);
+    expect(find.text(appL10n.piConfigUnconfirmed), findsOneWidget);
+    expect(find.text('Unchecked'), findsNothing);
   });
 
   testWidgets('Pi native long list search, pick, reopen and stale callback guard', (tester) async {

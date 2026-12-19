@@ -51,6 +51,7 @@ class AgentBackendInfo {
     required this.label,
     required this.acp,
     required this.installed,
+    this.unchecked = false,
     this.auth,
     this.version,
     this.hint,
@@ -75,6 +76,7 @@ class AgentBackendInfo {
       label: asString(map['label']) ?? id,
       acp: map['kind'] == 'acp',
       installed: asBool(map['installed']) ?? false,
+      unchecked: map['unknown'] == true,
       auth: asString(map['auth']),
       version: asString(map['version']),
       hint: asString(map['hint']),
@@ -97,6 +99,9 @@ class AgentBackendInfo {
   /// Reached through the generic ACP client rather than a native adapter.
   final bool acp;
   final bool installed;
+
+  /// No detection yet (for example a disabled agent after a Host restart).
+  final bool unchecked;
 
   /// `ok` / `missing` / `unknown`, when detection could tell.
   final String? auth;

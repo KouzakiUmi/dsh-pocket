@@ -390,6 +390,12 @@ export class AgentHub {
         || Date.now() - cached.at >= DETECT_TTL_MS)) {
         detection = await this.#detect(backend, host, { refresh, cwd, locale: lang });
       }
+      // A terminal uninstall can remove one half of Pi while the positive
+      // probe is cached. Recheck PATH without launching a disabled agent.
+      if (detection?.installed && backend.id === 'acp:pi') {
+        detection = this.#acpDetection(backend.id, detection);
+        if (!detection.installed) this.#invalidateDetection(backend.id);
+      }
       const install = detection?.installed === false && installationOf(backend.id, module);
       const apiKey = API_KEY_BACKENDS.has(backend.id) ? activeApiKey(this.#dataDir(backend.id), backend.id) : undefined;
       const activeChannel = activeChannelSummary(join(this.#dataRoot, 'model-channels.json'), id => this.#dataDir(id), backend.id);
@@ -841,6 +847,9 @@ export class AgentHub {
     const backend = backends.get(backendId);
     if (!backend || !installationOf(backendId, module)) throw new AgentError('unsupported', `${backendId} has nothing to install`);
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    if (backendId === 'acp:pi' && (this.#liveCount(backendId) || this.#login.active(backendId))) {
+      throw new AgentError('agent-in-use', 'stop Pi sessions and sign-in before repairing Pi');
+    }
     let job = this.#installing.get(backendId);
     if (!job) {
       job = { listeners: new Set(), progress: undefined };
@@ -1128,6 +1137,11 @@ export class AgentHub {
     };
   }
 
+  #piModelFilter(live) {
+    if (live.backendId !== 'acp:pi' || typeof this.#vendor?.fileChannelTokens !== 'function') return undefined;
+    return this.#getChannels(this.#vendor).piModelFilter();
+  }
+
   async capabilities(key) {
     if (!this.#live.has(key) && key.startsWith('dsh/') && this.#peers?.describe(key)) {
       const peer = await this.#peers.capabilities?.(key);
@@ -1145,6 +1159,9 @@ export class AgentHub {
       };
     }
     const live = this.#require(key), { capabilities } = live.session;
+    const models = capabilities.models;
+    const options = models ? await models.list().catch(() => []) : [];
+    const allowed = models && this.#piModelFilter(live);
     let modes = null;
     if (capabilities.modes !== undefined) {
       const options = [...capabilities.modes.list()];
@@ -1161,9 +1178,9 @@ export class AgentHub {
       // Input sent while a turn runs waits for it: Claude and Codex queue it themselves, ACP in this hub.
       queues: true,
       images: imageLimits(capabilities.images?.limits),
-      models: capabilities.models === undefined ? null : {
-        current: capabilities.models.current().model,
-        options: await capabilities.models.list().catch(() => []),
+      models: models === undefined ? null : {
+        current: models.current().model,
+        options: allowed ? options.filter(option => allowed(option.id)) : options,
       },
       modes,
       ...(live.syntheticBypass ? { syntheticBypass: true } : {}),
@@ -1268,6 +1285,19 @@ export class AgentHub {
 
   /** Hand one input to the backend; a definite refusal frees its staged images. */
   async #send(live, input, staged, placement) {
+    if (live.backendId === 'acp:pi') {
+      let reason;
+      try {
+        const id = live.session.capabilities.models?.current().model;
+        if (id && this.#piModelFilter(live)?.(id) === false) reason = 'Select an enabled Pi channel model before sending';
+      } catch {
+        reason = 'Cannot verify the Pi channel model';
+      }
+      if (reason) {
+        await staged?.release();
+        return { accepted: false, dropped: true, reason };
+      }
+    }
     if (staged) live.inputImages.set(input.clientMessageId, staged.refs);
     const result = await live.session.submit({ text: input.text, clientMessageId: input.clientMessageId,
       ...(staged ? { images: staged.refs } : {}) }, placement);
@@ -1414,6 +1444,8 @@ export class AgentHub {
       if (result !== undefined) return result;
       throw new AgentError('unsupported', 'this session cannot switch models');
     }
+    const allowed = this.#piModelFilter(this.#require(key));
+    if (allowed && !allowed(model)) return { kind: 'refused', reason: 'Model is not enabled for this Pi channel' };
     return this.#capability(key, 'models', 'cannot switch models').set({ model });
   }
 

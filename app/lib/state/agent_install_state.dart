@@ -12,6 +12,7 @@ import 'agent_backend_state.dart';
 import 'agent_settings_state.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
+import 'model_channels_state.dart';
 
 /// By backend id: the installer's latest line, '' before its first.
 class AgentInstalls extends Notifier<Map<String, String>> {
@@ -50,7 +51,10 @@ class AgentInstalls extends Notifier<Map<String, String>> {
       };
     }
     put(null);
-    if (identical(host, _host)) ref.read(agentBackendsRefreshProvider.notifier).refresh();
+    if (ref.mounted && identical(host, _host)) {
+      ref.invalidate(modelChannelsProvider);
+      ref.read(agentBackendsRefreshProvider.notifier).refresh(include: backend.id);
+    }
     return failure;
   }
 }
@@ -77,6 +81,15 @@ class AgentUninstalls extends Notifier<Set<String>> {
     final channel = client.openAgentChannel();
     try {
       await channel.uninstallBackend(backend);
+      if (!ref.mounted ||
+          !identical(_host, host) ||
+          !identical(ref.read(activeConnectionProvider).value?.client, client)) {
+        return;
+      }
+      ref.invalidate(modelChannelsProvider);
+      if (ref.read(agentBackendChoiceProvider) == backend) {
+        await ref.read(agentBackendChoiceProvider.notifier).select(null);
+      }
     } finally {
       unawaited(channel.dispose());
       if (ref.mounted && identical(_host, host)) {

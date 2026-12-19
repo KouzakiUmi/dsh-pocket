@@ -1,4 +1,6 @@
 {
+  "piConfigUnconfirmed": "Pi no confirmó el modelo o el nivel de razonamiento. Actualiza y comprueba antes de enviar.",
+  "piThinkingOffOnly": "Pi solo ofrece Desactivado. Si el modelo admite razonamiento, selecciónalo en los ajustes avanzados del canal, guarda e inicia una sesión.",
   "channelPiReasoning": "Modelos de razonamiento de Pi",
   "channelPiReasoningHint": "Marca solo modelos compatibles con razonamiento. Se aplica a nuevas sesiones de Pi tras guardar.",
   "channelPiReasoningEmpty": "Añade modelos arriba primero.",

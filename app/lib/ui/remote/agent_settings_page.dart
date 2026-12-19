@@ -34,6 +34,7 @@ import '../../state/agent_known_state.dart' show acpDshBackendId;
 import '../../state/agent_live_state.dart';
 import '../../state/agent_settings_state.dart';
 import '../../state/model_channels_state.dart';
+import '../../state/pi_channel_models.dart';
 import '../../state/models_state.dart' show modelSelectionScopeProvider;
 import '../../state/connection_state.dart';
 import '../bots/bots_page.dart' show BotTag;
@@ -68,6 +69,8 @@ import 'model_channels_page.dart';
 /// The host sheet's dot and word for [backend].
 (StatusTone, String) agentBackendStatus(L10n l10n, AgentBackendInfo backend, {bool installing = false}) => installing
     ? (StatusTone.busy, l10n.agentBackendInstalling)
+    : backend.unchecked
+    ? (StatusTone.idle, l10n.agentNotChecked)
     : agentDetectionTimedOut(backend)
     ? (StatusTone.warn, l10n.agentDetectionTimeout)
     : !backend.installed
@@ -128,9 +131,11 @@ Future<void> _uninstallAgent(BuildContext context, WidgetRef ref, AgentBackendIn
   } catch (error) {
     if (!context.mounted) return;
     final key = error is DshRemoteException ? error.code : '';
-    messenger?.showSnackBar(SnackBar(content: Text(
-      key == 'agent-backends/agent-in-use' ? l10n.agentUninstallBusy : l10n.agentUninstallFailed,
-    )));
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text(key == 'agent-backends/agent-in-use' ? l10n.agentUninstallBusy : l10n.agentUninstallFailed),
+      ),
+    );
   }
 }
 
@@ -191,15 +196,22 @@ class AgentSettingsPage extends ConsumerWidget {
     final progress = ref.watch(agentInstallsProvider)[_id];
     final installing = progress != null;
     final removing = ref.watch(agentUninstallsProvider).contains(_id);
-    final (tone, state) = agentBackendStatus(l10n, backend, installing: installing);
+    final (tone, state) = snapshot.hasError
+        ? (StatusTone.warn, l10n.agentBackendDetectFailed)
+        : snapshot.isLoading
+        ? (StatusTone.busy, l10n.agentBackendDetecting)
+        : agentBackendStatus(l10n, backend, installing: installing);
     final keyHint = agentApiKeyHint(l10n, _id);
     final channels = ref.watch(modelChannelsProvider).value;
     final current = ref.watch(agentBackendChoiceProvider) == _id;
     final availability = ref.watch(disabledAgentBackendsProvider);
     final disabled = availability.value?.contains(_id) ?? false;
-    final canDisable = _id != acpDshBackendId && _id != 'dsh';
+    final verified = backend.installed && !backend.unchecked && !agentDetectionTimedOut(backend);
+    final canDisable = verified && !snapshot.hasError && _id != acpDshBackendId && _id != 'dsh';
+    final checking = snapshot.isLoading || snapshot.hasError || installing || removing;
 
     Future<void> setEnabled(bool enabled) async {
+      if (!canDisable || checking) return;
       try {
         await ref.read(disabledAgentBackendsProvider.notifier).setDisabled(_id, !enabled);
       } catch (_) {
@@ -208,6 +220,7 @@ class AgentSettingsPage extends ConsumerWidget {
         }
       }
     }
+
     final canInstall = _installable.contains(_id) || backend.installVersion != null;
     final timedOut = agentDetectionTimedOut(backend);
     const gap = SizedBox(height: 24);
@@ -230,7 +243,7 @@ class AgentSettingsPage extends ConsumerWidget {
             ),
           ],
         ),
-        trailing: !backend.installed || disabled
+        trailing: !verified || disabled || checking
             ? null
             : current
             ? BotTag(l10n.agentsInUse)
@@ -253,8 +266,31 @@ class AgentSettingsPage extends ConsumerWidget {
                     trailing: Switch.adaptive(
                       key: const ValueKey('agent-settings-enabled'),
                       value: !disabled,
-                      onChanged: availability.isLoading ? null : setEnabled,
+                      onChanged: availability.isLoading || checking ? null : setEnabled,
                     ),
+                  ),
+                ],
+              ),
+            Center(
+              child: TextButton.icon(
+                key: const ValueKey('agent-settings-detect'),
+                icon: const Icon(AppIcons.refresh, size: 18),
+                label: Text(snapshot.isLoading ? l10n.agentBackendDetecting : l10n.agentCheckAgain),
+                onPressed: snapshot.isLoading || installing || removing
+                    ? null
+                    : () => ref.read(agentBackendsRefreshProvider.notifier).refresh(include: _id),
+              ),
+            ),
+            if (_id == 'acp:pi' && backend.canUninstall && !backend.stale && !backend.unchecked)
+              ListPageCard(
+                children: [
+                  ListPageRow(
+                    key: const ValueKey('agent-settings-repair'),
+                    icon: AppIcons.refresh,
+                    title: installing ? state : l10n.agentRepairInstall,
+                    subtitle: installing && progress.isNotEmpty ? progress : l10n.agentRepairPiHint,
+                    chevron: false,
+                    onTap: checking ? null : () => unawaited(installAgentWithNotice(context, ref, backend)),
                   ),
                 ],
               ),
@@ -274,9 +310,9 @@ class AgentSettingsPage extends ConsumerWidget {
               )
             else if (backend.installed && _installable.contains(_id))
               FeatureNote(l10n.agentUninstallUnmanaged),
-            if (!backend.installed) ...[
+            if (!backend.unchecked && !backend.installed) ...[
               // Nothing else applies until it is on the Host.
-              if (canInstall && !timedOut)
+              if (canInstall && !timedOut && !(_id == 'acp:pi' && backend.canUninstall))
                 ListPageCard(
                   children: [
                     ListPageRow(
@@ -285,11 +321,11 @@ class AgentSettingsPage extends ConsumerWidget {
                       subtitle: installing && progress.isNotEmpty ? progress : l10n.agentsInstallHint(backend.label),
                       trailing: installing ? const AgentRowSpinner() : null,
                       chevron: false,
-                      onTap: installing || removing ? null : () => unawaited(installAgentWithNotice(context, ref, backend)),
+                      onTap: checking ? null : () => unawaited(installAgentWithNotice(context, ref, backend)),
                     ),
                   ],
                 )
-              else if (!timedOut) ...[
+              else if (!timedOut && !canInstall) ...[
                 FeatureNote(l10n.agentBackendHowToInstall(backend.label)),
                 if (terminalAgentSetup[_id] case final setup?)
                   Padding(
@@ -318,17 +354,7 @@ class AgentSettingsPage extends ConsumerWidget {
                   ),
               ],
               if (!timedOut) FeatureNote(l10n.agentsAfterInstall),
-              if (timedOut || !canInstall)
-                Center(
-                  child: TextButton.icon(
-                    icon: const Icon(AppIcons.refresh, size: 18),
-                    label: Text(snapshot.isLoading ? l10n.agentBackendDetecting : l10n.agentCheckAgain),
-                    onPressed: snapshot.isLoading
-                        ? null
-                        : () => ref.read(agentBackendsRefreshProvider.notifier).refresh(),
-                  ),
-                ),
-            ] else ...[
+            ] else if (verified) ...[
               ListPageCard(
                 title: l10n.agentSettingsSignInGroup,
                 children: [
@@ -393,7 +419,7 @@ class AgentSettingsPage extends ConsumerWidget {
                       subtitle: installing && progress.isNotEmpty ? progress : l10n.agentSettingsUpdateHint,
                       trailing: installing ? const AgentRowSpinner() : null,
                       chevron: false,
-                      onTap: installing || removing ? null : () => unawaited(installAgentWithNotice(context, ref, backend)),
+                      onTap: checking ? null : () => unawaited(installAgentWithNotice(context, ref, backend)),
                     ),
                 ],
               ),
@@ -431,8 +457,11 @@ class _NewChatDefaults extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final defaults = ref.watch(agentChatDefaultsProvider(backendId));
+    final scopeModels = backendId == 'acp:pi' ? ref.watch(piChannelModelsProvider) : null;
+    final models = scopeModels?.filter(defaults.models) ?? defaults.models;
+    final unavailable = defaults.model != null && scopeModels?.allows(defaults.model!) == false;
     final controller = ref.read(agentChatDefaultsProvider(backendId).notifier);
-    if (defaults.learned && defaults.models.isEmpty && defaults.modes.isEmpty && defaults.efforts.isEmpty) {
+    if (!unavailable && defaults.learned && models.isEmpty && defaults.modes.isEmpty && defaults.efforts.isEmpty) {
       return const SizedBox.shrink();
     }
 
@@ -476,13 +505,14 @@ class _NewChatDefaults extends ConsumerWidget {
         if (!context.mounted || !identical(scope, ref.read(modelSelectionScopeProvider))) return;
         final latest = ref.read(agentChatDefaultsProvider(backendId));
         if (latest.model != defaults.model || (id != null && !latest.models.any((m) => m.id == id))) return;
+        if (id != null && backendId == 'acp:pi' && ref.read(piChannelModelsProvider)?.allows(id) == false) return;
         await controller.pick(model: id);
       }
 
-      if (defaults.models.length <= 8) {
+      if (models.length <= 8) {
         await pick(
           title: l10n.agentControlModel,
-          options: defaults.models,
+          options: models,
           current: defaults.model,
           labelOf: (o) => o.label,
           onPicked: applyModel,
@@ -519,7 +549,7 @@ class _NewChatDefaults extends ConsumerWidget {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: SheetTitleBar.inset),
                     child: SessionModelPicker(
-                      models: defaults.models,
+                      models: models,
                       current: defaults.model,
                       keyPrefix: 'agent-default-model-',
                       onPick: (id) => Navigator.pop(sheet, id),
@@ -557,11 +587,13 @@ class _NewChatDefaults extends ConsumerWidget {
                       : l10n.agentSettingsDefaultsUnknownModels,
                   subtitle: l10n.agentSettingsDefaultsLater,
                 ),
-              if (defaults.models.isNotEmpty)
+              if (models.isNotEmpty || unavailable)
                 ListPageRow(
                   icon: AppIcons.model,
                   title: l10n.agentControlModel,
-                  value: valueOf(defaults.model, defaults.models, (id, name) => name ?? agentShortModel(id) ?? id),
+                  value: unavailable
+                      ? l10n.sessionModelUnknown
+                      : valueOf(defaults.model, models, (id, name) => name ?? agentShortModel(id) ?? id),
                   onTap: () => unawaited(pickModel()),
                 ),
               if (defaults.efforts.isNotEmpty)

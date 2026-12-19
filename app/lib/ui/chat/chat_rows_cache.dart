@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../state/artifacts.dart';
 import '../../state/chat_state.dart';
+import 'agent_item_filter.dart';
 import 'chat_rows.dart';
 import 'tool_view.dart' show ToolCardPlacement;
 
@@ -88,6 +89,8 @@ class ChatRowsCache {
     var start = 0;
     if (previous is LiveChatItems && items is LiveChatItems && previous.sharesDurablePrefix(items)) {
       start = previous.durableLength;
+    } else if (agentUnchangedPrefix(previous, items) case final prefix?) {
+      start = prefix;
     } else {
       // The transcript reuses durable ChatItems across deltas and makes the
       // streaming draft's items (no seq yet, at the end) anew when they change.
@@ -106,11 +109,20 @@ class ChatRowsCache {
     for (var i = start; i < items.length; i++) {
       final before = previous[i];
       final after = items[i];
+      if (identical(before, after)) continue;
       if (!_isDraft(before) || !_isDraft(after) || before.key != after.key) return null;
       // A renamed call can switch between an ordinary tool and a peer conversation.
       if (before is ToolChatItem && after is ToolChatItem && before.name != after.name) return null;
       // Made anew but the same: the row keeps the item it has.
       if (_sameDraft(before, after)) continue;
+      // Only a following transcript item can close this piece. Pending
+      // prompts and approvals below the draft do not affect copy actions.
+      if (i + 1 < items.length &&
+          before is AssistantChatItem &&
+          after is AssistantChatItem &&
+          before.text.trim().isEmpty != after.text.trim().isEmpty) {
+        return null;
+      }
       final next = _replaceDraft(rows, before, after);
       if (next == null) return null;
       rows = next;
@@ -142,17 +154,16 @@ class ChatRowsCache {
   };
 
   /// [rows] with the row showing draft [before] showing [after] instead, or
-  /// null when that row is not a plain draft row. Running drafts are not
-  /// folded, given a copy action or a card (a draft call has no result yet),
-  /// and the number of calls in a run is unchanged: nothing else moves.
+  /// null when the change could move other rows or their actions. A steer
+  /// can give its preceding streaming reply a copy action.
   List<ChatRow>? _replaceDraft(List<ChatRow> rows, ChatItem before, ChatItem after) {
     final at = _index[before.key];
     if (at != null) {
       if (at < _unchangedPrefix!) _unchangedPrefix = at;
       switch ((rows[at], after)) {
         case (final AssistantRow row, final AssistantChatItem after)
-            when !row.showActions && row.footnote == null && _sameDraft(row.item, before):
-          return _patchRow(rows, at, AssistantRow(after));
+            when row.footnote == null && _sameDraft(row.item, before):
+          return _patchRow(rows, at, AssistantRow(after, showActions: row.showActions));
         case (final ToolCallRow row, final ToolChatItem after)
             when row.card == ToolCardPlacement.inline && _sameDraft(row.item, before):
           return _patchRow(rows, at, ToolCallRow(after));
@@ -185,7 +196,10 @@ class ChatRowsCache {
 
   static List<ChatRow> _patchRow(List<ChatRow> rows, int index, ChatRow replacement) => switch (rows) {
     final _SinglePatchedRows single when single._index == index => _SinglePatchedRows(single._base, index, replacement),
-    final _SinglePatchedRows single => _MultiPatchedRows(single._base, {single._index: single._row, index: replacement}),
+    final _SinglePatchedRows single => _MultiPatchedRows(single._base, {
+      single._index: single._row,
+      index: replacement,
+    }),
     final _MultiPatchedRows multi => _MultiPatchedRows(multi._base, {...multi._patches, index: replacement}),
     _ => _SinglePatchedRows(rows, index, replacement),
   };

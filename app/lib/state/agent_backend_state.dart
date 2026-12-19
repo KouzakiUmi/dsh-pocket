@@ -182,9 +182,18 @@ class AgentBackendsRefresh extends Notifier<int> {
   var _answered = 0;
 
   @override
-  int build() => 0;
+  int build() {
+    ref.watch(activeHostProvider);
+    _answered = 0;
+    _include = null;
+    return 0;
+  }
 
-  void refresh() => state++;
+  String? _include;
+  void refresh({String? include}) {
+    _include = include;
+    state++;
+  }
 }
 
 final agentBackendsRefreshProvider = NotifierProvider<AgentBackendsRefresh, int>(AgentBackendsRefresh.new);
@@ -199,15 +208,19 @@ final agentBackendsProvider = FutureProvider.autoDispose<AgentBackendsSnapshot?>
   // Once per bump: every other read leaves the Host its detection cache
   // (detecting an ACP agent starts it).
   final refresher = ref.read(agentBackendsRefreshProvider.notifier);
-  final refresh = bump != refresher._answered;
+  final refresh = bump > refresher._answered;
+  final include = refresh ? refresher._include : null;
   try {
     final disabled = await disabledFuture;
     if (!ref.mounted) return null;
-    final snapshot = switch (disabled.isEmpty) {
+    // A manual check may explicitly include one disabled agent. Detection
+    // must not change its saved availability or probe other disabled agents.
+    final excluded = include == null ? disabled : disabled.difference({include});
+    final snapshot = switch (excluded.isEmpty) {
       true => await connection.client.agentBackends(lang: _lang, refresh: refresh),
-      false => await _detectEnabledAgentBackends(connection.client, disabled, refresh: refresh),
+      false => await _detectEnabledAgentBackends(connection.client, excluded, refresh: refresh),
     };
-    if (refresh) refresher._answered = bump;
+    if (ref.mounted && bump > refresher._answered) refresher._answered = bump;
     // The places that only name the agents read them from the phone.
     if (ref.mounted) ref.read(knownAgentsProvider.notifier).keep(snapshot.backends);
     return snapshot;
@@ -892,6 +905,7 @@ class AgentChatController extends Notifier<AgentChatView> {
     // A resumed log may begin with an old session.ready and omit later switches.
     final activeModel = attachment.capabilities.model;
     if (activeModel != null && activeModel.isNotEmpty) _transcript.model = activeModel;
+    if (_backend == 'acp:pi') _transcript.effort = attachment.capabilities.effort;
     if (attachment.capabilities.mode case final mode?) _transcript.mode = mode;
     _transcript.syntheticBypass = attachment.capabilities.syntheticBypass;
     _settlePending();
@@ -1009,6 +1023,13 @@ class AgentChatController extends Notifier<AgentChatView> {
       if (needMode) setMode(defaults.mode!),
     ]);
     checkSession();
+    // An unavailable default or refused write must not silently send the
+    // first prompt to a different Pi model. Keep the session for correction.
+    if (_backend == 'acp:pi' &&
+        ((wanted != null && state.capabilities.model != wanted) ||
+            (defaults.effort != null && state.capabilities.effort != defaults.effort))) {
+      throw DshProtocolException(appL10n.piConfigUnconfirmed);
+    }
   }
 
   void _retry(Duration delay) {
@@ -1219,6 +1240,15 @@ class AgentChatController extends Notifier<AgentChatView> {
     try {
       // An asleep conversation wakes first: the message goes into its own session.
       if (state.session == null) await _session(channel, generation);
+      final switching = _modelRequest;
+      if (_backend == 'acp:pi' &&
+          switching != null &&
+          switching.target.current() &&
+          switching.action != _ModelAction.refresh) {
+        final confirmed = await switching.result;
+        if (!switching.target.current()) throw const _Superseded();
+        if (!confirmed) throw DshProtocolException(appL10n.piConfigUnconfirmed);
+      }
       final key = state.session!.key;
       final shots = [
         for (final draft in images)
@@ -1499,20 +1529,8 @@ class AgentChatController extends Notifier<AgentChatView> {
       }
       final caps = await channel.sessionCapabilities(key);
       if (!current()) return false;
-      final model = caps.model;
-      _transcript.model = model;
-      _transcript.effort = caps.effort;
-      if (caps.mode != null) {
-        _transcript.mode = caps.mode;
-        _transcript.syntheticBypass = caps.syntheticBypass;
-      }
-      final confirmed = switchTo == null || model == switchTo;
-      state = _view(
-        capabilities: caps,
-        stopping: state.stopping,
-        error: confirmed ? null : appL10n.sessionModelMismatch,
-      );
-      unawaited(ref.read(agentChatDefaultsProvider(_backend).notifier).learn(caps));
+      final confirmed = switchTo == null || caps.model == switchTo;
+      _applyConfiguration(caps, error: confirmed ? null : appL10n.sessionModelMismatch);
       return confirmed;
     } catch (error) {
       if (!current()) return false;
@@ -1566,10 +1584,29 @@ class AgentChatController extends Notifier<AgentChatView> {
     }
   }
 
+  void _applyConfiguration(AgentSessionCapabilities caps, {String? error}) {
+    _transcript.model = caps.model;
+    _transcript.effort = caps.effort;
+    if (caps.mode != null) {
+      _transcript.mode = caps.mode;
+      _transcript.syntheticBypass = caps.syntheticBypass;
+    }
+    state = _view(capabilities: caps, stopping: state.stopping, error: error);
+    unawaited(ref.read(agentChatDefaultsProvider(_backend).notifier).learn(caps));
+  }
+
   Future<bool> _updateEffort(_ConfigTarget target, String? effort) async {
     try {
       await target.channel.setEffort(target.key, effort);
       if (!target.current()) return false;
+      if (_backend == 'acp:pi') {
+        final model = state.capabilities.model;
+        final caps = await target.channel.sessionCapabilities(target.key);
+        if (!target.current()) return false;
+        final confirmed = caps.effort == effort && (model == null || model == caps.model);
+        _applyConfiguration(caps, error: confirmed ? null : appL10n.piConfigUnconfirmed);
+        return confirmed;
+      }
       _transcript.effort = effort;
       state = _view(capabilities: state.capabilities.copyWith(effort: effort));
       return true;
