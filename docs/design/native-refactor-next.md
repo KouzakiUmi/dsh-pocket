@@ -2,12 +2,13 @@
 
 ## 2026-12-19 · 只读订阅开发分支
 
-**正式包与本节代码的边界**　[2.3.4+12191510](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.4%2B12191510) 对应主线 `ad9bdca`。以下内容在 `feature/dsghw-native-follow` 的 `93ff236`，不在该安装包中。整体架构见下节。
+**正式包与本节代码的边界**　[2.3.4+12191510](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.4%2B12191510) 对应主线 `ad9bdca`。以下内容在 `feature/dsghw-native-follow` 的 `88be42b`，不在该安装包中。整体架构见下节。
 
 - [SessionMux](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionMux.kt) 负责一条物理连接的只读协议。连接拥有者发送一次 `opening`，收到 `$events` 的 ready 后才为每个 [SessionWatch](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionWatch.kt) 打开 `session/follow`。同一会话的子任务路由在重连和翻页时保持不变。一次订阅出错或被取消，其他会话仍可读取。
 - [SessionWire](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionWire.kt) 生成订阅、取消、历史请求。[SessionPageReply](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionPageReply.kt) 校验请求编号和响应。补历史时每个会话最多暂存 512 帧，超限后重新同步。补齐后若暂存区出现跳号，先按 `Stop.publish` 展示已通过校验的部分。
 - 连接失效要先调用旧 mux 的 `close()`，消费所有停止动作，包括取消每条在途 HTTP 请求，再将会话附着到新连接。旧连接上的回复不可转交新 mux。所有回调按顺序处理。不要记录真实会话正文。
-- 本地 Kotlin 140 项、Flutter/JVM 草稿与会话相关测试 33 项通过。回放桥用模拟连接握手驱动 8 组 267 帧，未连接个人主机或真实会话。
+- 原生订阅在发布快照前核对声明的会话 ID、游标和记录窗口。非空窗口必须连续并结束于快照游标。若窗口内部缺失记录，只让对应订阅重新同步，保留原有历史和流修订号。窗口之前的缺口仍通过分页补齐。
+- 本地 Kotlin 142 项、Flutter/JVM 草稿与会话相关测试 33 项通过。回放桥用模拟连接握手驱动 8 组 267 帧，未连接个人主机或真实会话。
 - **接下来先接隔离传输。** 目前只有消息编解码、握手、流分发与状态管理。用隔离 WebSocket 和 HTTP 端点核对真实帧、取消、ready 超时与鉴权恢复，之后再验证 Android 前后台。当前不转发审批和提问，不能将只读实例直接替换正式聊天的控制通道。
 
 ## 2026-12-19 · 2.3.4 架构与交接
