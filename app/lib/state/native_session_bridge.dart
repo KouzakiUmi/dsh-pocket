@@ -62,7 +62,7 @@ class NativeSessionBridge {
 
   /// [binding] names the host identity (see [NativeSessionBindings]); a new
   /// binding or [hostHeader] makes native switch hosts even for the same URL.
-  /// [quiet] is recorded natively but does not switch streaming yet.
+  /// [quiet] disables the native assistant stream for this follow.
   Future<NativeSessionOpened> open({
     required int binding,
     required String host,
@@ -225,12 +225,14 @@ class NativeSessionBridge {
         final session = args['session'];
         final reason = args['reason'];
         final registration = args['registration'];
+        final code = args['code'];
         if (session is String &&
             session.trim().isNotEmpty &&
             reason is String &&
             reason.trim().isNotEmpty &&
-            registration is int) {
-          _stopped.add(NativeSessionStopped(session, reason, registration));
+            registration is int &&
+            (code == null || (code is String && code.trim().isNotEmpty))) {
+          _stopped.add(NativeSessionStopped(session, reason, registration, code as String?));
         }
     }
     return null;
@@ -291,11 +293,12 @@ class NativeSessionPublished {
 }
 
 class NativeSessionStopped {
-  const NativeSessionStopped(this.session, this.reason, this.registration);
+  const NativeSessionStopped(this.session, this.reason, this.registration, this.code);
 
   final String session;
   final String reason;
   final int registration;
+  final String? code;
 }
 
 /// Read-only native projection. These typed rows mirror the display fields of

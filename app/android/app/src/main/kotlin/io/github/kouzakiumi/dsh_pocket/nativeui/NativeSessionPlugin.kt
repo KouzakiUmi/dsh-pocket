@@ -37,6 +37,7 @@ class NativeSessionPlugin : FlutterPlugin {
                 methods.invokeMethod("stopped", mapOf(
                     "lifetime" to event.lifetime, "generation" to event.generation, "session" to event.session,
                     "registration" to event.registration, "reason" to event.reason.name,
+                    "code" to event.code,
                 ))
             },
             loopbackOnly = false,

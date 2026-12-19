@@ -610,6 +610,22 @@ class SessionOwnerTest {
         }
     }
 
+    @Test fun handshakeClientErrorRetiresTheSessionAsRefused() {
+        server().use { server ->
+            server.enqueue(MockResponse().setResponseCode(404))
+            sessionOwner().use { owner ->
+                val life = owner.attach().lifetime
+                owner.open(life, 1, server.host, null, null, "a")
+                assertEquals(
+                    SessionOwner.Stopped(life, 1, "a", 1, SessionWatch.Reason.REFUSED, null),
+                    stoppedEvents.next(),
+                )
+                assertEquals(emptyList<String>(), owner.stats()["sessions"])
+                assertEquals(1, server.requestCount)
+            }
+        }
+    }
+
     @Test fun permanentRefusalOnlyStopsThatSession() {
         server().use { server ->
             val peer = SessionPeer(server)
@@ -769,11 +785,35 @@ class SessionOwnerTest {
                 }
                 assertEquals(0, owner.stats()["generation"])
                 assertEquals(emptyList<String>(), owner.stats()["sessions"])
-                // Recorded only for now: quiet does not change the follow yet.
                 SessionPeer(server)
                 owner.open(life, 1, server.host, "[::1]:8080", null, "a", quiet = true)
                 assertEquals(true, owner.quiet("a"))
                 assertNull(owner.quiet("b"))
+            }
+        }
+    }
+
+    @Test fun quietCloseAndOpenReopensTheFollowWithAssistantStreamDisabled() {
+        server().use { server ->
+            val peer = SessionPeer(server)
+            sessionOwner().use { owner ->
+                val life = owner.attach().lifetime
+                val a = owner.open(life, 1, server.host, null, null, "a", quiet = false)
+                owner.open(life, 1, server.host, null, null, "b", quiet = false)
+                peer.ready()
+                val first = peer.followFrame("a")
+                assertTrue(first.getJSONObject("payload").getJSONObject("args")
+                    .getJSONObject("request").getBoolean("assistantStream"))
+                peer.follow("b")
+
+                assertTrue(owner.close(life, "a", a.registration))
+                peer.cancel(first.getString("streamId"))
+                owner.open(life, 1, server.host, null, null, "a", quiet = true)
+                val quiet = peer.followFrame("a")
+                assertFalse(quiet.getJSONObject("payload").getJSONObject("args")
+                    .getJSONObject("request").getBoolean("assistantStream"))
+                assertEquals(true, owner.quiet("a"))
+                assertEquals(false, owner.quiet("b"))
             }
         }
     }
@@ -809,7 +849,7 @@ class SessionOwnerTest {
         }
     }
 
-    @Test fun stoppedCarriesTheCurrentRegistration() {
+    @Test fun stoppedCarriesTheCurrentRegistrationAndRemoteCode() {
         server().use { server ->
             val peer = SessionPeer(server)
             sessionOwner().use { owner ->
@@ -821,7 +861,10 @@ class SessionOwnerTest {
                 peer.snapshot(id, 1)
                 publishedEvents.next()
                 peer.refuse(id)
-                assertEquals(SessionOwner.Stopped(life, 1, "a", reopened, SessionWatch.Reason.REFUSED), stoppedEvents.next())
+                assertEquals(
+                    SessionOwner.Stopped(life, 1, "a", reopened, SessionWatch.Reason.REFUSED, "session/not-found"),
+                    stoppedEvents.next(),
+                )
                 assertFalse(owner.close(life, "a", reopened))
             }
         }

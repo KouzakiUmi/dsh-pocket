@@ -17,7 +17,7 @@ object SessionWire {
         .put("endpoint", EVENTS_ENDPOINT)
         .put("payload", JSONObject().put("args", JSONObject()))
 
-    fun follow(streamId: String, address: JSONObject): JSONObject = JSONObject()
+    fun follow(streamId: String, address: JSONObject, assistantStream: Boolean = true): JSONObject = JSONObject()
         .put("type", "open")
         .put("streamId", streamId)
         .put("endpoint", FOLLOW_ENDPOINT)
@@ -29,7 +29,7 @@ object SessionWire {
                     "request",
                     JSONObject()
                         .put("address", JSONObject(address.toString()))
-                        .put("assistantStream", true)
+                        .put("assistantStream", assistantStream)
                         .put("maxMessages", DEFAULT_MAX_MESSAGES)
                         .put(
                             "turnWindow",

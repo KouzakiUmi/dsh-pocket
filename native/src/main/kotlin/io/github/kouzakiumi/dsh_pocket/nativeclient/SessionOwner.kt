@@ -28,6 +28,7 @@ class SessionOwner(
     data class Stopped(
         val lifetime: Int, val generation: Int, val session: String, val registration: Int,
         val reason: SessionWatch.Reason,
+        val code: String? = null,
     )
 
     /** The call named a lifetime other than the attached one. Nothing ran. */
@@ -90,7 +91,8 @@ class SessionOwner(
 
     /** [binding] and [hostHeader] are host identity: a change switches hosts
      * even for the same URL. A new cookie under the same binding is ignored
-     * (use [resume]). [quiet] is recorded only; the follow still streams. */
+     * (use [resume]). [quiet] disables assistant streaming for a newly opened
+     * follow. */
     @Synchronized
     fun open(
         life: Int,
@@ -130,8 +132,9 @@ class SessionOwner(
         if (current != null) {
             current.id = id
             current.quiet = quiet
+            current.watch.quiet = quiet
         } else {
-            val watch = SessionWatch(session)
+            val watch = SessionWatch(session, quiet = quiet)
             sessions[session] = Registration(watch, id, quiet)
             if (foreground) transport!!.subscribe(watch)
         }
@@ -200,8 +203,8 @@ class SessionOwner(
         "publishes" to publishes, "staleDrops" to staleDrops, "authPauses" to authPauses,
     )
 
-    /** The quiet flag recorded by the session's latest open, or null when not
-     * registered. Recorded only: assistantStream is not switched yet. */
+    /** The quiet flag applied by the session's latest open, or null when not
+     * registered. */
     @Synchronized
     fun quiet(session: String): Boolean? = sessions[session]?.quiet
 
@@ -305,7 +308,7 @@ class SessionOwner(
         onPageCanceled = { synchronized(this) { if (life == lifetime) pagesCanceled++ } },
         onPublish = { watch -> publish(life, source, watch, watch.transcript.cursor) },
         onAuthRequired = { authRequired(life, source) },
-        onStopped = { watch, reason -> stopped(life, source, watch, reason) },
+        onStopped = { watch, reason, code -> stopped(life, source, watch, reason, code) },
     )
 
     private fun deliver(action: () -> Unit) {
@@ -356,7 +359,13 @@ class SessionOwner(
     }
 
     @Synchronized
-    private fun stopped(life: Int, source: Int, watch: SessionWatch, reason: SessionWatch.Reason) {
+    private fun stopped(
+        life: Int,
+        source: Int,
+        watch: SessionWatch,
+        reason: SessionWatch.Reason,
+        code: String?,
+    ) {
         if (!live(life, source) || !foreground || connectionEpoch != epoch) return
         val entry = sessions.entries.firstOrNull { it.value.watch === watch } ?: return
         val session = entry.key
@@ -366,7 +375,7 @@ class SessionOwner(
             val allowed = synchronized(this) {
                 live(life, source) && session !in sessions
             }
-            if (allowed) onStopped(Stopped(life, source, session, registration, reason))
+            if (allowed) onStopped(Stopped(life, source, session, registration, reason, code))
         }
     }
 

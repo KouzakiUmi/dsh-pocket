@@ -377,6 +377,15 @@ void main() {
       'session': 'a',
       'reason': 'rejected',
       'registration': 1,
+      'code': 'session/not-found',
+    });
+    await channel.event('stopped', {
+      'lifetime': 1,
+      'generation': 1,
+      'session': 'a',
+      'reason': 'rejected',
+      'registration': 1,
+      'code': 7,
     });
     await channel.event('stopped', {'lifetime': 1, 'generation': 1, 'session': 'a', 'reason': '', 'registration': 1});
     await channel.event('stopped', {'lifetime': 1, 'generation': 1, 'session': 'a', 'reason': 'rejected'});
@@ -389,6 +398,7 @@ void main() {
     expect((stoppedEvents.single as NativeSessionStopped).session, 'a');
     expect((stoppedEvents.single as NativeSessionStopped).reason, 'rejected');
     expect((stoppedEvents.single as NativeSessionStopped).registration, 1);
+    expect((stoppedEvents.single as NativeSessionStopped).code, 'session/not-found');
     for (final subscription in subscriptions) {
       await subscription.cancel();
     }

@@ -37,7 +37,7 @@ class SessionTransport(
     private val readyTimeoutMs: Long = 15_000,
     private val retryDelayMs: Long = 500,
     private val snapshotTimeoutMs: Long = 15_000,
-    private val onStopped: (SessionWatch, Reason) -> Unit = { _, _ -> },
+    private val onStopped: (SessionWatch, Reason, String?) -> Unit = { _, _, _ -> },
     private val onAuthRequired: () -> Unit = {},
     private val onConnectionStarted: () -> Unit = {},
     private val onPageStarted: () -> Unit = {},
@@ -137,7 +137,7 @@ class SessionTransport(
         }
     }
 
-    /** Only an explicit credential refresh may restart a refused connection. */
+    /** Only an explicit credential refresh may restart an auth-refused connection. */
     fun resume(cookie: String) {
         validateCookie(cookie)
         post {
@@ -262,6 +262,10 @@ class SessionTransport(
                 credential = null
                 needsAuth = true
                 onAuthRequired()
+            } else if (status != null && status in 400..499) {
+                val refused = subscriptions.keys.toList()
+                subscriptions.clear()
+                refused.forEach { onStopped(it, Reason.REFUSED, null) }
             } else if (subscriptions.isNotEmpty()) {
                 reconnect = later(delay(failures++)) {
                     reconnect = null
@@ -364,7 +368,7 @@ class SessionTransport(
             if (action.reason == Reason.REFUSED || attempt >= 6) {
                 subscriptions.remove(watch)
                 if (subscriptions.isEmpty()) disconnect()
-                onStopped(watch, action.reason)
+                onStopped(watch, action.reason, action.code)
                 return
             }
             sub.retry = later(delay(attempt - 1)) {

@@ -4,10 +4,101 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
 class SessionTransportTest {
+    @Test fun handshakeClientErrorStopsInsteadOfReconnecting() {
+        for (status in listOf(400, 404)) {
+            MockWebServer().use { server ->
+                server.enqueue(MockResponse().setResponseCode(status))
+                val stopped = LinkedBlockingQueue<Pair<SessionWatch, SessionWatch.Reason>>()
+                SessionTransport(server.url("/").toString(), retryDelayMs = 10,
+                    onStopped = { watch, reason, _ -> stopped.add(watch to reason) }) {}.use { transport ->
+                    val watch = SessionWatch("missing")
+                    transport.subscribe(watch)
+                    assertEquals(watch to SessionWatch.Reason.REFUSED, stopped.poll(5, TimeUnit.SECONDS))
+                    assertEquals("/api/remote.mux", server.takeRequest(5, TimeUnit.SECONDS)?.path)
+                    assertNull(server.takeRequest(250, TimeUnit.MILLISECONDS))
+                    assertEquals(1, server.requestCount)
+                }
+            }
+        }
+    }
+
+    @Test fun handshakeServerErrorStillReconnects() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(500))
+            val peer = SessionPeer(server)
+            val published = LinkedBlockingQueue<Int>()
+            SessionTransport(server.url("/").toString(), retryDelayMs = 10) {
+                published.add(it.transcript.cursor)
+            }.use { transport ->
+                transport.subscribe(SessionWatch("s"))
+                peer.ready()
+                peer.snapshot(peer.follow("s"), 2)
+                assertEquals(2, published.poll(5, TimeUnit.SECONDS))
+                repeat(2) { assertEquals("/api/remote.mux", server.takeRequest(5, TimeUnit.SECONDS)?.path) }
+                assertEquals(2, server.requestCount)
+            }
+        }
+    }
+
+    @Test fun emittedFramesAndHttpPathsStayWithinReadOnlyWhitelist() {
+        MockWebServer().use { server ->
+            val initial = SessionPeer(server)
+            val next = SessionPeer(server)
+            val published = LinkedBlockingQueue<Int>()
+            val watch = SessionWatch("main")
+            SessionTransport(server.url("/").toString(), retryDelayMs = 10) {
+                published.add(it.transcript.cursor)
+            }.use { transport ->
+                transport.subscribe(watch)
+                initial.ready()
+                val first = initial.follow("main")
+                initial.snapshot(first, 1)
+                assertEquals(1, published.poll(5, TimeUnit.SECONDS))
+                initial.restart()
+
+                next.ready()
+                val second = next.follow("main")
+                next.item(second, JSONObject().put("type", "snapshot").put("cursor", 3)
+                    .put("records", JSONArray().put(
+                        JSONObject().put("type", "event").put("event", JSONObject()
+                            .put("type", "test").put("seq", 3)),
+                    )))
+                repeat(2) { assertEquals("/api/remote.mux", server.takeRequest(5, TimeUnit.SECONDS)?.path) }
+                val page = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+                assertEquals("/api/session/page", page.path)
+                val body = JSONObject(page.body.readUtf8())
+                assertEquals("session/page", body.getString("method"))
+                val value = JSONObject().put("records", JSONArray().put(
+                    JSONObject().put("type", "event").put("event", JSONObject()
+                        .put("type", "test").put("seq", 2)),
+                )).put("hasMore", false)
+                val reply = JSONObject().put("type", "server-response").put("rpcId", body.getString("rpcId"))
+                    .put("result", JSONObject().put("ok", true).put("value", value))
+                server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(reply.toString()))
+                assertEquals(3, published.poll(5, TimeUnit.SECONDS))
+
+                transport.cancel(watch)
+                assertEquals("cancel", next.next().getString("type"))
+                val frames = initial.receivedFrames + next.receivedFrames
+                assertTrue(frames.isNotEmpty())
+                for (frame in frames) {
+                    when (frame.getString("type")) {
+                        "open" -> assertTrue(frame.getString("endpoint") in setOf("\$events", "session/follow"))
+                        "cancel" -> assertTrue(frame.has("streamId"))
+                        else -> fail("Unexpected native frame: $frame")
+                    }
+                }
+                next.restart()
+            }
+        }
+    }
+
     @Test fun readyDeadlineDiscardsSilentSocketAndReopensOnTheSameMount() {
         MockWebServer().use { server ->
             val silent = SessionPeer(server)
@@ -132,7 +223,7 @@ class SessionTransportTest {
             val peer = SessionPeer(server)
             val updates = LinkedBlockingQueue<Int>()
             SessionTransport(server.url("/").toString(), retryDelayMs = 1,
-                onStopped = { _, _ -> updates.add(-1) }) {
+                onStopped = { _, _, _ -> updates.add(-1) }) {
                 updates.add(it.transcript.cursor)
             }.use { transport ->
                 transport.subscribe(SessionWatch("idle"))
@@ -188,7 +279,7 @@ class SessionTransportTest {
             val stopped = LinkedBlockingQueue<Pair<SessionWatch, SessionWatch.Reason>>()
             val updates = LinkedBlockingQueue<Int>()
             SessionTransport(server.url("/").toString(), retryDelayMs = 1,
-                onStopped = { watch, reason -> stopped.add(watch to reason) }) {
+                onStopped = { watch, reason, _ -> stopped.add(watch to reason) }) {
                 updates.add(it.transcript.cursor)
             }.use { transport ->
                 transport.subscribe(refused)
