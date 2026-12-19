@@ -255,6 +255,78 @@ void main() {
     expect(renders.last['models'], hasLength(12));
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  testWidgets('native picker reuses an acknowledged filtered slice for state-only updates and resets on clear', (
+    tester,
+  ) async {
+    final renders = <Map>[];
+    mockSessionModelPicker(tester, renders);
+    final catalog = [for (var i = 0; i < 12; i++) AgentOption(id: 'test/$i', label: 'Model $i')];
+    Future<void> show({required String? current, required bool enabled}) async {
+      await tester.pumpWidget(
+        testApp(
+          Scaffold(
+            body: SessionModelPicker(
+              models: catalog,
+              current: current,
+              onPick: enabled ? (_) {} : null,
+            ),
+          ),
+        ),
+      );
+      await pumpFrames(tester);
+    }
+
+    await show(current: 'test/0', enabled: true);
+    expect(renders, hasLength(1));
+    final fullRevision = renders.last['revision'] as int;
+    expect(renders.last['models'], hasLength(12));
+
+    await tester.enterText(find.byType(TextField), 'MODEL 1');
+    await pumpFrames(tester);
+    expect(renders, hasLength(2));
+    final filteredRevision = renders.last['revision'] as int;
+    expect(renders.last['baseRevision'], fullRevision);
+    expect(renders.last.containsKey('models'), isFalse);
+    expect(renders.last['visible'], [1, 10, 11]);
+    expect(renders.last['reuseVisible'], isNot(true));
+
+    await show(current: 'test/11', enabled: false);
+    expect(renders, hasLength(3));
+    final firstReuse = renders.last;
+    expect(firstReuse.keys, unorderedEquals(['revision', 'baseRevision', 'reuseVisible', 'current', 'enabled', 'colors']));
+    expect(firstReuse['baseRevision'], filteredRevision);
+    expect(firstReuse['reuseVisible'], isTrue);
+    expect(firstReuse['current'], 'test/11');
+    expect(firstReuse['enabled'], isFalse);
+    expect(firstReuse.containsKey('models'), isFalse);
+    expect(firstReuse.containsKey('visible'), isFalse);
+
+    await show(current: 'test/10', enabled: true);
+    expect(renders, hasLength(4));
+    final secondReuse = renders.last;
+    expect(
+      secondReuse.keys,
+      unorderedEquals(['revision', 'baseRevision', 'reuseVisible', 'current', 'enabled', 'colors']),
+    );
+    expect(secondReuse['baseRevision'], firstReuse['revision']);
+    expect(secondReuse['reuseVisible'], isTrue);
+    expect(secondReuse['current'], 'test/10');
+    expect(secondReuse['enabled'], isTrue);
+    expect(secondReuse.containsKey('models'), isFalse);
+    expect(secondReuse.containsKey('visible'), isFalse);
+
+    await tester.enterText(find.byType(TextField), '');
+    await pumpFrames(tester);
+    expect(renders, hasLength(5));
+    final reset = renders.last;
+    expect(reset['baseRevision'], secondReuse['revision']);
+    expect(reset['reuseVisible'], isNot(true));
+    expect(reset.containsKey('models'), isFalse);
+    expect(reset.containsKey('visible'), isFalse);
+    expect(reset['current'], 'test/10');
+    expect(reset['enabled'], isTrue);
+  });
+
   testWidgets('long lists filter on model ID and label and keep exact selections', (tester) async {
     SessionModelPicker.debugUseNative = false;
     final picks = <String>[];
