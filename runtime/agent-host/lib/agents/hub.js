@@ -120,8 +120,8 @@ const commandsOf = async capabilities => (capabilities.commands === undefined ? 
 /** DSH as its own command offers it (`dsh --profile acp`), for a host DSH does not run in. */
 const DSH_AGENT = { key: 'dsh', label: 'DSH', command: 'dsh', args: ['--profile', 'acp'], versionArgs: ['--version'], hint: 'Install DSH: npm i -g @deepseek-ai/dsh' };
 
-/** Synchronous PATH/file existence check without spawning the CLI. */
-function commandExistsOnPath(command) {
+/** First executable matching `command` on PATH, without spawning the CLI. */
+function commandPathOnPath(command) {
   const candidates = [];
   if (isAbsolute(command) || command.includes('/') || command.includes('\\')) {
     candidates.push(command);
@@ -137,10 +137,21 @@ function commandExistsOnPath(command) {
     try {
       if (!statSync(file).isFile()) continue;
       accessSync(file, process.platform === 'win32' ? constants.F_OK : constants.X_OK);
-      return true;
+      return file;
     } catch { /* check next */ }
   }
-  return false;
+  return undefined;
+}
+
+function commandExistsOnPath(command) {
+  return commandPathOnPath(command) !== undefined;
+}
+
+/** Inside the chroot, a host rootfs path is the guest's matching absolute path. */
+function guestExecutablePath(file) {
+  const root = process.env.DSH_GO_DIRECT_ROOTFS;
+  return process.env.DSH_GO_CHROOT === '1' && root && file.startsWith(`${root}/`)
+    ? file.slice(root.length) : file;
 }
 
 export class AgentHub {
@@ -315,6 +326,17 @@ export class AgentHub {
           const ch = this.#getChannels(module).resolveForBackend(backendId)?.channel;
           if (ch?.transport === 'gateway' && !this.#gateway?.endpointFor(backendId)) return [...baseArgs];
           return resolveQwenArgs(baseArgs, ch);
+        },
+      });
+    }
+    if (spec.key === 'pi') {
+      // pi-acp launches `pi` by name; the direct runtime keeps its npm bin out
+      // of the guest PATH, so pass the resolved executable explicitly.
+      return attachPresetAcpChannel(spec, {
+        resolveEnv: () => {
+          if (process.env.PI_ACP_PI_COMMAND?.trim()) return {};
+          const pi = commandPathOnPath('pi');
+          return pi ? { PI_ACP_PI_COMMAND: guestExecutablePath(pi) } : {};
         },
       });
     }
