@@ -1449,11 +1449,7 @@ class ChatController extends Notifier<ChatState> {
         _sub = merged.stream.listen(onData, onError: onError, onDone: onDone);
         await follow.open(force: forceNativeReopen);
         if (!current()) return;
-        if (rebaselineNative) {
-          await follow.rebaseline();
-        } else {
-          await follow.requestSync(immediate: true);
-        }
+        if (rebaselineNative) await follow.rebaseline();
       } on Object catch (error, stack) {
         if (current()) unawaited(_fallbackToDart(client, pulse, error, stack));
       }

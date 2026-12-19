@@ -100,6 +100,31 @@ class SessionSyncTest {
     }
 
     @Test
+    fun explicitBaselineSnapshotsAnAdvancedCursorWhetherBufferedOrAlreadyDrained() {
+        val follow = follow()
+        val epoch = follow.begin()
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot(event(0), cursor = 0)))
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(event(1)))
+        val buffered = checkNotNull(follow.sync.read(0, follow.transcript, follow.revision, follow.ready, requestBaseline = true))
+        assertEquals(true, buffered["baseline"])
+        assertEquals(1, buffered["cursor"])
+        assertTrue(buffered.events().isEmpty())
+        assertEquals(2, (buffered.snapshot()["records"] as List<*>).size)
+
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(event(2)))
+        val incremental = checkNotNull(follow.sync.read(1, follow.transcript, follow.revision, follow.ready))
+        assertEquals(false, incremental["baseline"])
+        assertEquals(2, incremental["cursor"])
+        assertEquals(1, incremental.events().size)
+
+        val drained = checkNotNull(follow.sync.read(1, follow.transcript, follow.revision, follow.ready, requestBaseline = true))
+        assertEquals(true, drained["baseline"])
+        assertEquals(2, drained["cursor"])
+        assertTrue(drained.events().isEmpty())
+        assertEquals(3, (drained.snapshot()["records"] as List<*>).size)
+    }
+
+    @Test
     fun gapsAheadBehindAndRepeatedOldCursorsRequestAFreshBaseline() {
         val follow = follow()
         val epoch = follow.begin()

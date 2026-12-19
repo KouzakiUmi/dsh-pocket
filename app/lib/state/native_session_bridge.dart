@@ -160,12 +160,18 @@ class NativeSessionBridge {
   }
 
   /// Drains durable events after [sinceSeq] and returns the current live draft
-  /// tail from the same native queue task. A baseline response also carries the
-  /// full wire snapshot; incremental responses carry `snapshot: null`.
+  /// tail from the same native queue task. When [baseline] is true, native
+  /// returns a full snapshot even if its cursor has advanced beyond [sinceSeq].
+  /// Incremental responses carry `snapshot: null`.
   ///
   /// Like [rows], the response is rejected if its lifetime, generation or
   /// registration changed while native was copying it.
-  Future<NativeSessionSync> sync(String session, int registration, {required int sinceSeq}) async {
+  Future<NativeSessionSync> sync(
+    String session,
+    int registration, {
+    required int sinceSeq,
+    bool baseline = false,
+  }) async {
     if (session.trim().isEmpty) throw ArgumentError.value(session, 'session');
     if (registration < 1) {
       throw ArgumentError.value(registration, 'registration');
@@ -173,7 +179,12 @@ class NativeSessionBridge {
     if (sinceSeq < -1) throw ArgumentError.value(sinceSeq, 'sinceSeq');
     final requestGeneration = _generation;
     final requestLifetime = _lifetime;
-    final result = await _invoke('sync', {'session': session, 'registration': registration, 'sinceSeq': sinceSeq});
+    final result = await _invoke('sync', {
+      'session': session,
+      'registration': registration,
+      'sinceSeq': sinceSeq,
+      if (baseline) 'baseline': true,
+    });
     if (result is! Map) {
       throw const FormatException('Invalid native session sync');
     }

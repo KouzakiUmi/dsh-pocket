@@ -53,9 +53,15 @@ internal class SessionSync {
         baselineReason = "retired"
     }
 
-    fun read(sinceSeq: Int, transcript: ChatTranscript, revision: Int?, ready: Boolean): Map<String, Any?>? {
+    fun read(
+        sinceSeq: Int,
+        transcript: ChatTranscript,
+        revision: Int?,
+        ready: Boolean,
+        requestBaseline: Boolean = false,
+    ): Map<String, Any?>? {
         if (!ready || template == null) return null
-        var baseline = baselineReason != null || sinceSeq > transcript.cursor
+        var baseline = requestBaseline || baselineReason != null || sinceSeq > transcript.cursor
         if (!baseline) {
             while (entries.isNotEmpty() && entries.first().seq <= sinceSeq) {
                 val removed = entries.removeFirst()

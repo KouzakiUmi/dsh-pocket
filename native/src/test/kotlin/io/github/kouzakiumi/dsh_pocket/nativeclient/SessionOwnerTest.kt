@@ -55,7 +55,7 @@ class SessionOwnerTest {
         fun stats() = real.stats()
         fun rows(session: String, onRows: (Map<String, Any>?) -> Unit) = real.rows(lifetime, session, onRows)
         fun sync(session: String, sinceSeq: Int, onSync: (Map<String, Any?>?) -> Unit) {
-            registrations[session]?.let { real.sync(lifetime, session, it, sinceSeq, onSync) }
+            registrations[session]?.let { real.sync(lifetime, session, it, sinceSeq, onSync = onSync) }
         }
         override fun close() = real.close()
     }

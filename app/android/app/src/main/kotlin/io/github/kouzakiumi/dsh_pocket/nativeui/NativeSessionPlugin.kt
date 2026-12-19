@@ -105,14 +105,15 @@ class NativeSessionPlugin : FlutterPlugin {
                     return
                 }
                 "sync" -> {
-                    only("lifetime", "session", "registration", "sinceSeq")
+                    only("lifetime", "session", "registration", "sinceSeq", "baseline")
                     val lifetime = int("lifetime")
                     val session = string("session")
                     val registration = int("registration")
                     val sinceSeq = int("sinceSeq")
+                    val baseline = args?.get("baseline")?.let { requireNotNull(it as? Boolean) } ?: false
                     pendingRows.add(result)
                     try {
-                        sessionOwner.sync(lifetime, session, registration, sinceSeq) { synced ->
+                        sessionOwner.sync(lifetime, session, registration, sinceSeq, baseline) { synced ->
                             if (!pendingRows.remove(result)) return@sync
                             if (synced == null) {
                                 result.error("no_session", "No readable native session", null)

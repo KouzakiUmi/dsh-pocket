@@ -374,13 +374,22 @@ Map<String, Object?> _snapshot({bool isResync = false}) => {
   if (isResync) 'isResync': true,
 };
 
-Map<String, Object?> _baselineSync({List<Map<String, Object?>> draftItems = const []}) => {
-  'baseline': true,
-  'cursor': 0,
-  'events': <Object?>[],
-  'snapshot': _snapshot(isResync: true),
-  'draft': {'durableCursor': 0, 'items': draftItems, 'truncated': false},
-};
+Map<String, Object?> _baselineSync({
+  List<Map<String, Object?>> draftItems = const [],
+  int cursor = 0,
+  List<Map<String, Object?>>? records,
+}) {
+  final snapshot = _snapshot(isResync: true);
+  snapshot['cursor'] = cursor;
+  if (records != null) snapshot['records'] = records;
+  return {
+    'baseline': true,
+    'cursor': cursor,
+    'events': <Object?>[],
+    'snapshot': snapshot,
+    'draft': {'durableCursor': cursor, 'items': draftItems, 'truncated': false},
+  };
+}
 
 Map<String, Object?> _incrementalSync({
   required List<Map<String, Object?>> events,
@@ -521,6 +530,7 @@ void main() {
         expect(nativeChannel.openCalls, hasLength(1));
         expect(nativeChannel.attachCalls, hasLength(1));
         expect(nativeChannel.syncCalls, hasLength(1));
+        expect(nativeChannel.syncCalls.single.arguments['baseline'], isTrue);
         expect(timeline.indexOf('native:published'), lessThan(timeline.indexOf('native:sync')));
         expect(nativeChannel.hasActiveRegistration, isTrue);
         _expectNoDualTransport(h);
@@ -535,11 +545,49 @@ void main() {
         expect(nativeChannel.openCalls, hasLength(1));
         expect(nativeChannel.attachCalls, hasLength(1));
         expect(nativeChannel.syncCalls, hasLength(2), reason: 'rebuild rebaselines without reopening native');
+        expect(nativeChannel.syncCalls.last.arguments['baseline'], isTrue);
         expect(nativeChannel.closeCalls, isEmpty);
         expect(h.primaryFollows, isEmpty);
         expect(h.client.primarySnapshots, 0);
         expect(nativeChannel.hasActiveRegistration, isTrue);
         expect(h.client.hostRequestWatches, 2);
+        _expectNoDualTransport(h);
+      });
+    });
+
+    test('mux reconnect rebaselines native events received while Dart was disconnected', () async {
+      await scenario((h) async {
+        await h.ready(native: true);
+        await h.settle();
+        h.host.rejectWebSocket = true;
+        for (final socket in h.host.sockets.toList()) {
+          await socket.ws.close();
+        }
+        await waitSync(() => h.client.mux.state != DshConnectionState.connected, 'Dart mux disconnect');
+
+        // Native keeps receiving while the Dart mux is down; its cursor is now
+        // ahead of the controller's last applied durable cursor.
+        nativeChannel.syncResult = _baselineSync(cursor: 2, records: [_turnStart(), _assistantMessage(), _turnEnd()]);
+        await nativeChannel.publish(cursor: 2);
+        await h.settle();
+        expect(nativeChannel.openCalls, hasLength(1));
+
+        h.host.rejectWebSocket = false;
+        h.client.mux.reconnect();
+        await waitSync(
+          () =>
+              h.state.controlReady &&
+              nativeChannel.syncCalls.length == 2 &&
+              nativeChannel.syncCalls.last.arguments['baseline'] == true,
+          'native rebaseline after mux reconnect',
+        );
+        await h.settle();
+        expect(nativeChannel.openCalls, hasLength(1), reason: 'mux recovery must not reopen native');
+        expect(nativeChannel.closeCalls, isEmpty);
+        expect(h.primaryFollows, isEmpty);
+        expect(h.client.primarySnapshots, 0);
+        final assistant = h.state.items.whereType<AssistantChatItem>().single;
+        expect((assistant.seq, assistant.text), (1, 'durable answer'));
         _expectNoDualTransport(h);
       });
     });
