@@ -128,3 +128,97 @@ test('uninstall RPC requires literal confirmation and hands no user path to Host
   await ops.uninstall({ backend: 'codex', confirm: true, path: '/not-used' });
   assert.deepEqual(seen, ['codex']);
 });
+
+function piPrefix(f, rel) {
+  const packages = join(f.root, rel, 'lib/node_modules');
+  const bin = join(f.root, rel, 'bin');
+  mkdirSync(bin, { recursive: true });
+  const pkg = (name, version, actual = name) => {
+    const folder = join(packages, name);
+    f.write(join(folder, 'package.json'), JSON.stringify({ name: actual, version }));
+    return folder;
+  };
+  const install = spec => {
+    const dirs = spec.packages.map(({ name, version }) => pkg(name, version));
+    const shims = [];
+    if (process.platform !== 'win32') {
+      const piPkg = spec.packages[0].name;
+      const piShim = join(bin, 'pi');
+      const acpShim = join(bin, 'pi-acp');
+      symlinkSync(`../lib/node_modules/${piPkg}/dist/cli.js`, piShim);
+      symlinkSync('../lib/node_modules/pi-acp/dist/index.js', acpShim);
+      shims.push(piShim, acpShim);
+    }
+    return { dirs, shims };
+  };
+  return { packages, bin, pkg, install };
+}
+
+test('Pi removes verified installs and shims from both usr/local and opt/dsh-app/direct, keeps config and allows redeploy', t => {
+  const f = fixture(t), spec = installationOf('acp:pi', {});
+  const standard = piPrefix(f, 'usr/local');
+  const direct = piPrefix(f, 'opt/dsh-app/direct');
+  const stdInstall = standard.install(spec);
+  const directInstall = direct.install(spec);
+  const stdOther = standard.pkg('stranger', '1.0.0');
+  const directOther = direct.pkg('stranger', '1.0.0');
+  const config = join(f.home, '.pi/agent/models.json');
+  f.write(config, '{"providers":{}}');
+
+  const plan = planManagedRemoval('acp:pi', spec, f.data, { root: f.root });
+  const expected = [...stdInstall.shims, ...stdInstall.dirs, ...directInstall.shims, ...directInstall.dirs];
+  assert.deepEqual(new Set(plan), new Set(expected));
+
+  removeManagedPaths(plan);
+  for (const path of expected) {
+    assert.throws(() => lstatSync(path), { code: 'ENOENT' });
+  }
+  assert.equal(existsSync(stdOther), true);
+  assert.equal(existsSync(directOther), true);
+  assert.equal(readFileSync(config, 'utf8'), '{"providers":{}}');
+
+  // Re-deploying Pi after removal succeeds and stays cleanly removable.
+  const redeployed = direct.install(spec);
+  const replan = planManagedRemoval('acp:pi', spec, f.data, { root: f.root });
+  assert.deepEqual(new Set(replan), new Set([...redeployed.shims, ...redeployed.dirs]));
+});
+
+test('Pi direct-only install removes only opt/dsh-app/direct entries and leaves external usr/local binary untouched', t => {
+  const f = fixture(t), spec = installationOf('acp:pi', {});
+  const direct = piPrefix(f, 'opt/dsh-app/direct');
+  const directInstall = direct.install(spec);
+  const externalBin = join(f.bin, 'pi');
+  f.write(externalBin, 'external');
+
+  const plan = planManagedRemoval('acp:pi', spec, f.data, { root: f.root });
+  assert.deepEqual(new Set(plan), new Set([...directInstall.shims, ...directInstall.dirs]));
+
+  removeManagedPaths(plan);
+  for (const path of [...directInstall.shims, ...directInstall.dirs]) {
+    assert.throws(() => lstatSync(path), { code: 'ENOENT' });
+  }
+  assert.equal(readFileSync(externalBin, 'utf8'), 'external');
+});
+
+test('Pi rejects unknown version, unexpected identity and symlink escapes in opt/dsh-app/direct', t => {
+  const f = fixture(t), spec = installationOf('acp:pi', {});
+  const standard = piPrefix(f, 'usr/local');
+  const direct = piPrefix(f, 'opt/dsh-app/direct');
+  standard.install(spec);
+
+  const primary = spec.packages[0];
+  const outside = join(f.root, 'outside-pi');
+  f.write(join(outside, 'package.json'), JSON.stringify({ name: primary.name, version: primary.version }));
+  const escaped = join(direct.packages, primary.name);
+  mkdirSync(dirname(escaped), { recursive: true });
+  symlinkSync(outside, escaped, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.deepEqual(planManagedRemoval('acp:pi', spec, f.data, { root: f.root }), []);
+  assert.equal(existsSync(outside), true);
+
+  rmSync(escaped);
+  direct.pkg(primary.name, '99.0.0');
+  assert.deepEqual(planManagedRemoval('acp:pi', spec, f.data, { root: f.root }), []);
+
+  direct.pkg(primary.name, primary.version, 'different-name');
+  assert.deepEqual(planManagedRemoval('acp:pi', spec, f.data, { root: f.root }), []);
+});
