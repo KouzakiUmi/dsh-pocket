@@ -33,7 +33,9 @@ providers.gradleProperty("draftFlutterJar").orNull?.let { jar ->
     android.sourceSets.getByName("test").java.srcDir("../tooling/draft-replay")
     tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
         if (name == "compileDebugUnitTestKotlin") {
-            source(fileTree("../app/android/app/src/main/kotlin") { include("**/NativeDraftPlugin.kt") })
+            source(fileTree("../app/android/app/src/main/kotlin") {
+                include("**/NativeDraftPlugin.kt", "**/NativeSessionProbePlugin.kt")
+            })
         }
     }
     dependencies { testImplementation(files(jar)) }

@@ -1,0 +1,166 @@
+package io.github.kouzakiumi.dsh_pocket.nativeclient
+
+import java.io.Closeable
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+
+/** Engine-scoped, loopback-only lifecycle for the isolated read-only probe.
+ * The monitor protects registrations, not the transcript: only the transport
+ * queue reads that, copying the cursor before posting to the UI queue. */
+class SessionOwner(
+    private val publishExecutor: ((() -> Unit) -> Unit)? = null,
+    private val onPublish: (Int, String, Int) -> Unit = { _, _, _ -> },
+    private val onAuthRequired: (Int) -> Unit = {},
+    private val onStopped: (Int, String, SessionWatch.Reason) -> Unit = { _, _, _ -> },
+) : Closeable {
+    private val sessions = mutableMapOf<String, SessionWatch>()
+    private var host: HttpUrl? = null
+    private var transport: SessionTransport? = null
+    private var generation = 0
+    private var foreground = true
+    private var disposed = false
+    private var paused = false
+    private var epoch = 0L
+    private var connectionEpoch = -1L
+    private var connections = 0
+    private var pages = 0
+    private var pagesCanceled = 0
+    private var publishes = 0
+    private var staleDrops = 0
+    private var authPauses = 0
+
+    @Synchronized
+    fun open(host: String, cookie: String?, session: String): Int {
+        val url = host.toHttpUrl()
+        require(url.host in setOf("127.0.0.1", "::1", "localhost"))
+        require(url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null)
+        require(session.isNotBlank())
+        require(cookie == null || (cookie.isNotBlank() && cookie.all { it in ' '..'~' }))
+        if (disposed) return generation
+        if (url != this.host) {
+            // Never move a watch between transport queues, even for identical IDs.
+            transport?.close()
+            sessions.clear()
+            paused = false
+            this.host = url
+            generation++
+            transport = createTransport(url, cookie, generation)
+        }
+        if (session !in sessions) {
+            val watch = SessionWatch(session)
+            sessions[session] = watch
+            if (foreground) transport!!.subscribe(watch)
+        }
+        return generation
+    }
+
+    @Synchronized
+    fun close(session: String) {
+        val watch = sessions.remove(session) ?: return
+        transport!!.cancel(watch)
+    }
+
+    @Synchronized
+    fun background() {
+        if (disposed || !foreground) return
+        foreground = false
+        epoch++
+        // cancel and subsequent subscribe run FIFO on the same transport.
+        sessions.values.forEach { transport!!.cancel(it) }
+    }
+
+    @Synchronized
+    fun foreground() {
+        if (disposed || foreground) return
+        foreground = true
+        sessions.values.forEach { transport!!.subscribe(it) }
+    }
+
+    @Synchronized
+    fun resume(cookie: String) {
+        if (disposed || !paused) return
+        transport!!.resume(cookie)
+        paused = false
+    }
+
+    @Synchronized
+    override fun close() {
+        if (disposed) return
+        disposed = true
+        foreground = false
+        sessions.clear()
+        transport?.close()
+        transport = null
+        host = null
+    }
+
+    @Synchronized
+    fun stats(): Map<String, Any> = mapOf(
+        "generation" to generation, "foreground" to foreground, "sessions" to sessions.keys.toList(),
+        "subscriptions" to if (foreground && !paused) sessions.size else 0,
+        "connections" to connections, "pages" to pages, "pagesCanceled" to pagesCanceled,
+        "publishes" to publishes, "staleDrops" to staleDrops, "authPauses" to authPauses,
+    )
+
+    private fun createTransport(url: HttpUrl, cookie: String?, source: Int) = SessionTransport(
+        url.toString(), cookie,
+        onConnectionStarted = {
+            synchronized(this) {
+                if (!disposed && source == generation) {
+                    connections++
+                    connectionEpoch = epoch
+                }
+            }
+        },
+        onPageStarted = { synchronized(this) { pages++ } },
+        onPageCanceled = { synchronized(this) { pagesCanceled++ } },
+        onPublish = { watch -> publish(source, watch, watch.transcript.cursor) },
+        onAuthRequired = { authRequired(source) },
+        onStopped = { watch, reason -> stopped(source, watch, reason) },
+    )
+
+    private fun deliver(action: () -> Unit) {
+        val task = { synchronized(this) { action() } }
+        if (publishExecutor == null) task() else publishExecutor.invoke(task)
+    }
+
+    @Synchronized
+    private fun publish(source: Int, watch: SessionWatch, cursor: Int) {
+        val session = sessions.entries.firstOrNull { it.value === watch }?.key
+        // A quick background/foreground pair can complete before the old
+        // transport queue has reached cancel. Only a fresh socket may publish.
+        val subscription = connectionEpoch
+        if (session == null || !foreground || subscription != epoch) {
+            staleDrops++
+            return
+        }
+        deliver {
+            if (source != generation || subscription != epoch || sessions[session] !== watch) {
+                staleDrops++
+            } else {
+                publishes++
+                onPublish(source, session, cursor)
+            }
+        }
+    }
+
+    @Synchronized
+    private fun authRequired(source: Int) {
+        if (disposed || source != generation) return
+        paused = true
+        val pause = ++authPauses
+        deliver {
+            if (!disposed && source == generation && paused && pause == authPauses) onAuthRequired(source)
+        }
+    }
+
+    @Synchronized
+    private fun stopped(source: Int, watch: SessionWatch, reason: SessionWatch.Reason) {
+        if (!foreground || connectionEpoch != epoch) return
+        val session = sessions.entries.firstOrNull { it.value === watch }?.key ?: return
+        sessions.remove(session)
+        deliver {
+            if (!disposed && source == generation && session !in sessions) onStopped(source, session, reason)
+        }
+    }
+}

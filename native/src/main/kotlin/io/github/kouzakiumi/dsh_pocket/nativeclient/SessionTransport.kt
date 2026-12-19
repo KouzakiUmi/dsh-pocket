@@ -38,6 +38,9 @@ class SessionTransport(
     private val snapshotTimeoutMs: Long = 15_000,
     private val onStopped: (SessionWatch, Reason) -> Unit = { _, _ -> },
     private val onAuthRequired: () -> Unit = {},
+    private val onConnectionStarted: () -> Unit = {},
+    private val onPageStarted: () -> Unit = {},
+    private val onPageCanceled: () -> Unit = {},
     private val onPublish: (SessionWatch) -> Unit,
 ) : Closeable {
     private val base = baseUrl.toHttpUrl().apply {
@@ -75,6 +78,7 @@ class SessionTransport(
     }
 
     private val subscriptions = mutableMapOf<SessionWatch, Subscription>()
+    private val draining = mutableMapOf<WebSocket, ScheduledFuture<*>>()
     private var active: Connection? = null
     private var reconnect: ScheduledFuture<*>? = null
     private var failures = 0
@@ -95,7 +99,7 @@ class SessionTransport(
         subscriptions.remove(watch)?.clearTimers()
         active?.cancel(watch)
         if (subscriptions.isEmpty()) {
-            disconnect()
+            disconnect(idle = true)
             failures = 0
         }
     }
@@ -116,6 +120,8 @@ class SessionTransport(
         if (!closed.compareAndSet(false, true)) return
         queue.execute {
             disconnect()
+            draining.keys.forEach { it.cancel() }
+            draining.clear()
             subscriptions.clear()
             credential = null
             client.dispatcher.cancelAll()
@@ -149,11 +155,12 @@ class SessionTransport(
         connection.open()
     }
 
-    private fun disconnect() {
+    private fun disconnect(idle: Boolean = false) {
         reconnect?.cancel(false)
         reconnect = null
-        active?.dispose()
+        val connection = active
         active = null
+        connection?.dispose(idle)
         subscriptions.values.forEach { it.clearTimers() }
     }
 
@@ -174,6 +181,9 @@ class SessionTransport(
         private var deadline: ScheduledFuture<*>? = null
 
         fun open() {
+            onConnectionStarted()
+            // close() can win while the owner callback waits for its monitor.
+            if (closed.get() || disposed) return
             socket = client.newWebSocket(request("api/remote.mux").build(), this)
             deadline = later(readyTimeoutMs) { failed() }
             subscriptions.keys.forEach(::subscribe)
@@ -187,14 +197,27 @@ class SessionTransport(
             mux.cancel(watch)?.let { stop(it) }
         }
 
-        fun dispose() {
+        fun dispose(idle: Boolean) {
             disposed = true
             incoming.release() // Wake a reader even when shutdown skips queued work.
             deadline?.cancel(false)
             mux.close()
-            for (call in pages.values) call.cancel()
+            pages.values.forEach(::cancelPage)
             pages.clear()
-            socket.cancel()
+            if (!::socket.isInitialized) return
+            // Only idle sockets need to flush queued stream cancels. A new
+            // subscriber never waits for this peer to acknowledge the close.
+            if (idle && mux.ready && socket.close(1000, null)) {
+                draining[socket] = later(1_000) {
+                    draining.remove(socket)
+                    socket.cancel()
+                }
+            } else socket.cancel()
+        }
+
+        private fun cancelPage(call: Call) {
+            call.cancel()
+            onPageCanceled()
         }
 
         private fun failed(status: Int? = null) {
@@ -222,11 +245,16 @@ class SessionTransport(
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             val status = response?.code
-            post { failed(status) }
+            post { terminated(status) }
+        }
+
+        private fun terminated(status: Int? = null) {
+            draining.remove(socket)?.cancel(false)
+            failed(status)
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) = post { failed() }
-        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = post { failed() }
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = post { terminated() }
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) = post { failed() }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -253,7 +281,7 @@ class SessionTransport(
         }
 
         private fun stop(action: Action.Stop) {
-            action.cancelRpcId?.let { pages.remove(it)?.cancel() }
+            action.cancelRpcId?.let { pages.remove(it)?.let(::cancelPage) }
             action.cancels.forEach(::send)
         }
 
@@ -317,6 +345,7 @@ class SessionTransport(
             val call = client.newCall(request)
             call.timeout().timeout(30, TimeUnit.SECONDS)
             pages[id] = call
+            onPageStarted()
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) = complete(null, null)
 
