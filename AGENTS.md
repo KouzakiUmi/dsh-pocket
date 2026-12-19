@@ -13,3 +13,7 @@
 - `main` 是 Android 原生重构后的开发与发布主线。新增页面优先复用 `native/` 中的 Kotlin 组件和现有会话、审批及设置。
 - `reference/flutter` 保留原架构，单独同步上游通用改动和兼容性修复，不发布。切换时的固定参考点为 `reference/flutter-2.2.1`。
 - 多人协作使用独立 worktree，按文件分工。集成前核对真实接线、回归测试和发布说明，构建优先使用 GitHub Actions。
+
+## 蜂群协作
+
+- 拆单前参考[成员默认模型、适合工作与验收方式](docs/design/agent-routing.md)，以用户最新指示和当前主机配置为准。
