@@ -97,6 +97,8 @@ flutter test --no-pub --concurrency=2 -r expanded \
 tooling/build-apk.sh --debug -f arm64 -t integration_test/android_session_probe.dart -- --dart-define=DSH_FRAME_PROBE=true
 ```
 
+本轮探针包已构建并核验：`app/build/app/outputs/flutter-apk/app-arm64-debug.apk`，构建号 12191717、版本名 2.3.4、205817319 字节。包名 `io.github.kouzakiumi.dsh_pocket.rootdev`（DSH Go Root Test），仅 arm64-v8a，V2 调试签名（CN=Android Debug），不覆盖正式包。SHA-256 `82584605eb957b725cf0bc406c5f71344ac48545d12f0ac78b73b30f2e507df4`。副本在 `/sdcard/Download/DSH-Go/dsh-pocket-probe-2.3.4-12191717-arm64-debug.apk`，安装由用户操作。本机 bash 工具槽的内存限额不足以跑完整应用构建（默认堆、降堆双 JVM、CI 式内联 Kotlin 三次均被终止）；本包在持久终端中以低内存内联 Kotlin 配置（Gradle 1536m、workers=1、parallel/caching 关）构建成功，`gradle.properties` 已恢复原样。后续本机构建可沿用持久终端方式。
+
 在上一节命令之后追加复测（app 目录，字体与类路径已就绪）：
 
 ```bash
