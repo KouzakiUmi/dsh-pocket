@@ -44,6 +44,7 @@ class SessionTransport(
     private val onPageStarted: () -> Unit = {},
     private val onPageCanceled: () -> Unit = {},
     private val hostHeader: String? = null,
+    remotePingIntervalMs: Long = 15_000,
     private val onPublish: (SessionWatch) -> Unit,
 ) : Closeable {
     private val base = baseUrl.toHttpUrl().apply {
@@ -60,7 +61,10 @@ class SessionTransport(
     private val client = OkHttpClient.Builder()
         .followRedirects(false)
         .followSslRedirects(false)
-        .pingInterval(if (base.host in LOOPBACK) 0 else 15, TimeUnit.SECONDS)
+        .pingInterval(
+            if (base.host in LOOPBACK && hostHeader == null) 0 else remotePingIntervalMs,
+            TimeUnit.MILLISECONDS,
+        )
         .build()
 
     private val closed = AtomicBoolean()
@@ -102,7 +106,7 @@ class SessionTransport(
     private var needsAuth = false
 
     init {
-        require(readyTimeoutMs > 0 && snapshotTimeoutMs > 0 && retryDelayMs in 1..30_000)
+        require(readyTimeoutMs > 0 && snapshotTimeoutMs > 0 && retryDelayMs in 1..30_000 && remotePingIntervalMs > 0)
     }
 
     fun subscribe(watch: SessionWatch) = post {
