@@ -209,18 +209,31 @@ class NativeSessionPluginTest {
                 assertEquals(2, wire.getJSONObject("turnWindow").getInt("minTurns"))
                 peer.item(stream, record(4))
                 drain()
-                if (mode == "close") {
-                    call("close", holder)
+                // Keep the socket alive through the late HTTP response. Otherwise
+                // MockWebServer can shut down during the idle WebSocket close.
+                val neighbour = if (mode == "close") {
+                    call("open", open + ("session" to "b"))
+                    val second = peer.follow("b")
+                    assertEquals(true, call("close", holder).value)
                     drain()
+                    val cancel = peer.next()
+                    assertEquals("cancel", cancel.getString("type"))
+                    assertEquals(stream, cancel.getString("streamId"))
                     assertEquals(1, owner.stats()["pagesCanceled"])
-                }
+                    second
+                } else null
                 val records = JSONArray().put(record(1))
                 if (mode != "gap") records.put(record(2))
                 val page = JSONObject().put("records", records).put("hasMore", false)
                 val reply = JSONObject().put("type", "server-response").put("rpcId", body.getString("rpcId"))
                     .put("result", JSONObject().put("ok", true).put("value", page))
                 server.enqueue(MockResponse().setResponseCode(if (mode == "auth") 401 else 200).setBody(reply.toString()))
-                if (mode != "close") {
+                if (neighbour != null) {
+                    peer.snapshot(neighbour, 1)
+                    drain()
+                    assertEquals(listOf("b"), owner.stats()["sessions"])
+                    assertNull(queue.poll(250, TimeUnit.MILLISECONDS))
+                } else {
                     val pending = checkNotNull(queue.poll(5, TimeUnit.SECONDS))
                     if (mode == "replace") call("open", open)
                     pending()
