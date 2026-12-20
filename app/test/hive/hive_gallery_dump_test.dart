@@ -10,12 +10,14 @@ import 'dart:ui' as ui;
 import 'package:dsh_app/state/agent_backend_state.dart' show agentNewChatCwdProvider;
 import 'package:dsh_app/state/agent_known_state.dart';
 import 'package:dsh_app/state/hive_state.dart';
+import 'package:dsh_app/ui/chat/dock/dock_stack.dart' show DockFoldController;
 import 'package:dsh_app/ui/common/side_insets.dart';
 import 'package:dsh_app/ui/hive/hive_bits.dart';
 import 'package:dsh_app/ui/hive/hive_map.dart';
 import 'package:dsh_app/ui/hive/hive_page.dart';
 import 'package:dsh_app/ui/hive/hive_recipient.dart';
 import 'package:dsh_app/ui/hive/hive_timeline.dart';
+import 'package:dsh_app/ui/hive/room_dock.dart';
 import 'package:dsh_app/ui/hive/room_page.dart';
 import 'package:dsh_app/ui/hive/second_look_sheet.dart';
 import 'package:flutter/material.dart';
@@ -23,6 +25,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../chat/support/harness.dart';
 import 'hive_sample.dart';
@@ -60,10 +63,12 @@ void main() {
         String name,
         Widget home, {
         bool quiet = false,
+        bool expandDock = false,
         List<HiveSource> Function()? sources,
         Future<void> Function(WidgetTester tester)? act,
       }) {
         testWidgets('$name ${brightness.name}', (tester) async {
+          SharedPreferences.setMockInitialValues({if (expandDock) DockFoldController.key: false});
           usePhoneView(tester);
           mockClipboard(tester);
           final key = GlobalKey();
@@ -118,6 +123,21 @@ void main() {
 
       Future<void> tell(WidgetTester tester) async =>
           ProviderScope.containerOf(tester.element(find.byType(HiveMap))).read(_more.notifier).tell();
+
+      Finder dockText(String text) =>
+          find.descendant(of: find.byType(RoomDock), matching: find.text(text)).hitTestable();
+
+      Future<void> tapDock(WidgetTester tester, String text) async {
+        final target = dockText(text);
+        expect(target, findsOneWidget);
+        await tester.tap(target);
+        await run(tester, 600);
+      }
+
+      Future<void> openBoard(WidgetTester tester) async {
+        await tapDock(tester, '2/5');
+        expect(dockText('写更新说明'), findsOneWidget);
+      }
 
       shot('1-hive', const HivePage());
       shot('1-hive-quiet', const HivePage(), quiet: true);
@@ -229,14 +249,11 @@ void main() {
       shot(
         '5-room-task',
         const RoomPage(room: 'r1'),
+        expandDock: true,
         act: (tester) async {
-          // Folded, the first tap lays the cards out.
-          await tester.tap(find.text('2/5'), warnIfMissed: false);
-          await run(tester, 900);
-          await tester.tap(find.text('2/5'));
-          await run(tester, 600);
-          await tester.tap(find.text('补登录测试').first);
-          await run(tester, 600);
+          await openBoard(tester);
+          await tapDock(tester, '补登录测试');
+          expect(dockText('测出错重试'), findsOneWidget);
         },
       );
       shot(
@@ -247,25 +264,14 @@ void main() {
           await run(tester, 600);
         },
       );
-      shot(
-        '5-room-board',
-        const RoomPage(room: 'r1'),
-        act: (tester) async {
-          // Folded, the first tap lays the cards out.
-          await tester.tap(find.text('2/5'), warnIfMissed: false);
-          await run(tester, 900);
-          await tester.tap(find.text('2/5'));
-          await run(tester, 600);
-        },
-      );
+      shot('5-room-board', const RoomPage(room: 'r1'), expandDock: true, act: openBoard);
       shot(
         '5-room-live',
         const RoomPage(room: 'r1'),
+        expandDock: true,
         act: (tester) async {
-          await tester.tap(find.text('2/5'), warnIfMissed: false);
-          await run(tester, 900);
-          await tester.tap(find.text('编辑 login_test.dart'));
-          await run(tester, 600);
+          await tapDock(tester, '+1');
+          expect(dockText('读取 api.dart'), findsOneWidget);
         },
       );
       shot(
