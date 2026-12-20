@@ -1797,7 +1797,9 @@ void main() {
             'value': {'sessionId': 'fork-S'},
           };
         };
+        final pages = _rpcCount(h, 'session/page');
         await body(h, prompt, forks);
+        expect(_rpcCount(h, 'session/page'), pages, reason: 'A native lookup must not also read the page via Dart');
       },
       nativeEnabled: true,
       initialSync: _promptFirstBaseline(),
@@ -1820,7 +1822,7 @@ void main() {
         expect(forks, hasLength(1));
         expect(forks.single['sessionId'], 'S');
         expect(forks.single['atSeq'], 1);
-        expect(h.host.rpcCalls.where((call) => call['method'] == 'session/fork'), hasLength(1));
+        expect(_rpcCount(h, 'session/fork'), 1);
         // The lookup only finds the cut: the visible history stays put.
         expect(h.state.items, same(items));
         expect(h.state.items.whereType<AssistantChatItem>(), isEmpty);
@@ -1844,7 +1846,7 @@ void main() {
 
         expect(outcome, isNull);
         expect(forks, isEmpty);
-        expect(h.host.rpcCalls.where((call) => call['method'] == 'session/fork'), isEmpty);
+        expect(_rpcCount(h, 'session/fork'), 0);
         final lookup = nativeChannel.callsNamed('history').single.arguments as Map;
         expect(lookup['beforeSeq'], prompt.seq);
         expect(lookup['throughSeq'], prompt.seq);
@@ -1882,7 +1884,7 @@ void main() {
         expect(await pending.timeout(const Duration(seconds: 4)), isNull);
         await h.settle();
         expect(forks, isEmpty);
-        expect(h.host.rpcCalls.where((call) => call['method'] == 'session/fork'), isEmpty);
+        expect(_rpcCount(h, 'session/fork'), 0);
         expect(h.state.error, isNull);
         expect(h.state.items, hasLength(1));
         expect(h.state.items.single, isA<UserChatItem>().having((item) => item.seq, 'seq', prompt.seq));
