@@ -1,9 +1,12 @@
 package io.github.kouzakiumi.dsh_pocket.nativeclient
 
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.SocketPolicy
 import org.json.JSONArray
 import org.json.JSONObject
@@ -15,6 +18,10 @@ class SessionTransportHistoryTest {
         .put("seq", seq).put("type", "session/title").put("data", JSONObject().put("title", "title-$seq")))
 
     private data class Update(val owner: SessionWatch, val cursor: Int, val seqs: List<Int>, val title: String?)
+
+    private class PageCall {
+        val reply = CompletableFuture<MockResponse>()
+    }
 
     @Test fun reconnectRepairsGapViaHttpPageWithoutDroppingInFlightLiveEvents() =
         runReconnectRepairsGapViaHttpPage(hostHeader = null)
@@ -81,6 +88,129 @@ class SessionTransportHistoryTest {
                     .put("result", JSONObject().put("ok", true).put("value", value))
                 server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(reply.toString()))
                 assertEquals(Update(watch, 8, listOf(5, 6, 7, 8), "title-8"), take())
+            }
+        }
+    }
+
+    @Test fun forwardedReconnectInterruptedDuringPageKeepsHostCookieAndDropsLateReply() {
+        MockWebServer().use { server ->
+            val base = server.url("/")
+            val expectedHost = "remote.example:8443"
+            val cookie = "dsh-auth-test=temporary"
+            val initial = SessionPeer(server)
+            val next = SessionPeer(server)
+            val resumed = SessionPeer(server)
+            val upgrades = server.dispatcher
+            val pageCalls = LinkedBlockingQueue<PageCall>()
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.path != "/api/session/page") return upgrades.dispatch(request)
+                    val call = PageCall()
+                    pageCalls.add(call)
+                    return call.reply.get(5, TimeUnit.SECONDS)
+                }
+            }
+            val updates = LinkedBlockingQueue<Update>()
+            val stopped = LinkedBlockingQueue<Pair<SessionWatch, SessionWatch.Reason>>()
+            val watch = SessionWatch("main")
+            val other = SessionWatch("other")
+            fun take() = checkNotNull(updates.poll(5, TimeUnit.SECONDS))
+            fun request(path: String) = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS)).also {
+                assertEquals(path, it.path)
+            }
+            SessionTransport(
+                base.toString(),
+                cookie,
+                retryDelayMs = 20,
+                hostHeader = expectedHost,
+                onStopped = { w, reason, _ -> stopped.add(w to reason) },
+            ) { owner ->
+                val t = owner.transcript
+                updates.add(Update(owner, t.cursor, t.events.map { it.seq }, t.title))
+            }.use { transport ->
+                transport.subscribe(watch)
+                transport.subscribe(other)
+                initial.ready()
+                initial.snapshot(initial.follow("main"), 4)
+                initial.follow("other")
+                assertEquals(4, take().cursor)
+                val firstWs = request("/api/remote.mux")
+                assertEquals(expectedHost, firstWs.getHeader("Host"))
+                assertEquals(cookie, firstWs.getHeader("Cookie"))
+                initial.restart()
+
+                next.ready()
+                val stream = next.follow("main")
+                val neighbour = next.follow("other")
+                val secondWs = request("/api/remote.mux")
+                assertEquals(expectedHost, secondWs.getHeader("Host"))
+                assertEquals(cookie, secondWs.getHeader("Cookie"))
+                next.item(stream, JSONObject().put("type", "snapshot").put("cursor", 7)
+                    .put("records", JSONArray().put(record(7))))
+
+                val firstCall = checkNotNull(pageCalls.poll(5, TimeUnit.SECONDS))
+                val firstPage = request("/api/session/page")
+                assertEquals("POST", firstPage.method)
+                assertEquals(expectedHost, firstPage.getHeader("Host"))
+                assertEquals(cookie, firstPage.getHeader("Cookie"))
+                val firstBody = JSONObject(firstPage.body.readUtf8())
+                val firstRequest = firstBody.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
+                assertEquals("main", firstRequest.getJSONObject("address").getString("sessionId"))
+                assertEquals(7, firstRequest.getInt("throughSeq"))
+                assertEquals(7, firstRequest.getInt("beforeSeq"))
+
+                // The neighbour is live while main's first page is in flight.
+                next.snapshot(neighbour, 1)
+                assertEquals(Update(other, 1, emptyList(), null), take())
+
+                // Disconnect again before that page can answer.
+                next.restart()
+                resumed.ready()
+                val resumedMain = resumed.follow("main")
+                val resumedNeighbour = resumed.follow("other")
+                val thirdWs = request("/api/remote.mux")
+                assertEquals(expectedHost, thirdWs.getHeader("Host"))
+                assertEquals(cookie, thirdWs.getHeader("Cookie"))
+                resumed.snapshot(resumedNeighbour, 1)
+                assertEquals(Update(other, 1, emptyList(), null), take())
+                assertEquals(4, watch.transcript.cursor)
+
+                // Recover on the third connection; its page also keeps forwarded headers.
+                resumed.item(resumedMain, JSONObject().put("type", "snapshot").put("cursor", 8)
+                    .put("records", JSONArray().put(record(8))))
+                val secondCall = checkNotNull(pageCalls.poll(5, TimeUnit.SECONDS))
+                val secondPage = request("/api/session/page")
+                assertEquals("POST", secondPage.method)
+                assertEquals(expectedHost, secondPage.getHeader("Host"))
+                assertEquals(cookie, secondPage.getHeader("Cookie"))
+                val secondBody = JSONObject(secondPage.body.readUtf8())
+                val secondRequest = secondBody.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
+                assertEquals("main", secondRequest.getJSONObject("address").getString("sessionId"))
+                assertEquals(8, secondRequest.getInt("throughSeq"))
+                assertEquals(8, secondRequest.getInt("beforeSeq"))
+                val recovered = JSONObject().put("records", JSONArray()
+                    .put(record(5)).put(record(6)).put(record(7))).put("hasMore", false)
+                val secondReply = JSONObject().put("type", "server-response")
+                    .put("rpcId", secondBody.getString("rpcId"))
+                    .put("result", JSONObject().put("ok", true).put("value", recovered))
+                secondCall.reply.complete(MockResponse().setHeader("Content-Type", "application/json")
+                    .setBody(secondReply.toString()))
+                assertEquals(Update(watch, 8, listOf(5, 6, 7, 8), "title-8"), take())
+
+                // The old page answers late with stale records; it must not move the new cursor or neighbour.
+                val stale = JSONObject().put("records", JSONArray().put(record(5)).put(record(6))).put("hasMore", false)
+                val lateReply = JSONObject().put("type", "server-response")
+                    .put("rpcId", firstBody.getString("rpcId"))
+                    .put("result", JSONObject().put("ok", true).put("value", stale))
+                firstCall.reply.complete(MockResponse().setHeader("Content-Type", "application/json")
+                    .setBody(lateReply.toString()))
+                resumed.item(resumedNeighbour, record(2))
+                assertEquals(Update(other, 2, listOf(2), "title-2"), take())
+                assertNull(updates.poll(250, TimeUnit.MILLISECONDS))
+                assertEquals(8, watch.transcript.cursor)
+                assertEquals(2, other.transcript.cursor)
+                assertTrue(stopped.isEmpty())
+                assertEquals(5, server.requestCount)
             }
         }
     }
