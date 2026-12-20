@@ -12,6 +12,22 @@ class NativeChatFeedTest {
         "rows" to rows.toList(), "subtitle" to "Step $revision"
     )
 
+    @Test fun anchorsSurviveWindowOverlapAndAppendWithoutReusingEqualTextFromAnotherMessage() {
+        fun hit(id: Int) = row("same") + ("anchorId" to id)
+        assertTrue(feed.update(patch(1, 0, 1, hit(1), hit(2), hit(3))))
+        val before = feed.rows
+        assertFalse(feed.update(patch(2, 0, 3, hit(3), hit(0))))
+        assertSame(before, feed.rows)
+        assertTrue(feed.update(patch(2, 0, 3, hit(3), hit(4), hit(5))))
+        assertSame(before.last(), feed.rows.first())
+        assertTrue(feed.rows.none { it === before[0] || it === before[1] })
+        assertTrue(feed.update(mapOf(
+            "token" to 7, "revision" to 3, "start" to 1, "subtitle" to "Live", "append" to " updated"
+        )))
+        assertEquals(listOf(3, 4, 5), feed.rows.map { it.anchorId })
+        assertEquals("same updated", feed.rows[1].text)
+    }
+
     @Test fun appendStreamCommitAndTrim() {
         assertTrue(feed.update(patch(1, 1, 0, row("Hi"))))
         assertTrue(feed.update(patch(2, 1, 1, row("Hi there"))))
