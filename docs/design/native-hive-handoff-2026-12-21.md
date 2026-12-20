@@ -1,0 +1,71 @@
+# DSH Pocket 原生迁移交接 · 2026-12-21 · mh48e
+
+**2.3.8 已正式发布，2.3.9 正在迁移。新房间从 `feature/mh48e-native-handoff` 接手。** 本文取代 12 月 19 日交接中的分支和进度信息。完整迁移尚未完成。
+
+## 先定位代码
+
+| 用途 | 分支、提交和位置 |
+| --- | --- |
+| 当前正式版 | `main` 与 `origin/main` 为 `afb6084`，主目录 `/root/workspace/dsh-pocket` |
+| 已通过云端验证 | `1856bec`，[Actions 50659465733](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50659465733)。只执行 verify，签名发布跳过符合预期 |
+| 最新开发代码 | `feature/mh48e-native-handoff`，最后一笔代码 `e974ccb`，其后为本文。已在 `/root/workspace/pocket-mh48e-update` 签出。以此分支为准，不要从旧的 `ci/pocket-mh48e-s4` 或 main 重新拼各成员分支 |
+
+在新房间先执行以下命令。当前仓库的默认 fetch 只取 main，换机器需要显式获取开发分支。
+
+```bash
+cd /root/workspace/dsh-pocket
+git fetch origin refs/heads/feature/mh48e-native-handoff:refs/remotes/origin/feature/mh48e-native-handoff
+git worktree add -b ci/pocket-native-next /root/workspace/pocket-native-next origin/feature/mh48e-native-handoff
+cd /root/workspace/pocket-native-next
+git log -6 --oneline
+git diff --check afb6084..HEAD
+```
+
+如果上面的新工作树已存在，直接核对其分支和提交。按新房间选择未占用的分支和目录即可。主目录保留用户的 `.qwen/`、12 月 19 日交接和 `pocket-android-performance.md`，勿清理或混入提交。主目录的本篇副本用于发现交接，受版本控制的同名文档在开发分支。
+
+## 用户要求和协作方式
+
+- 目标是完成 Android 原生迁移。用同一个日常应用验收，不发独立测试包，不中断用户正在使用的应用。正式版已发，未要求现在再发布 2.3.9。
+- 由摇光协调。先看 [路由说明](agent-routing.md)，按文件划分独立 worktree，通过房间任务清单分工。测试和 CI 期间安排其他人继续实现、核对或整理。天狼（agy）只接短任务，长工具交给协调者。**不要给毕宿（Pi）派单**。旧房间心宿和大角出现过上下文耗尽，新房间先确认能否正常接收。旧房间的 free 状态不能当作代码缺失的证据。
+- 旧单的网关隔离和退出、凭据重绑、行键前插、开关持久化都已接入并有回归。旧房间最后三单 `t8xkdh`、`tjguwr`、`trajh2` 因直接唤醒失败，已改由独立工作树完成并集成。无需重复派单。
+
+## 正式发布与更新检查
+
+- [v2.3.8+12210028](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.8%2B12210028) 是最新正式版。[发布工作流](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50650016441) 已完成签名、发布、更新快照与增量。唯一正式 APK 为 `dsh-pocket-2.3.8-arm64.apk`，422406042 字节。GitHub 记录的 SHA-256 为 `a8fab93fcb22394bdf2688114e5b2a479fc3283fba8ff4f9142125d48b5ffc3d`。
+- 已核对 Release 正文与发布提交的 `RELEASE_NOTES.md`、快照与两份补丁元数据。真实更新客户端访问 GitHub，模拟 API 403 后可经稳定发布页跳转判断已是最新，也能从 2.3.7 发现 2.3.8 并获取摘要。没有复现用户设备的全部网络条件。旧包需要先升级才有这条备用路径。
+- 已修复蜂群点「正在进行」先展开任务、收起按钮被遮挡的问题。任务和动态详情互斥，叠起时清空详情。测试覆盖 71 个任务、7 位成员、键盘和成员退出过渡。
+- 开发分支版本 `2.3.9+1`，根目录说明已更新。**推送 main 会发正式版**。验证用 `ci/pocket-*` 的 push，勿用手动 workflow_dispatch 代替验证。发布前按 [AGENTS.md](../../AGENTS.md) 对照实际差异、版本号、用户可见行为和发布正文。
+
+## 迁移到了哪里
+
+1. **本机与远程主聊天**。本机和远程原生读取分别选择，正式默认均关闭，完整重启生效。远程资格限 Android SSH 与有 DSH 的已配对电脑。检查活跃主机、客户端、回环转发、Host 与有效 Cookie。中继、仅 Agent、子代理仍用 Dart。首屏才发现子代理会先退役原生，避免误记故障。端口、令牌或 Cookie 轮换会清理旧读取，防止同一连接上的多个会话相互挤掉。
+2. **断线与后台**。远程后台 30 秒后暂停逐字显示，当前通话豁免，恢复前先关旧订阅。真实 DSH 0.3.0-rc.4 的静默订阅必须省略 `assistantStream`，显式 false 会被拒绝（`05b7e23`）。控制连接先恢复时，原生返回 `awaiting_snapshot`，等待发布后重新取得基线，期间不开放控制，不提前回退或重复注册（`463a57a`）。
+3. **历史和持久行**。原生首屏保留 `hasMore`，上翻由原生同一注册请求 `session/page`，校验记录连续性，前插相邻页并保留实时游标（`ec5cccc`）。Dart 仍合并界面历史与分配行键。Kotlin 提供速度样本和最近 500 个持久行范围内的助手显示信息。只读 `rows` 能投影工具派发序号、手机任务、已记录审批结果、失败摘要与通知信息（`1856bec`）。
+4. **最后的本地增量**。`65ba49e` 隔离蜂群截图偏好。`ad52edc`、`07866ed`、`e974ccb` 补齐用户行图片和文件的只读元数据。单行超过 64 个附件或 60,000 个 UTF-16 单元时省略整组附件，标 `attachmentsTruncated`，保留正文。接收端区别缺省空列表和被省略的列表。原始附件对象、文件路径、二进制不进入投影。**行字段就绪不代表正式聊天已直接用原生列表展示。**
+5. **仍在 Dart**。聊天持久行与界面状态、发送、取消、审批、提问、宿主请求和重连对账仍由 Dart 负责。禁止在现有读取桥重复发送操作。SSH 与配对隧道、凭据、中继及共享跨平台协议的保留边界见[完整清单](native-migration-inventory.md)。Flutter 仍是根入口，Agent、蜂群、服务及主要页面尚未全部原生化。
+
+## 已验证与未验证
+
+| 范围 | 结果 |
+| --- | --- |
+| `1856bec` | 云端 verify 成功。本地 34 个会话测试文件，默认关通过 444、跳过 9，默认开通过 453。另 60 个相关文件通过 565，跳过两项截图，随后单独补跑。心跳与插件测试重复 12 轮共 168 项通过 |
+| 真实隔离宿主 | 临时 HOME 和合成会话，不访问个人会话，不发模型请求。Flutter ChatController 经 StandardMethodCodec 对 JVM 插件，SSH 和配对网关分别并发 4 个会话，3 批标题更新均匹配。SSH 强制断开后 4 个注册保留；手动刷新其中一个只关闭并重开一个。两种连接各取同一页历史，与 Dart 返回的 4 条记录一致 |
+| 长列表和工具 | 模拟宿主的 WebSocket 压缩关闭，首屏 500，4 次前插加期间新增一条，共 2,049 条。两次断线和两次手动刷新后序号、正文和行键正确。重复工具 ID 的两次调用分别被拒和成功，原生与 Dart 的行键、错误与通知一致 |
+| `e974ccb` | 最后增量尚未跑整套云端。JVM 会话和插件 177 项、Dart 桥 35 项、蜂群亮暗截图 10 项通过，涉及的 Dart 文件分析无问题。另有 6 个合成截图检查「正在进行」展开、直接收起和叠起，均通过 |
+| 真机 | ADB 没有连接设备。锁屏、真实网络、进程恢复、滚动锚点、首字、内存、帧耗时、耗电未实测。JVM 与 Flutter 测试不代表真机性能。默认开启须等同机对照并由用户决定 |
+
+参见[验收清单](native-session-coverage.md)、[同一应用验收](native-session-in-app.md)和[双态测试清单](../../.github/workflows/pocket.yml)。临时联调夹具在旧开发树的 `app/.dart_tool/` 和本机 `/tmp/mh-s4-codec/`，未入库，不作为新工作树的依赖。
+
+## 新房间建议先做
+
+1. 用新工作树推送验证分支，补跑最后增量的 CI。把跨端附件行的实际编解码加入现有回放，查大文件字节数（Kotlin 附件模型为 Int，Dart 可接收更大的整数）、空值、超限省略、重连及历史前插。保留 `session_tests` 两态。
+2. 并行补工具结果分片、通知与持久行投影的等价性。接入真实列表前核对前插后重复 turn/step 行键、引用与搜索定位、分叉、命令、伙伴回执、发送对账。保留完整 Dart 回退，不能用有限窗口覆盖完整历史。
+3. 按[迁移清单](native-migration-inventory.md)推进写操作所有权和幂等、Agent 与蜂群状态、系统服务、功能页面，最后再做根导航切换。真机验收可并行。不要把此次开发分支当成已发布成果。
+
+## 旧房间的 20 次限制
+
+设置页没有对应条目。以下是仓库实现，**未改动限额**。
+
+- [peers.js 第 19、382–397 行](../../runtime/agent-host/lib/agents/peers.js#L382) 默认 `BUDGET = 20`。直接发送且要求答复时，取正在处理的请求或当前轮次的根上下文，按 `root.limit ?? BUDGET` 检查 `spent + lent`。后续子请求也会消费同一额度。普通留言不唤醒。旧房间的 `work(add)` 成功，随后三个定向 `send` 均返回 “this request has already led to 20 asks between agents”。[现有回归](../../runtime/tests/agent-peers.test.mjs#L145) 已单独复跑通过。
+- [rooms.js 第 34、201、764–804 行](../../runtime/agent-host/lib/agents/rooms.js#L764) 建立房间上下文，房间唤醒和使用该上下文的询问共用 60 次。达到上限后房间暂停并询问用户。[第 961 行](../../runtime/agent-host/lib/agents/rooms.js#L961) 的 `#afresh` 重置房间计数。房间内发言不保证另一个根请求的计数跟着重置。
+- 本次只能确定命中数值为 20，不能凭报错判定上下文在哪一步改变。若继续排查，跟踪 `started / took / call / #send` 与 `#wake` 传递的 room、limit、spent、lent，仅记录计数，不打印对话或凭据。两份运行时 `runtime/agent-host/lib/agents/` 与 `runtime/bridge/dsh-go-bridge/lib/agents/` 的 peers.js 和 rooms.js 内容一致。
