@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
-import 'package:dsh_app/state/notify_state.dart' show appForegroundProvider;
+import 'package:dsh_app/state/notify_state.dart' show appForegroundProvider, callChatProvider;
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/ui/share/share_entry.dart';
 import 'package:dsh_app/ui/share/share_card.dart';
@@ -231,6 +231,46 @@ void main() {
     expect(sub.read().streamLost, isFalse);
     sub.close();
     container.dispose();
+  });
+
+  testWidgets('only a matching call can delay remote quiet mode or restore streaming', (tester) async {
+    final remote = _Client();
+    const host = HostRef.ssh('forwarded');
+    final container = ProviderContainer(overrides: [
+      activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(
+        client: remote,
+        isLocal: false,
+        kind: host.kind,
+        hostId: host.id,
+      ))),
+    ]);
+    addTearDown(container.dispose);
+    container.read(activeHostProvider.notifier).select(host);
+    container.listen(chatProvider('a'), (_, _) {});
+    remote.watches.single.add(const SessionStatusEvent('a', true));
+    await tester.pump();
+    final call = container.read(callChatProvider.notifier);
+    final foreground = container.read(appForegroundProvider.notifier);
+    foreground.set(false);
+    await tester.pump(const Duration(seconds: 20));
+    call.set((host: HostRef.local, sessionId: 'a'));
+    await tester.pump(const Duration(seconds: 9));
+    call.set((host: host, sessionId: 'b'));
+    expect(remote.watches, hasLength(1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(remote.optionsSeen.map((o) => o.assistantStream), [true, false]);
+    expect(remote.cancellations, 1);
+
+    call.set((host: host, sessionId: 'a'));
+    await tester.pump(ChatController.quietAfter);
+    expect(remote.optionsSeen.map((o) => o.assistantStream), [true, false, true]);
+    call.set(null);
+    await tester.pump(ChatController.quietAfter);
+    expect(remote.optionsSeen.last.assistantStream, isFalse);
+    foreground.set(true);
+    await tester.pump();
+    expect(remote.optionsSeen.map((o) => o.assistantStream), [true, false, true, false, true]);
+    expect(remote.cancellations, 4);
   });
 
   testWidgets('remote background throttling cannot silence a same-id local conversation', (tester) async {

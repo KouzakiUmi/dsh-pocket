@@ -1093,6 +1093,8 @@ class ChatController extends Notifier<ChatState> {
   bool _quiet = false;
 
   void _onScreen(bool onScreen, {bool building = false}) {
+    // An unrelated call change must not restart the background grace period.
+    if (!building && !onScreen && (_awayLong || (_awayTimer?.isActive ?? false))) return;
     _awayTimer?.cancel();
     _awayLong = false;
     if (!onScreen) {
