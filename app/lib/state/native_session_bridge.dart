@@ -307,7 +307,7 @@ class NativeSessionBridge {
     final more = _field<bool>(page, 'hasMore');
     final records = _field<List>(page, 'events');
     final first = before - records.length;
-    if (first < 0 || (more && records.isEmpty)) {
+    if (first < 0 || ((lookupOnly || more) && records.isEmpty)) {
       throw const FormatException('Invalid native history page sequence');
     }
     // The live cursor can advance while the page is in flight. Only accept

@@ -1397,6 +1397,11 @@ void main() {
     };
     await expectLater(lookup(3, 3), throwsFormatException);
     expect((channel.calls.last.arguments as Map)['lookupOnly'], isTrue);
+    channel.historyResult!['events'] = [];
+    await expectLater(lookup(3, 3), throwsFormatException);
+    final end = await bridge.history('a', opened.registration, before: 3, through: 3);
+    expect(end.events, isEmpty);
+    expect(end.hasMore, isFalse);
     channel.historyResult!['events'] = [_historyAssistantMessage(2, id: 'reply', text: 'answer')];
     expect((await lookup(3, 3)).events.single.seq, 2);
   });

@@ -166,6 +166,8 @@ class NativeSessionPluginTest {
     @Test fun historyDoesNotMergeAcrossGap() = scrollback("gap")
     @Test fun historyDisplayDoesNotIncludeConcurrentLiveAssistantMessages() = scrollback("display")
     @Test fun historyLookupReadsBeforePromptWithoutMergingIntoBaseline() = scrollback("lookup")
+    @Test fun lookupRejectsEmptyFinalPage() = scrollback("emptyLookup")
+    @Test fun scrollbackAcceptsEmptyFinalPage() = scrollback("emptyScrollback")
     @Test fun closeCancelsHistoryExactlyOnce() = scrollback("close")
     @Test fun simultaneousForkLookupAndScrollbackAreRetiredTogether() = scrollback("both")
     @Test fun historyCannotReachReplacementRegistration() = scrollback("replace")
@@ -206,7 +208,8 @@ class NativeSessionPluginTest {
                 drain()
                 server.takeRequest(5, TimeUnit.SECONDS)
                 val holder = base + ("registration" to reg)
-                val lookup = mode == "lookup"
+                val lookup = mode == "lookup" || mode == "emptyLookup"
+                val empty = mode == "emptyLookup" || mode == "emptyScrollback"
                 val request = holder + mapOf("beforeSeq" to 3, "throughSeq" to 3) +
                     if (lookup) mapOf("lookupOnly" to true) else emptyMap()
                 assertEquals("bad_args", call("history", request + ("beforeSeq" to 4)).code)
@@ -272,8 +275,11 @@ class NativeSessionPluginTest {
                     assertEquals(if (pendingLookup == null) 1 else 2, owner.stats()["pagesCanceled"])
                     second
                 } else null
-                val records = JSONArray().put(record(1))
-                if (mode != "gap") records.put(if (mode == "display") assistant(2, screen = true) else record(2))
+                val records = JSONArray()
+                if (!empty) {
+                    records.put(record(1))
+                    if (mode != "gap") records.put(if (mode == "display") assistant(2, screen = true) else record(2))
+                }
                 val page = JSONObject().put("records", records).put("hasMore", false)
                 val reply = JSONObject().put("type", "server-response").put("rpcId", body.getString("rpcId"))
                     .put("result", JSONObject().put("ok", true).put("value", page))
@@ -293,10 +299,10 @@ class NativeSessionPluginTest {
                     drain()
                     assertEquals(1, owner.stats()["authPauses"])
                 }
-                if (mode == "success" || mode == "display" || lookup) {
+                if (mode == "success" || mode == "display" || mode == "lookup" || mode == "emptyScrollback") {
                     val response = result.value as Map<*, *>
                     val events = response["events"] as List<*>
-                    assertEquals(2, events.size)
+                    assertEquals(if (empty) 0 else 2, events.size)
                     assertEquals(false, response["hasMore"])
                     assertEquals(3, response["beforeSeq"])
                     assertEquals(1, result.successes)

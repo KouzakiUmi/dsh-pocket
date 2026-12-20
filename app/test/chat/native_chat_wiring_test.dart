@@ -1860,6 +1860,18 @@ void main() {
       });
     });
 
+    test('an empty final page cannot supply the fork boundary or end the visible history', () async {
+      await forkScenario((h, prompt, forks) async {
+        nativeChannel.historyResult = {'events': [], 'hasMore': false};
+        expect(await h.chat.forkBeforePrompt(prompt), isNull);
+        expect(forks, isEmpty);
+        expect(_rpcCount(h, 'session/fork'), 0);
+        expect(h.state.hasMoreHistory, isTrue);
+        expect(h.state.error, isNotNull);
+        expect(h.chat.events.map((event) => event.seq), [prompt.seq]);
+      });
+    });
+
     test('a late native fork lookup after the host is gone writes no fork or error', () async {
       await forkScenario((h, prompt, forks) async {
         final gate = nativeChannel.historyGate = Completer<void>();
