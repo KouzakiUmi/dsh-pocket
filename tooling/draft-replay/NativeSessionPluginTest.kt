@@ -165,6 +165,7 @@ class NativeSessionPluginTest {
     @Test fun historyPrependsWhileLiveWithoutReopening() = scrollback("success")
     @Test fun historyDoesNotMergeAcrossGap() = scrollback("gap")
     @Test fun historyDisplayDoesNotIncludeConcurrentLiveAssistantMessages() = scrollback("display")
+    @Test fun historyLookupReadsBeforePromptWithoutMergingIntoBaseline() = scrollback("lookup")
     @Test fun closeCancelsHistoryExactlyOnce() = scrollback("close")
     @Test fun historyCannotReachReplacementRegistration() = scrollback("replace")
     @Test fun historyAuthFailurePausesTheSharedReader() = scrollback("auth")
@@ -204,8 +205,17 @@ class NativeSessionPluginTest {
                 drain()
                 server.takeRequest(5, TimeUnit.SECONDS)
                 val holder = base + ("registration" to reg)
-                val request = holder + mapOf("beforeSeq" to 3, "throughSeq" to 3)
+                val lookup = mode == "lookup"
+                val request = holder + mapOf("beforeSeq" to 3, "throughSeq" to 3) +
+                    if (lookup) mapOf("lookupOnly" to true) else emptyMap()
                 assertEquals("bad_args", call("history", request + ("beforeSeq" to 4)).code)
+                if (lookup) {
+                    assertEquals("bad_args", call("history", request + ("throughSeq" to 4)).code)
+                    assertEquals("bad_args", call("history", request + mapOf("beforeSeq" to 2, "throughSeq" to 3)).code)
+                    for (bad in listOf("true", 1, 1.5)) {
+                        assertEquals("bad_args", call("history", request + ("lookupOnly" to bad)).code)
+                    }
+                }
                 val result = call("history", request)
                 val http = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
                 assertEquals("/api/session/page", http.path)
@@ -214,11 +224,19 @@ class NativeSessionPluginTest {
                 val body = JSONObject(http.body.readUtf8())
                 val wire = body.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
                 assertEquals("a", wire.getJSONObject("address").getString("sessionId"))
-                assertEquals(3, wire.getInt("beforeSeq"))
-                assertEquals(3, wire.getInt("throughSeq"))
-                assertEquals(500, wire.getInt("maxMessages"))
-                assertEquals(50, wire.getJSONObject("turnWindow").getInt("minMessages"))
-                assertEquals(2, wire.getJSONObject("turnWindow").getInt("minTurns"))
+                if (lookup) {
+                    assertEquals(2, wire.getInt("throughSeq"))
+                    assertFalse(wire.has("beforeSeq"))
+                    assertFalse(wire.has("maxMessages"))
+                    assertEquals(4, wire.getJSONObject("turnWindow").getInt("minMessages"))
+                    assertEquals(2, wire.getJSONObject("turnWindow").getInt("minTurns"))
+                } else {
+                    assertEquals(3, wire.getInt("beforeSeq"))
+                    assertEquals(3, wire.getInt("throughSeq"))
+                    assertEquals(500, wire.getInt("maxMessages"))
+                    assertEquals(50, wire.getJSONObject("turnWindow").getInt("minMessages"))
+                    assertEquals(2, wire.getJSONObject("turnWindow").getInt("minTurns"))
+                }
                 peer.item(stream, if (mode == "display") assistant(4) else record(4))
                 drain()
                 // Keep the socket alive through the late HTTP response. Otherwise
@@ -254,7 +272,7 @@ class NativeSessionPluginTest {
                     drain()
                     assertEquals(1, owner.stats()["authPauses"])
                 }
-                if (mode == "success" || mode == "display") {
+                if (mode == "success" || mode == "display" || lookup) {
                     val response = result.value as Map<*, *>
                     val events = response["events"] as List<*>
                     assertEquals(2, events.size)
@@ -271,13 +289,16 @@ class NativeSessionPluginTest {
                             response["assistantDisplay"],
                         )
                     } else {
+                        if (lookup) {
+                            assertEquals(listOf(1, 2), events.map { (it as Map<*, *>)["seq"] })
+                        }
                         assertFalse(response.containsKey("assistantDisplay"))
                     }
                 } else {
                     assertEquals(1, result.errors)
                     assertEquals("history_unavailable", result.code)
                 }
-                if (mode == "success" || mode == "gap" || mode == "display") {
+                if (mode == "success" || mode == "gap" || mode == "display" || lookup) {
                     val sync = call("sync", holder + mapOf("sinceSeq" to 3, "baseline" to true))
                     drain()
                     val baseline = sync.value as Map<*, *>
@@ -287,8 +308,15 @@ class NativeSessionPluginTest {
                     }
                     val snapshot = baseline["snapshot"] as Map<*, *>
                     assertEquals(4, snapshot["cursor"])
-                    assertEquals(mode == "gap", snapshot["hasMore"])
-                    assertEquals(if (mode == "gap") 2 else 4, (snapshot["records"] as List<*>).size)
+                    assertEquals(mode == "gap" || lookup, snapshot["hasMore"])
+                    val snapshotRecords = snapshot["records"] as List<*>
+                    assertEquals(if (mode == "gap" || lookup) 2 else 4, snapshotRecords.size)
+                    if (lookup) {
+                        assertEquals(
+                            listOf(3, 4),
+                            snapshotRecords.map { ((it as Map<*, *>)["event"] as Map<*, *>)["seq"] },
+                        )
+                    }
                     assertEquals(1, owner.stats()["connections"])
                 }
             }
