@@ -3,9 +3,8 @@
  * Scope: one explicitly launched foreground session; no boot service, daemon protocol,
  * receipts, general rootd or auto-restart. KernelSU authorization is re-queried every second;
  * a cached "allowed" is never reused. The plan runs as the App UID and the root parent only
- * lstats it, never reading or executing its contents. Cleanup covers this session's own
- * process group only: descendants that call setsid() or detach are not tracked, and this
- * program does not claim to clean them.
+ * lstats it, never reading or executing its contents. Cleanup covers the session's process group
+ * and, in chroot mode, detached App processes sharing its private /dev mount.
  *
  * CLI: root-session <app-uid> <plan-script> <lock-file> [--app-pipe [<active-marker-abs>]].
  * Exits: 0 stopped, 64 usage, 69 stopIncomplete or marker retirement failed, 70 setup/child
@@ -569,19 +568,13 @@ static bool prepare_chroot_dev(const char *root) {
 
 /* Fixed privileged setup only. Nothing here executes or reads the App's rootfs files. The new
  * mount namespace is destroyed with its last process; a setup failure never falls back to PRoot. */
-#include "tool-budget.h"
-
-static const char *enter_chroot(const char *root, uint32_t uid, bool storage, struct job_budget *budget) {
+static const char *enter_chroot(const char *root, uint32_t uid, bool storage) {
     if (!check_sweep_root(root, uid)) return "chrootRootRefused";
     /* A plain setns(fd, CLONE_NEWNS) on Android may join the same namespace instead of
      * creating a private one. unshare() first, then prove / propagation is private before
      * mounting anything: otherwise these mounts leak into the host namespace. */
     if (unshare(CLONE_NEWNS) < 0) return "chrootUnshareFailed";
     if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) < 0) return "chrootPropagationFailed";
-    if (budget && budget->ready && !budget_local_sources(budget)) {
-        budget->ready = false;
-        log_event("toolBudget",0,"namespaceSourceUnavailable");
-    }
     if (!prepare_chroot_dev(root)) return "chrootDevFailed";
     if (!bind_directory(root, "proc", "/proc", true)) return "chrootProcFailed";
     if (!bind_directory(root, "sys", "/sys", true)) return "chrootSysFailed";
@@ -621,40 +614,40 @@ static int open_session_namespace(pid_t child, const struct chroot_option *chroo
     return open(path, O_RDONLY | O_CLOEXEC);
 }
 
-/* Compare the private /dev tmpfs device id in mountinfo, not the namespace's proc inode: after
- * the last visible child exits the latter can be recycled and no longer identifies this session. */
-static bool same_session_mountinfo(int expected_fd, pid_t pid) {
-    char path[64];
-    if (snprintf(path, sizeof(path), "/proc/%ld/mountinfo", (long)pid) >= (int)sizeof(path)) return false;
-    if (lseek(expected_fd, 0, SEEK_SET) < 0) return false;
-    FILE *expected = fdopen(dup(expected_fd), "r");
-    FILE *actual = fopen(path, "r");
-    if (!expected || !actual) {
-        if (expected) fclose(expected);
-        if (actual) fclose(actual);
-        return false;
-    }
-    char a[PATH_MAX + 256], b[PATH_MAX + 256];
-    bool match = false;
-    while (fgets(a, sizeof(a), expected) && fgets(b, sizeof(b), actual)) {
-        unsigned a_major, a_minor, b_major, b_minor;
-        if (sscanf(a, "%*u %*u %u:%u", &a_major, &a_minor) == 2 &&
-            sscanf(b, "%*u %*u %u:%u", &b_major, &b_minor) == 2 &&
-            a_major == b_major && a_minor == b_minor && strcmp(a, b) == 0) {
-            match = true;
+/* Only the private tmpfs mounted by prepare_chroot_dev identifies this
+ * session. Other records (e.g. /proc) can be shared with unrelated processes.
+ * Keep the original mountinfo open until the sweep is complete. */
+struct dev_mount { unsigned id, major, minor; };
+
+static bool read_dev_mount(FILE *info, struct dev_mount *mount) {
+    char *line = NULL;
+    size_t size = 0;
+    bool found = false;
+    while (getline(&line, &size, info) >= 0) {
+        int end = 0;
+        if (sscanf(line, "%u %*u %u:%u / /dev%n", &mount->id, &mount->major, &mount->minor, &end) == 3 &&
+            end > 0 && line[end] == ' ' && strstr(line + end, " - tmpfs ")) {
+            found = true;
             break;
         }
     }
-    fclose(expected);
-    fclose(actual);
+    free(line);
+    return found;
+}
+
+static bool same_session(const struct dev_mount *expected, pid_t pid) {
+    char path[64];
+    if (snprintf(path, sizeof(path), "/proc/%ld/mountinfo", (long)pid) >= (int)sizeof(path)) return false;
+    FILE *info = fopen(path, "r");
+    if (!info) return false;
+    struct dev_mount actual;
+    bool match = read_dev_mount(info, &actual) && actual.id == expected->id &&
+        actual.major == expected->major && actual.minor == expected->minor;
+    fclose(info);
     return match;
 }
 
-static bool same_namespace(int expected_fd, pid_t pid) {
-    return same_session_mountinfo(expected_fd, pid);
-}
-
-static int sweep_session_processes(int expected_fd, uint32_t uid, int signal) {
+static int sweep_session_processes(const struct dev_mount *expected, uint32_t uid, int signal) {
     DIR *dir = opendir("/proc");
     if (!dir) return -1;
     struct dirent *entry;
@@ -664,11 +657,12 @@ static int sweep_session_processes(int expected_fd, uint32_t uid, int signal) {
         long value = strtol(entry->d_name, &end, 10);
         if (!end || *end != '\0' || value <= 0 || value > INT32_MAX) continue;
         pid_t pid = (pid_t)value;
-        if (pid == getpid() || !same_namespace(expected_fd, pid)) continue;
+        if (pid == getpid()) continue;
         char status_path[64];
         if (snprintf(status_path, sizeof(status_path), "/proc/%ld", (long)pid) >= (int)sizeof(status_path)) continue;
         struct stat st;
         if (stat(status_path, &st) < 0 || st.st_uid != (uid_t)uid) continue;
+        if (!same_session(expected, pid)) continue;
         if (kill(pid, signal) == 0 || errno == EPERM) count++;
     }
     closedir(dir);
@@ -676,17 +670,20 @@ static int sweep_session_processes(int expected_fd, uint32_t uid, int signal) {
 }
 
 static int reap_detached_session_processes(int expected_fd, uint32_t uid) {
-    if (expected_fd < 0) return 0;
-    if (sweep_session_processes(expected_fd, uid, SIGTERM) < 0) return -1;
+    FILE *info = fdopen(expected_fd, "r");
+    struct dev_mount expected;
+    if (!info || !read_dev_mount(info, &expected)) return -1;
+    // This helper exits immediately after the sweep, releasing the pinned file.
+    if (sweep_session_processes(&expected, uid, SIGTERM) < 0) return -1;
     for (int attempt = 0; attempt < 40; attempt++) {
-        int remaining = sweep_session_processes(expected_fd, uid, 0);
+        int remaining = sweep_session_processes(&expected, uid, 0);
         if (remaining < 0) return -1;
         if (remaining == 0) return 0;
         sleep_ms(50);
     }
-    if (sweep_session_processes(expected_fd, uid, SIGKILL) < 0) return -1;
+    if (sweep_session_processes(&expected, uid, SIGKILL) < 0) return -1;
     for (int attempt = 0; attempt < 20; attempt++) {
-        int remaining = sweep_session_processes(expected_fd, uid, 0);
+        int remaining = sweep_session_processes(&expected, uid, 0);
         if (remaining < 0) return -1;
         if (remaining == 0) return 0;
         sleep_ms(50);
@@ -754,28 +751,18 @@ static int recover_credentials_command(const char *app_uid) {
  * and the script restores stdin=/dev/null before exec'ing the engine. In direct mode stdin is
  * /dev/null from the start; in app mode stdout/stderr stay on the verified private pipes. */
 static void run_plan_as_app(const char *plan, uint32_t uid, bool app_pipe, pid_t expected_parent,
-                            const struct chroot_option *chroot, int ready_fd, struct job_budget *budget) {
+                            const struct chroot_option *chroot, int ready_fd, bool recover_credentials) {
     if (setpgid(0, 0) < 0) _exit(CHILD_SETUP_FAILED);
     int plan_fd = -1;
     if (chroot && chroot->root) {
         plan_fd = open(plan, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
         if (plan_fd < 0 || !valid_plan_fd(plan_fd, uid)) _exit(CHILD_SETUP_FAILED);
-        const char *reason = enter_chroot(chroot->root, uid, chroot->storage, budget);
+        const char *reason = enter_chroot(chroot->root, uid, chroot->storage);
         if (reason) {
             log_event("refused", 0, reason);
             _exit(CHILD_SETUP_FAILED);
         }
         char ready = 'R';
-        if (budget) {
-            if (!budget_mark_required()) {
-                log_event("refused", 0, "toolBudgetMarkerUnavailable");
-                _exit(CHILD_SETUP_FAILED);
-            }
-            bool entered_engine = false;
-            if (budget_publish(budget,uid,&entered_engine)) log_event("toolBudget",0,"ready");
-            else log_event("toolBudget",0,"unavailable");
-            if (entered_engine) ready = 'B'; /* Exact ownership, independent of the guest interface. */
-        }
         if (ready_fd >= 0) {
             if (write(ready_fd, &ready, 1) != 1) _exit(CHILD_SETUP_FAILED);
             close(ready_fd);
@@ -786,9 +773,9 @@ static void run_plan_as_app(const char *plan, uint32_t uid, bool app_pipe, pid_t
     /* A force-killed supervisor must not leave the root engine running alone. */
     bind_parent_lifetime(expected_parent);
 
-    /* Only the production chroot under the daily engine lock has a job budget.
-     * The parent keeps the lock through this check and the entire engine run. */
-    if (budget && chroot && chroot->root) {
+    /* Only the daily app chroot holding the dedicated engine lock can
+     * recover an empty credential lock, after dropping privileges. */
+    if (recover_credentials) {
         enum credential_result result = recover_credential_lock(true);
         if (result == CREDENTIAL_REMOVED) log_event("credentialLock", 0, "emptyLockRemoved");
         else if (result == CREDENTIAL_BUSY) log_event("credentialLock", 0, "writerActive");
@@ -1164,9 +1151,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    struct job_budget budget;
-    budget_init(&budget);
-    const bool needs_budget = app_pipe && chroot.root &&
+    const bool recover_credentials = app_pipe && chroot.root &&
         strcmp(lock_path,"/data/adb/dsh-pocket/engine.lock") == 0 &&
         (strcmp(chroot.root,"/data/user/0/io.github.kouzakiumi.dsh_pocket/files/runtime/rootfs") == 0 ||
          strcmp(chroot.root,"/data/data/io.github.kouzakiumi.dsh_pocket/files/runtime/rootfs") == 0);
@@ -1189,8 +1174,6 @@ int main(int argc, char **argv) {
     uint64_t last_allowed = boot_ms();
     if (last_allowed == 0) { reason = "clockUnavailable"; goto refuse; }
 
-    if (needs_budget && !budget_prepare(&budget, uid))
-        log_event("toolBudget",0,"cgroupsUnavailable");
     /* Snapshot the supervisor PID before fork so the child can detect an already-dead parent. */
     pid_t expected_parent = getpid();
     pid_t child = -1;
@@ -1205,24 +1188,22 @@ int main(int argc, char **argv) {
     plan_forked = true;
     if (child == 0) {
         if (ready_pipe[0] >= 0) close(ready_pipe[0]);
-        run_plan_as_app(plan, uid, app_pipe, expected_parent, &chroot, ready_pipe[1], needs_budget ? &budget : NULL); /* never returns */
+        run_plan_as_app(plan, uid, app_pipe, expected_parent, &chroot, ready_pipe[1], recover_credentials); /* never returns */
     }
     if (ready_pipe[1] >= 0) close(ready_pipe[1]);
-    bool cgroup_owns_engine = false;
     if (ready_pipe[0] >= 0) {
         char ready = 0;
         ssize_t n;
         do { n = read(ready_pipe[0], &ready, 1); } while (n < 0 && errno == EINTR);
         close(ready_pipe[0]);
-        cgroup_owns_engine = n == 1 && ready == 'B' && needs_budget && budget.ready;
-        if (n != 1 || (ready != 'R' && !cgroup_owns_engine)) {
+        if (n != 1 || ready != 'R') {
             reason = "chrootSetupFailed";
             exit_code = EXIT_SETUP;
             goto refuse;
         }
     }
-    int session_mountinfo = cgroup_owns_engine ? -1 : open_session_namespace(child, &chroot);
-    if (chroot.root && !cgroup_owns_engine && session_mountinfo < 0) {
+    int session_mountinfo = open_session_namespace(child, &chroot);
+    if (chroot.root && session_mountinfo < 0) {
         (void)kill(child, SIGKILL);
         (void)waitpid(child, NULL, WNOHANG);
         reason = "chrootMountinfoFailed";
@@ -1234,6 +1215,7 @@ int main(int argc, char **argv) {
         /* Without a confirmed own group, group cleanup would be a false claim. */
         (void)kill(child, SIGKILL);
         (void)waitpid(child, NULL, WNOHANG); /* bounded: never block on a D-state child */
+        if (session_mountinfo >= 0) close(session_mountinfo);
         log_event("refused", child, "processGroupUnavailable");
         exit_code = EXIT_SETUP;
         goto done;
@@ -1286,24 +1268,13 @@ int main(int argc, char **argv) {
         sleep_ms(wait_ms ? wait_ms : 1u);
     }
 
-    bool group_incomplete = stop_session(child, stop_reason) != 0;
-    bool jobs_incomplete = !budget_quiesce(&budget);
-    if (jobs_incomplete) log_event("stopIncomplete",child,"sessionCgroupPopulated");
-    if (group_incomplete || jobs_incomplete) {
+    if (stop_session(child, stop_reason) != 0) {
+        if (session_mountinfo >= 0) close(session_mountinfo);
         exit_code = EXIT_STOP_INCOMPLETE;
         goto done; /* group cleanup not confirmed: keep the marker */
     }
-    /* The child acknowledged actual placement before executing its workload. The kernel has
-     * now confirmed the entire private subtree empty. Only legacy/uncovered sessions need
-     * their original namespace sweep; avoid inspecting peer processes for a covered run. */
-    if (!cgroup_owns_engine && cleanup_detached_session_processes(session_mountinfo, uid) != 0) {
+    if (cleanup_detached_session_processes(session_mountinfo, uid) != 0) {
         log_event("stopIncomplete", child, "sessionNamespaceCleanupFailed");
-        exit_code = EXIT_STOP_INCOMPLETE;
-        goto done;
-    }
-    bool provisioned = budget.ready;
-    if (!budget_release(&budget) && provisioned) {
-        log_event("stopIncomplete",child,"jobSlotReleaseFailed");
         exit_code = EXIT_STOP_INCOMPLETE;
         goto done;
     }
@@ -1336,10 +1307,6 @@ refuse:
         }
     }
 done:
-    if (budget.life.parent >= 0 || budget.memory.parent >= 0) {
-        if (!budget_quiesce(&budget)) log_event("stopIncomplete",0,"sessionCgroupPopulated");
-        if (!budget_release(&budget)) log_event("stopIncomplete",0,"jobSlotReleaseFailed");
-    }
     close_status_output();
     if (ksu_fd >= 0) close(ksu_fd);
     if (lock_fd >= 0) close(lock_fd);

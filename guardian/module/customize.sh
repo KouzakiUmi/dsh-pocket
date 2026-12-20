@@ -6,7 +6,7 @@ DIR=/data/adb/dsh-pocket
 TARGET="$DIR/root-session"
 hash() { sha256sum "$1" | cut -d' ' -f1; }
 known_predecessor() {
-  # Official release10 and release11 build variants. Add the current
+  # Official release10 through release13 builds. Add the current
   # release hash here before shipping a future native binary change.
   case "$1" in
     54ebfbc0bfb3145bc5154374171b716c21fcdcd71c89abb074219f5a01e8f26e|\
@@ -17,7 +17,7 @@ known_predecessor() {
   esac
 }
 
-ui_print "- DSH Pocket 1.9.2 release13 日用看护，支持 KernelSU UAPI 5 至 7"
+ui_print "- DSH Pocket 1.9.2 release14 清理看护，支持 KernelSU UAPI 5 至 7"
 [ -f "$BIN" ] && [ ! -L "$BIN" ] && [ "$(hash "$BIN")" = "$EXPECT" ] || abort "! 模块内看护文件校验失败"
 [ ! -L "$DIR" ] || abort "! 看护目录不能是符号链接"
 umask 077
@@ -54,6 +54,3 @@ if [ "$old" != "$EXPECT" ]; then
   fi
 fi
 ui_print "- 新会话使用当前看护；现有引擎继续运行"
-# Guest /tmp selection is deliberately not part of installation. The app's
-# GuestTmpGeneration and the boot hook retry it without leaving a half-updated
-# fixed helper behind.

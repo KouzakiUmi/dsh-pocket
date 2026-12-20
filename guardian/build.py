@@ -19,8 +19,6 @@ FILES = {
     'service.sh': 0o755,
     'action.sh': 0o755,
     'cleanup.sh': 0o644,
-    'guest-tmp.sh': 0o755,
-    'guest-tmp.py': 0o644,
 }
 DIGEST_SLOT = b'@GUARDIAN_SHA256@'
 
