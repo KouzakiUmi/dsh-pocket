@@ -72,6 +72,7 @@ jobs:
           cc -std=c11 -Wall -Wextra -Werror ../guardian/test_mount.c -o "$RUNNER_TEMP/test-guardian-mount"
           "$RUNNER_TEMP/test-guardian-mount"
           python3 -I ../guardian/build.py --ndk "$ANDROID_HOME/ndk/28.2.13676358" --output assets/guardian/dsh-pocket-guardian.zip
+          GUARDIAN_TEST_ZIP=assets/guardian/dsh-pocket-guardian.zip python3 -I ../guardian/test_cleanup.py
           flutter pub get --enforce-lockfile
           python3 -I tool/l10n_merge.py
           export DSH_DRAFT_CLASSPATH="$(cat ../native/build/draft-bridge.classpath)"
