@@ -105,6 +105,7 @@ jobs:
             test/chat/session_sync_screen_test.dart test/chat/stream_rebuild_guard_test.dart
             test/chat/phone_skill_composer_test.dart test/remote/local_connection_test.dart
             test/chat/auto_approve_test.dart test/chat/chat_lifecycle_test.dart test/chat/command_history_test.dart
+            test/chat/send_controller_test.dart test/chat/stop_reconnect_test.dart
             test/chat/reply_lookup_snapshot_test.dart test/chat/session_quote_scope_test.dart
             test/chat/fork_operation_owner_test.dart test/chat/command_completion_owner_test.dart
             test/chat/model_selection_scope_test.dart test/chat/session_creation_scope_test.dart

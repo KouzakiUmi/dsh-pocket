@@ -1998,6 +1998,55 @@ void main() {
       });
     });
 
+    test('a receipt scan cannot settle a pending send until the same page enters visible history', () async {
+      await scenario(
+        (h) async {
+          final snapshot = h.chat.followSnapshot!;
+          expect(await h.chat.send('same text'), isTrue);
+          final id = h.state.pending.single.requestId;
+          final echo = _userMessage(seq: 0, text: 'same text');
+          (echo['data'] as Map)['source'] = {'kind': 'user', 'rpcId': id};
+          nativeChannel.historyResult = {
+            'events': [echo, _assistantMessage(id: 'screen:one')],
+            'hasMore': false,
+          };
+          expect(h.chat.localPromptEcho(id), isNull);
+          final gate = nativeChannel.historyGate = Completer<void>();
+          final scan = h.chat.receiptHistory(snapshot, before: 2);
+          try {
+            await waitSync(() => nativeChannel.callsNamed('history').isNotEmpty, 'receipt page');
+            nativeChannel.syncResult = _incrementalSync(
+              events: [_userMessage(seq: 3, text: 'same text')],
+              draftItems: [],
+            );
+            await nativeChannel.publish(cursor: 3);
+            await waitSync(() => h.chat.events.last.seq == 3, 'live input during receipt scan');
+          } finally {
+            gate.complete();
+            nativeChannel.historyGate = null;
+          }
+          final page = await scan;
+          expect(page.events.whereType<AssistantMessageEvent>().single.message.id, 'screen:one');
+          expect(h.chat.events.map((e) => e.seq), [2, 3]);
+          expect(h.chat.localPromptEcho(id), isNull);
+          expect(h.state.pending.single.requestId, id);
+          expect(h.state.hasMoreHistory, isTrue);
+          await h.chat.loadOlder();
+          expect(h.chat.localPromptEcho(id)?.seq, 0);
+          expect(h.state.pending, isEmpty);
+          expect(h.state.hasMoreHistory, isFalse);
+          final pages = nativeChannel.callsNamed('history').map((c) => c.arguments as Map).toList();
+          expect(pages.map((args) => args['receiptLookup']), [true, null]);
+          expect(pages.map((args) => args['throughSeq']), [2, 3]);
+          expect(_rpcCount(h, 'session/page'), 0);
+          expect(_rpcCount(h, 'session/prompt'), 1);
+          _expectNoDualTransport(h);
+        },
+        nativeEnabled: true,
+        initialSync: tailWithHistory(),
+      );
+    });
+
     test('live command completion survives a mixed prepend, reader rekey and local fork lookup', () async {
       Map<String, Object?> command(int seq, String phase) => {
         'type': 'command/$phase',

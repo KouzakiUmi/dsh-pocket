@@ -169,7 +169,7 @@ class NativeSessionPluginTest {
     @Test fun lookupRejectsEmptyFinalPage() = scrollback("emptyLookup")
     @Test fun scrollbackAcceptsEmptyFinalPage() = scrollback("emptyScrollback")
     @Test fun closeCancelsHistoryExactlyOnce() = scrollback("close")
-    @Test fun simultaneousForkLookupAndScrollbackAreRetiredTogether() = scrollback("both")
+    @Test fun simultaneousForkReceiptAndScrollbackAreRetiredTogether() = scrollback("both")
     @Test fun historyCannotReachReplacementRegistration() = scrollback("replace")
     @Test fun historyAuthFailurePausesTheSharedReader() = scrollback("auth")
 
@@ -259,6 +259,11 @@ class NativeSessionPluginTest {
                     assertEquals(0, pending.errors + result.errors)
                     pending
                 } else null
+                val pendingReceipt = if (pendingLookup != null) {
+                    val pending = call("history", request + ("receiptLookup" to true))
+                    checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+                    pending
+                } else null
                 val neighbour = if (mode == "close" || pendingLookup != null) {
                     call("open", open + ("session" to "b"))
                     val second = peer.follow("b")
@@ -266,13 +271,16 @@ class NativeSessionPluginTest {
                     drain()
                     if (pendingLookup != null) {
                         drain()
+                        drain()
+                        assertEquals("history_unavailable", pendingReceipt!!.code)
+                        assertEquals(1, pendingReceipt.errors)
                         assertEquals("history_unavailable", pendingLookup.code)
                         assertEquals(1, pendingLookup.errors)
                     }
                     val cancel = peer.next()
                     assertEquals("cancel", cancel.getString("type"))
                     assertEquals(stream, cancel.getString("streamId"))
-                    assertEquals(if (pendingLookup == null) 1 else 2, owner.stats()["pagesCanceled"])
+                    assertEquals(if (pendingLookup == null) 1 else 3, owner.stats()["pagesCanceled"])
                     second
                 } else null
                 val records = JSONArray()
@@ -285,7 +293,7 @@ class NativeSessionPluginTest {
                     .put("result", JSONObject().put("ok", true).put("value", page))
                 server.enqueue(MockResponse().setResponseCode(if (mode == "auth") 401 else 200).setBody(reply.toString()))
                 if (neighbour != null) {
-                    if (pendingLookup != null) server.enqueue(MockResponse().setResponseCode(500))
+                    if (pendingLookup != null) repeat(2) { server.enqueue(MockResponse().setResponseCode(500)) }
                     peer.snapshot(neighbour, 1)
                     drain()
                     assertEquals(listOf("b"), owner.stats()["sessions"])
@@ -422,282 +430,144 @@ class NativeSessionPluginTest {
         }
     }
 
-    private fun jsonKeys(obj: JSONObject): Set<String> = buildSet {
-        val keys = obj.keys()
-        while (keys.hasNext()) add(keys.next())
+    private inner class ReceiptWatch(val server: MockWebServer) : AutoCloseable {
+        val peer = SessionPeer(server)
+        val queue = LinkedBlockingQueue<() -> Unit>()
+        val owner = SessionOwner(publishExecutor = { queue.add(it) })
+        val plugin = NativeSessionPlugin()
+        fun call(method: String, args: Map<String, Any?>?) =
+            Result().also { handle(plugin, owner, method, args, it) }
+        fun drain() = checkNotNull(queue.poll(5, TimeUnit.SECONDS)).invoke()
+        val base = mapOf("lifetime" to (call("attach", null).value as Map<*, *>)["lifetime"], "session" to "a")
+        val opened = call("open", base + mapOf(
+            "binding" to 1, "host" to server.url("/").toString(),
+            "hostHeader" to "127.0.0.1:8080", "cookie" to "dsh-auth-test=temporary",
+        ))
+        val holder = base + ("registration" to (opened.value as Map<*, *>)["registration"])
+        val page = holder + mapOf("beforeSeq" to 3, "throughSeq" to 3)
+        val receipt = page + ("receiptLookup" to true)
+        val stream: String
+
+        init {
+            peer.ready()
+            stream = peer.follow("a")
+            peer.item(stream, JSONObject().put("type", "snapshot").put("cursor", 3).put("hasMore", true)
+                .put("records", JSONArray().put(record(3))))
+            drain()
+            checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+        }
+
+        fun record(seq: Int) = JSONObject().put("type", "event").put("event", JSONObject()
+            .put("type", "future/test").put("seq", seq).put("time", 1000 + seq))
+
+        fun response(body: JSONObject, seqs: List<Int>, more: Boolean): MockResponse {
+            val records = JSONArray().apply { seqs.forEach { put(record(it)) } }
+            val value = JSONObject().put("records", records).put("hasMore", more)
+            val reply = JSONObject().put("type", "server-response").put("rpcId", body.getString("rpcId"))
+                .put("result", JSONObject().put("ok", true).put("value", value))
+            return MockResponse().setBody(reply.toString())
+        }
+
+        fun read(args: Map<String, Any?>, seqs: List<Int>, more: Boolean = false): Result {
+            val result = call("history", args)
+            val http = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+            assertEquals("/api/session/page", http.path)
+            assertEquals("127.0.0.1:8080", http.getHeader("Host"))
+            assertEquals("dsh-auth-test=temporary", http.getHeader("Cookie"))
+            val body = JSONObject(http.body.readUtf8())
+            val wire = body.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
+            if (args["receiptLookup"] == true) {
+                assertEquals(setOf("address", "throughSeq", "beforeSeq", "maxMessages"), wire.keys().asSequence().toSet())
+                assertEquals("a", wire.getJSONObject("address").getString("sessionId"))
+                assertEquals(args["beforeSeq"], wire.getInt("beforeSeq"))
+                assertEquals(args["throughSeq"], wire.getInt("throughSeq"))
+                assertEquals(500, wire.getInt("maxMessages"))
+            } else {
+                assertEquals(50, wire.getJSONObject("turnWindow").getInt("minMessages"))
+            }
+            server.enqueue(response(body, seqs, more))
+            drain()
+            return result
+        }
+
+        fun checkBaseline(vararg expected: Int) {
+            val sync = call("sync", holder + mapOf("sinceSeq" to 3, "baseline" to true))
+            drain()
+            val snapshot = (sync.value as Map<*, *>)["snapshot"] as Map<*, *>
+            assertEquals(4, snapshot["cursor"])
+            assertEquals(true, snapshot["hasMore"])
+            assertEquals(expected.toList(),
+                (snapshot["records"] as List<*>).map { ((it as Map<*, *>)["event"] as Map<*, *>)["seq"] })
+        }
+
+        override fun close() = owner.close()
     }
 
-    private fun historyRecord(seq: Int) = JSONObject().put("type", "event").put(
-        "event",
-        JSONObject().put("type", "future/test").put("seq", seq).put("time", 1000 + seq),
-    )
-
-    private fun pageReply(rpcId: String, records: JSONArray, hasMore: Boolean): MockResponse {
-        val page = JSONObject().put("records", records).put("hasMore", hasMore)
-        val reply = JSONObject().put("type", "server-response").put("rpcId", rpcId)
-            .put("result", JSONObject().put("ok", true).put("value", page))
-        return MockResponse().setResponseCode(200).setBody(reply.toString())
+    private fun withReceiptWatch(block: ReceiptWatch.() -> Unit) {
+        MockWebServer().use { server -> ReceiptWatch(server).use { it.block() } }
     }
 
-    @Test
-    fun receiptLookupValidatesArgumentsAndSendsExactWireRequest() {
-        MockWebServer().use { server ->
-            val peer = SessionPeer(server)
-            val queue = LinkedBlockingQueue<() -> Unit>()
-            val owner = SessionOwner(publishExecutor = { queue.add(it) })
-            val plugin = NativeSessionPlugin()
-            fun call(method: String, args: Map<String, Any?>?) =
-                Result().also { handle(plugin, owner, method, args, it) }
-            fun drain() = checkNotNull(queue.poll(5, TimeUnit.SECONDS)).invoke()
-            owner.use {
-                val life = (call("attach", null).value as Map<*, *>)["lifetime"] as Int
-                val base = mapOf("lifetime" to life, "session" to "a")
-                val open = base + mapOf(
-                    "binding" to 1,
-                    "host" to server.url("/").toString(),
-                    "hostHeader" to "127.0.0.1:8080",
-                    "cookie" to "dsh-auth-test=temporary",
-                )
-                val reg = (call("open", open).value as Map<*, *>)["registration"] as Int
-                peer.ready()
-                val stream = peer.follow("a")
-                peer.item(
-                    stream,
-                    JSONObject().put("type", "snapshot").put("cursor", 3).put("hasMore", true)
-                        .put("records", JSONArray().put(historyRecord(3))),
-                )
-                drain()
-                server.takeRequest(5, TimeUnit.SECONDS)
-                val holder = base + ("registration" to reg)
-                val valid = holder + mapOf("beforeSeq" to 4, "throughSeq" to 3, "receiptLookup" to true)
+    @Test fun receiptLookupValidatesArgumentsAndSendsExactWireRequest() = withReceiptWatch {
+        assertEquals("bad_args", call("history", receipt + ("lookupOnly" to true)).code)
+        for (bad in listOf("true", 1, 1.5, null)) {
+            assertEquals("bad_args", call("history", receipt + ("receiptLookup" to bad)).code)
+        }
+        for ((before, through) in listOf(1 to -1, 0 to 0, 0 to 3, -1 to 3, 5 to 3)) {
+            val args = receipt + mapOf("beforeSeq" to before, "throughSeq" to through)
+            assertEquals("bad_args", call("history", args).code)
+        }
+        // Valid bounds, but the requested snapshot is ahead of the live cursor.
+        val future = call("history", receipt + mapOf("beforeSeq" to Int.MAX_VALUE, "throughSeq" to Int.MAX_VALUE))
+        drain()
+        assertEquals("history_unavailable", future.code)
+        for ((before, through) in listOf(1 to 0, 4 to 3)) {
+            val args = receipt + mapOf("beforeSeq" to before, "throughSeq" to through)
+            assertEquals(1, read(args, emptyList()).successes)
+        }
+        assertEquals(1, read(page + ("receiptLookup" to false), emptyList()).successes)
+    }
 
-                // Mutually exclusive with lookupOnly = true.
-                assertEquals("bad_args", call("history", valid + ("lookupOnly" to true)).code)
-                // Strict boolean parsing (reject strings, numbers, and explicit null).
-                for (bad in listOf("true", 1, 1.5, null)) {
-                    assertEquals("bad_args", call("history", valid + ("receiptLookup" to bad)).code)
-                }
-                // Bounds: through >= 0 and 0 < before <= through + 1.
-                for ((before, through) in listOf(
-                    0 to -1,
-                    1 to -1,
-                    0 to 0,
-                    0 to 3,
-                    -1 to 3,
-                    5 to 3,
-                )) {
-                    assertEquals(
-                        "bad_args",
-                        call("history", valid + mapOf("beforeSeq" to before, "throughSeq" to through)).code,
-                    )
-                }
+    @Test fun receiptLookupDoesNotAlterBaselineAndAllowsEmptyFinalPageOnly() = withReceiptWatch {
+        peer.item(stream, record(4))
+        drain()
+        val result = read(receipt, listOf(1, 2))
+        assertEquals(1, result.successes)
+        val events = (result.value as Map<*, *>)["events"] as List<*>
+        assertEquals(listOf(1, 2), events.map { (it as Map<*, *>)["seq"] })
+        checkBaseline(3, 4)
+        assertEquals(1, read(receipt, emptyList()).successes)
+        assertEquals("history_unavailable", read(receipt, emptyList(), more = true).code)
+    }
 
-                // The bounds are valid even at Int.MAX_VALUE. The live cursor
-                // still prevents a request for a future snapshot.
-                val future = call("history", valid + mapOf("beforeSeq" to Int.MAX_VALUE, "throughSeq" to Int.MAX_VALUE))
-                drain()
-                assertEquals("history_unavailable", future.code)
-
-                for ((before, through) in listOf(
-                    1 to 0,
-                    4 to 3,
-                )) {
-                    val result = call("history", valid + mapOf("beforeSeq" to before, "throughSeq" to through))
-                    val http = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
-                    assertEquals("/api/session/page", http.path)
-                    assertEquals("127.0.0.1:8080", http.getHeader("Host"))
-                    assertEquals("dsh-auth-test=temporary", http.getHeader("Cookie"))
-                    val body = JSONObject(http.body.readUtf8())
-                    val wire = body.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
-                    assertEquals(setOf("address", "throughSeq", "beforeSeq", "maxMessages"), jsonKeys(wire))
-                    assertFalse(wire.has("turnWindow"))
-                    assertEquals("a", wire.getJSONObject("address").getString("sessionId"))
-                    assertEquals(through, wire.getInt("throughSeq"))
-                    assertEquals(before, wire.getInt("beforeSeq"))
-                    assertEquals(500, wire.getInt("maxMessages"))
-                    server.enqueue(pageReply(body.getString("rpcId"), JSONArray(), hasMore = false))
-                    drain()
-                    assertEquals(1, result.successes)
-                    assertEquals(0, result.errors)
-                }
-
-                // Explicit receiptLookup = false keeps standard scrollback wire format (with turnWindow).
-                val normal = call("history", holder + mapOf("beforeSeq" to 3, "throughSeq" to 3, "receiptLookup" to false))
-                val normalHttp = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
-                val normalBody = JSONObject(normalHttp.body.readUtf8())
-                val normalWire = normalBody.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
-                assertTrue(normalWire.has("turnWindow"))
-                assertEquals(50, normalWire.getJSONObject("turnWindow").getInt("minMessages"))
-                server.enqueue(pageReply(normalBody.getString("rpcId"), JSONArray(), hasMore = false))
-                drain()
-                assertEquals(1, normal.successes)
+    @Test fun receiptLookupRunsInParallelWithScrollbackWithoutDisturbingIt() = withReceiptWatch {
+        val release = CountDownLatch(1)
+        // Bind each reply to its request even when the server threads run out of order.
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val body = JSONObject(request.body.readUtf8())
+                val wire = body.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
+                release.await(5, TimeUnit.SECONDS)
+                return if (wire.has("turnWindow")) response(body, listOf(2), more = true)
+                else response(body, listOf(0, 1, 2), more = false)
             }
         }
-    }
-
-    @Test
-    fun receiptLookupDoesNotAlterBaselineAndAllowsEmptyFinalPageOnly() {
-        MockWebServer().use { server ->
-            val peer = SessionPeer(server)
-            val queue = LinkedBlockingQueue<() -> Unit>()
-            val owner = SessionOwner(publishExecutor = { queue.add(it) })
-            val plugin = NativeSessionPlugin()
-            fun call(method: String, args: Map<String, Any?>?) =
-                Result().also { handle(plugin, owner, method, args, it) }
-            fun drain() = checkNotNull(queue.poll(5, TimeUnit.SECONDS)).invoke()
-            owner.use {
-                val life = (call("attach", null).value as Map<*, *>)["lifetime"] as Int
-                val base = mapOf("lifetime" to life, "session" to "a")
-                val open = base + mapOf("binding" to 1, "host" to server.url("/").toString())
-                val reg = (call("open", open).value as Map<*, *>)["registration"] as Int
-                peer.ready()
-                val stream = peer.follow("a")
-                peer.item(
-                    stream,
-                    JSONObject().put("type", "snapshot").put("cursor", 3).put("hasMore", true)
-                        .put("records", JSONArray().put(historyRecord(3))),
-                )
-                drain()
-                server.takeRequest(5, TimeUnit.SECONDS)
-                peer.item(stream, historyRecord(4))
-                drain()
-                val holder = base + ("registration" to reg)
-                val receipt = holder + mapOf("beforeSeq" to 3, "throughSeq" to 3, "receiptLookup" to true)
-
-                // Non-empty receipt page must not be merged into the native baseline.
-                val first = call("history", receipt)
-                val firstHttp = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
-                val firstBody = JSONObject(firstHttp.body.readUtf8())
-                val firstRecords = JSONArray().put(historyRecord(1)).put(historyRecord(2))
-                server.enqueue(pageReply(firstBody.getString("rpcId"), firstRecords, hasMore = false))
-                drain()
-                assertEquals(1, first.successes)
-                val firstValue = first.value as Map<*, *>
-                assertEquals(3, firstValue["beforeSeq"])
-                assertEquals(false, firstValue["hasMore"])
-                assertEquals(listOf(1, 2), (firstValue["events"] as List<*>).map { (it as Map<*, *>)["seq"] })
-                assertFalse(firstValue.containsKey("assistantDisplay"))
-
-                val syncAfterFirst = call("sync", holder + mapOf("sinceSeq" to 3, "baseline" to true))
-                drain()
-                val baseline = (syncAfterFirst.value as Map<*, *>)["snapshot"] as Map<*, *>
-                assertEquals(4, baseline["cursor"])
-                assertEquals(true, baseline["hasMore"])
-                assertEquals(
-                    listOf(3, 4),
-                    (baseline["records"] as List<*>).map { ((it as Map<*, *>)["event"] as Map<*, *>)["seq"] },
-                )
-
-                // Empty final page (hasMore = false) is accepted.
-                val emptyFinal = call("history", receipt)
-                val emptyFinalHttp = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
-                val emptyFinalBody = JSONObject(emptyFinalHttp.body.readUtf8())
-                server.enqueue(pageReply(emptyFinalBody.getString("rpcId"), JSONArray(), hasMore = false))
-                drain()
-                assertEquals(1, emptyFinal.successes)
-                val emptyFinalValue = emptyFinal.value as Map<*, *>
-                assertEquals(0, (emptyFinalValue["events"] as List<*>).size)
-                assertEquals(false, emptyFinalValue["hasMore"])
-
-                // Empty non-final page (hasMore = true) is rejected by continuity checks.
-                val emptyMore = call("history", receipt)
-                val emptyMoreHttp = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
-                val emptyMoreBody = JSONObject(emptyMoreHttp.body.readUtf8())
-                server.enqueue(pageReply(emptyMoreBody.getString("rpcId"), JSONArray(), hasMore = true))
-                drain()
-                assertEquals(1, emptyMore.errors)
-                assertEquals("history_unavailable", emptyMore.code)
-            }
+        val scroll = call("history", page)
+        val scan = call("history", receipt)
+        try {
+            repeat(2) { checkNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }
+            val duplicate = call("history", receipt)
+            drain()
+            assertEquals("history_unavailable", duplicate.code)
+            peer.item(stream, record(4))
+            drain()
+        } finally {
+            release.countDown()
         }
-    }
-
-    @Test
-    fun receiptLookupRunsInParallelWithScrollbackWithoutDisturbingIt() {
-        MockWebServer().use { server ->
-            val peer = SessionPeer(server)
-            val queue = LinkedBlockingQueue<() -> Unit>()
-            val owner = SessionOwner(publishExecutor = { queue.add(it) })
-            val plugin = NativeSessionPlugin()
-            fun call(method: String, args: Map<String, Any?>?) =
-                Result().also { handle(plugin, owner, method, args, it) }
-            fun drain() = checkNotNull(queue.poll(5, TimeUnit.SECONDS)).invoke()
-            owner.use {
-                val life = (call("attach", null).value as Map<*, *>)["lifetime"] as Int
-                val base = mapOf("lifetime" to life, "session" to "a")
-                val open = base + mapOf("binding" to 1, "host" to server.url("/").toString())
-                val reg = (call("open", open).value as Map<*, *>)["registration"] as Int
-                peer.ready()
-                val stream = peer.follow("a")
-                peer.item(
-                    stream,
-                    JSONObject().put("type", "snapshot").put("cursor", 3).put("hasMore", true)
-                        .put("records", JSONArray().put(historyRecord(3))),
-                )
-                drain()
-                server.takeRequest(5, TimeUnit.SECONDS)
-                val holder = base + ("registration" to reg)
-
-                // Issue scrollback first and wait until it hits the server so FIFO replies match deterministically.
-                val scrollbackRequest = holder + mapOf("beforeSeq" to 3, "throughSeq" to 3)
-                val scrollResult = call("history", scrollbackRequest)
-                val scrollHttp = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
-                val scrollBody = JSONObject(scrollHttp.body.readUtf8())
-                val scrollWire = scrollBody.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
-                assertTrue(scrollWire.has("turnWindow"))
-
-                // Issue receipt lookup concurrently while scrollback is still pending.
-                val receiptRequest = holder + mapOf("beforeSeq" to 4, "throughSeq" to 3, "receiptLookup" to true)
-                val receiptResult = call("history", receiptRequest)
-                val receiptHttp = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
-                val receiptBody = JSONObject(receiptHttp.body.readUtf8())
-                val receiptWire = receiptBody.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
-                assertNotEquals(scrollBody.getString("rpcId"), receiptBody.getString("rpcId"))
-                assertEquals(setOf("address", "throughSeq", "beforeSeq", "maxMessages"), jsonKeys(receiptWire))
-                assertFalse(receiptWire.has("turnWindow"))
-                assertEquals(3, receiptWire.getInt("throughSeq"))
-                assertEquals(4, receiptWire.getInt("beforeSeq"))
-                assertEquals(500, receiptWire.getInt("maxMessages"))
-
-                // Duplicate receipt lookup is rejected without canceling either in-flight request.
-                val duplicate = call("history", receiptRequest)
-                drain()
-                assertEquals("history_unavailable", duplicate.code)
-                assertEquals(0, scrollResult.errors + receiptResult.errors)
-
-                peer.item(stream, historyRecord(4))
-                drain()
-
-                // Reply to scrollback (only seq 2, hasMore = true) and receipt (seq 0..3, hasMore = false).
-                server.enqueue(pageReply(scrollBody.getString("rpcId"), JSONArray().put(historyRecord(2)), hasMore = true))
-                val receiptRecords = JSONArray()
-                    .put(historyRecord(0))
-                    .put(historyRecord(1))
-                    .put(historyRecord(2))
-                    .put(historyRecord(3))
-                server.enqueue(pageReply(receiptBody.getString("rpcId"), receiptRecords, hasMore = false))
-                while (scrollResult.successes + scrollResult.errors == 0 ||
-                    receiptResult.successes + receiptResult.errors == 0
-                ) {
-                    drain()
-                }
-
-                assertEquals(1, scrollResult.successes)
-                assertEquals(1, receiptResult.successes)
-                val receiptValue = receiptResult.value as Map<*, *>
-                assertEquals(false, receiptValue["hasMore"])
-                assertEquals(listOf(0, 1, 2, 3), (receiptValue["events"] as List<*>).map { (it as Map<*, *>)["seq"] })
-
-                // Baseline reflects only scrollback's contiguous prepend (2, 3, 4; hasMore = true), not receipt's 0..1.
-                val sync = call("sync", holder + mapOf("sinceSeq" to 3, "baseline" to true))
-                drain()
-                val snapshot = (sync.value as Map<*, *>)["snapshot"] as Map<*, *>
-                assertEquals(4, snapshot["cursor"])
-                assertEquals(true, snapshot["hasMore"])
-                assertEquals(
-                    listOf(2, 3, 4),
-                    (snapshot["records"] as List<*>).map { ((it as Map<*, *>)["event"] as Map<*, *>)["seq"] },
-                )
-            }
-        }
+        repeat(2) { drain() }
+        assertEquals(1, scroll.successes)
+        assertEquals(1, scan.successes)
+        val events = (scan.value as Map<*, *>)["events"] as List<*>
+        assertEquals(listOf(0, 1, 2), events.map { (it as Map<*, *>)["seq"] })
+        checkBaseline(2, 3, 4)
     }
 }

@@ -453,8 +453,7 @@ class SessionTransport(
                 val page = data?.let { SessionPageReply.decode(it, action.rpcId) }
                 // Never merge a page with a gap, overlap or non-advancing cursor.
                 val accepted = page?.takeIf {
-                    // Only a fork needs the
-                    // event immediately before the prompt, even on the last page.
+                    // A fork needs the preceding event even on the last page.
                     if (it.events.isEmpty()) return@takeIf mode != HistoryMode.FORK && !it.hasMore
                     val first = before - it.events.size
                     first >= 0 &&
