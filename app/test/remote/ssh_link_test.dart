@@ -45,6 +45,7 @@ void main() {
     bool retryFirstOpen = true,
     SshSecrets secrets = const SshSecrets(password: 'pw'),
     StreamController<void>? kicks,
+    DshClientConnector? connectClient,
   }) {
     final l = SshHostLink(
       config: config,
@@ -52,7 +53,7 @@ void main() {
       promptHostKey: prompt,
       pinHostKey: pin,
       transportFactory: server.connect,
-      connectClient: connector.call,
+      connectClient: connectClient ?? connector.call,
       backoff: backoff ?? quick(),
       retryFirstOpen: retryFirstOpen,
       kicks: kicks?.stream,
@@ -369,6 +370,7 @@ void main() {
   test('SSH drop: reconnects and keeps the same client when dsh is still running', () async {
     final l = link();
     final first = await l.open();
+    final localPort = l.localPort!;
     final published = <Object>[];
     l.clients.listen(published.add);
 
@@ -379,13 +381,26 @@ void main() {
     expect(server.transports, hasLength(2));
     expect(l.status.isConnected, isTrue);
     expect(identical(l.currentClient, first), isTrue);
+    expect(l.localPort, localPort);
+    expect(connector.calls, hasLength(1));
     expect(published, isEmpty);
     expect(server.remote.launches, 1, reason: 'reused the running dsh');
   });
 
-  test('remote dsh restarted: logs in again and publishes the new client', () async {
+  test('remote dsh restarted: replaces the client and invalidates the old local forwarder', () async {
     final l = link();
     final first = await l.open();
+    final oldPort = l.localPort!;
+    final oldSocket = await Socket.connect('127.0.0.1', oldPort);
+    addTearDown(oldSocket.destroy);
+    final firstByte = Completer<void>();
+    final socketDone = Completer<void>();
+    oldSocket.listen((_) {
+      if (!firstByte.isCompleted) firstByte.complete();
+    }, onDone: socketDone.complete);
+    oldSocket.add(utf8.encode('x'));
+    await firstByte.future.timeout(const Duration(seconds: 1));
+
     final published = <Object>[];
     l.clients.listen(published.add);
 
@@ -400,11 +415,72 @@ void main() {
     expect(published, hasLength(1));
     expect(identical(published.single, first), isFalse);
     expect(connector.calls.last.hostHeader, '127.0.0.1:${server.remote.port}');
-    expect(
-      connector.calls.last.baseUri.port,
-      connector.calls.first.baseUri.port,
-      reason: 'local forward port is stable across reconnects',
+    expect(connector.calls.last.baseUri.port, isNot(oldPort));
+    expect(first.mux.state, DshConnectionState.closed);
+    await expectLater(socketDone.future.timeout(const Duration(seconds: 1)), completes);
+  });
+
+  test('token rotation on the same remote port replaces the client and local forwarder', () async {
+    final l = link();
+    final first = await l.open();
+    final oldPort = l.localPort!;
+    server.remote.token = 'tok-rotated';
+
+    final connected = nextStatus(l, (s) => s.isConnected, what: '同端口 token 轮换后连接');
+    server.last.drop();
+    await connected;
+
+    expect(l.currentClient, isNot(same(first)));
+    expect(connector.calls, hasLength(2));
+    expect(connector.calls.last.token, 'tok-rotated');
+    expect(connector.calls.last.hostHeader, '127.0.0.1:${server.remote.port}');
+    expect(l.localPort, isNot(oldPort));
+    expect(first.mux.state, DshConnectionState.closed);
+  });
+
+  test('failed login for a changed endpoint does not commit it or reuse the old client', () async {
+    final retryGate = Completer<void>();
+    addTearDown(() {
+      if (!retryGate.isCompleted) retryGate.complete();
+    });
+    var logins = 0;
+    final l = link(
+      connectClient: ({required baseUri, required token, required hostHeader}) {
+        if (++logins == 3) {
+          return retryGate.future.then((_) => connector.call(baseUri: baseUri, token: token, hostHeader: hostHeader));
+        }
+        return connector.call(baseUri: baseUri, token: token, hostHeader: hostHeader);
+      },
     );
+    final first = await l.open();
+    final oldEndpoint = l.endpoint!;
+    final oldPort = l.localPort!;
+    server.remote.killServer();
+    connector.failNext.add(const DshTransportException('temporary'));
+
+    final failedLogin = nextStatus(
+      l,
+      (s) => s.phase == HostLinkPhase.reconnecting && s.error?.kind == HostLinkErrorKind.tunnelFailed,
+      what: '新端点登录失败',
+    );
+    final connected = nextStatus(l, (s) => s.isConnected, what: '新端点重试成功');
+    server.last.drop();
+    await failedLogin;
+
+    expect(l.endpoint?.port, oldEndpoint.port);
+    expect(l.endpoint?.token, oldEndpoint.token);
+    expect(l.currentClient, isNull);
+    expect(connector.calls, hasLength(2));
+    expect(connector.calls.last.token, isNot(oldEndpoint.token));
+    expect(l.localPort, isNot(oldPort));
+    expect(first.mux.state, DshConnectionState.closed);
+
+    retryGate.complete();
+    await connected;
+    expect(l.currentClient, isNot(same(first)));
+    expect(connector.calls, hasLength(3));
+    expect(connector.calls.last.token, connector.calls[1].token);
+    expect(l.endpoint?.token, connector.calls.last.token);
   });
 
   test('missed keepalives trigger a reconnect', () async {

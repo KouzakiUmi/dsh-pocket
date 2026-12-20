@@ -34,6 +34,9 @@ typedef DshClientConnector = Future<DshClient> Function({
 Future<DshClient> _defaultConnector({required Uri baseUri, required String token, required String hostHeader}) =>
     DshClient.connect(baseUri: baseUri, token: token, hostHeader: hostHeader);
 
+bool _sameEndpoint(RemoteDshEndpoint? a, RemoteDshEndpoint? b) =>
+    a != null && b != null && a.port == b.port && a.token == b.token;
+
 /// Trust-on-first-use check against the pinned fingerprint.
 enum HostKeyVerdict { trusted, unknown, mismatch }
 
@@ -104,6 +107,7 @@ class SshHostLink implements HostLink {
   SshTransport? _connectingTransport;
   Completer<SshTransport> _ready = Completer<SshTransport>();
   LocalForwarder? _forwarder;
+  RemoteDshEndpoint? _forwardEndpoint;
   RemoteDshEndpoint? _endpoint;
   DshClient? _client;
   Future<DshClient>? _opening;
@@ -264,15 +268,16 @@ class SshHostLink implements HostLink {
         // Attach-only never executes a remote command or touches managed state.
         endpoint = RemoteDshEndpoint(port: _config.remotePort, token: token, reused: true);
       } else {
-        endpoint = await RemoteDshBootstrap(
-          transport,
-          launchCommand: _config.launchCommand,
-          workingDirectory: _config.workingDirectory,
-          environment: remoteEnvironment,
-        ).ensureRunning(
-          forceRestart: restart,
-          onDetail: (d) => at(HostLinkStep.startDsh, detail: d),
-        );
+        endpoint =
+            await RemoteDshBootstrap(
+              transport,
+              launchCommand: _config.launchCommand,
+              workingDirectory: _config.workingDirectory,
+              environment: remoteEnvironment,
+            ).ensureRunning(
+              forceRestart: restart,
+              onDetail: (d) => at(HostLinkStep.startDsh, detail: d),
+            );
       }
       _checkOpen();
 
@@ -299,28 +304,24 @@ class SshHostLink implements HostLink {
       }
       _checkOpen();
       final previous = _endpoint;
-      _endpoint = endpoint;
-      if (_forwarder == null) {
-        final forwarder = await LocalForwarder.bind(_openChannel);
-        if (_closed) {
-          await forwarder.close();
-          throw StateError('link closed');
-        }
-        _forwarder = forwarder;
-      }
+      if (!_sameEndpoint(previous, endpoint)) await _closeClient();
+      await _ensureForwarder(endpoint);
       _connectingTransport = null;
       _installTransport(transport);
 
       at(HostLinkStep.login);
       final client = await _ensureClient(endpoint, previous);
       _checkOpen();
+      _endpoint = endpoint;
       _emit(
         HostLinkStatus(
           HostLinkPhase.connected,
           completed: HostLinkStep.values.toSet(),
           detail: _config.dshMode == SshDshMode.attachOnly
               ? appL10n.remoteDshAttached
-              : endpoint.reused ? appL10n.remoteDshReused : appL10n.remoteDshStarted,
+              : endpoint.reused
+              ? appL10n.remoteDshReused
+              : appL10n.remoteDshStarted,
         ),
       );
       _startKeepAlive();
@@ -334,15 +335,46 @@ class SshHostLink implements HostLink {
     }
   }
 
+  Future<void> _closeClient() async {
+    final client = _client;
+    _client = null;
+    await _muxSub?.cancel();
+    _muxSub = null;
+    if (client != null) await client.close().catchError((_) {});
+  }
+
+  Future<void> _ensureForwarder(RemoteDshEndpoint endpoint) async {
+    if (_forwarder != null && _sameEndpoint(_forwardEndpoint, endpoint)) return;
+    final previous = _forwarder;
+    _forwarder = null;
+    _forwardEndpoint = null;
+    LocalForwarder? forwarder;
+    try {
+      // Bind before closing the old listener so the ephemeral port cannot be
+      // reused by a stale native/Dart client for the new target.
+      forwarder = await LocalForwarder.bind(() => _openChannel(endpoint));
+      if (_closed) throw StateError('link closed');
+      await previous?.close();
+      if (_closed) throw StateError('link closed');
+    } catch (_) {
+      await forwarder?.close();
+      await previous?.close();
+      rethrow;
+    }
+    _forwarder = forwarder;
+    _forwardEndpoint = endpoint;
+  }
+
   Future<DshClient> _ensureClient(RemoteDshEndpoint endpoint, RemoteDshEndpoint? previous) async {
     final existing = _client;
-    final sameServer = previous != null && previous.port == endpoint.port && previous.token == endpoint.token;
+    final sameServer = _sameEndpoint(previous, endpoint);
     if (existing != null && sameServer && !_needsRelogin) {
       // Same process behind the same port: the cookie still works and the mux
       // reconnects through the forwarder by itself. Skip its backoff.
       existing.mux.reconnect();
       return existing;
     }
+    if (existing != null) await _closeClient();
     final DshClient client;
     try {
       client = await _connectClient(
@@ -359,7 +391,9 @@ class SshHostLink implements HostLink {
       );
     } on DshException catch (e) {
       throw HostLinkError(
-        HostLinkErrorKind.tunnelFailed, appL10n.remoteErrDshTunnel, detail: '$e',
+        HostLinkErrorKind.tunnelFailed,
+        appL10n.remoteErrDshTunnel,
+        detail: '$e',
         retryable: _config.dshMode == SshDshMode.managed,
       );
     }
@@ -370,10 +404,7 @@ class SshHostLink implements HostLink {
     _needsRelogin = false;
     _client = client;
     _watchMux(client);
-    if (existing != null) {
-      _clients.add(client);
-      unawaited(existing.close().catchError((_) {}));
-    }
+    if (previous != null) _clients.add(client);
     return client;
   }
 
@@ -435,12 +466,11 @@ class SshHostLink implements HostLink {
   }
 
   /// Channels for the forwarder: waits (bounded) for a live SSH connection.
-  Future<TunnelChannel> _openChannel() async {
+  Future<TunnelChannel> _openChannel(RemoteDshEndpoint endpoint) async {
     _checkOpen();
     final transport = _transport ?? await _ready.future.timeout(const Duration(seconds: 20));
     _checkOpen();
-    final port = _endpoint?.port;
-    if (port == null) throw StateError('no remote endpoint yet');
+    final port = endpoint.port;
     var abandoned = false;
     try {
       return await transport
@@ -637,6 +667,7 @@ class SshHostLink implements HostLink {
     _teardownTransport();
     await _forwarder?.close();
     _forwarder = null;
+    _forwardEndpoint = null;
     final client = _client;
     _client = null;
     if (client != null) await client.close().catchError((_) {});
