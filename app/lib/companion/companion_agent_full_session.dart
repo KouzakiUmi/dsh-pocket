@@ -320,8 +320,9 @@ class _CompanionFullSession {
     instance = cap?.instanceId;
     final ended = Completer<void>();
     String? requestId;
-    int? echoSeq;
-    Set<String>? previousSteps;
+    var echoConfirmed = false;
+    (SessionLogView, int)? stepLog;
+    var previousSteps = const <String>{};
     CompanionSessionTools? devices;
     void finish() {
       if (!ended.isCompleted) ended.complete();
@@ -393,10 +394,21 @@ class _CompanionFullSession {
         }
         return;
       }
-      final inputSeq = echoSeq ?? controller.localPromptEcho(req)?.seq;
-      if (inputSeq == null) return;
-      if (!waitingForControl && echoSeq == null) {
-        echoSeq = inputSeq;
+      // A replacement snapshot can reassign the old sequence to another
+      // source. Recheck ownership, but consume the prepared context only once.
+      final inputSeq = controller.localPromptEcho(req)?.seq;
+      if (inputSeq == null) {
+        if (echoConfirmed && !waitingForControl) {
+          run.text = '';
+          run.sessionActivity = null;
+          run.waitingForOwner = false;
+          run.error = const CompanionHostError(CompanionHostFailure.requestFailed);
+          finish();
+        }
+        return;
+      }
+      if (!waitingForControl && !echoConfirmed) {
+        echoConfirmed = true;
         final plan = prepared;
         if (plan != null && plan.requestId == req) {
           visit.events = companionConsumeEvents(visit.events, plan.eventIds);
@@ -410,12 +422,20 @@ class _CompanionFullSession {
       if (!waitingForControl) run.hasSessionReply = true;
       // Interrupt may steer a still-running turn. A step already in flight
       // before our echo belongs to that earlier input, even if it commits late.
-      if (previousSteps == null) {
-        final earlier = controller.events.where((e) => trace.startSeq <= e.seq && e.seq < inputSeq);
-        previousSteps = {
-          if (earlier.whereType<UserMessageEvent>().any((e) => e.isHumanPrompt))
-            for (final event in earlier.whereType<StepStartedEvent>()) 'm${event.turn}.${event.step}',
-        };
+      final log = controller.events;
+      final revision = log is SessionLogView ? (log, log.epoch) : null;
+      if (revision == null || stepLog != revision) {
+        stepLog = revision;
+        final turnEvents = log is SessionLogView ? log.eventsFrom(trace.startSeq) : log;
+        final steps = <String>{};
+        var hasEarlierInput = false;
+        for (final event in turnEvents) {
+          if (event.seq >= inputSeq) break;
+          if (event.seq < trace.startSeq) continue;
+          if (event is UserMessageEvent && event.isHumanPrompt) hasEarlierInput = true;
+          if (event is StepStartedEvent) steps.add('m${event.turn}.${event.step}');
+        }
+        previousSteps = hasEarlierInput ? steps : const <String>{};
       }
       final parts = <String>[];
       var ourInputIsLatest = true;
@@ -431,7 +451,7 @@ class _CompanionFullSession {
           // Only the first reply owns the shared row key. Older draft
           // bridges may still supply that key without explicit coordinates.
           final key = item.turn != null && item.step != null ? 'm${item.turn}.${item.step}' : item.rowKey;
-          if (key != null && key.startsWith('m${trace.turn}.') && !previousSteps!.contains(key)) {
+          if (key != null && key.startsWith('m${trace.turn}.') && !previousSteps.contains(key)) {
             parts.add(item.text);
           }
         }

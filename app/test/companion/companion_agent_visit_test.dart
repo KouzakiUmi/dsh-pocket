@@ -11425,6 +11425,73 @@ void main() {
     }
   }, _Loopback()));
 
+  for (final moved in [true, false]) {
+    test('full room reconciles a replaced echo after resync (moved: $moved)',
+        () => HttpOverrides.runWithHttpOverrides(() async {
+      const room = 'first-screen-session';
+      final fixture = await _FirstScreenVisit.open();
+      fixture.bindings.binding = const CompanionBinding(room);
+      final gate = Completer<void>();
+      final peer = fixture.peer
+        ..holdBeforeResponse = gate.future
+        ..dropNext = true;
+      final visit = fixture.visit;
+      final submitted = visit.attachment.submit('接着说。');
+      try {
+        await peer.firstPrompt.future.timeout(const Duration(seconds: 5));
+        final req = peer.prompts.single.requestId;
+        Map<String, Object?> prompt(String id, {bool delegated = false}) => {
+          'id': id, 'role': 'user', 'source': {'kind': 'user', 'rpcId': req, if (delegated) 'principal': null},
+          'content': [{'type': 'text', 'text': '接着说。'}],
+        };
+        peer.journal(room, 'turn/start', {'turn': 1});
+        peer.journal(room, 'user/message', prompt('initial'));
+        await _until(() => visit.agent.hasSessionReply);
+
+        // The replacement snapshot corrects the owner at seq 1. The same
+        // request id may still belong to a later local prompt.
+        final log = peer.records[room]!;
+        log[1] = {...log[1], 'data': prompt('other', delegated: true)};
+        void saved(String type, Map<String, Object?> data) => log.add({
+          'seq': log.length, 'time': _now + log.length, 'type': type, 'data': data,
+        });
+        void reply(int step, String words) => saved('assistant/message', {
+          'turn': 1, 'step': step,
+          'message': {'id': words, 'role': 'assistant', 'source': {'kind': 'model'},
+            'content': [{'type': 'text', 'text': words}]},
+        });
+        saved('step/start', {'turn': 1, 'step': 1});
+        reply(1, '其他来源的回复。');
+        if (moved) saved('user/message', prompt('local'));
+        reply(1, '其他来源的迟到回复。');
+        saved('step/end', {'turn': 1, 'step': 1});
+        saved('step/start', {'turn': 1, 'step': 2});
+        reply(2, '本次回复。');
+        saved('step/end', {'turn': 1, 'step': 2});
+        saved('turn/end', {'turn': 1, 'reason': {'kind': 'completed'}});
+        final chat = visit.container.read(chatProvider(room).notifier);
+        expect(await chat.resync(), isTrue);
+        expect(chat.localPromptEcho(req)?.seq, moved ? 4 : null);
+        gate.complete();
+        await submitted;
+        final replies = visit.memory.store.messages().where((row) => row['role'] == 'assistant');
+        if (moved) {
+          expect(replies.single['text'], '本次回复。');
+          expect(visit.ui.failures, isEmpty);
+        } else {
+          expect(replies, isEmpty);
+          expect(visit.attachment.text, isEmpty);
+          expect(visit.ui.failures.single.error, isA<CompanionHostError>()
+              .having((error) => error.hostFailure, 'host failure', CompanionHostFailure.requestFailed));
+        }
+        expect(peer.prompts, hasLength(1));
+      } finally {
+        if (!gate.isCompleted) gate.complete();
+        await submitted;
+      }
+    }, _Loopback()));
+  }
+
   for (final terminal in ['interrupted', 'interrupted-after-tool', 'user-abort', 'completed']) {
     for (final partial in [false, true]) {
       test('full room reconciles $terminal with prior words: $partial',
