@@ -27,6 +27,7 @@ class _Fixture {
   late final GatewayIdentity _identity;
   late final X25519KeyPair _keys;
   final hosts = <GatewayPeer>[];
+  final sessions = <GatewaySession>[];
   final broken = Completer<GatewayException>();
   late final GatewayRoad road;
 
@@ -35,7 +36,7 @@ class _Fixture {
     hosts.add(peer);
     final (client, server) = memoryChannels();
     peer.attach(server);
-    return GatewaySession.connect(
+    final session = await GatewaySession.connect(
       client,
       identity: _identity,
       hostKey: _keys.publicKeyBase64Url,
@@ -43,10 +44,57 @@ class _Fixture {
       platform: 'android',
       timings: _timings,
     );
+    sessions.add(session);
+    return session;
   }
 }
 
 void main() {
+  test('concurrent dials share an agents listener and replacement closes the old session', () async {
+    final f = _Fixture();
+    addTearDown(f.road.close);
+    final addresses = await Future.wait([f.road.connectAgents(), f.road.connectAgents()]);
+    expect(addresses.first.uri, addresses.last.uri);
+    final first = f.sessions.single;
+    final replacement = await f.road.connectAgents();
+    expect(first.closed, isTrue);
+    expect(replacement.uri, addresses.first.uri);
+    expect(f.sessions.last.closed, isFalse);
+    expect(f.broken.isCompleted, isFalse);
+  });
+
+  test('closing while dialing releases the late session', () async {
+    final f = _Fixture();
+    final pending = expectLater(f.road.connectAgents(), throwsA(isA<GatewayException>()));
+    await f.road.close();
+    await pending;
+    expect(f.sessions.single.closed, isTrue);
+  });
+
+  test('an agents-only interval retires old DSH sockets even when the same target returns', () async {
+    final f = _Fixture();
+    addTearDown(f.road.close);
+    await f.road.connectAgents();
+    final first = await f.road.dshAddress(4000, token: 'same');
+    await f.road.connectAgents();
+    final stale = await Socket.connect(InternetAddress.loopbackIPv4, first.port);
+    addTearDown(stale.destroy);
+    final done = stale.drain<void>().catchError((Object e) => expect(e, isA<SocketException>()));
+    unawaited(stale.done.then<void>((_) {}, onError: (Object e) => expect(e, isA<SocketException>())));
+    stale.write('old');
+    await stale.flush();
+    await f.road.retireDsh();
+    await done.timeout(const Duration(seconds: 2));
+    await expectLater(Socket.connect(InternetAddress.loopbackIPv4, first.port), throwsA(isA<SocketException>()));
+    final next = await f.road.dshAddress(4000, token: 'same');
+    final fresh = await Socket.connect(InternetAddress.loopbackIPv4, next.port);
+    addTearDown(fresh.destroy);
+    fresh.write('fresh');
+    expect((await f.hosts.last.next(0)).json, {'service': 'dsh'});
+    expect(utf8.decode((await f.hosts.last.next(1)).content), 'fresh');
+    expect(f.hosts.last.received.where((frame) => frame.type == 0), isEmpty);
+  });
+
   test('same-port reconnect waits for dshAddress confirmation before releasing the old forward', () async {
     final fixture = _Fixture();
     addTearDown(fixture.road.close);

@@ -60,6 +60,7 @@ class ComputerLink implements HostLink {
   DshClient? _client;
   ({bool hasDsh, Uri uri, int? port, String token})? _clientKey;
   bool _hasDsh = false;
+  int _targetRevision = 0;
   bool _dshInstalled = false;
   Future<DshClient>? _opening, _recovery;
   Timer? _probe;
@@ -158,6 +159,7 @@ class ComputerLink implements HostLink {
 
   /// One full attempt: the way to the host, the host itself, then the DSH if there is one.
   Future<DshClient> _connectOnce() async {
+    final revision = ++_targetRevision;
     var step = _status.withStep(HostLinkStep.connect);
     void at(HostLinkStep s, {String? detail}) {
       step = step.withStep(s, detail: detail);
@@ -193,8 +195,10 @@ class ComputerLink implements HostLink {
         at(HostLinkStep.tunnel, detail: '127.0.0.1:${dsh.port}');
         final base = await _road.dshAddress(dsh.port!, token: dsh.token!);
         at(HostLinkStep.login);
-        client = await _useDsh(base, dsh);
+        client = await _useDsh(base, dsh, revision);
       } else {
+        await _road.retireDsh();
+        _checkOpen();
         client = _useAgentsOnly(address);
       }
       _checkOpen();
@@ -228,7 +232,9 @@ class ComputerLink implements HostLink {
   }
 
   /// The client of the DSH at [dsh]; the one already there when nothing changed.
-  Future<DshClient> _useDsh(Uri base, DshOnComputer dsh) async {
+  Future<DshClient> _useDsh(Uri base, DshOnComputer dsh, int revision) async {
+    _checkOpen();
+    if (revision != _targetRevision) throw StateError('computer connection changed');
     final key = (hasDsh: true, uri: base, port: dsh.port!, token: dsh.token!);
     final existing = _client;
     if (existing != null && _hasDsh && _clientKey == key && !_needsRelogin) {
@@ -249,7 +255,7 @@ class ComputerLink implements HostLink {
     } on DshException catch (e) {
       throw HostLinkError(HostLinkErrorKind.tunnelFailed, appL10n.remoteErrDshTunnel, detail: '$e', retryable: true);
     }
-    if (_closed) {
+    if (_closed || revision != _targetRevision) {
       await client.close().catchError((_) {});
       throw StateError('link closed');
     }
@@ -295,11 +301,14 @@ class ComputerLink implements HostLink {
   /// answers.
   Future<void> useDsh({bool install = false}) async {
     final agents = this.agents ?? (throw StateError('the computer is not connected'));
+    final revision = ++_targetRevision;
     if (install) _dshInstalled = true;
     var dsh = install ? await agents.installDshOnComputer() : await agents.startDshOnComputer();
     if (!dsh.usable) dsh = await agents.startDshOnComputer();
     if (!dsh.usable) throw StateError('the DSH did not start');
-    await _useDsh(await _road.dshAddress(dsh.port!, token: dsh.token!), dsh);
+    if (revision != _targetRevision || !identical(this.agents, agents)) throw StateError('computer connection changed');
+    await _useDsh(await _road.dshAddress(dsh.port!, token: dsh.token!), dsh, revision);
+    if (revision != _targetRevision || _closed) throw StateError('computer connection changed');
     _emit(HostLinkStatus(HostLinkPhase.connected, completed: HostLinkStep.values.toSet()));
   }
 
@@ -344,6 +353,7 @@ class ComputerLink implements HostLink {
   }
 
   void _teardown() {
+    _targetRevision++;
     _probe?.cancel();
     _probe = null;
     _road.dropConnections();

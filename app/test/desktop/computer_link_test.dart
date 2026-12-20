@@ -81,6 +81,9 @@ class _Road implements ComputerRoad {
   }
 
   @override
+  Future<void> retireDsh() async {}
+
+  @override
   void dropConnections() => drops++;
 
   @override
