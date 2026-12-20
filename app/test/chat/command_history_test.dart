@@ -67,6 +67,47 @@ class _Client extends DshClient {
 }
 
 void main() {
+  SessionLogEvent event(int seq, String type, {String text = ''}) => SessionLogEvent.fromJson(
+    _event(seq, 'command/$type', {'commandId': 'id', 'name': 'probe', 'text': text, 'kind': 'success'}),
+  );
+
+  test('unmatched results survive multiple pages without rebuilding unrelated notices', () {
+    final log = CommandLog();
+    log['local'] = const CommandNotice(id: 'local', name: 'pending');
+    final view = log.view;
+    log.apply(event(8, 'done', text: 'latest'));
+    log.prepend([event(7, 'done', text: 'older')]);
+    expect(log.view, same(view));
+    log.prepend([event(4, 'run'), event(6, 'done', text: 'earliest')]);
+    expect(log.view.map((notice) => notice.id), ['id', 'local']);
+    expect(log.view.first.text, 'latest');
+    expect(log.view.first.done, isTrue);
+    expect(log.view.last, same(view.single));
+    log.apply(event(2, 'done', text: 'before the run'));
+    expect(log.view.first.text, 'latest');
+  });
+
+  test('reset drops unmatched results and retains local rows only for the same host', () {
+    final log = CommandLog();
+    log['local'] = const CommandNotice(id: 'local', name: 'pending');
+    log.apply(event(8, 'done', text: 'previous snapshot'));
+    log.reset(keepLocal: true);
+    log.apply(event(4, 'run'));
+    expect(log.view.first.done, isFalse);
+    expect(log.view.last.id, 'local');
+    log.reset();
+    expect(log.view, isEmpty);
+  });
+
+  test('a command response arriving before its run keeps the durable result', () {
+    final log = CommandLog();
+    log.apply(event(8, 'done', text: 'durable'));
+    log['id'] = const CommandNotice(id: 'id', name: 'probe', done: true, text: 'local');
+    log.apply(event(4, 'run'));
+    expect(log.view.single.seq, 4);
+    expect(log.view.single.text, 'durable');
+  });
+
   for (final kind in ['success', 'error']) {
     testWidgets('older command keeps its loaded $kind result', (tester) async {
       final client = _Client(kind);

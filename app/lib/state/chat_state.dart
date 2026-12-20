@@ -977,7 +977,7 @@ class ChatController extends Notifier<ChatState> {
         _durableKeys = null;
         _durableKeyItems = null;
         _lookupKey = null;
-        _commands.removeWhere((_, _) => true);
+        _commands.reset();
         _model = null;
         _skew = null;
         _awayLong = false;
@@ -1768,16 +1768,14 @@ class ChatController extends Notifier<ChatState> {
   void _trackCommands(DshEvent event) {
     switch (event) {
       case SessionSnapshotEvent(:final events, :final isResync):
-        if (!isResync) _commands.removeWhere((_, c) => c.seq != null);
-        events.forEach(_applyCommandEvent);
+        if (!isResync) _commands.reset(keepLocal: true);
+        events.forEach(_commands.apply);
       case SessionLogEvent():
-        _applyCommandEvent(event);
+        _commands.apply(event);
       default:
         break;
     }
   }
-
-  void _applyCommandEvent(SessionLogEvent event) => _commands.apply(event);
 
   List<CommandNotice> _commandList() => _commands.view;
 
@@ -3147,9 +3145,7 @@ class ChatController extends Notifier<ChatState> {
       if (!current()) return;
       _transcript.prependHistory(page);
       _dropEchoed(page.events);
-      // A done event may have arrived before its run was loaded. Fold the
-      // merged log in seq order so paging cannot resurrect a finished command.
-      _transcript.events.forEach(_applyCommandEvent);
+      _commands.prepend(page.events);
       _historyRead = null;
       state = state.copyWith(loadingOlder: false);
       _publish();
@@ -3262,7 +3258,10 @@ class ChatController extends Notifier<ChatState> {
     if (cut == null && item.seq > 0) {
       // The prompt opens the loaded window: read what came right before it.
       try {
-        final page = await client.history(sessionId, throughSeq: item.seq - 1, turnWindow: const TurnWindow(4, 2));
+        final source = _source;
+        final page = source is _NativeSource
+            ? await source.follow.history(before: item.seq, through: item.seq, lookupOnly: true)
+            : await client.history(sessionId, throughSeq: item.seq - 1, turnWindow: const TurnWindow(4, 2));
         if (!_currentOperation(operation)) return null;
         cut = forkPointBeforePrompt(page.events, item.seq);
       } catch (e) {
@@ -3300,7 +3299,15 @@ class ChatController extends Notifier<ChatState> {
 /// inputs by identity).
 class CommandLog {
   final _byId = <String, CommandNotice>{};
+  // A page can start between run and done. Retain only unmatched results
+  // until the corresponding run arrives, without rescanning the whole log.
+  final _unmatched = <String, SessionLogEvent>{};
   List<CommandNotice>? _view;
+
+  void reset({bool keepLocal = false}) {
+    _unmatched.clear();
+    removeWhere((_, notice) => !keepLocal || notice.seq != null);
+  }
 
   CommandNotice? operator [](String id) => _byId[id];
 
@@ -3319,6 +3326,10 @@ class CommandLog {
     if (_byId.length != before) _view = null;
   }
 
+  /// Visit terminal events before their runs. A later result already in
+  /// the loaded suffix wins over a duplicate in this older page.
+  void prepend(List<SessionLogEvent> events) => events.reversed.forEach(apply);
+
   /// Folds one durable event; other event types are ignored.
   void apply(SessionLogEvent event) {
     final id = event.data['commandId'];
@@ -3328,7 +3339,8 @@ class CommandLog {
         final name = event.data['name'];
         final args = event.data['args'];
         final existing = _byId[id];
-        this[id] = existing == null
+        if ((existing?.seq ?? -1) > event.seq) return;
+        final run = existing == null
             ? CommandNotice(
                 id: id,
                 name: name is String ? name : '',
@@ -3336,16 +3348,24 @@ class CommandLog {
                 seq: event.seq,
               )
             : existing.copyWith(name: name is String ? name : null, args: args is String ? args : null, seq: event.seq);
+        final result = _unmatched.remove(id);
+        this[id] = result != null && result.seq > event.seq ? _finish(run, result) : run;
       case 'command/done':
         final existing = _byId[id];
-        if (existing == null) return; // its run is outside the loaded window
-        final text = event.data['text'];
-        this[id] = existing.copyWith(
-          done: true,
-          success: event.data['kind'] == 'success',
-          text: text is String ? text : null,
-        );
+        final runSeq = existing?.seq;
+        if (runSeq != null && runSeq >= event.seq) return;
+        if (runSeq == null) {
+          if ((_unmatched[id]?.seq ?? -1) > event.seq) return;
+          _unmatched[id] = event;
+        }
+        if (existing == null) return;
+        this[id] = _finish(existing, event);
     }
+  }
+
+  CommandNotice _finish(CommandNotice run, SessionLogEvent result) {
+    final text = result.data['text'];
+    return run.copyWith(done: true, success: result.data['kind'] == 'success', text: text is String ? text : null);
   }
 
   /// Durable commands in seq order, then local ones in insertion order.

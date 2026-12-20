@@ -41,6 +41,12 @@
 
 [编解码回放](../../app/test/chat/native_session_replay_test.dart)分别检查用户主动上翻和断线补缺。上翻不推进实时游标，不会取走同期到达的新消息。[插件测试](../../tooling/draft-replay/NativeSessionPluginTest.kt)核对同一个注册中的历史页和实时消息，[主聊天测试](../../app/test/chat/native_chat_wiring_test.dart)核对显示值和原始事件的区别。
 
+### 编辑重发与命令回执
+
+编辑重发和重新回答先从提示词之前的事件逐条倒查分叉点，遇到缺口就停止。原生读取已启用且本地事件不足时，[主聊天](../../app/lib/state/chat_state.dart)使用当前注册查询提示词前的历史。请求沿用 `session/page`，只读到提示词序号减一，窗口为 4 条消息和 2 轮。查询结果只用于定位，不改变列表、翻页状态或同步基线。上翻与分叉查询可以同时进行，关闭会话时两者都取消。分叉请求仍由 Dart 发出。普通 Dart 连接沿用原查询路径。
+
+[命令补页](../../app/test/chat/command_history_test.dart)只处理新页内的记录。先到达的命令结果按命令 ID 暂存，加载更早的执行记录后合并。切换主机或替换整份快照时清除尚未匹配的结果。[分叉点测试](../../packages/dsh_client/test/messages_api_test.dart)对照普通事件列表和按序号查询的结果，[原生插件测试](../../tooling/draft-replay/NativeSessionPluginTest.kt)核对请求范围、并发取消和实时游标。
+
 ## 远程读取的接入边界
 
 [SSH](../../app/lib/remote/ssh/ssh_link.dart)和[已配对电脑](../../app/lib/remote/computer/computer_link.dart)登录时使用转发器的本机地址，HTTP 的 `Host` 对应远端引擎地址。测试时分开核对以下两点。
