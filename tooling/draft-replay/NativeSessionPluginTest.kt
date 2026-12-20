@@ -4,9 +4,13 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionOwner
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionPeer
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -17,11 +21,12 @@ class NativeSessionPluginTest {
         var errors = 0
         var notImplemented = 0
         var code: String? = null
+        var details: Any? = null
         var value: Any? = null
 
         override fun success(result: Any?) { successes++; value = result }
         override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
-            errors++; code = errorCode
+            errors++; code = errorCode; details = errorDetails
         }
         override fun notImplemented() { notImplemented++ }
     }
@@ -142,6 +147,78 @@ class NativeSessionPluginTest {
             assertEquals(false, call("abandon", cancel).value)
             call("attach", null)
             assertEquals("stale_lifetime", call("abandon", cancel).code)
+        }
+    }
+
+    @Test fun authPauseRejectsSameBindingOpenAndValidSyncWithGeneration() {
+        val allow401 = CountDownLatch(1)
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    allow401.await(5, TimeUnit.SECONDS)
+                    return MockResponse().setResponseCode(401)
+                }
+            }
+            val queue = LinkedBlockingQueue<() -> Unit>()
+            val auth = LinkedBlockingQueue<Pair<Int, Int>>()
+            val owner = SessionOwner(
+                publishExecutor = { queue.add(it) },
+                onAuthRequired = { life, gen -> auth.add(life to gen) },
+            )
+            val plugin = NativeSessionPlugin()
+            fun call(method: String, args: Map<String, Any?>?) =
+                Result().also { handle(plugin, owner, method, args, it) }
+            fun settle(res: Result): Result {
+                if (res.errors == 0 && res.successes == 0) queue.poll(5, TimeUnit.SECONDS)!!.invoke()
+                return res
+            }
+            try {
+                val host = server.url("/").toString()
+                val life = (call("attach", null).value as Map<*, *>)["lifetime"] as Int
+                val base = mapOf("lifetime" to life, "binding" to 1, "host" to host, "cookie" to "dsh-auth-test=expired")
+                val openedA = call("open", base + ("session" to "a"))
+                assertEquals(1, openedA.successes)
+                val openValue = openedA.value as Map<*, *>
+                val generation = openValue["generation"] as Int
+                val regA = openValue["registration"] as Int
+
+                // Release the 401 only after session "a" is registered and open returned.
+                allow401.countDown()
+                queue.poll(5, TimeUnit.SECONDS)!!.invoke()
+                assertEquals(life to generation, auth.poll(5, TimeUnit.SECONDS))
+                assertEquals(1, owner.stats(life)["authPauses"])
+
+                val openedB = call("open", base + ("session" to "b"))
+                assertEquals(0, openedB.successes)
+                assertEquals(1, openedB.errors)
+                assertEquals(0, openedB.notImplemented)
+                assertEquals("auth_required", openedB.code)
+                assertTrue(openedB.details is Int)
+                assertEquals(generation, openedB.details)
+                assertEquals(listOf("a"), owner.stats(life)["sessions"])
+
+                val validSync = settle(call("sync", mapOf(
+                    "lifetime" to life, "session" to "a", "registration" to regA, "sinceSeq" to -1, "baseline" to true,
+                )))
+                assertEquals(0, validSync.successes)
+                assertEquals(1, validSync.errors)
+                assertEquals(0, validSync.notImplemented)
+                assertEquals("auth_required", validSync.code)
+                assertTrue(validSync.details is Int)
+                assertEquals(generation, validSync.details)
+
+                val staleSync = settle(call("sync", mapOf(
+                    "lifetime" to life, "session" to "a", "registration" to regA + 1, "sinceSeq" to -1, "baseline" to true,
+                )))
+                assertEquals(0, staleSync.successes)
+                assertEquals(1, staleSync.errors)
+                assertEquals(0, staleSync.notImplemented)
+                assertEquals("no_session", staleSync.code)
+                assertNull(staleSync.details)
+            } finally {
+                allow401.countDown()
+                owner.close()
+            }
         }
     }
 }
