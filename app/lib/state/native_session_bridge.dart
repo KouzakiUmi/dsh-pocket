@@ -419,14 +419,12 @@ class NativeSessionOpened {
 }
 
 /// Allocates the `binding` passed to [NativeSessionBridge.open]: one
-/// increasing id per (host reference, client object) pair. The native owner
-/// serves one host at a time, so only the latest pair is remembered; any
-/// change, including a new client for the same host, yields a fresh id.
+/// increasing id per host, client and login. The native owner serves one
+/// host at a time. Replacing the client or its credential retires the old ID.
 class NativeSessionBindings {
   var _id = 0;
   Object? _host;
   Object? _client;
-
   String? _cookie;
 
   int of(Object host, Object client, {String? cookie}) {
@@ -686,6 +684,28 @@ final class NativeSessionUserRow extends NativeSessionRow {
   final bool textTruncated;
 }
 
+typedef NativeTokenUsage = ({
+  int inputTokens,
+  int outputTokens,
+  int? totalTokens,
+  int? cacheReadTokens,
+  int? cacheWriteTokens,
+  int? reasoningTokens,
+});
+
+NativeTokenUsage? _usage(Object? value) {
+  if (value == null) return null;
+  if (value is! Map) throw const FormatException('Invalid native session usage');
+  return (
+    inputTokens: _field<int>(value, 'inputTokens'),
+    outputTokens: _field<int>(value, 'outputTokens'),
+    totalTokens: _optionalInt(value, 'totalTokens'),
+    cacheReadTokens: _optionalInt(value, 'cacheReadTokens'),
+    cacheWriteTokens: _optionalInt(value, 'cacheWriteTokens'),
+    reasoningTokens: _optionalInt(value, 'reasoningTokens'),
+  );
+}
+
 final class NativeSessionAssistantRow extends NativeSessionRow {
   const NativeSessionAssistantRow({
     required super.key,
@@ -697,6 +717,9 @@ final class NativeSessionAssistantRow extends NativeSessionRow {
     required this.interrupted,
     required this.isFinalAnswer,
     required this.model,
+    this.time,
+    this.screenLine = false,
+    this.usage,
     this.textTruncated = false,
     this.reasoningTruncated = false,
   });
@@ -709,6 +732,9 @@ final class NativeSessionAssistantRow extends NativeSessionRow {
   final bool interrupted;
   final bool isFinalAnswer;
   final String? model;
+  final DateTime? time;
+  final bool screenLine;
+  final NativeTokenUsage? usage;
   final bool textTruncated;
   final bool reasoningTruncated;
 }
@@ -806,6 +832,12 @@ NativeSessionRow _rowFromMap(Object? value) {
       interrupted: _field<bool>(map, 'interrupted'),
       isFinalAnswer: _field<bool>(map, 'isFinalAnswer'),
       model: _optionalString(map, 'model'),
+      time: switch (_optionalInt(map, 'time')) {
+        null => null,
+        final ms => DateTime.fromMillisecondsSinceEpoch(ms),
+      },
+      screenLine: _optionalBool(map, 'screenLine'),
+      usage: _usage(map['usage']),
       textTruncated: _optionalBool(map, 'textTruncated'),
       reasoningTruncated: _optionalBool(map, 'reasoningTruncated'),
     ),

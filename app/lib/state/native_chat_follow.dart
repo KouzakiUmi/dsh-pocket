@@ -607,6 +607,19 @@ class NativeChatFollow {
             interrupted: row.interrupted,
             isFinalAnswer: row.isFinalAnswer,
             model: row.model,
+            time: row.time,
+            screenLine: row.screenLine,
+            usage: switch (row.usage) {
+              null => null,
+              final u => TokenUsage(
+                inputTokens: u.inputTokens,
+                outputTokens: u.outputTokens,
+                totalTokens: u.totalTokens,
+                cacheReadTokens: u.cacheReadTokens,
+                cacheWriteTokens: u.cacheWriteTokens,
+                reasoningTokens: u.reasoningTokens,
+              ),
+            },
           );
         case NativeSessionToolRow():
           if (row.argumentsTruncated || row.resultTruncated || row.callId.isEmpty || row.key != 't${row.callId}') {

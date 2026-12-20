@@ -239,6 +239,16 @@ void main() {
             'interrupted': false,
             'isFinalAnswer': true,
             'model': 'model-a',
+            'time': 4567,
+            'screenLine': true,
+            'usage': {
+              'inputTokens': 12,
+              'outputTokens': 20,
+              'totalTokens': 32,
+              'cacheReadTokens': 5,
+              'cacheWriteTokens': 2,
+              'reasoningTokens': 3,
+            },
             'reasoningTruncated': true,
           },
           {
@@ -285,6 +295,16 @@ void main() {
     expect(assistant.interrupted, isFalse);
     expect(assistant.isFinalAnswer, isTrue);
     expect(assistant.model, 'model-a');
+    expect(assistant.time, DateTime.fromMillisecondsSinceEpoch(4567));
+    expect(assistant.screenLine, isTrue);
+    expect(assistant.usage, (
+      inputTokens: 12,
+      outputTokens: 20,
+      totalTokens: 32,
+      cacheReadTokens: 5,
+      cacheWriteTokens: 2,
+      reasoningTokens: 3,
+    ));
     expect(assistant.reasoningTruncated, isTrue);
     final tool = rows.items[2] as NativeSessionToolRow;
     expect(tool.key, 'tool-call:3:call');
@@ -902,7 +922,7 @@ void main() {
         'cursor': 0,
         'events': <Object?>[],
         'draft': {'durableCursor': 0, 'items': <Object?>[], 'truncated': false},
-        if (pulse != null) 'pulse': pulse,
+        'pulse': ?pulse,
       };
       return (await bridge.sync('a', 1, sinceSeq: 0)).pulse;
     }

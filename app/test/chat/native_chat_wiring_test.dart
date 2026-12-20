@@ -1165,6 +1165,8 @@ void main() {
         await scenario(
           (h) async {
             final active = h.container.read(activeConnectionProvider);
+            // Simulate the retained value Riverpod provides during a link rebuild.
+            // ignore: invalid_use_of_internal_member
             final loading = const AsyncLoading<HostConnection?>().copyWithPrevious(active);
             h.container.updateOverrides([...h.overrides, activeConnectionProvider.overrideWithValue(loading)]);
             await waitSync(() => !nativeChannel.hasActiveRegistration, 'retire previous link');
@@ -2087,7 +2089,13 @@ void main() {
         expect((draft.key, draft.text, draft.streaming), ('m1.1', 'streaming answer', true));
         final before = h.state.items as LiveChatItems;
 
-        nativeChannel.syncResult = _draftOnlySync([_draftAssistant(text: 'updated draft')]);
+        nativeChannel.syncResult = _draftOnlySync([
+          {
+            ..._draftAssistant(text: 'updated draft'),
+            'time': 4567,
+            'usage': {'inputTokens': 12, 'outputTokens': 20},
+          },
+        ]);
         await nativeChannel.publish(cursor: 0);
         await waitSync(
           () =>
@@ -2097,6 +2105,9 @@ void main() {
         );
         await h.settle();
         expect((h.state.items as LiveChatItems).sharesDurablePrefix(before), isTrue);
+        final updated = h.state.items.whereType<AssistantChatItem>().single;
+        expect(updated.time?.millisecondsSinceEpoch, 4567);
+        expect(updated.usage?.outputTokens, 20);
 
         nativeChannel.syncResult = _incrementalSync(
           events: [_assistantMessage(), _turnEnd()],
