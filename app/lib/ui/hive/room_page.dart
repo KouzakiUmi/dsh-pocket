@@ -126,7 +126,10 @@ class _RoomPageState extends ConsumerState<RoomPage> with WidgetsBindingObserver
     final question = room.question, to = view.seats[_to], stuck = model.stuck(room, now);
 
     final wide = MediaQuery.sizeOf(context).width >= HivePage.wideMin;
-    // What waits under the talk: work going on, what is held up, the line to write on.
+    // Scaffold removes the keyboard inset from its body after resizing it.
+    final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final maxDetailHeight = MediaQuery.sizeOf(context).height * (keyboardVisible ? 0.2 : 0.44);
+    // The conversation, room controls, pending requests and composer.
     final foot = <Widget>[
       Expanded(
         child: LayoutBuilder(
@@ -136,6 +139,7 @@ class _RoomPageState extends ConsumerState<RoomPage> with WidgetsBindingObserver
               RoomDock(
                 key: ValueKey(room.id),
                 availableHeight: constraints.maxHeight,
+                maxDetailHeight: maxDetailHeight,
                 room: room,
                 model: model,
                 now: now,
@@ -181,7 +185,7 @@ class _RoomPageState extends ConsumerState<RoomPage> with WidgetsBindingObserver
             12,
             6,
             12,
-            10 + (MediaQuery.viewInsetsOf(context).bottom > 0 ? 0 : MediaQuery.paddingOf(context).bottom),
+            10 + (keyboardVisible ? 0 : MediaQuery.paddingOf(context).bottom),
           ),
           child: GlassSurface(
             tier: GlassTier.chrome,

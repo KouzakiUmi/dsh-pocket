@@ -449,7 +449,7 @@ void main() {
     Finder line(String text) => find.descendant(of: dock, matching: find.text(text)).hitTestable();
     final tasks = line('0/71'), live = line('+6'), title = line('正在进行');
     final scroll = find.descendant(of: dock, matching: find.byType(SingleChildScrollView));
-    for (final bottom in [0.0, 960.0]) {
+    for (final bottom in [0.0, 640.0]) {
       tester.view.viewInsets = FakeViewPadding(bottom: bottom);
       await run(tester, 500);
       await tester.tap(tasks);
@@ -459,6 +459,8 @@ void main() {
       await tester.tap(live);
       await run(tester, 600);
       expect(scroll, findsOneWidget);
+      final screen = tester.view.physicalSize.height / tester.view.devicePixelRatio;
+      expect(tester.getSize(scroll).height, lessThanOrEqualTo(screen * (bottom > 0 ? 0.2 : 0.44)));
       await tester.drag(scroll, const Offset(0, -250));
       await run(tester, 600);
       expect(tasks, findsOneWidget);

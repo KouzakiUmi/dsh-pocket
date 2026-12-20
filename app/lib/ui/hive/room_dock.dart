@@ -42,6 +42,7 @@ class RoomDock extends ConsumerStatefulWidget {
     required this.stuck,
     required this.opens,
     required this.availableHeight,
+    required this.maxDetailHeight,
     required this.onOpen,
   });
 
@@ -55,6 +56,7 @@ class RoomDock extends ConsumerStatefulWidget {
   /// The tasks open here; a wide page has them beside the talk.
   final bool opens;
   final double availableHeight;
+  final double maxDetailHeight;
 
   /// Into a member's own conversation.
   final ValueChanged<HiveCell> onOpen;
@@ -85,11 +87,7 @@ class _RoomDockState extends ConsumerState<RoomDock> {
     // A departing slot still occupies space during its exit animation.
     // Reserve both rows, outer padding, detail padding and divider throughout.
     const reserved = 2 * (DockMetrics.height + DockMetrics.gap) + 2 + 8 + 1;
-    final screen = MediaQuery.sizeOf(context).height;
-    final most = (widget.availableHeight - reserved).clamp(
-      0.0,
-      screen * (MediaQuery.viewInsetsOf(context).bottom > 0 ? 0.2 : 0.44),
-    );
+    final most = (widget.availableHeight - reserved).clamp(0.0, widget.maxDetailHeight);
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 2, 12, 0),
       child: BackdropGroup(
