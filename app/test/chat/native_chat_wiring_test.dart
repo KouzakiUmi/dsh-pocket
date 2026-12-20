@@ -219,6 +219,8 @@ class _MetadataHttpCarrier extends DshHttpCarrier {
 
 class _WrappedCarrier extends DshCarrier {
   _WrappedCarrier(this.inner);
+  @override
+  DshTracer? get tracer => inner.tracer;
 
   final DshHttpCarrier inner;
 
