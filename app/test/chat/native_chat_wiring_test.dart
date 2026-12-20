@@ -959,8 +959,12 @@ void main() {
         final gate = nativeChannel.closeGate = Completer<void>();
         Future<bool>? pendingResync;
         try {
-          await nativeChannel.stop(reason: 'REFUSED');
+          // A rejected draft triggers Dart recovery while the old registration
+          // is still live. A stopped event would already retire it on Android.
+          nativeChannel.syncResult = _draftOnlySync([_draftAssistant(), _draftAssistant()]);
+          await nativeChannel.publish(cursor: 0);
           await waitSync(() => nativeChannel.closeCalls.isNotEmpty, 'fallback native close');
+          expect(nativeChannel.hasActiveRegistration, isTrue);
           await h.settle();
           expect(h.primaryFollows, isEmpty);
 

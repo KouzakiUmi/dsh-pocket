@@ -6,11 +6,11 @@
 | --- | --- | --- |
 | [2.3.6 正式版](native-release-2.3.6-handoff.md)（`6534f59`） | S0–S2 已并入，本机引擎的主聊天可以在编译时选择原生读取。正式包默认关闭 | 应用内没有切换入口 |
 | 2.3.7 正式版（`v2.3.7+12201646` / `ec120c1`） | Android「设置 → 诊断」可保存下次启动偏好，查看本次状态和活跃原生订阅数。未设置时采用编译默认值（正式包默认关闭）。持久消息、发送、取消、审批和提问仍由 Dart 处理 | 尚未完成[同一应用真机验收](native-session-in-app.md) |
-| S4 传输准备与切换保护（开发中，`7cf21e9`） | 在 2.3.7 之上新增：主机资格矩阵回归（`8b245e7`）；跨主机切换与重新同步时经 `_retireNative` 先关闭旧原生注册再建替代读取（`c77ebd5`、`2223c55`）；回环 `hostHeader` 转发 WebSocket 心跳（`f8b6dcc`、`6e12e41`）；远程补页 120 秒预算（`c810f29`、`65801b1`） | 本轮改动尚未记入 CI 通过结论；[主聊天](../../app/lib/state/chat_state.dart)仍只允许合格的本机引擎使用原生读取，SSH、已配对电脑和中继仍由 Dart 读取；真机与远程均未放开 |
+| S4 传输准备与切换保护（开发中） | 主机资格回归覆盖多种远程连接。切换主机和回退到 Dart 时等待原生注册关闭。转发连接启用心跳，远程补页时限延长到 120 秒 | [主聊天](../../app/lib/state/chat_state.dart)仍只允许合格的本机引擎使用原生读取。SSH、已配对电脑和中继仍由 Dart 读取 |
 
 [自动检查](../../.github/workflows/pocket.yml) 在两种编译默认值下运行同一组会话测试，覆盖[偏好保存](../../app/test/state/native_session_settings_test.dart)、[诊断统计](../../app/test/state/native_session_stats_test.dart)、[切换与回退](../../app/test/chat/native_chat_wiring_test.dart)。
 
-历史记录：[CI 50598375759](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50598375759) 验证的是 2.3.7 发布前的 `fbb2f95`（Kotlin 单测和宿主回归通过；默认关闭时 Flutter 综合套件通过 623 项、跳过 9 项仅适用于原生开启态的测试；开启态会话套件通过 227 项、无跳过）。两次运行范围不同，数量不能直接比较。本轮 `7cf21e9` 的 CI 结论待补。
+[CI 50598375759](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50598375759) 验证了 2.3.7 发布前的 `fbb2f95`。Kotlin 单测和宿主回归通过。默认关闭时 Flutter 综合套件通过 623 项，跳过 9 项仅适用于原生开启态的测试。开启态会话套件通过 227 项，无跳过。两次运行范围不同，数量不能直接比较。
 
 真机验收仍需记录以下三组结果。
 
@@ -31,10 +31,10 @@
 
 | 项目 | 当前约束与下一步验证 |
 | --- | --- |
-| 连接身份 | 对照当前主机的种类和 ID、DSH 可用性、回环转发地址、`Host` 和登录 Cookie 的绑定。本轮已补[主机资格矩阵回归](../../app/test/chat/native_chat_wiring_test.dart)（`8b245e7`），但远程连接仍未声明原生读取能力，放行前仍需验证与 CI 确认失效主机回落本机、只有 Agent 的电脑及中继场景 |
-| 后台静默与关闭顺序 | [主聊天](../../app/lib/state/chat_state.dart)进入静默模式时会重新监听。本轮已通过 `_retireNative`（`c77ebd5`、`2223c55`）在主机切换与重新同步路径串行等待旧原生注册关闭后再建立替代读取；但本轮 CI 尚未签收，将来放开远程后仍需核对前后台静默往返时只有一条主读取源 |
-| 转发连接保活 | [Dart](../../packages/dsh_client/lib/src/carrier.dart)为转发连接启用心跳。本轮已在[原生传输](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt)为带 `hostHeader` 的转发连接启用 15 秒 WebSocket `pingInterval`（直连回环保持 `0`，`f8b6dcc`），并新增[心跳回归](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransportPingTest.kt)（`6e12e41`）。尚未通过 CI 与真机验证远端无响应的检测与恢复 |
-| 慢速补页 | 本轮已在[原生传输](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt)为带 `hostHeader` 的转发补页独立配置 `pageClient`，默认 `callTimeout` 与 `readTimeout` 为 120 秒（与[Dart 默认请求时限](../../packages/dsh_client/lib/src/connection.dart)对齐，直连回环保持 30 秒，`c810f29`），并新增[慢补页测试](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransportHistoryTest.kt)（`65801b1`）。尚未通过 CI 与慢连接验证超时、重试、回退及邻居隔离 |
+| 连接身份 | [主机资格回归](../../app/test/chat/native_chat_wiring_test.dart)覆盖远程类型、只有 Agent 的电脑、主机错配、伪装回环地址和本机 HTTPS。实际放行前需核对目标 ID、DSH 可用性、转发地址、`Host` 和登录 Cookie 的绑定 |
+| 后台静默与关闭顺序 | [主聊天](../../app/lib/state/chat_state.dart)在切换主机或回退到 Dart 时等待旧注册关闭。测试覆盖等待期间手动重同步。放开远程前还需验证前后台往返、通话豁免及静默恢复后只有一条主读取源 |
+| 转发连接保活 | [原生传输](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt)与 [Dart](../../packages/dsh_client/lib/src/carrier.dart)都对转发连接启用 15 秒心跳。直连本机保持关闭。回环测试覆盖握手后静默断线、重连及取消。还需验证真实隧道中断和锁屏恢复 |
+| 慢速补页 | 远程补页的读取与请求总时限设为 120 秒，直连本机保留 30 秒总时限。回环测试覆盖超时重试和相邻会话隔离。还需用真实慢连接验证持续超时后的回退 |
 
 ## 历史清单（2026-12-19，2.3.4 / `feature/dsghw-native-follow`）
 

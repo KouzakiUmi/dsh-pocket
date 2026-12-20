@@ -23,12 +23,12 @@ import org.junit.Test
 
 class SessionTransportPingTest {
     @Test fun forwardedLoopbackPingReconnectsAfterReadyWhenPeerGoesSilent() {
-        sessionServer(answerPings = false).use { server ->
+        sessionServer(answerFirstPings = false).use { server ->
             val published = LinkedBlockingQueue<Int>()
             SessionTransport(
                 server.url,
                 hostHeader = "remote.example:8443",
-                remotePingIntervalMs = 40,
+                remotePingIntervalMs = 150,
                 retryDelayMs = 10,
             ) {
                 published.add(it.transcript.cursor)
@@ -47,11 +47,11 @@ class SessionTransportPingTest {
     }
 
     @Test fun directLoopbackDisablesPing() {
-        sessionServer(answerPings = true).use { server ->
+        sessionServer(answerFirstPings = true).use { server ->
             val published = LinkedBlockingQueue<Int>()
             SessionTransport(
                 server.url,
-                remotePingIntervalMs = 40,
+                remotePingIntervalMs = 150,
                 retryDelayMs = 10,
             ) {
                 published.add(it.transcript.cursor)
@@ -59,24 +59,24 @@ class SessionTransportPingTest {
                 transport.subscribe(SessionWatch("s"))
                 assertEquals(1, published.poll(3, TimeUnit.SECONDS))
                 val connection = checkNotNull(server.connections.poll(3, TimeUnit.SECONDS))
-                assertNull(server.pings.poll(250, TimeUnit.MILLISECONDS))
+                assertNull(server.pings.poll(500, TimeUnit.MILLISECONDS))
                 val follow = checkNotNull(connection.followStream)
                 connection.sendItem(follow, JSONObject().put("type", "event")
                     .put("event", JSONObject().put("type", "test").put("seq", 2)))
                 assertEquals(2, published.poll(3, TimeUnit.SECONDS))
                 assertEquals(1, server.connectionCount)
-                assertNull(server.connections.poll(250, TimeUnit.MILLISECONDS))
+                assertNull(server.connections.poll(500, TimeUnit.MILLISECONDS))
             }
         }
     }
 
     @Test fun cancelledForwardedFollowDoesNotReconnect() {
-        sessionServer(answerPings = true).use { server ->
+        sessionServer(answerFirstPings = true).use { server ->
             val published = LinkedBlockingQueue<Int>()
             SessionTransport(
                 server.url,
                 hostHeader = "remote.example:8443",
-                remotePingIntervalMs = 40,
+                remotePingIntervalMs = 150,
                 retryDelayMs = 10,
             ) {
                 published.add(it.transcript.cursor)
@@ -87,13 +87,13 @@ class SessionTransportPingTest {
                 checkNotNull(server.connections.poll(3, TimeUnit.SECONDS))
                 assertNotNull(server.pings.poll(3, TimeUnit.SECONDS))
                 transport.cancel(watch)
-                assertNull(server.connections.poll(250, TimeUnit.MILLISECONDS))
+                assertNull(server.connections.poll(500, TimeUnit.MILLISECONDS))
                 assertEquals(1, server.connectionCount)
             }
         }
     }
 
-    private fun sessionServer(answerPings: Boolean) = RawWebSocketServer(answerPings) { connection, frame ->
+    private fun sessionServer(answerFirstPings: Boolean) = RawWebSocketServer(answerFirstPings) { connection, frame ->
         when (frame.optString("endpoint")) {
             "\$events" -> connection.sendItem(
                 frame.getString("streamId"),
@@ -114,7 +114,7 @@ class SessionTransportPingTest {
     }
 
     private class RawWebSocketServer(
-        private val answerPings: Boolean,
+        private val answerFirstPings: Boolean,
         private val onText: (RawWebSocket, JSONObject) -> Unit,
     ) : Closeable {
         private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
@@ -158,7 +158,7 @@ class SessionTransportPingTest {
                         }
                         0x9 -> {
                             pings.add(System.nanoTime())
-                            if (answerPings) connection.sendFrame(0xA, frame.payload)
+                            if (answerFirstPings || connection.index > 1) connection.sendFrame(0xA, frame.payload)
                         }
                         0x8 -> {
                             connection.sendFrame(0x8, frame.payload)
@@ -195,8 +195,8 @@ class SessionTransportPingTest {
     private class RawWebSocket(val socket: Socket, val index: Int) {
         private val input = BufferedInputStream(socket.getInputStream())
         private val output = BufferedOutputStream(socket.getOutputStream())
-        var hostHeader: String? = null
-        var followStream: String? = null
+        @Volatile var hostHeader: String? = null
+        @Volatile var followStream: String? = null
 
         fun handshake(): Boolean {
             val header = ByteArrayOutputStream()

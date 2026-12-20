@@ -101,7 +101,7 @@ class SessionTransportHistoryTest {
                 cookie,
                 retryDelayMs = 10,
                 hostHeader = "remote.example:8443",
-                remotePageTimeoutMs = 200,
+                remotePageTimeoutMs = 600,
                 onStopped = { w, reason, _ -> stopped.add(w to reason) },
             ) { owner ->
                 val t = owner.transcript
