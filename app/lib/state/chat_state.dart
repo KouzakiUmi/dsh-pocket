@@ -937,6 +937,11 @@ class ChatController extends Notifier<ChatState> {
   }
 
   Iterable<SessionLogEvent> get events => _transcript.events;
+
+  /// A delegated prompt with a matching id cannot own this device's stop
+  /// action or a companion reply.
+  UserMessageEvent? localPromptEcho(String requestId) => _transcript.promptEcho(requestId, excludePrincipal: true);
+
   SessionHeader? get header => _transcript.header;
 
   /// The last snapshot's projections (permission preset, plan mode: see
@@ -2022,7 +2027,14 @@ class ChatController extends Notifier<ChatState> {
         if (event.isHumanPrompt) ?event.requestId,
     };
     if (echoed.isEmpty) return;
-    final rest = _pending.where((p) => !echoed.contains(p.requestId)).toList();
+    _removeEchoes(echoed.contains);
+  }
+
+  // Retries and queue moves may encounter an echo from any loaded page.
+  bool _hasEcho(String requestId) => _transcript.promptEcho(requestId) != null;
+
+  void _removeEchoes(bool Function(String) matches) {
+    final rest = _pending.where((p) => !matches(p.requestId)).toList();
     if (rest.length != _pending.length) _pending = List.unmodifiable(rest);
   }
 
@@ -2084,7 +2096,7 @@ class ChatController extends Notifier<ChatState> {
     ]);
     _delivering.add(requestId);
     // A retried request can already be in the log; the Host will not echo it twice.
-    if (retrying) _dropEchoed(_transcript.events);
+    if (retrying) _removeEchoes(_hasEcho);
     state = state.copyWith(
       pending: _placePending(),
       // A lost stream keeps saying so.
@@ -2243,9 +2255,7 @@ class ChatController extends Notifier<ChatState> {
 
   void _keepFailedRow(PendingPrompt row) {
     final id = row.requestId;
-    if (_pending.any((p) => p.requestId == id) ||
-        _inboxIds().contains(id) ||
-        _transcript.items.whereType<UserChatItem>().any((item) => item.requestId == id)) {
+    if (_pending.any((p) => p.requestId == id) || _inboxIds().contains(id) || _hasEcho(id)) {
       return;
     }
     _pending = List.unmodifiable([..._pending, row]);
@@ -2266,7 +2276,7 @@ class ChatController extends Notifier<ChatState> {
           !current.failed ||
           current.failureSeq != prompt.failureSeq ||
           _inboxIds().contains(prompt.requestId) ||
-          _transcript.items.whereType<UserChatItem>().any((item) => item.requestId == prompt.requestId)) {
+          _hasEcho(prompt.requestId)) {
         return false;
       }
       final edited = text.trim();
@@ -2684,10 +2694,7 @@ class ChatController extends Notifier<ChatState> {
         return;
       }
       if (!state.controlReady) return;
-      final echo = events
-          .whereType<UserMessageEvent>()
-          .where((e) => e.isHumanPrompt && !e.message.source.raw.containsKey('principal') && e.requestId == requestId)
-          .firstOrNull;
+      final echo = localPromptEcho(requestId);
       if (echo != null) {
         final turn = state.turns.reversed
             .where((t) => t.startSeq <= echo.seq && (t.endSeq == null || echo.seq <= t.endSeq!))
@@ -2791,8 +2798,7 @@ class ChatController extends Notifier<ChatState> {
             _pending = List.unmodifiable([
               for (final p in _pending) identical(p, existing) ? p.failedAt(_transcript.cursor) : p,
             ]);
-          } else if (!_inboxIds().contains(prompt.requestId) &&
-              !_transcript.items.whereType<UserChatItem>().any((item) => item.requestId == prompt.requestId)) {
+          } else if (!_inboxIds().contains(prompt.requestId) && !_hasEcho(prompt.requestId)) {
             // A fresh follow can have already removed the local optimistic copy.
             _pending = List.unmodifiable([..._pending, prompt.failedAt(_transcript.cursor)]);
           }
@@ -2829,7 +2835,7 @@ class ChatController extends Notifier<ChatState> {
         ),
       ]);
       // The selected queue card can outlive its echo arriving from the Host.
-      _dropEchoed(_transcript.events);
+      _removeEchoes(_hasEcho);
     }
     _moving[prompt.requestId] = operation;
     state = state.copyWith(pending: _placePending());

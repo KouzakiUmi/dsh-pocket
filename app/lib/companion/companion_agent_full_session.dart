@@ -393,9 +393,7 @@ class _CompanionFullSession {
         }
         return;
       }
-      final inputSeq = echoSeq ?? controller.events.whereType<UserMessageEvent>().where(
-        (event) => event.isHumanPrompt && !event.message.source.raw.containsKey('principal') && event.requestId == req,
-      ).firstOrNull?.seq;
+      final inputSeq = echoSeq ?? controller.localPromptEcho(req)?.seq;
       if (inputSeq == null) return;
       if (!waitingForControl && echoSeq == null) {
         echoSeq = inputSeq;
@@ -429,11 +427,13 @@ class _CompanionFullSession {
           // pending controls do not belong to this room input.
           ourInputIsLatest = false;
           parts.clear();
-        } else if (item is AssistantChatItem &&
-            item.rowKey?.startsWith('m${trace.turn}.') == true &&
-            !previousSteps!.contains(item.rowKey) &&
-            item.text.isNotEmpty) {
-          parts.add(item.text);
+        } else if (item is AssistantChatItem && item.text.isNotEmpty) {
+          // Only the first reply owns the shared row key. Older draft
+          // bridges may still supply that key without explicit coordinates.
+          final key = item.turn != null && item.step != null ? 'm${item.turn}.${item.step}' : item.rowKey;
+          if (key != null && key.startsWith('m${trace.turn}.') && !previousSteps!.contains(key)) {
+            parts.add(item.text);
+          }
         }
       }
       final text = parts.reversed.join('\n');

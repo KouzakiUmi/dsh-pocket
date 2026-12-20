@@ -492,6 +492,8 @@ class ChatTranscript {
     }
   }
 
+  /// Earliest loaded human echo in log order. Local controls and companion
+  /// replies exclude even an explicit null principal on a delegated source.
   UserMessageEvent? promptEcho(String requestId, {bool excludePrincipal = false}) =>
       (_promptEchoIndex ??= _PromptEchoIndex(_log.values)).find(requestId, excludePrincipal: excludePrincipal);
 
@@ -561,23 +563,21 @@ class _PromptEchoIndex {
     }
   }
 
-  final Map<String, List<UserMessageEvent>> _all = {};
-  final Map<String, List<UserMessageEvent>> _nonPrincipal = {};
+  final Map<String, UserMessageEvent> _all = {};
+  final Map<String, UserMessageEvent> _nonPrincipal = {};
 
   void add(SessionLogEvent event) {
     if (event is! UserMessageEvent || !event.isHumanPrompt) return;
     final requestId = event.requestId;
     if (requestId == null) return;
-    (_all[requestId] ??= []).add(event);
+    _all[requestId] ??= event;
     if (!event.message.source.raw.containsKey('principal')) {
-      (_nonPrincipal[requestId] ??= []).add(event);
+      _nonPrincipal[requestId] ??= event;
     }
   }
 
-  UserMessageEvent? find(String requestId, {required bool excludePrincipal}) {
-    final candidates = excludePrincipal ? _nonPrincipal[requestId] : _all[requestId];
-    return candidates?.firstOrNull;
-  }
+  UserMessageEvent? find(String requestId, {required bool excludePrincipal}) =>
+      (excludePrincipal ? _nonPrincipal : _all)[requestId];
 }
 
 /// Read-only view of a [ChatTranscript]'s durable log, ordered by `seq`.

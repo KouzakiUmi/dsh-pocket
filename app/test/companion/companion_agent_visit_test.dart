@@ -11380,6 +11380,51 @@ void main() {
     }, _Loopback()));
   }
 
+  test('full room keeps both replies on one step and skips the previous input’s late commit',
+      () => HttpOverrides.runWithHttpOverrides(() async {
+    const room = 'first-screen-session';
+    final fixture = await _FirstScreenVisit.open();
+    fixture.bindings.binding = const CompanionBinding(room);
+    final gate = Completer<void>();
+    final peer = fixture.peer
+      ..holdBeforeResponse = gate.future
+      ..dropNext = true;
+    final submitted = fixture.visit.attachment.submit('接着说。');
+    try {
+      await peer.firstPrompt.future.timeout(const Duration(seconds: 5));
+      final req = peer.prompts.single.requestId;
+      void prompt(String id) => peer.journal(room, 'user/message', {
+        'id': id, 'role': 'user', 'source': {'kind': 'user', 'rpcId': id},
+        'content': [{'type': 'text', 'text': '接着说。'}],
+      });
+      void reply(int step, String text) => peer.journal(room, 'assistant/message', {
+        'turn': 1, 'step': step,
+        'message': {'id': text, 'role': 'assistant', 'source': {'kind': 'model'},
+          'content': [{'type': 'text', 'text': text}]},
+      });
+      peer.journal(room, 'turn/start', {'turn': 1});
+      prompt('earlier');
+      peer.journal(room, 'step/start', {'turn': 1, 'step': 1});
+      prompt(req);
+      reply(1, '上一条的迟到回复。');
+      peer.journal(room, 'step/end', {'turn': 1, 'step': 1});
+      peer.journal(room, 'step/start', {'turn': 1, 'step': 2});
+      reply(2, '第一句。');
+      reply(2, '第二句。');
+      peer.journal(room, 'step/end', {'turn': 1, 'step': 2});
+      peer.journal(room, 'turn/end', {'turn': 1, 'reason': {'kind': 'completed'}});
+      await _until(() => fixture.visit.memory.store.messages().any((row) => row['role'] == 'assistant'));
+      gate.complete();
+      await submitted;
+      final replies = fixture.visit.memory.store.messages().where((row) => row['role'] == 'assistant');
+      expect(replies.single['text'], '第一句。\n第二句。');
+      expect(peer.prompts, hasLength(1));
+    } finally {
+      if (!gate.isCompleted) gate.complete();
+      await submitted;
+    }
+  }, _Loopback()));
+
   for (final terminal in ['interrupted', 'interrupted-after-tool', 'user-abort', 'completed']) {
     for (final partial in [false, true]) {
       test('full room reconciles $terminal with prior words: $partial',
