@@ -32,7 +32,12 @@ import android.widget.Toast
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-data class NativeChatRow(val mine: Boolean, val author: String, val text: String) {
+data class NativeChatRow(
+    val mine: Boolean,
+    val author: String,
+    val text: String,
+    val anchorId: Int? = null,
+) {
     companion object {
         fun parse(value: Any?): NativeChatRow? {
             val data = value as? Map<*, *> ?: return null
@@ -40,7 +45,12 @@ data class NativeChatRow(val mine: Boolean, val author: String, val text: String
             val author = data["author"] as? String ?: return null
             val text = data["text"] as? String ?: return null
             if (author.length !in 1..96 || text.length !in 1..16000) return null
-            return NativeChatRow(mine, author, text)
+            val anchorId = if (data.containsKey("anchorId")) {
+                val id = data["anchorId"] as? Int ?: return null
+                if (id <= 0) return null
+                id
+            } else null
+            return NativeChatRow(mine, author, text, anchorId)
         }
     }
 }
@@ -214,6 +224,12 @@ internal class NativeChatReaderState(
         ): Int {
             if (oldFirst !in oldShown.indices || newShown.isEmpty()) return -1
             val anchor = oldShown[oldFirst]
+            val anchorId = anchor.anchorId
+            if (anchorId != null) {
+                // Stable message identity outranks position and content. A missing
+                // anchor must not attach the viewport to a look-alike message.
+                return newShown.indexOfFirst { it.anchorId == anchorId }
+            }
             // Splices preserve object identity even for repeated equal messages.
             if (newShown.getOrNull(oldFirst) === anchor) return oldFirst
             val retained = newShown.indexOfFirst { it === anchor }
