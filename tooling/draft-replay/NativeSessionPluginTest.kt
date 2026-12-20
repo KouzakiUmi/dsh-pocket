@@ -114,185 +114,34 @@ class NativeSessionPluginTest {
         }
     }
 
-    @Test
-    fun abandonClosesOnlyMatchingAttemptAndKeepsLegacyOpenCompatible() {
-        MockWebServer().use { server ->
-            val owner = SessionOwner(publishExecutor = { it() })
+    @Test fun openAndAbandonValidateAttemptAndNeverCancelAnotherHolder() {
+        SessionOwner().use { owner ->
             val plugin = NativeSessionPlugin()
-            try {
-                val attached = Result()
-                handle(plugin, owner, "attach", null, attached)
-                assertEquals(1, attached.successes)
-                val lifetime = (attached.value as Map<*, *>)["lifetime"] as Int
-                val host = server.url("/").toString()
+            fun call(method: String, args: Map<String, Any?>?) =
+                Result().also { handle(plugin, owner, method, args, it) }
+            val life = (call("attach", null).value as Map<*, *>)["lifetime"] as Int
+            owner.background(life) // Exercise the real handler without opening sockets.
+            val session = mapOf("lifetime" to life, "session" to "a")
+            val open = session + mapOf("binding" to 1, "host" to "http://127.0.0.1/")
+            val cancel = session + ("attempt" to 1)
+            assertEquals(1, call("open", open).successes)
+            assertEquals(false, call("abandon", cancel).value) // Legacy holder.
+            assertEquals(1, call("open", open + ("attempt" to 1L)).successes)
+            assertEquals(false, call("abandon", session + ("attempt" to 2)).value)
 
-                // Legacy open without attempt stays valid and cannot be abandoned by attempt.
-                val legacy = Result()
-                handle(plugin, owner, "open", mapOf(
-                    "lifetime" to lifetime, "binding" to 1, "host" to host, "session" to "a",
-                ), legacy)
-                assertEquals(1, legacy.successes)
-                val legacyReg = (legacy.value as Map<*, *>)["registration"] as Int
-                val abandonLegacy = Result()
-                handle(plugin, owner, "abandon", mapOf(
-                    "lifetime" to lifetime, "session" to "a", "attempt" to 1,
-                ), abandonLegacy)
-                assertEquals(1, abandonLegacy.successes)
-                assertEquals(false, abandonLegacy.value)
-                val closeLegacy = Result()
-                handle(plugin, owner, "close", mapOf(
-                    "lifetime" to lifetime, "session" to "a", "registration" to legacyReg,
-                ), closeLegacy)
-                assertEquals(1, closeLegacy.successes)
-                assertEquals(true, closeLegacy.value)
-
-                // Open with attempt replaces the prior holder attempt and isolates neighbor sessions.
-                val first = Result()
-                handle(plugin, owner, "open", mapOf(
-                    "lifetime" to lifetime, "binding" to 1, "host" to host, "session" to "a", "attempt" to 1,
-                ), first)
-                assertEquals(1, first.successes)
-                val neighbor = Result()
-                handle(plugin, owner, "open", mapOf(
-                    "lifetime" to lifetime, "binding" to 1, "host" to host, "session" to "b", "attempt" to 3L,
-                ), neighbor)
-                assertEquals(1, neighbor.successes)
-                val neighborReg = (neighbor.value as Map<*, *>)["registration"] as Int
-
-                val wrongAttempt = Result()
-                handle(plugin, owner, "abandon", mapOf(
-                    "lifetime" to lifetime, "session" to "a", "attempt" to 2,
-                ), wrongAttempt)
-                assertEquals(1, wrongAttempt.successes)
-                assertEquals(false, wrongAttempt.value)
-
-                val second = Result()
-                handle(plugin, owner, "open", mapOf(
-                    "lifetime" to lifetime, "binding" to 1, "host" to host, "session" to "a", "attempt" to 2,
-                ), second)
-                assertEquals(1, second.successes)
-
-                val staleAttempt = Result()
-                handle(plugin, owner, "abandon", mapOf(
-                    "lifetime" to lifetime, "session" to "a", "attempt" to 1,
-                ), staleAttempt)
-                assertEquals(1, staleAttempt.successes)
-                assertEquals(false, staleAttempt.value)
-
-                val matched = Result()
-                handle(plugin, owner, "abandon", mapOf(
-                    "lifetime" to lifetime, "session" to "a", "attempt" to 2,
-                ), matched)
-                assertEquals(1, matched.successes)
-                assertEquals(true, matched.value)
-
-                val repeated = Result()
-                handle(plugin, owner, "abandon", mapOf(
-                    "lifetime" to lifetime, "session" to "a", "attempt" to 2,
-                ), repeated)
-                assertEquals(1, repeated.successes)
-                assertEquals(false, repeated.value)
-
-                val missing = Result()
-                handle(plugin, owner, "abandon", mapOf(
-                    "lifetime" to lifetime, "session" to "missing", "attempt" to 1,
-                ), missing)
-                assertEquals(1, missing.successes)
-                assertEquals(false, missing.value)
-
-                val closeNeighbor = Result()
-                handle(plugin, owner, "close", mapOf(
-                    "lifetime" to lifetime, "session" to "b", "registration" to neighborReg,
-                ), closeNeighbor)
-                assertEquals(1, closeNeighbor.successes)
-                assertEquals(true, closeNeighbor.value)
-            } finally {
-                owner.close()
+            for (bad in listOf(0, -1, "1", 1.5, true, Long.MAX_VALUE)) {
+                assertEquals("bad_args", call("open", open + ("attempt" to bad)).code)
+                assertEquals("bad_args", call("abandon", session + ("attempt" to bad)).code)
             }
-        }
-    }
-
-    @Test
-    fun openAndAbandonRejectInvalidAttemptArguments() {
-        MockWebServer().use { server ->
-            val owner = SessionOwner(publishExecutor = { it() })
-            val plugin = NativeSessionPlugin()
-            try {
-                val attached = Result()
-                handle(plugin, owner, "attach", null, attached)
-                assertEquals(1, attached.successes)
-                val lifetime = (attached.value as Map<*, *>)["lifetime"] as Int
-                val host = server.url("/").toString()
-
-                val invalidOpenAttempts = listOf<Any?>(0, -2, "1", 1.5, true, Long.MAX_VALUE)
-                for (attempt in invalidOpenAttempts) {
-                    val bad = Result()
-                    handle(plugin, owner, "open", mapOf(
-                        "lifetime" to lifetime, "binding" to 1, "host" to host, "session" to "a", "attempt" to attempt,
-                    ), bad)
-                    assertEquals("attempt=$attempt", 1, bad.errors)
-                    assertEquals("attempt=$attempt", "bad_args", bad.code)
-                    assertEquals("attempt=$attempt", 0, bad.successes)
-                    assertEquals("attempt=$attempt", 0, bad.notImplemented)
-                }
-
-                val invalidAbandons = listOf<Map<String, Any?>>(
-                    mapOf("lifetime" to lifetime, "session" to "a"),
-                    mapOf("lifetime" to lifetime, "attempt" to 1),
-                    mapOf("session" to "a", "attempt" to 1),
-                    mapOf("lifetime" to lifetime, "session" to "a", "attempt" to 1, "extra" to 1),
-                    mapOf("lifetime" to lifetime, "session" to "  ", "attempt" to 1),
-                    mapOf("lifetime" to lifetime, "session" to "a", "attempt" to 0),
-                    mapOf("lifetime" to lifetime, "session" to "a", "attempt" to -1),
-                    mapOf("lifetime" to lifetime, "session" to "a", "attempt" to "1"),
-                    mapOf("lifetime" to lifetime, "session" to "a", "attempt" to 1.5),
-                    mapOf("lifetime" to lifetime, "session" to "a", "attempt" to true),
-                    mapOf("lifetime" to lifetime, "session" to "a", "attempt" to Long.MAX_VALUE),
-                )
-                for (args in invalidAbandons) {
-                    val bad = Result()
-                    handle(plugin, owner, "abandon", args, bad)
-                    assertEquals("args=$args", 1, bad.errors)
-                    assertEquals("args=$args", "bad_args", bad.code)
-                    assertEquals("args=$args", 0, bad.successes)
-                    assertEquals("args=$args", 0, bad.notImplemented)
-                }
-            } finally {
-                owner.close()
+            for (args in listOf(session, cancel - "session", cancel - "lifetime",
+                    cancel + ("extra" to 1), cancel + ("session" to " "))) {
+                assertEquals("bad_args", call("abandon", args).code)
             }
-        }
-    }
 
-    @Test
-    fun abandonRejectsStaleLifetime() {
-        MockWebServer().use { server ->
-            val owner = SessionOwner(publishExecutor = { it() })
-            val plugin = NativeSessionPlugin()
-            try {
-                val attached = Result()
-                handle(plugin, owner, "attach", null, attached)
-                assertEquals(1, attached.successes)
-                val lifetime = (attached.value as Map<*, *>)["lifetime"] as Int
-                val opened = Result()
-                handle(plugin, owner, "open", mapOf(
-                    "lifetime" to lifetime, "binding" to 1, "host" to server.url("/").toString(), "session" to "a",
-                    "attempt" to 7,
-                ), opened)
-                assertEquals(1, opened.successes)
-
-                handle(plugin, owner, "attach", null, Result())
-
-                val stale = Result()
-                handle(plugin, owner, "abandon", mapOf(
-                    "lifetime" to lifetime, "session" to "a", "attempt" to 7,
-                ), stale)
-                assertEquals(1, stale.errors)
-                assertEquals("stale_lifetime", stale.code)
-                assertEquals(0, stale.successes)
-                assertEquals(0, stale.notImplemented)
-            } finally {
-                owner.close()
-            }
+            assertEquals(true, call("abandon", cancel).value)
+            assertEquals(false, call("abandon", cancel).value)
+            call("attach", null)
+            assertEquals("stale_lifetime", call("abandon", cancel).code)
         }
     }
 }

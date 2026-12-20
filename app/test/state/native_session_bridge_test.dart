@@ -18,6 +18,7 @@ class _BridgeChannel {
   Completer<void>? attachGate;
   Completer<void>? openGate;
   Completer<void>? statsGate;
+  int? statsLifetime;
   Completer<void>? rowsGate;
   Completer<void>? syncGate;
 
@@ -56,7 +57,7 @@ class _BridgeChannel {
         case 'stats':
           final gate = statsGate;
           final reply = {
-            'lifetime': lifetime,
+            'lifetime': statsLifetime ?? lifetime,
             'generation': generation,
             'foreground': true,
             'sessions': <String>[],
@@ -881,6 +882,17 @@ void main() {
     await expectLater(bridge.sync('a', 1, sinceSeq: -2), throwsArgumentError);
     expect(channel.calls.map((call) => call.method), ['attach']);
     await bridge.dispose();
+  });
+
+  test('a mismatched stats lifetime cannot advance the event generation', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    addTearDown(bridge.dispose);
+    await bridge.attach();
+    channel.statsLifetime = 8;
+    channel.generation = 9;
+    await expectLater(bridge.stats(), throwsStateError);
+    expect((await bridge.ensureAttached()).generation, 0);
   });
 
   test('stale open and stats replies cannot roll back a newer generation', () async {

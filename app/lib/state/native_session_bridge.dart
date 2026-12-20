@@ -24,6 +24,8 @@ class NativeSessionBridge {
   int? _lifetime;
   var _generation = 0;
   int _attachRevision = 0;
+  int _lastAttempt = 0;
+  final _unconfirmed = <String, int>{};
   var _disposed = false;
   Future<void>? _disposeFuture;
   Future<NativeSessionAttached>? _attachFuture;
@@ -61,6 +63,7 @@ class NativeSessionBridge {
       throw StateError('NativeSessionBridge attach was superseded');
     }
     _lifetime = lifetime;
+    _unconfirmed.clear();
     _generation = result['generation'] as int;
     return NativeSessionAttached(_lifetime!, _generation);
   }
@@ -103,6 +106,7 @@ class NativeSessionBridge {
     String? cookie,
     required String session,
     bool quiet = false,
+    int? attempt,
   }) async {
     final lifetime = _lifetime;
     final result = await _invoke('open', {
@@ -112,7 +116,8 @@ class NativeSessionBridge {
       'cookie': ?cookie,
       'session': session,
       if (quiet) 'quiet': true,
-    });
+      'attempt': ?attempt,
+    }).timeout(const Duration(seconds: 3));
     if (result is! Map || result['registration'] is! int) {
       throw const FormatException('Invalid native session registration');
     }
@@ -127,6 +132,38 @@ class NativeSessionBridge {
       throw const FormatException('Invalid native session close result');
     }
     return result;
+  }
+
+  // Native registration IDs are assigned only after open reaches Android.
+  // Send a separate attempt number so even a lost reply can be retired.
+  int nextAttempt() => ++_lastAttempt;
+
+  bool needsCleanup(String session) => _unconfirmed.containsKey(session);
+
+  Future<void> abandon(String session, int attempt) async {
+    final lifetime = _lifetime;
+    if (lifetime == null) return;
+    // MethodChannel dispatches commands FIFO. A newer open replaces the
+    // previous holder of this session, so only its latest attempt can survive.
+    if ((_unconfirmed[session] ?? 0) > attempt) return;
+    _unconfirmed[session] = attempt;
+    try {
+      final result = await _invoke('abandon', {
+        'session': session,
+        'attempt': attempt,
+      }).timeout(const Duration(seconds: 2));
+      if (result is! bool) throw const FormatException('Invalid native cancellation response');
+      // false means that this attempt no longer holds a registration.
+    } on Object {
+      if (_lifetime == lifetime) return;
+    }
+    if (_unconfirmed[session] == attempt) _unconfirmed.remove(session);
+  }
+
+  Future<bool> confirmRetired(String session) async {
+    final pending = _unconfirmed[session];
+    if (pending != null) await abandon(session, pending);
+    return !needsCleanup(session);
   }
 
   Future<void> background() => _invoke('background');
@@ -168,8 +205,11 @@ class NativeSessionBridge {
   Future<Map<String, Object?>> stats() async {
     final lifetime = _lifetime;
     final result = await _invoke('stats');
-    if (result is Map) _updateGeneration(result, lifetime);
-    return Map<String, Object?>.from(result as Map);
+    if (result is! Map || result['lifetime'] != lifetime) {
+      throw StateError('Native session stats lifetime changed');
+    }
+    _updateGeneration(result, lifetime);
+    return Map<String, Object?>.from(result);
   }
 
   /// Copies the current bounded native row projection. The response must still

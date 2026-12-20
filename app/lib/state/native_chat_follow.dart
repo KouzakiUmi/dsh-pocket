@@ -45,6 +45,7 @@ class NativeChatFollow {
   int? _lifetime;
   int? _generation;
   int? _registration;
+  int? _attempt;
   SessionFollowEpoch? _epoch;
   NativeSessionDraft? _draft;
   NativeSessionPublished? _earlyPublished;
@@ -130,7 +131,7 @@ class NativeChatFollow {
     _baselineReceived = false;
     _ready = Completer<void>();
     try {
-      if (bridge.lifetime == null) await bridge.ensureAttached();
+      if (bridge.lifetime == null) await bridge.ensureAttached().timeout(const Duration(seconds: 3));
       if (!identical(_owner, token) || epoch != _lifecycle) {
         throw StateError('Native chat follow was closed while attaching');
       }
@@ -139,7 +140,9 @@ class NativeChatFollow {
       _lifetime = lifetime;
       _subscribe(token);
 
+      final attempt = _attempt = bridge.nextAttempt();
       final opened = await bridge.open(
+        attempt: attempt,
         binding: binding,
         host: host,
         hostHeader: hostHeader,
@@ -147,7 +150,7 @@ class NativeChatFollow {
         session: sessionId,
       );
       if (!identical(_owner, token) || epoch != _lifecycle || bridge.lifetime != lifetime) {
-        await _closeRegistration(lifetime, opened.registration);
+        await _closeRegistration(lifetime, opened.registration, attempt);
         throw StateError('Native chat follow was closed while opening');
       }
 
@@ -395,7 +398,10 @@ class NativeChatFollow {
     _syncTimer = null;
     final registration = _registration;
     final lifetime = _lifetime;
-    if (registration != null && lifetime != null) await _closeRegistration(lifetime, registration);
+    if (registration != null && lifetime != null) {
+      // A stopped notification already confirms that native retired the holder.
+      await _closeRegistration(lifetime, registration, null);
+    }
     // A manual resync can have installed a new registration during close.
     if (!identical(_owner, token)) return;
     final subscriptions = _clearLocal(completeSync: true);
@@ -459,12 +465,16 @@ class NativeChatFollow {
     final registration = _registration;
     final lifetime = _lifetime;
     final wasOpen = _isOpen;
+    final attempt = _attempt;
     final subscriptions = _clearLocal(completeSync: completeSync);
     late final Future<void> tracked;
     tracked = _cancelSubscriptions(subscriptions)
         .then((_) async {
-          if (wasOpen && registration != null && lifetime != null) {
-            await _closeRegistration(lifetime, registration);
+          if (!wasOpen || lifetime == null || bridge.lifetime != lifetime) return;
+          if (registration != null) {
+            await _closeRegistration(lifetime, registration, attempt);
+          } else if (attempt != null) {
+            await bridge.abandon(sessionId, attempt);
           }
         })
         .whenComplete(() {
@@ -474,7 +484,7 @@ class NativeChatFollow {
     return tracked;
   }
 
-  Future<void> _closeRegistration(int lifetime, int registration) async {
+  Future<void> _closeRegistration(int lifetime, int registration, int? openAttempt) async {
     // close is idempotent for this session + registration within one lifetime.
     // A lost reply must not stall fallback indefinitely or detach other chats.
     for (var attempt = 0; attempt < 2 && bridge.lifetime == lifetime; attempt++) {
@@ -484,6 +494,9 @@ class NativeChatFollow {
       } on Object {
         // Retry the same holder only. Local listeners are already retired.
       }
+    }
+    if (openAttempt != null && bridge.lifetime == lifetime) {
+      await bridge.abandon(sessionId, openAttempt);
     }
   }
 
@@ -501,6 +514,7 @@ class NativeChatFollow {
     _lifetime = null;
     _generation = null;
     _registration = null;
+    _attempt = null;
     _draft = null;
     _syncTimer?.cancel();
     _syncTimer = null;

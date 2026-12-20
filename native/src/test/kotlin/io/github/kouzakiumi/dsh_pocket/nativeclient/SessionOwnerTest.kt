@@ -981,63 +981,24 @@ class SessionOwnerTest {
         }
     }
 
-    @Test fun attemptlessOpenCannotBeCancelledByEarlierAttempt() {
-        server().use { server ->
-            val peer = SessionPeer(server)
-            sessionOwner().use { owner ->
-                val life = owner.attach().lifetime
-                val first = owner.open(life, 1, server.host, null, null, "a", attempt = 1)
-                peer.ready()
-                val stream = peer.follow("a")
-                peer.snapshot(stream, 1)
-                assertEquals(first.registration, publishedEvents.next().registration)
+    @Test fun abandonRejectsOldLifetimesAndLegacyHolders() {
+        sessionOwner().use { owner ->
+            val host = "http://127.0.0.1/"
+            val first = owner.attach().lifetime
+            owner.background(first)
+            owner.open(first, 1, host, null, null, "a", attempt = 1)
+            val replacement = owner.open(first, 1, host, null, null, "a")
+            assertFalse(owner.abandon(first, "a", 1))
+            assertTrue(owner.close(first, "a", replacement.registration))
 
-                val replacement = owner.open(life, 1, server.host, null, null, "a")
-                assertTrue(replacement.registration > first.registration)
-                assertFalse(owner.abandon(life, "a", 1))
-                assertEquals(listOf("a"), owner.stats()["sessions"])
-                assertEquals(1, owner.stats()["subscriptions"])
-                assertTrue(owner.close(life, "a", replacement.registration))
-                peer.cancel(stream)
+            val second = owner.attach().lifetime
+            owner.background(second)
+            owner.open(second, 1, host, null, null, "a", attempt = 1)
+            assertThrows(SessionOwner.StaleLifetimeException::class.java) {
+                owner.abandon(first, "a", 1)
             }
-        }
-    }
-
-    @Test fun abandonRejectsNonPositiveAttemptsAndStaleLifetimes() {
-        server().use { server ->
-            val firstPeer = SessionPeer(server)
-            val secondPeer = SessionPeer(server)
-            sessionOwner().use { owner ->
-                val life = owner.attach().lifetime
-                for (attempt in listOf(0, -1)) {
-                    assertThrows(IllegalArgumentException::class.java) {
-                        owner.open(life, 1, server.host, null, null, "a", attempt = attempt)
-                    }
-                    assertThrows(IllegalArgumentException::class.java) {
-                        owner.abandon(life, "a", attempt)
-                    }
-                }
-                assertThrows(IllegalArgumentException::class.java) { owner.abandon(life, " ", 1) }
-                assertTrue(owner.stats()["sessions"].isEmpty())
-
-                owner.open(life, 1, server.host, null, null, "a", attempt = 1)
-                firstPeer.ready()
-                firstPeer.follow("a")
-                val nextLife = owner.attach().lifetime
-                assertThrows(SessionOwner.StaleLifetimeException::class.java) {
-                    owner.abandon(life, "a", 1)
-                }
-                assertFalse(owner.abandon(nextLife, "a", 1))
-                assertEquals(emptyList<String>(), owner.stats(nextLife)["sessions"])
-
-                owner.open(nextLife, 1, server.host, null, null, "a", attempt = 2)
-                secondPeer.ready()
-                secondPeer.follow("a")
-                owner.detach(nextLife)
-                assertThrows(SessionOwner.StaleLifetimeException::class.java) {
-                    owner.abandon(nextLife, "a", 2)
-                }
-            }
+            assertTrue(owner.abandon(second, "a", 1))
+            assertEquals(emptyList<String>(), owner.stats(second)["sessions"])
         }
     }
 

@@ -1455,8 +1455,21 @@ class ChatController extends Notifier<ChatState> {
       return;
     }
 
-    void openDart() {
+    Future<void> openDart() async {
       if (!current()) return;
+      // A lost platform reply can leave the native subscription alive even
+      // after our listeners are gone. Let resync retry that exact holder.
+      if (ref.exists(nativeSessionBridgeProvider)) {
+        final bridge = ref.read(nativeSessionBridgeProvider);
+        if (bridge.needsCleanup(sessionId)) {
+          final retired = await bridge.confirmRetired(sessionId);
+          if (!current()) return;
+          if (!retired) {
+            onError(StateError('Native session cleanup not confirmed'), StackTrace.current);
+            return;
+          }
+        }
+      }
       final nativeDraft = !_quiet && NativeDraftReplay.enabled;
       _liveDraft = nativeDraft ? NativeLiveDraft(_transcript.apply) : null;
       _sub = client
@@ -1477,7 +1490,7 @@ class ChatController extends Notifier<ChatState> {
     }
 
     if (retiring == null) {
-      openDart();
+      unawaited(openDart());
     } else {
       unawaited(readyToOpen.then((_) => openDart()));
     }

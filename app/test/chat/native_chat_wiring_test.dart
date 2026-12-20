@@ -32,6 +32,9 @@ class _NativeChannel {
   bool deferFirstPublication = false;
   Completer<void>? closeGate;
   Completer<void>? nextSyncGate;
+  Completer<void>? openGate;
+  bool rejectCleanup = false;
+  final _attempts = <String, int>{};
   bool rejectNextClose = false;
   bool rejectNextSync = false;
   Map<String, Object?>? _syncResult;
@@ -69,6 +72,7 @@ class _NativeChannel {
         _generation = 0;
         _detached = false;
         _registrations.clear();
+        _attempts.clear();
         return {'lifetime': _lifetime, 'generation': _generation};
       }
       final args = Map<String, Object?>.from(call.arguments as Map);
@@ -81,6 +85,9 @@ class _NativeChannel {
           _generation++;
           final registration = ++_registrationCounter;
           _registrations[session] = registration;
+          _attempts[session] = args['attempt'] as int;
+          final gate = openGate;
+          if (gate != null) await gate.future;
           if (deferFirstPublication) return {'generation': _generation, 'registration': registration};
           // Native publishes only after the open reply has updated the
           // bridge's generation gate. Emitting before that reply is dropped.
@@ -91,8 +98,14 @@ class _NativeChannel {
             ),
           );
           return {'generation': _generation, 'registration': registration};
+        case 'abandon':
+          if (rejectCleanup) throw PlatformException(code: 'interrupted');
+          final session = args['session'] as String;
+          if (_attempts[session] != args['attempt']) return false;
+          _attempts.remove(session);
+          return _registrations.remove(session) != null;
         case 'close':
-          if (rejectNextClose) {
+          if (rejectNextClose || rejectCleanup) {
             rejectNextClose = false;
             throw PlatformException(code: 'interrupted');
           }
@@ -1045,6 +1058,50 @@ void main() {
         } finally {
           listener.close();
         }
+      }, nativeEnabled: true);
+    });
+
+    test('a lost open reply is retired by attempt before the Dart fallback starts', () async {
+      nativeChannel.deferFirstPublication = true;
+      final gate = nativeChannel.openGate = Completer<void>();
+      await scenario((h) async {
+        try {
+          final attempt = nativeChannel.openCalls.single.arguments['attempt'];
+          expect(attempt, isPositive);
+          await waitSync(() => h.primaryFollows.isNotEmpty && h.state.controlReady, 'fallback after lost open');
+          expect(nativeChannel.callsNamed('abandon').single.arguments['attempt'], attempt);
+          expect(nativeChannel.hasActiveRegistration, isFalse);
+          expect(timeline.indexOf('native:abandon'), lessThan(timeline.indexOf('dart:session/follow')));
+        } finally {
+          gate.complete();
+          nativeChannel.openGate = null;
+        }
+        await h.settle();
+        expect(h.primaryFollows, hasLength(1));
+        expect(h.state.usingNativeSession, isFalse);
+        expect(h.state.controlReady, isTrue);
+      }, nativeEnabled: true);
+    });
+
+    test('unconfirmed native cleanup blocks the Dart follow until resync can retire the old holder', () async {
+      await scenario((h) async {
+        final attempt = nativeChannel.openCalls.single.arguments['attempt'];
+        nativeChannel.rejectCleanup = true;
+        nativeChannel.syncResult = _draftOnlySync([_draftAssistant(), _draftAssistant()]);
+        await nativeChannel.publish(cursor: 0);
+        await waitSync(() => h.state.streamLost, 'failed cancellation reported');
+        expect(nativeChannel.hasActiveRegistration, isTrue);
+        expect(nativeChannel.closeCalls, hasLength(2));
+        expect(h.primaryFollows, isEmpty);
+        expect(h.state.controlReady, isFalse);
+        nativeChannel.rejectCleanup = false;
+        expect(await h.chat.resync(), isTrue);
+        await h.settle();
+        expect(nativeChannel.callsNamed('abandon').map((call) => call.arguments['attempt']), everyElement(attempt));
+        expect(nativeChannel.hasActiveRegistration, isFalse);
+        expect(h.primaryFollows, hasLength(1));
+        expect(h.state.controlReady, isTrue);
+        expect(h.state.usingNativeSession, isFalse);
       }, nativeEnabled: true);
     });
 
