@@ -37,6 +37,7 @@ class _NativeChannel {
   final _attempts = <String, int>{};
   bool rejectNextClose = false;
   bool rejectNextSync = false;
+  bool authPaused = false;
   Map<String, Object?>? _syncResult;
   Map<String, Object?>? _baselineFixture;
 
@@ -99,6 +100,7 @@ class _NativeChannel {
             _hostHeader = hostHeader;
             _generation++;
           }
+          if (authPaused) throw PlatformException(code: 'auth_required', details: _generation);
           final registration = ++_registrationCounter;
           _registrations[session] = registration;
           _attempts[session] = args['attempt'] as int;
@@ -135,6 +137,7 @@ class _NativeChannel {
           final gate = nextSyncGate;
           nextSyncGate = null;
           if (gate != null) await gate.future;
+          if (authPaused) throw PlatformException(code: 'auth_required', details: _generation);
           if (rejectNextSync) {
             rejectNextSync = false;
             throw PlatformException(code: 'interrupted');
@@ -186,8 +189,8 @@ class _NativeChannel {
       _emit('published', {'session': session, 'cursor': cursor, 'registration': _registration(session)});
 
   Future<void> authRequired({int? lifetime, int? generation}) => _emit('authRequired', {
-    if (lifetime != null) 'lifetime': lifetime,
-    if (generation != null) 'generation': generation,
+    'lifetime': ?lifetime,
+    'generation': ?generation,
   });
 
   Future<void> stop({required String reason, String? code, String session = 'S'}) {
@@ -918,7 +921,28 @@ void main() {
         );
       });
 
+      for (final entry in [
+        (label: 'agents only', hasDsh: false, id: null, header: null),
+        (label: 'mismatched host id', hasDsh: true, id: 'remote', header: null),
+        (label: 'forwarded Host', hasDsh: true, id: null, header: 'forwarded.example:2222'),
+      ]) {
+        test('claimed local engine stays on Dart with ${entry.label}', () async {
+          await scenario(
+            (h) async {
+              await h.ready(native: false);
+              _expectDartOnly(h, nativeChannel);
+            },
+            nativeEnabled: true,
+            hasDsh: entry.hasDsh,
+            hostId: entry.id,
+            hostHeader: entry.header,
+          );
+        });
+      }
+
       final disguisedUris = <({String label, Uri Function(Uri base) build})>[
+        (label: 'another local port with a stale cookie', build: (base) => base.replace(port: base.port == 9 ? 10 : 9)),
+        (label: 'non-local HTTPS authority', build: (base) => base.replace(scheme: 'https', host: 'other.example')),
         (label: 'loopback-looking DNS name', build: (base) => base.replace(host: '127.0.0.1.example')),
         (label: 'localhost-looking DNS name', build: (base) => base.replace(host: 'localhost.example')),
         (label: 'IPv6 loopback outside the approved set', build: (base) => Uri.parse('http://[::1]:${base.port}')),
@@ -1427,6 +1451,40 @@ void main() {
       } finally {
         await replacement?.close();
       }
+    });
+
+    test('sync and late joins during the same auth pause count once before the broadcast', () async {
+      await scenario((h) async {
+        nativeChannel.authPaused = true;
+        await nativeChannel.publish(cursor: 0);
+        await waitSync(() => !h.state.usingNativeSession && h.state.controlReady, 'sync auth fallback');
+        for (final id in ['A', 'B']) {
+          final sub = h.container.listen(chatProvider(id), (_, _) {});
+          await waitSync(() => !sub.read().usingNativeSession && sub.read().controlReady, 'paused open fallback');
+        }
+        expect(h.primaryFollows, hasLength(3));
+        expect(nativeChannel.hasActiveRegistration, isFalse);
+        expect(NativeSessionFallbackCircuit.open, isFalse);
+        NativeSessionFallbackCircuit.record('unrelated');
+        expect(NativeSessionFallbackCircuit.open, isFalse);
+        NativeSessionFallbackCircuit.record('another');
+        expect(NativeSessionFallbackCircuit.open, isTrue);
+      }, nativeEnabled: true);
+    });
+
+    test('auth during the first publication wait is still one shared failure', () async {
+      nativeChannel.deferFirstPublication = true;
+      await scenario((h) async {
+        for (final id in ['A', 'B']) {
+          h.container.listen(chatProvider(id), (_, _) {});
+        }
+        await waitSync(() => nativeChannel.openCalls.length == 3, 'all three opens');
+        await h.settle();
+        await nativeChannel.authRequired();
+        await waitSync(() => h.client.primarySnapshots == 3, 'three Dart baselines');
+        expect(NativeSessionFallbackCircuit.open, isFalse);
+        expect(nativeChannel.hasActiveRegistration, isFalse);
+      }, nativeEnabled: true);
     });
 
     test('three independent session failures still open the fallback circuit', () async {

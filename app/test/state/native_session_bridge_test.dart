@@ -22,11 +22,13 @@ class _BridgeChannel {
   Completer<void>? rowsGate;
   Completer<void>? syncGate;
   bool rejectDetach = false;
+  bool rejectAttach = false;
 
   void install() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(_channel, (call) async {
       calls.add(call);
       if (call.method == 'attach') {
+        if (rejectAttach) throw PlatformException(code: 'interrupted');
         lifetime++;
         generation = 0;
         detached = false;
@@ -624,7 +626,7 @@ void main() {
   });
 
   test('successful detach retires an unconfirmed cleanup marker', () async {
-    _BridgeChannel()..install();
+    _BridgeChannel().install();
     final bridge = NativeSessionBridge();
     await bridge.attach();
     await bridge.abandon('a', 1);
@@ -646,6 +648,24 @@ void main() {
     await bridge.detach();
     expect(await bridge.confirmRetired('a'), isTrue);
     await bridge.dispose();
+  });
+
+  test('a failed replacement cannot confirm cleanup left by a failed detach', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    addTearDown(bridge.dispose);
+    await bridge.attach();
+    await bridge.abandon('a', 1);
+    channel.rejectDetach = true;
+    await expectLater(bridge.detach(), throwsA(isA<PlatformException>()));
+    channel.rejectAttach = true;
+    await expectLater(bridge.attach(), throwsA(isA<PlatformException>()));
+    await bridge.abandon('a', 1);
+    expect(await bridge.confirmRetired('a'), isFalse);
+    channel.rejectDetach = false;
+    await bridge.detach();
+    expect(channel.calls.last.arguments, {'lifetime': 1});
+    expect(await bridge.confirmRetired('a'), isTrue);
   });
 
   test('bindings change for a new client even on the same host', () {

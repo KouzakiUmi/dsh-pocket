@@ -74,10 +74,18 @@ class NativeSessionPlugin : FlutterPlugin {
                     only("lifetime", "binding", "host", "hostHeader", "cookie", "session", "quiet", "attempt")
                     val quiet = args?.get("quiet")?.let { requireNotNull(it as? Boolean) } ?: false
                     val attempt = args?.get("attempt")?.let { int("attempt") }
+                    val lifetime = int("lifetime")
+                    val session = string("session")
                     val opened = sessionOwner.open(
-                        int("lifetime"), int("binding"), string("host"), optionalString("hostHeader"),
-                        optionalString("cookie"), string("session"), quiet, attempt,
+                        lifetime, int("binding"), string("host"), optionalString("hostHeader"),
+                        optionalString("cookie"), session, quiet, attempt,
                     )
+                    // A late joiner missed the transport's auth notification.
+                    // Retire only its own registration before reporting failure.
+                    sessionOwner.pausedGeneration(lifetime, session, opened.registration)?.let { generation ->
+                        sessionOwner.close(lifetime, session, opened.registration)
+                        return result.error("auth_required", "Native session authorization required", generation)
+                    }
                     return result.success(mapOf("generation" to opened.generation, "registration" to opened.registration))
                 }
                 "close" -> {
@@ -120,10 +128,13 @@ class NativeSessionPlugin : FlutterPlugin {
                     try {
                         sessionOwner.sync(lifetime, session, registration, sinceSeq, baseline) { synced ->
                             if (!pendingRows.remove(result)) return@sync
-                            if (synced == null) {
-                                result.error("no_session", "No readable native session", null)
+                            if (synced != null) return@sync result.success(synced)
+                            // A queued sync can reach the UI thread before authRequired.
+                            val generation = sessionOwner.pausedGeneration(lifetime, session, registration)
+                            if (generation != null) {
+                                result.error("auth_required", "Native session authorization required", generation)
                             } else {
-                                result.success(synced)
+                                result.error("no_session", "No readable native session", null)
                             }
                         }
                     } catch (error: RuntimeException) {

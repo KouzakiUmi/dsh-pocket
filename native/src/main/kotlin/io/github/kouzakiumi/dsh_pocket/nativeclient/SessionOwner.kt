@@ -192,6 +192,12 @@ class SessionOwner(
         paused = false
     }
 
+    /** Only the current holder can attribute an unreadable sync to this transport's
+     * auth pause. A late callback for a replaced watch is still just stale. */
+    @Synchronized
+    fun pausedGeneration(life: Int, session: String, registration: Int): Int? =
+        if (attached && lifetime == life && paused && sessions[session]?.id == registration) generation else null
+
     /** Engine shutdown: closes whichever lifetime is attached and refuses any
      * later attach, so every call afterwards is stale. Idempotent. */
     @Synchronized

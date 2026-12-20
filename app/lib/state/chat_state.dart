@@ -696,14 +696,19 @@ class ChatController extends Notifier<ChatState> {
     if (_nativeDisabled || NativeSessionFallbackCircuit.open || _quiet || isSubagentRecipient) return false;
     final connection = ref.read(activeConnectionProvider).value;
     if (connection == null || !connection.supportsNativeSession || !connection.isLocal) return false;
-    if (connection.kind != HostKind.local) return false;
-    if (!identical(connection.client, client) || ref.read(activeHostProvider).kind != HostKind.local) return false;
+    if (!connection.hasDsh || connection.kind != HostKind.local) return false;
+    final active = ref.read(activeHostProvider);
+    if (!identical(connection.client, client) || active != HostRef.local) return false;
+    if (connection.hostId != null && connection.hostId != active.id) return false;
     final carrier = client.carrier;
     if (carrier is! DshHttpCarrier) return false;
-    final uri = carrier.connection.baseUri;
-    final host = uri.host.toLowerCase();
-    final loopback = host == '127.0.0.1' || host == 'localhost';
-    return uri.scheme == 'https' || loopback;
+    // Forwarded sockets can also terminate on loopback. A local engine has
+    // no Host override and uses the cookie issued for this exact endpoint.
+    final http = carrier.connection;
+    final host = http.baseUri.host.toLowerCase();
+    if (http.hostHeader != null || (host != '127.0.0.1' && host != 'localhost')) return false;
+    final cookie = http.cookie;
+    return cookie != null && cookie.authority == http.authority && !cookie.isExpiredAt(clock.now());
   }
 
   NativeChatFollowKey _nativeKey(DshClient client) {

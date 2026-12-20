@@ -131,7 +131,7 @@ class NativeChatFollow {
     _baselineReceived = false;
     _ready = Completer<void>();
     try {
-      if (bridge.lifetime == null) await bridge.ensureAttached().timeout(const Duration(seconds: 3));
+      if (bridge.lifetime == null) await bridge.ensureAttached();
       if (!identical(_owner, token) || epoch != _lifecycle) {
         throw StateError('Native chat follow was closed while attaching');
       }
@@ -184,7 +184,14 @@ class NativeChatFollow {
       if (!_baselineReceived) throw StateError('Native chat follow did not return its first baseline');
       return opened;
     } on Object catch (error, stack) {
-      if (identical(_owner, token)) await _fail(token, error, stack);
+      if (identical(_owner, token)) {
+        await _fail(token, error, stack);
+      } else if (_fallbackReported && epoch == _lifecycle) {
+        // A transport failure wakes the first-publication waiter as it shuts
+        // down. Let the original error reach onFallback before this open
+        // reports that its registration was retired.
+        await _retiring;
+      }
       rethrow;
     }
   }
