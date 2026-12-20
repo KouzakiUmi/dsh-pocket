@@ -93,7 +93,14 @@ class SessionFollow(private val sessionId: String) {
                 }
                 else -> Unit
             }
-            transcript.apply(event)
+            val accepted = transcript.apply(event)
+            if (accepted) {
+                when (event) {
+                    is AssistantChunkEvent -> sync.addPulse(event)
+                    is AssistantStreamEnded -> sync.addPulse(event)
+                    else -> Unit
+                }
+            }
             return Result.APPLIED
         }
 

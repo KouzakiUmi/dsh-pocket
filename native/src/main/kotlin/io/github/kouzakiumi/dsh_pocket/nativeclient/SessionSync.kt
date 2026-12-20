@@ -11,9 +11,14 @@ internal class SessionSync {
     private data class Entry(val seq: Int, val wire: JSONObject, val bytes: Int)
 
     private val entries = ArrayDeque<Entry>()
+    private val pulse = SessionPulse()
     private var bytes = 0L
     private var template: JSONObject? = null
     private var baselineReason: String? = null
+
+    fun addPulse(event: AssistantChunkEvent) = pulse.add(event)
+
+    fun addPulse(event: AssistantStreamEnded) = pulse.add(event)
 
     fun add(event: SessionLogEvent, raw: Any?) {
         val wire = raw as? JSONObject ?: wire(event)
@@ -29,6 +34,7 @@ internal class SessionSync {
 
     fun snapshot(snapshot: SessionSnapshotEvent, frame: JSONObject) {
         entries.clear()
+        pulse.clear()
         bytes = 0
         template = JSONObject(frame.toString()).apply {
             put("type", "snapshot")
@@ -48,6 +54,7 @@ internal class SessionSync {
 
     fun retire() {
         entries.clear()
+        pulse.clear()
         bytes = 0
         template = null
         baselineReason = "retired"
@@ -72,30 +79,35 @@ internal class SessionSync {
             baseline = if (entries.isEmpty()) sinceSeq < transcript.cursor else missingGap(sinceSeq)
         }
         val draft = SessionRows.draft(transcript) ?: return null
+        val pulseEntries = pulse.take()
         if (baseline) {
             entries.clear()
             bytes = 0
             baselineReason = null
-            return mapOf(
+            val result = linkedMapOf<String, Any?>(
                 "baseline" to true,
                 "cursor" to transcript.cursor,
                 "events" to emptyList<Map<String, Any?>>(),
                 "snapshot" to currentSnapshot(transcript, revision),
                 "draft" to draft,
             )
+            if (pulseEntries.isNotEmpty()) result["pulse"] = pulseEntries
+            return result
         }
         val selected = entries.filter { it.seq > sinceSeq }
             .map { javaValue(it.wire) as Map<String, Any?> }
         entries.clear()
         bytes = 0
         val cursor = selected.lastOrNull()?.get("seq") as? Int ?: sinceSeq
-        return mapOf(
+        val result = linkedMapOf<String, Any?>(
             "baseline" to false,
             "cursor" to cursor,
             "events" to Collections.unmodifiableList(selected),
             "snapshot" to null,
             "draft" to draft,
         )
+        if (pulseEntries.isNotEmpty()) result["pulse"] = pulseEntries
+        return result
     }
 
     private fun overflow() {
