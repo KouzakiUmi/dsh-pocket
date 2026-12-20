@@ -118,15 +118,13 @@ internal class SessionSync {
     /** Reuse the already folded display decisions. Do not copy text or
      * reasoning again, or assume the reader has the same paged-in prefix. */
     private fun addAssistantDisplay(result: MutableMap<String, Any?>, transcript: ChatTranscript, after: Int) {
-        val items = transcript.items
-        val end = (items as? LiveChatItems)?.durableLength ?: items.size
         val rows = ArrayList<Map<String, Any>>()
-        for (i in maxOf(0, end - SessionRows.MAX_ROWS) until end) {
-            val item = items[i] as? AssistantChatItem ?: continue
-            val seq = item.seq ?: continue
-            if (seq <= after) continue
-            val time = item.time ?: continue
-            rows.add(assistantDisplayRow(seq, time, item.screenLine, item.isFinalAnswer))
+        transcript.forEachRecentAssistant(SessionRows.MAX_ROWS) { item ->
+            val seq = item.seq
+            val time = item.time
+            if (seq != null && seq > after && time != null) {
+                rows.add(assistantDisplayRow(seq, time, item.screenLine, item.isFinalAnswer))
+            }
         }
         if (rows.isNotEmpty()) result["assistantDisplay"] = Collections.unmodifiableList(rows)
     }

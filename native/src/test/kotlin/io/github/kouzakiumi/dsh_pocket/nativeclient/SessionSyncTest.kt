@@ -265,6 +265,13 @@ class SessionSyncTest {
         }
     }
 
+    // Detect an accidental read of the full UI list without adding production
+    // instrumentation or relying on device-specific heap/timing assertions.
+    private fun cachedItems(follow: SessionFollow): Any? =
+        ChatTranscript::class.java.getDeclaredField("durableItems").apply {
+            isAccessible = true
+        }.get(follow.transcript)
+
     @Test
     fun assistantDisplayReportsReturnedWindowMetadataWithoutLeakingText() {
         val whitelist = setOf("seq", "time", "screenLine", "isFinalAnswer")
@@ -281,6 +288,7 @@ class SessionSyncTest {
         )
         val baseline = checkNotNull(follow.sync.read(-1, follow.transcript, follow.revision, follow.ready))
         assertEquals(true, baseline["baseline"])
+        assertNull(cachedItems(follow))
         val initialDisplay = baseline.assistantDisplay()
         assertEquals(
             listOf(
@@ -322,6 +330,7 @@ class SessionSyncTest {
         assertTrue(draftOnly.events().isEmpty())
         assertEquals(1, (draftOnly.draft()["items"] as List<*>).size)
         assertFalse(draftOnly.containsKey("assistantDisplay"))
+        assertNull(cachedItems(follow))
 
         // Incremental reads report only the newly returned durable assistant rows.
         assertEquals(
@@ -335,6 +344,7 @@ class SessionSyncTest {
         val incremental = checkNotNull(follow.sync.read(1, follow.transcript, follow.revision, follow.ready))
         assertEquals(false, incremental["baseline"])
         assertEquals(2, incremental.events().size)
+        assertNull(cachedItems(follow))
         val incDisplay = incremental.assistantDisplay()
         assertEquals(
             listOf(
@@ -362,6 +372,38 @@ class SessionSyncTest {
         assertEquals(1, winDisplay.first()["seq"])
         assertEquals(500, winDisplay.last()["seq"])
         winDisplay.forEach { assertEquals(whitelist, it.keys) }
+    }
+
+    @Test
+    fun syncCountsToolPlaceholdersInTheWindowAndOnlyBuildsFullRowsOnDemand() {
+        val records = (0..501).map { seq ->
+            if (seq <= 2 || seq == 501) assistantEvent(seq, "reply-$seq")
+            else event(seq, JSONObject().put("callId", "call-$seq").put("name", "read").put("arguments", "{}"))
+                .apply { getJSONObject("event").put("type", "tool/call") }
+        }
+        val follow = SessionFollow("s")
+        val epoch = follow.begin()
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot(*records.toTypedArray())))
+        val baseline = checkNotNull(follow.sync.read(-1, follow.transcript, follow.revision, follow.ready))
+        assertNull(cachedItems(follow))
+        assertEquals(listOf(2, 501), baseline.assistantDisplay().map { it["seq"] })
+
+        val result = event(502, JSONObject().put("message", JSONObject()
+            .put("role", "tool").put("toolCallId", "call-500")
+            .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", "done")))))
+        result.getJSONObject("event").put("type", "tool/result").put("sourceEventSeqs", JSONArray().put(500))
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(result))
+        val update = checkNotNull(follow.sync.read(501, follow.transcript, follow.revision, follow.ready))
+        assertEquals(502, update["cursor"])
+        assertFalse(update.containsKey("assistantDisplay"))
+        assertNull(cachedItems(follow))
+
+        val rows = checkNotNull(SessionRows.snapshot(1, "s", follow.transcript, follow.revision ?: 0, follow.ready))
+        assertNotNull(cachedItems(follow))
+        assertEquals(502, rows["totalLength"])
+        assertEquals(2, rows["windowStart"])
+        assertEquals(500, (rows["items"] as List<*>).size)
+        assertEquals("done", (follow.transcript.items[500] as ToolChatItem).resultText)
     }
 
     @Test

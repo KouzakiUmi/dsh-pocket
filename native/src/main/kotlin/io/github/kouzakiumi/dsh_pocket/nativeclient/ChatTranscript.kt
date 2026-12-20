@@ -18,7 +18,8 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
         "next-step" to ArrayList(),
     )
     private var durableItems: List<ChatItem>? = null
-    private var liveItems: List<ChatItem>? = null
+    private var liveItems: LiveChatItems? = null
+    private var draftTail: List<ChatItem>? = null
     private var durableFold: DurableFold? = null
     private val durableTail = ArrayList<SessionLogEvent>()
     private var derivedRunning: Boolean? = null
@@ -78,34 +79,45 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
     /// Renderable rows: durable fold plus live streaming drafts at the tail.
     val items: List<ChatItem>
         get() {
-            val durable = durableItems ?: buildDurable().also { durableItems = it }
-            if (drafts.isEmpty()) return durable
             liveItems?.let { return it }
+            val durable = durableItems ?: currentFold().build(approvals.values).also { durableItems = it }
+            if (drafts.isEmpty()) return durable
+            return LiveChatItems(durable, draftItems).also { liveItems = it }
+        }
+
+    // Sync needs the committed step keys to name drafts, but not a copy
+    // of every durable row or a resolved view of every tool.
+    internal val draftItems: List<ChatItem>
+        get() {
+            if (drafts.isEmpty()) return emptyList()
+            draftTail?.let { return it }
             // A draft shares its step's row key with the message it commits to;
             // keys stay unique when a step is already committed or has more
             // than one live attempt (the latest keeps the key).
-            val committedKeys = durableFold!!.messageKeys
-            val tail = ArrayList<ChatItem>()
-            if (drafts.size == 1) {
+            val committedKeys = currentFold().messageKeys
+            val tail = if (drafts.size == 1) {
                 val draft = drafts.values.first()
-                tail.addAll(draft.items(useRowKey = !committedKeys.contains(draft.rowKey)))
+                draft.items(useRowKey = draft.rowKey !in committedKeys)
             } else {
                 val latest = HashMap<String, Draft>()
                 for (draft in drafts.values) {
                     if (!committedKeys.contains(draft.rowKey)) latest[draft.rowKey] = draft
                 }
-                for (draft in drafts.values) {
-                    tail.addAll(
-                        draft.items(
-                            useRowKey = !committedKeys.contains(draft.rowKey) && latest[draft.rowKey] === draft,
-                        ),
-                    )
+                drafts.values.flatMap { draft ->
+                    draft.items(useRowKey = latest[draft.rowKey] === draft)
                 }
             }
-            val result = LiveChatItems(durable, tail)
-            liveItems = result
-            return result
+            return Collections.unmodifiableList(tail).also { draftTail = it }
         }
+
+    private fun invalidateLive() {
+        draftTail = null
+        liveItems = null
+    }
+
+    internal fun forEachRecentAssistant(limit: Int, visit: (AssistantChatItem) -> Unit) {
+        currentFold().forEachRecentAssistant(limit, visit)
+    }
 
     /// Applies one follow/host event; returns true when it may have changed
     /// projection state.
@@ -151,13 +163,13 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
                         drafts.values.removeIf {
                             it.turn == event.turn && it.step == event.step && it.startedAfterSeq < event.seq
                         }
-                        liveItems = null
+                        invalidateLive()
                     }
                     is AssistantAttemptEvent -> {
                         drafts.values.removeIf {
                             it.turn == event.turn && it.step == event.step && it.startedAfterSeq < event.seq
                         }
-                        liveItems = null
+                        invalidateLive()
                     }
                     else -> Unit
                 }
@@ -166,7 +178,7 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
             }
             is AssistantStreamStarted -> {
                 drafts[event.attemptId] = Draft(event.attemptId, event.turn, event.step, event.startedAfterSeq)
-                liveItems = null
+                invalidateLive()
                 true
             }
             is AssistantChunkEvent -> {
@@ -174,7 +186,7 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
                 if (event.index < draft.nextIndex) return false
                 draft.apply(event.chunk)
                 draft.nextIndex = event.index + 1
-                liveItems = null
+                invalidateLive()
                 true
             }
             is AssistantStreamEnded -> {
@@ -185,13 +197,13 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
                 } else {
                     draft.streaming = false
                 }
-                liveItems = null
+                invalidateLive()
                 true
             }
             is ApprovalRequestedEvent -> {
                 approvals[event.request.eventId] = event.request
                 durableItems = null
-                liveItems = null
+                invalidateLive()
                 true
             }
             is UserQuestionRequestedEvent -> {
@@ -201,12 +213,12 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
             is HostRequestCancelledEvent -> {
                 if (approvals.remove(event.eventId) != null) {
                     durableItems = null
-                    liveItems = null
+                    invalidateLive()
                     return true
                 }
                 if (questions.remove(event.eventId) != null) {
                     durableItems = null
-                    liveItems = null
+                    invalidateLive()
                     return true
                 }
                 false
@@ -262,11 +274,11 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
         // keeps the built items, and the list: nothing shown changed.
         if (affectsItems) {
             durableItems = null
-            liveItems = null
+            invalidateLive()
         }
     }
 
-    private fun buildDurable(): List<ChatItem> {
+    private fun currentFold(): DurableFold {
         var fold = durableFold
         if (fold == null) {
             fold = DurableFold(showSyntheticUserMessages)
@@ -276,7 +288,7 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
             for (event in durableTail) fold.apply(event)
         }
         durableTail.clear()
-        return fold.build(approvals.values)
+        return fold
     }
 
     companion object {
@@ -529,6 +541,15 @@ private class DurableFold(private val showSyntheticUserMessages: Boolean) {
                 )
             }
             else -> Unit
+        }
+    }
+
+    // Each placeholder becomes exactly one tool row. Count it toward the
+    // window without building it or moving an older assistant into view.
+    fun forEachRecentAssistant(limit: Int, visit: (AssistantChatItem) -> Unit) {
+        for (i in maxOf(0, items.size - limit) until items.size) {
+            val item = items[i]
+            if (item is AssistantChatItem) visit(item)
         }
     }
 

@@ -75,11 +75,10 @@ internal object SessionRows {
      * `truncated` means draft rows were omitted; oversized text fields stay on
      * their row and are reported by the existing `*Truncated` flags. */
     fun draft(transcript: ChatTranscript): Map<String, Any>? = try {
-        val items = transcript.items
-        val durableLength = (items as? LiveChatItems)?.durableLength ?: items.size
+        val items = transcript.draftItems
         var first = items.size
         var total = 0L
-        for (index in items.lastIndex downTo maxOf(durableLength, items.size - MAX_ROWS)) {
+        for (index in items.lastIndex downTo maxOf(0, items.size - MAX_ROWS)) {
             val size = measure(items[index])
             if (total + size > MAX_UTF16) break
             total += size
@@ -90,7 +89,7 @@ internal object SessionRows {
             linkedMapOf(
                 "durableCursor" to transcript.cursor,
                 "items" to Collections.unmodifiableList(bounded),
-                "truncated" to (first > durableLength),
+                "truncated" to (first > 0),
             ),
         )
     } catch (_: Throwable) {

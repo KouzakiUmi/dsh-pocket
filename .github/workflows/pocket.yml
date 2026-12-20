@@ -50,8 +50,9 @@ jobs:
           bash ../tooling/prepare-android-sdk.sh
           sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|' gradle/wrapper/gradle-wrapper.properties
           # Resolve the wrapper and build plugins before running tests once.
-          prepare_gradle() { ./gradlew --max-workers=2 help; }
-          prepare_gradle || (sleep 5 && prepare_gradle) || (sleep 15 && prepare_gradle)
+          prepare_gradle() { ./gradlew --max-workers=2 "$@" help; }
+          # Retry plugin resolution without reusing a cached missing dependency.
+          prepare_gradle || (sleep 10 && prepare_gradle --refresh-dependencies) || (sleep 30 && prepare_gradle --refresh-dependencies)
           flutter precache --android
           ./gradlew --max-workers=2 -PdraftFlutterJar="$FLUTTER_ROOT/bin/cache/artifacts/engine/android-arm64/flutter.jar" \
             testDebugUnitTest assembleDebug draftBridgeClasspath

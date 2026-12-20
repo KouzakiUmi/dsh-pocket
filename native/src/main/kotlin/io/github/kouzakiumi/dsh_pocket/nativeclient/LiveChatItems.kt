@@ -1,17 +1,14 @@
 package io.github.kouzakiumi.dsh_pocket.nativeclient
 
-import java.util.Collections
-
 /**
  * Composite read-only [ChatTranscript.items] snapshot pairing an unmodifiable
- * durable prefix with the current streaming draft tail without copying the
+ * durable prefix with the immutable streaming draft tail without copying the
  * prefix on every chunk.
  */
 internal class LiveChatItems internal constructor(
     private val durable: List<ChatItem>,
-    drafts: List<ChatItem>,
+    private val drafts: List<ChatItem>,
 ) : AbstractList<ChatItem>(), RandomAccess {
-    private val drafts: List<ChatItem> = Collections.unmodifiableList(drafts)
 
     /** Number of durable items before the live draft tail. */
     val durableLength: Int
