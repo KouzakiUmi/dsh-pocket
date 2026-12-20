@@ -4,6 +4,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -80,6 +81,143 @@ class SessionTransportHistoryTest {
                     .put("result", JSONObject().put("ok", true).put("value", value))
                 server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(reply.toString()))
                 assertEquals(Update(watch, 8, listOf(5, 6, 7, 8), "title-8"), take())
+            }
+        }
+    }
+
+    @Test fun forwardedPageTimeoutCancelsRetriesAndKeepsNeighbourLive() {
+        MockWebServer().use { server ->
+            val base = server.url("/")
+            val initial = SessionPeer(server)
+            val next = SessionPeer(server)
+            val updates = LinkedBlockingQueue<Update>()
+            val stopped = LinkedBlockingQueue<Pair<SessionWatch, SessionWatch.Reason>>()
+            val watch = SessionWatch("main")
+            val other = SessionWatch("other")
+            val cookie = "dsh-auth-test=temporary"
+            fun take() = checkNotNull(updates.poll(5, TimeUnit.SECONDS))
+            SessionTransport(
+                base.toString(),
+                cookie,
+                retryDelayMs = 10,
+                hostHeader = "remote.example:8443",
+                remotePageTimeoutMs = 200,
+                onStopped = { w, reason, _ -> stopped.add(w to reason) },
+            ) { owner ->
+                val t = owner.transcript
+                updates.add(Update(owner, t.cursor, t.events.map { it.seq }, t.title))
+            }.use { transport ->
+                transport.subscribe(watch)
+                transport.subscribe(other)
+                initial.ready()
+                initial.snapshot(initial.follow("main"), 4)
+                initial.follow("other")
+                assertEquals(4, take().cursor)
+                initial.restart()
+
+                next.ready()
+                val stream = next.follow("main")
+                val neighbour = next.follow("other")
+                next.item(stream, JSONObject().put("type", "snapshot").put("cursor", 7)
+                    .put("records", JSONArray().put(record(7))))
+                repeat(2) {
+                    val ws = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+                    assertEquals("/api/remote.mux", ws.path)
+                    assertEquals("remote.example:8443", ws.getHeader("Host"))
+                    assertEquals(cookie, ws.getHeader("Cookie"))
+                }
+                val page = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+                assertEquals("POST", page.method)
+                assertEquals("/api/session/page", page.path)
+                assertEquals("remote.example:8443", page.getHeader("Host"))
+                assertEquals(cookie, page.getHeader("Cookie"))
+                val body = JSONObject(page.body.readUtf8())
+                val request = body.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
+                assertEquals("main", request.getJSONObject("address").getString("sessionId"))
+                assertEquals(7, request.getInt("throughSeq"))
+                server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+
+                // The neighbour keeps publishing while main's page is over budget.
+                next.snapshot(neighbour, 1)
+                assertEquals(Update(other, 1, emptyList(), null), take())
+                next.item(neighbour, record(2))
+                assertEquals(Update(other, 2, listOf(2), "title-2"), take())
+
+                val cancel = next.next()
+                assertEquals("cancel", cancel.getString("type"))
+                assertEquals(stream, cancel.getString("streamId"))
+                val retry = next.follow("main")
+                assertNotEquals(stream, retry)
+                next.item(neighbour, record(3))
+                assertEquals(Update(other, 3, listOf(2, 3), "title-3"), take())
+
+                next.item(retry, JSONObject().put("type", "snapshot").put("cursor", 7)
+                    .put("records", JSONArray().put(record(7))))
+                val secondPage = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+                assertEquals("POST", secondPage.method)
+                assertEquals("/api/session/page", secondPage.path)
+                assertEquals("remote.example:8443", secondPage.getHeader("Host"))
+                val secondBody = JSONObject(secondPage.body.readUtf8())
+                val value = JSONObject().put("records", JSONArray().put(record(5)).put(record(6)))
+                    .put("hasMore", false)
+                val reply = JSONObject().put("type", "server-response").put("rpcId", secondBody.getString("rpcId"))
+                    .put("result", JSONObject().put("ok", true).put("value", value))
+                server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(reply.toString()))
+                assertEquals(Update(watch, 7, listOf(5, 6, 7), "title-7"), take())
+                assertTrue(stopped.isEmpty())
+            }
+        }
+    }
+
+    @Test fun directLoopbackPageIgnoresShortRemotePageBudget() {
+        MockWebServer().use { server ->
+            val initial = SessionPeer(server)
+            val next = SessionPeer(server)
+            val updates = LinkedBlockingQueue<Update>()
+            val stopped = LinkedBlockingQueue<Pair<SessionWatch, SessionWatch.Reason>>()
+            val watch = SessionWatch("main")
+            val other = SessionWatch("other")
+            val cookie = "dsh-auth-test=temporary"
+            fun take() = checkNotNull(updates.poll(5, TimeUnit.SECONDS))
+            SessionTransport(
+                server.url("/").toString(),
+                cookie,
+                retryDelayMs = 10,
+                remotePageTimeoutMs = 80,
+                onStopped = { w, reason, _ -> stopped.add(w to reason) },
+            ) { owner ->
+                val t = owner.transcript
+                updates.add(Update(owner, t.cursor, t.events.map { it.seq }, t.title))
+            }.use { transport ->
+                transport.subscribe(watch)
+                transport.subscribe(other)
+                initial.ready()
+                initial.snapshot(initial.follow("main"), 4)
+                initial.follow("other")
+                assertEquals(4, take().cursor)
+                initial.restart()
+
+                next.ready()
+                val stream = next.follow("main")
+                next.follow("other")
+                next.item(stream, JSONObject().put("type", "snapshot").put("cursor", 7)
+                    .put("records", JSONArray().put(record(7))))
+                repeat(2) { assertEquals("/api/remote.mux", server.takeRequest(5, TimeUnit.SECONDS)?.path) }
+                val page = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+                assertEquals("/api/session/page", page.path)
+                val body = JSONObject(page.body.readUtf8())
+
+                Thread.sleep(300)
+                assertTrue(next.receivedFrames.none { it.optString("type") == "cancel" })
+                assertEquals(2, next.receivedFrames.count { it.optString("endpoint") == "session/follow" })
+
+                val value = JSONObject().put("records", JSONArray().put(record(5)).put(record(6)))
+                    .put("hasMore", false)
+                val reply = JSONObject().put("type", "server-response").put("rpcId", body.getString("rpcId"))
+                    .put("result", JSONObject().put("ok", true).put("value", value))
+                server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(reply.toString()))
+                assertEquals(Update(watch, 7, listOf(5, 6, 7), "title-7"), take())
+                assertTrue(stopped.isEmpty())
             }
         }
     }
