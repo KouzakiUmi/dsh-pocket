@@ -128,6 +128,7 @@ void main() {
     double scale = 1,
     bool still = false,
     List<HiveSource>? sources,
+    List<HiveSource> Function(int)? onUpdate,
     bool across = true,
     List<Override> more = const [],
   }) async {
@@ -135,7 +136,10 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          hiveSourcesProvider.overrideWith((ref) => sources ?? hiveSample(quiet: quiet, more: ref.watch(_more))),
+          hiveSourcesProvider.overrideWith((ref) {
+            final update = ref.watch(_more);
+            return sources ?? onUpdate?.call(update) ?? hiveSample(quiet: quiet, more: update);
+          }),
           settingsProvider.overrideWith(() => _Settings(across)),
           hiveClockProvider.overrideWithValue(() => hiveNow),
           agentNewChatCwdProvider.overrideWithValue('/work/dsh-app'),
@@ -424,7 +428,9 @@ void main() {
     tester.view.viewInsets = const FakeViewPadding(bottom: 960);
     await run(tester, 400);
     expect(line('正在进行').hitTestable(), findsOneWidget);
-    expect(tester.getBottomRight(dock).dy, lessThanOrEqualTo(364));
+    final view = tester.view;
+    final keyboardTop = (view.physicalSize.height - view.viewInsets.bottom) / view.devicePixelRatio;
+    expect(tester.getBottomRight(dock).dy, lessThanOrEqualTo(keyboardTop));
     await tap(fold);
     expect(line('正在进行'), findsNothing);
     expect(line('读取 api.dart'), findsNothing);
@@ -464,6 +470,28 @@ void main() {
       expect(scroll, findsNothing);
       expect(live, findsOneWidget);
     }
+  });
+
+  testWidgets('room dock keeps the task toggle reachable while the last worker leaves', (tester) async {
+    SharedPreferences.setMockInitialValues({'chat_dock_folded': false});
+    await open(tester, const RoomPage(room: 'busy'), onUpdate: (step) => [busyRoomSample(busy: step == 0)]);
+    final dock = find.byType(RoomDock);
+    final tasks = find.descendant(of: dock, matching: find.text('0/71')).hitTestable();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 1020);
+    await run(tester, 500);
+    await tester.tap(tasks);
+    await run(tester, 500);
+    ProviderScope.containerOf(tester.element(dock)).read(_more.notifier).tell();
+    final view = tester.view;
+    final keyboardTop = (view.physicalSize.height - view.viewInsets.bottom) / view.devicePixelRatio;
+    for (final delay in [0, 40, 80, 400]) {
+      await tester.pump(Duration(milliseconds: delay));
+      expect(tasks, findsOneWidget);
+      expect(tester.getBottomRight(dock).dy, lessThanOrEqualTo(keyboardTop));
+    }
+    await tester.tap(tasks);
+    await run(tester, 500);
+    expect(find.descendant(of: dock, matching: find.byType(SingleChildScrollView)), findsNothing);
   });
 
   testWidgets('the rest of a room is a pull to the left away, and "back" puts it away first', (tester) async {

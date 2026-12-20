@@ -392,7 +392,7 @@ List<HiveSource> hiveSampleFiles() => [
 ];
 
 /// A long task list with enough active members to fill both scroll views.
-HiveSource busyRoomSample() {
+HiveSource busyRoomSample({bool busy = true}) {
   final agents = [for (var i = 0; i < 7; i++) 'worker$i'];
   final room = _Room('多人协作', agents, 30);
   for (var i = 0; i < 71; i++) {
@@ -412,7 +412,7 @@ HiveSource busyRoomSample() {
           hiveSession(
             '$agent/1',
             room: 'busy',
-            busy: true,
+            busy: busy,
             doing: (name: 'read', args: {'file_path': 'lib/$agent.dart'}, title: null),
           ),
       ],

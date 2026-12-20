@@ -82,9 +82,9 @@ class _RoomDockState extends ConsumerState<RoomDock> {
     if (folded || (_panel == _Panel.tasks && !opens) || (_panel == _Panel.live && who.isEmpty)) {
       _panel = null;
     }
-    // Keep both toggle rows above the composer, also with the keyboard up.
-    final bars = (tasks ? 1 : 0) + (who.isEmpty ? 0 : 1);
-    final reserved = bars * (DockMetrics.height + DockMetrics.gap) + 2 + 8 + 1;
+    // A departing slot still occupies space during its exit animation.
+    // Reserve both rows, outer padding, detail padding and divider throughout.
+    const reserved = 2 * (DockMetrics.height + DockMetrics.gap) + 2 + 8 + 1;
     final screen = MediaQuery.sizeOf(context).height;
     final most = (widget.availableHeight - reserved).clamp(
       0.0,
