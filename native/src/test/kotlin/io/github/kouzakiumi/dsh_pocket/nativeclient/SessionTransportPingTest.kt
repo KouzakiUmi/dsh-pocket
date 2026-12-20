@@ -182,7 +182,9 @@ class SessionTransportPingTest {
                 server.close()
             } catch (_: IOException) {
             }
-            for (socket in sockets.toList()) {
+            // A worker can remove the last socket between a size check and next().
+            // Iterate the concurrent set directly with its weakly consistent iterator.
+            for (socket in sockets) {
                 try {
                     socket.close()
                 } catch (_: IOException) {

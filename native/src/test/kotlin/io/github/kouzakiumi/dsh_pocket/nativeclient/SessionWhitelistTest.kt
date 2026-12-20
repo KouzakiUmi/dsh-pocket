@@ -40,7 +40,7 @@ class SessionWhitelistTest {
         val ALLOWED_CANCEL_KEYS = setOf("type", "streamId")
         val ALLOWED_FOLLOW_REQUEST_KEYS = setOf("address", "assistantStream", "maxMessages", "turnWindow")
         val ALLOWED_PAGE_TOP_KEYS = setOf("type", "rpcId", "method", "payload")
-        val ALLOWED_PAGE_REQUEST_KEYS = setOf("address", "throughSeq", "beforeSeq", "maxMessages")
+        val ALLOWED_PAGE_REQUEST_KEYS = setOf("address", "throughSeq", "beforeSeq", "maxMessages", "turnWindow")
 
         const val WS_PATH = "/api/remote.mux"
         const val PAGE_PATH = "/api/session/page"
@@ -143,6 +143,13 @@ class SessionWhitelistTest {
             if (args.keySet() != setOf("request")) return "unexpected page args keys: ${args.keySet()}"
             val request = args.opt("request") as? JSONObject ?: return "missing request object"
             if (request.has("activate")) return "activate is forbidden on native session/page"
+            if (request.has("turnWindow")) {
+                val window = request.optJSONObject("turnWindow") ?: return "invalid page turn window"
+                if (window.keySet() != setOf("minMessages", "minTurns") ||
+                    window.opt("minMessages") != 50 || window.opt("minTurns") != 2) {
+                    return "unexpected page turn window"
+                }
+            }
             val unexpected = request.keySet() - ALLOWED_PAGE_REQUEST_KEYS
             if (unexpected.isNotEmpty()) return "unexpected page request keys: $unexpected"
             return null
@@ -229,6 +236,11 @@ class SessionWhitelistTest {
             SessionFollow.HistoryRequest(from = 1, before = 10L, through = 12),
         )
 
+        val older = SessionWire.older("rpc-2", address(), before = 10, through = 12)
+        assertNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", older.toString()))
+        older.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
+            .getJSONObject("turnWindow").put("activate", true)
+        assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", older.toString()))
         assertNull(WireAllowlist.validateWsFrame(events))
         assertNull(WireAllowlist.validateWsFrame(follow))
         assertNull(WireAllowlist.validateWsFrame(quietFollow))
