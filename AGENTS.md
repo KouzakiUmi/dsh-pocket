@@ -16,8 +16,8 @@
 
 ## 主聊天读取路径
 
-- [本机引擎连接](app/lib/state/connection_state.dart)声明 `supportsNativeSession`。普通连接、脚本客户端和 HTTP 回环默认不提供原生读取；测试保留实际主机身份与版本探测。
-- [ChatController](app/lib/state/chat_state.dart) 选择唯一主订阅。`DSH_NATIVE_SESSION` 只提供默认值，正式构建默认关闭。「设置 → 诊断」的显式选择在下次完整启动后优先；开启时仍须满足 Android、本机引擎和传输资格。原生只接管读取，发送、审批及宿主请求仍走 Dart。
+- [本机引擎与合格转发连接](app/lib/state/connection_state.dart)声明 `supportsNativeSession`。普通连接、脚本客户端和 HTTP 回环默认不提供原生读取；测试保留实际主机身份与版本探测。
+- [ChatController](app/lib/state/chat_state.dart) 选择唯一主订阅。`DSH_NATIVE_SESSION` 只提供默认值，正式构建默认关闭。「设置 → 诊断」的显式选择在下次完整启动后优先；远程读取有独立开关，默认关闭。仅限 Android 本机引擎、SSH 和有 DSH 的已配对电脑，须校验主机、转发地址与登录凭据。中继、子代理和仅有 Agent 的电脑不启用。原生只接管读取，发送、审批及宿主请求仍走 Dart。
 - [自动检查](.github/workflows/pocket.yml) 共用 `session_tests` 双态清单。新增会话回归放入这份清单；当前真机验收见[同应用验收](docs/design/native-session-in-app.md)，历史发布状态见 [2.3.6 交接](docs/design/native-release-2.3.6-handoff.md)。
 
 ## 蜂群协作

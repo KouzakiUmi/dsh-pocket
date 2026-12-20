@@ -86,6 +86,10 @@ jobs:
           # Use the same session contracts with and without native reads.
           session_tests=(
             test/chat/native_chat_wiring_test.dart test/state/native_session_bridge_test.dart
+            test/state/run_pulse_test.dart test/state/run_pulse_background_test.dart test/state/run_pulse_sampling_test.dart
+            test/remote/ssh_link_test.dart test/remote/ssh_forward_deadline_test.dart test/remote/ssh_cancellation_test.dart
+            test/remote/ssh_recovery_ownership_test.dart test/remote/hosts_state_test.dart test/remote/gateway_road_test.dart
+            test/desktop/computer_link_test.dart test/desktop/paired_computer_test.dart
             test/state/native_session_settings_test.dart test/state/native_session_stats_test.dart test/state/native_session_provider_test.dart
             test/settings/native_session_section_test.dart test/chat/native_activity_strip_test.dart
             test/chat/activation_discovery_test.dart test/chat/chat_host_approval_test.dart

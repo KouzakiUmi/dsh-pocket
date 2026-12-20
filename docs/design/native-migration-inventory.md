@@ -2,12 +2,14 @@
 
 基线：`afb6084`（2026-12-21）。本文是待办盘点，不是完成报告；S3 真机验收、S4 远程接入和 S5 默认启用均不因本文而视为完成。
 
+**2.3.9 开发分支进展**　S4 已接入可选远程读取、后台静默与恢复、实时速度样本和助手行元数据。核对[覆盖范围](native-session-coverage.md)及[真机步骤](native-session-in-app.md)。下文的生产状态按 2.3.8 记录，尚未切换默认路径。
+
 ## 1. 生产入口与当前边界
 
 - 正式入口仍是 Flutter：`app/lib/main.dart` 启动 `DshApp`；`app/lib/app.dart:314,362` 创建 `MaterialApp` 并进入 `RootGate`；`root_gate.dart:515` 进入 `ModeHome`，最终由 `HomeShell` 承载聊天、抽屉和设置。
 - Android 宿主 `DshFlutterEngine.kt:40` 注册 Kotlin 插件后仍调用 `executeDefaultDartEntrypoint()`。因此“已有 Kotlin 插件/原生视图”不等于完全原生。
 - `AGENTS.md` 规定 `main` 是 Android 原生重构后的发布主线，新页面优先复用 `native/` 与现有会话、审批、设置；`reference/flutter` 只作兼容参考，不发布。
-- 当前原生能力是本机主会话的**可选只读**路径：`NativeSessionPlugin` 只有 attach/detach/open/close/rows/sync/background/foreground/resume/stats，没有发送、审批或提问端点；`ChatController` 仍持有持久 transcript、发送、取消、审批、提问和宿主请求。正式构建默认关闭，远程连接继续走 Dart。
+- 当前原生能力是本机主会话的**可选只读**路径：`NativeSessionPlugin` 只有 attach/detach/open/close/abandon/rows/sync/background/foreground/resume/stats，没有发送、审批或提问端点；`ChatController` 仍持有持久 transcript、发送、取消、审批、提问和宿主请求。正式构建默认关闭，远程连接继续走 Dart。
 - 交接 `native-release-2.3.6-handoff.md:28-30` 仍把 S3 隔离真机验收列为下一步；`native-session-in-app.md` 明确 SSH、已配对电脑后续接入，中继永久 Dart。
 
 状态标记：**仍在 Dart/Flutter**＝完全原生的未完成项；**部分原生**＝Kotlin 能力已有但生产主权或 UI 仍在 Dart；**保留 Dart**＝明确不纳入 Android 原生化。
