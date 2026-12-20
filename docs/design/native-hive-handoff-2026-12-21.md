@@ -1,21 +1,23 @@
-# DSH Pocket 原生迁移交接 · 2026-12-21 · mh48e
+# DSH Pocket 原生迁移交接 · 2026-12-21 · bq5oq
 
-**2.3.8 已正式发布，2.3.9 正在迁移。新房间从 `feature/mh48e-native-handoff` 接手。** 本文取代 12 月 19 日交接中的分支和进度信息。完整迁移尚未完成。
+**2.3.8 已正式发布，2.3.9 正在迁移。新房间从 `ci/pocket-bq5oq-native` 接手。** 本文取代 12 月 19 日交接中的分支和进度信息。完整迁移尚未完成。
 
 ## 先定位代码
 
 | 用途 | 分支、提交和位置 |
 | --- | --- |
 | 当前正式版 | `main` 与 `origin/main` 为 `afb6084`，主目录 `/root/workspace/dsh-pocket` |
-| 已通过云端验证 | `1856bec`，[Actions 50659465733](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50659465733)。只执行 verify，签名发布跳过符合预期 |
-| 最新开发代码 | `feature/mh48e-native-handoff`，最后一笔代码 `e974ccb`，其后为本文。已在 `/root/workspace/pocket-mh48e-update` 签出。以此分支为准，不要从旧的 `ci/pocket-mh48e-s4` 或 main 重新拼各成员分支 |
+| 最新开发代码 | `ci/pocket-bq5oq-native`，工作树 `/root/workspace/pocket-bq5oq-native`，接续 `feature/mh48e-native-handoff` 的 `5022865` |
+| 阶段验证 | [Actions 50666076679](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50666076679) 对应 `2a3e4467`，覆盖工具、附件、开关绘制代码编译和清理看护。后续轮次、分享、阅读位置和模拟器测试请按 [CI 分支的最新提交](https://github.com/KouzakiUmi/dsh-pocket/actions/workflows/pocket.yml?query=branch%3Aci%2Fpocket-bq5oq-native) 核对 |
+
+宿主中断后先在已有工作树执行 `git status -sb` 和 `git log -6 --oneline`，保留未提交内容。重型构建、模拟器和 Flutter 双态测试走 GitHub Actions，避免在手机上并发启动 Gradle 和 Flutter。
 
 在新房间先执行以下命令。当前仓库的默认 fetch 只取 main，换机器需要显式获取开发分支。
 
 ```bash
 cd /root/workspace/dsh-pocket
-git fetch origin refs/heads/feature/mh48e-native-handoff:refs/remotes/origin/feature/mh48e-native-handoff
-git worktree add -b ci/pocket-native-next /root/workspace/pocket-native-next origin/feature/mh48e-native-handoff
+git fetch origin refs/heads/ci/pocket-bq5oq-native:refs/remotes/origin/ci/pocket-bq5oq-native
+git worktree add -b ci/pocket-native-next /root/workspace/pocket-native-next origin/ci/pocket-bq5oq-native
 cd /root/workspace/pocket-native-next
 git log -6 --oneline
 git diff --check afb6084..HEAD
@@ -23,7 +25,13 @@ git diff --check afb6084..HEAD
 
 如果上面的新工作树已存在，直接核对其分支和提交。按新房间选择未占用的分支和目录即可。主目录保留用户的 `.qwen/`、12 月 19 日交接和 `pocket-android-performance.md`，勿清理或混入提交。主目录的本篇副本用于发现交接，受版本控制的同名文档在开发分支。
 
-## 用户要求和协作方式
+## 本轮增量
+
+- [原生会话](native-session-coverage.md)已覆盖 64 位附件大小、跨片段 Unicode 截断、工具和通知的跨端回放。回复使用事件中的轮次和步骤。向上补页时，同一步的首条回复仍可接管共享行键，阅读位置、分享选择和链接跟随原消息。旧格式回放没有步骤字段，保留空值。
+- 性能和开发者引擎设置复用 [SettingsIndicator](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/SettingsIndicator.kt)。[设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/SettingsIndicatorTest.kt)检查轨道、滑块、单选标记、禁用行和从右向左布局。
+- [清理看护 release14](../../guardian/README.md)删除了后台 Bash 配额与临时目录轮换。应用启动和文件浏览不再替换既有临时目录。已安装的旧模块独立于 APK，更新步骤见模块说明。手机内存不足仍可能触发系统终止进程。
+
+## 上一轮协作与验证记录（mh48e）
 
 - 目标是完成 Android 原生迁移。用同一个日常应用验收，不发独立测试包，不中断用户正在使用的应用。正式版已发，未要求现在再发布 2.3.9。
 - 由摇光协调。先看 [路由说明](agent-routing.md)，按文件划分独立 worktree，通过房间任务清单分工。测试和 CI 期间安排其他人继续实现、核对或整理。天狼（agy）只接短任务，长工具交给协调者。**不要给毕宿（Pi）派单**。旧房间心宿和大角出现过上下文耗尽，新房间先确认能否正常接收。旧房间的 free 状态不能当作代码缺失的证据。
@@ -56,10 +64,10 @@ git diff --check afb6084..HEAD
 
 参见[验收清单](native-session-coverage.md)、[同一应用验收](native-session-in-app.md)和[双态测试清单](../../.github/workflows/pocket.yml)。临时联调夹具在旧开发树的 `app/.dart_tool/` 和本机 `/tmp/mh-s4-codec/`，未入库，不作为新工作树的依赖。
 
-## 新房间建议先做
+## 下一步
 
-1. 用新工作树推送验证分支，补跑最后增量的 CI。把跨端附件行的实际编解码加入现有回放，查大文件字节数（Kotlin 附件模型为 Int，Dart 可接收更大的整数）、空值、超限省略、重连及历史前插。保留 `session_tests` 两态。
-2. 并行补工具结果分片、通知与持久行投影的等价性。接入真实列表前核对前插后重复 turn/step 行键、引用与搜索定位、分叉、命令、伙伴回执、发送对账。保留完整 Dart 回退，不能用有限窗口覆盖完整历史。
+1. 先核对 CI 分支上 verify、android-tests 和 settings-ui 三项结果。正式包仍需在同一应用中复测，保留 `session_tests` 两态。
+2. 接入真实列表前核对前插后重复 turn/step 行键、引用与搜索定位、分叉、命令、伙伴回执、发送对账。保留完整 Dart 回退，不能用有限窗口覆盖完整历史。
 3. 按[迁移清单](native-migration-inventory.md)推进写操作所有权和幂等、Agent 与蜂群状态、系统服务、功能页面，最后再做根导航切换。真机验收可并行。不要把此次开发分支当成已发布成果。
 
 ## 旧房间的 20 次限制
