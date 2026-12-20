@@ -3,10 +3,11 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.HistoryPage
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionFollow
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionLogEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionRows
+import java.nio.ByteBuffer
 import java.util.Base64
 import org.json.JSONObject
 
-/** A single offline fixture, one native sync envelope per input frame. */
+/** A single offline fixture, one sync envelope followed by one rows envelope per input frame. */
 object SessionSyncReplay {
     @JvmStatic
     fun main(args: Array<String>) {
@@ -28,31 +29,25 @@ object SessionSyncReplay {
                 else -> checkNotNull(epoch).accept(frame)
             }
             if (result == SessionFollow.Result.HISTORY) {
-                publishError("awaiting_snapshot")
+                publish(StandardMethodCodec.INSTANCE.encodeErrorEnvelope("awaiting_snapshot", null, null))
             } else {
                 check(result == SessionFollow.Result.APPLIED || result == SessionFollow.Result.DUPLICATE) {
                     "unexpected follow result: $result"
                 }
                 val sync = checkNotNull(follow.sync.read(cursor, follow.transcript, follow.revision, follow.ready))
                 cursor = sync.getValue("cursor") as Int
-                publish(sync + mapOf("generation" to 1, "registration" to 1))
+                publish(StandardMethodCodec.INSTANCE.encodeSuccessEnvelope(
+                    sync + mapOf("generation" to 1, "registration" to 1),
+                ))
             }
-            publish(checkNotNull(SessionRows.snapshot(1, args.single(), follow.transcript, follow.revision ?: 0, follow.ready)) {
-                "row projection failed"
-            } + mapOf("generation" to 1, "registration" to 1))
+            val rows = checkNotNull(
+                SessionRows.snapshot(1, args.single(), follow.transcript, follow.revision ?: 0, follow.ready),
+            ) { "row projection failed" }
+            publish(StandardMethodCodec.INSTANCE.encodeSuccessEnvelope(rows + ("registration" to 1)))
         }
     }
 
-    private fun publishError(code: String) {
-        val envelope = StandardMethodCodec.INSTANCE.encodeErrorEnvelope(code, null, null)
-        val bytes = ByteArray(envelope.position())
-        envelope.flip()
-        envelope.get(bytes)
-        println(Base64.getEncoder().encodeToString(bytes))
-    }
-
-    private fun publish(value: Map<String, Any?>) {
-        val envelope = StandardMethodCodec.INSTANCE.encodeSuccessEnvelope(value)
+    private fun publish(envelope: ByteBuffer) {
         val bytes = ByteArray(envelope.position())
         envelope.flip()
         envelope.get(bytes)

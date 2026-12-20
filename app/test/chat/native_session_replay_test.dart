@@ -29,15 +29,13 @@ void main() {
       final lines = file.readAsLinesSync().where((line) => line.trim().isNotEmpty);
       final String id = jsonDecode(lines.first)['header']['id'] as String;
       final replay = await _Replay.start(bus, classpath!, id);
-      addTearDown(replay.dispose);
       final transcript = ChatTranscript();
       var samples = 0;
       var displays = 0;
       var cursor = -1;
-      await replay.bridge.attach();
-      await replay.bridge.open(binding: 1, host: 'http://127.0.0.1:1', session: id);
       for (final (index, line) in lines.indexed) {
         replay.server.stdin.writeln(line);
+        await replay.server.stdin.flush();
         final result = await replay.bridge.sync(id, 1, sinceSeq: cursor);
         final frame = jsonDecode(line) as Map<String, dynamic>;
         transcript.apply(parseFollowFrame(id, frame, isResync: cursor >= 0));
@@ -66,9 +64,6 @@ void main() {
 
   test('native attachment rows preserve null and zero metadata', () async {
     final replay = await _Replay.start(bus, classpath!, 'attachment-nulls');
-    addTearDown(replay.dispose);
-    await replay.bridge.attach();
-    await replay.bridge.open(binding: 1, host: 'http://127.0.0.1:1', session: 'attachment-nulls');
     await replay.send(
       _snapshot('attachment-nulls', 1, [
         _userEvent(1, [
@@ -95,14 +90,8 @@ void main() {
     expect(row.files.last.bytes, 0);
   }, skip: skip);
 
-  // The native byte fields become Long in the companion attachment fix. This
-  // regression must keep failing on the Int-only base rather than silently
-  // converting the count to null at the codec boundary.
   test('native attachment rows preserve 64-bit byte counts', () async {
     final replay = await _Replay.start(bus, classpath!, 'attachment-large');
-    addTearDown(replay.dispose);
-    await replay.bridge.attach();
-    await replay.bridge.open(binding: 1, host: 'http://127.0.0.1:1', session: 'attachment-large');
     await replay.send(
       _snapshot('attachment-large', 1, [
         _userEvent(1, [
@@ -131,9 +120,6 @@ void main() {
 
   test('native attachment rows omit both lists beyond count and UTF-16 limits', () async {
     final replay = await _Replay.start(bus, classpath!, 'attachment-limits');
-    addTearDown(replay.dispose);
-    await replay.bridge.attach();
-    await replay.bridge.open(binding: 1, host: 'http://127.0.0.1:1', session: 'attachment-limits');
     final native = await replay.send(
       _snapshot('attachment-limits', 3, [
         _userEvent(1, [
@@ -149,6 +135,7 @@ void main() {
           for (var i = 0; i < 64; i++) {'type': 'file', 'attachment': <String, Object?>{}},
         ]),
       ]),
+      omitted: const {1, 2},
     );
     final rows = replay.transcript.items.whereType<UserChatItem>().toList();
     expect(rows[0].files, hasLength(65));
@@ -161,9 +148,6 @@ void main() {
 
   test('native attachment rows survive reconnect without duplicating history', () async {
     final replay = await _Replay.start(bus, classpath!, 'reconnect');
-    addTearDown(replay.dispose);
-    await replay.bridge.attach();
-    await replay.bridge.open(binding: 1, host: 'http://127.0.0.1:1', session: 'reconnect');
     await replay.send(
       _snapshot('reconnect', 1, [
         _userEvent(1, [_file('first')]),
@@ -184,9 +168,6 @@ void main() {
 
   test('history prepend retains earlier attachment rows and their order', () async {
     final replay = await _Replay.start(bus, classpath!, 'history');
-    addTearDown(replay.dispose);
-    await replay.bridge.attach();
-    await replay.bridge.open(binding: 1, host: 'http://127.0.0.1:1', session: 'history');
     await replay.send(_snapshot('history', 0, []));
     // A reconnected tail is not published until its missing prefix is repaired.
     await replay.send(
@@ -237,6 +218,9 @@ class _Replay {
         _ => throw StateError('unexpected call ${call.method}'),
       });
     });
+    addTearDown(replay.dispose);
+    await replay.bridge.attach();
+    await replay.bridge.open(binding: 1, host: 'http://127.0.0.1:1', session: id);
     return replay;
   }
 
@@ -250,7 +234,7 @@ class _Replay {
   int cursor;
   Map<String, Object?>? pendingSnapshot;
 
-  Future<NativeSessionRows> send(Map<String, Object?> frame) async {
+  Future<NativeSessionRows> send(Map<String, Object?> frame, {Set<int> omitted = const {}}) async {
     server.stdin.writeln(jsonEncode(frame));
     await server.stdin.flush();
     NativeSessionSync? result;
@@ -280,7 +264,7 @@ class _Replay {
       expect(cursor, transcript.cursor);
     }
     final rows = await bridge.rows(id);
-    _expectRows(rows, transcript, frame['type'] as String);
+    _expectRows(rows, transcript, frame['type'] as String, omitted: omitted);
     return rows;
   }
 
@@ -323,122 +307,60 @@ Map<String, Object?> _file(String name) => {
   'attachment': {'attachmentId': 'id-$name', 'name': '$name.bin'},
 };
 
-/// Compare the real typed native suffix with the Dart transcript. Attachment
-/// rows are compared field-for-field; other row kinds still cross the codec and
-/// must retain their type, stable key and contiguous suffix/window position.
-void _expectRows(NativeSessionRows actual, ChatTranscript transcript, String reason) {
+// These fixtures fit within the native window. No row may be silently dropped.
+void _expectRows(NativeSessionRows actual, ChatTranscript transcript, String reason, {Set<int> omitted = const {}}) {
   final expected = transcript.items;
-  final start = expected.length - actual.items.length;
-  expect(start, greaterThanOrEqualTo(0), reason: reason);
   expect(actual.cursor, transcript.cursor, reason: reason);
   expect(actual.totalLength, expected.length, reason: reason);
-  expect(actual.windowStart, start, reason: reason);
-  expect(actual.truncated, start > 0, reason: reason);
-  for (var i = 0; i < actual.items.length; i++) {
-    final row = actual.items[i];
-    final item = expected[start + i];
-    final expectedType = switch (item) {
-      UserChatItem() => 'user',
-      AssistantChatItem() => 'assistant',
-      ToolChatItem() => 'tool',
-      NoticeChatItem() => 'notice',
-    };
-    final actualType = switch (row) {
-      NativeSessionUserRow() => 'user',
-      NativeSessionAssistantRow() => 'assistant',
-      NativeSessionToolRow() => 'tool',
-      NativeSessionNoticeRow() => 'notice',
-    };
-    expect((actualType, row.key), (expectedType, item.key), reason: '$reason row $i');
-    if (row case NativeSessionUserRow(:final attachmentsTruncated)) {
-      final user = item as UserChatItem;
-      expect(_actualUserRow(row), _expectedUserRow(user), reason: '$reason row $i');
-      expect(attachmentsTruncated, !_attachmentsFit(user), reason: '$reason row $i');
+  expect(actual.windowStart, 0, reason: reason);
+  expect(actual.truncated, isFalse, reason: reason);
+  expect(actual.items, hasLength(expected.length), reason: reason);
+  for (final (i, row) in actual.items.indexed) {
+    final item = expected[i];
+    final at = '$reason row $i';
+    expect(row.key, item.key, reason: at);
+    switch ((row, item)) {
+      case (NativeSessionUserRow native, UserChatItem user):
+        expect(
+          (native.seq, native.time, native.text, native.sourceKind, native.requestId),
+          (user.seq, user.time, user.text, user.sourceKind, user.requestId),
+          reason: at,
+        );
+        expect(native.textTruncated, isFalse, reason: at);
+        final truncated = omitted.contains(user.seq);
+        expect(native.attachmentsTruncated, truncated, reason: at);
+        expect(native.images, [
+          if (!truncated)
+            for (final image in user.images)
+              (
+                attachmentId: image.attachmentId,
+                mediaType: image.mediaType,
+                bytes: image.bytes,
+                width: image.width,
+                height: image.height,
+                name: image.name,
+              ),
+        ], reason: at);
+        expect(native.files, [
+          if (!truncated)
+            for (final file in user.files) (attachmentId: file.attachmentId, name: file.name, bytes: file.bytes),
+        ], reason: at);
+      case (NativeSessionToolRow native, ToolChatItem tool):
+        expect(
+          (native.seq, native.callSeq, native.callId, native.resultText, native.phoneRunId),
+          (tool.seq, tool.callSeq, tool.callId, tool.resultText, tool.phoneRunId),
+          reason: at,
+        );
+      case (NativeSessionNoticeRow native, NoticeChatItem notice):
+        expect(
+          (native.seq, native.kind, native.text, native.details, native.senderSessionId),
+          (notice.seq, notice.kind, notice.text, notice.details, notice.senderSessionId),
+          reason: at,
+        );
+      case (NativeSessionAssistantRow _, AssistantChatItem _):
+        break; // Assistant display data is checked on the sync response.
+      default:
+        fail('$at: ${row.runtimeType} does not match ${item.runtimeType}');
     }
   }
 }
-
-Map<String, Object?> _actualUserRow(NativeSessionUserRow row) => {
-  'type': 'user',
-  'key': row.key,
-  'seq': row.seq,
-  'time': row.time.millisecondsSinceEpoch,
-  'text': row.text,
-  'sourceKind': row.sourceKind,
-  if (row.requestId != null) 'requestId': row.requestId,
-  if (row.attachmentsTruncated)
-    'attachmentsTruncated': true
-  else ...{
-    if (row.images.isNotEmpty)
-      'images': [
-        for (final image in row.images)
-          {
-            'attachmentId': image.attachmentId,
-            'mediaType': image.mediaType,
-            if (image.bytes != null) 'bytes': image.bytes,
-            if (image.width != null) 'width': image.width,
-            if (image.height != null) 'height': image.height,
-            if (image.name != null) 'name': image.name,
-          },
-      ],
-    if (row.files.isNotEmpty)
-      'files': [
-        for (final file in row.files)
-          {
-            if (file.attachmentId != null) 'attachmentId': file.attachmentId,
-            if (file.name != null) 'name': file.name,
-            if (file.bytes != null) 'bytes': file.bytes,
-          },
-      ],
-  },
-  if (row.textTruncated) 'textTruncated': true,
-};
-
-Map<String, Object?> _expectedUserRow(UserChatItem user) => {
-  'type': 'user',
-  'key': user.key,
-  'seq': user.seq,
-  'time': user.time.millisecondsSinceEpoch,
-  'text': _bounded(user.text),
-  'sourceKind': user.sourceKind,
-  if (user.requestId != null) 'requestId': user.requestId,
-  if (_attachmentsFit(user)) ...{
-    if (user.images.isNotEmpty) 'images': user.images.map((image) => image.toJson()).toList(),
-    if (user.files.isNotEmpty)
-      'files': [
-        for (final file in user.files)
-          {
-            if (file.attachmentId != null) 'attachmentId': file.attachmentId,
-            if (file.name != null) 'name': file.name,
-            if (file.bytes != null) 'bytes': file.bytes,
-          },
-      ],
-  } else
-    'attachmentsTruncated': true,
-  if (user.text.length > 60000) 'textTruncated': true,
-};
-
-bool _attachmentsFit(UserChatItem user) {
-  if (user.images.length + user.files.length > 64) return false;
-  var units = 0;
-  if (user.images.isNotEmpty) units += 'images'.length;
-  for (final image in user.images) {
-    final values = image.toJson();
-    units += 'attachmentId'.length + 'mediaType'.length + image.attachmentId.length + image.mediaType.length;
-    for (final entry in values.entries) {
-      if (entry.key == 'attachmentId' || entry.key == 'mediaType') continue;
-      units += entry.key.length + (entry.value is String ? (entry.value as String).length : 0);
-    }
-  }
-  if (user.files.isNotEmpty) units += 'files'.length;
-  for (final file in user.files) {
-    for (final entry in {'attachmentId': file.attachmentId, 'name': file.name, 'bytes': file.bytes}.entries) {
-      if (entry.value == null) continue;
-      units += entry.key.length + (entry.value is String ? (entry.value as String).length : 0);
-    }
-  }
-  return units <= 60000;
-}
-
-String _bounded(String text) =>
-    text.length <= 60000 ? text : '${text.substring(0, 60000 - '\n…[truncated]'.length)}\n…[truncated]';

@@ -17,7 +17,7 @@
 
 [S4 首轮自动检查](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50653128796)对应 `48f6703`。后续开发在同一批快照或增量中附带最近 500 个持久行窗口内的助手显示信息，只包含序号、时间、已播报标记和最终答案标记。正文仍取自原始事件。历史前插可能改变行键归属，接收端按合并后的顺序分配行键。旧版插件和窗口外消息继续由 Dart 计算。同一客户端刷新 Cookie 后，所有已打开的原生聊天都须重新绑定。
 
-[跨端回放](../../app/test/chat/native_session_replay_test.dart)在两种默认开关下读取 8 组共 267 帧的合成记录，经 [Kotlin 订阅和真实编解码器](../../tooling/draft-replay/SessionSyncReplay.kt)返回 Dart，对照持久游标、草稿游标、显示时间与标记。订阅注册由测试代替，无法据此判定 Android 生命周期和真机性能。首次快照才确认的子代理在发布草稿和控制状态前退回 Dart，按正常切换处理。
+[跨端回放](../../app/test/chat/native_session_replay_test.dart)在两种默认开关下读取 8 组共 267 帧的合成记录，经 [Kotlin 订阅和真实编解码器](../../tooling/draft-replay/SessionSyncReplay.kt)返回 Dart，对照持久游标、草稿游标、显示时间、行键、工具结果及通知。另有 5 项附件回放，覆盖空值与零值、64 位字节数、整组超限省略、重连去重和历史补页。订阅注册由测试代替，无法据此判定 Android 生命周期和真机性能。首次快照才确认的子代理在发布草稿和控制状态前退回 Dart，按正常切换处理。
 
 真机验收仍需记录以下三组结果。
 
