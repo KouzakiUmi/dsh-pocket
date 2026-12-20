@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:dsh_client/dsh_client.dart' show AssistantDisplay;
+import 'package:dsh_client/dsh_client.dart' show AssistantDisplay, HistoryPage, SessionLogEvent;
 import 'package:flutter/services.dart';
 
 /// Passive native session transport for eligible local or forwarded chats. Disabled by default.
@@ -268,6 +268,40 @@ class NativeSessionBridge {
       throw StateError('Native session rows session changed');
     }
     return NativeSessionRows._fromMap(result, requestGeneration);
+  }
+
+  /// One older page, scoped to the same holder as the live stream.
+  Future<HistoryPage> history(String session, int registration, {required int before, required int through}) async {
+    if (session.trim().isEmpty || registration < 1 || before < 0 || through < before) {
+      throw ArgumentError('Invalid native history request');
+    }
+    final life = _lifetime;
+    final generation = _generation;
+    final page = await _invoke('history', {
+      'session': session,
+      'registration': registration,
+      'beforeSeq': before,
+      'throughSeq': through,
+    });
+    if (life != _lifetime ||
+        generation != _generation ||
+        page is! Map ||
+        page['session'] != session ||
+        _field<int>(page, 'generation') != generation ||
+        _field<int>(page, 'registration') != registration ||
+        _field<int>(page, 'beforeSeq') != before) {
+      throw StateError('Native history page changed ownership');
+    }
+    final more = _field<bool>(page, 'hasMore');
+    final events = _field<List>(
+      page,
+      'events',
+    ).map(_eventFromMap).map(SessionLogEvent.fromJson).toList(growable: false);
+    var expected = before - events.length;
+    if (expected < 0 || (more && events.isEmpty) || events.any((event) => event.seq != expected++)) {
+      throw const FormatException('Invalid native history page sequence');
+    }
+    return HistoryPage(events, more);
   }
 
   /// Drains durable events after [sinceSeq] and returns the current live draft

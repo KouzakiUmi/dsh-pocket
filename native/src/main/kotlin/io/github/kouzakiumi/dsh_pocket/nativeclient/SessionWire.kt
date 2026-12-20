@@ -46,6 +46,14 @@ object SessionWire {
         .put("type", "cancel")
         .put("streamId", streamId)
 
+    /** Explicit scrollback uses the chat turn window. Gap repair must
+     * continue to ask for every event in its missing range instead. */
+    fun older(rpcId: String, address: JSONObject, before: Int, through: Int): JSONObject =
+        page(rpcId, address, SessionFollow.HistoryRequest(0, before.toLong(), through)).apply {
+            getJSONObject("payload").getJSONObject("args").getJSONObject("request")
+                .put("turnWindow", JSONObject().put("minMessages", DEFAULT_MIN_MESSAGES).put("minTurns", DEFAULT_MIN_TURNS))
+        }
+
     fun page(
         rpcId: String,
         address: JSONObject,

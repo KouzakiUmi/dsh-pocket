@@ -117,6 +117,23 @@ class NativeSessionPlugin : FlutterPlugin {
                     }
                     return
                 }
+                "history" -> {
+                    only("lifetime", "session", "registration", "beforeSeq", "throughSeq")
+                    pendingRows.add(result)
+                    try {
+                        sessionOwner.history(
+                            int("lifetime"), string("session"), int("registration"), int("beforeSeq"), int("throughSeq"),
+                        ) { page ->
+                            if (!pendingRows.remove(result)) return@history
+                            if (page == null) result.error("history_unavailable", "History page unavailable", null)
+                            else result.success(page)
+                        }
+                    } catch (error: RuntimeException) {
+                        pendingRows.remove(result)
+                        throw error
+                    }
+                    return
+                }
                 "sync" -> {
                     only("lifetime", "session", "registration", "sinceSeq", "baseline")
                     val lifetime = int("lifetime")

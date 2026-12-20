@@ -11,6 +11,8 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -157,6 +159,95 @@ class NativeSessionPluginTest {
             assertEquals(false, call("abandon", cancel).value)
             call("attach", null)
             assertEquals("stale_lifetime", call("abandon", cancel).code)
+        }
+    }
+
+    @Test fun historyPrependsWhileLiveWithoutReopening() = scrollback("success")
+    @Test fun historyDoesNotMergeAcrossGap() = scrollback("gap")
+    @Test fun closeCancelsHistoryExactlyOnce() = scrollback("close")
+    @Test fun historyCannotReachReplacementRegistration() = scrollback("replace")
+    @Test fun historyAuthFailurePausesTheSharedReader() = scrollback("auth")
+
+    private fun scrollback(mode: String) {
+        MockWebServer().use { server ->
+            val peer = SessionPeer(server)
+            val queue = LinkedBlockingQueue<() -> Unit>()
+            val owner = SessionOwner(publishExecutor = { queue.add(it) })
+            val plugin = NativeSessionPlugin()
+            fun call(method: String, args: Map<String, Any?>?) =
+                Result().also { handle(plugin, owner, method, args, it) }
+            fun drain() = checkNotNull(queue.poll(5, TimeUnit.SECONDS)).invoke()
+            fun record(seq: Int) = JSONObject().put("type", "event").put("event", JSONObject()
+                .put("type", "future/test").put("seq", seq).put("time", 1000 + seq))
+            owner.use {
+                val life = (call("attach", null).value as Map<*, *>)["lifetime"] as Int
+                val base = mapOf("lifetime" to life, "session" to "a")
+                val open = base + mapOf("binding" to 1, "host" to server.url("/").toString(),
+                    "hostHeader" to "127.0.0.1:8080", "cookie" to "dsh-auth-test=temporary")
+                val reg = (call("open", open).value as Map<*, *>)["registration"] as Int
+                peer.ready()
+                val stream = peer.follow("a")
+                peer.item(stream, JSONObject().put("type", "snapshot").put("cursor", 3).put("hasMore", true)
+                    .put("records", JSONArray().put(record(3))))
+                drain()
+                server.takeRequest(5, TimeUnit.SECONDS)
+                val holder = base + ("registration" to reg)
+                val request = holder + mapOf("beforeSeq" to 3, "throughSeq" to 3)
+                assertEquals("bad_args", call("history", request + ("beforeSeq" to 4)).code)
+                val result = call("history", request)
+                val http = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+                assertEquals("/api/session/page", http.path)
+                assertEquals("127.0.0.1:8080", http.getHeader("Host"))
+                assertEquals("dsh-auth-test=temporary", http.getHeader("Cookie"))
+                val body = JSONObject(http.body.readUtf8())
+                val wire = body.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
+                assertEquals("a", wire.getJSONObject("address").getString("sessionId"))
+                assertEquals(3, wire.getInt("beforeSeq"))
+                assertEquals(3, wire.getInt("throughSeq"))
+                assertEquals(500, wire.getInt("maxMessages"))
+                assertEquals(50, wire.getJSONObject("turnWindow").getInt("minMessages"))
+                assertEquals(2, wire.getJSONObject("turnWindow").getInt("minTurns"))
+                peer.item(stream, record(4))
+                drain()
+                if (mode == "close") {
+                    call("close", holder)
+                    drain()
+                    assertEquals(1, owner.stats()["pagesCanceled"])
+                }
+                val records = JSONArray().put(record(1))
+                if (mode != "gap") records.put(record(2))
+                val page = JSONObject().put("records", records).put("hasMore", false)
+                val reply = JSONObject().put("type", "server-response").put("rpcId", body.getString("rpcId"))
+                    .put("result", JSONObject().put("ok", true).put("value", page))
+                server.enqueue(MockResponse().setResponseCode(if (mode == "auth") 401 else 200).setBody(reply.toString()))
+                if (mode != "close") {
+                    val pending = checkNotNull(queue.poll(5, TimeUnit.SECONDS))
+                    if (mode == "replace") call("open", open)
+                    pending()
+                }
+                if (mode == "auth") {
+                    drain()
+                    assertEquals(1, owner.stats()["authPauses"])
+                }
+                if (mode == "success") {
+                    val response = result.value as Map<*, *>
+                    assertEquals(2, (response["events"] as List<*>).size)
+                    assertEquals(false, response["hasMore"])
+                    assertEquals(1, result.successes)
+                } else {
+                    assertEquals(1, result.errors)
+                    assertEquals("history_unavailable", result.code)
+                }
+                if (mode == "success" || mode == "gap") {
+                    val sync = call("sync", holder + mapOf("sinceSeq" to 3, "baseline" to true))
+                    drain()
+                    val snapshot = (sync.value as Map<*, *>)["snapshot"] as Map<*, *>
+                    assertEquals(4, snapshot["cursor"])
+                    assertEquals(mode == "gap", snapshot["hasMore"])
+                    assertEquals(if (mode == "gap") 2 else 4, (snapshot["records"] as List<*>).size)
+                    assertEquals(1, owner.stats()["connections"])
+                }
+            }
         }
     }
 

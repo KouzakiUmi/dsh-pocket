@@ -33,6 +33,8 @@ class _NativeChannel {
   bool deferFirstPublication = false;
   Completer<void>? closeGate;
   Completer<void>? nextSyncGate;
+  Completer<void>? historyGate;
+  Map<String, Object?> historyResult = {};
   Completer<void>? openGate;
   bool rejectCleanup = false;
   final _attempts = <String, int>{};
@@ -135,6 +137,18 @@ class _NativeChannel {
           if (_registrations[session] != registration) return false;
           _registrations.remove(session);
           return true;
+        case 'history':
+          final result = {
+            'generation': _generation,
+            'registration': args['registration'],
+            'session': args['session'],
+            'beforeSeq': args['beforeSeq'],
+            'events': [_turnStart()['event'], _assistantMessage()],
+            'hasMore': false,
+            ...historyResult,
+          };
+          await historyGate?.future;
+          return result;
         case 'sync':
           final gate = nextSyncGate;
           nextSyncGate = null;
@@ -1573,6 +1587,106 @@ void main() {
         expect(h.state.controlReady, isTrue);
         expect(h.state.usingNativeSession, isFalse);
       }, nativeEnabled: true);
+    });
+
+    Map<String, Object?> tailWithHistory() {
+      final sync = _baselineSync(
+        cursor: 2,
+        records: [
+          {'type': 'event', 'event': _turnEnd()},
+        ],
+      );
+      (sync['snapshot'] as Map)['hasMore'] = true;
+      return sync;
+    }
+
+    test('native first baseline allows paging and resync preserves the loaded prefix', () async {
+      await scenario(
+        (h) async {
+          expect(h.state.hasMoreHistory, isTrue);
+          expect(h.state.items.whereType<AssistantChatItem>(), isEmpty);
+          final gate = nativeChannel.historyGate = Completer<void>();
+          final loading = h.chat.loadOlder();
+          try {
+            await waitSync(() => nativeChannel.callsNamed('history').isNotEmpty, 'native page');
+            expect(h.state.loadingOlder, isTrue);
+            await h.chat.loadOlder();
+            final args = nativeChannel.callsNamed('history').single.arguments as Map;
+            expect(args['registration'], nativeChannel.registrationFor('S'));
+            expect(args['beforeSeq'], 2);
+            expect(args['throughSeq'], 2);
+          } finally {
+            gate.complete();
+          }
+          await loading;
+          expect(h.state.loadingOlder, isFalse);
+          expect(h.state.hasMoreHistory, isFalse);
+          final item = h.state.items.whereType<AssistantChatItem>().single;
+          expect((item.seq, item.text), (1, 'durable answer'));
+          expect(await h.chat.resync(), isTrue);
+          expect(h.state.hasMoreHistory, isFalse);
+          expect(h.state.items.whereType<AssistantChatItem>().single.key, item.key);
+          expect(h.primaryFollows, isEmpty);
+        },
+        nativeEnabled: true,
+        initialSync: tailWithHistory(),
+      );
+    });
+
+    test('an old page cannot populate a replacement native registration', () async {
+      await scenario(
+        (h) async {
+          final gate = nativeChannel.historyGate = Completer<void>();
+          final loading = h.chat.loadOlder();
+          try {
+            await waitSync(() => nativeChannel.callsNamed('history').isNotEmpty, 'native page');
+            expect(await h.chat.resync(), isTrue);
+          } finally {
+            gate.complete();
+          }
+          await loading;
+          expect(h.state.loadingOlder, isFalse);
+          expect(h.state.hasMoreHistory, isTrue);
+          expect(h.state.items.whereType<AssistantChatItem>(), isEmpty);
+          expect(h.state.error, isNull);
+          expect(h.state.controlReady, isTrue);
+        },
+        nativeEnabled: true,
+        initialSync: tailWithHistory(),
+      );
+    });
+
+    test('a malformed native page does not consume the cursor or replace the live reader', () async {
+      await scenario(
+        (h) async {
+          for (final invalid in [
+            {'registration': -1},
+            {'generation': -1},
+            {'session': 'other'},
+            {'beforeSeq': 9},
+            {
+              'events': [_turnStart()['event']],
+            },
+            {'hasMore': true, 'events': <Object?>[]},
+          ]) {
+            nativeChannel.historyResult = invalid;
+            await h.chat.loadOlder();
+            expect(h.state.loadingOlder, isFalse);
+            expect(h.state.hasMoreHistory, isTrue);
+            expect(h.state.error, isNotNull);
+            expect(h.state.controlReady, isTrue);
+            h.chat.dismissError();
+          }
+          nativeChannel.historyResult = {};
+          await h.chat.loadOlder();
+          expect(h.state.hasMoreHistory, isFalse);
+          expect(h.state.items.whereType<AssistantChatItem>().single.seq, 1);
+          expect(nativeChannel.openCalls, hasLength(1));
+          expect(h.primaryFollows, isEmpty);
+        },
+        nativeEnabled: true,
+        initialSync: tailWithHistory(),
+      );
     });
 
     test('Dart mux reconnect before the native socket waits for publication on the same registration', () async {

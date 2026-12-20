@@ -24,6 +24,11 @@ class SessionWatch @JvmOverloads constructor(
             .put("childSessionId", sessionId).put("mode", parent.mode.wire)
     }
 
+    internal fun older(before: Int, through: Int): Action.Page {
+        val id = UUID.randomUUID().toString()
+        return Action.Page(id, SessionWire.older(id, address, before, through))
+    }
+
     private val follow = SessionFollow(sessionId)
     val transcript get() = follow.transcript
     internal val revision get() = follow.revision ?: 0

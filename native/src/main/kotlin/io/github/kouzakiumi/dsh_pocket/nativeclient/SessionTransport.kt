@@ -165,6 +165,20 @@ class SessionTransport(
         }
     }
 
+    /** Scrollback is independent of repair. Do not stall live frames while
+     * the user waits for an older turn. Complete even on shutdown. */
+    internal fun history(watch: SessionWatch, before: Int, through: Int, done: (HistoryPage?) -> Unit) {
+        readRows(watch) { readable ->
+            val connection = active
+            if (readable == null || connection == null || readable.awaitingSnapshot ||
+                through > readable.transcript.cursor) {
+                done(null)
+            } else {
+                connection.history(watch, before, through, done)
+            }
+        }
+    }
+
     /** Only an explicit credential refresh may restart an auth-refused connection. */
     fun resume(cookie: String) {
         validateCookie(cookie)
@@ -243,6 +257,7 @@ class SessionTransport(
         private val incoming = Semaphore(32)
         @Volatile private var disposed = false
         private lateinit var socket: WebSocket
+        private val scrollback = mutableMapOf<SessionWatch, Pair<String, (HistoryPage?) -> Unit>>()
         private val pages = mutableMapOf<String, Call>()
         private var deadline: ScheduledFuture<*>? = null
 
@@ -260,6 +275,7 @@ class SessionTransport(
         }
 
         fun cancel(watch: SessionWatch) {
+            cancelHistory(watch)
             mux.cancel(watch)?.let { stop(it) }
         }
 
@@ -268,6 +284,7 @@ class SessionTransport(
             incoming.release() // Wake a reader even when shutdown skips queued work.
             deadline?.cancel(false)
             mux.close()
+            scrollback.keys.toList().forEach(::cancelHistory)
             pages.values.forEach(::cancelPage)
             pages.clear()
             if (!::socket.isInitialized) return
@@ -390,6 +407,7 @@ class SessionTransport(
 
         private fun stopped(watch: SessionWatch, sub: Subscription, action: Action.Stop) {
             sub.clearTimers()
+            cancelHistory(watch)
             stop(action)
             if (action.publish) onPublish(watch)
             if (active !== this || closed.get()) return
@@ -410,7 +428,32 @@ class SessionTransport(
             }
         }
 
-        private fun page(action: Action.Page) {
+        private fun cancelHistory(watch: SessionWatch) {
+            val (id, done) = scrollback.remove(watch) ?: return
+            pages.remove(id)?.let(::cancelPage)
+            done(null)
+        }
+
+        fun history(watch: SessionWatch, before: Int, through: Int, done: (HistoryPage?) -> Unit) {
+            if (watch in scrollback) return done(null)
+            val action = watch.older(before, through)
+            scrollback[watch] = action.rpcId to done
+            page(action) { data ->
+                scrollback.remove(watch)
+                val page = data?.let { SessionPageReply.decode(it, action.rpcId) }
+                // Never merge a page with a gap, overlap or non-advancing cursor.
+                val accepted = page?.takeIf {
+                    val first = before - it.events.size
+                    first >= 0 && (!it.hasMore || it.events.isNotEmpty()) &&
+                        it.events.withIndex().all { (i, event) ->
+                            event.seq == first + i && event.type.isNotEmpty() && jLong(event.wire, "time") != null
+                        }
+                }
+                done(accepted)
+            }
+        }
+
+        private fun page(action: Action.Page, historyReply: ((JSONObject?) -> Unit)? = null) {
             val id = action.rpcId
             val request = request("api/session/page")
                 .post(action.body.toString().toRequestBody(JSON)).build()
@@ -436,7 +479,8 @@ class SessionTransport(
                 private fun complete(status: Int?, data: JSONObject?) = post {
                     if (active !== this@Connection || pages.remove(id) !== call) return@post
                     if (status == 401 || status == 403) return@post failed(status)
-                    mux.page(id, data, status)?.let(::dispatch)
+                    if (historyReply != null) historyReply(data)
+                    else mux.page(id, data, status)?.let(::dispatch)
                 }
             })
         }

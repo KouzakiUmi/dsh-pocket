@@ -258,6 +258,43 @@ class SessionOwner(
         if (rejected) deliver { onRows(null) }
     }
 
+    /** Load a user-requested prefix without advancing the live cursor. A
+     * retained Dart transcript can already have older rows than a new watch.
+     * Only extend the native log when the returned page is contiguous to it. */
+    fun history(
+        life: Int, session: String, registration: Int, before: Int, through: Int,
+        onHistory: (Map<String, Any?>?) -> Unit,
+    ) {
+        require(session.isNotBlank() && registration > 0 && before >= 0 && through >= before)
+        synchronized(this) {
+            checkLifetime(life)
+            val holder = sessions[session]
+            val reader = transport
+            if (holder != null && holder.id == registration && foreground && !paused && reader != null) {
+                val source = generation
+                val subscription = connectionEpoch
+                val watch = holder.watch
+                fun current() = synchronized(this) {
+                    live(life, source) && foreground && !paused && subscription == epoch &&
+                        sessions[session] === holder && holder.id == registration
+                }
+                reader.history(watch, before, through) { page ->
+                    val result = if (page != null && current()) {
+                        if (watch.transcript.oldestSeq == before) watch.transcript.prependHistory(page)
+                        mapOf(
+                            "generation" to source, "session" to session, "registration" to registration,
+                            "beforeSeq" to before, "hasMore" to page.hasMore,
+                            "events" to page.events.map { SessionSync.javaValue(it.wire) },
+                        )
+                    } else null
+                    deliver { onHistory(if (current()) result else null) }
+                }
+                return
+            }
+        }
+        deliver { onHistory(null) }
+    }
+
     /** Atomically drains durable events after [sinceSeq] and copies the live
      * draft tail on the transport queue. Both entry and delivery are fenced by
      * the lifetime, generation, subscription epoch, watch and registration. */

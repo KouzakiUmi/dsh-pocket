@@ -228,6 +228,25 @@ class NativeChatFollow {
   void _startEpoch(SessionFollowEpoch epoch) =>
       _eventsController.add((epoch: epoch, events: [SessionSyncEvent(epoch)], samples: const []));
 
+  Future<HistoryPage> history({required int before, required int through}) async {
+    final epoch = _epoch;
+    final registration = _registration;
+    bool current() =>
+        !paused &&
+        _isOpen &&
+        _baselineReceived &&
+        epoch != null &&
+        identical(_epoch, epoch) &&
+        epoch.isCurrent &&
+        identical(epoch.generation, client.mux.generation) &&
+        _registration == registration &&
+        bridge.lifetime == _lifetime;
+    if (registration == null || !current()) throw StateError('Native history is not ready');
+    final page = await bridge.history(sessionId, registration, before: before, through: through);
+    if (!current()) throw StateError('Native history request was retired');
+    return page;
+  }
+
   Future<void> rebaseline({bool immediate = true}) async {
     // Until open returns, it owns creation of the first mux-bound epoch.
     if (!_isOpen || paused || _registration == null) return;

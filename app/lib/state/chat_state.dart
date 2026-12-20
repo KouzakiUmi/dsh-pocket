@@ -1409,6 +1409,12 @@ class ChatController extends Notifier<ChatState> {
           (event is SessionSnapshotEvent && event.isResync);
       final before = reconcile ? _inboxIds() : const <String>{};
       if (event is SessionSnapshotEvent) _trackSnapshotClaims(event.events);
+      // A native baseline always merges as a resync. On first open there
+      // is no retained prefix to supply the history flag. Later baselines
+      // must not undo a page the user already loaded.
+      if (event is SessionSnapshotEvent && _source is _NativeSource && _transcript.oldestSeq == null) {
+        _transcript.hasMoreHistory = event.hasMore;
+      }
       final changed = _liveDraft?.apply(event) ?? _transcript.apply(event);
       if (_awayLong && !_quiet && _transcript.running) scheduleMicrotask(_quietIfRunning);
       if (reconcile) {
@@ -3127,13 +3133,17 @@ class ChatController extends Notifier<ChatState> {
       // Same window as the official web client: back to a turn start (at
       // least 50 messages, two turns), so the oldest loaded turn keeps its
       // `turn/start` (footnote, fold); 500 caps one giant turn.
-      final page = await client.history(
-        sessionId,
-        throughSeq: _transcript.newestSeq ?? oldest,
-        beforeSeq: oldest,
-        maxMessages: 500,
-        turnWindow: const TurnWindow(50, 2),
-      );
+      final through = _transcript.newestSeq ?? oldest;
+      final source = _source;
+      final page = source is _NativeSource
+          ? await source.follow.history(before: oldest, through: through)
+          : await client.history(
+              sessionId,
+              throughSeq: through,
+              beforeSeq: oldest,
+              maxMessages: 500,
+              turnWindow: const TurnWindow(50, 2),
+            );
       if (!current()) return;
       _transcript.prependHistory(page);
       _dropEchoed(page.events);
