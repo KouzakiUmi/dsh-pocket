@@ -45,7 +45,7 @@ data class ReasoningPart(val text: String) : Part
 data class ImageAttachment(
     val attachmentId: String,
     val mediaType: String,
-    val bytes: Int? = null,
+    val bytes: Long? = null,
     val width: Int? = null,
     val height: Int? = null,
     val name: String? = null,
@@ -57,7 +57,7 @@ data class ImageAttachment(
             return ImageAttachment(
                 attachmentId = jStr(map, "attachmentId") ?: "",
                 mediaType = jStr(map, "mediaType") ?: "application/octet-stream",
-                bytes = jInt(map, "bytes"),
+                bytes = jLong(map, "bytes"),
                 width = jInt(map, "width"),
                 height = jInt(map, "height"),
                 name = jStr(map, "name"),
@@ -70,7 +70,7 @@ data class ImageAttachment(
 data class FileAttachment(
     val attachmentId: String? = null,
     val name: String? = null,
-    val bytes: Int? = null,
+    val bytes: Long? = null,
     val raw: JSONObject = JSONObject(),
 ) {
     companion object {
@@ -79,7 +79,7 @@ data class FileAttachment(
             return FileAttachment(
                 attachmentId = jStr(map, "attachmentId"),
                 name = jStr(map, "name"),
-                bytes = jInt(map, "bytes"),
+                bytes = jLong(map, "bytes"),
                 raw = map,
             )
         }

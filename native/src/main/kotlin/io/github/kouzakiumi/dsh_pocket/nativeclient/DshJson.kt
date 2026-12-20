@@ -2,6 +2,13 @@ package io.github.kouzakiumi.dsh_pocket.nativeclient
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.math.BigDecimal
+import java.math.BigInteger
+
+private val LONG_MIN_BIG: BigInteger = BigInteger.valueOf(Long.MIN_VALUE)
+private val LONG_MAX_BIG: BigInteger = BigInteger.valueOf(Long.MAX_VALUE)
+private val LONG_MIN_DEC: BigDecimal = BigDecimal.valueOf(Long.MIN_VALUE)
+private val LONG_MAX_DEC: BigDecimal = BigDecimal.valueOf(Long.MAX_VALUE)
 
 // Tolerant readers shared by the native DSH client parsers. Like the Dart
 // client, a newer Host adding fields or events must never make parsing throw:
@@ -71,14 +78,22 @@ internal fun asLong(value: Any?): Long? = when (value) {
     is Int -> value.toLong()
     is Short -> value.toLong()
     is Byte -> value.toLong()
+    is BigInteger -> if (value >= LONG_MIN_BIG && value <= LONG_MAX_BIG) value.toLong() else null
+    is BigDecimal -> if (value >= LONG_MIN_DEC && value <= LONG_MAX_DEC) {
+        try {
+            value.longValueExact()
+        } catch (_: ArithmeticException) {
+            null
+        }
+    } else null
     is Float -> {
         val d = value.toDouble()
         if (d.isFinite() && d == Math.floor(d) &&
-            d >= Long.MIN_VALUE.toDouble() && d <= Long.MAX_VALUE.toDouble()
+            d >= Long.MIN_VALUE.toDouble() && d < Long.MAX_VALUE.toDouble()
         ) d.toLong() else null
     }
     is Double -> if (value.isFinite() && value == Math.floor(value) &&
-        value >= Long.MIN_VALUE.toDouble() && value <= Long.MAX_VALUE.toDouble()
+        value >= Long.MIN_VALUE.toDouble() && value < Long.MAX_VALUE.toDouble()
     ) value.toLong() else null
     is Number -> asLong(value.toDouble())
     else -> null
