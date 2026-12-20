@@ -2741,6 +2741,223 @@ void main() {
     });
   });
 
+  group('native companion receipt history', () {
+    // A companion receipt scan reads pages older than its own follow snapshot.
+    // It is a read-only view: the visible log, scrollback and transport stay as they were.
+    Map<String, Object?> tail() {
+      final sync = _baselineSync(
+        cursor: 4,
+        records: [
+          {'type': 'event', 'event': _userMessage(seq: 3, text: 'tail prompt')},
+          {
+            'type': 'event',
+            'event': {..._assistantMessage(id: 'tail-answer'), 'seq': 4},
+          },
+        ],
+      );
+      (sync['snapshot'] as Map)['hasMore'] = true;
+      return sync;
+    }
+
+    Map<String, Object?> olderPage({bool hasMore = true}) => {
+      'events': [
+        _userMessage(seq: 1, text: 'older prompt'),
+        {..._assistantMessage(id: 'older-answer'), 'seq': 2},
+      ],
+      'hasMore': hasMore,
+    };
+
+    List<Map> historyArgs() => [for (final call in nativeChannel.callsNamed('history')) call.arguments as Map];
+
+    List<int> seqs(Iterable<SessionLogEvent> events) => [for (final event in events) event.seq];
+
+    /// What the person can see: loaded events, rendered rows and whether scrollback goes on.
+    String visible(_Harness h) => jsonEncode({
+      'seqs': seqs(h.chat.events),
+      'keys': [for (final item in h.state.items) item.key],
+      'more': h.state.hasMoreHistory,
+    });
+
+    Future<Object?> failure(Future<Object?> operation) =>
+        operation.then<Object?>((_) => null, onError: (Object error) => error);
+
+    test('a receipt page reads native history read-only at the snapshot cursor', () async {
+      await scenario(
+        (h) async {
+          final snapshot = h.chat.followSnapshot!;
+          expect(snapshot.cursor, 4);
+          expect(seqs(h.chat.events), [3, 4]);
+          expect(h.state.hasMoreHistory, isTrue);
+          final before = visible(h);
+          nativeChannel.historyResult = olderPage();
+
+          final page = await h.chat.receiptHistory(snapshot, before: 3);
+
+          expect(seqs(page.events), [1, 2]);
+          expect(page.hasMore, isTrue);
+          expect(page.events.whereType<UserMessageEvent>().single.message.text, 'older prompt');
+          final args = historyArgs().single;
+          expect(args['registration'], nativeChannel.registrationFor('S'));
+          expect((args['beforeSeq'], args['throughSeq']), (3, 4));
+          expect(args['receiptLookup'], isTrue);
+          expect(args.containsKey('lookupOnly'), isFalse, reason: 'A receipt scan is not a prompt lookup');
+          expect(visible(h), before, reason: 'The scan must not extend what the person sees');
+          expect(h.state.loadingOlder, isFalse);
+          expect(h.state.error, isNull);
+          expect(_rpcCount(h, 'session/page'), 0, reason: 'Native pages must not also be read through Dart');
+          expect(nativeChannel.openCalls, hasLength(1));
+          expect(nativeChannel.closeCalls, isEmpty);
+          expect(h.primaryFollows, isEmpty);
+          expect(h.state.usingNativeSession, isTrue);
+          _expectNoDualTransport(h);
+        },
+        nativeEnabled: true,
+        initialSync: tail(),
+      );
+    });
+
+    test('later receipt pages keep the snapshot cursor while live events advance', () async {
+      await scenario(
+        (h) async {
+          final snapshot = h.chat.followSnapshot!;
+          nativeChannel.historyResult = olderPage();
+          await h.chat.receiptHistory(snapshot, before: 3);
+
+          nativeChannel.syncResult = _incrementalSync(
+            events: [_userMessage(seq: 5, text: 'live prompt')],
+            draftItems: [],
+          );
+          await nativeChannel.publish(cursor: 5);
+          await waitSync(() => h.chat.events.last.seq == 5, 'live event between receipt pages');
+          expect(h.chat.followSnapshot, same(snapshot), reason: 'A live event does not replace the snapshot');
+          final live = visible(h);
+
+          nativeChannel.historyResult = {
+            'events': [_turnStart()['event']],
+            'hasMore': false,
+          };
+          final last = await h.chat.receiptHistory(snapshot, before: 1);
+
+          expect(seqs(last.events), [0]);
+          expect(last.hasMore, isFalse);
+          final pages = historyArgs();
+          expect(pages.map((args) => args['beforeSeq']), [3, 1]);
+          expect(pages.map((args) => args['throughSeq']), [4, 4], reason: 'Both pages stop at the snapshot cursor');
+          expect(pages.map((args) => args['receiptLookup']), [true, true]);
+          expect(pages.any((args) => args.containsKey('lookupOnly')), isFalse);
+          expect(seqs(h.chat.events), [3, 4, 5]);
+          expect(visible(h), live);
+          expect(h.state.hasMoreHistory, isTrue, reason: 'Scrollback still owns the real history cursor');
+          expect(_rpcCount(h, 'session/page'), 0);
+          _expectNoDualTransport(h);
+        },
+        nativeEnabled: true,
+        initialSync: tail(),
+      );
+    });
+
+    test('a snapshot replaced during a scan rejects the page and the old snapshot', () async {
+      await scenario(
+        (h) async {
+          final snapshot = h.chat.followSnapshot!;
+          final before = visible(h);
+          nativeChannel.historyResult = olderPage();
+          final gate = nativeChannel.historyGate = Completer<void>();
+          final scan = failure(h.chat.receiptHistory(snapshot, before: 3));
+          try {
+            await waitSync(() => nativeChannel.callsNamed('history').isNotEmpty, 'receipt page in flight');
+            expect(await h.chat.resync(), isTrue);
+          } finally {
+            gate.complete();
+            nativeChannel.historyGate = null;
+          }
+          expect(await scan.timeout(const Duration(seconds: 4)), isA<StateError>());
+          final fresh = h.chat.followSnapshot!;
+          expect(fresh, isNot(same(snapshot)));
+          expect(historyArgs(), hasLength(1));
+
+          await expectLater(h.chat.receiptHistory(snapshot, before: 3), throwsA(isA<StateError>()));
+          expect(historyArgs(), hasLength(1), reason: 'A stale snapshot never reaches native again');
+
+          final page = await h.chat.receiptHistory(fresh, before: 3);
+          expect(seqs(page.events), [1, 2]);
+          final pages = historyArgs();
+          expect(pages, hasLength(2));
+          expect(pages.last['registration'], nativeChannel.registrationFor('S'));
+          expect(pages.last['registration'], isNot(pages.first['registration']));
+          expect((pages.last['beforeSeq'], pages.last['throughSeq']), (3, fresh.cursor));
+          expect(pages.last['receiptLookup'], isTrue);
+          expect(visible(h), before);
+          expect(h.state.error, isNull);
+          expect(_rpcCount(h, 'session/page'), 0);
+          expect(h.primaryFollows, isEmpty);
+          _expectNoDualTransport(h);
+        },
+        nativeEnabled: true,
+        initialSync: tail(),
+      );
+    });
+
+    test('a host that leaves while a receipt page is in flight rejects it', () async {
+      await scenario(
+        (h) async {
+          final snapshot = h.chat.followSnapshot!;
+          nativeChannel.historyResult = olderPage();
+          final gate = nativeChannel.historyGate = Completer<void>();
+          final scan = failure(h.chat.receiptHistory(snapshot, before: 3));
+          try {
+            await waitSync(() => nativeChannel.callsNamed('history').isNotEmpty, 'receipt page in flight');
+            h.container.updateOverrides([
+              ...h.overrides,
+              activeConnectionProvider.overrideWithValue(const AsyncData<HostConnection?>(null)),
+            ]);
+            await h.settle();
+          } finally {
+            gate.complete();
+            nativeChannel.historyGate = null;
+          }
+          expect(await scan.timeout(const Duration(seconds: 4)), isA<StateError>());
+          await h.settle();
+
+          await expectLater(h.chat.receiptHistory(snapshot, before: 3), throwsA(isA<StateError>()));
+          expect(historyArgs(), hasLength(1), reason: 'Neither the late page nor a retry reads after the host left');
+          expect(h.state.error, isNull);
+          expect(_rpcCount(h, 'session/page'), 0);
+          expect(h.primaryFollows, isEmpty);
+          expect(nativeChannel.hasActiveRegistration, isFalse);
+        },
+        nativeEnabled: true,
+        initialSync: tail(),
+      );
+    });
+
+    test('without the native reader the same call stays on session/page at the snapshot cursor', () async {
+      await scenario((h) async {
+        final requests = <Map<String, Object?>>[];
+        h.host.handlers['session/page'] = (args) {
+          requests.add(Map<String, Object?>.from(args['request'] as Map));
+          return {
+            'ok': true,
+            'value': {'records': <Object?>[], 'hasMore': false},
+          };
+        };
+        final snapshot = h.chat.followSnapshot!;
+
+        final page = await h.chat.receiptHistory(snapshot, before: snapshot.cursor + 1);
+
+        expect(page.events, isEmpty);
+        expect(page.hasMore, isFalse);
+        expect(requests, hasLength(1));
+        expect(requests.single['throughSeq'], snapshot.cursor);
+        expect(requests.single['beforeSeq'], snapshot.cursor + 1);
+        expect(requests.single.containsKey('receiptLookup'), isFalse);
+        expect(nativeChannel.calls, isEmpty);
+        expect(h.state.usingNativeSession, isFalse);
+        _expectNoDualTransport(h);
+      }, nativeEnabled: false);
+    });
+  });
+
   group('multi-session auth fallback', () {
     test('rotating one shared cookie rebinds all native chats to the same new generation', () async {
       await scenario((h) async {
