@@ -99,12 +99,12 @@ class SessionRowsTest {
             .attach("file", JSONObject().put("path", "/private"))
         val items = rows(follow(listOf(attached, user(1, "plain")))).items()
         assertEquals(listOf(
-            mapOf("attachmentId" to "a", "mediaType" to "image/png", "bytes" to 42,
+            mapOf("attachmentId" to "a", "mediaType" to "image/png", "bytes" to 42L,
                 "width" to 3, "height" to 4, "name" to "photo.png"),
             mapOf("attachmentId" to "c", "mediaType" to "image/jpeg"),
         ), items[0]["images"])
         assertEquals(listOf(
-            mapOf("attachmentId" to "b", "name" to "doc.txt", "bytes" to 7),
+            mapOf("attachmentId" to "b", "name" to "doc.txt", "bytes" to 7L),
             mapOf("name" to "legacy.txt"),
             emptyMap<String, Any>(),
         ), items[0]["files"])
@@ -115,6 +115,40 @@ class SessionRowsTest {
             assertThrows(UnsupportedOperationException::class.java) { attachments.clear() }
             assertThrows(UnsupportedOperationException::class.java) { (attachments.first() as MutableMap<*, *>).clear() }
         }
+    }
+
+    @Test fun imageAndFileBytesRemainLongAcrossIntAndLongBoundaries() {
+        val sizes = listOf(0L, 1L, Int.MAX_VALUE.toLong(), Int.MAX_VALUE.toLong() + 1, 1L shl 32, Long.MAX_VALUE)
+        val images = sizes.mapIndexed { index, bytes ->
+            JSONObject().put("attachmentId", "i$index").put("mediaType", "image/png").put("bytes", bytes)
+        }
+        val files = sizes.mapIndexed { index, bytes ->
+            JSONObject().put("attachmentId", "f$index").put("name", "$index.bin").put("bytes", bytes)
+        }
+        val attached = user(0, "caption")
+        images.forEach { attached.attach("image", it) }
+        files.forEach { attached.attach("file", it) }
+        val items = rows(follow(listOf(attached, user(1, "plain")))).items()
+        assertEquals(sizes, (items[0]["images"] as List<*>).map { (it as Map<*, *>)["bytes"] })
+        assertEquals(sizes, (items[0]["files"] as List<*>).map { (it as Map<*, *>)["bytes"] })
+        assertFalse(items[0].containsKey("attachmentsTruncated"))
+        assertFalse(items[1].containsKey("images"))
+    }
+
+    @Test fun missingAndExplicitNullAttachmentBytesStayAbsentFromRows() {
+        val attached = user(0, "caption")
+            .attach("image", JSONObject().put("attachmentId", "missing").put("mediaType", "image/png"))
+            .attach("image", JSONObject().put("attachmentId", "null").put("mediaType", "image/png")
+                .put("bytes", JSONObject.NULL))
+            .attach("file", JSONObject().put("attachmentId", "missing").put("name", "missing.bin"))
+            .attach("file", JSONObject().put("attachmentId", "null").put("name", "null.bin")
+                .put("bytes", JSONObject.NULL))
+        val item = rows(follow(listOf(attached))).items().single()
+        assertEquals(listOf("missing", "null"), (item["images"] as List<*>).map { (it as Map<*, *>)["attachmentId"] })
+        assertEquals(listOf("missing", "null"), (item["files"] as List<*>).map { (it as Map<*, *>)["attachmentId"] })
+        assertTrue((item["images"] as List<*>).all { (it as Map<*, *>).containsKey("bytes").not() })
+        assertTrue((item["files"] as List<*>).all { (it as Map<*, *>).containsKey("bytes").not() })
+        assertFalse(item.containsKey("attachmentsTruncated"))
     }
 
     @Test fun attachmentKeysAndStringValuesCountTowardTheExactWindowLimit() {
