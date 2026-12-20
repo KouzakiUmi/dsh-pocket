@@ -17,8 +17,8 @@ import java.util.Collections
  * `max(0, durableLength - windowStart)`. `ready` distinguishes an established
  * empty snapshot from a session whose first snapshot has not arrived.
  *
- * Tool failure/approval metadata, and notice failure/details/sender are
- * intentionally outside this display-only contract.
+ * Only display fields and correlation IDs cross this boundary. Exclude raw
+ * tool metadata, provider payloads and actionable approval requests.
  */
 internal object SessionRows {
     const val MAX_ROWS = 500
@@ -98,7 +98,8 @@ internal object SessionRows {
             val truncated = item.text.length > MAX_FIELD_UTF16
             names("type", "key", "seq", "time", "text", "sourceKind") +
                 (if (truncated) names("textTruncated") else 0L) +
-                values("user", item.key, item.sourceKind) + fieldLength(item.text.length)
+                values("user", item.key, item.sourceKind) + fieldLength(item.text.length) +
+                optional("requestId", item.requestId)
         }
         is AssistantChatItem -> {
             val textTruncated = item.text.length > MAX_FIELD_UTF16
@@ -124,13 +125,24 @@ internal object SessionRows {
                 (if (argumentsTruncated) names("argumentsTruncated") else 0L) +
                 (if (resultTruncated) names("resultTruncated") else 0L) +
                 values("tool", item.key, item.callId, item.name, item.status.name) +
-                fieldLength(item.arguments.length) + fieldLength(resultLength)
+                fieldLength(item.arguments.length) + fieldLength(resultLength) +
+                (if (item.callSeq != null) names("callSeq") else 0L) +
+                optional("phoneRunId", item.phoneRunId) + optional("approvalOutcome", item.approvalOutcome?.name) +
+                (item.failure?.let {
+                    names("failure", "name", "code") + values(it.name, it.code) +
+                        displaySize("reason", it.reason)
+                } ?: 0L)
         }
         is NoticeChatItem -> {
             val truncated = item.text.length > MAX_FIELD_UTF16
             names("type", "key", "seq", "kind", "text") +
                 (if (truncated) names("textTruncated") else 0L) +
-                values("notice", item.key, item.kind) + fieldLength(item.text.length)
+                values("notice", item.key, item.kind) + fieldLength(item.text.length) +
+                optional("senderSessionId", item.senderSessionId) + displaySize("details", item.details) +
+                (item.failure?.let {
+                    names("failure", "code") + values(it.code) + displaySize("message", it.message) +
+                        (if (it.status != null) names("status") else 0L)
+                } ?: 0L)
         }
     }
 
@@ -142,6 +154,7 @@ internal object SessionRows {
             put("time", item.time)
             put("text", boundedText(item.text))
             put("sourceKind", item.sourceKind)
+            item.requestId?.let { put("requestId", it) }
             if (item.text.length > MAX_FIELD_UTF16) put("textTruncated", true)
         }
         is AssistantChatItem -> row(
@@ -171,6 +184,16 @@ internal object SessionRows {
             put("name", item.name)
             put("arguments", boundedText(item.arguments))
             put("status", item.status.name)
+            item.callSeq?.let { put("callSeq", it) }
+            item.phoneRunId?.let { put("phoneRunId", it) }
+            item.approvalOutcome?.let { put("approvalOutcome", it.name) }
+            item.failure?.let { failure ->
+                put("failure", row("name", "code", "reason") {
+                    put("name", failure.name)
+                    put("code", failure.code)
+                    putDisplay("reason", failure.reason)
+                })
+            }
             put("resultText", boundedResult(item.resultParts))
             put("seq", item.seq)
             if (item.arguments.length > MAX_FIELD_UTF16) put("argumentsTruncated", true)
@@ -181,9 +204,35 @@ internal object SessionRows {
             put("key", item.key)
             put("seq", item.seq)
             put("kind", item.kind)
+            item.senderSessionId?.let { put("senderSessionId", it) }
+            putDisplay("details", item.details)
+            item.failure?.let { failure ->
+                put("failure", row("code", "message", "status") {
+                    put("code", failure.code)
+                    putDisplay("message", failure.message)
+                    failure.status?.let { put("status", it) }
+                })
+            }
             put("text", boundedText(item.text))
             if (item.text.length > MAX_FIELD_UTF16) put("textTruncated", true)
         }
+    }
+
+    // Correlation IDs are never shortened. A partial ID could target a
+    // different call, so the whole row must fit in the suffix budget.
+    private fun optional(key: String, value: String?): Long =
+        if (value == null) 0L else key.length.toLong() + value.length
+
+    private fun displaySize(key: String, value: String?): Long {
+        if (value == null) return 0
+        return key.length + fieldLength(value.length) +
+            (if (value.length > MAX_FIELD_UTF16) names("${key}Truncated") else 0L)
+    }
+
+    private fun MutableMap<String, Any?>.putDisplay(key: String, value: String?) {
+        if (value == null) return
+        put(key, boundedText(value))
+        if (value.length > MAX_FIELD_UTF16) put("${key}Truncated", true)
     }
 
     private fun measureUsage(usage: TokenUsage): Long =

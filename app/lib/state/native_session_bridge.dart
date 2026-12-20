@@ -743,6 +743,7 @@ final class NativeSessionUserRow extends NativeSessionRow {
     required this.time,
     required this.text,
     required this.sourceKind,
+    this.requestId,
     this.textTruncated = false,
   });
 
@@ -750,6 +751,7 @@ final class NativeSessionUserRow extends NativeSessionRow {
   final DateTime time;
   final String text;
   final String sourceKind;
+  final String? requestId;
   final bool textTruncated;
 }
 
@@ -808,6 +810,31 @@ final class NativeSessionAssistantRow extends NativeSessionRow {
   final bool reasoningTruncated;
 }
 
+typedef NativeToolFailure = ({String name, String code, String? reason, bool reasonTruncated});
+typedef NativeNoticeFailure = ({String code, String message, int? status, bool messageTruncated});
+
+NativeToolFailure? _toolFailure(Object? value) {
+  if (value == null) return null;
+  if (value is! Map) throw const FormatException('Invalid native tool failure');
+  return (
+    name: _field<String>(value, 'name'),
+    code: _field<String>(value, 'code'),
+    reason: _optionalString(value, 'reason'),
+    reasonTruncated: _optionalBool(value, 'reasonTruncated'),
+  );
+}
+
+NativeNoticeFailure? _noticeFailure(Object? value) {
+  if (value == null) return null;
+  if (value is! Map) throw const FormatException('Invalid native notice failure');
+  return (
+    code: _field<String>(value, 'code'),
+    message: _field<String>(value, 'message'),
+    status: _optionalInt(value, 'status'),
+    messageTruncated: _optionalBool(value, 'messageTruncated'),
+  );
+}
+
 final class NativeSessionToolRow extends NativeSessionRow {
   const NativeSessionToolRow({
     required super.key,
@@ -817,6 +844,10 @@ final class NativeSessionToolRow extends NativeSessionRow {
     required this.status,
     required this.resultText,
     required this.seq,
+    this.callSeq,
+    this.phoneRunId,
+    this.approvalOutcome,
+    this.failure,
     this.argumentsTruncated = false,
     this.resultTruncated = false,
   });
@@ -829,6 +860,14 @@ final class NativeSessionToolRow extends NativeSessionRow {
   final String status;
   final String resultText;
   final int? seq;
+
+  /// Dispatch sequence, distinct from the row's originating message.
+  final int? callSeq;
+  final String? phoneRunId;
+
+  /// Recorded outcome for display only. Live permissions stay with the Host.
+  final String? approvalOutcome;
+  final NativeToolFailure? failure;
   final bool argumentsTruncated;
   final bool resultTruncated;
 }
@@ -839,12 +878,20 @@ final class NativeSessionNoticeRow extends NativeSessionRow {
     required this.seq,
     required this.kind,
     required this.text,
+    this.senderSessionId,
+    this.details,
+    this.detailsTruncated = false,
+    this.failure,
     this.textTruncated = false,
   });
 
   final int seq;
   final String kind;
   final String text;
+  final String? senderSessionId;
+  final String? details;
+  final bool detailsTruncated;
+  final NativeNoticeFailure? failure;
   final bool textTruncated;
 }
 
@@ -889,6 +936,7 @@ NativeSessionRow _rowFromMap(Object? value) {
       time: DateTime.fromMillisecondsSinceEpoch(_field<int>(map, 'time')),
       text: _field<String>(map, 'text'),
       sourceKind: _field<String>(map, 'sourceKind'),
+      requestId: _optionalString(map, 'requestId'),
       textTruncated: _optionalBool(map, 'textTruncated'),
     ),
     'assistant' => NativeSessionAssistantRow(
@@ -918,6 +966,10 @@ NativeSessionRow _rowFromMap(Object? value) {
       status: _field<String>(map, 'status'),
       resultText: _field<String>(map, 'resultText'),
       seq: _optionalInt(map, 'seq'),
+      callSeq: _optionalInt(map, 'callSeq'),
+      phoneRunId: _optionalString(map, 'phoneRunId'),
+      approvalOutcome: _optionalString(map, 'approvalOutcome'),
+      failure: _toolFailure(map['failure']),
       argumentsTruncated: _optionalBool(map, 'argumentsTruncated'),
       resultTruncated: _optionalBool(map, 'resultTruncated'),
     ),
@@ -925,6 +977,10 @@ NativeSessionRow _rowFromMap(Object? value) {
       key: key,
       seq: _field<int>(map, 'seq'),
       kind: _field<String>(map, 'kind'),
+      senderSessionId: _optionalString(map, 'senderSessionId'),
+      details: _optionalString(map, 'details'),
+      detailsTruncated: _optionalBool(map, 'detailsTruncated'),
+      failure: _noticeFailure(map['failure']),
       text: _field<String>(map, 'text'),
       textTruncated: _optionalBool(map, 'textTruncated'),
     ),

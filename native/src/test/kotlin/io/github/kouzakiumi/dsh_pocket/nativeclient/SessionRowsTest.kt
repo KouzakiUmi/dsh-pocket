@@ -80,6 +80,67 @@ class SessionRowsTest {
     @Suppress("UNCHECKED_CAST")
     private fun Map<String, Any>.items(): List<Map<String, Any?>> = get("items") as List<Map<String, Any?>>
 
+    @Test fun durableCallsPreserveDispatchIdentityAndOnlyDisplayFailureFields() {
+        val longReason = "x".repeat(SessionRows.MAX_FIELD_UTF16 + 7)
+        val first = user(0, "hello").apply {
+            getJSONObject("event").getJSONObject("data").getJSONObject("source").put("rpcId", "r1")
+        }
+        fun call(seq: Int, run: String) = event(seq, "tool/call", JSONObject()
+            .put("name", "mcp__phone__task").put("phoneRunId", run).put("callId", "same"))
+        val result = event(4, "tool/result", JSONObject()
+            .put("error", JSONObject().put("name", "Failure").put("code", "BLOCKED").put("reason", longReason)
+                .put("provider", "not-displayable"))
+            .put("message", JSONObject().put("role", "tool").put("id", "result").put("toolCallId", "same"))
+            .put("meta", JSONObject().put("session", "not-displayable"))).apply {
+                getJSONObject("event").put("sourceEventSeqs", JSONArray().put(1))
+            }
+        val items = rows(follow(listOf(
+            first, call(1, "run1"),
+            event(2, "approval/asked", JSONObject().put("id", "decision").put("callId", "same")),
+            event(3, "approval/decided", JSONObject().put("id", "decision").put("outcome", "rejected")),
+            result, call(5, "run2"),
+        ))).items()
+        assertEquals("r1", items.first()["requestId"])
+        assertEquals(listOf(1, 5), items.drop(1).map { it["callSeq"] })
+        assertEquals(listOf("run1", "run2"), items.drop(1).map { it["phoneRunId"] })
+        assertEquals(listOf("DENIED", "RUNNING"), items.drop(1).map { it["status"] })
+        assertEquals("REJECTED", items[1]["approvalOutcome"])
+        assertFalse(items[2].containsKey("approvalOutcome"))
+        assertFalse(items[2].containsKey("failure"))
+        val failure = items[1]["failure"] as Map<*, *>
+        assertEquals(setOf("name", "code", "reason", "reasonTruncated"), failure.keys)
+        assertEquals("BLOCKED", failure["code"])
+        assertEquals(true, failure["reasonTruncated"])
+        assertEquals(SessionRows.MAX_FIELD_UTF16, (failure["reason"] as String).length)
+        assertFalse(items.toString().contains("not-displayable"))
+    }
+
+    @Test fun noticeDetailsAndFailureParticipateInTheWindowBudget() {
+        val longText = "x".repeat(SessionRows.MAX_FIELD_UTF16 + 1)
+        val notice = user(2, "summary").apply {
+            val data = getJSONObject("event").getJSONObject("data")
+            data.put("source", JSONObject().put("kind", "subagent-settled").put("senderSessionId", "child"))
+            data.getJSONArray("content").put(JSONObject().put("type", "text").put("text", longText))
+        }
+        val error = JSONObject().put("code", "RATE").put("status", 429).put("message", longText)
+            .put("private", "not-displayable")
+        val end = event(3, "turn/end", JSONObject().put("turn", 1)
+            .put("reason", JSONObject().put("kind", "error").put("error", error)))
+        val snapshot = rows(follow(listOf(user(0, "old"), user(1, longText), notice, end)))
+        val items = snapshot.items()
+        assertEquals(2, snapshot["windowStart"])
+        assertEquals("child", items[0]["senderSessionId"])
+        assertEquals("summary", items[0]["text"])
+        assertEquals(true, items[0]["detailsTruncated"])
+        assertTrue((items[0]["details"] as String).endsWith(SessionRows.TRUNCATION_MARKER))
+        val failure = items[1]["failure"] as Map<*, *>
+        assertEquals(setOf("code", "status", "message", "messageTruncated"), failure.keys)
+        assertEquals(429, failure["status"])
+        assertEquals(true, failure["messageTruncated"])
+        assertEquals(SessionRows.MAX_FIELD_UTF16, (failure["message"] as String).length)
+        assertFalse(items.toString().contains("not-displayable"))
+    }
+
     @Test
     fun projectsAllDurableTypesAndTheLiveDraftTailInOrder() {
         val signature = JSONObject().put("v", 1).put("phase", "final_answer").put("id", "final").toString()

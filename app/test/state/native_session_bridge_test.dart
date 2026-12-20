@@ -323,6 +323,41 @@ void main() {
     expect(notice.text, 'Stopped');
     expect(notice.textTruncated, isTrue);
     expect(() => rows.items.clear(), throwsUnsupportedError);
+    expect(tool.callSeq, isNull);
+    expect(tool.failure, isNull);
+    expect(notice.details, isNull);
+    expect(notice.detailsTruncated, isFalse);
+
+    final raw = channel.rowsResult!['items'] as List;
+    (raw[0] as Map)['requestId'] = 'request-1';
+    (raw[2] as Map).addAll(<String, Object>{
+      'callSeq': 4,
+      'phoneRunId': 'run-4',
+      'approvalOutcome': 'REJECTED',
+      'status': 'DENIED',
+      'failure': {'name': 'Failure', 'code': 'BLOCKED', 'reason': 'short…', 'reasonTruncated': true},
+    });
+    (raw[3] as Map).addAll(<String, Object>{
+      'details': 'partial…',
+      'detailsTruncated': true,
+      'senderSessionId': 'child',
+      'failure': {'code': 'RATE', 'message': 'retry later', 'status': 429},
+    });
+    final enriched = (await bridge.rows('a')).items;
+    expect((enriched[0] as NativeSessionUserRow).requestId, 'request-1');
+    final call = enriched[2] as NativeSessionToolRow;
+    expect((call.seq, call.callSeq, call.phoneRunId, call.approvalOutcome), (3, 4, 'run-4', 'REJECTED'));
+    expect(call.failure, (name: 'Failure', code: 'BLOCKED', reason: 'short…', reasonTruncated: true));
+    final settled = enriched[3] as NativeSessionNoticeRow;
+    expect((settled.senderSessionId, settled.details, settled.detailsTruncated), ('child', 'partial…', true));
+    expect(settled.failure, (code: 'RATE', message: 'retry later', status: 429, messageTruncated: false));
+
+    (raw[3] as Map)['failure'] = {'code': 'RATE', 'message': 'retry later', 'status': '429'};
+    await expectLater(bridge.rows('a'), throwsFormatException);
+    (raw[3] as Map).remove('failure');
+    (raw[2] as Map)['failure'] = {'code': 500};
+    await expectLater(bridge.rows('a'), throwsFormatException);
+
     await bridge.dispose();
   });
 
