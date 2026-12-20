@@ -19,7 +19,7 @@ bool get nativeChatReaderAvailable => !kIsWeb && Platform.isAndroid;
 typedef _Rows = NativeChatRows;
 
 /// One visible Android window, fed from the chat's existing subscription.
-/// Only bounded, redacted text and a local token cross the platform channel.
+/// Only bounded, redacted text and dialog-local tokens cross the platform channel.
 class NativeChatLink with WidgetsBindingObserver {
   NativeChatLink._({
     required this.scope,
@@ -42,7 +42,7 @@ class NativeChatLink with WidgetsBindingObserver {
   final bool companion, externalAgent;
   final Set<String> Function()? shownImages;
   final L10n labels;
-  final _projection = NativeChatProjection();
+  final _projection = NativeChatProjection(trackAnchors: true);
   late List<ChatRow> _source;
   late bool _running;
   late _Rows _sent;

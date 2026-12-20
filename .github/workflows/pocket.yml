@@ -92,6 +92,7 @@ jobs:
           session_tests=(
             test/chat/native_chat_wiring_test.dart test/state/native_session_bridge_test.dart
             test/chat/native_session_replay_test.dart test/chat/assistant_turn_test.dart test/chat/chat_prepend_anchor_test.dart
+            test/chat/native_chat_projection_test.dart test/chat/native_chat_reader_test.dart
             test/share/share_content_test.dart
             test/state/run_pulse_test.dart test/state/run_pulse_background_test.dart test/state/run_pulse_sampling_test.dart
             test/remote/ssh_link_test.dart test/remote/ssh_forward_deadline_test.dart test/remote/ssh_cancellation_test.dart
@@ -120,7 +121,7 @@ jobs:
             test/terminal/terminal_login_link_test.dart test/agents/agent_setup_test.dart test/agents/dsh_credential_picker_test.dart \
             test/agents/agent_uninstall_test.dart test/agents/agent_disable_test.dart test/remote/pi_reasoning_test.dart \
             test/agents/pi_channel_models_test.dart test/agents/pi_new_chat_models_test.dart test/chat/agent_item_filter_test.dart \
-            test/chat/chat_rows_cache_test.dart test/chat/native_chat_projection_test.dart \
+            test/chat/chat_rows_cache_test.dart \
             test/chat/native_draft_replay_test.dart test/chat/native_draft_bridge_test.dart test/chat/native_live_draft_test.dart test/chat/live_draft_probe_test.dart \
             test/performance/native_performance_test.dart test/performance/performance_state_test.dart \
             test/performance/performance_ui_test.dart test/performance/refresh_rate_test.dart \
@@ -131,7 +132,7 @@ jobs:
             test/remote/agent_settings_default_model_test.dart test/engine_settings/new_chat_defaults_test.dart \
             test/hive/hive_page_test.dart test/chat/dock/dock_stack_test.dart test/chat/dock/dock_geometry_test.dart \
             test/hive/hive_model_entry_test.dart test/hive/hive_session_model_test.dart \
-            test/hive/native_hive_canvas_test.dart test/chat/native_chat_reader_test.dart test/engine/native_log_view_test.dart \
+            test/hive/native_hive_canvas_test.dart test/engine/native_log_view_test.dart \
             test/chat/native_output_page_test.dart test/chat/agent_stream_rebuild_test.dart \
             test/chat/agent_lock_resume_test.dart test/agents/agent_permissions_state_test.dart test/agents/codex_context_test.dart \
             test/engine/runtime_upgrade_error_test.dart test/state/root_restart_handoff_test.dart \

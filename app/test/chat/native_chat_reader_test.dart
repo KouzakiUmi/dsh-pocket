@@ -8,9 +8,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-UserRow sent(String text, {String? id, String source = 'user'}) => UserRow(
+UserRow sent(String text, {String? id, String source = 'user', int seq = 1}) => UserRow(
   UserChatItem(
-    seq: 1,
+    seq: seq,
     time: DateTime.utc(2026),
     text: text,
     images: const [],
@@ -165,7 +165,7 @@ void main() {
       return true;
     });
     await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Text('chat'))));
-    final rows = [for (var i = 0; i < 500; i++) sent('same', id: 'private-$i')];
+    final rows = [for (var i = 0; i < 500; i++) sent('same', id: 'private-$i', seq: i + 1)];
     final link = NativeChatLink.open(
       tester.element(find.text('chat')),
       rows,
@@ -180,13 +180,13 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
 
-    final more = [...rows, sent('same'), sent('same')];
+    final more = [...rows, sent('same', seq: 501), sent('same', seq: 502)];
     await update(more);
     expect(updates.single.keys, unorderedEquals(['token', 'revision', 'subtitle', 'drop', 'rows']));
     expect(updates.single['drop'], 2);
     expect(updates.single['rows'], hasLength(2));
     expect(updates.single.toString(), isNot(contains('private-')));
-    final latest = [...more, sent('latest')];
+    final latest = [...more, sent('latest', seq: 503)];
     await update(latest);
     expect(updates.last['revision'], 2);
     expect(updates.last['drop'], 1);
@@ -194,11 +194,15 @@ void main() {
 
     // An edit inside the overlap invalidates the slide, even when most
     // rows and the first retained map are still the same.
-    final edited = [...latest, sent('next')]..[20] = sent('changed');
+    final edited = [...latest, sent('next', seq: 504)]..[20] = sent('changed', seq: 21);
     await update(edited);
     expect(updates.last['revision'], 3);
     expect(updates.last.containsKey('drop'), isFalse);
-    expect((updates.last['rows'] as List).first['text'], 'changed');
+    // Every position shifts, even where the text is identical. The edited
+    // message at index 20 is now at index 16 in the 500-row window.
+    expect(updates.last['start'], 0);
+    expect(updates.last['delete'], 500);
+    expect((updates.last['rows'] as List)[16]['text'], 'changed');
     link.close();
     await tester.pump();
   });
@@ -211,7 +215,7 @@ void main() {
       return true;
     });
     await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Text('chat'))));
-    final initial = [for (var i = 0; i < 500; i++) sent('same', id: 'private-$i')];
+    final initial = [for (var i = 0; i < 500; i++) sent('same', id: 'private-$i', seq: i + 1)];
     final link = NativeChatLink.open(
       tester.element(find.text('chat')),
       initial,
@@ -227,8 +231,8 @@ void main() {
     }
 
     final source = [...initial];
-    source[499] = sent('same token: $secret', id: 'private-499');
-    source.addAll([sent('same', id: 'private-500'), sent('same', id: 'private-501')]);
+    source[499] = sent('same token: $secret', id: 'private-499', seq: 500);
+    source.addAll([sent('same', id: 'private-500', seq: 501), sent('same', id: 'private-501', seq: 502)]);
     await update(source);
     expect(updates.single.keys, unorderedEquals(['token', 'revision', 'subtitle', 'dropAndReplace', 'rows']));
     expect(updates.single['revision'], 1);
@@ -244,7 +248,7 @@ void main() {
     expect(updates.single.toString(), isNot(contains('private-')));
 
     final appended = [...source];
-    appended[appended.length - 1] = sent('same more', id: 'private-501');
+    appended[appended.length - 1] = sent('same more', id: 'private-501', seq: 502);
     await update(appended);
     expect(updates.last['revision'], 2);
     expect(updates.last['start'], 499);
@@ -252,8 +256,8 @@ void main() {
     expect(updates.last.containsKey('rows'), isFalse);
     expect(updates.last.containsKey('dropAndReplace'), isFalse);
 
-    final edited = [...appended, sent('same', id: 'private-502'), sent('same', id: 'private-503')];
-    edited[20] = sent('changed', id: 'private-20');
+    final edited = [...appended, sent('same', id: 'private-502', seq: 503), sent('same', id: 'private-503', seq: 504)];
+    edited[20] = sent('changed', id: 'private-20', seq: 21);
     await update(edited);
     expect(updates.last['revision'], 3);
     expect(updates.last.containsKey('dropAndReplace'), isFalse);

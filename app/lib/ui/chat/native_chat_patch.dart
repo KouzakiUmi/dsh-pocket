@@ -36,7 +36,10 @@ Map<String, Object> nativeChatWireDelta(Map<String, Object>? delta, NativeChatRo
     final start = delta['start'] as int;
     final old = previous[start], next = rows.single;
     final before = old['text'] as String, after = next['text'] as String;
-    if (old['author'] == next['author'] &&
+    // Android's append retains the old row's identity. A draft commit or
+    // another message sharing its prefix must replace the entire row.
+    if (old['anchorId'] == next['anchorId'] &&
+        old['author'] == next['author'] &&
         old['mine'] == next['mine'] &&
         after.length > before.length &&
         after.startsWith(before)) {

@@ -47,10 +47,20 @@ class _Part {
   int get chars => text.length + author.length;
   Map<String, Object>? _row;
 
-  Map<String, Object> display(String label, String body) {
+  Map<String, Object> display(String label, String body, int? anchorId) {
     final previous = _row;
-    if (previous != null && previous['author'] == label && previous['text'] == body) return previous;
-    return _row = Map<String, Object>.unmodifiable({'mine': mine, 'author': label, 'text': body});
+    if (previous != null &&
+        previous['author'] == label &&
+        previous['text'] == body &&
+        previous['anchorId'] == anchorId) {
+      return previous;
+    }
+    return _row = Map<String, Object>.unmodifiable({
+      'mine': mine,
+      'author': label,
+      'text': body,
+      'anchorId': ?anchorId,
+    });
   }
 }
 
@@ -93,10 +103,21 @@ List<_Part> _prepareUser(UserChatItem item, bool externalAgent) {
   return const [];
 }
 
+// Durable message coordinates stay in Dart. A peer delivery can expand into
+// several visible parts, and the shared turn/step row key can change owners.
+typedef _Anchor = (int seq, String? assistantId, int part);
+
 /// Per-reader cache. A weak reference checks the exact immutable message, so
 /// reused row IDs or a hash collision cannot return a different user's text.
 /// Each pass retains only the bounded set still present in the live window.
 class NativeChatProjection {
+  NativeChatProjection({bool trackAnchors = false}) : _anchors = trackAnchors ? {} : null;
+
+  // Only a live dialog needs continuity between snapshots. Never recycle a
+  // removed ID within the same dialog, even if the text is identical.
+  Map<_Anchor, int>? _anchors;
+  int _nextAnchor = 0;
+
   static const _maxEntries = 512;
   static const _maxCachedChars = 1024 * 1024;
   var _entries = <int, _CacheEntry>{};
@@ -118,6 +139,7 @@ class NativeChatProjection {
   /// Drops every cached projection, e.g. when the reader switches session.
   void clear() {
     _entries.clear();
+    _anchors?.clear();
     _cachedChars = 0;
     _options = null;
   }
@@ -132,6 +154,8 @@ class NativeChatProjection {
   }) {
     final options = (externalAgent, companion, appL10n.hiveTitle);
     final old = _options == options ? _entries : const <int, _CacheEntry>{};
+    final oldAnchors = _anchors;
+    final anchors = _anchors = oldAnchors == null ? null : <_Anchor, int>{};
     _options = options;
     _entries = {};
     _cachedChars = 0;
@@ -189,12 +213,23 @@ class NativeChatProjection {
       _ => part.author,
     };
 
-    bool addPart(_Part part) {
+    bool addPart(_Part part, ChatItem item, int index) {
       if (rows.length >= _maxRows || remaining <= 1) return false;
       final text = _shorten(part.text, remaining < _maxTextChars ? remaining : _maxTextChars);
       if (part.truncated || text.length < part.text.length) limited = true;
       remaining -= text.length;
-      rows.add(part.display(authorFor(part), text));
+      int? anchorId;
+      if (anchors != null) {
+        final key = switch (item) {
+          UserChatItem(:final seq) => (seq, null, index),
+          AssistantChatItem(:final seq?, :final id, streaming: false) => (seq, id, index),
+          _ => null,
+        };
+        if (key != null && !anchors.containsKey(key)) {
+          anchorId = anchors[key] = oldAnchors?[key] ?? ++_nextAnchor;
+        }
+      }
+      rows.add(part.display(authorFor(part), text, anchorId));
       return true;
     }
 
@@ -230,8 +265,9 @@ class NativeChatProjection {
         break;
       }
 
-      for (final part in partsFor(item, row.stable)) {
-        if (!addPart(part)) {
+      final parts = partsFor(item, row.stable);
+      for (var j = 0; j < parts.length; j++) {
+        if (!addPart(parts[j], item, j)) {
           limited = true;
           break scan;
         }

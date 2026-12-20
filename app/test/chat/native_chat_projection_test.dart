@@ -1,4 +1,5 @@
 import 'package:dsh_app/ui/chat/chat_rows.dart';
+import 'package:dsh_app/ui/chat/native_chat_patch.dart' show nativeChatPatch, nativeChatWireDelta;
 import 'package:dsh_app/ui/chat/native_chat_projection.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -28,6 +29,74 @@ List<Map<String, Object>> applyDelta(List<Map<String, Object>> previous, Map<Str
 }
 
 void main() {
+  test('live anchors follow durable messages and individual peer entries without exposing source IDs', () {
+    final projection = NativeChatProjection(trackAnchors: true);
+    List<Map<String, Object>> project(List<ChatRow> rows) =>
+        projection.project(rows, you: 'You', assistant: 'DSH').rows;
+    UserRow peers() => sent(
+      'A note from DSH (dsh/private):\nsame\n\nDSH (dsh/private) answered a3:\n\nsame',
+      id: 'peer-private',
+      seq: 73591,
+    );
+    final first = project([
+      peers(),
+      reply('same', id: 'private-id', rowKey: 'm1.0', seq: 73592),
+      reply('same', id: 'draft', streaming: true),
+    ]);
+    expect(first, hasLength(4));
+    final ids = first.take(3).map((r) => r['anchorId']);
+    expect(ids, everyElement(isA<int>().having((n) => n, 'positive', greaterThan(0))));
+    expect(ids.toSet(), hasLength(3));
+    expect(first.last, isNot(contains('anchorId')));
+    expect(first.toString(), isNot(contains('private')));
+    expect(first.toString(), isNot(contains('7359')));
+
+    final next = project([
+      reply('same', id: 'old', rowKey: 'm1.0', seq: 73590),
+      peers(),
+      reply('corrected', id: 'private-id', seq: 73592),
+    ]);
+    expect(next.skip(1).map((r) => r['anchorId']), ids);
+    expect(ids, isNot(contains(next.first['anchorId'])));
+    final replaced = project([reply('corrected', id: 'replacement', seq: 73592)]);
+    expect(replaced.single['anchorId'], isNot(next.last['anchorId']));
+    projection.clear();
+    expect(project([peers()]).map((r) => r['anchorId']), isNot(contains(anyOf(ids))));
+  });
+
+  test('append can extend the same anchor but cannot transfer it across a replacement or draft commit', () {
+    final projection = NativeChatProjection(trackAnchors: true);
+    List<Map<String, Object>> project(AssistantRow row) => projection.project([row], you: 'You', assistant: 'DSH').rows;
+    final draft = project(reply('hel', streaming: true));
+    final first = project(reply('hello', seq: 91));
+    final next = project(reply('hello!', seq: 91));
+    final other = project(reply('hello!!', seq: 92));
+    for (final (before, after) in [(draft, first), (next, other)]) {
+      final patch = nativeChatWireDelta(nativeChatPatch(before, after), before);
+      expect(patch, isNot(contains('append')));
+      expect(applyDelta(before, patch), after);
+    }
+    expect(nativeChatWireDelta(nativeChatPatch(first, next), first), {'start': 0, 'append': '!'});
+  });
+
+  test('anchors only survive while the row stays in the bounded reader window', () {
+    final projection = NativeChatProjection(trackAnchors: true);
+    final rows = [for (var i = 0; i <= 500; i++) sent('same', seq: i + 1)];
+    List<Map<String, Object>> project(List<ChatRow> source) =>
+        projection.project(source, you: 'You', assistant: 'DSH').rows;
+    final first = project(rows.sublist(0, 500));
+    final next = project(rows);
+    expect(next.first, same(first[1]));
+    expect(next.map((r) => r['anchorId']).toSet(), hasLength(500));
+    expect(nativeChatPatch(first, next), {
+      'drop': 1,
+      'rows': [next.last],
+    });
+    final back = project(rows.sublist(0, 500));
+    expect(back.first['anchorId'], isNot(first.first['anchorId']));
+    expect(back.last, same(first.last));
+  });
+
   test('snapshot keeps peer delivery left and leaves app notes, reasoning and hidden rows out', () {
     final snapshot = nativeChatSnapshot(
       [
