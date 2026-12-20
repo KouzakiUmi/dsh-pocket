@@ -1,6 +1,6 @@
 # DSH Pocket 原生迁移交接 · 2026-12-21 · g5o0a
 
-**从本机 `ci/pocket-g5o0a-native` 接手。** 本轮接续 t1c8s 的 `6e4b6bbd`，本地分支尚未推送。正式版仍为 2.3.9。本轮推进了原生读取与主列表的数据处理，Flutter 继续渲染主列表，Dart 继续执行写操作。下一步先验证开发分支，再做同一应用的真机对照。
+**从本机 `ci/pocket-g5o0a-native` 接手。** 本轮接续 t1c8s 的 `6e4b6bbd`，本地分支尚未推送。正式版仍为 2.3.9。本轮将伙伴回执查询接入原生读取，发送重试和停止操作使用已加载日志中的回显索引。Flutter 继续渲染主列表，Dart 继续执行写操作。云端验证和同一应用的真机对照仍待完成。
 
 ## 先定位代码
 
@@ -39,13 +39,15 @@ git diff --check 6e4b6bbd..HEAD
 
 ```bash
 cd /root/workspace/pocket-g5o0a-native/app
-flutter test --no-pub test/chat/native_chat_wiring_test.dart --name 'mixed prepend|native send echo reconciliation'
-flutter test --no-pub --dart-define=DSH_NATIVE_SESSION=true test/chat/native_chat_wiring_test.dart --name 'mixed prepend|native send echo reconciliation'
+flutter test --no-pub test/chat/native_chat_wiring_test.dart --name 'mixed prepend|native send echo reconciliation|native companion receipt history|a receipt scan cannot'
+flutter test --no-pub --dart-define=DSH_NATIVE_SESSION=true test/chat/native_chat_wiring_test.dart --name 'mixed prepend|native send echo reconciliation|native companion receipt history|a receipt scan cannot'
 ```
 
 补页请求尚未返回时，先送达命令完成事件。返回的历史中包含执行记录和同一步的更早同文回复。预期只显示一条已完成命令，附件保留，原回复换行键后阅读编号不变。随后编辑重发应复用已补入的历史，累计只查一次原生历史、只发一次 Dart 分叉，既不重复执行命令也不额外请求 Dart 历史页。
 
 发送对账用例通过回环宿主记录实际的 `session/prompt` 请求，模拟原生通道返回实时增量和两页历史。检查回显比发送响应先到时只发一次，两个请求乱序回显时各自结清。合成消息、缺少请求 ID 或 ID 不匹配的消息均不清除待发送记录。停止和伙伴回复查找本机输入时排除带 `principal` 的来源。
+
+伙伴回执测试固定首次快照游标，查两页历史，中间插入一条实时消息。以消息出现在界面为准，再核对第二页不会改变列表。查询期间替换快照或断开主机时，迟到的旧页应被拒绝。关闭原生读取后，检查同一请求只经 Dart 发出一次。
 
 ## 发布后的开发分支
 
@@ -100,6 +102,7 @@ flutter test --no-pub --dart-define=DSH_NATIVE_SESSION=true test/chat/native_cha
 | **t1c8s 最终联合验收** | 本地跑完 CI 的 41 个 `session_tests` 文件。默认关闭通过 579 项、跳过 9 项，另补跑新增的联合回归 1 项通过。默认开启通过 589 项，已包含联合回归。分享面板另选 7 项，两态均通过。客户端 10 个测试文件通过 181 项，未配置 `DSH_LIVE_URL`，跳过 3 项。17 个改动的 Dart 文件静态分析通过。复核同一版原生代码的 JVM 报告，304 项全部通过。本轮未跑云端工作流 |
 | **g5o0a 本地验证** `7e15de15` | 原生库 `assembleDebug` 成功，JVM 307 项通过，其中插件 19 项另重复 3 轮均通过。客户端 11 个文件通过 190 项，跳过 3 项需要真实宿主的测试。Flutter 分批运行，原有 41 个会话文件默认关通过 581 项、跳过 9 项，默认开通过 590 项。新增两个发送和停止文件两态各通过 116 项，另补跑回执和发送联合用例两态各 1 项。伙伴专项两态各通过 13 项。9 个改动的 Dart 文件静态分析通过。未运行云端工作流 |
 | **g5o0a 发送对账** `2f9e87d6` | 合入 5 个回显回归后复跑 [主聊天接线测试](../../app/test/chat/native_chat_wiring_test.dart)，默认关通过 102 项、跳过 9 项，默认开通过 111 项。新增 5 项两态均通过。客户端 11 个文件通过 190 项，跳过 3 项真实宿主测试。对账相关 4 个 Dart 文件静态分析通过 |
+| **g5o0a 回执联合验收** `e8689272` | 集成 5 项伙伴回执接线回归后，本地完整运行 `session_tests` 的 43 个文件，默认关闭通过 708 项、跳过 9 项仅适用于开启态的用例，默认开启通过 717 项、无跳过。另跑伙伴专项，两态各 13 项通过。原生库构建成功，JVM 307 项通过。客户端通过 190 项、跳过 3 项真实宿主测试。9 个改动的 Dart 文件静态分析通过。未运行云端工作流或真机验收 |
 | 真机 | ADB 没有连接设备。锁屏、真实网络、进程恢复、滚动锚点、首字、内存、帧耗时、耗电未实测。JVM 与 Flutter 测试不代表真机性能。默认开启须等同机对照并由用户决定 |
 
 参见[验收清单](native-session-coverage.md)、[同一应用验收](native-session-in-app.md)和[双态测试清单](../../.github/workflows/pocket.yml)。临时联调夹具在旧开发树的 `app/.dart_tool/` 和本机 `/tmp/mh-s4-codec/`，未入库，不作为新工作树的依赖。

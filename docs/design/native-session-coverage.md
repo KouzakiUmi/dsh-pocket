@@ -59,6 +59,8 @@
 
 2.3.9 发布后的开发分支中，[伙伴完整会话](../../app/lib/companion/companion_agent_full_session.dart)通过当前主聊天读取路径查找已经送达的屏幕播报。开启原生读取时，Kotlin 在同一注册上按快照的 `throughSeq` 请求历史，每次根据前一页最早记录更新 `beforeSeq`。请求上限 500 条消息，不附加轮次窗口。普通 Dart 连接仍用原有的 `client.history`。回执查询、编辑重发查询和上翻可以并行，前两者不扩展原生日志或可见历史。切换快照后不采纳旧查询结果。屏幕播报写入和发出提示词仍由 Dart 负责。
 
+[主聊天接线测试](../../app/test/chat/native_chat_wiring_test.dart)使用模拟的原生通道，核对快照更换、主机退出、实时消息与分页交错、Dart 回退，以及同一页用于回执查询和正式上翻时的对账差异。[插件测试](../../tooling/draft-replay/NativeSessionPluginTest.kt)在 JVM 上核对实际请求字段、并发取消和下一次同步基线。[伙伴专项](../../app/test/companion/companion_agent_visit_test.dart)检查旧回执复用、失败重试和同一步的多条回复。
+
 [回显索引](../../packages/dsh_client/test/prompt_echo_test.dart)按请求 ID 记录完整已加载日志中最早的人类输入。尾部新增按条更新，前插、同序号替换、重同步或重置后在首次查询时重建。失败重试和队列移动使用此索引，实时对账仍只核对本批新事件。停止指定提示词和伙伴回复还要求来源不含 `principal` 键。同一步的多条助手回复以轮次、步骤归属，排除插话前已经开始的旧步骤。旧草稿缺少坐标时仍能用行键匹配。
 
 ## 远程读取的接入边界
