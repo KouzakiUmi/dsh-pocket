@@ -8,7 +8,7 @@ import 'package:dsh_app/remote/computer/computer_link.dart';
 import 'package:dsh_app/remote/computer/computer_road.dart';
 import 'package:dsh_app/remote/link_status.dart';
 import 'package:dsh_client/dsh_client.dart';
-import 'package:dsh_remote/dsh_remote.dart' show GatewayException;
+import 'package:dsh_remote/dsh_remote.dart' show GatewayException, GatewayHostInfo, GatewaySession, GatewayStream;
 import 'package:flutter_test/flutter_test.dart';
 
 /// The routes of a computer's host that the link uses.
@@ -20,6 +20,7 @@ class _Host {
   Map<String, Object?> started = {'v': 1, 'installed': true, 'running': true, 'port': 4000, 'token': 'dsh-token'};
   int hostAnswers = 200;
   final seen = <String>[];
+  final agentCookies = <String?>[];
 
   static Future<_Host> start() async {
     final host = _Host._(await HttpServer.bind(InternetAddress.loopbackIPv4, 0));
@@ -30,6 +31,7 @@ class _Host {
       Object? body;
       var status = 200;
       if (path == '/dsh-go/v1/agent-host') {
+        host.agentCookies.add(request.headers.value(HttpHeaders.cookieHeader));
         status = host.hostAnswers;
         body = {'build': 'abc'};
       } else if (path == '/dsh-go/v1/dsh') {
@@ -55,9 +57,11 @@ class _Road implements ComputerRoad {
 
   final _Host host;
   final failures = <Object>[];
+  final dshPorts = <int>[];
   var connects = 0;
   var drops = 0;
   var closed = false;
+  var agentsToken = 'agents-token';
 
   @override
   void Function(GatewayException reason)? onBroken;
@@ -66,17 +70,49 @@ class _Road implements ComputerRoad {
   Future<AgentsAddress> connectAgents() async {
     connects++;
     if (failures.isNotEmpty) throw failures.removeAt(0);
-    return AgentsAddress(uri: host.uri, token: 'agents-token');
+    return AgentsAddress(uri: host.uri, token: agentsToken);
   }
 
   @override
-  Future<Uri> dshAddress(int port) async => host.uri;
+  Future<Uri> dshAddress(int port) async {
+    // Like GatewayRoad: one local forwarder address serves whichever remote DSH port the host reports.
+    dshPorts.add(port);
+    return host.uri;
+  }
 
   @override
   void dropConnections() => drops++;
 
   @override
   Future<void> close() async => closed = true;
+}
+
+/// Just enough of a gateway session for [GatewayRoad] to bind its forwarders.
+class _GatewaySession implements GatewaySession {
+  _GatewaySession(this.host);
+
+  @override
+  final GatewayHostInfo host;
+  final _done = Completer<void>();
+  var _closed = false;
+
+  @override
+  Stream<GatewayStream> get incoming => const Stream.empty();
+
+  @override
+  Future<void> get done => _done.future;
+
+  @override
+  bool get closed => _closed;
+
+  @override
+  GatewayStream open(String service) => throw UnimplementedError();
+
+  @override
+  Future<void> close() async {
+    _closed = true;
+    if (!_done.isCompleted) _done.complete();
+  }
 }
 
 void main() {
@@ -148,6 +184,111 @@ void main() {
     await l.open();
     expect(l.hasDsh, isTrue);
     expect(host.seen.where((s) => s.startsWith('POST')), isEmpty);
+  });
+
+  test('GatewayRoad reuses its local ports while the remote DSH port changes', () async {
+    final sessions = <_GatewaySession>[];
+    final road = GatewayRoad(() async {
+      final session = _GatewaySession(
+        const GatewayHostInfo(
+          name: 'Desk',
+          id: 'desk-id',
+          platform: 'windows',
+          version: '2.0.0',
+          token: 'agents-token',
+        ),
+      );
+      sessions.add(session);
+      return session;
+    });
+    addTearDown(road.close);
+
+    final agents = await road.connectAgents();
+    final first = await road.dshAddress(4000);
+    final second = await road.dshAddress(4100);
+    final again = await road.connectAgents();
+
+    expect(second, first, reason: 'the local forwarded DSH port outlives the remote port change');
+    expect(again.uri.port, agents.uri.port, reason: 'the local agents port is reused across sessions');
+    expect(again.token, 'agents-token');
+    expect(sessions, hasLength(2));
+  });
+
+  test('a changed remote DSH port relogs in with the new Host behind the same local port', () async {
+    host.dsh = host.started;
+    final l = link();
+    await l.open();
+    final first = l.currentClient!;
+    expect(clients, ['dsh-token 127.0.0.1:4000']);
+    final emitted = <DshClient>[];
+    final subscription = l.clients.listen(emitted.add);
+    addTearDown(subscription.cancel);
+
+    // GatewayRoad keeps the same local forwarder address and token; only the remote DSH port changes.
+    host.dsh = {...host.started, 'port': 4100};
+    road.onBroken!(const GatewayException('closed'));
+    await _until(() => emitted.isNotEmpty && l.status.isConnected);
+
+    expect(clients, ['dsh-token 127.0.0.1:4000', 'dsh-token 127.0.0.1:4100']);
+    expect(road.dshPorts, [4000, 4100]);
+    expect(emitted.single, same(l.currentClient));
+    expect(l.currentClient, isNot(same(first)));
+    final connection = (l.currentClient!.carrier as DshHttpCarrier).connection;
+    expect(connection.hostHeader, '127.0.0.1:4100');
+  });
+
+  test('the same remote DSH port keeps the existing client across a reconnect', () async {
+    host.dsh = host.started;
+    final l = link();
+    await l.open();
+    final first = l.currentClient!;
+    final emitted = <DshClient>[];
+    final subscription = l.clients.listen(emitted.add);
+    addTearDown(subscription.cancel);
+
+    road.onBroken!(const GatewayException('closed'));
+    await _until(() => l.status.isConnected && road.dshPorts.length == 2);
+
+    expect(road.dshPorts, [4000, 4000]);
+    expect(clients, ['dsh-token 127.0.0.1:4000']);
+    expect(l.currentClient, same(first));
+    expect(emitted, isEmpty);
+  });
+
+  test('agents-only reuses the client while the agents token is unchanged', () async {
+    host.dsh = {'v': 1, 'installed': false};
+    final l = link();
+    await l.open();
+    final first = l.currentClient!;
+    final emitted = <DshClient>[];
+    final subscription = l.clients.listen(emitted.add);
+    addTearDown(subscription.cancel);
+
+    road.onBroken!(const GatewayException('closed'));
+    await _until(() => l.status.isConnected && road.connects == 2);
+
+    expect(clients, isEmpty);
+    expect(l.currentClient, same(first));
+    expect(emitted, isEmpty);
+  });
+
+  test('agents-only switches the client when the agents token changes', () async {
+    host.dsh = {'v': 1, 'installed': false};
+    final l = link();
+    await l.open();
+    final first = l.currentClient!;
+    final emitted = <DshClient>[];
+    final subscription = l.clients.listen(emitted.add);
+    addTearDown(subscription.cancel);
+
+    road.agentsToken = 'agents-token-2';
+    road.onBroken!(const GatewayException('closed'));
+    await _until(() => emitted.isNotEmpty && l.status.isConnected);
+
+    expect(l.currentClient, isNot(same(first)));
+    expect(emitted.single, same(l.currentClient));
+    expect(l.agents!.cookie?.value, 'agents-token-2');
+    expect(host.agentCookies, contains('dsh-go-agents-auth=agents-token-2'));
   });
 
   test('DSH can be started later, and the new client is published', () async {
