@@ -232,6 +232,8 @@ void main() {
             'type': 'assistant',
             'key': 'm1.1',
             'id': 'draft',
+            'turn': 2,
+            'step': 3,
             'seq': null,
             'text': 'answer',
             'reasoning': 'think',
@@ -290,6 +292,7 @@ void main() {
     final assistant = rows.items[1] as NativeSessionAssistantRow;
     expect(assistant.key, 'm1.1');
     expect(assistant.id, 'draft');
+    expect((assistant.turn, assistant.step), (2, 3));
     expect(assistant.seq, isNull);
     expect(assistant.text, 'answer');
     expect(assistant.reasoning, 'think');
@@ -353,6 +356,20 @@ void main() {
     final settled = enriched[3] as NativeSessionNoticeRow;
     expect((settled.senderSessionId, settled.details, settled.detailsTruncated), ('child', 'partial…', true));
     expect(settled.failure, (code: 'RATE', message: 'retry later', status: 429, messageTruncated: false));
+
+    (raw[1] as Map).remove('turn');
+    (raw[1] as Map).remove('step');
+    final legacy = (await bridge.rows('a')).items[1] as NativeSessionAssistantRow;
+    expect((legacy.turn, legacy.step), (null, null));
+    for (final bad in <Object>['1', 1.5, true]) {
+      (raw[1] as Map)['turn'] = bad;
+      await expectLater(bridge.rows('a'), throwsFormatException);
+    }
+    (raw[1] as Map)['turn'] = 2;
+    (raw[1] as Map)['step'] = '3';
+    await expectLater(bridge.rows('a'), throwsFormatException);
+    (raw[1] as Map).remove('turn');
+    (raw[1] as Map).remove('step');
 
     (raw[3] as Map)['failure'] = {'code': 'RATE', 'message': 'retry later', 'status': '429'};
     await expectLater(bridge.rows('a'), throwsFormatException);
