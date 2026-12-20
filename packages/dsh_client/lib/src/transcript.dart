@@ -687,7 +687,7 @@ class _DurableFold {
 
   void apply(SessionLogEvent event) {
     switch (event) {
-      case UserMessageEvent(:final message):
+      case UserMessageEvent(:final message, :final displayParts):
         if (message.source.kind == 'session-auto-resume') {
           items.add(NoticeChatItem(seq: event.seq, kind: 'session-auto-resume', text: ''));
           break;
@@ -708,16 +708,16 @@ class _DurableFold {
           UserChatItem(
             seq: event.seq,
             time: event.time,
-            text: message.text,
-            images: message.parts.whereType<ImagePart>().map((p) => p.attachment).toList(),
-            files: message.parts.whereType<FilePart>().map((p) => p.attachment).toList(),
+            text: displayParts?.text ?? message.text,
+            images: displayParts?.images ?? message.parts.whereType<ImagePart>().map((p) => p.attachment).toList(),
+            files: displayParts?.files ?? message.parts.whereType<FilePart>().map((p) => p.attachment).toList(),
             requestId: event.requestId,
             sourceKind: message.source.kind,
           ),
         );
-      case AssistantMessageEvent(:final message):
-        final text = message.text;
-        final reasoning = message.reasoning;
+      case AssistantMessageEvent(:final message, :final displayParts):
+        final text = displayParts?.text ?? message.text;
+        final reasoning = displayParts?.reasoning ?? message.reasoning;
         final display = event.display;
         final screenLine = display?.screenLine ?? message.id.startsWith('screen:');
         final saidAt = display?.time ?? (screenLine ? asEpochMs(event.data['saidAtUtc']) : null);
@@ -741,7 +741,7 @@ class _DurableFold {
             ),
           );
         }
-        for (final call in message.toolCalls) {
+        for (final call in displayParts?.toolCalls ?? message.toolCalls) {
           tool(call.id, call.name, call.arguments, event.seq, start: true);
         }
       case ToolCallEvent():

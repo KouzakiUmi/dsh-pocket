@@ -204,6 +204,83 @@ class MessageSource {
   String? get model => asString(raw['model']);
 }
 
+/// Pre-grouped display fields derived from a verified native part-layout tag
+/// while preserving the original message's attachments and tool call objects.
+final class MessageDisplayParts {
+  const MessageDisplayParts({
+    required this.text,
+    required this.reasoning,
+    required this.images,
+    required this.files,
+    required this.toolCalls,
+  });
+
+  final String text;
+  final String reasoning;
+  final List<ImageAttachment> images;
+  final List<FileAttachment> files;
+  final List<ToolCallPart> toolCalls;
+
+  /// Verifies [layout] against [message.parts] in a single pass and groups the
+  /// parts for rendering, or returns `null` if the length or any tag differs.
+  ///
+  /// Codes: `t` = [TextPart], `r` = [ReasoningPart], `i` = [ImagePart],
+  /// `f` = [FilePart], `c` = [ToolCallPart], `x` = [UnknownPart].
+  static MessageDisplayParts? fromLayout(Message message, String layout) {
+    final parts = message.parts;
+    if (layout.length != parts.length) return null;
+    String? firstText;
+    StringBuffer? text;
+    String? firstReasoning;
+    StringBuffer? reasoning;
+    List<ImageAttachment>? images;
+    List<FileAttachment>? files;
+    List<ToolCallPart>? toolCalls;
+    for (var i = 0; i < parts.length; i++) {
+      final part = parts[i];
+      final code = layout.codeUnitAt(i);
+      switch (part) {
+        case TextPart():
+          if (code != 0x74) return null; // 't'
+          if (text != null) {
+            text.write(part.text);
+          } else if (firstText != null) {
+            text = StringBuffer(firstText)..write(part.text);
+          } else {
+            firstText = part.text;
+          }
+        case ReasoningPart():
+          if (code != 0x72) return null; // 'r'
+          if (reasoning != null) {
+            reasoning.write(part.text);
+          } else if (firstReasoning != null) {
+            reasoning = StringBuffer(firstReasoning)..write(part.text);
+          } else {
+            firstReasoning = part.text;
+          }
+        case ImagePart():
+          if (code != 0x69) return null; // 'i'
+          (images ??= <ImageAttachment>[]).add(part.attachment);
+        case FilePart():
+          if (code != 0x66) return null; // 'f'
+          (files ??= <FileAttachment>[]).add(part.attachment);
+        case ToolCallPart():
+          if (code != 0x63) return null; // 'c'
+          (toolCalls ??= <ToolCallPart>[]).add(part);
+        case UnknownPart():
+          if (code != 0x78) return null; // 'x'
+      }
+    }
+    return MessageDisplayParts(
+      text: text?.toString() ?? firstText ?? '',
+      reasoning: reasoning?.toString() ?? firstReasoning ?? '',
+      images: images == null ? const [] : List.unmodifiable(images),
+      files: files == null ? const [] : List.unmodifiable(files),
+      toolCalls: toolCalls == null ? const [] : List.unmodifiable(toolCalls),
+    );
+  }
+}
+
 class Message {
   const Message({
     required this.id,
@@ -1560,9 +1637,26 @@ final class StepEndedEvent extends SessionLogEvent {
 /// A user-role message on the model surface. Only [isHumanPrompt] ones are
 /// what the person typed; others are injected context.
 final class UserMessageEvent extends SessionLogEvent {
-  const UserMessageEvent(int seq, DateTime time, Map<String, Object?> data, {required this.message})
-    : super(seq, time, 'user/message', data);
+  const UserMessageEvent(
+    int seq,
+    DateTime time,
+    Map<String, Object?> data, {
+    required this.message,
+    this.displayParts,
+  }) : super(seq, time, 'user/message', data);
   final Message message;
+
+  /// Locally attached display grouping derived after verifying message layout.
+  /// Never populated from an untrusted host frame.
+  final MessageDisplayParts? displayParts;
+
+  UserMessageEvent withDisplayParts(MessageDisplayParts parts) => UserMessageEvent(
+    seq,
+    time,
+    data,
+    message: message,
+    displayParts: parts,
+  );
 
   bool get isHumanPrompt => message.source.isHuman;
 
@@ -1587,6 +1681,7 @@ final class AssistantMessageEvent extends SessionLogEvent {
     this.usage,
     this.interrupted = false,
     this.display,
+    this.displayParts,
   }) : super(seq, time, 'assistant/message', data);
   final int turn;
   final int step;
@@ -1594,6 +1689,10 @@ final class AssistantMessageEvent extends SessionLogEvent {
   final TokenUsage? usage;
 
   final AssistantDisplay? display;
+
+  /// Locally attached display grouping derived after verifying message layout.
+  /// Never populated from an untrusted host frame.
+  final MessageDisplayParts? displayParts;
 
   AssistantMessageEvent withDisplay(AssistantDisplay projection) => AssistantMessageEvent(
     seq,
@@ -1605,6 +1704,20 @@ final class AssistantMessageEvent extends SessionLogEvent {
     usage: usage,
     interrupted: interrupted,
     display: projection,
+    displayParts: displayParts,
+  );
+
+  AssistantMessageEvent withDisplayParts(MessageDisplayParts parts) => AssistantMessageEvent(
+    seq,
+    time,
+    data,
+    turn: turn,
+    step: step,
+    message: message,
+    usage: usage,
+    interrupted: interrupted,
+    display: display,
+    displayParts: parts,
   );
 
   /// Cancelled mid-stream: [message] holds the delivered prefix.
