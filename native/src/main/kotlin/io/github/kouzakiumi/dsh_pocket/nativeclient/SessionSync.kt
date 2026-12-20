@@ -104,7 +104,7 @@ internal class SessionSync {
                 "draft" to draft,
             )
             addAssistantDisplay(result, transcript, -1)
-            addMessageLayout(result, events.takeLast(MAX_LAYOUT_EVENTS).map { messageLayoutRow(it) })
+            result.addMessageLayout(events, ::messageLayoutRow)
             if (pulseEntries.isNotEmpty()) result["pulse"] = pulseEntries
             return result
         }
@@ -123,7 +123,7 @@ internal class SessionSync {
         if (selected.any { it["type"] == "assistant/message" }) {
             addAssistantDisplay(result, transcript, sinceSeq)
         }
-        addMessageLayout(result, selectedEntries.takeLast(MAX_LAYOUT_EVENTS).map { it.layout })
+        result.addMessageLayout(selectedEntries) { it.layout }
         if (pulseEntries.isNotEmpty()) result["pulse"] = pulseEntries
         return result
     }
@@ -140,11 +140,6 @@ internal class SessionSync {
             }
         }
         if (rows.isNotEmpty()) result["assistantDisplay"] = Collections.unmodifiableList(rows)
-    }
-
-    private fun addMessageLayout(result: MutableMap<String, Any?>, rows: List<MessageLayoutRow?>) {
-        val layout = messageLayout(rows)
-        if (layout.isNotEmpty()) result["messageLayout"] = layout
     }
 
     private fun overflow() {
@@ -186,50 +181,53 @@ internal class SessionSync {
         private const val MAX_LAYOUT_EVENTS = 500
         private const val MAX_LAYOUT_PARTS = 8192
 
-        private fun messageLayout(rows: List<MessageLayoutRow?>): List<Map<String, Any>> {
-            val recent = if (rows.size > MAX_LAYOUT_EVENTS) {
-                rows.subList(rows.size - MAX_LAYOUT_EVENTS, rows.size)
-            } else rows
-            val selected = ArrayList<MessageLayoutRow>()
-            var parts = 0
-            for (index in recent.lastIndex downTo 0) {
-                val row = recent[index] ?: continue
-                val layout = row.parts ?: continue
-                if (layout.length > MAX_LAYOUT_PARTS - parts) break
-                parts += layout.length
-                selected.add(row)
+        // Walk the returned batch from the end. Stop before encoding older
+        // rows once a message no longer fits. Draft-only drains allocate nothing here.
+        private inline fun <T> MutableMap<String, Any?>.addMessageLayout(
+            events: List<T>,
+            rowFor: (T) -> MessageLayoutRow?,
+        ) {
+            if (events.isEmpty()) return
+            val rows = ArrayList<Map<String, Any>>()
+            var remaining = MAX_LAYOUT_PARTS
+            for (i in events.lastIndex downTo maxOf(0, events.size - MAX_LAYOUT_EVENTS)) {
+                val row = rowFor(events[i]) ?: continue
+                val parts = row.parts ?: break // Eligible but oversized.
+                if (parts.length > remaining) break
+                rows.add(Collections.unmodifiableMap(mapOf("seq" to row.seq, "parts" to parts)))
+                remaining -= parts.length
+                if (remaining == 0) break
             }
-            if (selected.isEmpty()) return emptyList()
-            selected.reverse()
-            return Collections.unmodifiableList(selected.map { row ->
-                Collections.unmodifiableMap(mapOf("seq" to row.seq, "parts" to checkNotNull(row.parts)))
-            })
+            if (rows.isNotEmpty()) {
+                rows.reverse()
+                put("messageLayout", Collections.unmodifiableList(rows))
+            }
         }
 
         /** Reusable projection of one history page (`hasMore`, raw `events`,
-         * and bounded optional `assistantDisplay`) without folding loaded history. */
+         * and bounded optional display metadata) without folding loaded history. */
         fun history(page: HistoryPage): Map<String, Any?> = linkedMapOf<String, Any?>(
             "hasMore" to page.hasMore,
             "events" to page.events.map { javaValue(it.wire) },
         ).apply {
             val display = assistantDisplay(page.events)
             if (display.isNotEmpty()) put("assistantDisplay", display)
-            val layout = messageLayout(page.events.takeLast(MAX_LAYOUT_EVENTS).map { messageLayoutRow(it) })
-            if (layout.isNotEmpty()) put("messageLayout", layout)
+            addMessageLayout(page.events, ::messageLayoutRow)
         }
 
-        private fun messageLayoutRow(event: SessionLogEvent): MessageLayoutRow {
+        private fun messageLayoutRow(event: SessionLogEvent): MessageLayoutRow? {
             val parts = when (event) {
                 is UserMessageEvent -> event.message.parts.takeIf { event.isHumanPrompt }
                 is AssistantMessageEvent -> event.message.parts
                 else -> null
             }
-            return MessageLayoutRow(event.seq, parts?.takeIf { it.isNotEmpty() }?.let(::encodeLayoutParts))
+            if (parts.isNullOrEmpty()) return null
+            return MessageLayoutRow(event.seq, if (parts.size > MAX_LAYOUT_PARTS) null else encodeLayoutParts(parts))
         }
 
-        private fun encodeLayoutParts(parts: List<Part>): String = buildString(minOf(parts.size, MAX_LAYOUT_PARTS + 1)) {
-            for (index in 0 until minOf(parts.size, MAX_LAYOUT_PARTS + 1)) {
-                append(when (val part = parts[index]) {
+        private fun encodeLayoutParts(parts: List<Part>): String = buildString(parts.size) {
+            for (part in parts) {
+                append(when (part) {
                     is TextPart -> 't'
                     is ReasoningPart -> 'r'
                     is ImagePart -> 'i'

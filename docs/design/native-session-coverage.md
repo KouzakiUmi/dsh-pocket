@@ -41,6 +41,14 @@
 
 [编解码回放](../../app/test/chat/native_session_replay_test.dart)分别检查用户主动上翻和断线补缺。上翻不推进实时游标，不会取走同期到达的新消息。[插件测试](../../tooling/draft-replay/NativeSessionPluginTest.kt)核对同一个注册中的历史页和实时消息，[主聊天测试](../../app/test/chat/native_chat_wiring_test.dart)核对显示值和原始事件的区别。
 
+### 主聊天消息分组
+
+开启原生读取后，[Kotlin 同步层](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionSync.kt)在首屏、重连、实时增量和历史页中附带可选的 `messageLayout`。只处理当前批次最后 500 个事件中的人类消息和助手消息，总计最多 8,192 个内容块。从最新消息向前选择，遇到放不下的消息即停止。每项只含序号和内容块类型，正文、思考、工具参数与附件对象仍取自原始事件。
+
+[接收端](../../app/lib/state/native_session_bridge.dart)核对序号和预算。[主列表](../../packages/dsh_client/lib/src/transcript.dart)复用按类型分好的内容，补页后仍按合并顺序分配行键。缺省或超限时使用通用解析路径，单条消息的类型与原始内容不一致时只放弃该条的分组。完整历史、工具结果关联和实时审批仍由 Dart 维护。
+
+[跨端回放](../../app/test/chat/native_session_replay_test.dart)对照同一组消息的原生行、通用解析和应用分组后的结果，覆盖混合文本、图片、文件、未知块、思考和工具调用。[客户端测试](../../packages/dsh_client/test/message_display_parts_test.dart)检查分组结果和原始对象的一致性。
+
 ### 编辑重发与命令回执
 
 编辑重发和重新回答先从提示词之前的事件逐条倒查分叉点，遇到缺口就停止。原生读取已启用且本地事件不足时，[主聊天](../../app/lib/state/chat_state.dart)使用当前注册查询提示词前的历史。请求沿用 `session/page`，只读到提示词序号减一，窗口为 4 条消息和 2 轮。查询必须返回连续记录，最后一条紧邻提示词。普通上翻可接受没有更多历史的空页，分叉查询遇到空页则报错并停止。查询结果只用于定位，不改变列表、翻页状态或同步基线。上翻与分叉查询可以同时进行，关闭会话时两者都取消。分叉请求仍由 Dart 发出。普通 Dart 连接沿用原查询路径。
