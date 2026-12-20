@@ -167,6 +167,7 @@ class NativeSessionPluginTest {
     @Test fun historyDisplayDoesNotIncludeConcurrentLiveAssistantMessages() = scrollback("display")
     @Test fun historyLookupReadsBeforePromptWithoutMergingIntoBaseline() = scrollback("lookup")
     @Test fun closeCancelsHistoryExactlyOnce() = scrollback("close")
+    @Test fun simultaneousForkLookupAndScrollbackAreRetiredTogether() = scrollback("both")
     @Test fun historyCannotReachReplacementRegistration() = scrollback("replace")
     @Test fun historyAuthFailurePausesTheSharedReader() = scrollback("auth")
 
@@ -241,15 +242,34 @@ class NativeSessionPluginTest {
                 drain()
                 // Keep the socket alive through the late HTTP response. Otherwise
                 // MockWebServer can shut down during the idle WebSocket close.
-                val neighbour = if (mode == "close") {
+                val pendingLookup = if (mode == "both") {
+                    val lookupRequest = request + ("lookupOnly" to true)
+                    val pending = call("history", lookupRequest)
+                    val other = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+                    val otherBody = JSONObject(other.body.readUtf8())
+                    assertNotEquals(body.getString("rpcId"), otherBody.getString("rpcId"))
+                    assertEquals(2, otherBody.getJSONObject("payload").getJSONObject("args")
+                        .getJSONObject("request").getInt("throughSeq"))
+                    val duplicate = call("history", lookupRequest)
+                    drain()
+                    assertEquals("history_unavailable", duplicate.code)
+                    assertEquals(0, pending.errors + result.errors)
+                    pending
+                } else null
+                val neighbour = if (mode == "close" || pendingLookup != null) {
                     call("open", open + ("session" to "b"))
                     val second = peer.follow("b")
                     assertEquals(true, call("close", holder).value)
                     drain()
+                    if (pendingLookup != null) {
+                        drain()
+                        assertEquals("history_unavailable", pendingLookup.code)
+                        assertEquals(1, pendingLookup.errors)
+                    }
                     val cancel = peer.next()
                     assertEquals("cancel", cancel.getString("type"))
                     assertEquals(stream, cancel.getString("streamId"))
-                    assertEquals(1, owner.stats()["pagesCanceled"])
+                    assertEquals(if (pendingLookup == null) 1 else 2, owner.stats()["pagesCanceled"])
                     second
                 } else null
                 val records = JSONArray().put(record(1))
@@ -259,6 +279,7 @@ class NativeSessionPluginTest {
                     .put("result", JSONObject().put("ok", true).put("value", page))
                 server.enqueue(MockResponse().setResponseCode(if (mode == "auth") 401 else 200).setBody(reply.toString()))
                 if (neighbour != null) {
+                    if (pendingLookup != null) server.enqueue(MockResponse().setResponseCode(500))
                     peer.snapshot(neighbour, 1)
                     drain()
                     assertEquals(listOf("b"), owner.stats()["sessions"])

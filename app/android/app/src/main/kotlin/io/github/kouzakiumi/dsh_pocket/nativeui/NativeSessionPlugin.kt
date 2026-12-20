@@ -118,11 +118,15 @@ class NativeSessionPlugin : FlutterPlugin {
                     return
                 }
                 "history" -> {
-                    only("lifetime", "session", "registration", "beforeSeq", "throughSeq")
+                    only("lifetime", "session", "registration", "beforeSeq", "throughSeq", "lookupOnly")
+                    val lookupOnly = if (args?.containsKey("lookupOnly") == true) {
+                        requireNotNull(args["lookupOnly"] as? Boolean)
+                    } else false
                     pendingRows.add(result)
                     try {
                         sessionOwner.history(
                             int("lifetime"), string("session"), int("registration"), int("beforeSeq"), int("throughSeq"),
+                            lookupOnly = lookupOnly,
                         ) { page ->
                             if (!pendingRows.remove(result)) return@history
                             if (page == null) result.error("history_unavailable", "History page unavailable", null)

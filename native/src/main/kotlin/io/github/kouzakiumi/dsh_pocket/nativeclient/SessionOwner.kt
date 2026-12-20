@@ -263,9 +263,11 @@ class SessionOwner(
      * Only extend the native log when the returned page is contiguous to it. */
     fun history(
         life: Int, session: String, registration: Int, before: Int, through: Int,
+        lookupOnly: Boolean = false,
         onHistory: (Map<String, Any?>?) -> Unit,
     ) {
         require(session.isNotBlank() && registration > 0 && before >= 0 && through >= before)
+        require(!lookupOnly || (before > 0 && before == through))
         synchronized(this) {
             checkLifetime(life)
             val holder = sessions[session]
@@ -278,9 +280,10 @@ class SessionOwner(
                     live(life, source) && foreground && !paused && subscription == epoch &&
                         sessions[session] === holder && holder.id == registration
                 }
-                reader.history(watch, before, through) { page ->
+                reader.history(watch, before, through, lookupOnly) { page ->
                     val result = if (page != null && current()) {
-                        if (watch.transcript.oldestSeq == before) watch.transcript.prependHistory(page)
+                        // Fork lookups must not change what the next baseline considers loaded.
+                        if (!lookupOnly && watch.transcript.oldestSeq == before) watch.transcript.prependHistory(page)
                         linkedMapOf<String, Any?>(
                             "generation" to source, "session" to session, "registration" to registration,
                             "beforeSeq" to before,

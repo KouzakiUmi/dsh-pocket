@@ -145,8 +145,13 @@ class SessionWhitelistTest {
             if (request.has("activate")) return "activate is forbidden on native session/page"
             if (request.has("turnWindow")) {
                 val window = request.optJSONObject("turnWindow") ?: return "invalid page turn window"
+                val minimum = when (request.keySet()) {
+                    ALLOWED_PAGE_REQUEST_KEYS -> 50
+                    setOf("address", "throughSeq", "turnWindow") -> 4
+                    else -> return "unexpected windowed page keys"
+                }
                 if (window.keySet() != setOf("minMessages", "minTurns") ||
-                    window.opt("minMessages") != 50 || window.opt("minTurns") != 2) {
+                    window.opt("minMessages") != minimum || window.opt("minTurns") != 2) {
                     return "unexpected page turn window"
                 }
             }
@@ -235,6 +240,15 @@ class SessionWhitelistTest {
             address(),
             SessionFollow.HistoryRequest(from = 1, before = 10L, through = 12),
         )
+
+        val lookup = SessionWire.older("rpc-3", address(), before = 1, through = 1, lookupOnly = true)
+        assertNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", lookup.toString()))
+        val request = lookup.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
+        assertEquals(0, request.getInt("throughSeq"))
+        request.put("beforeSeq", 1)
+        assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", lookup.toString()))
+        request.put("maxMessages", 500)
+        assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", lookup.toString()))
 
         val older = SessionWire.older("rpc-2", address(), before = 10, through = 12)
         assertNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", older.toString()))

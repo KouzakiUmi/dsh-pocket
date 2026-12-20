@@ -46,34 +46,37 @@ object SessionWire {
         .put("type", "cancel")
         .put("streamId", streamId)
 
-    /** Explicit scrollback uses the chat turn window. Gap repair must
-     * continue to ask for every event in its missing range instead. */
-    fun older(rpcId: String, address: JSONObject, before: Int, through: Int): JSONObject =
-        page(rpcId, address, SessionFollow.HistoryRequest(0, before.toLong(), through)).apply {
-            getJSONObject("payload").getJSONObject("args").getJSONObject("request")
-                .put("turnWindow", JSONObject().put("minMessages", DEFAULT_MIN_MESSAGES).put("minTurns", DEFAULT_MIN_TURNS))
+    /** Page back from the loaded window, or inspect only the prefix needed
+     * for edit/regenerate. Repair requests never use a turn window. */
+    fun older(rpcId: String, address: JSONObject, before: Int, through: Int, lookupOnly: Boolean = false): JSONObject {
+        val request = if (lookupOnly) {
+            require(before > 0 && through == before)
+            pageRequest(address, before - 1)
+        } else {
+            pageRequest(address, through, before.toLong())
         }
+        request.put("turnWindow", JSONObject()
+            .put("minMessages", if (lookupOnly) 4 else DEFAULT_MIN_MESSAGES)
+            .put("minTurns", DEFAULT_MIN_TURNS))
+        return pageEnvelope(rpcId, request)
+    }
 
     fun page(
         rpcId: String,
         address: JSONObject,
         request: SessionFollow.HistoryRequest,
-    ): JSONObject = JSONObject()
+    ): JSONObject = pageEnvelope(rpcId, pageRequest(address, request.through, request.before))
+
+    private fun pageRequest(address: JSONObject, through: Int, before: Long? = null): JSONObject = JSONObject()
+        .put("address", JSONObject(address.toString()))
+        .put("throughSeq", through)
+        .apply {
+            if (before != null) put("beforeSeq", before).put("maxMessages", DEFAULT_MAX_MESSAGES)
+        }
+
+    private fun pageEnvelope(rpcId: String, request: JSONObject): JSONObject = JSONObject()
         .put("type", "client-request")
         .put("rpcId", rpcId)
         .put("method", PAGE_ENDPOINT)
-        .put(
-            "payload",
-            JSONObject().put(
-                "args",
-                JSONObject().put(
-                    "request",
-                    JSONObject()
-                        .put("address", JSONObject(address.toString()))
-                        .put("throughSeq", request.through)
-                        .put("beforeSeq", request.before)
-                        .put("maxMessages", DEFAULT_MAX_MESSAGES),
-                ),
-            ),
-        )
+        .put("payload", JSONObject().put("args", JSONObject().put("request", request)))
 }

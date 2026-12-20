@@ -24,9 +24,9 @@ class SessionWatch @JvmOverloads constructor(
             .put("childSessionId", sessionId).put("mode", parent.mode.wire)
     }
 
-    internal fun older(before: Int, through: Int): Action.Page {
+    internal fun older(before: Int, through: Int, lookupOnly: Boolean): Action.Page {
         val id = UUID.randomUUID().toString()
-        return Action.Page(id, SessionWire.older(id, address, before, through))
+        return Action.Page(id, SessionWire.older(id, address, before, through, lookupOnly))
     }
 
     private val follow = SessionFollow(sessionId)

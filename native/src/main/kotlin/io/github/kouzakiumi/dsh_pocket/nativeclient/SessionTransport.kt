@@ -167,14 +167,16 @@ class SessionTransport(
 
     /** Scrollback is independent of repair. Do not stall live frames while
      * the user waits for an older turn. Complete even on shutdown. */
-    internal fun history(watch: SessionWatch, before: Int, through: Int, done: (HistoryPage?) -> Unit) {
+    internal fun history(
+        watch: SessionWatch, before: Int, through: Int, lookupOnly: Boolean = false, done: (HistoryPage?) -> Unit,
+    ) {
         readRows(watch) { readable ->
             val connection = active
             if (readable == null || connection == null || readable.awaitingSnapshot ||
                 through > readable.transcript.cursor) {
                 done(null)
             } else {
-                connection.history(watch, before, through, done)
+                connection.history(watch, before, through, lookupOnly, done)
             }
         }
     }
@@ -249,6 +251,9 @@ class SessionTransport(
         }
     }
 
+    // A prompt lookup must neither block nor cancel an ordinary scrollback.
+    private data class HistoryKey(val watch: SessionWatch, val lookupOnly: Boolean)
+
     /** Every socket, page call and timer belongs to exactly one generation. */
     private inner class Connection : WebSocketListener() {
         private val mux = SessionMux()
@@ -257,7 +262,7 @@ class SessionTransport(
         private val incoming = Semaphore(32)
         @Volatile private var disposed = false
         private lateinit var socket: WebSocket
-        private val scrollback = mutableMapOf<SessionWatch, Pair<String, (HistoryPage?) -> Unit>>()
+        private val scrollback = mutableMapOf<HistoryKey, Pair<String, (HistoryPage?) -> Unit>>()
         private val pages = mutableMapOf<String, Call>()
         private var deadline: ScheduledFuture<*>? = null
 
@@ -429,17 +434,23 @@ class SessionTransport(
         }
 
         private fun cancelHistory(watch: SessionWatch) {
-            val (id, done) = scrollback.remove(watch) ?: return
+            cancelHistory(HistoryKey(watch, false))
+            cancelHistory(HistoryKey(watch, true))
+        }
+
+        private fun cancelHistory(key: HistoryKey) {
+            val (id, done) = scrollback.remove(key) ?: return
             pages.remove(id)?.let(::cancelPage)
             done(null)
         }
 
-        fun history(watch: SessionWatch, before: Int, through: Int, done: (HistoryPage?) -> Unit) {
-            if (watch in scrollback) return done(null)
-            val action = watch.older(before, through)
-            scrollback[watch] = action.rpcId to done
+        fun history(watch: SessionWatch, before: Int, through: Int, lookupOnly: Boolean, done: (HistoryPage?) -> Unit) {
+            val key = HistoryKey(watch, lookupOnly)
+            if (key in scrollback) return done(null)
+            val action = watch.older(before, through, lookupOnly)
+            scrollback[key] = action.rpcId to done
             page(action) { data ->
-                scrollback.remove(watch)
+                scrollback.remove(key)
                 val page = data?.let { SessionPageReply.decode(it, action.rpcId) }
                 // Never merge a page with a gap, overlap or non-advancing cursor.
                 val accepted = page?.takeIf {

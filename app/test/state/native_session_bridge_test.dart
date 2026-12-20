@@ -1376,6 +1376,31 @@ void main() {
     await bridge.dispose();
   });
 
+  test('fork lookups require a single positive prompt boundary and reject missing events', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    addTearDown(bridge.dispose);
+    await bridge.attach();
+    final opened = await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    Future<HistoryPage> lookup(int before, int through) =>
+        bridge.history('a', opened.registration, before: before, through: through, lookupOnly: true);
+    await expectLater(lookup(0, 0), throwsArgumentError);
+    await expectLater(lookup(2, 3), throwsArgumentError);
+    expect(channel.calls.where((call) => call.method == 'history'), isEmpty);
+    channel.historyResult = {
+      'generation': opened.generation,
+      'session': 'a',
+      'registration': opened.registration,
+      'beforeSeq': 3,
+      'hasMore': false,
+      'events': [_historyAssistantMessage(1, id: 'reply', text: 'answer')],
+    };
+    await expectLater(lookup(3, 3), throwsFormatException);
+    expect((channel.calls.last.arguments as Map)['lookupOnly'], isTrue);
+    channel.historyResult!['events'] = [_historyAssistantMessage(2, id: 'reply', text: 'answer')];
+    expect((await lookup(3, 3)).events.single.seq, 2);
+  });
+
   test('history parses optional assistantDisplay and falls back on invalid metadata', () async {
     final channel = _BridgeChannel()..install();
     final bridge = NativeSessionBridge();
@@ -1390,7 +1415,7 @@ void main() {
         'beforeSeq': before,
         'hasMore': true,
         'events': events,
-        if (assistantDisplay != null) 'assistantDisplay': assistantDisplay,
+        'assistantDisplay': ?assistantDisplay,
       };
       final page = await bridge.history('a', opened.registration, before: before, through: before);
       expect(channel.calls.last.method, 'history');

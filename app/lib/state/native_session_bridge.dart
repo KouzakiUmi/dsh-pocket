@@ -271,7 +271,18 @@ class NativeSessionBridge {
   }
 
   /// One older page, scoped to the same holder as the live stream.
-  Future<HistoryPage> history(String session, int registration, {required int before, required int through}) async {
+  /// For a fork lookup the bounds both identify the prompt. The native
+  /// reader fetches its immediate prefix without extending scrollback.
+  Future<HistoryPage> history(
+    String session,
+    int registration, {
+    required int before,
+    required int through,
+    bool lookupOnly = false,
+  }) async {
+    if (lookupOnly && (before <= 0 || through != before)) {
+      throw ArgumentError('Invalid native prompt boundary');
+    }
     if (session.trim().isEmpty || registration < 1 || before < 0 || through < before) {
       throw ArgumentError('Invalid native history request');
     }
@@ -282,6 +293,7 @@ class NativeSessionBridge {
       'registration': registration,
       'beforeSeq': before,
       'throughSeq': through,
+      if (lookupOnly) 'lookupOnly': true,
     });
     if (life != _lifetime ||
         generation != _generation ||
