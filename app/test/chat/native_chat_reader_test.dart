@@ -185,9 +185,17 @@ void main() {
     )!;
     await tester.pump();
     expect(opened, hasLength(1));
-    expect(opened.single.toString(), isNot(contains('private')));
-    final initialRows = opened.single['rows'] as List;
-    final oldAnchor = initialRows.last['anchorId'];
+    List<Map> checkedRows(Map payload) {
+      expect(payload.toString(), isNot(contains('private')));
+      expect(payload.toString(), isNot(contains('m1.1')));
+      final rows = (payload['rows'] as List).cast<Map>();
+      for (final row in rows) {
+        expect(row.keys, unorderedEquals(['mine', 'author', 'text', 'anchorId']));
+      }
+      return rows;
+    }
+
+    final oldAnchor = checkedRows(opened.single).single['anchorId'];
     expect(oldAnchor, isA<int>().having((id) => id, 'positive', greaterThan(0)));
 
     // The one-shot snapshot API stays unchanged: dialog-local anchors do not leak into it.
@@ -209,14 +217,13 @@ void main() {
     expect(inserted['start'], 0);
     expect(inserted['delete'], 0);
     expect(inserted.containsKey('append'), isFalse);
-    final insertedRows = inserted['rows'] as List;
+    final insertedRows = checkedRows(inserted);
     expect(insertedRows, hasLength(2));
     expect(insertedRows.first['text'], 'question');
     expect(insertedRows.last['text'], 'same reply');
     final newAnchor = insertedRows.last['anchorId'];
     expect(newAnchor, isA<int>().having((id) => id, 'positive', greaterThan(0)));
     expect(newAnchor, isNot(oldAnchor));
-    expect(inserted.toString(), isNot(contains('private')));
 
     // Editing the old reply later resends its row with the original anchor,
     // even though its shared row key moved to the prepended message.
@@ -228,10 +235,9 @@ void main() {
     expect(editedPatch['revision'], 2);
     expect(editedPatch['start'], 2);
     expect(editedPatch['delete'], 1);
-    final editedRow = (editedPatch['rows'] as List).single as Map;
+    final editedRow = checkedRows(editedPatch).single;
     expect(editedRow['text'], 'different reply');
     expect(editedRow['anchorId'], oldAnchor);
-    expect(editedPatch.toString(), isNot(contains('private')));
     link.close();
     await tester.pump();
   });
