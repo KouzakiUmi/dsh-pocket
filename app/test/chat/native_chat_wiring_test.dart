@@ -30,6 +30,7 @@ class _NativeChannel {
   final void Function(String) onCall;
   final calls = <MethodCall>[];
   bool deferFirstPublication = false;
+  Completer<void>? closeGate;
   Map<String, Object?>? _syncResult;
   Map<String, Object?>? _baselineFixture;
 
@@ -88,6 +89,7 @@ class _NativeChannel {
           );
           return {'generation': _generation, 'registration': registration};
         case 'close':
+          if (closeGate != null) await closeGate!.future;
           final session = args['session'] as String;
           final registration = args['registration'] as int;
           if (_registrations[session] != registration) return false;
@@ -628,6 +630,54 @@ void main() {
         expect(h.primaryFollows, hasLength(1));
         expect(h.client.primarySnapshots, 1);
         _expectNoDualTransport(h);
+      }, nativeEnabled: true);
+    });
+
+    test('switching hosts clears the native draft even while the new host is offline', () async {
+      await scenario((h) async {
+        expect(h.state.items.whereType<AssistantChatItem>().single.text, 'streaming answer');
+        expect(h.chat.header?.cwd, '/probe');
+        h.container.updateOverrides([
+          ...h.overrides,
+          activeConnectionProvider.overrideWithValue(const AsyncData<HostConnection?>(null)),
+        ]);
+        h.container.read(activeHostProvider.notifier).select(const HostRef.relay('other'));
+        expect(h.state.items, isEmpty);
+        expect(h.chat.header, isNull);
+        expect(h.chat.events, isEmpty);
+        expect(h.state.controlReady, isFalse);
+        await h.settle();
+        expect(nativeChannel.hasActiveRegistration, isFalse);
+        expect(nativeChannel.closeCalls, hasLength(1));
+        expect(h.primaryFollows, isEmpty);
+      }, nativeEnabled: true, initialSync: _baselineSync(draftItems: [_draftAssistant()]));
+    });
+
+    test('a delayed stop cannot retire a replacement opened by manual resync', () async {
+      await scenario((h) async {
+        final previous = nativeChannel.registrationFor('S');
+        final gate = nativeChannel.closeGate = Completer<void>();
+        try {
+          await nativeChannel.stop(reason: 'missing', code: 'session/not-found');
+          await waitSync(() => nativeChannel.closeCalls.isNotEmpty, 'old registration closing');
+          expect(await h.chat.resync(), isTrue);
+          expect(nativeChannel.registrationFor('S'), isNot(previous));
+        } finally {
+          gate.complete();
+          nativeChannel.closeGate = null;
+        }
+        await h.settle();
+        expect(h.container.read(currentSessionProvider), 'S');
+        expect(h.state.controlReady, isTrue);
+        expect(nativeChannel.hasActiveRegistration, isTrue);
+        expect(nativeChannel.openCalls, hasLength(2));
+        expect(h.primaryFollows, isEmpty);
+        nativeChannel.syncResult = _draftOnlySync([_draftAssistant(text: 'new registration')]);
+        await nativeChannel.publish(cursor: 0);
+        await waitSync(
+          () => h.state.items.whereType<AssistantChatItem>().any((row) => row.text == 'new registration'),
+          'new registration still delivers drafts',
+        );
       }, nativeEnabled: true);
     });
 

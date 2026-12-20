@@ -398,6 +398,8 @@ class NativeChatFollow {
         // Native already retired this registration; local retirement is final.
       }
     }
+    // A manual resync can have installed a new registration during close.
+    if (!identical(_owner, token)) return;
     final subscriptions = _clearLocal(completeSync: true);
     _stoppedController.add(event);
     await _cancelSubscriptions(subscriptions);
@@ -411,7 +413,9 @@ class NativeChatFollow {
   Future<void> _fail(Object token, Object error, StackTrace stack) async {
     if (!identical(_owner, token) || _fallbackReported) return;
     _fallbackReported = true;
+    final lifecycle = _lifecycle;
     await _shutdown(closeNative: true, completeSync: false);
+    if (lifecycle != _lifecycle) return;
     try {
       onFallback?.call(error, stack);
     } on Object {

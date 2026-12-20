@@ -568,7 +568,7 @@ class ChatController extends Notifier<ChatState> {
   ChatController(this.sessionId);
 
   final String sessionId;
-  final ChatTranscript _transcript = ChatTranscript();
+  ChatTranscript _transcript = ChatTranscript();
   NativeLiveDraft? _liveDraft;
   Map<String, ApprovalRequest>? _approvalsMap;
   List<ApprovalRequest> _approvalsList = const [];
@@ -751,7 +751,7 @@ class ChatController extends Notifier<ChatState> {
       _nativeDisabled = true;
       NativeSessionFallbackCircuit.record(sessionId);
       _source = const _DartSource();
-      _listenOwner = Object();
+      final listener = _listenOwner = Object();
       _watchEnded = true;
       _flush?.cancel();
       _flush = null;
@@ -764,7 +764,9 @@ class ChatController extends Notifier<ChatState> {
       } on Object {
         // The Dart baseline below remains the authoritative recovery path.
       }
-      if (ref.mounted && identical(client, _client)) _listen(client, pulse, forceDart: true);
+      if (ref.mounted && identical(listener, _listenOwner) && identical(client, _client)) {
+        _listen(client, pulse, forceDart: true);
+      }
       // Wake old waiters only after the replacement Dart listener and its
       // readiness future exist; waitForSync follows the listener change.
       if (!previousReady.isCompleted) previousReady.complete(false);
@@ -782,19 +784,24 @@ class ChatController extends Notifier<ChatState> {
     final source = _source;
     if (source is! _NativeSource || !identical(source.follow, follow) || _fallingBack) return;
     if (stopped.code == 'session/not-found') {
-      _nativeDisabled = true;
-      _source = const _DartSource();
-      _listenOwner = Object();
-      _markSyncing();
-      if (!_syncReady.isCompleted) _syncReady.complete(false);
-      await _cancelFollow();
-      await source.follow.close();
-      if (ref.mounted && ref.read(currentSessionProvider) == sessionId) {
-        ref.read(currentSessionProvider.notifier).select(null);
-      }
+      await _leaveMissingNativeSession(follow);
       return;
     }
     await _fallbackToDart(client, pulse, StateError('Native session stopped: ${stopped.reason}'), StackTrace.current);
+  }
+
+  Future<void> _leaveMissingNativeSession(NativeChatFollow follow) async {
+    final owner = ref;
+    _nativeDisabled = true;
+    _source = const _DartSource();
+    final listener = _listenOwner = Object();
+    _markSyncing();
+    if (!_syncReady.isCompleted) _syncReady.complete(false);
+    await _cancelFollow();
+    await follow.close();
+    if (owner.mounted && identical(listener, _listenOwner) && owner.read(currentSessionProvider) == sessionId) {
+      owner.read(currentSessionProvider.notifier).select(null);
+    }
   }
 
   List<ChatItem> _chatItems() {
@@ -889,8 +896,26 @@ class ChatController extends Notifier<ChatState> {
       // the same session id. A new watch replays its own mux's pending requests.
       // Retire only the local cards; do not answer or cancel the old Host's work.
       _retireHostRequests();
-      // A different Host can use the same session id. Never make a retained
-      // attachment or retry identity available in that other conversation.
+      // Do not project the previous host's history or native draft while the
+      // next connection is still resolving, even for an identical session id.
+      if (_approvalHost != null) {
+        _transcript = ChatTranscript();
+        _source = null;
+        _followEpoch?.retire();
+        _followEpoch = null;
+        _followSnapshot = null;
+        _snapshotGeneration = null;
+        _durableKeys = null;
+        _durableKeyItems = null;
+        _lookupKey = null;
+        _commands.removeWhere((_, _) => true);
+        _model = null;
+        _skew = null;
+        _inboxSeen.clear();
+        _withdrawn.clear();
+        _claimedAt.clear();
+        _retryingFailed.clear();
+      }
       _pending = const [];
       _unsettled = null;
       _approvalHost = host;
@@ -1350,18 +1375,7 @@ class ChatController extends Notifier<ChatState> {
         final follow = source.follow;
         _watchEnded = true;
         if (e is DshRemoteException && e.code == 'session/not-found') {
-          _nativeDisabled = true;
-          _source = const _DartSource();
-          _listenOwner = Object();
-          _markSyncing();
-          if (!_syncReady.isCompleted) _syncReady.complete(false);
-          unawaited(() async {
-            await _cancelFollow();
-            await follow.close();
-            if (ref.read(currentSessionProvider) == sessionId) {
-              ref.read(currentSessionProvider.notifier).select(null);
-            }
-          }());
+          unawaited(_leaveMissingNativeSession(follow));
           return;
         }
         unawaited(_fallbackToDart(client, pulse, e, stack));

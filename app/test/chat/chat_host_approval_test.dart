@@ -143,6 +143,19 @@ void main() {
     }
   }, RealSyncHttp());
 
+  test('same session id hides the previous history before the new host replies', () => scenario((h) async {
+    expect(h.chat.header?.cwd, '/peer-A');
+    expect(h.chat.events, isNotEmpty);
+    h.container.read(activeHostProvider.notifier).select(_remote);
+    h.container.read(currentSessionProvider.notifier).select('S');
+    expect(h.state.controlReady, isFalse);
+    expect(h.chat.header, isNull);
+    expect(h.chat.events, isEmpty);
+    expect(h.state.pending, isEmpty);
+    await h.ready(h.b);
+    expect(h.chat.header?.cwd, '/peer-B');
+  }));
+
   test('current host conversation keeps explicit auto approval', () => scenario((h) async {
     await h.enable();
     h.a.ask('ask-A-next');
