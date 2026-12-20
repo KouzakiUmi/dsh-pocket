@@ -158,6 +158,95 @@ void main() {
     await tester.pump();
   });
 
+  testWidgets('a prepage taking the shared row key keeps the old reply anchor and patches its new position', (
+    tester,
+  ) async {
+    final opened = <Map>[];
+    final updates = <Map>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'open') opened.add(call.arguments as Map);
+      if (call.method == 'update') updates.add(call.arguments as Map);
+      return true;
+    });
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Text('chat'))));
+    UserRow question(int seq, String text, String id) => UserRow(
+      UserChatItem(
+        seq: seq,
+        time: DateTime.utc(2026),
+        text: text,
+        images: const [],
+        files: const [],
+        requestId: id,
+        sourceKind: 'user',
+      ),
+    );
+    AssistantRow durableReply(String id, int seq, String text, {String? rowKey}) => AssistantRow(
+      AssistantChatItem(id: id, seq: seq, turn: 1, step: 1, rowKey: rowKey, text: text, reasoning: 'private reasoning'),
+    );
+
+    final first = question(5, 'question', 'private-question');
+    final oldReply = durableReply('a2-private-old', 7, 'same reply', rowKey: 'm1.1');
+    expect(oldReply.item.key, 'm1.1');
+    final link = NativeChatLink.open(
+      tester.element(find.text('chat')),
+      [first, oldReply],
+      scope: 1,
+      isCurrent: () => true,
+      onClosed: () {},
+      running: true,
+    )!;
+    await tester.pump();
+    expect(opened, hasLength(1));
+    expect(opened.single.toString(), isNot(contains('private')));
+    final initialRows = opened.single['rows'] as List;
+    final oldAnchor = initialRows.last['anchorId'];
+    expect(oldAnchor, isA<int>().having((id) => id, 'positive', greaterThan(0)));
+
+    // The one-shot snapshot API stays unchanged: dialog-local anchors do not leak into it.
+    final snapshot = nativeChatSnapshot([first, oldReply], you: 'You', assistant: 'DSH');
+    expect(snapshot.rows.every((row) => !row.containsKey('anchorId')), isTrue);
+
+    final earlier = durableReply('a0-private-new', 6, 'same reply', rowKey: 'm1.1');
+    final reassigned = durableReply('a2-private-old', 7, 'same reply');
+    expect(earlier.item.key, 'm1.1');
+    expect(reassigned.item.key, 'a2-private-old');
+    expect((earlier.item.turn, earlier.item.step), (reassigned.item.turn, reassigned.item.step));
+    expect(earlier.item.text, reassigned.item.text);
+    link.update([first, earlier, reassigned], scope: 1, running: true, needsInput: false);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(updates, hasLength(1));
+    final inserted = updates.single;
+    expect(inserted['revision'], 1);
+    expect(inserted['start'], 1);
+    expect(inserted['delete'], 0);
+    expect(inserted.containsKey('append'), isFalse);
+    final insertedRows = inserted['rows'] as List;
+    expect(insertedRows, hasLength(1));
+    expect(insertedRows.single['text'], 'same reply');
+    final newAnchor = insertedRows.single['anchorId'];
+    expect(newAnchor, isA<int>().having((id) => id, 'positive', greaterThan(0)));
+    expect(newAnchor, isNot(oldAnchor));
+    expect(inserted.toString(), isNot(contains('private')));
+    expect(updates.toString(), isNot(contains('private')));
+
+    // Editing the old reply later resends its row with the original anchor,
+    // even though its shared row key moved to the prepended message.
+    final edited = durableReply('a2-private-old', 7, 'different reply');
+    link.update([first, earlier, edited], scope: 1, running: true, needsInput: false);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(updates, hasLength(2));
+    final editedPatch = updates.last;
+    expect(editedPatch['revision'], 2);
+    expect(editedPatch['start'], 2);
+    expect(editedPatch['delete'], 1);
+    final editedRow = (editedPatch['rows'] as List).single as Map;
+    expect(editedRow['text'], 'different reply');
+    expect(editedRow['anchorId'], oldAnchor);
+    expect(editedPatch.toString(), isNot(contains('private')));
+    link.close();
+    await tester.pump();
+  });
+
   testWidgets('a sliding 500-row dialog sends only its new tail even for repeated text', (tester) async {
     final updates = <Map>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
