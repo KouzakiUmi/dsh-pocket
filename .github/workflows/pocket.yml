@@ -160,7 +160,9 @@ jobs:
           sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|' gradle/wrapper/gradle-wrapper.properties
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           image='system-images;android-30;google_apis;x86_64'
-          "$tools/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'emulator' "$image"
+          "$tools/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'platform-tools' 'emulator' "$image"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb start-server
           echo no | "$tools/avdmanager" create avd -n settings -k "$image" --force
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
