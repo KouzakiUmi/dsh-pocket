@@ -164,6 +164,7 @@ class NativeSessionPluginTest {
 
     @Test fun historyPrependsWhileLiveWithoutReopening() = scrollback("success")
     @Test fun historyDoesNotMergeAcrossGap() = scrollback("gap")
+    @Test fun historyDisplayDoesNotIncludeConcurrentLiveAssistantMessages() = scrollback("display")
     @Test fun closeCancelsHistoryExactlyOnce() = scrollback("close")
     @Test fun historyCannotReachReplacementRegistration() = scrollback("replace")
     @Test fun historyAuthFailurePausesTheSharedReader() = scrollback("auth")
@@ -179,6 +180,17 @@ class NativeSessionPluginTest {
             fun drain() = checkNotNull(queue.poll(5, TimeUnit.SECONDS)).invoke()
             fun record(seq: Int) = JSONObject().put("type", "event").put("event", JSONObject()
                 .put("type", "future/test").put("seq", seq).put("time", 1000 + seq))
+            fun assistant(seq: Int, screen: Boolean = false): JSONObject {
+                val message = JSONObject().put("id", if (screen) "screen:$seq" else "m$seq")
+                    .put("role", "assistant")
+                    .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", "answer-$seq")))
+                    .put("source", JSONObject().put("kind", "model"))
+                val data = JSONObject().put("turn", 1).put("step", seq).put("message", message)
+                if (screen) data.put("saidAtUtc", 42_000L)
+                return record(seq).also {
+                    it.getJSONObject("event").put("type", "assistant/message").put("data", data)
+                }
+            }
             owner.use {
                 val life = (call("attach", null).value as Map<*, *>)["lifetime"] as Int
                 val base = mapOf("lifetime" to life, "session" to "a")
@@ -207,7 +219,7 @@ class NativeSessionPluginTest {
                 assertEquals(500, wire.getInt("maxMessages"))
                 assertEquals(50, wire.getJSONObject("turnWindow").getInt("minMessages"))
                 assertEquals(2, wire.getJSONObject("turnWindow").getInt("minTurns"))
-                peer.item(stream, record(4))
+                peer.item(stream, if (mode == "display") assistant(4) else record(4))
                 drain()
                 // Keep the socket alive through the late HTTP response. Otherwise
                 // MockWebServer can shut down during the idle WebSocket close.
@@ -223,7 +235,7 @@ class NativeSessionPluginTest {
                     second
                 } else null
                 val records = JSONArray().put(record(1))
-                if (mode != "gap") records.put(record(2))
+                if (mode != "gap") records.put(if (mode == "display") assistant(2, screen = true) else record(2))
                 val page = JSONObject().put("records", records).put("hasMore", false)
                 val reply = JSONObject().put("type", "server-response").put("rpcId", body.getString("rpcId"))
                     .put("result", JSONObject().put("ok", true).put("value", page))
@@ -242,19 +254,38 @@ class NativeSessionPluginTest {
                     drain()
                     assertEquals(1, owner.stats()["authPauses"])
                 }
-                if (mode == "success") {
+                if (mode == "success" || mode == "display") {
                     val response = result.value as Map<*, *>
-                    assertEquals(2, (response["events"] as List<*>).size)
+                    val events = response["events"] as List<*>
+                    assertEquals(2, events.size)
                     assertEquals(false, response["hasMore"])
+                    assertEquals(3, response["beforeSeq"])
                     assertEquals(1, result.successes)
+                    if (mode == "display") {
+                        val raw = events.last() as Map<*, *>
+                        assertEquals(2, raw["seq"])
+                        assertEquals(1002, raw["time"])
+                        assertEquals(42_000, (raw["data"] as Map<*, *>)["saidAtUtc"])
+                        assertEquals(
+                            listOf(mapOf("seq" to 2, "time" to 42_000L, "screenLine" to true, "isFinalAnswer" to false)),
+                            response["assistantDisplay"],
+                        )
+                    } else {
+                        assertFalse(response.containsKey("assistantDisplay"))
+                    }
                 } else {
                     assertEquals(1, result.errors)
                     assertEquals("history_unavailable", result.code)
                 }
-                if (mode == "success" || mode == "gap") {
+                if (mode == "success" || mode == "gap" || mode == "display") {
                     val sync = call("sync", holder + mapOf("sinceSeq" to 3, "baseline" to true))
                     drain()
-                    val snapshot = (sync.value as Map<*, *>)["snapshot"] as Map<*, *>
+                    val baseline = sync.value as Map<*, *>
+                    if (mode == "display") {
+                        val display = baseline["assistantDisplay"] as List<*>
+                        assertEquals(listOf(2, 4), display.map { (it as Map<*, *>)["seq"] })
+                    }
+                    val snapshot = baseline["snapshot"] as Map<*, *>
                     assertEquals(4, snapshot["cursor"])
                     assertEquals(mode == "gap", snapshot["hasMore"])
                     assertEquals(if (mode == "gap") 2 else 4, (snapshot["records"] as List<*>).size)

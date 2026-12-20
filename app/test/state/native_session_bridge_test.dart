@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dsh_app/state/native_session_bridge.dart';
+import 'package:dsh_client/dsh_client.dart' show AssistantMessageEvent, HistoryPage;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -15,6 +16,7 @@ class _BridgeChannel {
   Object? openResult;
   Map<String, Object?>? rowsResult;
   Map<String, Object?>? syncResult;
+  Map<String, Object?>? historyResult;
   Completer<void>? attachGate;
   Completer<void>? openGate;
   Completer<void>? statsGate;
@@ -79,6 +81,8 @@ class _BridgeChannel {
           return rowsResult;
         case 'sync':
           return syncResult;
+        case 'history':
+          return historyResult;
       }
       return null;
     });
@@ -1371,4 +1375,182 @@ void main() {
     channel.syncGate = null;
     await bridge.dispose();
   });
+
+  test('history parses optional assistantDisplay and falls back on invalid metadata', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    addTearDown(bridge.dispose);
+    await bridge.attach();
+    final opened = await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    Future<HistoryPage> load(int before, List<Map<String, Object?>> events, {Object? assistantDisplay}) async {
+      channel.historyResult = {
+        'generation': opened.generation,
+        'session': 'a',
+        'registration': opened.registration,
+        'beforeSeq': before,
+        'hasMore': true,
+        'events': events,
+        if (assistantDisplay != null) 'assistantDisplay': assistantDisplay,
+      };
+      final page = await bridge.history('a', opened.registration, before: before, through: before);
+      expect(channel.calls.last.method, 'history');
+      expect(channel.calls.last.arguments, {
+        'lifetime': 1,
+        'session': 'a',
+        'registration': opened.registration,
+        'beforeSeq': before,
+        'throughSeq': before,
+      });
+      return page;
+    }
+
+    final valid = await load(
+      10,
+      [
+        _historyAssistantMessage(7, id: 'screen:reply', text: 'first'),
+        _historyAssistantMessage(8, id: 'reply', text: 'second'),
+        {
+          'type': 'turn/end',
+          'seq': 9,
+          'time': 1009,
+          'data': {
+            'turn': 1,
+            'reason': {'kind': 'completed'},
+          },
+        },
+      ],
+      assistantDisplay: [
+        _historyDisplay(7, time: 7000, screenLine: true, isFinalAnswer: true),
+        _historyDisplay(8, time: 8000, screenLine: false, isFinalAnswer: false),
+      ],
+    );
+    expect(valid.hasMore, isTrue);
+    expect(valid.events.map((event) => event.seq), [7, 8, 9]);
+    final first = valid.events[0] as AssistantMessageEvent;
+    expect((first.message.id, first.message.text), ('screen:reply', 'first'));
+    expect(first.time, DateTime.fromMillisecondsSinceEpoch(1007));
+    expect(first.display, (time: DateTime.fromMillisecondsSinceEpoch(7000), screenLine: true, isFinalAnswer: true));
+    expect(first.data.containsKey('assistantDisplay'), isFalse);
+    final second = valid.events[1] as AssistantMessageEvent;
+    expect((second.message.id, second.message.text), ('reply', 'second'));
+    expect(second.time, DateTime.fromMillisecondsSinceEpoch(1008));
+    expect(second.display, (time: DateTime.fromMillisecondsSinceEpoch(8000), screenLine: false, isFinalAnswer: false));
+    expect(valid.events[2].type, 'turn/end');
+
+    final events = [
+      _historyAssistantMessage(7, id: 'reply', text: 'kept-7'),
+      _historyAssistantMessage(8, id: 'screen:brief', text: 'kept-8'),
+    ];
+    final valid7 = _historyDisplay(7, time: 7000, screenLine: false, isFinalAnswer: true);
+    final valid8 = _historyDisplay(8, time: 8000, screenLine: true, isFinalAnswer: false);
+    Future<void> fallback(Object? assistantDisplay, {required String reason}) async {
+      final page = await load(9, events, assistantDisplay: assistantDisplay);
+      expect(page.events.map((event) => event.seq), [7, 8], reason: reason);
+      final messages = page.events.whereType<AssistantMessageEvent>().toList();
+      expect(messages.map((event) => event.display), [null, null], reason: reason);
+      expect(messages.map((event) => event.message.text), ['kept-7', 'kept-8'], reason: reason);
+      expect(messages.map((event) => event.message.id), ['reply', 'screen:brief'], reason: reason);
+    }
+
+    await fallback(null, reason: 'missing');
+    for (final invalid in <String, Object?>{
+      'non-list': 'bad',
+      'malformed entry': [
+        valid7,
+        {'seq': 8, 'time': 8000, 'screenLine': true},
+      ],
+      'wrong field type': [
+        valid7,
+        {'seq': 8, 'time': 8000, 'screenLine': 1, 'isFinalAnswer': false},
+      ],
+      'negative time': [valid7, _historyDisplay(8, time: -1, screenLine: true, isFinalAnswer: false)],
+      'duplicate seq': [valid7, valid7, valid8],
+      'seq beyond page': [valid7, _historyDisplay(10, time: 10000, screenLine: false, isFinalAnswer: true)],
+      'seq before page': [valid7, _historyDisplay(6, time: 6000, screenLine: false, isFinalAnswer: false)],
+    }.entries) {
+      await fallback(invalid.value, reason: invalid.key);
+    }
+
+    final many = await load(
+      501,
+      List.generate(501, (seq) => _historyAssistantMessage(seq, id: 'm$seq', text: 't$seq')),
+      assistantDisplay: List.generate(
+        501,
+        (seq) => _historyDisplay(seq, time: 1000 + seq, screenLine: false, isFinalAnswer: false),
+      ),
+    );
+    expect(many.events, hasLength(501));
+    final manyMessages = many.events.whereType<AssistantMessageEvent>().toList();
+    expect(manyMessages.map((event) => event.message.text).take(2), ['t0', 't1']);
+    expect(manyMessages.every((event) => event.display == null), isTrue);
+  });
+
+  test('history screenLine conflicts fall back one row without dropping messages', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    addTearDown(bridge.dispose);
+    await bridge.attach();
+    final opened = await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    channel.historyResult = {
+      'generation': opened.generation,
+      'session': 'a',
+      'registration': opened.registration,
+      'beforeSeq': 10,
+      'hasMore': false,
+      'events': [
+        _historyAssistantMessage(7, id: 'plain', text: 'kept-7'),
+        _historyAssistantMessage(8, id: 'screen:brief', text: 'kept-8'),
+        _historyAssistantMessage(9, id: 'screen:valid', text: 'kept-9'),
+      ],
+      'assistantDisplay': [
+        _historyDisplay(7, time: 7000, screenLine: true, isFinalAnswer: true),
+        _historyDisplay(8, time: 8000, screenLine: false, isFinalAnswer: true),
+        _historyDisplay(9, time: 9000, screenLine: true, isFinalAnswer: true),
+      ],
+    };
+    final page = await bridge.history('a', opened.registration, before: 10, through: 10);
+    expect(page.hasMore, isFalse);
+    expect(page.events.map((event) => event.seq), [7, 8, 9]);
+    final messages = page.events.whereType<AssistantMessageEvent>().toList();
+    expect(messages.map((event) => (event.message.id, event.message.text)), [
+      ('plain', 'kept-7'),
+      ('screen:brief', 'kept-8'),
+      ('screen:valid', 'kept-9'),
+    ]);
+    expect(messages[0].display, isNull);
+    expect(messages[1].display, isNull);
+    expect(messages[0].time, DateTime.fromMillisecondsSinceEpoch(1007));
+    expect(messages[1].time, DateTime.fromMillisecondsSinceEpoch(1008));
+    expect(messages[2].display, (
+      time: DateTime.fromMillisecondsSinceEpoch(9000),
+      screenLine: true,
+      isFinalAnswer: true,
+    ));
+    expect(messages[2].time, DateTime.fromMillisecondsSinceEpoch(1009));
+  });
 }
+
+Map<String, Object?> _historyAssistantMessage(int seq, {required String id, required String text}) => {
+  'type': 'assistant/message',
+  'seq': seq,
+  'time': 1000 + seq,
+  'data': {
+    'turn': 1,
+    'step': 1,
+    'message': {
+      'id': id,
+      'role': 'assistant',
+      'content': [
+        {'type': 'text', 'text': text},
+      ],
+      'source': {'kind': 'model'},
+    },
+  },
+};
+
+Map<String, Object?> _historyDisplay(
+  int seq, {
+  required int time,
+  required bool screenLine,
+  required bool isFinalAnswer,
+}) => {'seq': seq, 'time': time, 'screenLine': screenLine, 'isFinalAnswer': isFinalAnswer};

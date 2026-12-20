@@ -90,6 +90,72 @@ void main() {
     expect(rows.map((row) => (row.seq, row.key, row.turn, row.step)), [(1, 'm7.2', 7, 2), (2, 'a2', 7, 2)]);
   }, skip: skip);
 
+  test('scrollback carries native assistant display decisions without draining live sync', () async {
+    const id = 'scrollback';
+    final replay = await _Replay.start(bus, classpath!, id);
+    await replay.send(
+      _snapshot(id, 3, [
+        _userEvent(3, [_file('tail')]),
+      ])..['hasMore'] = true,
+    );
+    final earlier = {
+      'type': 'event',
+      'event': {
+        'seq': 2,
+        'time': 1002,
+        'type': 'assistant/message',
+        'data': {
+          'turn': 1,
+          'step': 1,
+          'saidAtUtc': 900,
+          'message': {
+            'id': 'screen:earlier',
+            'role': 'assistant',
+            'content': [
+              {'type': 'text', 'text': 'already spoken'},
+            ],
+            'source': {
+              'kind': 'model',
+              'replayState': {
+                'response': {'kind': 'pi-ai', 'version': 2},
+                'blocks': [
+                  {
+                    'type': 'text',
+                    'textSignature': jsonEncode({'v': 1, 'phase': 'final_answer', 'id': 'previous'}),
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    };
+    final records = [
+      _userEvent(1, [_file('earlier')]),
+      earlier,
+    ];
+    replay.server.stdin.writeln(jsonEncode({'type': 'scrollback', 'records': records, 'hasMore': false}));
+    await replay.server.stdin.flush();
+    final page = await replay.bridge.history(id, 1, before: 3, through: 3);
+    final event = page.events.last as AssistantMessageEvent;
+    expect(event.time.millisecondsSinceEpoch, 1002);
+    expect(event.display, (time: DateTime.fromMillisecondsSinceEpoch(900), screenLine: true, isFinalAnswer: true));
+    // Keep the reference fold independent of the projection under test.
+    replay.transcript.prependHistory(
+      HistoryPage(records.map((r) => SessionLogEvent.fromJson(r['event'])).toList(), false),
+    );
+    final rows = await replay.bridge.rows(id);
+    _expectRows(rows, replay.transcript, 'scrollback');
+    final reference = replay.transcript.items.whereType<AssistantChatItem>().single;
+    expect(
+      (reference.time, reference.screenLine, reference.isFinalAnswer),
+      (event.display!.time, event.display!.screenLine, event.display!.isFinalAnswer),
+    );
+    final live = await replay.send(_userEvent(4, [_file('next')]));
+    expect(live.cursor, 4);
+    expect(live.items.map((item) => item.key), ['u1', 'm1.1', 'u3', 'u4']);
+  }, skip: skip);
+
   test('native attachment rows preserve null and zero metadata', () async {
     final replay = await _Replay.start(bus, classpath!, 'attachment-nulls');
     await replay.send(
@@ -235,7 +301,7 @@ class _Replay {
     final replay = _Replay(bus, id, server, output, errors, NativeSessionBridge(), ChatTranscript(), -1);
     bus.setMockMessageHandler('dsh/native/session', (data) async {
       final call = const StandardMethodCodec().decodeMethodCall(data!);
-      if (call.method == 'sync' || call.method == 'rows') {
+      if (call.method == 'sync' || call.method == 'rows' || call.method == 'history') {
         if (!await output.moveNext()) throw StateError('missing JVM ${call.method} response');
         return ByteData.sublistView(base64.decode(output.current));
       }

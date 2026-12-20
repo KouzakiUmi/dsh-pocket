@@ -281,11 +281,10 @@ class SessionOwner(
                 reader.history(watch, before, through) { page ->
                     val result = if (page != null && current()) {
                         if (watch.transcript.oldestSeq == before) watch.transcript.prependHistory(page)
-                        mapOf(
+                        linkedMapOf<String, Any?>(
                             "generation" to source, "session" to session, "registration" to registration,
-                            "beforeSeq" to before, "hasMore" to page.hasMore,
-                            "events" to page.events.map { SessionSync.javaValue(it.wire) },
-                        )
+                            "beforeSeq" to before,
+                        ).apply { putAll(SessionSync.history(page)) }
                     } else null
                     deliver { onHistory(if (current()) result else null) }
                 }

@@ -297,6 +297,21 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
 // approval decisions still update a row from an ended turn.
 // -----------------------------------------------------------------------------
 
+// A page needs only the display decisions. Checking individual parts
+// avoids concatenating the entire text and reasoning for that projection.
+internal fun AssistantMessageEvent.hasVisibleReply(): Boolean = interrupted || message.parts.any { part ->
+    when (part) {
+        is TextPart -> part.text.isNotBlank()
+        is ReasoningPart -> part.text.isNotBlank()
+        else -> false
+    }
+}
+
+internal val AssistantMessageEvent.screenLine: Boolean get() = message.id.startsWith("screen:")
+
+internal val AssistantMessageEvent.displayTime: Long
+    get() = if (screenLine) jLong(data, "saidAtUtc") ?: time else time
+
 private class ToolPlaceholder(val builder: ToolBuilder)
 
 private class ApprovalAskedOwner(val callId: String, val owner: ToolBuilder?)
@@ -439,25 +454,21 @@ private class DurableFold(private val showSyntheticUserMessages: Boolean) {
             }
             is AssistantMessageEvent -> {
                 val message = event.message
-                val text = message.text
-                val reasoning = message.reasoning
-                val screenLine = message.id.startsWith("screen:")
-                val saidAt = if (screenLine) jLong(event.data, "saidAtUtc") else null
-                if (text.trim().isNotEmpty() || reasoning.trim().isNotEmpty() || event.interrupted) {
+                if (event.hasVisibleReply()) {
                     val rowKey = "m${event.turn}.${event.step}"
                     items.add(
                         AssistantChatItem(
                             id = "a${event.seq}",
                             rowKey = if (messageKeys.add(rowKey)) rowKey else null,
                             seq = event.seq,
-                            time = saidAt ?: event.time,
+                            time = event.displayTime,
                             turn = event.turn,
                             step = event.step,
-                            text = text,
-                            reasoning = reasoning,
+                            text = message.text,
+                            reasoning = message.reasoning,
                             interrupted = event.interrupted,
                             isFinalAnswer = message.isFinalAnswer,
-                            screenLine = screenLine,
+                            screenLine = event.screenLine,
                             usage = event.usage,
                             model = message.source.model,
                         ),

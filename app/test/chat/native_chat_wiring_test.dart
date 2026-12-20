@@ -630,7 +630,7 @@ Map<String, Object?> _draftAssistant({String text = 'streaming answer'}) => {
   'isFinalAnswer': false,
 };
 
-Map<String, Object?> _assistantMessage() => {
+Map<String, Object?> _assistantMessage({String id = 'message-final'}) => {
   'type': 'assistant/message',
   'seq': 1,
   'time': 1792700000001,
@@ -638,7 +638,7 @@ Map<String, Object?> _assistantMessage() => {
     'turn': 1,
     'step': 1,
     'message': {
-      'id': 'message-final',
+      'id': id,
       'role': 'assistant',
       'content': [
         {'type': 'text', 'text': 'durable answer'},
@@ -1632,6 +1632,69 @@ void main() {
         initialSync: tailWithHistory(),
       );
     });
+
+    test('native history assistant display reaches the chat without changing the raw event', () async {
+      await scenario(
+        (h) async {
+          nativeChannel.historyResult = {
+            'events': [_turnStart()['event'], _assistantMessage(id: 'screen:message')],
+            'assistantDisplay': [
+              {'seq': 1, 'time': 1792700000999, 'screenLine': true, 'isFinalAnswer': true},
+            ],
+          };
+
+          await h.chat.loadOlder();
+
+          expect(h.state.loadingOlder, isFalse);
+          expect(h.state.error, isNull);
+          expect(h.state.hasMoreHistory, isFalse);
+          final row = h.state.items.whereType<AssistantChatItem>().single;
+          expect((row.seq, row.key, row.text), (1, 'm1.1', 'durable answer'));
+          expect(row.time, DateTime.fromMillisecondsSinceEpoch(1792700000999));
+          expect((row.screenLine, row.isFinalAnswer), (true, true));
+          final event = h.chat.events.whereType<AssistantMessageEvent>().single;
+          expect(event.display?.time, row.time);
+          expect((event.display?.screenLine, event.display?.isFinalAnswer), (true, true));
+          expect(event.data.containsKey('assistantDisplay'), isFalse);
+          expect(h.state.usingNativeSession, isTrue);
+          _expectNoDualTransport(h);
+        },
+        nativeEnabled: true,
+        initialSync: tailWithHistory(),
+      );
+    });
+
+    for (final malformed in [false, true]) {
+      test('native history assistant display falls back to the raw event (malformed=$malformed)', () async {
+        await scenario(
+          (h) async {
+            nativeChannel.historyResult = {
+              if (malformed)
+                'assistantDisplay': [
+                  {'seq': 1, 'time': 1792700000999, 'screenLine': false},
+                ],
+            };
+
+            await h.chat.loadOlder();
+
+            expect(h.state.loadingOlder, isFalse);
+            expect(h.state.error, isNull);
+            expect(h.state.hasMoreHistory, isFalse);
+            final row = h.state.items.whereType<AssistantChatItem>().single;
+            expect((row.seq, row.text), (1, 'durable answer'));
+            expect(row.time, DateTime.fromMillisecondsSinceEpoch(1792700000001));
+            expect((row.screenLine, row.isFinalAnswer), (false, false));
+            final event = h.chat.events.whereType<AssistantMessageEvent>().single;
+            expect(event.display, isNull);
+            expect(event.data.containsKey('assistantDisplay'), isFalse);
+            expect(h.state.usingNativeSession, isTrue);
+            _expectNoDualTransport(h);
+          },
+          nativeEnabled: true,
+          initialSync: tailWithHistory(),
+        );
+      });
+    }
 
     test('an old page cannot populate a replacement native registration', () async {
       await scenario(

@@ -47,6 +47,9 @@ class SessionSyncTest {
         id: String = "m$seq",
         saidAtUtc: Long? = null,
         finalAnswer: Boolean = false,
+        reasoning: String? = null,
+        toolCall: Boolean = false,
+        interrupted: Boolean = false,
     ): JSONObject {
         val source = JSONObject().put("kind", "model").apply {
             if (finalAnswer) {
@@ -59,13 +62,26 @@ class SessionSyncTest {
                 )
             }
         }
+        val content = JSONArray().apply {
+            if (text.isNotEmpty() || (reasoning == null && !toolCall)) {
+                put(JSONObject().put("type", "text").put("text", text))
+            }
+            if (reasoning != null) put(JSONObject().put("type", "reasoning").put("text", reasoning))
+            if (toolCall) {
+                put(
+                    JSONObject().put("type", "tool-call").put("id", "c$seq")
+                        .put("name", "bash").put("arguments", "{}"),
+                )
+            }
+        }
         val data = JSONObject().put("turn", 1).put("step", seq).put(
             "message",
             JSONObject().put("id", id).put("role", "assistant")
-                .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", text)))
+                .put("content", content)
                 .put("source", source),
         ).apply {
             if (saidAtUtc != null) put("saidAtUtc", saidAtUtc)
+            if (interrupted) put("interrupted", true)
         }
         return JSONObject().put("type", "event").put(
             "event",
@@ -346,5 +362,65 @@ class SessionSyncTest {
         assertEquals(1, winDisplay.first()["seq"])
         assertEquals(500, winDisplay.last()["seq"])
         winDisplay.forEach { assertEquals(whitelist, it.keys) }
+    }
+
+    @Test
+    fun historyCapsAssistantDisplayWhileKeepingAllRawEvents() {
+        val whitelist = setOf("seq", "time", "screenLine", "isFinalAnswer")
+        val events = (0..500).map { seq ->
+            SessionLogEvent.fromJson(assistantEvent(seq, "secret-$seq").getJSONObject("event"))
+        }
+        val result = SessionSync.history(HistoryPage(events, hasMore = true))
+        assertEquals(true, result["hasMore"])
+        assertEquals(501, result.events().size)
+        assertEquals(0, result.events().first()["seq"])
+        assertEquals(500, result.events().last()["seq"])
+        val display = result.assistantDisplay()
+        assertEquals(SessionRows.MAX_ROWS, display.size)
+        assertEquals(1, display.first()["seq"])
+        assertEquals(500, display.last()["seq"])
+        display.forEach { assertEquals(whitelist, it.keys) }
+        assertFalse(display.toString().contains("secret-"))
+        assertThrows(UnsupportedOperationException::class.java) {
+            (display as MutableList<*>).clear()
+        }
+    }
+
+    @Test
+    fun historyAssistantDisplayFiltersEmptyRowsAndKeepsReasoningOrInterruptedWithoutText() {
+        val whitelist = setOf("seq", "time", "screenLine", "isFinalAnswer")
+        val omitted = listOf(
+            assistantEvent(0, "   \n\t "),
+            assistantEvent(1, "", toolCall = true),
+            assistantEvent(2, " \t ", toolCall = true),
+        ).map { SessionLogEvent.fromJson(it.getJSONObject("event")) }
+        val emptyResult = SessionSync.history(HistoryPage(omitted, hasMore = false))
+        assertEquals(false, emptyResult["hasMore"])
+        assertEquals(3, emptyResult.events().size)
+        assertFalse(emptyResult.containsKey("assistantDisplay"))
+
+        val mixed = listOf(
+            assistantEvent(0, "   \n ", id = "m0"),
+            assistantEvent(1, "", id = "m1", toolCall = true),
+            assistantEvent(2, "secret-screen", id = "screen:brief", saidAtUtc = 42_000L),
+            assistantEvent(3, "secret-plain", id = "m3", saidAtUtc = 99_000L, finalAnswer = true),
+            assistantEvent(4, "", id = "m4", reasoning = "secret-reasoning"),
+            assistantEvent(5, "", id = "m5", toolCall = true, interrupted = true),
+        ).map { SessionLogEvent.fromJson(it.getJSONObject("event")) }
+        val result = SessionSync.history(HistoryPage(mixed, hasMore = true))
+        assertEquals(true, result["hasMore"])
+        assertEquals(listOf(0, 1, 2, 3, 4, 5), result.events().map { it["seq"] })
+        val display = result.assistantDisplay()
+        assertEquals(
+            listOf(
+                mapOf("seq" to 2, "time" to 42_000L, "screenLine" to true, "isFinalAnswer" to false),
+                mapOf("seq" to 3, "time" to 1_003L, "screenLine" to false, "isFinalAnswer" to true),
+                mapOf("seq" to 4, "time" to 1_004L, "screenLine" to false, "isFinalAnswer" to false),
+                mapOf("seq" to 5, "time" to 1_005L, "screenLine" to false, "isFinalAnswer" to false),
+            ),
+            display,
+        )
+        display.forEach { assertEquals(whitelist, it.keys) }
+        assertFalse(display.toString().contains("secret-"))
     }
 }

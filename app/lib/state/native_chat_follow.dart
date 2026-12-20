@@ -356,13 +356,6 @@ class NativeChatFollow {
 
       var epoch = requestEpoch;
 
-      SessionLogEvent project(SessionLogEvent event) {
-        if (event is! AssistantMessageEvent) return event;
-        final display = result.assistantDisplay[event.seq];
-        if (display == null || display.screenLine != event.message.id.startsWith('screen:')) return event;
-        return event.withDisplay(display);
-      }
-
       final List<DshEvent> pending;
       if (result.baseline) {
         final frame = parseFollowFrame(sessionId, result.snapshot, isResync: true);
@@ -388,7 +381,7 @@ class NativeChatFollow {
         _baselineReceived = true;
         final events = result.assistantDisplay.isEmpty
             ? frame.events
-            : frame.events.map(project).toList(growable: false);
+            : frame.events.map(result.project).toList(growable: false);
         pending = [frame.withEvents(events, followEpoch: epoch)];
       } else {
         _epochFresh = false;
@@ -398,7 +391,7 @@ class NativeChatFollow {
           final event = SessionLogEvent.fromJson(raw);
           if (event.seq != expected) throw const FormatException('Invalid native chat follow event sequence');
           expected++;
-          events.add(project(event));
+          events.add(result.project(event));
         }
         if (result.cursor != expected - 1) {
           throw const FormatException('Invalid native chat follow event cursor');

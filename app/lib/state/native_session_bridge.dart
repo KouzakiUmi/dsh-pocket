@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:dsh_client/dsh_client.dart' show AssistantDisplay, HistoryPage, SessionLogEvent;
+import 'package:dsh_client/dsh_client.dart' show AssistantDisplay, AssistantMessageEvent, HistoryPage, SessionLogEvent;
 import 'package:flutter/services.dart';
 
 /// Passive native session transport for eligible local or forwarded chats. Disabled by default.
@@ -293,14 +293,19 @@ class NativeSessionBridge {
       throw StateError('Native history page changed ownership');
     }
     final more = _field<bool>(page, 'hasMore');
-    final events = _field<List>(
-      page,
-      'events',
-    ).map(_eventFromMap).map(SessionLogEvent.fromJson).toList(growable: false);
-    var expected = before - events.length;
-    if (expected < 0 || (more && events.isEmpty) || events.any((event) => event.seq != expected++)) {
+    final records = _field<List>(page, 'events');
+    final first = before - records.length;
+    if (first < 0 || (more && records.isEmpty)) {
       throw const FormatException('Invalid native history page sequence');
     }
+    // The live cursor can advance while the page is in flight. Only accept
+    // display rows belonging to this page's own half-open interval.
+    final display = _assistantDisplay(page['assistantDisplay'], before - 1, first: first);
+    final events = List<SessionLogEvent>.generate(records.length, (index) {
+      final event = SessionLogEvent.fromJson(_eventFromMap(records[index]));
+      if (event.seq != first + index) throw const FormatException('Invalid native history page sequence');
+      return _projectAssistant(event, display);
+    }, growable: false);
     return HistoryPage(events, more);
   }
 
@@ -582,7 +587,7 @@ List<NativeRateSample> _rateSamples(Object? raw) {
 
 // Optional, bounded and separate from raw events. Older plugins and omitted
 // rows fall back to the portable fold without affecting cursor progression.
-Map<int, AssistantDisplay> _assistantDisplay(Object? raw, int cursor) {
+Map<int, AssistantDisplay> _assistantDisplay(Object? raw, int cursor, {int first = 0}) {
   if (raw is! List || raw.length > 500) return const {};
   final rows = <int, AssistantDisplay>{};
   for (final row in raw) {
@@ -592,7 +597,7 @@ Map<int, AssistantDisplay> _assistantDisplay(Object? raw, int cursor) {
       'screenLine': final bool screenLine,
       'isFinalAnswer': final bool isFinalAnswer,
     }) {
-      if (seq < 0 || seq > cursor || rows.containsKey(seq) || time < 0 || time > 8640000000000000) return const {};
+      if (seq < first || seq > cursor || rows.containsKey(seq) || time < 0 || time > 8640000000000000) return const {};
       rows[seq] = (
         time: DateTime.fromMillisecondsSinceEpoch(time),
         screenLine: screenLine,
@@ -603,6 +608,13 @@ Map<int, AssistantDisplay> _assistantDisplay(Object? raw, int cursor) {
     }
   }
   return Map.unmodifiable(rows);
+}
+
+SessionLogEvent _projectAssistant(SessionLogEvent event, Map<int, AssistantDisplay> rows) {
+  if (event is! AssistantMessageEvent || rows.isEmpty) return event;
+  final display = rows[event.seq];
+  if (display == null || display.screenLine != event.message.id.startsWith('screen:')) return event;
+  return event.withDisplay(display);
 }
 
 /// One atomic native sync response. [events] retain the original wire fields
@@ -684,6 +696,8 @@ class NativeSessionSync {
   final NativeSessionDraft draft;
   final List<NativeRateSample> pulse;
   final Map<int, AssistantDisplay> assistantDisplay;
+
+  SessionLogEvent project(SessionLogEvent event) => _projectAssistant(event, assistantDisplay);
 }
 
 /// Bounded native draft tail. [truncated] reports omitted draft rows, not

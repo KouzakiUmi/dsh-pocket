@@ -31,6 +31,12 @@
 
 [插件测试](../../tooling/draft-replay/NativeSessionPluginTest.kt)覆盖翻页期间的新消息、拒绝缺页、取消、替换注册及鉴权暂停。[主聊天测试](../../app/test/chat/native_chat_wiring_test.dart)覆盖首屏入口、重复请求、迟到页、错误后重试与重新同步后保留行键。
 
+### 2.3.9 之后的开发分支
+
+向上加载历史时，Kotlin 只从本次返回的事件提取回复的显示时间、已播报标记和最终答案标记。每页最多附带 500 条可见助手回复的显示信息，按序号升序返回。原始事件仍完整传递，正文、思考和工具参数不在显示信息里重复发送。Dart 对照本页的序号范围检查结果。缺少投影、序号越界、序号重复或字段损坏时整页回到原有计算方式。已播报标记与消息 ID 不符时只对该条回复回退。
+
+[编解码回放](../../app/test/chat/native_session_replay_test.dart)分别检查用户主动上翻和断线补缺。上翻不推进实时游标，不会取走同期到达的新消息。[插件测试](../../tooling/draft-replay/NativeSessionPluginTest.kt)核对同一个注册中的历史页和实时消息，[主聊天测试](../../app/test/chat/native_chat_wiring_test.dart)核对显示值和原始事件的区别。
+
 ## 远程读取的接入边界
 
 [SSH](../../app/lib/remote/ssh/ssh_link.dart)和[已配对电脑](../../app/lib/remote/computer/computer_link.dart)登录时使用转发器的本机地址，HTTP 的 `Host` 对应远端引擎地址。测试时分开核对以下两点。

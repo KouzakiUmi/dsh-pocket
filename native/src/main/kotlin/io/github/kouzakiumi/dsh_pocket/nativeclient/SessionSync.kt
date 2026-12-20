@@ -126,12 +126,7 @@ internal class SessionSync {
             val seq = item.seq ?: continue
             if (seq <= after) continue
             val time = item.time ?: continue
-            rows.add(Collections.unmodifiableMap(mapOf(
-                "seq" to seq,
-                "time" to time,
-                "screenLine" to item.screenLine,
-                "isFinalAnswer" to item.isFinalAnswer,
-            )))
+            rows.add(assistantDisplayRow(seq, time, item.screenLine, item.isFinalAnswer))
         }
         if (rows.isNotEmpty()) result["assistantDisplay"] = Collections.unmodifiableList(rows)
     }
@@ -180,6 +175,43 @@ internal class SessionSync {
     companion object {
         const val MAX_EVENTS = 2048
         const val MAX_BYTES = 4 * 1024 * 1024
+
+        /** Reusable projection of one history page (`hasMore`, raw `events`,
+         * and bounded optional `assistantDisplay`) without folding loaded history. */
+        fun history(page: HistoryPage): Map<String, Any?> = linkedMapOf<String, Any?>(
+            "hasMore" to page.hasMore,
+            "events" to page.events.map { javaValue(it.wire) },
+        ).apply {
+            val display = assistantDisplay(page.events)
+            if (display.isNotEmpty()) put("assistantDisplay", display)
+        }
+
+        /** Same bounded metadata projection as sync, computed only from one
+         * history page without folding the rest of the loaded transcript. */
+        private fun assistantDisplay(events: List<SessionLogEvent>): List<Map<String, Any>> {
+            val rows = ArrayList<Map<String, Any>>()
+            for (i in events.lastIndex downTo 0) {
+                val event = events[i] as? AssistantMessageEvent ?: continue
+                if (!event.hasVisibleReply()) continue
+                rows.add(assistantDisplayRow(event.seq, event.displayTime, event.screenLine, event.message.isFinalAnswer))
+                if (rows.size == SessionRows.MAX_ROWS) break
+            }
+            if (rows.isEmpty()) return emptyList()
+            rows.reverse()
+            return Collections.unmodifiableList(rows)
+        }
+
+        private fun assistantDisplayRow(
+            seq: Int,
+            time: Long,
+            screenLine: Boolean,
+            isFinalAnswer: Boolean,
+        ): Map<String, Any> = Collections.unmodifiableMap(mapOf(
+            "seq" to seq,
+            "time" to time,
+            "screenLine" to screenLine,
+            "isFinalAnswer" to isFinalAnswer,
+        ))
 
         /** StandardMethodCodec accepts Java collections, not org.json nodes. */
         fun javaValue(value: Any?): Any? = when (value) {
