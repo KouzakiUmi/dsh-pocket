@@ -647,6 +647,7 @@ class ChatController extends Notifier<ChatState> {
   bool _autoApprove = false;
   Set<String> _autoAnswered = const {};
   HostRef? _approvalHost;
+  Object? _remoteIdentity;
   Object _approvalScope = Object();
   final _commands = CommandLog();
   _RemoteCompaction? _compaction;
@@ -662,7 +663,12 @@ class ChatController extends Notifier<ChatState> {
   Duration? _skew;
   bool _sameClock = false;
 
-  DshClient? get _client => ref.read(activeConnectionProvider).value?.client;
+  // Riverpod retains the disposed client's value during a link replacement.
+  // The raw AsyncValue remains available for connection UI and diagnostics.
+  static HostConnection? _liveConnection(AsyncValue<HostConnection?> value) =>
+      value.isLoading || value.hasError ? null : value.value;
+
+  DshClient? get _client => _liveConnection(ref.read(activeConnectionProvider))?.client;
 
   /// The Host keys action-card proposals by durable assistant message id, not the row key.
   String? actionCardMessageId(int seq) {
@@ -690,25 +696,48 @@ class ChatController extends Notifier<ChatState> {
       _synchronized && (_followEpoch?.isCurrent ?? true) && identical(_snapshotGeneration, _client?.mux.generation);
 
   bool _nativeEligible(DshClient client) {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android || !ref.read(nativeSessionEnabledProvider)) {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
+    if (_nativeDisabled || NativeSessionFallbackCircuit.open || isSubagentRecipient) return false;
+    final active = ref.read(activeHostProvider);
+    if (!ref.read(active.isLocal ? nativeSessionEnabledProvider : nativeRemoteSessionEnabledProvider)) return false;
+    final connection = ref.read(activeConnectionProvider).value;
+    if (connection == null || !connection.supportsNativeSession || !connection.hasDsh) return false;
+    if (connection.kind != active.kind ||
+        connection.isLocal != active.isLocal ||
+        !identical(connection.client, client)) {
       return false;
     }
-    if (_nativeDisabled || NativeSessionFallbackCircuit.open || _quiet || isSubagentRecipient) return false;
-    final connection = ref.read(activeConnectionProvider).value;
-    if (connection == null || !connection.supportsNativeSession || !connection.isLocal) return false;
-    if (!connection.hasDsh || connection.kind != HostKind.local) return false;
-    final active = ref.read(activeHostProvider);
-    if (!identical(connection.client, client) || active != HostRef.local) return false;
-    if (connection.hostId != null && connection.hostId != active.id) return false;
     final carrier = client.carrier;
     if (carrier is! DshHttpCarrier) return false;
-    // Forwarded sockets can also terminate on loopback. A local engine has
-    // no Host override and uses the cookie issued for this exact endpoint.
     final http = carrier.connection;
-    final host = http.baseUri.host.toLowerCase();
-    if (http.hostHeader != null || (host != '127.0.0.1' && host != 'localhost')) return false;
+    final uri = http.baseUri;
     final cookie = http.cookie;
-    return cookie != null && cookie.authority == http.authority && !cookie.isExpiredAt(clock.now());
+    if (cookie == null || cookie.authority != http.authority || cookie.isExpiredAt(clock.now())) return false;
+    if (active.isLocal) {
+      return (connection.hostId == null || connection.hostId == active.id) &&
+          http.hostHeader == null &&
+          (uri.host == '127.0.0.1' || uri.host == 'localhost');
+    }
+    if (active.kind != HostKind.ssh && active.kind != HostKind.computer) return false;
+    if (active.isThisComputer || active.id.isEmpty || connection.hostId != active.id) return false;
+    // Both link implementations bind an IPv4 loopback socket and log in
+    // against the remote DSH loopback port, never the local forward's port.
+    if (uri.scheme != 'http' ||
+        uri.host != '127.0.0.1' ||
+        !uri.hasPort ||
+        uri.port < 1 ||
+        uri.port > 65535 ||
+        uri.path.isNotEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment) {
+      return false;
+    }
+    const prefix = '127.0.0.1:';
+    final authority = http.hostHeader;
+    if (authority == null || !authority.startsWith(prefix)) return false;
+    final port = int.tryParse(authority.substring(prefix.length));
+    return port != null && port > 0 && port <= 65535 && authority == '$prefix$port';
   }
 
   NativeChatFollowKey _nativeKey(DshClient client) {
@@ -718,7 +747,7 @@ class ChatController extends Notifier<ChatState> {
       client: client,
       host: host,
       sessionId: sessionId,
-      binding: ref.read(nativeSessionBindingsProvider).of(host, client),
+      binding: ref.read(nativeSessionBindingsProvider).of(host, client, cookie: connection.cookie?.header),
       baseUri: connection.baseUri.toString(),
       hostHeader: connection.hostHeader,
       cookie: connection.cookie?.header,
@@ -924,7 +953,17 @@ class ChatController extends Notifier<ChatState> {
     // rebuild may reuse this Notifier for an identically named session there.
     // Reconnecting to the same Host keeps the existing conversation consent.
     final host = ref.watch(activeHostProvider);
-    if (_approvalHost != host) {
+    final (client, identity, _) = ref.watch(
+      activeConnectionProvider.select((value) {
+        final live = _liveConnection(value);
+        return (
+          live?.client,
+          live?.remoteIdentity,
+          (live?.supportsNativeSession, live?.hasDsh, live?.kind, live?.hostId, live?.isLocal),
+        );
+      }),
+    );
+    if (_approvalHost != host || (identity != null && !identical(_remoteIdentity, identity))) {
       // These requests belong to the previous Host, even if the new Host has
       // the same session id. A new watch replays its own mux's pending requests.
       // Retire only the local cards; do not answer or cancel the old Host's work.
@@ -955,12 +994,12 @@ class ChatController extends Notifier<ChatState> {
       _pending = const [];
       _unsettled = null;
       _approvalHost = host;
+      _remoteIdentity = identity;
       _defaultModelSaveFailed = false;
       _approvalScope = Object();
       _autoApprove = false;
       _autoAnswered = const {};
     }
-    final client = ref.watch(activeConnectionProvider.select((c) => c.value?.client));
     if (!identical(_nativeClient, client) || _nativeHost != host) {
       _nativeDisabled = false;
       _nativeClient = client;
@@ -1015,7 +1054,13 @@ class ChatController extends Notifier<ChatState> {
     // error. What was loaded stays until a new snapshot replaces it.
     _compaction = null;
     _commands.removeWhere((_, command) => command is CompactNotice);
-    if (client == null) return _retained(loading: false);
+    if (client == null) {
+      if (_source case _NativeSource(:final follow)) {
+        _source = null;
+        unawaited(_retireNative(follow));
+      }
+      return _retained(loading: false);
+    }
     if (client.carrier case final RemoteTunnelCarrier carrier) {
       _compaction = _RemoteCompaction(ref, carrier, sessionId, (notice) {
         _commands[notice.id] = notice;
@@ -1214,7 +1259,7 @@ class ChatController extends Notifier<ChatState> {
     final attempt = _resyncOwner = Object();
     final pulse = ref.read(runPulseProvider(sessionId));
     final source = _source;
-    final nativeFollow = source is _NativeSource ? source.follow : null;
+    final nativeFollow = source is _NativeSource && _nativeEligible(client) ? source.follow : null;
     final native = nativeFollow != null;
     state = state.copyWith(resyncing: true);
     _listen(client, pulse, nativeFollow: nativeFollow, forceNativeReopen: nativeFollow != null);
@@ -1272,6 +1317,9 @@ class ChatController extends Notifier<ChatState> {
   }) {
     final listener = _listenOwner = Object();
     final follow = nativeFollow;
+    // The host fixes assistantStream when the subscription opens. A quiet
+    // transition must retire that holder before requesting a new baseline.
+    if (follow != null && follow.quiet != _quiet) forceNativeReopen = true;
     final previous = _source;
     final _FollowSource source;
     final reuseNative = follow != null && !forceDart && previous is _NativeSource && identical(previous.follow, follow);
@@ -1543,7 +1591,7 @@ class ChatController extends Notifier<ChatState> {
           unawaited(_nativeStopped(client, pulse, follow, event));
         });
         _sub = merged.stream.listen(onData, onError: onError, onDone: onDone);
-        await follow.open(force: forceNativeReopen);
+        await follow.open(force: forceNativeReopen, quiet: _quiet);
         if (!current()) return;
         if (rebaselineNative) await follow.rebaseline();
       } on Object catch (error, stack) {

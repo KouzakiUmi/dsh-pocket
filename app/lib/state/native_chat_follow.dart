@@ -76,7 +76,12 @@ class NativeChatFollow {
   NativeSessionDraft? get draft => _draft;
   bool get isOpen => _isOpen;
 
-  Future<NativeSessionOpened> open({bool force = false}) {
+  bool _quiet = false;
+  bool get quiet => _quiet;
+
+  Future<NativeSessionOpened> open({bool force = false, bool quiet = false}) {
+    if (quiet != _quiet) force = true;
+    _quiet = quiet;
     if (!force && _openFuture != null) return _openFuture!;
     if (!force && _isOpen && _generation != null && _registration != null) {
       return Future.value(NativeSessionOpened(_generation!, _registration!));
@@ -140,6 +145,12 @@ class NativeChatFollow {
       _lifetime = lifetime;
       _subscribe(token);
 
+      if (bridge.needsCleanup(sessionId)) {
+        final retired = await bridge.confirmRetired(sessionId);
+        if (!retired || !identical(_owner, token) || epoch != _lifecycle || bridge.lifetime != lifetime) {
+          throw StateError('Native registration could not be replaced');
+        }
+      }
       final attempt = _attempt = bridge.nextAttempt();
       final opened = await bridge.open(
         attempt: attempt,
@@ -148,6 +159,7 @@ class NativeChatFollow {
         hostHeader: hostHeader,
         cookie: cookie,
         session: sessionId,
+        quiet: _quiet,
       );
       if (!identical(_owner, token) || epoch != _lifecycle || bridge.lifetime != lifetime) {
         await _closeRegistration(lifetime, opened.registration, attempt);

@@ -58,7 +58,7 @@ class ComputerLink implements HostLink {
 
   DshConnection? _agents;
   DshClient? _client;
-  ({bool hasDsh, Uri uri, int? port, String? token})? _clientKey;
+  ({bool hasDsh, Uri uri, int? port, String token})? _clientKey;
   bool _hasDsh = false;
   bool _dshInstalled = false;
   Future<DshClient>? _opening, _recovery;
@@ -262,7 +262,7 @@ class ComputerLink implements HostLink {
   /// A client of the agent host alone, for a computer without DSH. Nothing of DSH is asked
   /// of it; its mux never starts.
   DshClient _useAgentsOnly(AgentsAddress address) {
-    final key = (hasDsh: false, uri: address.uri, port: null, token: null);
+    final key = (hasDsh: false, uri: address.uri, port: null, token: address.token);
     final existing = _client;
     if (existing != null && !_hasDsh && _clientKey == key) return existing;
     final client = DshClient(address.connect());
@@ -270,7 +270,7 @@ class ComputerLink implements HostLink {
     return client;
   }
 
-  void _publish(DshClient client, ({bool hasDsh, Uri uri, int? port, String? token}) key, {required bool hasDsh}) {
+  void _publish(DshClient client, ({bool hasDsh, Uri uri, int? port, String token}) key, {required bool hasDsh}) {
     final old = _client;
     _client = client..agentHost = agentHost;
     _clientKey = key;

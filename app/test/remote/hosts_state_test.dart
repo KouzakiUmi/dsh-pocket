@@ -145,7 +145,10 @@ void main() {
       await loaded(c);
       final hosts = c.read(hostsProvider.notifier);
       final config = sampleSsh.copyWith(dshMode: SshDshMode.attachOnly, remotePort: 4080);
-      await hosts.saveSsh(config, secrets: const SshSecrets(password: 'pw', attachToken: 'synthetic-token'));
+      await hosts.saveSsh(
+        config,
+        secrets: const SshSecrets(password: 'pw', attachToken: 'synthetic-token'),
+      );
       final raw = (await SharedPreferences.getInstance()).getString(HostsController.prefsKey)!;
       expect(raw, isNot(contains('synthetic-token')));
       expect((await hosts.loadSecrets(config.id)).attachToken, 'synthetic-token');
@@ -352,14 +355,14 @@ void main() {
       expect(c.read(activeConnectionProvider).value?.label, '电脑 · SSH');
     });
 
-    test('an SSH host that no longer exists falls back to 本机', () async {
+    test('an unknown SSH ID never starts or selects the local engine', () async {
       final c = container();
       await loaded(c);
       c.read(activeHostProvider.notifier).select(const HostRef.ssh('ssh-gone'));
       final sub = c.listen(activeConnectionProvider, (_, _) {});
       addTearDown(sub.close);
-      await until(c, activeConnectionProvider, (s) => !s.isLoading, what: '未知主机回到本机');
-      // Same as 本机 (whose fake engine isn't running).
+      await until(c, activeConnectionProvider, (s) => !s.isLoading, what: '未知主机保持断开');
+      expect(c.exists(localConnectionProvider), isFalse);
       expect(c.read(activeConnectionProvider), const AsyncData<HostConnection?>(null));
     });
 

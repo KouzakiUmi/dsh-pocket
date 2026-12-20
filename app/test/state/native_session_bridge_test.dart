@@ -679,6 +679,9 @@ void main() {
     final third = bindings.of('ssh', restarted);
     expect(third, greaterThan(second));
     expect(bindings.of('local', client), greaterThan(third));
+    final login = bindings.of('local', client, cookie: 'auth=first');
+    expect(bindings.of('local', client, cookie: 'auth=first'), login);
+    expect(bindings.of('local', client, cookie: 'auth=second'), greaterThan(login));
   });
 
   for (final detach in [false, true]) {

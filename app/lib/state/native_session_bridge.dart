@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
-/// Passive native session transport for eligible local chats. Disabled by default.
+/// Passive native session transport for eligible local or forwarded chats. Disabled by default.
 ///
 /// Call [attach] first: it starts a fresh native lifetime, retiring whatever an
 /// earlier bridge instance (or isolate) left open. Every later call carries
@@ -427,11 +427,14 @@ class NativeSessionBindings {
   Object? _host;
   Object? _client;
 
-  int of(Object host, Object client) {
-    if (_id == 0 || host != _host || !identical(client, _client)) {
+  String? _cookie;
+
+  int of(Object host, Object client, {String? cookie}) {
+    if (_id == 0 || host != _host || !identical(client, _client) || cookie != _cookie) {
       _id++;
       _host = host;
       _client = client;
+      _cookie = cookie;
     }
     return _id;
   }

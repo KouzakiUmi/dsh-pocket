@@ -38,6 +38,7 @@ class HostConnection {
     this.workingDirectory,
     this.hasDsh = true,
     this.supportsNativeSession = false,
+    this.remoteIdentity,
   });
 
   final DshClient client;
@@ -46,9 +47,13 @@ class HostConnection {
   /// what needs DSH (conversations, files) says so.
   final bool hasDsh;
 
-  /// Only the on-device engine offers a second, native read transport.
-  /// A local clock or a loopback HTTP address alone does not imply one.
+  /// Only an on-device engine or a DSH forwarded by an eligible link
+  /// offers native reads. The chat must also check identity and login.
   final bool supportsNativeSession;
+
+  /// Stable across reconnects of one link. Replacing a saved remote target
+  /// under the same host ID must retire the old history and approval scope.
+  final Object? remoteIdentity;
 
   /// A fixed label (tests); null builds it from [kind] and [name].
   final String? _label;
@@ -357,6 +362,8 @@ final hostNameProvider = Provider.autoDispose.family<String?, HostRef>((ref, hos
   };
 });
 
+final _remoteIdentities = Expando<Object>();
+
 /// Connection to a remote host, following its link through reconnects.
 class RemoteConnectionController extends AsyncNotifier<HostConnection?> {
   RemoteConnectionController(this.host);
@@ -367,6 +374,7 @@ class RemoteConnectionController extends AsyncNotifier<HostConnection?> {
   Future<HostConnection?> build() async {
     final link = ref.watch(hostLinkProvider(host));
     if (link == null) return null;
+    final remoteIdentity = _remoteIdentities[link] ??= Object();
     var name = ref.read(hostNameProvider(host));
 
     HostConnection wrap(DshClient client) => HostConnection(
@@ -375,8 +383,14 @@ class RemoteConnectionController extends AsyncNotifier<HostConnection?> {
       isLocal: false,
       kind: host.kind,
       hostId: host.id,
+      remoteIdentity: remoteIdentity,
       workingDirectory: link is SshHostLink ? link.resolvedWorkingDirectory : null,
       hasDsh: link is! ComputerLink || link.hasDsh,
+      supportsNativeSession: switch (host.kind) {
+        HostKind.ssh => link is SshHostLink,
+        HostKind.computer => !host.isThisComputer && link is ComputerLink && link.hasDsh,
+        _ => false,
+      },
     );
 
     ref.listen(hostNameProvider(host), (_, next) {
@@ -656,7 +670,7 @@ AsyncValue<HostConnection?> _connectionForHost(Ref ref, HostRef host) {
       return ref.watch(localConnectionProvider);
     case HostKind.ssh:
       final known = ref.watch(hostsProvider.select((s) => !s.loaded || s.sshById(host.id) != null));
-      if (!known) return ref.watch(localConnectionProvider);
+      if (!known) return const AsyncData(null);
       final loaded = ref.watch(hostsProvider.select((s) => s.loaded));
       if (!loaded) return ref.watch(hostsProvider.select((s) => s.readError)) ?? const AsyncLoading();
       return ref.watch(remoteConnectionProvider(host));
@@ -666,7 +680,7 @@ AsyncValue<HostConnection?> _connectionForHost(Ref ref, HostRef host) {
       final known = ref.watch(
         computersProvider.select((s) => host.isThisComputer || !s.loaded || s.byId(host.id) != null),
       );
-      if (!known) return ref.watch(localConnectionProvider);
+      if (!known) return const AsyncData(null);
       if (!host.isThisComputer && !ref.watch(computersProvider.select((s) => s.loaded))) return const AsyncLoading();
       return ref.watch(remoteConnectionProvider(host));
   }

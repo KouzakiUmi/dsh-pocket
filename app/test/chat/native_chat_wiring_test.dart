@@ -8,6 +8,7 @@ import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/native_session_bridge.dart';
 import 'package:dsh_app/state/native_session_provider.dart';
 import 'package:dsh_app/state/native_session_settings.dart';
+import 'package:dsh_app/state/notify_state.dart' show appForegroundProvider, callChatProvider;
 import 'package:dsh_app/state/run_pulse.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -188,10 +189,8 @@ class _NativeChannel {
   Future<void> publish({required int cursor, String session = 'S'}) =>
       _emit('published', {'session': session, 'cursor': cursor, 'registration': _registration(session)});
 
-  Future<void> authRequired({int? lifetime, int? generation}) => _emit('authRequired', {
-    'lifetime': ?lifetime,
-    'generation': ?generation,
-  });
+  Future<void> authRequired({int? lifetime, int? generation}) =>
+      _emit('authRequired', {'lifetime': ?lifetime, 'generation': ?generation});
 
   Future<void> stop({required String reason, String? code, String session = 'S'}) {
     final registration = _registration(session);
@@ -772,33 +771,41 @@ void main() {
     });
 
     test('explicit on opens exactly one native read for an eligible local engine', () async {
-      await scenario((h) async {
-        await h.ready(native: true);
-        await waitSync(() => h.activationFollows.length == 1, 'auxiliary activation follow');
-        await h.settle();
-        expect(nativeChannel.openCalls, hasLength(1));
-        expect(nativeChannel.attachCalls, hasLength(1));
-        expect(nativeChannel.syncCalls, hasLength(1));
-        expect(nativeChannel.syncCalls.single.arguments['baseline'], isTrue);
-        expect(nativeChannel.hasActiveRegistration, isTrue);
-        expect(h.primaryFollows, isEmpty);
-        expect(h.client.primarySnapshots, 0);
-        expect(h.state.usingNativeSession, isTrue);
-        expect(h.state.copyWith(notice: 'probe').usingNativeSession, isTrue);
-        _expectNoDualTransport(h);
-      }, activate: true, nativeEnabled: true);
+      await scenario(
+        (h) async {
+          await h.ready(native: true);
+          await waitSync(() => h.activationFollows.length == 1, 'auxiliary activation follow');
+          await h.settle();
+          expect(nativeChannel.openCalls, hasLength(1));
+          expect(nativeChannel.attachCalls, hasLength(1));
+          expect(nativeChannel.syncCalls, hasLength(1));
+          expect(nativeChannel.syncCalls.single.arguments['baseline'], isTrue);
+          expect(nativeChannel.hasActiveRegistration, isTrue);
+          expect(h.primaryFollows, isEmpty);
+          expect(h.client.primarySnapshots, 0);
+          expect(h.state.usingNativeSession, isTrue);
+          expect(h.state.copyWith(notice: 'probe').usingNativeSession, isTrue);
+          _expectNoDualTransport(h);
+        },
+        activate: true,
+        nativeEnabled: true,
+      );
     });
 
     test('explicit on still keeps an ineligible local connection on Dart', () async {
-      await scenario((h) async {
-        await h.ready(native: false);
-        await h.settle();
-        expect(nativeChannel.calls, isEmpty);
-        expect(h.primaryFollows, hasLength(1));
-        expect(h.client.primarySnapshots, 1);
-        expect(h.state.usingNativeSession, isFalse);
-        _expectNoDualTransport(h);
-      }, supportsNativeSession: false, nativeEnabled: true);
+      await scenario(
+        (h) async {
+          await h.ready(native: false);
+          await h.settle();
+          expect(nativeChannel.calls, isEmpty);
+          expect(h.primaryFollows, hasLength(1));
+          expect(h.client.primarySnapshots, 1);
+          expect(h.state.usingNativeSession, isFalse);
+          _expectNoDualTransport(h);
+        },
+        supportsNativeSession: false,
+        nativeEnabled: true,
+      );
     });
 
     test('explicit on outside Android keeps Dart without touching native', () async {
@@ -1086,6 +1093,98 @@ void main() {
         );
       });
 
+      test('remote quiet changes wait for retirement and only matching calls restore live tokens', () async {
+        const host = HostRef.ssh('ssh-a');
+        await runZoned(
+          () => scenario(
+            (h) async {
+              final foreground = h.container.read(appForegroundProvider.notifier);
+              final call = h.container.read(callChatProvider.notifier);
+              expect(h.state.running, isTrue);
+              final gate = nativeChannel.closeGate = Completer<void>();
+              try {
+                foreground.set(false);
+                call.set((host: host, sessionId: 'other'));
+                await waitSync(() => nativeChannel.closeCalls.isNotEmpty, 'quiet close');
+                expect(nativeChannel.openCalls, hasLength(1));
+                expect(h.primaryFollows, isEmpty);
+                expect(h.state.controlReady, isFalse);
+              } finally {
+                nativeChannel.closeGate = null;
+                gate.complete();
+              }
+              Future<void> baseline(int n) => waitSync(
+                () =>
+                    nativeChannel.openCalls.length == n &&
+                    nativeChannel.syncCalls.length == n &&
+                    h.state.controlReady &&
+                    h.state.usingNativeSession,
+                'baseline $n',
+              );
+              await baseline(2);
+              call.set((host: host, sessionId: 'S'));
+              await baseline(3);
+              await h.settle();
+              expect(nativeChannel.openCalls, hasLength(3));
+              call.set(null);
+              await baseline(4);
+              foreground.set(true);
+              await baseline(5);
+              expect(nativeChannel.openCalls.map((call) => call.arguments['quiet'] == true), [
+                false,
+                true,
+                false,
+                true,
+                false,
+              ]);
+              expect(nativeChannel.closeCalls.map((call) => call.arguments['registration']), [1, 2, 3, 4]);
+              expect(nativeChannel.registrationFor('S'), 5);
+              expect(h.primaryFollows, isEmpty);
+              _expectNoDualTransport(h);
+            },
+            activeHost: host,
+            connectionKind: host.kind,
+            isLocal: false,
+            hostId: host.id,
+            hostHeader: '127.0.0.1:2222',
+            nativeEnabled: false,
+            remoteEnabled: true,
+          ),
+          zoneSpecification: ZoneSpecification(
+            createTimer: (self, parent, zone, duration, callback) => parent.createTimer(
+              zone,
+              duration == ChatController.quietAfter ? const Duration(milliseconds: 30) : duration,
+              callback,
+            ),
+          ),
+        );
+      });
+
+      test('a retained previous client cannot keep reading during a remote link rebuild', () async {
+        const host = HostRef.computer('paired-a');
+        await scenario(
+          (h) async {
+            final active = h.container.read(activeConnectionProvider);
+            final loading = const AsyncLoading<HostConnection?>().copyWithPrevious(active);
+            h.container.updateOverrides([...h.overrides, activeConnectionProvider.overrideWithValue(loading)]);
+            await waitSync(() => !nativeChannel.hasActiveRegistration, 'retire previous link');
+            expect(h.state.controlReady, isFalse);
+            expect(h.primaryFollows, isEmpty);
+            h.container.updateOverrides([...h.overrides, activeConnectionProvider.overrideWithValue(active)]);
+            await waitSync(() => nativeChannel.openCalls.length == 2 && h.state.controlReady, 'reconnected baseline');
+            expect(h.state.usingNativeSession, isTrue);
+            _expectNoDualTransport(h);
+          },
+          activeHost: host,
+          connectionKind: host.kind,
+          isLocal: false,
+          hostId: host.id,
+          hostHeader: '127.0.0.1:2222',
+          nativeEnabled: false,
+          remoteEnabled: true,
+        );
+      });
+
       test('wrong remote hostId stays on Dart', () async {
         const host = HostRef.ssh('ssh-a');
         await scenario(
@@ -1285,23 +1384,27 @@ void main() {
     });
 
     test('switching hosts clears the native draft even while the new host is offline', () async {
-      await scenario((h) async {
-        expect(h.state.items.whereType<AssistantChatItem>().single.text, 'streaming answer');
-        expect(h.chat.header?.cwd, '/probe');
-        h.container.updateOverrides([
-          ...h.overrides,
-          activeConnectionProvider.overrideWithValue(const AsyncData<HostConnection?>(null)),
-        ]);
-        h.container.read(activeHostProvider.notifier).select(const HostRef.relay('other'));
-        expect(h.state.items, isEmpty);
-        expect(h.chat.header, isNull);
-        expect(h.chat.events, isEmpty);
-        expect(h.state.controlReady, isFalse);
-        await h.settle();
-        expect(nativeChannel.hasActiveRegistration, isFalse);
-        expect(nativeChannel.closeCalls, hasLength(1));
-        expect(h.primaryFollows, isEmpty);
-      }, nativeEnabled: true, initialSync: _baselineSync(draftItems: [_draftAssistant()]));
+      await scenario(
+        (h) async {
+          expect(h.state.items.whereType<AssistantChatItem>().single.text, 'streaming answer');
+          expect(h.chat.header?.cwd, '/probe');
+          h.container.updateOverrides([
+            ...h.overrides,
+            activeConnectionProvider.overrideWithValue(const AsyncData<HostConnection?>(null)),
+          ]);
+          h.container.read(activeHostProvider.notifier).select(const HostRef.relay('other'));
+          expect(h.state.items, isEmpty);
+          expect(h.chat.header, isNull);
+          expect(h.chat.events, isEmpty);
+          expect(h.state.controlReady, isFalse);
+          await h.settle();
+          expect(nativeChannel.hasActiveRegistration, isFalse);
+          expect(nativeChannel.closeCalls, hasLength(1));
+          expect(h.primaryFollows, isEmpty);
+        },
+        nativeEnabled: true,
+        initialSync: _baselineSync(draftItems: [_draftAssistant()]),
+      );
     });
 
     test('missing-session cleanup preserves a new selection of the same id', () async {
@@ -1714,13 +1817,10 @@ void main() {
         for (var i = 0; i < sessions.length; i++) {
           final id = sessions[i];
           await nativeChannel.stop(reason: 'REFUSED', session: id);
-          await waitSync(
-            () {
-              final state = h.container.read(chatProvider(id));
-              return !state.usingNativeSession && state.controlReady;
-            },
-            'Dart fallback for $id',
-          );
+          await waitSync(() {
+            final state = h.container.read(chatProvider(id));
+            return !state.usingNativeSession && state.controlReady;
+          }, 'Dart fallback for $id');
           expect(NativeSessionFallbackCircuit.open, i == sessions.length - 1);
         }
         await h.settle();
