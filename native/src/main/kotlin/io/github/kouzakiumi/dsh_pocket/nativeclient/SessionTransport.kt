@@ -168,7 +168,7 @@ class SessionTransport(
     /** Scrollback is independent of repair. Do not stall live frames while
      * the user waits for an older turn. Complete even on shutdown. */
     internal fun history(
-        watch: SessionWatch, before: Int, through: Int, lookupOnly: Boolean = false, done: (HistoryPage?) -> Unit,
+        watch: SessionWatch, before: Int, through: Int, mode: HistoryMode, done: (HistoryPage?) -> Unit,
     ) {
         readRows(watch) { readable ->
             val connection = active
@@ -176,7 +176,7 @@ class SessionTransport(
                 through > readable.transcript.cursor) {
                 done(null)
             } else {
-                connection.history(watch, before, through, lookupOnly, done)
+                connection.history(watch, before, through, mode, done)
             }
         }
     }
@@ -251,8 +251,8 @@ class SessionTransport(
         }
     }
 
-    // A prompt lookup must neither block nor cancel an ordinary scrollback.
-    private data class HistoryKey(val watch: SessionWatch, val lookupOnly: Boolean)
+    // Scrollback, forks and receipt scans must be able to progress independently.
+    private data class HistoryKey(val watch: SessionWatch, val mode: HistoryMode)
 
     /** Every socket, page call and timer belongs to exactly one generation. */
     private inner class Connection : WebSocketListener() {
@@ -434,8 +434,7 @@ class SessionTransport(
         }
 
         private fun cancelHistory(watch: SessionWatch) {
-            cancelHistory(HistoryKey(watch, false))
-            cancelHistory(HistoryKey(watch, true))
+            for (mode in HistoryMode.entries) cancelHistory(HistoryKey(watch, mode))
         }
 
         private fun cancelHistory(key: HistoryKey) {
@@ -444,19 +443,19 @@ class SessionTransport(
             done(null)
         }
 
-        fun history(watch: SessionWatch, before: Int, through: Int, lookupOnly: Boolean, done: (HistoryPage?) -> Unit) {
-            val key = HistoryKey(watch, lookupOnly)
+        fun history(watch: SessionWatch, before: Int, through: Int, mode: HistoryMode, done: (HistoryPage?) -> Unit) {
+            val key = HistoryKey(watch, mode)
             if (key in scrollback) return done(null)
-            val action = watch.older(before, through, lookupOnly)
+            val action = watch.older(before, through, mode)
             scrollback[key] = action.rpcId to done
             page(action) { data ->
                 scrollback.remove(key)
                 val page = data?.let { SessionPageReply.decode(it, action.rpcId) }
                 // Never merge a page with a gap, overlap or non-advancing cursor.
                 val accepted = page?.takeIf {
-                    // Scrollback may reach the beginning. A lookup needs the
+                    // Only a fork needs the
                     // event immediately before the prompt, even on the last page.
-                    if (it.events.isEmpty()) return@takeIf !lookupOnly && !it.hasMore
+                    if (it.events.isEmpty()) return@takeIf mode != HistoryMode.FORK && !it.hasMore
                     val first = before - it.events.size
                     first >= 0 &&
                         it.events.withIndex().all { (i, event) ->

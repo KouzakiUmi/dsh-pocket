@@ -241,7 +241,7 @@ class SessionWhitelistTest {
             SessionFollow.HistoryRequest(from = 1, before = 10L, through = 12),
         )
 
-        val lookup = SessionWire.older("rpc-3", address(), before = 1, through = 1, lookupOnly = true)
+        val lookup = SessionWire.older("rpc-3", address(), before = 1, through = 1, mode = HistoryMode.FORK)
         assertNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", lookup.toString()))
         val request = lookup.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
         assertEquals(0, request.getInt("throughSeq"))
@@ -249,6 +249,14 @@ class SessionWhitelistTest {
         assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", lookup.toString()))
         request.put("maxMessages", 500)
         assertNotNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", lookup.toString()))
+
+        val receipts = SessionWire.older("rpc-4", address(), before = 13, through = 12, mode = HistoryMode.RECEIPTS)
+        assertNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", receipts.toString()))
+        val scan = receipts.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
+        assertEquals(13, scan.getInt("beforeSeq"))
+        assertEquals(12, scan.getInt("throughSeq"))
+        assertEquals(500, scan.getInt("maxMessages"))
+        assertTrue(!scan.has("turnWindow"))
 
         val older = SessionWire.older("rpc-2", address(), before = 10, through = 12)
         assertNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", older.toString()))

@@ -263,11 +263,15 @@ class SessionOwner(
      * Only extend the native log when the returned page is contiguous to it. */
     fun history(
         life: Int, session: String, registration: Int, before: Int, through: Int,
-        lookupOnly: Boolean = false,
+        mode: HistoryMode = HistoryMode.SCROLLBACK,
         onHistory: (Map<String, Any?>?) -> Unit,
     ) {
-        require(session.isNotBlank() && registration > 0 && before >= 0 && through >= before)
-        require(!lookupOnly || (before > 0 && before == through))
+        require(session.isNotBlank() && registration > 0)
+        when (mode) {
+            HistoryMode.SCROLLBACK -> require(before >= 0 && through >= before)
+            HistoryMode.FORK -> require(before > 0 && before == through)
+            HistoryMode.RECEIPTS -> require(before > 0 && through >= before - 1)
+        }
         synchronized(this) {
             checkLifetime(life)
             val holder = sessions[session]
@@ -280,10 +284,11 @@ class SessionOwner(
                     live(life, source) && foreground && !paused && subscription == epoch &&
                         sessions[session] === holder && holder.id == registration
                 }
-                reader.history(watch, before, through, lookupOnly) { page ->
+                reader.history(watch, before, through, mode) { page ->
                     val result = if (page != null && current()) {
-                        // Fork lookups must not change what the next baseline considers loaded.
-                        if (!lookupOnly && watch.transcript.oldestSeq == before) watch.transcript.prependHistory(page)
+                        if (mode == HistoryMode.SCROLLBACK && watch.transcript.oldestSeq == before) {
+                            watch.transcript.prependHistory(page)
+                        }
                         linkedMapOf<String, Any?>(
                             "generation" to source, "session" to session, "registration" to registration,
                             "beforeSeq" to before,

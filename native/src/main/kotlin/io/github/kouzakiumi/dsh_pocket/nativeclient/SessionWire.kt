@@ -2,6 +2,9 @@ package io.github.kouzakiumi.dsh_pocket.nativeclient
 
 import org.json.JSONObject
 
+/** Each purpose has its own pending request on a live watch. */
+enum class HistoryMode { SCROLLBACK, FORK, RECEIPTS }
+
 /** Pure wire encoders matching Dart's carrier, mux, and session API envelopes. */
 object SessionWire {
     private const val EVENTS_ENDPOINT = "\$events"
@@ -46,18 +49,23 @@ object SessionWire {
         .put("type", "cancel")
         .put("streamId", streamId)
 
-    /** Page back from the loaded window, or inspect only the prefix needed
-     * for edit/regenerate. Repair requests never use a turn window. */
-    fun older(rpcId: String, address: JSONObject, before: Int, through: Int, lookupOnly: Boolean = false): JSONObject {
-        val request = if (lookupOnly) {
+    /** Only interactive scrollback and prompt forks need a turn window.
+     * Receipt scans page through a fixed snapshot in batches of 500. */
+    fun older(
+        rpcId: String, address: JSONObject, before: Int, through: Int,
+        mode: HistoryMode = HistoryMode.SCROLLBACK,
+    ): JSONObject {
+        val request = if (mode == HistoryMode.FORK) {
             require(before > 0 && through == before)
             pageRequest(address, before - 1)
         } else {
             pageRequest(address, through, before.toLong())
         }
-        request.put("turnWindow", JSONObject()
-            .put("minMessages", if (lookupOnly) 4 else DEFAULT_MIN_MESSAGES)
-            .put("minTurns", DEFAULT_MIN_TURNS))
+        if (mode != HistoryMode.RECEIPTS) {
+            request.put("turnWindow", JSONObject()
+                .put("minMessages", if (mode == HistoryMode.FORK) 4 else DEFAULT_MIN_MESSAGES)
+                .put("minTurns", DEFAULT_MIN_TURNS))
+        }
         return pageEnvelope(rpcId, request)
     }
 

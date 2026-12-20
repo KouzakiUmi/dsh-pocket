@@ -6,6 +6,7 @@ import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
+import io.github.kouzakiumi.dsh_pocket.nativeclient.HistoryMode
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionOwner
 
 /** Production passive session channel. No native session is opened on engine startup.
@@ -118,15 +119,23 @@ class NativeSessionPlugin : FlutterPlugin {
                     return
                 }
                 "history" -> {
-                    only("lifetime", "session", "registration", "beforeSeq", "throughSeq", "lookupOnly")
-                    val lookupOnly = if (args?.containsKey("lookupOnly") == true) {
-                        requireNotNull(args["lookupOnly"] as? Boolean)
+                    only("lifetime", "session", "registration", "beforeSeq", "throughSeq", "lookupOnly", "receiptLookup")
+                    fun flag(key: String) = if (args?.containsKey(key) == true) {
+                        requireNotNull(args[key] as? Boolean)
                     } else false
+                    val fork = flag("lookupOnly")
+                    val receipts = flag("receiptLookup")
+                    require(!(fork && receipts))
+                    val mode = when {
+                        fork -> HistoryMode.FORK
+                        receipts -> HistoryMode.RECEIPTS
+                        else -> HistoryMode.SCROLLBACK
+                    }
                     pendingRows.add(result)
                     try {
                         sessionOwner.history(
                             int("lifetime"), string("session"), int("registration"), int("beforeSeq"), int("throughSeq"),
-                            lookupOnly = lookupOnly,
+                            mode = mode,
                         ) { page ->
                             if (!pendingRows.remove(result)) return@history
                             if (page == null) result.error("history_unavailable", "History page unavailable", null)

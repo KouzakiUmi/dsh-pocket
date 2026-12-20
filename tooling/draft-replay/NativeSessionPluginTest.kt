@@ -492,11 +492,15 @@ class NativeSessionPluginTest {
                     )
                 }
 
-                // Valid boundaries, including overflow-safe Int.MAX_VALUE.
+                // The bounds are valid even at Int.MAX_VALUE. The live cursor
+                // still prevents a request for a future snapshot.
+                val future = call("history", valid + mapOf("beforeSeq" to Int.MAX_VALUE, "throughSeq" to Int.MAX_VALUE))
+                drain()
+                assertEquals("history_unavailable", future.code)
+
                 for ((before, through) in listOf(
                     1 to 0,
                     4 to 3,
-                    Int.MAX_VALUE to Int.MAX_VALUE,
                 )) {
                     val result = call("history", valid + mapOf("beforeSeq" to before, "throughSeq" to through))
                     val http = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
@@ -558,20 +562,20 @@ class NativeSessionPluginTest {
                 peer.item(stream, historyRecord(4))
                 drain()
                 val holder = base + ("registration" to reg)
-                val receipt = holder + mapOf("beforeSeq" to 4, "throughSeq" to 3, "receiptLookup" to true)
+                val receipt = holder + mapOf("beforeSeq" to 3, "throughSeq" to 3, "receiptLookup" to true)
 
                 // Non-empty receipt page must not be merged into the native baseline.
                 val first = call("history", receipt)
                 val firstHttp = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
                 val firstBody = JSONObject(firstHttp.body.readUtf8())
-                val firstRecords = JSONArray().put(historyRecord(1)).put(historyRecord(2)).put(historyRecord(3))
+                val firstRecords = JSONArray().put(historyRecord(1)).put(historyRecord(2))
                 server.enqueue(pageReply(firstBody.getString("rpcId"), firstRecords, hasMore = false))
                 drain()
                 assertEquals(1, first.successes)
                 val firstValue = first.value as Map<*, *>
-                assertEquals(4, firstValue["beforeSeq"])
+                assertEquals(3, firstValue["beforeSeq"])
                 assertEquals(false, firstValue["hasMore"])
-                assertEquals(listOf(1, 2, 3), (firstValue["events"] as List<*>).map { (it as Map<*, *>)["seq"] })
+                assertEquals(listOf(1, 2), (firstValue["events"] as List<*>).map { (it as Map<*, *>)["seq"] })
                 assertFalse(firstValue.containsKey("assistantDisplay"))
 
                 val syncAfterFirst = call("sync", holder + mapOf("sinceSeq" to 3, "baseline" to true))
