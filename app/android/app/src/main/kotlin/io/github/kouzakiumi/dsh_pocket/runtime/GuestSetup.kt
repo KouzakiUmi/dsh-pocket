@@ -18,7 +18,6 @@ import java.net.InetAddress
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 
 /** Small files inside the rootfs that must reflect the device before each start. */
 object GuestSetup {
@@ -33,33 +32,6 @@ object GuestSetup {
         val target = bin.fileSystem.getPath("../../opt/python/bin/python3")
         if (!Files.isExecutable(bin.resolve(target))) throw IOException("Bundled Python unavailable")
         Files.createSymbolicLink(python, target)
-    }
-
-    // The r26 runtime image hardcodes four guest work slots, while the current
-    // guardian provisions ten. Update the copied launcher in place until the
-    // bundled runtime image is rebuilt.
-    private const val TOOL_BUDGET_SLOTS_OLD = "for number in (\"0\", \"1\", \"2\", \"3\"):"
-    private const val TOOL_BUDGET_SLOTS_NEW = "for number in (\"0\", \"1\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\", \"8\", \"9\"):"
-    private const val TOOL_BUDGET_DOC_OLD = "one of four fixed DSH guest work slots"
-    private const val TOOL_BUDGET_DOC_NEW = "one of ten fixed DSH guest work slots"
-
-    internal fun ensureToolBudgetSlots(rootfs: File) {
-        val script = rootfs.canonicalFile.toPath().resolve("opt/dsh-go/direct/dsh-go-tool-run")
-        if (!Files.isRegularFile(script, LinkOption.NOFOLLOW_LINKS)) return
-        val original = script.toFile().readText()
-        if (TOOL_BUDGET_SLOTS_OLD !in original) return
-        val updated = original
-            .replace(TOOL_BUDGET_SLOTS_OLD, TOOL_BUDGET_SLOTS_NEW)
-            .replace(TOOL_BUDGET_DOC_OLD, TOOL_BUDGET_DOC_NEW)
-        val mode = Files.getPosixFilePermissions(script)
-        val temp = script.resolveSibling(".${script.fileName}.dsh-tool-slots-${System.nanoTime()}")
-        try {
-            temp.toFile().writeText(updated)
-            Files.setPosixFilePermissions(temp, mode)
-            Files.move(temp, script, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        } finally {
-            Files.deleteIfExists(temp)
-        }
     }
 
     private val FALLBACK_DNS = listOf("223.5.5.5", "119.29.29.29", "8.8.8.8")
@@ -233,13 +205,7 @@ object GuestSetup {
                 else -> if (english) "Ubuntu 24.04 environment (proot, no root required) on Android."
                     else "Android 上的 Ubuntu 24.04 环境（proot，免 Root）。"
             }
-            val tmpNote = if (io.github.kouzakiumi.dsh_pocket.BuildConfig.ROOT_RELEASE &&
-                !io.github.kouzakiumi.dsh_pocket.BuildConfig.DEBUG) {
-                // l10n:keep agent prompt
-                if (english) "\n- Guest `/tmp` lasts until the next phone reboot. Save ongoing projects and deliverables in the workspace."
-                else "\n- 客体 `/tmp` 保留到下次手机重启。需要接着做的项目和交付文件放在工作区。"
-            } else ""
-            val instructions = (if (english) AGENTS_MD_EN else AGENTS_MD).replace("{RUNTIME}", runtime + tmpNote)
+            val instructions = (if (english) AGENTS_MD_EN else AGENTS_MD).replace("{RUNTIME}", runtime)
             val directPaths = launchMode == "direct" || launchMode == "direct-chroot"
             val environment = if (directPaths) {
                 val pathNote = if (english) DIRECT_PATH_NOTE_EN else {

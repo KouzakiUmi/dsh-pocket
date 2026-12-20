@@ -18,7 +18,7 @@ class PersonalRootPlanTest {
     @Test fun serializationKeepsTheHostPlanAndSetsRequiredDirectFlags() {
         val root = File("/tmp/personal-root")
         val text = PersonalRootPlan.render(root, plan(root, mapOf("NARB_DISABLE_NATIVE_CACHE" to "0", "HOST_NOTE" to "quote\" and \\")))
-        assertTrue(text.contains("\"rootfs\":\"/tmp/personal-root\""))
+        assertEquals(root.canonicalPath, org.json.JSONObject(text).getString("rootfs"))
         assertTrue(text.contains("\"NARB_DISABLE_NATIVE_CACHE\":\"1\""))
         assertTrue(text.contains("\"UV_USE_IO_URING\":\"0\""))
         assertTrue(text.contains("quote\\\" and \\\\"))

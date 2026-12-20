@@ -28,30 +28,6 @@ class GuestSetupTest {
         }
     }
 
-    @Test fun toolBudgetSlotsMatchGuardianForBundledLauncher() {
-        val root = kotlin.io.path.createTempDirectory("tool-slots").toFile()
-        try {
-            val script = File(root, "opt/dsh-go/direct/dsh-go-tool-run").apply {
-                parentFile.mkdirs()
-                writeText(
-                    "#!/usr/bin/python3 -I\n" +
-                        "\"\"\"Run an external command in one of four fixed DSH guest work slots.\"\"\"\n" +
-                        "for number in (\"0\", \"1\", \"2\", \"3\"):\n    pass\n",
-                )
-                setExecutable(true)
-            }
-            GuestSetup.ensureToolBudgetSlots(root)
-            GuestSetup.ensureToolBudgetSlots(root)
-            val text = script.readText()
-            assertTrue(text.contains("for number in (\"0\", \"1\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\", \"8\", \"9\"):"))
-            assertTrue(text.contains("one of ten fixed DSH guest work slots"))
-            assertTrue(script.canExecute())
-            assertEquals(1, Regex("for number in").findAll(text).count())
-        } finally {
-            root.deleteRecursively()
-        }
-    }
-
     private fun mainFile(root: File, safe: Boolean) = File(root,
         if (safe) "var/lib/dsh-app/safe-mode/home/dsh-app/diagnostics.md"
         else "root/.dsh/dsh-app/diagnostics.md",

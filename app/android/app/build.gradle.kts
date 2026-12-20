@@ -222,7 +222,6 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
         release {
-            if (rootRelease) manifestPlaceholders["applicationName"] = "io.github.kouzakiumi.dsh_pocket.runtime.DshRootApplication"
             if (rootRelease && !hasWholeReleaseKey) {
                 throw GradleException("Root release requires a complete release key.properties; debug fallback is forbidden")
             }

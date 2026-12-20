@@ -852,7 +852,6 @@ class RuntimeController private constructor(private val app: Context) : DshProce
      * [repairLabels] allows one root repair pass when preparation hits access-denied files the
      * earlier root sessions left behind; normal launches never spawn su. */
     private fun prepareLaunch(safe: Boolean, repairLabels: Boolean = false, enableSiwc: Boolean = true): PreparedLaunch {
-        GuestTmpGeneration.ensure(app)
         try {
             installer.cleanupCommittedUpgrade()
         } catch (e: Exception) {
@@ -874,11 +873,6 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                     GuestSetup.ensureToolPython(installer.rootfs)
                 } catch (e: java.io.IOException) {
                     log("[dsh-app] cannot prepare /usr/bin/python3 for tools: ${e.message}", "system")
-                }
-                try {
-                    GuestSetup.ensureToolBudgetSlots(installer.rootfs)
-                } catch (e: java.io.IOException) {
-                    log("[dsh-app] cannot prepare tool work slots: ${e.message}", "system")
                 }
                 PocketGitGuest.install(app, installer.rootfs)
             }

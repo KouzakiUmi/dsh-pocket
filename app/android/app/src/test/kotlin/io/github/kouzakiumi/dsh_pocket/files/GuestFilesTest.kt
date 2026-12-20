@@ -45,6 +45,18 @@ class GuestFilesTest {
         assertResolved(image, "/root/workspace/image.png")
     }
 
+    @Test fun readsLegacyTmpThroughItsExistingLinkWithoutRetiringOlderDirectories() {
+        val current = file("var/tmp/dsh-go-boots/boot-42/task.txt", "in use")
+        val prior = file("var/tmp/dsh-go-boots/boot-41/prior.txt", "keep")
+        val target = "var/tmp/dsh-go-boots/boot-42"
+        link("tmp", target)
+
+        assertResolved(current, "/tmp/task.txt")
+        assertResolved(current, File(root, "tmp/task.txt").absolutePath)
+        assertEquals(Paths.get(target), Files.readSymbolicLink(File(root, "tmp").toPath()))
+        assertEquals("keep", prior.readText())
+    }
+
     @Test fun physicalRootfsInputsResolveWithEitherRootSpelling() {
         val image = file("root/workspace/generated/image.png")
         val alias = rootAlias()

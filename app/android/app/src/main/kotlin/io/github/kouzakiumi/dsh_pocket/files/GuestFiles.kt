@@ -1,7 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.files
 
 import android.content.Context
-import io.github.kouzakiumi.dsh_pocket.runtime.GuestTmpGeneration
 import io.github.kouzakiumi.dsh_pocket.runtime.PhoneStorage
 import io.github.kouzakiumi.dsh_pocket.runtime.TawcrootLinks
 import java.io.File
@@ -22,10 +21,7 @@ import java.nio.file.LinkOption
 object GuestFiles {
     private const val MAX_LINKS = 16
 
-    fun rootfs(context: Context): File {
-        GuestTmpGeneration.ensure(context)
-        return File(context.filesDir, "runtime/rootfs")
-    }
+    fun rootfs(context: Context): File = File(context.filesDir, "runtime/rootfs")
 
     /** Host file for a guest or physical-rootfs [path]; null unless it is a readable regular file. */
     fun resolve(context: Context, path: String): File? =

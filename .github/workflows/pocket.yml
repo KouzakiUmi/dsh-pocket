@@ -131,6 +131,39 @@ jobs:
           flutter test --no-pub -r expanded test/chat/model_sheet_test.dart --name '^(?!.*goldens).*'
           flutter test --no-pub -r expanded test/remote/model_channels_ui_test.dart
 
+  android-tests:
+    if: startsWith(github.ref, 'refs/heads/ci/pocket-')
+    env:
+      DSH_MAVEN_MIRRORS: '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with:
+          java-version: '17'
+          distribution: temurin
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+          cache: false
+      - name: Check Android settings and runtime integration
+        run: |
+          bash tooling/prepare-android-sdk.sh
+          sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|' native/gradle/wrapper/gradle-wrapper.properties
+          python3 -I guardian/build.py --ndk "$ANDROID_HOME/ndk/28.2.13676358" --output app/assets/guardian/dsh-pocket-guardian.zip
+          flutter precache --android
+          (cd app && flutter pub get --enforce-lockfile && python3 -I tool/l10n_merge.py)
+          printf 'sdk.dir=%s\nflutter.sdk=%s\n' "$ANDROID_HOME" "$FLUTTER_ROOT" > app/android/local.properties
+          # Compile device tests without installing an APK. Run the host tests on the runner.
+          ./native/gradlew -p app/android -Ptarget-platform=android-arm64 --no-parallel --max-workers=1 -Pkotlin.compiler.execution.strategy=in-process \
+            :app:compileArm64DebugAndroidTestKotlin :app:testArm64DebugUnitTest \
+            --tests '*GuestSetupTest' --tests '*GuestAgentsModeTest' --tests '*GuestFilesTest' \
+            --tests '*PersonalRootPlanTest' --tests '*RootRestartHandoffTest'
+
   build:
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
