@@ -97,6 +97,10 @@ class NativeChatFollow {
     Future<void>? closing,
   }) async {
     if (previous != null) {
+      // A forced resync can arrive while the original open is waiting for
+      // publication or its baseline. Retire that registration and wake those
+      // waiters now. Still wait for an outstanding bridge.open to clean up.
+      if (_isOpen) await _shutdown(closeNative: true);
       try {
         await previous;
       } on Object {
@@ -233,30 +237,31 @@ class NativeChatFollow {
   void _startSync() {
     if (_syncing || !_syncRequested || !_isOpen || paused) return;
     _syncing = true;
-    unawaited(_drainSync());
+    unawaited(_drainSync(_owner!));
   }
 
-  Future<void> _drainSync() async {
-    final completionOwner = _owner;
+  Future<void> _drainSync(Object token) async {
     try {
-      while (_isOpen && !paused && _syncRequested) {
+      while (identical(_owner, token) && _isOpen && !paused && _syncRequested) {
         final baseline = _baselineRequested;
         _baselineRequested = false;
         _syncRequested = false;
-        final token = _owner;
         final lifetime = _lifetime;
         final generation = _generation;
         final registration = _registration;
-        if (token == null || lifetime == null || generation == null || registration == null) break;
+        if (lifetime == null || generation == null || registration == null) break;
         await _syncOnce(token, lifetime, generation, registration, baseline: baseline);
       }
     } on Object catch (error, stack) {
-      final token = _owner;
-      if (token != null) await _fail(token, error, stack);
+      if (identical(_owner, token)) await _fail(token, error, stack);
     } finally {
-      _syncing = false;
-      _completeSync(completionOwner);
-      if (_isOpen && _syncRequested) _startSync();
+      // A retired bridge request can finish after the next registration
+      // started draining. It owns neither the new lock nor its completion.
+      _completeSync(token);
+      if (identical(_owner, token)) {
+        _syncing = false;
+        if (_isOpen && _syncRequested) _startSync();
+      }
     }
   }
 
@@ -484,6 +489,7 @@ class NativeChatFollow {
     _draft = null;
     _syncTimer?.cancel();
     _syncTimer = null;
+    _syncing = false;
     _syncRequested = false;
     _baselineRequested = false;
     if (completeSync) _completeSync();

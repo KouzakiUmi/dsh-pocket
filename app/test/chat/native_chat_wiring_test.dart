@@ -31,6 +31,7 @@ class _NativeChannel {
   final calls = <MethodCall>[];
   bool deferFirstPublication = false;
   Completer<void>? closeGate;
+  Completer<void>? nextSyncGate;
   Map<String, Object?>? _syncResult;
   Map<String, Object?>? _baselineFixture;
 
@@ -96,6 +97,9 @@ class _NativeChannel {
           _registrations.remove(session);
           return true;
         case 'sync':
+          final gate = nextSyncGate;
+          nextSyncGate = null;
+          if (gate != null) await gate.future;
           final session = args['session'] as String;
           final registration = args['registration'] as int;
           if (_registrations[session] != registration) {
@@ -1033,6 +1037,41 @@ void main() {
         }
       }, nativeEnabled: true);
     });
+
+    for (final opening in [false, true]) {
+      test('resync replaces a blocked native ${opening ? 'baseline' : 'tail'} without waiting for its reply', () async {
+        nativeChannel.deferFirstPublication = opening;
+        await scenario((h) async {
+          final old = nativeChannel.registrationFor('S');
+          final gate = nativeChannel.nextSyncGate = Completer<void>();
+          nativeChannel.deferFirstPublication = false;
+          try {
+            await nativeChannel.publish(cursor: 0);
+            await waitSync(() => nativeChannel.nextSyncGate == null, 'blocked old sync');
+            expect(nativeChannel.syncCalls.last.arguments['baseline'] == true, opening);
+            expect(await h.chat.resync().timeout(const Duration(seconds: 2)), isTrue);
+            expect(nativeChannel.registrationFor('S'), isNot(old));
+            expect(nativeChannel.openCalls, hasLength(2));
+            expect(nativeChannel.closeCalls, hasLength(1));
+            expect(nativeChannel.closeCalls.single.arguments['registration'], old);
+          } finally {
+            gate.complete();
+          }
+          // The old MethodChannel reply now fails with stale_registration.
+          await h.settle();
+          nativeChannel.syncResult = _draftOnlySync([_draftAssistant(text: 'after resync')]);
+          await nativeChannel.publish(cursor: 0);
+          await waitSync(
+            () => h.state.items.whereType<AssistantChatItem>().any((row) => row.text == 'after resync'),
+            'replacement draft after late error',
+          );
+          expect(h.primaryFollows, isEmpty);
+          expect(h.state.controlReady, isTrue);
+          expect(h.state.usingNativeSession, isTrue);
+          expect(nativeChannel.openCalls, hasLength(2));
+        }, nativeEnabled: true);
+      });
+    }
 
     test('a delayed stop cannot retire a replacement opened by manual resync', () async {
       await scenario((h) async {

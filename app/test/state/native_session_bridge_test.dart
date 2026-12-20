@@ -15,6 +15,7 @@ class _BridgeChannel {
   Object? openResult;
   Map<String, Object?>? rowsResult;
   Map<String, Object?>? syncResult;
+  Completer<void>? attachGate;
   Completer<void>? openGate;
   Completer<void>? statsGate;
   Completer<void>? rowsGate;
@@ -27,7 +28,10 @@ class _BridgeChannel {
         lifetime++;
         generation = 0;
         detached = false;
-        return {'lifetime': lifetime, 'generation': generation};
+        final reply = {'lifetime': lifetime, 'generation': generation};
+        final gate = attachGate;
+        if (gate != null) await gate.future;
+        return reply;
       }
       final args = call.arguments as Map?;
       // Rows may be held in flight; native checks the lifetime when it answers.
@@ -616,6 +620,30 @@ void main() {
     expect(third, greaterThan(second));
     expect(bindings.of('local', client), greaterThan(third));
   });
+
+  for (final detach in [false, true]) {
+    test('late attach cannot revive an old lifetime (explicit detach: $detach)', () async {
+      final channel = _BridgeChannel()..install();
+      final bridge = NativeSessionBridge();
+      addTearDown(bridge.dispose);
+      final gate = channel.attachGate = Completer<void>();
+      final old = bridge.ensureAttached();
+      await Future<void>.delayed(Duration.zero);
+      channel.attachGate = null;
+      if (detach) await bridge.detach();
+      final fresh = detach ? bridge.ensureAttached() : bridge.attach();
+      final shared = bridge.ensureAttached();
+      expect((await fresh).lifetime, 2);
+      expect((await shared).lifetime, 2);
+      final rejected = expectLater(old, throwsStateError);
+      gate.complete();
+      await rejected;
+      expect(bridge.lifetime, 2);
+      expect(channel.calls.map((call) => call.method), ['attach', 'attach', 'detach']);
+      expect(channel.calls.last.arguments, {'lifetime': 1});
+      expect((await bridge.stats())['lifetime'], 2);
+    });
+  }
 
   test('dispose during cold attach retires the delayed lifetime without reviving the bridge', () async {
     final attached = Completer<Object?>();
