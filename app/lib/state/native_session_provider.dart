@@ -43,6 +43,7 @@ final nativeChatFollowProvider = Provider.autoDispose.family<NativeChatFollow, N
 /// Process-level circuit for repeated native follow failures on distinct chats.
 class NativeSessionFallbackCircuit {
   static final _sessionIds = <String>{};
+  static final _connectionKeys = <String>{};
   static var _open = false;
 
   static bool get open => _open;
@@ -50,7 +51,15 @@ class NativeSessionFallbackCircuit {
   static void record(String sessionId) {
     if (_open) return;
     _sessionIds.add(sessionId);
-    if (_sessionIds.length < 3) return;
+    if (_sessionIds.length + _connectionKeys.length < 3) return;
+    _open = true;
+    debugPrint('Native session fallback circuit opened');
+  }
+
+  static void recordConnection(int lifetime, int generation) {
+    if (_open) return;
+    _connectionKeys.add('$lifetime:$generation');
+    if (_sessionIds.length + _connectionKeys.length < 3) return;
     _open = true;
     debugPrint('Native session fallback circuit opened');
   }
@@ -58,6 +67,7 @@ class NativeSessionFallbackCircuit {
   @visibleForTesting
   static void reset() {
     _sessionIds.clear();
+    _connectionKeys.clear();
     _open = false;
   }
 }

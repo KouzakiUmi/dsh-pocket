@@ -364,7 +364,10 @@ class NativeChatFollow {
     });
     _authSubscription = bridge.authRequired.listen((generation) {
       if (!_matchesGeneration(token, generation)) return;
-      unawaited(_fail(token, StateError('Native session authorization required'), StackTrace.current));
+      final lifetime = _lifetime;
+      final currentGeneration = _generation;
+      if (lifetime == null || currentGeneration == null) return;
+      unawaited(_fail(token, NativeSessionAuthorizationRequired(lifetime, currentGeneration), StackTrace.current));
     });
     _stoppedSubscription = bridge.stopped.listen((event) {
       if (!_matches(token, session: event.session, registration: event.registration)) return;

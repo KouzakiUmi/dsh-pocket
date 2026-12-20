@@ -26,9 +26,14 @@ class NativeSessionBridge {
   int _attachRevision = 0;
   int _lastAttempt = 0;
   final _unconfirmed = <String, int>{};
+  // Whether a null lifetime is known to have no native registrations. This is
+  // false while detach or a replacement attach is still unresolved.
+  var _lifetimeGoneConfirmed = true;
   var _disposed = false;
   Future<void>? _disposeFuture;
   Future<NativeSessionAttached>? _attachFuture;
+  Future<void>? _detachFuture;
+  int? _detachingLifetime;
 
   Stream<NativeSessionPublished> get published => _published.stream;
   Stream<int> get authRequired => _authRequired.stream;
@@ -40,32 +45,59 @@ class NativeSessionBridge {
 
   Future<NativeSessionAttached> attach() {
     if (_disposed) return Future.error(StateError('NativeSessionBridge is disposed'));
+    _lifetimeGoneConfirmed = false;
     _lifetime = null;
     late final Future<NativeSessionAttached> pending;
-    pending = _attach().whenComplete(() {
-      if (identical(_attachFuture, pending)) _attachFuture = null;
-    });
+    pending = _attach()
+        .timeout(
+          const Duration(seconds: 3),
+          onTimeout: () {
+            // MethodChannel cannot cancel a platform call. Invalidate its reply so
+            // a late attach is detached by _attach when it eventually arrives.
+            _attachRevision++;
+            _lifetimeGoneConfirmed = true;
+            throw TimeoutException('NativeSessionBridge attach timed out');
+          },
+        )
+        .whenComplete(() {
+          if (identical(_attachFuture, pending)) _attachFuture = null;
+        });
     _attachFuture = pending;
     return pending;
   }
 
   Future<NativeSessionAttached> _attach() async {
     final revision = ++_attachRevision;
-    final result = await _channel.invokeMethod<Object?>('attach');
-    if (result is! Map || result['lifetime'] is! int || result['generation'] is! int) {
-      throw const FormatException('Invalid native session lifetime');
+    final detaching = _detachFuture;
+    if (detaching != null) {
+      try {
+        await detaching;
+      } on Object {
+        // A failed detach remains retryable, but a new attach can still
+        // replace the native lifetime after the retry attempt completes.
+      }
     }
-    final lifetime = result['lifetime'] as int;
-    if (_disposed || revision != _attachRevision) {
-      // A newer attach or detach superseded this request while in flight.
-      // Retire only the lifetime named by this reply.
-      await _detachLifetime(lifetime);
-      throw StateError('NativeSessionBridge attach was superseded');
+    try {
+      final result = await _channel.invokeMethod<Object?>('attach');
+      if (result is! Map || result['lifetime'] is! int || result['generation'] is! int) {
+        throw const FormatException('Invalid native session lifetime');
+      }
+      final lifetime = result['lifetime'] as int;
+      if (_disposed || revision != _attachRevision) {
+        // A newer attach or detach superseded this request while in flight.
+        // Retire only the lifetime named by this reply.
+        await _detachLifetime(lifetime);
+        throw StateError('NativeSessionBridge attach was superseded');
+      }
+      _lifetime = lifetime;
+      _unconfirmed.clear();
+      _lifetimeGoneConfirmed = true;
+      _generation = result['generation'] as int;
+      return NativeSessionAttached(_lifetime!, _generation);
+    } finally {
+      // Do not let a failed last attach permanently block Dart fallback.
+      if (revision == _attachRevision && _lifetime == null) _lifetimeGoneConfirmed = true;
     }
-    _lifetime = lifetime;
-    _unconfirmed.clear();
-    _generation = result['generation'] as int;
-    return NativeSessionAttached(_lifetime!, _generation);
   }
 
   /// Shares one cold attach between concurrent followers without changing
@@ -77,14 +109,28 @@ class NativeSessionBridge {
   }
 
   /// Ends the attached lifetime; a later [attach] may start another one.
-  Future<void> detach() async {
+  Future<void> detach() => _detachFuture ??= _detach().whenComplete(() => _detachFuture = null);
+
+  Future<void> _detach() async {
     final lifetime = _lifetime;
     if (_disposed) throw StateError('NativeSessionBridge is disposed');
     _attachRevision++;
     _attachFuture = null;
-    if (lifetime == null) return;
+    final retiring = lifetime ?? _detachingLifetime;
+    if (retiring == null) {
+      _lifetimeGoneConfirmed = true;
+      _unconfirmed.clear();
+      return;
+    }
     _lifetime = null;
-    await _detachLifetime(lifetime);
+    _lifetimeGoneConfirmed = false;
+    _detachingLifetime = retiring;
+    await _detachLifetime(retiring);
+    _detachingLifetime = null;
+    _lifetimeGoneConfirmed = true;
+    // A detached native lifetime owns no registrations. Any failed close is
+    // therefore retired with it and must not block the next Dart listener.
+    _unconfirmed.clear();
   }
 
   Future<void> _detachLifetime(int lifetime) async {
@@ -142,7 +188,10 @@ class NativeSessionBridge {
 
   Future<void> abandon(String session, int attempt) async {
     final lifetime = _lifetime;
-    if (lifetime == null) return;
+    if (lifetime == null) {
+      _unconfirmed.remove(session);
+      return;
+    }
     // MethodChannel dispatches commands FIFO. A newer open replaces the
     // previous holder of this session, so only its latest attempt can survive.
     if ((_unconfirmed[session] ?? 0) > attempt) return;
@@ -161,6 +210,11 @@ class NativeSessionBridge {
   }
 
   Future<bool> confirmRetired(String session) async {
+    if (_lifetime == null) {
+      if (!_lifetimeGoneConfirmed) return false;
+      _unconfirmed.remove(session);
+      return true;
+    }
     final pending = _unconfirmed[session];
     if (pending != null) await abandon(session, pending);
     return !needsCleanup(session);
@@ -287,7 +341,11 @@ class NativeSessionBridge {
     } on PlatformException catch (error) {
       if (error.code != 'stale_lifetime') rethrow;
       // Only retire the lifetime this call named; a newer attach stays live.
-      if (_lifetime == lifetime) _lifetime = null;
+      if (_lifetime == lifetime) {
+        _lifetime = null;
+        _lifetimeGoneConfirmed = true;
+        _unconfirmed.clear();
+      }
       throw NativeSessionStaleLifetime(lifetime);
     }
   }
@@ -347,6 +405,19 @@ class NativeSessionStaleLifetime implements Exception {
 
   @override
   String toString() => 'NativeSessionStaleLifetime($lifetime)';
+}
+
+/// A transport wide authentication pause. All native follows on the same
+/// generation observe this event, so it must not count as separate session
+/// failures when deciding whether to open the process fallback circuit.
+class NativeSessionAuthorizationRequired implements Exception {
+  const NativeSessionAuthorizationRequired(this.lifetime, this.generation);
+
+  final int lifetime;
+  final int generation;
+
+  @override
+  String toString() => 'NativeSessionAuthorizationRequired';
 }
 
 class NativeSessionAttached {

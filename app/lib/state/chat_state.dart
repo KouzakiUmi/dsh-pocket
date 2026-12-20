@@ -773,7 +773,14 @@ class ChatController extends Notifier<ChatState> {
     _fallingBack = true;
     try {
       _nativeDisabled = true;
-      NativeSessionFallbackCircuit.record(sessionId);
+      // Authentication and a retired native lifetime are connection-wide
+      // failures. Every active follow can observe the same event, so counting
+      // each session would open the circuit after one host failure.
+      if (error is NativeSessionAuthorizationRequired) {
+        NativeSessionFallbackCircuit.recordConnection(error.lifetime, error.generation);
+      } else if (error is! NativeSessionStaleLifetime) {
+        NativeSessionFallbackCircuit.record(sessionId);
+      }
       _source = const _DartSource();
       final listener = _listenOwner = Object();
       _watchEnded = true;

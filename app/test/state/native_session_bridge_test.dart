@@ -21,6 +21,7 @@ class _BridgeChannel {
   int? statsLifetime;
   Completer<void>? rowsGate;
   Completer<void>? syncGate;
+  bool rejectDetach = false;
 
   void install() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(_channel, (call) async {
@@ -52,6 +53,7 @@ class _BridgeChannel {
         case 'close':
           return args!['registration'] == registration;
         case 'detach':
+          if (rejectDetach) throw PlatformException(code: 'interrupted', message: 'detach failed');
           detached = true;
           return null;
         case 'stats':
@@ -606,6 +608,43 @@ void main() {
     expect(await bridge.close('a', older.registration), isFalse);
     expect(await bridge.close('a', newer.registration), isTrue);
     expect(channel.calls.last.arguments, {'lifetime': 1, 'session': 'a', 'registration': newer.registration});
+    await bridge.dispose();
+  });
+
+  test('stale lifetime retires an unconfirmed cleanup marker', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    await bridge.attach();
+    await bridge.abandon('a', 1);
+    expect(bridge.needsCleanup('a'), isTrue);
+    channel.detached = true;
+    expect(await bridge.confirmRetired('a'), isTrue);
+    expect(bridge.needsCleanup('a'), isFalse);
+    await bridge.dispose();
+  });
+
+  test('successful detach retires an unconfirmed cleanup marker', () async {
+    _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    await bridge.attach();
+    await bridge.abandon('a', 1);
+    expect(bridge.needsCleanup('a'), isTrue);
+    await bridge.detach();
+    expect(await bridge.confirmRetired('a'), isTrue);
+    await bridge.dispose();
+  });
+
+  test('failed detach keeps an unconfirmed cleanup marker', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    await bridge.attach();
+    await bridge.abandon('a', 1);
+    channel.rejectDetach = true;
+    await expectLater(bridge.detach(), throwsA(isA<PlatformException>()));
+    expect(await bridge.confirmRetired('a'), isFalse);
+    channel.rejectDetach = false;
+    await bridge.detach();
+    expect(await bridge.confirmRetired('a'), isTrue);
     await bridge.dispose();
   });
 
