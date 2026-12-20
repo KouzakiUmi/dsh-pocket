@@ -811,6 +811,8 @@ final class NativeSessionAssistantRow extends NativeSessionRow {
     required super.key,
     required this.id,
     required this.seq,
+    this.turn,
+    this.step,
     required this.text,
     required this.reasoning,
     required this.streaming,
@@ -826,6 +828,10 @@ final class NativeSessionAssistantRow extends NativeSessionRow {
 
   final String id;
   final int? seq;
+
+  /// Optional so older native plugins still decode with unknown coordinates.
+  final int? turn;
+  final int? step;
   final String text;
   final String reasoning;
   final bool streaming;
@@ -992,6 +998,8 @@ NativeSessionRow _rowFromMap(Object? value) {
       key: key,
       id: _field<String>(map, 'id'),
       seq: _optionalInt(map, 'seq'),
+      turn: _optionalInt(map, 'turn'),
+      step: _optionalInt(map, 'step'),
       text: _field<String>(map, 'text'),
       reasoning: _field<String>(map, 'reasoning'),
       streaming: _field<bool>(map, 'streaming'),

@@ -53,6 +53,8 @@ final class AssistantChatItem extends ChatItem {
     required this.text,
     required this.reasoning,
     this.seq,
+    this.turn,
+    this.step,
     this.time,
     this.streaming = false,
     this.interrupted = false,
@@ -69,6 +71,10 @@ final class AssistantChatItem extends ChatItem {
   /// `m<turn>.<step>`, shared by a draft and the message it commits to, so the row keeps its widget state.
   final String? rowKey;
   final int? seq;
+
+  /// Durable event coordinates, or the active attempt coordinates for a draft.
+  final int? turn;
+  final int? step;
   final DateTime? time;
   final String text;
   final String reasoning;
@@ -719,6 +725,8 @@ class _DurableFold {
               id: 'a${event.seq}',
               rowKey: messageKeys.add(rowKey) ? rowKey : null,
               seq: event.seq,
+              turn: event.turn,
+              step: event.step,
               time: saidAt ?? event.time,
               text: text,
               reasoning: reasoning,
@@ -964,6 +972,8 @@ class _Draft {
         AssistantChatItem(
           id: 'd$attemptId',
           rowKey: useRowKey ? rowKey : null,
+          turn: turn,
+          step: step,
           text: text.toString(),
           reasoning: reasoning.toString(),
           streaming: streaming,

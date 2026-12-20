@@ -673,6 +673,8 @@ class NativeChatFollow {
             id: row.id,
             rowKey: row.key,
             seq: row.seq,
+            turn: row.turn,
+            step: row.step,
             text: row.text,
             reasoning: row.reasoning,
             streaming: row.streaming,
