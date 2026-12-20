@@ -11,6 +11,8 @@ import 'package:dsh_app/state/native_session_settings.dart';
 import 'package:dsh_app/state/notify_state.dart' show appForegroundProvider, callChatProvider;
 import 'package:dsh_app/state/run_pulse.dart';
 import 'package:dsh_app/state/sessions_state.dart';
+import 'package:dsh_app/ui/chat/chat_rows.dart';
+import 'package:dsh_app/ui/chat/native_chat_projection.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -1994,6 +1996,96 @@ void main() {
           )..['messageLayout'] = _layoutRows('valid'),
         );
       });
+    });
+
+    test('live command completion survives a mixed prepend, reader rekey and local fork lookup', () async {
+      Map<String, Object?> command(int seq, String phase) => {
+        'type': 'command/$phase',
+        'seq': seq,
+        'time': 1792700000000 + seq,
+        'data': {
+          'commandId': 'C',
+          if (phase == 'run') 'name': 'probe' else ...{'kind': 'success', 'text': 'finished'},
+        },
+      };
+      final initial = _baselineSync(
+        cursor: 4,
+        records: [
+          {'type': 'event', 'event': _layoutUser(3)},
+          {
+            'type': 'event',
+            'event': {..._assistantMessage(), 'seq': 4},
+          },
+        ],
+      )..['messageLayout'] = [_layoutRow(3, 'tif'), _layoutRow(4, 't')];
+      (initial['snapshot'] as Map)['hasMore'] = true;
+      await scenario(
+        (h) async {
+          final reader = NativeChatProjection(trackAnchors: true);
+          List<ChatRow> rows() => deriveRows(items: h.state.items, commands: h.state.commands, turns: h.state.turns);
+          List<Map<String, Object>> visible() => reader.project(rows(), you: 'You', assistant: 'DSH').rows;
+          final prompt = h.state.items.whereType<UserChatItem>().single;
+          final anchor = visible().last['anchorId'];
+          expect(anchor, isNotNull);
+          expect(h.state.items.whereType<AssistantChatItem>().single.key, 'm1.1');
+
+          nativeChannel.historyResult = {
+            'events': [
+              _turnStart()['event'],
+              command(1, 'run'),
+              {..._assistantMessage(id: 'older'), 'seq': 2},
+            ],
+            'messageLayout': [_layoutRow(2, 't')],
+            'hasMore': false,
+          };
+          final gate = nativeChannel.historyGate = Completer<void>();
+          final loading = h.chat.loadOlder();
+          try {
+            await waitSync(() => nativeChannel.callsNamed('history').isNotEmpty, 'scrollback in flight');
+            nativeChannel.syncResult = _incrementalSync(
+              events: [
+                command(5, 'done'),
+                {..._turnEnd(), 'seq': 6},
+              ],
+              draftItems: [],
+            );
+            await nativeChannel.publish(cursor: 6);
+            await waitSync(() => h.chat.events.last.seq == 6, 'live result before its run');
+            expect(h.state.commands, isEmpty);
+          } finally {
+            gate.complete();
+            nativeChannel.historyGate = null;
+          }
+          await loading;
+          final notice = rows().whereType<CommandNoticeRow>().single.notice;
+          expect((notice.seq, notice.done, notice.text), (1, true, 'finished'));
+          expect(h.state.items.whereType<AssistantChatItem>().map((r) => r.key), ['m1.1', 'a4']);
+          final messages = visible();
+          expect(messages.first['text'], messages.last['text']);
+          expect(messages.first['anchorId'], isNot(anchor));
+          expect(messages.last['anchorId'], anchor);
+          expect(h.state.items.whereType<UserChatItem>().single.files.single.name, 'notes.txt');
+
+          // The earlier page now covers this prompt. Forking uses the merged
+          // log and must not enqueue another page or replay the command.
+          h.host.handlers['session/fork'] = (args) {
+            expect((args['request'] as Map)['atSeq'], 2);
+            return {
+              'ok': true,
+              'value': {'sessionId': 'fork-S'},
+            };
+          };
+          expect((await h.chat.forkBeforePrompt(prompt))?.sessionId, 'fork-S');
+          expect(nativeChannel.callsNamed('history'), hasLength(1));
+          expect(_rpcCount(h, 'session/page'), 0);
+          expect(_rpcCount(h, 'commands/execute'), 0);
+          expect(_rpcCount(h, 'session/fork'), 1);
+          expect(h.state.usingNativeSession, isTrue);
+          _expectNoDualTransport(h);
+        },
+        nativeEnabled: true,
+        initialSync: initial,
+      );
     });
 
     Future<void> forkScenario(
