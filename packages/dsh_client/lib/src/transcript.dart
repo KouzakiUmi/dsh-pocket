@@ -208,6 +208,7 @@ class ChatTranscript {
   ({List<TodoItem>? todos})? _todos;
   ({GoalProjection? goal})? _goal;
   bool? _runningOverride;
+  _PromptEchoIndex? _promptEchoIndex;
 
   SessionProjections projections = SessionProjections.empty;
   SessionHeader? header;
@@ -324,6 +325,7 @@ class ChatTranscript {
   void _logChanged({SessionLogEvent? appended}) {
     final affectsItems = appended == null || _DurableFold.folds(appended, showSyntheticUserMessages);
     if (appended == null) {
+      _promptEchoIndex = null;
       _logEpoch++;
       _completedTracePrefix = null;
       _traceCursor = null;
@@ -332,6 +334,7 @@ class ChatTranscript {
       _durableTail.clear();
       _derivedRunning = null;
     } else {
+      _promptEchoIndex?.add(appended);
       if (_durableFold != null && affectsItems) _durableTail.add(appended);
       if (_derivedRunning != null) {
         if (appended is TurnStartedEvent || appended is StepStartedEvent) _derivedRunning = true;
@@ -489,6 +492,9 @@ class ChatTranscript {
     }
   }
 
+  UserMessageEvent? promptEcho(String requestId, {bool excludePrincipal = false}) =>
+      (_promptEchoIndex ??= _PromptEchoIndex(_log.values)).find(requestId, excludePrincipal: excludePrincipal);
+
   void _spliceInbox(InboxSplicedEvent event) {
     final list = [...?_inbox[event.target]];
     final start = event.start.clamp(0, list.length);
@@ -546,6 +552,32 @@ class ChatTranscript {
     'interrupted' => NoticeChatItem(seq: seq, kind: 'interrupted', text: 'Interrupted (Host restarted)'),
     _ => null,
   };
+}
+
+class _PromptEchoIndex {
+  _PromptEchoIndex(Iterable<SessionLogEvent> events) {
+    for (final event in events) {
+      add(event);
+    }
+  }
+
+  final Map<String, List<UserMessageEvent>> _all = {};
+  final Map<String, List<UserMessageEvent>> _nonPrincipal = {};
+
+  void add(SessionLogEvent event) {
+    if (event is! UserMessageEvent || !event.isHumanPrompt) return;
+    final requestId = event.requestId;
+    if (requestId == null) return;
+    (_all[requestId] ??= []).add(event);
+    if (!event.message.source.raw.containsKey('principal')) {
+      (_nonPrincipal[requestId] ??= []).add(event);
+    }
+  }
+
+  UserMessageEvent? find(String requestId, {required bool excludePrincipal}) {
+    final candidates = excludePrincipal ? _nonPrincipal[requestId] : _all[requestId];
+    return candidates?.firstOrNull;
+  }
 }
 
 /// Read-only view of a [ChatTranscript]'s durable log, ordered by `seq`.
