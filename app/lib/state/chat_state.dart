@@ -914,6 +914,8 @@ class ChatController extends Notifier<ChatState> {
         _commands.removeWhere((_, _) => true);
         _model = null;
         _skew = null;
+        _awayLong = false;
+        _quiet = false;
         _inboxSeen.clear();
         _withdrawn.clear();
         _claimedAt.clear();
@@ -1002,6 +1004,7 @@ class ChatController extends Notifier<ChatState> {
     _conversationContinuation = ref.read(continuation);
     _sameClock = ref.read(activeConnectionProvider).value!.isLocal;
     if (_sameClock) {
+      _awayLong = false;
       _quiet = false;
     } else {
       final host = ref.read(activeHostProvider);

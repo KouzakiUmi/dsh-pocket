@@ -15,8 +15,16 @@ class SessionTransportHistoryTest {
 
     private data class Update(val owner: SessionWatch, val cursor: Int, val seqs: List<Int>, val title: String?)
 
-    @Test fun reconnectRepairsGapViaHttpPageWithoutDroppingInFlightLiveEvents() {
+    @Test fun reconnectRepairsGapViaHttpPageWithoutDroppingInFlightLiveEvents() =
+        runReconnectRepairsGapViaHttpPage(hostHeader = null)
+
+    @Test fun reconnectWithLoopbackHostHeaderForwardsSameHostAndCookie() =
+        runReconnectRepairsGapViaHttpPage(hostHeader = "remote.example:8443")
+
+    private fun runReconnectRepairsGapViaHttpPage(hostHeader: String?) {
         MockWebServer().use { server ->
+            val base = server.url("/")
+            val expectedHost = hostHeader ?: base.toString().removePrefix("${base.scheme}://").removeSuffix("/")
             val initial = SessionPeer(server)
             val next = SessionPeer(server)
             val updates = LinkedBlockingQueue<Update>()
@@ -24,7 +32,7 @@ class SessionTransportHistoryTest {
             val other = SessionWatch("other")
             val cookie = "dsh-auth-test=temporary"
             fun take() = checkNotNull(updates.poll(5, TimeUnit.SECONDS))
-            SessionTransport(server.url("/").toString(), cookie, retryDelayMs = 20) { owner ->
+            SessionTransport(base.toString(), cookie, retryDelayMs = 20, hostHeader = hostHeader) { owner ->
                 val t = owner.transcript
                 updates.add(Update(owner, t.cursor, t.events.map { it.seq }, t.title))
             }.use { transport ->
@@ -44,11 +52,13 @@ class SessionTransportHistoryTest {
                 repeat(2) {
                     val ws = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
                     assertEquals("/api/remote.mux", ws.path)
+                    assertEquals(expectedHost, ws.getHeader("Host"))
                     assertEquals(cookie, ws.getHeader("Cookie"))
                 }
                 val page = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
                 assertEquals("POST", page.method)
                 assertEquals("/api/session/page", page.path)
+                assertEquals(expectedHost, page.getHeader("Host"))
                 assertEquals(cookie, page.getHeader("Cookie"))
                 val body = JSONObject(page.body.readUtf8())
                 assertEquals("client-request", body.getString("type"))

@@ -93,6 +93,7 @@ class SessionOwnerTest {
 
     private fun server(peers: Peers = Peers()) = MockWebServer().apply { dispatcher = peers }
     private val MockWebServer.host get() = url("/").toString()
+    private val MockWebServer.authority get() = url("/").let { "${it.host}:${it.port}" }
     private fun MockWebServer.request() = checkNotNull(takeRequest(5, TimeUnit.SECONDS))
     private fun SessionPeer.cancel(id: String) {
         val cancel = next()
@@ -771,6 +772,98 @@ class SessionOwnerTest {
         }
     }
 
+    @Test fun forwardedHostChangeUsesNewHostAndCookieAndNullRestoresDefault() {
+        val peers = Peers()
+        server(peers).use { server ->
+            val first = SessionPeer(server)
+            val second = SessionPeer(server)
+            val third = SessionPeer(server)
+            sessionOwner().use { owner ->
+                val life = owner.attach().lifetime
+                assertEquals(SessionOwner.Opened(1, 1), owner.open(life, 1, server.host, "one.test:8080", "probe=one", "a"))
+                first.ready()
+                val firstRequest = server.request()
+                assertEquals("one.test:8080", firstRequest.getHeader("Host"))
+                assertEquals("probe=one", firstRequest.getHeader("Cookie"))
+                first.snapshot(first.follow("a"), 1)
+                assertEquals(SessionOwner.Published(life, 1, "a", 1, 1), publishedEvents.next())
+
+                assertEquals(SessionOwner.Opened(2, 2), owner.open(life, 1, server.host, "two.test:8080", "probe=two", "a"))
+                assertSame(peers.opened.next(), peers.failed.next())
+                second.ready()
+                val secondRequest = server.request()
+                assertEquals("two.test:8080", secondRequest.getHeader("Host"))
+                assertEquals("probe=two", secondRequest.getHeader("Cookie"))
+                second.snapshot(second.follow("a"), 2)
+                assertEquals(SessionOwner.Published(life, 2, "a", 2, 2), publishedEvents.next())
+
+                assertEquals(SessionOwner.Opened(3, 3), owner.open(life, 1, server.host, null, "probe=three", "a"))
+                assertSame(peers.opened.next(), peers.failed.next())
+                third.ready()
+                val thirdRequest = server.request()
+                assertEquals(server.authority, thirdRequest.getHeader("Host"))
+                assertEquals("probe=three", thirdRequest.getHeader("Cookie"))
+                third.snapshot(third.follow("a"), 3)
+                assertEquals(SessionOwner.Published(life, 3, "a", 3, 3), publishedEvents.next())
+                assertEquals(3, owner.stats()["connections"])
+            }
+        }
+    }
+
+    @Test fun invalidForwardedHostOverrideCannotReplaceTheLiveSession() {
+        server().use { server ->
+            val peer = SessionPeer(server)
+            sessionOwner().use { owner ->
+                val life = owner.attach().lifetime
+                owner.open(life, 1, server.host, null, "probe=live", "a")
+                peer.ready()
+                val request = server.request()
+                assertEquals(server.authority, request.getHeader("Host"))
+                assertEquals("probe=live", request.getHeader("Cookie"))
+                val id = peer.follow("a")
+                peer.snapshot(id, 1)
+                assertEquals(SessionOwner.Published(life, 1, "a", 1, 1), publishedEvents.next())
+
+                val before = owner.stats()
+                val invalid = listOf(
+                    "example.com\r\nX-Injected: yes",
+                    "example.com:",
+                    "example.com:65536",
+                    "example.com:-1",
+                    "example.com/path",
+                    "user:pass@example.com",
+                    "example.com?query=1",
+                    "example.com#fragment",
+                )
+                for (header in invalid) {
+                    assertThrows("invalid Host override must be rejected: $header", IllegalArgumentException::class.java) {
+                        owner.open(life, 1, server.host, header, "probe=replacement", "a")
+                    }
+                    assertEquals(before, owner.stats())
+                }
+                assertEquals(1, server.requestCount)
+                peer.event(id, 2)
+                assertEquals(SessionOwner.Published(life, 1, "a", 2, 1), publishedEvents.next())
+            }
+        }
+    }
+
+    @Test fun ipv6LoopbackHostOverrideRemainsValid() {
+        server().use { server ->
+            val peer = SessionPeer(server)
+            sessionOwner().use { owner ->
+                val life = owner.attach().lifetime
+                owner.open(life, 1, server.host, "[::1]:8080", "probe=ipv6", "a")
+                peer.ready()
+                val request = server.request()
+                assertEquals("[::1]:8080", request.getHeader("Host"))
+                assertEquals("probe=ipv6", request.getHeader("Cookie"))
+                peer.snapshot(peer.follow("a"), 1)
+                assertEquals(SessionOwner.Published(life, 1, "a", 1, 1), publishedEvents.next())
+            }
+        }
+    }
+
     @Test fun hostHeaderIsOnlyAcceptedForLoopbackAuthorities() {
         server().use { server ->
             sessionOwner(loopbackOnly = false).use { owner ->
@@ -900,8 +993,14 @@ class SessionOwnerTest {
                     owner.foreground(life)
                 }
                 resumed.ready()
-                resumed.snapshot(resumed.follow("a"), 2)
+                // A foreground restore keeps cursor 1. Supply its snapshot and
+                // then a live row, so no history request is needed.
+                val restored = resumed.follow("a")
+                resumed.snapshot(restored, 1)
+                assertEquals(SessionOwner.Published(life, 1, "a", 1, opened.registration), publishedEvents.next())
+                resumed.event(restored, 2)
                 assertEquals(SessionOwner.Published(life, 1, "a", 2, opened.registration), publishedEvents.next())
+                assertEquals(0, owner.stats()["pages"])
                 assertTrue(stoppedEvents.isEmpty())
                 assertEquals(1, owner.stats()["subscriptions"])
             }

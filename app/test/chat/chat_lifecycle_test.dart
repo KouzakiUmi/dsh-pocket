@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
+import 'package:dsh_app/state/hosts_state.dart';
+import 'package:dsh_app/state/notify_state.dart' show appForegroundProvider;
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/ui/share/share_entry.dart';
 import 'package:dsh_app/ui/share/share_card.dart';
@@ -229,6 +231,40 @@ void main() {
     expect(sub.read().streamLost, isFalse);
     sub.close();
     container.dispose();
+  });
+
+  testWidgets('remote background throttling cannot silence a same-id local conversation', (tester) async {
+    final remote = _Client();
+    final local = _Client();
+    final container = ProviderContainer(overrides: [
+      activeConnectionProvider.overrideWith((ref) {
+        final host = ref.watch(activeHostProvider);
+        return AsyncData(HostConnection(
+          client: host.isLocal ? local : remote,
+          isLocal: host.isLocal,
+          kind: host.kind,
+          hostId: host.id,
+        ));
+      }),
+    ]);
+    final hosts = container.read(activeHostProvider.notifier);
+    hosts.select(const HostRef.ssh('forwarded'));
+    final sub = container.listen(chatProvider('a'), (_, _) {});
+    remote.watches.single.add(const SessionStatusEvent('a', true));
+    await tester.pump();
+    container.read(appForegroundProvider.notifier).set(false);
+    await tester.pump(ChatController.quietAfter);
+    expect(remote.optionsSeen.map((o) => o.assistantStream), [true, false]);
+
+    hosts.select(HostRef.local);
+    await tester.pump();
+    local.watches.single.add(const SessionStatusEvent('a', true));
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(local.optionsSeen.map((o) => o.assistantStream), [true]);
+    expect(local.cancellations, 0);
+    sub.close();
+    container.dispose();
+    await tester.pump();
   });
 
   testWidgets('a new connection keeps the history until its snapshot', (tester) async {

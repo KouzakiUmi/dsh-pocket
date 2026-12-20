@@ -4,6 +4,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionWatch.Action
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionWatch.Reason
 import java.io.Closeable
 import java.io.IOException
+import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledFuture
@@ -42,11 +43,18 @@ class SessionTransport(
     private val onConnectionStarted: () -> Unit = {},
     private val onPageStarted: () -> Unit = {},
     private val onPageCanceled: () -> Unit = {},
+    private val hostHeader: String? = null,
     private val onPublish: (SessionWatch) -> Unit,
 ) : Closeable {
     private val base = baseUrl.toHttpUrl().apply {
         require(username.isEmpty() && password.isEmpty() && query == null && fragment == null)
         require(isHttps || host in LOOPBACK)
+        // The socket still connects to the local forwarder. Only the original
+        // login authority belongs in the HTTP and WebSocket Host headers.
+        if (hostHeader != null) {
+            require(host in LOOPBACK)
+            validateAuthority(hostHeader)
+        }
     }
     private var credential = cookie?.also(::validateCookie)
     private val client = OkHttpClient.Builder()
@@ -201,7 +209,10 @@ class SessionTransport(
 
     private fun request(path: String): Request.Builder {
         val url = base.newBuilder().addPathSegments(path).build()
-        return Request.Builder().url(url).apply { credential?.let { header("Cookie", it) } }
+        return Request.Builder().url(url).apply {
+            hostHeader?.let { header("Host", it) }
+            credential?.let { header("Cookie", it) }
+        }
     }
 
     /** Every socket, page call and timer belongs to exactly one generation. */
@@ -416,6 +427,13 @@ class SessionTransport(
         val LOOPBACK = setOf("127.0.0.1", "::1", "localhost")
         val JSON = "application/json; charset=utf-8".toMediaType()
         val FRAME_TYPES = setOf("item", "end", "error")
+
+        fun validateAuthority(value: String) {
+            require(value.isNotEmpty() && value.all { it in '!'..'~' && it != '%' } && !value.endsWith(':'))
+            val uri = URI.create("http://$value")
+            require(uri.rawAuthority == value && uri.rawUserInfo == null && uri.host != null)
+            require(uri.port == -1 || uri.port in 1..65535)
+        }
 
         fun validateCookie(value: String) {
             require(value.isNotBlank() && value.all { it in ' '..'~' }) { "Invalid session cookie header" }
