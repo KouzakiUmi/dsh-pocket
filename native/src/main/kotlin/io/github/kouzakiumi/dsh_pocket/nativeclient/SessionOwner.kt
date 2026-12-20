@@ -267,6 +267,7 @@ class SessionOwner(
         registration: Int,
         sinceSeq: Int,
         baseline: Boolean = false,
+        onAwaitingSnapshot: (() -> Unit)? = null,
         onSync: (Map<String, Any?>?) -> Unit,
     ) {
         require(session.isNotBlank())
@@ -282,6 +283,10 @@ class SessionOwner(
                 rejected = true
             } else {
                 transport!!.readRows(watch) { readable ->
+                    // The Dart mux can recover before this socket. Distinguish
+                    // a valid holder waiting for its snapshot from stale reads
+                    // and unrepresentable drafts on an established snapshot.
+                    val awaiting = readable?.awaitingSnapshot == true
                     val synced = readable?.readSync(sinceSeq, baseline)
                     val snapshot = synced?.let {
                         mapOf("generation" to source, "registration" to registration) + it
@@ -293,7 +298,8 @@ class SessionOwner(
                                 sessions[session]?.id == registration
                         }
                         // As with rows, codec encoding stays outside the monitor.
-                        onSync(if (allowed) snapshot else null)
+                        if (allowed && awaiting && onAwaitingSnapshot != null) onAwaitingSnapshot()
+                        else onSync(if (allowed) snapshot else null)
                     }
                 }
             }

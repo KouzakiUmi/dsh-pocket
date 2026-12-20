@@ -320,6 +320,7 @@ class NativeSessionBridge {
     try {
       return await _channel.invokeMethod<Object?>(method, {'lifetime': lifetime, ...?args});
     } on PlatformException catch (error) {
+      if (method == 'sync' && error.code == 'awaiting_snapshot') throw const NativeSessionAwaitingSnapshot();
       if (error.code == 'auth_required' && error.details is int) {
         throw NativeSessionAuthorizationRequired(lifetime, error.details as int);
       }
@@ -378,6 +379,11 @@ class NativeSessionBridge {
     }
     return null;
   }
+}
+
+/// The registration is live but its socket has not published a baseline yet.
+class NativeSessionAwaitingSnapshot implements Exception {
+  const NativeSessionAwaitingSnapshot();
 }
 
 /// Thrown when native no longer has the lifetime this bridge called with.

@@ -61,3 +61,5 @@
 | 外部 Agent 与蜂群 | [AgentChatController](../../app/lib/state/agent_backend_state.dart)、[蜂群状态](../../app/lib/state/hive_state.dart) 和宿主协作 | 本轮只覆盖 DSH 会话。AgentChannel 与蜂群协议仍单独维护 | 用相同模型名的不同渠道验证归属。单成员停止后其余成员继续，切模型失败时不按旧选项发送 |
 
 [工作流](../../.github/workflows/pocket.yml) 中的 Kotlin 单测包含回环传输。Flutter 跨端用例依赖 Gradle 的 `draftBridgeClasspath` 和环境变量 `DSH_DRAFT_CLASSPATH`。检查是否跳过用例，分别记录验证范围。回放用于核对状态，回环连接用于核对网络行为，Android 真机用于核对实际接线和性能。分支本地验证不代表正式 APK 已启用新路径。
+
+另用临时 SSH 服务和独立配对网关连接上述宿主，Flutter 测试中的 ChatController 通过 StandardMethodCodec 对接 JVM 上的 NativeSessionPlugin 和 SessionOwner。配对电脑能接收两次标题更新并手动刷新。SSH 在两次更新之间断开并重连，Dart 先恢复时收到 `awaiting_snapshot`，等待原生重新发布后恢复控制，两次更新使用同一份注册。手动刷新先关闭旧注册再开启新注册。该验证用单线程执行器代替 Android 主线程，不覆盖手机网络或系统生命周期。

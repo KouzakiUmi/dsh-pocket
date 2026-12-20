@@ -105,6 +105,16 @@ class NativeSessionPluginTest {
             val peer = SessionPeer(server)
             peer.ready()
             val id = peer.follow("a")
+            // Dart may already be connected when the native follow is still
+            // waiting for the Host snapshot. The same registration recovers.
+            val waiting = Result()
+            handle(plugin, owner, "sync", mapOf(
+                "lifetime" to lifetime, "session" to "a", "registration" to registration, "sinceSeq" to -1, "baseline" to true,
+            ), waiting)
+            queue.poll(5, TimeUnit.SECONDS)!!.invoke()
+            assertEquals("awaiting_snapshot", waiting.code)
+            assertEquals(1, waiting.errors)
+            assertEquals(0, waiting.successes)
             peer.snapshot(id, 1)
             queue.poll(5, TimeUnit.SECONDS)!!.invoke()
             val sync = Result()

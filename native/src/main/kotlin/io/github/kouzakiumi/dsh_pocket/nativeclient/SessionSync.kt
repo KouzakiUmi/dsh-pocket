@@ -14,6 +14,7 @@ internal class SessionSync {
     private val pulse = SessionPulse()
     private var bytes = 0L
     private var template: JSONObject? = null
+    val awaitingSnapshot: Boolean get() = template == null
     private var baselineReason: String? = null
 
     fun addPulse(event: AssistantChunkEvent) = pulse.add(event)

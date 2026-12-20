@@ -38,6 +38,7 @@ class _NativeChannel {
   final _attempts = <String, int>{};
   bool rejectNextClose = false;
   bool rejectNextSync = false;
+  bool awaitingSnapshot = false;
   bool authPaused = false;
   Map<String, Object?>? _syncResult;
   Map<String, Object?>? _baselineFixture;
@@ -139,6 +140,7 @@ class _NativeChannel {
           nextSyncGate = null;
           if (gate != null) await gate.future;
           if (authPaused) throw PlatformException(code: 'auth_required', details: _generation);
+          if (awaitingSnapshot) throw PlatformException(code: 'awaiting_snapshot');
           if (rejectNextSync) {
             rejectNextSync = false;
             throw PlatformException(code: 'interrupted');
@@ -1570,6 +1572,51 @@ void main() {
         expect(h.primaryFollows, hasLength(1));
         expect(h.state.controlReady, isTrue);
         expect(h.state.usingNativeSession, isFalse);
+      }, nativeEnabled: true);
+    });
+
+    test('Dart mux reconnect before the native socket waits for publication on the same registration', () async {
+      await scenario((h) async {
+        await h.ready(native: true);
+        await h.settle();
+        nativeChannel.awaitingSnapshot = true;
+        h.client.mux.reconnect();
+        await waitSync(() => nativeChannel.syncCalls.length == 2, 'reconnect requested a native baseline');
+        await h.settle();
+        expect(h.state.controlReady, isFalse);
+        expect(nativeChannel.syncCalls, hasLength(2), reason: 'do not poll while waiting for native');
+        expect(nativeChannel.closeCalls, isEmpty);
+        expect(h.primaryFollows, isEmpty);
+
+        nativeChannel.awaitingSnapshot = false;
+        await nativeChannel.publish(cursor: 0);
+        await waitSync(() => h.state.controlReady, 'native snapshot arrived');
+        expect(nativeChannel.syncCalls, hasLength(3));
+        expect(nativeChannel.syncCalls.last.arguments['baseline'], isTrue);
+        expect(nativeChannel.openCalls, hasLength(1));
+        expect(nativeChannel.closeCalls, isEmpty);
+        expect(h.state.usingNativeSession, isTrue);
+        expect(h.primaryFollows, isEmpty);
+        _expectNoDualTransport(h);
+      }, nativeEnabled: true);
+    });
+
+    test('manual resync retires a native registration waiting for a replacement snapshot', () async {
+      await scenario((h) async {
+        await h.ready(native: true);
+        final old = nativeChannel.registrationFor('S');
+        nativeChannel.awaitingSnapshot = true;
+        await nativeChannel.publish(cursor: 0);
+        await waitSync(() => !h.state.controlReady, 'suspend control pending the native snapshot');
+        expect(nativeChannel.closeCalls, isEmpty);
+        nativeChannel.awaitingSnapshot = false;
+        expect(await h.chat.resync().timeout(const Duration(seconds: 2)), isTrue);
+        expect(nativeChannel.closeCalls.single.arguments['registration'], old);
+        expect(nativeChannel.registrationFor('S'), isNot(old));
+        expect(h.state.controlReady, isTrue);
+        expect(h.state.usingNativeSession, isTrue);
+        expect(h.primaryFollows, isEmpty);
+        _expectNoDualTransport(h);
       }, nativeEnabled: true);
     });
 

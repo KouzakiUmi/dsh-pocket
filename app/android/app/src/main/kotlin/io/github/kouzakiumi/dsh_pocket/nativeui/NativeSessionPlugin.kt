@@ -126,7 +126,11 @@ class NativeSessionPlugin : FlutterPlugin {
                     val baseline = args?.get("baseline")?.let { requireNotNull(it as? Boolean) } ?: false
                     pendingRows.add(result)
                     try {
-                        sessionOwner.sync(lifetime, session, registration, sinceSeq, baseline) { synced ->
+                        sessionOwner.sync(lifetime, session, registration, sinceSeq, baseline, onAwaitingSnapshot = {
+                            if (pendingRows.remove(result)) {
+                                result.error("awaiting_snapshot", "Native session is reconnecting", null)
+                            }
+                        }) { synced ->
                             if (!pendingRows.remove(result)) return@sync
                             if (synced != null) return@sync result.success(synced)
                             // A queued sync can reach the UI thread before authRequired.

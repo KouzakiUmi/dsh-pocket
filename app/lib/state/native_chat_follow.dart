@@ -46,7 +46,13 @@ class NativeChatFollow {
   void Function(NativeSessionDraft?)? onDraft;
   void Function(Object error, StackTrace stack)? onFallback;
 
-  bool paused = false;
+  bool _paused = false;
+  bool get paused => _paused;
+  set paused(bool value) {
+    _paused = value;
+    // During another Dart outage the next mux connection owns rebaseline.
+    if (value) _wakePublicationWaiter();
+  }
 
   StreamController<NativeChatUpdate> _eventsController = StreamController<NativeChatUpdate>.broadcast();
   StreamController<NativeSessionStopped> _stoppedController = StreamController<NativeSessionStopped>.broadcast();
@@ -78,6 +84,7 @@ class NativeChatFollow {
   var _syncRequested = false;
   var _baselineRequested = false;
   var _syncing = false;
+  Completer<void>? _nextPublication;
   Completer<void>? _syncCompletion;
   Object? _syncCompletionOwner;
 
@@ -251,6 +258,7 @@ class NativeChatFollow {
     final completion = _syncCompletion ??= Completer<void>();
     _syncCompletionOwner ??= _owner;
     _syncRequested = true;
+    _wakePublicationWaiter();
     if (immediate) {
       _syncTimer?.cancel();
       _syncTimer = null;
@@ -386,6 +394,23 @@ class NativeChatFollow {
       final samples = _quiet ? const <NativeRateSample>[] : result.pulse;
       if (pending.isNotEmpty || samples.isNotEmpty) {
         _eventsController.add((epoch: epoch, events: pending, samples: samples));
+      }
+    } on NativeSessionAwaitingSnapshot {
+      // Dart may reconnect first. Keep the registration, but block control
+      // until native publishes a new baseline. A publication arriving while
+      // sync was in flight has already queued the next drain.
+      if (!identical(_owner, token) || !identical(_epoch, requestEpoch) || paused) return;
+      if (!_epochFresh) {
+        requestEpoch?.retire();
+        _epoch = SessionFollowEpoch(generation: client.mux.generation);
+        _epochFresh = true;
+        _baselineReceived = false;
+        _startEpoch(_epoch!);
+      }
+      _baselineRequested = true;
+      if (!_syncRequested) {
+        final waiter = _nextPublication = Completer<void>();
+        await waiter.future.timeout(_baselineTimeout);
       }
     } on Object catch (error, stack) {
       // A reconnect or rebuild may have queued a new baseline on the same
@@ -556,6 +581,7 @@ class NativeChatFollow {
   }
 
   List<StreamSubscription<dynamic>> _clearLocal({required bool completeSync}) {
+    _wakePublicationWaiter();
     _owner = null;
     _isOpen = false;
     _epoch?.retire();
@@ -591,6 +617,12 @@ class NativeChatFollow {
 
   Future<void> _cancelSubscriptions(List<StreamSubscription<dynamic>> subscriptions) async {
     await Future.wait([for (final subscription in subscriptions) subscription.cancel().catchError((Object _) {})]);
+  }
+
+  void _wakePublicationWaiter() {
+    final waiter = _nextPublication;
+    _nextPublication = null;
+    waiter?.complete();
   }
 
   void _completeSync([Object? owner]) {
