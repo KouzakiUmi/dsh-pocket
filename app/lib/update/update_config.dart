@@ -49,10 +49,10 @@ Uri githubLatestAsset(String name) => Uri.parse('https://github.com/$updateRepo/
 Uri githubReleaseAsset(String tag, String name) =>
     Uri.parse('https://github.com/$updateRepo/releases/download/$tag/$name');
 
-/// The optional Pocket files live on a separate prerelease so existing Pocket
+/// Snapshot and patch files use separate prereleases so existing Pocket
 /// clients continue to see exactly one APK on the stable release.
 const pocketDeltaManifestName = 'pocket-delta.json';
-const pocketReleaseSnapshotName = 'pocket-release.json';
+Uri pocketReleaseSnapshot(String stableTag) => githubReleaseAsset('metadata-$stableTag', 'pocket-release.json');
 
 Uri pocketDeltaAsset(String stableTag, String name) => githubReleaseAsset('delta-$stableTag', name);
 

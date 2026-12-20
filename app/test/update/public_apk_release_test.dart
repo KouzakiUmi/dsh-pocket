@@ -241,7 +241,7 @@ void main() {
 
   const latest = 'https://github.com/$publicApkRepo/releases/latest';
   const tagPage = 'https://github.com/$publicApkRepo/releases/tag/$_tag';
-  const snapshot = '${_deltaUrlPrefix}pocket-release.json';
+  const snapshot = 'https://github.com/$updateRepo/releases/download/metadata-$_tag/pocket-release.json';
 
   UpdateHttpResponse limited() => textResponse('', status: 403, headers: {'x-ratelimit-remaining': '0'});
   UpdateHttpResponse redirect(String location) => textResponse('', status: 302, headers: {'location': location});

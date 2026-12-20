@@ -303,9 +303,13 @@ jobs:
             --arg tag "$tag" --arg file "$file" --arg digest "sha256:$sha" \
             '.tag_name == $tag and (.assets | length) == 1 and .assets[0].name == $file and .assets[0].digest == $digest'
 
-  delta:
-    # Stable release remains discoverable by clients that accept exactly one APK.
-    # Treat missing or failed sidecars as an optimization miss, never a release failure.
+  sidecar:
+    # Both tags are non-latest prereleases. Never delay the API fallback for
+    # patch generation or add an asset to the single-APK stable release.
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [metadata, delta]
     needs: [build, sign, release]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'KouzakiUmi/dsh-pocket'
     runs-on: ubuntu-24.04
@@ -322,52 +326,61 @@ jobs:
         with:
           name: signed-${{ github.run_id }}
           path: ${{ runner.temp }}/signed
-      - name: Verify and stage delta sidecar
+      - name: Publish verified update sidecar
         env:
+          KIND: ${{ matrix.kind }}
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
           NUMBER: ${{ needs.build.outputs.number }}
         run: |
           set -euo pipefail
           if [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" != "$GITHUB_SHA" ]]; then
-            echo "Skipping delta for a superseded commit."
+            echo "Skipping sidecar for a superseded commit."
             exit 0
           fi
           tag="v$VERSION+$NUMBER"
-          out="$RUNNER_TEMP/deltas"
+          sidecar_tag="$KIND-$tag"
+          out="$RUNNER_TEMP/$KIND"
+          options=()
+          if [[ "$KIND" == metadata ]]; then
+            options+=(--snapshot-only)
+          fi
           python3 tooling/pocket_delta_release.py --repo "$GITHUB_REPOSITORY" --tag "$tag" \
-            --apk "$RUNNER_TEMP/signed/dsh-pocket-$VERSION-arm64.apk" --out "$out"
+            --apk "$RUNNER_TEMP/signed/dsh-pocket-$VERSION-arm64.apk" --out "$out" "${options[@]}"
           if [[ ! -f "$out/pocket-release.json" ]]; then
             exit 0
           fi
-          assets=("$out/pocket-release.json")
-          if [[ -f "$out/pocket-delta.json" ]]; then
+          if [[ "$KIND" == metadata ]]; then
+            assets=("$out/pocket-release.json")
+          else
+            if [[ ! -f "$out/pocket-delta.json" ]]; then
+              exit 0
+            fi
             mapfile -t names < <(jq -er '.patches[].name' "$out/pocket-delta.json")
-            assets+=("$out/pocket-delta.json")
+            assets=("$out/pocket-delta.json")
             for name in "${names[@]}"; do
               assets+=("$out/$name")
             done
           fi
-          delta_tag="delta-$tag"
           # Draft releases may not have a Git ref yet, so resolve the exact
           # tag in the authenticated list and address the resulting numeric ID.
           find_sidecar() {
             gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | \
-              jq -cs --arg tag "$delta_tag" 'add | map(select(.tag_name == $tag)) |
+              jq -cs --arg tag "$sidecar_tag" 'add | map(select(.tag_name == $tag)) |
                 if length == 1 then .[0]
                 elif length == 0 then null
-                else error("Duplicate delta releases") end'
+                else error("Duplicate sidecar releases") end'
           }
           release_json=$(find_sidecar)
           if [[ "$release_json" == null ]]; then
-            gh release create "$delta_tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" --title "Pocket $VERSION+$NUMBER update metadata" \
+            gh release create "$sidecar_tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "Pocket $VERSION+$NUMBER update $KIND" \
               --notes "Optional in-app update assets. For manual installation, use the stable APK release." \
               --draft --prerelease --latest=false
             release_json=$(find_sidecar)
           fi
           release_id=$(jq -er '.id | select(type == "number" and . > 0)' <<< "$release_json")
-          [[ "$(jq -r '.tag_name' <<< "$release_json")" == "$delta_tag" ]]
+          [[ "$(jq -r '.tag_name' <<< "$release_json")" == "$sidecar_tag" ]]
           [[ "$(jq -r '.target_commitish' <<< "$release_json")" == "$GITHUB_SHA" ]]
           [[ "$(jq -r '.prerelease' <<< "$release_json")" == true ]]
           [[ "$(jq -r '.assets | length' <<< "$release_json")" -eq "${#assets[@]}" ]]
@@ -377,7 +390,7 @@ jobs:
               '.assets | any(.name == $name and .digest == $digest)' <<< "$release_json"
           done
           if [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')" != "$tag" ]]; then
-            echo "Skipping delta for an older stable release."
+            echo "Skipping sidecar for an older stable release."
             exit 0
           fi
           if [[ "$(jq -r '.draft' <<< "$release_json")" == true ]]; then

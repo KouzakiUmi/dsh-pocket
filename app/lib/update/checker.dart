@@ -150,7 +150,7 @@ class UpdateChecker {
       if (installed != null && !version.isNewerThan(installed)) return CheckFailure.badResponse;
       if (remaining() <= Duration.zero) return CheckFailure.network;
       final snapshot = await http.get(
-        pocketDeltaAsset(tag, pocketReleaseSnapshotName),
+        pocketReleaseSnapshot(tag),
         headers: const {...headers, 'accept': 'application/json'},
         timeout: remaining(),
       );
