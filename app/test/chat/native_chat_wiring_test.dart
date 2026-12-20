@@ -48,6 +48,9 @@ class _NativeChannel {
   Map<String, Object?>? get syncResult => _syncResult;
   var _lifetime = 0;
   var _generation = 0;
+  var _binding = 0;
+  String? _host;
+  String? _hostHeader;
   var _registrationCounter = 0;
   var _detached = false;
   final _registrations = <String, int>{};
@@ -70,6 +73,9 @@ class _NativeChannel {
       if (call.method == 'attach') {
         _lifetime++;
         _generation = 0;
+        _binding = 0;
+        _host = null;
+        _hostHeader = null;
         _detached = false;
         _registrations.clear();
         _attempts.clear();
@@ -82,7 +88,15 @@ class _NativeChannel {
       switch (call.method) {
         case 'open':
           final session = args['session'] as String;
-          _generation++;
+          final binding = args['binding'] as int;
+          final host = args['host'] as String?;
+          final hostHeader = args['hostHeader'] as String?;
+          if (binding != _binding || host != _host || hostHeader != _hostHeader) {
+            _binding = binding;
+            _host = host;
+            _hostHeader = hostHeader;
+            _generation++;
+          }
           final registration = ++_registrationCounter;
           _registrations[session] = registration;
           _attempts[session] = args['attempt'] as int;
@@ -128,7 +142,12 @@ class _NativeChannel {
           if (_registrations[session] != registration) {
             throw PlatformException(code: 'stale_registration', message: 'closed');
           }
-          return {'generation': _generation, 'registration': registration, 'session': session, ..._syncFixture(args)};
+          return {
+            'generation': _generation,
+            'registration': registration,
+            'session': session,
+            ..._syncFixture(args, session),
+          };
         case 'detach':
           _detached = true;
           _registrations.clear();
@@ -139,9 +158,9 @@ class _NativeChannel {
     });
   }
 
-  Map<String, Object?> _syncFixture(Map<String, Object?> args) {
+  Map<String, Object?> _syncFixture(Map<String, Object?> args, String session) {
     final since = args['sinceSeq'] as int;
-    if (args['baseline'] == true) return _baselineFixture ?? _baselineSync();
+    if (args['baseline'] == true) return _baselineFixture ?? _baselineSync(session: session);
     final fixture = _syncResult;
     if (fixture?['baseline'] == false) {
       final events = (fixture!['events'] as List)
@@ -163,6 +182,8 @@ class _NativeChannel {
 
   Future<void> publish({required int cursor, String session = 'S'}) =>
       _emit('published', {'session': session, 'cursor': cursor, 'registration': _registration(session)});
+
+  Future<void> authRequired() => _emit('authRequired', {});
 
   Future<void> stop({required String reason, String? code, String session = 'S'}) {
     final registration = _registration(session);
@@ -370,7 +391,7 @@ class _Harness {
       final bridge = openedBridge = NativeSessionBridge(channel: _nativeChannel);
       final answers = <Map<String, Object?>>[];
       final prompts = <Map<String, Object?>>[];
-      channel.syncResult = initialSync ?? _baselineSync();
+      channel.syncResult = initialSync;
       host.handlers['session/projections'] = (_) => {'ok': true, 'value': _snapshot()['projections']};
       host.handlers['session/page'] = (_) => {
         'ok': true,
@@ -444,9 +465,11 @@ class _Harness {
       final args = Map<String, Object?>.from(payload['args'] as Map);
       final rawRequest = args['request'];
       final request = rawRequest is Map ? Map<String, Object?>.from(rawRequest) : <String, Object?>{};
+      final address = request['address'];
+      final session = address is Map && address['sessionId'] is String ? address['sessionId'] as String : 'S';
       final follow = (socket: socket, id: id, activation: request['activate'] == true);
       (follow.activation ? activationFollows : primaryFollows).add(follow);
-      socket.item(id, _snapshot());
+      socket.item(id, _snapshot(session: session));
       return;
     }
     otherEndpoints.add(endpoint);
@@ -509,11 +532,11 @@ Map<String, Object?> _turnStart() => {
   },
 };
 
-Map<String, Object?> _snapshot({bool isResync = false}) => {
+Map<String, Object?> _snapshot({bool isResync = false, String session = 'S'}) => {
   'type': 'snapshot',
   'header': {
     'version': 4,
-    'id': 'S',
+    'id': session,
     'createdAt': 1792700000000,
     'cwd': '/probe',
     'isSeeded': false,
@@ -533,11 +556,12 @@ Map<String, Object?> _snapshot({bool isResync = false}) => {
 };
 
 Map<String, Object?> _baselineSync({
+  String session = 'S',
   List<Map<String, Object?>> draftItems = const [],
   int cursor = 0,
   List<Map<String, Object?>>? records,
 }) {
-  final snapshot = _snapshot(isResync: true);
+  final snapshot = _snapshot(session: session, isResync: true);
   snapshot['cursor'] = cursor;
   if (records != null) snapshot['records'] = records;
   return {
@@ -1269,6 +1293,77 @@ void main() {
         final followAt = timeline.indexOf('dart:session/follow');
         expect(closeAt, greaterThanOrEqualTo(0));
         expect(followAt, greaterThan(closeAt));
+        _expectNoDualTransport(h);
+      }, nativeEnabled: true);
+    });
+  });
+
+  group('multi-session auth fallback', () {
+    test('one connection-wide authRequired falls back every active session without opening the circuit', () async {
+      await scenario((h) async {
+        const sessions = ['S', 'A', 'B'];
+        for (final id in ['A', 'B']) {
+          h.container.listen(chatProvider(id), (_, _) {});
+        }
+        await waitSync(
+          () =>
+              sessions.every((id) => h.container.read(chatProvider(id)).usingNativeSession) &&
+              nativeChannel.openCalls.length == 3 &&
+              nativeChannel.syncCalls.length == 3,
+          'three active native sessions',
+        );
+        expect(nativeChannel.openCalls.map((call) => call.arguments['binding']).toSet(), hasLength(1));
+        expect(NativeSessionFallbackCircuit.open, isFalse);
+
+        await nativeChannel.authRequired();
+        await waitSync(
+          () =>
+              sessions.every((id) {
+                final state = h.container.read(chatProvider(id));
+                return !state.usingNativeSession && state.controlReady;
+              }) &&
+              h.primaryFollows.length == 3,
+          'three Dart fallbacks after one authRequired',
+        );
+        await h.settle();
+        expect(NativeSessionFallbackCircuit.open, isFalse);
+        expect(nativeChannel.hasActiveRegistration, isFalse);
+        expect(nativeChannel.closeCalls, hasLength(3));
+        expect(h.client.primarySnapshots, 3);
+        expect(h.primaryFollows, hasLength(3));
+        _expectNoDualTransport(h);
+      }, nativeEnabled: true);
+    });
+
+    test('three independent session failures still open the fallback circuit', () async {
+      await scenario((h) async {
+        const sessions = ['S', 'A', 'B'];
+        for (final id in ['A', 'B']) {
+          h.container.listen(chatProvider(id), (_, _) {});
+        }
+        await waitSync(
+          () => sessions.every((id) => h.container.read(chatProvider(id)).usingNativeSession),
+          'three active native sessions',
+        );
+        expect(NativeSessionFallbackCircuit.open, isFalse);
+
+        for (var i = 0; i < sessions.length; i++) {
+          final id = sessions[i];
+          await nativeChannel.stop(reason: 'REFUSED', session: id);
+          await waitSync(
+            () {
+              final state = h.container.read(chatProvider(id));
+              return !state.usingNativeSession && state.controlReady;
+            },
+            'Dart fallback for $id',
+          );
+          expect(NativeSessionFallbackCircuit.open, i == sessions.length - 1);
+        }
+        await h.settle();
+        expect(NativeSessionFallbackCircuit.open, isTrue);
+        expect(nativeChannel.hasActiveRegistration, isFalse);
+        expect(h.client.primarySnapshots, 3);
+        expect(h.primaryFollows, hasLength(3));
         _expectNoDualTransport(h);
       }, nativeEnabled: true);
     });
