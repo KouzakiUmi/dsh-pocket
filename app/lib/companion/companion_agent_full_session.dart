@@ -261,7 +261,7 @@ class _CompanionFullSession {
     while (current() && !_screenHistoryComplete && !wanted.every(_screenReceipts.contains)) {
       final before = _screenHistoryBefore;
       try {
-        final page = await client.history(id, throughSeq: snapshot.cursor, beforeSeq: before, maxMessages: 500);
+        final page = await controller.receiptHistory(snapshot, before: before);
         if (!current()) return null;
         _rememberScreenReceipts(page.events);
         if (!page.hasMore) {

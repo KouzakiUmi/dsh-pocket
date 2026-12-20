@@ -228,7 +228,12 @@ class NativeChatFollow {
   void _startEpoch(SessionFollowEpoch epoch) =>
       _eventsController.add((epoch: epoch, events: [SessionSyncEvent(epoch)], samples: const []));
 
-  Future<HistoryPage> history({required int before, required int through, bool lookupOnly = false}) async {
+  Future<HistoryPage> history({
+    required int before,
+    required int through,
+    bool lookupOnly = false,
+    bool receiptLookup = false,
+  }) async {
     final epoch = _epoch;
     final registration = _registration;
     bool current() =>
@@ -248,6 +253,7 @@ class NativeChatFollow {
       before: before,
       through: through,
       lookupOnly: lookupOnly,
+      receiptLookup: receiptLookup,
     );
     if (!current()) throw StateError('Native history request was retired');
     return page;

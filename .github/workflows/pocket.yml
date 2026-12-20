@@ -67,7 +67,7 @@ jobs:
           dart pub get --enforce-lockfile
           dart test test/agent_feeds_test.dart test/agent_transcript_test.dart test/agent_backend_ops_test.dart \
             test/session_watch_prepare_stream_test.dart test/watch_history_ownership_test.dart test/watch_generation_recovery_test.dart \
-            test/host_request_forwarder_test.dart test/transcript_incremental_test.dart test/messages_api_test.dart test/message_display_parts_test.dart
+            test/host_request_forwarder_test.dart test/transcript_incremental_test.dart test/prompt_echo_test.dart test/messages_api_test.dart test/message_display_parts_test.dart
       - name: Exercise chat, room and settings screens
         working-directory: app
         run: |
@@ -115,6 +115,8 @@ jobs:
             if [[ "$1" == native ]]; then mode+=(--dart-define=DSH_NATIVE_SESSION=true); fi
             shift
             flutter test --no-pub --concurrency=2 -r expanded "${mode[@]}" "${session_tests[@]}" "$@"
+            flutter test --no-pub -r expanded "${mode[@]}" test/companion/companion_agent_visit_test.dart \
+              --name 'full room keeps both|full room reconciles|screen replay reads older|a replacement follow rechecks|cancelling an older screen'
             flutter test --no-pub -r expanded "${mode[@]}" test/share/share_panel_test.dart \
               --name '\[(share-history-key|share-new-selection|link-undo)\]|whole export remains usable'
           }

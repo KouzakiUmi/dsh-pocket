@@ -1477,6 +1477,45 @@ void main() {
     expect((outside.events.last as AssistantMessageEvent).displayParts, isNull);
   });
 
+  test('receipt pages pin the snapshot cursor even with no records in the initial window', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    addTearDown(bridge.dispose);
+    await bridge.attach();
+    final opened = await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    Future<HistoryPage> receipts(int before, int through, {bool fork = false}) => bridge.history(
+      'a',
+      opened.registration,
+      before: before,
+      through: through,
+      receiptLookup: true,
+      lookupOnly: fork,
+    );
+    await expectLater(receipts(0, 3), throwsArgumentError);
+    await expectLater(receipts(5, 3), throwsArgumentError);
+    await expectLater(receipts(3, 3, fork: true), throwsArgumentError);
+    expect(channel.calls.where((call) => call.method == 'history'), isEmpty);
+    channel.historyResult = {
+      'generation': opened.generation,
+      'session': 'a',
+      'registration': opened.registration,
+      'beforeSeq': 4,
+      'hasMore': true,
+      'events': [_historyAssistantMessage(3, id: 'screen:one', text: 'heard')],
+    };
+    expect((await receipts(4, 3)).events.single.seq, 3);
+    final args = channel.calls.last.arguments as Map;
+    expect(args['receiptLookup'], isTrue);
+    expect(args.containsKey('lookupOnly'), isFalse);
+    expect(args['throughSeq'], 3);
+    channel.historyResult!['beforeSeq'] = 3;
+    await expectLater(receipts(3, 3), throwsFormatException);
+    channel.historyResult!['events'] = [];
+    await expectLater(receipts(3, 3), throwsFormatException);
+    channel.historyResult!['hasMore'] = false;
+    expect((await receipts(3, 3)).events, isEmpty);
+  });
+
   test('fork lookups require a single positive prompt boundary and reject missing events', () async {
     final channel = _BridgeChannel()..install();
     final bridge = NativeSessionBridge();

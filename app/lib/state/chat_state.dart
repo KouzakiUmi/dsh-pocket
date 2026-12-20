@@ -936,6 +936,25 @@ class ChatController extends Notifier<ChatState> {
     return _transcript.eventsFrom(snapshot.cursor + 1).takeWhile((event) => event.seq <= _transcript.cursor);
   }
 
+  /// Inspect older companion receipts without changing either reader's
+  /// loaded history. A replacement snapshot owns a new receipt scan.
+  Future<HistoryPage> receiptHistory(SessionSnapshotEvent snapshot, {required int before}) async {
+    final client = _client;
+    if (client == null || !identical(snapshot, followSnapshot)) {
+      throw StateError('Receipt snapshot is no longer current');
+    }
+    if (before <= 0 || before - 1 > snapshot.cursor) throw ArgumentError.value(before, 'before');
+    final operation = _ChatOperation(ref, client, _syncScope);
+    final source = _source;
+    final page = source is _NativeSource
+        ? await source.follow.history(before: before, through: snapshot.cursor, receiptLookup: true)
+        : await client.history(sessionId, throughSeq: snapshot.cursor, beforeSeq: before, maxMessages: 500);
+    if (!_currentOperation(operation) || !identical(snapshot, followSnapshot)) {
+      throw StateError('Receipt history request was retired');
+    }
+    return page;
+  }
+
   Iterable<SessionLogEvent> get events => _transcript.events;
 
   /// A delegated prompt with a matching id cannot own this device's stop

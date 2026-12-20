@@ -274,17 +274,21 @@ class NativeSessionBridge {
   /// One older page, scoped to the same holder as the live stream.
   /// For a fork lookup the bounds both identify the prompt. The native
   /// reader fetches its immediate prefix without extending scrollback.
+  /// Receipt lookups retain the original snapshot cursor across pages,
+  /// including a snapshot whose first record has not been loaded yet.
   Future<HistoryPage> history(
     String session,
     int registration, {
     required int before,
     required int through,
     bool lookupOnly = false,
+    bool receiptLookup = false,
   }) async {
-    if (lookupOnly && (before <= 0 || through != before)) {
+    if (lookupOnly && (receiptLookup || before <= 0 || through != before)) {
       throw ArgumentError('Invalid native prompt boundary');
     }
-    if (session.trim().isEmpty || registration < 1 || before < 0 || through < before) {
+    final validBounds = receiptLookup ? before > 0 && before - 1 <= through : before >= 0 && through >= before;
+    if (session.trim().isEmpty || registration < 1 || !validBounds) {
       throw ArgumentError('Invalid native history request');
     }
     final life = _lifetime;
@@ -295,6 +299,7 @@ class NativeSessionBridge {
       'beforeSeq': before,
       'throughSeq': through,
       if (lookupOnly) 'lookupOnly': true,
+      if (receiptLookup) 'receiptLookup': true,
     });
     if (life != _lifetime ||
         generation != _generation ||
