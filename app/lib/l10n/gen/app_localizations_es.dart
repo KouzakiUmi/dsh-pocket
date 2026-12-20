@@ -36520,10 +36520,16 @@ class L10nEs extends L10n {
   String get updateTileUnavailable => 'No se puede comprobar';
 
   @override
+  String get updateRateLimitedShort => 'Límite de GitHub';
+
+  @override
   String get updateUpToDate => 'Ya tienes la última versión';
 
   @override
   String get updateCheckUnavailable => 'No se pueden buscar actualizaciones ahora. Inténtalo más tarde.';
+
+  @override
+  String get updateRateLimited => 'Se alcanzó el límite de solicitudes de GitHub. Inténtalo más tarde.';
 
   @override
   String get updateDownloadInterrupted => 'Descarga interrumpida';

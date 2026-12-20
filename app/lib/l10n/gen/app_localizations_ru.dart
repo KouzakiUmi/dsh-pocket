@@ -37389,10 +37389,16 @@ class L10nRu extends L10n {
   String get updateTileUnavailable => 'Не удалось проверить';
 
   @override
+  String get updateRateLimitedShort => 'Лимит GitHub';
+
+  @override
   String get updateUpToDate => 'Установлена последняя версия';
 
   @override
   String get updateCheckUnavailable => 'Сейчас не удалось проверить обновления. Повторите позже.';
+
+  @override
+  String get updateRateLimited => 'Достигнут лимит запросов к GitHub. Повторите позже.';
 
   @override
   String get updateDownloadInterrupted => 'Загрузка прервана';

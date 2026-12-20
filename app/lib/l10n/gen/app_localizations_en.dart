@@ -35962,10 +35962,16 @@ class L10nEn extends L10n {
   String get updateTileUnavailable => 'Can’t check right now';
 
   @override
+  String get updateRateLimitedShort => 'GitHub rate-limited';
+
+  @override
   String get updateUpToDate => 'You’re up to date';
 
   @override
   String get updateCheckUnavailable => 'Can’t check for updates right now. Try again later.';
+
+  @override
+  String get updateRateLimited => 'GitHub request limit reached. Try again later.';
 
   @override
   String get updateDownloadInterrupted => 'Download interrupted';

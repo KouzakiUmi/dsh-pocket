@@ -34286,10 +34286,16 @@ class L10nZh extends L10n {
   String get updateTileUnavailable => '暂时检查不了';
 
   @override
+  String get updateRateLimitedShort => 'GitHub 已限流';
+
+  @override
   String get updateUpToDate => '已是最新版本';
 
   @override
   String get updateCheckUnavailable => '暂时检查不了更新，稍后再试';
+
+  @override
+  String get updateRateLimited => 'GitHub 请求次数已达上限，请稍后再试';
 
   @override
   String get updateDownloadInterrupted => '下载中断了';

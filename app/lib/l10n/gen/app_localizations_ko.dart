@@ -34455,10 +34455,16 @@ class L10nKo extends L10n {
   String get updateTileUnavailable => '지금 확인할 수 없음';
 
   @override
+  String get updateRateLimitedShort => 'GitHub 요청 제한';
+
+  @override
   String get updateUpToDate => '최신 버전이에요';
 
   @override
   String get updateCheckUnavailable => '지금은 업데이트를 확인할 수 없어요. 잠시 후 다시 시도해 주세요';
+
+  @override
+  String get updateRateLimited => 'GitHub 요청 한도에 도달했어요. 잠시 후 다시 시도해 주세요';
 
   @override
   String get updateDownloadInterrupted => '다운로드가 중단되었어요';

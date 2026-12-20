@@ -62687,6 +62687,12 @@ abstract class L10n {
   /// **'暂时检查不了'**
   String get updateTileUnavailable;
 
+  /// No description provided for @updateRateLimitedShort.
+  ///
+  /// In zh, this message translates to:
+  /// **'GitHub 已限流'**
+  String get updateRateLimitedShort;
+
   /// No description provided for @updateUpToDate.
   ///
   /// In zh, this message translates to:
@@ -62698,6 +62704,12 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'暂时检查不了更新，稍后再试'**
   String get updateCheckUnavailable;
+
+  /// No description provided for @updateRateLimited.
+  ///
+  /// In zh, this message translates to:
+  /// **'GitHub 请求次数已达上限，请稍后再试'**
+  String get updateRateLimited;
 
   /// No description provided for @updateDownloadInterrupted.
   ///

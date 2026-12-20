@@ -34398,10 +34398,16 @@ class L10nJa extends L10n {
   String get updateTileUnavailable => '現在確認できません';
 
   @override
+  String get updateRateLimitedShort => 'GitHub 制限中';
+
+  @override
   String get updateUpToDate => '最新バージョンです';
 
   @override
   String get updateCheckUnavailable => '現在アップデートを確認できません。しばらくしてから再試行してください';
+
+  @override
+  String get updateRateLimited => 'GitHub のリクエスト上限に達しました。しばらくしてから再試行してください';
 
   @override
   String get updateDownloadInterrupted => 'ダウンロードが中断されました';
