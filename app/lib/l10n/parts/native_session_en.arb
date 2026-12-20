@@ -1,6 +1,8 @@
 {
   "nativeSessionTitle": "Native local reads (experimental)",
   "nativeSessionHint": "Local main chats only. Sending and approvals keep the existing path. Force-close and relaunch the app to apply.",
+  "nativeRemoteSessionTitle": "Native remote reads (experimental)",
+  "nativeRemoteSessionHint": "SSH and paired computers with DSH only. Force-close and relaunch the app to apply. Relays continue using Dart.",
   "nativeSessionEnabled": "Native reads allowed for this launch",
   "nativeSessionDisabled": "Using Dart reads for this launch",
   "nativeSessionRestart": "Changes take effect on next cold start",

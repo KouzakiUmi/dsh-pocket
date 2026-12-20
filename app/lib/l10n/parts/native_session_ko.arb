@@ -1,6 +1,8 @@
 {
   "nativeSessionTitle": "로컬 네이티브 읽기(실험적)",
   "nativeSessionHint": "로컬 기본 채팅에만 적용됩니다. 전송과 승인은 기존 경로를 유지하며, 앱을 완전히 종료했다가 다시 시작하면 반영됩니다.",
+  "nativeRemoteSessionTitle": "원격 네이티브 읽기(실험적)",
+  "nativeRemoteSessionHint": "SSH 및 DSH가 있는 페어링된 컴퓨터에만 적용됩니다. 앱을 완전히 종료했다가 다시 시작하면 반영됩니다. 릴레이는 계속 Dart를 사용합니다.",
   "nativeSessionEnabled": "이번 실행에서 네이티브 읽기가 허용되었습니다",
   "nativeSessionDisabled": "이번 실행에서는 Dart 읽기를 사용합니다",
   "nativeSessionRestart": "변경 사항은 다음 콜드 스타트 시 적용됩니다",
