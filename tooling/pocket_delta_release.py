@@ -121,7 +121,7 @@ def gh(*args, timeout=60):
     return run.stdout
 
 
-def stage(repo, tag, signed_apk, output):
+def stage(repo, tag, signed_apk, output, snapshot_only=False):
     tag_key(tag)
     stable = json.loads(gh("api", f"repos/{repo}/releases/latest"))
     if stable.get("tag_name") != tag:
@@ -136,6 +136,8 @@ def stage(repo, tag, signed_apk, output):
         json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")) + "\n",
         encoding="utf-8",
     )
+    if snapshot_only:
+        return
     # A transient history lookup failure should only cost us the patches.
     # The verified target above is independent of the candidate bases.
     try:
@@ -176,8 +178,9 @@ def main():
     parser.add_argument("--tag", required=True)
     parser.add_argument("--apk", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--snapshot-only", action="store_true")
     args = parser.parse_args()
-    stage(args.repo, args.tag, args.apk, args.out)
+    stage(args.repo, args.tag, args.apk, args.out, snapshot_only=args.snapshot_only)
 
 
 if __name__ == "__main__":

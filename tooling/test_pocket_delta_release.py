@@ -181,6 +181,27 @@ class PocketDeltaReleaseTests(unittest.TestCase):
         self.assertEqual([tag for tag, _ in release.previous(candidates, TARGET_TAG)],
                          [BASE_TAG, older["tag_name"]])
 
+    def test_snapshot_only_writes_release_snapshot_without_history_or_downloads(self):
+        target = official(TARGET_TAG, self.target)
+        calls = []
+
+        def fake_gh(*args, timeout=60):
+            calls.append(args)
+            if args == ("api", f"repos/{REPO}/releases/latest"):
+                return json.dumps(target)
+            raise AssertionError(f"Unexpected gh call in snapshot-only mode: {args}")
+
+        argv = [
+            "pocket_delta_release.py", "--repo", REPO, "--tag", TARGET_TAG,
+            "--apk", str(self.target), "--out", str(self.output), "--snapshot-only",
+        ]
+        with patch.object(release, "gh", fake_gh), patch("sys.argv", argv):
+            release.main()
+        self.assertEqual(calls, [("api", f"repos/{REPO}/releases/latest")])
+        self.assertEqual([p.name for p in self.output.iterdir()], [release.RELEASE_SNAPSHOT])
+        self.assertEqual(json.loads((self.output / release.RELEASE_SNAPSHOT).read_text(encoding="utf-8"))["tag_name"],
+                         TARGET_TAG)
+
     def test_superseded_release_does_not_stage(self):
         current = official(BASE_TAG, self.base)
         with patch.object(release, "gh", self.fake_gh(current, [])):
