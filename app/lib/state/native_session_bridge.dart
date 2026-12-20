@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dsh_client/dsh_client.dart' show AssistantDisplay;
 import 'package:flutter/services.dart';
 
 /// Passive native session transport for eligible local or forwarded chats. Disabled by default.
@@ -539,6 +540,31 @@ List<NativeRateSample> _rateSamples(Object? raw) {
   return List.unmodifiable(samples);
 }
 
+// Optional, bounded and separate from raw events. Older plugins and omitted
+// rows fall back to the portable fold without affecting cursor progression.
+Map<int, AssistantDisplay> _assistantDisplay(Object? raw, int cursor) {
+  if (raw is! List || raw.length > 500) return const {};
+  final rows = <int, AssistantDisplay>{};
+  for (final row in raw) {
+    if (row case {
+      'seq': final int seq,
+      'time': final int time,
+      'screenLine': final bool screenLine,
+      'isFinalAnswer': final bool isFinalAnswer,
+    }) {
+      if (seq < 0 || seq > cursor || rows.containsKey(seq) || time < 0 || time > 8640000000000000) return const {};
+      rows[seq] = (
+        time: DateTime.fromMillisecondsSinceEpoch(time),
+        screenLine: screenLine,
+        isFinalAnswer: isFinalAnswer,
+      );
+    } else {
+      return const {};
+    }
+  }
+  return Map.unmodifiable(rows);
+}
+
 /// One atomic native sync response. [events] retain the original wire fields
 /// for `SessionLogEvent.fromJson`; [snapshot] is the original baseline frame
 /// without a live `activeAttempt`, because [draft] already owns that tail.
@@ -553,6 +579,7 @@ class NativeSessionSync {
     required this.snapshot,
     required this.draft,
     required this.pulse,
+    required this.assistantDisplay,
   });
 
   static NativeSessionSync _fromMap(Map<Object?, Object?> map, String session, int sinceSeq) {
@@ -601,6 +628,7 @@ class NativeSessionSync {
       snapshot: snapshot == null ? null : Map<String, Object?>.unmodifiable(snapshot),
       draft: draft,
       pulse: _rateSamples(map['pulse']),
+      assistantDisplay: _assistantDisplay(map['assistantDisplay'], cursor),
     );
   }
 
@@ -615,6 +643,7 @@ class NativeSessionSync {
   /// Live draft tail only; persistent rows continue to come from Dart.
   final NativeSessionDraft draft;
   final List<NativeRateSample> pulse;
+  final Map<int, AssistantDisplay> assistantDisplay;
 }
 
 /// Bounded native draft tail. [truncated] reports omitted draft rows, not

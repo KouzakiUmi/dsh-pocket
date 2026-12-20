@@ -1305,6 +1305,42 @@ void main() {
       }
     });
 
+    for (final baseline in [true, false]) {
+      test('native assistant display follows the same accepted batch (baseline=$baseline)', () async {
+        final sync = baseline
+            ? _baselineSync(
+                cursor: 2,
+                records: [
+                  _turnStart(),
+                  {'type': 'event', 'event': _assistantMessage()},
+                  {'type': 'event', 'event': _turnEnd()},
+                ],
+              )
+            : _incrementalSync(events: [_assistantMessage(), _turnEnd()], draftItems: []);
+        sync['assistantDisplay'] = [
+          {'seq': 1, 'time': 1792700000001, 'screenLine': false, 'isFinalAnswer': true},
+        ];
+        await scenario(
+          (h) async {
+            if (!baseline) {
+              nativeChannel.syncResult = sync;
+              await nativeChannel.publish(cursor: 2);
+            }
+            await waitSync(() => h.state.items.whereType<AssistantChatItem>().isNotEmpty, 'durable assistant');
+            final row = h.state.items.whereType<AssistantChatItem>().single;
+            expect((row.key, row.text, row.isFinalAnswer), ('m1.1', 'durable answer', true));
+            final event = h.chat.events.whereType<AssistantMessageEvent>().single;
+            expect(event.display?.isFinalAnswer, isTrue);
+            expect(event.data.containsKey('assistantDisplay'), isFalse);
+            expect(h.state.usingNativeSession, isTrue);
+            _expectNoDualTransport(h);
+          },
+          initialSync: baseline ? sync : null,
+          nativeEnabled: true,
+        );
+      });
+    }
+
     test('live samples in a newly synced baseline survive its rate reset', () async {
       await scenario(
         (h) async {

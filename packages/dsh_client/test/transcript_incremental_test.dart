@@ -301,6 +301,31 @@ void main() {
       expect(approvalIds.length, greaterThan(1));
     });
   }
+  test('prepared assistant display stays event-bound as history changes the owner of a row key', () {
+    AssistantMessageEvent message(int seq) =>
+        SessionLogEvent.fromJson({
+              ...assistant(seq, 1)['event']! as Map<String, Object?>,
+              'display': {'isFinalAnswer': true, 'screenLine': true, 'time': 1},
+            })
+            as AssistantMessageEvent;
+    final original = message(2);
+    expect(original.display, isNull, reason: 'host data cannot populate prepared display decisions');
+    final time = DateTime.fromMillisecondsSinceEpoch(900);
+    final projected = original.withDisplay((time: time, screenLine: false, isFinalAnswer: true));
+    final transcript = ChatTranscript()..apply(projected);
+    final initial = transcript.items.single as AssistantChatItem;
+    expect((initial.key, initial.time, initial.isFinalAnswer), ('m1.1', time, true));
+    expect(projected.time, original.time);
+    expect(projected.data, same(original.data));
+    transcript.prependHistory(HistoryPage([message(1)], false));
+    final rows = transcript.items.cast<AssistantChatItem>();
+    expect(rows.map((row) => row.key), ['m1.1', 'a2']);
+    expect(rows.map((row) => row.isFinalAnswer), [false, true]);
+    transcript.apply(message(2));
+    final replacement = transcript.items.last as AssistantChatItem;
+    expect((replacement.key, replacement.time, replacement.isFinalAnswer), ('a2', original.time, false));
+  });
+
   test('final-answer flags agree with full rebuilds after append, resync and history', () {
     final p = Diff();
     p.wire(assistant(1, 1, phase: 'commentary'));

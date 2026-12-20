@@ -709,8 +709,9 @@ class _DurableFold {
       case AssistantMessageEvent(:final message):
         final text = message.text;
         final reasoning = message.reasoning;
-        final screenLine = message.id.startsWith('screen:');
-        final saidAt = screenLine ? asEpochMs(event.data['saidAtUtc']) : null;
+        final display = event.display;
+        final screenLine = display?.screenLine ?? message.id.startsWith('screen:');
+        final saidAt = display?.time ?? (screenLine ? asEpochMs(event.data['saidAtUtc']) : null);
         if (text.trim().isNotEmpty || reasoning.trim().isNotEmpty || event.interrupted) {
           final rowKey = 'm${event.turn}.${event.step}';
           items.add(
@@ -722,7 +723,7 @@ class _DurableFold {
               text: text,
               reasoning: reasoning,
               interrupted: event.interrupted,
-              isFinalAnswer: message.isFinalAnswer,
+              isFinalAnswer: display?.isFinalAnswer ?? message.isFinalAnswer,
               screenLine: screenLine,
               usage: event.usage,
               model: message.source.model,

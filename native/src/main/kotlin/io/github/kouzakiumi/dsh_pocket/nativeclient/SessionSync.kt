@@ -91,6 +91,7 @@ internal class SessionSync {
                 "snapshot" to currentSnapshot(transcript, revision),
                 "draft" to draft,
             )
+            addAssistantDisplay(result, transcript, -1)
             if (pulseEntries.isNotEmpty()) result["pulse"] = pulseEntries
             return result
         }
@@ -106,8 +107,32 @@ internal class SessionSync {
             "snapshot" to null,
             "draft" to draft,
         )
+        if (selected.any { it["type"] == "assistant/message" }) {
+            addAssistantDisplay(result, transcript, sinceSeq)
+        }
         if (pulseEntries.isNotEmpty()) result["pulse"] = pulseEntries
         return result
+    }
+
+    /** Reuse the already folded display decisions. Do not copy text or
+     * reasoning again, or assume the reader has the same paged-in prefix. */
+    private fun addAssistantDisplay(result: MutableMap<String, Any?>, transcript: ChatTranscript, after: Int) {
+        val items = transcript.items
+        val end = (items as? LiveChatItems)?.durableLength ?: items.size
+        val rows = ArrayList<Map<String, Any>>()
+        for (i in maxOf(0, end - SessionRows.MAX_ROWS) until end) {
+            val item = items[i] as? AssistantChatItem ?: continue
+            val seq = item.seq ?: continue
+            if (seq <= after) continue
+            val time = item.time ?: continue
+            rows.add(Collections.unmodifiableMap(mapOf(
+                "seq" to seq,
+                "time" to time,
+                "screenLine" to item.screenLine,
+                "isFinalAnswer" to item.isFinalAnswer,
+            )))
+        }
+        if (rows.isNotEmpty()) result["assistantDisplay"] = Collections.unmodifiableList(rows)
     }
 
     private fun overflow() {

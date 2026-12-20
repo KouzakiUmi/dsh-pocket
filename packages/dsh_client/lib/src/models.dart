@@ -1570,6 +1570,11 @@ final class UserMessageEvent extends SessionLogEvent {
   String? get requestId => message.source.requestId;
 }
 
+/// Display decisions already made by a local transcript for this event.
+/// Never read these from an untrusted host frame. Row keys still depend on
+/// the reader's own history window and must be resolved when folding.
+typedef AssistantDisplay = ({DateTime time, bool screenLine, bool isFinalAnswer});
+
 /// The committed assistant message of one step (text, reasoning, tool calls).
 final class AssistantMessageEvent extends SessionLogEvent {
   const AssistantMessageEvent(
@@ -1581,11 +1586,26 @@ final class AssistantMessageEvent extends SessionLogEvent {
     required this.message,
     this.usage,
     this.interrupted = false,
+    this.display,
   }) : super(seq, time, 'assistant/message', data);
   final int turn;
   final int step;
   final Message message;
   final TokenUsage? usage;
+
+  final AssistantDisplay? display;
+
+  AssistantMessageEvent withDisplay(AssistantDisplay projection) => AssistantMessageEvent(
+    seq,
+    time,
+    data,
+    turn: turn,
+    step: step,
+    message: message,
+    usage: usage,
+    interrupted: interrupted,
+    display: projection,
+  );
 
   /// Cancelled mid-stream: [message] holds the delivered prefix.
   final bool interrupted;
