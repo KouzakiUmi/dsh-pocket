@@ -766,6 +766,7 @@ final class NativeSessionUserRow extends NativeSessionRow {
     this.requestId,
     Iterable<NativeImageAttachment> images = const [],
     Iterable<NativeFileAttachment> files = const [],
+    this.attachmentsTruncated = false,
     this.textTruncated = false,
   }) : images = List.unmodifiable(images),
        files = List.unmodifiable(files);
@@ -777,6 +778,9 @@ final class NativeSessionUserRow extends NativeSessionRow {
   final String? requestId;
   final List<NativeImageAttachment> images;
   final List<NativeFileAttachment> files;
+
+  /// Native omitted the entire attachment list to preserve the message body.
+  final bool attachmentsTruncated;
   final bool textTruncated;
 }
 
@@ -962,6 +966,7 @@ NativeSessionRow _rowFromMap(Object? value) {
       text: _field<String>(map, 'text'),
       sourceKind: _field<String>(map, 'sourceKind'),
       requestId: _optionalString(map, 'requestId'),
+      attachmentsTruncated: _optionalBool(map, 'attachmentsTruncated'),
       images: _attachments(
         map['images'],
         (image) => (

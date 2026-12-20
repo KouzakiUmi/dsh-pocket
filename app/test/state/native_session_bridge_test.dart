@@ -415,6 +415,16 @@ void main() {
       user.remove(field);
     }
 
+    expect(row.attachmentsTruncated, isFalse);
+    user
+      ..remove('images')
+      ..remove('files')
+      ..['attachmentsTruncated'] = true;
+    final omitted = (await bridge.rows('a')).items.single as NativeSessionUserRow;
+    expect(omitted.attachmentsTruncated, isTrue);
+    expect(omitted.images, isEmpty);
+    expect(omitted.files, isEmpty);
+    await reject('attachmentsTruncated', 1);
     await reject('images', 'not a list');
     await reject('files', false);
     for (final invalid in <Object?>[
