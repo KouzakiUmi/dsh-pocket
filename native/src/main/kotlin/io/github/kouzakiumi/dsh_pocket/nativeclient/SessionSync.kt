@@ -13,7 +13,7 @@ internal class SessionSync {
     private val entries = ArrayDeque<Entry>()
     private val pulse = SessionPulse()
     private var bytes = 0L
-    private var template: JSONObject? = null
+    private var template: SnapshotTemplate? = null
     val awaitingSnapshot: Boolean get() = template == null
     private var baselineReason: String? = null
 
@@ -33,23 +33,32 @@ internal class SessionSync {
         bytes += size
     }
 
-    fun snapshot(snapshot: SessionSnapshotEvent, frame: JSONObject) {
+    // Keep only static, codec-safe metadata. The transcript already owns
+    // records, including any repaired history, and SessionRows owns the draft.
+    private class SnapshotTemplate(frame: JSONObject) {
+        val stream = (frame.opt("assistantStream") as? JSONObject)?.let { source ->
+            buildMap<String, Any?> {
+                for (key in source.keys()) {
+                    if (key != "activeAttempt" && key != "revision") put(key, javaValue(source.opt(key)))
+                }
+            }
+        }
+        val fields = buildMap<String, Any?> {
+            for (key in frame.keys()) {
+                when (key) {
+                    "records", "cursor", "hasMore", "isResync", "type" -> continue
+                    "assistantStream" -> if (stream != null) continue
+                }
+                put(key, javaValue(frame.opt(key)))
+            }
+        }
+    }
+
+    fun snapshot(frame: JSONObject) {
         entries.clear()
         pulse.clear()
         bytes = 0
-        template = JSONObject(frame.toString()).apply {
-            put("type", "snapshot")
-            put("cursor", snapshot.cursor)
-            put("hasMore", snapshot.hasMore)
-            put("isResync", snapshot.isResync)
-            put("records", records(snapshot.events))
-            val stream = optJSONObject("assistantStream")
-            if (stream != null) {
-                if (snapshot.assistantRevision == null) stream.remove("revision")
-                else stream.put("revision", snapshot.assistantRevision)
-                put("assistantStream", stream)
-            }
-        }
+        template = SnapshotTemplate(frame)
         baselineReason = "snapshot"
     }
 
@@ -139,27 +148,21 @@ internal class SessionSync {
         entries.isNotEmpty() && entries.first().seq > sinceSeq + 1L
 
     private fun currentSnapshot(transcript: ChatTranscript, revision: Int?): Map<String, Any?> {
-        val snapshot = JSONObject(template.toString()).apply {
-            put("cursor", transcript.cursor)
-            put("hasMore", transcript.hasMoreHistory)
-            put("isResync", true)
-            put("records", records(transcript.events))
-            val stream = optJSONObject("assistantStream")
-            if (stream != null) {
-                // The draft tail is returned atomically by SessionRows, not by
-                // a potentially stale activeAttempt copied from the template.
-                stream.remove("activeAttempt")
-                if (revision == null) stream.remove("revision") else stream.put("revision", revision)
-                put("assistantStream", stream)
-            }
+        val metadata = checkNotNull(template)
+        val snapshot = LinkedHashMap(metadata.fields)
+        snapshot["type"] = "snapshot"
+        snapshot["cursor"] = transcript.cursor
+        snapshot["hasMore"] = transcript.hasMoreHistory
+        snapshot["isResync"] = true
+        snapshot["records"] = Collections.unmodifiableList(transcript.events.map { event ->
+            Collections.unmodifiableMap(mapOf("type" to "event", "event" to javaValue(wire(event))))
+        })
+        metadata.stream?.let { fields ->
+            val stream = LinkedHashMap(fields)
+            if (revision != null) stream["revision"] = revision
+            snapshot["assistantStream"] = Collections.unmodifiableMap(stream)
         }
-        return javaValue(snapshot) as Map<String, Any?>
-    }
-
-    private fun records(events: List<SessionLogEvent>): JSONArray = JSONArray().also { array ->
-        for (event in events) {
-            array.put(JSONObject().put("type", "event").put("event", wire(event)))
-        }
+        return Collections.unmodifiableMap(snapshot)
     }
 
     private fun wire(event: SessionLogEvent): JSONObject = event.wire ?: JSONObject()
@@ -167,8 +170,6 @@ internal class SessionSync {
         .put("time", event.time)
         .put("type", event.type)
         .put("data", event.rawData ?: event.data)
-
-    private fun JSONObject.optJSONObject(key: String): JSONObject? = opt(key) as? JSONObject
 
     companion object {
         const val MAX_EVENTS = 2048

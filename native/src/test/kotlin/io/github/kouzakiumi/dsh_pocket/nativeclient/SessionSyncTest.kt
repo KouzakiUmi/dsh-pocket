@@ -465,4 +465,72 @@ class SessionSyncTest {
         display.forEach { assertEquals(whitelist, it.keys) }
         assertFalse(display.toString().contains("secret-"))
     }
+
+    @Test
+    fun snapshotTemplateIsolatesNestedUnknownMetadataAndUpdatesRevisionAcrossBaselines() {
+        val frame = object : JSONObject(snapshot(event(0)).toString()) {
+            override fun toString(): String = error("Do not re-encode the entire snapshot")
+        }
+        val header = frame.getJSONObject("header")
+            .put("extra", JSONObject().put("flag", true).put("items", JSONArray().put("v1")))
+        frame.getJSONObject("projections").put("custom", JSONObject().put("tier", "beta"))
+        frame.put("meta", JSONObject().put("note", "keep"))
+        val stream = frame.getJSONObject("assistantStream")
+            .put("extra", JSONObject().put("mode", "fast"))
+            .put(
+                "activeAttempt",
+                JSONObject().put("attemptId", "draft").put("startedAfterSeq", 0)
+                    .put("turn", 1).put("step", 1).put("nextIndex", 0).put("stream", JSONArray()),
+            )
+
+        val follow = SessionFollow("s")
+        val epoch = follow.begin()
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(frame))
+
+        // Mutating the accepted frame must not leak into subsequent reads.
+        header.put("title", "mutated").getJSONObject("extra").put("flag", false).getJSONArray("items").put("mutated")
+        stream.put("revision", 99).getJSONObject("extra").put("mode", "mutated")
+        frame.getJSONObject("meta").put("note", "mutated")
+
+        val first = checkNotNull(follow.sync.read(-1, follow.transcript, follow.revision, follow.ready))
+        val firstSnap = first.snapshot()
+        val firstHeader = firstSnap["header"] as Map<*, *>
+        val firstStream = firstSnap["assistantStream"] as Map<*, *>
+        assertEquals("kept", firstHeader["title"])
+        assertEquals(mapOf("flag" to true, "items" to listOf("v1")), firstHeader["extra"])
+        assertEquals(mapOf("tier" to "beta"), (firstSnap["projections"] as Map<*, *>)["custom"])
+        assertEquals(mapOf("note" to "keep"), firstSnap["meta"])
+        assertEquals(7, firstStream["revision"])
+        assertEquals(mapOf("mode" to "fast"), firstStream["extra"])
+        assertFalse(firstStream.containsKey("activeAttempt"))
+
+        assertEquals(
+            SessionFollow.Result.APPLIED,
+            epoch.accept(
+                JSONObject().put("type", "assistant-stream").put(
+                    "frame",
+                    JSONObject().put("type", "chunk").put("attemptId", "draft").put("revision", 8).put("index", 0)
+                        .put("chunk", JSONObject().put("type", "text-delta").put("index", 0).put("text", "hi")),
+                ),
+            ),
+        )
+        val second = checkNotNull(
+            follow.sync.read(-1, follow.transcript, follow.revision, follow.ready, requestBaseline = true),
+        )
+        val secondSnap = second.snapshot()
+        assertEquals(firstSnap - "assistantStream", secondSnap - "assistantStream")
+        assertEquals(1, (secondSnap["records"] as List<*>).size)
+        assertEquals(1, (second.draft()["items"] as List<*>).size)
+        val secondStream = secondSnap["assistantStream"] as Map<*, *>
+        assertEquals(8, secondStream["revision"])
+        assertEquals(mapOf("mode" to "fast"), secondStream["extra"])
+        assertFalse(secondStream.containsKey("activeAttempt"))
+
+        // The earlier baseline response remains unchanged and immutable.
+        assertEquals(7, firstStream["revision"])
+        assertTrue((first.draft()["items"] as List<*>).isEmpty())
+        assertThrows(UnsupportedOperationException::class.java) {
+            (firstStream as MutableMap<String, Any?>).clear()
+        }
+    }
 }

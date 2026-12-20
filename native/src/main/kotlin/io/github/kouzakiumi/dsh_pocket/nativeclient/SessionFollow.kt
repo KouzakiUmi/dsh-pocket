@@ -38,6 +38,7 @@ class SessionFollow(private val sessionId: String) {
             sync.retire()
             if (current === this) current = null
             pending = null
+            snapshotFrame = null
             history = null
             pages.clear()
         }
@@ -135,7 +136,7 @@ class SessionFollow(private val sessionId: String) {
             revision = snapshot.assistantRevision
             ready = true
             opened = true
-            sync.snapshot(snapshot, frame ?: snapshotFrame ?: JSONObject())
+            sync.snapshot(frame ?: snapshotFrame ?: JSONObject())
             pending = null
             history = null
             snapshotFrame = null
