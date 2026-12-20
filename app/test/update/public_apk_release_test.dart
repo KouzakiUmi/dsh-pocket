@@ -346,6 +346,76 @@ void main() {
     }
   });
 
+  test('rate-limited snapshot offer persists across restart, survives missing snapshot, and clears on 200', () async {
+    SharedPreferences.setMockInitialValues({});
+    final dir = Directory.systemTemp.createTempSync('snapshot-persist');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final wire = FakeHttp({
+      _api: (_, _) => limited(),
+      latest: (_, _) => redirect(tagPage),
+      snapshot: (_, _) => textResponse(jsonEncode({..._release(), 'body': 'Fallback notes'})),
+      _manifest: (_, _) => textResponse('', status: 404),
+    });
+    final installer = FakeInstaller(
+      app: const InstalledApp(versionName: '1.9.2', versionCode: 12141233, abi: 'arm64'),
+    );
+
+    Future<ProviderContainer> open() async {
+      final c = ProviderContainer(
+        overrides: [
+          updateHttpProvider.overrideWithValue(wire),
+          updateInstallerProvider.overrideWithValue(installer),
+          updateFlavorNameProvider.overrideWithValue('arm64'),
+          updateDirectoryProvider.overrideWithValue(() async => dir),
+        ],
+      );
+      await c.read(appUpdateProvider.notifier).ready;
+      return c;
+    }
+
+    var c = await open();
+    expect(await c.read(appUpdateProvider.notifier).check(), UpdateCheckPhase.available);
+    expect(c.read(appUpdateProvider).checkFailure, isNull);
+    expect(c.read(appUpdateProvider).asset?.size, _bytes.length);
+    expect(c.read(appUpdateProvider).asset?.sha256, _digest);
+    expect(c.read(appUpdateProvider).asset?.url.toString(), _url);
+    expect(c.read(appUpdateProvider).latest?.notes, 'Fallback notes');
+    expect(wire.urls, [_api, latest, snapshot, _manifest]);
+    expect(wire.requests.every((r) => !r.$2.containsKey('authorization')), isTrue);
+    c.dispose();
+
+    wire.requests.clear();
+    c = await open();
+    addTearDown(c.dispose);
+    expect(wire.requests, isEmpty);
+    expect(c.read(appUpdateProvider).check, UpdateCheckPhase.available);
+    expect(c.read(appUpdateProvider).checkFailure, isNull);
+    expect(c.read(appUpdateProvider).asset?.url.toString(), _url);
+    expect(c.read(appUpdateProvider).asset?.sha256, _digest);
+    expect(c.read(appUpdateProvider).asset?.size, _bytes.length);
+    expect(c.read(appUpdateProvider).latest?.notes, 'Fallback notes');
+
+    wire.routes[snapshot] = (_, _) => textResponse('missing', status: 404);
+    final controller = c.read(appUpdateProvider.notifier);
+    expect(await controller.check(), UpdateCheckPhase.available);
+    expect(c.read(appUpdateProvider).checkFailure, CheckFailure.rateLimited);
+    expect(c.read(appUpdateProvider).asset?.url.toString(), _url);
+    expect(c.read(appUpdateProvider).asset?.sha256, _digest);
+    expect(c.read(appUpdateProvider).asset?.size, _bytes.length);
+    expect(c.read(appUpdateProvider).latest?.notes, 'Fallback notes');
+    expect(wire.urls, [_api, latest, snapshot]);
+
+    wire.requests.clear();
+    wire.routes[_api] = (_, _) => textResponse(jsonEncode({..._release(), 'body': 'Recovered notes'}));
+    expect(await controller.check(), UpdateCheckPhase.available);
+    expect(c.read(appUpdateProvider).checkFailure, isNull);
+    expect(c.read(appUpdateProvider).asset?.url.toString(), _url);
+    expect(c.read(appUpdateProvider).asset?.sha256, _digest);
+    expect(c.read(appUpdateProvider).latest?.notes, 'Recovered notes');
+    expect(wire.urls, [_api, _manifest]);
+    expect(wire.requests.every((r) => !r.$2.containsKey('authorization')), isTrue);
+  });
+
   test('public Root checks only the APK repository without opening private secure storage', () {
     final c = ProviderContainer(
       overrides: [privateUpdateStorageProvider.overrideWith((_) => throw StateError('must not read credentials'))],
