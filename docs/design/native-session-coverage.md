@@ -32,6 +32,12 @@
 - 在同一转发端口更换目标时，WebSocket 握手、重连和 `api/session/page` 都应携带与当前登录匹配的 `Host` 和 Cookie。省略覆盖时恢复 URL 默认值。错误的目标地址不能影响原有会话。参考[主机切换](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwnerTest.kt)和[补页测试](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransportHistoryTest.kt)。
 - 2.3.9 开发分支用不同的本机端口隔离新的转发目标。配对网关须先确认远端 DSH 端口和令牌，SSH 须等新登录成功才能提交端点。真实主机还要复核网络中断、锁屏、换端点和登录失败的恢复。
 
+### 隔离宿主验证（2026-12-21）
+
+使用临时 HOME、DSH_HOME 和合成会话，在 DSH 0.3.0-rc.4 上分别直连和通过本地 TCP 转发器连接，转发请求携带远端 Host 和对应 Cookie。原生按正常、静默、恢复正常的顺序重新订阅。显式发送 `assistantStream: false` 会被拒绝，错误码为 `gateway/input-invalid`。宿主契约为 `assistantStream?: true`，改为静默时省略字段后，两条路径都取得了三次有效快照，每次关闭后订阅数归零。[编码测试](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionWireTest.kt)与[订阅切换测试](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwnerTest.kt)检查该字段的存在性。
+
+另在 JVM 上模拟 2,048 条历史消息和 20,000 个逐字分片。草稿提交后重连，正文一致，仍是同一个行键，最终持久行共 2,049 条。这两组结果不覆盖实际 SSH、配对网关、Android 锁屏或真机性能。
+
 ### 远程读取的自动检查与待验项
 
 | 项目 | 当前约束与下一步验证 |

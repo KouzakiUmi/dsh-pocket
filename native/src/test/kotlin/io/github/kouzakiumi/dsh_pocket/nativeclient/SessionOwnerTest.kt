@@ -904,7 +904,7 @@ class SessionOwnerTest {
                 owner.open(life, 1, server.host, null, null, "a", quiet = true)
                 val quiet = peer.followFrame("a")
                 assertFalse(quiet.getJSONObject("payload").getJSONObject("args")
-                    .getJSONObject("request").getBoolean("assistantStream"))
+                    .getJSONObject("request").has("assistantStream"))
                 assertEquals(true, owner.quiet("a"))
                 assertEquals(false, owner.quiet("b"))
             }

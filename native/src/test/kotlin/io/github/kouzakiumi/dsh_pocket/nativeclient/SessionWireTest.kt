@@ -46,12 +46,12 @@ class SessionWireTest {
     }
 
     @Test
-    fun followCanDisableAssistantStream() {
+    fun quietFollowOmitsTheTrueOnlyAssistantStreamOption() {
         val frame = SessionWire.follow("sub-1", sessionAddress(), assistantStream = false)
         val request = frame.getJSONObject("payload")
             .getJSONObject("args")
             .getJSONObject("request")
-        assertFalse(request.getBoolean("assistantStream"))
+        assertFalse(request.has("assistantStream"))
     }
 
     @Test

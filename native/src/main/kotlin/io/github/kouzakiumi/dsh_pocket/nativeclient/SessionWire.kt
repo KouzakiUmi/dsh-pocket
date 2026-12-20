@@ -29,7 +29,8 @@ object SessionWire {
                     "request",
                     JSONObject()
                         .put("address", JSONObject(address.toString()))
-                        .put("assistantStream", assistantStream)
+                        // This is a true-only Host option. Explicit false is rejected.
+                        .apply { if (assistantStream) put("assistantStream", true) }
                         .put("maxMessages", DEFAULT_MAX_MESSAGES)
                         .put(
                             "turnWindow",
