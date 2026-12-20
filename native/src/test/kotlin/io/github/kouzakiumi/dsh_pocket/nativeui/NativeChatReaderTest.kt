@@ -473,4 +473,144 @@ class NativeChatReaderTest {
         state.applyRender(listOf(head, cleared), "live", 0, 0, changedFrom = 1)
         assertTrue(state.shown.isEmpty())
     }
+
+    @Test fun parsesOptionalPositiveIntAnchorIdAndRejectsInvalidValues() {
+        assertNull(NativeChatRow(true, "You", "Hello").anchorId)
+        assertNull(checkNotNull(NativeChatRow.parse(user)).anchorId)
+        assertNull(checkNotNull(parse(listOf(user))).rows.single().anchorId)
+
+        for (id in listOf(1, 42, Int.MAX_VALUE)) {
+            assertEquals(id, checkNotNull(NativeChatRow.parse(user + ("anchorId" to id))).anchorId)
+        }
+        assertEquals(42, checkNotNull(parse(listOf(reply + ("anchorId" to 42)))).rows.single().anchorId)
+
+        val withNull: Map<String, Any?> = linkedMapOf(
+            "mine" to true,
+            "author" to "You",
+            "text" to "给 Codex 的问题",
+            "anchorId" to null,
+        )
+        assertNull(NativeChatRow.parse(withNull))
+
+        val invalidValues: List<Any> = listOf(
+            0,
+            -1,
+            Int.MIN_VALUE,
+            1L,
+            Int.MAX_VALUE.toLong() + 1L,
+            1.0,
+            1.5,
+            1f,
+            "1",
+            true,
+            emptyList<Int>(),
+        )
+        for (invalid in invalidValues) {
+            assertNull("Expected anchorId=$invalid to be rejected", NativeChatRow.parse(user + ("anchorId" to invalid)))
+            assertNull("Expected payload with anchorId=$invalid to be rejected", parse(listOf(user + ("anchorId" to invalid))))
+        }
+
+        val labels = listOf(
+            "title", "subtitle", "start", "end", "copy", "copied", "close", "search", "empty", "clear", "failed",
+        ).associateWith { it }
+        val colors = listOf("surface", "text", "muted", "mine", "mineText", "other").associateWith { 0xff123456L }
+        assertNull(NativeChatPayload.parse(mapOf("rows" to listOf(withNull), "labels" to labels, "colors" to colors)))
+    }
+
+    @Test fun searchLocatesAnchoredRowAfterSameTextPrependAndBodyRewrite() {
+        val hidden = NativeChatRow(false, "Codex", "unrelated", anchorId = 1)
+        val target = NativeChatRow(false, "Codex", "same hit", anchorId = 10)
+        val other = NativeChatRow(false, "Codex", "same hit", anchorId = 20)
+        val state = NativeChatReaderState(listOf(hidden, target, other), "live")
+        state.applySearch("hit", firstVisible = 0, firstTop = 0)
+        assertEquals(listOf(target, other), state.shown)
+
+        // Prepending a non-matching row and a same-text matching row with rebuilt
+        // objects must follow anchorId instead of sticking to slot 0 or old text.
+        val prependedMiss = NativeChatRow(true, "You", "noise", anchorId = 4)
+        val prependedSame = NativeChatRow(false, "Codex", "same hit", anchorId = 5)
+        val targetCopy = target.copy()
+        val otherCopy = other.copy()
+        val prependedPlan = state.applyRender(
+            listOf(prependedMiss, prependedSame, targetCopy, otherCopy),
+            "prepended",
+            firstVisible = 0,
+            firstTop = -24,
+            changedFrom = 0,
+        )
+        assertEquals(listOf(prependedSame, targetCopy, otherCopy), state.shown)
+        assertEquals(ReaderScrollAction.KEEP_ANCHOR, prependedPlan.action)
+        assertEquals(1, prependedPlan.anchorPosition)
+        assertEquals(-24, prependedPlan.anchorOffsetTop)
+        assertEquals(10, state.shown[prependedPlan.anchorPosition].anchorId)
+        assertSame(targetCopy, state.shown[prependedPlan.anchorPosition])
+
+        // Rewriting the body without a shared prefix while a same-text row takes
+        // the old slot must still anchor on the matching anchorId.
+        val anotherSame = NativeChatRow(false, "Codex", "same hit", anchorId = 6)
+        val rewrittenTarget = NativeChatRow(false, "Codex", "rewritten hit body", anchorId = 10)
+        val rewrittenPlan = state.applyRender(
+            listOf(prependedMiss, prependedSame, anotherSame, rewrittenTarget, otherCopy),
+            "rewritten",
+            firstVisible = 1,
+            firstTop = -36,
+            changedFrom = 0,
+        )
+        assertEquals(listOf(prependedSame, anotherSame, rewrittenTarget, otherCopy), state.shown)
+        assertEquals(ReaderScrollAction.KEEP_ANCHOR, rewrittenPlan.action)
+        assertEquals(2, rewrittenPlan.anchorPosition)
+        assertEquals(-36, rewrittenPlan.anchorOffsetTop)
+        assertEquals(10, state.shown[rewrittenPlan.anchorPosition].anchorId)
+        assertSame(rewrittenTarget, state.shown[rewrittenPlan.anchorPosition])
+
+        // Truncating the body and removing an earlier hit must shift cleanly to the new slot.
+        val truncatedTarget = rewrittenTarget.copy(text = "hit")
+        val truncatedPlan = state.applyRender(
+            listOf(prependedMiss, prependedSame, truncatedTarget, otherCopy),
+            "truncated",
+            firstVisible = 2,
+            firstTop = -12,
+            changedFrom = 0,
+        )
+        assertEquals(listOf(prependedSame, truncatedTarget, otherCopy), state.shown)
+        assertEquals(ReaderScrollAction.KEEP_ANCHOR, truncatedPlan.action)
+        assertEquals(1, truncatedPlan.anchorPosition)
+        assertEquals(-12, truncatedPlan.anchorOffsetTop)
+        assertEquals(10, state.shown[truncatedPlan.anchorPosition].anchorId)
+        assertSame(truncatedTarget, state.shown[truncatedPlan.anchorPosition])
+    }
+
+    @Test fun findAnchorIndexReturnsMinusOneWhenAnchoredTargetDisappears() {
+        val target = NativeChatRow(false, "Codex", "same hit", anchorId = 10)
+        val neighbor = NativeChatRow(true, "You", "other hit", anchorId = 20)
+        val oldShown = listOf(target, neighbor)
+
+        // Same text with a different anchorId must not be mistaken for the vanished target.
+        val differentIdSameText = listOf(NativeChatRow(false, "Codex", "same hit", anchorId = 99), neighbor)
+        assertEquals(-1, NativeChatReaderState.findAnchorIndex(oldShown, 0, differentIdSameText))
+
+        // Prefix match with a different anchorId must not match either.
+        val differentIdPrefix = listOf(NativeChatRow(false, "Codex", "same hit extended", anchorId = 99), neighbor)
+        assertEquals(-1, NativeChatReaderState.findAnchorIndex(oldShown, 0, differentIdPrefix))
+
+        // An unanchored row with equal text must not match an anchored target.
+        val unanchoredSameText = listOf(NativeChatRow(false, "Codex", "same hit"), neighbor)
+        assertEquals(-1, NativeChatReaderState.findAnchorIndex(oldShown, 0, unanchoredSameText))
+
+        // Empty list and out-of-range anchor index return -1.
+        assertEquals(-1, NativeChatReaderState.findAnchorIndex(oldShown, 0, emptyList()))
+        assertEquals(-1, NativeChatReaderState.findAnchorIndex(oldShown, 5, differentIdSameText))
+
+        // Same anchorId matches even when role, author, text, and position all changed.
+        val relocated = listOf(
+            NativeChatRow(false, "Codex", "same hit", anchorId = 99),
+            NativeChatRow(true, "You", "completely different", anchorId = 10),
+        )
+        assertEquals(1, NativeChatReaderState.findAnchorIndex(oldShown, 0, relocated))
+
+        // Unanchored legacy anchors keep exact-text matching.
+        val legacyOld = listOf(NativeChatRow(false, "Codex", "same hit"))
+        val legacyNew = listOf(NativeChatRow(false, "Codex", "same hit"))
+        assertEquals(0, NativeChatReaderState.findAnchorIndex(legacyOld, 0, legacyNew))
+    }
 }
