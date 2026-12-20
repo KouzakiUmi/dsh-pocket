@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/update_state.dart';
+import '../../update/checker.dart' show CheckFailure;
 import '../../update/update_config.dart';
 import '../common/app_dialog.dart';
 import '../fx/metal/metal_badge.dart';
@@ -103,7 +104,10 @@ class AppUpdateTiles extends ConsumerWidget {
     }
     return switch (update.check) {
       UpdateCheckPhase.upToDate => Text(l10n.updateTileUpToDate),
-      UpdateCheckPhase.unavailable => Text(l10n.updateTileUnavailable, style: TextStyle(color: colors.textTertiary)),
+      UpdateCheckPhase.unavailable => Text(
+        update.checkFailure == CheckFailure.rateLimited ? l10n.updateRateLimitedShort : l10n.updateTileUnavailable,
+        style: TextStyle(color: colors.textTertiary),
+      ),
       _ => null,
     };
   }

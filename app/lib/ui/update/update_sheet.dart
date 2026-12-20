@@ -51,9 +51,12 @@ Future<void> checkForUpdates(BuildContext context, WidgetRef ref) async {
     case UpdateCheckPhase.unavailable:
       final failure = ref.read(appUpdateProvider).checkFailure;
       final denied = privateUpdates && (failure == CheckFailure.accessDenied || failure == CheckFailure.noRelease);
-      messenger?.showSnackBar(
-        SnackBar(content: Text(denied ? context.l10n.privateUpdateDenied : context.l10n.updateCheckUnavailable)),
-      );
+      final message = denied
+          ? context.l10n.privateUpdateDenied
+          : failure == CheckFailure.rateLimited
+          ? context.l10n.updateRateLimited
+          : context.l10n.updateCheckUnavailable;
+      messenger?.showSnackBar(SnackBar(content: Text(message)));
     case UpdateCheckPhase.idle || UpdateCheckPhase.checking:
   }
 }
@@ -243,7 +246,11 @@ class _UpdateSheetState extends ConsumerState<UpdateSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SheetTitleBar(update.checkFailure == null ? l10n.updateNewVersionFound : l10n.updateTileUnavailable),
+          SheetTitleBar(switch (update.checkFailure) {
+            null => l10n.updateNewVersionFound,
+            CheckFailure.rateLimited => l10n.updateRateLimitedShort,
+            _ => l10n.updateTileUnavailable,
+          }),
           Flexible(
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 8),
