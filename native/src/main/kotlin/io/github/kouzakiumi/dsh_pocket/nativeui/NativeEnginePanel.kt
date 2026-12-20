@@ -1,17 +1,14 @@
 package io.github.kouzakiumi.dsh_pocket.nativeui
 
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
-import android.view.accessibility.AccessibilityNodeInfo
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import android.widget.ProgressBar
-import android.widget.Switch
 import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.max
@@ -118,25 +115,10 @@ class NativeEnginePanel(
                 val lp = (control.layoutParams as? LayoutParams)
                     ?: LayoutParams(WRAP_CONTENT, WRAP_CONTENT)
                 lp.marginStart = dp(12)
-                cardTrailingAdjust(control)
                 addView(control, lp)
             }
 
-            if (trailing is Switch) {
-                // A single focus target with the same gated action as a tap on
-                // the row. Never let a child switch mutate its own state.
-                trailing.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-                isFocusable = true
-                contentDescription = listOf(title, subtitle).filter { it.isNotBlank() }.joinToString(", ")
-                accessibilityDelegate = object : View.AccessibilityDelegate() {
-                    override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                        super.onInitializeAccessibilityNodeInfo(host, info)
-                        info.className = Switch::class.java.name
-                        info.isCheckable = true
-                        info.isChecked = trailing.isChecked
-                    }
-                }
-            }
+            if (trailing is SettingsIndicator) trailing.describeRow(this, title, subtitle)
             isEnabled = enabled
             if (onTap != null && enabled) {
                 isClickable = true
@@ -148,12 +130,6 @@ class NativeEnginePanel(
         card.addView(line, MATCH_PARENT, WRAP_CONTENT)
     }
 
-    private fun cardTrailingAdjust(control: View) {
-        if (control is Switch) {
-            control.minWidth = 0
-        }
-    }
-
     private fun addToggle(
         card: LinearLayout,
         id: String,
@@ -162,17 +138,11 @@ class NativeEnginePanel(
     ) {
         val title = text("${id}Title")
         val hint = text("${id}Hint")
-        val control = Switch(context).apply {
-            isChecked = checked
-            contentDescription = title
-            if (checked) {
-                thumbTintList = ColorStateList.valueOf(color("accent"))
-                trackTintList = ColorStateList.valueOf(color("selection"))
-            } else {
-                thumbTintList = ColorStateList.valueOf(color("muted"))
-                trackTintList = ColorStateList.valueOf(color("track"))
-            }
-        }
+        val control = SettingsIndicator(
+            context, checked,
+            color(if (checked) "accent" else "muted"),
+            color(if (checked) "selection" else "track"),
+        )
         addRow(
             card = card,
             id = id,

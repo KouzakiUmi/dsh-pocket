@@ -1,0 +1,86 @@
+package io.github.kouzakiumi.dsh_pocket.nativeui
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.test.InstrumentationTestCase
+import android.view.ContextThemeWrapper
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.Switch
+
+@Suppress("DEPRECATION")
+class SettingsIndicatorTest : InstrumentationTestCase() {
+    private val colors = mapOf(
+        "fg" to Color.WHITE, "card" to Color.BLACK, "accent" to Color.CYAN,
+        "muted" to Color.LTGRAY, "selection" to Color.BLUE, "track" to Color.DKGRAY,
+    )
+
+    private fun View.row(id: String) = findViewWithTag<LinearLayout>(id)!!
+
+    private fun View.layoutPanel() {
+        val density = resources.displayMetrics.density
+        measure(
+            View.MeasureSpec.makeMeasureSpec((320 * density).toInt(), View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec((640 * density).toInt(), View.MeasureSpec.AT_MOST),
+        )
+        layout(0, 0, measuredWidth, measuredHeight)
+    }
+
+    // Sample actual pixels under the app's pre-Material host themes.
+    private fun LinearLayout.indicator(checked: Boolean, radio: Boolean = false): Bitmap {
+        val node = createAccessibilityNodeInfo()
+        assertEquals(if (radio) RadioButton::class.java.name else Switch::class.java.name, node.className)
+        assertTrue(node.isCheckable)
+        assertEquals(checked, node.isChecked)
+        val view = getChildAt(childCount - 1)
+        assertFalse(view.isClickable)
+        assertFalse(view.isFocusable)
+        val density = resources.displayMetrics.density
+        assertTrue(view.height >= 23 * density)
+        assertTrue(view.width >= (if (radio) 23 else 43) * density)
+        return Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
+    }
+
+    fun testPerformanceModeAndEffectIndicators() = runTestOnUiThread {
+        val calls = mutableListOf<Pair<String, Any?>>()
+        val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Black_NoTitleBar)
+        val panel = PerformancePanel(context) { key, value -> calls.add(key to value) }
+        panel.layoutDirection = View.LAYOUT_DIRECTION_LTR
+        panel.render(colors + mapOf("mode" to "full", "animations" to true, "blur" to false, "motionAllowed" to true))
+        panel.layoutPanel()
+        val selected = panel.row("full").indicator(true, radio = true)
+        assertEquals(Color.CYAN, selected.getPixel(selected.width / 2, selected.height / 2))
+        val other = panel.row("auto").indicator(false, radio = true)
+        assertEquals(Color.TRANSPARENT, other.getPixel(other.width / 2, other.height / 2))
+        val off = panel.row("blur").indicator(false)
+        assertEquals(Color.LTGRAY, off.getPixel(off.width / 4, off.height / 2))
+        assertEquals(Color.DKGRAY, off.getPixel(3 * off.width / 4, off.height / 2))
+        val on = panel.row("animations").indicator(true)
+        assertEquals(Color.BLUE, on.getPixel(on.width / 4, on.height / 2))
+        assertEquals(Color.CYAN, on.getPixel(3 * on.width / 4, on.height / 2))
+        panel.row("blur").performClick()
+        panel.row("details").performClick()
+        assertFalse(panel.row("progressiveBlur").performClick())
+        assertEquals(listOf("blur" to true), calls)
+    }
+
+    fun testDeveloperSwitchMirrorsInRtlAndRespectsAvailability() = runTestOnUiThread {
+        val calls = mutableListOf<Pair<String, Any?>>()
+        val panel = NativeEnginePanel(
+            ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Light_NoTitleBar),
+            { key, value -> calls.add(key to value) },
+        )
+        panel.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        panel.render(colors + mapOf("rootValue" to true, "rootEnabled" to false, "directEnabled" to true))
+        panel.layoutPanel()
+        val on = panel.row("root").indicator(true)
+        assertEquals(Color.CYAN, on.getPixel(on.width / 4, on.height / 2))
+        assertEquals(Color.BLUE, on.getPixel(3 * on.width / 4, on.height / 2))
+        assertFalse(panel.row("root").performClick())
+        panel.row("direct").performClick()
+        assertEquals(listOf("direct" to true), calls)
+        panel.dispose()
+    }
+}

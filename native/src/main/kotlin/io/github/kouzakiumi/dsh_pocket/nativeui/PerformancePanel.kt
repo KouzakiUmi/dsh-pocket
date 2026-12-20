@@ -1,7 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.nativeui
 
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
@@ -9,9 +8,7 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
-import android.widget.RadioButton
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import kotlin.math.roundToInt
 
@@ -71,6 +68,9 @@ class PerformancePanel(context: Context, private val change: (String, Any?) -> U
                 it.isEnabled = enabled
                 it.isClickable = false
                 it.isFocusable = false
+                if (it is SettingsIndicator) {
+                    it.describeRow(this, text(id + "Title"), text(id + "Hint"))
+                }
                 addView(it)
             }
             isEnabled = enabled
@@ -80,18 +80,13 @@ class PerformancePanel(context: Context, private val change: (String, Any?) -> U
     }
 
     private fun toggle(group: LinearLayout, id: String, enabled: Boolean = true) {
-        val control = Switch(context).apply {
-            isChecked = flag(id)
-            contentDescription = text(id + "Title")
-            if (isChecked) {
-                thumbTintList = ColorStateList.valueOf(color("accent"))
-                trackTintList = ColorStateList.valueOf(color("selection"))
-            } else {
-                thumbTintList = ColorStateList.valueOf(color("muted"))
-                trackTintList = ColorStateList.valueOf(color("track"))
-            }
-        }
-        row(group, id, control, enabled) { change(id, !flag(id)) }
+        val checked = flag(id)
+        val control = SettingsIndicator(
+            context, checked,
+            color(if (checked) "accent" else "muted"),
+            color(if (checked) "selection" else "track"),
+        )
+        row(group, id, control, enabled) { change(id, !checked) }
     }
 
     fun render(data: Map<*, *>) {
@@ -100,11 +95,8 @@ class PerformancePanel(context: Context, private val change: (String, Any?) -> U
         body.removeAllViews()
         val modes = group()
         for (mode in listOf("auto", "full", "light")) {
-            val radio = RadioButton(context).apply {
-                isChecked = text("mode") == mode
-                contentDescription = text(mode + "Title")
-                buttonTintList = ColorStateList.valueOf(color(if (isChecked) "accent" else "muted"))
-            }
+            val selected = text("mode") == mode
+            val radio = SettingsIndicator(context, selected, color(if (selected) "accent" else "muted"))
             row(modes, mode, radio) { change("mode", mode) }
         }
         note(text("hint"))
