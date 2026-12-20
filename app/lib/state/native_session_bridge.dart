@@ -1,6 +1,7 @@
 import 'dart:async';
 
-import 'package:dsh_client/dsh_client.dart' show AssistantDisplay, AssistantMessageEvent, HistoryPage, SessionLogEvent;
+import 'package:dsh_client/dsh_client.dart'
+    show AssistantDisplay, AssistantMessageEvent, HistoryPage, MessageDisplayParts, SessionLogEvent, UserMessageEvent;
 import 'package:flutter/services.dart';
 
 /// Passive native session transport for eligible local or forwarded chats. Disabled by default.
@@ -313,10 +314,11 @@ class NativeSessionBridge {
     // The live cursor can advance while the page is in flight. Only accept
     // display rows belonging to this page's own half-open interval.
     final display = _assistantDisplay(page['assistantDisplay'], before - 1, first: first);
+    final layouts = _messageLayout(page['messageLayout'], first: first, cursor: before - 1);
     final events = List<SessionLogEvent>.generate(records.length, (index) {
       final event = SessionLogEvent.fromJson(_eventFromMap(records[index]));
       if (event.seq != first + index) throw const FormatException('Invalid native history page sequence');
-      return _projectAssistant(event, display);
+      return _projectMessage(event, display, layouts);
     }, growable: false);
     return HistoryPage(events, more);
   }
@@ -622,11 +624,43 @@ Map<int, AssistantDisplay> _assistantDisplay(Object? raw, int cursor, {int first
   return Map.unmodifiable(rows);
 }
 
-SessionLogEvent _projectAssistant(SessionLogEvent event, Map<int, AssistantDisplay> rows) {
-  if (event is! AssistantMessageEvent || rows.isEmpty) return event;
-  final display = rows[event.seq];
-  if (display == null || display.screenLine != event.message.id.startsWith('screen:')) return event;
-  return event.withDisplay(display);
+// Only part kinds cross this optional side channel. Text, attachment
+// references and tool arguments come from the corresponding durable event.
+Map<int, String> _messageLayout(Object? raw, {required int first, required int cursor}) {
+  if (raw is! List || raw.isEmpty || raw.length > 500) return const {};
+  final layouts = <int, String>{};
+  var remaining = 8192;
+  var previous = first - 1;
+  for (final row in raw) {
+    if (row case {'seq': final int seq, 'parts': final String parts}) {
+      if (seq <= previous || seq > cursor || parts.isEmpty || parts.length > remaining) return const {};
+      previous = seq;
+      remaining -= parts.length;
+      layouts[seq] = parts;
+    } else {
+      return const {};
+    }
+  }
+  return Map.unmodifiable(layouts);
+}
+
+SessionLogEvent _projectMessage(SessionLogEvent event, Map<int, AssistantDisplay> rows, Map<int, String> layouts) {
+  if (event is AssistantMessageEvent) {
+    final display = rows[event.seq];
+    final layout = layouts[event.seq];
+    final parts = layout == null ? null : MessageDisplayParts.fromLayout(event.message, layout);
+    if (display != null && display.screenLine == event.message.id.startsWith('screen:')) {
+      return event.withDisplay(display, parts: parts);
+    }
+    return parts == null ? event : event.withDisplayParts(parts);
+  }
+  if (event is UserMessageEvent && event.isHumanPrompt) {
+    final layout = layouts[event.seq];
+    if (layout == null) return event;
+    final parts = MessageDisplayParts.fromLayout(event.message, layout);
+    if (parts != null) return event.withDisplayParts(parts);
+  }
+  return event;
 }
 
 /// One atomic native sync response. [events] retain the original wire fields
@@ -644,6 +678,7 @@ class NativeSessionSync {
     required this.draft,
     required this.pulse,
     required this.assistantDisplay,
+    required this.messageLayout,
   });
 
   static NativeSessionSync _fromMap(Map<Object?, Object?> map, String session, int sinceSeq) {
@@ -693,6 +728,7 @@ class NativeSessionSync {
       draft: draft,
       pulse: _rateSamples(map['pulse']),
       assistantDisplay: _assistantDisplay(map['assistantDisplay'], cursor),
+      messageLayout: _messageLayout(map['messageLayout'], first: baseline ? 0 : sinceSeq + 1, cursor: cursor),
     );
   }
 
@@ -704,12 +740,13 @@ class NativeSessionSync {
   final List<Map<String, Object?>> events;
   final Map<String, Object?>? snapshot;
 
-  /// Live draft tail only; persistent rows continue to come from Dart.
+  /// Live draft tail, independent of durable message projections.
   final NativeSessionDraft draft;
   final List<NativeRateSample> pulse;
   final Map<int, AssistantDisplay> assistantDisplay;
+  final Map<int, String> messageLayout;
 
-  SessionLogEvent project(SessionLogEvent event) => _projectAssistant(event, assistantDisplay);
+  SessionLogEvent project(SessionLogEvent event) => _projectMessage(event, assistantDisplay, messageLayout);
 }
 
 /// Bounded native draft tail. [truncated] reports omitted draft rows, not

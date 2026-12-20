@@ -62,6 +62,95 @@ void main() {
     }, skip: skip);
   }
 
+  test('native part layouts feed the durable fold across a mixed baseline, delta and prepend', () async {
+    const id = 'mixed-parts';
+    final replay = await _Replay.start(bus, classpath!, id);
+    final projected = ChatTranscript();
+    final original = ChatTranscript();
+    final user = _userEvent(2, [
+      {'type': 'text', 'text': 'see '},
+      {
+        'type': 'image',
+        'attachment': {'attachmentId': 'image-two', 'mediaType': 'image/png'},
+      },
+      _file('second'),
+      {'type': 'future/block', 'text': 'not visible'},
+      {'type': 'text', 'text': 'this'},
+    ]);
+    final initial = _snapshot(id, 2, [user])..['hasMore'] = true;
+    replay.server.stdin.writeln(jsonEncode(initial));
+    await replay.server.stdin.flush();
+    final baseline = await replay.bridge.sync(id, 1, sinceSeq: -1, baseline: true);
+    expect(baseline.messageLayout, {2: 'tifxt'});
+    final parsed = parseFollowFrame(id, baseline.snapshot, isResync: false) as SessionSnapshotEvent;
+    projected.apply(parsed.withEvents(parsed.events.map(baseline.project).toList()));
+    original.apply(parseFollowFrame(id, initial, isResync: false));
+    final prompt = projected.events.single as UserMessageEvent;
+    expect(prompt.displayParts?.text, 'see this');
+    final shown = projected.items.single as UserChatItem;
+    expect(shown.images.single, same((prompt.message.parts[1] as ImagePart).attachment));
+    expect(shown.files.single, same((prompt.message.parts[2] as FilePart).attachment));
+    final firstRows = await replay.bridge.rows(id);
+    _expectRows(firstRows, projected, 'projected baseline');
+    _expectRows(firstRows, original, 'portable baseline');
+
+    final reply = {
+      'type': 'event',
+      'event': {
+        'type': 'assistant/message',
+        'seq': 3,
+        'time': 1003,
+        'data': {
+          'turn': 1,
+          'step': 1,
+          'message': {
+            'id': 'm3',
+            'role': 'assistant',
+            'source': {'kind': 'model'},
+            'content': [
+              {'type': 'reasoning', 'text': 'thinking'},
+              {'type': 'text', 'text': 'answer'},
+              {'type': 'tool-call', 'id': 'id3', 'name': 'read', 'arguments': '{}'},
+              {'type': 'text', 'text': '!'},
+            ],
+          },
+        },
+      },
+    };
+    replay.server.stdin.writeln(jsonEncode(reply));
+    await replay.server.stdin.flush();
+    final delta = await replay.bridge.sync(id, 1, sinceSeq: 2);
+    expect(delta.messageLayout, {3: 'rtct'});
+    final answer = delta.project(SessionLogEvent.fromJson(delta.events.single)) as AssistantMessageEvent;
+    expect(answer.displayParts?.toolCalls.single.id, 'id3');
+    expect(answer.displayParts?.reasoning, 'thinking');
+    expect(answer.display, isNotNull);
+    projected.apply(answer);
+    original.apply(parseFollowFrame(id, reply, isResync: false));
+    final newest = await replay.bridge.rows(id);
+    _expectRows(newest, projected, 'projected tail');
+    _expectRows(newest, original, 'portable tail');
+
+    final earlier = _userEvent(1, [_file('earlier')]);
+    replay.server.stdin.writeln(
+      jsonEncode({
+        'type': 'scrollback',
+        'records': [earlier],
+        'hasMore': false,
+      }),
+    );
+    await replay.server.stdin.flush();
+    final page = await replay.bridge.history(id, 1, before: 2, through: 3);
+    expect((page.events.single as UserMessageEvent).displayParts?.files.single.name, 'earlier.bin');
+    projected.prependHistory(page);
+    original.prependHistory(HistoryPage([SessionLogEvent.fromJson(earlier['event'])], false));
+    final all = await replay.bridge.rows(id);
+    _expectRows(all, projected, 'projected history');
+    _expectRows(all, original, 'portable history');
+    expect(projected.items.whereType<AssistantChatItem>().single.text, 'answer!');
+    expect(projected.items.whereType<ToolChatItem>().single.callId, 'id3');
+  }, skip: skip);
+
   test('a wider reconnect snapshot can reassign a step key without losing the turn', () async {
     final replay = await _Replay.start(bus, classpath!, 'repeated-step');
     Map<String, Object?> reply(int seq) => {

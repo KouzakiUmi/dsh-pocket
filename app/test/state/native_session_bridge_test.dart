@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:dsh_app/state/native_session_bridge.dart';
-import 'package:dsh_client/dsh_client.dart' show AssistantMessageEvent, HistoryPage;
+import 'package:dsh_client/dsh_client.dart' show AssistantMessageEvent, HistoryPage, SessionLogEvent, UserMessageEvent;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -1374,6 +1374,107 @@ void main() {
     channel.rowsGate = null;
     channel.syncGate = null;
     await bridge.dispose();
+  });
+
+  test('native message layout is optional, bounded and scoped to the current drain', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    addTearDown(bridge.dispose);
+    await bridge.attach();
+    final opened = await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    Map<String, Object?> entry(int seq, [Object? parts = 't']) => {'seq': seq, 'parts': parts};
+    Future<NativeSessionSync> drain(Object? layout) async {
+      channel.syncResult = {
+        'generation': opened.generation,
+        'registration': opened.registration,
+        'baseline': false,
+        'cursor': 8,
+        'events': [
+          _historyAssistantMessage(7, id: 'first', text: 'first'),
+          _historyAssistantMessage(8, id: 'second', text: 'second'),
+        ],
+        'draft': {'durableCursor': 8, 'items': [], 'truncated': false},
+        'assistantDisplay': [_historyDisplay(7, time: 1234, screenLine: false, isFinalAnswer: true)],
+        'messageLayout': ?layout,
+      };
+      return bridge.sync('a', opened.registration, sinceSeq: 6);
+    }
+
+    AssistantMessageEvent project(NativeSessionSync sync, int index) =>
+        sync.project(SessionLogEvent.fromJson(sync.events[index])) as AssistantMessageEvent;
+
+    final valid = await drain([entry(7), entry(8)]);
+    expect(project(valid, 0).displayParts?.text, 'first');
+    expect(project(valid, 0).display?.isFinalAnswer, isTrue);
+    expect(project(valid, 1).displayParts?.text, 'second');
+    expect(() => valid.messageLayout.clear(), throwsUnsupportedError);
+    expect(valid.events.first, isNot(contains('messageLayout')));
+
+    for (final invalid in [
+      null,
+      't',
+      [entry(6), entry(7)],
+      [entry(7), entry(9)],
+      [entry(7), entry(7)],
+      [entry(8), entry(7)],
+      [entry(7), entry(8, '')],
+      [entry(7), entry(8, false)],
+      [entry(7), entry(8, 't' * 8192)],
+    ]) {
+      final sync = await drain(invalid);
+      expect(sync.messageLayout, isEmpty);
+      final event = project(sync, 0);
+      expect(event.displayParts, isNull);
+      expect(event.display?.isFinalAnswer, isTrue);
+      expect(event.message.text, 'first');
+    }
+    // A mismatched block kind cannot turn text into private reasoning.
+    final mismatch = await drain([entry(7, 'r'), entry(8)]);
+    expect(project(mismatch, 0).displayParts, isNull);
+    expect(project(mismatch, 1).displayParts?.text, 'second');
+  });
+
+  test('page projections cannot expose injected prompts or refer to a different page', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    addTearDown(bridge.dispose);
+    await bridge.attach();
+    final opened = await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    Future<HistoryPage> page(int first) {
+      channel.historyResult = {
+        'generation': opened.generation,
+        'session': 'a',
+        'registration': opened.registration,
+        'beforeSeq': 6,
+        'hasMore': true,
+        'events': [
+          {
+            'seq': 4,
+            'time': 1004,
+            'type': 'user/message',
+            'data': {
+              'role': 'user',
+              'source': {'kind': 'runtime-context'},
+              'content': [
+                {'type': 'text', 'text': 'hidden'},
+              ],
+            },
+          },
+          _historyAssistantMessage(5, id: 'reply', text: 'visible'),
+        ],
+        'messageLayout': [
+          {'seq': first, 'parts': 't'},
+          {'seq': 5, 'parts': 't'},
+        ],
+      };
+      return bridge.history('a', opened.registration, before: 6, through: 8);
+    }
+
+    final valid = await page(4);
+    expect((valid.events.first as UserMessageEvent).displayParts, isNull);
+    expect((valid.events.last as AssistantMessageEvent).displayParts?.text, 'visible');
+    final outside = await page(3);
+    expect((outside.events.last as AssistantMessageEvent).displayParts, isNull);
   });
 
   test('fork lookups require a single positive prompt boundary and reject missing events', () async {

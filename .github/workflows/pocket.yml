@@ -67,7 +67,7 @@ jobs:
           dart pub get --enforce-lockfile
           dart test test/agent_feeds_test.dart test/agent_transcript_test.dart test/agent_backend_ops_test.dart \
             test/session_watch_prepare_stream_test.dart test/watch_history_ownership_test.dart test/watch_generation_recovery_test.dart \
-            test/host_request_forwarder_test.dart test/transcript_incremental_test.dart test/messages_api_test.dart
+            test/host_request_forwarder_test.dart test/transcript_incremental_test.dart test/messages_api_test.dart test/message_display_parts_test.dart
       - name: Exercise chat, room and settings screens
         working-directory: app
         run: |

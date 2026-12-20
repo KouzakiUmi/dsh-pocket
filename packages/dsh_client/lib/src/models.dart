@@ -238,10 +238,9 @@ final class MessageDisplayParts {
     List<ToolCallPart>? toolCalls;
     for (var i = 0; i < parts.length; i++) {
       final part = parts[i];
-      final code = layout.codeUnitAt(i);
-      switch (part) {
-        case TextPart():
-          if (code != 0x74) return null; // 't'
+      switch (layout[i]) {
+        case 't':
+          if (part is! TextPart) return null;
           if (text != null) {
             text.write(part.text);
           } else if (firstText != null) {
@@ -249,8 +248,8 @@ final class MessageDisplayParts {
           } else {
             firstText = part.text;
           }
-        case ReasoningPart():
-          if (code != 0x72) return null; // 'r'
+        case 'r':
+          if (part is! ReasoningPart) return null;
           if (reasoning != null) {
             reasoning.write(part.text);
           } else if (firstReasoning != null) {
@@ -258,17 +257,19 @@ final class MessageDisplayParts {
           } else {
             firstReasoning = part.text;
           }
-        case ImagePart():
-          if (code != 0x69) return null; // 'i'
+        case 'i':
+          if (part is! ImagePart) return null;
           (images ??= <ImageAttachment>[]).add(part.attachment);
-        case FilePart():
-          if (code != 0x66) return null; // 'f'
+        case 'f':
+          if (part is! FilePart) return null;
           (files ??= <FileAttachment>[]).add(part.attachment);
-        case ToolCallPart():
-          if (code != 0x63) return null; // 'c'
+        case 'c':
+          if (part is! ToolCallPart) return null;
           (toolCalls ??= <ToolCallPart>[]).add(part);
-        case UnknownPart():
-          if (code != 0x78) return null; // 'x'
+        case 'x':
+          if (part is! UnknownPart) return null;
+        default:
+          return null;
       }
     }
     return MessageDisplayParts(
@@ -1637,26 +1638,16 @@ final class StepEndedEvent extends SessionLogEvent {
 /// A user-role message on the model surface. Only [isHumanPrompt] ones are
 /// what the person typed; others are injected context.
 final class UserMessageEvent extends SessionLogEvent {
-  const UserMessageEvent(
-    int seq,
-    DateTime time,
-    Map<String, Object?> data, {
-    required this.message,
-    this.displayParts,
-  }) : super(seq, time, 'user/message', data);
+  const UserMessageEvent(int seq, DateTime time, Map<String, Object?> data, {required this.message, this.displayParts})
+    : super(seq, time, 'user/message', data);
   final Message message;
 
   /// Locally attached display grouping derived after verifying message layout.
   /// Never populated from an untrusted host frame.
   final MessageDisplayParts? displayParts;
 
-  UserMessageEvent withDisplayParts(MessageDisplayParts parts) => UserMessageEvent(
-    seq,
-    time,
-    data,
-    message: message,
-    displayParts: parts,
-  );
+  UserMessageEvent withDisplayParts(MessageDisplayParts parts) =>
+      UserMessageEvent(seq, time, data, message: message, displayParts: parts);
 
   bool get isHumanPrompt => message.source.isHuman;
 
@@ -1694,7 +1685,7 @@ final class AssistantMessageEvent extends SessionLogEvent {
   /// Never populated from an untrusted host frame.
   final MessageDisplayParts? displayParts;
 
-  AssistantMessageEvent withDisplay(AssistantDisplay projection) => AssistantMessageEvent(
+  AssistantMessageEvent withDisplay(AssistantDisplay projection, {MessageDisplayParts? parts}) => AssistantMessageEvent(
     seq,
     time,
     data,
@@ -1704,7 +1695,7 @@ final class AssistantMessageEvent extends SessionLogEvent {
     usage: usage,
     interrupted: interrupted,
     display: projection,
-    displayParts: displayParts,
+    displayParts: parts ?? displayParts,
   );
 
   AssistantMessageEvent withDisplayParts(MessageDisplayParts parts) => AssistantMessageEvent(

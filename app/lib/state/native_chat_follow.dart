@@ -385,7 +385,7 @@ class NativeChatFollow {
         }
         _epochFresh = false;
         _baselineReceived = true;
-        final events = result.assistantDisplay.isEmpty
+        final events = result.assistantDisplay.isEmpty && result.messageLayout.isEmpty
             ? frame.events
             : frame.events.map(result.project).toList(growable: false);
         pending = [frame.withEvents(events, followEpoch: epoch)];
