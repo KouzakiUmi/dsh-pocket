@@ -95,6 +95,7 @@ void main() {
     final connection = (await phone.read(remoteConnectionProvider(host).future))!;
     expect(connection.kind, HostKind.computer);
     expect(connection.hasDsh, isFalse);
+    expect(connection.supportsNativeSession, isFalse);
     expect(connection.isLocal, isFalse);
     final agents = (await connection.client.agentHost!.call())!;
     expect((await agents.agentHostService()).build, isNotNull);

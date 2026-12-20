@@ -32,7 +32,7 @@ abstract interface class ComputerRoad {
   Future<AgentsAddress> connectAgents();
 
   /// Where the DSH of that computer, at [port] on its loopback, answers on this device.
-  Future<Uri> dshAddress(int port);
+  Future<Uri> dshAddress(int port, {required String token});
 
   /// Cuts what runs over the way now, so its readers notice and try again.
   void dropConnections();
@@ -56,7 +56,7 @@ class LoopbackRoad implements ComputerRoad {
   }
 
   @override
-  Future<Uri> dshAddress(int port) async => _loopback(port);
+  Future<Uri> dshAddress(int port, {required String token}) async => _loopback(port);
 
   @override
   void dropConnections() {}
@@ -68,7 +68,7 @@ class LoopbackRoad implements ComputerRoad {
 }
 
 /// A paired computer: a gateway session, and a local port for each service that ends in a stream
-/// of it. The ports outlive sessions, so what is built on them stays across a reconnect.
+/// of it. A DSH port survives a reconnect only when its target and credentials match.
 class GatewayRoad implements ComputerRoad {
   GatewayRoad(this._dial);
 
@@ -79,6 +79,8 @@ class GatewayRoad implements ComputerRoad {
   GatewaySession? _session;
   Completer<GatewaySession> _ready = Completer<GatewaySession>();
   LocalForwarder? _agents, _dsh;
+  (int, String)? _dshTarget;
+  Completer<GatewaySession?> _dshReady = Completer<GatewaySession?>();
   bool _closed = false;
 
   @override
@@ -87,6 +89,10 @@ class GatewayRoad implements ComputerRoad {
     if (_closed) {
       await session.close();
       throw const GatewayException('closed');
+    }
+    if (_session != null) {
+      _resetDsh();
+      dropConnections();
     }
     _session = session;
     if (!_ready.isCompleted) _ready.complete(session);
@@ -105,14 +111,56 @@ class GatewayRoad implements ComputerRoad {
   }
 
   @override
-  Future<Uri> dshAddress(int port) async {
-    final forwarder = _dsh ??= await LocalForwarder.bind(() => _open('dsh'));
-    return Uri(scheme: 'http', host: '127.0.0.1', port: forwarder.port);
+  Future<Uri> dshAddress(int port, {required String token}) async {
+    final session = _session;
+    if (_closed || session == null || session.closed) throw const GatewayException('closed');
+    final target = (port, token);
+    if (_dshTarget != target) {
+      final previous = _dsh;
+      if (previous != null) _resetDsh();
+      // Keep the previous port bound until the replacement has a distinct
+      // address, so a retry from the old native client cannot reach it.
+      final next = await LocalForwarder.bind(() => _openDsh(target));
+      if (_closed || !identical(_session, session) || session.closed || !identical(_dsh, previous)) {
+        await next.close();
+        throw const GatewayException('closed');
+      }
+      _dshTarget = target;
+      _dsh = next;
+      await previous?.close();
+    }
+    if (_closed || !identical(_session, session) || session.closed || _dshTarget != target) {
+      throw const GatewayException('closed');
+    }
+    if (!_dshReady.isCompleted) _dshReady.complete(session);
+    return Uri(scheme: 'http', host: '127.0.0.1', port: _dsh!.port);
+  }
+
+  void _resetDsh() {
+    if (!_dshReady.isCompleted) _dshReady.complete(null);
+    _dshReady = Completer<GatewaySession?>();
+  }
+
+  // The agent service becomes available first. Never pipe an old DSH
+  // connection into a new gateway until discovery confirms its target.
+  Future<TunnelChannel> _openDsh((int, String) target) async {
+    final ready = _dshReady;
+    final session = await ready.future.timeout(const Duration(seconds: 20));
+    if (_closed ||
+        session == null ||
+        session.closed ||
+        !identical(_session, session) ||
+        !identical(ready, _dshReady) ||
+        target != _dshTarget) {
+      throw const GatewayException('closed');
+    }
+    return GatewayTunnel(session.open('dsh'));
   }
 
   void _ended(GatewaySession session, GatewayException reason) {
     if (!identical(_session, session) || _closed) return;
     _session = null;
+    _resetDsh();
     _ready = Completer<GatewaySession>();
     dropConnections();
     onBroken?.call(reason);
@@ -136,6 +184,7 @@ class GatewayRoad implements ComputerRoad {
     _closed = true;
     final session = _session;
     _session = null;
+    _resetDsh();
     await session?.close();
     await _agents?.close();
     await _dsh?.close();

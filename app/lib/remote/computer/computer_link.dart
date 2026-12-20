@@ -191,7 +191,7 @@ class ComputerLink implements HostLink {
       DshClient client;
       if (dsh != null && dsh.usable) {
         at(HostLinkStep.tunnel, detail: '127.0.0.1:${dsh.port}');
-        final base = await _road.dshAddress(dsh.port!);
+        final base = await _road.dshAddress(dsh.port!, token: dsh.token!);
         at(HostLinkStep.login);
         client = await _useDsh(base, dsh);
       } else {
@@ -299,7 +299,7 @@ class ComputerLink implements HostLink {
     var dsh = install ? await agents.installDshOnComputer() : await agents.startDshOnComputer();
     if (!dsh.usable) dsh = await agents.startDshOnComputer();
     if (!dsh.usable) throw StateError('the DSH did not start');
-    await _useDsh(await _road.dshAddress(dsh.port!), dsh);
+    await _useDsh(await _road.dshAddress(dsh.port!, token: dsh.token!), dsh);
     _emit(HostLinkStatus(HostLinkPhase.connected, completed: HostLinkStep.values.toSet()));
   }
 

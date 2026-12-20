@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dsh_app/desktop/local_computer.dart';
@@ -45,7 +46,19 @@ class RealHost {
 
   static LocalHost hostIn(Directory home, {String id = '2.0.0+1'}) => LocalHost(
     place: placeIn(home),
-    loadPackage: () async => AgentHostPackage(id: id, files: agentHostSources()),
+    loadPackage: () async {
+      // Discovery also checks /usr/local/bin and Homebrew outside the test
+      // home. Inject the no-installation locator in this package only so a
+      // real user installation is never started by an agents-only test.
+      final files = agentHostSources();
+      files['lib/test-dsh.js'] = files.remove('lib/dsh.js')!;
+      files['lib/dsh.js'] = utf8.encode("""
+        export * from './test-dsh.js';
+        import { createDsh as create } from './test-dsh.js';
+        export const createDsh = options => create({ ...options, locate: () => undefined });
+      """);
+      return AgentHostPackage(id: id, files: files);
+    },
   );
 
   static Future<RealHost> start({Directory? home}) async {

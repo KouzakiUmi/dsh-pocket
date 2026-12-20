@@ -74,7 +74,7 @@ class _Road implements ComputerRoad {
   }
 
   @override
-  Future<Uri> dshAddress(int port) async {
+  Future<Uri> dshAddress(int port, {required String token}) async {
     // Like GatewayRoad: one local forwarder address serves whichever remote DSH port the host reports.
     dshPorts.add(port);
     return host.uri;
@@ -186,7 +186,7 @@ void main() {
     expect(host.seen.where((s) => s.startsWith('POST')), isEmpty);
   });
 
-  test('GatewayRoad reuses its local ports while the remote DSH port changes', () async {
+  test('GatewayRoad keeps the agents port but replaces a changed DSH target', () async {
     final sessions = <_GatewaySession>[];
     final road = GatewayRoad(() async {
       final session = _GatewaySession(
@@ -204,11 +204,11 @@ void main() {
     addTearDown(road.close);
 
     final agents = await road.connectAgents();
-    final first = await road.dshAddress(4000);
-    final second = await road.dshAddress(4100);
+    final first = await road.dshAddress(4000, token: 'dsh-token');
+    final second = await road.dshAddress(4100, token: 'dsh-token');
     final again = await road.connectAgents();
 
-    expect(second, first, reason: 'the local forwarded DSH port outlives the remote port change');
+    expect(second, isNot(first));
     expect(again.uri.port, agents.uri.port, reason: 'the local agents port is reused across sessions');
     expect(again.token, 'agents-token');
     expect(sessions, hasLength(2));
@@ -224,7 +224,7 @@ void main() {
     final subscription = l.clients.listen(emitted.add);
     addTearDown(subscription.cancel);
 
-    // GatewayRoad keeps the same local forwarder address and token; only the remote DSH port changes.
+    // Even a road that reuses its local address must refresh the Host header.
     host.dsh = {...host.started, 'port': 4100};
     road.onBroken!(const GatewayException('closed'));
     await _until(() => emitted.isNotEmpty && l.status.isConnected);
@@ -368,10 +368,14 @@ void main() {
   test('a host that stops answering is noticed and reconnected', () async {
     final l = link();
     await l.open();
+    // Backoff may be shorter than a polling interval. Observe transitions
+    // before inducing the failure so even an immediate retry is covered.
+    final reconnecting = l.statuses.firstWhere((s) => s.phase == HostLinkPhase.reconnecting);
     host.hostAnswers = 500;
-    await _until(() => l.status.phase == HostLinkPhase.reconnecting);
+    await reconnecting.timeout(const Duration(seconds: 5));
+    final recovered = l.statuses.firstWhere((s) => s.isConnected);
     host.hostAnswers = 200;
-    await _until(() => l.status.isConnected);
+    await recovered.timeout(const Duration(seconds: 5));
   });
 
   test('a kick while reconnecting skips the wait', () async {
