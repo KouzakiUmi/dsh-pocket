@@ -2828,7 +2828,12 @@ void main() {
             draftItems: [],
           );
           await nativeChannel.publish(cursor: 5);
-          await waitSync(() => h.chat.events.last.seq == 5, 'live event between receipt pages');
+          // The log advances before ChatController publishes its next UI state.
+          // Compare the visible rows only after the new prompt has reached both.
+          await waitSync(
+            () => h.state.items.whereType<UserChatItem>().any((item) => item.seq == 5),
+            'live prompt visible between receipt pages',
+          );
           expect(h.chat.followSnapshot, same(snapshot), reason: 'A live event does not replace the snapshot');
           final live = visible(h);
 
