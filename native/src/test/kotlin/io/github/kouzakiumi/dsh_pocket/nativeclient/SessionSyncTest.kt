@@ -41,6 +41,10 @@ class SessionSyncTest {
     private fun Map<String, Any?>.assistantDisplay(): List<Map<String, Any?>> =
         get("assistantDisplay") as List<Map<String, Any?>>
 
+    @Suppress("UNCHECKED_CAST")
+    private fun Map<String, Any?>.messageLayout(): List<Map<String, Any?>> =
+        get("messageLayout") as List<Map<String, Any?>>
+
     private fun assistantEvent(
         seq: Int,
         text: String,
@@ -88,6 +92,42 @@ class SessionSyncTest {
             JSONObject().put("type", "assistant/message").put("seq", seq).put("time", 1_000L + seq).put("data", data),
         )
     }
+
+    private fun userEvent(seq: Int, content: JSONArray, human: Boolean = true): JSONObject {
+        val message = JSONObject().put("id", "user-$seq").put("role", "user")
+            .put("source", JSONObject().put("kind", if (human) "user" else "peer"))
+            .put("content", content)
+        return JSONObject().put("type", "event").put(
+            "event",
+            JSONObject().put("type", "user/message").put("seq", seq).put("time", 1_000L + seq).put("data", message),
+        )
+    }
+
+    private fun assistantContentEvent(seq: Int, content: JSONArray, id: String = "m$seq"): JSONObject {
+        val data = JSONObject().put("turn", 1).put("step", seq).put(
+            "message",
+            JSONObject().put("id", id).put("role", "assistant").put("content", content)
+                .put("source", JSONObject().put("kind", "model")),
+        )
+        return JSONObject().put("type", "event").put(
+            "event",
+            JSONObject().put("type", "assistant/message").put("seq", seq).put("time", 1_000L + seq).put("data", data),
+        )
+    }
+
+    private fun toolResultEvent(seq: Int, content: JSONArray): JSONObject {
+        val data = JSONObject().put("turn", 1).put("step", seq).put("callId", "call-$seq").put(
+            "message",
+            JSONObject().put("id", "tool-$seq").put("role", "tool").put("content", content)
+                .put("source", JSONObject().put("kind", "tool")),
+        )
+        return JSONObject().put("type", "event").put(
+            "event",
+            JSONObject().put("type", "tool/result").put("seq", seq).put("time", 1_000L + seq).put("data", data),
+        )
+    }
+
+    private fun textPart(text: String = "secret-text") = JSONObject().put("type", "text").put("text", text)
 
     @Test
     fun firstSnapshotIsAResyncBaselineAndAnEmptyIncrementalReadKeepsItsCursor() {
@@ -271,6 +311,156 @@ class SessionSyncTest {
         ChatTranscript::class.java.getDeclaredField("durableItems").apply {
             isAccessible = true
         }.get(follow.transcript)
+
+    @Test
+    fun messageLayoutUsesReturnedHumanAndAssistantPartsWithoutLeakingContent() {
+        val image = JSONObject().put("type", "image").put(
+            "attachment",
+            JSONObject().put("attachmentId", "secret-image").put("mediaType", "image/png"),
+        )
+        val file = JSONObject().put("type", "file").put(
+            "attachment",
+            JSONObject().put("attachmentId", "secret-file").put("name", "secret-name"),
+        )
+        val toolCall = JSONObject().put("type", "tool-call").put("id", "secret-call")
+            .put("name", "secret-tool").put("arguments", "secret-args")
+        val allParts = JSONArray().apply {
+            put(textPart())
+            put(JSONObject().put("type", "reasoning").put("text", "secret-reasoning"))
+            put(image)
+            put(file)
+            put(toolCall)
+            put(JSONObject().put("type", "future-part").put("text", "secret-unknown"))
+        }
+        val records = listOf(
+            userEvent(0, JSONArray().put(textPart()), human = false),
+            userEvent(1, JSONArray().apply { put(textPart()); put(image); put(file) }),
+            assistantContentEvent(2, allParts),
+            assistantContentEvent(3, JSONArray().put(toolCall)),
+            assistantContentEvent(4, JSONArray()),
+            toolResultEvent(5, JSONArray().put(textPart())),
+        )
+        val follow = SessionFollow("s")
+        val epoch = follow.begin()
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot(*records.toTypedArray())))
+        val baseline = checkNotNull(follow.sync.read(-1, follow.transcript, follow.revision, follow.ready))
+        val expected = listOf(
+            mapOf("seq" to 1, "parts" to "tif"),
+            mapOf("seq" to 2, "parts" to "trifcx"),
+            mapOf("seq" to 3, "parts" to "c"),
+        )
+        assertEquals(expected, baseline.messageLayout())
+        assertEquals(listOf(2), baseline.assistantDisplay().map { it["seq"] })
+        assertNull(cachedItems(follow))
+        baseline.messageLayout().forEach { assertEquals(setOf("seq", "parts"), it.keys) }
+        val rendered = baseline.messageLayout().toString()
+        for (secret in listOf("secret-text", "secret-image", "secret-file", "secret-name", "secret-call", "secret-tool", "secret-args", "secret-reasoning", "secret-unknown")) {
+            assertFalse(rendered, rendered.contains(secret))
+        }
+        assertThrows(UnsupportedOperationException::class.java) {
+            (baseline.messageLayout() as MutableList<*>).clear()
+        }
+        assertThrows(UnsupportedOperationException::class.java) {
+            (baseline.messageLayout().first() as MutableMap<*, *>).clear()
+        }
+
+        val incrementalRecords = listOf(
+            assistantContentEvent(6, JSONArray().put(textPart())),
+            userEvent(7, JSONArray().put(textPart())),
+            userEvent(8, JSONArray().put(textPart()), human = false),
+            assistantContentEvent(9, JSONArray()),
+        )
+        incrementalRecords.forEach { assertEquals(SessionFollow.Result.APPLIED, epoch.accept(it)) }
+        val incremental = checkNotNull(follow.sync.read(5, follow.transcript, follow.revision, follow.ready))
+        assertEquals(
+            listOf(mapOf("seq" to 6, "parts" to "t"), mapOf("seq" to 7, "parts" to "t")),
+            incremental.messageLayout(),
+        )
+        assertEquals(listOf(6), incremental.assistantDisplay().map { it["seq"] })
+        assertNull(cachedItems(follow))
+
+        val history = SessionSync.history(
+            HistoryPage(records.map { SessionLogEvent.fromJson(it.getJSONObject("event")) }, hasMore = true),
+        )
+        assertEquals(expected, history.messageLayout())
+        assertEquals(listOf(2), history.assistantDisplay().map { it["seq"] })
+    }
+
+    @Test
+    fun incrementalMessageLayoutUsesParsedPartsAndOnlyTheReturnedEvents() {
+        val follow = SessionFollow("s")
+        val epoch = follow.begin()
+        assertEquals(
+            SessionFollow.Result.APPLIED,
+            epoch.accept(snapshot(userEvent(0, JSONArray().put(textPart())), cursor = 0)),
+        )
+        val baseline = checkNotNull(follow.sync.read(-1, follow.transcript, follow.revision, follow.ready))
+        assertEquals(listOf(mapOf("seq" to 0, "parts" to "t")), baseline.messageLayout())
+
+        val parsed = SessionLogEvent.fromJson(
+            assistantContentEvent(1, JSONArray().put(textPart())).getJSONObject("event"),
+        )
+        val raw = assistantContentEvent(
+            1,
+            JSONArray().put(JSONObject().put("type", "reasoning").put("text", "secret-raw")),
+        ).getJSONObject("event")
+        follow.sync.add(parsed, raw)
+        val incremental = checkNotNull(follow.sync.read(0, follow.transcript, follow.revision, follow.ready))
+        assertEquals(listOf(mapOf("seq" to 1, "parts" to "t")), incremental.messageLayout())
+        assertFalse(incremental.messageLayout().toString().contains("secret-raw"))
+        assertNull(cachedItems(follow))
+    }
+
+    @Test
+    fun messageLayoutOmitsWhenNoEligiblePartsRemain() {
+        val records = listOf(
+            userEvent(0, JSONArray().put(textPart()), human = false),
+            assistantContentEvent(1, JSONArray()),
+            toolResultEvent(2, JSONArray().put(textPart())),
+        )
+        val follow = SessionFollow("s")
+        val epoch = follow.begin()
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot(*records.toTypedArray())))
+        val baseline = checkNotNull(follow.sync.read(-1, follow.transcript, follow.revision, follow.ready))
+        assertFalse(baseline.containsKey("messageLayout"))
+        val history = SessionSync.history(
+            HistoryPage(records.map { SessionLogEvent.fromJson(it.getJSONObject("event")) }, hasMore = false),
+        )
+        assertFalse(history.containsKey("messageLayout"))
+
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(assistantContentEvent(3, JSONArray())))
+        val incremental = checkNotNull(follow.sync.read(2, follow.transcript, follow.revision, follow.ready))
+        assertFalse(incremental.containsKey("messageLayout"))
+    }
+
+    @Test
+    fun messageLayoutCapsTheLatestEventsAndStopsAtThePartBudget() {
+        val records = (0..500).map { seq ->
+            when (seq) {
+                0 -> userEvent(seq, JSONArray().put(textPart()))
+                1 -> userEvent(seq, JSONArray().put(textPart()))
+                else -> event(seq)
+            }
+        }
+        val capped = SessionSync.history(
+            HistoryPage(records.map { SessionLogEvent.fromJson(it.getJSONObject("event")) }, hasMore = true),
+        )
+        assertEquals(listOf(mapOf("seq" to 1, "parts" to "t")), capped.messageLayout())
+
+        fun futureParts(count: Int) = JSONArray().apply {
+            repeat(count) { put(JSONObject().put("type", "future-part")) }
+        }
+        val older = SessionLogEvent.fromJson(userEvent(0, JSONArray().put(textPart())).getJSONObject("event"))
+        val exact = SessionLogEvent.fromJson(assistantContentEvent(1, futureParts(8192)).getJSONObject("event"))
+        val exactResult = SessionSync.history(HistoryPage(listOf(older, exact), hasMore = false))
+        val exactLayout = exactResult.messageLayout().single()
+        assertEquals(1, exactLayout["seq"])
+        assertEquals(8192, (exactLayout["parts"] as String).length)
+
+        val over = SessionLogEvent.fromJson(assistantContentEvent(1, futureParts(8193)).getJSONObject("event"))
+        val overResult = SessionSync.history(HistoryPage(listOf(older, over), hasMore = false))
+        assertFalse(overResult.containsKey("messageLayout"))
+    }
 
     @Test
     fun assistantDisplayReportsReturnedWindowMetadataWithoutLeakingText() {

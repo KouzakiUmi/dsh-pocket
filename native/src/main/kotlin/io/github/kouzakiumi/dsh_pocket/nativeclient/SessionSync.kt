@@ -8,7 +8,8 @@ import org.json.JSONObject
  * Snapshot publication retires the old buffer; overflow or a requested cursor
  * gap turns the next read into a full baseline resync. */
 internal class SessionSync {
-    private data class Entry(val seq: Int, val wire: JSONObject, val bytes: Int)
+    private data class Entry(val seq: Int, val wire: JSONObject, val bytes: Int, val layout: MessageLayoutRow?)
+    private data class MessageLayoutRow(val seq: Int, val parts: String?)
 
     private val entries = ArrayDeque<Entry>()
     private val pulse = SessionPulse()
@@ -29,7 +30,7 @@ internal class SessionSync {
             overflow()
             return
         }
-        entries.addLast(Entry(event.seq, encoded, size))
+        entries.addLast(Entry(event.seq, encoded, size, messageLayoutRow(event)))
         bytes += size
     }
 
@@ -94,19 +95,21 @@ internal class SessionSync {
             entries.clear()
             bytes = 0
             baselineReason = null
+            val events = transcript.events
             val result = linkedMapOf<String, Any?>(
                 "baseline" to true,
                 "cursor" to transcript.cursor,
                 "events" to emptyList<Map<String, Any?>>(),
-                "snapshot" to currentSnapshot(transcript, revision),
+                "snapshot" to currentSnapshot(transcript, revision, events),
                 "draft" to draft,
             )
             addAssistantDisplay(result, transcript, -1)
+            addMessageLayout(result, events.takeLast(MAX_LAYOUT_EVENTS).map { messageLayoutRow(it) })
             if (pulseEntries.isNotEmpty()) result["pulse"] = pulseEntries
             return result
         }
-        val selected = entries.filter { it.seq > sinceSeq }
-            .map { javaValue(it.wire) as Map<String, Any?> }
+        val selectedEntries = entries.filter { it.seq > sinceSeq }
+        val selected = selectedEntries.map { javaValue(it.wire) as Map<String, Any?> }
         entries.clear()
         bytes = 0
         val cursor = selected.lastOrNull()?.get("seq") as? Int ?: sinceSeq
@@ -120,6 +123,7 @@ internal class SessionSync {
         if (selected.any { it["type"] == "assistant/message" }) {
             addAssistantDisplay(result, transcript, sinceSeq)
         }
+        addMessageLayout(result, selectedEntries.takeLast(MAX_LAYOUT_EVENTS).map { it.layout })
         if (pulseEntries.isNotEmpty()) result["pulse"] = pulseEntries
         return result
     }
@@ -138,6 +142,11 @@ internal class SessionSync {
         if (rows.isNotEmpty()) result["assistantDisplay"] = Collections.unmodifiableList(rows)
     }
 
+    private fun addMessageLayout(result: MutableMap<String, Any?>, rows: List<MessageLayoutRow?>) {
+        val layout = messageLayout(rows)
+        if (layout.isNotEmpty()) result["messageLayout"] = layout
+    }
+
     private fun overflow() {
         entries.clear()
         bytes = 0
@@ -147,14 +156,14 @@ internal class SessionSync {
     private fun missingGap(sinceSeq: Int): Boolean =
         entries.isNotEmpty() && entries.first().seq > sinceSeq + 1L
 
-    private fun currentSnapshot(transcript: ChatTranscript, revision: Int?): Map<String, Any?> {
+    private fun currentSnapshot(transcript: ChatTranscript, revision: Int?, events: List<SessionLogEvent>): Map<String, Any?> {
         val metadata = checkNotNull(template)
         val snapshot = LinkedHashMap(metadata.fields)
         snapshot["type"] = "snapshot"
         snapshot["cursor"] = transcript.cursor
         snapshot["hasMore"] = transcript.hasMoreHistory
         snapshot["isResync"] = true
-        snapshot["records"] = Collections.unmodifiableList(transcript.events.map { event ->
+        snapshot["records"] = Collections.unmodifiableList(events.map { event ->
             Collections.unmodifiableMap(mapOf("type" to "event", "event" to javaValue(wire(event))))
         })
         metadata.stream?.let { fields ->
@@ -174,6 +183,28 @@ internal class SessionSync {
     companion object {
         const val MAX_EVENTS = 2048
         const val MAX_BYTES = 4 * 1024 * 1024
+        private const val MAX_LAYOUT_EVENTS = 500
+        private const val MAX_LAYOUT_PARTS = 8192
+
+        private fun messageLayout(rows: List<MessageLayoutRow?>): List<Map<String, Any>> {
+            val recent = if (rows.size > MAX_LAYOUT_EVENTS) {
+                rows.subList(rows.size - MAX_LAYOUT_EVENTS, rows.size)
+            } else rows
+            val selected = ArrayList<MessageLayoutRow>()
+            var parts = 0
+            for (index in recent.lastIndex downTo 0) {
+                val row = recent[index] ?: continue
+                val layout = row.parts ?: continue
+                if (layout.length > MAX_LAYOUT_PARTS - parts) break
+                parts += layout.length
+                selected.add(row)
+            }
+            if (selected.isEmpty()) return emptyList()
+            selected.reverse()
+            return Collections.unmodifiableList(selected.map { row ->
+                Collections.unmodifiableMap(mapOf("seq" to row.seq, "parts" to checkNotNull(row.parts)))
+            })
+        }
 
         /** Reusable projection of one history page (`hasMore`, raw `events`,
          * and bounded optional `assistantDisplay`) without folding loaded history. */
@@ -183,6 +214,30 @@ internal class SessionSync {
         ).apply {
             val display = assistantDisplay(page.events)
             if (display.isNotEmpty()) put("assistantDisplay", display)
+            val layout = messageLayout(page.events.takeLast(MAX_LAYOUT_EVENTS).map { messageLayoutRow(it) })
+            if (layout.isNotEmpty()) put("messageLayout", layout)
+        }
+
+        private fun messageLayoutRow(event: SessionLogEvent): MessageLayoutRow {
+            val parts = when (event) {
+                is UserMessageEvent -> event.message.parts.takeIf { event.isHumanPrompt }
+                is AssistantMessageEvent -> event.message.parts
+                else -> null
+            }
+            return MessageLayoutRow(event.seq, parts?.takeIf { it.isNotEmpty() }?.let(::encodeLayoutParts))
+        }
+
+        private fun encodeLayoutParts(parts: List<Part>): String = buildString(minOf(parts.size, MAX_LAYOUT_PARTS + 1)) {
+            for (index in 0 until minOf(parts.size, MAX_LAYOUT_PARTS + 1)) {
+                append(when (val part = parts[index]) {
+                    is TextPart -> 't'
+                    is ReasoningPart -> 'r'
+                    is ImagePart -> 'i'
+                    is FilePart -> 'f'
+                    is ToolCallPart -> 'c'
+                    is UnknownPart -> 'x'
+                })
+            }
         }
 
         /** Same bounded metadata projection as sync, computed only from one
