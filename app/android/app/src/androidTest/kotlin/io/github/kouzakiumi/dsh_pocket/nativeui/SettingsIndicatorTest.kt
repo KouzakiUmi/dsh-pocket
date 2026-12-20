@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.nativeui
 
+import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -68,10 +69,14 @@ class SettingsIndicatorTest : InstrumentationTestCase() {
 
     fun testDeveloperSwitchMirrorsInRtlAndRespectsAvailability() = runTestOnUiThread {
         val calls = mutableListOf<Pair<String, Any?>>()
-        val panel = NativeEnginePanel(
-            ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Light_NoTitleBar),
-            { key, value -> calls.add(key to value) },
-        )
+        // The host may force LTR for compatibility. Opt in for this view
+        // without changing the application's manifest or shared flags.
+        val context = object : ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Light_NoTitleBar) {
+            override fun getApplicationInfo() = ApplicationInfo(super.getApplicationInfo()).apply {
+                flags = flags or ApplicationInfo.FLAG_SUPPORTS_RTL
+            }
+        }
+        val panel = NativeEnginePanel(context, { key, value -> calls.add(key to value) })
         panel.layoutDirection = View.LAYOUT_DIRECTION_RTL
         panel.render(colors + mapOf("rootValue" to true, "rootEnabled" to false, "directEnabled" to true))
         panel.layoutPanel()
