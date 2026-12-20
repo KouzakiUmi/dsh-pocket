@@ -69,10 +69,7 @@ class _FakeUpdate extends AppUpdateController {
   }
 }
 
-Future<ProviderContainer> _controllerContainer({
-  required FakeHttp http,
-  UpdateSources? sources,
-}) async {
+Future<ProviderContainer> _controllerContainer({required FakeHttp http, UpdateSources? sources}) async {
   SharedPreferences.setMockInitialValues({});
   final dir = Directory.systemTemp.createTempSync('rate-limit-ui');
   addTearDown(() {
@@ -99,8 +96,12 @@ Future<_FakeUpdate> _pumpTiles(WidgetTester tester, _FakeUpdate update) async {
   usePhoneSurface(tester);
   await tester.pumpWidget(
     goldenApp(
-      home: const Scaffold(
-        body: ListView(children: [SettingsSection(children: [AppUpdateTiles()])]),
+      home: Scaffold(
+        body: ListView(
+          children: const [
+            SettingsSection(children: [AppUpdateTiles()]),
+          ],
+        ),
       ),
       brightness: Brightness.light,
       overrides: [
@@ -160,7 +161,7 @@ void main() {
       expect(phase, UpdateCheckPhase.unavailable);
       expect(container.read(appUpdateProvider).checkFailure, CheckFailure.rateLimited);
       if (publicRootUpdates) {
-        expect(http.urls, [_api]);
+        expect(http.urls, [_api, githubReleasesPage.toString()]);
       }
     });
   });

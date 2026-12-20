@@ -52,6 +52,7 @@ Uri githubReleaseAsset(String tag, String name) =>
 /// The optional Pocket files live on a separate prerelease so existing Pocket
 /// clients continue to see exactly one APK on the stable release.
 const pocketDeltaManifestName = 'pocket-delta.json';
+const pocketReleaseSnapshotName = 'pocket-release.json';
 
 Uri pocketDeltaAsset(String stableTag, String name) => githubReleaseAsset('delta-$stableTag', name);
 
@@ -275,7 +276,7 @@ class UpdateSources {
   const UpdateSources({this.channel, this.feed, this.useGithubApi = true, this.mirrors = const [UpdateMirror.github]})
     : githubApkOnly = false;
 
-  /// The release has a single APK. Its metadata and digest come from the API.
+  /// A single APK. Use GitHub's API or its validated, tag-bound snapshot.
   const UpdateSources.githubApk()
     : githubApkOnly = true,
       useGithubApi = true,

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -238,6 +239,113 @@ void main() {
 
   if (!publicRootUpdates) return;
 
+  const latest = 'https://github.com/$publicApkRepo/releases/latest';
+  const tagPage = 'https://github.com/$publicApkRepo/releases/tag/$_tag';
+  const snapshot = '${_deltaUrlPrefix}pocket-release.json';
+
+  UpdateHttpResponse limited() => textResponse('', status: 403, headers: {'x-ratelimit-remaining': '0'});
+  UpdateHttpResponse redirect(String location) => textResponse('', status: 302, headers: {'location': location});
+
+  test('a rate-limited current build needs only the canonical GitHub latest redirect', () async {
+    final installed = AppVersion.tryParse(_tag)!;
+    for (final url in [tagPage, tagPage.replaceFirst('+', '%2B')]) {
+      final wire = FakeHttp({_api: (_, _) => limited(), latest: (_, _) => redirect(url)});
+      final result = await UpdateChecker(http: wire, sources: defaultUpdateSources()).check(installed: installed);
+      expect((result as CheckFound).release.version, installed);
+      expect(result.release.apks, isEmpty);
+      expect(wire.urls, [_api, latest]);
+    }
+  });
+
+  test('only an exact stable snapshot can supply an APK when the API is unavailable', () async {
+    for (final status in [403, 429, 503]) {
+      final wire = FakeHttp({
+        _api: (_, _) => status == 403 ? limited() : textResponse('', status: status),
+        latest: (_, _) => redirect(tagPage),
+        snapshot: (_, _) => textResponse(jsonEncode({..._release(), 'body': 'Notes'})),
+        _manifest: (_, _) => textResponse(jsonEncode(_deltaManifest())),
+      });
+      final result = await UpdateChecker(http: wire, sources: defaultUpdateSources()).check(installed: _current);
+      final release = (result as CheckFound).release;
+      expect(release.notes, 'Notes');
+      expect(release.apkFor(ApkFlavor.arm64)?.sha256, _digest);
+      expect(release.apkFor(ApkFlavor.arm64)?.url.toString(), _url);
+      expect(release.patchFor(ApkFlavor.arm64, _baseDigest)?.name, _patchName);
+      expect(wire.urls, [_api, latest, snapshot, _manifest]);
+      expect(wire.requests.every((r) => !r.$2.containsKey('authorization')), isTrue);
+    }
+  });
+
+  testWidgets('secondary throttling uses the same bounded fallback and cancels a trickling body', (tester) async {
+    final body = StreamController<List<int>>();
+    final wire = FakeHttp({
+      _api: (_, _) => textResponse('', status: 403, headers: {'retry-after': '60'}),
+      latest: (_, _) => redirect(tagPage),
+      snapshot: (_, _) => UpdateHttpResponse(status: 200, body: body.stream),
+    });
+    CheckResult? result;
+    final pending = UpdateChecker(http: wire, sources: defaultUpdateSources()).check(installed: _current).then((value) {
+      result = value;
+    });
+    await tester.pump();
+    expect(wire.urls, [_api, latest, snapshot]);
+    for (var i = 0; i < 4; i++) {
+      body.add([32]);
+      await tester.pump(const Duration(seconds: 2));
+    }
+    expect((result as CheckFailed).failure, CheckFailure.rateLimited);
+    expect(body.hasListener, isFalse);
+    await body.close();
+    await pending;
+  });
+
+  test('foreign, ambiguous or nonstable redirects never select a release', () async {
+    for (final url in [
+      tagPage.replaceFirst('github.com', 'github.com.example.org'),
+      tagPage.replaceFirst(publicApkRepo, 'someone/else'),
+      tagPage.replaceFirst('https:', 'http:'),
+      '$tagPage?x=1',
+      '$tagPage#frag',
+      tagPage.replaceFirst('+', '-beta+'),
+      tagPage.replaceFirst('+', '%252B'),
+      tagPage.split('+').first,
+      tagPage.replaceFirst('12141234', '0'),
+      tagPage.replaceFirst('12141234', '12141000'),
+    ]) {
+      final wire = FakeHttp({_api: (_, _) => limited(), latest: (_, _) => redirect(url)});
+      final result = await UpdateChecker(http: wire, sources: defaultUpdateSources()).check(installed: _current);
+      expect((result as CheckFailed).failure, CheckFailure.rateLimited, reason: url);
+      expect(wire.urls, [_api, latest]);
+    }
+  });
+
+  test('missing, mismatched or invalid snapshots retain the limit failure and never offer an APK', () async {
+    for (final response in [
+      () => textResponse('missing', status: 404),
+      () => textResponse('not json'),
+      () => textResponse(jsonEncode({..._release(), 'draft': true})),
+      () => textResponse(jsonEncode({..._release(), 'prerelease': true})),
+      () => textResponse(jsonEncode(_release()).replaceAll('12141234', '12141235')),
+      () => textResponse(jsonEncode(_release()).replaceFirst(_digest, 'bad')),
+      () => textResponse(jsonEncode(_release()).replaceFirst('github.com', 'foreign.example')),
+      () => textResponse(
+        jsonEncode({
+          ..._release(),
+          'assets': [_asset(), _asset()],
+        }),
+      ),
+    ]) {
+      final wire = FakeHttp({
+        _api: (_, _) => limited(),
+        latest: (_, _) => redirect(tagPage),
+        snapshot: (_, _) => response(),
+      });
+      final result = await UpdateChecker(http: wire, sources: defaultUpdateSources()).check(installed: _current);
+      expect((result as CheckFailed).failure, CheckFailure.rateLimited);
+      expect(wire.urls, [_api, latest, snapshot]);
+    }
+  });
+
   test('public Root checks only the APK repository without opening private secure storage', () {
     final c = ProviderContainer(
       overrides: [privateUpdateStorageProvider.overrideWith((_) => throw StateError('must not read credentials'))],
@@ -248,7 +356,7 @@ void main() {
     expect(AppInfo.officialRepoUrl, 'https://github.com/KouzakiUmi/dsh-pocket');
     expect(AppInfo.officialWebsiteUrl, 'https://github.com/KouzakiUmi/dsh-pocket/releases/latest');
     expect(projectRepo, 'KouzakiUmi/dsh-pocket');
-    expect(c.read(updateHttpProvider), isA<IoUpdateHttp>());
+    expect((c.read(updateHttpProvider) as IoUpdateHttp).noRedirectFor, githubReleasesPage);
     final sources = c.read(updateSourcesProvider);
     expect(sources.githubApkOnly, isTrue);
     expect(sources.channel, isNull);

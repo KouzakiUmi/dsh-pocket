@@ -66,7 +66,11 @@ String updaterUserAgent({String? version, int? build, String? abi}) {
 
 /// The real thing, on `dart:io`.
 class IoUpdateHttp implements UpdateHttp {
-  IoUpdateHttp({this.followRedirects = true});
+  IoUpdateHttp({this.followRedirects = true, this.noRedirectFor});
+
+  /// Inspect the first redirect of one discovery URL. Asset downloads still
+  /// follow GitHub's redirects to its CDN.
+  final Uri? noRedirectFor;
 
   final bool followRedirects;
 
@@ -83,7 +87,7 @@ class IoUpdateHttp implements UpdateHttp {
       ..userAgent = updaterAgent;
     try {
       final request = await client.getUrl(url).timeout(timeout);
-      request.followRedirects = followRedirects;
+      request.followRedirects = followRedirects && url != noRedirectFor;
       headers.forEach(request.headers.set);
       final response = await request.close().timeout(
         timeout,

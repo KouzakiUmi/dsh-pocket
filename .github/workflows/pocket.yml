@@ -79,6 +79,10 @@ jobs:
           for weight in Light Regular Bold; do
             cp assets/fonts/NotoSansSC-VF.ttf "$DSH_TEST_FONT_DIR/NotoSansCJK-$weight.ttc"
           done
+          python3 ../tooling/test_pocket_delta_release.py
+          flutter test --no-pub --concurrency=2 -r expanded --dart-define=DSH_ROOT_RELEASE=true test/update/public_apk_release_test.dart test/update/rate_limit_ui_test.dart
+          flutter test --no-pub --concurrency=2 -r expanded test/update/checker_test.dart test/update/update_delta_test.dart \
+            test/update/update_http_lifecycle_test.dart test/update/update_http_redirect_timeout_test.dart
           # Use the same session contracts with and without native reads.
           session_tests=(
             test/chat/native_chat_wiring_test.dart test/state/native_session_bridge_test.dart
@@ -333,14 +337,17 @@ jobs:
           out="$RUNNER_TEMP/deltas"
           python3 tooling/pocket_delta_release.py --repo "$GITHUB_REPOSITORY" --tag "$tag" \
             --apk "$RUNNER_TEMP/signed/dsh-pocket-$VERSION-arm64.apk" --out "$out"
-          if [[ ! -f "$out/pocket-delta.json" ]]; then
+          if [[ ! -f "$out/pocket-release.json" ]]; then
             exit 0
           fi
-          mapfile -t names < <(jq -er '.patches[].name' "$out/pocket-delta.json")
-          assets=("$out/pocket-delta.json")
-          for name in "${names[@]}"; do
-            assets+=("$out/$name")
-          done
+          assets=("$out/pocket-release.json")
+          if [[ -f "$out/pocket-delta.json" ]]; then
+            mapfile -t names < <(jq -er '.patches[].name' "$out/pocket-delta.json")
+            assets+=("$out/pocket-delta.json")
+            for name in "${names[@]}"; do
+              assets+=("$out/$name")
+            done
+          fi
           delta_tag="delta-$tag"
           # Draft releases may not have a Git ref yet, so resolve the exact
           # tag in the authenticated list and address the resulting numeric ID.
@@ -354,7 +361,7 @@ jobs:
           release_json=$(find_sidecar)
           if [[ "$release_json" == null ]]; then
             gh release create "$delta_tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" --title "Pocket $VERSION+$NUMBER update deltas" \
+              --target "$GITHUB_SHA" --title "Pocket $VERSION+$NUMBER update metadata" \
               --notes "Optional in-app update assets. For manual installation, use the stable APK release." \
               --draft --prerelease --latest=false
             release_json=$(find_sidecar)

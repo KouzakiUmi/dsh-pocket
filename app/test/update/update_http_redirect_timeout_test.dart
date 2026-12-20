@@ -159,6 +159,24 @@ void main() {
     });
   }
 
+  test('only discovery exposes the first redirect, downloads still reach the target', () async {
+    final origin = await _Loopback.open();
+    final asset = await _Loopback.open();
+    try {
+      origin.redirectTo = asset.redirectTo = asset.url('/end');
+      final http = IoUpdateHttp(noRedirectFor: origin.url('/start'));
+      final probe = await http.get(origin.url('/start'));
+      expect(probe.status, HttpStatus.found);
+      expect(probe.headers['location'], asset.url('/end').toString());
+      await probe.discard();
+      final download = await http.get(asset.url('/start'));
+      expect(await download.text(), 'next');
+    } finally {
+      await origin.close();
+      await asset.close();
+    }
+  });
+
   test('final headers complete get before the delayed body is sent and the body remains readable', () async {
     final target = await _Loopback.open();
     final overrides = _ObservedHttp();

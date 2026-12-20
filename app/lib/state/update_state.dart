@@ -36,7 +36,7 @@ final privateUpdateConfiguredProvider = FutureProvider<bool>((ref) async {
 });
 
 final updateHttpProvider = Provider<UpdateHttp>((ref) {
-  if (!privateUpdates) return IoUpdateHttp();
+  if (!privateUpdates) return IoUpdateHttp(noRedirectFor: publicRootUpdates ? githubReleasesPage : null);
   final storage = ref.watch(privateUpdateStorageProvider);
   return PrivateReleaseHttp(() => storage.read(key: privateUpdateAccessKey));
 });
