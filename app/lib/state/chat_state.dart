@@ -592,6 +592,7 @@ class ChatController extends Notifier<ChatState> {
   StreamController<DshEvent>? _merged;
   StreamSubscription<DshConnectionState>? _states;
   Future<void>? _cancelFuture;
+  Future<void>? _retiringNative;
   _FollowSource? _source;
   bool _nativeDisabled = false;
   bool _fallingBack = false;
@@ -719,18 +720,33 @@ class ChatController extends Notifier<ChatState> {
     );
   }
 
+  // Cancelling the Dart listeners alone leaves a Kotlin registration active.
+  // Rebuilds, resyncs and reconnects must all observe the same pending close.
+  Future<void> _retireNative(NativeChatFollow follow) {
+    final pending = _retiringNative;
+    late final Future<void> tracked;
+    // The native side can already have retired this registration. Preserve
+    // Dart recovery even if a best-effort close reports an error.
+    final closing = follow.close().catchError((Object _) {});
+    tracked = Future.wait<void>([?pending, closing]).then<void>((_) {}).whenComplete(() {
+      if (identical(_retiringNative, tracked)) _retiringNative = null;
+    });
+    _retiringNative = tracked;
+    return tracked;
+  }
+
   Future<void> _cancelFollow() {
     final existing = _cancelFuture;
-    if (existing != null) return existing;
+    if (existing != null && _sub == null) return existing;
     late final Future<void> tracked;
-    tracked = _cancelFollowOnce().whenComplete(() {
+    tracked = _cancelFollowOnce(existing).whenComplete(() {
       if (identical(_cancelFuture, tracked)) _cancelFuture = null;
     });
     _cancelFuture = tracked;
     return tracked;
   }
 
-  Future<void> _cancelFollowOnce() async {
+  Future<void> _cancelFollowOnce(Future<void>? previous) async {
     final sub = _sub;
     final nativeSub = _nativeSub;
     final hostSub = _hostSub;
@@ -742,6 +758,7 @@ class ChatController extends Notifier<ChatState> {
     _nativeStoppedSub = null;
     _merged = null;
     await Future.wait([
+      ?previous,
       if (sub != null) sub.cancel(),
       if (nativeSub != null) nativeSub.cancel(),
       if (hostSub != null) hostSub.cancel(),
@@ -765,12 +782,7 @@ class ChatController extends Notifier<ChatState> {
       final previousReady = _syncReady;
       _markSyncing();
       appErrorLog.record(AppErrorSource.session, error, stack);
-      await _cancelFollow();
-      try {
-        await source.follow.close();
-      } on Object {
-        // The Dart baseline below remains the authoritative recovery path.
-      }
+      await Future.wait([_cancelFollow(), _retireNative(source.follow)]);
       if (ref.mounted && identical(listener, _listenOwner) && identical(client, _client)) {
         _listen(client, pulse, forceDart: true);
       }
@@ -805,8 +817,7 @@ class ChatController extends Notifier<ChatState> {
     final listener = _listenOwner = Object();
     _markSyncing();
     if (!_syncReady.isCompleted) _syncReady.complete(false);
-    await _cancelFollow();
-    await follow.close();
+    await Future.wait([_cancelFollow(), _retireNative(follow)]);
     if (!owner.mounted || !identical(listener, _listenOwner)) return;
     final current = owner.read(currentSessionProvider.notifier);
     if (current.selectionRevision == selection && owner.read(currentSessionProvider) == sessionId) {
@@ -910,6 +921,7 @@ class ChatController extends Notifier<ChatState> {
       // next connection is still resolving, even for an identical session id.
       if (_approvalHost != null) {
         _transcript = ChatTranscript();
+        if (_source case _NativeSource(:final follow)) unawaited(_retireNative(follow));
         _source = null;
         _followEpoch?.retire();
         _followEpoch = null;
@@ -1274,6 +1286,8 @@ class ChatController extends Notifier<ChatState> {
       _markSyncing(building: building);
     }
     final cancellation = _cancelFollow();
+    final retiring = previous is _NativeSource && !reuseNative ? _retireNative(previous.follow) : _retiringNative;
+    final readyToOpen = retiring == null ? cancellation : Future.wait([cancellation, retiring]).then<void>((_) {});
     // A new watch replays its own mux's pending requests. It cannot retract
     // cards forwarded only by the previous watch and settled while it was away.
     // Retire local cards before replay; consent and in-flight answers stay intact.
@@ -1436,28 +1450,37 @@ class ChatController extends Notifier<ChatState> {
         onDone,
         forceNativeReopen: forceNativeReopen,
         rebaselineNative: reuseNative && !forceNativeReopen,
-        readyToOpen: cancellation,
+        readyToOpen: readyToOpen,
       );
       return;
     }
 
-    final nativeDraft = !_quiet && NativeDraftReplay.enabled;
-    _liveDraft = nativeDraft ? NativeLiveDraft(_transcript.apply) : null;
-    _sub = client
-        .watch(
-          sessionId,
-          options: WatchOptions(
-            assistantStream: !_quiet,
-            prepareActiveStream: nativeDraft ? NativeDraftReplay.prepare : null,
-            includeSyncEvents: true,
-            activate: true,
-            activationAllowed: () {
-              if (!current()) return false;
-              return _activationAllowed;
-            },
-          ),
-        )
-        .listen(onData, onError: onError, onDone: onDone);
+    void openDart() {
+      if (!current()) return;
+      final nativeDraft = !_quiet && NativeDraftReplay.enabled;
+      _liveDraft = nativeDraft ? NativeLiveDraft(_transcript.apply) : null;
+      _sub = client
+          .watch(
+            sessionId,
+            options: WatchOptions(
+              assistantStream: !_quiet,
+              prepareActiveStream: nativeDraft ? NativeDraftReplay.prepare : null,
+              includeSyncEvents: true,
+              activate: true,
+              activationAllowed: () {
+                if (!current()) return false;
+                return _activationAllowed;
+              },
+            ),
+          )
+          .listen(onData, onError: onError, onDone: onDone);
+    }
+
+    if (retiring == null) {
+      openDart();
+    } else {
+      unawaited(readyToOpen.then((_) => openDart()));
+    }
   }
 
   void _listenNative(
