@@ -917,7 +917,7 @@ void main() {
         await h.ready(native: true);
         await h.settle();
         final gate = nativeChannel.closeGate = Completer<void>();
-        Future<bool>? pendingResync;
+        final Future<bool> pendingResync;
         try {
           h.container.read(activeHostProvider.notifier).select(const HostRef.relay('remote'));
           await waitSync(() => nativeChannel.closeCalls.isNotEmpty, 'host switch native close');
@@ -936,7 +936,7 @@ void main() {
           nativeChannel.closeGate = null;
         }
 
-        await pendingResync?.timeout(const Duration(seconds: 4));
+        expect(await pendingResync.timeout(const Duration(seconds: 4)), isTrue);
         await waitSync(
           () => h.primaryFollows.length == 1 && h.client.primarySnapshots == 1 && h.state.controlReady,
           'one Dart read after host switch close',
@@ -957,7 +957,7 @@ void main() {
         await h.ready(native: true);
         await h.settle();
         final gate = nativeChannel.closeGate = Completer<void>();
-        Future<bool>? pendingResync;
+        final Future<bool> pendingResync;
         try {
           // A rejected draft triggers Dart recovery while the old registration
           // is still live. A stopped event would already retire it on Android.
@@ -977,7 +977,7 @@ void main() {
           nativeChannel.closeGate = null;
         }
 
-        await pendingResync?.timeout(const Duration(seconds: 4));
+        expect(await pendingResync.timeout(const Duration(seconds: 4)), isTrue);
         await waitSync(
           () => h.primaryFollows.length == 1 && h.client.primarySnapshots == 1 && h.state.controlReady,
           'one Dart read after fallback close',

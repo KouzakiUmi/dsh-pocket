@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage the optional Pocket delta sidecar from already published signed APKs.
+"""Stage the Pocket release snapshot and optional patches from already published signed APKs.
 
 The stable Release remains the authority on the target APK, and never gains
 another asset. The sidecar is uploaded separately as a non-latest prerelease.
@@ -131,13 +131,21 @@ def stage(repo, tag, signed_apk, output):
     if target is None or not matching_apk(signed_apk, target):
         raise ValueError("Signed target is not the canonical published stable APK")
     snapshot = release_snapshot(repo, stable, target)
-    releases = json.loads(gh("api", f"repos/{repo}/releases?per_page=30"))
-    patches = []
     output.mkdir()
     (output / RELEASE_SNAPSHOT).write_text(
         json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")) + "\n",
         encoding="utf-8",
     )
+    # A transient history lookup failure should only cost us the patches.
+    # The verified target above is independent of the candidate bases.
+    try:
+        releases = json.loads(gh("api", f"repos/{repo}/releases?per_page=30"))
+        if not isinstance(releases, list):
+            raise ValueError("Not a list of releases")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"Skipping delta bases: {error.__class__.__name__}", file=sys.stderr)
+        return
+    patches = []
     for base_tag, base_asset in previous(releases, tag):
         if any(p["from"] == base_asset[2] for p in patches):
             continue

@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from random import Random
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -112,6 +113,15 @@ class PocketDeltaReleaseTests(unittest.TestCase):
         with patch.object(release, "gh", self.fake_gh(target, [base])):
             release.stage(REPO, TARGET_TAG, self.target, self.output)
         self.assertEqual([p.name for p in self.output.iterdir()], [release.RELEASE_SNAPSHOT])
+
+    def test_release_snapshot_survives_unavailable_patch_history(self):
+        target = official(TARGET_TAG, self.target)
+        for i, history in enumerate([subprocess.TimeoutExpired("gh", 60), "{}", "not json"]):
+            out = self.root / f"history-{i}"
+            with patch.object(release, "gh", side_effect=[json.dumps(target), history]):
+                release.stage(REPO, TARGET_TAG, self.target, out)
+            self.assertEqual([p.name for p in out.iterdir()], [release.RELEASE_SNAPSHOT])
+            self.assertEqual(json.loads((out / release.RELEASE_SNAPSHOT).read_text())["tag_name"], TARGET_TAG)
 
     def test_bad_base_digest_is_not_advertised(self):
         base = official(BASE_TAG, self.base)

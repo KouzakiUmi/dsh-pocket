@@ -59,7 +59,7 @@ jobs:
         run: |
           test -s RELEASE_NOTES.md
           version=$(sed -n 's/^version: \([0-9.]*\)+.*/\1/p' app/pubspec.yaml)
-          test -n "$version" && grep -Fq "DSH Pocket $version " RELEASE_NOTES.md
+          test -n "$version" && [[ "$(head -n 1 RELEASE_NOTES.md)" == "# DSH Pocket $version "* ]] || exit 1
           (cd tooling && python3 -m unittest test_build_number.BuildNumberTest.test_app_version_fallback_matches_pubspec)
           cd packages/dsh_client
           dart pub get --enforce-lockfile
@@ -294,7 +294,7 @@ jobs:
           file="dsh-pocket-$VERSION-arm64.apk"
           apk="$RUNNER_TEMP/signed/$file"
           notes="$RUNNER_TEMP/notes/RELEASE_NOTES.md"
-          test -s "$notes" && grep -Fq "DSH Pocket $VERSION " "$notes" || exit 1
+          test -s "$notes" && [[ "$(head -n 1 "$notes")" == "# DSH Pocket $VERSION "* ]] || exit 1
           sha=$(sha256sum "$apk" | cut -d' ' -f1)
           gh release create "$tag" "$apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "DSH Pocket $VERSION+$NUMBER" --latest \
