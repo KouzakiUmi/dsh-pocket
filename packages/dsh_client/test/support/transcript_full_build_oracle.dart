@@ -53,6 +53,8 @@ final class AssistantChatItem extends ChatItem {
     required this.text,
     required this.reasoning,
     this.seq,
+    required this.turn,
+    required this.step,
     this.time,
     this.streaming = false,
     this.interrupted = false,
@@ -69,6 +71,9 @@ final class AssistantChatItem extends ChatItem {
   /// `m<turn>.<step>`, shared by a draft and the message it commits to, so the row keeps its widget state.
   final String? rowKey;
   final int? seq;
+  // Read directly from the full log, independently of which reply owns rowKey.
+  final int turn;
+  final int step;
   final DateTime? time;
   final String text;
   final String reasoning;
@@ -431,6 +436,8 @@ class ChatTranscript {
                 id: 'a${event.seq}',
                 rowKey: messageKeys.add(rowKey) ? rowKey : null,
                 seq: event.seq,
+                turn: event.turn,
+                step: event.step,
                 time: (screenLine ? asEpochMs(event.data['saidAtUtc']) : null) ?? event.time,
                 text: message.text,
                 reasoning: message.reasoning,
@@ -660,6 +667,8 @@ class _Draft {
         AssistantChatItem(
           id: 'd$attemptId',
           rowKey: useRowKey ? rowKey : null,
+          turn: turn,
+          step: step,
           text: text.toString(),
           reasoning: reasoning.toString(),
           streaming: streaming,
