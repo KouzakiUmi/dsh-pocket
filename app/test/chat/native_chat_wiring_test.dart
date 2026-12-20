@@ -40,6 +40,7 @@ class _NativeChannel {
   final _attempts = <String, int>{};
   bool rejectNextClose = false;
   bool rejectNextSync = false;
+  bool rejectHistory = false;
   bool awaitingSnapshot = false;
   bool authPaused = false;
   Map<String, Object?>? _syncResult;
@@ -138,6 +139,9 @@ class _NativeChannel {
           _registrations.remove(session);
           return true;
         case 'history':
+          if (rejectHistory) {
+            throw PlatformException(code: 'history_unavailable', message: 'History page unavailable');
+          }
           final result = {
             'generation': _generation,
             'registration': args['registration'],
@@ -599,6 +603,17 @@ Map<String, Object?> _baselineSync({
   };
 }
 
+Map<String, Object?> _promptFirstBaseline() {
+  final sync = _baselineSync(
+    cursor: 2,
+    records: [
+      {'type': 'event', 'event': _userMessage()},
+    ],
+  );
+  (sync['snapshot'] as Map)['hasMore'] = true;
+  return sync;
+}
+
 Map<String, Object?> _incrementalSync({
   required List<Map<String, Object?>> events,
   required List<Map<String, Object?>> draftItems,
@@ -655,6 +670,20 @@ Map<String, Object?> _turnEnd() => {
   'data': {
     'turn': 1,
     'reason': {'kind': 'completed'},
+  },
+};
+
+Map<String, Object?> _userMessage({int seq = 2, String text = 'earliest prompt'}) => {
+  'type': 'user/message',
+  'seq': seq,
+  'time': 1792700000000 + seq,
+  'data': {
+    'id': 'user-$seq',
+    'role': 'user',
+    'source': {'kind': 'user', 'rpcId': 'request-$seq'},
+    'content': [
+      {'type': 'text', 'text': text},
+    ],
   },
 };
 
@@ -1750,6 +1779,116 @@ void main() {
         nativeEnabled: true,
         initialSync: tailWithHistory(),
       );
+    });
+
+    Future<void> forkScenario(
+      Future<void> Function(_Harness h, UserChatItem prompt, List<Map<String, Object?>> forks) body,
+    ) => scenario(
+      (h) async {
+        final prompt = h.state.items.whereType<UserChatItem>().single;
+        expect((prompt.seq, prompt.text), (2, 'earliest prompt'));
+        expect(h.state.hasMoreHistory, isTrue);
+        expect(h.state.usingNativeSession, isTrue);
+        final forks = <Map<String, Object?>>[];
+        h.host.handlers['session/fork'] = (args) {
+          forks.add(Map<String, Object?>.from(args['request'] as Map));
+          return {
+            'ok': true,
+            'value': {'sessionId': 'fork-S'},
+          };
+        };
+        await body(h, prompt, forks);
+      },
+      nativeEnabled: true,
+      initialSync: _promptFirstBaseline(),
+    );
+
+    test('a prompt opening the native window forks through one read-only native history call', () async {
+      await forkScenario((h, prompt, forks) async {
+        final items = h.state.items;
+        expect(h.chat.events.map((event) => event.seq).toList(), [prompt.seq]);
+
+        final outcome = await h.chat.forkBeforePrompt(prompt);
+
+        expect(outcome?.sessionId, 'fork-S');
+        final lookup = nativeChannel.callsNamed('history').single.arguments as Map;
+        expect(lookup['session'], 'S');
+        expect(lookup['registration'], nativeChannel.registrationFor('S'));
+        expect(lookup['beforeSeq'], prompt.seq);
+        expect(lookup['throughSeq'], prompt.seq);
+        expect(lookup['lookupOnly'], isTrue);
+        expect(forks, hasLength(1));
+        expect(forks.single['sessionId'], 'S');
+        expect(forks.single['atSeq'], 1);
+        expect(h.host.rpcCalls.where((call) => call['method'] == 'session/fork'), hasLength(1));
+        // The lookup only finds the cut: the visible history stays put.
+        expect(h.state.items, same(items));
+        expect(h.state.items.whereType<AssistantChatItem>(), isEmpty);
+        expect(h.chat.events.map((event) => event.seq).toList(), [prompt.seq]);
+        expect(h.state.hasMoreHistory, isTrue);
+        expect(h.state.loadingOlder, isFalse);
+        expect(h.state.error, isNull);
+        expect(h.state.usingNativeSession, isTrue);
+        expect(h.primaryFollows, isEmpty);
+        expect(nativeChannel.openCalls, hasLength(1));
+        _expectNoDualTransport(h);
+      });
+    });
+
+    test('a failed native fork lookup shows the error without forking or changing history', () async {
+      await forkScenario((h, prompt, forks) async {
+        final items = h.state.items;
+        nativeChannel.rejectHistory = true;
+
+        final outcome = await h.chat.forkBeforePrompt(prompt);
+
+        expect(outcome, isNull);
+        expect(forks, isEmpty);
+        expect(h.host.rpcCalls.where((call) => call['method'] == 'session/fork'), isEmpty);
+        final lookup = nativeChannel.callsNamed('history').single.arguments as Map;
+        expect(lookup['beforeSeq'], prompt.seq);
+        expect(lookup['throughSeq'], prompt.seq);
+        expect(lookup['lookupOnly'], isTrue);
+        expect(h.state.error, isNotNull);
+        expect(h.state.items, same(items));
+        expect(h.state.items.whereType<AssistantChatItem>(), isEmpty);
+        expect(h.chat.events.map((event) => event.seq).toList(), [prompt.seq]);
+        expect(h.state.hasMoreHistory, isTrue);
+        expect(h.primaryFollows, isEmpty);
+      });
+    });
+
+    test('a late native fork lookup after the host is gone writes no fork or error', () async {
+      await forkScenario((h, prompt, forks) async {
+        final gate = nativeChannel.historyGate = Completer<void>();
+        final pending = h.chat.forkBeforePrompt(prompt);
+        try {
+          await waitSync(() => nativeChannel.callsNamed('history').isNotEmpty, 'native fork lookup');
+          final lookup = nativeChannel.callsNamed('history').single.arguments as Map;
+          expect(lookup['lookupOnly'], isTrue);
+          expect(lookup['beforeSeq'], prompt.seq);
+          expect(lookup['throughSeq'], prompt.seq);
+          expect(forks, isEmpty);
+          h.container.updateOverrides([
+            ...h.overrides,
+            activeConnectionProvider.overrideWithValue(const AsyncData<HostConnection?>(null)),
+          ]);
+          await h.settle();
+          expect(h.chat.events.map((event) => event.seq).toList(), [prompt.seq]);
+        } finally {
+          gate.complete();
+          nativeChannel.historyGate = null;
+        }
+        expect(await pending.timeout(const Duration(seconds: 4)), isNull);
+        await h.settle();
+        expect(forks, isEmpty);
+        expect(h.host.rpcCalls.where((call) => call['method'] == 'session/fork'), isEmpty);
+        expect(h.state.error, isNull);
+        expect(h.state.items, hasLength(1));
+        expect(h.state.items.single, isA<UserChatItem>().having((item) => item.seq, 'seq', prompt.seq));
+        expect(h.chat.events.map((event) => event.seq).toList(), [prompt.seq]);
+        expect(h.state.hasMoreHistory, isTrue);
+      });
     });
 
     test('Dart mux reconnect before the native socket waits for publication on the same registration', () async {
