@@ -190,6 +190,73 @@ void main() {
       expect(forkPointBeforePrompt(gap, 19), isNull);
       expect(forkPointBeforePrompt([_event(0, 'agent/inbox/spliced'), _prompt(1, 'hi')], 1), isNull);
     });
+
+    test('SessionLogView.eventAt looks up exact seq without matching gaps', () {
+      final empty = ChatTranscript();
+      final emptyView = empty.events as SessionLogView;
+      expect(emptyView.eventAt(0), isNull);
+
+      final transcript = ChatTranscript();
+      _twoTurns().where((e) => e.seq != 17).forEach(transcript.apply);
+      final view = transcript.events as SessionLogView;
+      expect(view.eventAt(-1), isNull);
+      expect(view.eventAt(0)?.type, 'permission/preset');
+      expect(view.eventAt(14)?.seq, 14);
+      expect(view.eventAt(17), isNull);
+      expect(view.eventAt(22)?.type, 'turn/end');
+      expect(view.eventAt(23), isNull);
+    });
+
+    test('SessionLogView fast path matches plain Iterable across normal, gap, and tail cases', () {
+      final cases = <(String, List<SessionLogEvent>, List<int>)>[
+        ('two turns', _twoTurns(), [0, 1, 2, 8, 14, 15, 19, 22, 23]),
+        (
+          'steer in running turn',
+          [
+            _turnEnd(0, 'completed'),
+            _event(1, 'turn/start', {'turn': 2}),
+            _prompt(2, 'first'),
+            _reply(3, 'working', turn: 2),
+            _event(4, 'step/end', {'turn': 2, 'step': 1}),
+            _event(5, 'step/start', {'turn': 2, 'step': 2}),
+            _event(6, 'agent/inbox/spliced', {'target': 'next-step', 'start': 0, 'removedCount': 1}),
+            _prompt(7, 'steer'),
+          ],
+          [0, 2, 7],
+        ),
+        ('missing prefix', _twoTurns().where((e) => e.seq >= 16).toList(), [16, 19]),
+        ('gap in delivery chain', _twoTurns().where((e) => e.seq != 17).toList(), [8, 19]),
+        ('delivery only prefix', [_event(0, 'agent/inbox/spliced'), _prompt(1, 'hi')], [1]),
+        ('empty log', const [], [0, 5]),
+      ];
+      for (final (name, events, prompts) in cases) {
+        final transcript = ChatTranscript();
+        events.forEach(transcript.apply);
+        expect(transcript.events, isA<SessionLogView>(), reason: name);
+        for (final promptSeq in prompts) {
+          expect(
+            forkPointBeforePrompt(transcript.events, promptSeq),
+            forkPointBeforePrompt(events, promptSeq),
+            reason: '$name at seq $promptSeq',
+          );
+        }
+      }
+
+      // A gap right before the prompt returns null even when earlier history exists.
+      final transcript = ChatTranscript();
+      for (var seq = 0; seq < 200; seq++) {
+        if (seq == 196) continue;
+        transcript.apply(switch (seq) {
+          197 => _event(seq, 'turn/start', {'turn': 10}),
+          198 => _event(seq, 'step/start', {'turn': 10, 'step': 1}),
+          199 => _prompt(seq, 'tail'),
+          _ => _turnEnd(seq, 'completed', turn: seq),
+        });
+      }
+      final list = transcript.events.toList();
+      expect(forkPointBeforePrompt(transcript.events, 199), isNull);
+      expect(forkPointBeforePrompt(list, 199), isNull);
+    });
   });
 
   test('bumpedForkTitle counts up like the web client', () {

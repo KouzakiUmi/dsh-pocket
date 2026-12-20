@@ -571,6 +571,9 @@ final class SessionLogView extends IterableBase<SessionLogEvent> {
   /// Events at or after [seq], in sequence order.
   Iterable<SessionLogEvent> eventsFrom(int seq) => _transcript.eventsFrom(seq);
 
+  /// Durable event at exactly [seq], or null when not loaded.
+  SessionLogEvent? eventAt(int seq) => _transcript._log[seq];
+
   @override
   Iterator<SessionLogEvent> get iterator => _transcript._log.values.iterator;
 

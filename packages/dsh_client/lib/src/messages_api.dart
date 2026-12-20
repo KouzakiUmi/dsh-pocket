@@ -12,6 +12,7 @@ import 'errors.dart';
 import 'json.dart';
 import 'models.dart';
 import 'session_api.dart';
+import 'transcript.dart';
 
 /// Overall judgment of one reply.
 enum FeedbackRating {
@@ -300,6 +301,15 @@ int? forkPointAfterReply(Iterable<SessionLogEvent> events, int replySeq) {
 /// older history and ask again) or there is nothing before the prompt.
 /// [events] must be in seq order.
 int? forkPointBeforePrompt(Iterable<SessionLogEvent> events, int promptSeq) {
+  if (events is SessionLogView) {
+    var expected = promptSeq - 1;
+    while (true) {
+      final event = events.eventAt(expected);
+      if (event == null) return null;
+      if (!_deliversPrompt(event)) return event.seq;
+      expected--;
+    }
+  }
   final before = [
     for (final event in events)
       if (event.seq < promptSeq) event,
