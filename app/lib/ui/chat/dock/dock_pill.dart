@@ -35,7 +35,7 @@ abstract final class DockMetrics {
   /// 图形格子到胶囊边。
   static const edge = (height - glyph) / 2;
 
-  /// 正文左边(= 思考胶囊:9 + 鲸尾 25 + 6)。
+  /// 正文左边与活动条图案的右边对齐。
   static const textStart = 40.0;
 
   /// 图形到正文。

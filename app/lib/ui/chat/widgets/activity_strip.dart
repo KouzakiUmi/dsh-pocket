@@ -289,6 +289,9 @@ class _ActivityStripState extends State<ActivityStrip> {
       _ => UmiMotion.think,
     };
 
+    const spriteHeight = 28.0;
+    const spriteWidth = spriteHeight * WhaleSprites.aspect;
+    const leadingInset = DockMetrics.textStart - spriteWidth;
     final glass = GlassSurface(
       tier: GlassTier.chrome,
       stadium: true,
@@ -303,7 +306,7 @@ class _ActivityStripState extends State<ActivityStrip> {
           duration: AppMotion.of(context, AppMotion.standard),
           curve: AppMotion.std,
           builder: (context, t, _) => Padding(
-            padding: EdgeInsets.fromLTRB(14 - 9 * t, 4, 14, 4),
+            padding: EdgeInsets.fromLTRB(14 + (leadingInset - 14) * t, 4, 14, 4),
             child: Row(
               children: [
                 if (t > 0)
@@ -313,20 +316,14 @@ class _ActivityStripState extends State<ActivityStrip> {
                       widthFactor: t,
                       child: Opacity(
                         opacity: t,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            // 自己一层:呜咪每帧在动,不连累玻璃里的其余内容重绘。
-                            RepaintBoundary(
-                              child: WhaleTail(
-                                motion: motion,
-                                level: widget.speedLevel,
-                                color: widget.whaleColor ?? Colors.white,
-                                height: 28,
-                              ),
-                            ),
-                            const SizedBox(width: 2),
-                          ],
+                        // 自己一层:呜咪每帧在动,不连累玻璃里的其余内容重绘。
+                        child: RepaintBoundary(
+                          child: WhaleTail(
+                            motion: motion,
+                            level: widget.speedLevel,
+                            color: widget.whaleColor ?? Colors.white,
+                            height: spriteHeight,
+                          ),
                         ),
                       ),
                     ),
