@@ -49,6 +49,8 @@ flutter test --no-pub --dart-define=DSH_NATIVE_SESSION=true test/chat/native_cha
 
 伙伴回执测试固定首次快照游标，查两页历史，中间插入一条实时消息。以消息出现在界面为准，再核对第二页不会改变列表。查询期间替换快照或断开主机时，迟到的旧页应被拒绝。关闭原生读取后，检查同一请求只经 Dart 发出一次。
 
+[伙伴重同步回归](../../app/test/companion/companion_agent_visit_test.dart)可在 `app` 下用 `flutter test --no-pub test/companion/companion_agent_visit_test.dart --name 'full room reconciles a replaced echo'` 单独复测。原序号被其他来源接管后，旧实现会把其他来源的回复保存到本机输入下。`d4d674fa` 改为按当前日志重新核对输入与步骤归属。若已经确认的本机回显消失，结束等待、提示失败且不自动重发。
+
 ## 发布后的开发分支
 
 - [伙伴回执和发送对账](native-session-coverage.md#伙伴回执和发送对账)已接入。可在 `app` 下用 `flutter test --no-pub test/chat/native_chat_wiring_test.dart --name 'a receipt scan cannot'` 核对同一个历史页先查回执、后正式上翻时，只有后者能够结清待发送记录。伙伴完整会话以往会漏存同一步第二条回复，相关回归在修复前只收到第一句，修复后两句按顺序保存。
@@ -103,6 +105,7 @@ flutter test --no-pub --dart-define=DSH_NATIVE_SESSION=true test/chat/native_cha
 | **g5o0a 本地验证** `7e15de15` | 原生库 `assembleDebug` 成功，JVM 307 项通过，其中插件 19 项另重复 3 轮均通过。客户端 11 个文件通过 190 项，跳过 3 项需要真实宿主的测试。Flutter 分批运行，原有 41 个会话文件默认关通过 581 项、跳过 9 项，默认开通过 590 项。新增两个发送和停止文件两态各通过 116 项，另补跑回执和发送联合用例两态各 1 项。伙伴专项两态各通过 13 项。9 个改动的 Dart 文件静态分析通过。未运行云端工作流 |
 | **g5o0a 发送对账** `2f9e87d6` | 合入 5 个回显回归后复跑 [主聊天接线测试](../../app/test/chat/native_chat_wiring_test.dart)，默认关通过 102 项、跳过 9 项，默认开通过 111 项。新增 5 项两态均通过。客户端 11 个文件通过 190 项，跳过 3 项真实宿主测试。对账相关 4 个 Dart 文件静态分析通过 |
 | **g5o0a 回执联合验收** `e8689272` | 集成 5 项伙伴回执接线回归后，本地完整运行 `session_tests` 的 43 个文件，默认关闭通过 708 项、跳过 9 项仅适用于开启态的用例，默认开启通过 717 项、无跳过。另跑伙伴专项，两态各 13 项通过。原生库构建成功，JVM 307 项通过。客户端通过 190 项、跳过 3 项真实宿主测试。9 个改动的 Dart 文件静态分析通过。未运行云端工作流或真机验收 |
+| **g5o0a 最终复核** `d4d674fa` | 修复伙伴重同步后沿用旧回显序号的问题。复跑 43 个会话文件，默认关闭通过 708 项、跳过 9 项，默认开启通过 717 项。伙伴专项含新增的两种回显替换场景，两态各通过 15 项。开启态另测数据库写锁和冷启动恢复，10 项通过。9 个 Dart 文件静态分析通过。Kotlin 与共享客户端代码同 `e8689272`，沿用上行结果 |
 | 真机 | ADB 没有连接设备。锁屏、真实网络、进程恢复、滚动锚点、首字、内存、帧耗时、耗电未实测。JVM 与 Flutter 测试不代表真机性能。默认开启须等同机对照并由用户决定 |
 
 参见[验收清单](native-session-coverage.md)、[同一应用验收](native-session-in-app.md)和[双态测试清单](../../.github/workflows/pocket.yml)。临时联调夹具在旧开发树的 `app/.dart_tool/` 和本机 `/tmp/mh-s4-codec/`，未入库，不作为新工作树的依赖。
