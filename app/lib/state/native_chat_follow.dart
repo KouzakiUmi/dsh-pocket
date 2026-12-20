@@ -62,6 +62,7 @@ class NativeChatFollow {
 
   Future<NativeSessionOpened>? _openFuture;
   Future<void>? _closeFuture;
+  Future<void>? _retiring;
   Timer? _syncTimer;
   var _syncRequested = false;
   var _baselineRequested = false;
@@ -100,7 +101,7 @@ class NativeChatFollow {
       // A forced resync can arrive while the original open is waiting for
       // publication or its baseline. Retire that registration and wake those
       // waiters now. Still wait for an outstanding bridge.open to clean up.
-      if (_isOpen) await _shutdown(closeNative: true);
+      if (_isOpen) await _shutdown();
       try {
         await previous;
       } on Object {
@@ -116,7 +117,7 @@ class NativeChatFollow {
     }
     if (epoch != _lifecycle) throw StateError('Native chat follow was closed while opening');
 
-    await _shutdown(closeNative: true);
+    await _shutdown();
     if (epoch != _lifecycle) throw StateError('Native chat follow was closed while opening');
 
     final token = Object();
@@ -146,13 +147,7 @@ class NativeChatFollow {
         session: sessionId,
       );
       if (!identical(_owner, token) || epoch != _lifecycle || bridge.lifetime != lifetime) {
-        if (bridge.lifetime == lifetime) {
-          try {
-            await bridge.close(sessionId, opened.registration);
-          } on Object {
-            // The replacement may already have retired this registration.
-          }
-        }
+        await _closeRegistration(lifetime, opened.registration);
         throw StateError('Native chat follow was closed while opening');
       }
 
@@ -198,19 +193,19 @@ class NativeChatFollow {
     if (token == null) return;
     _baselineReceived = false;
     _epoch?.retire();
-    _epoch = SessionFollowEpoch(generation: client.mux.generation);
+    final epoch = _epoch = SessionFollowEpoch(generation: client.mux.generation);
     _epochFresh = true;
-    _eventsController.add(SessionSyncEvent(_epoch!));
+    _eventsController.add(SessionSyncEvent(epoch));
     // Reconnect can precede the first publication. The in-flight open will
     // request its baseline for this fresh epoch once the bridge is ready.
     if (_ready?.isCompleted != true) return;
     try {
       await requestSync(immediate: immediate, baseline: true).timeout(_baselineTimeout);
-      if (identical(_owner, token) && !paused && !_baselineReceived) {
+      if (identical(_owner, token) && identical(_epoch, epoch) && !paused && !_baselineReceived) {
         throw StateError('Native chat follow did not return a fresh baseline');
       }
     } on Object catch (error, stack) {
-      if (identical(_owner, token)) await _fail(token, error, stack);
+      if (identical(_owner, token) && identical(_epoch, epoch) && !paused) await _fail(token, error, stack);
     }
   }
 
@@ -266,10 +261,10 @@ class NativeChatFollow {
   }
 
   Future<void> _syncOnce(Object token, int lifetime, int generation, int registration, {required bool baseline}) async {
+    final requestEpoch = _epoch;
     try {
       final cursor = sinceSeq();
       if (cursor < -1) throw StateError('Invalid native chat follow cursor');
-      final requestEpoch = _epoch;
       if (requestEpoch == null ||
           !requestEpoch.isCurrent ||
           !identical(requestEpoch.generation, client.mux.generation)) {
@@ -338,7 +333,11 @@ class NativeChatFollow {
         _eventsController.add(event);
       }
     } on Object catch (error, stack) {
-      if (identical(_owner, token)) await _fail(token, error, stack);
+      // A reconnect or rebuild may have queued a new baseline on the same
+      // registration. Give it the same protection from late errors as data.
+      if (identical(_owner, token) && identical(_epoch, requestEpoch) && !paused) {
+        await _fail(token, error, stack);
+      }
     }
   }
 
@@ -396,13 +395,7 @@ class NativeChatFollow {
     _syncTimer = null;
     final registration = _registration;
     final lifetime = _lifetime;
-    if (registration != null && lifetime != null && bridge.lifetime == lifetime) {
-      try {
-        await bridge.close(sessionId, registration);
-      } on Object {
-        // Native already retired this registration; local retirement is final.
-      }
-    }
+    if (registration != null && lifetime != null) await _closeRegistration(lifetime, registration);
     // A manual resync can have installed a new registration during close.
     if (!identical(_owner, token)) return;
     final subscriptions = _clearLocal(completeSync: true);
@@ -419,7 +412,7 @@ class NativeChatFollow {
     if (!identical(_owner, token) || _fallbackReported) return;
     _fallbackReported = true;
     final lifecycle = _lifecycle;
-    await _shutdown(closeNative: true, completeSync: false);
+    await _shutdown(completeSync: false);
     if (lifecycle != _lifecycle) return;
     try {
       onFallback?.call(error, stack);
@@ -443,7 +436,7 @@ class NativeChatFollow {
 
   Future<void> _closeInternal() async {
     final opening = _openFuture;
-    await _shutdown(closeNative: true);
+    await _shutdown();
     if (opening != null) {
       try {
         await opening;
@@ -457,18 +450,40 @@ class NativeChatFollow {
     _stoppedController = StreamController<NativeSessionStopped>.broadcast();
   }
 
-  Future<void> _shutdown({required bool closeNative, bool completeSync = true}) async {
+  Future<void> _shutdown({bool completeSync = true}) {
+    final pending = _retiring;
+    if (pending != null) {
+      if (completeSync) _completeSync();
+      return pending;
+    }
     final registration = _registration;
     final lifetime = _lifetime;
-    final shouldClose =
-        closeNative && _isOpen && registration != null && lifetime != null && bridge.lifetime == lifetime;
+    final wasOpen = _isOpen;
     final subscriptions = _clearLocal(completeSync: completeSync);
-    await _cancelSubscriptions(subscriptions);
-    if (!shouldClose || bridge.lifetime != lifetime) return;
-    try {
-      await bridge.close(sessionId, registration);
-    } on Object {
-      // Local retirement is final even when native already replaced the holder.
+    late final Future<void> tracked;
+    tracked = _cancelSubscriptions(subscriptions)
+        .then((_) async {
+          if (wasOpen && registration != null && lifetime != null) {
+            await _closeRegistration(lifetime, registration);
+          }
+        })
+        .whenComplete(() {
+          if (identical(_retiring, tracked)) _retiring = null;
+        });
+    _retiring = tracked;
+    return tracked;
+  }
+
+  Future<void> _closeRegistration(int lifetime, int registration) async {
+    // close is idempotent for this session + registration within one lifetime.
+    // A lost reply must not stall fallback indefinitely or detach other chats.
+    for (var attempt = 0; attempt < 2 && bridge.lifetime == lifetime; attempt++) {
+      try {
+        await bridge.close(sessionId, registration).timeout(const Duration(seconds: 2));
+        return; // false also means this registration is no longer current.
+      } on Object {
+        // Retry the same holder only. Local listeners are already retired.
+      }
     }
   }
 

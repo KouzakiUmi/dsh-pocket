@@ -32,6 +32,8 @@ class _NativeChannel {
   bool deferFirstPublication = false;
   Completer<void>? closeGate;
   Completer<void>? nextSyncGate;
+  bool rejectNextClose = false;
+  bool rejectNextSync = false;
   Map<String, Object?>? _syncResult;
   Map<String, Object?>? _baselineFixture;
 
@@ -90,6 +92,10 @@ class _NativeChannel {
           );
           return {'generation': _generation, 'registration': registration};
         case 'close':
+          if (rejectNextClose) {
+            rejectNextClose = false;
+            throw PlatformException(code: 'interrupted');
+          }
           if (closeGate != null) await closeGate!.future;
           final session = args['session'] as String;
           final registration = args['registration'] as int;
@@ -100,6 +106,10 @@ class _NativeChannel {
           final gate = nextSyncGate;
           nextSyncGate = null;
           if (gate != null) await gate.future;
+          if (rejectNextSync) {
+            rejectNextSync = false;
+            throw PlatformException(code: 'interrupted');
+          }
           final session = args['session'] as String;
           final registration = args['registration'] as int;
           if (_registrations[session] != registration) {
@@ -1035,6 +1045,86 @@ void main() {
         } finally {
           listener.close();
         }
+      }, nativeEnabled: true);
+    });
+
+    test('resync may replace a registration that has not published its first snapshot', () async {
+      nativeChannel.deferFirstPublication = true;
+      await scenario((h) async {
+        final old = nativeChannel.registrationFor('S');
+        expect(nativeChannel.syncCalls, isEmpty);
+        nativeChannel.deferFirstPublication = false;
+        expect(await h.chat.resync().timeout(const Duration(seconds: 2)), isTrue);
+        expect(nativeChannel.registrationFor('S'), isNot(old));
+        expect(nativeChannel.closeCalls.single.arguments['registration'], old);
+        expect(nativeChannel.openCalls, hasLength(2));
+        expect(nativeChannel.syncCalls.single.arguments['baseline'], isTrue);
+        expect(h.state.usingNativeSession, isTrue);
+        expect(h.primaryFollows, isEmpty);
+      }, nativeEnabled: true);
+    });
+
+    test('reopening waits for a failed sync to finish closing its registration', () async {
+      await scenario((h) async {
+        final gate = nativeChannel.closeGate = Completer<void>();
+        final old = nativeChannel.registrationFor('S');
+        final Future<bool> resync;
+        try {
+          nativeChannel.rejectNextSync = true;
+          await nativeChannel.publish(cursor: 0);
+          await waitSync(() => nativeChannel.closeCalls.isNotEmpty, 'old registration closing');
+          resync = h.chat.resync();
+          await h.settle();
+          expect(nativeChannel.registrationFor('S'), old);
+          expect(nativeChannel.openCalls, hasLength(1));
+          expect(h.primaryFollows, isEmpty);
+        } finally {
+          gate.complete();
+          nativeChannel.closeGate = null;
+        }
+        expect(await resync.timeout(const Duration(seconds: 2)), isTrue);
+        await h.settle();
+        expect(nativeChannel.registrationFor('S'), isNot(old));
+        expect(nativeChannel.openCalls, hasLength(2));
+        expect(nativeChannel.closeCalls, hasLength(1));
+        expect(h.state.usingNativeSession, isTrue);
+        expect(h.primaryFollows, isEmpty);
+      }, nativeEnabled: true);
+    });
+
+    test('a failed old tail cannot cancel the fresh baseline queued by a rebuild', () async {
+      await scenario((h) async {
+        final gate = nativeChannel.nextSyncGate = Completer<void>();
+        nativeChannel.rejectNextSync = true;
+        try {
+          await nativeChannel.publish(cursor: 0);
+          await waitSync(() => nativeChannel.nextSyncGate == null, 'blocked tail');
+          await h.rebuild();
+        } finally {
+          gate.complete();
+        }
+        await waitSync(() => h.state.controlReady, 'baseline after delayed error');
+        await h.settle();
+        expect(h.primaryFollows, isEmpty);
+        expect(nativeChannel.closeCalls, isEmpty);
+        expect(nativeChannel.openCalls, hasLength(1));
+        expect(nativeChannel.syncCalls.last.arguments['baseline'], isTrue);
+        expect(h.state.usingNativeSession, isTrue);
+      }, nativeEnabled: true);
+    });
+
+    test('a transient close failure retries only the retired registration before Dart fallback', () async {
+      await scenario((h) async {
+        final old = nativeChannel.registrationFor('S');
+        nativeChannel.rejectNextClose = true;
+        nativeChannel.syncResult = _draftOnlySync([_draftAssistant(), _draftAssistant()]);
+        await nativeChannel.publish(cursor: 0);
+        await waitSync(() => h.primaryFollows.isNotEmpty && h.state.controlReady, 'Dart after close retry');
+        expect(nativeChannel.closeCalls.map((call) => call.arguments['registration']), [old, old]);
+        expect(nativeChannel.hasActiveRegistration, isFalse);
+        expect(h.primaryFollows, hasLength(1));
+        expect(timeline.lastIndexOf('native:close'), lessThan(timeline.indexOf('dart:session/follow')));
+        _expectNoDualTransport(h);
       }, nativeEnabled: true);
     });
 
