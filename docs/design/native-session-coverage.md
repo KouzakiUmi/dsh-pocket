@@ -1,6 +1,29 @@
 # 原生会话迁移验收清单
 
-2026-12-19 核对。正式包 2.3.4 对应 `ad9bdca`，下表的开发实现位于 `feature/dsghw-native-follow`（传输层 `152c44b`，Android 生命周期 `e8dac1e`，隔离探针 `063b734`）。当前 Android 主聊天仍使用 Dart 订阅。先用隔离主机验证原生只读路径，验收时记录构建号、输入样本、断线位置、预期和实际结果。
+## 当前覆盖范围（2026-12-20）
+
+| 版本或阶段 | 已接入 | 尚未覆盖 |
+| --- | --- | --- |
+| [2.3.6 正式版](native-release-2.3.6-handoff.md)（`6534f59`） | S0–S2 已并入，本机引擎的主聊天可以在编译时选择原生读取。正式包默认关闭 | 应用内没有切换入口 |
+| 同一应用内验证（开发中） | Android「设置 → 诊断」可保存下次启动偏好，查看本次状态和活跃原生订阅数。未设置时采用编译默认值。持久消息、发送、取消、审批和提问仍由 Dart 处理 | 需要按[同一应用验收步骤](native-session-in-app.md)完成真机验证 |
+| S4 传输准备（开发中） | 回环转发的 WebSocket 和补页请求使用登录时的 `Host`。更换目标主机会建立新连接 | [主聊天](../../app/lib/state/chat_state.dart)仍只允许合格的本机引擎使用原生读取。SSH、已配对电脑和中继仍由 Dart 读取 |
+
+[自动检查](../../.github/workflows/pocket.yml) 在两种编译默认值下运行同一组会话测试，覆盖[偏好保存](../../app/test/state/native_session_settings_test.dart)、[诊断统计](../../app/test/state/native_session_stats_test.dart)、[切换与回退](../../app/test/chat/native_chat_wiring_test.dart)。真机验收仍需记录以下三组结果。
+
+1. 在同一设备和构建上依次关闭、开启、关闭，每次完整重启应用。核对宿主的常驻订阅，锁屏恢复、快速切换和同名跨主机会话不能造成重复订阅或串话。
+2. 长回复期间中断连接、重新登录、触发回退，核对历史连续性、草稿去重、发送和审批次数。另查三个不同会话回退后是否暂停新的原生订阅。
+3. 保留多轮首屏、首字、长回复帧耗时、恢复时长、内存和耗电对照。真机性能收益目前未知。
+
+## 远程读取的接入边界
+
+[SSH](../../app/lib/remote/ssh/ssh_link.dart)和[已配对电脑](../../app/lib/remote/computer/computer_link.dart)登录时使用转发器的本机地址，HTTP 的 `Host` 对应远端引擎地址。测试时分开核对以下两点。
+
+- 在同一转发端口更换目标时，WebSocket 握手、重连和 `api/session/page` 都应携带与当前登录匹配的 `Host` 和 Cookie。省略覆盖时恢复 URL 默认值。错误的目标地址不能影响原有会话。参考[主机切换](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwnerTest.kt)和[补页测试](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransportHistoryTest.kt)。
+- 远程连接尚未声明原生读取能力。放行前需验证 SSH 断开与恢复、重新登录、电脑仅有 Agent 时的行为，以及后台 30 秒后暂停逐字显示、保留审批、通话豁免和恢复后去重。共享回环地址不足以判定连接资格。
+
+## 历史清单（2026-12-19，2.3.4 / `feature/dsghw-native-follow`）
+
+正式包 2.3.4 对应 `ad9bdca`，开发实现位于 `feature/dsghw-native-follow`（传输层 `152c44b`，Android 生命周期 `e8dac1e`，隔离探针 `063b734`）。当时主聊天仍使用 Dart 订阅。下表保留该版本的探针记录，当前验收以上文为准。
 
 | 层次 | 正式包由谁执行 | 开发分支已验证 | 切换前还要验证 |
 | --- | --- | --- | --- |
