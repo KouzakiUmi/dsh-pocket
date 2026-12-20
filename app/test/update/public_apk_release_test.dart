@@ -276,27 +276,27 @@ void main() {
     }
   });
 
-  testWidgets('secondary throttling uses the same bounded fallback and cancels a trickling body', (tester) async {
+  test('secondary throttling uses the same bounded fallback and cancels a trickling body', () async {
     final body = StreamController<List<int>>();
     final wire = FakeHttp({
       _api: (_, _) => textResponse('', status: 403, headers: {'retry-after': '60'}),
       latest: (_, _) => redirect(tagPage),
       snapshot: (_, _) => UpdateHttpResponse(status: 200, body: body.stream),
     });
-    CheckResult? result;
-    final pending = UpdateChecker(http: wire, sources: defaultUpdateSources()).check(installed: _current).then((value) {
-      result = value;
-    });
-    await tester.pump();
-    expect(wire.urls, [_api, latest, snapshot]);
-    for (var i = 0; i < 4; i++) {
-      body.add([32]);
-      await tester.pump(const Duration(seconds: 2));
+    final trickle = Timer.periodic(const Duration(milliseconds: 250), (_) => body.add([32]));
+    try {
+      final result = await UpdateChecker(
+        http: wire,
+        sources: defaultUpdateSources(),
+      ).check(installed: _current).timeout(const Duration(seconds: 12));
+      expect(wire.urls, [_api, latest, snapshot]);
+      expect((result as CheckFailed).failure, CheckFailure.rateLimited);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(body.hasListener, isFalse);
+    } finally {
+      trickle.cancel();
+      unawaited(body.close());
     }
-    expect((result as CheckFailed).failure, CheckFailure.rateLimited);
-    expect(body.hasListener, isFalse);
-    await body.close();
-    await pending;
   });
 
   test('foreign, ambiguous or nonstable redirects never select a release', () async {
