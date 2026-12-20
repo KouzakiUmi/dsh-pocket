@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 const _key = 'nativeSession.enabled';
+const _remoteKey = 'nativeRemoteSession.enabled';
 
 class _Store extends SharedPreferencesStorePlatform {
   final values = <String, Object>{'flutter.$_key': false};
@@ -119,4 +120,56 @@ void main() {
       expect(await loadNativeSessionEnabled(), !initial);
     });
   }
+
+  test('remote preference defaults off, ignores local opt-in, and fails closed on corrupt or unreadable data', () async {
+    SharedPreferences.setMockInitialValues({_key: true});
+    expect(await loadNativeSessionEnabled(), isTrue);
+    expect(await loadNativeRemoteSessionEnabled(), isFalse);
+
+    SharedPreferences.setMockInitialValues({_key: true, _remoteKey: 'true'});
+    expect(await loadNativeRemoteSessionEnabled(), isFalse);
+
+    final store = _Store()..failRead = true;
+    store.values['flutter.$_key'] = true;
+    store.values['flutter.$_remoteKey'] = true;
+    SharedPreferences.resetStatic();
+    SharedPreferencesStorePlatform.instance = store;
+    expect(await loadNativeRemoteSessionEnabled(), isFalse);
+  });
+
+  test('remote preference saves independently, only affects next launch, and rolls back on failure', () async {
+    final store = _Store();
+    store.values['flutter.$_key'] = true;
+    SharedPreferences.resetStatic();
+    SharedPreferencesStorePlatform.instance = store;
+    final container = ProviderContainer(
+      overrides: [
+        nativeSessionEnabledProvider.overrideWithValue(true),
+        nativeRemoteSessionEnabledProvider.overrideWithValue(false),
+      ],
+    );
+    addTearDown(container.dispose);
+    final remote = container.read(nativeRemoteSessionPreferenceProvider.notifier);
+    expect(container.read(nativeRemoteSessionPreferenceProvider), isFalse);
+
+    for (final fail in [false, true]) {
+      store.fail = fail;
+      expect(await remote.setEnabled(true), isFalse);
+      expect(container.read(nativeRemoteSessionPreferenceProvider), isFalse);
+      expect(store.values['flutter.$_remoteKey'], isNull);
+      expect(store.values['flutter.$_key'], isTrue);
+    }
+
+    store.fail = false;
+    store.refuse = false;
+    final saving = remote.setEnabled(true);
+    expect(await remote.setEnabled(false), isFalse);
+    expect(await saving, isTrue);
+    expect(container.read(nativeRemoteSessionEnabledProvider), isFalse);
+    expect(container.read(nativeRemoteSessionPreferenceProvider), isTrue);
+    expect(container.read(nativeSessionEnabledProvider), isTrue);
+    SharedPreferences.resetStatic();
+    expect(await loadNativeRemoteSessionEnabled(), isTrue);
+    expect(await loadNativeSessionEnabled(), isTrue);
+  });
 }

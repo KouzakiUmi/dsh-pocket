@@ -15,12 +15,39 @@ void main() {
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
   test('visiting diagnostics never creates a bridge or attaches a lifetime', () async {
-    for (final enabled in [false, true]) {
-      final container = ProviderContainer(overrides: [nativeSessionEnabledProvider.overrideWithValue(enabled)]);
+    for (final (enabled, remoteEnabled) in [(false, false), (true, false), (false, true), (true, true)]) {
+      final container = ProviderContainer(
+        overrides: [
+          nativeSessionEnabledProvider.overrideWithValue(enabled),
+          nativeRemoteSessionEnabledProvider.overrideWithValue(remoteEnabled),
+        ],
+      );
       addTearDown(container.dispose);
       expect(await container.read(nativeSessionStatsProvider.future), 0);
       expect(container.exists(nativeSessionBridgeProvider), isFalse);
     }
+  });
+
+  test('remote-only launches share the existing bridge subscription count', () async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'attach') return {'lifetime': 1, 'generation': 2};
+      if (call.method == 'stats') {
+        expect(call.arguments, {'lifetime': 1});
+        return {'lifetime': 1, 'generation': 2, 'subscriptions': 4};
+      }
+      return null;
+    });
+    final container = ProviderContainer(
+      overrides: [
+        nativeSessionEnabledProvider.overrideWithValue(false),
+        nativeRemoteSessionEnabledProvider.overrideWithValue(true),
+      ],
+    );
+    addTearDown(container.dispose);
+    final bridge = container.read(nativeSessionBridgeProvider);
+    await bridge.attach();
+    expect(await container.read(nativeSessionStatsProvider.future), 4);
+    await bridge.dispose();
   });
 
   test('reports only a non-negative count from the current lifetime and generation', () async {

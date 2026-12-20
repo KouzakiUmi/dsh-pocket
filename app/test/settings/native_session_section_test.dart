@@ -36,18 +36,44 @@ class _Preference extends NativeSessionPreference {
   }
 }
 
+class _RemotePreference extends NativeRemoteSessionPreference {
+  _RemotePreference(this.initial, {this.fail = false});
+
+  final bool initial;
+  bool fail;
+  Completer<bool>? pending;
+  final changes = <bool>[];
+
+  @override
+  bool build() => initial;
+
+  @override
+  Future<bool> setEnabled(bool value) async {
+    changes.add(value);
+    final saved = pending == null ? !fail : await pending!.future;
+    if (!saved) return false;
+    state = value;
+    return true;
+  }
+}
+
 Future<void> _pump(
   WidgetTester tester, {
   required bool enabled,
   required _Preference preference,
+  bool remoteEnabled = false,
+  _RemotePreference? remotePreference,
   required FutureOr<int?> Function() stats,
 }) async {
+  final remote = remotePreference ?? _RemotePreference(remoteEnabled);
   await tester.pumpWidget(
     ProviderScope(
       retry: (_, _) => null,
       overrides: [
         nativeSessionEnabledProvider.overrideWithValue(enabled),
         nativeSessionPreferenceProvider.overrideWith(() => preference),
+        nativeRemoteSessionEnabledProvider.overrideWithValue(remoteEnabled),
+        nativeRemoteSessionPreferenceProvider.overrideWith(() => remote),
         nativeSessionStatsProvider.overrideWith((ref) async => stats()),
       ],
       child: MaterialApp(
@@ -63,13 +89,18 @@ Future<void> _pump(
 }
 
 Finder get _preference => find.byKey(const ValueKey('native-session-preference'));
+Finder get _localStatus => find.byKey(const ValueKey('native-session-status'));
+Finder get _remotePreference => find.byKey(const ValueKey('native-remote-session-preference'));
+Finder get _remoteStatus => find.byKey(const ValueKey('native-remote-session-status'));
 Finder get _stats => find.byKey(const ValueKey('native-session-stats'));
 Finder get _saveFailed => find.byKey(const ValueKey('native-session-save-failed'));
+Finder get _remoteSaveFailed => find.byKey(const ValueKey('native-remote-session-save-failed'));
 
-SettingsSwitchTile _switchTile(WidgetTester tester) => tester.widget<SettingsSwitchTile>(_preference);
+SettingsSwitchTile _switchTile(WidgetTester tester, [Finder? finder]) =>
+    tester.widget<SettingsSwitchTile>(finder ?? _preference);
 
-Future<void> _toggle(WidgetTester tester) async {
-  await tester.tap(find.descendant(of: _preference, matching: find.byType(Switch)));
+Future<void> _toggle(WidgetTester tester, [Finder? finder]) async {
+  await tester.tap(find.descendant(of: finder ?? _preference, matching: find.byType(Switch)));
   await tester.pumpAndSettle();
 }
 
@@ -172,5 +203,45 @@ void main() {
 
     await tester.pump(const Duration(seconds: 10));
     expect(reads, 3);
+  });
+
+  testWidgets('remote switch keeps its own status, restart prompt, pending lock and failure retry', (tester) async {
+    final local = _Preference(true);
+    final remote = _RemotePreference(false, fail: true);
+    await _pump(
+      tester,
+      enabled: true,
+      preference: local,
+      remoteEnabled: false,
+      remotePreference: remote,
+      stats: () => 2,
+    );
+    final l10n = lookupL10n(AppLocale.zhCN);
+
+    expect(find.descendant(of: _localStatus, matching: find.text(l10n.nativeSessionEnabled)), findsOneWidget);
+    expect(find.descendant(of: _remoteStatus, matching: find.text(l10n.nativeSessionDisabled)), findsOneWidget);
+    expect(find.text(l10n.nativeSessionSubscriptions(2)), findsOneWidget);
+    expect(find.text(l10n.nativeSessionRestart), findsNothing);
+
+    await _toggle(tester, _remotePreference);
+    expect(remote.changes, [true]);
+    expect(local.changes, isEmpty);
+    expect(_switchTile(tester, _remotePreference).value, isFalse);
+    expect(_saveFailed, findsNothing);
+    expect(_remoteSaveFailed, findsOneWidget);
+
+    remote.fail = false;
+    remote.pending = Completer<bool>();
+    await tester.tap(_remoteSaveFailed);
+    await tester.pump();
+    expect(_switchTile(tester, _remotePreference).onChanged, isNull);
+    expect(_switchTile(tester).onChanged, isNotNull);
+
+    remote.pending!.complete(true);
+    await tester.pumpAndSettle();
+    expect(_switchTile(tester, _remotePreference).value, isTrue);
+    expect(find.descendant(of: _remoteStatus, matching: find.text(l10n.nativeSessionDisabled)), findsOneWidget);
+    expect(find.text(l10n.nativeSessionRestart), findsOneWidget);
+    expect(_remoteSaveFailed, findsNothing);
   });
 }

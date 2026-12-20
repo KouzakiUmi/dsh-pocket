@@ -53,12 +53,14 @@ Future<void> _startApp() async {
     SystemChrome.setSystemUIOverlayStyle(dshSystemOverlay(PlatformDispatcher.instance.platformBrightness));
   }
   final nativeSessionEnabled = Platform.isAndroid && await loadNativeSessionEnabled();
+  final nativeRemoteSessionEnabled = Platform.isAndroid && await loadNativeRemoteSessionEnabled();
   runApp(
     ProviderScope(
       overrides: [
         if (isDesktop) ...thisComputerOverrides(),
         if (isDesktop) windowControlsProvider.overrideWithValue(DesktopWindow.instance),
         nativeSessionEnabledProvider.overrideWithValue(nativeSessionEnabled),
+        nativeRemoteSessionEnabledProvider.overrideWithValue(nativeRemoteSessionEnabled),
       ],
       child: const DshApp(),
     ),
