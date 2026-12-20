@@ -792,6 +792,7 @@ class ChatController extends Notifier<ChatState> {
 
   Future<void> _leaveMissingNativeSession(NativeChatFollow follow) async {
     final owner = ref;
+    final selection = owner.read(currentSessionProvider.notifier).selectionRevision;
     _nativeDisabled = true;
     _source = const _DartSource();
     final listener = _listenOwner = Object();
@@ -799,8 +800,10 @@ class ChatController extends Notifier<ChatState> {
     if (!_syncReady.isCompleted) _syncReady.complete(false);
     await _cancelFollow();
     await follow.close();
-    if (owner.mounted && identical(listener, _listenOwner) && owner.read(currentSessionProvider) == sessionId) {
-      owner.read(currentSessionProvider.notifier).select(null);
+    if (!owner.mounted || !identical(listener, _listenOwner)) return;
+    final current = owner.read(currentSessionProvider.notifier);
+    if (current.selectionRevision == selection && owner.read(currentSessionProvider) == sessionId) {
+      current.select(null);
     }
   }
 

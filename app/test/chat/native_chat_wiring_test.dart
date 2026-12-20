@@ -207,8 +207,16 @@ class _SelectedSession extends CurrentSessionController {
   @override
   String? build() => 'S';
 
+  int _revision = 0;
+
   @override
-  void select(String? sessionId) => state = sessionId;
+  int get selectionRevision => _revision;
+
+  @override
+  void select(String? sessionId) {
+    _revision++;
+    state = sessionId;
+  }
 }
 
 typedef _Follow = ({FakeMuxSocket socket, String id, bool activation});
@@ -651,6 +659,28 @@ void main() {
         expect(nativeChannel.closeCalls, hasLength(1));
         expect(h.primaryFollows, isEmpty);
       }, nativeEnabled: true, initialSync: _baselineSync(draftItems: [_draftAssistant()]));
+    });
+
+    test('missing-session cleanup preserves a new selection of the same id', () async {
+      await scenario((h) async {
+        final selection = h.container.read(currentSessionProvider.notifier);
+        final listener = h.container.listen(chatProvider('S'), (previous, next) {
+          if (previous?.controlReady == true && next.syncing) {
+            selection.select(null);
+            selection.select('S');
+          }
+        });
+        try {
+          await nativeChannel.stop(reason: 'missing', code: 'session/not-found');
+          await waitSync(() => selection.selectionRevision >= 2, 'new visit during native cleanup');
+          await h.settle();
+          expect(h.container.read(currentSessionProvider), 'S');
+          expect(selection.selectionRevision, 2);
+          expect(nativeChannel.hasActiveRegistration, isFalse);
+        } finally {
+          listener.close();
+        }
+      }, nativeEnabled: true);
     });
 
     test('a delayed stop cannot retire a replacement opened by manual resync', () async {

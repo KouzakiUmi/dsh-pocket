@@ -9,6 +9,7 @@ const _key = 'nativeSession.enabled';
 
 class _Store extends SharedPreferencesStorePlatform {
   final values = <String, Object>{'flutter.$_key': false};
+  bool failRead = false;
   bool refuse = true;
   bool fail = false;
 
@@ -16,10 +17,16 @@ class _Store extends SharedPreferencesStorePlatform {
   Future<bool> clear() => throw UnsupportedError('Unexpected clear');
 
   @override
-  Future<bool> remove(String key) => throw UnsupportedError('Unexpected remove');
+  Future<bool> remove(String key) async {
+    values.remove(key);
+    return true;
+  }
 
   @override
-  Future<Map<String, Object>> getAll() async => Map.of(values);
+  Future<Map<String, Object>> getAll() async {
+    if (failRead) throw StateError('preferences unavailable');
+    return Map.of(values);
+  }
 
   @override
   Future<bool> setValue(String valueType, String key, Object value) async {
@@ -66,23 +73,50 @@ void main() {
     });
   }
 
-  test('a rejected or throwing write rolls back the cached choice and allows retry', () async {
-    final store = _Store();
+  test('an unreadable store fails closed and an explicit off persists after recovery', () async {
+    final store = _Store()..failRead = true;
+    store.values['flutter.$_key'] = true;
     SharedPreferences.resetStatic();
     SharedPreferencesStorePlatform.instance = store;
-    final container = ProviderContainer(overrides: [nativeSessionEnabledProvider.overrideWithValue(false)]);
+    final initial = await loadNativeSessionEnabled();
+    expect(initial, isFalse);
+    final container = ProviderContainer(overrides: [nativeSessionEnabledProvider.overrideWithValue(initial)]);
     addTearDown(container.dispose);
-    final notifier = container.read(nativeSessionPreferenceProvider.notifier);
-    for (final fail in [false, true]) {
-      store.fail = fail;
-      expect(await notifier.setEnabled(true), isFalse);
-      expect(container.read(nativeSessionPreferenceProvider), isFalse);
-      expect(await loadNativeSessionEnabled(), isFalse);
-      expect(store.values['flutter.$_key'], isFalse);
-    }
-    store.fail = false;
+    store.failRead = false;
     store.refuse = false;
-    expect(await notifier.setEnabled(true), isTrue);
-    expect(await loadNativeSessionEnabled(), isTrue);
+    expect(await container.read(nativeSessionPreferenceProvider.notifier).setEnabled(false), isTrue);
+    SharedPreferences.resetStatic();
+    expect(await loadNativeSessionEnabled(), isFalse);
   });
+
+  for (final previous in <bool?>[null, false, true]) {
+    test('rejected writes restore the previous preference ($previous) and allow retry', () async {
+      final store = _Store();
+      if (previous == null) {
+        store.values.clear();
+      } else {
+        store.values['flutter.$_key'] = previous;
+      }
+      SharedPreferences.resetStatic();
+      SharedPreferencesStorePlatform.instance = store;
+      final initial = previous ?? NativeSessionBridge.enabled;
+      final container = ProviderContainer(overrides: [nativeSessionEnabledProvider.overrideWithValue(initial)]);
+      addTearDown(container.dispose);
+      final notifier = container.read(nativeSessionPreferenceProvider.notifier);
+      for (final fail in [false, true]) {
+        store.fail = fail;
+        expect(await notifier.setEnabled(!initial), isFalse);
+        expect(container.read(nativeSessionPreferenceProvider), initial);
+        expect(await loadNativeSessionEnabled(), initial);
+        expect(store.values['flutter.$_key'], previous);
+        SharedPreferences.resetStatic();
+        expect(await loadNativeSessionEnabled(), initial);
+      }
+      store.fail = false;
+      store.refuse = false;
+      expect(await notifier.setEnabled(!initial), isTrue);
+      SharedPreferences.resetStatic();
+      expect(await loadNativeSessionEnabled(), !initial);
+    });
+  }
 }

@@ -32,7 +32,6 @@ class NativeSessionPreference extends Notifier<bool> {
 
   Future<bool> setEnabled(bool value) async {
     if (_saving) return false;
-    if (state == value) return true;
     _saving = true;
     try {
       final prefs = await SharedPreferences.getInstance();
