@@ -17,8 +17,8 @@ import java.util.Collections
  * `max(0, durableLength - windowStart)`. `ready` distinguishes an established
  * empty snapshot from a session whose first snapshot has not arrived.
  *
- * Assistant time/usage/screenLine, tool failure/approval metadata, and notice
- * failure/details/sender are intentionally outside this display-only contract.
+ * Tool failure/approval metadata, and notice failure/details/sender are
+ * intentionally outside this display-only contract.
  */
 internal object SessionRows {
     const val MAX_ROWS = 500
@@ -103,7 +103,12 @@ internal object SessionRows {
         is AssistantChatItem -> {
             val textTruncated = item.text.length > MAX_FIELD_UTF16
             val reasoningTruncated = item.reasoning.length > MAX_FIELD_UTF16
-            names("type", "key", "id", "seq", "text", "reasoning", "streaming", "interrupted", "isFinalAnswer", "model") +
+            names(
+                "type", "key", "id", "seq", "text", "reasoning",
+                "streaming", "interrupted", "isFinalAnswer", "screenLine", "model",
+            ) +
+                (if (item.time != null) names("time") else 0L) +
+                (if (item.usage != null) measureUsage(item.usage) else 0L) +
                 (if (textTruncated) names("textTruncated") else 0L) +
                 (if (reasoningTruncated) names("reasoningTruncated") else 0L) +
                 values("assistant", item.key, item.id, item.model) +
@@ -139,17 +144,23 @@ internal object SessionRows {
             put("sourceKind", item.sourceKind)
             if (item.text.length > MAX_FIELD_UTF16) put("textTruncated", true)
         }
-        is AssistantChatItem -> row("type", "key", "id", "seq", "text", "reasoning", "streaming", "interrupted", "isFinalAnswer", "model") {
+        is AssistantChatItem -> row(
+            "type", "key", "id", "seq", "text", "reasoning",
+            "streaming", "interrupted", "isFinalAnswer", "screenLine", "model",
+        ) {
             put("type", "assistant")
             put("key", item.key)
             put("id", item.id)
             put("seq", item.seq)
+            if (item.time != null) put("time", item.time)
             put("text", boundedText(item.text))
             put("reasoning", boundedText(item.reasoning))
             put("streaming", item.streaming)
             put("interrupted", item.interrupted)
             put("isFinalAnswer", item.isFinalAnswer)
+            put("screenLine", item.screenLine)
             put("model", item.model)
+            if (item.usage != null) put("usage", usageMap(item.usage))
             if (item.text.length > MAX_FIELD_UTF16) put("textTruncated", true)
             if (item.reasoning.length > MAX_FIELD_UTF16) put("reasoningTruncated", true)
         }
@@ -174,6 +185,24 @@ internal object SessionRows {
             if (item.text.length > MAX_FIELD_UTF16) put("textTruncated", true)
         }
     }
+
+    private fun measureUsage(usage: TokenUsage): Long =
+        names("usage", "inputTokens", "outputTokens") +
+            (if (usage.totalTokens != null) names("totalTokens") else 0L) +
+            (if (usage.cacheReadTokens != null) names("cacheReadTokens") else 0L) +
+            (if (usage.cacheWriteTokens != null) names("cacheWriteTokens") else 0L) +
+            (if (usage.reasoningTokens != null) names("reasoningTokens") else 0L)
+
+    private fun usageMap(usage: TokenUsage): Map<String, Int> = Collections.unmodifiableMap(
+        linkedMapOf<String, Int>().apply {
+            put("inputTokens", usage.inputTokens)
+            put("outputTokens", usage.outputTokens)
+            usage.totalTokens?.let { put("totalTokens", it) }
+            usage.cacheReadTokens?.let { put("cacheReadTokens", it) }
+            usage.cacheWriteTokens?.let { put("cacheWriteTokens", it) }
+            usage.reasoningTokens?.let { put("reasoningTokens", it) }
+        },
+    )
 
     private fun row(vararg names: String, fill: LinkedHashMap<String, Any?>.() -> Unit): Map<String, Any?> =
         Collections.unmodifiableMap(linkedMapOf<String, Any?>().apply(fill))
