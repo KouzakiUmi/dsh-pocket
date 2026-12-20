@@ -736,22 +736,47 @@ sealed class NativeSessionRow {
   final String key;
 }
 
+/// Display metadata only. The bridge never retains raw attachment payloads.
+typedef NativeImageAttachment = ({
+  String attachmentId,
+  String mediaType,
+  int? bytes,
+  int? width,
+  int? height,
+  String? name,
+});
+typedef NativeFileAttachment = ({String? attachmentId, String? name, int? bytes});
+
+Iterable<T> _attachments<T>(Object? value, T Function(Map<Object?, Object?>) decode) sync* {
+  if (value == null) return;
+  if (value is! List) throw const FormatException('Invalid native session attachments');
+  for (final item in value) {
+    if (item is! Map) throw const FormatException('Invalid native session attachment');
+    yield decode(item);
+  }
+}
+
 final class NativeSessionUserRow extends NativeSessionRow {
-  const NativeSessionUserRow({
+  NativeSessionUserRow({
     required super.key,
     required this.seq,
     required this.time,
     required this.text,
     required this.sourceKind,
     this.requestId,
+    Iterable<NativeImageAttachment> images = const [],
+    Iterable<NativeFileAttachment> files = const [],
     this.textTruncated = false,
-  });
+  }) : images = List.unmodifiable(images),
+       files = List.unmodifiable(files);
 
   final int seq;
   final DateTime time;
   final String text;
   final String sourceKind;
   final String? requestId;
+  final List<NativeImageAttachment> images;
+  final List<NativeFileAttachment> files;
   final bool textTruncated;
 }
 
@@ -937,6 +962,25 @@ NativeSessionRow _rowFromMap(Object? value) {
       text: _field<String>(map, 'text'),
       sourceKind: _field<String>(map, 'sourceKind'),
       requestId: _optionalString(map, 'requestId'),
+      images: _attachments(
+        map['images'],
+        (image) => (
+          attachmentId: _field<String>(image, 'attachmentId'),
+          mediaType: _field<String>(image, 'mediaType'),
+          bytes: _optionalInt(image, 'bytes'),
+          width: _optionalInt(image, 'width'),
+          height: _optionalInt(image, 'height'),
+          name: _optionalString(image, 'name'),
+        ),
+      ),
+      files: _attachments(
+        map['files'],
+        (file) => (
+          attachmentId: _optionalString(file, 'attachmentId'),
+          name: _optionalString(file, 'name'),
+          bytes: _optionalInt(file, 'bytes'),
+        ),
+      ),
       textTruncated: _optionalBool(map, 'textTruncated'),
     ),
     'assistant' => NativeSessionAssistantRow(

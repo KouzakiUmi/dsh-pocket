@@ -285,6 +285,8 @@ void main() {
     expect(user.text, 'hello');
     expect(user.sourceKind, 'user');
     expect(user.textTruncated, isTrue);
+    expect(user.images, isEmpty);
+    expect(user.files, isEmpty);
     final assistant = rows.items[1] as NativeSessionAssistantRow;
     expect(assistant.key, 'm1.1');
     expect(assistant.id, 'draft');
@@ -359,6 +361,83 @@ void main() {
     await expectLater(bridge.rows('a'), throwsFormatException);
 
     await bridge.dispose();
+  });
+
+  test('user rows expose only immutable, typed attachment metadata', () async {
+    const image = {'attachmentId': 'i1', 'mediaType': 'image/png'};
+    final user = <String, Object?>{
+      'type': 'user',
+      'key': 'u1',
+      'seq': 1,
+      'time': 1234,
+      'text': '',
+      'sourceKind': 'user',
+      'images': [
+        {...image, 'bytes': 202, 'width': 32, 'height': 16, 'name': '图.png', 'data': 'ignored'},
+        {'attachmentId': 'i2', 'mediaType': 'image/jpeg'},
+      ],
+      'files': [
+        {'attachmentId': 'f1', 'name': 'notes.txt', 'bytes': 4294967296, 'path': 'ignored'},
+        <String, Object?>{},
+      ],
+    };
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    addTearDown(bridge.dispose);
+    await bridge.attach();
+    channel.rowsResult = {
+      'generation': 0,
+      'session': 'a',
+      'cursor': 1,
+      'revision': 1,
+      'ready': true,
+      'durableLength': 1,
+      'totalLength': 1,
+      'windowStart': 0,
+      'truncated': false,
+      'items': [user],
+    };
+    final row = (await bridge.rows('a')).items.single as NativeSessionUserRow;
+    expect(row.images, [
+      (attachmentId: 'i1', mediaType: 'image/png', bytes: 202, width: 32, height: 16, name: '图.png'),
+      (attachmentId: 'i2', mediaType: 'image/jpeg', bytes: null, width: null, height: null, name: null),
+    ]);
+    expect(row.files, [
+      (attachmentId: 'f1', name: 'notes.txt', bytes: 4294967296),
+      (attachmentId: null, name: null, bytes: null),
+    ]);
+    expect(row.images.clear, throwsUnsupportedError);
+    expect(row.files.clear, throwsUnsupportedError);
+
+    Future<void> reject(String field, Object invalid) async {
+      user[field] = invalid;
+      await expectLater(bridge.rows('a'), throwsFormatException, reason: '$field: $invalid');
+      user.remove(field);
+    }
+
+    await reject('images', 'not a list');
+    await reject('files', false);
+    for (final invalid in <Object?>[
+      null,
+      {'mediaType': 'image/png'},
+      {'attachmentId': 'i1'},
+      {'attachmentId': 1, 'mediaType': 'image/png'},
+      {'attachmentId': 'i1', 'mediaType': false},
+      {...image, 'width': '32'},
+      {...image, 'height': 16.5},
+      {...image, 'bytes': '202'},
+      {...image, 'name': false},
+    ]) {
+      await reject('images', [invalid]);
+    }
+    for (final invalid in <Object>[
+      'not a map',
+      {'attachmentId': 1},
+      {'name': 1},
+      {'bytes': 1.5},
+    ]) {
+      await reject('files', [invalid]);
+    }
   });
 
   test('rejects stale rows generations and wrong session ownership', () async {
