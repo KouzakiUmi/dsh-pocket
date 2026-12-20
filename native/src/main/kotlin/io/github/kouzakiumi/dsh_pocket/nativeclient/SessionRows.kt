@@ -114,6 +114,8 @@ internal object SessionRows {
                 "streaming", "interrupted", "isFinalAnswer", "screenLine", "model",
             ) +
                 (if (item.time != null) names("time") else 0L) +
+                (if (item.turn != null) names("turn") else 0L) +
+                (if (item.step != null) names("step") else 0L) +
                 (if (item.usage != null) measureUsage(item.usage) else 0L) +
                 (if (textTruncated) names("textTruncated") else 0L) +
                 (if (reasoningTruncated) names("reasoningTruncated") else 0L) +
@@ -172,6 +174,8 @@ internal object SessionRows {
             put("id", item.id)
             put("seq", item.seq)
             if (item.time != null) put("time", item.time)
+            if (item.turn != null) put("turn", item.turn)
+            if (item.step != null) put("step", item.step)
             put("text", boundedText(item.text))
             put("reasoning", boundedText(item.reasoning))
             put("streaming", item.streaming)

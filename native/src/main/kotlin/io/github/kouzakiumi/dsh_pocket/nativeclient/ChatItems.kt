@@ -26,6 +26,8 @@ class AssistantChatItem(
     val reasoning: String,
     val seq: Int? = null,
     val time: Long? = null,
+    val turn: Int? = null,
+    val step: Int? = null,
     val streaming: Boolean = false,
     val interrupted: Boolean = false,
     val isFinalAnswer: Boolean = false,

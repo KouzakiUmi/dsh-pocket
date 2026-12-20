@@ -451,6 +451,8 @@ private class DurableFold(private val showSyntheticUserMessages: Boolean) {
                             rowKey = if (messageKeys.add(rowKey)) rowKey else null,
                             seq = event.seq,
                             time = saidAt ?: event.time,
+                            turn = event.turn,
+                            step = event.step,
                             text = text,
                             reasoning = reasoning,
                             interrupted = event.interrupted,
@@ -647,6 +649,8 @@ internal class Draft(
                 AssistantChatItem(
                     id = "d$attemptId",
                     rowKey = if (useRowKey) rowKey else null,
+                    turn = turn,
+                    step = step,
                     text = text.toString(),
                     reasoning = reasoning.toString(),
                     streaming = streaming,
