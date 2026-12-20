@@ -20060,6 +20060,33 @@ class L10nRu extends L10n {
   String get nativeReaderUnavailable => 'Не удалось открыть чат для чтения';
 
   @override
+  String get nativeSessionTitle => 'Нативное чтение на устройстве (экспериментально)';
+
+  @override
+  String get nativeSessionHint =>
+      'Только для основных локальных чатов. Отправка и подтверждения идут прежним путём. Полностью закройте и перезапустите приложение, чтобы применить.';
+
+  @override
+  String get nativeSessionEnabled => 'В этом запуске нативное чтение разрешено';
+
+  @override
+  String get nativeSessionDisabled => 'В этом запуске используется чтение через Dart';
+
+  @override
+  String get nativeSessionRestart => 'Изменения вступят в силу при следующем холодном запуске';
+
+  @override
+  String get nativeSessionSaveFailed => 'Не удалось сохранить состояние переключателя. Повторите попытку.';
+
+  @override
+  String get nativeSessionUnavailable => 'Не удалось получить статус подписок';
+
+  @override
+  String nativeSessionSubscriptions(int count) {
+    return 'Активных нативных подписок: $count';
+  }
+
+  @override
   String get nearbyThisChat => 'Этот чат';
 
   @override

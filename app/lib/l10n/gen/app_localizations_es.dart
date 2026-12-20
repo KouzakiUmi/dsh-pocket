@@ -19500,6 +19500,33 @@ class L10nEs extends L10n {
   String get nativeReaderUnavailable => 'No se pudo abrir el lector de chat';
 
   @override
+  String get nativeSessionTitle => 'Lectura nativa local (experimental)';
+
+  @override
+  String get nativeSessionHint =>
+      'Solo para chats principales locales. Los envíos y aprobaciones mantienen la ruta actual. Cierra por completo y vuelve a abrir la app para aplicar.';
+
+  @override
+  String get nativeSessionEnabled => 'Lectura nativa permitida en este inicio';
+
+  @override
+  String get nativeSessionDisabled => 'Usando lectura con Dart en este inicio';
+
+  @override
+  String get nativeSessionRestart => 'Los cambios se aplicarán en el próximo inicio en frío';
+
+  @override
+  String get nativeSessionSaveFailed => 'No se pudo guardar el estado del ajuste. Inténtalo de nuevo.';
+
+  @override
+  String get nativeSessionUnavailable => 'No se pudo obtener el estado de las suscripciones';
+
+  @override
+  String nativeSessionSubscriptions(int count) {
+    return 'Suscripciones nativas activas: $count';
+  }
+
+  @override
   String get nearbyThisChat => 'Este chat';
 
   @override

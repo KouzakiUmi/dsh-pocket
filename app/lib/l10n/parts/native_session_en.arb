@@ -1,0 +1,11 @@
+{
+  "nativeSessionTitle": "Native local reads (experimental)",
+  "nativeSessionHint": "Local main chats only. Sending and approvals keep the existing path. Force-close and relaunch the app to apply.",
+  "nativeSessionEnabled": "Native reads allowed for this launch",
+  "nativeSessionDisabled": "Using Dart reads for this launch",
+  "nativeSessionRestart": "Changes take effect on next cold start",
+  "nativeSessionSaveFailed": "Couldn’t save switch state. Please try again.",
+  "nativeSessionUnavailable": "Couldn’t get subscription status",
+  "nativeSessionSubscriptions": "Active native subscriptions: {count}",
+  "@nativeSessionSubscriptions": {"placeholders": {"count": {"type": "int"}}}
+}

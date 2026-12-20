@@ -33935,6 +33935,54 @@ abstract class L10n {
   /// **'暂时无法打开会话阅读'**
   String get nativeReaderUnavailable;
 
+  /// No description provided for @nativeSessionTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'本机原生读取（实验性）'**
+  String get nativeSessionTitle;
+
+  /// No description provided for @nativeSessionHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'仅影响本机引擎的主聊天。发送和审批方式不变。完全退出并重新启动应用后生效。'**
+  String get nativeSessionHint;
+
+  /// No description provided for @nativeSessionEnabled.
+  ///
+  /// In zh, this message translates to:
+  /// **'本次启动已允许原生读取'**
+  String get nativeSessionEnabled;
+
+  /// No description provided for @nativeSessionDisabled.
+  ///
+  /// In zh, this message translates to:
+  /// **'本次启动使用 Dart 读取'**
+  String get nativeSessionDisabled;
+
+  /// No description provided for @nativeSessionRestart.
+  ///
+  /// In zh, this message translates to:
+  /// **'设置已保存，完全退出并重新启动应用后生效。'**
+  String get nativeSessionRestart;
+
+  /// No description provided for @nativeSessionSaveFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'保存开关状态失败，请重试'**
+  String get nativeSessionSaveFailed;
+
+  /// No description provided for @nativeSessionUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'无法获取订阅状态'**
+  String get nativeSessionUnavailable;
+
+  /// No description provided for @nativeSessionSubscriptions.
+  ///
+  /// In zh, this message translates to:
+  /// **'活跃原生订阅数：{count}'**
+  String nativeSessionSubscriptions(int count);
+
   /// No description provided for @nearbyThisChat.
   ///
   /// In zh, this message translates to:

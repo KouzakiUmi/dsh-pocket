@@ -18463,6 +18463,32 @@ class L10nJa extends L10n {
   String get nativeReaderUnavailable => '会話リーダーを開けませんでした';
 
   @override
+  String get nativeSessionTitle => 'ローカルネイティブ読み取り（実験的）';
+
+  @override
+  String get nativeSessionHint => 'ローカルのメインチャットのみ対象です。送信と承認は既存経路のままとなり、アプリを完全終了して再起動すると反映されます。';
+
+  @override
+  String get nativeSessionEnabled => '今回の起動ではネイティブ読み取りを許可しています';
+
+  @override
+  String get nativeSessionDisabled => '今回の起動では Dart 読み取りを使用します';
+
+  @override
+  String get nativeSessionRestart => '変更は次回のコールドスタート時に反映されます';
+
+  @override
+  String get nativeSessionSaveFailed => '設定の保存に失敗しました。もう一度お試しください。';
+
+  @override
+  String get nativeSessionUnavailable => '購読状態を取得できません';
+
+  @override
+  String nativeSessionSubscriptions(int count) {
+    return 'アクティブなネイティブ購読数：$count';
+  }
+
+  @override
   String get nearbyThisChat => 'このチャット';
 
   @override

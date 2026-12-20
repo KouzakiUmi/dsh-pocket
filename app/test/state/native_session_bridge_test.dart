@@ -609,6 +609,46 @@ void main() {
     expect(bindings.of('local', client), greaterThan(third));
   });
 
+  test('dispose during cold attach retires the delayed lifetime without reviving the bridge', () async {
+    final attached = Completer<Object?>();
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(_channel, (call) async {
+      calls.add(call);
+      if (call.method == 'attach') return attached.future;
+      return null;
+    });
+    final bridge = NativeSessionBridge();
+    final opening = bridge.ensureAttached();
+    await bridge.dispose();
+    attached.complete({'lifetime': 7, 'generation': 1});
+    await expectLater(opening, throwsStateError);
+    expect(bridge.lifetime, isNull);
+    expect(calls.map((call) => call.method), ['attach', 'detach']);
+    expect(calls.last.arguments, {'lifetime': 7});
+  });
+
+  test('a delayed detach cannot remove a replacement bridge handler', () async {
+    final channel = _BridgeChannel()..install();
+    final first = NativeSessionBridge();
+    await first.attach();
+    final detaching = first.dispose();
+    final second = NativeSessionBridge();
+    addTearDown(second.dispose);
+    await detaching;
+    final attached = await second.attach();
+    final events = <NativeSessionPublished>[];
+    final subscription = second.published.listen(events.add);
+    addTearDown(subscription.cancel);
+    await channel.event('published', {
+      'lifetime': attached.lifetime,
+      'generation': attached.generation,
+      'session': 'a',
+      'cursor': 1,
+      'registration': 1,
+    });
+    expect(events.single.cursor, 1);
+  });
+
   test('dispose detaches the attached lifetime', () async {
     final channel = _BridgeChannel()..install();
     final bridge = NativeSessionBridge();

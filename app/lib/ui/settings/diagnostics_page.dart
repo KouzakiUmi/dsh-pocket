@@ -31,7 +31,10 @@ import '../phone/phone_control_screen.dart';
 import '../theme/app_icons.dart';
 import 'settings_widgets.dart';
 import 'direct_engine_settings.dart';
+import 'native_session_section.dart';
 import '../common/brief_notice.dart';
+
+export 'native_session_section.dart';
 
 /// Self-service diagnostics: what the app knows about the runtime and the
 /// connection, plus a copyable report with every secret redacted.
@@ -158,6 +161,10 @@ class DiagnosticsPage extends ConsumerWidget {
         // The note belongs to the export card; the next group starts 24 below
         // it, as groups do.
         const DiagnosticsBundleNote(),
+        if (ref.watch(operatingSystemProvider) == 'android') ...[
+          const SizedBox(height: 24),
+          const NativeSessionSection(),
+        ],
         if (ref.watch(androidSystemFeaturesProvider)) ...[const SizedBox(height: 24), const DirectEngineSettings()],
       ],
     );

@@ -110,13 +110,11 @@ class SessionOwner(
         require(url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null)
         require(session.isNotBlank())
         require(cookie == null || (cookie.isNotBlank() && cookie.all { it in ' '..'~' }))
-        // An override names another authority for the cookie: loopback forwards only.
-        require(hostHeader == null || (loopback && hostHeader.isNotEmpty() && hostHeader.all(::authorityChar)))
         checkLifetime(life)
         if (url != this.host || binding != this.binding || hostHeader != this.hostHeader) {
-            // SessionTransport validates HTTPS/loopback in its constructor.
+            // SessionTransport validates the forwarded authority against the socket URL.
             // Build first: a rejected candidate must not retire the live one.
-            val candidate = createTransport(url, cookie, life, generation + 1)
+            val candidate = createTransport(url, hostHeader, cookie, life, generation + 1)
             // Never move a watch between transport queues, even for identical IDs.
             transport?.close()
             sessions.clear()
@@ -129,7 +127,7 @@ class SessionOwner(
         }
         val id = ++registrations
         val current = sessions[session]
-        if (current != null) {
+        if (current != null && !current.watch.terminal) {
             current.id = id
             current.quiet = quiet
             current.watch.quiet = quiet
@@ -300,8 +298,10 @@ class SessionOwner(
 
     private fun live(life: Int, source: Int) = attached && life == lifetime && source == generation
 
-    private fun createTransport(url: HttpUrl, cookie: String?, life: Int, source: Int) = SessionTransport(
-        url.toString(), cookie,
+    private fun createTransport(
+        url: HttpUrl, authority: String?, cookie: String?, life: Int, source: Int,
+    ) = SessionTransport(
+        url.toString(), cookie, hostHeader = authority,
         onConnectionStarted = {
             synchronized(this) {
                 if (live(life, source)) {
@@ -373,8 +373,14 @@ class SessionOwner(
         reason: SessionWatch.Reason,
         code: String?,
     ) {
-        if (!live(life, source) || !foreground || connectionEpoch != epoch) return
+        if (!live(life, source)) return
         val entry = sessions.entries.firstOrNull { it.value.watch === watch } ?: return
+        if (!foreground || connectionEpoch != epoch) {
+            // Only the old foreground interval stopped. The still-registered
+            // watch may reattach on the same queue after this callback exits.
+            watch.terminal = false
+            return
+        }
         val session = entry.key
         val registration = entry.value.id
         sessions.remove(session)
@@ -388,8 +394,5 @@ class SessionOwner(
 
     private companion object {
         val LOOPBACK = setOf("127.0.0.1", "::1", "localhost")
-
-        /** host[:port] characters: printable ASCII without space, '/' or '@'. */
-        fun authorityChar(c: Char) = c in '!'..'~' && c != '/' && c != '@'
     }
 }

@@ -18492,6 +18492,32 @@ class L10nKo extends L10n {
   String get nativeReaderUnavailable => '대화 뷰어를 열 수 없습니다';
 
   @override
+  String get nativeSessionTitle => '로컬 네이티브 읽기(실험적)';
+
+  @override
+  String get nativeSessionHint => '로컬 기본 채팅에만 적용됩니다. 전송과 승인은 기존 경로를 유지하며, 앱을 완전히 종료했다가 다시 시작하면 반영됩니다.';
+
+  @override
+  String get nativeSessionEnabled => '이번 실행에서 네이티브 읽기가 허용되었습니다';
+
+  @override
+  String get nativeSessionDisabled => '이번 실행에서는 Dart 읽기를 사용합니다';
+
+  @override
+  String get nativeSessionRestart => '변경 사항은 다음 콜드 스타트 시 적용됩니다';
+
+  @override
+  String get nativeSessionSaveFailed => '설정 상태를 저장하지 못했습니다. 다시 시도해 주세요.';
+
+  @override
+  String get nativeSessionUnavailable => '구독 상태를 가져올 수 없습니다';
+
+  @override
+  String nativeSessionSubscriptions(int count) {
+    return '활성 네이티브 구독 수: $count';
+  }
+
+  @override
   String get nearbyThisChat => '이 채팅';
 
   @override

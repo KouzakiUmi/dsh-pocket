@@ -1,0 +1,11 @@
+{
+  "nativeSessionTitle": "Нативное чтение на устройстве (экспериментально)",
+  "nativeSessionHint": "Только для основных локальных чатов. Отправка и подтверждения идут прежним путём. Полностью закройте и перезапустите приложение, чтобы применить.",
+  "nativeSessionEnabled": "В этом запуске нативное чтение разрешено",
+  "nativeSessionDisabled": "В этом запуске используется чтение через Dart",
+  "nativeSessionRestart": "Изменения вступят в силу при следующем холодном запуске",
+  "nativeSessionSaveFailed": "Не удалось сохранить состояние переключателя. Повторите попытку.",
+  "nativeSessionUnavailable": "Не удалось получить статус подписок",
+  "nativeSessionSubscriptions": "Активных нативных подписок: {count}",
+  "@nativeSessionSubscriptions": {"placeholders": {"count": {"type": "int"}}}
+}

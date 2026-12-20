@@ -14,6 +14,7 @@ class NativeSessionBridge {
     _channel.setMethodCallHandler(_onMethod);
   }
 
+  /// Default only for launches without an explicit device preference.
   static const enabled = bool.fromEnvironment('DSH_NATIVE_SESSION');
 
   final MethodChannel _channel;
@@ -42,7 +43,14 @@ class NativeSessionBridge {
     if (result is! Map || result['lifetime'] is! int || result['generation'] is! int) {
       throw const FormatException('Invalid native session lifetime');
     }
-    _lifetime = result['lifetime'] as int;
+    final lifetime = result['lifetime'] as int;
+    if (_disposed) {
+      // The attach was still in flight when dispose captured a null lifetime.
+      // Retire only its own reply, even if a new engine has since attached.
+      await _detachLifetime(lifetime);
+      throw StateError('NativeSessionBridge was disposed while attaching');
+    }
+    _lifetime = lifetime;
     _generation = result['generation'] as int;
     return NativeSessionAttached(_lifetime!, _generation);
   }
@@ -61,6 +69,10 @@ class NativeSessionBridge {
     if (_disposed) throw StateError('NativeSessionBridge is disposed');
     if (lifetime == null) return;
     _lifetime = null;
+    await _detachLifetime(lifetime);
+  }
+
+  Future<void> _detachLifetime(int lifetime) async {
     try {
       await _channel.invokeMethod<Object?>('detach', {'lifetime': lifetime});
     } on PlatformException catch (error) {
@@ -116,18 +128,28 @@ class NativeSessionBridge {
     _disposed = true;
     final lifetime = _lifetime;
     _lifetime = null;
+    // A replacement bridge can install its handler while detach is in flight.
+    _channel.setMethodCallHandler(null);
     try {
-      if (lifetime != null) {
-        await _channel.invokeMethod<Object?>('detach', {'lifetime': lifetime});
-      }
-    } on PlatformException catch (error) {
-      if (error.code != 'stale_lifetime') rethrow;
+      if (lifetime != null) await _detachLifetime(lifetime);
     } finally {
-      _channel.setMethodCallHandler(null);
       // Start all closes together: a paused subscriber on one stream must not
       // delay closing the other streams.
       await Future.wait([_published.close(), _authRequired.close(), _stopped.close()]);
     }
+  }
+
+  /// A diagnostic read must not advance or retire the active generation. A
+  /// delayed stats reply may arrive after another host has already opened.
+  Future<int?> subscriptionCount() async {
+    final lifetime = _lifetime;
+    if (lifetime == null) return 0;
+    final generation = _generation;
+    final result = await _channel.invokeMethod<Object?>('stats', {'lifetime': lifetime});
+    if (_lifetime != lifetime || _generation != generation || result is! Map) return null;
+    if (result['lifetime'] != lifetime || result['generation'] != generation) return null;
+    final count = result['subscriptions'];
+    return count is int && count >= 0 ? count : null;
   }
 
   Future<Map<String, Object?>> stats() async {

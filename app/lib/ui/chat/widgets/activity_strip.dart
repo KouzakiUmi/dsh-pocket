@@ -49,7 +49,9 @@ class ActivityStripSlot extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final hideStrip = ref.watch(uiHiddenProvider(UiHideItem.activityStrip));
-    final showTokens = !ref.watch(uiHiddenProvider(UiHideItem.tokenCount));
+    final hideTokens = ref.watch(uiHiddenProvider(UiHideItem.tokenCount));
+    final usingNative = ref.watch(chatProvider(sessionId).select((s) => s.usingNativeSession));
+    final showTokens = !hideTokens && !usingNative;
     final showWhale = !ref.watch(uiHiddenProvider(UiHideItem.whaleTail));
     final activity = ref.watch(runActivityProvider(sessionId));
     final pulse = ref.watch(runPulseProvider(sessionId));

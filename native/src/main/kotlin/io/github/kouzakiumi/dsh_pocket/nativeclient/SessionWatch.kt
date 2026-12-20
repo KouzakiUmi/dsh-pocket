@@ -28,6 +28,9 @@ class SessionWatch @JvmOverloads constructor(
     val transcript get() = follow.transcript
     internal val revision get() = follow.revision ?: 0
     internal val ready get() = follow.ready
+    // Set on the transport queue before removal, visible to a simultaneous
+    // owner.open even while the terminal callback waits for the owner lock.
+    @Volatile internal var terminal: Boolean = false
 
     /** Called only on the transport queue, together with the transcript copy. */
     internal fun readSync(sinceSeq: Int, requestBaseline: Boolean = false): Map<String, Any?>? =

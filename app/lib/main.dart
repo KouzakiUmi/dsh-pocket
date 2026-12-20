@@ -1,5 +1,5 @@
 import 'dart:async';
-
+import 'dart:io' show Platform;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -18,6 +18,7 @@ import 'launch/launch_state.dart';
 import 'links/page_links.dart' show registerPageLink, tavernPageLink;
 import 'runtime/local_paths.dart';
 import 'state/locale_state.dart';
+import 'state/native_session_settings.dart';
 import 'ui/common/third_party_licenses.dart';
 import 'ui/fx/metal/metal_shader.dart';
 import 'ui/fx/waves/distortion_wave.dart';
@@ -51,11 +52,14 @@ Future<void> _startApp() async {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     SystemChrome.setSystemUIOverlayStyle(dshSystemOverlay(PlatformDispatcher.instance.platformBrightness));
   }
+  final nativeSessionEnabled = Platform.isAndroid && await loadNativeSessionEnabled();
   runApp(
     ProviderScope(
-      overrides: isDesktop
-          ? [...thisComputerOverrides(), windowControlsProvider.overrideWithValue(DesktopWindow.instance)]
-          : const [],
+      overrides: [
+        if (isDesktop) ...thisComputerOverrides(),
+        if (isDesktop) windowControlsProvider.overrideWithValue(DesktopWindow.instance),
+        nativeSessionEnabledProvider.overrideWithValue(nativeSessionEnabled),
+      ],
       child: const DshApp(),
     ),
   );
