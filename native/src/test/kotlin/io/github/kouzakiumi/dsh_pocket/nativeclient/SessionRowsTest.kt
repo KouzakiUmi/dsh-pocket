@@ -135,6 +135,17 @@ class SessionRowsTest {
         assertFalse(items[1].containsKey("images"))
     }
 
+    @Test fun attachmentByteCountsNeverRoundThroughDoubleOrClampOnOverflow() {
+        fun size(literal: String) = FileAttachment.fromJson(JSONObject("""{"bytes":$literal}""")).bytes
+        assertEquals(9_007_199_254_740_993L, size("9007199254740993"))
+        assertEquals(9_007_199_254_740_993L, size("9007199254740993.0"))
+        assertNull(size("9007199254740993.5"))
+        assertNull(size("9223372036854775808"))
+        assertNull(size("-9223372036854775809"))
+        // Android org.json may deliver a double for an out-of-range literal.
+        assertNull(FileAttachment.fromJson(JSONObject().put("bytes", Long.MAX_VALUE.toDouble())).bytes)
+    }
+
     @Test fun missingAndExplicitNullAttachmentBytesStayAbsentFromRows() {
         val attached = user(0, "caption")
             .attach("image", JSONObject().put("attachmentId", "missing").put("mediaType", "image/png"))
