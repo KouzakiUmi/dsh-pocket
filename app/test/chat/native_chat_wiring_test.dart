@@ -363,6 +363,7 @@ class _Harness {
     bool activate = false,
     Map<String, Object?>? initialSync,
     bool? nativeEnabled,
+    bool? remoteEnabled,
     HostRef? activeHost,
     HostKind connectionKind = HostKind.local,
     bool isLocal = true,
@@ -418,6 +419,7 @@ class _Harness {
         currentSessionProvider.overrideWith(_SelectedSession.new),
         nativeSessionBridgeProvider.overrideWithValue(bridge),
         if (nativeEnabled != null) nativeSessionEnabledProvider.overrideWithValue(nativeEnabled),
+        if (remoteEnabled != null) nativeRemoteSessionEnabledProvider.overrideWithValue(remoteEnabled),
       ];
       final hostConnection = HostConnection(
         client: client,
@@ -447,7 +449,8 @@ class _Harness {
       if (channel.deferFirstPublication) {
         await waitSync(() => channel.hasActiveRegistration, 'native registration');
       } else {
-        await harness.ready(native: (nativeEnabled ?? NativeSessionBridge.enabled) && supportsNativeSession);
+        final localEnabled = nativeEnabled ?? NativeSessionBridge.enabled;
+        await harness.ready(native: supportsNativeSession && (localEnabled || (remoteEnabled ?? false)));
       }
       return harness;
     } catch (_) {
@@ -687,6 +690,7 @@ void main() {
     bool activate = false,
     Map<String, Object?>? initialSync,
     bool? nativeEnabled,
+    bool? remoteEnabled,
     HostRef? activeHost,
     HostKind connectionKind = HostKind.local,
     bool isLocal = true,
@@ -703,6 +707,7 @@ void main() {
       activate: activate,
       initialSync: initialSync,
       nativeEnabled: nativeEnabled,
+      remoteEnabled: remoteEnabled,
       activeHost: activeHost,
       connectionKind: connectionKind,
       isLocal: isLocal,
@@ -990,6 +995,213 @@ void main() {
           nativeEnabled: true,
         );
       });
+    });
+
+    group('remote native read eligibility', () {
+      const remoteHosts = [
+        (label: 'SSH', host: HostRef.ssh('ssh-a')),
+        (label: 'paired computer', host: HostRef.computer('paired-a')),
+      ];
+
+      for (final entry in remoteHosts) {
+        test('${entry.label} opens native only when remoteEnabled and identity match', () async {
+          await scenario(
+            (h) async {
+              await h.ready(native: true);
+              await h.settle();
+              expect(h.container.read(activeHostProvider), entry.host);
+              expect(nativeChannel.openCalls, hasLength(1));
+              expect(nativeChannel.syncCalls, hasLength(1));
+              final open = nativeChannel.openCalls.single;
+              expect(open.arguments['hostHeader'], '127.0.0.1:2222');
+              final connection = (h.client.carrier as DshHttpCarrier).connection;
+              expect(connection.hostHeader, '127.0.0.1:2222');
+              expect(connection.authority, '127.0.0.1:2222');
+              expect(connection.cookie?.authority, '127.0.0.1:2222');
+              expect(open.arguments['cookie'], connection.cookie?.header);
+              expect(nativeChannel.hasActiveRegistration, isTrue);
+              expect(h.primaryFollows, isEmpty);
+              expect(h.client.primarySnapshots, 0);
+              expect(h.state.usingNativeSession, isTrue);
+              _expectNoDualTransport(h);
+            },
+            activeHost: entry.host,
+            connectionKind: entry.host.kind,
+            isLocal: false,
+            hostId: entry.host.id,
+            hostHeader: '127.0.0.1:2222',
+            supportsNativeSession: true,
+            nativeEnabled: false,
+            remoteEnabled: true,
+          );
+        });
+
+        test('${entry.label} stays on Dart when remoteEnabled is off and local is on', () async {
+          await scenario(
+            (h) async {
+              await h.ready(native: false);
+              await h.settle();
+              _expectDartOnly(h, nativeChannel);
+              expect(h.container.read(activeHostProvider), entry.host);
+            },
+            activeHost: entry.host,
+            connectionKind: entry.host.kind,
+            isLocal: false,
+            hostId: entry.host.id,
+            hostHeader: '127.0.0.1:2222',
+            supportsNativeSession: true,
+            nativeEnabled: true,
+            remoteEnabled: false,
+          );
+        });
+      }
+
+      test('local engine stays on Dart when only remoteEnabled is on', () async {
+        await scenario(
+          (h) async {
+            await h.ready(native: false);
+            await h.settle();
+            _expectDartOnly(h, nativeChannel);
+            expect(h.container.read(activeHostProvider), HostRef.local);
+          },
+          supportsNativeSession: true,
+          nativeEnabled: false,
+          remoteEnabled: true,
+        );
+      });
+
+      test('local engine stays native with remoteEnabled explicitly off', () async {
+        await scenario(
+          (h) async {
+            await h.ready(native: true);
+            await h.settle();
+            expect(nativeChannel.openCalls, hasLength(1));
+            expect(h.primaryFollows, isEmpty);
+            expect(h.state.usingNativeSession, isTrue);
+            _expectNoDualTransport(h);
+          },
+          supportsNativeSession: true,
+          nativeEnabled: true,
+          remoteEnabled: false,
+        );
+      });
+
+      test('wrong remote hostId stays on Dart', () async {
+        const host = HostRef.ssh('ssh-a');
+        await scenario(
+          (h) async {
+            await h.ready(native: false);
+            await h.settle();
+            _expectDartOnly(h, nativeChannel);
+          },
+          activeHost: host,
+          connectionKind: host.kind,
+          isLocal: false,
+          hostId: 'ssh-b',
+          hostHeader: '127.0.0.1:2222',
+          supportsNativeSession: true,
+          nativeEnabled: false,
+          remoteEnabled: true,
+        );
+      });
+
+      test('agents-only paired computer stays on Dart', () async {
+        const host = HostRef.computer('agents-only');
+        await scenario(
+          (h) async {
+            await h.ready(native: false);
+            await h.settle();
+            _expectDartOnly(h, nativeChannel);
+            expect(h.container.read(activeHostProvider), host);
+          },
+          activeHost: host,
+          connectionKind: host.kind,
+          isLocal: false,
+          hostId: host.id,
+          hasDsh: false,
+          hostHeader: '127.0.0.1:2222',
+          supportsNativeSession: true,
+          nativeEnabled: false,
+          remoteEnabled: true,
+        );
+      });
+
+      test('relay stays on Dart even with both flags on', () async {
+        const host = HostRef.relay('relay-a');
+        await scenario(
+          (h) async {
+            await h.ready(native: false);
+            await h.settle();
+            _expectDartOnly(h, nativeChannel);
+            expect(h.container.read(activeHostProvider), host);
+          },
+          activeHost: host,
+          connectionKind: host.kind,
+          isLocal: false,
+          hostId: host.id,
+          hostHeader: '127.0.0.1:2222',
+          supportsNativeSession: true,
+          nativeEnabled: true,
+          remoteEnabled: true,
+        );
+      });
+
+      test('thisComputer stays on Dart even with both flags on', () async {
+        const host = HostRef.thisComputer;
+        await scenario(
+          (h) async {
+            await h.ready(native: false);
+            await h.settle();
+            _expectDartOnly(h, nativeChannel);
+            expect(h.container.read(activeHostProvider), host);
+          },
+          activeHost: host,
+          connectionKind: host.kind,
+          isLocal: false,
+          hostId: host.id,
+          hostHeader: '127.0.0.1:2222',
+          supportsNativeSession: true,
+          nativeEnabled: true,
+          remoteEnabled: true,
+        );
+      });
+
+      for (final entry in remoteHosts) {
+        test('${entry.label} without a forwarded Host stays on Dart', () async {
+          await scenario(
+            (h) async {
+              await h.ready(native: false);
+              await h.settle();
+              _expectDartOnly(h, nativeChannel);
+            },
+            activeHost: entry.host,
+            connectionKind: entry.host.kind,
+            isLocal: false,
+            hostId: entry.host.id,
+            supportsNativeSession: true,
+            nativeEnabled: false,
+            remoteEnabled: true,
+          );
+        });
+
+        test('${entry.label} with a non-loopback forwarded Host stays on Dart', () async {
+          await scenario(
+            (h) async {
+              await h.ready(native: false);
+              await h.settle();
+              _expectDartOnly(h, nativeChannel);
+            },
+            activeHost: entry.host,
+            connectionKind: entry.host.kind,
+            isLocal: false,
+            hostId: entry.host.id,
+            hostHeader: 'forwarded.example:2222',
+            supportsNativeSession: true,
+            nativeEnabled: false,
+            remoteEnabled: true,
+          );
+        });
+      }
     });
 
     test('a host switch waits for delayed native close before the only Dart read', () async {
