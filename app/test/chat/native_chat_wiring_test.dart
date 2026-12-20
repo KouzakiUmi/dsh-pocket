@@ -192,9 +192,57 @@ class _ObservedClient extends DshClient {
   }
 }
 
-class _LocalHost extends ActiveHostController {
+class _MetadataHttpCarrier extends DshHttpCarrier {
+  _MetadataHttpCarrier(super.connection, this.inner);
+
+  final DshHttpCarrier inner;
+
   @override
-  HostRef build() => HostRef.local;
+  String get kind => inner.kind;
+
+  @override
+  Future<RpcResult> call(String endpoint, Map<String, Object?> args, {Duration? timeout}) =>
+      inner.call(endpoint, args, timeout: timeout);
+
+  @override
+  Future<DshMuxLink> openLink(MuxOptions options) => inner.openLink(options);
+
+  @override
+  Future<void> close() async {
+    try {
+      await inner.close();
+    } finally {
+      connection.close();
+    }
+  }
+}
+
+class _WrappedCarrier extends DshCarrier {
+  _WrappedCarrier(this.inner);
+
+  final DshHttpCarrier inner;
+
+  @override
+  String get kind => inner.kind;
+
+  @override
+  Future<RpcResult> call(String endpoint, Map<String, Object?> args, {Duration? timeout}) =>
+      inner.call(endpoint, args, timeout: timeout);
+
+  @override
+  Future<DshMuxLink> openLink(MuxOptions options) => inner.openLink(options);
+
+  @override
+  Future<void> close() => inner.close();
+}
+
+class _LocalHost extends ActiveHostController {
+  _LocalHost([this.host = HostRef.local]);
+
+  final HostRef host;
+
+  @override
+  HostRef build() => host;
 
   @override
   Future<void> get ready async {}
@@ -257,6 +305,14 @@ class _Harness {
     bool activate = false,
     Map<String, Object?>? initialSync,
     bool? nativeEnabled,
+    HostRef? activeHost,
+    HostKind connectionKind = HostKind.local,
+    bool isLocal = true,
+    String? hostId,
+    bool hasDsh = true,
+    String? hostHeader,
+    Uri Function(Uri base)? baseUriOverride,
+    bool wrapCarrier = false,
   }) async {
     final host = await FakeDsh.start();
     _ObservedClient? openedClient;
@@ -264,9 +320,23 @@ class _Harness {
     ProviderContainer? openedContainer;
     void Function()? leave;
     try {
-      final connection = DshConnection(host.baseUri);
+      final connection = DshConnection(host.baseUri, hostHeader: hostHeader);
       await connection.login(FakeDsh.token);
-      final client = openedClient = _ObservedClient(DshHttpCarrier(connection));
+      final inner = DshHttpCarrier(connection);
+      final DshCarrier carrier;
+      if (baseUriOverride != null) {
+        final metadata = DshConnection(
+          baseUriOverride(host.baseUri),
+          hostHeader: hostHeader,
+          cookie: connection.cookie,
+        );
+        carrier = _MetadataHttpCarrier(metadata, inner);
+      } else if (wrapCarrier) {
+        carrier = _WrappedCarrier(inner);
+      } else {
+        carrier = inner;
+      }
+      final client = openedClient = _ObservedClient(carrier);
       await client.mux.ready();
       final bridge = openedBridge = NativeSessionBridge(channel: _nativeChannel);
       final answers = <Map<String, Object?>>[];
@@ -286,14 +356,21 @@ class _Harness {
         return {'ok': true};
       };
       final overrides = <Override>[
-        activeHostProvider.overrideWith(_LocalHost.new),
+        activeHostProvider.overrideWith(() => _LocalHost(activeHost ?? HostRef.local)),
         currentSessionProvider.overrideWith(_SelectedSession.new),
         nativeSessionBridgeProvider.overrideWithValue(bridge),
         if (nativeEnabled != null) nativeSessionEnabledProvider.overrideWithValue(nativeEnabled),
       ];
-      final local = HostConnection(client: client, isLocal: true, supportsNativeSession: supportsNativeSession);
+      final hostConnection = HostConnection(
+        client: client,
+        isLocal: isLocal,
+        kind: connectionKind,
+        hostId: hostId,
+        hasDsh: hasDsh,
+        supportsNativeSession: supportsNativeSession,
+      );
       final container = openedContainer = ProviderContainer(
-        overrides: [...overrides, activeConnectionProvider.overrideWithValue(AsyncData(local))],
+        overrides: [...overrides, activeConnectionProvider.overrideWithValue(AsyncData(hostConnection))],
       );
       final harness = _Harness(host, client, channel, bridge, overrides, timeline, answers, prompts)
         ..container = container;
@@ -514,6 +591,14 @@ void _expectNoDualTransport(_Harness h) {
   );
 }
 
+void _expectDartOnly(_Harness h, _NativeChannel channel) {
+  expect(channel.calls, isEmpty);
+  expect(h.primaryFollows, hasLength(1));
+  expect(h.client.primarySnapshots, 1);
+  expect(h.state.usingNativeSession, isFalse);
+  _expectNoDualTransport(h);
+}
+
 int _rpcCount(_Harness h, String method) => h.host.rpcCalls.where((call) => call['method'] == method).length;
 
 void main() {
@@ -541,6 +626,14 @@ void main() {
     bool activate = false,
     Map<String, Object?>? initialSync,
     bool? nativeEnabled,
+    HostRef? activeHost,
+    HostKind connectionKind = HostKind.local,
+    bool isLocal = true,
+    String? hostId,
+    bool hasDsh = true,
+    String? hostHeader,
+    Uri Function(Uri base)? baseUriOverride,
+    bool wrapCarrier = false,
   }) => HttpOverrides.runWithHttpOverrides(() async {
     final h = await _Harness.start(
       channel: nativeChannel,
@@ -549,6 +642,14 @@ void main() {
       activate: activate,
       initialSync: initialSync,
       nativeEnabled: nativeEnabled,
+      activeHost: activeHost,
+      connectionKind: connectionKind,
+      isLocal: isLocal,
+      hostId: hostId,
+      hasDsh: hasDsh,
+      hostHeader: hostHeader,
+      baseUriOverride: baseUriOverride,
+      wrapCarrier: wrapCarrier,
     );
     try {
       await body(h);
@@ -645,6 +746,168 @@ void main() {
         expect(h.state.usingNativeSession, isFalse);
         _expectNoDualTransport(h);
       }, nativeEnabled: true);
+    });
+
+    group('host eligibility matrix', () {
+      const remoteHosts = [
+        (label: 'SSH', host: HostRef.ssh('ssh-a')),
+        (label: 'paired computer', host: HostRef.computer('paired-a')),
+        (label: 'this computer', host: HostRef.thisComputer),
+        (label: 'relay', host: HostRef.relay('relay-a')),
+      ];
+      for (final entry in remoteHosts) {
+        test('explicit on keeps ${entry.label} on Dart despite claimed native capability', () async {
+          await scenario(
+            (h) async {
+              await h.ready(native: false);
+              await h.settle();
+              _expectDartOnly(h, nativeChannel);
+              expect(h.container.read(activeHostProvider), entry.host);
+            },
+            activeHost: entry.host,
+            connectionKind: entry.host.kind,
+            isLocal: false,
+            hostId: entry.host.id,
+            hostHeader: 'forwarded.example:2222',
+            nativeEnabled: true,
+          );
+        });
+      }
+
+      test('explicit on keeps an agents-only computer on Dart', () async {
+        const host = HostRef.computer('agents-only');
+        await scenario(
+          (h) async {
+            await h.ready(native: false);
+            await h.settle();
+            _expectDartOnly(h, nativeChannel);
+            expect(h.container.read(activeHostProvider), host);
+          },
+          activeHost: host,
+          connectionKind: host.kind,
+          isLocal: false,
+          hostId: host.id,
+          hasDsh: false,
+          hostHeader: 'forwarded.example:2222',
+          nativeEnabled: true,
+        );
+      });
+
+      test('a local host kind without local transport stays on Dart', () async {
+        await scenario(
+          (h) async {
+            await h.ready(native: false);
+            await h.settle();
+            _expectDartOnly(h, nativeChannel);
+          },
+          connectionKind: HostKind.local,
+          isLocal: false,
+          nativeEnabled: true,
+        );
+      });
+
+      test('a remote host kind cannot masquerade as a local transport', () async {
+        await scenario(
+          (h) async {
+            await h.ready(native: false);
+            await h.settle();
+            _expectDartOnly(h, nativeChannel);
+          },
+          connectionKind: HostKind.ssh,
+          isLocal: true,
+          hostId: 'ssh-a',
+          nativeEnabled: true,
+        );
+      });
+
+      test('a stale remote active host keeps an eligible local connection on Dart', () async {
+        await scenario(
+          (h) async {
+            await h.ready(native: false);
+            await h.settle();
+            _expectDartOnly(h, nativeChannel);
+            expect(h.container.read(activeHostProvider), const HostRef.relay('stale'));
+          },
+          activeHost: const HostRef.relay('stale'),
+          nativeEnabled: true,
+        );
+      });
+
+      test('a stale remote connection under the local active host stays on Dart', () async {
+        await scenario(
+          (h) async {
+            await h.ready(native: false);
+            await h.settle();
+            _expectDartOnly(h, nativeChannel);
+            expect(h.container.read(activeHostProvider), HostRef.local);
+          },
+          connectionKind: HostKind.relay,
+          isLocal: false,
+          hostId: 'stale',
+          nativeEnabled: true,
+        );
+      });
+
+      test('a non-HTTP carrier keeps local native capability on Dart', () async {
+        await scenario(
+          (h) async {
+            await h.ready(native: false);
+            await h.settle();
+            _expectDartOnly(h, nativeChannel);
+          },
+          wrapCarrier: true,
+          nativeEnabled: true,
+        );
+      });
+
+      final disguisedUris = <({String label, Uri Function(Uri base) build})>[
+        (label: 'loopback-looking DNS name', build: (base) => base.replace(host: '127.0.0.1.example')),
+        (label: 'localhost-looking DNS name', build: (base) => base.replace(host: 'localhost.example')),
+        (label: 'IPv6 loopback outside the approved set', build: (base) => Uri.parse('http://[::1]:${base.port}')),
+      ];
+      for (final entry in disguisedUris) {
+        test('explicit on rejects ${entry.label}', () async {
+          await scenario(
+            (h) async {
+              await h.ready(native: false);
+              await h.settle();
+              _expectDartOnly(h, nativeChannel);
+            },
+            baseUriOverride: entry.build,
+            nativeEnabled: true,
+          );
+        });
+      }
+
+      test('explicit on rejects non-loopback HTTP despite local native capability', () async {
+        await scenario(
+          (h) async {
+            await h.ready(native: false);
+            await h.settle();
+            _expectDartOnly(h, nativeChannel);
+          },
+          baseUriOverride: (base) => base.replace(host: 'engine.example'),
+          nativeEnabled: true,
+        );
+      });
+
+      test('explicit on preserves native eligibility for an HTTPS local carrier', () async {
+        await scenario(
+          (h) async {
+            await h.ready(native: true);
+            await h.settle();
+            expect(nativeChannel.openCalls, hasLength(1));
+            expect(nativeChannel.openCalls.single.arguments['host'], startsWith('https://127.0.0.1:'));
+            expect(nativeChannel.hasActiveRegistration, isTrue);
+            expect(h.primaryFollows, isEmpty);
+            expect(h.client.primarySnapshots, 0);
+            expect(h.state.usingNativeSession, isTrue);
+            _expectNoDualTransport(h);
+          },
+          baseUriOverride: (base) => base.replace(scheme: 'https'),
+          nativeEnabled: true,
+        );
+      });
     });
 
     test('switching hosts clears the native draft even while the new host is offline', () async {
