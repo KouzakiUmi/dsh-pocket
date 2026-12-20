@@ -563,5 +563,6 @@ List<ChatRow> deriveRows({
     usage: item.usage,
     model: item.model,
     isFinalAnswer: item.isFinalAnswer,
+    screenLine: item.screenLine,
   ),
 );

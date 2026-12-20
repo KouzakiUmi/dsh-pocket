@@ -23,6 +23,7 @@ void main() {
     text: 'new',
     reasoning: 'thought',
     isFinalAnswer: true,
+    screenLine: true,
   );
   final initial = ChatState(items: [user(3, 'my question'), original], loading: false);
   final updated = ChatState(
@@ -39,7 +40,7 @@ void main() {
     expect(initialSelection([earlier], original), isEmpty);
     expect(replyImageTurn(current), 7);
     final trimmed = replyWithText(current, 'shorter');
-    expect((trimmed.turn, trimmed.step), (7, 2));
+    expect((trimmed.turn, trimmed.step, trimmed.screenLine), (7, 2, true));
     const legacy = AssistantChatItem(id: 'a1', rowKey: 'm5.1', text: '', reasoning: '');
     expect(replyImageTurn(legacy), 5);
   });
@@ -68,7 +69,7 @@ void main() {
     final reasoning = process.rows.whereType<AssistantRow>().single.item;
     final answer = rows.whereType<AssistantRow>().single.item;
     expect((reasoning.turn, reasoning.step, reasoning.reasoning), (7, 2, 'thought'));
-    expect((answer.turn, answer.step, answer.text), (7, 2, 'new'));
+    expect((answer.turn, answer.step, answer.text, answer.screenLine), (7, 2, 'new', true));
   });
 
   test('an unchanged draft body picks up its turn and step after a refresh', () {

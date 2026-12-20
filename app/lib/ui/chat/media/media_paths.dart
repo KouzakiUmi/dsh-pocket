@@ -77,4 +77,5 @@ AssistantChatItem replyWithText(AssistantChatItem item, String text) => Assistan
   usage: item.usage,
   model: item.model,
   isFinalAnswer: item.isFinalAnswer,
+  screenLine: item.screenLine,
 );

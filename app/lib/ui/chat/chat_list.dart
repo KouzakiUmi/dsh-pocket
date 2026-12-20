@@ -477,6 +477,14 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     _rows = _rowCache.update(s, foldTurns: foldTurns, artifacts: artifacts, compactTools: compactTools);
     _index = _rowCache.index;
     final keysUnchanged = identical(previousKeys, _index);
+    final moved = prepended && !s.loading && _splitChosen ? _movedReplyKeys(previousRows) : const <String, String>{};
+    if (moved.isNotEmpty) {
+      _splitKey = moved[_splitKey] ?? _splitKey;
+      _fresh.removeWhere((key, _) => moved.containsKey(key));
+    }
+    final seenKeys = moved.isEmpty
+        ? previousKeys
+        : {...previousKeys, for (final entry in moved.entries) entry.value: previousKeys[entry.key]!};
     // Only a draft streaming on keeps the other rows' widgets: anything else
     // may change what a row shows beyond its own item (running, pending,
     // later items, controller lookups).
@@ -493,7 +501,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     if (_settling.isNotEmpty) _settlePieces(_settling, _rows, _index, _afterFrame);
     _autoAnswered = s.autoAnswered;
     if (!keysUnchanged) {
-      _markFresh(previousKeys, hadPending: hadPending, loading: s.loading);
+      _markFresh(seenKeys, hadPending: hadPending, loading: s.loading);
     }
 
     if (s.pending.length > _lastPendingCount) {
@@ -511,13 +519,17 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     if (!s.loading && _splitChosen && prepended) {
       // Restoring turn metadata can also change rows after a valid center.
       // Capture them using the previous split; keep that center if it survives.
-      if (!_pinned) _rememberPrependAnchor(previousRows, previousSplit);
+      if (!_pinned) _rememberPrependAnchor(previousRows, previousSplit, moved);
       for (final row in _rows.whereType<TurnFootnoteRow>()) {
         // This restored footnote is history, not a new row that should grow in.
         if (row.trace.startSeq < previousOldest) _fresh.remove(row.key);
       }
-      final first = previousRows.skip(previousSplit).where((row) => _index.containsKey(row.key)).firstOrNull;
-      if (first case AssistantRow(:final key)) {
+      final first = previousRows
+          .skip(previousSplit)
+          .where((row) => _index.containsKey(moved[row.key] ?? row.key))
+          .firstOrNull;
+      if (first is AssistantRow) {
+        final key = moved[first.key] ?? first.key;
         // Prepending can change the gap before the first surviving forward
         // row. Lay out that history change with the prepend correction.
         _snapPaddingKey = key;
@@ -572,7 +584,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     } else {
       final added = !s.loading && hadSplit && !keysUnchanged
           ? _countAddedTrailingRows(
-              previousKeys,
+              seenKeys,
               previousRows: previousRows,
               hadPending: hadPending,
               prependedOldest: prepended ? previousOldest : null,
@@ -872,13 +884,31 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     }
   }
 
-  void _rememberPrependAnchor(List<ChatRow> previousRows, int previousSplit) {
+  // An earlier reply can take over a shared step key. Follow the original
+  // message under its own id for layout, animations and unread counts.
+  Map<String, String> _movedReplyKeys(List<ChatRow> previousRows) {
+    final moved = <String, String>{};
+    for (final row in previousRows.whereType<AssistantRow>()) {
+      final item = row.item;
+      if (item.key == item.id || item.seq == null) continue;
+      final index = _index[item.id];
+      if (index == null) continue;
+      final next = _rows[index];
+      if (next is AssistantRow && next.item.seq == item.seq && next.item.id == item.id) {
+        moved[item.key] = item.id;
+      }
+    }
+    return moved;
+  }
+
+  void _rememberPrependAnchor(List<ChatRow> previousRows, int previousSplit, Map<String, String> moved) {
     for (final row in _laidOutForwardRows(previousRows, previousSplit)) {
-      if (!_index.containsKey(row.key)) continue;
+      final key = moved[row.key] ?? row.key;
+      if (!_index.containsKey(key)) continue;
       final viewport = RenderAbstractViewport.of(row.body);
       final top = row.body.localToGlobal(Offset.zero, ancestor: viewport).dy;
       if (top + row.body.size.height <= widget.topInset || top >= (_lastViewport ?? 0) - widget.bottomInset) continue;
-      _prependAnchor = (key: row.key, offset: row.offset);
+      _prependAnchor = (key: key, offset: row.offset);
       return;
     }
   }

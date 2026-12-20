@@ -53,11 +53,12 @@ Future<FakeChatController> _open(
   _Head head = _Head.tool,
   bool trace = true,
   bool fluid = false,
+  ChatState? initial,
 }) async {
   usePhoneView(tester);
   final harness = ChatHarness(
     session: 's1',
-    states: {'s1': _snapshot(head: head, trace: trace)},
+    states: {'s1': initial ?? _snapshot(head: head, trace: trace)},
   );
   await tester.pumpWidget(
     testApp(
@@ -312,4 +313,62 @@ void main() {
       expect(tester.takeException(), isNull);
     }
   });
+
+  testWidgets('prepending a message that reuses m1.1 keeps the visible reply anchored', (tester) async {
+    final initial = _reusedKeySnapshot(prepended: false);
+    final initialReply = initial.items.first as AssistantChatItem;
+    expect((initialReply.id, initialReply.key, initialReply.turn, initialReply.step), ('a2', 'm1.1', 1, 1));
+
+    final chat = await _open(tester, head: _Head.assistant, initial: initial);
+    final before = _readingTop(tester, _Head.assistant);
+    final opening = find.byWidgetPredicate((w) => w is AssistantMessage && w.item.text == 'Opening text');
+    expect(tester.widget<AssistantMessage>(opening).item.key, 'm1.1');
+
+    final next = _reusedKeySnapshot(prepended: true);
+    final nextRows = deriveRows(items: next.items, turns: next.turns, running: true, foldTurns: true);
+    final earlierRow = nextRows.whereType<AssistantRow>().firstWhere((row) => row.item.id == 'a0');
+    final openingRow = nextRows.whereType<AssistantRow>().firstWhere((row) => row.item.id == 'a2');
+    expect((earlierRow.key, earlierRow.item.turn, earlierRow.item.step), ('m1.1', 1, 1));
+    expect((openingRow.key, openingRow.item.turn, openingRow.item.step), ('a2', 1, 1));
+
+    chat.emit(next);
+    await _expectHeld(tester, before, head: _Head.assistant);
+    expect(tester.widget<AssistantMessage>(opening).item.key, 'a2');
+  });
+}
+
+ChatState _reusedKeySnapshot({required bool prepended}) {
+  final current = state(running: true);
+  return ChatState(
+    loading: false,
+    running: true,
+    hasMoreHistory: true,
+    turns: current.turns,
+    items: [
+      if (prepended) ...[
+        user(-3, 'Earlier -3 ${'text ' * 10}'),
+        user(-2, 'Earlier -2 ${'text ' * 10}'),
+        user(-1, 'Earlier -1 ${'text ' * 10}'),
+        const AssistantChatItem(
+          id: 'a0',
+          seq: 0,
+          turn: 1,
+          step: 1,
+          rowKey: 'm1.1',
+          text: 'Earlier step occupying the shared row key above the visible reply.',
+          reasoning: '',
+        ),
+      ],
+      AssistantChatItem(
+        id: 'a2',
+        seq: 2,
+        turn: 1,
+        step: 1,
+        rowKey: prepended ? null : 'm1.1',
+        text: 'Opening text',
+        reasoning: '',
+      ),
+      ...current.items.skip(1),
+    ],
+  );
 }
