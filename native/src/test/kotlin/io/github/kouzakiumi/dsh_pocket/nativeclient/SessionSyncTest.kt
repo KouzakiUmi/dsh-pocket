@@ -467,6 +467,30 @@ class SessionSyncTest {
     }
 
     @Test
+    fun handBuiltMetadataDoesNotShareMutableContainersWithBaselineReaders() {
+        val labels = arrayOf("original")
+        val extra = mutableListOf("first")
+        val metadata = mutableMapOf<String, Any>("labels" to labels, "extra" to extra)
+        // Use the Object overload, bypassing any automatic Map conversion.
+        val frame = snapshot().put("custom", metadata as Any)
+        val follow = SessionFollow("s")
+        assertEquals(SessionFollow.Result.APPLIED, follow.begin().accept(frame))
+        fun read() = checkNotNull(
+            follow.sync.read(-1, follow.transcript, follow.revision, follow.ready, requestBaseline = true),
+        ).snapshot()["custom"] as Map<*, *>
+        val first = read()
+        labels[0] = "changed"
+        extra.clear()
+        metadata.clear()
+        val expected = mapOf("labels" to listOf("original"), "extra" to listOf("first"))
+        assertEquals(expected, first)
+        assertEquals(expected, read())
+        assertThrows(UnsupportedOperationException::class.java) {
+            (first["extra"] as MutableList<*>).clear()
+        }
+    }
+
+    @Test
     fun snapshotTemplateIsolatesNestedUnknownMetadataAndUpdatesRevisionAcrossBaselines() {
         val frame = object : JSONObject(snapshot(event(0)).toString()) {
             override fun toString(): String = error("Do not re-encode the entire snapshot")

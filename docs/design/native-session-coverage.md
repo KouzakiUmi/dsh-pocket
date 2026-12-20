@@ -7,7 +7,7 @@
 | [2.3.6 正式版](native-release-2.3.6-handoff.md)（`6534f59`） | S0–S2 已并入，本机引擎的主聊天可以在编译时选择原生读取。正式包默认关闭 | 应用内没有切换入口 |
 | 2.3.7 正式版（`v2.3.7+12201646` / `ec120c1`） | Android「设置 → 诊断」可保存下次启动偏好，查看本次状态和活跃原生订阅数。未设置时采用编译默认值（正式包默认关闭）。持久消息、发送、取消、审批和提问仍由 Dart 处理 | 尚未完成[同一应用真机验收](native-session-in-app.md) |
 | [2.3.8 正式版](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.8%2B12210028)（`afb6084`） | [正式工作流](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50650016441)已完成。重同步、鉴权去重、关闭确认、迟到事件隔离和通话豁免已接入 | 原生读取仍只开放给本机引擎，远程由 Dart 读取 |
-| 2.3.9 开发分支（S4） | 独立开启 SSH 和已配对电脑的 DSH 主聊天读取。支持向上翻页、静默切换、重连、转发端点更换和活动条流速。原生助手行可附带时间、用量及已播报标记 | 两个开关默认关闭。中继、子代理、仅有 Agent 的电脑不启用。持久时间线、控制请求、审批和提问仍由 Dart 处理。真机实测待补 |
+| [2.3.9 正式版](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.9%2B12210409)（S4，`fc3491db`） | 独立开启 SSH 和已配对电脑的 DSH 主聊天读取。支持向上翻页、静默切换、重连、转发端点更换和活动条流速。原生助手行可附带时间、用量及已播报标记 | 两个开关默认关闭。中继、子代理、仅有 Agent 的电脑不启用。持久时间线、控制请求、审批和提问仍由 Dart 处理。真机实测待补 |
 
 [自动检查](../../.github/workflows/pocket.yml) 在两种编译默认值下运行同一组会话测试，覆盖[偏好保存](../../app/test/state/native_session_settings_test.dart)、[诊断统计](../../app/test/state/native_session_stats_test.dart)、[切换与回退](../../app/test/chat/native_chat_wiring_test.dart)。
 
@@ -46,7 +46,7 @@
 [SSH](../../app/lib/remote/ssh/ssh_link.dart)和[已配对电脑](../../app/lib/remote/computer/computer_link.dart)登录时使用转发器的本机地址，HTTP 的 `Host` 对应远端引擎地址。测试时分开核对以下两点。
 
 - 在同一转发端口更换目标时，WebSocket 握手、重连和 `api/session/page` 都应携带与当前登录匹配的 `Host` 和 Cookie。省略覆盖时恢复 URL 默认值。错误的目标地址不能影响原有会话。参考[主机切换](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwnerTest.kt)和[补页测试](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransportHistoryTest.kt)。
-- 2.3.9 开发分支用不同的本机端口隔离新的转发目标。配对网关须先确认远端 DSH 端口和令牌，SSH 须等新登录成功才能提交端点。真实主机还要复核网络中断、锁屏、换端点和登录失败的恢复。
+- 2.3.9 用不同的本机端口隔离新的转发目标。配对网关须先确认远端 DSH 端口和令牌，SSH 须等新登录成功才能提交端点。真实主机还要复核网络中断、锁屏、换端点和登录失败的恢复。
 
 ### 隔离宿主验证（2026-12-21）
 

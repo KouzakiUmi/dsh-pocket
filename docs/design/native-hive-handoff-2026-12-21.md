@@ -1,14 +1,14 @@
 # DSH Pocket 原生迁移交接 · 2026-12-21 · bq5oq
 
-**2.3.8 已正式发布，2.3.9 正在迁移。新房间从 `ci/pocket-bq5oq-native` 接手。** 本文取代 12 月 19 日交接中的分支和进度信息。完整迁移尚未完成。
+**2.3.9 已正式发布，后续原生迁移在独立分支继续。新房间从 `ci/pocket-bq5oq-native` 接手。** 本文取代 12 月 19 日交接中的分支和进度信息。完整迁移尚未完成。
 
 ## 先定位代码
 
 | 用途 | 分支、提交和位置 |
 | --- | --- |
-| 当前正式版 | `main` 与 `origin/main` 为 `afb6084`，主目录 `/root/workspace/dsh-pocket` |
-| 最新开发代码 | `ci/pocket-bq5oq-native`，工作树 `/root/workspace/pocket-bq5oq-native`，接续 `feature/mh48e-native-handoff` 的 `5022865` |
-| 阶段验证 | [Actions 50666076679](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50666076679) 对应 `2a3e4467`，覆盖工具、附件、开关绘制代码编译和清理看护。后续轮次、分享、阅读位置和模拟器测试请按 [CI 分支的最新提交](https://github.com/KouzakiUmi/dsh-pocket/actions/workflows/pocket.yml?query=branch%3Aci%2Fpocket-bq5oq-native) 核对 |
+| 当前正式版 | `main` 与 `origin/main` 为 `fc3491db`，主目录 `/root/workspace/dsh-pocket` |
+| 最新开发代码 | `ci/pocket-bq5oq-native`，工作树 `/root/workspace/pocket-bq5oq-native`，基于正式版 `fc3491db` 继续开发 |
+| 阶段验证 | [Actions 50666076679](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50666076679) 对应 `2a3e4467`，覆盖工具、附件、开关绘制代码编译和清理看护。发布后迁移请按 [CI 分支的最新提交](https://github.com/KouzakiUmi/dsh-pocket/actions/workflows/pocket.yml?query=branch%3Aci%2Fpocket-bq5oq-native) 核对 |
 
 宿主中断后先在已有工作树执行 `git status -sb` 和 `git log -6 --oneline`，保留未提交内容。重型构建、模拟器和 Flutter 双态测试走 GitHub Actions，避免在手机上并发启动 Gradle 和 Flutter。
 
@@ -20,12 +20,17 @@ git fetch origin refs/heads/ci/pocket-bq5oq-native:refs/remotes/origin/ci/pocket
 git worktree add -b ci/pocket-native-next /root/workspace/pocket-native-next origin/ci/pocket-bq5oq-native
 cd /root/workspace/pocket-native-next
 git log -6 --oneline
-git diff --check afb6084..HEAD
+git diff --check fc3491db..HEAD
 ```
 
-如果上面的新工作树已存在，直接核对其分支和提交。按新房间选择未占用的分支和目录即可。主目录保留用户的 `.qwen/`、12 月 19 日交接和 `pocket-android-performance.md`，勿清理或混入提交。主目录的本篇副本用于发现交接，受版本控制的同名文档在开发分支。
+如果上面的新工作树已存在，直接核对其分支和提交。按新房间选择未占用的分支和目录即可。主目录保留用户的 `.qwen/`、12 月 19 日交接和 `pocket-android-performance.md`，勿清理或混入提交。本篇在两个分支均受版本控制，请以开发分支记录为准。
 
-## 本轮增量
+## 发布后的开发分支
+
+- 历史翻页复用原生助手显示时间、播报与最终答案标记。原始事件和 Dart 回退均保留。
+- 同步时按需读取草稿与最近 500 个持久行中的助手显示信息。重连快照从当前会话取回历史，避免把整份快照重复序列化。相关验收见[翻页与同步](native-session-coverage.md#向上翻页)。这些改动未进入 2.3.9。
+
+## 2.3.9 已发布增量
 
 - [原生会话](native-session-coverage.md)已覆盖 64 位附件大小、跨片段 Unicode 截断、工具和通知的跨端回放。回复使用事件中的轮次和步骤。向上补页时，同一步的首条回复仍可接管共享行键，阅读位置、分享选择和链接跟随原消息。旧格式回放没有步骤字段，保留空值。
 - 性能和开发者引擎设置复用 [SettingsIndicator](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/SettingsIndicator.kt)。[设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/SettingsIndicatorTest.kt)检查轨道、滑块、单选标记、禁用行和从右向左布局。
@@ -33,23 +38,24 @@ git diff --check afb6084..HEAD
 
 ## 上一轮协作与验证记录（mh48e）
 
-- 目标是完成 Android 原生迁移。用同一个日常应用验收，不发独立测试包，不中断用户正在使用的应用。正式版已发，未要求现在再发布 2.3.9。
+- 目标是完成 Android 原生迁移。用同一个日常应用验收，不发独立测试包，不中断用户正在使用的应用。
 - 由摇光协调。先看 [路由说明](agent-routing.md)，按文件划分独立 worktree，通过房间任务清单分工。测试和 CI 期间安排其他人继续实现、核对或整理。天狼（agy）只接短任务，长工具交给协调者。**不要给毕宿（Pi）派单**。旧房间心宿和大角出现过上下文耗尽，新房间先确认能否正常接收。旧房间的 free 状态不能当作代码缺失的证据。
 - 旧单的网关隔离和退出、凭据重绑、行键前插、开关持久化都已接入并有回归。旧房间最后三单 `t8xkdh`、`tjguwr`、`trajh2` 因直接唤醒失败，已改由独立工作树完成并集成。无需重复派单。
 
 ## 正式发布与更新检查
 
-- [v2.3.8+12210028](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.8%2B12210028) 是最新正式版。[发布工作流](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50650016441) 已完成签名、发布、更新快照与增量。唯一正式 APK 为 `dsh-pocket-2.3.8-arm64.apk`，422406042 字节。GitHub 记录的 SHA-256 为 `a8fab93fcb22394bdf2688114e5b2a479fc3283fba8ff4f9142125d48b5ffc3d`。
-- 已核对 Release 正文与发布提交的 `RELEASE_NOTES.md`、快照与两份补丁元数据。真实更新客户端访问 GitHub，模拟 API 403 后可经稳定发布页跳转判断已是最新，也能从 2.3.7 发现 2.3.8 并获取摘要。没有复现用户设备的全部网络条件。旧包需要先升级才有这条备用路径。
+- [v2.3.9+12210409](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.9%2B12210409) 对应 [正式工作流](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50673607256)。已核对标签、提交、发布说明与唯一的签名 APK `dsh-pocket-2.3.9-arm64.apk`，422418330 字节。GitHub 记录的 SHA-256 为 `c0e5ed9fff35f2d9e75743798967688ca8ecc8995b9313d9d5d321f6fd0d5d8c`。
+- 已核对更新快照、两份增量包的清单与 GitHub 资产摘要。用应用更新检查器从 2.3.8 查询，GitHub API 和模拟 API 限流后的发布页跳转都返回 2.3.9 与相同的 APK 摘要。模拟已安装本版时不会重复提示。未在手机上安装或应用补丁。
+- 默认关闭时综合测试通过 948 项，跳过 9 项。开启态会话套件通过 508 项。Android 11 模拟器上的两项开关与单选指示测试已通过。
 - 已修复蜂群点「正在进行」先展开任务、收起按钮被遮挡的问题。任务和动态详情互斥，叠起时清空详情。测试覆盖 71 个任务、7 位成员、键盘和成员退出过渡。
-- 开发分支版本 `2.3.9+1`，根目录说明已更新。**推送 main 会发正式版**。验证用 `ci/pocket-*` 的 push，勿用手动 workflow_dispatch 代替验证。发布前按 [AGENTS.md](../../AGENTS.md) 对照实际差异、版本号、用户可见行为和发布正文。
+- 开发分支暂时保留已发布的版本号与说明，下次发布前需同步更新。**推送 main 会发正式版**。验证用 `ci/pocket-*` 的 push，勿用手动 workflow_dispatch 代替验证。发布前按 [AGENTS.md](../../AGENTS.md) 对照实际差异、版本号、用户可见行为和发布正文。
 
 ## 迁移到了哪里
 
 1. **本机与远程主聊天**。本机和远程原生读取分别选择，正式默认均关闭，完整重启生效。远程资格限 Android SSH 与有 DSH 的已配对电脑。检查活跃主机、客户端、回环转发、Host 与有效 Cookie。中继、仅 Agent、子代理仍用 Dart。首屏才发现子代理会先退役原生，避免误记故障。端口、令牌或 Cookie 轮换会清理旧读取，防止同一连接上的多个会话相互挤掉。
 2. **断线与后台**。远程后台 30 秒后暂停逐字显示，当前通话豁免，恢复前先关旧订阅。真实 DSH 0.3.0-rc.4 的静默订阅必须省略 `assistantStream`，显式 false 会被拒绝（`05b7e23`）。控制连接先恢复时，原生返回 `awaiting_snapshot`，等待发布后重新取得基线，期间不开放控制，不提前回退或重复注册（`463a57a`）。
 3. **历史和持久行**。原生首屏保留 `hasMore`，上翻由原生同一注册请求 `session/page`，校验记录连续性，前插相邻页并保留实时游标（`ec5cccc`）。Dart 仍合并界面历史与分配行键。Kotlin 提供速度样本和最近 500 个持久行范围内的助手显示信息。只读 `rows` 能投影工具派发序号、手机任务、已记录审批结果、失败摘要与通知信息（`1856bec`）。
-4. **最后的本地增量**。`65ba49e` 隔离蜂群截图偏好。`ad52edc`、`07866ed`、`e974ccb` 补齐用户行图片和文件的只读元数据。单行超过 64 个附件或 60,000 个 UTF-16 单元时省略整组附件，标 `attachmentsTruncated`，保留正文。接收端区别缺省空列表和被省略的列表。原始附件对象、文件路径、二进制不进入投影。**行字段就绪不代表正式聊天已直接用原生列表展示。**
+4. **已发布的附件处理**。`65ba49e` 隔离蜂群截图偏好。`ad52edc`、`07866ed`、`e974ccb` 补齐用户行图片和文件的只读元数据。单行超过 64 个附件或 60,000 个 UTF-16 单元时省略整组附件，标 `attachmentsTruncated`，保留正文。接收端区别缺省空列表和被省略的列表。原始附件对象、文件路径、二进制不进入投影。**行字段就绪不代表正式聊天已直接用原生列表展示。**
 5. **仍在 Dart**。聊天持久行与界面状态、发送、取消、审批、提问、宿主请求和重连对账仍由 Dart 负责。禁止在现有读取桥重复发送操作。SSH 与配对隧道、凭据、中继及共享跨平台协议的保留边界见[完整清单](native-migration-inventory.md)。Flutter 仍是根入口，Agent、蜂群、服务及主要页面尚未全部原生化。
 
 ## 已验证与未验证
@@ -59,7 +65,7 @@ git diff --check afb6084..HEAD
 | `1856bec` | 云端 verify 成功。本地 34 个会话测试文件，默认关通过 444、跳过 9，默认开通过 453。另 60 个相关文件通过 565，跳过两项截图，随后单独补跑。心跳与插件测试重复 12 轮共 168 项通过 |
 | 真实隔离宿主 | 临时 HOME 和合成会话，不访问个人会话，不发模型请求。Flutter ChatController 经 StandardMethodCodec 对 JVM 插件，SSH 和配对网关分别并发 4 个会话，3 批标题更新均匹配。SSH 强制断开后 4 个注册保留；手动刷新其中一个只关闭并重开一个。两种连接各取同一页历史，与 Dart 返回的 4 条记录一致 |
 | 长列表和工具 | 模拟宿主的 WebSocket 压缩关闭，首屏 500，4 次前插加期间新增一条，共 2,049 条。两次断线和两次手动刷新后序号、正文和行键正确。重复工具 ID 的两次调用分别被拒和成功，原生与 Dart 的行键、错误与通知一致 |
-| `e974ccb` | 最后增量尚未跑整套云端。JVM 会话和插件 177 项、Dart 桥 35 项、蜂群亮暗截图 10 项通过，涉及的 Dart 文件分析无问题。另有 6 个合成截图检查「正在进行」展开、直接收起和叠起，均通过 |
+| `e974ccb` | 当时的本地验证。JVM 会话和插件 177 项、Dart 桥 35 项、蜂群亮暗截图 10 项通过，涉及的 Dart 文件分析无问题。另有 6 个合成截图检查「正在进行」展开、直接收起和叠起，均通过 |
 | 真机 | ADB 没有连接设备。锁屏、真实网络、进程恢复、滚动锚点、首字、内存、帧耗时、耗电未实测。JVM 与 Flutter 测试不代表真机性能。默认开启须等同机对照并由用户决定 |
 
 参见[验收清单](native-session-coverage.md)、[同一应用验收](native-session-in-app.md)和[双态测试清单](../../.github/workflows/pocket.yml)。临时联调夹具在旧开发树的 `app/.dart_tool/` 和本机 `/tmp/mh-s4-codec/`，未入库，不作为新工作树的依赖。

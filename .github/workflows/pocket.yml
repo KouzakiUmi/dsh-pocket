@@ -218,8 +218,12 @@ jobs:
           flutter precache --android
           (cd app && flutter pub get --enforce-lockfile && python3 -I tool/l10n_merge.py)
           printf 'sdk.dir=%s\nflutter.sdk=%s\n' "$ANDROID_HOME" "$FLUTTER_ROOT" > app/android/local.properties
+          gradle=(./native/gradlew -p app/android -Ptarget-platform=android-arm64 --no-parallel --max-workers=1
+            -Pkotlin.compiler.execution.strategy=in-process)
+          # Allow plugin repositories to recover from rate limiting before running tests once.
+          "${gradle[@]}" help || (sleep 45 && "${gradle[@]}" --refresh-dependencies help)
           # Compile device tests without installing an APK. Run the host tests on the runner.
-          ./native/gradlew -p app/android -Ptarget-platform=android-arm64 --no-parallel --max-workers=1 -Pkotlin.compiler.execution.strategy=in-process \
+          "${gradle[@]}" \
             :app:compileArm64DebugAndroidTestKotlin :app:testArm64DebugUnitTest \
             --tests '*GuestSetupTest' --tests '*GuestAgentsModeTest' --tests '*GuestFilesTest' \
             --tests '*PersonalRootPlanTest' --tests '*RootRestartHandoffTest'

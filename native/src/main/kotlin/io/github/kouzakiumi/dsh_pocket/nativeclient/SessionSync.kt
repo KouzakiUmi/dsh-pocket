@@ -36,7 +36,7 @@ internal class SessionSync {
     // Keep only static, codec-safe metadata. The transcript already owns
     // records, including any repaired history, and SessionRows owns the draft.
     private class SnapshotTemplate(frame: JSONObject) {
-        val stream = (frame.opt("assistantStream") as? JSONObject)?.let { source ->
+        val stream = (JSONObject.wrap(frame.opt("assistantStream")) as? JSONObject)?.let { source ->
             buildMap<String, Any?> {
                 for (key in source.keys()) {
                     if (key != "activeAttempt" && key != "revision") put(key, javaValue(source.opt(key)))
@@ -219,7 +219,11 @@ internal class SessionSync {
                 for (key in value.keys()) put(key, javaValue(value.opt(key)))
             })
             is JSONArray -> Collections.unmodifiableList((0 until value.length()).map { javaValue(value.opt(it)) })
-            else -> value
+            is String, is Boolean, is Number -> value
+            // In-process callers can put raw collections and arrays into a
+            // JSONObject. Normalize those too before handing out a snapshot.
+            is Map<*, *>, is Collection<*> -> javaValue(JSONObject.wrap(value))
+            else -> if (value != null && value.javaClass.isArray) javaValue(JSONObject.wrap(value)) else value
         }
     }
 }
