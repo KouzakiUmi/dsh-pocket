@@ -18419,6 +18419,12 @@ class L10nZh extends L10n {
   String get nativeSessionHint => '仅影响本机引擎的主聊天。发送和审批方式不变。完全退出并重新启动应用后生效。';
 
   @override
+  String get nativeRemoteSessionTitle => '远程原生读取（实验性）';
+
+  @override
+  String get nativeRemoteSessionHint => '仅 SSH 和已配对且有 DSH 的电脑。完整重启应用后生效。中继仍用 Dart。';
+
+  @override
   String get nativeSessionEnabled => '本次启动已允许原生读取';
 
   @override

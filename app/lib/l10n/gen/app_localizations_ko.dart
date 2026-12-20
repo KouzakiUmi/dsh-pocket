@@ -18498,6 +18498,13 @@ class L10nKo extends L10n {
   String get nativeSessionHint => '로컬 기본 채팅에만 적용됩니다. 전송과 승인은 기존 경로를 유지하며, 앱을 완전히 종료했다가 다시 시작하면 반영됩니다.';
 
   @override
+  String get nativeRemoteSessionTitle => '원격 네이티브 읽기(실험적)';
+
+  @override
+  String get nativeRemoteSessionHint =>
+      'SSH 및 DSH가 있는 페어링된 컴퓨터에만 적용됩니다. 앱을 완전히 종료했다가 다시 시작하면 반영됩니다. 릴레이는 계속 Dart를 사용합니다.';
+
+  @override
   String get nativeSessionEnabled => '이번 실행에서 네이티브 읽기가 허용되었습니다';
 
   @override

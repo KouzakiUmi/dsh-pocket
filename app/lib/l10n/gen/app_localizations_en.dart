@@ -19277,6 +19277,13 @@ class L10nEn extends L10n {
       'Local main chats only. Sending and approvals keep the existing path. Force-close and relaunch the app to apply.';
 
   @override
+  String get nativeRemoteSessionTitle => 'Native remote reads (experimental)';
+
+  @override
+  String get nativeRemoteSessionHint =>
+      'SSH and paired computers with DSH only. Force-close and relaunch the app to apply. Relays continue using Dart.';
+
+  @override
   String get nativeSessionEnabled => 'Native reads allowed for this launch';
 
   @override

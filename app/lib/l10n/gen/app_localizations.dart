@@ -33947,6 +33947,18 @@ abstract class L10n {
   /// **'仅影响本机引擎的主聊天。发送和审批方式不变。完全退出并重新启动应用后生效。'**
   String get nativeSessionHint;
 
+  /// No description provided for @nativeRemoteSessionTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'远程原生读取（实验性）'**
+  String get nativeRemoteSessionTitle;
+
+  /// No description provided for @nativeRemoteSessionHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'仅 SSH 和已配对且有 DSH 的电脑。完整重启应用后生效。中继仍用 Dart。'**
+  String get nativeRemoteSessionHint;
+
   /// No description provided for @nativeSessionEnabled.
   ///
   /// In zh, this message translates to:

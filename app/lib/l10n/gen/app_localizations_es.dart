@@ -19507,6 +19507,13 @@ class L10nEs extends L10n {
       'Solo para chats principales locales. Los envíos y aprobaciones mantienen la ruta actual. Cierra por completo y vuelve a abrir la app para aplicar.';
 
   @override
+  String get nativeRemoteSessionTitle => 'Lectura nativa remota (experimental)';
+
+  @override
+  String get nativeRemoteSessionHint =>
+      'Solo para SSH y ordenadores emparejados con DSH. Cierra por completo y vuelve a abrir la app para aplicar. Los relés siguen usando Dart.';
+
+  @override
   String get nativeSessionEnabled => 'Lectura nativa permitida en este inicio';
 
   @override
