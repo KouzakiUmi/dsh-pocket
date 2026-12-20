@@ -1,16 +1,18 @@
 # Android 完全原生迁移清单
 
-基线：`afb6084`（2026-12-21）。本文是待办盘点，不是完成报告；S3 真机验收、S4 远程接入和 S5 默认启用均不因本文而视为完成。
+正式版基线为 2.3.9（`fc3491db`）。原生读取按需启用，真机验收和默认启用仍待决定。详见[覆盖范围](native-session-coverage.md)及[同一应用验收步骤](native-session-in-app.md)。
 
-**2.3.9 开发分支进展**　S4 已接入可选远程读取、后台静默与恢复、实时速度样本和助手行元数据。持久助手消息的显示时间与最终答案标记已开始复用 Kotlin 合并结果。原生读取开启时，Kotlin 已接管向上翻页请求、连续性校验和相邻历史前插。界面仍在 Dart 合并历史、分配行键和处理其他持久行。核对[覆盖范围](native-session-coverage.md)及[真机步骤](native-session-in-app.md)。下文的生产状态按 2.3.8 记录，尚未切换默认路径。
+**正式版已接入**　原生读取支持本机和合格的远程连接、后台静默与恢复、实时速度样本和助手显示信息。Kotlin 负责原生连接的上翻请求、连续性校验和相邻历史前插。
+
+**发布后的开发分支**　主列表复用原生消息分组，阅读器使用窗口内的临时编号定位同文回复。分叉前缺失的历史由当前原生注册查询，命令回执按页合并。Dart 仍维护完整时间线和列表行键，Flutter 负责主列表渲染。
 
 ## 1. 生产入口与当前边界
 
 - 正式入口仍是 Flutter：`app/lib/main.dart` 启动 `DshApp`；`app/lib/app.dart:314,362` 创建 `MaterialApp` 并进入 `RootGate`；`root_gate.dart:515` 进入 `ModeHome`，最终由 `HomeShell` 承载聊天、抽屉和设置。
 - Android 宿主 `DshFlutterEngine.kt:40` 注册 Kotlin 插件后仍调用 `executeDefaultDartEntrypoint()`。因此“已有 Kotlin 插件/原生视图”不等于完全原生。
 - `AGENTS.md` 规定 `main` 是 Android 原生重构后的发布主线，新页面优先复用 `native/` 与现有会话、审批、设置；`reference/flutter` 只作兼容参考，不发布。
-- 当前原生能力是本机主会话的**可选只读**路径：`NativeSessionPlugin` 只有 attach/detach/open/close/abandon/rows/sync/background/foreground/resume/stats，没有发送、审批或提问端点；`ChatController` 仍持有持久 transcript、发送、取消、审批、提问和宿主请求。正式构建默认关闭，远程连接继续走 Dart。
-- 交接 `native-release-2.3.6-handoff.md:28-30` 仍把 S3 隔离真机验收列为下一步；`native-session-in-app.md` 明确 SSH、已配对电脑后续接入，中继永久 Dart。
+- `NativeSessionPlugin` 提供可选的只读路径，包含 `history` 和 `sync`。本机与远程读取分别设置，正式版默认均关闭。远程读取仅支持符合条件的 Android SSH 和有 DSH 的已配对电脑。中继、子代理和仅提供 Agent 的电脑继续使用 Dart。
+- `ChatController` 持有完整事件记录，负责发送、取消、分叉写入、审批、提问和宿主请求。原生查询不会发起写操作。
 
 状态标记：**仍在 Dart/Flutter**＝完全原生的未完成项；**部分原生**＝Kotlin 能力已有但生产主权或 UI 仍在 Dart；**保留 Dart**＝明确不纳入 Android 原生化。
 
@@ -19,7 +21,7 @@
 | 顺序 | 工作包 | 当前状态与证据 | 剩余 Dart/Flutter 边界 | 验收举证 |
 |---|---|---|---|---|
 | 0 | 冻结契约与证据口径 | 部分原生。`native-session-in-app.md`、`native-session-coverage.md` 和 `.github/workflows/pocket.yml:87-121` 已有双态清单 | 需要把“完全原生”的退出条件、保留 Dart 边界和真机证据固定下来，避免后续只迁移页面而遗漏状态/权限 | 每项退出条件对应测试文件或真机步骤；未执行项明确标注待验 |
-| 1 | 本机主会话读取与历史行 | 部分原生。`native/.../SessionFollow.kt`、`ChatTranscript.kt`、`SessionRows.kt`、`LiveChatItems.kt` 已实现协议、行投影和草稿；`NativeChatReader/Search/Feed` 已有原生视图 | 主时间线、持久历史、分页/前插、滚动锚点、搜索/引用、导出仍由 `packages/dsh_client/lib/src/transcript.dart`、`session_api.dart` 和 `app/lib/ui/chat/*` 主导；原生读取默认关闭 | `native_chat_wiring_test.dart`、`native_chat_projection_test.dart`、`native_chat_reader_test.dart`、`native_draft_replay_test.dart`、`FollowProtocolTest.kt`、`SessionOwnerTest.kt`；真机核对 seq/revision/nextIndex、行键、长列表、锁屏重连和无重复/漏行 |
+| 1 | 主会话读取与历史行 | 部分原生。`native/.../SessionFollow.kt`、`ChatTranscript.kt`、`SessionRows.kt`、`LiveChatItems.kt` 已实现协议、行投影和草稿；`NativeChatReader/Search/Feed` 已有原生视图 | 主时间线、界面补页合并、主列表滚动锚点、引用与导出仍由 `packages/dsh_client/lib/src/transcript.dart`、`session_api.dart` 和 `app/lib/ui/chat/*` 主导；原生读取默认关闭 | `native_chat_wiring_test.dart`、`native_chat_projection_test.dart`、`native_chat_reader_test.dart`、`native_draft_replay_test.dart`、`FollowProtocolTest.kt`、`SessionOwnerTest.kt`；真机核对 seq/revision/nextIndex、行键、长列表、锁屏重连和无重复/漏行 |
 | 2 | 写操作与权限网关 | 仍在 Dart/Flutter。`chat_state.dart:1540,1960,2657,2878,2920` 仍负责 `watchHostRequests`、send、cancel、审批和提问 | 原生通道无写端点；命令所有权、幂等请求、审批策略、自动批准、通知按钮回写、旧 Host 回调隔离仍在 Dart | `chat_host_approval_test.dart`、`auto_approve_test.dart`、`chat_lifecycle_test.dart`、`session_sync_*`；必须证明发送/取消/审批/提问恰好一次、先关旧读源再切换、断线重连不重复、旧 Host 迟到回复不生效 |
 | 3 | 外部 Agent 与蜂群 | 部分原生。`NativeModelPicker.kt`、`NativeHiveCanvas.kt` 已提供局部原生 UI | `agent_backend_state.dart` 的 attach/resume/close/模型切换/权限模式、`hive_state.dart` 的 `HiveWatch/HiveModel/RoomLog`、房间与成员状态、ACP 队列和运行时桥仍在 Dart；`AgentChatScreen`、`ui/hive/*` 仍是 Flutter | `app/test/agents/*`、`app/test/hive/*`、`runtime/tests/pocket-{agy,dsh}-model.test.mjs`；核对模型切换读回、单成员 stop 与 room stop、跨主机身份、休眠唤醒、迟到回调、审批/提问和长列表 |
 | 4 | 系统服务状态机 | 部分原生。`DshFlutterEngine.kt` 已注册 Runtime、Notify、Update、Files、Media、Voice、Phone、Companion、Pet、Shortcuts、Usage 等 Kotlin 插件 | 服务生命周期、偏好、重试、缓存、权限结果、后台调度和 UI 状态仍由 `connection_state.dart`、`notify_state.dart`、`update_state.dart`、`terminal_state.dart`、`companion_state.dart` 等编排 | `app/test/update/*`、`app/test/notify/*`、`app/test/engine/*`、`app/test/files/*`、`app/test/phone/*`、`app/test/media/*`；真机核对进程死亡/强停、冷启、后台服务、通知恰一次、安装摘要/签名、文件授权与取消 |
@@ -48,7 +50,7 @@
 
 - 已有 Kotlin `ChatTranscript`、`SessionRows`、`LiveChatItems` 和 Dart 行投影对照，但主聊天仍由 Dart `ChatTranscript` 与 `chat_list.dart` 渲染持久历史。
 - 待迁移：完整行字段、原生历史与界面共用同一份时间线、滚动锚点、引用定位、搜索、导出、长输出折叠、流式草稿替换和重连快照。
-- 验收：行键 `m<turn>.<step>` 稳定；seq/revision/nextIndex 不倒退；重复、乱序、缺页和溢出帧可恢复；旧 Host/旧 lifetime 数据不串入；长列表首屏、滚动和内存有同机对照。
+- 验收：同一步的最早可见回复使用 `m<turn>.<step>`，前插导致行键换主时阅读位置和分享选择仍跟随原消息；seq/revision/nextIndex 不倒退；重复、乱序、缺页和溢出帧可恢复；旧 Host/旧 lifetime 数据不串入；长列表首屏、滚动和内存有同机对照。
 
 ## 6. Agent 蜂群
 
