@@ -61,6 +61,8 @@ class _NativeChannel {
   Iterable<MethodCall> get syncCalls => callsNamed('sync');
   Iterable<MethodCall> get attachCalls => callsNamed('attach');
 
+  int get lifetime => _lifetime;
+  int get generation => _generation;
   int? registrationFor(String session) => _registrations[session];
   bool get hasActiveRegistration => _registrations.isNotEmpty;
 
@@ -183,7 +185,10 @@ class _NativeChannel {
   Future<void> publish({required int cursor, String session = 'S'}) =>
       _emit('published', {'session': session, 'cursor': cursor, 'registration': _registration(session)});
 
-  Future<void> authRequired() => _emit('authRequired', {});
+  Future<void> authRequired({int? lifetime, int? generation}) => _emit('authRequired', {
+    if (lifetime != null) 'lifetime': lifetime,
+    if (generation != null) 'generation': generation,
+  });
 
   Future<void> stop({required String reason, String? code, String session = 'S'}) {
     final registration = _registration(session);
@@ -1333,6 +1338,95 @@ void main() {
         expect(h.primaryFollows, hasLength(3));
         _expectNoDualTransport(h);
       }, nativeEnabled: true);
+    });
+
+    test('replacing the client resets binding and ignores late auth from the old generation', () async {
+      _ObservedClient? replacement;
+      try {
+        await scenario((h) async {
+          final oldChat = h.chat;
+          final oldRegistration = nativeChannel.registrationFor('S')!;
+          final oldLifetime = nativeChannel.lifetime;
+          final oldGeneration = nativeChannel.generation;
+          final oldOpen = nativeChannel.openCalls.single;
+          final oldBinding = oldOpen.arguments['binding'];
+          final oldCookie = oldOpen.arguments['cookie'];
+          expect(oldCookie, isNotNull);
+
+          await nativeChannel.authRequired();
+          await waitSync(
+            () =>
+                !h.state.usingNativeSession &&
+                h.state.controlReady &&
+                h.primaryFollows.length == 1 &&
+                h.client.primarySnapshots == 1 &&
+                nativeChannel.closeCalls.length == 1,
+            'Dart fallback after authRequired',
+          );
+          await h.settle();
+          final oldDartFollow = h.primaryFollows.single;
+          expect(_followActive(oldDartFollow), isTrue);
+          expect(NativeSessionFallbackCircuit.open, isFalse);
+          expect(nativeChannel.hasActiveRegistration, isFalse);
+
+          final connection = DshConnection(h.host.baseUri);
+          await connection.login(FakeDsh.token);
+          final inner = DshHttpCarrier(connection);
+          final metadata = DshConnection(
+            h.host.baseUri,
+            cookie: DshCookie(
+              name: 'dsh-auth-test',
+              value: 'v1.replacement.sig',
+              authority: '${h.host.baseUri.host}:${h.host.baseUri.port}',
+            ),
+          );
+          final client = _ObservedClient(_MetadataHttpCarrier(metadata, inner));
+          replacement = client;
+          await client.mux.ready();
+          h.container.updateOverrides([
+            ...h.overrides,
+            activeConnectionProvider.overrideWithValue(
+              AsyncData(HostConnection(client: client, isLocal: true, supportsNativeSession: true)),
+            ),
+          ]);
+          await waitSync(
+            () =>
+                nativeChannel.openCalls.length == 2 &&
+                nativeChannel.syncCalls.length == 2 &&
+                h.state.controlReady &&
+                h.state.usingNativeSession,
+            'native baseline on replacement client',
+          );
+          await waitSync(() => !_followActive(oldDartFollow), 'old Dart follow cancelled');
+          await h.settle();
+
+          expect(h.chat, same(oldChat));
+          expect(nativeChannel.attachCalls, hasLength(1));
+          expect(nativeChannel.closeCalls.single.arguments['registration'], oldRegistration);
+          final replacementOpen = nativeChannel.openCalls.last;
+          expect(replacementOpen.arguments['binding'], isNot(oldBinding));
+          expect(replacementOpen.arguments['cookie'], isNot(oldCookie));
+          expect(nativeChannel.registrationFor('S'), isNot(oldRegistration));
+          expect(nativeChannel.hasActiveRegistration, isTrue);
+          expect(h.primaryFollows.where(_followActive), isEmpty);
+          expect(NativeSessionFallbackCircuit.open, isFalse);
+          final closeAt = timeline.indexOf('native:close');
+          final secondOpenAt = timeline.lastIndexOf('native:open');
+          expect(closeAt, greaterThanOrEqualTo(0));
+          expect(secondOpenAt, greaterThan(closeAt));
+
+          await nativeChannel.authRequired(lifetime: oldLifetime, generation: oldGeneration);
+          await h.settle();
+          expect(nativeChannel.closeCalls, hasLength(1));
+          expect(h.state.usingNativeSession, isTrue);
+          expect(h.state.controlReady, isTrue);
+          expect(h.primaryFollows.where(_followActive), isEmpty);
+          expect(NativeSessionFallbackCircuit.open, isFalse);
+          _expectNoDualTransport(h);
+        }, nativeEnabled: true);
+      } finally {
+        await replacement?.close();
+      }
     });
 
     test('three independent session failures still open the fallback circuit', () async {
