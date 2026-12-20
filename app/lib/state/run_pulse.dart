@@ -202,12 +202,16 @@ class RunPulse extends ChangeNotifier {
 
   double _tps = 0;
   DateTime? _compactingSince;
+  bool _hasNativeRateSample = false;
 
   /// 鲸尾档位 1–4。
   int get level => gauge.level;
 
   /// 最近一次算出的速度(token/秒,已校准);停着为 0。
   double get tokensPerSecond => _tps;
+
+  /// 是否已经接受过当前轮次/基线的有效原生文本样本。
+  bool get hasNativeRateSample => _hasNativeRateSample;
 
   /// 正在压缩上下文时为开始时刻(Host 时间)。
   DateTime? get compactingSince => _compactingSince;
@@ -224,16 +228,60 @@ class RunPulse extends ChangeNotifier {
       case AssistantStreamEnded(:final attemptId):
         _nextIndex.remove(attemptId);
         _attemptEstimate.remove(attemptId);
+      case TurnStartedEvent():
+        _nextIndex.clear();
+        _attemptEstimate.clear();
+        _resetRate();
       case SessionSnapshotEvent(:final events, :final isResync):
         if (!isResync) {
           _nextIndex.clear();
           _attemptEstimate.clear();
         }
+        // A baseline starts a new rate window. Keep attempt deduplication on a
+        // resync so replayed native samples cannot become a fresh burst.
+        _resetRate();
         _setCompacting(compactingAfter(events, _compactingSince, isResync));
       case SessionLogEvent():
         _setCompacting(compactingAfter([event], _compactingSince, true));
       default:
         break;
+    }
+  }
+
+  /// Native passive reads expose already-estimated text units instead of Dart
+  /// stream chunks. [time] is Host epoch milliseconds; [units] are tenths of
+  /// a token. The sample still shares Dart's deduplication, clock, calibration
+  /// and gauge, so a replayed attempt/index cannot become a second burst.
+  void observeNativeSample({
+    required String attemptId,
+    required int index,
+    int? time,
+    int? units,
+    int? outputTokens,
+    bool ended = false,
+    Duration? skew,
+  }) {
+    if (_disposed || attemptId.isEmpty || index < 0) return;
+    final next = _nextIndex[attemptId] ?? 0;
+    if (index < next) return;
+    _nextIndex[attemptId] = index + 1;
+
+    final tokens = (units ?? 0) / 10.0;
+    if (tokens > 0) {
+      _attemptEstimate[attemptId] = (_attemptEstimate[attemptId] ?? 0) + tokens;
+      final now = _clock();
+      final at = time == null ? now : DateTime.fromMillisecondsSinceEpoch(time).add(skew ?? Duration.zero);
+      meter.add(at.isAfter(now) ? now : at, tokens);
+      final firstNative = !_hasNativeRateSample;
+      _hasNativeRateSample = true;
+      final changedLevel = _update();
+      _ensureTimer();
+      if (firstNative && !changedLevel) _notify();
+    }
+    if (outputTokens != null) _calibrate(_attemptEstimate[attemptId], outputTokens);
+    if (ended) {
+      _nextIndex.remove(attemptId);
+      _attemptEstimate.remove(attemptId);
     }
   }
 
@@ -266,12 +314,24 @@ class RunPulse extends ChangeNotifier {
     _scale = _scale * 0.5 + ratio * 0.5;
   }
 
-  void _update() {
+  bool _update() {
     final now = _clock();
     _tps = meter.rateAt(now) * _scale;
     final before = gauge.level;
-    if (gauge.update(_tps, now) != before) _notify();
+    final changed = gauge.update(_tps, now) != before;
+    if (changed) _notify();
     if (gauge.level == 1 && meter.lastAt == null) _stopTimer();
+    return changed;
+  }
+
+  void _resetRate() {
+    final hadRate = _tps != 0 || gauge.level != 1 || meter.lastAt != null || _hasNativeRateSample;
+    meter.clear();
+    gauge.reset();
+    _tps = 0;
+    _hasNativeRateSample = false;
+    _stopTimer();
+    if (hadRate) _notify();
   }
 
   /// 计时器的一拍(测试直接调用)。

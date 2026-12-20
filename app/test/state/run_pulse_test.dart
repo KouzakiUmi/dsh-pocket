@@ -156,6 +156,154 @@ void main() {
       expect(pulse.meter.rateAt(now), once);
     });
 
+    test('native units feed the shared meter and the first text sample notifies', () {
+      expect(pulse.hasNativeRateSample, isFalse);
+      pulse.observeNativeSample(
+        attemptId: 'native-1',
+        index: 0,
+        time: now.millisecondsSinceEpoch,
+        units: 60,
+        skew: Duration.zero,
+      );
+      expect(pulse.hasNativeRateSample, isTrue);
+      expect(pulse.tokensPerSecond, closeTo(12, 1e-9));
+      expect(pulse.level, 2);
+      expect(notified, 1);
+    });
+
+    test('a first native sample notifies even when the shared gauge does not move', () {
+      pulse.observe(chunk(0, const TextDeltaChunk(0, 'abcdefghij'), time: now), skew: Duration.zero);
+      notified = 0;
+      pulse.observeNativeSample(
+        attemptId: 'native-1',
+        index: 0,
+        time: now.millisecondsSinceEpoch,
+        units: 6,
+        skew: Duration.zero,
+      );
+      expect(pulse.hasNativeRateSample, isTrue);
+      expect(pulse.level, 2);
+      expect(notified, 1);
+    });
+
+    test('usage, zero units and ended-only samples do not claim a native text rate', () {
+      pulse.observeNativeSample(attemptId: 'native-1', index: 0, outputTokens: 120);
+      pulse.observeNativeSample(attemptId: 'native-1', index: 1, units: 0);
+      pulse.observeNativeSample(attemptId: 'native-1', index: 2, ended: true);
+      expect(pulse.hasNativeRateSample, isFalse);
+      expect(pulse.tokensPerSecond, 0);
+      expect(notified, 0);
+    });
+
+    test('native and Dart samples share attempt index deduplication', () {
+      pulse.observe(
+        chunk(0, const TextDeltaChunk(0, 'abcdefghij'), attempt: 'shared', time: now),
+        skew: Duration.zero,
+      );
+      final before = pulse.tokensPerSecond;
+      pulse.observeNativeSample(
+        attemptId: 'shared',
+        index: 0,
+        time: now.millisecondsSinceEpoch,
+        units: 600,
+        skew: Duration.zero,
+      );
+      expect(pulse.tokensPerSecond, before);
+      expect(pulse.hasNativeRateSample, isFalse);
+
+      pulse.observeNativeSample(
+        attemptId: 'native-1',
+        index: 0,
+        time: now.millisecondsSinceEpoch,
+        units: 60,
+        skew: Duration.zero,
+      );
+      final nativeOnce = pulse.tokensPerSecond;
+      pulse.observe(
+        chunk(0, const TextDeltaChunk(0, 'abcdefghij'), attempt: 'native-1', time: now),
+        skew: Duration.zero,
+      );
+      expect(pulse.tokensPerSecond, nativeOnce);
+    });
+
+    test('native output tokens use the same usage calibration', () {
+      pulse.observeNativeSample(
+        attemptId: 'native-1',
+        index: 0,
+        time: now.millisecondsSinceEpoch,
+        units: 400,
+        skew: Duration.zero,
+      );
+      pulse.observeNativeSample(attemptId: 'native-1', index: 1, outputTokens: 80);
+      pulse.observeNativeSample(
+        attemptId: 'native-1',
+        index: 2,
+        time: now.millisecondsSinceEpoch,
+        units: 100,
+        skew: Duration.zero,
+      );
+      expect(pulse.tokensPerSecond, closeTo(150, 1e-9));
+    });
+
+    test('a resync clears the native rate but keeps replay deduplication', () {
+      pulse.observeNativeSample(
+        attemptId: 'native-1',
+        index: 0,
+        time: now.millisecondsSinceEpoch,
+        units: 600,
+        skew: Duration.zero,
+      );
+      expect(pulse.hasNativeRateSample, isTrue);
+      pulse.observe(SessionSnapshotEvent.fromJson('s', {'cursor': 0, 'records': <Object?>[]}, isResync: true));
+      expect(pulse.hasNativeRateSample, isFalse);
+      expect(pulse.tokensPerSecond, 0);
+      expect(pulse.level, 1);
+
+      pulse.observeNativeSample(
+        attemptId: 'native-1',
+        index: 0,
+        time: now.millisecondsSinceEpoch,
+        units: 600,
+        skew: Duration.zero,
+      );
+      expect(pulse.hasNativeRateSample, isFalse);
+      expect(pulse.tokensPerSecond, 0);
+
+      pulse.observeNativeSample(
+        attemptId: 'native-1',
+        index: 1,
+        time: now.millisecondsSinceEpoch,
+        units: 60,
+        skew: Duration.zero,
+      );
+      expect(pulse.hasNativeRateSample, isTrue);
+      expect(pulse.tokensPerSecond, closeTo(12, 1e-9));
+    });
+
+    test('a new turn clears the old native rate and attempt deduplication', () {
+      pulse.observeNativeSample(
+        attemptId: 'native-1',
+        index: 0,
+        time: now.millisecondsSinceEpoch,
+        units: 600,
+        skew: Duration.zero,
+      );
+      pulse.observe(TurnStartedEvent(0, now, const {}, turn: 2));
+      expect(pulse.hasNativeRateSample, isFalse);
+      expect(pulse.tokensPerSecond, 0);
+      expect(pulse.level, 1);
+
+      pulse.observeNativeSample(
+        attemptId: 'native-1',
+        index: 0,
+        time: now.millisecondsSinceEpoch,
+        units: 60,
+        skew: Duration.zero,
+      );
+      expect(pulse.hasNativeRateSample, isTrue);
+      expect(pulse.tokensPerSecond, closeTo(12, 1e-9));
+    });
+
     test('Host times place a late burst in the past, not in a spike', () {
       // A batch delivered 5 s late (the app was in the background).
       for (var i = 0; i < 40; i++) {
