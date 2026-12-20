@@ -36,7 +36,7 @@ class SessionOwner(
 
     /** One holder of a session. Reopening keeps the watch but takes a new id,
      * so an older holder's close cannot cancel the newer holder's follow. */
-    private class Registration(val watch: SessionWatch, var id: Int, var quiet: Boolean)
+    private class Registration(val watch: SessionWatch, var id: Int, var quiet: Boolean, var attempt: Int?)
 
     private val sessions = mutableMapOf<String, Registration>()
     private var host: HttpUrl? = null
@@ -102,6 +102,7 @@ class SessionOwner(
         cookie: String?,
         session: String,
         quiet: Boolean = false,
+        attempt: Int? = null,
     ): Opened {
         val url = host.toHttpUrl()
         val loopback = url.host in LOOPBACK
@@ -109,6 +110,7 @@ class SessionOwner(
         require(url.isHttps || loopback)
         require(url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null)
         require(session.isNotBlank())
+        require(attempt == null || attempt > 0)
         require(cookie == null || (cookie.isNotBlank() && cookie.all { it in ' '..'~' }))
         checkLifetime(life)
         if (url != this.host || binding != this.binding || hostHeader != this.hostHeader) {
@@ -131,9 +133,10 @@ class SessionOwner(
             current.id = id
             current.quiet = quiet
             current.watch.quiet = quiet
+            current.attempt = attempt
         } else {
             val watch = SessionWatch(session, quiet = quiet)
-            sessions[session] = Registration(watch, id, quiet)
+            sessions[session] = Registration(watch, id, quiet, attempt)
             if (foreground) transport!!.subscribe(watch)
         }
         return Opened(generation, id)
@@ -149,6 +152,17 @@ class SessionOwner(
         sessions.remove(session)
         transport!!.cancel(current.watch)
         return true
+    }
+
+    /** Closes the session only if its current holder belongs to [attempt]. */
+    @Synchronized
+    fun abandon(life: Int, session: String, attempt: Int): Boolean {
+        require(session.isNotBlank())
+        require(attempt > 0)
+        checkLifetime(life)
+        val current = sessions[session] ?: return false
+        if (current.attempt != attempt) return false
+        return close(life, session, current.id)
     }
 
     @Synchronized

@@ -71,17 +71,22 @@ class NativeSessionPlugin : FlutterPlugin {
                     failPendingRows("detached", "Native session lifetime detached")
                 }
                 "open" -> {
-                    only("lifetime", "binding", "host", "hostHeader", "cookie", "session", "quiet")
+                    only("lifetime", "binding", "host", "hostHeader", "cookie", "session", "quiet", "attempt")
                     val quiet = args?.get("quiet")?.let { requireNotNull(it as? Boolean) } ?: false
+                    val attempt = args?.get("attempt")?.let { int("attempt") }
                     val opened = sessionOwner.open(
                         int("lifetime"), int("binding"), string("host"), optionalString("hostHeader"),
-                        optionalString("cookie"), string("session"), quiet,
+                        optionalString("cookie"), string("session"), quiet, attempt,
                     )
                     return result.success(mapOf("generation" to opened.generation, "registration" to opened.registration))
                 }
                 "close" -> {
                     only("lifetime", "session", "registration")
                     return result.success(sessionOwner.close(int("lifetime"), string("session"), int("registration")))
+                }
+                "abandon" -> {
+                    only("lifetime", "session", "attempt")
+                    return result.success(sessionOwner.abandon(int("lifetime"), string("session"), int("attempt")))
                 }
                 "rows" -> {
                     only("lifetime", "session")
