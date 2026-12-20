@@ -224,6 +224,8 @@ internal class NativeChatReaderState(
         ): Int {
             if (oldFirst !in oldShown.indices || newShown.isEmpty()) return -1
             val anchor = oldShown[oldFirst]
+            // Most updates only change a streaming tail below the visible row.
+            if (newShown.getOrNull(oldFirst) === anchor) return oldFirst
             val anchorId = anchor.anchorId
             if (anchorId != null) {
                 // Stable message identity outranks position and content. A missing
@@ -231,7 +233,6 @@ internal class NativeChatReaderState(
                 return newShown.indexOfFirst { it.anchorId == anchorId }
             }
             // Splices preserve object identity even for repeated equal messages.
-            if (newShown.getOrNull(oldFirst) === anchor) return oldFirst
             val retained = newShown.indexOfFirst { it === anchor }
             if (retained >= 0) return retained
             if (newShown.getOrNull(oldFirst) == anchor) return oldFirst

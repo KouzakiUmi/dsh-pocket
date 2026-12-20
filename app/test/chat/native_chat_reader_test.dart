@@ -158,7 +158,7 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('a prepage taking the shared row key keeps the old reply anchor and patches its new position', (
+  testWidgets('prepending history reassigns the shared row key but preserves the original reply anchor', (
     tester,
   ) async {
     final opened = <Map>[];
@@ -169,27 +169,15 @@ void main() {
       return true;
     });
     await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Text('chat'))));
-    UserRow question(int seq, String text, String id) => UserRow(
-      UserChatItem(
-        seq: seq,
-        time: DateTime.utc(2026),
-        text: text,
-        images: const [],
-        files: const [],
-        requestId: id,
-        sourceKind: 'user',
-      ),
-    );
     AssistantRow durableReply(String id, int seq, String text, {String? rowKey}) => AssistantRow(
       AssistantChatItem(id: id, seq: seq, turn: 1, step: 1, rowKey: rowKey, text: text, reasoning: 'private reasoning'),
     );
 
-    final first = question(5, 'question', 'private-question');
     final oldReply = durableReply('a2-private-old', 7, 'same reply', rowKey: 'm1.1');
     expect(oldReply.item.key, 'm1.1');
     final link = NativeChatLink.open(
       tester.element(find.text('chat')),
-      [first, oldReply],
+      [oldReply],
       scope: 1,
       isCurrent: () => true,
       onClosed: () {},
@@ -203,9 +191,10 @@ void main() {
     expect(oldAnchor, isA<int>().having((id) => id, 'positive', greaterThan(0)));
 
     // The one-shot snapshot API stays unchanged: dialog-local anchors do not leak into it.
-    final snapshot = nativeChatSnapshot([first, oldReply], you: 'You', assistant: 'DSH');
+    final snapshot = nativeChatSnapshot([oldReply], you: 'You', assistant: 'DSH');
     expect(snapshot.rows.every((row) => !row.containsKey('anchorId')), isTrue);
 
+    final first = sent('question', seq: 5, id: 'private-question');
     final earlier = durableReply('a0-private-new', 6, 'same reply', rowKey: 'm1.1');
     final reassigned = durableReply('a2-private-old', 7, 'same reply');
     expect(earlier.item.key, 'm1.1');
@@ -217,17 +206,17 @@ void main() {
     expect(updates, hasLength(1));
     final inserted = updates.single;
     expect(inserted['revision'], 1);
-    expect(inserted['start'], 1);
+    expect(inserted['start'], 0);
     expect(inserted['delete'], 0);
     expect(inserted.containsKey('append'), isFalse);
     final insertedRows = inserted['rows'] as List;
-    expect(insertedRows, hasLength(1));
-    expect(insertedRows.single['text'], 'same reply');
-    final newAnchor = insertedRows.single['anchorId'];
+    expect(insertedRows, hasLength(2));
+    expect(insertedRows.first['text'], 'question');
+    expect(insertedRows.last['text'], 'same reply');
+    final newAnchor = insertedRows.last['anchorId'];
     expect(newAnchor, isA<int>().having((id) => id, 'positive', greaterThan(0)));
     expect(newAnchor, isNot(oldAnchor));
     expect(inserted.toString(), isNot(contains('private')));
-    expect(updates.toString(), isNot(contains('private')));
 
     // Editing the old reply later resends its row with the original anchor,
     // even though its shared row key moved to the prepended message.

@@ -1,32 +1,29 @@
-# DSH Pocket 原生迁移交接 · 2026-12-21 · bq5oq
+# DSH Pocket 原生迁移交接 · 2026-12-21 · t1c8s
 
-**2.3.9 已正式发布，后续原生迁移在独立分支继续。新房间从 `ci/pocket-bq5oq-native` 接手。** 本文取代 12 月 19 日交接中的分支和进度信息。完整迁移尚未完成。
+**2.3.9 已正式发布，后续原生迁移在独立分支继续。本机从 `ci/pocket-t1c8s-native` 接手。** 本文取代 12 月 19 日交接中的分支和进度信息。完整迁移尚未完成。
 
 ## 先定位代码
 
 | 用途 | 分支、提交和位置 |
 | --- | --- |
 | 当前正式版 | `main` 与 `origin/main` 为 `fc3491db`，主目录 `/root/workspace/dsh-pocket` |
-| 最新开发代码 | `ci/pocket-bq5oq-native`，工作树 `/root/workspace/pocket-bq5oq-native`，基于正式版 `fc3491db` 继续开发 |
-| 阶段验证 | [Actions 50666076679](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50666076679) 对应 `2a3e4467`，覆盖工具、附件、开关绘制代码编译和清理看护。发布后迁移请按 [CI 分支的最新提交](https://github.com/KouzakiUmi/dsh-pocket/actions/workflows/pocket.yml?query=branch%3Aci%2Fpocket-bq5oq-native) 核对 |
+| 本机开发代码 | `ci/pocket-t1c8s-native`，工作树 `/root/workspace/pocket-t1c8s-native`，从 `8f20c58a` 继续开发 |
+| 上轮云端验证 | [Actions 50676429161](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50676429161) 对应 `ci/pocket-bq5oq-native` 的 `8f20c58a`。verify、android-tests 与 settings-ui 均通过。该次运行未包含本轮阅读器改动 |
 
-宿主中断后先在已有工作树执行 `git status -sb` 和 `git log -6 --oneline`，保留未提交内容。重型构建、模拟器和 Flutter 双态测试走 GitHub Actions，避免在手机上并发启动 Gradle 和 Flutter。
-
-在新房间先执行以下命令。当前仓库的默认 fetch 只取 main，换机器需要显式获取开发分支。
+先在已有工作树核对分支与提交，保留未提交内容。重型构建与模拟器优先走 GitHub Actions，避免在手机上并发启动 Gradle 和 Flutter。
 
 ```bash
-cd /root/workspace/dsh-pocket
-git fetch origin refs/heads/ci/pocket-bq5oq-native:refs/remotes/origin/ci/pocket-bq5oq-native
-git worktree add -b ci/pocket-native-next /root/workspace/pocket-native-next origin/ci/pocket-bq5oq-native
-cd /root/workspace/pocket-native-next
+cd /root/workspace/pocket-t1c8s-native
+git status -sb
 git log -6 --oneline
-git diff --check fc3491db..HEAD
+git diff --check 8f20c58a..HEAD
 ```
 
-如果上面的新工作树已存在，直接核对其分支和提交。按新房间选择未占用的分支和目录即可。主目录保留用户的 `.qwen/`、12 月 19 日交接和 `pocket-android-performance.md`，勿清理或混入提交。本篇在两个分支均受版本控制，请以开发分支记录为准。
+换机器前先确认远端是否已有本轮分支。仓库默认只获取 main，上一轮远端分支为 `ci/pocket-bq5oq-native`。主目录保留用户的 `.qwen/`、12 月 19 日交接和 `pocket-android-performance.md`，勿清理或混入提交。本篇在两个分支均受版本控制，请以开发分支记录为准。
 
 ## 发布后的开发分支
 
+- [Android 阅读器搜索定位](native-session-coverage.md#android-阅读器搜索定位)使用对话框内的临时编号。补入更早的同文回复后，仍在窗口内的目标消息保留原来的阅读位置。主聊天列表、原生读取开关和写操作的归属均未变化。
 - 历史翻页复用原生助手显示时间、播报与最终答案标记。原始事件和 Dart 回退均保留。
 - 同步时按需读取草稿与最近 500 个持久行中的助手显示信息。重连快照从当前会话取回历史，避免把整份快照重复序列化。相关验收见[翻页与同步](native-session-coverage.md#向上翻页)。这些改动未进入 2.3.9。
 
@@ -66,6 +63,7 @@ git diff --check fc3491db..HEAD
 | 真实隔离宿主 | 临时 HOME 和合成会话，不访问个人会话，不发模型请求。Flutter ChatController 经 StandardMethodCodec 对 JVM 插件，SSH 和配对网关分别并发 4 个会话，3 批标题更新均匹配。SSH 强制断开后 4 个注册保留；手动刷新其中一个只关闭并重开一个。两种连接各取同一页历史，与 Dart 返回的 4 条记录一致 |
 | 长列表和工具 | 模拟宿主的 WebSocket 压缩关闭，首屏 500，4 次前插加期间新增一条，共 2,049 条。两次断线和两次手动刷新后序号、正文和行键正确。重复工具 ID 的两次调用分别被拒和成功，原生与 Dart 的行键、错误与通知一致 |
 | `e974ccb` | 当时的本地验证。JVM 会话和插件 177 项、Dart 桥 35 项、蜂群亮暗截图 10 项通过，涉及的 Dart 文件分析无问题。另有 6 个合成截图检查「正在进行」展开、直接收起和叠起，均通过 |
+| t1c8s 本地集成 | 原生模块 JVM 单测通过 284 项，含阅读器相关 44 项。手机上的 `/tmp` 是符号链接，改用真实目录作为测试进程的 `java.io.tmpdir` 后全套通过。未改凭据路径检查。Flutter 阅读器、投影、补页锚点、回复轮次和引用范围 5 个文件在默认关闭和开启时各通过 62 项。改动的 Dart 文件静态分析通过。未跑完整云端工作流 |
 | 真机 | ADB 没有连接设备。锁屏、真实网络、进程恢复、滚动锚点、首字、内存、帧耗时、耗电未实测。JVM 与 Flutter 测试不代表真机性能。默认开启须等同机对照并由用户决定 |
 
 参见[验收清单](native-session-coverage.md)、[同一应用验收](native-session-in-app.md)和[双态测试清单](../../.github/workflows/pocket.yml)。临时联调夹具在旧开发树的 `app/.dart_tool/` 和本机 `/tmp/mh-s4-codec/`，未入库，不作为新工作树的依赖。
