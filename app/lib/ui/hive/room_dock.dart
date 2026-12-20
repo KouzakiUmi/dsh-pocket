@@ -13,6 +13,7 @@ import 'dart:async';
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
@@ -30,7 +31,9 @@ import 'hive_map.dart' show HiveTint;
 import 'room_board.dart';
 import 'room_live.dart';
 
-class RoomDock extends StatelessWidget {
+enum _Panel { tasks, live }
+
+class RoomDock extends ConsumerStatefulWidget {
   const RoomDock({
     super.key,
     required this.room,
@@ -38,6 +41,7 @@ class RoomDock extends StatelessWidget {
     required this.now,
     required this.stuck,
     required this.opens,
+    required this.availableHeight,
     required this.onOpen,
   });
 
@@ -50,26 +54,72 @@ class RoomDock extends StatelessWidget {
 
   /// The tasks open here; a wide page has them beside the talk.
   final bool opens;
+  final double availableHeight;
 
   /// Into a member's own conversation.
   final ValueChanged<HiveCell> onOpen;
 
   @override
+  ConsumerState<RoomDock> createState() => _RoomDockState();
+}
+
+class _RoomDockState extends ConsumerState<RoomDock> {
+  _Panel? _panel;
+
+  void _toggle(_Panel panel) => setState(() => _panel = _panel == panel ? null : panel);
+
+  @override
   Widget build(BuildContext context) {
+    final room = widget.room, model = widget.model, now = widget.now, stuck = widget.stuck;
     final view = room.view, watch = room.source.watch, who = roomWorkers(room, model);
     final doing = view.tasks.values.any((task) => task.state == RoomTaskState.doing);
     final tasks = view.paused || doing || stuck != null || view.tasks.isNotEmpty;
     final still = view.paused || stuck != null;
+    // A folded stack consumes taps itself. Never leave a detail list open
+    // behind it, even if a second card arrives while the first is expanded.
+    final folded = ref.watch(dockFoldedProvider) && tasks && who.isNotEmpty;
+    final opens = widget.opens && view.tasks.isNotEmpty;
+    if (folded || (_panel == _Panel.tasks && !opens) || (_panel == _Panel.live && who.isEmpty)) {
+      _panel = null;
+    }
+    // Keep both toggle rows above the composer, also with the keyboard up.
+    final bars = (tasks ? 1 : 0) + (who.isEmpty ? 0 : 1);
+    final reserved = bars * (DockMetrics.height + DockMetrics.gap) + 2 + 8 + 1;
+    final screen = MediaQuery.sizeOf(context).height;
+    final most = (widget.availableHeight - reserved).clamp(
+      0.0,
+      screen * (MediaQuery.viewInsetsOf(context).bottom > 0 ? 0.2 : 0.44),
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 2, 12, 0),
       child: BackdropGroup(
         child: DockStack(
           cards: [
             _Slot(
-              child: tasks ? _Tasks(room: room, model: model, now: now, stuck: stuck, opens: opens) : null,
+              child: tasks
+                  ? _Tasks(
+                      room: room,
+                      model: model,
+                      now: now,
+                      stuck: stuck,
+                      opens: opens,
+                      open: _panel == _Panel.tasks,
+                      most: most,
+                      onTap: () => _toggle(_Panel.tasks),
+                    )
+                  : null,
             ),
             _Slot(
-              child: who.isEmpty ? null : _Live(who: who, now: now, onOpen: onOpen),
+              child: who.isEmpty
+                  ? null
+                  : _Live(
+                      who: who,
+                      now: now,
+                      onOpen: widget.onOpen,
+                      open: _panel == _Panel.live,
+                      most: most,
+                      onTap: () => _toggle(_Panel.live),
+                    ),
             ),
           ],
           // Beside whichever card is in front, so it is at hand while the deck is folded too.
@@ -197,8 +247,17 @@ class _Chevron extends StatelessWidget {
 }
 
 /// How the tasks stand. A tap opens them upwards, where they are.
-class _Tasks extends StatefulWidget {
-  const _Tasks({required this.room, required this.model, required this.now, required this.stuck, required this.opens});
+class _Tasks extends StatelessWidget {
+  const _Tasks({
+    required this.room,
+    required this.model,
+    required this.now,
+    required this.stuck,
+    required this.opens,
+    required this.open,
+    required this.most,
+    required this.onTap,
+  });
 
   final HiveRoom room;
   final HiveModel model;
@@ -206,18 +265,15 @@ class _Tasks extends StatefulWidget {
   final RoomTask? stuck;
   final bool opens;
 
-  @override
-  State<_Tasks> createState() => _TasksState();
-}
-
-class _TasksState extends State<_Tasks> {
-  bool _open = false;
+  final bool open;
+  final double most;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n, theme = Theme.of(context), scheme = theme.colorScheme;
-    final room = widget.room, model = widget.model, now = widget.now, view = room.view, stuck = widget.stuck;
-    final tasks = view.tasks.length, opens = widget.opens && tasks > 0, open = opens && _open;
+    final view = room.view, stuck = this.stuck;
+    final tasks = view.tasks.length;
     final silent = view.tasks.values
         .where((task) => task.state == RoomTaskState.doing && model.cells[room.cells[task.who]]?.still != null)
         .firstOrNull;
@@ -234,16 +290,11 @@ class _TasksState extends State<_Tasks> {
     return _Card(
       label: l10n.roomBoard,
       open: open,
-      onTap: opens ? () => setState(() => _open = !_open) : null,
+      onTap: opens ? onTap : null,
       above: opens
           ? Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: RoomTaskList(
-                room: room,
-                model: model,
-                now: now,
-                most: MediaQuery.sizeOf(context).height * (MediaQuery.viewInsetsOf(context).bottom > 0 ? 0.2 : 0.44),
-              ),
+              child: RoomTaskList(room: room, model: model, now: now, most: most),
             )
           : null,
       line: DockRow(
@@ -267,7 +318,18 @@ class _TasksState extends State<_Tasks> {
 
 /// Who is at what right now: one of them on the line, all of them once it is opened.
 class _Live extends StatefulWidget {
-  const _Live({required this.who, required this.now, required this.onOpen});
+  const _Live({
+    required this.who,
+    required this.now,
+    required this.onOpen,
+    required this.open,
+    required this.most,
+    required this.onTap,
+  });
+
+  final bool open;
+  final double most;
+  final VoidCallback onTap;
 
   final List<HiveLiveOf> who;
   final int now;
@@ -281,7 +343,7 @@ class _LiveState extends State<_Live> with SingleTickerProviderStateMixin {
   /// What each did before is remembered while the lines are folded away.
   final _memory = HiveLiveMemory();
   late final _turn = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800));
-  bool _open = false;
+  bool get _open => widget.open;
 
   /// The one on the line: who was last seen to start something.
   String? _lead;
@@ -345,14 +407,11 @@ class _LiveState extends State<_Live> with SingleTickerProviderStateMixin {
     return _Card(
       label: l10n.hiveNowTitle,
       open: _open,
-      onTap: () {
-        setState(() => _open = !_open);
-        _run();
-      },
+      onTap: widget.onTap,
       above: Padding(
         padding: const EdgeInsets.only(top: 4),
         child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.44),
+          constraints: BoxConstraints(maxHeight: widget.most),
           child: SingleChildScrollView(
             child: HiveLive(who: who, now: widget.now, onOpen: widget.onOpen, memory: _memory, bare: true),
           ),

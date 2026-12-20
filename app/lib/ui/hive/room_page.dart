@@ -128,13 +128,24 @@ class _RoomPageState extends ConsumerState<RoomPage> with WidgetsBindingObserver
     final wide = MediaQuery.sizeOf(context).width >= HivePage.wideMin;
     // What waits under the talk: work going on, what is held up, the line to write on.
     final foot = <Widget>[
-      RoomDock(
-        room: room,
-        model: model,
-        now: now,
-        stuck: stuck,
-        opens: !wide,
-        onOpen: (cell) => _enter(model, room, cell),
+      Expanded(
+        child: LayoutBuilder(
+          builder: (context, constraints) => Column(
+            children: [
+              Expanded(child: _talk(context, room, model, events, now)),
+              RoomDock(
+                key: ValueKey(room.id),
+                availableHeight: constraints.maxHeight,
+                room: room,
+                model: model,
+                now: now,
+                stuck: stuck,
+                opens: !wide,
+                onOpen: (cell) => _enter(model, room, cell),
+              ),
+            ],
+          ),
+        ),
       ),
       // Answered here; a Host that does not say what is asked still names who waits.
       HiveAsks(
@@ -278,12 +289,7 @@ class _RoomPageState extends ConsumerState<RoomPage> with WidgetsBindingObserver
                                 alignment: Alignment.topCenter,
                                 child: ConstrainedBox(
                                   constraints: const BoxConstraints(maxWidth: AppSpace.readingWidth + 40),
-                                  child: Column(
-                                    children: [
-                                      Expanded(child: _talk(context, room, model, events, now)),
-                                      ...foot,
-                                    ],
-                                  ),
+                                  child: Column(children: foot),
                                 ),
                               ),
                             ),
@@ -298,10 +304,8 @@ class _RoomPageState extends ConsumerState<RoomPage> with WidgetsBindingObserver
                           ],
                         ),
                       )
-                    else ...[
-                      Expanded(child: _talk(context, room, model, events, now)),
+                    else
                       ...foot,
-                    ],
                   ],
                 ),
               ),

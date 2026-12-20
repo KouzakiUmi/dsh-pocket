@@ -396,6 +396,46 @@ void main() {
     expect(find.text('读取 api.dart').hitTestable(), findsOneWidget, reason: 'everybody at work, a line each');
   });
 
+  testWidgets('room dock closes an open panel on fold and keeps the live toggle reachable', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await open(tester, const RoomPage(room: 'r1'));
+    final dock = find.byType(RoomDock);
+    Finder line(String text) => find.descendant(of: dock, matching: find.text(text));
+    final fold = find.byKey(const ValueKey('dock-fold'));
+    Future<void> tap(Finder target) async {
+      expect(target.hitTestable(), findsOneWidget);
+      await tester.tap(target);
+      await run(tester, 650);
+      expect(tester.takeException(), isNull);
+    }
+
+    // The folded stack consumes the first tap. The next opens the live list.
+    await tester.tapAt(tester.getCenter(line('+1')));
+    await run(tester, 650);
+    await tap(line('+1'));
+    await tap(line('正在进行'));
+    expect(line('读取 api.dart'), findsNothing);
+    await tap(line('2/5'));
+    expect(line('写更新说明').hitTestable(), findsOneWidget);
+    await tap(line('+1'));
+    expect(line('写更新说明'), findsNothing);
+    expect(line('正在进行').hitTestable(), findsOneWidget);
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 960);
+    await run(tester, 400);
+    expect(line('正在进行').hitTestable(), findsOneWidget);
+    expect(tester.getBottomRight(dock).dy, lessThanOrEqualTo(364));
+    await tap(fold);
+    expect(line('正在进行'), findsNothing);
+    expect(line('读取 api.dart'), findsNothing);
+    await tester.tapAt(tester.getCenter(line('+1')));
+    await run(tester, 650);
+    expect(line('写更新说明'), findsNothing);
+    await tap(line('+1'));
+    await tap(line('正在进行'));
+    expect(line('读取 api.dart'), findsNothing);
+  });
+
   testWidgets('the rest of a room is a pull to the left away, and "back" puts it away first', (tester) async {
     await open(tester, const RoomPage(room: 'r1'));
     Future<void> pull() async {
