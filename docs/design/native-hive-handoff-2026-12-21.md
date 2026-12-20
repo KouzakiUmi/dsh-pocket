@@ -1,22 +1,22 @@
-# DSH Pocket 原生迁移交接 · 2026-12-21 · t1c8s
+# DSH Pocket 原生迁移交接 · 2026-12-21 · g5o0a
 
-**从本机 `ci/pocket-t1c8s-native` 接手。** 房间 t1c8s 的 16 项任务均已集成，分支尚未推送。正式版仍为 2.3.9。本轮推进了原生读取与主列表的数据处理，Flutter 继续渲染主列表，Dart 继续执行写操作。下一步先验证开发分支，再做同一应用的真机对照。
+**从本机 `ci/pocket-g5o0a-native` 接手。** 本轮接续 t1c8s 的 `6e4b6bbd`，本地分支尚未推送。正式版仍为 2.3.9。本轮推进了原生读取与主列表的数据处理，Flutter 继续渲染主列表，Dart 继续执行写操作。下一步先验证开发分支，再做同一应用的真机对照。
 
 ## 先定位代码
 
 | 用途 | 分支、提交和位置 |
 | --- | --- |
 | 当前正式版 | `main` 与 `origin/main` 为 `fc3491db`，主目录 `/root/workspace/dsh-pocket` |
-| 本机开发代码 | `ci/pocket-t1c8s-native`，工作树 `/root/workspace/pocket-t1c8s-native`，从 `8f20c58a` 继续开发 |
-| 上轮云端验证 | [Actions 50676429161](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50676429161) 对应 `ci/pocket-bq5oq-native` 的 `8f20c58a`。verify、android-tests 与 settings-ui 均通过。该次运行未包含 t1c8s 的改动 |
+| 本机开发代码 | `ci/pocket-g5o0a-native`，工作树 `/root/workspace/pocket-g5o0a-native`，从本机 `ci/pocket-t1c8s-native` 的 `6e4b6bbd` 继续开发 |
+| 上轮云端验证 | [Actions 50676429161](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50676429161) 对应 `ci/pocket-bq5oq-native` 的 `8f20c58a`。verify、android-tests 与 settings-ui 均通过。该次运行未包含 t1c8s 和 g5o0a 的改动 |
 
 先在已有工作树核对分支与提交，保留未提交内容。重型构建与模拟器优先走 GitHub Actions，避免在手机上并发启动 Gradle 和 Flutter。
 
 ```bash
-cd /root/workspace/pocket-t1c8s-native
+cd /root/workspace/pocket-g5o0a-native
 git status -sb
 git log -6 --oneline
-git diff --check 8f20c58a..HEAD
+git diff --check 6e4b6bbd..HEAD
 ```
 
 换机器前先确认远端是否已有本轮分支。仓库默认只获取 main，上一轮远端分支为 `ci/pocket-bq5oq-native`。主目录保留用户的 `.qwen/`、12 月 19 日交接和 `pocket-android-performance.md`，勿清理或混入提交。主目录的同名文档仍记录上一轮，交接以本分支为准。
@@ -25,18 +25,20 @@ git diff --check 8f20c58a..HEAD
 
 | 改动与集成节点 | 代码入口 | 维护时要保留的行为 |
 | --- | --- | --- |
+| 提示词回显 `66fdcf16` | [客户端索引](../../packages/dsh_client/lib/src/transcript.dart) → [主聊天](../../app/lib/state/chat_state.dart) | 已加载日志按请求 ID 查找最早的人类输入。停止和伙伴回复额外排除含 `principal` 的来源。伙伴同一步的多条回复按轮次和步骤归属，不依赖共享行键 |
+| 伙伴回执 `b2a848a6` | [伙伴会话](../../app/lib/companion/companion_agent_full_session.dart) → [原生历史查询](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt) | `receiptLookup` 固定当前快照游标，不前插历史。只有普通上翻能扩大原生日志。旧快照过期时丢弃迟到的结果 |
 | 阅读器定位 `93929597` | [Dart 行投影](../../app/lib/ui/chat/native_chat_projection.dart) → [Android 阅读器](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeChatReader.kt) | `anchorId` 只在实时阅读窗口内有效。前插同文回复时按原消息定位，目标离开窗口后不跳到同文消息。单次快照不带编号 |
 | 分叉与命令 `789b6c18` | [主聊天](../../app/lib/state/chat_state.dart) → [原生历史查询](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt) | 先倒查已有事件。缺页时 `lookupOnly` 只读到提示词前一条，空页或断档停止分叉，不改可见历史。先收到的命令结果等到上翻加载执行记录后再配对 |
 | 消息分组 `766c9fd9` | [原生同步](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionSync.kt) → [Dart 桥](../../app/lib/state/native_session_bridge.dart) → [持久行](../../packages/dsh_client/lib/src/transcript.dart) | `messageLayout` 只含序号与类型，限本批最后 500 个事件、合计 8,192 个内容块。缺省、超限或类型不符时从原始事件解析 |
 
-以上节点已包含各成员分支的有效改动，无需重复合入。阅读器的 500 条可见文本和同步时的 500 个事件是两个独立范围，都不能代替完整历史。
+表中节点均在本机集成分支。阅读器的 500 条可见文本和同步时的 500 个事件是两个独立范围，都不能代替完整历史。
 
 ### 快速复查跨模块行为
 
 在已装好依赖的开发工作树中运行[联合回归](../../app/test/chat/native_chat_wiring_test.dart)。该测试模拟原生通道，分别运行两种编译默认值，场景内显式启用原生读取。
 
 ```bash
-cd /root/workspace/pocket-t1c8s-native/app
+cd /root/workspace/pocket-g5o0a-native/app
 flutter test --no-pub test/chat/native_chat_wiring_test.dart --name 'mixed prepend'
 flutter test --no-pub --dart-define=DSH_NATIVE_SESSION=true test/chat/native_chat_wiring_test.dart --name 'mixed prepend'
 ```
@@ -45,6 +47,7 @@ flutter test --no-pub --dart-define=DSH_NATIVE_SESSION=true test/chat/native_cha
 
 ## 发布后的开发分支
 
+- [伙伴回执和发送对账](native-session-coverage.md#伙伴回执和发送对账)已接入。可在 `app` 下用 `flutter test --no-pub test/chat/native_chat_wiring_test.dart --name 'a receipt scan cannot'` 核对同一个历史页先查回执、后正式上翻时，只有后者能够结清待发送记录。伙伴完整会话以往会漏存同一步第二条回复，相关回归在修复前只收到第一句，修复后两句按顺序保存。
 - [主聊天消息分组](native-session-coverage.md#主聊天消息分组)已接入原生同步与上翻。Dart 校验内容块类型后复用分组，主列表仍由 Flutter 渲染，旧版插件沿用通用解析。
 - [分叉查页与命令回执](native-session-coverage.md#编辑重发与命令回执)已接入。主聊天读取缺失的提示词前缀时复用原生连接。命令上翻只合并新页，保留先收到的执行结果。
 - [Android 阅读器搜索定位](native-session-coverage.md#android-阅读器搜索定位)使用对话框内的临时编号。补入更早的同文回复后，仍在窗口内的目标消息保留原来的阅读位置。主聊天列表、原生读取开关和写操作的归属均未变化。
@@ -93,14 +96,15 @@ flutter test --no-pub --dart-define=DSH_NATIVE_SESSION=true test/chat/native_cha
 | t1c8s 分叉与命令 | 原生模块和插件共 300 项通过。客户端消息操作和增量日志通过 50 项，未设置真实宿主地址的 3 项跳过。Flutter 相关 8 个文件默认关闭通过 170 项、跳过 9 项，开启通过 179 项。分叉查询覆盖成功、失败、空页与主机退出后迟到的响应。普通上翻仍接受没有更多历史的空页。相关 Dart 文件静态分析通过。未跑完整云端工作流 |
 | t1c8s 主聊天消息分组 | 原生模块和插件通过 304 项，其中 SessionSyncTest 18 项。客户端通过 57 项，跳过 3 项真实宿主测试。Flutter 8 个相关文件在默认关闭时通过 199 项、跳过 9 项，开启时通过 208 项。随后补跑 [16 项主聊天接线回归](../../app/test/chat/native_chat_wiring_test.dart)，两态均通过。旧 Kotlin 缺少分组时新增的混合消息回放按预期失败，集成后通过。相关 Dart 文件静态分析通过。未跑云端工作流或真机验收 |
 | **t1c8s 最终联合验收** | 本地跑完 CI 的 41 个 `session_tests` 文件。默认关闭通过 579 项、跳过 9 项，另补跑新增的联合回归 1 项通过。默认开启通过 589 项，已包含联合回归。分享面板另选 7 项，两态均通过。客户端 10 个测试文件通过 181 项，未配置 `DSH_LIVE_URL`，跳过 3 项。17 个改动的 Dart 文件静态分析通过。复核同一版原生代码的 JVM 报告，304 项全部通过。本轮未跑云端工作流 |
+| **g5o0a 本地验证** `7e15de15` | 原生库 `assembleDebug` 成功，JVM 307 项通过，其中插件 19 项另重复 3 轮均通过。客户端 11 个文件通过 190 项，跳过 3 项需要真实宿主的测试。Flutter 分批运行，原有 41 个会话文件默认关通过 581 项、跳过 9 项，默认开通过 590 项。新增两个发送和停止文件两态各通过 116 项，另补跑回执和发送联合用例两态各 1 项。伙伴专项两态各通过 13 项。9 个改动的 Dart 文件静态分析通过。未运行云端工作流 |
 | 真机 | ADB 没有连接设备。锁屏、真实网络、进程恢复、滚动锚点、首字、内存、帧耗时、耗电未实测。JVM 与 Flutter 测试不代表真机性能。默认开启须等同机对照并由用户决定 |
 
 参见[验收清单](native-session-coverage.md)、[同一应用验收](native-session-in-app.md)和[双态测试清单](../../.github/workflows/pocket.yml)。临时联调夹具在旧开发树的 `app/.dart_tool/` 和本机 `/tmp/mh-s4-codec/`，未入库，不作为新工作树的依赖。
 
 ## 下一步
 
-1. 获准推送后，仅推送 `ci/pocket-t1c8s-native`，按提交号核对 verify、android-tests 和 settings-ui。保留 `session_tests` 双态清单。不要将上轮 `8f20c58a` 的结果记作本轮通过。
-2. 按[真机步骤](native-session-in-app.md)在同一应用中对照开关两态，重点复测补页期间的同文定位、附件、分叉与命令回执。记录设备、版本、首字延迟、帧耗时与内存。切换主列表前还要检验引用、伙伴回执和发送对账，保留完整 Dart 回退。
+1. 获准推送后，仅推送 `ci/pocket-g5o0a-native`，按提交号核对 verify、android-tests 和 settings-ui。保留 `session_tests` 双态清单。不要将上轮 `8f20c58a` 的结果记作本轮通过。
+2. 按[真机步骤](native-session-in-app.md)在同一应用中对照开关两态，重点复测补页期间的同文定位、附件、分叉与命令回执。记录设备、版本、首字延迟、帧耗时与内存。切换主列表前还要在真机核对引用、伙伴回执和发送对账，保留完整 Dart 回退。
 3. 按[迁移清单](native-migration-inventory.md)推进写操作所有权和幂等、Agent 与蜂群状态、系统服务、功能页面，最后再做根导航切换。真机验收可并行。不要把此次开发分支当成已发布成果。
 
 ## 旧房间的 20 次限制
