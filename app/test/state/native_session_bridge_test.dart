@@ -15,6 +15,8 @@ class _BridgeChannel {
   Object? openResult;
   Map<String, Object?>? rowsResult;
   Map<String, Object?>? syncResult;
+  Completer<void>? openGate;
+  Completer<void>? statsGate;
   Completer<void>? rowsGate;
   Completer<void>? syncGate;
 
@@ -36,16 +38,20 @@ class _BridgeChannel {
       }
       switch (call.method) {
         case 'open':
+          final gate = openGate;
           generation++;
           registration++;
-          return openResult ?? {'generation': generation, 'registration': registration};
+          final reply = openResult ?? {'generation': generation, 'registration': registration};
+          if (gate != null) await gate.future;
+          return reply;
         case 'close':
           return args!['registration'] == registration;
         case 'detach':
           detached = true;
           return null;
         case 'stats':
-          return {
+          final gate = statsGate;
+          final reply = {
             'lifetime': lifetime,
             'generation': generation,
             'foreground': true,
@@ -58,6 +64,8 @@ class _BridgeChannel {
             'staleDrops': 0,
             'authPauses': 0,
           };
+          if (gate != null) await gate.future;
+          return reply;
         case 'rows':
           return rowsResult;
         case 'sync':
@@ -844,6 +852,166 @@ void main() {
     await expectLater(bridge.sync('a', 0, sinceSeq: -1), throwsArgumentError);
     await expectLater(bridge.sync('a', 1, sinceSeq: -2), throwsArgumentError);
     expect(channel.calls.map((call) => call.method), ['attach']);
+    await bridge.dispose();
+  });
+
+  test('stale open and stats replies cannot roll back a newer generation', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    final events = <NativeSessionPublished>[];
+    final subscription = bridge.published.listen(events.add);
+    Future<void> publish(int lifetime, int generation, int cursor) => channel.event('published', {
+      'lifetime': lifetime,
+      'generation': generation,
+      'session': 'a',
+      'cursor': cursor,
+      'registration': 1,
+    });
+
+    await bridge.attach();
+    final openGate = channel.openGate = Completer<void>();
+    final staleOpen = bridge.open(binding: 1, host: 'https://one.example', session: 'a');
+    await Future<void>.delayed(Duration.zero);
+    channel.openGate = null;
+
+    final newerOpen = await bridge.open(binding: 2, host: 'https://two.example', session: 'a');
+    expect(newerOpen.generation, 2);
+    final staleOpenCheck = expectLater(staleOpen, throwsStateError);
+    openGate.complete();
+    await staleOpenCheck;
+
+    await publish(1, 1, 1);
+    await publish(1, 2, 2);
+    expect(events.map((event) => event.cursor), [2]);
+
+    final statsGate = channel.statsGate = Completer<void>();
+    final staleStats = bridge.stats();
+    await Future<void>.delayed(Duration.zero);
+    channel.statsGate = null;
+
+    final latestOpen = await bridge.open(binding: 3, host: 'https://three.example', session: 'a');
+    expect(latestOpen.generation, 3);
+    final staleStatsCheck = expectLater(staleStats, throwsStateError);
+    statsGate.complete();
+    await staleStatsCheck;
+
+    await publish(1, 2, 3);
+    await publish(1, 3, 4);
+    expect(events.map((event) => event.cursor), [2, 4]);
+
+    await subscription.cancel();
+    await bridge.dispose();
+  });
+
+  test('stale open and stats replies after re-attach cannot alter the new lifetime gate', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    final events = <NativeSessionPublished>[];
+    final subscription = bridge.published.listen(events.add);
+    Future<void> publish(int lifetime, int generation, int cursor) => channel.event('published', {
+      'lifetime': lifetime,
+      'generation': generation,
+      'session': 'a',
+      'cursor': cursor,
+      'registration': 1,
+    });
+
+    await bridge.attach();
+    final openGate = channel.openGate = Completer<void>();
+    final staleOpen = bridge.open(binding: 1, host: 'https://one.example', session: 'a');
+    await Future<void>.delayed(Duration.zero);
+    channel.openGate = null;
+
+    final reattached = await bridge.attach();
+    expect((reattached.lifetime, reattached.generation), (2, 0));
+    final staleOpenCheck = expectLater(staleOpen, throwsStateError);
+    openGate.complete();
+    await staleOpenCheck;
+
+    await publish(1, 1, 1);
+    await publish(2, 1, 2);
+    await publish(2, 0, 3);
+    expect(events.map((event) => event.cursor), [3]);
+
+    final secondOpen = await bridge.open(binding: 2, host: 'https://two.example', session: 'a');
+    expect(secondOpen.generation, 1);
+    final statsGate = channel.statsGate = Completer<void>();
+    final staleStats = bridge.stats();
+    await Future<void>.delayed(Duration.zero);
+    channel.statsGate = null;
+
+    final nextAttached = await bridge.attach();
+    expect((nextAttached.lifetime, nextAttached.generation), (3, 0));
+    final staleStatsCheck = expectLater(staleStats, throwsStateError);
+    statsGate.complete();
+    await staleStatsCheck;
+
+    await publish(2, 1, 4);
+    await publish(3, 1, 5);
+    await publish(3, 0, 6);
+    expect(events.map((event) => event.cursor), [3, 6]);
+
+    await subscription.cancel();
+    await bridge.dispose();
+  });
+
+  test('rows and sync reject responses carrying an older generation', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    await bridge.attach();
+    final opened = await bridge.open(binding: 1, host: 'https://one.example', session: 'a');
+    expect(opened.generation, 1);
+
+    Map<String, Object?> rowsPayload(int generation) => {
+      'generation': generation,
+      'session': 'a',
+      'cursor': 7,
+      'revision': 0,
+      'ready': true,
+      'durableLength': 0,
+      'totalLength': 0,
+      'windowStart': 0,
+      'truncated': false,
+      'items': <Object?>[],
+    };
+    Map<String, Object?> syncPayload(int generation) => {
+      'generation': generation,
+      'registration': opened.registration,
+      'baseline': false,
+      'cursor': 7,
+      'events': [
+        {'seq': 7, 'time': 1007, 'type': 'test/7', 'data': <String, Object?>{}},
+      ],
+      'snapshot': null,
+      'draft': {'durableCursor': 7, 'items': <Object?>[], 'truncated': false},
+    };
+
+    channel.rowsResult = rowsPayload(0);
+    await expectLater(bridge.rows('a'), throwsStateError);
+    channel.syncResult = syncPayload(0);
+    await expectLater(bridge.sync('a', opened.registration, sinceSeq: 6), throwsStateError);
+
+    channel.rowsResult = rowsPayload(1);
+    channel.syncResult = syncPayload(1);
+    final rowsGate = channel.rowsGate = Completer<void>();
+    final syncGate = channel.syncGate = Completer<void>();
+    final staleRows = bridge.rows('a');
+    final staleSync = bridge.sync('a', opened.registration, sinceSeq: 6);
+    await Future<void>.delayed(Duration.zero);
+
+    channel.generation = 2;
+    final stats = await bridge.stats();
+    expect(stats['generation'], 2);
+
+    final rowsCheck = expectLater(staleRows, throwsStateError);
+    final syncCheck = expectLater(staleSync, throwsStateError);
+    rowsGate.complete();
+    syncGate.complete();
+    await rowsCheck;
+    await syncCheck;
+
+    channel.rowsGate = null;
+    channel.syncGate = null;
     await bridge.dispose();
   });
 }
