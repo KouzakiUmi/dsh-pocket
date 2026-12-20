@@ -220,8 +220,26 @@ jobs:
           printf 'sdk.dir=%s\nflutter.sdk=%s\n' "$ANDROID_HOME" "$FLUTTER_ROOT" > app/android/local.properties
           gradle=(./native/gradlew -p app/android -Ptarget-platform=android-arm64 --no-parallel --max-workers=1
             -Pkotlin.compiler.execution.strategy=in-process)
-          # Allow plugin repositories to recover from rate limiting before running tests once.
-          "${gradle[@]}" help || (sleep 45 && "${gradle[@]}" --refresh-dependencies help)
+          # Flutter's included build uses its own plugin repositories. On a
+          # Central 429, retry via Google's Central mirror in this job only.
+          set -o pipefail
+          if ! "${gradle[@]}" help 2>&1 | tee "$RUNNER_TEMP/gradle-setup.log"; then
+            grep -q 'repo[.]maven[.]apache[.]org/.*status code 429' "$RUNNER_TEMP/gradle-setup.log" || exit 1
+            cat > "$RUNNER_TEMP/flutter-central.gradle" <<'GRADLE'
+          beforeSettings { settings ->
+              def flutter = new File(System.getenv("FLUTTER_ROOT"), "packages/flutter_tools/gradle")
+              if (settings.settingsDir.canonicalFile == flutter.canonicalFile) {
+                  def central = "https://maven-central.storage-download.googleapis.com/maven2/"
+                  settings.pluginManagement.repositories.maven { url = central }
+                  settings.pluginManagement.repositories.gradlePluginPortal()
+                  settings.dependencyResolutionManagement.repositories.maven { url = central }
+              }
+          }
+          GRADLE
+            gradle+=(--init-script "$RUNNER_TEMP/flutter-central.gradle")
+            sleep 45
+            "${gradle[@]}" --refresh-dependencies help
+          fi
           # Compile device tests without installing an APK. Run the host tests on the runner.
           "${gradle[@]}" \
             :app:compileArm64DebugAndroidTestKotlin :app:testArm64DebugUnitTest \
