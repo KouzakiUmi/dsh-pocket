@@ -8,6 +8,12 @@ import 'native_session_bridge.dart';
 /// A baseline/turn start resets the rate window before its live samples apply.
 typedef NativeChatUpdate = ({SessionFollowEpoch epoch, List<DshEvent> events, List<NativeRateSample> samples});
 
+/// A direct link can open before the session list knows the parent route.
+/// Switching to the child-aware reader is expected in that case.
+final class NativeSubagentSession implements Exception {
+  const NativeSubagentSession();
+}
+
 /// Adapts the passive native session bridge to the Dart chat event contract.
 ///
 /// The adapter owns one native registration, but never owns the shared bridge.
@@ -338,6 +344,11 @@ class NativeChatFollow {
             frame.cursor != result.cursor ||
             !frame.isResync) {
           throw const FormatException('Invalid native chat follow baseline');
+        }
+        // Do not publish a draft, speed sample or control-ready snapshot
+        // for a child reached through the ordinary main-session route.
+        if (frame.header.origin == 'subagent' || client.subagentRoute(sessionId) != null) {
+          throw const NativeSubagentSession();
         }
         if (!_epochFresh) {
           epoch.retire();

@@ -593,6 +593,7 @@ class ChatController extends Notifier<ChatState> {
   Future<void>? _retiringNative;
   _FollowSource? _source;
   bool _nativeDisabled = false;
+  bool _nativeChildDetected = false;
   bool _fallingBack = false;
   DshClient? _nativeClient;
   HostRef? _nativeHost;
@@ -675,6 +676,7 @@ class ChatController extends Notifier<ChatState> {
   }
 
   bool get isSubagentRecipient =>
+      _nativeChildDetected ||
       header?.origin == 'subagent' ||
       _client?.subagentRoute(sessionId) != null ||
       (ref.exists(hostSessionsProvider) && ref.read(hostSessionsProvider)[sessionId]?.isSubagent == true);
@@ -802,7 +804,9 @@ class ChatController extends Notifier<ChatState> {
       // Authentication and a retired native lifetime are connection-wide
       // failures. Every active follow can observe the same event, so counting
       // each session would open the circuit after one host failure.
-      if (error is NativeSessionAuthorizationRequired) {
+      if (error is NativeSubagentSession) {
+        _nativeChildDetected = true;
+      } else if (error is NativeSessionAuthorizationRequired) {
         NativeSessionFallbackCircuit.recordConnection(error.lifetime, error.generation);
       } else if (error is! NativeSessionStaleLifetime) {
         NativeSessionFallbackCircuit.record(sessionId);
@@ -814,7 +818,7 @@ class ChatController extends Notifier<ChatState> {
       _flush = null;
       final previousReady = _syncReady;
       _markSyncing();
-      appErrorLog.record(AppErrorSource.session, error, stack);
+      if (error is! NativeSubagentSession) appErrorLog.record(AppErrorSource.session, error, stack);
       await Future.wait([_cancelFollow(), _retireNative(source.follow)]);
       if (ref.mounted && identical(listener, _listenOwner) && identical(client, _client)) {
         _listen(client, pulse, forceDart: true);
@@ -994,6 +998,7 @@ class ChatController extends Notifier<ChatState> {
     }
     if (!identical(_nativeClient, client) || _nativeHost != host) {
       _nativeDisabled = false;
+      _nativeChildDetected = false;
       _nativeClient = client;
       _nativeHost = host;
     }

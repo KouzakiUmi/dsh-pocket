@@ -1341,6 +1341,32 @@ void main() {
       });
     }
 
+    test('a child first identified by the snapshot returns to Dart without counting a transport failure', () async {
+      final initial = _baselineSync(draftItems: [_draftAssistant(text: 'unrouted')]);
+      final snapshot = initial['snapshot']! as Map;
+      (snapshot['header'] as Map)['origin'] = 'subagent';
+      await scenario(
+        (h) async {
+          await h.settle();
+          expect(h.state.usingNativeSession, isFalse);
+          expect(h.state.controlReady, isTrue);
+          expect(nativeChannel.hasActiveRegistration, isFalse);
+          expect(nativeChannel.closeCalls, hasLength(1));
+          expect(h.primaryFollows, hasLength(1));
+          expect(h.state.items.whereType<AssistantChatItem>(), isEmpty);
+          expect(h.chat.isSubagentRecipient, isTrue);
+          expect(h.chat.canSendInput, isFalse);
+          expect(timeline.indexOf('native:close'), lessThan(timeline.indexOf('dart:session/follow')));
+          NativeSessionFallbackCircuit.record('other-a');
+          NativeSessionFallbackCircuit.record('other-b');
+          expect(NativeSessionFallbackCircuit.open, isFalse);
+          _expectNoDualTransport(h);
+        },
+        nativeEnabled: true,
+        initialSync: initial,
+      );
+    });
+
     test('live samples in a newly synced baseline survive its rate reset', () async {
       await scenario(
         (h) async {
