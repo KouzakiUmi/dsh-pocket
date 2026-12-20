@@ -6,7 +6,14 @@ plugins {
 android {
     namespace = "io.github.kouzakiumi.dsh_pocket.nativecore"
     compileSdk = 36
-    defaultConfig { minSdk = 26 }
+    // SettingsIndicatorTest extends InstrumentationTestCase; these optional
+    // platform libraries supply the legacy android.test API on the device-test classpath.
+    useLibrary("android.test.base")
+    useLibrary("android.test.runner")
+    defaultConfig {
+        minSdk = 26
+        testInstrumentationRunner = "android.test.InstrumentationTestRunner"
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

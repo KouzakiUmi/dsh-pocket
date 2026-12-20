@@ -428,8 +428,19 @@ class SharePanelModel extends ChangeNotifier {
     _notify();
   }
 
-  /// What scope and privacy give, as one value (a link is made for one).
-  Object get _contentKey => (_scope, (keys.toList()..sort()).join('\n'), _privacy);
+  /// A link belongs to the selected messages, even when a history page
+  /// transfers a widget key from one reply to another.
+  Object get _contentKey {
+    final items = chat.items;
+    final selected = _keysFor(items);
+    final identities = <List<Object?>>[];
+    for (final item in items) {
+      if (!selected.contains(item.key)) continue;
+      final (seq, id) = shareItemIdentity(item);
+      identities.add([seq, id]);
+    }
+    return (_scope, jsonEncode(identities), _privacy);
+  }
 
   // ── The card ─────────────────────────────────────────────────────────────
 

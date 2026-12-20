@@ -331,6 +331,7 @@ void _expectWhole(WidgetTester tester, String text) {
 void main() {
   _selectionTests();
   _wholeScopeAfterUpdateTests();
+  _historyKeyLinkTests();
   // ── Goldens ───────────────────────────────────────────────────────────────
 
   for (final brightness in Brightness.values) {
@@ -1419,4 +1420,98 @@ void _wholeScopeAfterUpdateTests() {
       }
     });
   }
+}
+
+void _historyKeyLinkTests() {
+  testWidgets('[share-history-key] link stays with a4 after history gives m7.2 to a2', (tester) async {
+    final initialReply = AssistantChatItem(
+      id: 'a4',
+      seq: 4,
+      time: at(4000),
+      turn: 7,
+      step: 2,
+      rowKey: 'm7.2',
+      text: 'new reply',
+      reasoning: '',
+    );
+    final earlierReply = AssistantChatItem(
+      id: 'a2',
+      seq: 2,
+      time: at(2000),
+      turn: 7,
+      step: 2,
+      rowKey: 'm7.2',
+      text: 'old reply',
+      reasoning: '',
+    );
+    final currentReply = AssistantChatItem(
+      id: 'a4',
+      seq: 4,
+      time: at(4000),
+      turn: 7,
+      step: 2,
+      text: 'new reply',
+      reasoning: '',
+    );
+    final initial = ChatState(
+      items: [
+        UserChatItem(seq: 3, time: at(3000), text: 'my question', images: const [], files: const []),
+        initialReply,
+      ],
+      title: '历史键回归',
+      loading: false,
+    );
+    final updated = ChatState(
+      items: [
+        UserChatItem(seq: 1, time: at(1000), text: 'earlier question', images: const [], files: const []),
+        earlierReply,
+        UserChatItem(seq: 3, time: at(3000), text: 'my question', images: const [], files: const []),
+        currentReply,
+      ],
+      title: initial.title,
+      loading: false,
+    );
+    final controller = _Chat('s1', initial, const []);
+    final panel = await _open(tester, state: initial, reply: 'a4', controller: controller);
+    try {
+      final home = tester.element(find.byType(SharePanelHome));
+      final model = SharePanelScope.of(home);
+      model.pick({'m7.2'}, items: model.shareable);
+      expect(model.scope, ShareScope.picked);
+      expect(model.keys, {'m7.2'});
+
+      await _tapAndPump(tester, find.byKey(const ValueKey('share-to-link')));
+      await _tapAndPump(tester, find.byKey(const ValueKey('share-link-make')));
+      expect(panel.links.uploads, hasLength(1));
+      expect(_decode(utf8.decode(panel.links.uploads.single.$1)).entries.whereType<ReplyEntry>().map((e) => e.text), [
+        initialReply.text,
+      ]);
+      final original = model.link;
+      expect(original, isNotNull);
+      expect(find.byKey(const ValueKey('share-link-copy')), findsOneWidget);
+
+      controller.emit(updated);
+      await tester.pump();
+      expect(model.keys, {'a4'});
+      expect(model.link, same(original), reason: 'the link still belongs to a4 after a2 takes m7.2');
+      expect(find.byKey(const ValueKey('share-link-copy')), findsOneWidget);
+
+      model.pick({'m7.2'}, items: model.shareable);
+      await tester.pump();
+      expect(model.keys, {'m7.2'});
+      expect(model.link, isNull, reason: 'a4 link must not appear when m7.2 resolves to a2');
+      expect(find.byKey(const ValueKey('share-link-copy')), findsNothing);
+      expect(find.byKey(const ValueKey('share-link-make')), findsOneWidget);
+
+      final built = await model.prepare();
+      final decoded = _decode(built.file.text);
+      expect(built.share.entries.whereType<ReplyEntry>().map((e) => e.text), [earlierReply.text]);
+      expect(decoded.entries.whereType<ReplyEntry>().map((e) => e.text), [earlierReply.text]);
+      expect(panel.links.uploads, hasLength(1));
+      expect(tester.takeException(), isNull);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    }
+  });
 }

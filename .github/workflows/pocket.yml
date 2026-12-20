@@ -105,7 +105,16 @@ jobs:
             test/chat/reply_lookup_snapshot_test.dart test/chat/session_quote_scope_test.dart
             test/chat/model_selection_scope_test.dart test/chat/session_creation_scope_test.dart
           )
-          flutter test --no-pub --concurrency=2 -r expanded "${session_tests[@]}" \
+          # The share panel suite also includes untracked golden images.
+          run_session_tests() {
+            local -a mode=()
+            if [[ "$1" == native ]]; then mode+=(--dart-define=DSH_NATIVE_SESSION=true); fi
+            shift
+            flutter test --no-pub --concurrency=2 -r expanded "${mode[@]}" "${session_tests[@]}" "$@"
+            flutter test --no-pub -r expanded "${mode[@]}" test/share/share_panel_test.dart \
+              --name '\[(share-history-key|share-new-selection|link-undo)\]|whole export remains usable'
+          }
+          run_session_tests default \
             test/terminal/terminal_login_link_test.dart test/agents/agent_setup_test.dart test/agents/dsh_credential_picker_test.dart \
             test/agents/agent_uninstall_test.dart test/agents/agent_disable_test.dart test/remote/pi_reasoning_test.dart \
             test/agents/pi_channel_models_test.dart test/agents/pi_new_chat_models_test.dart test/chat/agent_item_filter_test.dart \
@@ -127,10 +136,45 @@ jobs:
             test/runtime/runtime_logs_test.dart test/hive/hive_map_perf_test.dart \
             test/hive/hive_relay_keep_alive_test.dart test/hive/hive_permissions_test.dart test/hive/hive_permissions_ui_test.dart \
             test/hive/hive_idle_refresh_test.dart test/hive/hive_private_chat_test.dart test/hive/hive_timeline_test.dart
-          flutter test --no-pub --concurrency=2 -r expanded --dart-define=DSH_NATIVE_SESSION=true "${session_tests[@]}"
+          run_session_tests native
           # The project does not track reference images for this suite.
           flutter test --no-pub -r expanded test/chat/model_sheet_test.dart --name '^(?!.*goldens).*'
           flutter test --no-pub -r expanded test/remote/model_channels_ui_test.dart
+
+  settings-ui:
+    if: startsWith(github.ref, 'refs/heads/ci/pocket-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with:
+          java-version: '17'
+          distribution: temurin
+      - name: Check native settings indicators on Android
+        working-directory: native
+        run: |
+          sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|' gradle/wrapper/gradle-wrapper.properties
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-30;google_apis;x86_64'
+          "$tools/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'emulator' "$image"
+          echo no | "$tools/avdmanager" create avd -n settings -k "$image" --force
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" @settings -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          if ! timeout 240 bash -ec 'adb wait-for-device; until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'; then
+            tail -100 "$RUNNER_TEMP/emulator.log"
+            exit 1
+          fi
+          ./gradlew --max-workers=2 connectedDebugAndroidTest \
+            -Pandroid.testInstrumentationRunnerArguments.class=io.github.kouzakiumi.dsh_pocket.nativeui.SettingsIndicatorTest
+          # A platform runner that discovers zero tests can still exit successfully.
+          for method in testPerformanceModeAndEffectIndicators testDeveloperSwitchMirrorsInRtlAndRespectsAvailability; do
+            grep -rq --include='*.xml' "$method" build/outputs/androidTest-results/connected
+          done
 
   android-tests:
     if: startsWith(github.ref, 'refs/heads/ci/pocket-')
