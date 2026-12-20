@@ -60,6 +60,7 @@ jobs:
           test -s RELEASE_NOTES.md
           version=$(sed -n 's/^version: \([0-9.]*\)+.*/\1/p' app/pubspec.yaml)
           test -n "$version" && grep -Fq "DSH Pocket $version " RELEASE_NOTES.md
+          (cd tooling && python3 -m unittest test_build_number.BuildNumberTest.test_app_version_fallback_matches_pubspec)
           cd packages/dsh_client
           dart pub get --enforce-lockfile
           dart test test/agent_feeds_test.dart test/agent_transcript_test.dart test/agent_backend_ops_test.dart \

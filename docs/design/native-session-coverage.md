@@ -5,7 +5,7 @@
 | 版本或阶段 | 已接入 | 尚未覆盖 |
 | --- | --- | --- |
 | [2.3.6 正式版](native-release-2.3.6-handoff.md)（`6534f59`） | S0–S2 已并入，本机引擎的主聊天可以在编译时选择原生读取。正式包默认关闭 | 应用内没有切换入口 |
-| 同一应用内验证（开发中） | Android「设置 → 诊断」可保存下次启动偏好，查看本次状态和活跃原生订阅数。未设置时采用编译默认值。持久消息、发送、取消、审批和提问仍由 Dart 处理 | 需要按[同一应用验收步骤](native-session-in-app.md)完成真机验证 |
+| 2.3.7 应用内验证 | Android「设置 → 诊断」可保存下次启动偏好，查看本次状态和活跃原生订阅数。未设置时采用编译默认值。持久消息、发送、取消、审批和提问仍由 Dart 处理 | 需要按[同一应用验收步骤](native-session-in-app.md)完成真机验证 |
 | S4 传输准备（开发中） | 回环转发的 WebSocket 和补页请求使用登录时的 `Host`。更换目标主机会建立新连接 | [主聊天](../../app/lib/state/chat_state.dart)仍只允许合格的本机引擎使用原生读取。SSH、已配对电脑和中继仍由 Dart 读取 |
 
 [自动检查](../../.github/workflows/pocket.yml) 在两种编译默认值下运行同一组会话测试，覆盖[偏好保存](../../app/test/state/native_session_settings_test.dart)、[诊断统计](../../app/test/state/native_session_stats_test.dart)、[切换与回退](../../app/test/chat/native_chat_wiring_test.dart)。
