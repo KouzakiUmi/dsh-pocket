@@ -10,6 +10,9 @@ import java.util.Collections
  * field is capped at 60,000 code units including a visible truncation marker,
  * so one huge tool result cannot evict the rest of the conversation. The
  * pre-scan measures lengths only; just the selected window is serialized.
+ * User attachments share a 60,000-unit, 64-entry limit per row. When either
+ * limit is exceeded, omit both lists and set `attachmentsTruncated` so that
+ * callers can distinguish incomplete metadata from a text-only message.
  *
  * `durableLength` is the pre-window durable prefix length, `totalLength` is the
  * pre-window row count, and `windowStart` is the absolute index of the first
@@ -24,6 +27,7 @@ internal object SessionRows {
     const val MAX_ROWS = 500
     const val MAX_UTF16 = 240_000
     const val MAX_FIELD_UTF16 = 60_000
+    const val MAX_ATTACHMENTS_PER_ROW = 64
     const val TRUNCATION_MARKER = "\n…[truncated]"
 
     fun snapshot(
@@ -99,7 +103,8 @@ internal object SessionRows {
             names("type", "key", "seq", "time", "text", "sourceKind") +
                 (if (truncated) names("textTruncated") else 0L) +
                 values("user", item.key, item.sourceKind) + fieldLength(item.text.length) +
-                optional("requestId", item.requestId)
+                optional("requestId", item.requestId) +
+                (measureAttachments(item) ?: names("attachmentsTruncated"))
         }
         is AssistantChatItem -> {
             val textTruncated = item.text.length > MAX_FIELD_UTF16
@@ -155,6 +160,7 @@ internal object SessionRows {
             put("text", boundedText(item.text))
             put("sourceKind", item.sourceKind)
             item.requestId?.let { put("requestId", it) }
+            putAttachments(item)
             if (item.text.length > MAX_FIELD_UTF16) put("textTruncated", true)
         }
         is AssistantChatItem -> row(
@@ -233,6 +239,56 @@ internal object SessionRows {
         if (value == null) return
         put(key, boundedText(value))
         if (value.length > MAX_FIELD_UTF16) put("${key}Truncated", true)
+    }
+
+    // Keep each row's metadata together. Even a file with no known fields
+    // creates a map, so the UTF-16 budget alone cannot bound list allocation.
+    private fun measureAttachments(item: UserChatItem): Long? {
+        if (item.images.isEmpty() && item.files.isEmpty()) return 0L
+        if (item.images.size > MAX_ATTACHMENTS_PER_ROW - item.files.size) return null
+        var size = 0L
+        if (item.images.isNotEmpty()) size += names("images")
+        for (image in item.images) {
+            size += names("attachmentId", "mediaType") + values(image.attachmentId, image.mediaType) +
+                optional("name", image.name) +
+                (if (image.bytes != null) names("bytes") else 0L) +
+                (if (image.width != null) names("width") else 0L) +
+                (if (image.height != null) names("height") else 0L)
+        }
+        if (item.files.isNotEmpty()) size += names("files")
+        for (file in item.files) {
+            size += optional("attachmentId", file.attachmentId) + optional("name", file.name) +
+                (if (file.bytes != null) names("bytes") else 0L)
+        }
+        return size.takeIf { it <= MAX_FIELD_UTF16 }
+    }
+
+    private fun MutableMap<String, Any?>.putAttachments(item: UserChatItem) {
+        if (measureAttachments(item) == null) {
+            put("attachmentsTruncated", true)
+            return
+        }
+        if (item.images.isNotEmpty()) {
+            put("images", Collections.unmodifiableList(item.images.map { image ->
+                row("attachmentId", "mediaType", "bytes", "width", "height", "name") {
+                    put("attachmentId", image.attachmentId)
+                    put("mediaType", image.mediaType)
+                    image.bytes?.let { put("bytes", it) }
+                    image.width?.let { put("width", it) }
+                    image.height?.let { put("height", it) }
+                    image.name?.let { put("name", it) }
+                }
+            }))
+        }
+        if (item.files.isNotEmpty()) {
+            put("files", Collections.unmodifiableList(item.files.map { file ->
+                row("attachmentId", "name", "bytes") {
+                    file.attachmentId?.let { put("attachmentId", it) }
+                    file.name?.let { put("name", it) }
+                    file.bytes?.let { put("bytes", it) }
+                }
+            }))
+        }
     }
 
     private fun measureUsage(usage: TokenUsage): Long =

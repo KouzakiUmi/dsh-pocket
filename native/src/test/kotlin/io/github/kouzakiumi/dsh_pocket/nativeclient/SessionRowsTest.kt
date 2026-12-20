@@ -80,6 +80,83 @@ class SessionRowsTest {
     @Suppress("UNCHECKED_CAST")
     private fun Map<String, Any>.items(): List<Map<String, Any?>> = get("items") as List<Map<String, Any?>>
 
+    private fun JSONObject.attach(type: String, metadata: JSONObject) = apply {
+        getJSONObject("event").getJSONObject("data").getJSONArray("content")
+            .put(JSONObject().put("type", type).put("attachment", metadata))
+    }
+
+    @Test fun durableUserAttachmentsExposeOnlyImmutableDisplayMetadata() {
+        val image = JSONObject().put("attachmentId", "a").put("mediaType", "image/png")
+            .put("bytes", 42).put("width", 3).put("height", 4).put("name", "photo.png")
+            .put("data", "private").put("path", "/private/image").put("raw", JSONObject())
+        val file = JSONObject().put("attachmentId", "b").put("bytes", 7).put("name", "doc.txt")
+            .put("mediaType", "text/plain").put("path", "/private/file").put("url", "private")
+        val attached = user(0, "")
+            .attach("image", image)
+            .attach("file", file)
+            .attach("image", JSONObject().put("attachmentId", "c").put("mediaType", "image/jpeg"))
+            .attach("file", JSONObject().put("name", "legacy.txt"))
+            .attach("file", JSONObject().put("path", "/private"))
+        val items = rows(follow(listOf(attached, user(1, "plain")))).items()
+        assertEquals(listOf(
+            mapOf("attachmentId" to "a", "mediaType" to "image/png", "bytes" to 42,
+                "width" to 3, "height" to 4, "name" to "photo.png"),
+            mapOf("attachmentId" to "c", "mediaType" to "image/jpeg"),
+        ), items[0]["images"])
+        assertEquals(listOf(
+            mapOf("attachmentId" to "b", "name" to "doc.txt", "bytes" to 7),
+            mapOf("name" to "legacy.txt"),
+            emptyMap<String, Any>(),
+        ), items[0]["files"])
+        assertFalse(items[0].containsKey("attachmentsTruncated"))
+        for (key in listOf("images", "files")) {
+            assertFalse(items[1].containsKey(key))
+            val attachments = items[0][key] as MutableList<*>
+            assertThrows(UnsupportedOperationException::class.java) { attachments.clear() }
+            assertThrows(UnsupportedOperationException::class.java) { (attachments.first() as MutableMap<*, *>).clear() }
+        }
+    }
+
+    @Test fun attachmentKeysAndStringValuesCountTowardTheExactWindowLimit() {
+        fun utf16(value: Any?): Int = when (value) {
+            is String -> value.length
+            is Map<*, *> -> value.entries.sumOf { utf16(it.key) + utf16(it.value) }
+            is List<*> -> value.sumOf { utf16(it) }
+            else -> 0
+        }
+        fun window(length: Int) = rows(follow((0..2).map { user(it, "x".repeat(SessionRows.MAX_FIELD_UTF16)) } +
+            user(3, "x".repeat(length))
+                .attach("image", JSONObject().put("attachmentId", "a").put("mediaType", "image/png")
+                    .put("name", "🌙.png").put("width", 2).put("height", 3).put("bytes", 123))
+                .attach("file", JSONObject().put("attachmentId", "b").put("name", "doc.txt").put("bytes", 10))))
+        val remaining = SessionRows.MAX_UTF16 - utf16(window(0).items())
+        val exact = window(remaining)
+        assertEquals(0, exact["windowStart"])
+        assertEquals(SessionRows.MAX_UTF16, utf16(exact.items()))
+        val over = window(remaining + 1)
+        assertEquals(1, over["windowStart"])
+        assertTrue(utf16(over.items()) < SessionRows.MAX_UTF16)
+    }
+
+    @Test fun oversizedAttachmentGroupsPreserveUserTextAndNeverSendPartialIds() {
+        val many = user(0, "caption").attach("image", JSONObject().put("attachmentId", "img").put("mediaType", "image/png"))
+        repeat(SessionRows.MAX_ATTACHMENTS_PER_ROW - 1) { many.attach("file", JSONObject()) }
+        val atLimit = rows(follow(listOf(many))).items().single()
+        assertEquals(SessionRows.MAX_ATTACHMENTS_PER_ROW - 1, (atLimit["files"] as List<*>).size)
+        many.attach("file", JSONObject())
+        val large = user(1, "caption")
+            .attach("file", JSONObject().put("attachmentId", "a".repeat(SessionRows.MAX_UTF16)))
+        val snapshot = rows(follow(listOf(many, large)))
+        assertEquals(false, snapshot["truncated"])
+        assertEquals(2, snapshot.items().size)
+        for (item in snapshot.items()) {
+            assertEquals("caption", item["text"])
+            assertEquals(true, item["attachmentsTruncated"])
+            assertFalse(item.containsKey("images"))
+            assertFalse(item.containsKey("files"))
+        }
+    }
+
     @Test fun durableCallsPreserveDispatchIdentityAndOnlyDisplayFailureFields() {
         val longReason = "x".repeat(SessionRows.MAX_FIELD_UTF16 + 7)
         val first = user(0, "hello").apply {
