@@ -98,7 +98,7 @@ class SessionTransport(
     }
 
     fun subscribe(watch: SessionWatch) = post {
-        if (watch in subscriptions) return@post
+        if (watch.terminal || watch in subscriptions) return@post
         subscriptions[watch] = Subscription()
         val connection = active
         if (connection == null) connect() else connection.subscribe(watch)
@@ -264,6 +264,7 @@ class SessionTransport(
                 onAuthRequired()
             } else if (status != null && status in 400..499) {
                 val refused = subscriptions.keys.toList()
+                refused.forEach { it.terminal = true }
                 subscriptions.clear()
                 refused.forEach { onStopped(it, Reason.REFUSED, null) }
             } else if (subscriptions.isNotEmpty()) {
@@ -366,6 +367,7 @@ class SessionTransport(
                 else -> ++sub.failures
             }
             if (action.reason == Reason.REFUSED || attempt >= 6) {
+                watch.terminal = true
                 subscriptions.remove(watch)
                 if (subscriptions.isEmpty()) disconnect(idle = true)
                 onStopped(watch, action.reason, action.code)

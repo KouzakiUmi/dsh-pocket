@@ -849,6 +849,65 @@ class SessionOwnerTest {
         }
     }
 
+    @Test fun reopenAfterTerminalRemovalDoesNotReuseTheDeadWatch() {
+        val peers = Peers()
+        server(peers).use { server ->
+            val first = SessionPeer(server)
+            val replacement = SessionPeer(server)
+            sessionOwner().use { owner ->
+                val life = owner.attach().lifetime
+                val old = owner.open(life, 1, server.host, null, null, "a")
+                first.ready()
+                val stream = first.follow("a")
+                first.snapshot(stream, 1)
+                assertEquals(old.registration, publishedEvents.next().registration)
+
+                val reopened = synchronized(owner) {
+                    // The idle socket closes after terminal removal. Keep the owner
+                    // monitor until open has run, so stopped cannot win this race.
+                    first.refuse(stream)
+                    peers.closing.next()
+                    owner.open(life, 1, server.host, null, null, "a")
+                }
+                assertNotEquals(old.registration, reopened.registration)
+                replacement.ready()
+                replacement.snapshot(replacement.follow("a"), 2)
+                assertEquals(SessionOwner.Published(life, 1, "a", 2, reopened.registration), publishedEvents.next())
+                assertTrue(stoppedEvents.isEmpty())
+                assertEquals(1, owner.stats()["subscriptions"])
+                assertFalse(owner.close(life, "a", old.registration))
+                assertTrue(owner.close(life, "a", reopened.registration))
+            }
+        }
+    }
+
+    @Test fun oldForegroundRefusalDoesNotStrandAResumedWatch() {
+        val peers = Peers()
+        server(peers).use { server ->
+            val first = SessionPeer(server)
+            val resumed = SessionPeer(server)
+            sessionOwner().use { owner ->
+                val life = owner.attach().lifetime
+                val opened = owner.open(life, 1, server.host, null, null, "a")
+                first.ready()
+                val stream = first.follow("a")
+                first.snapshot(stream, 1)
+                publishedEvents.next()
+                synchronized(owner) {
+                    first.refuse(stream)
+                    peers.closing.next()
+                    owner.background(life)
+                    owner.foreground(life)
+                }
+                resumed.ready()
+                resumed.snapshot(resumed.follow("a"), 2)
+                assertEquals(SessionOwner.Published(life, 1, "a", 2, opened.registration), publishedEvents.next())
+                assertTrue(stoppedEvents.isEmpty())
+                assertEquals(1, owner.stats()["subscriptions"])
+            }
+        }
+    }
+
     @Test fun stoppedCarriesTheCurrentRegistrationAndRemoteCode() {
         server().use { server ->
             val peer = SessionPeer(server)

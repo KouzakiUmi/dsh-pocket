@@ -129,7 +129,7 @@ class SessionOwner(
         }
         val id = ++registrations
         val current = sessions[session]
-        if (current != null) {
+        if (current != null && !current.watch.terminal) {
             current.id = id
             current.quiet = quiet
             current.watch.quiet = quiet
@@ -373,8 +373,14 @@ class SessionOwner(
         reason: SessionWatch.Reason,
         code: String?,
     ) {
-        if (!live(life, source) || !foreground || connectionEpoch != epoch) return
+        if (!live(life, source)) return
         val entry = sessions.entries.firstOrNull { it.value.watch === watch } ?: return
+        if (!foreground || connectionEpoch != epoch) {
+            // Only the old foreground interval stopped. The still-registered
+            // watch may reattach on the same queue after this callback exits.
+            watch.terminal = false
+            return
+        }
         val session = entry.key
         val registration = entry.value.id
         sessions.remove(session)
