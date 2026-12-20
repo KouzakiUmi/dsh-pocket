@@ -45,6 +45,7 @@ class SessionTransport(
     private val onPageCanceled: () -> Unit = {},
     private val hostHeader: String? = null,
     remotePingIntervalMs: Long = 15_000,
+    remotePageTimeoutMs: Long = 120_000,
     private val onPublish: (SessionWatch) -> Unit,
 ) : Closeable {
     private val base = baseUrl.toHttpUrl().apply {
@@ -58,14 +59,29 @@ class SessionTransport(
         }
     }
     private var credential = cookie?.also(::validateCookie)
+    // A loopback forwarder can lose the remote engine while remaining up locally.
+    private val directLoopback = base.host in LOOPBACK && hostHeader == null
     private val client = OkHttpClient.Builder()
         .followRedirects(false)
         .followSslRedirects(false)
         .pingInterval(
-            if (base.host in LOOPBACK && hostHeader == null) 0 else remotePingIntervalMs,
+            if (directLoopback) 0 else remotePingIntervalMs,
             TimeUnit.MILLISECONDS,
         )
         .build()
+
+    // Share the dispatcher and pool. Keep the handshake and direct local read
+    // limits unchanged. A slow page on a forwarder must not hit OkHttp's
+    // default 10s idle timeout before the remote request budget expires.
+    private val pageClient = client.newBuilder().apply {
+        if (directLoopback) {
+            callTimeout(30, TimeUnit.SECONDS)
+        } else {
+            require(remotePageTimeoutMs > 0)
+            callTimeout(remotePageTimeoutMs, TimeUnit.MILLISECONDS)
+            readTimeout(remotePageTimeoutMs, TimeUnit.MILLISECONDS)
+        }
+    }.build()
 
     private val closed = AtomicBoolean()
     private val queue = ScheduledThreadPoolExecutor(1) { task ->
@@ -398,8 +414,7 @@ class SessionTransport(
             val id = action.rpcId
             val request = request("api/session/page")
                 .post(action.body.toString().toRequestBody(JSON)).build()
-            val call = client.newCall(request)
-            call.timeout().timeout(30, TimeUnit.SECONDS)
+            val call = pageClient.newCall(request)
             pages[id] = call
             onPageStarted()
             call.enqueue(object : Callback {
