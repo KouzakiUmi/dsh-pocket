@@ -27,16 +27,24 @@ class SessionRowsTest {
             .put("source", JSONObject().put("kind", "user")),
     )
 
-    private fun assistant(seq: Int, text: String): JSONObject = event(
-        seq,
-        "assistant/message",
-        JSONObject().put("turn", 1).put("step", seq).put(
-            "message",
-            JSONObject().put("id", "m$seq").put("role", "assistant")
-                .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", text)))
-                .put("source", JSONObject().put("kind", "model")),
-        ),
-    )
+    private fun assistantMessageData(
+        seq: Int,
+        text: String,
+        id: String = "m$seq",
+        usage: JSONObject? = null,
+        saidAtUtc: Long? = null,
+    ): JSONObject = JSONObject().put("turn", 1).put("step", seq).put(
+        "message",
+        JSONObject().put("id", id).put("role", "assistant")
+            .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", text)))
+            .put("source", JSONObject().put("kind", "model")),
+    ).apply {
+        if (usage != null) put("usage", usage)
+        if (saidAtUtc != null) put("saidAtUtc", saidAtUtc)
+    }
+
+    private fun assistant(seq: Int, text: String): JSONObject =
+        event(seq, "assistant/message", assistantMessageData(seq, text))
 
     private fun snapshot(vararg records: JSONObject, revision: Int = 0): JSONObject = JSONObject()
         .put("type", "snapshot")
@@ -174,6 +182,9 @@ class SessionRowsTest {
         assertEquals(true, items[1]["isFinalAnswer"])
         assertEquals("model-a", items[1]["model"])
         assertEquals(false, items[1]["streaming"])
+        assertEquals(1_001L, items[1]["time"])
+        assertEquals(false, items[1]["screenLine"])
+        assertFalse(items[1].containsKey("usage"))
         assertEquals("call", items[2]["callId"])
         assertEquals("SUCCEEDED", items[2]["status"])
         assertEquals("done", items[2]["resultText"])
@@ -183,10 +194,165 @@ class SessionRowsTest {
         assertEquals("ddraft", items[4]["id"])
         assertEquals(true, items[4]["streaming"])
         assertEquals("think", items[4]["reasoning"])
+        assertEquals(false, items[4]["screenLine"])
+        assertFalse(items[4].containsKey("time"))
+        assertFalse(items[4].containsKey("usage"))
         assertEquals("STREAMING", items[5]["status"])
         assertEquals("{\"x\":", items[5]["arguments"])
         assertThrows(UnsupportedOperationException::class.java) { (rows["items"] as MutableList<*>).clear() }
         assertThrows(UnsupportedOperationException::class.java) { (items[0] as MutableMap<String, Any?>).clear() }
+    }
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun assistantRowsProjectOptionalTimeScreenLineAndWhitelistedUsage() {
+        val fullUsage = JSONObject()
+            .put("inputTokens", 10)
+            .put("outputTokens", 20)
+            .put("totalTokens", 30)
+            .put("cacheReadTokens", 4)
+            .put("cacheWriteTokens", 5)
+            .put("reasoningTokens", 6)
+            .put("unknownTokens", 99)
+        val malformedUsage = JSONObject()
+            .put("inputTokens", 10)
+            .put("outputTokens", 20)
+            .put("totalTokens", "30")
+            .put("cacheReadTokens", 4.5)
+            .put("cacheWriteTokens", true)
+            .put("reasoningTokens", 6L)
+        val minimalUsage = JSONObject().put("totalTokens", 7)
+        val rows = rows(
+            follow(
+                listOf(
+                    user(0, "hello"),
+                    event(1, "assistant/message", assistantMessageData(1, "full", usage = fullUsage)),
+                    event(2, "assistant/message", assistantMessageData(2, "malformed", usage = malformedUsage)),
+                    event(3, "assistant/message", assistantMessageData(3, "minimal", usage = minimalUsage)),
+                    event(4, "assistant/message", assistantMessageData(4, "screen", id = "screen:brief", saidAtUtc = 42_000L)),
+                    event(5, "assistant/message", assistantMessageData(5, "plain", saidAtUtc = 99_000L)),
+                ),
+            ),
+        )
+        val items = rows.items()
+        assertEquals(6, items.size)
+
+        val full = items[1]
+        assertEquals(1_001L, full["time"])
+        assertEquals(false, full["screenLine"])
+        val usage = full["usage"] as Map<String, Any?>
+        assertEquals(
+            mapOf(
+                "inputTokens" to 10,
+                "outputTokens" to 20,
+                "totalTokens" to 30,
+                "cacheReadTokens" to 4,
+                "cacheWriteTokens" to 5,
+                "reasoningTokens" to 6,
+            ),
+            usage,
+        )
+        assertTrue(usage.values.all { it is Int })
+        assertThrows(UnsupportedOperationException::class.java) { (full["usage"] as MutableMap<*, *>).clear() }
+
+        assertEquals(
+            mapOf("inputTokens" to 10, "outputTokens" to 20, "reasoningTokens" to 6),
+            items[2]["usage"],
+        )
+        assertEquals(
+            mapOf("inputTokens" to 0, "outputTokens" to 0, "totalTokens" to 7),
+            items[3]["usage"],
+        )
+
+        val screen = items[4]
+        assertEquals(true, screen["screenLine"])
+        assertEquals(42_000L, screen["time"])
+        assertFalse(screen.containsKey("usage"))
+
+        val plain = items[5]
+        assertEquals(false, plain["screenLine"])
+        assertEquals(1_005L, plain["time"])
+    }
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun assistantRowsOnlyExposeTheWhitelistedMetadataFields() {
+        val durableRows = rows(
+            follow(
+                listOf(
+                    user(0, "hello"),
+                    event(
+                        1,
+                        "assistant/message",
+                        assistantMessageData(1, "answer", usage = JSONObject().put("inputTokens", 1).put("outputTokens", 2)),
+                    ),
+                ),
+            ),
+        )
+        val durable = durableRows.items()[1]
+        assertEquals(
+            setOf(
+                "type", "key", "id", "seq", "time", "text", "reasoning", "streaming",
+                "interrupted", "isFinalAnswer", "screenLine", "model", "usage",
+            ),
+            durable.keys,
+        )
+        val usage = durable["usage"] as Map<String, Any?>
+        assertEquals(setOf("inputTokens", "outputTokens"), usage.keys)
+        assertEquals(mapOf("inputTokens" to 1, "outputTokens" to 2), usage)
+
+        val follow = SessionFollow("s")
+        val epoch = follow.begin()
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot()))
+        startDraft(epoch, "live", 1, "draft")
+        val draft = draftItems(checkNotNull(SessionRows.draft(follow.transcript))).single()
+        assertEquals(
+            setOf(
+                "type", "key", "id", "seq", "text", "reasoning", "streaming",
+                "interrupted", "isFinalAnswer", "screenLine", "model",
+            ),
+            draft.keys,
+        )
+        assertEquals(false, draft["screenLine"])
+        assertFalse(draft.containsKey("time"))
+        assertFalse(draft.containsKey("usage"))
+    }
+
+    @Test
+    fun assistantMetadataCountsTowardTheRowUtf16Budget() {
+        val fullUsage = JSONObject()
+            .put("inputTokens", 10)
+            .put("outputTokens", 20)
+            .put("totalTokens", 30)
+            .put("cacheReadTokens", 4)
+            .put("cacheWriteTokens", 5)
+            .put("reasoningTokens", 6)
+        val partialUsage = JSONObject().put("inputTokens", 10).put("outputTokens", 20)
+        fun assistantRows(textLength: Int, usage: JSONObject?): List<JSONObject> = listOf(user(0, "hello")) +
+            (1..4).map { seq ->
+                event(seq, "assistant/message", assistantMessageData(seq, "x".repeat(textLength), usage = usage))
+            }
+
+        // 59,900 fits four assistants when only their old fields are counted; counting
+        // time and screenLine pushes the user row out of the window.
+        val timed = rows(follow(assistantRows(59_900, null)))
+        assertEquals(1, timed["windowStart"])
+        assertEquals(true, timed["truncated"])
+        assertEquals(4, timed.items().size)
+        assertEquals(listOf("m1.1", "m1.2", "m1.3", "m1.4"), timed.items().map { it["key"] })
+
+        // 59,850 fits everything with input/output usage only, but all six usage keys
+        // cost enough to drop the two oldest rows.
+        val partial = rows(follow(assistantRows(59_850, partialUsage)))
+        assertEquals(0, partial["windowStart"])
+        assertEquals(false, partial["truncated"])
+        assertEquals(5, partial.items().size)
+
+        val full = rows(follow(assistantRows(59_850, fullUsage)))
+        assertEquals(2, full["windowStart"])
+        assertEquals(true, full["truncated"])
+        assertEquals(3, full.items().size)
+        assertEquals(listOf("m1.2", "m1.3", "m1.4"), full.items().map { it["key"] })
     }
 
     @Test
