@@ -67,6 +67,7 @@ git diff --check 8f20c58a..HEAD
 | `e974ccb` | 当时的本地验证。JVM 会话和插件 177 项、Dart 桥 35 项、蜂群亮暗截图 10 项通过，涉及的 Dart 文件分析无问题。另有 6 个合成截图检查「正在进行」展开、直接收起和叠起，均通过 |
 | t1c8s 本地集成 | 原生模块 JVM 单测通过 284 项，含阅读器相关 44 项。手机上的 `/tmp` 是符号链接，改用真实目录作为测试进程的 `java.io.tmpdir` 后全套通过。未改凭据路径检查。Flutter 双态各通过 62 项，分别为 `native_chat_reader` 10 项、`native_chat_projection` 13 项、`chat_prepend_anchor` 25 项、`assistant_turn` 6 项和 `session_quote_scope` 8 项。改动的 Dart 文件静态分析通过。未跑完整云端工作流 |
 | t1c8s 分叉与命令 | 原生模块和插件共 300 项通过。客户端消息操作和增量日志通过 50 项，未设置真实宿主地址的 3 项跳过。Flutter 相关 8 个文件默认关闭通过 170 项、跳过 9 项，开启通过 179 项。分叉查询覆盖成功、失败、空页与主机退出后迟到的响应。普通上翻仍接受没有更多历史的空页。相关 Dart 文件静态分析通过。未跑完整云端工作流 |
+| t1c8s 主聊天消息分组 | 原生模块和插件通过 304 项，其中 SessionSyncTest 18 项。客户端通过 57 项，跳过 3 项真实宿主测试。Flutter 8 个相关文件在默认关闭时通过 199 项、跳过 9 项，开启时通过 208 项。随后补跑 [16 项主聊天接线回归](../../app/test/chat/native_chat_wiring_test.dart)，两态均通过。旧 Kotlin 缺少分组时新增的混合消息回放按预期失败，集成后通过。相关 Dart 文件静态分析通过。未跑云端工作流或真机验收 |
 | 真机 | ADB 没有连接设备。锁屏、真实网络、进程恢复、滚动锚点、首字、内存、帧耗时、耗电未实测。JVM 与 Flutter 测试不代表真机性能。默认开启须等同机对照并由用户决定 |
 
 参见[验收清单](native-session-coverage.md)、[同一应用验收](native-session-in-app.md)和[双态测试清单](../../.github/workflows/pocket.yml)。临时联调夹具在旧开发树的 `app/.dart_tool/` 和本机 `/tmp/mh-s4-codec/`，未入库，不作为新工作树的依赖。
