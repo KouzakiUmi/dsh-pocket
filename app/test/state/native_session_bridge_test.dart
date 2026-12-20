@@ -685,6 +685,60 @@ void main() {
     });
   }
 
+  test('a timed-out older attach cannot invalidate a newer attach still waiting', () async {
+    final calls = <MethodCall>[];
+    final firstGate = Completer<void>();
+    final secondGate = Completer<void>();
+    final firstDetached = Completer<void>();
+    var lifetime = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(_channel, (call) async {
+      calls.add(call);
+      if (call.method == 'attach') {
+        final issued = ++lifetime;
+        await (issued == 1 ? firstGate.future : secondGate.future);
+        return {'lifetime': issued, 'generation': 0};
+      }
+      final args = call.arguments as Map?;
+      if (call.method == 'detach') {
+        if (args?['lifetime'] == 1 && !firstDetached.isCompleted) firstDetached.complete();
+        if (args?['lifetime'] != lifetime) throw PlatformException(code: 'stale_lifetime', message: 'stale');
+        return null;
+      }
+      if (call.method == 'stats') {
+        if (args?['lifetime'] != lifetime) throw PlatformException(code: 'stale_lifetime', message: 'stale');
+        return {'lifetime': lifetime, 'generation': 0};
+      }
+      return null;
+    });
+    final bridge = NativeSessionBridge();
+    addTearDown(() async {
+      if (!firstGate.isCompleted) firstGate.complete();
+      if (!secondGate.isCompleted) secondGate.complete();
+      await bridge.dispose();
+    });
+
+    final first = bridge.attach();
+    final firstTimeout = expectLater(first, throwsA(isA<TimeoutException>()));
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    final second = bridge.attach();
+
+    // Wait until the first attach hits its 3s deadline while the second is still in flight.
+    await firstTimeout;
+
+    // The newer attach completes after the first timed out and must still become active.
+    secondGate.complete();
+    final attached = await second;
+    expect((attached.lifetime, attached.generation), (2, 0));
+    expect(bridge.lifetime, 2);
+
+    // The late reply from the timed-out first attach only retires lifetime 1.
+    firstGate.complete();
+    await firstDetached.future.timeout(const Duration(seconds: 2));
+    expect(calls.map((call) => call.method), ['attach', 'attach', 'detach']);
+    expect(calls.last.arguments, {'lifetime': 1});
+    expect((await bridge.stats())['lifetime'], 2);
+  });
+
   test('dispose during cold attach retires the delayed lifetime without reviving the bridge', () async {
     final attached = Completer<Object?>();
     final calls = <MethodCall>[];
