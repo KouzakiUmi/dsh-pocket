@@ -54,10 +54,20 @@ String? withoutShownImages(String text, Set<String> shown) {
   return out.replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
 }
 
+// The first reply in a repeated step owns its m<turn>.<step> key. Older
+// history can move that key to another reply, so prefer the event's turn.
+int? replyImageTurn(AssistantChatItem item) {
+  if (item.turn != null) return item.turn;
+  final match = RegExp(r'^m([0-9]+)[.]').firstMatch(item.rowKey ?? '');
+  return match == null ? null : int.tryParse(match.group(1)!);
+}
+
 /// [item] showing [text] instead.
 AssistantChatItem replyWithText(AssistantChatItem item, String text) => AssistantChatItem(
   id: item.id,
   rowKey: item.rowKey,
+  turn: item.turn,
+  step: item.step,
   seq: item.seq,
   time: item.time,
   text: text,

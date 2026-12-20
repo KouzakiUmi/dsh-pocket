@@ -147,7 +147,13 @@ class ChatRowsCache {
   /// What a draft is made of ([ChatTranscript] gives drafts nothing else).
   static bool _sameDraft(ChatItem a, ChatItem b) => switch ((a, b)) {
     (final AssistantChatItem a, final AssistantChatItem b) =>
-      a.id == b.id && a.key == b.key && a.text == b.text && a.reasoning == b.reasoning && a.streaming == b.streaming,
+      a.id == b.id &&
+          a.key == b.key &&
+          a.turn == b.turn &&
+          a.step == b.step &&
+          a.text == b.text &&
+          a.reasoning == b.reasoning &&
+          a.streaming == b.streaming,
     (final ToolChatItem a, final ToolChatItem b) =>
       a.callId == b.callId && a.name == b.name && a.arguments == b.arguments && a.status == b.status,
     _ => false,

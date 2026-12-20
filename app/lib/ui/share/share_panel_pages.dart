@@ -39,12 +39,14 @@ class SharePanelHome extends StatelessWidget {
 
   void _pick(BuildContext context, SharePanelModel model) {
     final navigator = SheetNavigator.of(context);
+    final items = model.shareable;
+    final selected = model.pickStart;
     navigator.push(
       (_) => MessagePicker(
-        items: model.shareable,
-        selected: model.pickStart,
+        items: items,
+        selected: selected,
         onDone: (keys) {
-          model.pick(keys);
+          model.pick(keys, items: items);
           navigator.pop();
         },
       ),

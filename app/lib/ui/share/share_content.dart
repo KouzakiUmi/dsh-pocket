@@ -12,6 +12,7 @@ import '../../state/app_notes.dart';
 import '../../state/chat_state.dart';
 import '../../update/update_config.dart' show projectRepo;
 import '../chat/dsh_ui/dsh_ui.dart';
+import '../chat/media/media_paths.dart' show replyImageTurn;
 import '../chat/run_info.dart' show formatSpan;
 
 /// The project page every card's QR code and footer point at.
@@ -564,7 +565,9 @@ bool _isPrompt(ChatItem item) =>
 /// The prompt a reply answers: the nearest person-typed message above it
 /// (answers to visual replies are skipped, they are a tap, not a question).
 UserChatItem? questionFor(List<ChatItem> items, ChatItem reply) {
-  final index = items.indexWhere((i) => i.key == reply.key);
+  final identity = shareItemIdentity(reply);
+  final index = items.indexWhere((i) => shareItemIdentity(i) == identity);
+  if (index < 0 && reply is AssistantChatItem && reply.seq != null) return null;
   for (var i = (index < 0 ? items.length : index) - 1; i >= 0; i--) {
     final item = items[i];
     if (_isPrompt(item)) return item as UserChatItem;
@@ -583,10 +586,19 @@ ShareQuestion shareQuestionOf(UserChatItem item, {bool images = true}) => ShareQ
   ],
 );
 
-int? _imageTurn(ChatState state, AssistantChatItem reply) {
-  final key = reply.rowKey;
-  final match = key == null ? null : RegExp(r'^m([0-9]+)[.]').firstMatch(key);
-  return match == null ? turnOf(state.turns, reply.seq)?.turn : int.tryParse(match.group(1)!);
+int? _imageTurn(ChatState state, AssistantChatItem reply) =>
+    replyImageTurn(reply) ?? turnOf(state.turns, reply.seq)?.turn;
+
+/// Durable replies can lose their widget key when an earlier page contains
+/// the same step. Keep selections tied to the original message across pages.
+(int?, String) shareItemIdentity(ChatItem item) => switch (item) {
+  AssistantChatItem(:final seq?, :final id) => (seq, id),
+  _ => (null, item.key),
+};
+
+AssistantChatItem? currentShareReply(List<ChatItem> items, AssistantChatItem message) {
+  final identity = shareItemIdentity(message);
+  return items.whereType<AssistantChatItem>().where((i) => shareItemIdentity(i) == identity).firstOrNull;
 }
 
 /// A reply's card: the conversation title, the question above it, the reply
@@ -603,7 +615,7 @@ ShareContent shareContentForReply(
   bool tools = true,
 }) {
   // The list may hold a newer copy of the same message.
-  final reply = state.items.whereType<AssistantChatItem>().where((i) => i.key == message.key).firstOrNull ?? message;
+  final reply = currentShareReply(state.items, message) ?? message;
   final question = questionFor(state.items, reply);
   final trace = turnOf(state.turns, reply.seq);
   return ShareContent(
@@ -669,7 +681,8 @@ ShareContent shareContentForItems(
 
 /// The reply and the question above it: what a card that starts from one
 /// reply shows, and the picks it starts 「选中消息」 with.
-Set<String> initialSelection(List<ChatItem> items, AssistantChatItem reply) => {
-  ?questionFor(items, reply)?.key,
-  reply.key,
-};
+Set<String> initialSelection(List<ChatItem> items, AssistantChatItem reply) {
+  final current = currentShareReply(items, reply);
+  if (current == null && reply.seq != null) return const {};
+  return {?questionFor(items, reply)?.key, (current ?? reply).key};
+}

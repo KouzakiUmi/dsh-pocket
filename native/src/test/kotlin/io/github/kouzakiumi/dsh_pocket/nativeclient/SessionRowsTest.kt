@@ -364,6 +364,8 @@ class SessionRowsTest {
         assertEquals("reason", items[1]["reasoning"])
         assertEquals(true, items[1]["isFinalAnswer"])
         assertEquals("model-a", items[1]["model"])
+        assertEquals(1, items[1]["turn"])
+        assertEquals(1, items[1]["step"])
         assertEquals(false, items[1]["streaming"])
         assertEquals(1_001L, items[1]["time"])
         assertEquals(false, items[1]["screenLine"])
@@ -375,6 +377,8 @@ class SessionRowsTest {
         assertEquals("aborted", items[3]["kind"])
         assertEquals("Stopped", items[3]["text"])
         assertEquals("ddraft", items[4]["id"])
+        assertEquals(2, items[4]["turn"])
+        assertEquals(1, items[4]["step"])
         assertEquals(true, items[4]["streaming"])
         assertEquals("think", items[4]["reasoning"])
         assertEquals(false, items[4]["screenLine"])
@@ -475,12 +479,14 @@ class SessionRowsTest {
         val durable = durableRows.items()[1]
         assertEquals(
             setOf(
-                "type", "key", "id", "seq", "time", "text", "reasoning", "streaming",
+                "type", "key", "id", "seq", "turn", "step", "time", "text", "reasoning", "streaming",
                 "interrupted", "isFinalAnswer", "screenLine", "model", "usage",
             ),
             durable.keys,
         )
         val usage = durable["usage"] as Map<String, Any?>
+        assertEquals(1, durable["turn"])
+        assertEquals(1, durable["step"])
         assertEquals(setOf("inputTokens", "outputTokens"), usage.keys)
         assertEquals(mapOf("inputTokens" to 1, "outputTokens" to 2), usage)
 
@@ -491,12 +497,14 @@ class SessionRowsTest {
         val draft = draftItems(checkNotNull(SessionRows.draft(follow.transcript))).single()
         assertEquals(
             setOf(
-                "type", "key", "id", "seq", "text", "reasoning", "streaming",
+                "type", "key", "id", "seq", "turn", "step", "text", "reasoning", "streaming",
                 "interrupted", "isFinalAnswer", "screenLine", "model",
             ),
             draft.keys,
         )
         assertEquals(false, draft["screenLine"])
+        assertEquals(1, draft["turn"])
+        assertEquals(1, draft["step"])
         assertFalse(draft.containsKey("time"))
         assertFalse(draft.containsKey("usage"))
     }
@@ -516,16 +524,17 @@ class SessionRowsTest {
                 event(seq, "assistant/message", assistantMessageData(seq, "x".repeat(textLength), usage = usage))
             }
 
-        // 59,900 fits four assistants when only their old fields are counted; counting
-        // time and screenLine pushes the user row out of the window.
+        // Each of these assistants has 100 units of keys and values besides
+        // its text (including turn and step). Four rows exactly fill the window.
         val timed = rows(follow(assistantRows(59_900, null)))
+        assertEquals(2, rows(follow(assistantRows(59_901, null)))["windowStart"])
         assertEquals(1, timed["windowStart"])
         assertEquals(true, timed["truncated"])
         assertEquals(4, timed.items().size)
         assertEquals(listOf("m1.1", "m1.2", "m1.3", "m1.4"), timed.items().map { it["key"] })
 
         // 59,850 fits everything with input/output usage only, but all six usage keys
-        // cost enough to drop the two oldest rows.
+        // cost enough to drop the two oldest rows after turn/step are counted.
         val partial = rows(follow(assistantRows(59_850, partialUsage)))
         assertEquals(0, partial["windowStart"])
         assertEquals(false, partial["truncated"])
@@ -714,6 +723,49 @@ class SessionRowsTest {
         val items = draftItems(draft)
         assertTrue(items.size in 1 until 5)
         assertTrue(items.all { it["textTruncated"] == null })
+    }
+
+    @Test
+    fun historyPrependMovesTheSharedAssistantKeyWithoutLosingTurnOrStep() {
+        fun message(seq: Int, text: String) = event(seq, "assistant/message",
+            assistantMessageData(seq, text).put("turn", 7).put("step", 3))
+        val follow = SessionFollow("s")
+        val epoch = follow.begin()
+        val tail = snapshot(message(2, "newer")).put("cursor", 2).put("hasMore", true)
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(tail))
+        assertEquals("m7.3", rows(follow).items().single()["key"])
+
+        val earlier = SessionLogEvent.fromJson(message(1, "older").getJSONObject("event"))
+        follow.transcript.prependHistory(HistoryPage(listOf(earlier), hasMore = false))
+        val items = rows(follow).items()
+        assertEquals(listOf("a1", "a2"), items.map { it["id"] })
+        assertEquals(listOf("m7.3", "a2"), items.map { it["key"] })
+        assertEquals(listOf("older", "newer"), items.map { it["text"] })
+        assertEquals(listOf(7, 7), items.map { it["turn"] })
+        assertEquals(listOf(3, 3), items.map { it["step"] })
+        assertEquals(2, follow.transcript.cursor)
+    }
+
+    @Test
+    fun historyPrependKeepsTurnAndStepOnDraftWhenItsKeyIsAlreadyCommitted() {
+        val follow = SessionFollow("s")
+        val epoch = follow.begin()
+        val tail = snapshot(user(1, "prompt")).put("cursor", 1).put("hasMore", true)
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(tail))
+        startDraft(epoch, "live", 4, "draft")
+        fun draft() = draftItems(checkNotNull(SessionRows.draft(follow.transcript))).single()
+        assertEquals("m4.1", draft()["key"])
+
+        val committed = event(0, "assistant/message", assistantMessageData(0, "older")
+            .put("turn", 4).put("step", 1))
+        follow.transcript.prependHistory(HistoryPage(
+            listOf(SessionLogEvent.fromJson(committed.getJSONObject("event"))), hasMore = false,
+        ))
+        assertEquals(listOf("m4.1", "u1", "dlive"), rows(follow).items().map { it["key"] })
+        val row = draft()
+        assertEquals("dlive", row["key"])
+        assertEquals(4, row["turn"])
+        assertEquals(1, row["step"])
     }
 
     @Test

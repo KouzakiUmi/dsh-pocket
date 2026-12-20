@@ -3146,7 +3146,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
               final seq = entry.tool?.item.seq ?? reply?.seq;
               // Its turn: images as they were then, though a later turn
               // wrote the same path again.
-              final turn = companionLogTurnOf(chat.turns, seq: seq, rowKey: reply?.rowKey);
+              final turn = reply?.turn ?? companionLogTurnOf(chat.turns, seq: seq, rowKey: reply?.rowKey);
               var body = child;
               if (reply != null && entry.tool == null) {
                 // A view of hers answered here is a line said in her room.

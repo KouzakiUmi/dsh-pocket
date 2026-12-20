@@ -62,6 +62,34 @@ void main() {
     }, skip: skip);
   }
 
+  test('a wider reconnect snapshot can reassign a step key without losing the turn', () async {
+    final replay = await _Replay.start(bus, classpath!, 'repeated-step');
+    Map<String, Object?> reply(int seq) => {
+      'type': 'event',
+      'event': {
+        'type': 'assistant/message',
+        'seq': seq,
+        'time': 1000 + seq,
+        'data': {
+          'turn': 7,
+          'step': 2,
+          'message': {
+            'id': 'msg-$seq',
+            'role': 'assistant',
+            'content': [
+              {'type': 'text', 'text': 'reply $seq'},
+            ],
+          },
+        },
+      },
+    };
+    final first = await replay.send(_snapshot('repeated-step', 2, [reply(2)]));
+    expect(first.items.single.key, 'm7.2');
+    final wider = await replay.send(_snapshot('repeated-step', 2, [reply(1), reply(2)]));
+    final rows = wider.items.cast<NativeSessionAssistantRow>();
+    expect(rows.map((row) => (row.seq, row.key, row.turn, row.step)), [(1, 'm7.2', 7, 2), (2, 'a2', 7, 2)]);
+  }, skip: skip);
+
   test('native attachment rows preserve null and zero metadata', () async {
     final replay = await _Replay.start(bus, classpath!, 'attachment-nulls');
     await replay.send(
@@ -357,8 +385,8 @@ void _expectRows(NativeSessionRows actual, ChatTranscript transcript, String rea
           (notice.seq, notice.kind, notice.text, notice.details, notice.senderSessionId),
           reason: at,
         );
-      case (NativeSessionAssistantRow _, AssistantChatItem _):
-        break; // Assistant display data is checked on the sync response.
+      case (NativeSessionAssistantRow native, AssistantChatItem reply):
+        expect((native.seq, native.turn, native.step), (reply.seq, reply.turn, reply.step), reason: at);
       default:
         fail('$at: ${row.runtimeType} does not match ${item.runtimeType}');
     }

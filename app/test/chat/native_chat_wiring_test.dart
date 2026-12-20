@@ -2343,6 +2343,8 @@ void main() {
         nativeChannel.syncResult = _draftOnlySync([
           {
             ..._draftAssistant(text: 'updated draft'),
+            'turn': 1,
+            'step': 1,
             'time': 4567,
             'usage': {'inputTokens': 12, 'outputTokens': 20},
           },
@@ -2357,6 +2359,7 @@ void main() {
         await h.settle();
         expect((h.state.items as LiveChatItems).sharesDurablePrefix(before), isTrue);
         final updated = h.state.items.whereType<AssistantChatItem>().single;
+        expect((updated.turn, updated.step), (1, 1));
         expect(updated.time?.millisecondsSinceEpoch, 4567);
         expect(updated.usage?.outputTokens, 20);
 
@@ -2378,6 +2381,7 @@ void main() {
           (rows.single.key, rows.single.seq, rows.single.text, rows.single.streaming),
           ('m1.1', 1, 'durable answer', false),
         );
+        expect((rows.single.turn, rows.single.step), (1, 1));
         expect(h.state.items.where((item) => item.key == 'm1.1'), hasLength(1));
         expect(h.primaryFollows, isEmpty);
         expect(h.client.primarySnapshots, 0);

@@ -331,7 +331,7 @@ class SharePanelModel extends ChangeNotifier {
   AssistantChatItem? get anchor {
     final reply = conversation?.reply;
     if (reply == null) return null;
-    return chat.items.whereType<AssistantChatItem>().where((i) => i.key == reply.key).firstOrNull ?? reply;
+    return currentShareReply(chat.items, reply) ?? reply;
   }
 
   /// The conversation is still arriving (opened from the drawer).
@@ -355,7 +355,7 @@ class SharePanelModel extends ChangeNotifier {
   // ── Scope and privacy ────────────────────────────────────────────────────
 
   late ShareScope _scope;
-  Set<String>? _picked;
+  Set<(int?, String)>? _picked;
   SharePrivacy _privacy = const SharePrivacy();
 
   ShareScope get scope => _scope;
@@ -370,18 +370,27 @@ class SharePanelModel extends ChangeNotifier {
 
   /// What 「选中消息」 starts with: the picks so far, else the reply and its
   /// question, else the last exchange.
-  Set<String> get pickStart {
-    if (_picked case final picked?) return picked;
-    final reply = anchor ?? shareable.whereType<AssistantChatItem>().lastOrNull;
-    return reply == null ? const {} : initialSelection(chat.items, reply);
+  Set<String> get pickStart => _pickedKeys(chat.items);
+
+  Set<String> _pickedKeys(List<ChatItem> items) {
+    if (_picked case final picked?) {
+      return {
+        for (final item in shareableItems(items))
+          if (picked.contains(shareItemIdentity(item))) item.key,
+      };
+    }
+    final reply = conversation?.reply ?? shareableItems(items).whereType<AssistantChatItem>().lastOrNull;
+    return reply == null ? const {} : initialSelection(items, reply);
   }
 
-  /// `ChatItem.key`s of the messages in scope.
-  Set<String> get keys => switch (_scope) {
-    ShareScope.reply => initialSelection(chat.items, anchor!),
-    ShareScope.picked => _picked ?? pickStart,
-    ShareScope.whole => {for (final item in shareable) item.key},
+  /// Resolve picks against the same snapshot that will render or export them.
+  Set<String> _keysFor(List<ChatItem> items) => switch (_scope) {
+    ShareScope.reply => initialSelection(items, conversation!.reply!),
+    ShareScope.picked => _pickedKeys(items),
+    ShareScope.whole => {for (final item in shareableItems(items)) item.key},
   };
+
+  Set<String> get keys => _keysFor(chat.items);
 
   void setScope(ShareScope scope) {
     if (scope == _scope) return;
@@ -392,9 +401,12 @@ class SharePanelModel extends ChangeNotifier {
   }
 
   /// 「选中消息」 with [keys].
-  void pick(Set<String> keys) {
+  void pick(Set<String> keys, {required List<ChatItem> items}) {
     if (keys.isEmpty) return;
-    _picked = {...keys};
+    _picked = {
+      for (final item in items)
+        if (keys.contains(item.key)) shareItemIdentity(item),
+    };
     _scope = ShareScope.picked;
     _export = null;
     _changed();
@@ -520,7 +532,7 @@ class SharePanelModel extends ChangeNotifier {
     final export = await (_export ??= _makeExport());
     final whole = _scope == ShareScope.whole;
     final share = export.build(
-      only: whole ? null : keys,
+      only: whole ? null : _keysFor(export.source.items),
       thinking: _privacy.thinking,
       tools: _privacy.tools,
       images: _privacy.images,
