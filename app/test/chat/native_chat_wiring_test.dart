@@ -598,6 +598,8 @@ void main() {
         expect(h.primaryFollows, hasLength(1));
         expect(h.client.primarySnapshots, 1);
         expect(h.container.read(activeHostProvider), HostRef.local);
+        expect(h.state.usingNativeSession, isFalse);
+        expect(h.state.copyWith(notice: 'probe').usingNativeSession, isFalse);
         _expectNoDualTransport(h);
       }, nativeEnabled: false);
     });
@@ -614,6 +616,8 @@ void main() {
         expect(nativeChannel.hasActiveRegistration, isTrue);
         expect(h.primaryFollows, isEmpty);
         expect(h.client.primarySnapshots, 0);
+        expect(h.state.usingNativeSession, isTrue);
+        expect(h.state.copyWith(notice: 'probe').usingNativeSession, isTrue);
         _expectNoDualTransport(h);
       }, activate: true, nativeEnabled: true);
     });
@@ -625,6 +629,7 @@ void main() {
         expect(nativeChannel.calls, isEmpty);
         expect(h.primaryFollows, hasLength(1));
         expect(h.client.primarySnapshots, 1);
+        expect(h.state.usingNativeSession, isFalse);
         _expectNoDualTransport(h);
       }, supportsNativeSession: false, nativeEnabled: true);
     });
@@ -637,6 +642,7 @@ void main() {
         expect(nativeChannel.calls, isEmpty);
         expect(h.primaryFollows, hasLength(1));
         expect(h.client.primarySnapshots, 1);
+        expect(h.state.usingNativeSession, isFalse);
         _expectNoDualTransport(h);
       }, nativeEnabled: true);
     });
@@ -715,6 +721,7 @@ void main() {
       await scenario((h) async {
         await h.ready(native: true);
         await h.settle();
+        expect(h.state.usingNativeSession, isTrue);
         await nativeChannel.stop(reason: 'REFUSED');
         await waitSync(
           () => h.primaryFollows.length == 1 && h.client.primarySnapshots == 1 && h.state.controlReady,
@@ -726,6 +733,7 @@ void main() {
         expect(nativeChannel.hasActiveRegistration, isFalse);
         expect(h.primaryFollows, hasLength(1));
         expect(h.client.primarySnapshots, 1);
+        expect(h.state.usingNativeSession, isFalse);
         final closeAt = timeline.indexOf('native:close');
         final followAt = timeline.indexOf('dart:session/follow');
         expect(closeAt, greaterThanOrEqualTo(0));
@@ -841,6 +849,7 @@ void main() {
       await scenario((h) async {
         await h.ready(native: true);
         await h.settle();
+        expect(h.state.usingNativeSession, isTrue);
         await nativeChannel.stop(reason: 'REFUSED');
         await waitSync(
           () => h.primaryFollows.length == 1 && h.client.primarySnapshots == 1 && h.state.controlReady,
@@ -851,6 +860,7 @@ void main() {
         expect(nativeChannel.hasActiveRegistration, isFalse);
         expect(h.primaryFollows, hasLength(1));
         expect(h.client.primarySnapshots, 1);
+        expect(h.state.usingNativeSession, isFalse);
         final closeAt = timeline.indexOf('native:close');
         final followAt = timeline.indexOf('dart:session/follow');
         expect(closeAt, greaterThanOrEqualTo(0));

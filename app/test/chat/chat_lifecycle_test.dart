@@ -257,7 +257,12 @@ void main() {
     expect(remote.optionsSeen.map((o) => o.assistantStream), [true, false]);
 
     hosts.select(HostRef.local);
-    await tester.pump();
+    // The conversation rebuild is lazy. Read it as the newly shown screen
+    // does before delivering a status to its replacement listener.
+    expect(sub.read().syncing, isTrue);
+    expect(container.read(activeConnectionProvider).value?.client, same(local));
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(local.watches, hasLength(1));
     local.watches.single.add(const SessionStatusEvent('a', true));
     await tester.pump(const Duration(milliseconds: 40));
     expect(local.optionsSeen.map((o) => o.assistantStream), [true]);

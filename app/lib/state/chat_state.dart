@@ -350,6 +350,7 @@ class ChatState {
   const ChatState({
     this.items = const [],
     this.running = false,
+    this.usingNativeSession = false,
     this.streamLost = false,
     this.syncing = false,
     this.resyncing = false,
@@ -380,6 +381,10 @@ class ChatState {
 
   final List<ChatItem> items;
   final bool running;
+
+  /// The actual main reader for this conversation. Native draft snapshots
+  /// don't carry the token deltas used by the live speed indicator.
+  final bool usingNativeSession;
 
   /// The live stream ended with an error; what is shown stays until the next
   /// snapshot.
@@ -472,6 +477,7 @@ class ChatState {
   };
 
   ChatState copyWith({
+    bool? usingNativeSession,
     bool? streamLost,
     bool? syncing,
     bool? resyncing,
@@ -496,6 +502,7 @@ class ChatState {
   }) => ChatState(
     items: items,
     running: running,
+    usingNativeSession: usingNativeSession ?? this.usingNativeSession,
     streamLost: streamLost ?? this.streamLost,
     syncing: syncing ?? this.syncing,
     resyncing: resyncing ?? this.resyncing,
@@ -1099,6 +1106,7 @@ class ChatController extends Notifier<ChatState> {
   /// questions), across a new or a lost connection.
   ChatState _retained({required bool loading}) => ChatState(
     items: _chatItems(),
+    usingNativeSession: _source is _NativeSource && _client != null,
     title: _transcript.title,
     turns: _transcript.turns,
     todos: _transcript.todos,
@@ -1130,6 +1138,7 @@ class ChatController extends Notifier<ChatState> {
     if (!building) {
       state = state.copyWith(
         syncing: true,
+        usingNativeSession: _source is _NativeSource,
         stopping: false,
         loadingOlder: false,
         clearSyncError: epoch != null,
@@ -1779,6 +1788,7 @@ class ChatController extends Notifier<ChatState> {
     state = ChatState(
       items: items,
       running: running,
+      usingNativeSession: _source is _NativeSource,
       streamLost: freshSnapshot ? false : state.streamLost,
       syncing: !_canControl,
       resyncing: state.resyncing,
@@ -2937,6 +2947,7 @@ class ChatController extends Notifier<ChatState> {
       state = ChatState(
         items: state.items,
         running: state.running,
+        usingNativeSession: state.usingNativeSession,
         streamLost: state.streamLost,
         syncing: state.syncing,
         resyncing: state.resyncing,
