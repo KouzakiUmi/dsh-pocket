@@ -574,6 +574,31 @@ class SessionRowsTest {
         assertTrue((oversized.items().single()["text"] as String).endsWith(SessionRows.TRUNCATION_MARKER))
     }
 
+    @Test fun truncationKeepsWholeCodePointsInUserTextAndSplitToolResults() {
+        val marker = SessionRows.TRUNCATION_MARKER
+        val limit = SessionRows.MAX_FIELD_UTF16 - marker.length
+        val tail = "z".repeat(marker.length + 1)
+        val emoji = "🌙"
+        fun textPart(value: String) = JSONObject().put("type", "text").put("text", value)
+        for (room in 0..2) {
+            val prefix = "x".repeat(limit - room)
+            val content = JSONArray()
+                .put(textPart(prefix + emoji.first()))
+                .put(JSONObject().put("type", "image"))
+                .put(textPart(emoji.last() + tail))
+            val result = event(1, "tool/result", JSONObject().put("turn", 1).put("step", 1).put(
+                "message", JSONObject().put("id", "r").put("role", "tool")
+                    .put("toolCallId", "call").put("content", content),
+            ))
+            val items = rows(follow(listOf(user(0, prefix + emoji + tail), result))).items()
+            val expected = prefix + (if (room == 2) emoji else "") + marker
+            assertEquals(true, items.first()["textTruncated"])
+            assertEquals(true, items.last()["resultTruncated"])
+            assertEquals(expected, items.first()["text"])
+            assertEquals(expected, items.last()["resultText"])
+        }
+    }
+
     @Test
     fun tooLargeToolResultKeepsTheRowAndTruncatesOnlyItsField() {
         val result = event(
