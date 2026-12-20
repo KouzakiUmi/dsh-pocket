@@ -436,6 +436,36 @@ void main() {
     expect(line('读取 api.dart'), findsNothing);
   });
 
+  testWidgets('room dock with 71 tasks and seven workers keeps both toggles above the keyboard', (tester) async {
+    SharedPreferences.setMockInitialValues({'chat_dock_folded': false});
+    await open(tester, const RoomPage(room: 'busy'), sources: [busyRoomSample()]);
+    final dock = find.byType(RoomDock);
+    Finder line(String text) => find.descendant(of: dock, matching: find.text(text)).hitTestable();
+    final tasks = line('0/71'), live = line('+6'), title = line('正在进行');
+    final scroll = find.descendant(of: dock, matching: find.byType(SingleChildScrollView));
+    for (final bottom in [0.0, 960.0]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: bottom);
+      await run(tester, 500);
+      await tester.tap(tasks);
+      await run(tester, 600);
+      await tester.drag(scroll, const Offset(0, -250));
+      await run(tester, 600);
+      await tester.tap(live);
+      await run(tester, 600);
+      expect(scroll, findsOneWidget);
+      await tester.drag(scroll, const Offset(0, -250));
+      await run(tester, 600);
+      expect(tasks, findsOneWidget);
+      expect(title, findsOneWidget);
+      final limit = (tester.view.physicalSize.height - bottom) / tester.view.devicePixelRatio;
+      expect(tester.getBottomRight(dock).dy, lessThanOrEqualTo(limit));
+      await tester.tap(title);
+      await run(tester, 600);
+      expect(scroll, findsNothing);
+      expect(live, findsOneWidget);
+    }
+  });
+
   testWidgets('the rest of a room is a pull to the left away, and "back" puts it away first', (tester) async {
     await open(tester, const RoomPage(room: 'r1'));
     Future<void> pull() async {

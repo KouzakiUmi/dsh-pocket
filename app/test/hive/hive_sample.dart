@@ -390,3 +390,32 @@ List<HiveSource> hiveSampleFiles() => [
       ),
     ),
 ];
+
+/// A long task list with enough active members to fill both scroll views.
+HiveSource busyRoomSample() {
+  final agents = [for (var i = 0; i < 7; i++) 'worker$i'];
+  final room = _Room('多人协作', agents, 30);
+  for (var i = 0; i < 71; i++) {
+    room.add(20, 'you', 't$i', '任务 $i', []);
+  }
+  return HiveSource(
+    host: const HostRef.ssh('pc'),
+    name: '电脑',
+    phone: false,
+    watch: HiveWatch(AgentChannel(() => throw const DshClosedException('a sample'))),
+    view: _view(
+      'pc',
+      agents,
+      rooms: {'busy': room.log},
+      sessions: [
+        for (final agent in agents)
+          hiveSession(
+            '$agent/1',
+            room: 'busy',
+            busy: true,
+            doing: (name: 'read', args: {'file_path': 'lib/$agent.dart'}, title: null),
+          ),
+      ],
+    ),
+  );
+}

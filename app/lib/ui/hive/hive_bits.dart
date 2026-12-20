@@ -146,53 +146,70 @@ class _HiveSegmentsState extends State<HiveSegments> with SingleTickerProviderSt
     return ExcludeSemantics(
       child: SizedBox(
         height: widget.height,
-        child: Row(
-          spacing: 3,
-          children: [
-            for (final (:part, :state) in widget.parts)
-              Expanded(
-                child: ClipRRect(
-                  borderRadius: round,
-                  child: AnimatedContainer(
-                    duration: AppMotion.of(context, AppMotion.standard),
-                    color: state == RoomTaskState.need
-                        ? tint.accent.withValues(alpha: 0.9)
-                        : tint.ghost.withValues(alpha: state == RoomTaskState.doing ? 0.26 : 0.2),
-                    child: state == RoomTaskState.need
-                        ? const SizedBox.expand()
-                        : TweenAnimationBuilder<double>(
-                            tween: Tween(end: part.clamp(0, 1)),
-                            duration: AppMotion.of(context, AppMotion.slow),
-                            curve: AppMotion.glide,
-                            builder: (context, value, _) => FractionallySizedBox(
-                              alignment: AlignmentDirectional.centerStart,
-                              // Taken and not a step done yet: a sliver, so it reads as begun.
-                              widthFactor: state == RoomTaskState.doing ? value.clamp(0.12, 1.0) : value,
-                              child: state != RoomTaskState.doing
-                                  ? ColoredBox(color: tint.honey, child: const SizedBox.expand())
-                                  : AnimatedBuilder(
-                                      animation: _light,
-                                      builder: (context, _) => DecoratedBox(
-                                        decoration: BoxDecoration(
-                                          gradient: LinearGradient(
-                                            begin: Alignment(-3 + _light.value * 6, 0),
-                                            end: Alignment(-1 + _light.value * 6, 0),
-                                            colors: [
-                                              tint.honey.withValues(alpha: 0.78),
-                                              Color.lerp(tint.honey, Colors.white, 0.55)!,
-                                              tint.honey.withValues(alpha: 0.78),
-                                            ],
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            // Each segment needs a visible fill as well as its 3 px gap.
+            // On a narrow dock one bar conveys the total without overflowing.
+            final parts = widget.parts;
+            if (parts.isNotEmpty && parts.length * 6 - 3 > constraints.maxWidth) {
+              final total = parts.fold<double>(0, (sum, part) => sum + part.part.clamp(0, 1));
+              return LinearProgressIndicator(
+                value: total / parts.length,
+                minHeight: widget.height,
+                borderRadius: round,
+                backgroundColor: tint.ghost.withValues(alpha: 0.2),
+                color: parts.any((part) => part.state == RoomTaskState.need) ? tint.accent : tint.honey,
+              );
+            }
+            return Row(
+              spacing: 3,
+              children: [
+                for (final (:part, :state) in widget.parts)
+                  Expanded(
+                    child: ClipRRect(
+                      borderRadius: round,
+                      child: AnimatedContainer(
+                        duration: AppMotion.of(context, AppMotion.standard),
+                        color: state == RoomTaskState.need
+                            ? tint.accent.withValues(alpha: 0.9)
+                            : tint.ghost.withValues(alpha: state == RoomTaskState.doing ? 0.26 : 0.2),
+                        child: state == RoomTaskState.need
+                            ? const SizedBox.expand()
+                            : TweenAnimationBuilder<double>(
+                                tween: Tween(end: part.clamp(0, 1)),
+                                duration: AppMotion.of(context, AppMotion.slow),
+                                curve: AppMotion.glide,
+                                builder: (context, value, _) => FractionallySizedBox(
+                                  alignment: AlignmentDirectional.centerStart,
+                                  // Taken and not a step done yet: a sliver, so it reads as begun.
+                                  widthFactor: state == RoomTaskState.doing ? value.clamp(0.12, 1.0) : value,
+                                  child: state != RoomTaskState.doing
+                                      ? ColoredBox(color: tint.honey, child: const SizedBox.expand())
+                                      : AnimatedBuilder(
+                                          animation: _light,
+                                          builder: (context, _) => DecoratedBox(
+                                            decoration: BoxDecoration(
+                                              gradient: LinearGradient(
+                                                begin: Alignment(-3 + _light.value * 6, 0),
+                                                end: Alignment(-1 + _light.value * 6, 0),
+                                                colors: [
+                                                  tint.honey.withValues(alpha: 0.78),
+                                                  Color.lerp(tint.honey, Colors.white, 0.55)!,
+                                                  tint.honey.withValues(alpha: 0.78),
+                                                ],
+                                              ),
+                                            ),
+                                            child: const SizedBox.expand(),
                                           ),
                                         ),
-                                        child: const SizedBox.expand(),
-                                      ),
-                                    ),
-                            ),
-                          ),
+                                ),
+                              ),
+                      ),
+                    ),
                   ),
-                ),
-              ),
-          ],
+              ],
+            );
+          },
         ),
       ),
     );
