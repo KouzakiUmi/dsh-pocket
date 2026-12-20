@@ -4,6 +4,10 @@ import 'package:dsh_client/dsh_client.dart';
 
 import 'native_session_bridge.dart';
 
+/// Preserve the ordering of one native drain across the async Dart boundary.
+/// A baseline/turn start resets the rate window before its live samples apply.
+typedef NativeChatUpdate = ({SessionFollowEpoch epoch, List<DshEvent> events, List<NativeRateSample> samples});
+
 /// Adapts the passive native session bridge to the Dart chat event contract.
 ///
 /// The adapter owns one native registration, but never owns the shared bridge.
@@ -38,7 +42,7 @@ class NativeChatFollow {
 
   bool paused = false;
 
-  StreamController<DshEvent> _eventsController = StreamController<DshEvent>.broadcast();
+  StreamController<NativeChatUpdate> _eventsController = StreamController<NativeChatUpdate>.broadcast();
   StreamController<NativeSessionStopped> _stoppedController = StreamController<NativeSessionStopped>.broadcast();
 
   Object? _owner;
@@ -71,7 +75,7 @@ class NativeChatFollow {
   Completer<void>? _syncCompletion;
   Object? _syncCompletionOwner;
 
-  Stream<DshEvent> get events => _eventsController.stream;
+  Stream<NativeChatUpdate> get updates => _eventsController.stream;
   Stream<NativeSessionStopped> get stopped => _stoppedController.stream;
   NativeSessionDraft? get draft => _draft;
   bool get isOpen => _isOpen;
@@ -170,7 +174,7 @@ class NativeChatFollow {
       _registration = opened.registration;
       _epoch = SessionFollowEpoch(generation: client.mux.generation);
       _epochFresh = true;
-      _eventsController.add(SessionSyncEvent(_epoch!));
+      _startEpoch(_epoch!);
       final earlyStopped = _earlyStopped;
       if (earlyStopped != null) {
         if (earlyStopped.registration == opened.registration) {
@@ -208,6 +212,9 @@ class NativeChatFollow {
     }
   }
 
+  void _startEpoch(SessionFollowEpoch epoch) =>
+      _eventsController.add((epoch: epoch, events: [SessionSyncEvent(epoch)], samples: const []));
+
   Future<void> rebaseline({bool immediate = true}) async {
     // Until open returns, it owns creation of the first mux-bound epoch.
     if (!_isOpen || paused || _registration == null) return;
@@ -217,7 +224,7 @@ class NativeChatFollow {
     _epoch?.retire();
     final epoch = _epoch = SessionFollowEpoch(generation: client.mux.generation);
     _epochFresh = true;
-    _eventsController.add(SessionSyncEvent(epoch));
+    _startEpoch(epoch);
     // Reconnect can precede the first publication. The in-flight open will
     // request its baseline for this fresh epoch once the bridge is ready.
     if (_ready?.isCompleted != true) return;
@@ -297,7 +304,11 @@ class NativeChatFollow {
       if (!identical(_owner, token)) return;
       if (bridge.lifetime != lifetime) throw StateError('Native chat follow lifetime changed');
       if (!_syncIsCurrent(token, lifetime, generation, registration) || paused) return;
-      if (!identical(_epoch, requestEpoch) || !requestEpoch.isCurrent) return;
+      if (!identical(_epoch, requestEpoch) ||
+          !requestEpoch.isCurrent ||
+          !identical(requestEpoch.generation, client.mux.generation)) {
+        return;
+      }
       if (baseline && !result.baseline) {
         throw StateError('Native chat follow baseline was not returned');
       }
@@ -326,7 +337,7 @@ class NativeChatFollow {
           epoch = SessionFollowEpoch(generation: client.mux.generation);
           _epoch = epoch;
           _epochFresh = true;
-          _eventsController.add(SessionSyncEvent(epoch));
+          _startEpoch(epoch);
         }
         _epochFresh = false;
         _baselineReceived = true;
@@ -351,8 +362,9 @@ class NativeChatFollow {
       _draft = result.draft;
       onDraft?.call(result.draft);
       if (!_syncIsCurrent(token, lifetime, generation, registration)) return;
-      for (final event in pending) {
-        _eventsController.add(event);
+      final samples = _quiet ? const <NativeRateSample>[] : result.pulse;
+      if (pending.isNotEmpty || samples.isNotEmpty) {
+        _eventsController.add((epoch: epoch, events: pending, samples: samples));
       }
     } on Object catch (error, stack) {
       // A reconnect or rebuild may have queued a new baseline on the same
@@ -474,7 +486,7 @@ class NativeChatFollow {
     }
     unawaited(_eventsController.close());
     unawaited(_stoppedController.close());
-    _eventsController = StreamController<DshEvent>.broadcast();
+    _eventsController = StreamController<NativeChatUpdate>.broadcast();
     _stoppedController = StreamController<NativeSessionStopped>.broadcast();
   }
 

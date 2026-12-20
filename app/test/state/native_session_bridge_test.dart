@@ -888,6 +888,46 @@ void main() {
     await bridge.dispose();
   });
 
+  test('optional speed samples are bounded, immutable and independent of durable sync', () async {
+    final channel = _BridgeChannel()..install();
+    final bridge = NativeSessionBridge();
+    addTearDown(bridge.dispose);
+    await bridge.attach();
+    await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+    Future<List<NativeRateSample>> samples(Object? pulse) async {
+      channel.syncResult = {
+        'generation': 1,
+        'registration': 1,
+        'baseline': false,
+        'cursor': 0,
+        'events': <Object?>[],
+        'draft': {'durableCursor': 0, 'items': <Object?>[], 'truncated': false},
+        if (pulse != null) 'pulse': pulse,
+      };
+      return (await bridge.sync('a', 1, sinceSeq: 0)).pulse;
+    }
+
+    const text = {'attemptId': 'a', 'index': 0, 'time': 123, 'units': 9};
+    final parsed = await samples([
+      text,
+      {'attemptId': 'a', 'index': 1, 'outputTokens': 8},
+      {'attemptId': 'a', 'index': 2, 'ended': true},
+      {...text, 'index': -1},
+      {...text, 'time': '123'},
+      {...text, 'units': 0},
+      {...text, 'text': 'bad'},
+      {...text, 'time': 9223372036854775807},
+      null,
+    ]);
+    expect(parsed, hasLength(3));
+    expect((parsed.first.attemptId, parsed.first.index, parsed.first.time, parsed.first.units), ('a', 0, 123, 9));
+    expect(parsed[1].outputTokens, 8);
+    expect(parsed.last.ended, isTrue);
+    expect(parsed.clear, throwsUnsupportedError);
+    expect(await samples(null), isEmpty);
+    expect(await samples(List.filled(257, text)), isEmpty);
+  });
+
   test('rejects malformed sync envelopes and cursor sequences', () async {
     final channel = _BridgeChannel()..install();
     final bridge = NativeSessionBridge();

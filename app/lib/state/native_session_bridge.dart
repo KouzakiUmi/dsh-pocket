@@ -508,6 +508,39 @@ class NativeSessionRows {
   int get windowDurableLength => (durableLength - windowStart).clamp(0, items.length).toInt();
 }
 
+/// Live-only rate information, never the underlying message or tool arguments.
+typedef NativeRateSample = ({String attemptId, int index, int? time, int? units, int? outputTokens, bool ended});
+
+// This extension is optional. A malformed metric must not interrupt an
+// otherwise valid conversation or trip the native transport circuit.
+List<NativeRateSample> _rateSamples(Object? raw) {
+  if (raw is! List || raw.length > 256) return const [];
+  final samples = <NativeRateSample>[];
+  for (final item in raw) {
+    if (item is! Map) continue;
+    final id = item['attemptId'];
+    final index = item['index'];
+    if (id is! String || id.isEmpty || id.length > 1024 || index is! int || index < 0 || index > 0x7fffffff) continue;
+    final time = item['time'];
+    final units = item['units'];
+    final output = item['outputTokens'];
+    if (item.length == 4 &&
+        time is int &&
+        time >= 0 &&
+        time <= 8640000000000000 - 3600000 &&
+        units is int &&
+        units > 0 &&
+        units <= 0x7fffffff) {
+      samples.add((attemptId: id, index: index, time: time, units: units, outputTokens: null, ended: false));
+    } else if (item.length == 3 && output is int && output >= 0 && output <= 0x7fffffff) {
+      samples.add((attemptId: id, index: index, time: null, units: null, outputTokens: output, ended: false));
+    } else if (item.length == 3 && item['ended'] == true) {
+      samples.add((attemptId: id, index: index, time: null, units: null, outputTokens: null, ended: true));
+    }
+  }
+  return List.unmodifiable(samples);
+}
+
 /// One atomic native sync response. [events] retain the original wire fields
 /// for `SessionLogEvent.fromJson`; [snapshot] is the original baseline frame
 /// without a live `activeAttempt`, because [draft] already owns that tail.
@@ -521,6 +554,7 @@ class NativeSessionSync {
     required this.events,
     required this.snapshot,
     required this.draft,
+    required this.pulse,
   });
 
   static NativeSessionSync _fromMap(Map<Object?, Object?> map, String session, int sinceSeq) {
@@ -568,6 +602,7 @@ class NativeSessionSync {
       events: List<Map<String, Object?>>.unmodifiable(events),
       snapshot: snapshot == null ? null : Map<String, Object?>.unmodifiable(snapshot),
       draft: draft,
+      pulse: _rateSamples(map['pulse']),
     );
   }
 
@@ -581,6 +616,7 @@ class NativeSessionSync {
 
   /// Live draft tail only; persistent rows continue to come from Dart.
   final NativeSessionDraft draft;
+  final List<NativeRateSample> pulse;
 }
 
 /// Bounded native draft tail. [truncated] reports omitted draft rows, not

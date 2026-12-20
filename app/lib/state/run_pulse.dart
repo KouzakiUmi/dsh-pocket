@@ -270,7 +270,7 @@ class RunPulse extends ChangeNotifier {
     if (tokens > 0) {
       _attemptEstimate[attemptId] = (_attemptEstimate[attemptId] ?? 0) + tokens;
       final now = _clock();
-      final at = time == null ? now : DateTime.fromMillisecondsSinceEpoch(time).add(skew ?? Duration.zero);
+      final at = time == null || skew == null ? now : DateTime.fromMillisecondsSinceEpoch(time).add(skew);
       meter.add(at.isAfter(now) ? now : at, tokens);
       final firstNative = !_hasNativeRateSample;
       _hasNativeRateSample = true;

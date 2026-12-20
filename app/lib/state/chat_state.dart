@@ -586,10 +586,8 @@ class ChatController extends Notifier<ChatState> {
   void Function(UsageOutcome, {UsageOperation? actual})? _usageTurnEnd;
   void Function(UsageOutcome, {UsageOperation? actual})? _usageFirstText;
   StreamSubscription<DshEvent>? _sub;
-  StreamSubscription<DshEvent>? _nativeSub;
-  StreamSubscription<HostEvent>? _hostSub;
+  StreamSubscription<NativeChatUpdate>? _nativeSub;
   StreamSubscription<NativeSessionStopped>? _nativeStoppedSub;
-  StreamController<DshEvent>? _merged;
   StreamSubscription<DshConnectionState>? _states;
   Future<void>? _cancelFuture;
   Future<void>? _retiringNative;
@@ -783,22 +781,16 @@ class ChatController extends Notifier<ChatState> {
   Future<void> _cancelFollowOnce(Future<void>? previous) async {
     final sub = _sub;
     final nativeSub = _nativeSub;
-    final hostSub = _hostSub;
     final nativeStoppedSub = _nativeStoppedSub;
-    final merged = _merged;
     _sub = null;
     _nativeSub = null;
-    _hostSub = null;
     _nativeStoppedSub = null;
-    _merged = null;
     await Future.wait([
       ?previous,
       if (sub != null) sub.cancel(),
       if (nativeSub != null) nativeSub.cancel(),
-      if (hostSub != null) hostSub.cancel(),
       if (nativeStoppedSub != null) nativeStoppedSub.cancel(),
     ]);
-    if (merged != null && !merged.isClosed) await merged.close();
   }
 
   Future<void> _fallbackToDart(DshClient client, RunPulse pulse, Object error, StackTrace stack) async {
@@ -1574,6 +1566,26 @@ class ChatController extends Notifier<ChatState> {
     follow.onDraft = (_) {
       if (current()) _schedule();
     };
+    void onUpdate(NativeChatUpdate update) {
+      bool valid() => current() && update.epoch.isCurrent && identical(update.epoch.generation, client.mux.generation);
+      for (final event in update.events) {
+        if (!valid()) return;
+        onData(event);
+      }
+      for (final sample in update.samples) {
+        if (!valid() || _quiet) return;
+        pulse.observeNativeSample(
+          attemptId: sample.attemptId,
+          index: sample.index,
+          time: sample.time,
+          units: sample.units,
+          outputTokens: sample.outputTokens,
+          ended: sample.ended,
+          skew: _sameClock ? Duration.zero : _skew,
+        );
+      }
+    }
+
     follow.onFallback = (error, stack) {
       if (current()) unawaited(_fallbackToDart(client, pulse, error, stack));
     };
@@ -1582,15 +1594,12 @@ class ChatController extends Notifier<ChatState> {
       try {
         await readyToOpen;
         if (!current()) return;
-        final merged = StreamController<DshEvent>();
-        _merged = merged;
-        _nativeSub = follow.events.listen(merged.add, onError: merged.addError);
-        _hostSub = client.watchHostRequests(sessionId).listen(merged.add, onError: merged.addError);
+        _nativeSub = follow.updates.listen(onUpdate, onError: onError, onDone: onDone);
+        _sub = client.watchHostRequests(sessionId).listen(onData, onError: onError);
         _nativeStoppedSub = follow.stopped.listen((event) {
           if (!current()) return;
           unawaited(_nativeStopped(client, pulse, follow, event));
         });
-        _sub = merged.stream.listen(onData, onError: onError, onDone: onDone);
         await follow.open(force: forceNativeReopen, quiet: _quiet);
         if (!current()) return;
         if (rebaselineNative) await follow.rebaseline();

@@ -1303,6 +1303,42 @@ void main() {
       }
     });
 
+    test('live samples in a newly synced baseline survive its rate reset', () async {
+      await scenario(
+        (h) async {
+          final pulse = h.container.read(runPulseProvider('S'));
+          expect(pulse.hasNativeRateSample, isTrue);
+          expect(h.state.controlReady, isTrue);
+          expect(h.state.usingNativeSession, isTrue);
+          _expectNoDualTransport(h);
+        },
+        initialSync: _baselineSync()
+          ..['pulse'] = [
+            {'attemptId': 'fresh', 'index': 0, 'time': DateTime.now().millisecondsSinceEpoch, 'units': 60},
+          ],
+        nativeEnabled: true,
+      );
+    });
+
+    test('only current live samples reach the speed meter, with no Dart primary', () async {
+      await scenario((h) async {
+        final pulse = h.container.read(runPulseProvider('S'));
+        expect(pulse.hasNativeRateSample, isFalse);
+        nativeChannel.syncResult = _draftOnlySync([])
+          ..['pulse'] = [
+            {'attemptId': 'live', 'index': 0, 'time': DateTime.now().millisecondsSinceEpoch, 'units': 60},
+          ];
+        await nativeChannel.publish(cursor: 0);
+        await waitSync(() => pulse.hasNativeRateSample, 'native speed sample');
+        expect(pulse.tokensPerSecond, closeTo(12, 0.01));
+        await nativeChannel.publish(cursor: 0);
+        await waitSync(() => nativeChannel.syncCalls.length == 3, 'duplicate sample');
+        expect(pulse.tokensPerSecond, lessThanOrEqualTo(12));
+        expect(h.primaryFollows, isEmpty);
+        _expectNoDualTransport(h);
+      }, nativeEnabled: true);
+    });
+
     test('a host switch waits for delayed native close before the only Dart read', () async {
       await scenario((h) async {
         await h.ready(native: true);

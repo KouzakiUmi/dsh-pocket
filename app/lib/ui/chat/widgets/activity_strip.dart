@@ -51,7 +51,6 @@ class ActivityStripSlot extends ConsumerWidget {
     final hideStrip = ref.watch(uiHiddenProvider(UiHideItem.activityStrip));
     final hideTokens = ref.watch(uiHiddenProvider(UiHideItem.tokenCount));
     final usingNative = ref.watch(chatProvider(sessionId).select((s) => s.usingNativeSession));
-    final showTokens = !hideTokens && !usingNative;
     final showWhale = !ref.watch(uiHiddenProvider(UiHideItem.whaleTail));
     final activity = ref.watch(runActivityProvider(sessionId));
     final pulse = ref.watch(runPulseProvider(sessionId));
@@ -70,7 +69,7 @@ class ActivityStripSlot extends ConsumerWidget {
           tokensPerSecond: () => pulse.tokensPerSecond,
           onTap: onTap,
           todoProgress: todoProgress,
-          showTokens: showTokens,
+          showTokens: !hideTokens && (!usingNative || pulse.hasNativeRateSample),
           showWhale: showWhale,
           operatingSystem: operatingSystem,
         );
