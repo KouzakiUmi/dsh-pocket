@@ -689,6 +689,45 @@ Map<String, Object?> _userMessage({int seq = 2, String text = 'earliest prompt'}
   },
 };
 
+/// A `user/message` that carries [rpcId], the request id of `session/prompt`.
+/// A [kind] other than `user` is injected context rather than a human line;
+/// [source] adds producer fields such as `principal`.
+Map<String, Object?> _echoEvent(
+  int seq,
+  String? rpcId, {
+  String kind = 'user',
+  Map<String, Object?> source = const {},
+}) => {
+  'type': 'user/message',
+  'seq': seq,
+  'time': 1792700000000 + seq,
+  'data': {
+    'id': 'echo-$seq',
+    'role': 'user',
+    'source': {'kind': kind, 'rpcId': ?rpcId, ...source},
+    'content': [
+      {'type': 'text', 'text': 'echo $seq'},
+    ],
+  },
+};
+
+/// An idle session whose newest durable event is `turn/end` at [cursor].
+/// With [hasMore] the native window opens in the middle of the log.
+Map<String, Object?> _idleBaseline({int cursor = 1, bool hasMore = false}) {
+  final sync = _baselineSync(
+    cursor: cursor,
+    records: [
+      if (!hasMore) {'type': 'event', 'event': _turnStart()['event']},
+      {
+        'type': 'event',
+        'event': {..._turnEnd(), 'seq': cursor},
+      },
+    ],
+  );
+  (sync['snapshot'] as Map)['hasMore'] = hasMore;
+  return sync;
+}
+
 Map<String, Object?> _layoutUser(int seq, {String kind = 'user', String text = 'question with attachments'}) => {
   'type': 'user/message',
   'seq': seq,
@@ -2472,6 +2511,233 @@ void main() {
         expect(followAt, greaterThan(closeAt));
         _expectNoDualTransport(h);
       }, nativeEnabled: true);
+    });
+  });
+
+  group('native send echo reconciliation', () {
+    const principal = {
+      'principal': {'kind': 'plugin'},
+    };
+
+    String promptId(Map<String, Object?> call) => (call['request'] as Map)['requestId'] as String;
+
+    List<String> pendingIds(_Harness h) => [for (final prompt in h.state.pending) prompt.requestId];
+
+    /// Publishes [events] as one native increment, the way the Kotlin reader
+    /// would, and waits until the chat folded them and published its state.
+    Future<void> deliver(_Harness h, List<Map<String, Object?>> events) async {
+      final last = events.last['seq'] as int;
+      nativeChannel.syncResult = _incrementalSync(events: events, draftItems: []);
+      await nativeChannel.publish(cursor: last);
+      await waitSync(() => h.chat.events.last.seq == last, 'native increment through seq $last');
+      await h.settle();
+    }
+
+    /// Native stays the only reader: the send, its echo and any history page
+    /// never open a Dart follow or a second registration.
+    void expectNativeOnly(_Harness h) {
+      expect(h.state.usingNativeSession, isTrue);
+      expect(nativeChannel.openCalls, hasLength(1));
+      expect(nativeChannel.closeCalls, isEmpty);
+      expect(h.primaryFollows, isEmpty);
+      expect(h.client.primarySnapshots, 0);
+      _expectNoDualTransport(h);
+    }
+
+    test('one prompt is sent once and its human echo arrives as a native increment', () async {
+      await scenario(
+        (h) async {
+          expect(h.state.pending, isEmpty);
+          expect(await h.chat.send('hello native'), isTrue);
+          expect(_rpcCount(h, 'session/prompt'), 1);
+          final request = h.prompts.single['request'] as Map;
+          final id = request['requestId'] as String;
+          expect(request['sessionId'], 'S');
+          expect(request['content'], [
+            {'type': 'text', 'text': 'hello native'},
+          ]);
+          expect(pendingIds(h), [id]);
+          expect(h.state.pending.single.text, 'hello native');
+          expect(h.state.pending.single.failed, isFalse);
+          expect(h.chat.localPromptEcho(id), isNull);
+
+          await deliver(h, [_echoEvent(2, id)]);
+
+          expect(h.state.pending, isEmpty);
+          final row = h.state.items.whereType<UserChatItem>().single;
+          expect((row.seq, row.requestId), (2, id));
+          expect(h.chat.localPromptEcho(id)?.seq, 2);
+          expect(_rpcCount(h, 'session/prompt'), 1, reason: 'The echo must not trigger another send');
+          expectNativeOnly(h);
+        },
+        nativeEnabled: true,
+        initialSync: _idleBaseline(),
+      );
+    });
+
+    test('synthetic, id-less and other-id messages never clear a pending prompt', () async {
+      await scenario(
+        (h) async {
+          expect(await h.chat.send('first'), isTrue);
+          expect(await h.chat.send('second'), isTrue);
+          expect(_rpcCount(h, 'session/prompt'), 2);
+          final [a, b] = [for (final call in h.prompts) promptId(call)];
+          expect(a, isNot(b));
+          expect(pendingIds(h), [a, b]);
+
+          await deliver(h, [
+            _echoEvent(2, 'someone-else'),
+            _echoEvent(3, a, kind: 'runtime-context'),
+            _echoEvent(4, a, kind: 'skill-catalog'),
+            _echoEvent(5, b, kind: 'user-question-reply'),
+            _echoEvent(6, null),
+            _echoEvent(7, '${a}0'),
+          ]);
+          expect(pendingIds(h), [a, b], reason: 'None of these is the human echo of either prompt');
+          expect(h.chat.localPromptEcho(a), isNull);
+          expect(h.chat.localPromptEcho(b), isNull);
+          expect(h.chat.localPromptEcho('someone-else')?.seq, 2);
+
+          await deliver(h, [_echoEvent(8, b)]);
+          expect(pendingIds(h), [a], reason: 'Only the echoed prompt leaves');
+          expect(h.chat.localPromptEcho(b)?.seq, 8);
+          expect(h.chat.localPromptEcho(a), isNull);
+
+          await deliver(h, [_echoEvent(9, a)]);
+          expect(h.state.pending, isEmpty);
+          expect(h.chat.localPromptEcho(a)?.seq, 9);
+          expect(_rpcCount(h, 'session/prompt'), 2);
+          expectNativeOnly(h);
+        },
+        nativeEnabled: true,
+        initialSync: _idleBaseline(),
+      );
+    });
+
+    test('an echo that beats the prompt reply clears the bubble without a second send', () async {
+      await scenario(
+        (h) async {
+          final received = Completer<String>();
+          final release = Completer<void>();
+          h.host.beforeRpc = (endpoint, args) async {
+            if (endpoint != 'session/prompt' || received.isCompleted) return;
+            received.complete((args['request'] as Map)['requestId'] as String);
+            await release.future;
+          };
+          final send = h.chat.send('raced prompt');
+          try {
+            final id = await received.future.timeout(const Duration(seconds: 4));
+            expect(pendingIds(h), [id]);
+
+            await deliver(h, [_echoEvent(2, id)]);
+            expect(h.state.pending, isEmpty);
+            expect(h.chat.localPromptEcho(id)?.seq, 2);
+            expect(_rpcCount(h, 'session/prompt'), 1);
+          } finally {
+            if (!release.isCompleted) release.complete();
+          }
+          expect(await send.timeout(const Duration(seconds: 4)), isTrue);
+          await h.settle();
+          expect(h.state.pending, isEmpty);
+          expect(h.state.error, isNull);
+          expect(_rpcCount(h, 'session/prompt'), 1, reason: 'The accepted prompt is never replayed');
+          expectNativeOnly(h);
+        },
+        nativeEnabled: true,
+        initialSync: _idleBaseline(),
+      );
+    });
+
+    test('a history prepend clears a pending prompt only for its own human echo', () async {
+      await scenario(
+        (h) async {
+          expect(h.state.hasMoreHistory, isTrue);
+          expect(await h.chat.send('older echo'), isTrue);
+          final id = promptId(h.prompts.single);
+          expect(pendingIds(h), [id]);
+          expect(h.chat.localPromptEcho(id), isNull);
+
+          nativeChannel.historyResult = {
+            'events': [_echoEvent(2, 'someone-else'), _echoEvent(3, id, kind: 'runtime-context')],
+            'hasMore': true,
+          };
+          await h.chat.loadOlder();
+          expect(h.state.error, isNull);
+          expect(h.state.hasMoreHistory, isTrue);
+          expect(pendingIds(h), [id], reason: 'A synthetic copy and another id are not this prompt\'s echo');
+          expect(h.chat.localPromptEcho(id), isNull);
+          expect(h.chat.localPromptEcho('someone-else')?.seq, 2);
+          final first = nativeChannel.callsNamed('history').single.arguments as Map;
+          expect((first['beforeSeq'], first['throughSeq']), (4, 4));
+
+          nativeChannel.historyResult = {
+            'events': [_turnStart()['event'], _echoEvent(1, id)],
+            'hasMore': false,
+          };
+          await h.chat.loadOlder();
+          expect(h.state.error, isNull);
+          expect(h.state.hasMoreHistory, isFalse);
+          expect(h.state.pending, isEmpty);
+          expect(h.chat.localPromptEcho(id)?.seq, 1);
+          final rows = h.state.items.whereType<UserChatItem>().where((row) => row.requestId == id);
+          expect(rows.map((row) => row.seq), [1]);
+          final second = nativeChannel.callsNamed('history').last.arguments as Map;
+          expect((second['beforeSeq'], second['throughSeq']), (2, 4));
+
+          expect(nativeChannel.callsNamed('history'), hasLength(2));
+          expect(_rpcCount(h, 'session/page'), 0, reason: 'Native pages must not also be read through Dart');
+          expect(_rpcCount(h, 'session/prompt'), 1);
+          expectNativeOnly(h);
+        },
+        nativeEnabled: true,
+        initialSync: _idleBaseline(cursor: 4, hasMore: true),
+      );
+    });
+
+    test('a principal-bearing source is never this device\'s prompt echo', () async {
+      await scenario(
+        (h) async {
+          expect(await h.chat.send('mine'), isTrue);
+          final id = promptId(h.prompts.single);
+          // Ask first so the lookup already exists when the new events arrive.
+          expect(h.chat.localPromptEcho('delegated'), isNull);
+          expect(h.chat.localPromptEcho('shared'), isNull);
+
+          await deliver(h, [
+            _echoEvent(5, 'delegated', source: principal),
+            _echoEvent(6, 'shared', source: principal),
+            _echoEvent(7, 'shared'),
+          ]);
+          final delegated = h.chat.events.whereType<UserMessageEvent>().singleWhere(
+            (event) => event.requestId == 'delegated',
+          );
+          expect(delegated.isHumanPrompt, isTrue);
+          expect(delegated.message.source.raw, contains('principal'));
+          expect(h.chat.localPromptEcho('delegated'), isNull, reason: 'A principal source is excluded');
+          expect(h.chat.localPromptEcho('shared')?.seq, 7, reason: 'The earliest source without a principal wins');
+          expect(pendingIds(h), [id], reason: 'Other ids leave our pending prompt alone');
+
+          // The prepend path rebuilds the lookup over the merged log.
+          nativeChannel.historyResult = {
+            'events': [_echoEvent(2, 'older', source: principal), _echoEvent(3, 'older')],
+            'hasMore': false,
+          };
+          expect(h.chat.localPromptEcho('older'), isNull);
+          await h.chat.loadOlder();
+          expect(h.state.error, isNull);
+          expect(h.chat.localPromptEcho('older')?.seq, 3);
+          expect(h.chat.localPromptEcho('delegated'), isNull);
+          expect(pendingIds(h), [id]);
+
+          await deliver(h, [_echoEvent(8, id)]);
+          expect(h.state.pending, isEmpty);
+          expect(h.chat.localPromptEcho(id)?.seq, 8);
+          expect(_rpcCount(h, 'session/prompt'), 1);
+          expectNativeOnly(h);
+        },
+        nativeEnabled: true,
+        initialSync: _idleBaseline(cursor: 4, hasMore: true),
+      );
     });
   });
 
