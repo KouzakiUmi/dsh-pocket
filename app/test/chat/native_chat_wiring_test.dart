@@ -687,6 +687,73 @@ Map<String, Object?> _userMessage({int seq = 2, String text = 'earliest prompt'}
   },
 };
 
+Map<String, Object?> _layoutUser(int seq, {String kind = 'user', String text = 'question with attachments'}) => {
+  'type': 'user/message',
+  'seq': seq,
+  'time': 1792700000000 + seq,
+  'data': {
+    'id': 'user-$seq',
+    'role': 'user',
+    'source': {'kind': kind, if (kind == 'user') 'rpcId': 'request-$seq'},
+    'content': [
+      {'type': 'text', 'text': text},
+      if (kind == 'user') ...[
+        {
+          'type': 'image',
+          'attachment': {'attachmentId': 'img-$seq', 'mediaType': 'image/png', 'bytes': 12},
+        },
+        {
+          'type': 'file',
+          'attachment': {'attachmentId': 'file-$seq', 'name': 'notes.txt', 'bytes': 34},
+        },
+      ],
+    ],
+  },
+};
+
+Map<String, Object?> _layoutAssistant(int seq) => {
+  'type': 'assistant/message',
+  'seq': seq,
+  'time': 1792700000000 + seq,
+  'data': {
+    'turn': 1,
+    'step': 1,
+    'message': {
+      'id': 'message-layout',
+      'role': 'assistant',
+      'content': [
+        {'type': 'reasoning', 'text': 'private thought'},
+        {'type': 'text', 'text': 'rendered answer'},
+        {'type': 'tool-call', 'id': 'call-1', 'name': 'read_file', 'arguments': '{"path":"a.txt"}'},
+        {'type': 'future-block', 'value': 1},
+      ],
+      'source': {'kind': 'model'},
+    },
+  },
+};
+
+/// seq 0 turn start, 1 injected context, 2 human prompt (text, image, file),
+/// 3 assistant (reasoning, text, tool call, unknown), 4 turn end.
+List<Map<String, Object?>> _layoutEvents() => [
+  _turnStart()['event']! as Map<String, Object?>,
+  _layoutUser(1, kind: 'runtime-context', text: 'injected context'),
+  _layoutUser(2),
+  _layoutAssistant(3),
+  {..._turnEnd(), 'seq': 4, 'time': 1792700000004},
+];
+
+Map<String, Object?> _layoutRow(int seq, Object? parts) => {'seq': seq, 'parts': parts};
+
+/// Optional side channel next to the raw events: one letter per original part.
+List<Object?>? _layoutRows(String mode) => switch (mode) {
+  'valid' => [_layoutRow(1, 't'), _layoutRow(2, 'tif'), _layoutRow(3, 'rtcx')],
+  // The assistant row disagrees with its message; the human row still holds.
+  'wrongOrder' => [_layoutRow(1, 't'), _layoutRow(2, 'tif'), _layoutRow(3, 'rtxc')],
+  'malformed' => [_layoutRow(2, 7)],
+  'unordered' => [_layoutRow(3, 'rtcx'), _layoutRow(2, 'tif')],
+  _ => null,
+};
+
 bool _followActive(_Follow follow) =>
     !follow.socket.received.any((frame) => frame['type'] == 'cancel' && frame['streamId'] == follow.id);
 
@@ -1779,6 +1846,154 @@ void main() {
         nativeEnabled: true,
         initialSync: tailWithHistory(),
       );
+    });
+
+    group('native message layout', () {
+      void expectLayoutRendered(_Harness h, String mode) {
+        final events = h.chat.events.toList();
+        final context = events.whereType<UserMessageEvent>().singleWhere((event) => !event.isHumanPrompt);
+        final prompt = events.whereType<UserMessageEvent>().singleWhere((event) => event.isHumanPrompt);
+        final reply = events.whereType<AssistantMessageEvent>().single;
+        final promptGrouped = mode == 'valid' || mode == 'wrongOrder';
+        final replyGrouped = mode == 'valid';
+
+        // Only verified human and assistant rows carry the grouping.
+        expect(context.displayParts, isNull);
+        expect(prompt.displayParts, promptGrouped ? isNotNull : isNull);
+        expect(reply.displayParts, replyGrouped ? isNotNull : isNull);
+        if (promptGrouped) {
+          final parts = prompt.displayParts!;
+          expect(parts.text, 'question with attachments');
+          expect(parts.images.single.attachmentId, 'img-2');
+          expect(parts.files.single.name, 'notes.txt');
+        }
+        if (replyGrouped) {
+          final parts = reply.displayParts!;
+          expect((parts.text, parts.reasoning), ('rendered answer', 'private thought'));
+          expect(parts.toolCalls.single.id, 'call-1');
+          expect(parts.images, isEmpty);
+          expect(parts.files, isEmpty);
+        }
+
+        // The original events stay whole, and the side channel never enters them.
+        expect(prompt.message.parts.map((part) => part.runtimeType), [TextPart, ImagePart, FilePart]);
+        expect(reply.message.parts.map((part) => part.runtimeType), [
+          ReasoningPart,
+          TextPart,
+          ToolCallPart,
+          UnknownPart,
+        ]);
+        expect((reply.turn, reply.step), (1, 1));
+        for (final event in events) {
+          expect(event.data.containsKey('messageLayout'), isFalse);
+        }
+
+        // The rows look the same whether the grouping was accepted or not.
+        final items = h.state.items;
+        final user = items.whereType<UserChatItem>().single;
+        expect((user.key, user.seq, user.text), ('u2', 2, 'question with attachments'));
+        expect(user.images.single.attachmentId, 'img-2');
+        expect(user.files.single.name, 'notes.txt');
+        final answer = items.whereType<AssistantChatItem>().single;
+        expect((answer.key, answer.id, answer.seq), ('m1.1', 'a3', 3));
+        expect((answer.text, answer.reasoning), ('rendered answer', 'private thought'));
+        final tool = items.whereType<ToolChatItem>().single;
+        expect((tool.callId, tool.name, tool.arguments), ('call-1', 'read_file', '{"path":"a.txt"}'));
+        expect(items.map((item) => item.key), [user.key, answer.key, tool.key]);
+
+        // A rejected layout is not a transport failure: native keeps reading.
+        expect(h.state.error, isNull);
+        expect(h.state.usingNativeSession, isTrue);
+        expect(h.state.controlReady, isTrue);
+        expect(h.primaryFollows, isEmpty);
+        expect(nativeChannel.openCalls, hasLength(1));
+        expect(nativeChannel.closeCalls, isEmpty);
+        expect(nativeChannel.hasActiveRegistration, isTrue);
+        expect(NativeSessionFallbackCircuit.open, isFalse);
+        _expectNoDualTransport(h);
+      }
+
+      for (final source in ['baseline', 'incremental', 'history']) {
+        for (final mode in ['valid', 'wrongOrder', 'malformed', 'unordered', 'absent']) {
+          test('$source layout ($mode) groups verified messages and keeps every row', () async {
+            final events = _layoutEvents();
+            final rows = _layoutRows(mode);
+            Map<String, Object?>? initial;
+            if (source == 'baseline') {
+              initial = _baselineSync(
+                cursor: 4,
+                records: [
+                  for (final event in events) {'type': 'event', 'event': event},
+                ],
+              );
+              if (rows != null) initial['messageLayout'] = rows;
+            } else if (source == 'history') {
+              initial = _baselineSync(
+                cursor: 4,
+                records: [
+                  {'type': 'event', 'event': events.last},
+                ],
+              );
+              (initial['snapshot'] as Map)['hasMore'] = true;
+            }
+            await scenario(
+              (h) async {
+                if (source == 'incremental') {
+                  nativeChannel.syncResult = _incrementalSync(events: events.sublist(1), draftItems: [])
+                    ..['messageLayout'] = rows;
+                  await nativeChannel.publish(cursor: 4);
+                  await waitSync(() => h.state.items.whereType<AssistantChatItem>().isNotEmpty, 'incremental rows');
+                } else if (source == 'history') {
+                  expect(h.state.items, isEmpty);
+                  nativeChannel.historyResult = {
+                    'events': events.sublist(0, 4),
+                    'messageLayout': ?rows,
+                    'hasMore': false,
+                  };
+                  await h.chat.loadOlder();
+                  final lookup = nativeChannel.callsNamed('history').single.arguments as Map;
+                  expect((lookup['beforeSeq'], lookup['throughSeq']), (4, 4));
+                  expect(h.state.hasMoreHistory, isFalse);
+                }
+                await waitSync(() => h.state.items.whereType<AssistantChatItem>().isNotEmpty, 'rendered rows');
+                expectLayoutRendered(h, mode);
+              },
+              nativeEnabled: true,
+              initialSync: initial,
+            );
+          });
+        }
+      }
+
+      test('a later batch without a layout leaves earlier grouped rows untouched', () async {
+        final events = _layoutEvents();
+        await scenario(
+          (h) async {
+            expectLayoutRendered(h, 'valid');
+            final reply = h.chat.events.whereType<AssistantMessageEvent>().single;
+            final grouped = reply.displayParts;
+            expect(grouped, isNotNull);
+            final followUp = _layoutUser(5, text: 'next question');
+            nativeChannel.syncResult = _incrementalSync(events: [followUp], draftItems: []);
+            await nativeChannel.publish(cursor: 5);
+            await waitSync(() => h.state.items.whereType<UserChatItem>().length == 2, 'follow-up row');
+            final next = h.chat.events.whereType<UserMessageEvent>().singleWhere((event) => event.seq == 5);
+            expect(next.displayParts, isNull);
+            expect(h.state.items.whereType<UserChatItem>().last.text, 'next question');
+            expect(h.chat.events.whereType<AssistantMessageEvent>().single.displayParts, same(grouped));
+            expect(h.state.usingNativeSession, isTrue);
+            expect(nativeChannel.closeCalls, isEmpty);
+            expect(h.primaryFollows, isEmpty);
+          },
+          nativeEnabled: true,
+          initialSync: _baselineSync(
+            cursor: 4,
+            records: [
+              for (final event in events) {'type': 'event', 'event': event},
+            ],
+          )..['messageLayout'] = _layoutRows('valid'),
+        );
+      });
     });
 
     Future<void> forkScenario(
