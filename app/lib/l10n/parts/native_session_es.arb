@@ -1,0 +1,11 @@
+{
+  "nativeSessionTitle": "Lectura nativa local (experimental)",
+  "nativeSessionHint": "Solo para chats principales locales. Los envíos y aprobaciones mantienen la ruta actual. Cierra por completo y vuelve a abrir la app para aplicar.",
+  "nativeSessionEnabled": "Lectura nativa permitida en este inicio",
+  "nativeSessionDisabled": "Usando lectura con Dart en este inicio",
+  "nativeSessionRestart": "Los cambios se aplicarán en el próximo inicio en frío",
+  "nativeSessionSaveFailed": "No se pudo guardar el estado del ajuste. Inténtalo de nuevo.",
+  "nativeSessionUnavailable": "No se pudo obtener el estado de las suscripciones",
+  "nativeSessionSubscriptions": "Suscripciones nativas activas: {count}",
+  "@nativeSessionSubscriptions": {"placeholders": {"count": {"type": "int"}}}
+}

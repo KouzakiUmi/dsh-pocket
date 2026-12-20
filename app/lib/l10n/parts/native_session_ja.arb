@@ -1,0 +1,11 @@
+{
+  "nativeSessionTitle": "ローカルネイティブ読み取り（実験的）",
+  "nativeSessionHint": "ローカルのメインチャットのみ対象です。送信と承認は既存経路のままとなり、アプリを完全終了して再起動すると反映されます。",
+  "nativeSessionEnabled": "今回の起動ではネイティブ読み取りを許可しています",
+  "nativeSessionDisabled": "今回の起動では Dart 読み取りを使用します",
+  "nativeSessionRestart": "変更は次回のコールドスタート時に反映されます",
+  "nativeSessionSaveFailed": "設定の保存に失敗しました。もう一度お試しください。",
+  "nativeSessionUnavailable": "購読状態を取得できません",
+  "nativeSessionSubscriptions": "アクティブなネイティブ購読数：{count}",
+  "@nativeSessionSubscriptions": {"placeholders": {"count": {"type": "int"}}}
+}

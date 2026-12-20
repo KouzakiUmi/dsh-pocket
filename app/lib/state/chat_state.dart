@@ -25,6 +25,7 @@ import 'native_draft_replay.dart';
 import 'native_live_draft.dart';
 import 'native_session_bridge.dart';
 import 'native_session_provider.dart';
+import 'native_session_settings.dart';
 import 'notify_state.dart' show appForegroundProvider, callChatProvider, chatAlertsProvider;
 import 'run_pulse.dart';
 import 'sessions_state.dart';
@@ -681,10 +682,13 @@ class ChatController extends Notifier<ChatState> {
       _synchronized && (_followEpoch?.isCurrent ?? true) && identical(_snapshotGeneration, _client?.mux.generation);
 
   bool _nativeEligible(DshClient client) {
-    if (!NativeSessionBridge.enabled || kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android || !ref.read(nativeSessionEnabledProvider)) {
+      return false;
+    }
     if (_nativeDisabled || NativeSessionFallbackCircuit.open || _quiet || isSubagentRecipient) return false;
     final connection = ref.read(activeConnectionProvider).value;
     if (connection == null || !connection.supportsNativeSession || !connection.isLocal) return false;
+    if (connection.kind != HostKind.local) return false;
     if (!identical(connection.client, client) || ref.read(activeHostProvider).kind != HostKind.local) return false;
     final carrier = client.carrier;
     if (carrier is! DshHttpCarrier) return false;

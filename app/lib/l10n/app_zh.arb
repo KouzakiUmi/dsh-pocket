@@ -11183,6 +11183,21 @@
   "nativeReaderSearch": "搜索消息",
   "nativeReaderEmpty": "没有匹配的消息",
   "nativeReaderUnavailable": "暂时无法打开会话阅读",
+  "nativeSessionTitle": "本机原生读取（实验性）",
+  "nativeSessionHint": "仅影响本机引擎的主聊天。发送和审批方式不变。完全退出并重新启动应用后生效。",
+  "nativeSessionEnabled": "本次启动已允许原生读取",
+  "nativeSessionDisabled": "本次启动使用 Dart 读取",
+  "nativeSessionRestart": "设置已保存，重启应用后生效",
+  "nativeSessionSaveFailed": "保存开关状态失败，请重试",
+  "nativeSessionUnavailable": "无法获取订阅状态",
+  "nativeSessionSubscriptions": "活跃原生订阅数：{count}",
+  "@nativeSessionSubscriptions": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "nearbyThisChat": "本对话",
   "nearbyPermissionTitle": "本对话的权限",
   "nearbyNewChatDefault": "新对话默认：{name}",

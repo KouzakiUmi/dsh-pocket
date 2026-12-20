@@ -18413,6 +18413,32 @@ class L10nZh extends L10n {
   String get nativeReaderUnavailable => '暂时无法打开会话阅读';
 
   @override
+  String get nativeSessionTitle => '本机原生读取（实验性）';
+
+  @override
+  String get nativeSessionHint => '仅影响本机引擎的主聊天。发送和审批方式不变。完全退出并重新启动应用后生效。';
+
+  @override
+  String get nativeSessionEnabled => '本次启动已允许原生读取';
+
+  @override
+  String get nativeSessionDisabled => '本次启动使用 Dart 读取';
+
+  @override
+  String get nativeSessionRestart => '设置已保存，重启应用后生效';
+
+  @override
+  String get nativeSessionSaveFailed => '保存开关状态失败，请重试';
+
+  @override
+  String get nativeSessionUnavailable => '无法获取订阅状态';
+
+  @override
+  String nativeSessionSubscriptions(int count) {
+    return '活跃原生订阅数：$count';
+  }
+
+  @override
   String get nearbyThisChat => '本对话';
 
   @override
