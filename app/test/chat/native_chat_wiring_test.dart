@@ -1136,6 +1136,82 @@ void main() {
       });
     });
 
+    test('a host switch waits for delayed native close before the only Dart read', () async {
+      await scenario((h) async {
+        await h.ready(native: true);
+        await h.settle();
+        final gate = nativeChannel.closeGate = Completer<void>();
+        Future<bool>? pendingResync;
+        try {
+          h.container.read(activeHostProvider.notifier).select(const HostRef.relay('remote'));
+          await waitSync(() => nativeChannel.closeCalls.isNotEmpty, 'host switch native close');
+          await h.settle();
+          expect(h.primaryFollows, isEmpty);
+          expect(h.client.primarySnapshots, 0);
+
+          await h.rebuild();
+          expect(h.primaryFollows, isEmpty);
+          pendingResync = h.chat.resync();
+          await h.settle();
+          expect(h.primaryFollows, isEmpty, reason: 'Neither rebuild nor resync may overtake native close');
+          expect(h.client.primarySnapshots, 0);
+        } finally {
+          gate.complete();
+          nativeChannel.closeGate = null;
+        }
+
+        await pendingResync?.timeout(const Duration(seconds: 4));
+        await waitSync(
+          () => h.primaryFollows.length == 1 && h.client.primarySnapshots == 1 && h.state.controlReady,
+          'one Dart read after host switch close',
+        );
+        await h.settle();
+        expect(h.container.read(activeHostProvider), const HostRef.relay('remote'));
+        expect(nativeChannel.openCalls, hasLength(1));
+        expect(nativeChannel.hasActiveRegistration, isFalse);
+        expect(h.primaryFollows, hasLength(1));
+        expect(h.state.usingNativeSession, isFalse);
+        expect(timeline.indexOf('native:close'), lessThan(timeline.indexOf('dart:session/follow')));
+        _expectNoDualTransport(h);
+      }, nativeEnabled: true);
+    });
+
+    test('manual resync cannot overtake a delayed fallback close', () async {
+      await scenario((h) async {
+        await h.ready(native: true);
+        await h.settle();
+        final gate = nativeChannel.closeGate = Completer<void>();
+        Future<bool>? pendingResync;
+        try {
+          await nativeChannel.stop(reason: 'REFUSED');
+          await waitSync(() => nativeChannel.closeCalls.isNotEmpty, 'fallback native close');
+          await h.settle();
+          expect(h.primaryFollows, isEmpty);
+
+          pendingResync = h.chat.resync();
+          await h.settle();
+          expect(h.primaryFollows, isEmpty, reason: 'Manual resync must wait for fallback close');
+          expect(h.client.primarySnapshots, 0);
+        } finally {
+          gate.complete();
+          nativeChannel.closeGate = null;
+        }
+
+        await pendingResync?.timeout(const Duration(seconds: 4));
+        await waitSync(
+          () => h.primaryFollows.length == 1 && h.client.primarySnapshots == 1 && h.state.controlReady,
+          'one Dart read after fallback close',
+        );
+        await h.settle();
+        expect(nativeChannel.openCalls, hasLength(1));
+        expect(nativeChannel.hasActiveRegistration, isFalse);
+        expect(h.primaryFollows, hasLength(1));
+        expect(h.state.usingNativeSession, isFalse);
+        expect(timeline.indexOf('native:close'), lessThan(timeline.indexOf('dart:session/follow')));
+        _expectNoDualTransport(h);
+      }, nativeEnabled: true);
+    });
+
     test('a send in flight during fallback is not replayed', () async {
       await scenario((h) async {
         await h.ready(native: true);
