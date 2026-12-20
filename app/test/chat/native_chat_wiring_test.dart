@@ -1717,6 +1717,34 @@ void main() {
   });
 
   group('multi-session auth fallback', () {
+    test('rotating one shared cookie rebinds all native chats to the same new generation', () async {
+      await scenario((h) async {
+        h.container.listen(chatProvider('A'), (_, _) {});
+        bool bothReady() => ['S', 'A'].every((id) {
+          final state = h.container.read(chatProvider(id));
+          return state.usingNativeSession && state.controlReady;
+        });
+        await waitSync(() => nativeChannel.openCalls.length == 2 && bothReady(), 'two initial baselines');
+        final previous = nativeChannel.generation;
+        final oldBinding = nativeChannel.openCalls.first.arguments['binding'];
+        final http = (h.client.carrier as DshHttpCarrier).connection;
+        http.cookie = DshCookie(name: http.cookie!.name, value: 'rotated', authority: http.authority);
+        await waitSync(() => nativeChannel.openCalls.length == 4 && bothReady(), 'both rotated baselines');
+        final reopened = nativeChannel.openCalls.skip(2);
+        expect(reopened.map((c) => c.arguments['binding']).toSet(), hasLength(1));
+        expect(reopened.first.arguments['binding'], isNot(oldBinding));
+        expect(reopened.map((c) => c.arguments['cookie']), everyElement(http.cookie!.header));
+        expect(nativeChannel.closeCalls, hasLength(2));
+        expect(nativeChannel.generation, previous + 1);
+        await nativeChannel.authRequired(generation: previous);
+        await h.settle();
+        expect(bothReady(), isTrue);
+        expect(nativeChannel.closeCalls, hasLength(2));
+        expect(h.primaryFollows, isEmpty);
+        _expectNoDualTransport(h);
+      }, nativeEnabled: true);
+    });
+
     test('one connection-wide authRequired falls back every active session without opening the circuit', () async {
       await scenario((h) async {
         const sessions = ['S', 'A', 'B'];

@@ -206,12 +206,13 @@ class DshConnection {
   DshConnection(
     Uri baseUri, {
     this.hostHeader,
-    this.cookie,
+    DshCookie? cookie,
     HttpClient? httpClient,
     this.connectTimeout = const Duration(seconds: 10),
     this.requestTimeout = const Duration(seconds: 120),
     DshTracer? tracer,
-  }) : baseUri = _normalizeBase(baseUri),
+  }) : _cookie = cookie,
+       baseUri = _normalizeBase(baseUri),
        _http = httpClient ?? HttpClient(),
        _ownsClient = httpClient == null,
        _usesDefaultHttp = httpClient == null && HttpOverrides.current == null,
@@ -272,8 +273,28 @@ class DshConnection {
     );
   }
 
+  DshCookie? _cookie;
+  StreamController<void>? _cookieChanges;
+
+  /// Login invalidations for readers that cache transport credentials. No
+  /// credential travels through the stream. Read [cookie] for current state.
+  Stream<void> get cookieChanges => _closed
+      ? const Stream<void>.empty()
+      : (_cookieChanges ??= StreamController<void>.broadcast(sync: true)).stream;
+
   /// Current session cookie; set by [login] or restored from storage.
-  DshCookie? cookie;
+  DshCookie? get cookie => _cookie;
+  set cookie(DshCookie? value) {
+    final previous = _cookie;
+    _cookie = value;
+    if (_closed ||
+        (previous?.header == value?.header &&
+            previous?.authority == value?.authority &&
+            previous?.expiresAt == value?.expiresAt)) {
+      return;
+    }
+    _cookieChanges?.add(null);
+  }
 
   final HttpClient _http;
   final bool _ownsClient;
@@ -623,6 +644,7 @@ class DshConnection {
 
   void close({bool force = false}) {
     _closed = true;
+    unawaited(_cookieChanges?.close());
     _backgroundReads?.close();
     for (final stream in _streams.toList()) {
       unawaited(stream._cancel(const DshClosedException('connection closed')).catchError((Object _) {}));

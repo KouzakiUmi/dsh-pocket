@@ -698,7 +698,7 @@ class ChatController extends Notifier<ChatState> {
     if (_nativeDisabled || NativeSessionFallbackCircuit.open || isSubagentRecipient) return false;
     final active = ref.read(activeHostProvider);
     if (!ref.read(active.isLocal ? nativeSessionEnabledProvider : nativeRemoteSessionEnabledProvider)) return false;
-    final connection = ref.read(activeConnectionProvider).value;
+    final connection = _liveConnection(ref.read(activeConnectionProvider));
     if (connection == null || !connection.supportsNativeSession || !connection.hasDsh) return false;
     if (connection.kind != active.kind ||
         connection.isLocal != active.isLocal ||
@@ -1088,6 +1088,22 @@ class ChatController extends Notifier<ChatState> {
     }
     // Token speed and compaction for the activity pill (see run_pulse.dart).
     final pulse = ref.watch(runPulseProvider(sessionId));
+    // A shared native transport switches generations on a new login. Retire
+    // every holder of the previous cookie, even if its chat is off screen.
+    // Keep watching after auth fallback so a fresh login can recover.
+    if (client.carrier case DshHttpCarrier(:final connection)
+        when !kIsWeb &&
+            defaultTargetPlatform == TargetPlatform.android &&
+            ref.read(host.isLocal ? nativeSessionEnabledProvider : nativeRemoteSessionEnabledProvider) &&
+            ref.read(activeConnectionProvider).value!.supportsNativeSession) {
+      final owner = ref;
+      final changes = connection.cookieChanges.listen((_) {
+        if (!owner.mounted) return;
+        _nativeDisabled = false;
+        owner.invalidateSelf();
+      });
+      owner.onDispose(() => unawaited(changes.cancel()));
+    }
     final nativeFollow = _nativeEligible(client) ? ref.watch(nativeChatFollowProvider(_nativeKey(client))) : null;
     _listen(client, pulse, building: true, nativeFollow: nativeFollow);
     // The stream gives up after a long outage: follow again once reconnected.
