@@ -322,10 +322,24 @@ internal object SessionRows {
         val prefixLength = MAX_FIELD_UTF16 - TRUNCATION_MARKER.length
         val out = StringBuilder(MAX_FIELD_UTF16)
         for (part in parts) {
-            if (part !is TextPart) continue
+            if (part !is TextPart || part.text.isEmpty()) continue
             val remaining = prefixLength - out.length
-            if (remaining <= 0) break
-            if (part.text.length <= remaining) out.append(part.text) else out.append(part.text, 0, remaining)
+            if (remaining <= 0) {
+                if (out.isNotEmpty() &&
+                    Character.isHighSurrogate(out[out.length - 1]) &&
+                    Character.isLowSurrogate(part.text[0])
+                ) {
+                    out.setLength(out.length - 1)
+                }
+                break
+            }
+            if (part.text.length <= remaining) {
+                out.append(part.text)
+                if (part.text.length == remaining && !Character.isHighSurrogate(out[out.length - 1])) break
+            } else {
+                out.append(part.text, 0, truncateAt(part.text, remaining))
+                break
+            }
         }
         return out.append(TRUNCATION_MARKER).toString()
     }
@@ -334,8 +348,21 @@ internal object SessionRows {
         sum + if (part is TextPart) part.text.length else 0
     }
 
-    private fun boundedText(text: String): String =
-        if (text.length <= MAX_FIELD_UTF16) text else text.take(MAX_FIELD_UTF16 - TRUNCATION_MARKER.length) + TRUNCATION_MARKER
+    private fun boundedText(text: String): String {
+        if (text.length <= MAX_FIELD_UTF16) return text
+        val end = truncateAt(text, MAX_FIELD_UTF16 - TRUNCATION_MARKER.length)
+        return text.substring(0, end) + TRUNCATION_MARKER
+    }
+
+    private fun truncateAt(text: String, limit: Int): Int =
+        if (limit > 0 && limit < text.length &&
+            Character.isHighSurrogate(text[limit - 1]) &&
+            Character.isLowSurrogate(text[limit])
+        ) {
+            limit - 1
+        } else {
+            limit
+        }
 
     private fun fieldLength(length: Int): Long = if (length > MAX_FIELD_UTF16) MAX_FIELD_UTF16.toLong() else length.toLong()
     private fun fieldLength(length: Long): Long = if (length > MAX_FIELD_UTF16) MAX_FIELD_UTF16.toLong() else length
