@@ -25,12 +25,23 @@ def archive(path, main, suffix):
         apk.write(suffix)
 
 
-def official(tag, path):
+_DEFAULT = object()
+
+
+def official(tag, path, *, url=_DEFAULT, body="## Notes\n- 本机原生读取开关", name=None, published_at="2026-12-20T09:00:00Z"):
+    asset_name = release.apk_name(tag)
     return {
         "draft": False, "prerelease": False, "tag_name": tag,
+        "name": name or f"DSH Pocket {tag}", "body": body, "published_at": published_at,
+        "extra_release_field": "drop-me",
         "assets": [{
-            "name": release.apk_name(tag), "size": path.stat().st_size,
+            "name": asset_name, "size": path.stat().st_size,
             "digest": f"sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}",
+            "browser_download_url": (
+                f"https://github.com/{REPO}/releases/download/{tag.replace('+', '%2B')}/{asset_name}"
+                if url is _DEFAULT else url
+            ),
+            "extra_asset_field": "drop-me",
         }],
     }
 
@@ -80,6 +91,19 @@ class PocketDeltaReleaseTests(unittest.TestCase):
         result = self.root / "reconstructed.apk"
         apk_delta.apply(self.base, actual, result)
         self.assertEqual(result.read_bytes(), self.target.read_bytes())
+        snapshot = json.loads((self.output / release.RELEASE_SNAPSHOT).read_text(encoding="utf-8"))
+        self.assertEqual(set(snapshot.keys()),
+                         {"draft", "prerelease", "tag_name", "name", "body", "published_at", "assets"})
+        self.assertEqual(snapshot["tag_name"], TARGET_TAG)
+        self.assertEqual(snapshot["draft"], False)
+        self.assertEqual(snapshot["prerelease"], False)
+        self.assertEqual(snapshot["name"], target["name"])
+        self.assertEqual(snapshot["body"], target["body"])
+        self.assertEqual(snapshot["published_at"], target["published_at"])
+        self.assertEqual(len(snapshot["assets"]), 1)
+        snap_asset, = snapshot["assets"]
+        self.assertEqual(set(snap_asset.keys()), {"name", "size", "digest", "browser_download_url"})
+        self.assertEqual(snap_asset["browser_download_url"], target["assets"][0]["browser_download_url"])
 
     def test_large_patch_is_not_advertised(self):
         archive(self.target, Random(389).randbytes(16384), b"no reusable bytes")
@@ -87,7 +111,7 @@ class PocketDeltaReleaseTests(unittest.TestCase):
         target = official(TARGET_TAG, self.target)
         with patch.object(release, "gh", self.fake_gh(target, [base])):
             release.stage(REPO, TARGET_TAG, self.target, self.output)
-        self.assertEqual(list(self.output.iterdir()), [])
+        self.assertEqual([p.name for p in self.output.iterdir()], [release.RELEASE_SNAPSHOT])
 
     def test_bad_base_digest_is_not_advertised(self):
         base = official(BASE_TAG, self.base)
@@ -96,7 +120,34 @@ class PocketDeltaReleaseTests(unittest.TestCase):
         target = official(TARGET_TAG, self.target)
         with patch.object(release, "gh", self.fake_gh(target, [base])):
             release.stage(REPO, TARGET_TAG, self.target, self.output)
-        self.assertEqual(list(self.output.iterdir()), [])
+        self.assertEqual([p.name for p in self.output.iterdir()], [release.RELEASE_SNAPSHOT])
+
+    def test_release_snapshot_accepts_literal_plus_and_rejects_bad_urls(self):
+        asset_name = release.apk_name(TARGET_TAG)
+        literal_url = f"https://github.com/{REPO}/releases/download/{TARGET_TAG}/{asset_name}"
+        target = official(TARGET_TAG, self.target, url=literal_url)
+        with patch.object(release, "gh", self.fake_gh(target, [])):
+            release.stage(REPO, TARGET_TAG, self.target, self.output)
+        snapshot = json.loads((self.output / release.RELEASE_SNAPSHOT).read_text(encoding="utf-8"))
+        self.assertEqual(snapshot["assets"][0]["browser_download_url"], literal_url)
+        self.assertFalse((self.output / release.MANIFEST).exists())
+
+        bad_urls = [
+            None,
+            "",
+            f"http://github.com/{REPO}/releases/download/{TARGET_TAG}/{asset_name}",
+            f"https://github.com/other/repo/releases/download/{TARGET_TAG}/{asset_name}",
+            f"https://github.com/{REPO}/releases/download/{BASE_TAG}/{asset_name}",
+            f"https://github.com/{REPO}/releases/download/{TARGET_TAG}/other.apk",
+            f"{literal_url}?extra=1",
+            f"{literal_url}#frag",
+        ]
+        for bad in bad_urls:
+            out = self.root / "bad-out"
+            with patch.object(release, "gh", self.fake_gh(official(TARGET_TAG, self.target, url=bad), [])):
+                with self.assertRaisesRegex(ValueError, "download URL"):
+                    release.stage(REPO, TARGET_TAG, self.target, out)
+            self.assertFalse(out.exists())
 
     def test_target_must_match_github_even_with_valid_apk(self):
         target = official(TARGET_TAG, self.target)

@@ -17,6 +17,7 @@ import apk_delta
 TAG = re.compile(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\+([1-9]\d*)\Z", re.ASCII)
 DIGEST = re.compile(r"sha256:([0-9a-f]{64})\Z")
 MANIFEST = "pocket-delta.json"
+RELEASE_SNAPSHOT = "pocket-release.json"
 
 
 def tag_key(tag):
@@ -84,6 +85,37 @@ def manifest(tag, target_sha256, patches):
     return {"schema": 1, "tag": tag, "sha256": target_sha256, "patches": patches}
 
 
+def valid_asset_url(repo, tag, name, url):
+    if not isinstance(url, str):
+        return False
+    return url in {
+        f"https://github.com/{repo}/releases/download/{tag}/{name}",
+        f"https://github.com/{repo}/releases/download/{tag.replace('+', '%2B')}/{name}",
+    }
+
+
+def release_snapshot(repo, stable, target):
+    tag = stable["tag_name"]
+    name, size, digest = target
+    url = stable["assets"][0].get("browser_download_url")
+    if not valid_asset_url(repo, tag, name, url):
+        raise ValueError("Published APK download URL does not match canonical release asset")
+    return {
+        "draft": stable["draft"],
+        "prerelease": stable["prerelease"],
+        "tag_name": tag,
+        "name": stable.get("name"),
+        "body": stable.get("body"),
+        "published_at": stable.get("published_at"),
+        "assets": [{
+            "name": name,
+            "size": size,
+            "digest": f"sha256:{digest}",
+            "browser_download_url": url,
+        }],
+    }
+
+
 def gh(*args, timeout=60):
     run = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=timeout, check=True)
     return run.stdout
@@ -98,9 +130,14 @@ def stage(repo, tag, signed_apk, output):
     target = assets_for(stable)
     if target is None or not matching_apk(signed_apk, target):
         raise ValueError("Signed target is not the canonical published stable APK")
+    snapshot = release_snapshot(repo, stable, target)
     releases = json.loads(gh("api", f"repos/{repo}/releases?per_page=30"))
     patches = []
     output.mkdir()
+    (output / RELEASE_SNAPSHOT).write_text(
+        json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")) + "\n",
+        encoding="utf-8",
+    )
     for base_tag, base_asset in previous(releases, tag):
         if any(p["from"] == base_asset[2] for p in patches):
             continue
