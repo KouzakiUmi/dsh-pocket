@@ -321,26 +321,15 @@ internal object SessionRows {
         }
         val prefixLength = MAX_FIELD_UTF16 - TRUNCATION_MARKER.length
         val out = StringBuilder(MAX_FIELD_UTF16)
+        // Read one unit past the cut so the same check works even when
+        // the two halves of a surrogate pair are in different text parts.
         for (part in parts) {
-            if (part !is TextPart || part.text.isEmpty()) continue
-            val remaining = prefixLength - out.length
-            if (remaining <= 0) {
-                if (out.isNotEmpty() &&
-                    Character.isHighSurrogate(out[out.length - 1]) &&
-                    Character.isLowSurrogate(part.text[0])
-                ) {
-                    out.setLength(out.length - 1)
-                }
-                break
-            }
-            if (part.text.length <= remaining) {
-                out.append(part.text)
-                if (part.text.length == remaining && !Character.isHighSurrogate(out[out.length - 1])) break
-            } else {
-                out.append(part.text, 0, truncateAt(part.text, remaining))
-                break
-            }
+            if (part !is TextPart) continue
+            val remaining = prefixLength + 1 - out.length
+            out.append(part.text, 0, minOf(remaining, part.text.length))
+            if (out.length > prefixLength) break
         }
+        out.setLength(truncateAt(out, prefixLength))
         return out.append(TRUNCATION_MARKER).toString()
     }
 
@@ -354,7 +343,7 @@ internal object SessionRows {
         return text.substring(0, end) + TRUNCATION_MARKER
     }
 
-    private fun truncateAt(text: String, limit: Int): Int =
+    private fun truncateAt(text: CharSequence, limit: Int): Int =
         if (limit > 0 && limit < text.length &&
             Character.isHighSurrogate(text[limit - 1]) &&
             Character.isLowSurrogate(text[limit])
