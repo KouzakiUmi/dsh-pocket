@@ -341,7 +341,14 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
       // A reply that has not begun ([AgentItemFilter]): mounted with nothing to
       // show, so it reveals its first words, and no dots in between.
       item: item.streaming && item.text.trim().isEmpty && item.reasoning.trim().isEmpty
-          ? AssistantChatItem(id: item.id, rowKey: item.rowKey, text: '', reasoning: '')
+          ? AssistantChatItem(
+            id: item.id,
+            rowKey: item.rowKey,
+            turn: item.turn,
+            step: item.step,
+            text: '',
+            reasoning: '',
+          )
           : item,
       showActions: showActions,
       onReadChat: nativeChatReaderAvailable ? _readChat : null,

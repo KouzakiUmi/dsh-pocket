@@ -605,7 +605,7 @@ class AgentTranscript {
           ...items,
         ];
       case 'assistant.attempt.start':
-        _draft(asString(event['attemptId']) ?? '');
+        _draft(event);
       case 'assistant.delta':
         _delta(event);
       case 'assistant.message':
@@ -865,12 +865,24 @@ class AgentTranscript {
     );
   }
 
-  String _draft(String attempt) {
+  String _draft(JsonMap event) {
+    final attempt = asString(event['attemptId']) ?? '';
+    final turn = asInt(event['turn']) ?? _openTurn;
+    final step = asInt(event['step']);
     final existing = _attemptRow[attempt];
-    if (existing != null) return existing;
+    if (existing != null) {
+      final row = _items[existing] as AssistantChatItem;
+      if (row.streaming && ((row.turn == null && turn != null) || (row.step == null && step != null))) {
+        _put(existing, _assistant(row, turn: row.turn ?? turn, step: row.step ?? step));
+      }
+      return existing;
+    }
     final key = 'a:$attempt';
     _attemptRow[attempt] = key;
-    _put(key, AssistantChatItem(id: 'd$attempt', rowKey: key, text: '', reasoning: '', streaming: true));
+    _put(
+      key,
+      AssistantChatItem(id: 'd$attempt', rowKey: key, text: '', reasoning: '', streaming: true, turn: turn, step: step),
+    );
     return key;
   }
 
@@ -882,7 +894,7 @@ class AgentTranscript {
       return;
     }
     if (kind != 'text' && kind != 'reasoning') return;
-    final key = _draft(asString(event['attemptId']) ?? '');
+    final key = _draft(event);
     final item = _items[key]! as AssistantChatItem;
     if (!item.streaming) return;
     final text = asString(delta['text']) ?? '';
@@ -899,8 +911,7 @@ class AgentTranscript {
   }
 
   void _assistantMessage(JsonMap event) {
-    final attempt = asString(event['attemptId']) ?? '';
-    final key = _draft(attempt);
+    final key = _draft(event);
     _open?.hasContent = true;
     final blocks = asListOrEmpty(event['blocks']).map(asMapOrEmpty);
     String join(String type) => blocks.where((b) => b['type'] == type).map((b) => asString(b['text']) ?? '').join();
@@ -915,6 +926,8 @@ class AgentTranscript {
         id: 'a$seq',
         rowKey: key,
         seq: seq,
+        turn: asInt(event['turn']) ?? previous?.turn ?? _openTurn,
+        step: asInt(event['step']) ?? previous?.step,
         time: _time(event),
         text: replace ? join('text') : previous.text,
         reasoning: replace ? join('reasoning') : previous.reasoning,
@@ -1313,10 +1326,14 @@ class AgentTranscript {
     String? reasoning,
     bool? streaming,
     bool? interrupted,
+    int? turn,
+    int? step,
   }) => AssistantChatItem(
     id: item.id,
     rowKey: item.rowKey,
     seq: item.seq,
+    turn: turn ?? item.turn,
+    step: step ?? item.step,
     time: item.time,
     text: text ?? item.text,
     reasoning: reasoning ?? item.reasoning,

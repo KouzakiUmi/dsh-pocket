@@ -1,7 +1,9 @@
+import 'package:dsh_app/share_code/conversation_share.dart';
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/ui/chat/chat_rows.dart';
 import 'package:dsh_app/ui/chat/chat_rows_cache.dart';
 import 'package:dsh_app/ui/chat/media/media_paths.dart';
+import 'package:dsh_app/ui/replay/replay_frame.dart';
 import 'package:dsh_app/ui/share/share_content.dart';
 import 'package:dsh_app/ui/share/share_panel.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -90,6 +92,54 @@ void main() {
     expect(render(null, null).turn, isNull);
     expect(render(7, 1).turn, 7);
     expect(render(7, 2).step, 2);
+  });
+
+  test('agent drafts and durable replies retain their event coordinates', () {
+    final transcript = AgentTranscript()
+      ..reset([
+        {'type': 'turn.start', 'turn': 7, 'time': 1},
+        {'type': 'assistant.attempt.start', 'attemptId': 'a', 'turn': 7, 'step': 2, 'time': 2},
+        {
+          'type': 'assistant.delta',
+          'attemptId': 'a',
+          'time': 3,
+          'delta': {'kind': 'text', 'text': 'working'},
+        },
+      ]);
+    final draft = transcript.items.whereType<AssistantChatItem>().single;
+    expect((draft.turn, draft.step), (7, 2));
+    transcript.apply([
+      {
+        'type': 'assistant.message',
+        'attemptId': 'a',
+        'seq': 4,
+        'turn': 7,
+        'step': 2,
+        'time': 4,
+        'canonical': true,
+        'blocks': [
+          {'type': 'text', 'text': 'done'},
+        ],
+      },
+    ]);
+    final reply = transcript.items.whereType<AssistantChatItem>().single;
+    expect((reply.turn, reply.step), (7, 2));
+  });
+
+  test('a replay reply inherits the turn traced by its exported frame', () {
+    final share = ConversationShare(
+      title: 'replay',
+      start: DateTime(2026),
+      entries: [
+        TurnEntry(t: 0, d: 20, steps: 1),
+        UserEntry(t: 1, text: 'question'),
+        ReplyEntry(t: 2, d: 5, text: 'answer'),
+      ],
+    );
+    final frame = ReplayFrames(share).end;
+    final reply = frame.items.whereType<AssistantChatItem>().single;
+    expect(reply.turn, frame.turns.single.turn);
+    expect(reply.step, isNull); // The export schema does not carry the original step.
   });
 
   testWidgets('a picker opened before history arrives keeps the chosen reply', (tester) async {

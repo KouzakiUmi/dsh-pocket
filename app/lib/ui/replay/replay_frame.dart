@@ -70,12 +70,14 @@ class ReplayFrames {
     TodosEntry? todoSource;
     GoalEntry? goal;
     var running = false;
+    int? turn;
     for (var i = 0; i < visible; i++) {
       final entry = entries[i];
       final beat = beats[i];
       final done = time >= beat.end;
       switch (entry) {
         case TurnEntry():
+          turn = i;
           todoSource = null;
           final end = timeline.turnEnds[i];
           final closed = end != null && time >= end;
@@ -86,7 +88,9 @@ class ReplayFrames {
           items.add(_done[i] ??= _user(i, entry));
         case ReplyEntry():
           items.add(
-            done ? (_done[i] ??= _reply(i, entry, beat, time, done: true)) : _reply(i, entry, beat, time, done: false),
+            done
+                ? (_done[i] ??= _reply(i, entry, beat, time, done: true, turn: turn))
+                : _reply(i, entry, beat, time, done: false, turn: turn),
           );
         case ToolEntry():
           items.add(
@@ -139,7 +143,7 @@ class ReplayFrames {
     sourceKind: e.source ?? 'user',
   );
 
-  AssistantChatItem _reply(int i, ReplyEntry e, ReplayBeat beat, double time, {required bool done}) {
+  AssistantChatItem _reply(int i, ReplyEntry e, ReplayBeat beat, double time, {required bool done, int? turn}) {
     var reasoning = e.thinking ?? '';
     var text = e.text;
     if (!done) {
@@ -154,6 +158,7 @@ class ReplayFrames {
     return AssistantChatItem(
       id: 'a${seqOf(i)}',
       seq: seqOf(i),
+      turn: turn,
       time: _time(i),
       text: text,
       reasoning: reasoning,

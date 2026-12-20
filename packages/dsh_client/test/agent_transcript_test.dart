@@ -72,6 +72,7 @@ void main() {
     expect(transcript.running, isTrue);
     final draft = only<AssistantChatItem>(transcript);
     expect((draft.text, draft.streaming), ('On it.', true));
+    expect((draft.turn, draft.step), (1, 1));
 
     transcript.apply([
       {
@@ -91,6 +92,7 @@ void main() {
     ]);
     final reply = only<AssistantChatItem>(transcript);
     expect((reply.text, reply.streaming), ('Done.', false));
+    expect((reply.turn, reply.step), (1, 1));
     final turn = transcript.turns.single;
     expect(turn.endReason?.isCompleted, isTrue);
     expect(turn.usage.output, 4);

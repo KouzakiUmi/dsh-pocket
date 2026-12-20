@@ -8,8 +8,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: pocket-${{ github.ref }}
-  cancel-in-progress: false
+  group: pocket-${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && 'manual-release' || github.ref }}
+  # Only superseded verification runs can be cancelled. Never interrupt a release.
+  cancel-in-progress: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/ci/pocket-') }}
 
 jobs:
   verify:
