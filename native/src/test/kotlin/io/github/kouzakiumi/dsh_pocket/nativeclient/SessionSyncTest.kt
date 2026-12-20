@@ -37,6 +37,42 @@ class SessionSyncTest {
     @Suppress("UNCHECKED_CAST")
     private fun Map<String, Any?>.draft(): Map<String, Any?> = get("draft") as Map<String, Any?>
 
+    @Suppress("UNCHECKED_CAST")
+    private fun Map<String, Any?>.assistantDisplay(): List<Map<String, Any?>> =
+        get("assistantDisplay") as List<Map<String, Any?>>
+
+    private fun assistantEvent(
+        seq: Int,
+        text: String,
+        id: String = "m$seq",
+        saidAtUtc: Long? = null,
+        finalAnswer: Boolean = false,
+    ): JSONObject {
+        val source = JSONObject().put("kind", "model").apply {
+            if (finalAnswer) {
+                val signature = JSONObject().put("v", 1).put("phase", "final_answer").put("id", "final-$seq").toString()
+                put(
+                    "replayState",
+                    JSONObject()
+                        .put("response", JSONObject().put("kind", "pi-ai").put("version", 2))
+                        .put("blocks", JSONArray().put(JSONObject().put("type", "text").put("textSignature", signature))),
+                )
+            }
+        }
+        val data = JSONObject().put("turn", 1).put("step", seq).put(
+            "message",
+            JSONObject().put("id", id).put("role", "assistant")
+                .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", text)))
+                .put("source", source),
+        ).apply {
+            if (saidAtUtc != null) put("saidAtUtc", saidAtUtc)
+        }
+        return JSONObject().put("type", "event").put(
+            "event",
+            JSONObject().put("type", "assistant/message").put("seq", seq).put("time", 1_000L + seq).put("data", data),
+        )
+    }
+
     @Test
     fun firstSnapshotIsAResyncBaselineAndAnEmptyIncrementalReadKeepsItsCursor() {
         val follow = follow()
@@ -211,5 +247,104 @@ class SessionSyncTest {
         assertThrows(UnsupportedOperationException::class.java) {
             (baseline.draft()["items"] as MutableList<*>).clear()
         }
+    }
+
+    @Test
+    fun assistantDisplayReportsReturnedWindowMetadataWithoutLeakingText() {
+        val whitelist = setOf("seq", "time", "screenLine", "isFinalAnswer")
+        val follow = SessionFollow("s")
+        val epoch = follow.begin()
+        assertEquals(
+            SessionFollow.Result.APPLIED,
+            epoch.accept(
+                snapshot(
+                    assistantEvent(0, "secret-screen", id = "screen:brief", saidAtUtc = 42_000L),
+                    assistantEvent(1, "secret-plain", id = "m1", saidAtUtc = 99_000L, finalAnswer = true),
+                ),
+            ),
+        )
+        val baseline = checkNotNull(follow.sync.read(-1, follow.transcript, follow.revision, follow.ready))
+        assertEquals(true, baseline["baseline"])
+        val initialDisplay = baseline.assistantDisplay()
+        assertEquals(
+            listOf(
+                mapOf("seq" to 0, "time" to 42_000L, "screenLine" to true, "isFinalAnswer" to false),
+                mapOf("seq" to 1, "time" to 1_001L, "screenLine" to false, "isFinalAnswer" to true),
+            ),
+            initialDisplay,
+        )
+        initialDisplay.forEach { assertEquals(whitelist, it.keys) }
+        assertFalse(initialDisplay.toString().contains("secret-"))
+
+        // No new durable rows omits assistantDisplay.
+        val empty = checkNotNull(follow.sync.read(1, follow.transcript, follow.revision, follow.ready))
+        assertFalse(empty.containsKey("assistantDisplay"))
+
+        // A draft-only update also omits assistantDisplay.
+        assertEquals(
+            SessionFollow.Result.APPLIED,
+            epoch.accept(
+                JSONObject().put("type", "assistant-stream").put(
+                    "frame",
+                    JSONObject().put("type", "start").put("attemptId", "draft")
+                        .put("revision", 8).put("turn", 2).put("step", 1).put("startedAfterSeq", 1),
+                ),
+            ),
+        )
+        assertEquals(
+            SessionFollow.Result.APPLIED,
+            epoch.accept(
+                JSONObject().put("type", "assistant-stream").put(
+                    "frame",
+                    JSONObject().put("type", "chunk").put("attemptId", "draft").put("revision", 9).put("index", 0)
+                        .put("chunk", JSONObject().put("type", "text-delta").put("index", 0).put("text", "secret-draft")),
+                ),
+            ),
+        )
+        val draftOnly = checkNotNull(follow.sync.read(1, follow.transcript, follow.revision, follow.ready))
+        assertEquals(false, draftOnly["baseline"])
+        assertTrue(draftOnly.events().isEmpty())
+        assertEquals(1, (draftOnly.draft()["items"] as List<*>).size)
+        assertFalse(draftOnly.containsKey("assistantDisplay"))
+
+        // Incremental reads report only the newly returned durable assistant rows.
+        assertEquals(
+            SessionFollow.Result.APPLIED,
+            epoch.accept(assistantEvent(2, "secret-inc-screen", id = "screen:follow", saidAtUtc = 77_000L)),
+        )
+        assertEquals(
+            SessionFollow.Result.APPLIED,
+            epoch.accept(assistantEvent(3, "secret-inc-plain", id = "m3", saidAtUtc = 88_000L, finalAnswer = true)),
+        )
+        val incremental = checkNotNull(follow.sync.read(1, follow.transcript, follow.revision, follow.ready))
+        assertEquals(false, incremental["baseline"])
+        assertEquals(2, incremental.events().size)
+        val incDisplay = incremental.assistantDisplay()
+        assertEquals(
+            listOf(
+                mapOf("seq" to 2, "time" to 77_000L, "screenLine" to true, "isFinalAnswer" to false),
+                mapOf("seq" to 3, "time" to 1_003L, "screenLine" to false, "isFinalAnswer" to true),
+            ),
+            incDisplay,
+        )
+        incDisplay.forEach { assertEquals(whitelist, it.keys) }
+        assertFalse(incDisplay.toString().contains("secret-"))
+
+        // Snapshot baseline caps assistantDisplay to the latest 500 durable rows.
+        val windowedFollow = SessionFollow("s")
+        assertEquals(
+            SessionFollow.Result.APPLIED,
+            windowedFollow.begin().accept(
+                snapshot(*(0..500).map { seq -> assistantEvent(seq, "msg-$seq") }.toTypedArray()),
+            ),
+        )
+        val windowed = checkNotNull(
+            windowedFollow.sync.read(-1, windowedFollow.transcript, windowedFollow.revision, windowedFollow.ready),
+        )
+        val winDisplay = windowed.assistantDisplay()
+        assertEquals(500, winDisplay.size)
+        assertEquals(1, winDisplay.first()["seq"])
+        assertEquals(500, winDisplay.last()["seq"])
+        winDisplay.forEach { assertEquals(whitelist, it.keys) }
     }
 }
