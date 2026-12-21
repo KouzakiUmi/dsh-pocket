@@ -109,6 +109,7 @@ void main() {
     });
   }
 
+  checkToggle('fold_completed_turns', (s) => s.setFoldCompletedTurns, (s) => s.foldCompletedTurns);
   checkToggle('web_phone_layout', (s) => s.setWebPhoneLayout, (s) => s.webPhoneLayout);
   checkToggle('hardware_enter_sends', (s) => s.setHardwareEnterSends, (s) => s.hardwareEnterSends);
   checkToggle('chat_suggestions', (s) => s.setChatSuggestions, (s) => s.chatSuggestions);

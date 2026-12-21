@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert' show jsonEncode;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +8,7 @@ import '../../desktop/platform.dart';
 import '../../desktop/ui/desktop_bits.dart';
 import '../../desktop/window.dart';
 import '../../l10n/l10n.dart';
+import '../../performance/performance_state.dart';
 import '../../runtime/local_footprint.dart';
 import '../../runtime/runtime_state.dart';
 import '../../state/agent_backend_state.dart';
@@ -18,6 +20,7 @@ import '../../state/connection_state.dart';
 import '../../state/engine_settings_state.dart';
 import '../../state/features_state.dart';
 import '../../state/hosts_state.dart';
+import '../../state/locale_state.dart';
 import '../../state/phone_state.dart';
 import '../../state/plugins_state.dart';
 import '../../state/pocket_git_account.dart';
@@ -27,6 +30,7 @@ import '../../state/slim_mode_state.dart';
 import '../../state/system_actions_state.dart';
 import '../../state/ui_mode_state.dart';
 import '../../state/update_state.dart';
+import '../../state/voice_settings.dart';
 import '../../state/workshop_account_state.dart';
 import '../account/account_page.dart';
 import '../account/account_widgets.dart';
@@ -67,7 +71,9 @@ import 'appearance/appearance_page.dart';
 import 'background_guide_page.dart';
 import 'chat_text_size_tile.dart';
 import 'diagnostics_page.dart';
+import 'index/settings_pages.dart' show settingsPage;
 import 'interface_page.dart';
+import 'native_settings_page.dart';
 import 'language_tile.dart';
 import 'linux_environment_page.dart';
 import 'notification_settings.dart';
@@ -78,6 +84,8 @@ import 'search/settings_search_page.dart';
 import 'settings_widgets.dart';
 import 'system_access_page.dart';
 import 'voice_settings_page.dart';
+
+part 'native_settings_hub.dart';
 
 /// One hue per group on the hub: rows of a group share it.
 abstract final class SettingsHues {
@@ -148,6 +156,32 @@ class SettingsScreen extends ConsumerWidget {
     final update = ref.watch(appUpdateProvider);
     final newVersion = update.hasUpdate && !update.isSkipped;
 
+    final agent = switch (ref.watch(activeAgentBackendProvider)) {
+      null => l10n.agentBackendDsh,
+      final id => ref.watch(agentBackendsProvider).value?.backends.where((b) => b.id == id).firstOrNull?.label,
+    };
+    final searchValue = newApi == null ? null : (newApi ? l10n.engineSearchNewApiBadge : l10n.commonDefault);
+    final interfaceValue = slim.on ? l10n.slimInterfaceValue(uiMode) : uiMode;
+    final battery = exempt == null ? null : (exempt ? l10n.hubValueAllowed : l10n.hubValueNeedsSetup);
+    if (!desktop && ref.watch(operatingSystemProvider) == 'android') {
+      return _withSeats(
+        _NativeSettingsHub((
+          agent: agent,
+          permission: permission,
+          prefs: prefs,
+          phone: phoneValue,
+          search: searchValue,
+          plugins: plugins == null || plugins == 0 ? null : l10n.hubValuePlugins(plugins),
+          interface: interfaceValue,
+          battery: battery,
+          ssh: ssh == 0 ? null : l10n.hubValueHosts(ssh),
+          host: hostName,
+          version: newVersion ? l10n.hubAboutNewVersion : update.current.name,
+          newVersion: newVersion,
+        )),
+      );
+    }
+
     final page = AppPage.list(
       title: l10n.commonSettings,
       children: [
@@ -181,11 +215,7 @@ class SettingsScreen extends ConsumerWidget {
               icon: AppIcons.engine,
               tint: SettingsHues.ai,
               spot: Spots.agents,
-              value: text(switch (ref.watch(activeAgentBackendProvider)) {
-                null => l10n.agentBackendDsh,
-                final id =>
-                  ref.watch(agentBackendsProvider).value?.backends.where((b) => b.id == id).firstOrNull?.label,
-              }),
+              value: text(agent),
               onTap: () => _push(context, const AgentsPage()),
             ),
             SettingsTile(
@@ -230,7 +260,7 @@ class SettingsScreen extends ConsumerWidget {
               icon: AppIcons.webSearch,
               tint: SettingsHues.abilities,
               spot: SettingsIndex.entry(SettingsPageId.webSearch),
-              value: text(newApi == null ? null : (newApi ? l10n.engineSearchNewApiBadge : l10n.commonDefault)),
+              value: text(searchValue),
               onTap: () => _push(context, const WebSearchSettingsPage()),
             ),
             SettingsTile(
@@ -278,7 +308,7 @@ class SettingsScreen extends ConsumerWidget {
               icon: AppIcons.swap,
               tint: SettingsHues.general,
               spot: SettingsIndex.entry(SettingsPageId.interface),
-              value: Text(slim.on ? l10n.slimInterfaceValue(uiMode) : uiMode),
+              value: Text(interfaceValue),
               onTap: () => _push(context, const InterfacePage()),
             ),
             const LanguageSettingsTile(tint: SettingsHues.general),
@@ -303,10 +333,7 @@ class SettingsScreen extends ConsumerWidget {
                 icon: AppIcons.keepAlive,
                 tint: SettingsHues.general,
                 spot: SettingsIndex.entry(SettingsPageId.background),
-                value: text(
-                  exempt == null ? null : (exempt ? l10n.hubValueAllowed : l10n.hubValueNeedsSetup),
-                  color: exempt == false ? colors.warning : null,
-                ),
+                value: text(battery, color: exempt == false ? colors.warning : null),
                 onTap: () => _push(context, const BackgroundGuidePage()),
               ),
               SettingsTile(
@@ -401,6 +428,10 @@ class SettingsScreen extends ConsumerWidget {
             child: page,
           )
         : page;
+    return _withSeats(themedPage);
+  }
+
+  Widget _withSeats(Widget themedPage) {
     // Reads which plugins sit where when the engine hasn't said yet; outside
     // the list, so it is built at once and never part of its layout.
     return Stack(
@@ -455,98 +486,126 @@ class _SettingsOverviewState extends ConsumerState<SettingsOverview> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final account = ref.watch(accountProvider);
-    final settings = ref.watch(settingsProvider);
-    final balance = ref.watch(balanceProvider);
-    final wallets = ref.watch(accountWalletBalanceProvider);
-    final runtime = ref.watch(localRuntimeProvider);
-    final engine = EngineStatusView.of(runtime);
+    final summary = _overview(context, ref);
     final colors = DshColors.of(context);
-    final active = ref.watch(activeHostProvider);
-    final remoteOnly = runtime.status.runtimeMissing && !active.isLocal;
-
-    // The account's wallets when signed in; otherwise the key's balance.
-    final money = account.signedIn && wallets != null ? balanceFromAccount(wallets) : balance.balance;
-    final low = !account.signedIn && balance.isLow;
-    final balanceLine = money == null
-        ? null
-        : low
-        ? l10n.hubSettingsBalanceLow(formatMoney(money))
-        : l10n.hubSettingsBalance(formatMoney(money));
-
-    final Widget leading;
-    final String title;
-    final String subtitle;
-    var warn = false;
-    var mono = false;
-    // Set when the card shows the remote host: its link state.
-    String? hostLink;
-    switch (account.phase) {
-      case AccountPhase.signedIn:
-        leading = AccountAvatar(profile: account.profile, size: OverviewCard.avatarSize);
-        title = account.profile?.displayName ?? l10n.hubSettingsAccount;
-        subtitle = balanceLine ?? account.profile?.contact ?? l10n.commonSignedIn;
-      case AccountPhase.signingIn:
-        leading = const OverviewGlyph(AppIcons.apiKey);
-        title = l10n.hubSettingsAccount;
-        subtitle = l10n.hubSettingsSigningIn;
-      case _ when remoteOnly:
-        final link = HostStatusView.ofLink(ref.watch(hostLinkStatusProvider(active)).value ?? HostLinkStatus.idle);
-        leading = OverviewGlyph(hostKindIcon(active.kind), tint: hostKindTint(active.kind));
-        title = ref.watch(hostNameProvider(active)) ?? l10n.commonRemoteHost;
-        subtitle = [l10n.commonRemoteHost, link.label].join(' · ');
-        warn = link.tone == StatusTone.error || link.tone == StatusTone.warn;
-        hostLink = link.label;
-      case _ when settings.hasApiKey:
-        leading = const OverviewGlyph(AppIcons.apiKey);
-        title = l10n.hubSettingsApiKey;
-        if (balance.status == BalanceStatus.invalidKey) {
-          subtitle = l10n.hubSettingsInvalidKey;
-          warn = true;
-        } else {
-          subtitle = balanceLine ?? maskApiKey(settings.apiKey);
-          mono = balanceLine == null;
-          warn = low;
-        }
-      case AccountPhase.unsupported:
-        leading = const OverviewGlyph(AppIcons.apiKey);
-        title = l10n.hubSettingsNoApiKey;
-        subtitle = l10n.hubSettingsApiKeyHint;
-      case AccountPhase.signedOut || AccountPhase.unknown:
-        leading = const OverviewGlyph(AppIcons.apiKey);
-        title = l10n.hubSettingsSignInAccount;
-        subtitle = l10n.hubSettingsOrApiKey;
-    }
-    final dsh = runtime.status.dshVersion;
+    final leading = summary.signedIn
+        ? AccountAvatar(profile: ref.watch(accountProvider).profile, size: OverviewCard.avatarSize)
+        : OverviewGlyph(summary.icon, tint: summary.remote ? hostKindTint(ref.watch(activeHostProvider).kind) : 0);
     // The card is 账号's way in (its title is whoever is signed in).
     return SpotAnchor(
       spot: SettingsIndex.entry(SettingsPageId.account),
       child: OverviewCard(
         leading: leading,
-        title: Text(title),
+        title: Text(summary.title),
         subtitle: Text(
-          subtitle,
-          style: mono
+          summary.subtitle,
+          style: summary.mono
               ? AppType.monoLabel(color: Theme.of(context).colorScheme.onSurfaceVariant).copyWith(fontSize: 13)
-              : warn
+              : summary.warn
               ? TextStyle(color: colors.warning)
               : null,
         ),
-        semanticLabel: hostLink != null
-            ? l10n.hubSettingsHostSemantics(title, hostLink)
-            : l10n.hubSettingsAccountSemantics(title, subtitle),
-        onTap: () => _push(hostLink != null ? const RemoteScreen() : const AccountPage()),
+        semanticLabel: summary.semantics,
+        onTap: () => _push(summary.remote ? const RemoteScreen() : const AccountPage()),
         footer: isDesktop
             ? null
             : OverviewFooter(
-                tone: engine.tone,
-                text: [l10n.hubSettingsEngine, engine.label, if (dsh != null) 'DSH $dsh'].join(' · '),
+                tone: summary.engine.tone,
+                text: [context.l10n.hubSettingsEngine, summary.engineDetail].join(' · '),
               ),
         onFooterTap: isDesktop ? null : () => _push(const EngineScreen()),
       ),
     );
   }
+}
+
+({
+  String title,
+  String subtitle,
+  String semantics,
+  bool warn,
+  bool mono,
+  bool remote,
+  bool signedIn,
+  IconData icon,
+  EngineStatusView engine,
+  String engineDetail,
+})
+_overview(BuildContext context, WidgetRef ref) {
+  final l10n = context.l10n;
+  final account = ref.watch(accountProvider);
+  final settings = ref.watch(settingsProvider);
+  final balance = ref.watch(balanceProvider);
+  final wallets = ref.watch(accountWalletBalanceProvider);
+  final runtime = ref.watch(localRuntimeProvider);
+  final engine = EngineStatusView.of(runtime);
+  final active = ref.watch(activeHostProvider);
+  final remoteOnly = runtime.status.runtimeMissing && !active.isLocal;
+
+  // The account's wallets when signed in; otherwise the key's balance.
+  final money = account.signedIn && wallets != null ? balanceFromAccount(wallets) : balance.balance;
+  final low = !account.signedIn && balance.isLow;
+  final balanceLine = money == null
+      ? null
+      : low
+      ? l10n.hubSettingsBalanceLow(formatMoney(money))
+      : l10n.hubSettingsBalance(formatMoney(money));
+
+  IconData icon = AppIcons.apiKey;
+  final String title;
+  final String subtitle;
+  var warn = false;
+  var mono = false;
+  // Set when the card shows the remote host: its link state.
+  String? hostLink;
+  switch (account.phase) {
+    case AccountPhase.signedIn:
+      icon = AppIcons.profile;
+      title = account.profile?.displayName ?? l10n.hubSettingsAccount;
+      subtitle = balanceLine ?? account.profile?.contact ?? l10n.commonSignedIn;
+    case AccountPhase.signingIn:
+      title = l10n.hubSettingsAccount;
+      subtitle = l10n.hubSettingsSigningIn;
+    case _ when remoteOnly:
+      final link = HostStatusView.ofLink(ref.watch(hostLinkStatusProvider(active)).value ?? HostLinkStatus.idle);
+      icon = hostKindIcon(active.kind);
+      title = ref.watch(hostNameProvider(active)) ?? l10n.commonRemoteHost;
+      subtitle = [l10n.commonRemoteHost, link.label].join(' · ');
+      warn = link.tone == StatusTone.error || link.tone == StatusTone.warn;
+      hostLink = link.label;
+    case _ when settings.hasApiKey:
+      title = l10n.hubSettingsApiKey;
+      if (balance.status == BalanceStatus.invalidKey) {
+        subtitle = l10n.hubSettingsInvalidKey;
+        warn = true;
+      } else {
+        subtitle = balanceLine ?? maskApiKey(settings.apiKey);
+        mono = balanceLine == null;
+        warn = low;
+      }
+    case AccountPhase.unsupported:
+      title = l10n.hubSettingsNoApiKey;
+      subtitle = l10n.hubSettingsApiKeyHint;
+    case AccountPhase.signedOut || AccountPhase.unknown:
+      title = l10n.hubSettingsSignInAccount;
+      subtitle = l10n.hubSettingsOrApiKey;
+  }
+  final dsh = runtime.status.dshVersion;
+
+  return (
+    title: title,
+    subtitle: subtitle,
+    semantics: hostLink != null
+        ? l10n.hubSettingsHostSemantics(title, hostLink)
+        : l10n.hubSettingsAccountSemantics(title, subtitle),
+    warn: warn,
+    mono: mono,
+    remote: hostLink != null,
+    signedIn: account.phase == AccountPhase.signedIn,
+    icon: icon,
+    engine: engine,
+    engineDetail: [engine.label, if (dsh != null) 'DSH $dsh'].join(' · '),
+  );
 }
 
 /// Desktop settings search capsule: frosted [GlassTier.card] surface with 0.5px
@@ -606,10 +665,7 @@ class PocketGitHubBanner extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final (phase, login) = ref.watch(pocketGitAccountProvider.select((s) => (s.phase, s.login)));
-    final bridge = ref.watch(pocketGitBridgeProvider);
-    final failed = !bridge.isLoading && bridge.value == false;
-    final signedIn = phase == WorkshopAccountPhase.signedIn;
+    final github = _gitAccount(context, ref);
     return SheetGroup(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 24),
       children: [
@@ -618,56 +674,71 @@ class PocketGitHubBanner extends ConsumerWidget {
           icon: AppIcons.link,
           tint: 2,
           title: l10n.pocketGitLogin,
-          subtitle: switch (phase) {
-            WorkshopAccountPhase.restoring => l10n.pocketGitRestoring,
-            WorkshopAccountPhase.awaitingCode => l10n.workshopSignInWaiting,
-            _ when bridge.isLoading => l10n.pocketGitSyncing,
-            WorkshopAccountPhase.signedOut => failed ? l10n.pocketGitClearFailed : l10n.pocketGitConnect,
-            WorkshopAccountPhase.signedIn => '@$login · ${failed ? l10n.pocketGitSyncFailed : l10n.pocketGitConnected}',
-          },
-          trailing: failed
-              ? TextButton(onPressed: () => ref.invalidate(pocketGitBridgeProvider), child: Text(l10n.commonRetry))
-              : null,
-          onTap: phase == WorkshopAccountPhase.restoring || bridge.isLoading
-              ? null
-              : () => unawaited(
-                  signedIn
-                      ? _signOut(context, ref, login!)
-                      : showGitHubSignInSheet(
-                          context,
-                          account: pocketGitAccountProvider,
-                          title: l10n.pocketGitLogin,
-                          lead: l10n.pocketGitDetails,
-                        ),
-                ),
+          subtitle: github.detail,
+          trailing: github.retry == null ? null : TextButton(onPressed: github.retry, child: Text(l10n.commonRetry)),
+          onTap: github.open,
         ),
       ],
     );
   }
+}
 
-  Future<void> _signOut(BuildContext context, WidgetRef ref, String login) async {
-    final l10n = context.l10n;
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: Text(l10n.workshopAccountLine(login)),
-        content: Text(l10n.pocketGitDisconnect),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog), child: Text(l10n.commonCancel)),
-          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.workshopAccountSignOut)),
-        ],
-      ),
-    );
-    if (!context.mounted || confirm != true || ref.read(pocketGitAccountProvider).login != login) return;
-    try {
-      await ref.read(pocketGitAccountProvider.notifier).signOut();
-      if (!context.mounted) return;
-      final cleared = await ref.read(pocketGitBridgeProvider.future);
-      if (context.mounted) {
-        showBriefNotice(context, cleared == true ? l10n.workshopAccountSignedOut : l10n.pocketGitClearFailed);
-      }
-    } on Object {
-      if (context.mounted) showBriefNotice(context, l10n.workshopAccountSignOutFailed);
+({String detail, VoidCallback? retry, VoidCallback? open, String? login}) _gitAccount(
+  BuildContext context,
+  WidgetRef ref,
+) {
+  final l10n = context.l10n;
+  final (phase, login) = ref.watch(pocketGitAccountProvider.select((s) => (s.phase, s.login)));
+  final bridge = ref.watch(pocketGitBridgeProvider);
+  final failed = !bridge.isLoading && bridge.value == false;
+  final signedIn = phase == WorkshopAccountPhase.signedIn;
+  return (
+    login: login,
+    detail: switch (phase) {
+      WorkshopAccountPhase.restoring => l10n.pocketGitRestoring,
+      WorkshopAccountPhase.awaitingCode => l10n.workshopSignInWaiting,
+      _ when bridge.isLoading => l10n.pocketGitSyncing,
+      WorkshopAccountPhase.signedOut => failed ? l10n.pocketGitClearFailed : l10n.pocketGitConnect,
+      WorkshopAccountPhase.signedIn => '@$login · ${failed ? l10n.pocketGitSyncFailed : l10n.pocketGitConnected}',
+    },
+    retry: failed ? () => ref.invalidate(pocketGitBridgeProvider) : null,
+    open: phase == WorkshopAccountPhase.restoring || bridge.isLoading
+        ? null
+        : () => unawaited(
+            signedIn
+                ? _signOut(context, ref, login!)
+                : showGitHubSignInSheet(
+                    context,
+                    account: pocketGitAccountProvider,
+                    title: l10n.pocketGitLogin,
+                    lead: l10n.pocketGitDetails,
+                  ),
+          ),
+  );
+}
+
+Future<void> _signOut(BuildContext context, WidgetRef ref, String login) async {
+  final l10n = context.l10n;
+  final confirm = await showDialog<bool>(
+    context: context,
+    builder: (dialog) => AlertDialog(
+      title: Text(l10n.workshopAccountLine(login)),
+      content: Text(l10n.pocketGitDisconnect),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(dialog), child: Text(l10n.commonCancel)),
+        FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.workshopAccountSignOut)),
+      ],
+    ),
+  );
+  if (!context.mounted || confirm != true || ref.read(pocketGitAccountProvider).login != login) return;
+  try {
+    await ref.read(pocketGitAccountProvider.notifier).signOut();
+    if (!context.mounted) return;
+    final cleared = await ref.read(pocketGitBridgeProvider.future);
+    if (context.mounted) {
+      showBriefNotice(context, cleared == true ? l10n.workshopAccountSignedOut : l10n.pocketGitClearFailed);
     }
+  } on Object {
+    if (context.mounted) showBriefNotice(context, l10n.workshopAccountSignOutFailed);
   }
 }

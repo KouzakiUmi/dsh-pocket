@@ -177,13 +177,19 @@ void main() {
   group('settings hub', () {
     const both = ['page:background', 'page:systemAccess'];
 
+    Iterable<Map> hubRows(WidgetTester tester) {
+      final panel = tester.widget<NativePanelHost>(find.byType(NativePanelHost));
+      expect(panel.viewType, 'dsh/native/settings_page');
+      expect(panel.model['hub'], isTrue);
+      return (panel.model['groups'] as List).expand((g) => (g['rows'] as List).cast<Map>());
+    }
+
     testWidgets('on Android: phone control, background and system access', (tester) async {
       await _pump(tester, const SettingsScreen(), android: true);
-      for (final id in ['page:phone', ...both]) {
-        expect(find.byKey(SpotKey(id)), findsOneWidget, reason: id);
-      }
-      expect(find.byKey(const SpotKey('page:systemActions')), findsNothing);
-      expect(find.text(_zh.systemActionsTitle), findsNothing);
+      final rows = hubRows(tester);
+      expect(rows.map((r) => r['spot']), containsAll(['page:phone', ...both]));
+      expect(rows.map((r) => r['spot']), isNot(contains('page:systemActions')));
+      expect(rows.map((r) => r['title']), isNot(contains(_zh.systemActionsTitle)));
     });
 
     testWidgets('on HarmonyOS: 系统操作 instead of phone control, every group still there', (tester) async {
@@ -207,14 +213,13 @@ void main() {
           android: android,
           overrides: [runtimeBridgeProvider.overrideWithValue(_NotExempt())],
         );
-        expect(
-          find.descendant(
-            of: find.byKey(const SpotKey('page:background')),
-            matching: find.text(_zh.hubValueNeedsSetup),
-          ),
-          android ? findsOneWidget : findsNothing,
-        );
-        expect(find.text(_zh.hubValueAllowed), findsNothing);
+        if (android) {
+          final background = hubRows(tester).singleWhere((r) => r['spot'] == 'page:background');
+          expect(background['detail'], _zh.hubValueNeedsSetup);
+        } else {
+          expect(find.text(_zh.hubValueNeedsSetup), findsNothing);
+          expect(find.text(_zh.hubValueAllowed), findsNothing);
+        }
       });
     }
   });

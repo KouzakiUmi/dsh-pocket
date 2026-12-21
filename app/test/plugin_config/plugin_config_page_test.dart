@@ -13,13 +13,16 @@ import 'package:dsh_app/plugins/seams/seams.dart';
 
 import 'plugin_config_memory.dart';
 
+import 'package:dsh_app/state/hosts_state.dart' show HostRef;
 import 'package:dsh_app/state/plugin_config/plugin_config_state.dart';
 import 'package:dsh_app/state/plugins_state.dart' show installedPluginsProvider;
 import 'package:dsh_app/ui/engine_settings/engine_settings_hub.dart';
 import 'package:dsh_app/ui/plugins/config/plugin_config_page.dart';
+import 'package:dsh_app/ui/plugins/seats/plugin_seat_page.dart';
 import 'package:dsh_app/ui/plugins/seats/plugin_settings_tiles.dart';
 import 'package:dsh_app/ui/plugins/plugin_detail_sheet.dart';
 import 'package:dsh_app/ui/plugins/seats/seat_links.dart' show seatWebOpenerProvider;
+import 'package:dsh_app/ui/web/dsh_web_launcher.dart' show DshWebOpenScope;
 import 'package:dsh_app/ui/web/web_target.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -468,6 +471,153 @@ void main() {
       await flush(tester);
       expect(find.byType(PluginConfigPage), findsOneWidget);
       expect(find.text('城市'), findsOneWidget);
+    });
+
+    testWidgets('pluginSettingsEntries deduplicates seats, keeps stable unique ids, and opens seat pages', (
+      tester,
+    ) async {
+      const package = '@acme/dsh-weather';
+      final component = SlotOccupant(slot: Slots.settingsSection, package: package, cell: 'weather', label: 'Weather dashboard');
+      final sibling = SlotOccupant(slot: Slots.settingsSection, package: package, cell: 'secondary', label: 'Weather details');
+      final lower = SlotOccupant(
+        slot: Slots.bundleConfig,
+        package: package,
+        cell: package,
+        label: 'Bundle duplicate',
+      );
+      final inventory = SeatInventory(
+        tier: ClientInventoryTier.bridge,
+        routeGuard: true,
+        webReachable: true,
+        packages: const {
+          package: PluginClientInfo(
+            package: package,
+            hasClient: true,
+            installed: true,
+            enabled: true,
+            configNamespaces: ['weather'],
+          ),
+        },
+        occupancy: {
+          Slots.settingsSection: [component, sibling],
+          Slots.bundleConfig: [lower],
+        },
+      );
+      late List<({String id, String title, String? detail, VoidCallback? open})> entries;
+      await pumpPage(
+        tester,
+        Consumer(
+          builder: (context, ref, _) {
+            entries = pluginSettingsEntries(context, ref);
+            return const Scaffold();
+          },
+        ),
+        overrides: [
+          ...configOverrides(sampleConfigApi()),
+          seatInventoryProvider.overrideWith((ref) => inventory),
+          islandBudgetProvider.overrideWithValue(const OpenIslandBudget()),
+        ],
+      );
+      expect(entries.map((e) => e.id).toList(), [
+        'plugin-seat:${Slots.settingsSection}|$package|weather',
+        'plugin-seat:${Slots.settingsSection}|$package|secondary',
+      ]);
+      expect(entries.map((e) => e.id).toSet(), hasLength(2));
+      expect(entries.map((e) => e.title).toList(), ['Weather dashboard', 'Weather details']);
+      expect(entries.every((e) => e.detail == null && e.open != null), isTrue);
+
+      entries.first.open!();
+      await flush(tester);
+      expect(find.byType(PluginSeatPage), findsOneWidget);
+    });
+
+    testWidgets('pluginSettingsEntries exposes config forms, read-only detail, and registry wait', (tester) async {
+      final registry = Completer<BridgeInventory?>();
+      late List<({String id, String title, String? detail, VoidCallback? open})> entries;
+      await pumpPage(
+        tester,
+        Consumer(
+          builder: (context, ref, _) {
+            entries = pluginSettingsEntries(context, ref);
+            return const Scaffold();
+          },
+        ),
+        overrides: [
+          ...configOverrides(sampleConfigApi()..writable = false),
+          bridgeInventoryProvider.overrideWith((ref) => registry.future),
+        ],
+      );
+      expect(entries, isEmpty);
+
+      registry.complete(null);
+      await flush(tester);
+      expect(entries.map((e) => e.id).toList(), ['plugin-config:weather']);
+      expect(entries.single.title, '天气');
+      expect(entries.single.detail, contains('配置'));
+      entries.single.open!();
+      await flush(tester);
+      expect(find.byType(PluginConfigPage), findsOneWidget);
+      expect(find.text('城市'), findsOneWidget);
+    });
+
+    testWidgets('pluginSettingsEntries exposes unsupported fallback detail, dedupes exact ids, and opens DSH Web', (
+      tester,
+    ) async {
+      const package = '@acme/dsh-weather';
+      final occupant = SlotOccupant(
+        slot: Slots.settingsSection,
+        package: package,
+        cell: 'weather',
+        label: 'Weather dashboard',
+      );
+      final inventory = SeatInventory(
+        tier: ClientInventoryTier.bridge,
+        webReachable: true,
+        packages: const {
+          package: PluginClientInfo(
+            package: package,
+            hasClient: true,
+            installed: true,
+            enabled: true,
+            configNamespaces: ['weather'],
+          ),
+        },
+        occupancy: {
+          Slots.settingsSection: [occupant],
+        },
+      );
+      const seat = SeatContext(host: HostRef.local, placement: SeatPlacement.row);
+      const request = SeatRequest(slot: Slots.settingsSection, placement: SeatPlacement.row);
+      final opened = <DshWebTarget>[];
+      late List<({String id, String title, String? detail, VoidCallback? open})> entries;
+      await pumpPage(
+        tester,
+        DshWebOpenScope(
+          onOpen: opened.add,
+          child: Consumer(
+            builder: (context, ref, _) {
+              entries = pluginSettingsEntries(context, ref);
+              return const Scaffold();
+            },
+          ),
+        ),
+        overrides: [
+          ...configOverrides(sampleConfigApi()),
+          seatInventoryProvider.overrideWith((ref) => inventory),
+          seatPlanProvider(request).overrideWithValue(
+            SeatPlan(seat, [
+              SeatItem.schemaFallback(occupant, 'weather'),
+              SeatItem.schemaFallback(occupant, 'weather'),
+            ]),
+          ),
+        ],
+      );
+      expect(entries, hasLength(1));
+      expect(entries.single.id, 'plugin-seat:${Slots.settingsSection}|$package|weather|weather');
+      expect(entries.single.detail, '在网页版编辑此项');
+      entries.single.open!();
+      expect(opened, hasLength(1));
+      expect(opened.single.pluginItem, ['weather']);
     });
 
     testWidgets('English: the page and its bar', (tester) async {

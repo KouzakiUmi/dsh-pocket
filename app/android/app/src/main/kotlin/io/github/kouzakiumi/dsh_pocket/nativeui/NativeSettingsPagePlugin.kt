@@ -35,19 +35,29 @@ private class SettingsPageView(
 
     override fun prepare(data: Map<*, *>): () -> Unit {
         val models = mutableMapOf<String, Map<*, *>>()
+        var hasRowIcon = false
         for (group in data["groups"] as List<*>) {
             val section = group as Map<*, *>
-            val panel = section["panel"] as? Map<*, *> ?: continue
-            val id = section["id"] as String
-            require(models.put(id, panel) == null)
+            val panel = section["panel"] as? Map<*, *>
+            if (panel != null) {
+                val id = section["id"] as String
+                require(models.put(id, panel) == null)
+            } else {
+                val rows = section["rows"] as? List<*>
+                if (rows != null && rows.any { (it as? Map<*, *>)?.get("icon") is Int }) {
+                    hasRowIcon = true
+                }
+            }
         }
-        val icons = if ("slim_mode" in models) typeface("DshIcons") else Typeface.DEFAULT
+        val needsRowIcons = data["hub"] == true || hasRowIcon
+        val icons = if ("slim_mode" in models || needsRowIcons) typeface("DshIcons") else Typeface.DEFAULT
+        val rowIcons = if (needsRowIcons) icons else null
         return {
             for (id in panels.keys - models.keys) panels.remove(id)?.dispose?.invoke()
             for ((id, model) in models) {
                 panels.getOrPut(id) { createPanel(id, icons) }.render(model)
             }
-            page.render(data, panels.mapValues { it.value.view })
+            page.render(data, panels.mapValues { it.value.view }, rowIcons)
         }
     }
 

@@ -1,6 +1,6 @@
 // The regrouped hub, measured: every card 16 from both screen edges, every
 // group's icon discs in one column 16 inside the cards, titles in one column,
-// group headings on the 24 line, rows 52 tall, the search capsule over the
+// group headings on the 24 line, rows 52 or 64 tall, the search capsule over the
 // overview card on the same edges; a group's discs share its hue.
 
 import 'package:dsh_app/l10n/l10n.dart';
@@ -73,7 +73,11 @@ void main() {
     for (final tile in tester.widgetList<SettingsTile>(find.byType(SettingsTile))) {
       final title = tile.title ?? tile.spot!.title(appL10n);
       final row = find.ancestor(of: find.text(title), matching: find.byType(ConstrainedBox)).first;
-      expect(tester.getSize(row).height, SettingsMetrics.rowHeight, reason: title);
+      expect(
+        tester.getSize(row).height,
+        tile.subtitle == null ? SettingsMetrics.rowHeight : SettingsMetrics.rowHeightTwoLine,
+        reason: title,
+      );
       expect(
         tester.getRect(find.text(title)).left,
         moreOrLessEquals(16 + SettingsMetrics.textStart, epsilon: _tol),

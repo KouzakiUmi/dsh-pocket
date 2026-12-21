@@ -1,9 +1,15 @@
 package io.github.kouzakiumi.dsh_pocket.nativeui
 
+import android.content.pm.ApplicationInfo
+import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.test.InstrumentationTestCase
+import android.text.TextUtils
 import android.view.ContextThemeWrapper
 import android.view.View
+import android.widget.Button
 import android.widget.RadioButton
 import android.widget.Switch
 
@@ -176,5 +182,196 @@ class NativeSettingsRowTest : InstrumentationTestCase() {
         row.dispose()
         row.headerRow.performClick()
         assertTrue(events.isEmpty())
+    }
+
+    fun testHubIconTintDetailColorSemanticLabelSearchOverviewAndRebind() = runTestOnUiThread {
+        val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
+        val row = NativeSettingsRow(context)
+        val events = mutableListOf<Pair<String, Any>>()
+        val density = context.resources.displayMetrics.density
+        val accentTint = 0xFFEA580CL
+        val detailTint = 0xFFDC2626L
+
+        // Normal hub row with icon, tint, detailColor, and semanticLabel override.
+        row.bind(
+            mapOf(
+                "id" to "perm",
+                "title" to "权限",
+                "detail" to "完全权限",
+                "kind" to "action",
+                "enabled" to true,
+                "icon" to 0xE123,
+                "tint" to accentTint,
+                "detailColor" to detailTint,
+                "semanticLabel" to "默认权限：完全权限",
+            ),
+            theme,
+            Typeface.DEFAULT,
+        ) { id, value -> events.add(id to value) }
+        assertEquals(View.VISIBLE, row.iconBadge.visibility)
+        assertEquals(String(Character.toChars(0xE123)), row.iconView.text.toString())
+        assertEquals(accentTint.toInt(), row.iconView.currentTextColor)
+        assertEquals(detailTint.toInt(), row.detailView.currentTextColor)
+        assertEquals("默认权限：完全权限", row.headerRow.contentDescription.toString())
+        assertEquals(Typeface.DEFAULT, row.iconView.typeface)
+        assertTrue(row.headerRow.background == null)
+        row.headerRow.performClick()
+        assertEquals(listOf("perm" to true), events)
+
+        // Without an icon typeface, icon badge stays hidden and re-binding with one reveals it.
+        row.bind(
+            mapOf(
+                "id" to "perm",
+                "title" to "权限",
+                "detail" to "完全权限",
+                "kind" to "action",
+                "enabled" to true,
+                "icon" to 0xE123,
+                "tint" to accentTint,
+            ),
+            theme,
+            null,
+        ) { id, value -> events.add(id to value) }
+        assertEquals(View.GONE, row.iconBadge.visibility)
+        row.bind(
+            mapOf(
+                "id" to "perm",
+                "title" to "权限",
+                "detail" to "完全权限",
+                "kind" to "action",
+                "enabled" to true,
+                "icon" to 0xE123,
+                "tint" to accentTint,
+            ),
+            theme,
+            Typeface.MONOSPACE,
+        ) { id, value -> events.add(id to value) }
+        assertEquals(View.VISIBLE, row.iconBadge.visibility)
+        assertEquals(Typeface.MONOSPACE, row.iconView.typeface)
+
+        // Search capsule style: rounded capsule fill, no trailing chevron, single-line title.
+        events.clear()
+        row.bind(
+            mapOf(
+                "id" to "search",
+                "title" to "搜索设置",
+                "kind" to "action",
+                "enabled" to true,
+                "icon" to 0xE456,
+                "style" to "search",
+                "semanticLabel" to "打开设置搜索",
+            ),
+            theme,
+            Typeface.DEFAULT,
+        ) { id, value -> events.add(id to value) }
+        val capsule = row.headerRow.background as GradientDrawable
+        assertEquals(24f * density, capsule.cornerRadius, 1.5f)
+        assertEquals("search", row.rowStyle)
+        assertEquals(1, row.titleView.maxLines)
+        assertEquals(TextUtils.TruncateAt.END, row.titleView.ellipsize)
+        assertEquals(View.VISIBLE, row.iconBadge.visibility)
+        assertNull(row.iconBadge.background)
+        assertEquals("打开设置搜索", row.headerRow.contentDescription.toString())
+        assertEquals(Button::class.java.name, row.headerRow.createAccessibilityNodeInfo().className)
+        row.headerRow.performClick()
+        assertEquals(listOf("search" to true), events)
+
+        // Overview style: prominent avatar badge, bold larger title, cleared capsule background.
+        events.clear()
+        row.bind(
+            mapOf(
+                "id" to "account",
+                "title" to "DeepSeek 账号",
+                "detail" to "余额 ¥12.34",
+                "kind" to "action",
+                "enabled" to true,
+                "icon" to 0xE789,
+                "tint" to Color.BLUE,
+                "detailColor" to Color.RED,
+                "style" to "overview",
+            ),
+            theme,
+            Typeface.DEFAULT,
+        ) { id, value -> events.add(id to value) }
+        assertEquals("overview", row.rowStyle)
+        assertNull(row.headerRow.background)
+        assertEquals(View.VISIBLE, row.iconBadge.visibility)
+        assertTrue(row.iconBadge.background is GradientDrawable)
+        assertTrue(row.titleView.typeface.isBold)
+        assertEquals(Int.MAX_VALUE, row.titleView.maxLines)
+        assertNull(row.titleView.ellipsize)
+        assertEquals(Color.RED, row.detailView.currentTextColor)
+        assertEquals("DeepSeek 账号, 余额 ¥12.34", row.headerRow.contentDescription.toString())
+        row.headerRow.performClick()
+        assertEquals(listOf("account" to true), events)
+
+        // Re-binding back to a plain non-hub row clears icon, style, and detailColor.
+        row.bind(
+            mapOf("id" to "plain", "title" to "普通项", "detail" to "说明", "kind" to "action", "enabled" to true),
+            theme,
+        ) { id, value -> events.add(id to value) }
+        assertNull(row.rowStyle)
+        assertEquals(View.GONE, row.iconBadge.visibility)
+        assertFalse(row.titleView.typeface.isBold)
+        assertEquals(Color.DKGRAY, row.detailView.currentTextColor)
+        row.dispose()
+    }
+
+    fun testHubRowRtlLargeFontAndInvalidFields() = runTestOnUiThread {
+        val base = instrumentation.targetContext
+        val scaledConfig = Configuration(base.resources.configuration).apply { fontScale = 2.0f }
+        val scaledContext = object : ContextThemeWrapper(
+            base.createConfigurationContext(scaledConfig),
+            android.R.style.Theme_Light_NoTitleBar,
+        ) {
+            override fun getApplicationInfo() = ApplicationInfo(super.getApplicationInfo()).apply {
+                flags = flags or ApplicationInfo.FLAG_SUPPORTS_RTL
+            }
+        }
+        val row = NativeSettingsRow(scaledContext)
+        row.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        val density = scaledContext.resources.displayMetrics.density
+
+        row.bind(
+            mapOf(
+                "id" to "overview",
+                "title" to "账户与余额概览（很长标题用于窄屏大字换行测试）",
+                "detail" to "当前引擎运行中，点击查看详情",
+                "kind" to "action",
+                "enabled" to true,
+                "icon" to 0xE222,
+                "tint" to Color.GREEN,
+                "style" to "overview",
+            ),
+            theme,
+            Typeface.DEFAULT,
+        ) { _, _ -> }
+        row.measure(
+            View.MeasureSpec.makeMeasureSpec((320 * density).toInt(), View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        row.layout(0, 0, row.measuredWidth, row.measuredHeight)
+        assertEquals(View.LAYOUT_DIRECTION_RTL, row.layoutDirection)
+        assertTrue(row.measuredHeight > (84 * density).toInt())
+
+        val badRows = listOf(
+            mapOf("id" to "a", "title" to "A", "kind" to "action", "enabled" to true, "icon" to 0),
+            mapOf("id" to "a", "title" to "A", "kind" to "action", "enabled" to true, "icon" to "bad"),
+            mapOf("id" to "a", "title" to "A", "kind" to "action", "enabled" to true, "icon" to 0x110000),
+            mapOf("id" to "a", "title" to "A", "kind" to "action", "enabled" to true, "tint" to -1L),
+            mapOf("id" to "a", "title" to "A", "kind" to "action", "enabled" to true, "tint" to 0x100000000L),
+            mapOf("id" to "a", "title" to "A", "kind" to "action", "enabled" to true, "detailColor" to "red"),
+            mapOf("id" to "a", "title" to "A", "kind" to "action", "enabled" to true, "semanticLabel" to 123),
+            mapOf("id" to "a", "title" to "A", "kind" to "action", "enabled" to true, "style" to "banner"),
+        )
+        for (bad in badRows) {
+            try {
+                row.bind(bad, theme, Typeface.DEFAULT) { _, _ -> }
+                fail("Expected IllegalArgumentException for $bad")
+            } catch (_: IllegalArgumentException) {
+                // Expected.
+            }
+        }
+        row.dispose()
     }
 }

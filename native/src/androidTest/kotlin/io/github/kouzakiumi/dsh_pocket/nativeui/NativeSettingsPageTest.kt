@@ -3,7 +3,11 @@ package io.github.kouzakiumi.dsh_pocket.nativeui
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.test.InstrumentationTestCase
+import kotlin.math.roundToInt
 import android.view.ContextThemeWrapper
 import android.view.View
 import android.widget.Button
@@ -178,6 +182,198 @@ class NativeSettingsPageTest : InstrumentationTestCase() {
         assertEquals(View.LAYOUT_DIRECTION_RTL, page.layoutDirection)
         assertTrue(page.contentLayout.childCount == 2)
         assertTrue(page.findViewWithTag<LinearLayout>("rows-group")!!.measuredHeight > 0)
+        page.dispose()
+    }
+
+    fun testHubPageSearchCapsuleOverviewIconTypefaceDividerAndNonHubUnchanged() = runTestOnUiThread {
+        val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
+        val density = context.resources.displayMetrics.density
+        val events = mutableListOf<Triple<Int, String, Any>>()
+        val page = NativeSettingsPage(
+            context,
+            onBack = {},
+            onRow = { epoch, id, value -> events.add(Triple(epoch, id, value)) },
+        )
+
+        val hubModel = pageModel(
+            viewEpoch = 1,
+            title = "设置",
+            groups = listOf(
+                mapOf(
+                    "id" to "search-group",
+                    "title" to "",
+                    "rows" to listOf(
+                        mapOf(
+                            "id" to "search",
+                            "title" to "搜索设置",
+                            "kind" to "action",
+                            "enabled" to true,
+                            "icon" to 0xE100,
+                            "style" to "search",
+                        ),
+                    ),
+                ),
+                mapOf(
+                    "id" to "overview-group",
+                    "title" to "",
+                    "rows" to listOf(
+                        mapOf(
+                            "id" to "account",
+                            "title" to "DeepSeek 账号",
+                            "detail" to "余额 ¥10.00",
+                            "kind" to "action",
+                            "enabled" to true,
+                            "icon" to 0xE200,
+                            "tint" to Color.BLUE,
+                            "style" to "overview",
+                        ),
+                    ),
+                ),
+                mapOf(
+                    "id" to "ai-group",
+                    "title" to "AI",
+                    "rows" to listOf(
+                        mapOf(
+                            "id" to "models",
+                            "title" to "模型",
+                            "kind" to "action",
+                            "enabled" to true,
+                            "icon" to 0xE300,
+                            "tint" to Color.MAGENTA,
+                        ),
+                        mapOf(
+                            "id" to "perm",
+                            "title" to "权限",
+                            "detail" to "完全权限",
+                            "detailColor" to Color.RED,
+                            "kind" to "action",
+                            "enabled" to true,
+                            "icon" to 0xE301,
+                            "tint" to Color.MAGENTA,
+                        ),
+                    ),
+                ),
+            ),
+        ) + ("hub" to true)
+
+        page.render(hubModel, emptyMap(), Typeface.MONOSPACE)
+        page.layoutAt(360, 640)
+
+        // Search group drops its outer card background so only the capsule draws.
+        val searchGroup = page.contentLayout.findViewWithTag<LinearLayout>("search-group")!!
+        val searchCard = searchGroup.getChildAt(1) as LinearLayout
+        assertEquals(Color.TRANSPARENT, (searchCard.background as ColorDrawable).color)
+        assertFalse(searchCard.clipToOutline)
+        val searchRow = searchGroup.findViewWithTag<NativeSettingsRow>("search")!!
+        assertEquals(Typeface.MONOSPACE, searchRow.iconView.typeface)
+        assertEquals(View.VISIBLE, searchRow.iconBadge.visibility)
+        assertTrue(searchRow.headerRow.background is GradientDrawable)
+
+        // Overview group keeps its rounded outer card and shows a bold overview row.
+        val overviewGroup = page.contentLayout.findViewWithTag<LinearLayout>("overview-group")!!
+        val overviewCard = overviewGroup.getChildAt(1) as LinearLayout
+        assertTrue(overviewCard.background is GradientDrawable)
+        assertTrue(overviewCard.clipToOutline)
+        val overviewRow = overviewGroup.findViewWithTag<NativeSettingsRow>("account")!!
+        assertTrue(overviewRow.titleView.typeface.isBold)
+
+        // Normal hub group aligns divider past the leading icon badge.
+        val aiGroup = page.contentLayout.findViewWithTag<LinearLayout>("ai-group")!!
+        val aiCard = aiGroup.getChildAt(1) as LinearLayout
+        val divider = aiCard.getChildAt(1)
+        val dividerLp = divider.layoutParams as LinearLayout.LayoutParams
+        assertEquals((density * 58).roundToInt(), dividerLp.marginStart)
+        val permRow = aiGroup.findViewWithTag<NativeSettingsRow>("perm")!!
+        assertEquals(Color.RED, permRow.detailView.currentTextColor)
+        permRow.headerRow.performClick()
+        assertEquals(listOf(Triple(1, "perm", true)), events)
+
+        // Non-hub page remains completely unaffected (card background + 16dp divider inset).
+        page.render(
+            pageModel(
+                viewEpoch = 2,
+                groups = listOf(
+                    mapOf(
+                        "id" to "plain-group",
+                        "title" to "常规",
+                        "rows" to listOf(
+                            row("r1", "第一项", kind = "action", value = null),
+                            row("r2", "第二项", kind = "action", value = null),
+                        ),
+                    ),
+                ),
+            ),
+            emptyMap(),
+        )
+        val plainGroup = page.contentLayout.findViewWithTag<LinearLayout>("plain-group")!!
+        val plainCard = plainGroup.getChildAt(1) as LinearLayout
+        assertTrue(plainCard.background is GradientDrawable)
+        val plainDividerLp = plainCard.getChildAt(1).layoutParams as LinearLayout.LayoutParams
+        assertEquals((density * 16).roundToInt(), plainDividerLp.marginStart)
+        assertEquals(View.GONE, plainGroup.findViewWithTag<NativeSettingsRow>("r1")!!.iconBadge.visibility)
+        page.dispose()
+    }
+
+    fun testHubPageRtlLargeFontAndInvalidHubFlag() = runTestOnUiThread {
+        val base = instrumentation.targetContext
+        val scaledConfig = Configuration(base.resources.configuration).apply { fontScale = 2.0f }
+        val scaledContext = object : ContextThemeWrapper(
+            base.createConfigurationContext(scaledConfig),
+            android.R.style.Theme_Light_NoTitleBar,
+        ) {
+            override fun getApplicationInfo() = ApplicationInfo(super.getApplicationInfo()).apply {
+                flags = flags or ApplicationInfo.FLAG_SUPPORTS_RTL
+            }
+        }
+        val page = NativeSettingsPage(scaledContext, onBack = {}, onRow = { _, _, _ -> })
+        try {
+            page.render(pageModel(viewEpoch = 1) + ("hub" to "yes"), emptyMap())
+            fail("Expected IllegalArgumentException for non-boolean hub flag")
+        } catch (_: IllegalArgumentException) {
+            // Expected.
+        }
+
+        page.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        val model = pageModel(
+            viewEpoch = 1,
+            title = "设置",
+            groups = listOf(
+                mapOf(
+                    "id" to "search-group",
+                    "title" to "",
+                    "rows" to listOf(
+                        mapOf(
+                            "id" to "search",
+                            "title" to "搜索设置",
+                            "kind" to "action",
+                            "enabled" to true,
+                            "icon" to 0xE100,
+                            "style" to "search",
+                        ),
+                    ),
+                ),
+                mapOf(
+                    "id" to "overview-group",
+                    "title" to "",
+                    "rows" to listOf(
+                        mapOf(
+                            "id" to "account",
+                            "title" to "账户概览",
+                            "detail" to "运行中",
+                            "kind" to "action",
+                            "enabled" to true,
+                            "icon" to 0xE200,
+                            "style" to "overview",
+                        ),
+                    ),
+                ),
+            ),
+        ) + ("hub" to true)
+        page.render(model, emptyMap(), Typeface.DEFAULT)
+        page.layoutAt(320, 480)
+        assertEquals(View.LAYOUT_DIRECTION_RTL, page.layoutDirection)
+        assertTrue(page.findViewWithTag<LinearLayout>("search-group")!!.measuredHeight > 0)
+        assertTrue(page.findViewWithTag<LinearLayout>("overview-group")!!.measuredHeight > 0)
         page.dispose()
     }
 }

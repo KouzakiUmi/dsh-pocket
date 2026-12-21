@@ -36,16 +36,19 @@ class PetEntryTile extends ConsumerWidget {
   /// The hub group's hue.
   final int tint;
 
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  static String label(WidgetRef ref) {
     final id = ref.watch(petPrefsProvider.select((p) => p.packId));
     final packName = id == noPetId ? null : ref.watch(petPackProvider(id)).value?.name;
-    final name = AppLocale.isChinese ? packName ?? petNames[id] ?? id : petNames[id] ?? packName ?? id;
+    return AppLocale.isChinese ? packName ?? petNames[id] ?? id : petNames[id] ?? packName ?? id;
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
     return SettingsTile(
       icon: AppIcons.pet,
       tint: tint,
       spot: SettingsIndex.entry(SettingsPageId.pets),
-      value: Text(name),
+      value: Text(label(ref)),
       onTap: () => PetSettingsPage.open(context),
     );
   }

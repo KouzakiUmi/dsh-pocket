@@ -82,12 +82,14 @@ class NativeSettingsPage extends StatefulWidget {
     required this.data,
     required this.groups,
     this.scope,
+    this.hub = false,
     this.subtitle,
   });
   final String title;
   final NativeSettingsData data;
   final List<NativeRow> groups;
   final Object? scope;
+  final bool hub;
   final String? subtitle;
 
   @override
@@ -169,6 +171,7 @@ class _NativeSettingsPageState extends State<NativeSettingsPage> {
           onAction: _handle,
           model: {
             'viewEpoch': _epoch,
+            if (widget.hub) 'hub': true,
             'title': widget.title,
             'subtitle': ?widget.subtitle,
             'backLabel': l.commonBack,

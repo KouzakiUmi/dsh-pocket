@@ -5,6 +5,7 @@
 
 import 'dart:async';
 
+import 'package:dsh_client/dsh_client.dart' show PluginBundle;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -16,6 +17,8 @@ import '../../engine_settings/engine_settings_page.dart' show openSettingsPage, 
 import '../../engine_settings/schema_form.dart' show SchemaUnsupportedField;
 import '../../settings/settings_widgets.dart';
 import '../../theme/app_icons.dart';
+import '../../web/dsh_web_launcher.dart' show openDshWeb;
+import '../../web/web_target.dart' show DshWebTarget;
 import '../config/plugin_config_entries.dart';
 import 'plugin_seat_page.dart';
 import 'seat_links.dart';
@@ -23,9 +26,15 @@ import 'seat_links.dart';
 /// The slots the hub seats, in order.
 const pluginSettingsSlots = [Slots.settingsSection, Slots.generalItem];
 
-/// The rows, for the 「插件」 group's card; watches the seats' plans. [tint]
-/// is the group's hue.
-List<Widget> pluginSettingsTiles(WidgetRef ref, {int tint = 0}) {
+typedef _PluginSettingsSnapshot = ({
+  List<(SeatContext, SeatItem)> seats,
+  List<String> forms,
+  SeatInventory? inventory,
+  PluginConfigState? config,
+  List<PluginBundle>? bundles,
+});
+
+_PluginSettingsSnapshot _collectPluginSettings(WidgetRef ref) {
   final inventory = ref.watch(seatInventoryProvider);
   // Config may arrive before the first registration list. An older host
   // that answers without the bridge can offer its Config immediately after.
@@ -69,27 +78,142 @@ List<Widget> pluginSettingsTiles(WidgetRef ref, {int tint = 0}) {
               overrides.lookup(Slots.settingsSection, bundle.name) == null)
             ns,
   ];
+  return (seats: seats, forms: forms, inventory: inventory, config: config, bundles: bundles);
+}
+
+String _seatEntryKey(SeatItem item) =>
+    [item.occupant.slot, item.occupant.package, item.occupant.cell, ?item.configNamespace].join('|');
+
+String _unsupportedSeatTitle(List<PluginBundle>? bundles, SeatItem item, String ns) =>
+    seatBundleOf(bundles, item.occupant.package)?.rows.where((row) => row.rowId == ns).firstOrNull?.meta?.title?.resolve() ??
+    namespaceTitle(ns);
+
+({String title, String detail}) _configEntryCopy(
+  BuildContext context,
+  String ns,
+  List<PluginBundle>? bundles,
+  PluginConfigState? config,
+) {
+  final l10n = context.l10n;
+  final title = pluginConfigTitle(ns, bundles, state: config, l10n: l10n);
+  final label = l10n.stateConfigLabel;
+  final note = pluginConfigReadOnlyNote(config, ns, l10n: l10n);
+  return (title: title, detail: note == null ? label : l10n.pluginConfigEntryTitle(label, note));
+}
+
+VoidCallback _seatOpenAction(
+  BuildContext context,
+  WidgetRef ref,
+  SeatItem item, {
+  required SeatInventory? inventory,
+  required String title,
+}) {
+  final o = item.occupant;
+  if (item.mode == SeatMode.native) {
+    // One settings namespace opens the same page the plugin's detail does.
+    final info = inventory?.infoOf(o.package);
+    final namespaces = item.adapter is SchemaConfigAdapter && info != null
+        ? SchemaConfigAdapter.namespacesFor(o, info)
+        : const <String>[];
+    if (namespaces.length == 1) {
+      final ns = namespaces.single;
+      return () {
+        if (!context.mounted) return;
+        unawaited(openSettingsPage(context, ns, title: title));
+      };
+    }
+  }
+  // 不再退回「网页版」:点开由页面自己渲染(面板或表单),渲染不出来时
+  // 页面会给「在网页版打开」入口。
+  return () {
+    if (!context.mounted) return;
+    unawaited(
+      Navigator.of(context).push(
+        PluginSeatPage.route(
+          title: title,
+          request: SeatRequest(slot: o.slot, placement: SeatPlacement.page, package: o.package, cell: o.cell),
+        ),
+      ),
+    );
+  };
+}
+
+/// Shared plugin row data for the Android-native settings hub.
+///
+/// Reuses the exact host filtering, slot priority, deduplication, copy and
+/// open actions of [pluginSettingsTiles] with stable unique ids.
+List<({String id, String title, String? detail, VoidCallback? open})> pluginSettingsEntries(
+  BuildContext context,
+  WidgetRef ref,
+) {
+  final collected = _collectPluginSettings(ref);
+  final seen = <String>{};
+  final entries = <({String id, String title, String? detail, VoidCallback? open})>[];
+  for (final (_, item) in collected.seats) {
+    final id = 'plugin-seat:${_seatEntryKey(item)}';
+    if (!seen.add(id)) continue;
+    final o = item.occupant;
+    final bundle = seatBundleOf(collected.bundles, o.package);
+    if (item.configNamespace case final ns?) {
+      entries.add((
+        id: id,
+        title: _unsupportedSeatTitle(collected.bundles, item, ns),
+        detail: context.l10n.engineFieldEditOnWeb,
+        open: () {
+          if (!context.mounted) return;
+          openDshWeb(context, ref, target: DshWebTarget(pluginItem: [ns]));
+        },
+      ));
+      continue;
+    }
+    final title = seatEntryTitle(o, inventory: collected.inventory, bundle: bundle);
+    entries.add((
+      id: id,
+      title: title,
+      detail: null,
+      open: _seatOpenAction(context, ref, item, inventory: collected.inventory, title: title),
+    ));
+  }
+  for (final ns in collected.forms) {
+    final id = 'plugin-config:$ns';
+    if (!seen.add(id)) continue;
+    final copy = _configEntryCopy(context, ns, collected.bundles, collected.config);
+    entries.add((
+      id: id,
+      title: copy.title,
+      detail: copy.detail,
+      open: () {
+        if (!context.mounted) return;
+        unawaited(openSettingsPage(context, ns, title: copy.title));
+      },
+    ));
+  }
+  return entries;
+}
+
+/// The rows, for the 「插件」 group's card; watches the seats' plans. [tint]
+/// is the group's hue.
+List<Widget> pluginSettingsTiles(WidgetRef ref, {int tint = 0}) {
+  final collected = _collectPluginSettings(ref);
   return [
-    for (final (seat, item) in seats)
+    for (final (seat, item) in collected.seats)
       PluginSettingsTile(
-        key: ValueKey([item.occupant.slot, item.occupant.package, item.occupant.cell, ?item.configNamespace].join('|')),
+        key: ValueKey(_seatEntryKey(item)),
         seat: seat,
         item: item,
         tint: tint,
       ),
-    for (final ns in forms)
+    for (final ns in collected.forms)
       Builder(
         key: ValueKey('plugin-config:$ns'),
         builder: (context) {
-          final title = pluginConfigTitle(ns, bundles, state: config, l10n: context.l10n);
-          final label = context.l10n.stateConfigLabel;
-          final note = pluginConfigReadOnlyNote(config, ns, l10n: context.l10n);
+          final copy = _configEntryCopy(context, ns, collected.bundles, collected.config);
           return SettingsTile(
             icon: AppIcons.configure,
             tint: tint,
-            title: title,
-            subtitle: note == null ? label : context.l10n.pluginConfigEntryTitle(label, note),
-            onTap: () => unawaited(openSettingsPage(context, ns, title: title)),
+            title: copy.title,
+            subtitle: copy.detail,
+            onTap: () => unawaited(openSettingsPage(context, ns, title: copy.title)),
           );
         },
       ),
@@ -113,42 +237,15 @@ class PluginSettingsTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final o = item.occupant;
-    final bundle = seatBundleOf(ref.watch(installedPluginsProvider.select((s) => s.value)), o.package);
+    final bundles = ref.watch(installedPluginsProvider.select((s) => s.value));
+    final bundle = seatBundleOf(bundles, o.package);
     if (item.configNamespace case final ns?) {
-      final title =
-          bundle?.rows.where((row) => row.rowId == ns).firstOrNull?.meta?.title?.resolve() ?? namespaceTitle(ns);
+      final title = _unsupportedSeatTitle(bundles, item, ns);
       return SchemaUnsupportedField(title: title, ns: ns);
     }
-    final title = seatEntryTitle(o, inventory: ref.watch(seatInventoryProvider), bundle: bundle);
-    final void Function(BuildContext context) open;
-    if (item.mode == SeatMode.native) {
-      // One settings namespace opens the same page the plugin's detail does.
-      final info = ref.watch(seatInventoryProvider)?.infoOf(o.package);
-      final namespaces = item.adapter is SchemaConfigAdapter && info != null
-          ? SchemaConfigAdapter.namespacesFor(o, info)
-          : const <String>[];
-      open = namespaces.length == 1
-          ? (context) => unawaited(openSettingsPage(context, namespaces.single, title: title))
-          : (context) => unawaited(
-              Navigator.of(context).push(
-                PluginSeatPage.route(
-                  title: title,
-                  request: SeatRequest(slot: o.slot, placement: SeatPlacement.page, package: o.package, cell: o.cell),
-                ),
-              ),
-            );
-    } else {
-      // 不再退回「网页版」:点开由页面自己渲染(面板或表单),渲染不出来时
-      // 页面会给「在网页版打开」入口。
-      open = (context) => unawaited(
-        Navigator.of(context).push(
-          PluginSeatPage.route(
-            title: title,
-            request: SeatRequest(slot: o.slot, placement: SeatPlacement.page, package: o.package, cell: o.cell),
-          ),
-        ),
-      );
-    }
-    return SettingsTile(icon: AppIcons.plugin, tint: tint, title: title, onTap: () => open(context));
+    final inventory = ref.watch(seatInventoryProvider);
+    final title = seatEntryTitle(o, inventory: inventory, bundle: bundle);
+    final open = _seatOpenAction(context, ref, item, inventory: inventory, title: title);
+    return SettingsTile(icon: AppIcons.plugin, tint: tint, title: title, onTap: open);
   }
 }

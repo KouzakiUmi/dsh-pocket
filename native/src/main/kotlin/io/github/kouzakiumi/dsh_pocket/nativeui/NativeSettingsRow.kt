@@ -21,6 +21,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.TextView
@@ -77,6 +78,11 @@ internal data class NativeSettingsRowModel(
     val resetLabel: String = "",
     val cancelLabel: String = "",
     val modified: Boolean = false,
+    val icon: Int? = null,
+    val tint: Int? = null,
+    val detailColor: Int? = null,
+    val semanticLabel: String? = null,
+    val style: String? = null,
 ) {
     fun isValidNumber(raw: String): Boolean {
         val text = raw.trim()
@@ -96,8 +102,15 @@ internal data class NativeSettingsRowModel(
 
     companion object {
         private val VALID_KINDS = setOf("toggle", "action", "choice", "number", "text")
+        private val VALID_STYLES = setOf("search", "overview")
         private val INTEGER_PATTERN = Regex("^[+-]?\\d+$")
         private val DECIMAL_PATTERN = Regex("^[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[eE][+-]?\\d+)?$")
+
+        private fun parseColorValue(raw: Any?): Int? = when (raw) {
+            is Int -> raw
+            is Long -> raw.takeIf { it in 0..0xffffffffL }?.toInt()
+            else -> null
+        }
 
         fun parse(map: Map<*, *>): NativeSettingsRowModel? {
             val id = (map["id"] as? String)?.takeIf { it.isNotBlank() } ?: return null
@@ -106,7 +119,29 @@ internal data class NativeSettingsRowModel(
             val spot = (map["spot"] as? String)?.ifBlank { null }
             val detail = (map["detail"] as? String).orEmpty()
             val enabled = map["enabled"] as? Boolean ?: return null
-            return when (kind) {
+            val rawIcon = map["icon"]
+            val icon = when (rawIcon) {
+                null -> null
+                is Int -> rawIcon.takeIf { it > 0 && Character.isValidCodePoint(it) } ?: return null
+                else -> return null
+            }
+            val rawTint = map["tint"]
+            val tint = if (rawTint == null) null else parseColorValue(rawTint) ?: return null
+            val rawDetailColor = map["detailColor"]
+            val detailColor = if (rawDetailColor == null) null else parseColorValue(rawDetailColor) ?: return null
+            val rawSemantic = map["semanticLabel"]
+            val semanticLabel = when (rawSemantic) {
+                null -> null
+                is String -> rawSemantic.ifBlank { null }
+                else -> return null
+            }
+            val rawStyle = map["style"]
+            val style = when (rawStyle) {
+                null -> null
+                is String -> rawStyle.ifBlank { null }?.also { if (it !in VALID_STYLES) return null }
+                else -> return null
+            }
+            val base = when (kind) {
                 "toggle" -> {
                     val value = map["value"] as? Boolean ?: return null
                     NativeSettingsRowModel(
@@ -198,6 +233,13 @@ internal data class NativeSettingsRowModel(
                     )
                 }
             }
+            return base.copy(
+                icon = icon,
+                tint = tint,
+                detailColor = detailColor,
+                semanticLabel = semanticLabel,
+                style = style,
+            )
         }
     }
 }
@@ -264,6 +306,9 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
 
     private var model: NativeSettingsRowModel? = null
     private var theme: NativeSettingsRowTheme = NativeSettingsRowTheme.parse(emptyMap<String, Any>())
+    private var iconTypeface: Typeface? = null
+    private var currentStyle: String? = null
+    internal val rowStyle: String? get() = currentStyle
     private var currentAction: ((String, Any) -> Unit)? = null
     private var expanded = false
     private var disposed = false
@@ -271,7 +316,11 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
     private var draftText = ""
 
     internal val headerRow: LinearLayout
+    internal val iconBadge: FrameLayout
+    internal val iconView: TextView
+    private val textColumn: LinearLayout
     internal val titleView: TextView
+    private val baseTitleTypeface: Typeface
     internal val detailView: TextView
     internal val valueView: TextView
     private val trailingContainer: LinearLayout
@@ -295,7 +344,23 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
             setPaddingRelative(dp(16), dp(12), dp(16), dp(12))
             isFocusable = true
         }
-        val textColumn = LinearLayout(context).apply {
+        iconBadge = FrameLayout(context).apply {
+            visibility = View.GONE
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        iconView = TextView(context).apply {
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18f)
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        iconBadge.addView(
+            iconView,
+            FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER),
+        )
+        headerRow.addView(iconBadge, LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(12) })
+
+        textColumn = LinearLayout(context).apply {
             orientation = VERTICAL
         }
         titleView = TextView(context).apply {
@@ -303,6 +368,7 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
             setLineSpacing(dp(1).toFloat(), 1.12f)
             gravity = Gravity.START
         }
+        baseTitleTypeface = titleView.typeface ?: Typeface.DEFAULT
         detailView = TextView(context).apply {
             textSize = 13f
             setLineSpacing(dp(1).toFloat(), 1.08f)
@@ -354,6 +420,16 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
     private fun withAlpha(color: Int, alpha: Int): Int =
         (color and 0x00FFFFFF) or (alpha.coerceIn(0, 255) shl 24)
 
+    private fun isDark(color: Int): Boolean {
+        val lum = 0.299 * Color.red(color) + 0.587 * Color.green(color) + 0.114 * Color.blue(color)
+        return lum < 128.0
+    }
+
+    private fun roundedFill(fill: Int, radiusDp: Int) = GradientDrawable().apply {
+        cornerRadius = dp(radiusDp).toFloat()
+        setColor(fill)
+    }
+
     private fun buttonDrawable(fill: Int, stroke: Int? = null) = GradientDrawable().apply {
         cornerRadius = dp(18).toFloat()
         setColor(fill)
@@ -369,13 +445,17 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
     }
 
     fun bind(row: Map<*, *>, theme: Map<*, *>, onAction: (String, Any) -> Unit) {
+        bind(row, theme, null, onAction)
+    }
+
+    fun bind(row: Map<*, *>, theme: Map<*, *>, iconTypeface: Typeface?, onAction: (String, Any) -> Unit) {
         if (disposed) return
         val next = NativeSettingsRowModel.parse(row)
             ?: throw IllegalArgumentException("Invalid settings row model")
         val nextTheme = NativeSettingsRowTheme.parse(theme)
         val previous = model
         currentAction = onAction
-        if (next == previous && nextTheme == this.theme) return
+        if (next == previous && nextTheme == this.theme && iconTypeface == this.iconTypeface) return
         val sameIdentity = previous != null && previous.id == next.id && previous.kind == next.kind
 
         if (!sameIdentity) {
@@ -387,13 +467,14 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
 
         model = next
         this.theme = nextTheme
+        this.iconTypeface = iconTypeface
+        this.currentStyle = next.style
 
         titleView.text = next.title
-        titleView.setTextColor(nextTheme.fg)
-
         detailView.text = next.detail
-        detailView.setTextColor(nextTheme.muted)
         detailView.visibility = if (next.detail.isNotEmpty()) View.VISIBLE else View.GONE
+
+        applyVisualStyle(next, nextTheme)
 
         headerRow.isEnabled = next.enabled
         headerRow.isClickable = next.enabled
@@ -405,6 +486,108 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
                 renderChoiceEditor(next, nextTheme)
             } else {
                 updateTextOrNumberEditorState(next, nextTheme, preserveInput = sameIdentity)
+            }
+        }
+    }
+
+    private fun applyVisualStyle(current: NativeSettingsRowModel, t: NativeSettingsRowTheme) {
+        val hasIcon = current.icon != null && iconTypeface != null
+        val textLp = textColumn.layoutParams as LayoutParams
+        val badgeLp = iconBadge.layoutParams as LayoutParams
+
+        when (current.style) {
+            "search" -> {
+                val dark = isDark(t.bg)
+                headerRow.background = roundedFill(
+                    withAlpha(if (dark) Color.WHITE else t.fg, if (dark) 0x12 else 0x0D),
+                    24,
+                )
+                headerRow.minimumHeight = dp(44)
+                headerRow.setPaddingRelative(dp(if (hasIcon) 6 else 16), dp(8), dp(16), dp(8))
+                if (hasIcon) {
+                    badgeLp.width = dp(36)
+                    badgeLp.height = dp(36)
+                    badgeLp.marginEnd = dp(4)
+                    iconBadge.layoutParams = badgeLp
+                    iconBadge.background = null
+                    iconBadge.visibility = View.VISIBLE
+                    iconView.typeface = iconTypeface
+                    iconView.text = String(Character.toChars(current.icon!!))
+                    iconView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20f)
+                    iconView.setTextColor(current.tint ?: t.muted)
+                } else {
+                    iconBadge.visibility = View.GONE
+                }
+                titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                titleView.typeface = Typeface.create(baseTitleTypeface, Typeface.NORMAL)
+                titleView.setTextColor(t.muted)
+                titleView.maxLines = 1
+                titleView.ellipsize = TextUtils.TruncateAt.END
+                detailView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                detailView.setTextColor(current.detailColor ?: t.muted)
+                textLp.marginEnd = 0
+                textColumn.layoutParams = textLp
+                trailingContainer.visibility = View.GONE
+            }
+            "overview" -> {
+                headerRow.background = null
+                headerRow.minimumHeight = dp(84)
+                headerRow.setPaddingRelative(dp(16), dp(16), dp(16), dp(16))
+                if (hasIcon) {
+                    val accent = current.tint ?: t.accent
+                    badgeLp.width = dp(52)
+                    badgeLp.height = dp(52)
+                    badgeLp.marginEnd = dp(14)
+                    iconBadge.layoutParams = badgeLp
+                    iconBadge.background = roundedFill(withAlpha(accent, 0x24), 26)
+                    iconBadge.visibility = View.VISIBLE
+                    iconView.typeface = iconTypeface
+                    iconView.text = String(Character.toChars(current.icon!!))
+                    iconView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 24f)
+                    iconView.setTextColor(accent)
+                } else {
+                    iconBadge.visibility = View.GONE
+                }
+                titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+                titleView.typeface = Typeface.create(baseTitleTypeface, Typeface.BOLD)
+                titleView.setTextColor(t.fg)
+                titleView.maxLines = Int.MAX_VALUE
+                titleView.ellipsize = null
+                detailView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                detailView.setTextColor(current.detailColor ?: t.muted)
+                textLp.marginEnd = dp(12)
+                textColumn.layoutParams = textLp
+                trailingContainer.visibility = View.VISIBLE
+            }
+            else -> {
+                headerRow.background = null
+                headerRow.minimumHeight = dp(52)
+                headerRow.setPaddingRelative(dp(16), dp(12), dp(16), dp(12))
+                if (hasIcon) {
+                    val accent = current.tint ?: t.accent
+                    badgeLp.width = dp(30)
+                    badgeLp.height = dp(30)
+                    badgeLp.marginEnd = dp(12)
+                    iconBadge.layoutParams = badgeLp
+                    iconBadge.background = roundedFill(withAlpha(accent, 0x22), 8)
+                    iconBadge.visibility = View.VISIBLE
+                    iconView.typeface = iconTypeface
+                    iconView.text = String(Character.toChars(current.icon!!))
+                    iconView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18f)
+                    iconView.setTextColor(accent)
+                } else {
+                    iconBadge.visibility = View.GONE
+                }
+                titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                titleView.typeface = Typeface.create(baseTitleTypeface, Typeface.NORMAL)
+                titleView.setTextColor(t.fg)
+                titleView.maxLines = Int.MAX_VALUE
+                titleView.ellipsize = null
+                detailView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                detailView.setTextColor(current.detailColor ?: t.muted)
+                textLp.marginEnd = dp(12)
+                textColumn.layoutParams = textLp
+                trailingContainer.visibility = View.VISIBLE
             }
         }
     }
@@ -431,7 +614,11 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
                 }
                 toggleIndicator = indicator
                 trailingContainer.addView(indicator)
-                indicator.describeRow(headerRow, current.title, current.detail)
+                indicator.describeRow(
+                    headerRow,
+                    current.semanticLabel ?: current.title,
+                    if (current.semanticLabel != null) "" else current.detail,
+                )
                 headerRow.setOnClickListener(
                     if (current.enabled) {
                         OnClickListener {
@@ -450,9 +637,9 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
             }
             "action" -> {
                 valueView.visibility = View.GONE
-                chevronView.visibility = if (current.enabled) View.VISIBLE else View.GONE
+                chevronView.visibility = if (current.enabled && current.style != "search") View.VISIBLE else View.GONE
                 chevronView.expanded = false
-                headerRow.contentDescription = listOf(current.title, current.detail)
+                headerRow.contentDescription = current.semanticLabel ?: listOf(current.title, current.detail)
                     .filter { it.isNotBlank() }.joinToString(", ")
                 headerRow.accessibilityDelegate = object : AccessibilityDelegate() {
                     override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
@@ -479,7 +666,7 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
                 valueView.setTextColor(t.muted)
                 valueView.visibility = if (summary.isNotEmpty()) View.VISIBLE else View.GONE
                 chevronView.visibility = View.VISIBLE
-                headerRow.contentDescription = listOf(current.title, summary, current.detail)
+                headerRow.contentDescription = current.semanticLabel ?: listOf(current.title, summary, current.detail)
                     .filter { it.isNotBlank() }.joinToString(", ")
                 headerRow.accessibilityDelegate = null
                 headerRow.setOnClickListener(
@@ -491,7 +678,7 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
                 valueView.setTextColor(t.muted)
                 valueView.visibility = if (current.stringValue.isNotEmpty()) View.VISIBLE else View.GONE
                 chevronView.visibility = View.VISIBLE
-                headerRow.contentDescription = listOf(current.title, current.stringValue, current.detail)
+                headerRow.contentDescription = current.semanticLabel ?: listOf(current.title, current.stringValue, current.detail)
                     .filter { it.isNotBlank() }.joinToString(", ")
                 headerRow.accessibilityDelegate = null
                 headerRow.setOnClickListener(
@@ -822,8 +1009,23 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        detailView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        when (currentStyle) {
+            "overview" -> {
+                titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+                detailView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                iconView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 24f)
+            }
+            "search" -> {
+                titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                detailView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                iconView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20f)
+            }
+            else -> {
+                titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                detailView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                iconView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18f)
+            }
+        }
         valueView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         requestLayout()
     }

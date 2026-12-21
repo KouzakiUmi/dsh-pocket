@@ -209,6 +209,7 @@ class SettingsController extends Notifier<AppSettings> {
   final _uiFontWrites = PreferenceWriteQueue();
   final _monoFontWrites = PreferenceWriteQueue();
   final _chatTextScaleWrites = PreferenceWriteQueue();
+  final _foldTurnsWrites = PreferenceWriteQueue();
   final _webPhoneLayoutWrites = PreferenceWriteQueue();
   final _hardwareEnterWrites = PreferenceWriteQueue();
   final _chatSuggestionsWrites = PreferenceWriteQueue();
@@ -445,9 +446,10 @@ class SettingsController extends Notifier<AppSettings> {
   }
 
   Future<void> setFoldCompletedTurns(bool value) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_foldTurnsKey, value);
+    if (!state.loaded) await _loaded;
+    if (!ref.mounted) return;
     state = state.copyWith(foldCompletedTurns: value);
+    await _foldTurnsWrites.save((prefs) => prefs.setBool(_foldTurnsKey, value));
   }
 
   /// Takes effect at the next engine start (the instructions live in the

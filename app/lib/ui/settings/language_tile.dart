@@ -28,23 +28,18 @@ class LanguageSettingsTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final language = ref.watch(appLanguageProvider);
-    final isAndroid = ref.watch(operatingSystemProvider) == 'android';
     return SettingsTile(
       key: const ValueKey('settings-language'),
       icon: AppIcons.translate,
       tint: tint,
       spot: Spots.language,
       value: Text(labelFor(l10n, language)),
-      onTap: () => unawaited(_pick(context, ref, language, isAndroid: isAndroid)),
+      onTap: () => unawaited(pick(context, ref, language)),
     );
   }
 
-  Future<void> _pick(
-    BuildContext context,
-    WidgetRef ref,
-    AppLanguage selected, {
-    required bool isAndroid,
-  }) async {
+  static Future<void> pick(BuildContext context, WidgetRef ref, AppLanguage selected) async {
+    final isAndroid = ref.read(operatingSystemProvider) == 'android';
     final l10n = context.l10n;
     ModalRoute<Object?>? sheetRoute;
     final picked = await showAppSheet<AppLanguage>(

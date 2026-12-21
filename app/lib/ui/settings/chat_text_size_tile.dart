@@ -11,7 +11,7 @@ import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'settings_widgets.dart';
 
-String _sizeText(double scale) => (scale * ChatTextSize.base).toString().replaceFirst(RegExp(r'\.0$'), '');
+String chatTextSizeLabel(double scale) => (scale * ChatTextSize.base).toString().replaceFirst(RegExp(r'\.0$'), '');
 
 double? _parseScale(String text) {
   final input = text.trim();
@@ -36,19 +36,21 @@ class ChatTextSizeTile extends ConsumerWidget {
       spot: Spots.chatTextSize,
       value: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.3),
-        child: Text(_sizeText(scale), maxLines: 1, overflow: TextOverflow.ellipsis),
+        child: Text(chatTextSizeLabel(scale), maxLines: 1, overflow: TextOverflow.ellipsis),
       ),
-      onTap: () async {
-        // The keyboard can evict this row from the lazy list.
-        final settings = ref.read(settingsProvider.notifier);
-        final android = ref.read(operatingSystemProvider) == 'android';
-        final next = await showFieldSheet<double>(
-          context,
-          (_) => android ? _NativeChatTextSizeSheet(scale) : _ChatTextSizeSheet(scale),
-        );
-        if (next != null) await settings.setChatTextScale(next);
-      },
+      onTap: () => edit(context, ref, scale),
     );
+  }
+
+  static Future<void> edit(BuildContext context, WidgetRef ref, double scale) async {
+    // The keyboard can evict this row from the lazy list.
+    final settings = ref.read(settingsProvider.notifier);
+    final android = ref.read(operatingSystemProvider) == 'android';
+    final next = await showFieldSheet<double>(
+      context,
+      (_) => android ? _NativeChatTextSizeSheet(scale) : _ChatTextSizeSheet(scale),
+    );
+    if (next != null) await settings.setChatTextScale(next);
   }
 }
 
@@ -65,7 +67,7 @@ class _ChatTextSizeSheetState extends State<_ChatTextSizeSheet> {
   late final _controller = TextEditingController.fromValue(_selectedSize(widget.scale));
 
   TextEditingValue _selectedSize(double scale) {
-    final text = _sizeText(scale);
+    final text = chatTextSizeLabel(scale);
     return TextEditingValue(
       text: text,
       selection: TextSelection(baseOffset: 0, extentOffset: text.length),
@@ -153,7 +155,7 @@ class _NativeChatTextSizeSheet extends StatefulWidget {
 }
 
 class _NativeChatTextSizeSheetState extends State<_NativeChatTextSizeSheet> {
-  late String _draft = _sizeText(widget.scale);
+  late String _draft = chatTextSizeLabel(widget.scale);
   int _viewEpoch = 1;
   bool _current = true;
   bool _settled = false;

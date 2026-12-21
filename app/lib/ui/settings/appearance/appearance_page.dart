@@ -43,8 +43,7 @@ class AppearanceEntryTile extends ConsumerWidget {
   /// The hub group's hue.
   final int tint;
 
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  static (Color, String) summary(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final accent = ref.watch(accentProvider);
     final seed = accent.seedFor(Theme.of(context).brightness);
@@ -53,6 +52,12 @@ class AppearanceEntryTile extends ConsumerWidget {
       ThemeMode.dark => l10n.commonDark,
       ThemeMode.system => l10n.commonFollowSystem,
     };
+    return (seed, '${accent.label} · $mode');
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final (seed, label) = summary(context, ref);
     return SettingsTile(
       icon: AppIcons.theme,
       tint: tint,
@@ -62,7 +67,7 @@ class AppearanceEntryTile extends ConsumerWidget {
         children: [
           AccentDot(color: seed, size: 10),
           const SizedBox(width: 6),
-          Text('${accent.label} · $mode'),
+          Text(label),
         ],
       ),
       onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const AppearancePage())),

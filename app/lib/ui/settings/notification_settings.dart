@@ -18,7 +18,7 @@ import 'settings_widgets.dart';
 
 /// Re-reads what the system allows whenever the app comes back (the person may
 /// have just changed it in system settings).
-mixin _RefreshOnResume<T extends ConsumerStatefulWidget> on ConsumerState<T> {
+mixin RefreshNotificationsOnResume<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   AppLifecycleListener? _lifecycle;
 
   @override
@@ -42,6 +42,18 @@ mixin _RefreshOnResume<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   }
 }
 
+(String, Color?) notificationSummary(BuildContext context, WidgetRef ref) {
+  final l = context.l10n;
+  final colors = DshColors.of(context);
+  final prefs = ref.watch(notifyPrefsProvider);
+  final system = ref.watch(notifySystemStatusProvider).value ?? const NotifySystemStatus();
+  if (!prefs.enabled) return (l.pluginsTurnedOff, colors.textTertiary);
+  if (!system.allOpen) {
+    return (system.enabled ? l.pluginsNotificationsPartlyBlocked : l.pluginsNotificationsBlocked, colors.warning);
+  }
+  return (l.pluginsTurnedOn, null);
+}
+
 /// 设置 → 对话 → 通知: the current state at a glance; opens [NotificationSettingsPage].
 class NotificationSettingsTile extends ConsumerStatefulWidget {
   const NotificationSettingsTile({super.key, this.tint = 3});
@@ -54,29 +66,15 @@ class NotificationSettingsTile extends ConsumerStatefulWidget {
 }
 
 class _NotificationSettingsTileState extends ConsumerState<NotificationSettingsTile>
-    with _RefreshOnResume<NotificationSettingsTile> {
+    with RefreshNotificationsOnResume<NotificationSettingsTile> {
   @override
   Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final colors = DshColors.of(context);
-    final prefs = ref.watch(notifyPrefsProvider);
-    final system = ref.watch(notifySystemStatusProvider).value ?? const NotifySystemStatus();
-    final Widget value;
-    if (!prefs.enabled) {
-      value = Text(l10n.pluginsTurnedOff, style: TextStyle(color: colors.textTertiary));
-    } else if (!system.allOpen) {
-      value = Text(
-        system.enabled ? l10n.pluginsNotificationsPartlyBlocked : l10n.pluginsNotificationsBlocked,
-        style: TextStyle(color: colors.warning),
-      );
-    } else {
-      value = Text(l10n.pluginsTurnedOn);
-    }
+    final (label, color) = notificationSummary(context, ref);
     return SettingsTile(
       icon: AppIcons.notificationsOn,
       tint: widget.tint,
       spot: SettingsIndex.entry(SettingsPageId.notifications),
-      value: value,
+      value: Text(label, style: color == null ? null : TextStyle(color: color)),
       onTap: () =>
           Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const NotificationSettingsPage())),
     );
@@ -93,7 +91,7 @@ class NotificationSettingsPage extends ConsumerStatefulWidget {
 }
 
 class _NotificationSettingsPageState extends ConsumerState<NotificationSettingsPage>
-    with _RefreshOnResume<NotificationSettingsPage> {
+    with RefreshNotificationsOnResume<NotificationSettingsPage> {
   bool get _ohos => ref.read(operatingSystemProvider) == 'ohos';
   bool get _ios => wordsForIos || ref.read(operatingSystemProvider) == 'ios';
 
@@ -281,11 +279,12 @@ class _NotificationSettingsPageState extends ConsumerState<NotificationSettingsP
       'android16' => l10n.liveDiagBackendAndroid16,
       'xiaomi_focus' => l10n.liveDiagBackendFocus,
       'activitykit' => l10n.liveDiagBackendIos,
-      _ => live.focusNeedsEnable
-          ? l10n.liveDiagBackendFocus
-          : live.canPromote
-          ? l10n.liveDiagBackendAndroid16
-          : l10n.liveDiagBackendNone,
+      _ =>
+        live.focusNeedsEnable
+            ? l10n.liveDiagBackendFocus
+            : live.canPromote
+            ? l10n.liveDiagBackendAndroid16
+            : l10n.liveDiagBackendNone,
     };
     final state = live.channelBlocked
         ? l10n.liveDiagChannelMuted

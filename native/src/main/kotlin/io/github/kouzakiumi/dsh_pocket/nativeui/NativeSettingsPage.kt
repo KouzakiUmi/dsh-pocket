@@ -45,6 +45,7 @@ internal data class NativeSettingsPageModel(
     val muted: Int,
     val accent: Int,
     val divider: Int,
+    val hub: Boolean = false,
     val groups: List<NativeSettingsGroupModel>,
 ) {
     companion object {
@@ -82,6 +83,12 @@ internal data class NativeSettingsPageModel(
             val muted = parseColor(map, "muted") ?: return null
             val accent = parseColor(map, "accent") ?: return null
             val divider = parseColor(map, "divider") ?: return null
+            val rawHub = map["hub"]
+            val hub = when (rawHub) {
+                null -> false
+                is Boolean -> rawHub
+                else -> return null
+            }
             val rawGroups = map["groups"] as? List<*> ?: return null
             val groups = ArrayList<NativeSettingsGroupModel>(rawGroups.size)
             val seenGroupIds = HashSet<String>(rawGroups.size)
@@ -131,6 +138,7 @@ internal data class NativeSettingsPageModel(
                 muted = muted,
                 accent = accent,
                 divider = divider,
+                hub = hub,
                 groups = groups,
             )
         }
@@ -328,6 +336,10 @@ class NativeSettingsPage(
     }
 
     fun render(data: Map<*, *>, panels: Map<String, View>) {
+        render(data, panels, null)
+    }
+
+    fun render(data: Map<*, *>, panels: Map<String, View>, iconTypeface: Typeface?) {
         if (disposed) return
         val next = NativeSettingsPageModel.parse(data)
             ?: throw IllegalArgumentException("Invalid settings page model")
@@ -358,7 +370,7 @@ class NativeSettingsPage(
         subtitleView.setTextColor(next.muted)
         subtitleView.visibility = if (next.subtitle.isNullOrBlank()) GONE else VISIBLE
 
-        syncGroups(next, data, panels)
+        syncGroups(next, data, panels, iconTypeface)
 
         val target = next.target
         if (target == null) {
@@ -375,6 +387,7 @@ class NativeSettingsPage(
         page: NativeSettingsPageModel,
         themeData: Map<*, *>,
         panels: Map<String, View>,
+        iconTypeface: Typeface?,
     ) {
         val nextIds = page.groups.map { it.id }
         val nextIdSet = nextIds.toSet()
@@ -397,7 +410,14 @@ class NativeSettingsPage(
             entry.headerView.setTextColor(page.muted)
             entry.headerView.visibility = if (group.title.isNotEmpty()) View.VISIBLE else View.GONE
 
-            entry.cardView.background = cardDrawable(page.card)
+            val isSearchGroup = page.hub && !group.isPanel && group.rows.size == 1 && group.rows[0]["style"] == "search"
+            if (isSearchGroup) {
+                entry.cardView.clipToOutline = false
+                entry.cardView.setBackgroundColor(Color.TRANSPARENT)
+            } else {
+                entry.cardView.clipToOutline = true
+                entry.cardView.background = cardDrawable(page.card)
+            }
 
             val footerText = group.footer.orEmpty()
             entry.footerView.text = footerText
@@ -407,7 +427,7 @@ class NativeSettingsPage(
             if (group.isPanel) {
                 bindPanelGroup(entry, panels[group.id])
             } else {
-                bindRowsGroup(entry, group.rows, themeData, page.divider)
+                bindRowsGroup(entry, group.rows, themeData, page.divider, iconTypeface)
             }
         }
 
@@ -491,11 +511,22 @@ class NativeSettingsPage(
         }
     }
 
+    private fun dividerStartMargin(row: Map<*, *>, iconTypeface: Typeface?): Int {
+        val hasIcon = iconTypeface != null && row["icon"] is Int
+        if (!hasIcon) return dp(16)
+        return when (row["style"]) {
+            "overview" -> dp(82)
+            "search" -> dp(16)
+            else -> dp(58)
+        }
+    }
+
     private fun bindRowsGroup(
         entry: GroupEntry,
         rows: List<Map<*, *>>,
         themeData: Map<*, *>,
         dividerColor: Int,
+        iconTypeface: Typeface?,
     ) {
         if (entry.isPanel) {
             entry.panelView?.let { entry.cardView.removeView(it) }
@@ -527,7 +558,7 @@ class NativeSettingsPage(
             }
             rowEntry.spot = spot
             val boundEpoch = activeEpoch
-            rowEntry.view.bind(rowMap, themeData) { id, value ->
+            rowEntry.view.bind(rowMap, themeData, iconTypeface) { id, value ->
                 if (!disposed && boundEpoch == activeEpoch) {
                     onRow(boundEpoch, id, value)
                 }
@@ -552,7 +583,7 @@ class NativeSettingsPage(
                     entry.cardView.addView(
                         divider,
                         LayoutParams(MATCH_PARENT, dividerHeight).apply {
-                            marginStart = dp(16)
+                            marginStart = dividerStartMargin(rows[index], iconTypeface)
                         },
                     )
                 }
@@ -560,8 +591,15 @@ class NativeSettingsPage(
                 entry.cardView.addView(rowView, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             }
         } else {
-            for (divider in entry.dividers) {
+            for (index in 1 until nextRowIds.size) {
+                val divider = entry.dividers[index - 1]
                 divider.setBackgroundColor(dividerColor)
+                val lp = divider.layoutParams as? LayoutParams ?: continue
+                val wantMargin = dividerStartMargin(rows[index], iconTypeface)
+                if (lp.marginStart != wantMargin) {
+                    lp.marginStart = wantMargin
+                    divider.layoutParams = lp
+                }
             }
         }
     }
@@ -614,7 +652,12 @@ class NativeSettingsPage(
         highlightedView = targetView
         savedForeground = targetView.foreground
         targetView.foreground = GradientDrawable().apply {
-            cornerRadius = dp(if (targetView is NativeSettingsRow) 12 else 22).toFloat()
+            val radiusDp = if (targetView is NativeSettingsRow) {
+                if (targetView.rowStyle == "search") 24 else 12
+            } else {
+                22
+            }
+            cornerRadius = dp(radiusDp).toFloat()
             setColor(withAlpha(current.accent, 0x24))
             setStroke(max(1, (resources.displayMetrics.density * 1.5f).roundToInt()), withAlpha(current.accent, 0x80))
         }
