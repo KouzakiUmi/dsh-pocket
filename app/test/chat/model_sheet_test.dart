@@ -454,6 +454,41 @@ void main() {
   });
 
   group('geometry', () {
+    testWidgets('five models show two pairs of pills and a full-width selected pill', (tester) async {
+      const names = ['SenseNova 6.9 Flash', 'Qwen 4 Max', 'MiniMax M4', 'GLM 5.4', 'Kimi K3.1 Pro'];
+      const selected = ModelSelection(provider: 'raccoon', model: 'm4', reasoningEffort: 'medium');
+      final catalog = ModelCatalog(
+        defaultSelection: selected,
+        routableProviders: const ['raccoon', 'deepseek-official'],
+        groups: [
+          ProviderGroup('raccoon', 'Raccoon', [
+            for (final (i, name) in names.indexed)
+              ModelInfo(provider: 'raccoon', id: 'm$i', name: name, efforts: const [_low, _medium, _max]),
+          ]),
+          ...testCatalog.groups,
+        ],
+        failures: const [],
+      );
+      await _openSheet(tester, _harness(catalog, model: selected), brightness: Brightness.dark);
+      for (final name in names) {
+        expect(tester.widget<GlassSurface>(_card(name)).stadium, isTrue);
+        expect(tester.widget<Text>(find.text(name).first).textAlign, TextAlign.center);
+      }
+      final rects = names.map((name) => tester.getRect(_card(name))).toList();
+      expect(rects[1].left - rects[0].right, 12);
+      expect(rects[2].top - rects[0].bottom, 12);
+      expect(rects[3].right, rects[1].right);
+      expect(rects[4].left, rects[0].left);
+      expect(rects[4].right, rects[1].right);
+      expect(rects[4].top - rects[2].bottom, 12);
+      final search = tester.getRect(find.descendant(of: _modelSearch, matching: find.byType(Icon)).first);
+      expect(search.center.dy, tester.getCenter(find.text('Raccoon')).dy);
+      expect(
+        tester.widget<Text>(find.text(names.last).first).style?.color,
+        Theme.of(tester.element(_card(names.last))).colorScheme.primary,
+      );
+    });
+
     for (final scale in [1.0, 1.3]) {
       testWidgets('20 in from both sides, equal cards (text ×$scale)', (tester) async {
         tester.platformDispatcher.textScaleFactorTestValue = scale;

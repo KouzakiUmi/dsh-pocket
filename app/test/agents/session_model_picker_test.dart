@@ -323,7 +323,17 @@ void main() {
     final firstReuse = renders.last;
     expect(
       firstReuse.keys,
-      unorderedEquals(['revision', 'baseRevision', 'reuseVisible', 'current', 'enabled', 'textScale', 'colors']),
+      unorderedEquals([
+        'revision',
+        'baseRevision',
+        'reuseVisible',
+        'current',
+        'enabled',
+        'textScale',
+        'compact',
+        'columns',
+        'colors',
+      ]),
     );
     expect(firstReuse['baseRevision'], filteredRevision);
     expect(firstReuse['reuseVisible'], isTrue);
@@ -338,7 +348,17 @@ void main() {
     final secondReuse = renders.last;
     expect(
       secondReuse.keys,
-      unorderedEquals(['revision', 'baseRevision', 'reuseVisible', 'current', 'enabled', 'textScale', 'colors']),
+      unorderedEquals([
+        'revision',
+        'baseRevision',
+        'reuseVisible',
+        'current',
+        'enabled',
+        'textScale',
+        'compact',
+        'columns',
+        'colors',
+      ]),
     );
     expect(secondReuse['baseRevision'], firstReuse['revision']);
     expect(secondReuse['reuseVisible'], isTrue);
@@ -392,6 +412,40 @@ void main() {
     );
     await pumpFrames(tester);
     expect(renders, hasLength(1));
+  });
+
+  testWidgets('narrowing the sheet reflows pills without recreating the catalog', (tester) async {
+    final renders = <Map>[];
+    mockSessionModelPicker(tester, renders);
+    Future<void> resize(double width) async {
+      await tester.pumpWidget(
+        testApp(
+          Scaffold(
+            body: SizedBox(
+              width: width,
+              child: SessionModelPicker(models: choices, current: 'b', onPick: (_) {}),
+            ),
+          ),
+          brightness: Brightness.dark,
+        ),
+      );
+      await pumpFrames(tester);
+    }
+
+    await resize(320);
+    expect(renders.single['columns'], 2);
+    expect(tester.getSize(find.byType(AndroidView)).height, 52);
+    final surface = (renders.single['colors'] as Map)['surface'] as int;
+    expect(surface >>> 24, inInclusiveRange(1, 40));
+    await resize(200);
+    expect(renders.last['columns'], 1);
+    expect(renders.last['current'], 'b');
+    expect(renders.last['baseRevision'], renders.first['revision']);
+    expect(renders.last.containsKey('models'), isFalse);
+    expect(tester.getSize(find.byType(AndroidView)).height, 116);
+    await resize(320);
+    expect(renders.last['columns'], 2);
+    expect(tester.getSize(find.byType(AndroidView)).height, 52);
   });
 
   testWidgets('native picker stays native at large text scales and sends textScale', (tester) async {

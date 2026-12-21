@@ -494,8 +494,8 @@ Future<void> showModelSheet(
 ///   ╰────────────────────────────╯
 ///
 ///   ╭─────────────────╮  ╭─────────────────╮
-///   │ V4 Pro       (✓)│  │ V41 Flash    ( )│
-///   │ 更强的推理与编码  │  │ 更快、更省        │
+///   │     V4 Pro      │  │    V41 Flash    │
+///   │ 更强的推理与编码  │  │    更快、更省      │
 ///   ╰─────────────────╯  ╰─────────────────╯
 ///
 ///   思考深度
@@ -913,7 +913,10 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
   }
 }
 
-/// 渠道选择胶囊按钮:右对齐的一颗胶囊,显示当前渠道名 + 箭头。
+double _pickerControlHeight(BuildContext context) =>
+    math.max(40, MediaQuery.textScalerOf(context).scale(14) * 1.4 + 14);
+
+/// 渠道选择胶囊按钮，显示当前渠道名和箭头。
 class _ChannelPillButton extends StatelessWidget {
   const _ChannelPillButton({required this.label, required this.expanded, required this.onTap});
 
@@ -937,13 +940,13 @@ class _ChannelPillButton extends StatelessWidget {
       child: Pressable(
         onTap: onTap,
         child: SizedBox(
-          height: 36,
+          height: _pickerControlHeight(context),
           child: AnimatedContainer(
             duration: quick,
             curve: AppMotion.std,
-            padding: const EdgeInsets.only(left: 10, right: 8),
+            padding: const EdgeInsetsDirectional.only(start: 12, end: 10),
             decoration: ShapeDecoration(
-              color: dark ? Colors.white.withValues(alpha: 0.08) : colors.onSurface.withValues(alpha: 0.06),
+              color: dark ? Colors.white.withValues(alpha: 0.07) : colors.onSurface.withValues(alpha: 0.06),
               shape: const StadiumBorder(),
             ),
             child: Row(
@@ -952,7 +955,7 @@ class _ChannelPillButton extends StatelessWidget {
                 Icon(AppIcons.model, size: 14, color: colors.primary),
                 const SizedBox(width: 6),
                 ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: maxWidth - 14 - 6 - 8 - 12 - 8),
+                  constraints: const BoxConstraints(maxWidth: maxWidth - 60),
                   child: SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     physics: const AlwaysScrollableScrollPhysics(),
@@ -1123,6 +1126,11 @@ class _ChannelDropdownItem extends StatelessWidget {
 
 /// 搜索框:胶囊形状,左侧搜索图标,右侧清空按钮。
 class _SearchField extends StatelessWidget {
+  static const _border = OutlineInputBorder(
+    borderRadius: BorderRadius.all(Radius.circular(999)),
+    borderSide: BorderSide.none,
+  );
+
   const _SearchField({required this.controller, required this.query, required this.onChanged, required this.onClear});
 
   final TextEditingController controller;
@@ -1135,8 +1143,9 @@ class _SearchField extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
+    final height = _pickerControlHeight(context);
     return SizedBox(
-      height: 36,
+      height: height,
       child: TextField(
         controller: controller,
         onChanged: onChanged,
@@ -1144,20 +1153,21 @@ class _SearchField extends StatelessWidget {
         textAlignVertical: TextAlignVertical.center,
         decoration: InputDecoration(
           isCollapsed: true,
-          contentPadding: EdgeInsets.zero,
+          contentPadding: EdgeInsetsDirectional.only(end: query.isEmpty ? 12 : 0),
           filled: true,
           fillColor: dark ? Colors.white.withValues(alpha: 0.07) : colors.onSurface.withValues(alpha: 0.06),
-          border: const OutlineInputBorder(
-            // 输入框词档是 md(14):渠道胶囊(stadium)紧挨在右,圆角分得开。
-            borderRadius: BorderRadius.all(Radius.circular(AppShape.md)),
-            borderSide: BorderSide.none,
-          ),
+          border: _border,
+          enabledBorder: _border,
+          focusedBorder: _border.copyWith(borderSide: BorderSide(color: colors.primary, width: 1.5)),
+          prefixIconConstraints: BoxConstraints.tightFor(width: 40, height: height),
+          suffixIconConstraints: const BoxConstraints(minWidth: 36),
           prefixIcon: Icon(AppIcons.search, size: 16, color: colors.onSurfaceVariant),
           suffixIcon: query.isEmpty
               ? null
-              : GestureDetector(
-                  onTap: onClear,
-                  child: Icon(AppIcons.close, size: 16, color: colors.onSurfaceVariant),
+              : IconButton(
+                  tooltip: context.l10n.commonClear,
+                  onPressed: onClear,
+                  icon: Icon(AppIcons.close, size: 16, color: colors.onSurfaceVariant),
                 ),
           hintText: appL10n.engineProviderSearchModels,
           hintStyle: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
@@ -1208,7 +1218,7 @@ class ModelCardGrid<T> extends StatelessWidget {
   final Key? selected;
   final ValueChanged<T>? onPick;
 
-  static const gap = 12.0;
+  static const gap = NativeModelList.gap;
 
   @override
   Widget build(BuildContext context) {
@@ -1304,7 +1314,6 @@ class _ModelCard extends StatelessWidget {
   final bool selected;
   final VoidCallback? onTap;
 
-  static const radius = BorderRadius.all(Radius.circular(AppShape.lg));
   static const horizontalPadding = 14.0;
   static const padding = EdgeInsets.symmetric(horizontal: horizontalPadding, vertical: 12);
   static const border = 1.5;
@@ -1332,8 +1341,9 @@ class _ModelCard extends StatelessWidget {
         onTap: onTap,
         child: GlassSurface(
           tier: GlassTier.card,
-          borderRadius: radius,
+          stadium: true,
           child: AnimatedContainer(
+            constraints: const BoxConstraints(minHeight: NativeModelList.compactHeight),
             duration: duration,
             curve: AppMotion.std,
             padding: _ModelCard.padding,
@@ -1341,8 +1351,7 @@ class _ModelCard extends StatelessWidget {
               color: selected
                   ? colors.primary.withValues(alpha: dark ? 0.18 : 0.1)
                   : colors.primary.withValues(alpha: 0),
-              shape: RoundedSuperellipseBorder(
-                borderRadius: radius,
+              shape: StadiumBorder(
                 side: BorderSide(
                   color: selected
                       ? colors.primary.withValues(alpha: dark ? 0.7 : 0.55)
@@ -1352,7 +1361,7 @@ class _ModelCard extends StatelessWidget {
               ),
             ),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.center,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 // 14 / two lines: the row leaves the name ~109 dp on a
@@ -1360,14 +1369,19 @@ class _ModelCard extends StatelessWidget {
                 // cut after the first words.
                 Text(
                   name,
+                  textAlign: TextAlign.center,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: nameStyle(theme, selected: selected),
+                  style: nameStyle(
+                    theme,
+                    selected: selected,
+                  )?.copyWith(color: selected ? colors.primary : colors.onSurface),
                 ),
                 if (description != null && description.isNotEmpty) ...[
                   const SizedBox(height: 3),
                   Text(
                     description,
+                    textAlign: TextAlign.center,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),

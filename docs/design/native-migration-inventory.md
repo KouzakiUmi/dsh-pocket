@@ -74,7 +74,7 @@
 
 ### 原生页面入口
 
-- DSH、外部 Agent 和蜂群的[模型列表](../../app/lib/ui/chat/native_model_list.dart)在 Android 统一使用原生视图。短列表和大字号也走同一入口。同一渠道的重复 ID 取首项，过滤和点击使用同一份目录。重试保留搜索条件。
+- DSH、外部 Agent 和蜂群的[模型选择器](../../app/lib/ui/chat/native_model_list.dart)在 Android 统一使用原生药丸按钮。默认两列，奇数末项占满整行。Flutter 按可用宽度和字号传递列数与紧凑模式，Android 按行复用视图，每个按钮独立响应点击和屏幕阅读器。同一渠道的重复 ID 取首项，过滤和点击使用同一份目录。重试保留搜索条件。
 - [蜂群底图](../../app/lib/ui/hive/native_hive_canvas.dart)使用 Android 原生纹理，失败时可重试。后台释放纹理，恢复时按最新布局创建。成员点击、标记和动画仍由 Flutter 处理。
 - [长输出页](../../app/lib/ui/chat/output_page.dart)从聊天长文本和步骤详情进入，统一由 [NativeOutputPlugin](../../app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeOutputPlugin.kt) 打开原生对话框。每次打开或重试使用独立编号。打开失败或 4 秒内未收到确认时可重试或关闭。旧编号的关闭请求、关闭通知和行数字数汇总不能影响新对话框。非 Android 页面保留独立实现。
 - [日志视图](../../app/lib/ui/engine/log_view.dart)在引擎、安装、安全模式和后台任务入口均使用 [Android 原生日志列表](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeLogView.kt)。创建视图、读取初始滚动状态或更新日志超时（4 秒）时提供重试。重试使用当前日志、样式和筛选条件，后续更新只传差量。已销毁视图的消息不能改变新视图。

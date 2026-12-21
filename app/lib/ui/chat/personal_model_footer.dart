@@ -8,6 +8,7 @@ import '../../state/models_state.dart';
 import '../../state/personal_model_window.dart';
 import '../../state/read_list_identity.dart';
 import '../../state/sessions_state.dart';
+import '../common/app_sheet.dart' show groupTitleStyle;
 import '../common/sheet_title_bar.dart';
 
 // Scaffold a sheet only for the model route and root session it was actually opened for.
@@ -223,6 +224,7 @@ class _PersonalModelFooterState extends ConsumerState<PersonalModelFooter> {
     final row = id == null ? null : ref.watch(hostSessionsProvider.select((v) => v[id]));
     final t = id != null && row != null && !row.isSubagent ? (client: live.client, id: id) : null;
     final team = t == null ? null : ref.watch(_mode(t)).asData?.value;
+    final colors = Theme.of(context).colorScheme;
     final capacity = window?.tokens;
     final image = window?.image;
     final choices = window?.capacities ?? const <WindowChoice>[];
@@ -234,49 +236,61 @@ class _PersonalModelFooterState extends ConsumerState<PersonalModelFooter> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (capacity != null || image != null)
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    [
-                      if (capacity != null)
-                        writable && choices.any((c) => c.tokens == capacity)
-                            ? l.engineModelContextLength
-                            : l.pickerContextWindow(_windowNumber(capacity)),
-                      if (image != null) image ? l.pickerSupportsImage : l.pickerTextInput,
-                    ].join(' · '),
-                    style: Theme.of(context).textTheme.bodySmall,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      [
+                        if (capacity != null)
+                          writable && choices.any((c) => c.tokens == capacity)
+                              ? l.engineModelContextLength
+                              : l.pickerContextWindow(_windowNumber(capacity)),
+                        if (image != null) image ? l.pickerSupportsImage : l.pickerTextInput,
+                      ].join(' · '),
+                      style: groupTitleStyle(context),
+                    ),
                   ),
-                ),
-                if (writable)
-                  SizedBox.square(
-                    dimension: 14,
-                    child: _pending ? const CircularProgressIndicator(strokeWidth: 2) : null,
-                  ),
-              ],
+                  if (writable)
+                    SizedBox.square(
+                      dimension: 14,
+                      child: _pending ? const CircularProgressIndicator(strokeWidth: 2) : null,
+                    ),
+                ],
+              ),
             ),
           if (writable) ...[
             Wrap(
-              spacing: 6,
+              spacing: 8,
+              runSpacing: 4,
               children: [
                 for (final c in choices)
                   ChoiceChip(
                     label: Text(_windowNumber(c.tokens)),
+                    shape: const StadiumBorder(),
+                    side: BorderSide.none,
+                    backgroundColor: colors.onSurface.withValues(alpha: 0.07),
+                    selectedColor: colors.primary.withValues(alpha: 0.16),
+                    checkmarkColor: colors.primary,
                     selected: window.selected(c),
                     onSelected: _pending || _unconfirmed || widget.readOnly ? null : (_) => _choose(s, window, c.id),
                   ),
               ],
             ),
-            Text(switch (window.scope) {
-              'max-mode' => l.pickerMaxModeScope,
-              'paired-routes' => l.pickerPairedRoutes,
-              'account-model' => l.pickerAccountScope,
-              _ => l.pickerModelScope,
-            }, style: Theme.of(context).textTheme.bodySmall),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+              child: Text(switch (window.scope) {
+                'max-mode' => l.pickerMaxModeScope,
+                'paired-routes' => l.pickerPairedRoutes,
+                'account-model' => l.pickerAccountScope,
+                _ => l.pickerModelScope,
+              }, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
+            ),
           ],
           if (t != null && team != null)
             SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
+              contentPadding: const EdgeInsetsDirectional.only(start: 8),
               dense: true,
               title: Text(l.pickerTeamTitle),
               subtitle: Text(l.pickerTeamScope),

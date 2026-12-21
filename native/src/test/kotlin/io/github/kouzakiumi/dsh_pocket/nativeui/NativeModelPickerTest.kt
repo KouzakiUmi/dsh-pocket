@@ -184,6 +184,12 @@ class NativeModelPickerTest {
         assertEquals(340, ModelPickerLogic.preferredHeightDp(5))
         assertEquals(340, ModelPickerLogic.preferredHeightDp(12))
 
+        // Pill grid heights with 12dp gap between rows.
+        assertEquals(52, ModelPickerLogic.preferredHeightDp(1, compact = true, columns = 2))
+        assertEquals(180, ModelPickerLogic.preferredHeightDp(5, compact = true, columns = 2))
+        assertEquals(228, ModelPickerLogic.preferredHeightDp(5, compact = false, columns = 2))
+        assertEquals(340, ModelPickerLogic.preferredHeightDp(12, compact = true, columns = 2))
+
         assertEquals(0x1A60A5FA, ModelPickerLogic.withAlpha(0xFF60A5FA.toInt(), 0x1A))
         assertEquals(0x0060A5FA, ModelPickerLogic.withAlpha(0xFF60A5FA.toInt(), -5))
         assertEquals(0xFF60A5FA.toInt(), ModelPickerLogic.withAlpha(0x0060A5FA, 300))
@@ -206,7 +212,7 @@ class NativeModelPickerTest {
         assertEquals(68, ModelPickerLogic.rowHeightDp(1.3f))
         assertEquals(125, ModelPickerLogic.rowHeightDp(1.5f))
         assertEquals(160, ModelPickerLogic.rowHeightDp(2.0f))
-        assertEquals(320, ModelPickerLogic.preferredHeightDp(2, 2.0f))
+        assertEquals(332, ModelPickerLogic.preferredHeightDp(2, 2.0f))
         assertEquals(400, ModelPickerLogic.preferredHeightDp(3, 2.0f))
 
         val normal = ModelPickerLogic.parse(payload(revision = 1) + ("textScale" to 1.0))
@@ -270,5 +276,71 @@ class NativeModelPickerTest {
             ModelPickerLogic.parse((reuse - "revision") + ("revision" to 2), filtered)
         }
         assertThrows(IllegalArgumentException::class.java) { ModelPickerLogic.parse(reuse) }
+    }
+
+    @Test fun compactFlagDefaultsFalseValidatesBooleanAndFallsBackForSubtitlesOrLargeText() {
+        val plain = listOf(
+            mapOf("id" to "m1", "label" to "Model One"),
+            mapOf("id" to "m2", "label" to "Model Two"),
+        )
+        val omitted = ModelPickerLogic.parse(payload(revision = 1, models = plain))
+        assertFalse(omitted.compact)
+
+        val compact = ModelPickerLogic.parse(payload(revision = 2, models = plain) + ("compact" to true))
+        assertTrue(compact.compact)
+        assertTrue(ModelPickerLogic.shouldApply(hasRendered = true, current = omitted, next = compact))
+        assertThrows(IllegalArgumentException::class.java) {
+            ModelPickerLogic.parse(payload(revision = 3, models = plain) + ("compact" to "yes"))
+        }
+
+        // Pure title compact rows measure 52dp at normal text scales (including 1.375f).
+        assertTrue(ModelPickerLogic.isCompactLayout(true, 1.0f, compact.models, emptySet()))
+        assertTrue(ModelPickerLogic.isCompactLayout(true, 1.375f, compact.models, emptySet()))
+        assertFalse(ModelPickerLogic.isCompactLayout(false, 1.0f, compact.models, emptySet()))
+        assertFalse(ModelPickerLogic.isCompactLayout(true, 1.5f, compact.models, emptySet()))
+
+        assertEquals(52, ModelPickerLogic.rowHeightDp(1.0f, compact = true))
+        assertEquals(52, ModelPickerLogic.rowHeightDp(1.375f, compact = true))
+        assertEquals(125, ModelPickerLogic.rowHeightDp(1.5f, compact = true))
+        assertEquals(308, ModelPickerLogic.preferredHeightDp(5, 1.0f, compact = true, columns = 1))
+        assertEquals(180, ModelPickerLogic.preferredHeightDp(5, 1.0f, compact = true, columns = 2))
+        assertEquals(52, ModelPickerLogic.preferredHeightDp(1, 1.0f, compact = true, columns = 2))
+        assertEquals(340, ModelPickerLogic.preferredHeightDp(8, 1.0f, compact = true, columns = 1))
+        assertEquals(340, ModelPickerLogic.preferredHeightDp(12, 1.0f, compact = true, columns = 2))
+
+        // Any visible description or duplicate label disables compact layout for the whole list.
+        val withDesc = ModelPickerLogic.parse(payload(revision = 3) + ("compact" to true))
+        assertFalse(ModelPickerLogic.isCompactLayout(true, 1.0f, withDesc.models, emptySet()))
+
+        val dupes = ModelPickerLogic.parse(
+            payload(
+                revision = 4,
+                models = listOf(
+                    mapOf("id" to "a", "label" to "Same"),
+                    mapOf("id" to "b", "label" to "Same"),
+                    mapOf("id" to "c", "label" to "Unique"),
+                ),
+            ) + ("compact" to true),
+        )
+        val dupeSet = ModelPickerLogic.duplicateLabels(dupes.catalog)
+        assertFalse(ModelPickerLogic.isCompactLayout(true, 1.0f, dupes.models, dupeSet))
+        // When filtering hides the ambiguous entries, the visible slice can stay compact.
+        assertTrue(ModelPickerLogic.isCompactLayout(true, 1.0f, listOf(dupes.catalog[2]), dupeSet))
+
+        // Columns parsing: default 2 at normal scale, 1 when large text, rejects values outside 1..2.
+        assertEquals(2, omitted.columns)
+        assertEquals(1, ModelPickerLogic.parse(payload(revision = 5, models = plain) + ("columns" to 1)).columns)
+        assertEquals(2, ModelPickerLogic.parse(payload(revision = 6, models = plain) + ("columns" to 2L)).columns)
+        assertEquals(1, ModelPickerLogic.effectiveColumns(2, 1.5f))
+        assertEquals(2, ModelPickerLogic.effectiveColumns(2, 1.375f))
+        assertThrows(IllegalArgumentException::class.java) {
+            ModelPickerLogic.parse(payload(revision = 7, models = plain) + ("columns" to 3))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ModelPickerLogic.parse(payload(revision = 8, models = plain) + ("columns" to 0))
+        }
+        assertEquals(3, ModelPickerLogic.rowCount(5, 2))
+        assertEquals(5, ModelPickerLogic.rowCount(5, 1))
+        assertEquals(0, ModelPickerLogic.rowCount(0, 2))
     }
 }

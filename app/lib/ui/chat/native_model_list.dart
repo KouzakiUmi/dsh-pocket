@@ -11,13 +11,15 @@ import 'package:flutter/services.dart';
 import '../../l10n/l10n.dart';
 import '../theme/app_icons.dart';
 
-/// Display-only Android list shared by the DSH, Hive and Agent sheets.
+/// Native model pills shared by the DSH, Hive and Agent sheets.
 /// [visible] indexes [models] in catalog order. Each caller owns search and
 /// selection policy; failures stay on this native view with an explicit retry.
-class NativeModelList extends StatefulWidget {
+class NativeModelList extends StatelessWidget {
   @visibleForTesting
   static bool? debugUseNative;
 
+  static const double gap = 12;
+  static const double compactHeight = 52;
   static const double rowHeightDpBase = 68.0;
   static const double maxHeightDp = 340.0;
   static const double largeMaxHeightDp = 400.0;
@@ -51,18 +53,54 @@ class NativeModelList extends StatefulWidget {
   final String? current;
   final ValueChanged<String>? onPick;
   final List<int> visible;
+
   @override
-  State<NativeModelList> createState() => _NativeModelListState();
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scale = effectiveTextScale(context);
+    return LayoutBuilder(
+      builder: (context, constraints) => _ModelViewport(
+        picker: this,
+        width: constraints.maxWidth,
+        scale: scale,
+        colors: theme.colorScheme,
+        direction: Directionality.of(context),
+      ),
+    );
+  }
 }
 
-class _NativeModelListState extends State<NativeModelList> {
+/// Layout changes update the existing platform view, including its revision.
+/// The picker can occupy only part of the screen on a tablet or in split view.
+class _ModelViewport extends StatefulWidget {
+  const _ModelViewport({
+    required this.picker,
+    required this.width,
+    required this.scale,
+    required this.colors,
+    required this.direction,
+  });
+
+  final NativeModelList picker;
+  final double width;
+  final double scale;
+  final ColorScheme colors;
+  final TextDirection direction;
+
+  @override
+  State<_ModelViewport> createState() => _ModelViewportState();
+}
+
+class _ModelViewportState extends State<_ModelViewport> {
+  NativeModelList get picker => widget.picker;
+  late Set<String> _duplicates;
+  late bool _compact;
+  late int _columns;
   static const _name = 'dsh/native/session_models';
   int _attempt = 0;
   MethodChannel? _channel;
   Timer? _timeout;
   int _revision = 0;
-  ColorScheme? _theme;
-  double? _textScale;
   // Edits invalidate taps immediately, even if the platform is still drawing
   // an older revision. Only the latest state is sent after it acknowledges.
   bool _rendering = false;
@@ -72,6 +110,8 @@ class _NativeModelListState extends State<NativeModelList> {
   @override
   void initState() {
     super.initState();
+    _indexLabels();
+    _layout();
     _timeout = Timer(const Duration(seconds: 4), _fail);
   }
 
@@ -100,32 +140,80 @@ class _NativeModelListState extends State<NativeModelList> {
     _timeout = Timer(const Duration(seconds: 4), _fail);
   }
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final colors = Theme.of(context).colorScheme;
-    final textScale = NativeModelList.effectiveTextScale(context);
-    if (_theme != colors || _textScale != textScale) {
-      _theme = colors;
-      _textScale = textScale;
-      _scheduleRender();
+  static String _label(AgentOption model) {
+    final title = model.label.trim();
+    return title.isEmpty ? model.id : title;
+  }
+
+  void _indexLabels() {
+    final seen = <String>{};
+    _duplicates = {};
+    for (final model in picker.models) {
+      final label = _label(model);
+      if (!seen.add(label)) _duplicates.add(label);
+    }
+  }
+
+  void _layout() {
+    final large = widget.scale > NativeModelList.largeTextScaleThreshold;
+    // Duplicate labels need the full ID even when search hides the other match.
+    _compact =
+        !large &&
+        !picker.visible.any((index) {
+          final model = picker.models[index];
+          return (model.description?.trim().isNotEmpty ?? false) || _duplicates.contains(_label(model));
+        });
+    _columns = !large && _fitsPair() ? 2 : 1;
+  }
+
+  bool _fitsPair() {
+    final room = (widget.width - NativeModelList.gap) / 2 - 24;
+    if (!room.isFinite) return true;
+    final fontSize = (_compact ? 14 : 15) * widget.scale;
+    if (room < fontSize * 6) return false;
+    final lines = _compact && widget.scale <= 1.15 ? 2 : 1;
+    final painter = TextPainter(textDirection: widget.direction, maxLines: lines);
+    final style = TextStyle(fontSize: fontSize, fontWeight: FontWeight.w600);
+    try {
+      // An unmatched last pill already has a full row.
+      final paired = picker.visible.length ~/ 2 * 2;
+      for (var i = 0; i < paired; i++) {
+        final label = _label(picker.models[picker.visible[i]]);
+        // Avoid shaping thousands of short catalog entries on the UI thread.
+        if (label.length <= (room / fontSize).floor() * lines && !label.contains('\n')) continue;
+        painter.text = TextSpan(text: label, style: style);
+        painter.layout(maxWidth: room);
+        if (painter.didExceedMaxLines) return false;
+      }
+      return true;
+    } finally {
+      painter.dispose();
     }
   }
 
   @override
-  void didUpdateWidget(NativeModelList old) {
+  void didUpdateWidget(_ModelViewport old) {
     super.didUpdateWidget(old);
-    if (widget.current != old.current ||
-        (widget.onPick == null) != (old.onPick == null) ||
-        !listEquals(old.visible, widget.visible) ||
-        !listEquals(old.models, widget.models)) {
+    final changed = !listEquals(old.picker.models, picker.models);
+    if (changed) _indexLabels();
+    final relayout =
+        changed ||
+        old.width != widget.width ||
+        old.scale != widget.scale ||
+        old.direction != widget.direction ||
+        !listEquals(old.picker.visible, picker.visible);
+    if (relayout) _layout();
+    if (relayout ||
+        old.colors != widget.colors ||
+        picker.current != old.picker.current ||
+        (picker.onPick == null) != (old.picker.onPick == null)) {
       _scheduleRender();
     }
   }
 
   bool _isVisible(String choice) {
-    final models = widget.models;
-    for (final i in widget.visible) {
+    final models = picker.models;
+    for (final i in picker.visible) {
       if (i >= 0 && i < models.length && models[i].id == choice) return true;
     }
     return false;
@@ -149,10 +237,10 @@ class _NativeModelListState extends State<NativeModelList> {
       final args = call.arguments;
       if (call.method != 'pick' || args is! Map || args['revision'] != _revision) return;
       if (ModalRoute.of(context)?.isCurrent == false) return;
-      final onPick = widget.onPick;
+      final onPick = picker.onPick;
       if (onPick == null) return;
       final choice = args['id'];
-      if (choice is String && choice.trim().isNotEmpty && choice != widget.current && _isVisible(choice)) {
+      if (choice is String && choice.trim().isNotEmpty && choice != picker.current && _isVisible(choice)) {
         onPick(choice);
       }
     });
@@ -168,11 +256,10 @@ class _NativeModelListState extends State<NativeModelList> {
 
   Future<void> _render(MethodChannel channel) async {
     _rendering = true;
-    final colors = _theme!;
-    final textScale = _textScale ?? NativeModelList.effectiveTextScale(context);
+    final colors = widget.colors;
     final revision = _revision;
-    final models = widget.models;
-    final visible = widget.visible;
+    final models = picker.models;
+    final visible = picker.visible;
     final base = _acknowledged;
     final reuse = base != null && listEquals(base.models, models);
     final allVisible = visible.length == models.length && _isIdentity(visible);
@@ -191,11 +278,15 @@ class _NativeModelListState extends State<NativeModelList> {
                 'reuseVisible': true
               else
                 'visible': Int32List.fromList(visible),
-            'current': widget.current,
-            'enabled': widget.onPick != null,
-            'textScale': textScale,
+            'current': picker.current,
+            'enabled': picker.onPick != null,
+            'textScale': widget.scale,
+            'compact': _compact,
+            'columns': _columns,
             'colors': {
-              'surface': colors.surface.toARGB32(),
+              'surface': colors.brightness == Brightness.dark
+                  ? Colors.white.withValues(alpha: 0.08).toARGB32()
+                  : colors.onSurface.withValues(alpha: 0.06).toARGB32(),
               'primary': colors.primary.toARGB32(),
               'text': colors.onSurface.toARGB32(),
               'muted': colors.onSurfaceVariant.toARGB32(),
@@ -250,20 +341,22 @@ class _NativeModelListState extends State<NativeModelList> {
         ),
       );
     }
-    final textScale = _textScale ?? NativeModelList.effectiveTextScale(context);
-    final rowHeight = NativeModelList.rowHeightDp(textScale);
+    final textScale = widget.scale;
+    final rowHeight = _compact ? NativeModelList.compactHeight : NativeModelList.rowHeightDp(textScale);
     final maxHeight = textScale > NativeModelList.largeTextScaleThreshold
         ? NativeModelList.largeMaxHeightDp
         : NativeModelList.maxHeightDp;
-    final height = math.min(maxHeight, rowHeight * widget.visible.length.clamp(1, 5));
-    final scrollable = rowHeight * widget.visible.length > maxHeight;
+    final rows = math.max(1, (picker.visible.length + _columns - 1) ~/ _columns);
+    final contentHeight = rowHeight * rows + NativeModelList.gap * (rows - 1);
+    final height = math.min(maxHeight, contentHeight);
+    final scrollable = contentHeight > maxHeight;
     final attempt = _attempt;
     return SizedBox(
       height: height,
       // A disabled Android list must not win the gesture arena while the
       // sheet is waiting for a model switch. Let Flutter scroll or dismiss it.
       child: IgnorePointer(
-        ignoring: widget.onPick == null,
+        ignoring: picker.onPick == null,
         child: AndroidView(
           key: ValueKey(_attempt),
           viewType: _name,
