@@ -13,14 +13,13 @@ import '../../desktop/platform.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/android_features.dart';
-import '../../state/app_mode_state.dart';
 import '../../state/engine_settings_state.dart';
 import '../../state/quick_panel_state.dart';
 import '../../state/settings_state.dart';
 import '../../state/slim_mode_state.dart';
 import '../../state/ui_mode_state.dart';
 import '../engine_settings/namespace_copy.dart';
-import '../modes/mode_switch.dart';
+import '../modes/startup_mode_tile.dart';
 import '../engine_settings/schema_form.dart';
 import '../shell/page_frame.dart';
 import '../shell/quick_panel.dart';
@@ -46,7 +45,6 @@ class InterfacePage extends ConsumerWidget {
     final settings = ref.watch(settingsProvider);
     final engine = ref.watch(engineSettingsProvider).value;
     final quickPanel = ref.watch(quickPanelProvider);
-    final startup = ref.watch(appModeProvider.select((s) => s.startup));
     final modes = ref.watch(slimModeProvider.select((s) => s.modes));
     final os = ref.watch(operatingSystemProvider);
     final desktop = isDesktop;
@@ -59,19 +57,7 @@ class InterfacePage extends ConsumerWidget {
         if (modes.length > 1)
           SettingsSection(
             title: l10n.modeSheetTitle,
-            children: [
-              SettingsSegmentTile<AppMode>(
-                key: const ValueKey('interface-startup-mode'),
-                title: l10n.modeStartup,
-                segments: [for (final m in modes) PillSegment(m, appModeShortLabel(l10n, m))],
-                selected: modes.contains(startup) ? startup : AppMode.work,
-                // 工作 stands in for a mode put away: tapping it makes it the choice.
-                onReselect: modes.contains(startup)
-                    ? null
-                    : (m) => unawaited(ref.read(appModeProvider.notifier).setStartup(m)),
-                onChanged: (m) => unawaited(ref.read(appModeProvider.notifier).setStartup(m)),
-              ),
-            ],
+            children: [StartupModeTile(key: const ValueKey('interface-startup-mode'), modes: modes)],
           ),
         const UiModeSection(),
         SettingsSection(

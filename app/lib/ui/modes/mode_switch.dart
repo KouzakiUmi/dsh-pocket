@@ -24,6 +24,9 @@ import '../tavern/tavern_home_page.dart';
 import '../fx/waves/distortion_wave.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'startup_mode_tile.dart';
+
+export 'startup_mode_tile.dart' show appModeShortLabel;
 
 /// The page of a mode other than 工作.
 Widget appModePage(AppMode mode) => switch (mode) {
@@ -102,7 +105,6 @@ class ModeSheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    final startup = ref.watch(appModeProvider.select((s) => s.startup));
     // 精简模式 leaves out the modes put away; a launch into one of them opens 工作.
     final modes = ref.watch(slimModeProvider.select((s) => s.modes));
     String subtitle(AppMode mode) => switch (mode) {
@@ -165,20 +167,7 @@ class ModeSheet extends ConsumerWidget {
                   if (modes.length > 1)
                     SheetGroup(
                       margin: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12),
-                      children: [
-                        SettingsSegmentTile<AppMode>(
-                          key: const ValueKey('mode-startup'),
-                          title: l10n.modeStartup,
-                          tinted: false,
-                          segments: [for (final mode in modes) PillSegment(mode, appModeShortLabel(l10n, mode))],
-                          selected: modes.contains(startup) ? startup : AppMode.work,
-                          // 工作 stands in for a mode put away: tapping it makes it the choice.
-                          onReselect: modes.contains(startup)
-                              ? null
-                              : (m) => unawaited(ref.read(appModeProvider.notifier).setStartup(m)),
-                          onChanged: (mode) => unawaited(ref.read(appModeProvider.notifier).setStartup(mode)),
-                        ),
-                      ],
+                      children: [StartupModeTile(key: const ValueKey('mode-startup'), modes: modes)],
                     ),
                   const SizedBox(height: 4),
                 ],
@@ -190,13 +179,6 @@ class ModeSheet extends ConsumerWidget {
     );
   }
 }
-
-/// One word per mode, for the startup switch.
-String appModeShortLabel(L10n l10n, AppMode mode) => switch (mode) {
-  AppMode.work => l10n.modeWork,
-  AppMode.companion => l10n.modeCompanionShort,
-  AppMode.tavern => l10n.tavernTitle,
-};
 
 /// The drawer's key to 模式 (and from there to 网页界面).
 class ModeKey extends StatelessWidget {

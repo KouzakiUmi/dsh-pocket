@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dsh_app/state/app_mode_state.dart';
 import 'package:dsh_app/state/quick_panel_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -94,6 +95,13 @@ void main() {
     await prefs.reload();
     expect(prefs.getString('ui_font'), 'system');
     expect(prefs.getString('mono_font'), 'maple');
+  });
+
+  test('a slow write cannot restore an earlier startup mode', () async {
+    final controller = container.read(appModeProvider.notifier);
+    await changeTwice((first) => controller.setStartup(first ? AppMode.tavern : AppMode.work));
+    expect(container.read(appModeProvider).startup, AppMode.work);
+    expect((await SharedPreferences.getInstance()).getString(AppModeController.key), 'work');
   });
 
   test('a slow swipe write cannot turn off a re-enabled quick panel', () async {

@@ -290,7 +290,10 @@ void main() {
           if (call.method != 'create') return null;
           final args = call.arguments as Map;
           final type = args['viewType'] as String;
-          expect(type, isIn(['dsh/native/slim_mode', 'dsh/native/table_tint', 'dsh/native/ui_mode']));
+          expect(
+            type,
+            isIn(['dsh/native/slim_mode', 'dsh/native/table_tint', 'dsh/native/ui_mode', 'dsh/native/startup_mode']),
+          );
           final channel = MethodChannel('$type/${args['id']}');
           final fail = type == target && ++attempts == 1;
           messenger.setMockMethodCallHandler(channel, (call) async {

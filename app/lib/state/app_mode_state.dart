@@ -12,6 +12,8 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'preference_write_queue.dart';
+
 enum AppMode { work, companion, tavern }
 
 class AppModeState {
@@ -24,6 +26,7 @@ class AppModeState {
 
 class AppModeController extends Notifier<AppModeState> {
   static const key = 'app_mode.startup';
+  final _writes = PreferenceWriteQueue();
 
   @override
   AppModeState build() {
@@ -44,11 +47,9 @@ class AppModeController extends Notifier<AppModeState> {
   }
 
   Future<void> setStartup(AppMode mode) async {
+    final write = _writes.save((prefs) => prefs.setString(key, mode.name));
     state = AppModeState(startup: mode, loaded: true);
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(key, mode.name);
-    } catch (_) {}
+    await write.catchError((Object _) {}); // Keep the selection for this run if storage fails.
   }
 }
 

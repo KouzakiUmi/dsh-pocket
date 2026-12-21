@@ -58,6 +58,15 @@ class SegmentedPill<T> extends StatefulWidget {
   static const inset = 3.0;
   static const _labelPadding = 14.0;
 
+  /// Shared by Flutter segments and the Android startup mode control.
+  static ({Color track, Color thumb}) fills(ThemeData theme) {
+    final dark = theme.brightness == Brightness.dark;
+    return (
+      track: dark ? Colors.white.withValues(alpha: 0.07) : theme.colorScheme.onSurface.withValues(alpha: 0.06),
+      thumb: dark ? Colors.white.withValues(alpha: 0.2) : Colors.white,
+    );
+  }
+
   static TextStyle labelStyle(BuildContext context) =>
       Theme.of(context).textTheme.labelLarge!.copyWith(fontSize: 13.5, height: 1.2, letterSpacing: 0.1);
 
@@ -115,9 +124,7 @@ class _SegmentedPillState<T> extends State<SegmentedPill<T>> {
     final dark = theme.brightness == Brightness.dark;
     final enabled = widget.onChanged != null;
     final n = widget.segments.length;
-    final track = dark ? Colors.white.withValues(alpha: 0.07) : colors.onSurface.withValues(alpha: 0.06);
-    // Dark: a lifted grey like iOS's control, clearly apart from the track.
-    final thumb = dark ? Colors.white.withValues(alpha: 0.2) : Colors.white;
+    final (:track, :thumb) = SegmentedPill.fills(theme);
     final style = SegmentedPill.labelStyle(context);
     // Grows with large system text instead of squeezing the labels.
     final height = math.max(

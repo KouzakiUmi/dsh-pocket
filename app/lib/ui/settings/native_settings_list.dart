@@ -15,8 +15,10 @@ class NativeSettingsList extends StatefulWidget {
     required this.rows,
     required this.onAction,
     this.options = const {},
+    this.segmented = false,
   });
 
+  final bool segmented;
   final String name;
   final String method;
   final List<Map<String, Object?>> rows;
@@ -37,6 +39,17 @@ class _NativeSettingsListState extends State<NativeSettingsList> {
   void _newAttempt() {
     _viewEpoch++;
     _revision = 0;
+  }
+
+  @override
+  void didUpdateWidget(NativeSettingsList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Slim mode can replace the visible startup options without changing routes.
+    final rows = widget.rows;
+    if (oldWidget.rows.length != rows.length ||
+        rows.indexed.any((entry) => oldWidget.rows[entry.$1]['id'] != entry.$2['id'])) {
+      _newAttempt();
+    }
   }
 
   @override
@@ -69,10 +82,14 @@ class _NativeSettingsListState extends State<NativeSettingsList> {
     return NativePanelHost(
       viewType: 'dsh/native/${widget.name}',
       autoResize: true,
-      initialHeight: widget.rows.fold<double>(
-        0,
-        (height, row) => height + (row['detail'] == '' ? SettingsMetrics.rowHeight : SettingsMetrics.rowHeightTwoLine),
-      ),
+      horizontalDrag: widget.segmented,
+      initialHeight: widget.segmented
+          ? SettingsMetrics.rowHeight
+          : widget.rows.fold<double>(
+              0,
+              (height, row) =>
+                  height + (row['detail'] == '' ? SettingsMetrics.rowHeight : SettingsMetrics.rowHeightTwoLine),
+            ),
       errorKey: ValueKey('$prefix-error'),
       retryKey: ValueKey('$prefix-retry'),
       errorMessage: context.l10n.commonFailedTryAgain,

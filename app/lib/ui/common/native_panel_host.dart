@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show Factory, mapEquals;
-import 'package:flutter/gestures.dart' show EagerGestureRecognizer;
+import 'package:flutter/gestures.dart' show EagerGestureRecognizer, HorizontalDragGestureRecognizer;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -27,6 +27,7 @@ class NativePanelHost extends StatefulWidget {
     this.initialHeight,
     this.autoResize = false,
     this.eagerGestures = false,
+    this.horizontalDrag = false,
     this.timeout = const Duration(seconds: 4),
     this.onRetry,
     this.onFailure,
@@ -43,6 +44,9 @@ class NativePanelHost extends StatefulWidget {
   final double? initialHeight;
   final bool autoResize;
   final bool eagerGestures;
+
+  /// Let a segmented control claim horizontal motion while the page scrolls vertically.
+  final bool horizontalDrag;
   final Duration timeout;
   final VoidCallback? onRetry;
   final VoidCallback? onFailure;
@@ -197,6 +201,8 @@ class _NativePanelHostState extends State<NativePanelHost> {
       onPlatformViewCreated: (id) => _created(attempt, id),
       gestureRecognizers: widget.eagerGestures
           ? const {Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new)}
+          : widget.horizontalDrag
+          ? const {Factory<HorizontalDragGestureRecognizer>(HorizontalDragGestureRecognizer.new)}
           : const {},
     );
     final height = _height;
