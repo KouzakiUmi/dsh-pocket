@@ -1,14 +1,18 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../state/locale_state.dart';
 import '../common/app_sheet.dart';
 import '../common/list_page_row.dart';
+import '../common/native_panel_host.dart';
 import '../common/sheet_title_bar.dart';
 import '../theme/app_icons.dart';
+import 'native_language.dart';
 import 'settings_widgets.dart';
 
 /// 设置 → 通用: 语言 (跟随系统 / 简体中文 / English / 日本語 / Русский / Español / 한국어).
@@ -18,37 +22,53 @@ class LanguageSettingsTile extends ConsumerWidget {
 
   final int tint;
 
-  static String labelFor(L10n l10n, AppLanguage language) => switch (language) {
-    AppLanguage.system => l10n.localeSystem,
-    AppLanguage.zh => l10n.localeZh,
-    AppLanguage.en => l10n.localeEn,
-    AppLanguage.ja => l10n.localeJa,
-    AppLanguage.ru => l10n.localeRu,
-    AppLanguage.es => l10n.localeEs,
-    AppLanguage.ko => l10n.localeKo,
-  };
+  static String labelFor(L10n l10n, AppLanguage language) => labelForAppLanguage(l10n, language);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final language = ref.watch(appLanguageProvider);
+    final isAndroid = ref.watch(operatingSystemProvider) == 'android';
     return SettingsTile(
       key: const ValueKey('settings-language'),
       icon: AppIcons.translate,
       tint: tint,
       spot: Spots.language,
       value: Text(labelFor(l10n, language)),
-      onTap: () => unawaited(_pick(context, ref, language)),
+      onTap: () => unawaited(_pick(context, ref, language, isAndroid: isAndroid)),
     );
   }
 
-  Future<void> _pick(BuildContext context, WidgetRef ref, AppLanguage selected) async {
+  Future<void> _pick(
+    BuildContext context,
+    WidgetRef ref,
+    AppLanguage selected, {
+    required bool isAndroid,
+  }) async {
     final l10n = context.l10n;
+    ModalRoute<Object?>? sheetRoute;
     final picked = await showAppSheet<AppLanguage>(
       context,
       isScrollControlled: true,
+      onRouteChanged: (route, _) => sheetRoute ??= route,
       builder: (sheet) {
         final max = MediaQuery.sizeOf(sheet).height * 0.62;
+        if (isAndroid) {
+          return SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SheetTitleBar(l10n.localeTitle),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: max),
+                  child: _NativeLanguageSheetBody(initialSelected: selected, sheetRoute: sheetRoute),
+                ),
+              ],
+            ),
+          );
+        }
         final primary = Theme.of(sheet).colorScheme.primary;
         return SafeArea(
           top: false,
@@ -84,8 +104,59 @@ class LanguageSettingsTile extends ConsumerWidget {
         );
       },
     );
-    if (picked != null && picked != selected) {
+    if (picked != null && picked != selected && context.mounted) {
       await ref.read(appLanguageProvider.notifier).set(picked);
     }
+  }
+}
+
+class _NativeLanguageSheetBody extends ConsumerStatefulWidget {
+  const _NativeLanguageSheetBody({required this.initialSelected, required this.sheetRoute});
+
+  final AppLanguage initialSelected;
+  final ModalRoute<Object?>? sheetRoute;
+
+  @override
+  ConsumerState<_NativeLanguageSheetBody> createState() => _NativeLanguageSheetBodyState();
+}
+
+class _NativeLanguageSheetBodyState extends ConsumerState<_NativeLanguageSheetBody> {
+  int _viewEpoch = 1;
+  bool _settled = false;
+
+  void _handleRetry() {
+    if (!mounted) return;
+    setState(() => _viewEpoch++);
+  }
+
+  Future<void> _handleAction(MethodCall call) async {
+    final pick = parseNativeLanguageSelect(call);
+    if (pick == null) {
+      throw ArgumentError('Unexpected language picker command ${call.method}: ${call.arguments}');
+    }
+    if (_settled || pick.viewEpoch != _viewEpoch) return;
+    final route = widget.sheetRoute ?? ModalRoute.of(context);
+    if (route == null || !route.isCurrent || !route.isActive) return;
+    _settled = true;
+    route.navigator?.pop(pick.language);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final selected = ref.watch(appLanguageProvider);
+    return NativePanelHost(
+      viewType: nativeLanguageViewType,
+      initialHeight: nativeLanguageInitialHeight,
+      autoResize: true,
+      eagerGestures: true,
+      errorKey: nativeLanguageErrorKey,
+      retryKey: nativeLanguageRetryKey,
+      errorTitle: l10n.localeTitle,
+      errorMessage: l10n.commonFailedTryAgain,
+      onRetry: _handleRetry,
+      model: nativeLanguageModel(context, viewEpoch: _viewEpoch, selected: selected),
+      onAction: _handleAction,
+    );
   }
 }
