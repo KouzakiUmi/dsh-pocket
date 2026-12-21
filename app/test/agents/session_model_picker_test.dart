@@ -340,6 +340,8 @@ void main() {
     expect(firstReuse['current'], 'test/11');
     expect(firstReuse['enabled'], isFalse);
     expect(firstReuse['textScale'], 1.0);
+    expect(firstReuse['compact'], isTrue);
+    expect(firstReuse['columns'], 2);
     expect(firstReuse.containsKey('models'), isFalse);
     expect(firstReuse.containsKey('visible'), isFalse);
 
@@ -364,6 +366,8 @@ void main() {
     expect(secondReuse['reuseVisible'], isTrue);
     expect(secondReuse['current'], 'test/10');
     expect(secondReuse['enabled'], isTrue);
+    expect(secondReuse['compact'], isTrue);
+    expect(secondReuse['columns'], 2);
     expect(secondReuse.containsKey('models'), isFalse);
     expect(secondReuse.containsKey('visible'), isFalse);
 
@@ -412,6 +416,68 @@ void main() {
     );
     await pumpFrames(tester);
     expect(renders, hasLength(1));
+  });
+
+  testWidgets('five short labels use two compact columns and three rows', (tester) async {
+    final renders = <Map>[];
+    mockSessionModelPicker(tester, renders);
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(
+          body: SessionModelPicker(
+            models: [for (var i = 0; i < 5; i++) AgentOption(id: 'test/$i', label: 'M $i')],
+            current: 'test/1',
+            onPick: (_) {},
+          ),
+        ),
+      ),
+    );
+    await pumpFrames(tester);
+    expect(renders.last['models'], hasLength(5));
+    expect(renders.last['compact'], isTrue);
+    expect(renders.last['columns'], 2);
+    expect(
+      renders.last.keys,
+      unorderedEquals(['revision', 'models', 'current', 'enabled', 'textScale', 'compact', 'columns', 'colors']),
+    );
+    expect(tester.getSize(find.byType(AndroidView)).height, 180);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('search returns one compact 52dp pill and preserves exact selection', (tester) async {
+    final bus = tester.binding.defaultBinaryMessenger;
+    final renders = <Map>[];
+    final getChannel = mockSessionModelPicker(tester, renders);
+    final picks = <String>[];
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(
+          body: SessionModelPicker(
+            models: [for (var i = 0; i < 9; i++) AgentOption(id: 'test/$i', label: 'Model $i')],
+            current: null,
+            onPick: picks.add,
+          ),
+        ),
+      ),
+    );
+    await pumpFrames(tester);
+    expect(tester.getSize(find.byType(AndroidView)).height, 5 * 52 + 4 * 12);
+    final full = renders.last['revision'] as int;
+    await tester.enterText(find.byType(TextField), 'MODEL 8');
+    await pumpFrames(tester);
+    expect(renders.last['baseRevision'], full);
+    expect(renders.last['visible'], [8]);
+    expect(renders.last['compact'], isTrue);
+    expect(renders.last['columns'], 2);
+    expect(tester.getSize(find.byType(AndroidView)).height, 52);
+    final channel = getChannel();
+    await bus.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(MethodCall('pick', {'revision': renders.last['revision'], 'id': 'test/8'})),
+      (_) {},
+    );
+    await tester.pump();
+    expect(picks, ['test/8']);
   });
 
   testWidgets('narrowing the sheet reflows pills without recreating the catalog', (tester) async {
@@ -464,6 +530,9 @@ void main() {
     expect(find.byType(AndroidView), findsOneWidget);
     expect(find.byType(ModelCardGrid<String>), findsNothing);
     expect(renders.last['textScale'], 2.0);
+    expect(renders.last['compact'], isFalse);
+    expect(renders.last['columns'], 1);
+    expect(tester.getSize(find.byType(AndroidView)).height, 332);
     expect(tester.takeException(), isNull);
   });
 

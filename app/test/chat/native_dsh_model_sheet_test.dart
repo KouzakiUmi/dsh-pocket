@@ -11,13 +11,13 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/harness.dart';
 
-ProviderGroup _group(String provider, {int count = 10}) => ProviderGroup(provider, provider, [
+ProviderGroup _group(String provider, {int count = 10, bool plain = false}) => ProviderGroup(provider, provider, [
   for (var i = 0; i < count; i++)
     ModelInfo(
       provider: provider,
       id: 'shared-$i',
       name: 'Model $i',
-      description: i == 7 ? 'Long context' : 'Standard',
+      description: plain ? null : (i == 7 ? 'Long context' : 'Standard'),
       efforts: const [ReasoningEffort('low', 'Low', null), ReasoningEffort('high', 'High', null)],
       defaultEffort: 'low',
     ),
@@ -67,9 +67,11 @@ void main() {
     int count = 10,
     List<ProviderGroup>? groups,
     ModelSelection? current,
+    bool plain = false,
   }) async {
     usePhoneView(tester);
-    final resolvedGroups = groups ?? [_group('First', count: count), _group('Second', count: count)];
+    final resolvedGroups =
+        groups ?? [_group('First', count: count, plain: plain), _group('Second', count: count, plain: plain)];
     final catalog = ModelCatalog(
       defaultSelection: current ?? const ModelSelection(provider: 'First', model: 'shared-0', reasoningEffort: 'high'),
       routableProviders: [for (final g in resolvedGroups) g.id],
@@ -158,6 +160,44 @@ void main() {
     expect(picks, isEmpty);
     await pick(tester, 'shared-7');
     expect(picks.single.model, 'shared-7');
+    expect(picks.single.reasoningEffort, 'high');
+  });
+
+  testWidgets('five short names use two compact columns and search returns one 52dp pill', (tester) async {
+    await open(tester, count: 5, plain: true);
+    expect(renders.last['models'], hasLength(5));
+    expect(renders.last['compact'], isTrue);
+    expect(renders.last['columns'], 2);
+    expect(
+      renders.last.keys,
+      unorderedEquals(['revision', 'models', 'current', 'enabled', 'textScale', 'compact', 'columns', 'colors']),
+    );
+    expect(tester.getSize(find.byType(NativeModelList)).height, 180);
+
+    final full = renders.last['revision'] as int;
+    await tester.enterText(find.byType(TextField), 'MODEL 4');
+    await pumpFrames(tester);
+    expect(renders.last['baseRevision'], full);
+    expect(renders.last['visible'], [4]);
+    expect(renders.last['compact'], isTrue);
+    expect(renders.last['columns'], 2);
+    expect(
+      renders.last.keys,
+      unorderedEquals([
+        'revision',
+        'baseRevision',
+        'visible',
+        'current',
+        'enabled',
+        'textScale',
+        'compact',
+        'columns',
+        'colors',
+      ]),
+    );
+    expect(tester.getSize(find.byType(NativeModelList)).height, 52);
+    await pick(tester, 'shared-4');
+    expect(picks.single.model, 'shared-4');
     expect(picks.single.reasoningEffort, 'high');
   });
 
@@ -274,6 +314,8 @@ void main() {
     expect(find.byType(AndroidView), findsOneWidget);
     expect(find.byType(ModelCardGrid<ModelInfo>), findsNothing);
     expect(renders.last['textScale'], 2.0);
+    expect(renders.last['compact'], isFalse);
+    expect(renders.last['columns'], 1);
     expect(tester.getSize(find.byType(NativeModelList)).height, 400.0);
     expect(tester.takeException(), isNull);
     await pick(tester, 'shared-2');
@@ -286,6 +328,9 @@ void main() {
     expect(find.byType(AndroidView), findsOneWidget);
     expect(find.byType(ModelCardGrid<ModelInfo>), findsNothing);
     expect(renders.last['models'], hasLength(2));
+    expect(renders.last['compact'], isFalse);
+    expect(renders.last['columns'], 2);
+    expect(tester.getSize(find.byType(NativeModelList)).height, 68);
     await pick(tester, 'shared-1');
     expect(picks.single.model, 'shared-1');
   });
