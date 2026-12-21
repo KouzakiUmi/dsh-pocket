@@ -4,6 +4,8 @@
 // nothing matched and not in 网页模式, what only Android has on HarmonyOS); and
 // the two ways in (the hub's capsule, ⚙ held down in the drawer).
 
+import 'dart:async';
+
 import 'package:dsh_app/l10n/gen/app_localizations_en.dart';
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/runtime/runtime_state.dart';
@@ -11,7 +13,9 @@ import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/ask_ai.dart';
 import 'package:dsh_app/state/compose_inbox.dart';
 import 'package:dsh_app/state/hosts_state.dart';
+import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
+import 'package:dsh_app/state/ui_mode_state.dart';
 import 'package:dsh_app/ui/features/feature_catalog.dart';
 import 'package:dsh_app/ui/settings/index/spot_anchor.dart';
 import 'package:dsh_app/ui/settings/index/spots.dart';
@@ -19,6 +23,7 @@ import 'package:dsh_app/ui/settings/search/settings_search.dart';
 import 'package:dsh_app/ui/settings/search/settings_search_page.dart';
 import 'package:dsh_app/ui/settings/settings_screen.dart';
 import 'package:dsh_app/ui/shell/sessions_drawer.dart' show IdentityBar;
+import 'package:dsh_app/ui/web/mode_home.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -26,6 +31,7 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../chat/support/harness.dart' show FixedSession;
 import '../../phone/support.dart' show FixedActiveHost, FixedHosts;
 import '../../shell/golden_harness.dart';
 
@@ -269,6 +275,7 @@ void main() {
     });
 
     for (final (query, title, spot, name) in [
+      ('首', _zh.hubInterfaceHome, Spots.uiMode, 'ui_mode'),
       ('精简', _zh.slimTitle, Spots.slimMode, 'slim_mode'),
       ('表格', _zh.hubTableTint, Spots.tableTint, 'table_tint'),
     ]) {
@@ -276,23 +283,44 @@ void main() {
         final messenger = tester.binding.defaultBinaryMessenger;
         final target = 'dsh/native/$name';
         var attempts = 0;
+        late MethodChannel live;
+        late int epoch;
         messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
           if (call.method == 'resize') return call.arguments;
           if (call.method != 'create') return null;
           final args = call.arguments as Map;
           final type = args['viewType'] as String;
-          expect(type, isIn(['dsh/native/slim_mode', 'dsh/native/table_tint']));
+          expect(type, isIn(['dsh/native/slim_mode', 'dsh/native/table_tint', 'dsh/native/ui_mode']));
           final channel = MethodChannel('$type/${args['id']}');
           final fail = type == target && ++attempts == 1;
           messenger.setMockMethodCallHandler(channel, (call) async {
             if (fail) throw PlatformException(code: 'render_failed');
+            if (type == target && call.method == 'render') {
+              live = channel;
+              epoch = (call.arguments as Map)['viewEpoch'] as int;
+            }
             return null;
           });
           addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
           return 900 + (args['id'] as int);
         });
         addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform_views, null));
-        await _pumpSearch(tester, overrides: [..._overrides(), operatingSystemProvider.overrideWithValue('android')]);
+        usePhoneSurface(tester);
+        await tester.pumpWidget(
+          goldenApp(
+            home: ModeHome(native: const Scaffold(), web: (target) => Text('web ${target?.sessionId}')),
+            brightness: Brightness.light,
+            overrides: [
+              ..._overrides(),
+              operatingSystemProvider.overrideWithValue('android'),
+              currentSessionProvider.overrideWith(() => FixedSession('active')),
+            ],
+          ),
+        );
+        await tester.pumpAndSettle();
+        final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+        unawaited(navigator.push(MaterialPageRoute<void>(builder: (_) => const SettingsSearchPage())));
+        await tester.pumpAndSettle();
         await _type(tester, query);
         await tester.tap(find.text(title));
         await tester.pumpAndSettle();
@@ -306,6 +334,23 @@ void main() {
         final view = find.descendant(of: anchor, matching: find.byType(AndroidView)).hitTestable();
         expect(tester.widget<AndroidView>(view).viewType, target);
         expect(tester.widget<SpotFocus>(find.byType(SpotFocus)).target, spot.id);
+        if (spot == Spots.uiMode) {
+          Future<void> send(String method, Object args) async {
+            await messenger.handlePlatformMessage(
+              live.name,
+              live.codec.encodeMethodCall(MethodCall(method, args)),
+              (_) {},
+            );
+            await tester.pumpAndSettle();
+          }
+
+          await send('height', 120.0);
+          expect(tester.getSize(view).height, 120.0);
+          await send('select', {'viewEpoch': epoch, 'seq': 1, 'id': 'web'});
+          expect(navigator.canPop(), isFalse);
+          expect(find.text('web active'), findsOneWidget);
+          expect((await SharedPreferences.getInstance()).getString(UiModeController.key), 'web');
+        }
       });
     }
 

@@ -111,7 +111,7 @@ class SettingsScreen extends ConsumerWidget {
     final desktop = isDesktop;
     final android = !desktop && ref.watch(androidSystemFeaturesProvider);
     final ios = !desktop && ref.watch(operatingSystemProvider) == 'ios';
-    final uiMode = ref.watch(uiModeProvider.select((s) => s.mode));
+    final uiMode = ref.watch(uiModeProvider.select((s) => s.mode)).label(l10n);
     final slim = ref.watch(slimModeProvider);
     final host = ref.watch(activeHostProvider);
     Widget? text(String? value, {Color? color}) =>
@@ -278,7 +278,7 @@ class SettingsScreen extends ConsumerWidget {
               icon: AppIcons.swap,
               tint: SettingsHues.general,
               spot: SettingsIndex.entry(SettingsPageId.interface),
-              value: Text(slim.on ? l10n.slimInterfaceValue(uiMode.label) : uiMode.label),
+              value: Text(slim.on ? l10n.slimInterfaceValue(uiMode) : uiMode),
               onTap: () => _push(context, const InterfacePage()),
             ),
             const LanguageSettingsTile(tint: SettingsHues.general),
@@ -395,10 +395,9 @@ class SettingsScreen extends ConsumerWidget {
     );
     final themedPage = desktop
         ? Theme(
-            data: Theme.of(context).copyWith(
-              hoverColor: desktopHoverFill(context),
-              highlightColor: desktopHoverFill(context, pressed: true),
-            ),
+            data: Theme.of(
+              context,
+            ).copyWith(hoverColor: desktopHoverFill(context), highlightColor: desktopHoverFill(context, pressed: true)),
             child: page,
           )
         : page;

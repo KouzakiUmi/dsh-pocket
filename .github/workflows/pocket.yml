@@ -86,9 +86,11 @@ jobs:
           done
           python3 ../tooling/test_pocket_delta_release.py
           flutter test --no-pub --concurrency=2 -r expanded --dart-define=DSH_ROOT_RELEASE=true test/update/public_apk_release_test.dart test/update/rate_limit_ui_test.dart test/modes/native_slim_mode_test.dart test/settings/native_table_tint_test.dart
+          flutter test --no-pub --concurrency=2 -r expanded --dart-define=DSH_ROOT_RELEASE=true \
+            test/settings/native_ui_mode_test.dart test/drawer/root_web_switch_test.dart test/state/ui_mode_state_test.dart
           flutter test --no-pub --concurrency=2 -r expanded --dart-define=DSH_ROOT_RELEASE=true test/modes/slim_mode_test.dart test/personal_work_test.dart \
-            test/settings/quick_panel_settings_test.dart test/settings/search/settings_search_test.dart \
-            --name 'rapid changes|Pocket optional surfaces|work only from first frame|Android interface settings|Android search reveals'
+            test/settings/quick_panel_settings_test.dart test/settings/search/settings_search_test.dart test/web/web_mode_test.dart \
+            --name 'rapid changes|Pocket optional surfaces|work only from first frame|Android interface settings|Android search reveals|ModeHome'
           flutter test --no-pub --concurrency=2 -r expanded test/update/checker_test.dart test/update/update_delta_test.dart \
             test/update/update_http_lifecycle_test.dart test/update/update_http_redirect_timeout_test.dart
           # Use the same session contracts with and without native reads.
@@ -136,6 +138,7 @@ jobs:
             test/settings/direct_engine_settings_test.dart test/settings/native_engine_panel_test.dart \
             test/settings/chat_text_size_test.dart test/settings/native_chat_text_size_test.dart \
             test/settings/font_settings_test.dart test/settings/native_font_picker_test.dart \
+            test/state/ui_mode_state_test.dart test/settings/native_ui_mode_test.dart test/drawer/root_web_switch_test.dart \
             test/state/table_tint_test.dart test/settings/native_table_tint_test.dart \
             test/settings/quick_panel_settings_test.dart test/settings/native_quick_panel_items_test.dart test/shell/quick_panel_test.dart \
             test/modes/slim_mode_test.dart test/modes/native_slim_mode_test.dart test/settings/search/settings_search_test.dart \
@@ -207,7 +210,7 @@ jobs:
             sleep 2
           done
           ./gradlew --max-workers=2 connectedDebugAndroidTest \
-            -Pandroid.testInstrumentationRunnerArguments.class=io.github.kouzakiumi.dsh_pocket.nativeui.SettingsIndicatorTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeUsageStatsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyPrefsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeLanguagePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSlimModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeTableTintPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeQuickPanelItemsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPickerPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeChatTextSizePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeDiffViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePhoneRecordsTest
+            -Pandroid.testInstrumentationRunnerArguments.class=io.github.kouzakiumi.dsh_pocket.nativeui.SettingsIndicatorTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeUsageStatsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyPrefsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeLanguagePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSlimModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeTableTintPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeUiModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeQuickPanelItemsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPickerPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeChatTextSizePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeDiffViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePhoneRecordsTest
           # A platform runner that discovers zero tests can still exit successfully.
           for method in testPerformanceModeAndEffectIndicators testPerformanceSearchRevealsRowOnlyOnce testDeveloperSwitchMirrorsInRtlAndRespectsAvailability testDiffActionsAndCodeWidthOnNarrowScreen testActionsModeReadOnlyAndToneColors testTracesModeCopySaveAndBusyPreservesScroll testStaleRevisionAndRecycledCallbacksBlocked \
             testTalkBackSemanticsHeadingAndRapidTogglePreservesRowIdentity testVisibleNoticeAndSearchHighlightWaitUntilActuallyVisible \
@@ -216,6 +219,7 @@ jobs:
             testGraphemeFilterAllowsEmojiAndCombiningAndDoesNotTruncatePreexistingLongFile \
             testInvalidRenderThrowsWithoutMutatingPanel testSevenRadioRowsTalkBackCollectionAndSingleShotSelection \
             testLoadedGuardRapidToggleStaleRevisionAndEpochIsolation testDynamicFontScaleRtlIconTypefaceInvalidRenderAndDispose \
+            testLoadedGuardSingleFlightSwitchStaleEpochAndDetachedRows testNarrowScreenLargeFontRtlInvalidPayloadAndDispose \
             testFirstTapOnProvisionalDefaultIsForwardedOnce testContinuousSelectionStaleRevisionEpochIsolationAndSemantics \
             testNarrowScreenLargeFontRtlMeasurementInvalidPayloadAndDispose \
             testContinuousToggleMoveStaleRevisionAndEpochIsolation testDragHandleReordersWithoutConsumingSeqOnStart \

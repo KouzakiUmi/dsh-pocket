@@ -9,6 +9,7 @@ import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/quick_panel_state.dart';
 import 'package:dsh_app/state/slim_mode_state.dart';
 import 'package:dsh_app/state/table_tint_state.dart';
+import 'package:dsh_app/state/ui_mode_state.dart';
 import 'package:dsh_app/ui/settings/interface_page.dart';
 import 'package:dsh_app/ui/settings/quick_panel_items_sheet.dart';
 import 'package:dsh_app/ui/shell/sessions_drawer.dart' show DrawerDestination;
@@ -126,9 +127,10 @@ void main() {
     expect((await SharedPreferences.getInstance()).getBool(QuickPanelController.swipeKey), isTrue);
   });
 
-  testWidgets('Android interface settings isolate the quick panel sheet from slim mode and table tint', (tester) async {
+  testWidgets('Android interface settings isolate the quick panel sheet from all inline lists', (tester) async {
     final messenger = tester.binding.defaultBinaryMessenger;
     const viewType = 'dsh/native/quick_panel_items';
+    const homeType = 'dsh/native/ui_mode';
     const tintType = 'dsh/native/table_tint';
     const slimType = 'dsh/native/slim_mode';
     final channels = <String, MethodChannel>{};
@@ -148,7 +150,7 @@ void main() {
       if (call.method != 'create') return null;
       final args = call.arguments as Map;
       final type = args['viewType'] as String;
-      expect(type, isIn([slimType, viewType, tintType]));
+      expect(type, isIn([slimType, viewType, tintType, homeType]));
       final channel = channels[type] = MethodChannel('$type/${args['id']}');
       messenger.setMockMethodCallHandler(channel, (request) async {
         if (request.method == 'render') models[type] = request.arguments as Map;
@@ -170,13 +172,17 @@ void main() {
     await _openSheet(tester);
     expect(_inSheet(find.byType(AndroidView)), findsOneWidget);
     expect(_inSheet(find.byType(ReorderableListView)), findsNothing);
-    expect(channels.keys, containsAll([slimType, viewType, tintType]));
+    expect(channels.keys, containsAll([slimType, viewType, tintType, homeType]));
     final container = _container(tester);
     final slimBefore = container.read(slimModeProvider).hidden;
     final epoch = models[slimType]!['viewEpoch'] as int;
+    final homeEpoch = models[homeType]!['viewEpoch'] as int;
+    final openWeb = {'viewEpoch': homeEpoch, 'seq': 1, 'id': 'web'};
     final tintEpoch = models[tintType]!['viewEpoch'] as int;
     final fill = {'viewEpoch': tintEpoch, 'seq': 1, 'id': 'fill'};
     final hideCommunity = {'viewEpoch': epoch, 'seq': 1, 'id': 'community', 'shown': false};
+    await send(homeType, 'select', openWeb);
+    expect(container.read(uiModeProvider).mode, UiMode.native);
     await send(tintType, 'select', fill);
     expect(container.read(tableTintProvider), TableTint.follow);
     await send(slimType, 'toggle', hideCommunity);
@@ -187,9 +193,12 @@ void main() {
     await _settle(tester);
     expect(await _stored(), ['plugins', 'settings']);
     expect(find.descendant(of: find.byKey(_itemsRow), matching: find.text('插件、设置')), findsOneWidget);
-    // Both inline lists reject late actions and restart their own sequences.
+    // All inline lists reject late actions and restart their own sequences.
+    expect(models[homeType]!['viewEpoch'], homeEpoch + 1);
     expect(models[tintType]!['viewEpoch'], tintEpoch + 1);
     expect(models[slimType]!['viewEpoch'], epoch + 1);
+    await send(homeType, 'select', openWeb);
+    expect(container.read(uiModeProvider).mode, UiMode.native);
     await send(tintType, 'select', fill);
     expect(container.read(tableTintProvider), TableTint.follow);
     await send(slimType, 'toggle', hideCommunity);

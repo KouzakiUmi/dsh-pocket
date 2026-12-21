@@ -107,7 +107,9 @@ class _NativePanelHostState extends State<NativePanelHost> {
       if (!mounted || _failed || attempt != _attempt || !identical(channel, _channel)) return null;
       if (widget.autoResize && call.method == 'height') {
         if (call.arguments case final num h when h.isFinite) {
-          final next = h.toDouble().clamp(160.0, 2400.0);
+          // Compact inline lists can be shorter than the usual panel minimum.
+          final minimum = (widget.initialHeight ?? 160.0).clamp(0.0, 160.0);
+          final next = h.toDouble().clamp(minimum, 2400.0);
           final current = _height ?? 0;
           if ((next - current).abs() >= 0.5) setState(() => _height = next);
         }

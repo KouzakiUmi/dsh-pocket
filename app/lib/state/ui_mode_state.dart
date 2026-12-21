@@ -23,9 +23,9 @@ enum UiMode {
   web;
 
   /// Short name for the switch (设置 › 界面).
-  String get label => switch (this) {
-    native => appL10n.stateUiNative,
-    web => appL10n.stateUiWeb,
+  String label(L10n l10n) => switch (this) {
+    native => l10n.stateUiNative,
+    web => l10n.stateUiWeb,
   };
 }
 
@@ -41,6 +41,7 @@ class UiModeState {
 
 class UiModeController extends Notifier<UiModeState> {
   static const key = 'ui.mode';
+  Future<void> _writes = Future.value();
 
   @override
   UiModeState build() {
@@ -61,8 +62,15 @@ class UiModeController extends Notifier<UiModeState> {
   }
 
   /// Switches and remembers it for the next launch.
-  Future<void> set(UiMode mode) async {
+  Future<void> set(UiMode mode) {
+    // The web handle can switch back before the settings write completes.
+    // Show the new home immediately but persist both choices in tap order.
+    _writes = _writes.then((_) => _persist(mode));
     state = UiModeState(mode: mode, loaded: true);
+    return _writes;
+  }
+
+  Future<void> _persist(UiMode mode) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(key, mode.name);

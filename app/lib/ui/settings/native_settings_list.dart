@@ -69,7 +69,10 @@ class _NativeSettingsListState extends State<NativeSettingsList> {
     return NativePanelHost(
       viewType: 'dsh/native/${widget.name}',
       autoResize: true,
-      initialHeight: SettingsMetrics.rowHeightTwoLine * widget.rows.length,
+      initialHeight: widget.rows.fold<double>(
+        0,
+        (height, row) => height + (row['detail'] == '' ? SettingsMetrics.rowHeight : SettingsMetrics.rowHeightTwoLine),
+      ),
       errorKey: ValueKey('$prefix-error'),
       retryKey: ValueKey('$prefix-retry'),
       errorMessage: context.l10n.commonFailedTryAgain,

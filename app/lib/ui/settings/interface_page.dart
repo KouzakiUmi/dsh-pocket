@@ -24,12 +24,12 @@ import '../modes/mode_switch.dart';
 import '../engine_settings/schema_form.dart';
 import '../shell/page_frame.dart';
 import '../shell/quick_panel.dart';
-import '../theme/app_icons.dart';
 import '../web/dsh_web_launcher.dart';
 import 'quick_panel_items_sheet.dart';
 import 'settings_widgets.dart';
 import 'slim_mode_section.dart';
 import 'table_tint_section.dart';
+import 'ui_mode_section.dart';
 
 SchemaFieldSpec _field(String ns, String key) => SchemaFieldSpec(ns, [key], copy: copyOf(ns, [key]));
 
@@ -38,14 +38,6 @@ class InterfacePage extends ConsumerWidget {
 
   /// The web app's settings on the host's engine.
   static const namespaces = ['ui-settings', 'ui-chat', 'ui-conversation'];
-
-  /// The new home takes over from the bottom of the stack (this page closes
-  /// with the rest; the way back is the new home).
-  static void choose(BuildContext context, WidgetRef ref, UiMode mode) {
-    if (mode == ref.read(uiModeProvider).mode) return;
-    Navigator.of(context, rootNavigator: true).popUntil((route) => route.isFirst);
-    unawaited(ref.read(uiModeProvider.notifier).set(mode));
-  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -81,27 +73,7 @@ class InterfacePage extends ConsumerWidget {
               ),
             ],
           ),
-        SettingsSection(
-          title: l10n.hubInterfaceHome,
-          spot: Spots.uiMode,
-          children: [
-            for (final m in UiMode.values)
-              Semantics(
-                checked: m == mode,
-                inMutuallyExclusiveGroup: true,
-                child: SettingsTile(
-                  key: ValueKey('ui-mode-${m.name}'),
-                  title: m.label,
-                  subtitle: m == UiMode.web ? l10n.hubInterfaceWebHint : null,
-                  trailing: SizedBox.square(
-                    dimension: 32,
-                    child: Icon(m == mode ? AppIcons.radioOn : AppIcons.radioOff, size: 24),
-                  ),
-                  onTap: () => choose(context, ref, m),
-                ),
-              ),
-          ],
-        ),
+        const UiModeSection(),
         SettingsSection(
           title: l10n.hubStartPage,
           children: [

@@ -1,24 +1,13 @@
 package io.github.kouzakiumi.dsh_pocket.nativeui
 
 import android.content.Context
-import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import android.util.TypedValue
-import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup.LayoutParams.MATCH_PARENT
-import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.LinearLayout
-import android.widget.RadioButton
-import android.widget.TextView
-import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.roundToInt
 
 internal data class NativeTableTintRow(
     val id: String,
@@ -203,44 +192,12 @@ internal class TableTintPreview(context: Context) : View(context) {
 class NativeTableTintPanel(
     context: Context,
     private val action: (String, Map<String, Any>) -> Unit,
-    private val onHeightChanged: (Double) -> Unit,
-) : LinearLayout(context) {
-
+    onHeightChanged: (Double) -> Unit,
+) : NativeSettingsRadioList(context, NativeTableTintModel.EXPECTED_IDS, onHeightChanged) {
     private var model: NativeTableTintModel? = null
     private var localSeq = 0
     private var localSelected = ""
-    private var disposed = false
-    private val rows = mutableListOf<TintRow>()
-    private val dividers = mutableListOf<View>()
-    private var contentHeight = 0
-    private var lastReportedHeightDp = -1.0
-
-    private val reportHeight = Runnable {
-        if (disposed || contentHeight == 0) return@Runnable
-        val next = contentHeight / resources.displayMetrics.density.toDouble()
-        if (abs(next - lastReportedHeightDp) >= 0.5) {
-            lastReportedHeightDp = next
-            onHeightChanged(next)
-        }
-    }
-
-    init {
-        orientation = VERTICAL
-        setBackgroundColor(Color.TRANSPARENT)
-        accessibilityDelegate = object : AccessibilityDelegate() {
-            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                super.onInitializeAccessibilityNodeInfo(host, info)
-                info.collectionInfo = AccessibilityNodeInfo.CollectionInfo.obtain(
-                    NativeTableTintModel.EXPECTED_IDS.size,
-                    1,
-                    false,
-                    AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_SINGLE,
-                )
-            }
-        }
-    }
-
-    private fun dp(value: Int) = (resources.displayMetrics.density * value).roundToInt()
+    private var previews = emptyList<TableTintPreview>()
 
     fun render(data: Map<*, *>) {
         if (disposed) return
@@ -249,123 +206,36 @@ class NativeTableTintPanel(
         val epoch = model?.viewEpoch ?: 0
         if (next.viewEpoch < epoch) return
         if (next.viewEpoch != epoch) {
-            rebuildRows()
+            previews = next.rows.map { item ->
+                TableTintPreview(context).apply {
+                    tag = "$PREVIEW_TAG_PREFIX${item.id}"
+                    layoutParams = LayoutParams(dp(58), dp(38))
+                }
+            }
+            rebuildRows(::handleSelect) { previews[it] }
         } else if (next.revision < localSeq) {
             return
         }
         model = next
         localSeq = next.revision
         localSelected = next.selected
-        for (divider in dividers) divider.setBackgroundColor(next.divider)
-        next.rows.forEachIndexed { index, item -> rows[index].bind(next, item) }
-    }
-
-    private fun rebuildRows() {
-        // A queued click from a covered route must never acquire the next epoch.
-        rows.forEach { it.retire() }
-        rows.clear()
-        dividers.clear()
-        removeAllViews()
-        val dividerHeight = max(1, (resources.displayMetrics.density * 0.5f).roundToInt())
-        NativeTableTintModel.EXPECTED_IDS.forEachIndexed { index, id ->
-            if (index > 0) {
-                val divider = View(context).apply {
-                    tag = DIVIDER_TAG
-                    alpha = 0.45f
-                }
-                dividers.add(divider)
-                addView(
-                    divider,
-                    LayoutParams(MATCH_PARENT, dividerHeight).apply {
-                        marginStart = dp(16)
-                    },
-                )
-            }
-
-            val row = TintRow(context, index, id)
-            rows.add(row)
-            addView(row, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        }
-    }
-
-    private inner class TintRow(context: Context, index: Int, private val optionId: String) : LinearLayout(context) {
-        private val title = TextView(context).apply { setLineSpacing(dp(1).toFloat(), 1.12f) }
-        private val detail = TextView(context).apply {
-            setLineSpacing(dp(1).toFloat(), 1.08f)
-            setPaddingRelative(0, dp(2), 0, 0)
-        }
-        private val preview = TableTintPreview(context).apply { tag = "$PREVIEW_TAG_PREFIX$optionId" }
-        private var indicator: SettingsIndicator? = null
-        private var ink = 0
-
-        init {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(56)
-            setPaddingRelative(dp(16), dp(12), dp(16), dp(12))
-            tag = optionId
-            isFocusable = true
-            setOnClickListener { handleSelect(optionId) }
-            applySizes()
-            val column = LinearLayout(context).apply { orientation = VERTICAL }
-            column.addView(title, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            column.addView(detail, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            addView(column, LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(12) })
-            addView(preview, LayoutParams(dp(58), dp(38)))
-            accessibilityDelegate = object : AccessibilityDelegate() {
-                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                    super.onInitializeAccessibilityNodeInfo(host, info)
-                    info.className = RadioButton::class.java.name
-                    info.isCheckable = true
-                    info.isChecked = preview.active
-                    info.collectionItemInfo = AccessibilityNodeInfo.CollectionItemInfo.obtain(
-                        index, 1, 0, 1, false, preview.active,
-                    )
-                }
-            }
-        }
-
-        private fun applySizes() {
-            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            detail.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        }
-
-        override fun onConfigurationChanged(newConfig: Configuration) {
-            super.onConfigurationChanged(newConfig)
-            applySizes()
-        }
-
-        fun bind(current: NativeTableTintModel, item: NativeTableTintRow) {
-            title.text = item.title
-            title.setTextColor(current.fg)
-
-            detail.text = item.detail
-            detail.setTextColor(current.muted)
-            detail.visibility = if (item.detail.isNotEmpty()) View.VISIBLE else View.GONE
-
+        setDividerColor(next.divider)
+        next.rows.forEachIndexed { index, item ->
+            rows[index].bind(item.title, item.detail, next.fg, next.muted)
+            val preview = previews[index]
             preview.headerColor = item.header
             preview.stripeColor = item.stripe
-            preview.lineColor = current.divider
-            contentDescription = listOf(item.title, item.detail).filter { it.isNotBlank() }.joinToString(", ")
-            updateSelection(current)
+            preview.lineColor = next.divider
         }
+        updateSelection(next)
+    }
 
-        fun updateSelection(current: NativeTableTintModel) {
-            val selected = optionId == localSelected
-            val nextInk = if (selected) current.accent else current.muted
-            preview.borderColor = if (selected) current.accent else current.divider
-            if (indicator != null && preview.active == selected && ink == nextInk) return
-            preview.active = selected
-            ink = nextInk
-            indicator?.let { removeView(it) }
-            val next = SettingsIndicator(context, checked = selected, ink = ink)
-            indicator = next
-            addView(next)
-        }
-
-        fun retire() {
-            cancelPendingInputEvents()
-            setOnClickListener(null)
+    private fun updateSelection(current: NativeTableTintModel) {
+        rows.forEachIndexed { index, row ->
+            val selected = row.optionId == localSelected
+            previews[index].active = selected
+            previews[index].borderColor = if (selected) current.accent else current.divider
+            row.updateSelection(selected, if (selected) current.accent else current.muted, enabled = true)
         }
     }
 
@@ -377,7 +247,7 @@ class NativeTableTintPanel(
         if (id == localSelected && localSeq > 0) return
         localSelected = id
         val seq = ++localSeq
-        rows.forEach { it.updateSelection(current) }
+        updateSelection(current)
         action(
             "select",
             mapOf(
@@ -388,30 +258,7 @@ class NativeTableTintPanel(
         )
     }
 
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        // Report the full content height while respecting Flutter's current constraint.
-        super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
-        contentHeight = measuredHeight
-        setMeasuredDimension(measuredWidth, resolveSize(contentHeight, heightMeasureSpec))
-        if (!disposed && model != null) {
-            removeCallbacks(reportHeight)
-            post(reportHeight)
-        }
-    }
-
-    override fun onDetachedFromWindow() {
-        removeCallbacks(reportHeight)
-        super.onDetachedFromWindow()
-    }
-
-    fun dispose() {
-        disposed = true
-        removeCallbacks(reportHeight)
-        rows.forEach { it.retire() }
-    }
-
     internal companion object {
-        const val DIVIDER_TAG = "divider"
         const val PREVIEW_TAG_PREFIX = "preview-"
     }
 }
