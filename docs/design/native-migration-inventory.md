@@ -29,7 +29,7 @@
 | 2 | 写操作与权限网关 | 仍在 Dart/Flutter。`chat_state.dart:1540,1960,2657,2878,2920` 仍负责 `watchHostRequests`、send、cancel、审批和提问 | 原生通道无写端点；命令所有权、幂等请求、审批策略、自动批准、通知按钮回写、旧 Host 回调隔离仍在 Dart | `chat_host_approval_test.dart`、`auto_approve_test.dart`、`chat_lifecycle_test.dart`、`session_sync_*`；必须证明发送/取消/审批/提问恰好一次、先关旧读源再切换、断线重连不重复、旧 Host 迟到回复不生效 |
 | 3 | 外部 Agent 与蜂群 | 部分原生。`NativeModelPicker.kt`、`NativeHiveCanvas.kt` 已提供局部原生 UI | `agent_backend_state.dart` 的 attach/resume/close/模型切换/权限模式、`hive_state.dart` 的 `HiveWatch/HiveModel/RoomLog`、房间与成员状态、ACP 队列和运行时桥仍在 Dart；`AgentChatScreen`、`ui/hive/*` 仍是 Flutter | `app/test/agents/*`、`app/test/hive/*`、`runtime/tests/pocket-{agy,dsh}-model.test.mjs`；核对模型切换读回、单成员 stop 与 room stop、跨主机身份、休眠唤醒、迟到回调、审批/提问和长列表 |
 | 4 | 系统服务状态机 | 部分原生。`DshFlutterEngine.kt` 已注册 Runtime、Notify、Update、Files、Media、Voice、Phone、Companion、Pet、Shortcuts、Usage 等 Kotlin 插件 | 服务生命周期、偏好、重试、缓存、权限结果、后台调度和 UI 状态仍由 `connection_state.dart`、`notify_state.dart`、`update_state.dart`、`terminal_state.dart`、`companion_state.dart` 等编排 | `app/test/update/*`、`app/test/notify/*`、`app/test/engine/*`、`app/test/files/*`、`app/test/phone/*`、`app/test/media/*`；真机核对进程死亡/强停、冷启、后台服务、通知恰一次、安装摘要/签名、文件授权与取消 |
-| 5 | 功能 UI 与交互 | 部分原生。已有原生阅读、搜索、模型列表、蜂群底图、文件改动、长输出、日志、性能、引擎设置、使用统计、个人偏好编辑器、语言选择、对话字号和手机记录 | 主导航、会话列表、输入区、设置、渠道、文件、终端、插件、工坊、酒馆、伙伴、宠物、远程/配对、更新等大部分页面仍是 Flutter；`app/lib/ui` 与 `app/lib/state` 是主要残留 | `app/test/chat/*`、`app/test/shell/*`、`app/test/settings/*`、`app/test/hive/*`、`app/test/engine/*`；320dp、动态字号、TalkBack、键盘、旋转、手势、返回栈和长列表验收 |
+| 5 | 功能 UI 与交互 | 部分原生。已有原生阅读、搜索、模型列表、蜂群底图、文件改动、长输出、日志、性能、引擎设置、使用统计、个人偏好编辑器、语言选择、对话字号、字体选择和手机记录 | 主导航、会话列表、输入区、设置、渠道、文件、终端、插件、工坊、酒馆、伙伴、宠物、远程/配对、更新等大部分页面仍是 Flutter；`app/lib/ui` 与 `app/lib/state` 是主要残留 | `app/test/chat/*`、`app/test/shell/*`、`app/test/settings/*`、`app/test/hive/*`、`app/test/engine/*`；320dp、动态字号、TalkBack、键盘、旋转、手势、返回栈和长列表验收 |
 | 6 | 根导航与生产入口切换 | 仍在 Dart/Flutter。`main.dart`、`app.dart`、`RootGate`、`HomeShell` 是真实生产入口 | 需要用 Kotlin 根导航/生命周期替换 Flutter `MaterialApp` 主导航，处理 onboarding、deep link、设置、启动页、返回栈、进程恢复；这是最后切换点 | `app/test/shell/*`、`app/test/launch/*`、`app/integration_test/*`；冷启/热启、前后台、进程死亡、深链、返回栈、无 Flutter 主流程依赖 |
 
 1→2→3 是会话主权迁移顺序。4 可与 1 之后的工作并行。5 中的数据展示页面可先用现有控制器和原生视图交付。涉及会话写入、权限或系统服务的能力，仍按 1–4 的契约逐项验收。6 在主要页面和服务可由原生承载后切换，保留现有入口直至验收完成。
@@ -85,7 +85,8 @@
 - 个性化中的[个人偏好编辑器](../../app/lib/ui/settings/reply_prefs_page.dart)在 Android 使用原生多行输入和保存栏。`GuestFs` 仍负责 `/root/.agents/AGENTS.md` 的读写；编辑器专用严格读取把缺文件与 I/O 错误分开，失败可重试并保留草稿。输入和保存按扩展字素簇计数，程序加载不过滤已有长文件；编辑、保存和视图代次阻止旧回调覆盖草稿或误退路由。
 - 通用设置中的[语言选择列表](../../app/lib/ui/settings/language_tile.dart)在 Android 使用原生单选行。七项固定语言和当前选中态由 Dart 模型提供，`appLanguageProvider` 仍负责持久化；连续点击只提交一次，旧视图和覆盖路由不能误写或误退。其他平台保留原 Flutter 列表。
 - 外观中的[对话字号](../../app/lib/ui/settings/chat_text_size_tile.dart)在 Android 使用 [NativeChatTextSizePanel](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeChatTextSizePanel.kt)。预览先取系统缩放后的基准字号，再乘对话字号比例。输入和恢复默认只更新草稿，重试时恢复草稿。键盘上方空间不足时操作栏随正文滚动，加载失败时重试和取消也可滚动到达。Dart 校验当前弹层和视图编号，保存时复核 8 至 32 的十进制输入，沿用原有比例偏好。其他平台保留 Flutter 编辑器。
-- 手机记录、性能、匿名使用统计、个人偏好编辑器、语言选择、对话字号和引擎设置共用 [NativePanelHost](../../app/lib/ui/common/native_panel_host.dart)。创建或渲染超过 4 秒时显示重试，旧视图不能再提交操作。
+- 主题页的[界面字体和代码与终端字体](../../app/lib/ui/settings/appearance/font_picker.dart)在 Android 使用 [NativeFontPickerPanel](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeFontPickerPanel.kt)。[插件](../../app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeFontPickerPlugin.kt)在后台按类别加载应用内置字体，加载失败可以重试。选择时核对类别、选项、视图编号和当前弹层，由原有控制器分别保存。其他平台保留 Flutter 预览。
+- 手机记录、性能、匿名使用统计、个人偏好编辑器、语言选择、对话字号、字体选择和引擎设置共用 [NativePanelHost](../../app/lib/ui/common/native_panel_host.dart)。创建或渲染超过 4 秒时显示重试，旧视图不能再提交操作。
 
 ### 待迁移范围
 
