@@ -78,7 +78,7 @@
 - [蜂群底图](../../app/lib/ui/hive/native_hive_canvas.dart)使用 Android 原生纹理，失败时可重试。后台释放纹理，恢复时按最新布局创建。成员点击、标记和动画仍由 Flutter 处理。
 - [长输出页](../../app/lib/ui/chat/output_page.dart)从聊天长文本和步骤详情进入，统一由 [NativeOutputPlugin](../../app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeOutputPlugin.kt) 打开原生对话框。每次打开或重试使用独立编号。打开失败或 4 秒内未收到确认时可重试或关闭。旧编号的关闭请求、关闭通知和行数字数汇总不能影响新对话框。非 Android 页面保留独立实现。
 - [日志视图](../../app/lib/ui/engine/log_view.dart)在引擎、安装、安全模式和后台任务入口均使用 [Android 原生日志列表](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeLogView.kt)。创建视图、读取初始滚动状态或更新日志超时（4 秒）时提供重试。重试使用当前日志、样式和筛选条件，后续更新只传差量。已销毁视图的消息不能改变新视图。
-- [诊断](../../app/lib/ui/settings/native_diagnostics_page.dart)把运行信息、自动诊断、输入法证据、导出、会话读取和[开发者选项](../../app/lib/ui/settings/direct_engine_settings.dart)合到同一原生滚动区域。主聊天的读取资格、下次启动生效规则及安全恢复不变。
+- [诊断](../../app/lib/ui/settings/native_diagnostics_page.dart)把运行信息、自动诊断、输入法证据、导出、会话读取和[开发者选项](../../app/lib/ui/settings/direct_engine_settings.dart)合到同一原生滚动区域。开发者选项与匿名统计的独立平台视图及插件注册已移除。主聊天的读取资格、下次启动生效规则及安全恢复不变。
 - [性能页](../../app/lib/ui/settings/performance_page.dart)从搜索和行链接打开时由原生面板定位目标，按需展开动效详情。系统禁用动效时定位到控制开关。面板创建超时或渲染失败时可重试，重试保留搜索目标并读取最新偏好。偏好写入和热状态策略沿用原控制器。
 - [手机操作记录](../../app/lib/ui/phone/action_log_page.dart)和[任务轨迹](../../app/lib/ui/phone/trace/phone_trace_page.dart)复用 [NativePhoneRecords](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativePhoneRecords.kt)。列表接收最多 200 条展示数据。操作记录只接受最新请求的结果，读取失败保留上次数据。轨迹导出核对列表版本和索引，再按原轨迹 ID 读取并生成脱敏摘要。离页后放弃迟到的复制，已发起的下载继续执行。
 - [隐私与分享](../../app/lib/ui/settings/native_privacy_page.dart)在匿名统计行中心进入原生视口后接收可见通知，Dart 校验页面、行号和视图代次后交给 usageStatsProvider 记录已告知。正式版不创建该行。与通用设置共用对话日志上传确认。
@@ -96,7 +96,7 @@
 - 界面设置与[模式弹层](../../app/lib/ui/modes/mode_switch.dart)共用[启动模式选择](../../app/lib/ui/modes/startup_mode_tile.dart)，酒馆设置也通过这个弹层修改。Android 使用 [NativeStartupModePanel](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeStartupModePanel.kt)，其他平台保留 Flutter 分段控件。只显示精简模式允许的选项，仅剩工作时隐藏控件。选项变化后拒绝旧操作。原选择被隐藏时以工作代显，明确点选工作才写入。选择只更新 `app_mode.startup`，不改变当前页面或原生和网页首页的选择。
 - 界面设置的[首页选择](../../app/lib/ui/settings/ui_mode_section.dart)在 Android 使用 [NativeUiModePanel](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeUiModePanel.kt) 显示「原生」和「网页」。读取偏好后才可选择，重复点击当前项不退出设置。有效切换回到根页面，[ModeHome](../../app/lib/ui/web/mode_home.dart) 沿用现有会话交接，[UiModeController](../../app/lib/state/ui_mode_state.dart) 按选择顺序写入 `ui.mode`。其他平台保留 Flutter 控件。
 - 界面设置的[表格底色](../../app/lib/ui/settings/table_tint_section.dart)在 Android 使用 [NativeTableTintPanel](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeTableTintPanel.kt) 显示三档单选预览。缩略图与聊天正文共用[主题配色](../../app/lib/ui/theme/table_tint.dart)，沿用本机偏好 `chat.table_tint`。与首页选择共用 [Android 单选行和高度测量](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRadioList.kt)，与首页选择和精简模式共用[原生列表接线](../../app/lib/ui/settings/native_settings_list.dart)，分别校验操作顺序，路由恢复或重试后丢弃旧消息。其他平台保留 Flutter 控件。
-- 手机记录、性能、匿名使用统计、个人偏好编辑器、语言选择、对话字号、字体选择、快捷入口编辑、精简模式开关、启动模式、首页选择、表格底色和引擎设置共用 [NativePanelHost](../../app/lib/ui/common/native_panel_host.dart)。创建或渲染超过 4 秒时显示重试，旧视图不能再提交操作。若同一视图已成功渲染更新的数据，先前请求的超时或失败不再打断操作。
+- 手机记录、性能、设置整页、个人偏好编辑器、语言选择、对话字号、字体选择、快捷入口编辑、精简模式开关、启动模式、首页选择、表格底色和引擎设置共用 [NativePanelHost](../../app/lib/ui/common/native_panel_host.dart)。创建或渲染超过 4 秒时显示重试，旧视图不能再提交操作。若同一视图已成功渲染更新的数据，先前请求的超时或失败不再打断操作。
 
 ### 待迁移范围
 

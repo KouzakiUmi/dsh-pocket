@@ -21,7 +21,7 @@ import kotlin.math.roundToInt
 /**
  * Android-native language picker list (`dsh/native/language`).
  *
- * Mirrors [PerformancePanel] and [NativeEnginePanel] aesthetics using
+ * Mirrors [PerformancePanel] and [NativeSettingsPage] aesthetics using
  * theme-independent [SettingsIndicator] radio circles, dynamic `sp` text
  * scaling, RTL padding/mirroring, TalkBack single-selection collection
  * semantics, and single-shot tap dispatch.

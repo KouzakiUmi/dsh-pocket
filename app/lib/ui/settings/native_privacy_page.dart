@@ -35,6 +35,7 @@ class _NativePrivacyContentState extends ConsumerState<NativePrivacyContent> {
 
   Future<void> _writes = Future.value();
   bool _usageNoticed = false;
+  bool? _pendingUsage;
 
   void _markUsageNoticed() {
     if (_usageNoticed) return;
@@ -44,7 +45,12 @@ class _NativePrivacyContentState extends ConsumerState<NativePrivacyContent> {
 
   Future<void> _setUsageEnabled(bool value) {
     final controller = ref.read(usageStatsProvider.notifier);
-    return _writes = _writes.then((_) => controller.setEnabled(value));
+    setState(() => _pendingUsage = value);
+    final write = _writes.then((_) => controller.setEnabled(value));
+    _writes = write;
+    return write.whenComplete(() {
+      if (mounted && identical(_writes, write)) setState(() => _pendingUsage = null);
+    });
   }
 
   @override
@@ -80,7 +86,7 @@ class _NativePrivacyContentState extends ConsumerState<NativePrivacyContent> {
         ]),
         if (showUsage)
           data.group('usage', l10n.usageStatsSection, [
-            data.toggle(Spots.usageStats, '', usage.enabled, usage.loaded ? _setUsageEnabled : null),
+            data.toggle(Spots.usageStats, '', _pendingUsage ?? usage.enabled, usage.loaded ? _setUsageEnabled : null),
           ], footer: l10n.usageStatsAndroidFooter),
         if (!isDesktop)
           data.group('local-ocr', l10n.phoneLocalOcrTitle, [

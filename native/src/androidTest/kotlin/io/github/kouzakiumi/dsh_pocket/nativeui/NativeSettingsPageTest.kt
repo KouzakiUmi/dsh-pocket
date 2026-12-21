@@ -377,6 +377,43 @@ class NativeSettingsPageTest : InstrumentationTestCase() {
         page.dispose()
     }
 
+    fun testUsageNoticeAndToggleRemainAccessibleOnNarrowSettingsPage() = runTestOnUiThread {
+        val base = instrumentation.targetContext
+        val config = Configuration(base.resources.configuration).apply { fontScale = 2f }
+        val context = ContextThemeWrapper(base.createConfigurationContext(config), android.R.style.Theme_Material_Light)
+        val events = mutableListOf<Pair<String, Any>>()
+        val notices = mutableListOf<String>()
+        val page = NativeSettingsPage(
+            context, onBack = {},
+            onRow = { _, id, value -> events.add(id to value) },
+            onVisible = { _, id -> notices.add(id) },
+        )
+        val id = "usage-stats"
+        val label = "Send anonymous usage statistics"
+        val group = mapOf("id" to "privacy", "title" to "Privacy", "rows" to listOf(row(id, label, spot = id)))
+        val payload = pageModel(target = id, groups = listOf(group)) + ("observeRow" to id)
+        page.render(payload, emptyMap())
+        page.layoutAt(320, 640)
+        assertTrue(page.applyPendingTargetHighlight())
+        page.checkObservedRowVisible()
+        assertEquals(listOf(id), notices)
+        val view = page.contentLayout.findViewWithTag<NativeSettingsRow>(id)!!
+        val node = view.headerRow.createAccessibilityNodeInfo()
+        assertTrue(node.isCheckable)
+        assertTrue(node.isChecked)
+        assertEquals(label, node.contentDescription.toString())
+        assertTrue(view.titleView.lineCount > 1)
+        view.headerRow.performClick()
+        view.headerRow.performClick()
+        assertEquals(listOf(id to false, id to true), events)
+        page.render(payload, emptyMap())
+        page.layoutAt(320, 640)
+        assertSame(view, page.contentLayout.findViewWithTag<NativeSettingsRow>(id))
+        assertFalse(page.checkObservedRowVisible())
+        assertEquals(listOf(id), notices)
+        page.dispose()
+    }
+
     fun testObserveRowVisibleCallbackDeduplicationScrollReturnAndMissingRow() = runTestOnUiThread {
         val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
         val rowEvents = mutableListOf<Triple<Int, String, Any>>()

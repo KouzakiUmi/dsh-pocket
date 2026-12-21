@@ -1,6 +1,5 @@
 import 'package:dsh_app/l10n/l10n.dart';
-import 'package:dsh_app/runtime/runtime_state.dart';
-import 'package:dsh_app/ui/settings/direct_engine_settings.dart';
+import 'package:dsh_app/ui/theme/native_card_theme.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -29,11 +28,11 @@ void main() {
       );
       await tester.pumpAndSettle();
       final context = tester.element(find.byType(Scaffold));
-      final data = nativeEnginePanelModel(context, const LocalRuntimeState());
+      final data = nativeCardFields(context, theme.colorScheme.surfaceContainerLow);
       if (current == null) {
         expect(data.containsKey('cardStyle'), isFalse);
         expect(data.containsKey('switchStyle'), isFalse);
-        expect(data['card'], theme.colorScheme.surfaceContainerLowest.toARGB32());
+        expect(data['card'], theme.colorScheme.surfaceContainerLow.toARGB32());
         continue;
       }
       final radius = DshThemeStyle.of(context).groupRadius;

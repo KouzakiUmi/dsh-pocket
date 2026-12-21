@@ -9,7 +9,7 @@ import '../../l10n/l10n.dart';
 import '../theme/app_icons.dart';
 
 /// Reusable Android platform-view host for native panels (`performance`,
-/// `engine`, `phone_records`).
+/// `settings_page`, `phone_records`).
 ///
 /// Enforces a single active attempt/channel at a time so timed-out creations,
 /// failed renders, or late callbacks from retired views never touch a newer
@@ -30,7 +30,6 @@ class NativePanelHost extends StatefulWidget {
     this.horizontalDrag = false,
     this.timeout = const Duration(seconds: 4),
     this.onRetry,
-    this.onFailure,
     this.onCancel,
   });
 
@@ -49,7 +48,6 @@ class NativePanelHost extends StatefulWidget {
   final bool horizontalDrag;
   final Duration timeout;
   final VoidCallback? onRetry;
-  final VoidCallback? onFailure;
 
   /// Sheets can keep Cancel reachable alongside Retry even above a tall keyboard.
   final VoidCallback? onCancel;
@@ -94,7 +92,6 @@ class _NativePanelHostState extends State<NativePanelHost> {
     if (!mounted || _failed) return;
     _detach();
     setState(() => _failed = true);
-    widget.onFailure?.call();
   }
 
   void _retry() {

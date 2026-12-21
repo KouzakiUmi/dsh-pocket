@@ -35,7 +35,8 @@ class SettingsIndicatorTest : InstrumentationTestCase() {
         assertEquals(if (radio) RadioButton::class.java.name else Switch::class.java.name, node.className)
         assertTrue(node.isCheckable)
         assertEquals(checked, node.isChecked)
-        val view = getChildAt(childCount - 1)
+        val trailing = getChildAt(childCount - 1)
+        val view = if (trailing is LinearLayout) trailing.getChildAt(trailing.childCount - 1) else trailing
         assertFalse(view.isClickable)
         assertFalse(view.isFocusable)
         val density = resources.displayMetrics.density
@@ -118,16 +119,23 @@ class SettingsIndicatorTest : InstrumentationTestCase() {
                 flags = flags or ApplicationInfo.FLAG_SUPPORTS_RTL
             }
         }
-        val panel = NativeEnginePanel(context, { key, value -> calls.add(key to value) })
-        panel.layoutDirection = View.LAYOUT_DIRECTION_RTL
-        panel.render(colors + mapOf("rootValue" to true, "rootEnabled" to false, "directEnabled" to true))
-        panel.layoutPanel()
-        val on = panel.row("root").indicator(true)
-        assertEquals(Color.CYAN, on.getPixel(on.width / 4, on.height / 2))
-        assertEquals(Color.BLUE, on.getPixel(3 * on.width / 4, on.height / 2))
-        assertFalse(panel.row("root").performClick())
-        panel.row("direct").performClick()
+        val row = NativeSettingsRow(context)
+        row.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        fun bind(id: String, enabled: Boolean) {
+            row.bind(
+                mapOf("id" to id, "title" to id, "kind" to "toggle", "enabled" to enabled, "value" to !enabled),
+                colors + mapOf("onAccent" to Color.BLUE),
+            ) { key, value -> calls.add(key to value) }
+            row.layoutPanel()
+        }
+        bind("root", false)
+        val on = row.headerRow.indicator(true)
+        assertEquals(Color.BLUE, on.getPixel(on.width / 4, on.height / 2))
+        assertEquals(Color.CYAN, on.getPixel(3 * on.width / 4, on.height / 2))
+        assertFalse(row.headerRow.performClick())
+        bind("direct", true)
+        row.headerRow.performClick()
         assertEquals(listOf("direct" to true), calls)
-        panel.dispose()
+        row.dispose()
     }
 }

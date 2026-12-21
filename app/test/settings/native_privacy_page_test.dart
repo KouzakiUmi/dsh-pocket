@@ -4,6 +4,7 @@ import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/share_code/share_code_state.dart' show profileExportProvider;
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/ui/settings/privacy_page.dart';
+import 'package:dsh_app/ui/settings/index/spot_anchor.dart';
 import 'package:dsh_app/ui/settings/settings_widgets.dart';
 import 'package:dsh_app/ui/settings/usage_stats_section.dart';
 import 'package:dsh_app/ui/share_code/profile_share_sheet.dart';
@@ -104,10 +105,11 @@ void main() {
     engine.FakeSettingsHost? host,
     int linkCount = 0,
     _Usage? usage,
+    bool focusUsage = false,
   }) async {
     await engine.pumpPage(
       tester,
-      const PrivacyPage(),
+      focusUsage ? SpotFocus(target: Spots.usageStats.id, child: const PrivacyPage()) : const PrivacyPage(),
       overrides: [
         ...engine.engineOverrides(DshClient.withCarrier(host ?? engine.FakeSettingsHost())),
         operatingSystemProvider.overrideWithValue(os),
@@ -156,6 +158,38 @@ void main() {
     expect(find.byType(HostedLinksPage), findsOneWidget);
   });
 
+  testWidgets('failed views and covered pages cannot acknowledge a usage notice', (tester) async {
+    final usage = _Usage();
+    var fail = true;
+    mockNativeSettingsView((created, snapshot) {
+      channel = created;
+      model = snapshot;
+      if (fail) throw PlatformException(code: 'failed');
+    });
+    await pump(tester, usage: usage, focusUsage: true);
+    expect(find.byType(Switch), findsNothing);
+    final old = channel;
+    final oldEpoch = model['viewEpoch'];
+    await emit(tester, 'visible', {'viewEpoch': oldEpoch, 'id': Spots.usageStats.id});
+    expect(usage.notices, 0);
+    fail = false;
+    await tester.tap(find.byKey(const ValueKey('native-settings-page-retry')));
+    await tester.pumpAndSettle();
+    expect(channel.name, isNot(old.name));
+    expect(model['target'], Spots.usageStats.id);
+    await emit(tester, 'visible', {'viewEpoch': oldEpoch, 'id': Spots.usageStats.id});
+    expect(usage.notices, 0);
+    final nav = tester.state<NavigatorState>(find.byType(Navigator));
+    nav.push(MaterialPageRoute<void>(builder: (_) => const Scaffold()));
+    await tester.pumpAndSettle();
+    await emit(tester, 'visible', {'viewEpoch': model['viewEpoch'], 'id': Spots.usageStats.id});
+    expect(usage.notices, 0);
+    nav.pop();
+    await tester.pumpAndSettle();
+    await emit(tester, 'visible', {'viewEpoch': model['viewEpoch'], 'id': Spots.usageStats.id});
+    expect(usage.notices, UsageBuild.blocked ? 0 : 1);
+  });
+
   testWidgets('usage toggles are serialized and the last choice wins', (tester) async {
     if (UsageBuild.blocked) {
       await pump(tester);
@@ -176,6 +210,7 @@ void main() {
     }, pump: false);
     await tester.pump();
     expect(usage.changes, [false]);
+    expect(rowById(Spots.usageStats.id)['value'], isTrue);
     usage.gate!.complete();
     await Future.wait([first, second]);
     await tester.pumpAndSettle();

@@ -31,8 +31,6 @@ object DshFlutterEngine {
             engine.plugins.add(runtime)
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeOutputPlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeDiffPlugin())
-            engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeEnginePlugin())
-            engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeUsageStatsPlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyPrefsPlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeLanguagePlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeQuickPanelItemsPlugin())
