@@ -327,6 +327,46 @@ void main() {
       expect(find.text('V4 Pro 最高'), findsOneWidget);
     });
 
+    testWidgets('an earlier effort timer cannot close a newly opened channel menu', (tester) async {
+      final harness = await _openSheet(tester, _harness(multiCatalog));
+      await tester.tap(find.text('最高'));
+      await tester.pump();
+      expect(_picked(tester, harness)!.reasoningEffort, 'max');
+      await _showChannels(tester, 'DeepSeek');
+      await pumpFrames(tester);
+      expect(find.byKey(const ValueKey('model-channel-menu')), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await pumpFrames(tester);
+      expect(_modelSearch, findsOneWidget);
+      expect(_picked(tester, harness)!.reasoningEffort, 'max');
+    });
+
+    testWidgets('an earlier effort timer cannot dismiss a later model selection', (tester) async {
+      final harness = await _openSheet(tester, _harness(testCatalog));
+      await tester.tap(find.text('最高'));
+      await tester.pump();
+      await tester.tap(find.text('V41 Flash'));
+      await pumpFrames(tester, 9);
+      expect(_picked(tester, harness)!.model, 'deepseek-flash');
+      expect(_modelSearch, findsOneWidget);
+    });
+
+    testWidgets('an earlier effort timer cannot pop a covering dialog', (tester) async {
+      await _openSheet(tester, _harness(testCatalog));
+      await tester.tap(find.text('最高'));
+      await tester.pump();
+      final dialog = showDialog<void>(
+        context: tester.element(_modelSearch),
+        builder: (_) => const AlertDialog(title: Text('Confirm')),
+      );
+      await pumpFrames(tester, 9);
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await pumpFrames(tester);
+      await dialog;
+      expect(_modelSearch, findsOneWidget);
+    });
+
     testWidgets('cards read as selectable buttons to a screen reader', (tester) async {
       final semantics = tester.ensureSemantics();
       final harness = await _openSheet(tester, _harness(testCatalog));

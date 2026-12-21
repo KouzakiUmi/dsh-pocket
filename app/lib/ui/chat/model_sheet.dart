@@ -550,7 +550,10 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
   }
 
   void _toggleChannels() {
-    if (!_channelExpanded) FocusManager.instance.primaryFocus?.unfocus();
+    if (!_channelExpanded) {
+      _close?.cancel();
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
     setState(() => _channelExpanded = !_channelExpanded);
     if (_channelExpanded) {
       _channelOverlay.show();
@@ -569,6 +572,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     if (!_active || view.readOnly) return;
     final available = findModel(view.value, ModelSelection(provider: model.provider, model: model.id));
     if (available == null || !identical(available, model)) return;
+    _close?.cancel();
     final keep = _selection?.reasoningEffort;
     final supported = model.efforts.any((e) => e.id == keep);
     final next = ModelSelection(
@@ -597,7 +601,8 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     _close?.cancel();
     final settle = AppMotion.reduced(context) ? Duration.zero : AppMotion.standard + const Duration(milliseconds: 120);
     _close = Timer(settle, () {
-      if (mounted) Navigator.of(context).maybePop();
+      if (!mounted || !_active || _channelExpanded || ModalRoute.of(context)?.isCurrent != true) return;
+      Navigator.of(context).maybePop();
     });
   }
 
@@ -710,7 +715,12 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
         ),
       ),
     );
-    return UiTrace(scope: 'models', child: sheet);
+    // A new press (including search or scroll) supersedes the effort animation.
+    // Native model callbacks and accessibility actions can arrive without a press.
+    return UiTrace(
+      scope: 'models',
+      child: Listener(onPointerDown: (_) => _close?.cancel(), child: sheet),
+    );
   }
 
   Widget _picker(List<ProviderGroup> groups, ModelInfo? selected, {required bool readOnly}) {

@@ -171,6 +171,18 @@ void main() {
     expect(prefix, hasLength(11));
   });
 
+  testWidgets('a native model callback cancels effort dismissal without a Flutter pointer event', (tester) async {
+    await open(tester, count: 2);
+    await tester.tap(find.text(appL10n.viewModelThinkingLow));
+    await tester.pump();
+    expect(picks.single.reasoningEffort, 'low');
+    await pick(tester, 'shared-1');
+    expect(picks.last.model, 'shared-1');
+    expect(picks.last.reasoningEffort, 'low');
+    expect(find.byType(NativeModelList), findsOneWidget);
+    expect(renders.last['current'], 'shared-1');
+  });
+
   testWidgets('DSH search keeps one native list and preserves effort while rejecting stale and hidden picks', (
     tester,
   ) async {
