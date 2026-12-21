@@ -43,9 +43,17 @@ class StartupModeTile extends ConsumerWidget {
       );
     }
 
+    return NativeSettingsList(nativePanel(context, ref, modes));
+  }
+
+  static NativeSettingsPanel nativePanel(BuildContext context, WidgetRef ref, List<AppMode> modes) {
+    final l10n = context.l10n;
+    final startup = ref.watch(appModeProvider);
+    final hidden = !modes.contains(startup.startup);
+    final selected = hidden ? AppMode.work : startup.startup;
     final (:track, :thumb) = SegmentedPill.fills(Theme.of(context));
     final loaded = ref.watch(slimModeProvider.select((s) => s.loaded)) && startup.loaded;
-    return NativeSettingsList(
+    return NativeSettingsPanel(
       name: 'startup_mode',
       method: 'select',
       segmented: true,

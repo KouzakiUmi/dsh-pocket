@@ -281,7 +281,7 @@ void main() {
     ]) {
       testWidgets('Android search reveals native $name and keeps the target on retry', (tester) async {
         final messenger = tester.binding.defaultBinaryMessenger;
-        final target = 'dsh/native/$name';
+        const target = 'dsh/native/settings_page';
         var attempts = 0;
         late MethodChannel live;
         late int epoch;
@@ -290,17 +290,18 @@ void main() {
           if (call.method != 'create') return null;
           final args = call.arguments as Map;
           final type = args['viewType'] as String;
-          expect(
-            type,
-            isIn(['dsh/native/slim_mode', 'dsh/native/table_tint', 'dsh/native/ui_mode', 'dsh/native/startup_mode']),
-          );
+          expect(type, target);
           final channel = MethodChannel('$type/${args['id']}');
           final fail = type == target && ++attempts == 1;
           messenger.setMockMethodCallHandler(channel, (call) async {
             if (fail) throw PlatformException(code: 'render_failed');
             if (type == target && call.method == 'render') {
               live = channel;
-              epoch = (call.arguments as Map)['viewEpoch'] as int;
+              final page = call.arguments as Map;
+              expect(page['target'], spot.id);
+              final group = (page['groups'] as List).singleWhere((g) => g['spot'] == spot.id);
+              expect(group['id'], name);
+              epoch = group['panel']['viewEpoch'] as int;
             }
             return null;
           });
@@ -327,14 +328,12 @@ void main() {
         await _type(tester, query);
         await tester.tap(find.text(title));
         await tester.pumpAndSettle();
-        final anchor = find.byKey(SpotKey(spot.id));
-        final retryKey = ValueKey('native-${name.replaceAll('_', '-')}-retry');
-        final retry = find.descendant(of: anchor, matching: find.byKey(retryKey));
+        final retry = find.byKey(const ValueKey('native-settings-page-retry'));
         expect(retry.hitTestable(), findsOneWidget);
         await tester.tap(retry);
         await tester.pumpAndSettle();
         expect(attempts, 2);
-        final view = find.descendant(of: anchor, matching: find.byType(AndroidView)).hitTestable();
+        final view = find.byType(AndroidView).hitTestable();
         expect(tester.widget<AndroidView>(view).viewType, target);
         expect(tester.widget<SpotFocus>(find.byType(SpotFocus)).target, spot.id);
         if (spot == Spots.uiMode) {
@@ -347,9 +346,7 @@ void main() {
             await tester.pumpAndSettle();
           }
 
-          await send('height', 120.0);
-          expect(tester.getSize(view).height, 120.0);
-          await send('select', {'viewEpoch': epoch, 'seq': 1, 'id': 'web'});
+          await send('select', {'panel': name, 'viewEpoch': epoch, 'seq': 1, 'id': 'web'});
           expect(navigator.canPop(), isFalse);
           expect(find.text('web active'), findsOneWidget);
           expect((await SharedPreferences.getInstance()).getString(UiModeController.key), 'web');

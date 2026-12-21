@@ -57,46 +57,52 @@ extension SlimFeatureText on SlimFeature {
 class SlimModeSection extends ConsumerWidget {
   const SlimModeSection({super.key});
 
+  static NativeSettingsPanel nativePanel(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final slim = ref.watch(slimModeProvider);
+    final colors = Theme.of(context).colorScheme;
+    return NativeSettingsPanel(
+      name: 'slim_mode',
+      method: 'toggle',
+      rows: [
+        for (final feature in SlimModeState.choices)
+          {
+            'id': feature.name,
+            'title': feature.title(l10n),
+            'detail': feature.detail(l10n),
+            'icon': feature.icon.codePoint,
+            'shown': slim.shows(feature),
+          },
+      ],
+      options: {
+        'loaded': slim.loaded,
+        'onAccent': colors.onPrimary.toARGB32(),
+        'track': colors.outlineVariant.toARGB32(),
+        'thumb': colors.outline.toARGB32(),
+      },
+      onAction: (id, args) {
+        final feature = SlimModeState.choices.asNameMap()[id];
+        final shown = args['shown'];
+        final current = ref.read(slimModeProvider);
+        if (feature == null || shown is! bool || !current.loaded) return null;
+        if (current.shows(feature) == shown) return Future<void>.value();
+        Feel.toggle(shown);
+        return ref.read(slimModeProvider.notifier).show(feature, shown);
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final slim = ref.watch(slimModeProvider);
-    final colors = Theme.of(context).colorScheme;
     return SettingsSection(
       title: l10n.slimTitle,
       spot: Spots.slimMode,
       footer: Text(workOnly ? l10n.pocketSlimFooter : l10n.slimFooter),
       children: [
         if (ref.watch(operatingSystemProvider) == 'android')
-          NativeSettingsList(
-            name: 'slim_mode',
-            method: 'toggle',
-            rows: [
-              for (final feature in SlimModeState.choices)
-                {
-                  'id': feature.name,
-                  'title': feature.title(l10n),
-                  'detail': feature.detail(l10n),
-                  'icon': feature.icon.codePoint,
-                  'shown': slim.shows(feature),
-                },
-            ],
-            options: {
-              'loaded': slim.loaded,
-              'onAccent': colors.onPrimary.toARGB32(),
-              'track': colors.outlineVariant.toARGB32(),
-              'thumb': colors.outline.toARGB32(),
-            },
-            onAction: (id, args) {
-              final feature = SlimModeState.choices.asNameMap()[id];
-              final shown = args['shown'];
-              final current = ref.read(slimModeProvider);
-              if (feature == null || shown is! bool || !current.loaded) return null;
-              if (current.shows(feature) == shown) return Future<void>.value();
-              Feel.toggle(shown);
-              return ref.read(slimModeProvider.notifier).show(feature, shown);
-            },
-          )
+          NativeSettingsList(nativePanel(context, ref))
         else
           for (final feature in SlimModeState.choices)
             SettingsSwitchTile(

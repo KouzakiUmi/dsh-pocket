@@ -85,7 +85,7 @@ jobs:
             cp assets/fonts/NotoSansSC-VF.ttf "$DSH_TEST_FONT_DIR/NotoSansCJK-$weight.ttc"
           done
           python3 ../tooling/test_pocket_delta_release.py
-          flutter test --no-pub --concurrency=2 -r expanded --dart-define=DSH_ROOT_RELEASE=true test/update/public_apk_release_test.dart test/update/rate_limit_ui_test.dart test/modes/native_slim_mode_test.dart test/settings/native_table_tint_test.dart
+          flutter test --no-pub --concurrency=2 -r expanded --dart-define=DSH_ROOT_RELEASE=true test/update/public_apk_release_test.dart test/update/rate_limit_ui_test.dart test/settings/native_settings_page_test.dart test/modes/native_slim_mode_test.dart test/settings/native_table_tint_test.dart
           flutter test --no-pub --concurrency=2 -r expanded --dart-define=DSH_ROOT_RELEASE=true \
             test/settings/native_ui_mode_test.dart test/drawer/root_web_switch_test.dart test/state/ui_mode_state_test.dart test/modes/native_startup_mode_test.dart
           flutter test --no-pub --concurrency=2 -r expanded --dart-define=DSH_ROOT_RELEASE=true test/modes/slim_mode_test.dart test/personal_work_test.dart \
@@ -141,7 +141,7 @@ jobs:
             test/state/ui_mode_state_test.dart test/settings/native_ui_mode_test.dart test/drawer/root_web_switch_test.dart \
             test/state/table_tint_test.dart test/settings/native_table_tint_test.dart \
             test/settings/quick_panel_settings_test.dart test/settings/native_quick_panel_items_test.dart test/shell/quick_panel_test.dart \
-            test/modes/mode_switch_test.dart test/modes/native_startup_mode_test.dart \
+            test/modes/mode_switch_test.dart test/modes/native_startup_mode_test.dart test/settings/native_settings_page_test.dart \
             test/modes/slim_mode_test.dart test/modes/native_slim_mode_test.dart test/settings/search/settings_search_test.dart \
             test/l10n/language_switch_test.dart \
             test/agents/session_model_picker_test.dart test/agents/agent_model_reopen_test.dart test/agents/android_session_probe_test.dart \
@@ -211,9 +211,11 @@ jobs:
             sleep 2
           done
           ./gradlew --max-workers=2 connectedDebugAndroidTest \
-            -Pandroid.testInstrumentationRunnerArguments.class=io.github.kouzakiumi.dsh_pocket.nativeui.SettingsIndicatorTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeUsageStatsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyPrefsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeLanguagePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSlimModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeTableTintPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeUiModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeStartupModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeQuickPanelItemsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPickerPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeChatTextSizePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeDiffViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePhoneRecordsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeModelPickerViewTest
+            -Pandroid.testInstrumentationRunnerArguments.class=io.github.kouzakiumi.dsh_pocket.nativeui.SettingsIndicatorTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeUsageStatsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyPrefsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeLanguagePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSlimModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeTableTintPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeUiModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeStartupModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeQuickPanelItemsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPickerPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeChatTextSizePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeDiffViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePhoneRecordsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsRowTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeModelPickerViewTest
           # A platform runner that discovers zero tests can still exit successfully.
-          for method in testTransparentPillGridEqualWidthOddSpanAndSelectionCallback testPerformanceModeAndEffectIndicators testPerformanceSearchRevealsRowOnlyOnce testDeveloperSwitchMirrorsInRtlAndRespectsAvailability testDiffActionsAndCodeWidthOnNarrowScreen testActionsModeReadOnlyAndToneColors testTracesModeCopySaveAndBusyPreservesScroll testStaleRevisionAndRecycledCallbacksBlocked \
+          for method in testPanelInjectionRowReuseDynamicRemovalEpochIsolationAndTargetHighlight testRtlLargeFontAndInvalidModelThrows \
+            testToggleActionChoiceAndRebindCallbackGuard testNumberAndTextPreserveDraftAcrossRebindAndRejectInvalidInputs \
+            testTransparentPillGridEqualWidthOddSpanAndSelectionCallback testPerformanceModeAndEffectIndicators testPerformanceSearchRevealsRowOnlyOnce testDeveloperSwitchMirrorsInRtlAndRespectsAvailability testDiffActionsAndCodeWidthOnNarrowScreen testActionsModeReadOnlyAndToneColors testTracesModeCopySaveAndBusyPreservesScroll testStaleRevisionAndRecycledCallbacksBlocked \
             testTalkBackSemanticsHeadingAndRapidTogglePreservesRowIdentity testVisibleNoticeAndSearchHighlightWaitUntilActuallyVisible \
             testDynamicFontScaleAndRtlAtNarrowWidthMeasureWithoutClipping testInvalidRenderThrowsWithoutEmittingVisible \
             testTalkBackSemanticsSingleFlightSaveAndRetryButton \

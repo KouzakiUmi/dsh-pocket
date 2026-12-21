@@ -16,7 +16,7 @@ import 'package:dsh_app/ui/settings/quick_panel_items_sheet.dart';
 import 'package:dsh_app/ui/shell/sessions_drawer.dart' show DrawerDestination;
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart';
-import 'package:flutter/gestures.dart' show HorizontalDragGestureRecognizer;
+import 'package:flutter/gestures.dart' show EagerGestureRecognizer;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -132,20 +132,23 @@ void main() {
   testWidgets('Android interface settings isolate the quick panel sheet from all inline lists', (tester) async {
     final messenger = tester.binding.defaultBinaryMessenger;
     const viewType = 'dsh/native/quick_panel_items';
-    const homeType = 'dsh/native/ui_mode';
-    const startupType = 'dsh/native/startup_mode';
-    const tintType = 'dsh/native/table_tint';
-    const slimType = 'dsh/native/slim_mode';
+    const pageType = 'dsh/native/settings_page';
+    const homeType = 'ui_mode';
+    const startupType = 'startup_mode';
+    const tintType = 'table_tint';
+    const slimType = 'slim_mode';
     final channels = <String, MethodChannel>{};
     final models = <String, Map>{};
     Future<void> send(String type, String method, Map<String, Object> args) async {
-      final channel = channels[type]!;
-      await messenger.handlePlatformMessage(
+      final panel = type != viewType && type != pageType;
+      final channel = channels[panel ? pageType : type]!;
+      final handled = messenger.handlePlatformMessage(
         channel.name,
-        channel.codec.encodeMethodCall(MethodCall(method, args)),
+        channel.codec.encodeMethodCall(MethodCall(method, {...args, if (panel) 'panel': type})),
         (_) {},
       );
       await _settle(tester);
+      await handled;
     }
 
     messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
@@ -153,10 +156,16 @@ void main() {
       if (call.method != 'create') return null;
       final args = call.arguments as Map;
       final type = args['viewType'] as String;
-      expect(type, isIn([slimType, viewType, tintType, homeType, startupType]));
+      expect(type, isIn([pageType, viewType]));
       final channel = channels[type] = MethodChannel('$type/${args['id']}');
       messenger.setMockMethodCallHandler(channel, (request) async {
-        if (request.method == 'render') models[type] = request.arguments as Map;
+        if (request.method != 'render') return null;
+        final model = models[type] = request.arguments as Map;
+        if (type == pageType) {
+          for (final group in model['groups'] as List) {
+            models[group['id'] as String] = (group['panel'] ?? group) as Map;
+          }
+        }
         return null;
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
@@ -168,29 +177,55 @@ void main() {
       SlimModeController.optInKey(SlimFeature.companion): true,
       SlimModeController.optInKey(SlimFeature.tavern): true,
     });
+    final describe = engine.recordedDescribe();
+    final conversation = (describe['namespaces'] as List).singleWhere((ns) => ns['ns'] == 'ui-conversation');
+    final schema = conversation['schema'] as Map;
+    final refs = schema['refs'] as Map;
+    refs['10001'] = {
+      'type': 'number',
+      'meta': {'min': 1, 'max': 10, 'step': 1, 'default': 3},
+    };
+    refs[schema['uid'].toString()]['dict']['maxConcurrentFileUploads'] = 10001;
+    final host = engine.FakeSettingsHost(describe: describe);
     await engine.pumpPage(
       tester,
       const InterfacePage(),
       overrides: [
-        ...engine.engineOverrides(DshClient.withCarrier(engine.FakeSettingsHost())),
+        ...engine.engineOverrides(DshClient.withCarrier(host)),
         operatingSystemProvider.overrideWithValue('android'),
       ],
       height: 2200,
     );
-    final startup = find.descendant(
-      of: find.byKey(const ValueKey('interface-startup-mode')),
-      matching: find.byType(AndroidView),
+    final control = tester.widget<AndroidView>(find.byType(AndroidView));
+    expect(control.viewType, pageType);
+    expect(control.gestureRecognizers?.single.type, EagerGestureRecognizer);
+    expect(
+      models.keys,
+      containsAll([slimType, tintType, homeType, startupType, 'chat', 'feedback', 'web', 'start', 'quick']),
     );
-    final control = tester.widget<AndroidView>(startup);
-    expect(control.viewType, startupType);
-    expect(control.gestureRecognizers?.single.type, HorizontalDragGestureRecognizer);
+    final pageEpoch = models[pageType]!['viewEpoch'] as int;
+    Future<void> row(String id, Object value) =>
+        send(pageType, 'row', {'viewEpoch': pageEpoch, 'id': id, 'value': value});
+    final container = _container(tester);
+    await row('quick-panel-swipe', false);
+    expect(container.read(quickPanelProvider).swipe, isFalse);
+    await row('quick-panel-swipe', true);
+    expect(container.read(quickPanelProvider).swipe, isTrue);
+    await row('ui-conversation:maxConcurrentFileUploads', '-1');
+    await row('ui-chat:transcriptView', 100);
+    expect(host.mutates(), isEmpty);
+    await row('ui-conversation:maxConcurrentFileUploads', '5');
+    expect(host.namespaces['ui-conversation']!.user['maxConcurrentFileUploads'], 5);
+    await row('ui-conversation:maxConcurrentFileUploads', {'reset': true});
+    expect(host.namespaces['ui-conversation']!.user.containsKey('maxConcurrentFileUploads'), isFalse);
+    await row('ui-conversation:busyEnter', 1);
+    expect(host.namespaces['ui-conversation']!.user['busyEnter'], 'steer');
     final startupEpoch = models[startupType]!['viewEpoch'] as int;
     final selectTavern = {'viewEpoch': startupEpoch, 'seq': 1, 'id': 'tavern'};
-    await _openSheet(tester);
+    await row('quick-panel-items', true);
     expect(_inSheet(find.byType(AndroidView)), findsOneWidget);
     expect(_inSheet(find.byType(ReorderableListView)), findsNothing);
-    expect(channels.keys, containsAll([slimType, viewType, tintType, homeType, startupType]));
-    final container = _container(tester);
+    expect(channels.keys, containsAll([pageType, viewType]));
     final slimBefore = container.read(slimModeProvider).hidden;
     final epoch = models[slimType]!['viewEpoch'] as int;
     final homeEpoch = models[homeType]!['viewEpoch'] as int;
@@ -211,7 +246,10 @@ void main() {
     await tester.binding.handlePopRoute();
     await _settle(tester);
     expect(await _stored(), ['plugins', 'settings']);
-    expect(find.descendant(of: find.byKey(_itemsRow), matching: find.text('插件、设置')), findsOneWidget);
+    final items = (models['quick']!['rows'] as List).singleWhere((row) => row['id'] == 'quick-panel-items');
+    expect(items['detail'], '插件、设置');
+    await row('quick-panel-items', true);
+    expect(find.byType(QuickPanelItemsSheet), findsNothing);
     // All inline lists reject late actions and restart their own sequences.
     expect(models[homeType]!['viewEpoch'], homeEpoch + 1);
     expect(models[tintType]!['viewEpoch'], tintEpoch + 1);

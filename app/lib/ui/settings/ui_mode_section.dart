@@ -22,6 +22,27 @@ class UiModeSection extends ConsumerWidget {
     return controller.set(mode);
   }
 
+  static NativeSettingsPanel nativePanel(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final current = ref.watch(uiModeProvider);
+    return NativeSettingsPanel(
+      name: 'ui_mode',
+      method: 'select',
+      options: {'loaded': current.loaded, 'selected': current.mode.name},
+      rows: [
+        for (final mode in UiMode.values)
+          {'id': mode.name, 'title': mode.label(l10n), 'detail': mode == UiMode.web ? l10n.hubInterfaceWebHint : ''},
+      ],
+      onAction: (id, _) {
+        final mode = UiMode.values.asNameMap()[id];
+        final latest = ref.read(uiModeProvider);
+        if (mode == null || !latest.loaded || latest.mode == mode) return null;
+        Feel.tap();
+        return _choose(context, ref, mode);
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
@@ -31,26 +52,7 @@ class UiModeSection extends ConsumerWidget {
       spot: Spots.uiMode,
       children: [
         if (ref.watch(operatingSystemProvider) == 'android')
-          NativeSettingsList(
-            name: 'ui_mode',
-            method: 'select',
-            options: {'loaded': current.loaded, 'selected': current.mode.name},
-            rows: [
-              for (final mode in UiMode.values)
-                {
-                  'id': mode.name,
-                  'title': mode.label(l10n),
-                  'detail': mode == UiMode.web ? l10n.hubInterfaceWebHint : '',
-                },
-            ],
-            onAction: (id, _) {
-              final mode = UiMode.values.asNameMap()[id];
-              final latest = ref.read(uiModeProvider);
-              if (mode == null || !latest.loaded || latest.mode == mode) return null;
-              Feel.tap();
-              return _choose(context, ref, mode);
-            },
-          )
+          NativeSettingsList(nativePanel(context, ref))
         else
           for (final mode in UiMode.values)
             Semantics(

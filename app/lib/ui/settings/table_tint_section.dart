@@ -40,6 +40,24 @@ extension on TableTint {
 class TableTintSection extends ConsumerWidget {
   const TableTintSection({super.key});
 
+  static NativeSettingsPanel nativePanel(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final selected = ref.watch(tableTintProvider);
+    return NativeSettingsPanel(
+      name: 'table_tint',
+      method: 'select',
+      rows: [for (final tint in TableTint.values) tint.row(theme, l10n)],
+      options: {'selected': selected.name},
+      onAction: (id, _) {
+        final tint = TableTint.values.asNameMap()[id];
+        if (tint == null) return null;
+        Feel.tap();
+        return ref.read(tableTintProvider.notifier).set(tint);
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
@@ -50,18 +68,7 @@ class TableTintSection extends ConsumerWidget {
       spot: Spots.tableTint,
       children: [
         if (ref.watch(operatingSystemProvider) == 'android')
-          NativeSettingsList(
-            name: 'table_tint',
-            method: 'select',
-            rows: [for (final tint in TableTint.values) tint.row(theme, l10n)],
-            options: {'selected': selected.name},
-            onAction: (id, _) {
-              final tint = TableTint.values.asNameMap()[id];
-              if (tint == null) return null;
-              Feel.tap();
-              return ref.read(tableTintProvider.notifier).set(tint);
-            },
-          )
+          NativeSettingsList(nativePanel(context, ref))
         else
           for (final tint in TableTint.values)
             Semantics(

@@ -1,0 +1,837 @@
+package io.github.kouzakiumi.dsh_pocket.nativeui
+
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.text.Editable
+import android.text.InputType
+import android.text.TextUtils
+import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.EditorInfo
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.TextView
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+internal data class NativeSettingsRowTheme(
+    val bg: Int,
+    val card: Int,
+    val fg: Int,
+    val muted: Int,
+    val accent: Int,
+    val divider: Int,
+) {
+    val onAccent: Int
+        get() {
+            val lum = 0.299 * Color.red(accent) + 0.587 * Color.green(accent) + 0.114 * Color.blue(accent)
+            return if (lum > 155) Color.BLACK else Color.WHITE
+        }
+
+    companion object {
+        private fun parseColor(map: Map<*, *>, key: String, fallback: Int): Int = when (val v = map[key]) {
+            is Int -> v
+            is Long -> if (v in 0..0xffffffffL) v.toInt() else fallback
+            else -> fallback
+        }
+
+        fun parse(map: Map<*, *>): NativeSettingsRowTheme = NativeSettingsRowTheme(
+            bg = parseColor(map, "bg", Color.WHITE),
+            card = parseColor(map, "card", Color.WHITE),
+            fg = parseColor(map, "fg", Color.BLACK),
+            muted = parseColor(map, "muted", Color.DKGRAY),
+            accent = parseColor(map, "accent", 0xFF2563EB.toInt()),
+            divider = parseColor(map, "divider", Color.LTGRAY),
+        )
+    }
+}
+
+internal data class NativeSettingsRowModel(
+    val id: String,
+    val title: String,
+    val kind: String,
+    val spot: String?,
+    val detail: String,
+    val enabled: Boolean,
+    val toggleValue: Boolean = false,
+    val options: List<String> = emptyList(),
+    val choiceIndex: Int = -1,
+    val stringValue: String = "",
+    val min: Double? = null,
+    val max: Double? = null,
+    val integer: Boolean = false,
+    val saveLabel: String = "",
+    val resetLabel: String = "",
+    val cancelLabel: String = "",
+    val modified: Boolean = false,
+) {
+    fun isValidNumber(raw: String): Boolean {
+        val text = raw.trim()
+        if (text.isEmpty()) return false
+        val num = if (integer) {
+            if (!INTEGER_PATTERN.matches(text)) return false
+            text.toLongOrNull()?.toDouble() ?: return false
+        } else {
+            if (!DECIMAL_PATTERN.matches(text)) return false
+            text.toDoubleOrNull() ?: return false
+        }
+        if (!num.isFinite()) return false
+        if (min != null && num < min) return false
+        if (max != null && num > max) return false
+        return true
+    }
+
+    companion object {
+        private val VALID_KINDS = setOf("toggle", "action", "choice", "number", "text")
+        private val INTEGER_PATTERN = Regex("^[+-]?\\d+$")
+        private val DECIMAL_PATTERN = Regex("^[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[eE][+-]?\\d+)?$")
+
+        fun parse(map: Map<*, *>): NativeSettingsRowModel? {
+            val id = (map["id"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+            val title = (map["title"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+            val kind = (map["kind"] as? String)?.takeIf { it in VALID_KINDS } ?: return null
+            val spot = (map["spot"] as? String)?.ifBlank { null }
+            val detail = (map["detail"] as? String).orEmpty()
+            val enabled = map["enabled"] as? Boolean ?: return null
+            return when (kind) {
+                "toggle" -> {
+                    val value = map["value"] as? Boolean ?: return null
+                    NativeSettingsRowModel(
+                        id = id,
+                        title = title,
+                        kind = kind,
+                        spot = spot,
+                        detail = detail,
+                        enabled = enabled,
+                        toggleValue = value,
+                    )
+                }
+                "action" -> NativeSettingsRowModel(
+                    id = id,
+                    title = title,
+                    kind = kind,
+                    spot = spot,
+                    detail = detail,
+                    enabled = enabled,
+                )
+                "choice" -> {
+                    val rawOptions = map["options"] as? List<*> ?: return null
+                    val options = rawOptions.map { (it as? String) ?: return null }
+                    val index = (map["value"] as? Int) ?: return null
+                    if (index < -1 || index >= options.size) return null
+                    val saveLabel = (map["saveLabel"] as? String).orEmpty()
+                    val resetLabel = (map["resetLabel"] as? String).orEmpty()
+                    val cancelLabel = (map["cancelLabel"] as? String).orEmpty()
+                    val modified = map["modified"] as? Boolean ?: false
+                    NativeSettingsRowModel(
+                        id = id,
+                        title = title,
+                        kind = kind,
+                        spot = spot,
+                        detail = detail,
+                        enabled = enabled,
+                        options = options,
+                        choiceIndex = index,
+                        saveLabel = saveLabel,
+                        resetLabel = resetLabel,
+                        cancelLabel = cancelLabel,
+                        modified = modified,
+                    )
+                }
+                "number" -> {
+                    val value = map["value"] as? String ?: return null
+                    val min = (map["min"] as? Number)?.toDouble()?.takeIf { it.isFinite() }
+                    val max = (map["max"] as? Number)?.toDouble()?.takeIf { it.isFinite() }
+                    val integer = map["integer"] as? Boolean ?: false
+                    val saveLabel = (map["saveLabel"] as? String).orEmpty()
+                    val resetLabel = (map["resetLabel"] as? String).orEmpty()
+                    val cancelLabel = (map["cancelLabel"] as? String).orEmpty()
+                    val modified = map["modified"] as? Boolean ?: false
+                    NativeSettingsRowModel(
+                        id = id,
+                        title = title,
+                        kind = kind,
+                        spot = spot,
+                        detail = detail,
+                        enabled = enabled,
+                        stringValue = value,
+                        min = min,
+                        max = max,
+                        integer = integer,
+                        saveLabel = saveLabel,
+                        resetLabel = resetLabel,
+                        cancelLabel = cancelLabel,
+                        modified = modified,
+                    )
+                }
+                else -> {
+                    val value = map["value"] as? String ?: return null
+                    val saveLabel = (map["saveLabel"] as? String).orEmpty()
+                    val resetLabel = (map["resetLabel"] as? String).orEmpty()
+                    val cancelLabel = (map["cancelLabel"] as? String).orEmpty()
+                    val modified = map["modified"] as? Boolean ?: false
+                    NativeSettingsRowModel(
+                        id = id,
+                        title = title,
+                        kind = kind,
+                        spot = spot,
+                        detail = detail,
+                        enabled = enabled,
+                        stringValue = value,
+                        saveLabel = saveLabel,
+                        resetLabel = resetLabel,
+                        cancelLabel = cancelLabel,
+                        modified = modified,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private class RowChevronView(context: Context) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val path = Path()
+    var tintColor: Int = Color.GRAY
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+    var expanded: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    init {
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val density = resources.displayMetrics.density
+        paint.color = tintColor
+        paint.strokeWidth = density * 1.8f
+        val cx = width / 2f
+        val cy = height / 2f
+        val s = density * 4.5f
+        path.reset()
+        if (expanded) {
+            path.moveTo(cx - s, cy - s * 0.45f)
+            path.lineTo(cx, cy + s * 0.55f)
+            path.lineTo(cx + s, cy - s * 0.45f)
+        } else if (layoutDirection == LAYOUT_DIRECTION_RTL) {
+            path.moveTo(cx + s * 0.45f, cy - s)
+            path.lineTo(cx - s * 0.55f, cy)
+            path.lineTo(cx + s * 0.45f, cy + s)
+        } else {
+            path.moveTo(cx - s * 0.45f, cy - s)
+            path.lineTo(cx + s * 0.55f, cy)
+            path.lineTo(cx - s * 0.45f, cy + s)
+        }
+        canvas.drawPath(path, paint)
+    }
+}
+
+/**
+ * Reusable generic Android settings row supporting `toggle`, `action`,
+ * `choice`, `number`, and `text` kinds with inline expansion and no Activity
+ * dependency. Preserves in-progress drafts across re-binds of the same
+ * `(id, kind)`, replaces action callbacks cleanly on re-bind, and guards
+ * disabled, out-of-range, and disposed states against accidental callbacks.
+ */
+class NativeSettingsRow(context: Context) : LinearLayout(context) {
+
+    private var model: NativeSettingsRowModel? = null
+    private var theme: NativeSettingsRowTheme = NativeSettingsRowTheme.parse(emptyMap<String, Any>())
+    private var currentAction: ((String, Any) -> Unit)? = null
+    private var expanded = false
+    private var disposed = false
+    private var applyingDraft = false
+    private var draftText = ""
+
+    internal val headerRow: LinearLayout
+    internal val titleView: TextView
+    internal val detailView: TextView
+    internal val valueView: TextView
+    private val trailingContainer: LinearLayout
+    private val chevronView: RowChevronView
+    internal val editorContainer: LinearLayout
+    internal var activeEditText: EditText? = null
+    internal var activeSaveButton: TextView? = null
+    internal var activeResetButton: TextView? = null
+    internal var activeCancelButton: TextView? = null
+    private var toggleIndicator: SettingsIndicator? = null
+    private var draftWatcher: TextWatcher? = null
+
+    init {
+        orientation = VERTICAL
+        setBackgroundColor(Color.TRANSPARENT)
+
+        headerRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(52)
+            setPaddingRelative(dp(16), dp(12), dp(16), dp(12))
+            isFocusable = true
+        }
+        val textColumn = LinearLayout(context).apply {
+            orientation = VERTICAL
+        }
+        titleView = TextView(context).apply {
+            textSize = 15f
+            setLineSpacing(dp(1).toFloat(), 1.12f)
+            gravity = Gravity.START
+        }
+        detailView = TextView(context).apply {
+            textSize = 13f
+            setLineSpacing(dp(1).toFloat(), 1.08f)
+            gravity = Gravity.START
+            setPaddingRelative(0, dp(2), 0, 0)
+        }
+        textColumn.addView(titleView, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        textColumn.addView(detailView, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        headerRow.addView(
+            textColumn,
+            LayoutParams(0, WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(12)
+            },
+        )
+
+        trailingContainer = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        valueView = TextView(context).apply {
+            textSize = 14f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            maxWidth = dp(130)
+            visibility = View.GONE
+        }
+        chevronView = RowChevronView(context)
+        trailingContainer.addView(valueView, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        trailingContainer.addView(
+            chevronView,
+            LayoutParams(dp(18), dp(18)).apply {
+                marginStart = dp(6)
+            },
+        )
+        headerRow.addView(trailingContainer, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        addView(headerRow, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
+        editorContainer = LinearLayout(context).apply {
+            orientation = VERTICAL
+            setPaddingRelative(dp(16), 0, dp(16), dp(12))
+            visibility = View.GONE
+        }
+        addView(editorContainer, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+    }
+
+    private fun dp(value: Int) = (resources.displayMetrics.density * value).roundToInt()
+
+    private fun withAlpha(color: Int, alpha: Int): Int =
+        (color and 0x00FFFFFF) or (alpha.coerceIn(0, 255) shl 24)
+
+    private fun buttonDrawable(fill: Int, stroke: Int? = null) = GradientDrawable().apply {
+        cornerRadius = dp(18).toFloat()
+        setColor(fill)
+        if (stroke != null) {
+            setStroke(max(1, (resources.displayMetrics.density * 1f).roundToInt()), stroke)
+        }
+    }
+
+    private fun inputDrawable(fill: Int, stroke: Int, strokeDp: Float = 1f) = GradientDrawable().apply {
+        cornerRadius = dp(12).toFloat()
+        setColor(fill)
+        setStroke(max(1, (resources.displayMetrics.density * strokeDp).roundToInt()), stroke)
+    }
+
+    fun bind(row: Map<*, *>, theme: Map<*, *>, onAction: (String, Any) -> Unit) {
+        if (disposed) return
+        val next = NativeSettingsRowModel.parse(row)
+            ?: throw IllegalArgumentException("Invalid settings row model")
+        val nextTheme = NativeSettingsRowTheme.parse(theme)
+        val previous = model
+        currentAction = onAction
+        if (next == previous && nextTheme == this.theme) return
+        val sameIdentity = previous != null && previous.id == next.id && previous.kind == next.kind
+
+        if (!sameIdentity) {
+            collapseAndClearEditor()
+            draftText = next.stringValue
+        } else if (!expanded && (next.kind == "number" || next.kind == "text")) {
+            draftText = next.stringValue
+        }
+
+        model = next
+        this.theme = nextTheme
+
+        titleView.text = next.title
+        titleView.setTextColor(nextTheme.fg)
+
+        detailView.text = next.detail
+        detailView.setTextColor(nextTheme.muted)
+        detailView.visibility = if (next.detail.isNotEmpty()) View.VISIBLE else View.GONE
+
+        headerRow.isEnabled = next.enabled
+        headerRow.isClickable = next.enabled
+        headerRow.alpha = if (next.enabled) 1f else 0.5f
+
+        bindHeaderTrailing(next, nextTheme)
+        if (expanded && (next.kind == "choice" || next.kind == "number" || next.kind == "text")) {
+            if (next.kind == "choice") {
+                renderChoiceEditor(next, nextTheme)
+            } else {
+                updateTextOrNumberEditorState(next, nextTheme, preserveInput = sameIdentity)
+            }
+        }
+    }
+
+    private fun bindHeaderTrailing(current: NativeSettingsRowModel, t: NativeSettingsRowTheme) {
+        toggleIndicator?.let { trailingContainer.removeView(it) }
+        toggleIndicator = null
+        chevronView.tintColor = t.muted
+        chevronView.expanded = expanded
+
+        when (current.kind) {
+            "toggle" -> {
+                valueView.visibility = View.GONE
+                chevronView.visibility = View.GONE
+                val indicator = SettingsIndicator(
+                    context,
+                    checked = current.toggleValue,
+                    ink = if (current.toggleValue) t.onAccent else t.muted,
+                    track = if (current.toggleValue) t.accent else withAlpha(t.muted, 0x44),
+                ).apply {
+                    isClickable = false
+                    isFocusable = false
+                    isEnabled = current.enabled
+                }
+                toggleIndicator = indicator
+                trailingContainer.addView(indicator)
+                indicator.describeRow(headerRow, current.title, current.detail)
+                headerRow.setOnClickListener(
+                    if (current.enabled) {
+                        OnClickListener {
+                            if (disposed) return@OnClickListener
+                            val latest = model ?: return@OnClickListener
+                            if (!latest.enabled) return@OnClickListener
+                            val changed = latest.copy(toggleValue = !latest.toggleValue)
+                            model = changed
+                            bindHeaderTrailing(changed, theme)
+                            currentAction?.invoke(changed.id, changed.toggleValue)
+                        }
+                    } else {
+                        null
+                    },
+                )
+            }
+            "action" -> {
+                valueView.visibility = View.GONE
+                chevronView.visibility = if (current.enabled) View.VISIBLE else View.GONE
+                chevronView.expanded = false
+                headerRow.contentDescription = listOf(current.title, current.detail)
+                    .filter { it.isNotBlank() }.joinToString(", ")
+                headerRow.accessibilityDelegate = object : AccessibilityDelegate() {
+                    override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                        super.onInitializeAccessibilityNodeInfo(host, info)
+                        info.className = Button::class.java.name
+                    }
+                }
+                headerRow.setOnClickListener(
+                    if (current.enabled) {
+                        OnClickListener {
+                            if (disposed) return@OnClickListener
+                            val latest = model ?: return@OnClickListener
+                            if (!latest.enabled) return@OnClickListener
+                            currentAction?.invoke(latest.id, true)
+                        }
+                    } else {
+                        null
+                    },
+                )
+            }
+            "choice" -> {
+                val summary = current.options.getOrNull(current.choiceIndex).orEmpty()
+                valueView.text = summary
+                valueView.setTextColor(t.muted)
+                valueView.visibility = if (summary.isNotEmpty()) View.VISIBLE else View.GONE
+                chevronView.visibility = View.VISIBLE
+                headerRow.contentDescription = listOf(current.title, summary, current.detail)
+                    .filter { it.isNotBlank() }.joinToString(", ")
+                headerRow.accessibilityDelegate = null
+                headerRow.setOnClickListener(
+                    if (current.enabled) OnClickListener { toggleExpanded() } else null,
+                )
+            }
+            else -> {
+                valueView.text = current.stringValue
+                valueView.setTextColor(t.muted)
+                valueView.visibility = if (current.stringValue.isNotEmpty()) View.VISIBLE else View.GONE
+                chevronView.visibility = View.VISIBLE
+                headerRow.contentDescription = listOf(current.title, current.stringValue, current.detail)
+                    .filter { it.isNotBlank() }.joinToString(", ")
+                headerRow.accessibilityDelegate = null
+                headerRow.setOnClickListener(
+                    if (current.enabled) OnClickListener { toggleExpanded() } else null,
+                )
+            }
+        }
+    }
+
+    internal fun toggleExpanded() {
+        if (disposed) return
+        val current = model ?: return
+        if (!current.enabled) return
+        if (current.kind != "choice" && current.kind != "number" && current.kind != "text") return
+        if (expanded) {
+            collapseAndClearEditor()
+            chevronView.expanded = false
+            return
+        }
+        expanded = true
+        chevronView.expanded = true
+        editorContainer.visibility = View.VISIBLE
+        if (current.kind == "choice") {
+            renderChoiceEditor(current, theme)
+        } else {
+            draftText = current.stringValue
+            buildTextOrNumberEditor(current, theme)
+        }
+    }
+
+    private fun renderChoiceEditor(current: NativeSettingsRowModel, t: NativeSettingsRowTheme) {
+        editorContainer.removeAllViews()
+        activeEditText = null
+        activeSaveButton = null
+        activeResetButton = null
+        activeCancelButton = null
+
+        val list = LinearLayout(context).apply {
+            orientation = VERTICAL
+        }
+        current.options.forEachIndexed { index, option ->
+            val selected = index == current.choiceIndex
+            val optionRow = LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(44)
+                setPaddingRelative(dp(12), dp(8), dp(12), dp(8))
+                isFocusable = true
+                isEnabled = current.enabled
+                isClickable = current.enabled
+                tag = "option-$index"
+                setOnClickListener {
+                    if (disposed || !expanded || list.parent !== editorContainer) return@setOnClickListener
+                    val latest = model ?: return@setOnClickListener
+                    if (!latest.enabled || index !in latest.options.indices) return@setOnClickListener
+                    val action = currentAction
+                    collapseAndClearEditor()
+                    chevronView.expanded = false
+                    action?.invoke(latest.id, index)
+                }
+            }
+            val label = TextView(context).apply {
+                text = option
+                textSize = 14f
+                setTextColor(if (selected) t.accent else t.fg)
+                setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            }
+            optionRow.addView(label, LayoutParams(0, WRAP_CONTENT, 1f))
+            val radio = SettingsIndicator(
+                context,
+                checked = selected,
+                ink = if (selected) t.accent else t.muted,
+                track = null,
+            ).apply {
+                isClickable = false
+                isFocusable = false
+                isEnabled = current.enabled
+            }
+            optionRow.addView(radio)
+            optionRow.contentDescription = option
+            optionRow.accessibilityDelegate = object : AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.className = RadioButton::class.java.name
+                    info.isCheckable = true
+                    info.isChecked = selected
+                }
+            }
+            list.addView(optionRow, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        editorContainer.addView(list, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
+        val buttons = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.END
+            setPaddingRelative(0, dp(8), 0, 0)
+        }
+        if (current.modified && current.resetLabel.isNotEmpty()) {
+            val resetBtn = makeActionButton(current.resetLabel, t.accent, buttonDrawable(Color.TRANSPARENT, withAlpha(t.muted, 0x66)), current.enabled) {
+                emitReset()
+            }
+            activeResetButton = resetBtn
+            buttons.addView(resetBtn, LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+        }
+        if (current.cancelLabel.isNotEmpty()) {
+            val cancelBtn = makeActionButton(current.cancelLabel, t.fg, buttonDrawable(Color.TRANSPARENT, withAlpha(t.muted, 0x66)), true) {
+                collapseAndClearEditor()
+                chevronView.expanded = false
+            }
+            activeCancelButton = cancelBtn
+            buttons.addView(cancelBtn, LayoutParams(0, WRAP_CONTENT, 1f))
+        }
+        if (buttons.childCount > 0) {
+            editorContainer.addView(buttons, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+    }
+
+    private fun buildTextOrNumberEditor(current: NativeSettingsRowModel, t: NativeSettingsRowTheme) {
+        editorContainer.removeAllViews()
+        val watcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                if (disposed || applyingDraft) return
+                draftText = s?.toString().orEmpty()
+                val latest = model ?: return
+                refreshEditorValidation(latest, theme)
+            }
+        }
+        draftWatcher = watcher
+
+        val edit = EditText(context).apply {
+            isSingleLine = true
+            maxLines = 1
+            textSize = 15f
+            minimumHeight = dp(44)
+            setPaddingRelative(dp(12), dp(8), dp(12), dp(8))
+            inputType = if (current.kind == "number") {
+                val base = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
+                if (current.integer) base else base or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            } else {
+                InputType.TYPE_CLASS_TEXT
+            }
+            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            applyingDraft = true
+            try {
+                setText(draftText)
+                setSelection(text?.length ?: 0)
+            } finally {
+                applyingDraft = false
+            }
+            addTextChangedListener(watcher)
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_DONE) {
+                    emitSave()
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        activeEditText = edit
+        editorContainer.addView(edit, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
+        val buttons = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.END
+            setPaddingRelative(0, dp(8), 0, 0)
+        }
+        val cancelBtn = makeActionButton(
+            current.cancelLabel.ifEmpty { "Cancel" },
+            t.fg,
+            buttonDrawable(Color.TRANSPARENT, withAlpha(t.muted, 0x66)),
+            true,
+        ) {
+            collapseAndClearEditor()
+            chevronView.expanded = false
+        }
+        activeCancelButton = cancelBtn
+        buttons.addView(cancelBtn, LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+
+        if (current.modified && current.resetLabel.isNotEmpty()) {
+            val resetBtn = makeActionButton(
+                current.resetLabel,
+                t.accent,
+                buttonDrawable(Color.TRANSPARENT, withAlpha(t.muted, 0x66)),
+                current.enabled,
+            ) {
+                emitReset()
+            }
+            activeResetButton = resetBtn
+            buttons.addView(resetBtn, LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+        }
+
+        val saveBtn = makeActionButton(
+            current.saveLabel.ifEmpty { "Save" },
+            t.onAccent,
+            buttonDrawable(t.accent),
+            current.enabled,
+        ) {
+            emitSave()
+        }
+        activeSaveButton = saveBtn
+        buttons.addView(saveBtn, LayoutParams(0, WRAP_CONTENT, 1f))
+
+        editorContainer.addView(buttons, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        refreshEditorValidation(current, t)
+    }
+
+    private fun updateTextOrNumberEditorState(
+        current: NativeSettingsRowModel,
+        t: NativeSettingsRowTheme,
+        preserveInput: Boolean,
+    ) {
+        val edit = activeEditText
+        if (edit == null) {
+            buildTextOrNumberEditor(current, t)
+            return
+        }
+        if (!preserveInput) {
+            applyingDraft = true
+            try {
+                draftText = current.stringValue
+                edit.setText(draftText)
+                edit.setSelection(edit.text?.length ?: 0)
+            } finally {
+                applyingDraft = false
+            }
+        }
+        edit.isEnabled = current.enabled
+        activeCancelButton?.text = current.cancelLabel.ifEmpty { "Cancel" }
+        activeSaveButton?.text = current.saveLabel.ifEmpty { "Save" }
+        activeResetButton?.apply {
+            text = current.resetLabel
+            isEnabled = current.enabled
+            isClickable = current.enabled
+            visibility = if (current.modified && current.resetLabel.isNotEmpty()) View.VISIBLE else View.GONE
+        }
+        refreshEditorValidation(current, t)
+    }
+
+    private fun refreshEditorValidation(current: NativeSettingsRowModel, t: NativeSettingsRowTheme) {
+        val edit = activeEditText ?: return
+        val saveBtn = activeSaveButton ?: return
+        val valid = current.kind != "number" || current.isValidNumber(draftText)
+        val borderColor = when {
+            !valid -> 0xFFDC2626.toInt()
+            else -> withAlpha(t.muted, 0x80)
+        }
+        edit.setTextColor(t.fg)
+        edit.background = inputDrawable(t.bg, borderColor, if (valid) 1f else 1.5f)
+        val canSave = current.enabled && valid
+        saveBtn.isEnabled = canSave
+        saveBtn.isClickable = canSave
+        saveBtn.setTextColor(if (canSave) t.onAccent else t.muted)
+        saveBtn.background = buttonDrawable(if (canSave) t.accent else withAlpha(t.muted, 0x33))
+        saveBtn.alpha = if (canSave) 1f else 0.7f
+    }
+
+    private fun makeActionButton(
+        label: String,
+        ink: Int,
+        bg: GradientDrawable,
+        enabled: Boolean,
+        onClick: () -> Unit,
+    ): TextView = TextView(context).apply {
+        text = label
+        textSize = 13f
+        setTypeface(typeface, Typeface.BOLD)
+        setTextColor(ink)
+        background = bg
+        gravity = Gravity.CENTER
+        minimumHeight = dp(36)
+        setPaddingRelative(dp(6), dp(6), dp(6), dp(6))
+        isFocusable = true
+        isEnabled = enabled
+        isClickable = enabled
+        accessibilityDelegate = object : AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = Button::class.java.name
+            }
+        }
+        setOnClickListener { if (!disposed && isEnabled && (parent as? View)?.parent === editorContainer) onClick() }
+    }
+
+    private fun emitSave() {
+        if (disposed) return
+        val latest = model ?: return
+        if (!latest.enabled) return
+        val payload = if (latest.kind == "number") {
+            if (!latest.isValidNumber(draftText)) return
+            draftText.trim()
+        } else {
+            draftText
+        }
+        val action = currentAction
+        collapseAndClearEditor()
+        chevronView.expanded = false
+        action?.invoke(latest.id, payload)
+    }
+
+    private fun emitReset() {
+        if (disposed) return
+        val latest = model ?: return
+        if (!latest.enabled || !latest.modified) return
+        val action = currentAction
+        collapseAndClearEditor()
+        chevronView.expanded = false
+        action?.invoke(latest.id, mapOf("reset" to true))
+    }
+
+    private fun collapseAndClearEditor() {
+        expanded = false
+        activeEditText?.let { edit ->
+            draftWatcher?.let { edit.removeTextChangedListener(it) }
+            edit.setOnEditorActionListener(null)
+        }
+        draftWatcher = null
+        activeEditText = null
+        activeSaveButton = null
+        activeResetButton = null
+        activeCancelButton = null
+        editorContainer.removeAllViews()
+        editorContainer.visibility = View.GONE
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        detailView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        valueView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        requestLayout()
+    }
+
+    fun dispose() {
+        disposed = true
+        currentAction = null
+        headerRow.setOnClickListener(null)
+        collapseAndClearEditor()
+    }
+}

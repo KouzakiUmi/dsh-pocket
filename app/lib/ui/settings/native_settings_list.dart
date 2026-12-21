@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -7,9 +8,8 @@ import 'settings_widgets.dart';
 
 /// Inline lists acknowledge each valid tap, including taps arriving before
 /// the next frame. A route returning to the foreground starts a fresh sequence.
-class NativeSettingsList extends StatefulWidget {
-  const NativeSettingsList({
-    super.key,
+class NativeSettingsPanel {
+  const NativeSettingsPanel({
     required this.name,
     required this.method,
     required this.rows,
@@ -27,65 +27,92 @@ class NativeSettingsList extends StatefulWidget {
   /// Return null for an invalid action, which must not consume a sequence number.
   final Future<void>? Function(String id, Map<Object?, Object?> args) onAction;
 
+  Map<String, Object?> model(ColorScheme colors, int epoch, int revision) => {
+    ...options,
+    'viewEpoch': epoch,
+    'revision': revision,
+    'rows': rows,
+    'fg': colors.onSurface.toARGB32(),
+    'muted': colors.onSurfaceVariant.toARGB32(),
+    'accent': colors.primary.toARGB32(),
+    'divider': colors.outlineVariant.toARGB32(),
+  };
+}
+
+/// Each native subpanel owns its own sequence even when hosted in a single page.
+class NativePanelSequence {
+  int epoch = 1;
+  int _revision = 0;
+  List<Object?>? _ids;
+
+  void reset() {
+    epoch++;
+    _revision = 0;
+  }
+
+  Map<String, Object?> render(NativeSettingsPanel panel, ColorScheme colors) {
+    final ids = [for (final row in panel.rows) row['id']];
+    if (_ids != null && !listEquals(_ids, ids)) reset();
+    _ids = ids;
+    return panel.model(colors, epoch, _revision);
+  }
+
+  Future<void>? accept(NativeSettingsPanel panel, MethodCall call) {
+    if (call.method != panel.method) return null;
+    final args = call.arguments;
+    if (args is! Map || args['viewEpoch'] is! int || args['viewEpoch'] != epoch) return null;
+    final seq = args['seq'];
+    final id = args['id'];
+    if (seq is! int || seq != _revision + 1 || id is! String) return null;
+    final accepted = panel.onAction(id, args);
+    if (accepted != null) _revision = seq;
+    return accepted;
+  }
+}
+
+class NativeSettingsList extends StatefulWidget {
+  const NativeSettingsList(this.panel, {super.key});
+
+  final NativeSettingsPanel panel;
+
   @override
   State<NativeSettingsList> createState() => _NativeSettingsListState();
 }
 
 class _NativeSettingsListState extends State<NativeSettingsList> {
-  int _viewEpoch = 1;
-  int _revision = 0;
+  final _sequence = NativePanelSequence();
   bool _current = true;
-
-  void _newAttempt() {
-    _viewEpoch++;
-    _revision = 0;
-  }
-
-  @override
-  void didUpdateWidget(NativeSettingsList oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    // Slim mode can replace the visible startup options without changing routes.
-    final rows = widget.rows;
-    if (oldWidget.rows.length != rows.length ||
-        rows.indexed.any((entry) => oldWidget.rows[entry.$1]['id'] != entry.$2['id'])) {
-      _newAttempt();
-    }
-  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final current = ModalRoute.isCurrentOf(context) != false;
-    if (!_current && current) _newAttempt();
+    if (!_current && current) _sequence.reset();
     _current = current;
   }
 
   Future<void> _handleAction(MethodCall call) async {
-    if (!mounted || call.method != widget.method) return;
+    if (!mounted || !_current) return;
     final route = ModalRoute.of(context);
     if (route == null || !route.isActive || !route.isCurrent) return;
-    final args = call.arguments;
-    if (args is! Map || args['viewEpoch'] is! int || args['viewEpoch'] != _viewEpoch) return;
-    final seq = args['seq'];
-    final id = args['id'];
-    if (seq is! int || seq != _revision + 1 || id is! String) return;
-    final accepted = widget.onAction(id, args);
+    final accepted = _sequence.accept(widget.panel, call);
     if (accepted == null) return;
-    setState(() => _revision = seq);
+    setState(() {});
     await accepted;
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final prefix = 'native-${widget.name.replaceAll('_', '-')}';
+    final panel = widget.panel;
+    final prefix = 'native-${panel.name.replaceAll('_', '-')}';
     return NativePanelHost(
-      viewType: 'dsh/native/${widget.name}',
+      viewType: 'dsh/native/${panel.name}',
       autoResize: true,
-      horizontalDrag: widget.segmented,
-      initialHeight: widget.segmented
+      horizontalDrag: panel.segmented,
+      initialHeight: panel.segmented
           ? SettingsMetrics.rowHeight
-          : widget.rows.fold<double>(
+          : panel.rows.fold<double>(
               0,
               (height, row) =>
                   height + (row['detail'] == '' ? SettingsMetrics.rowHeight : SettingsMetrics.rowHeightTwoLine),
@@ -93,18 +120,9 @@ class _NativeSettingsListState extends State<NativeSettingsList> {
       errorKey: ValueKey('$prefix-error'),
       retryKey: ValueKey('$prefix-retry'),
       errorMessage: context.l10n.commonFailedTryAgain,
-      onRetry: () => setState(_newAttempt),
+      onRetry: () => setState(_sequence.reset),
       onAction: _handleAction,
-      model: {
-        ...widget.options,
-        'viewEpoch': _viewEpoch,
-        'revision': _revision,
-        'rows': widget.rows,
-        'fg': colors.onSurface.toARGB32(),
-        'muted': colors.onSurfaceVariant.toARGB32(),
-        'accent': colors.primary.toARGB32(),
-        'divider': colors.outlineVariant.toARGB32(),
-      },
+      model: _sequence.render(panel, colors),
     );
   }
 }

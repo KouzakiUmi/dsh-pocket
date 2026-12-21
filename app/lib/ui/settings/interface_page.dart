@@ -24,6 +24,7 @@ import '../engine_settings/schema_form.dart';
 import '../shell/page_frame.dart';
 import '../shell/quick_panel.dart';
 import '../web/dsh_web_launcher.dart';
+import 'native_interface_page.dart';
 import 'quick_panel_items_sheet.dart';
 import 'settings_widgets.dart';
 import 'slim_mode_section.dart';
@@ -40,13 +41,14 @@ class InterfacePage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final os = ref.watch(operatingSystemProvider);
+    if (os == 'android') return const NativeInterfacePage();
     final l10n = context.l10n;
     final mode = ref.watch(uiModeProvider.select((s) => s.mode));
     final settings = ref.watch(settingsProvider);
     final engine = ref.watch(engineSettingsProvider).value;
     final quickPanel = ref.watch(quickPanelProvider);
     final modes = ref.watch(slimModeProvider.select((s) => s.modes));
-    final os = ref.watch(operatingSystemProvider);
     final desktop = isDesktop;
     final sounds = os != 'ohos';
     return AppPage.list(
@@ -178,29 +180,31 @@ class InterfacePage extends ConsumerWidget {
         const TableTintSection(),
         // The host's own: only once it has said what it keeps.
         if (engine != null && namespaces.any(engine.served))
-          ...schemaFormGroups([
-            SchemaFormSection(
-              title: l10n.engineGeneralWebDisplay,
-              footer: l10n.engineGeneralWebOnlyHint,
-              fields: [
-                _field('ui-settings', 'enabled'),
-                _field('ui-chat', 'transcriptView'),
-                _field('ui-chat', 'collapseTiming'),
-                _field('ui-chat', 'foldedReplies'),
-                _field('ui-chat', 'performanceUsage'),
-              ],
-            ),
-            SchemaFormSection(
-              title: l10n.engineGeneralWebSending,
-              footer: l10n.engineGeneralWebOnlyHint,
-              fields: [
-                _field('ui-conversation', 'busyEnter'),
-                _field('ui-chat', 'linkOpening'),
-                _field('ui-conversation', 'maxConcurrentFileUploads'),
-              ],
-            ),
-          ], settings: engine),
+          ...schemaFormGroups(webInterfaceGroups(l10n), settings: engine),
       ],
     );
   }
 }
+
+List<SchemaFormSection> webInterfaceGroups(L10n l10n) => [
+  SchemaFormSection(
+    title: l10n.engineGeneralWebDisplay,
+    footer: l10n.engineGeneralWebOnlyHint,
+    fields: [
+      _field('ui-settings', 'enabled'),
+      _field('ui-chat', 'transcriptView'),
+      _field('ui-chat', 'collapseTiming'),
+      _field('ui-chat', 'foldedReplies'),
+      _field('ui-chat', 'performanceUsage'),
+    ],
+  ),
+  SchemaFormSection(
+    title: l10n.engineGeneralWebSending,
+    footer: l10n.engineGeneralWebOnlyHint,
+    fields: [
+      _field('ui-conversation', 'busyEnter'),
+      _field('ui-chat', 'linkOpening'),
+      _field('ui-conversation', 'maxConcurrentFileUploads'),
+    ],
+  ),
+];

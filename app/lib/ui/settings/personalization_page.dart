@@ -11,11 +11,13 @@ import '../../l10n/l10n.dart';
 import '../../runtime/runtime_bridge.dart';
 import '../../runtime/runtime_state.dart';
 import '../../share_code/guest_fs.dart';
+import '../../state/android_features.dart';
 import '../../state/engine_control.dart';
 import '../../state/hosts_state.dart';
 import '../../state/settings_state.dart';
 import '../features/agent_presets_page.dart';
 import '../shell/page_frame.dart';
+import 'native_settings_page.dart';
 import 'reply_prefs_page.dart';
 import 'settings_widgets.dart';
 
@@ -62,6 +64,46 @@ class PersonalizationPage extends ConsumerWidget {
     final local = ref.watch(activeHostProvider).isLocal;
     final prefs = canEditReplyPrefs(ref);
     final summary = prefs ? replyPrefsSummary(ref) : null;
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      final data = NativeSettingsData(l10n);
+      final reply = SettingsIndex.entry(SettingsPageId.replyPrefs);
+      final presets = SettingsIndex.entry(SettingsPageId.agentPresets);
+      return NativeSettingsPage(
+        title: l10n.hubPersonalization,
+        scope: ref.watch(activeHostProvider),
+        data: data,
+        groups: [
+          if (prefs)
+            data.group('about-you', l10n.hubPersonalizationAboutYou, [
+              data.link(
+                reply.id,
+                reply.title(l10n),
+                () {
+                  if (ref.read(activeHostProvider).isLocal && ref.read(guestFsProvider).value != null) {
+                    _push(context, const ReplyPrefsPage());
+                  }
+                },
+                spot: reply,
+                detail: summary ?? l10n.commonNotSet,
+              ),
+            ]),
+          if (local)
+            data.group('replies', l10n.hubPersonalizationReplies, [
+              data.toggle(
+                Spots.visualReplies,
+                l10n.hubSettingsVisualRepliesHint,
+                ref.watch(settingsProvider.select((s) => s.visualReplies)),
+                (value) async {
+                  if (ref.read(activeHostProvider).isLocal) await _onVisualReplies(context, ref, value);
+                },
+              ),
+            ]),
+          data.group('work-style', l10n.hubPersonalizationWorkStyle, [
+            data.link(presets.id, presets.title(l10n), () => _push(context, const AgentPresetsPage()), spot: presets),
+          ]),
+        ],
+      );
+    }
     return AppPage.list(
       title: l10n.hubPersonalization,
       children: [
