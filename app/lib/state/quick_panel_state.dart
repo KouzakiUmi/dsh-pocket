@@ -31,6 +31,10 @@ class QuickPanelController extends Notifier<QuickPanelPrefs> {
   static const itemsKey = 'quick_panel_items';
 
   late Future<void> _loaded;
+  Future<void> _itemsWrite = Future.value();
+
+  /// Editors need the stored order before taking their initial snapshot.
+  Future<void> get loaded => _loaded;
 
   @override
   QuickPanelPrefs build() {
@@ -71,12 +75,17 @@ class QuickPanelController extends Notifier<QuickPanelPrefs> {
   Future<void> setItems(List<DrawerDestination> items) async {
     await _loaded;
     if (!ref.mounted) return;
-    state = state.copyWith(items: List.unmodifiable(items));
-    try {
-      await (await SharedPreferences.getInstance()).setStringList(itemsKey, [for (final d in items) d.name]);
-    } catch (_) {
-      // Kept for this run only.
-    }
+    final snapshot = List<DrawerDestination>.unmodifiable(items);
+    // Publish immediately, but never let a slower earlier write win on disk.
+    _itemsWrite = _itemsWrite.then((_) async {
+      try {
+        await (await SharedPreferences.getInstance()).setStringList(itemsKey, [for (final d in snapshot) d.name]);
+      } catch (_) {
+        // Keep this edit for the current run and let later edits persist.
+      }
+    });
+    state = state.copyWith(items: snapshot);
+    await _itemsWrite;
   }
 }
 

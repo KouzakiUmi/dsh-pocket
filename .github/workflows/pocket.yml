@@ -133,6 +133,7 @@ jobs:
             test/settings/direct_engine_settings_test.dart test/settings/native_engine_panel_test.dart \
             test/settings/chat_text_size_test.dart test/settings/native_chat_text_size_test.dart \
             test/settings/font_settings_test.dart test/settings/native_font_picker_test.dart \
+            test/settings/quick_panel_settings_test.dart test/settings/native_quick_panel_items_test.dart test/shell/quick_panel_test.dart \
             test/l10n/language_switch_test.dart \
             test/agents/session_model_picker_test.dart test/agents/agent_model_reopen_test.dart test/agents/android_session_probe_test.dart \
             test/agents/native_session_probe_test.dart test/agents/probe_session_server_test.dart \
@@ -201,7 +202,7 @@ jobs:
             sleep 2
           done
           ./gradlew --max-workers=2 connectedDebugAndroidTest \
-            -Pandroid.testInstrumentationRunnerArguments.class=io.github.kouzakiumi.dsh_pocket.nativeui.SettingsIndicatorTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeUsageStatsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyPrefsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeLanguagePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPickerPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeChatTextSizePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeDiffViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePhoneRecordsTest
+            -Pandroid.testInstrumentationRunnerArguments.class=io.github.kouzakiumi.dsh_pocket.nativeui.SettingsIndicatorTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeUsageStatsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyPrefsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeLanguagePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeQuickPanelItemsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPickerPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeChatTextSizePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeDiffViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePhoneRecordsTest
           # A platform runner that discovers zero tests can still exit successfully.
           for method in testPerformanceModeAndEffectIndicators testPerformanceSearchRevealsRowOnlyOnce testDeveloperSwitchMirrorsInRtlAndRespectsAvailability testDiffActionsAndCodeWidthOnNarrowScreen testActionsModeReadOnlyAndToneColors testTracesModeCopySaveAndBusyPreservesScroll testStaleRevisionAndRecycledCallbacksBlocked \
             testTalkBackSemanticsHeadingAndRapidTogglePreservesRowIdentity testVisibleNoticeAndSearchHighlightWaitUntilActuallyVisible \
@@ -209,6 +210,8 @@ jobs:
             testTalkBackSemanticsSingleFlightSaveAndRetryButton \
             testGraphemeFilterAllowsEmojiAndCombiningAndDoesNotTruncatePreexistingLongFile \
             testInvalidRenderThrowsWithoutMutatingPanel testSevenRadioRowsTalkBackCollectionAndSingleShotSelection \
+            testContinuousToggleMoveStaleRevisionAndEpochIsolation testDragHandleReordersWithoutConsumingSeqOnStart \
+            testDragAcrossWrappedLabelUsesMeasuredHeight testNarrowScreenLargeFontRtlScrollAndInvalidRenderDispose \
             testFontPreviewRadioSemanticsSingleShotAndStaleEpochIsolation testTypefaceFailureIsRetryableAndInvalidPayloadThrows \
             testRetiredSystemFontRowCannotSelectInAnotherCategory testDynamicFontScaleRtlAndScrollAtNarrowWidth \
             testInitialSelectAllDecimalKeyboardPreviewDpAndActions testValidationBoundsDecimalsAndInvalidFallbackToInitialSize \

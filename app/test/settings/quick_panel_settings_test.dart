@@ -3,6 +3,9 @@
 //
 //   flutter test test/settings/quick_panel_settings_test.dart
 
+import 'dart:async';
+
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/quick_panel_state.dart';
 import 'package:dsh_app/ui/settings/interface_page.dart';
 import 'package:dsh_app/ui/settings/quick_panel_items_sheet.dart';
@@ -10,9 +13,11 @@ import 'package:dsh_app/ui/shell/sessions_drawer.dart' show DrawerDestination;
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import '../engine_settings/support.dart' as engine;
 import '../support/english_preview.dart';
@@ -78,6 +83,19 @@ Future<void> _drag(WidgetTester tester, DrawerDestination destination, int rows)
   await _settle(tester);
 }
 
+class _SlowFirstWrite extends InMemorySharedPreferencesStore {
+  _SlowFirstWrite() : super.withData({});
+
+  final release = Completer<void>();
+  int writes = 0;
+
+  @override
+  Future<bool> setValue(String type, String key, Object value) async {
+    if (++writes == 1) await release.future;
+    return super.setValue(type, key, value);
+  }
+}
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
@@ -104,6 +122,47 @@ void main() {
     await _settle(tester);
     expect(_container(tester).read(quickPanelProvider).available, isTrue);
     expect((await SharedPreferences.getInstance()).getBool(QuickPanelController.swipeKey), isTrue);
+  });
+
+  testWidgets('Android interface settings open the native editor and reflect the saved choices', (tester) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const viewType = 'dsh/native/quick_panel_items';
+    late MethodChannel channel;
+    messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+      if (call.method == 'resize') return call.arguments;
+      if (call.method != 'create') return null;
+      final args = call.arguments as Map;
+      expect(args['viewType'], viewType);
+      channel = MethodChannel('$viewType/${args['id']}');
+      messenger.setMockMethodCallHandler(channel, (_) async => null);
+      return 920;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform_views, null));
+    await engine.pumpPage(
+      tester,
+      const InterfacePage(),
+      overrides: [
+        ...engine.engineOverrides(DshClient.withCarrier(engine.FakeSettingsHost())),
+        operatingSystemProvider.overrideWithValue('android'),
+      ],
+      height: 2200,
+    );
+    await _openSheet(tester);
+    expect(_inSheet(find.byType(AndroidView)), findsOneWidget);
+    expect(_inSheet(find.byType(ReorderableListView)), findsNothing);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await messenger.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(
+        const MethodCall('toggle', {'viewEpoch': 1, 'seq': 1, 'id': 'engine', 'checked': false}),
+      ),
+      (_) {},
+    );
+    await _settle(tester);
+    await tester.binding.handlePopRoute();
+    await _settle(tester);
+    expect(await _stored(), ['plugins', 'settings']);
+    expect(find.descendant(of: find.byKey(_itemsRow), matching: find.text('插件、设置')), findsOneWidget);
   });
 
   testWidgets('the sheet: what shows first, in order, then the rest', (tester) async {
@@ -214,6 +273,27 @@ void main() {
       await pumpEventQueue();
       return container.read(quickPanelProvider);
     }
+
+    test('a slow first write cannot overwrite a later reorder after reopening', () async {
+      final previous = SharedPreferencesStorePlatform.instance;
+      final store = _SlowFirstWrite();
+      SharedPreferencesStorePlatform.instance = store;
+      addTearDown(() {
+        if (!store.release.isCompleted) store.release.complete();
+        SharedPreferencesStorePlatform.instance = previous;
+      });
+      final c = container();
+      await load(c);
+      final controller = c.read(quickPanelProvider.notifier);
+      final first = controller.setItems([DrawerDestination.web, DrawerDestination.engine]);
+      await pumpEventQueue();
+      final second = controller.setItems([DrawerDestination.engine, DrawerDestination.web]);
+      await pumpEventQueue();
+      expect(c.read(quickPanelProvider).items, [DrawerDestination.engine, DrawerDestination.web]);
+      store.release.complete();
+      await Future.wait([first, second]);
+      expect((await store.getAll())['flutter.${QuickPanelController.itemsKey}'], ['engine', 'web']);
+    });
 
     test('nothing yet: the defaults', () async {
       final prefs = await load(container());
