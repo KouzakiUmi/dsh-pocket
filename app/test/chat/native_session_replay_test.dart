@@ -153,7 +153,7 @@ void main() {
 
   test('a wider reconnect snapshot can reassign a step key without losing the turn', () async {
     final replay = await _Replay.start(bus, classpath!, 'repeated-step');
-    Map<String, Object?> reply(int seq) => {
+    Map<String, Object?> reply(int seq, String text) => {
       'type': 'event',
       'event': {
         'type': 'assistant/message',
@@ -166,15 +166,19 @@ void main() {
             'id': 'msg-$seq',
             'role': 'assistant',
             'content': [
-              {'type': 'text', 'text': 'reply $seq'},
+              {'type': 'text', 'text': text},
             ],
           },
         },
       },
     };
-    final first = await replay.send(_snapshot('repeated-step', 2, [reply(2)]));
+    final first = await replay.send(_snapshot('repeated-step', 2, [reply(2, 'answer')]));
     expect(first.items.single.key, 'm7.2');
-    final wider = await replay.send(_snapshot('repeated-step', 2, [reply(1), reply(2)]));
+    // Dart trim ignores BOM and NEL but keeps the ASCII file separator.
+    // Both readers must transfer the step key to the same earlier reply.
+    final wider = await replay.send(
+      _snapshot('repeated-step', 2, [reply(0, '\uFEFF\u0085'), reply(1, '\u001C'), reply(2, 'answer')]),
+    );
     final rows = wider.items.cast<NativeSessionAssistantRow>();
     expect(rows.map((row) => (row.seq, row.key, row.turn, row.step)), [(1, 'm7.2', 7, 2), (2, 'a2', 7, 2)]);
   }, skip: skip);

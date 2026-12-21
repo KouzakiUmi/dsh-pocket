@@ -348,6 +348,11 @@ void main() {
     expect(next.map((row) => row.key), ['u1', 'tool-call:2:x', 'phone-call:3:p', 'tp', 'm1.1']);
     expect((next.last as AssistantChatItem).text, 'new');
     expect((t.items.last as AssistantChatItem).text, 'old');
+
+    const alias = AssistantChatItem(id: 'u1', text: 'alias', reasoning: '');
+    expect(t.itemsWithDraftTail(const [alias]).length, before.durableLength);
+    t.apply(parseFollowFrame('s', snapshot([user(2)], cursor: 2)));
+    expect(t.itemsWithDraftTail(const [alias]).last, same(alias));
   });
 
   test('prepared assistant display stays event-bound as history changes the owner of a row key', () {

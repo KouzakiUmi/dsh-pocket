@@ -191,6 +191,7 @@ class ChatTranscript {
   final Map<String, UserQuestionRequest> _questions = {};
   Map<String, List<Message>> _inbox = const {'next-turn': [], 'next-step': []};
   List<ChatItem>? _durable;
+  Set<String>? _fallbackRowKeys;
   // The live projection also stays stable until its durable base or drafts change.
   List<ChatItem>? _items;
   _DurableFold? _durableFold;
@@ -390,7 +391,6 @@ class ChatTranscript {
     final durable = _durable ??= _build();
     if (draft.isEmpty) return LiveChatItems._(durable, const []);
     final fold = _durableFold!;
-    Set<String>? otherKeys;
     bool shadowed(ChatItem item) {
       final key = item.key;
       if (key.startsWith('m')) return fold.messageKeys.contains(key);
@@ -400,7 +400,8 @@ class ChatTranscript {
       }
       // Nonstandard draft IDs can alias arbitrary durable keys, including
       // a dispatched tool key when the provider ID starts with "ool-call:".
-      return (otherKeys ??= {for (final row in durable) row.key}).contains(key);
+      // Index these only on demand and reuse the result across stream deltas.
+      return (_fallbackRowKeys ??= {for (final row in durable) row.key}).contains(key);
     }
 
     return LiveChatItems._(durable, draft.where((item) => !shadowed(item)).toList(growable: false));
@@ -546,6 +547,7 @@ class ChatTranscript {
   }
 
   List<ChatItem> _build() {
+    _fallbackRowKeys = null;
     var fold = _durableFold;
     if (fold == null) {
       fold = _DurableFold(showSyntheticUserMessages);
