@@ -146,7 +146,7 @@ void main() {
       if (call.method != 'create') return null;
       final args = call.arguments as Map;
       final type = args['viewType'] as String;
-      expect(type, isIn([slimType, viewType]));
+      expect(type, isIn([slimType, viewType, 'dsh/native/table_tint']));
       final channel = channels[type] = MethodChannel('$type/${args['id']}');
       messenger.setMockMethodCallHandler(channel, (request) async {
         if (request.method == 'render') models[type] = request.arguments as Map;

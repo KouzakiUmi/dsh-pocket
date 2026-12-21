@@ -3,6 +3,7 @@
 // See THIRD_PARTY_NOTICES.md.
 
 import '../widgets/action_card.dart';
+
 import 'dart:async';
 
 import 'package:dsh_client/dsh_client.dart' show DshRemoteException;
@@ -20,6 +21,7 @@ import '../../common/edge_fade.dart';
 import '../../common/streaming_cursor.dart';
 import '../../theme/app_icons.dart';
 import '../../plugins/native/native_taps.dart' show openConfirmedLink;
+import '../../theme/table_tint.dart';
 import '../../theme/theme.dart';
 import '../artifact_preview.dart';
 import '../dsh_ui/dsh_ui.dart';
@@ -163,13 +165,7 @@ class MarkdownBody extends StatefulWidget {
     final surfaces = theme.extension<DshSurfaces>();
     final wallpaperGuarded = surfaces?.wallpaperGuarded ?? false;
     final wallpaperInlineCode = wallpaperGuarded && reply?.inlineCodeBg == null && reply?.inlineCodeFg == null;
-    // 表格底色三档只在两个填充上不同;隔行比表头再淡一档,能看出条带又不
-    // 抢文字。
-    final tableFills = tableTintFills(
-      tint,
-      headerColor: wallpaperGuarded ? colors.onSurface.withValues(alpha: dark ? 0.10 : 0.08) : dsh.codeWellHeader,
-      stripeColor: colors.onSurface.withValues(alpha: dark ? 0.06 : 0.05),
-    );
+    final tableFills = tableTintColors(theme, tint);
     final shrink = secondary ? 0.9 : 1.0;
     final headingColor =
         reply?.heading ?? (reply?.components.headingStyle == ThemeHeadingStyle.accent ? colors.primary : null);

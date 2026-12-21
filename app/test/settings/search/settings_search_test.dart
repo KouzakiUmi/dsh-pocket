@@ -268,40 +268,46 @@ void main() {
       expect(prefs.getStringList(RecentSearches.key), ['字号']);
     });
 
-    testWidgets('Android search reveals the native slim mode switches and keeps the target on retry', (tester) async {
-      final messenger = tester.binding.defaultBinaryMessenger;
-      final channels = <MethodChannel>[];
-      messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
-        if (call.method == 'resize') return call.arguments;
-        if (call.method != 'create') return null;
-        final args = call.arguments as Map;
-        expect(args['viewType'], 'dsh/native/slim_mode');
-        final channel = MethodChannel('dsh/native/slim_mode/${args['id']}');
-        channels.add(channel);
-        messenger.setMockMethodCallHandler(channel, (call) async {
-          if (channels.length == 1) throw PlatformException(code: 'font_load_failed');
-          return null;
+    for (final (query, title, spot, name) in [
+      ('精简', _zh.slimTitle, Spots.slimMode, 'slim_mode'),
+      ('表格', _zh.hubTableTint, Spots.tableTint, 'table_tint'),
+    ]) {
+      testWidgets('Android search reveals native $name and keeps the target on retry', (tester) async {
+        final messenger = tester.binding.defaultBinaryMessenger;
+        final target = 'dsh/native/$name';
+        var attempts = 0;
+        messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+          if (call.method == 'resize') return call.arguments;
+          if (call.method != 'create') return null;
+          final args = call.arguments as Map;
+          final type = args['viewType'] as String;
+          expect(type, isIn(['dsh/native/slim_mode', 'dsh/native/table_tint']));
+          final channel = MethodChannel('$type/${args['id']}');
+          final fail = type == target && ++attempts == 1;
+          messenger.setMockMethodCallHandler(channel, (call) async {
+            if (fail) throw PlatformException(code: 'render_failed');
+            return null;
+          });
+          addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+          return 900 + (args['id'] as int);
         });
-        return 900 + channels.length;
+        addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform_views, null));
+        await _pumpSearch(tester, overrides: [..._overrides(), operatingSystemProvider.overrideWithValue('android')]);
+        await _type(tester, query);
+        await tester.tap(find.text(title));
+        await tester.pumpAndSettle();
+        final anchor = find.byKey(SpotKey(spot.id));
+        final retryKey = ValueKey('native-${name.replaceAll('_', '-')}-retry');
+        final retry = find.descendant(of: anchor, matching: find.byKey(retryKey));
+        expect(retry.hitTestable(), findsOneWidget);
+        await tester.tap(retry);
+        await tester.pumpAndSettle();
+        expect(attempts, 2);
+        final view = find.descendant(of: anchor, matching: find.byType(AndroidView)).hitTestable();
+        expect(tester.widget<AndroidView>(view).viewType, target);
+        expect(tester.widget<SpotFocus>(find.byType(SpotFocus)).target, spot.id);
       });
-      addTearDown(() {
-        for (final channel in [SystemChannels.platform_views, ...channels]) {
-          messenger.setMockMethodCallHandler(channel, null);
-        }
-      });
-      await _pumpSearch(tester, overrides: [..._overrides(), operatingSystemProvider.overrideWithValue('android')]);
-      await _type(tester, '精简');
-      await tester.tap(find.text(_zh.slimTitle));
-      await tester.pumpAndSettle();
-      final anchor = find.byKey(SpotKey(Spots.slimMode.id));
-      final retry = find.descendant(of: anchor, matching: find.byKey(const ValueKey('native-slim-mode-retry')));
-      expect(retry.hitTestable(), findsOneWidget);
-      await tester.tap(retry);
-      await tester.pumpAndSettle();
-      expect(channels, hasLength(2));
-      expect(find.descendant(of: anchor, matching: find.byType(AndroidView)).hitTestable(), findsOneWidget);
-      expect(tester.widget<SpotFocus>(find.byType(SpotFocus)).target, Spots.slimMode.id);
-    });
+    }
 
     testWidgets('recent searches show before typing and fill the field', (tester) async {
       SharedPreferences.setMockInitialValues({

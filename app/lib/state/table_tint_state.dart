@@ -40,6 +40,9 @@ const transparentFill = Color(0x00000000);
 class TableTintController extends Notifier<TableTint> {
   static const key = 'chat.table_tint';
 
+  bool _initialized = false;
+  Future<void> _writes = Future.value();
+
   @override
   TableTint build() {
     unawaited(_read());
@@ -47,20 +50,28 @@ class TableTintController extends Notifier<TableTint> {
   }
 
   Future<void> _read() async {
-    final TableTint? stored;
+    TableTint? stored;
     try {
       final prefs = await SharedPreferences.getInstance();
       stored = TableTint.values.asNameMap()[prefs.getString(key)];
     } catch (_) {
       // 纯 Dart 测试没有 SharedPreferences:停在默认那一档。
-      return;
     }
+    if (!ref.mounted || _initialized) return;
+    _initialized = true;
     if (stored != null && stored != state) state = stored;
   }
 
-  Future<void> set(TableTint tint) async {
-    if (tint == state) return;
+  Future<void> set(TableTint tint) {
+    // Even choosing the displayed default must supersede a pending read.
+    if (_initialized && tint == state) return _writes;
+    _initialized = true;
+    _writes = _writes.then((_) => _persist(tint));
     state = tint;
+    return _writes;
+  }
+
+  Future<void> _persist(TableTint tint) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(key, tint.name);
