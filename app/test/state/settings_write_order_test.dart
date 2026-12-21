@@ -97,6 +97,22 @@ void main() {
     expect(prefs.getString('mono_font'), 'maple');
   });
 
+  void checkToggle(
+    String key,
+    Future<void> Function(bool) Function(SettingsController) setter,
+    bool Function(AppSettings) read,
+  ) {
+    test('a slow write cannot restore an earlier $key toggle', () async {
+      await changeTwice(setter(container.read(settingsProvider.notifier)));
+      expect(read(container.read(settingsProvider)), isFalse);
+      expect((await SharedPreferences.getInstance()).getBool(key), isFalse);
+    });
+  }
+
+  checkToggle('web_phone_layout', (s) => s.setWebPhoneLayout, (s) => s.webPhoneLayout);
+  checkToggle('hardware_enter_sends', (s) => s.setHardwareEnterSends, (s) => s.hardwareEnterSends);
+  checkToggle('chat_suggestions', (s) => s.setChatSuggestions, (s) => s.chatSuggestions);
+
   test('a slow write cannot restore an earlier startup mode', () async {
     final controller = container.read(appModeProvider.notifier);
     await changeTwice((first) => controller.setStartup(first ? AppMode.tavern : AppMode.work));

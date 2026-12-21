@@ -209,6 +209,9 @@ class SettingsController extends Notifier<AppSettings> {
   final _uiFontWrites = PreferenceWriteQueue();
   final _monoFontWrites = PreferenceWriteQueue();
   final _chatTextScaleWrites = PreferenceWriteQueue();
+  final _webPhoneLayoutWrites = PreferenceWriteQueue();
+  final _hardwareEnterWrites = PreferenceWriteQueue();
+  final _chatSuggestionsWrites = PreferenceWriteQueue();
 
   @override
   AppSettings build() {
@@ -468,25 +471,24 @@ class SettingsController extends Notifier<AppSettings> {
   }
 
   Future<void> setWebPhoneLayout(bool value) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_webPhoneLayoutKey, value);
+    if (!state.loaded) await _loaded;
+    if (!ref.mounted) return;
     state = state.copyWith(webPhoneLayout: value);
+    await _webPhoneLayoutWrites.save((prefs) => prefs.setBool(_webPhoneLayoutKey, value));
   }
 
   Future<void> setHardwareEnterSends(bool value) async {
-    await _loaded;
+    if (!state.loaded) await _loaded;
     if (!ref.mounted) return;
     state = state.copyWith(hardwareEnterSends: value);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_hardwareEnterKey, value);
+    await _hardwareEnterWrites.save((prefs) => prefs.setBool(_hardwareEnterKey, value));
   }
 
   Future<void> setChatSuggestions(bool value) async {
-    await _loaded;
+    if (!state.loaded) await _loaded;
     if (!ref.mounted) return;
     state = state.copyWith(chatSuggestions: value);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_chatSuggestionsKey, value);
+    await _chatSuggestionsWrites.save((prefs) => prefs.setBool(_chatSuggestionsKey, value));
   }
 
   Future<void> setAutoStartLocal(bool value) async {

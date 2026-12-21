@@ -19,6 +19,7 @@ import 'package:dsh_app/state/features_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/onboarding_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
+import 'package:dsh_app/ui/common/native_panel_host.dart';
 import 'package:dsh_app/ui/engine/engine_screen.dart';
 import 'package:dsh_app/ui/features/all_features_page.dart';
 import 'package:dsh_app/ui/features/feature_catalog.dart';
@@ -335,11 +336,12 @@ void main() {
 
     testWidgets('on Android: the page offers 后台运行 and lists the page', (tester) async {
       await _pump(tester, const SettingsSearchPage(), android: true);
-      expect(find.text(_zh.searchSuggestBackground), findsOneWidget);
-      await tester.enterText(find.byType(TextField), '手机操控');
-      await tester.pumpAndSettle();
-      expect(find.text('手机操控'), findsWidgets);
-      expect(find.text(_zh.searchNoResults), findsNothing);
+      final panel = tester.widget<NativePanelHost>(find.byType(NativePanelHost));
+      expect(panel.viewType, 'dsh/native/settings_search');
+      expect(panel.model['suggestions'], contains(_zh.searchSuggestBackground));
+      final phone = (panel.model['entries'] as List).singleWhere((e) => e['id'] == 'spot:page:phone');
+      expect(phone['title'], '手机操控');
+      expect((phone['words'] as List).map((w) => w['title']), contains('手机操控'));
     });
 
     testWidgets('on HarmonyOS: 后台运行 is there, 手机操控 finds 系统操作, and 无障碍 says it isn\'t', (tester) async {
@@ -494,7 +496,13 @@ void main() {
     });
 
     testWidgets('on iOS: the optional out-of-app pet section remains available', (tester) async {
-      await _pump(tester, const PetSettingsPage(), android: false, os: 'ios', overrides: pets(packId: pet.id));
+      await _pump(
+        tester,
+        const PetSettingsPage(),
+        android: false,
+        os: 'ios',
+        overrides: pets(packId: pet.id),
+      );
       expect(find.byType(PetOverlaySettingsSection), findsOneWidget);
       expect(find.text(_zh.botsPetSize), findsOneWidget);
       expect(find.text(_zh.botsPetQuiet), findsOneWidget);
@@ -582,8 +590,11 @@ void main() {
 
     testWidgets('on Android: the refresh rate choice', (tester) async {
       await _pump(tester, const PerformancePage(), android: true);
-      expect(refreshRate(), findsOneWidget);
-      expect(find.byKey(const ValueKey('performance-frame-cache')), findsNothing);
+      final panel = tester.widget<NativePanelHost>(find.byType(NativePanelHost));
+      expect(panel.viewType, 'dsh/native/performance');
+      expect(panel.model['refreshTitle'], _zh.performanceRefresh);
+      expect(panel.model['rate_max'], _zh.performanceRefreshMax);
+      expect(panel.model, isNot(contains('frameCache')));
     });
 
     testWidgets('on HarmonyOS: the refresh rate choice too, and what max costs', (tester) async {
