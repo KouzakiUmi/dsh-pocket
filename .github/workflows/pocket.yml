@@ -87,7 +87,8 @@ jobs:
           python3 ../tooling/test_pocket_delta_release.py
           flutter test --no-pub --concurrency=2 -r expanded --dart-define=DSH_ROOT_RELEASE=true test/update/public_apk_release_test.dart test/update/rate_limit_ui_test.dart test/modes/native_slim_mode_test.dart
           flutter test --no-pub --concurrency=2 -r expanded --dart-define=DSH_ROOT_RELEASE=true test/modes/slim_mode_test.dart test/personal_work_test.dart \
-            --name 'rapid changes|Pocket optional surfaces|work only from first frame'
+            test/settings/quick_panel_settings_test.dart test/settings/search/settings_search_test.dart \
+            --name 'rapid changes|Pocket optional surfaces|work only from first frame|Android interface settings|Android search reveals'
           flutter test --no-pub --concurrency=2 -r expanded test/update/checker_test.dart test/update/update_delta_test.dart \
             test/update/update_http_lifecycle_test.dart test/update/update_http_redirect_timeout_test.dart
           # Use the same session contracts with and without native reads.

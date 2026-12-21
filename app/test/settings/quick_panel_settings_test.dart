@@ -7,6 +7,7 @@ import 'dart:async';
 
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/quick_panel_state.dart';
+import 'package:dsh_app/state/slim_mode_state.dart';
 import 'package:dsh_app/ui/settings/interface_page.dart';
 import 'package:dsh_app/ui/settings/quick_panel_items_sheet.dart';
 import 'package:dsh_app/ui/shell/sessions_drawer.dart' show DrawerDestination;
@@ -124,11 +125,22 @@ void main() {
     expect((await SharedPreferences.getInstance()).getBool(QuickPanelController.swipeKey), isTrue);
   });
 
-  testWidgets('Android interface settings open the native editor and reflect the saved choices', (tester) async {
+  testWidgets('Android interface settings isolate the quick panel sheet from the slim mode switches', (tester) async {
     final messenger = tester.binding.defaultBinaryMessenger;
     const viewType = 'dsh/native/quick_panel_items';
     const slimType = 'dsh/native/slim_mode';
     final channels = <String, MethodChannel>{};
+    final models = <String, Map>{};
+    Future<void> toggle(String type, Map<String, Object> args) async {
+      final channel = channels[type]!;
+      await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(MethodCall('toggle', args)),
+        (_) {},
+      );
+      await _settle(tester);
+    }
+
     messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
       if (call.method == 'resize') return call.arguments;
       if (call.method != 'create') return null;
@@ -136,7 +148,10 @@ void main() {
       final type = args['viewType'] as String;
       expect(type, isIn([slimType, viewType]));
       final channel = channels[type] = MethodChannel('$type/${args['id']}');
-      messenger.setMockMethodCallHandler(channel, (_) async => null);
+      messenger.setMockMethodCallHandler(channel, (request) async {
+        if (request.method == 'render') models[type] = request.arguments as Map;
+        return null;
+      });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       return 920 + (args['id'] as int);
     });
@@ -154,19 +169,26 @@ void main() {
     expect(_inSheet(find.byType(AndroidView)), findsOneWidget);
     expect(_inSheet(find.byType(ReorderableListView)), findsNothing);
     expect(channels.keys, containsAll([slimType, viewType]));
-    final channel = channels[viewType]!;
-    await messenger.handlePlatformMessage(
-      channel.name,
-      channel.codec.encodeMethodCall(
-        const MethodCall('toggle', {'viewEpoch': 1, 'seq': 1, 'id': 'engine', 'checked': false}),
-      ),
-      (_) {},
-    );
-    await _settle(tester);
+    final container = _container(tester);
+    final slimBefore = container.read(slimModeProvider).hidden;
+    final epoch = models[slimType]!['viewEpoch'] as int;
+    final hideCommunity = {'viewEpoch': epoch, 'seq': 1, 'id': 'community', 'shown': false};
+    await toggle(slimType, hideCommunity);
+    expect(container.read(slimModeProvider).hidden, slimBefore);
+
+    await toggle(viewType, {'viewEpoch': 1, 'seq': 1, 'id': 'engine', 'checked': false});
     await tester.binding.handlePopRoute();
     await _settle(tester);
     expect(await _stored(), ['plugins', 'settings']);
     expect(find.descendant(of: find.byKey(_itemsRow), matching: find.text('插件、设置')), findsOneWidget);
+    // Ignore a late toggle from each view, then accept the first live switch action.
+    expect(models[slimType]!['viewEpoch'], epoch + 1);
+    await toggle(slimType, hideCommunity);
+    await toggle(viewType, {'viewEpoch': 1, 'seq': 2, 'id': 'engine', 'checked': true});
+    expect(container.read(slimModeProvider).hidden, slimBefore);
+    await toggle(slimType, {...hideCommunity, 'viewEpoch': epoch + 1});
+    expect(container.read(slimModeProvider).hidden, {...slimBefore, SlimFeature.community});
+    expect(await _stored(), ['plugins', 'settings']);
   });
 
   testWidgets('the sheet: what shows first, in order, then the rest', (tester) async {
