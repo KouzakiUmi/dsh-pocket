@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dsh_app/state/app_mode_state.dart';
+import 'package:dsh_app/state/notify_state.dart' show notifyPrefsProvider;
 import 'package:dsh_app/state/quick_panel_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -113,6 +114,13 @@ void main() {
   checkToggle('web_phone_layout', (s) => s.setWebPhoneLayout, (s) => s.webPhoneLayout);
   checkToggle('hardware_enter_sends', (s) => s.setHardwareEnterSends, (s) => s.hardwareEnterSends);
   checkToggle('chat_suggestions', (s) => s.setChatSuggestions, (s) => s.chatSuggestions);
+
+  test('a slow write cannot re-enable notifications after they are disabled', () async {
+    final controller = container.read(notifyPrefsProvider.notifier);
+    await changeTwice(controller.setEnabled);
+    expect(container.read(notifyPrefsProvider).enabled, isFalse);
+    expect((await SharedPreferences.getInstance()).getBool('notify_enabled'), isFalse);
+  });
 
   test('a slow write cannot restore an earlier startup mode', () async {
     final controller = container.read(appModeProvider.notifier);

@@ -20,6 +20,7 @@ import 'chat_state.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
 import 'phone_turn_end.dart';
+import 'preference_write_queue.dart';
 import 'phone_state.dart' show phoneChannelProvider;
 import 'sessions_state.dart';
 
@@ -99,6 +100,7 @@ class NotifyPrefsController extends Notifier<NotifyPrefs> {
   );
 
   late Future<void> _loaded;
+  final _writes = <String, PreferenceWriteQueue>{};
 
   @override
   NotifyPrefs build() {
@@ -109,6 +111,7 @@ class NotifyPrefsController extends Notifier<NotifyPrefs> {
   Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (!ref.mounted) return;
       state = NotifyPrefs(
         enabled: prefs.getBool(_keys.enabled) ?? true,
         done: prefs.getBool(_keys.done) ?? true,
@@ -120,17 +123,18 @@ class NotifyPrefsController extends Notifier<NotifyPrefs> {
       );
     } catch (_) {
       // No preferences backend (tests): defaults, all on.
-      state = state.copyWith(loaded: true);
+      if (ref.mounted) state = state.copyWith(loaded: true);
     }
   }
 
   /// Applies after the stored values are in, so a load finishing late can't
   /// undo a switch flipped right after launch.
   Future<void> _save(String key, bool value, NotifyPrefs Function(NotifyPrefs) apply) async {
-    await _loaded;
+    if (!state.loaded) await _loaded;
+    if (!ref.mounted) return;
     state = apply(state);
     try {
-      await (await SharedPreferences.getInstance()).setBool(key, value);
+      await _writes.putIfAbsent(key, PreferenceWriteQueue.new).save((prefs) => prefs.setBool(key, value));
     } catch (_) {
       // Kept for this run only.
     }
