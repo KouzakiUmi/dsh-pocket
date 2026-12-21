@@ -48,6 +48,7 @@ class _NativeItems {
       messenger.setMockMethodCallHandler(channel, (request) async {
         if (request.method == 'render') {
           renders.add((request.arguments as Map).cast<Object?, Object?>());
+          if (renderGate case final gate?) await gate.future;
           if (failRender) throw PlatformException(code: 'render_failed');
         }
         return null;
@@ -60,6 +61,7 @@ class _NativeItems {
   final channels = <MethodChannel>[];
   final renders = <Map<Object?, Object?>>[];
   bool failRender = false;
+  Completer<void>? renderGate;
 
   Future<void> send(String method, Object? arguments, {MethodChannel? channel}) {
     final target = channel ?? channels.last;
@@ -218,6 +220,31 @@ void main() {
     expect(container.read(quickPanelProvider).items, isEmpty);
     expect(container.read(quickPanelProvider).available, isFalse);
     expect(await _stored(), isEmpty);
+  });
+
+  testWidgets('an older render timing out after a newer success keeps the same editor usable', (tester) async {
+    final native = _NativeItems(tester.binding.defaultBinaryMessenger);
+    addTearDown(native.dispose);
+    await _pump(tester);
+    await _open(tester);
+
+    final pending = Completer<void>();
+    native.renderGate = pending;
+    await native.emit(tester, 'toggle', _toggle(1, 1, 'remote', true));
+    expect(native.renders.last['revision'], 1);
+    native.renderGate = null;
+    await native.emit(tester, 'move', _move(1, 2, 'remote', 0));
+    await tester.pumpAndSettle();
+    expect(native.renders.last['revision'], 2);
+
+    await tester.pump(const Duration(seconds: 4));
+    pending.complete();
+    await tester.pumpAndSettle();
+    expect(find.byKey(_retryKey), findsNothing);
+    expect(find.byType(AndroidView), findsOneWidget);
+    expect(native.channels, hasLength(1));
+    await native.emit(tester, 'toggle', _toggle(1, 3, 'engine', false));
+    expect(await _stored(), ['remote', 'plugins', 'settings']);
   });
 
   testWidgets('retry starts a new generation and rejects retired, duplicate, gapped and malformed actions', (

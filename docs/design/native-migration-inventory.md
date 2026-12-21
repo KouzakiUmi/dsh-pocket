@@ -87,7 +87,7 @@
 - 外观中的[对话字号](../../app/lib/ui/settings/chat_text_size_tile.dart)在 Android 使用 [NativeChatTextSizePanel](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeChatTextSizePanel.kt)。预览使用聊天正文的字体，先取系统缩放后的基准字号，再乘对话字号比例。输入和恢复默认只更新草稿，重试时恢复草稿。键盘上方空间不足时操作栏随正文滚动，加载失败时重试和取消也可滚动到达。Dart 校验当前弹层和视图编号，保存时复核 8 至 32 的十进制输入，沿用原有比例偏好。其他平台保留 Flutter 编辑器。
 - 主题页的[界面字体和代码与终端字体](../../app/lib/ui/settings/appearance/font_picker.dart)在 Android 使用 [NativeFontPickerPanel](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeFontPickerPanel.kt)。字体选择器与字号编辑器共用[后台字体加载](../../app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeFontPanelView.kt)，加载失败可重试。字号预览只按主题 ID 和文件名读取当前主题已加载的自定义字体。选择时核对类别、选项、视图编号和当前弹层，由原有控制器分别保存。其他平台保留 Flutter 预览。
 - 界面设置中的[左滑快捷入口编辑器](../../app/lib/ui/settings/quick_panel_items_sheet.dart)在 Android 使用 [NativeQuickPanelItems](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeQuickPanelItems.kt)。打开时先读取已保存顺序，未选项也可移动。Dart 按视图编号和操作序号接收勾选、排序，只按顺序写入已选入口的名称。重试保留已确认的勾选和排序。聊天侧的左滑手势和目标页面保持原样。
-- 手机记录、性能、匿名使用统计、个人偏好编辑器、语言选择、对话字号、字体选择、快捷入口编辑和引擎设置共用 [NativePanelHost](../../app/lib/ui/common/native_panel_host.dart)。创建或渲染超过 4 秒时显示重试，旧视图不能再提交操作。
+- 手机记录、性能、匿名使用统计、个人偏好编辑器、语言选择、对话字号、字体选择、快捷入口编辑和引擎设置共用 [NativePanelHost](../../app/lib/ui/common/native_panel_host.dart)。创建或渲染超过 4 秒时显示重试，旧视图不能再提交操作。若同一视图已成功渲染更新的数据，先前请求的超时或失败不再打断操作。
 
 ### 待迁移范围
 

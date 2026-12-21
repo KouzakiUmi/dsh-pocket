@@ -59,6 +59,8 @@ class _NativePanelHostState extends State<NativePanelHost> {
   Timer? _creationTimer;
   double? _height;
   int _attempt = 0;
+  int _renderId = 0;
+  int _lastSuccessfulRender = 0;
   bool _failed = false;
 
   @override
@@ -119,9 +121,14 @@ class _NativePanelHostState extends State<NativePanelHost> {
   }
 
   Future<void> _render(MethodChannel channel, int attempt) async {
+    final id = ++_renderId;
     try {
       await channel.invokeMethod<void>('render', widget.model).timeout(widget.timeout);
+      if (id > _lastSuccessfulRender) _lastSuccessfulRender = id;
     } on Object {
+      // Each render sends a complete model. Only a confirmed newer render
+      // supersedes this failure, so a stalled stream still times out.
+      if (id < _lastSuccessfulRender) return;
       if (mounted && !_failed && attempt == _attempt && identical(channel, _channel)) _fail();
     }
   }
