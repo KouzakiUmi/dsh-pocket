@@ -301,6 +301,55 @@ void main() {
       expect(approvalIds.length, greaterThan(1));
     });
   }
+  test('external draft keys follow the durable prefix through dispatch, prepend and replacement', () {
+    final t = ChatTranscript();
+    void apply(Map<String, Object?> frame) => t.apply(parseFollowFrame('s', frame));
+    ToolChatItem tool(String id) => ToolChatItem(callId: id, name: 'read', arguments: '', status: ToolStatus.streaming);
+    const reply = AssistantChatItem(id: 'da', rowKey: 'm1.1', text: 'live', reasoning: '');
+    const retry = AssistantChatItem(id: 'db', text: 'retry', reasoning: '');
+    final draft = [reply, retry, tool('x'), tool('y')];
+    LiveChatItems check(List<String> expected) {
+      final items = t.itemsWithDraftTail(draft);
+      expect(items.skip(items.durableLength).map((row) => row.key), expected);
+      expect(items.take(items.durableLength), t.items);
+      return items;
+    }
+
+    apply(assistant(3, 1, tool: 'x'));
+    final first = check(['db', 'ty']);
+    expect(t.itemsWithDraftTail(const []).sharesDurablePrefix(first), isTrue);
+    apply(call(4, 'x'));
+    check(['db', 'tx', 'ty']);
+    apply(result(5, 'y'));
+    apply(call(6, 'y')); // The earlier, result-only card still owns ty.
+    check(['db', 'tx']);
+    t.prependHistory(HistoryPage([parseFollowFrame('s', call(2, 'y')) as SessionLogEvent], false));
+    check(['db', 'tx', 'ty']);
+    apply(snapshot([assistant(3, 2, tool: 'y'), user(6)], cursor: 6));
+    check(['m1.1', 'db', 'tx']);
+    expect(first.map((row) => row.key), ['m1.1', 'tx', 'db', 'ty']);
+  });
+
+  test('external drafts replace local drafts and cannot alias durable keys', () {
+    final t = ChatTranscript()
+      ..apply(parseFollowFrame('s', user(1)))
+      ..apply(parseFollowFrame('s', call(2, 'x')))
+      ..apply(parseFollowFrame('s', ev(3, 'tool/call', {'callId': 'p', 'name': 'mcp__phone__task'})))
+      ..apply(const AssistantStreamStarted('local', 1, turn: 1, step: 1, startedAfterSeq: 3))
+      ..apply(AssistantChunkEvent('local', 1, index: 0, time: DateTime(2026), chunk: const TextDeltaChunk(0, 'old')));
+    final before = t.items as LiveChatItems;
+    final next = t.itemsWithDraftTail(const [
+      AssistantChatItem(id: 'u1', text: 'alias', reasoning: ''),
+      ToolChatItem(callId: 'ool-call:2:x', name: 'read', arguments: '', status: ToolStatus.streaming),
+      ToolChatItem(callId: 'p', name: 'read', arguments: '', status: ToolStatus.streaming),
+      AssistantChatItem(id: 'dnew', rowKey: 'm1.1', text: 'new', reasoning: ''),
+    ]);
+    expect(next.sharesDurablePrefix(before), isTrue);
+    expect(next.map((row) => row.key), ['u1', 'tool-call:2:x', 'phone-call:3:p', 'tp', 'm1.1']);
+    expect((next.last as AssistantChatItem).text, 'new');
+    expect((t.items.last as AssistantChatItem).text, 'old');
+  });
+
   test('prepared assistant display stays event-bound as history changes the owner of a row key', () {
     AssistantMessageEvent message(int seq) =>
         SessionLogEvent.fromJson({

@@ -597,8 +597,6 @@ class ChatController extends Notifier<ChatState> {
   bool _fallingBack = false;
   DshClient? _nativeClient;
   HostRef? _nativeHost;
-  List<ChatItem>? _durableKeyItems;
-  Set<String>? _durableKeys;
   Timer? _flush;
   Timer? _stopTimeout;
   _ChatOperation? _stoppingOperation;
@@ -863,9 +861,8 @@ class ChatController extends Notifier<ChatState> {
   }
 
   List<ChatItem> _chatItems() {
-    final base = _transcript.items;
     final source = _source;
-    if (source is! _NativeSource) return base;
+    if (source is! _NativeSource) return _transcript.items;
     List<ChatItem> draft;
     try {
       draft = source.follow.draftItems;
@@ -881,14 +878,7 @@ class ChatController extends Notifier<ChatState> {
       }
       draft = const [];
     }
-    final durable = base is LiveChatItems ? base : LiveChatItems.fromDurable(base);
-    if (!identical(_durableKeyItems, base)) {
-      _durableKeyItems = base;
-      _durableKeys = {for (var i = 0; i < durable.durableLength; i++) durable[i].key};
-    }
-    final keys = _durableKeys ?? const <String>{};
-    final tail = draft.where((item) => !keys.contains(item.key)).toList(growable: false);
-    return durable.withDraftTail(tail);
+    return _transcript.itemsWithDraftTail(draft);
   }
 
   // A Notifier survives dependency rebuilds. The captured Ref expires even
@@ -998,8 +988,6 @@ class ChatController extends Notifier<ChatState> {
         _followEpoch = null;
         _followSnapshot = null;
         _snapshotGeneration = null;
-        _durableKeys = null;
-        _durableKeyItems = null;
         _lookupKey = null;
         _commands.reset();
         _model = null;

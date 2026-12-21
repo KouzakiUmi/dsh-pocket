@@ -384,6 +384,28 @@ class ChatTranscript {
     return _items = LiveChatItems._(durable, tail);
   }
 
+  /// Replaces the live tail with rows from another reader. Only the durable
+  /// prefix can shadow a supplied row, even if this transcript has local drafts.
+  LiveChatItems itemsWithDraftTail(List<ChatItem> draft) {
+    final durable = _durable ??= _build();
+    if (draft.isEmpty) return LiveChatItems._(durable, const []);
+    final fold = _durableFold!;
+    Set<String>? otherKeys;
+    bool shadowed(ChatItem item) {
+      final key = item.key;
+      if (key.startsWith('m')) return fold.messageKeys.contains(key);
+      if (key.startsWith('d')) return false; // Attempt IDs are never durable.
+      if (item is ToolChatItem && key == 't${item.callId}' && !key.startsWith('tool-call:')) {
+        return fold.hasDraftToolKey(item.callId);
+      }
+      // Nonstandard draft IDs can alias arbitrary durable keys, including
+      // a dispatched tool key when the provider ID starts with "ool-call:".
+      return (otherKeys ??= {for (final row in durable) row.key}).contains(key);
+    }
+
+    return LiveChatItems._(durable, draft.where((item) => !shadowed(item)).toList(growable: false));
+  }
+
   /// Applies one event; returns `true` when [items] may have changed.
   bool apply(DshEvent event) {
     switch (event) {
@@ -686,6 +708,13 @@ class _DurableFold {
   final messageKeys = <String>{};
   final unresolved = <_ToolBuilder>{};
 
+  // A result without a loaded dispatch keeps its t<id> row even when a
+  // later invocation reuses the provider ID and takes over tools[callId].
+  Set<String>? _resultOnlyIds;
+
+  bool hasDraftToolKey(String callId) =>
+      tools[callId]?._item?.key == 't$callId' || (_resultOnlyIds?.contains(callId) ?? false);
+
   /// Whether [apply] can change what [build] gives for [event].
   static bool folds(SessionLogEvent event, bool showSyntheticUserMessages) => switch (event) {
     UserMessageEvent(:final message) =>
@@ -793,6 +822,9 @@ class _DurableFold {
           break;
         }
         final builder = referenced ?? tool(event.callId, 'tool', '', event.seq);
+        if (builder.callSeq == null && builder.name != 'mcp__phone__task') {
+          (_resultOnlyIds ??= {}).add(builder.callId);
+        }
         unresolved.remove(builder);
         builder
           ..result = event
