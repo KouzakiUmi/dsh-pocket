@@ -29,6 +29,7 @@ class NativePanelHost extends StatefulWidget {
     this.eagerGestures = false,
     this.timeout = const Duration(seconds: 4),
     this.onRetry,
+    this.onFailure,
   });
 
   final String viewType;
@@ -43,6 +44,7 @@ class NativePanelHost extends StatefulWidget {
   final bool eagerGestures;
   final Duration timeout;
   final VoidCallback? onRetry;
+  final VoidCallback? onFailure;
 
   @override
   State<NativePanelHost> createState() => _NativePanelHostState();
@@ -82,6 +84,7 @@ class _NativePanelHostState extends State<NativePanelHost> {
     if (!mounted || _failed) return;
     _detach();
     setState(() => _failed = true);
+    widget.onFailure?.call();
   }
 
   void _retry() {

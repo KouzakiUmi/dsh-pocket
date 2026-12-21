@@ -120,7 +120,10 @@ class NativeUsageStatsPanelTest : InstrumentationTestCase() {
         panel.checkVisibleAndHighlight()
         val (method, payload) = actions.single()
         assertEquals("visible", method)
-        assertEquals(4, payload)
+        val bounds = payload as Map<*, *>
+        assertEquals(4, bounds["viewEpoch"])
+        val center = (bounds["center"] as Double) * panel.resources.displayMetrics.density
+        assertTrue(center > panel.getChildAt(0).bottom && center < panel.getChildAt(2).top)
         assertNotNull(row.background)
         panel.dispose()
     }
