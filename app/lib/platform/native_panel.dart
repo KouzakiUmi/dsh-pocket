@@ -19,6 +19,7 @@ class NativePanel extends StatefulWidget {
     required this.viewType,
     required this.errorIcon,
     this.onFailure,
+    this.isReady,
     required this.model,
     required this.onAction,
     this.retryKey,
@@ -37,6 +38,10 @@ class NativePanel extends StatefulWidget {
   final String viewType;
   final IconData errorIcon;
   final VoidCallback? onFailure;
+
+  /// Some views acknowledge the first usable layout separately from render.
+  /// Keep the startup deadline until the owner accepts that acknowledgement.
+  final bool Function()? isReady;
   final Map<String, Object?> model;
   final Future<void> Function(MethodCall call) onAction;
   final Key? retryKey;
@@ -80,7 +85,8 @@ class _NativePanelState extends State<NativePanel> {
     _failed = false;
     _height = widget.initialHeight;
     _creationTimer = Timer(widget.timeout, () {
-      if (mounted && !_failed && attempt == _attempt && _channel == null) _fail();
+      if (!mounted || _failed || attempt != _attempt) return;
+      if (_channel == null || widget.isReady?.call() == false) _fail();
     });
   }
 
@@ -105,8 +111,8 @@ class _NativePanelState extends State<NativePanel> {
   }
 
   void _created(int attempt, int id) {
-    if (!mounted || _failed || attempt != _attempt) return;
-    _detach();
+    if (!mounted || _failed || attempt != _attempt || _channel != null) return;
+    if (widget.isReady == null) _creationTimer?.cancel();
     final channel = _channel = MethodChannel('${widget.viewType}/$id');
     channel.setMethodCallHandler((call) async {
       if (!mounted || _failed || attempt != _attempt || !identical(channel, _channel)) return null;
@@ -120,7 +126,9 @@ class _NativePanelState extends State<NativePanel> {
         }
         return null;
       }
-      if (ModalRoute.of(context)?.isCurrent != false) await widget.onAction(call);
+      if (ModalRoute.of(context)?.isCurrent == false) return null;
+      await widget.onAction(call);
+      if (identical(channel, _channel) && widget.isReady?.call() == true) _creationTimer?.cancel();
       return null;
     });
     // Subscribe before the first render so initial height measurements cannot be lost.

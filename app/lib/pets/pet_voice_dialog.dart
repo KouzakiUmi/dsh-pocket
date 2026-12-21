@@ -138,11 +138,13 @@ class _PetVoiceDialogState extends ConsumerState<PetVoiceDialog> with WidgetsBin
         clipBehavior: Clip.antiAlias,
         backgroundColor: colors.surface,
         child: SizedBox(
-          width: 380,
+          // Match NativePetVoicePanel.MAX_WIDTH_DP on wide screens.
+          width: 320,
           height: 320,
           child: NativePanel(
             viewType: 'dsh/native/pet_voice',
             eagerGestures: true,
+            isReady: () => _ready,
             errorIcon: AppIcons.offline,
             errorTitle: l.petActionVoiceTitle,
             retryKey: const ValueKey('pet-voice-retry'),

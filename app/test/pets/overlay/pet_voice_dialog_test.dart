@@ -89,6 +89,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(PetVoiceDialog), findsOneWidget);
     expect(find.byType(TextField), findsNothing);
+    if (!fail) expect(tester.getSize(find.byType(AndroidView)).width, 320);
     expect(model['text'], 'typed draft ');
     expect(bridge.calls, isEmpty);
     expect(await overlay.voiceFallback!('second'), 'second');
@@ -121,6 +122,31 @@ void main() {
     expect(await result, contains('typed draft'));
     expect(await result, contains('offline words'));
     expect(find.byType(PetVoiceDialog), findsNothing);
+  });
+
+  testWidgets('missing layout acknowledgement offers retry and ignores late readiness', (tester) async {
+    await open(tester);
+    final abandoned = channel;
+    await emit(tester, 'ready', epoch: 0);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(bridge.calls, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('pet-voice-retry')));
+    await tester.pumpAndSettle();
+    expect(model['viewEpoch'], 2);
+    await messenger.handlePlatformMessage(
+      abandoned.name,
+      abandoned.codec.encodeMethodCall(const MethodCall('ready', {'viewEpoch': 1})),
+      (_) {},
+    );
+    await tester.pump();
+    expect(bridge.calls, isEmpty);
+    await emit(tester, 'ready');
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.byKey(const ValueKey('pet-voice-retry')), findsNothing);
+    expect(bridge.calls.where((c) => c.startsWith('recorder:')), hasLength(1));
+    await emit(tester, 'close');
+    expect(await result, 'typed draft ');
   });
 
   testWidgets('web home retries without a Flutter editor and closes an active recording', (tester) async {
