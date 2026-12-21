@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:dsh_client/dsh_client.dart';
@@ -7,12 +6,17 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart' show WidgetRef;
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart' show operatingSystemProvider;
 import '../theme/app_icons.dart';
 import '../theme/native_card_theme.dart';
 import '../theme/semantic_colors.dart';
 import '../theme/theme_style.dart';
+
+/// All Android catalogs use the same native view, regardless of their length.
+bool usesAndroidModelPicker(WidgetRef ref) => !kIsWeb && ref.watch(operatingSystemProvider) == 'android';
 
 enum ModelCardLayout { dsh, agent, hive }
 
@@ -83,9 +87,6 @@ ModelCardMetrics modelCardMetrics(BuildContext context) {
 /// [visible] indexes [models] in catalog order. Each caller owns search and
 /// selection policy; failures stay on this native view with an explicit retry.
 class NativeModelList extends StatelessWidget {
-  @visibleForTesting
-  static bool? debugUseNative;
-
   static const double gap = 12;
   static const double compactHeight = 52;
   static const double rowHeightDpBase = 68.0;
@@ -94,9 +95,6 @@ class NativeModelList extends StatelessWidget {
   static const double minTextScale = 0.8;
   static const double maxTextScale = 3.0;
   static const double largeTextScaleThreshold = 1.375;
-
-  static bool supported({bool? platformOverride}) =>
-      platformOverride ?? debugUseNative ?? (!kIsWeb && Platform.isAndroid);
 
   static double effectiveTextScale(BuildContext context) {
     final scale = MediaQuery.textScalerOf(context).scale(16) / 16;

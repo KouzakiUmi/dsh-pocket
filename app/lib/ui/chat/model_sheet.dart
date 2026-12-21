@@ -820,7 +820,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
   }
 
   Widget _modelList(ProviderGroup group, ModelInfo? selected, bool readOnly, String query) {
-    final useNative = NativeModelList.supported();
+    final useNative = usesAndroidModelPicker(ref);
     // A new catalog owns a new platform view, even when providers use
     // identical model IDs. Only filter the prepared labels while typing.
     if (!identical(_nativeGroup, group) || _searchNative != useNative) {

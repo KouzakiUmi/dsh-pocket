@@ -1,4 +1,3 @@
-import 'package:dsh_app/ui/chat/session_model_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -9,7 +8,6 @@ MethodChannel Function() mockSessionModelPicker(
 }) {
   late MethodChannel channel;
   var nextViewId = 7;
-  SessionModelPicker.debugUseNative = true;
   final bus = tester.binding.defaultBinaryMessenger;
   bus.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
     if (call.method == 'resize') return call.arguments;

@@ -42,6 +42,7 @@ import '../chat/agent/agent_mark.dart';
 import '../chat/agent/agent_mode_sheet.dart' show agentModeSubtitle;
 import '../chat/agent/agent_model_sheet.dart' show agentShortModel;
 import '../chat/model_sheet.dart' show effortLabel;
+import '../chat/native_model_list.dart' show usesAndroidModelPicker;
 import '../chat/session_model_picker.dart';
 import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
@@ -472,6 +473,7 @@ class _NewChatDefaults extends ConsumerWidget {
     }
 
     // A sheet can outlive the host or connection that supplied its choices.
+    final androidPicker = usesAndroidModelPicker(ref);
     final scope = ref.watch(modelSelectionScopeProvider);
     bool stillHere() => context.mounted && identical(scope, ref.read(modelSelectionScopeProvider));
 
@@ -530,7 +532,7 @@ class _NewChatDefaults extends ConsumerWidget {
         await controller.pick(model: id);
       }
 
-      if (models.length <= 8) {
+      if (!androidPicker && models.length <= 8) {
         await pick(
           title: l10n.agentControlModel,
           options: models,

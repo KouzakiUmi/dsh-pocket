@@ -1,5 +1,4 @@
 import 'package:dsh_app/l10n/l10n.dart';
-import 'package:dsh_app/ui/chat/session_model_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,7 +15,6 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final renders = <Map>[];
     final channel = mockSessionModelPicker(tester, renders);
-    addTearDown(() => SessionModelPicker.debugUseNative = null);
     await tester.pumpWidget(const AndroidSessionProbe());
     await pumpFrames(tester);
     for (final backend in ['opencode', 'pi']) {

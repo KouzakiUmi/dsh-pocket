@@ -1,5 +1,6 @@
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../common/sheet_title_bar.dart';
@@ -51,7 +52,7 @@ class SessionModelSheet extends StatelessWidget {
 
 /// Shared by Hive and Agent conversations. Keys stay scoped to the open
 /// sheet. Only display options cross the platform boundary.
-class SessionModelPicker extends StatefulWidget {
+class SessionModelPicker extends ConsumerStatefulWidget {
   const SessionModelPicker({
     super.key,
     required this.models,
@@ -69,14 +70,11 @@ class SessionModelPicker extends StatefulWidget {
   final Widget? channel;
   final bool agentCards;
 
-  @visibleForTesting
-  static bool? debugUseNative;
-
   @override
-  State<SessionModelPicker> createState() => _SessionModelPickerState();
+  ConsumerState<SessionModelPicker> createState() => _SessionModelPickerState();
 }
 
-class _SessionModelPickerState extends State<SessionModelPicker> {
+class _SessionModelPickerState extends ConsumerState<SessionModelPicker> {
   String _filter = '';
   final _controller = TextEditingController();
 
@@ -110,7 +108,7 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
     final models = _catalog.models;
     final searchable = models.length > 8 || widget.channel != null;
     final visible = _catalog.search.visible(searchable ? _filter : '');
-    final useNative = NativeModelList.supported(platformOverride: SessionModelPicker.debugUseNative);
+    final useNative = usesAndroidModelPicker(ref);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,

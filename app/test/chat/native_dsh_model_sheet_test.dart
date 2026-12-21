@@ -1,4 +1,5 @@
 import 'package:dsh_app/l10n/l10n.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/models_state.dart';
 import 'package:dsh_app/state/read_list_cache.dart';
 import 'package:dsh_app/ui/chat/model_search_index.dart';
@@ -30,8 +31,9 @@ void main() {
   late List<Map> renders;
   late List<MethodChannel> channels;
   late bool fail;
+  final android = [operatingSystemProvider.overrideWithValue('android')];
+
   setUp(() {
-    NativeModelList.debugUseNative = true;
     picks = [];
     renders = [];
     channels = [];
@@ -53,7 +55,6 @@ void main() {
       return channels.length;
     });
     addTearDown(() {
-      NativeModelList.debugUseNative = null;
       bus.setMockMethodCallHandler(SystemChannels.platform_views, null);
       for (final channel in channels) {
         bus.setMockMethodCallHandler(channel, null);
@@ -69,6 +70,7 @@ void main() {
     List<ProviderGroup>? groups,
     ModelSelection? current,
     bool plain = false,
+    String os = 'android',
   }) async {
     usePhoneView(tester);
     final resolvedGroups =
@@ -96,6 +98,7 @@ void main() {
           ),
         ),
         overrides: [
+          operatingSystemProvider.overrideWithValue(os),
           ...harness.overrides,
           if (readOnly) modelListViewProvider.overrideWithValue(ReadListView(value: catalog, readOnly: true)),
         ],
@@ -234,6 +237,7 @@ void main() {
               ),
             ),
           ),
+          overrides: android,
         ),
       );
       await pumpFrames(tester);
@@ -498,8 +502,7 @@ void main() {
   });
 
   testWidgets('non-Android keeps Flutter model card grid', (tester) async {
-    NativeModelList.debugUseNative = false;
-    await open(tester, count: 2);
+    await open(tester, count: 2, os: 'ios');
     expect(channels, isEmpty);
     expect(find.byType(AndroidView), findsNothing);
     expect(find.byType(ModelCardGrid<ModelInfo>), findsOneWidget);

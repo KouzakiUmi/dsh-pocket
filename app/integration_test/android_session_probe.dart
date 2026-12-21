@@ -6,6 +6,7 @@ import 'dart:convert';
 
 import 'package:dsh_app/dev/frame_probe.dart';
 import 'package:dsh_app/state/agent_backend_state.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/ui/chat/agent/agent_model_sheet.dart';
@@ -127,6 +128,7 @@ class _AndroidSessionProbeState extends State<AndroidSessionProbe> {
 
   // Keep the same host connection when changing delay or reporting results.
   late final _overrides = [
+    operatingSystemProvider.overrideWithValue('android'),
     activeHostProvider.overrideWith(_Host.new),
     activeAgentBackendProvider.overrideWith((_) => _backend),
     agentNewChatCwdProvider.overrideWithValue('/offline'),

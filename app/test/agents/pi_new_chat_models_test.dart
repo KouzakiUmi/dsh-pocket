@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dsh_app/state/agent_backend_state.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/agent_settings_state.dart';
 import 'package:dsh_app/state/agent_transcript_cache.dart';
 import 'package:dsh_app/state/connection_state.dart';
@@ -38,7 +39,6 @@ class _FixedHost extends ActiveHostController {
 
 void main() {
   setUpAll(loadTestFonts);
-  tearDown(() => SessionModelPicker.debugUseNative = null);
 
   // A blank chat: no session is opened and preferences start empty, so the
   // sheet must offer the enabled Pi channels' models and a pick may only store
@@ -50,7 +50,6 @@ void main() {
     Map<String, Object> initialPrefs = const {},
   }) async {
     usePhoneView(tester);
-    SessionModelPicker.debugUseNative = false;
     final host = HostRef.ssh(hostId);
     final tempDir = (await tester.runAsync(() => Directory.systemTemp.createTemp('pi_new_chat_${hostId}_')))!;
     addTearDown(() => tester.runAsync(() => tempDir.delete(recursive: true)));
@@ -89,6 +88,7 @@ void main() {
           ),
         ),
         overrides: [
+          operatingSystemProvider.overrideWithValue('ios'),
           activeHostProvider.overrideWith(() => _FixedHost(host)),
           agentBackendChoiceProvider.overrideWith(() => _FixedChoice(_backendId)),
           agentTranscriptCacheProvider.overrideWithValue(AgentTranscriptCache(root: () async => tempDir)),

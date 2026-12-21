@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:dsh_app/l10n/l10n.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/ui/chat/model_sheet.dart' show ModelCardGrid;
 import 'package:dsh_app/ui/chat/session_model_picker.dart';
 import 'package:dsh_app/ui/common/app_sheet.dart';
@@ -16,7 +17,8 @@ import 'mock_session_model_picker.dart';
 
 void main() {
   setUpAll(loadTestFonts);
-  tearDown(() => SessionModelPicker.debugUseNative = null);
+  final android = [operatingSystemProvider.overrideWithValue('android')];
+  final ios = [operatingSystemProvider.overrideWithValue('ios')];
   const choices = [AgentOption(id: 'a', label: 'Alpha'), AgentOption(id: 'b', label: 'Beta')];
 
   testWidgets('Agent keeps one full card per row across filter and uses two lines for descriptions', (tester) async {
@@ -44,6 +46,7 @@ void main() {
             ),
           ),
         ),
+        overrides: android,
       ),
     );
     await pumpFrames(tester);
@@ -73,6 +76,7 @@ void main() {
           Scaffold(
             body: SessionModelPicker(models: models, current: 'a', onPick: enabled ? picks.add : null),
           ),
+          overrides: android,
         ),
       );
       await pumpFrames(tester);
@@ -148,6 +152,7 @@ void main() {
             ),
           ),
         ),
+        overrides: android,
       ),
     );
     await pumpFrames(tester);
@@ -184,6 +189,7 @@ void main() {
             ),
           ),
         ),
+        overrides: android,
       ),
     );
     await tester.tap(find.text('models'));
@@ -230,6 +236,7 @@ void main() {
             onPick: picks.add,
           ),
         ),
+        overrides: android,
       ),
     );
     await pumpFrames(tester);
@@ -313,6 +320,7 @@ void main() {
           Scaffold(
             body: SessionModelPicker(models: catalog(description), current: 'test/0', onPick: (_) {}),
           ),
+          overrides: android,
         ),
       );
       await pumpFrames(tester);
@@ -342,6 +350,7 @@ void main() {
           Scaffold(
             body: SessionModelPicker(models: catalog, current: current, onPick: enabled ? (_) {} : null),
           ),
+          overrides: android,
         ),
       );
       await pumpFrames(tester);
@@ -442,6 +451,7 @@ void main() {
         Scaffold(
           body: SessionModelPicker(models: buildOptions(), current: 'dup', onPick: (_) {}),
         ),
+        overrides: android,
       ),
     );
     await pumpFrames(tester);
@@ -455,6 +465,7 @@ void main() {
         Scaffold(
           body: SessionModelPicker(models: [...buildOptions()], current: 'dup', onPick: (_) {}),
         ),
+        overrides: android,
       ),
     );
     await pumpFrames(tester);
@@ -473,6 +484,7 @@ void main() {
             onPick: (_) {},
           ),
         ),
+        overrides: android,
       ),
     );
     await pumpFrames(tester);
@@ -501,6 +513,7 @@ void main() {
             onPick: picks.add,
           ),
         ),
+        overrides: android,
       ),
     );
     await pumpFrames(tester);
@@ -536,6 +549,7 @@ void main() {
             ),
           ),
           brightness: Brightness.dark,
+          overrides: android,
         ),
       );
       await pumpFrames(tester);
@@ -567,6 +581,7 @@ void main() {
         Scaffold(
           body: SessionModelPicker(models: choices, current: 'a', onPick: (_) {}),
         ),
+        overrides: android,
       ),
     );
     await pumpFrames(tester);
@@ -580,7 +595,6 @@ void main() {
   });
 
   testWidgets('long lists filter on model ID and label and keep exact selections', (tester) async {
-    SessionModelPicker.debugUseNative = false;
     final picks = <String>[];
     await tester.pumpWidget(
       testApp(
@@ -593,6 +607,7 @@ void main() {
             ),
           ),
         ),
+        overrides: ios,
       ),
     );
     await pumpFrames(tester);

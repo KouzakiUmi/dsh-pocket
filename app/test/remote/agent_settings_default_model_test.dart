@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dsh_app/state/agent_backend_state.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/agent_settings_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
@@ -19,7 +20,6 @@ import '../chat/support/harness.dart';
 
 void main() {
   setUpAll(loadTestFonts);
-  tearDown(() => SessionModelPicker.debugUseNative = null);
 
   List<AgentOption> models(int count) => [
     for (var i = 0; i < count; i++) AgentOption(id: 'vendor/model-$i', label: 'Model $i'),
@@ -45,6 +45,7 @@ void main() {
     bool seedPrefs = true,
     List<AgentOption>? effortOptions,
     TextScaler textScaler = TextScaler.noScaling,
+    String os = 'ios',
   }) async {
     usePhoneView(tester);
     final scale = textScaler.scale(16) / 16;
@@ -88,6 +89,7 @@ void main() {
     await tester.pumpWidget(
       testApp(
         overrides: [
+          operatingSystemProvider.overrideWithValue(os),
           activeHostProvider.overrideWith(() => _FixedHost(host)),
           activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(fakeConnection)),
           agentBackendsProvider.overrideWith(
@@ -107,7 +109,6 @@ void main() {
 
   MethodChannel Function() mockNativePicker(WidgetTester tester, List<Map> renders) {
     late MethodChannel channel;
-    SessionModelPicker.debugUseNative = true;
     final bus = tester.binding.defaultBinaryMessenger;
     bus.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
       if (call.method == 'resize') return call.arguments;
@@ -378,6 +379,7 @@ void main() {
       modelOptions: models(12),
       initialModel: 'vendor/model-1',
       hostId: 'pc-defaults-native',
+      os: 'android',
     );
 
     await tester.scrollUntilVisible(find.text('模型'), 200);
@@ -426,7 +428,6 @@ void main() {
   });
 
   testWidgets('switching hosts while a default model sheet is open discards its late pick', (tester) async {
-    SessionModelPicker.debugUseNative = false;
     final container = await openSettings(tester, modelOptions: models(12), initialModel: 'vendor/model-1');
     await tester.scrollUntilVisible(find.text('模型'), 200);
     await tester.tap(find.text('模型'));
@@ -478,7 +479,6 @@ void main() {
   });
 
   testWidgets('dismissing the long model sheet does not change saved defaults', (tester) async {
-    SessionModelPicker.debugUseNative = false;
     final container = await openSettings(
       tester,
       modelOptions: models(10),
@@ -510,6 +510,7 @@ void main() {
       initialModel: 'vendor/model-3',
       hostId: 'pc-defaults-large-text',
       textScaler: const TextScaler.linear(1.5),
+      os: 'android',
     );
 
     await tester.scrollUntilVisible(find.text('模型'), 200);
@@ -568,13 +569,50 @@ void main() {
     expect(stillDefault.effort, 'high');
   });
 
-  testWidgets('short default model list keeps the existing choice sheet', (tester) async {
-    SessionModelPicker.debugUseNative = true;
+  testWidgets('Android short catalogs use native Agent cards and keep clear without a search box', (tester) async {
+    final renders = <Map>[];
+    final getChannel = mockNativePicker(tester, renders);
     final container = await openSettings(
       tester,
       modelOptions: models(3),
       initialModel: 'vendor/model-0',
       hostId: 'pc-defaults-short',
+      os: 'android',
+    );
+
+    await tester.scrollUntilVisible(find.text('模型'), 200);
+    await tester.tap(find.text('模型'));
+    await pumpFrames(tester);
+
+    expect(find.byType(AndroidView), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    expect(find.byKey(const ValueKey('agent-default-model-clear')), findsOneWidget);
+    expect(renders.last['models'], hasLength(3));
+    expect(renders.last['agentCards'], isTrue);
+    expect(renders.last['columns'], 1);
+    final channel = getChannel();
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(
+        MethodCall('pick', {'revision': renders.last['revision'], 'id': 'vendor/model-2'}),
+      ),
+      (_) {},
+    );
+    await pumpFrames(tester);
+
+    final updated = container.read(agentChatDefaultsProvider('claude'));
+    expect(updated.model, 'vendor/model-2');
+    expect(updated.mode, 'plan');
+    expect(updated.effort, 'high');
+  });
+
+  testWidgets('iOS short default model list keeps the existing choice sheet', (tester) async {
+    final container = await openSettings(
+      tester,
+      modelOptions: models(3),
+      initialModel: 'vendor/model-0',
+      hostId: 'pc-defaults-short',
+      os: 'ios',
     );
 
     await tester.scrollUntilVisible(find.text('模型'), 200);

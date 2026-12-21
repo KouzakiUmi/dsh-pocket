@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/agent_backend_state.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/agent_transcript_cache.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
@@ -132,7 +133,6 @@ Finder _refreshButton() => find.byKey(const ValueKey('agent-session-model-refres
 
 void main() {
   setUpAll(loadTestFonts);
-  tearDown(() => SessionModelPicker.debugUseNative = null);
 
   Future<({FakeAgentServer server, ProviderContainer container})> mountHarness(
     WidgetTester tester,
@@ -146,7 +146,6 @@ void main() {
     ModelChannels? channels,
   }) async {
     usePhoneView(tester);
-    SessionModelPicker.debugUseNative = useNative;
     final host = HostRef.ssh(hostId);
     final tempDir = (await tester.runAsync(() => Directory.systemTemp.createTemp('agent_reopen_${hostId}_')))!;
     addTearDown(() => tester.runAsync(() => tempDir.delete(recursive: true)));
@@ -187,6 +186,7 @@ void main() {
           ),
         ),
         overrides: [
+          operatingSystemProvider.overrideWithValue(useNative ? 'android' : 'ios'),
           activeHostProvider.overrideWith(() => _FixedHost(host)),
           agentBackendChoiceProvider.overrideWith(() => _FixedChoice(backendId)),
           agentTranscriptCacheProvider.overrideWithValue(AgentTranscriptCache(root: () async => tempDir)),
