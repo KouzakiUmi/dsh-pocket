@@ -93,7 +93,7 @@ Future<ProviderContainer> _pump(
           data: MediaQuery.of(context).copyWith(textScaler: const _SystemScale(), disableAnimations: true),
           child: child!,
         ),
-        home: const Scaffold(body: ChatTextSizeTile(tint: 1)),
+        home: const Scaffold(body: SingleChildScrollView(child: ChatTextSizeTile(tint: 1))),
       ),
     ),
   );
@@ -252,6 +252,24 @@ void main() {
     await native.emit(tester, 'save', _action(1, '22'), channel: channel);
     expect(container.read(settingsProvider).chatTextScale, 1.0);
     expect((await SharedPreferences.getInstance()).containsKey(_prefsKey), isFalse);
+  });
+
+  testWidgets('failure with a landscape keyboard leaves the recovery controls scrollable', (tester) async {
+    final native = _NativeEditor(tester.binding.defaultBinaryMessenger)..failRender = true;
+    addTearDown(native.dispose);
+    await _pump(tester, size: const Size(640, 320));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    await _tapEntry(tester);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(_retryKey), findsOneWidget);
+    final l10n = tester.element(find.byType(ChatTextSizeTile)).l10n;
+    final cancel = find.widgetWithText(TextButton, l10n.commonCancel);
+    await tester.ensureVisible(cancel);
+    await tester.pumpAndSettle();
+    await tester.tap(cancel);
+    await tester.pumpAndSettle();
+    expect(find.byKey(_retryKey), findsNothing);
   });
 
   testWidgets('invalid Save and Cancel never write; limits and trimmed decimal input still work', (tester) async {

@@ -281,6 +281,34 @@ class NativeChatTextSizePanelTest : InstrumentationTestCase() {
         panel.dispose()
     }
 
+    fun testShortKeyboardViewportScrollsActionsWithoutRecreatingEditor() = runTestOnUiThread {
+        val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
+        val actions = mutableListOf<String>()
+        val panel = NativeChatTextSizePanel(context) { method, _ -> actions.add(method) }
+        panel.render(model())
+        panel.layoutAt(640, 320)
+        assertSame(panel, panel.bottomBar.parent)
+        panel.editText.setText("18.5")
+        panel.editText.setSelection(2)
+
+        panel.layoutAt(640, 40)
+        val body = panel.scrollView.getChildAt(0)
+        assertSame(body, panel.bottomBar.parent)
+        assertEquals(panel.height, panel.scrollView.height)
+        assertTrue(body.height > panel.scrollView.height)
+        panel.scrollView.scrollTo(0, body.height)
+        assertTrue(panel.bottomBar.bottom <= panel.scrollView.scrollY + panel.scrollView.height)
+        assertTrue(panel.saveButton.height > 0)
+
+        panel.layoutAt(640, 320)
+        assertSame(panel, panel.bottomBar.parent)
+        assertTrue(panel.scrollView.height > 0)
+        assertEquals("18.5", panel.editText.text.toString())
+        assertEquals(2, panel.editText.selectionStart)
+        assertEquals(listOf("changed"), actions)
+        panel.dispose()
+    }
+
     fun testInvalidRenderAndDisposeEmitNoActions() = runTestOnUiThread {
         val actions = mutableListOf<Pair<String, Map<String, Any>>>()
         val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)

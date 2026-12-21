@@ -144,7 +144,6 @@ class _NativeChatTextSizeSheetState extends State<_NativeChatTextSizeSheet> {
   int _viewEpoch = 1;
   bool _current = true;
   bool _settled = false;
-  bool _failed = false;
 
   @override
   void didChangeDependencies() {
@@ -155,7 +154,7 @@ class _NativeChatTextSizeSheetState extends State<_NativeChatTextSizeSheet> {
   }
 
   Future<void> _handleAction(MethodCall call) async {
-    if (!mounted || _settled || _failed) return;
+    if (!mounted || _settled) return;
     final route = ModalRoute.of(context);
     if (route == null || !route.isActive || !route.isCurrent) return;
     final args = call.arguments;
@@ -189,11 +188,8 @@ class _NativeChatTextSizeSheetState extends State<_NativeChatTextSizeSheet> {
       retryKey: const ValueKey('native-chat-text-size-retry'),
       errorTitle: l10n.hubSettingsChatTextSize,
       errorMessage: l10n.commonFailedTryAgain,
-      onFailure: () => setState(() => _failed = true),
-      onRetry: () => setState(() {
-        _failed = false;
-        _viewEpoch++;
-      }),
+      onCancel: () => Navigator.pop(context),
+      onRetry: () => setState(() => _viewEpoch++),
       model: {
         'viewEpoch': _viewEpoch,
         'draft': _draft,
@@ -220,18 +216,7 @@ class _NativeChatTextSizeSheetState extends State<_NativeChatTextSizeSheet> {
     );
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: SafeArea(
-        top: false,
-        child: SizedBox(
-          height: 440,
-          child: Column(
-            children: [
-              Expanded(child: panel),
-              if (_failed) TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.commonCancel)),
-            ],
-          ),
-        ),
-      ),
+      child: SafeArea(top: false, child: SizedBox(height: 440, child: panel)),
     );
   }
 }

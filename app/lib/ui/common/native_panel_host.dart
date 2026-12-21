@@ -30,6 +30,7 @@ class NativePanelHost extends StatefulWidget {
     this.timeout = const Duration(seconds: 4),
     this.onRetry,
     this.onFailure,
+    this.onCancel,
   });
 
   final String viewType;
@@ -45,6 +46,9 @@ class NativePanelHost extends StatefulWidget {
   final Duration timeout;
   final VoidCallback? onRetry;
   final VoidCallback? onFailure;
+
+  /// Sheets can keep Cancel reachable alongside Retry even above a tall keyboard.
+  final VoidCallback? onCancel;
 
   @override
   State<NativePanelHost> createState() => _NativePanelHostState();
@@ -171,6 +175,7 @@ class _NativePanelHostState extends State<NativePanelHost> {
               ),
               const SizedBox(height: 12),
               FilledButton.tonal(key: widget.retryKey, onPressed: _retry, child: Text(l10n.commonRetry)),
+              if (widget.onCancel case final cancel?) TextButton(onPressed: cancel, child: Text(l10n.commonCancel)),
             ],
           ),
         ),

@@ -84,7 +84,7 @@
 - [隐私与分享](../../app/lib/ui/settings/privacy_page.dart)中的[匿名使用统计开关](../../app/lib/ui/settings/usage_stats_section.dart)在 Android 使用 [NativeUsageStatsPanel](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeUsageStatsPanel.kt)。原生报告开关位置，Flutter 核对当前页面和滚动视口后记录已告知。偏好读写仍由 `usageStatsProvider` 负责，快速点击按序写入，失败重试保留搜索目标。其他平台及首次使用提示沿用原有实现。
 - 个性化中的[个人偏好编辑器](../../app/lib/ui/settings/reply_prefs_page.dart)在 Android 使用原生多行输入和保存栏。`GuestFs` 仍负责 `/root/.agents/AGENTS.md` 的读写；编辑器专用严格读取把缺文件与 I/O 错误分开，失败可重试并保留草稿。输入和保存按扩展字素簇计数，程序加载不过滤已有长文件；编辑、保存和视图代次阻止旧回调覆盖草稿或误退路由。
 - 通用设置中的[语言选择列表](../../app/lib/ui/settings/language_tile.dart)在 Android 使用原生单选行。七项固定语言和当前选中态由 Dart 模型提供，`appLanguageProvider` 仍负责持久化；连续点击只提交一次，旧视图和覆盖路由不能误写或误退。其他平台保留原 Flutter 列表。
-- 外观中的[对话字号](../../app/lib/ui/settings/chat_text_size_tile.dart)在 Android 使用 [NativeChatTextSizePanel](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeChatTextSizePanel.kt)。预览先取系统缩放后的基准字号，再乘对话字号比例。输入和恢复默认只更新草稿，重试时恢复草稿。Dart 校验当前弹层和视图编号，保存时复核 8 至 32 的十进制输入，沿用原有比例偏好。其他平台保留 Flutter 编辑器。
+- 外观中的[对话字号](../../app/lib/ui/settings/chat_text_size_tile.dart)在 Android 使用 [NativeChatTextSizePanel](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeChatTextSizePanel.kt)。预览先取系统缩放后的基准字号，再乘对话字号比例。输入和恢复默认只更新草稿，重试时恢复草稿。键盘上方空间不足时操作栏随正文滚动，加载失败时重试和取消也可滚动到达。Dart 校验当前弹层和视图编号，保存时复核 8 至 32 的十进制输入，沿用原有比例偏好。其他平台保留 Flutter 编辑器。
 - 手机记录、性能、匿名使用统计、个人偏好编辑器、语言选择、对话字号和引擎设置共用 [NativePanelHost](../../app/lib/ui/common/native_panel_host.dart)。创建或渲染超过 4 秒时显示重试，旧视图不能再提交操作。
 
 ### 待迁移范围

@@ -210,7 +210,7 @@ jobs:
             testInvalidRenderThrowsWithoutMutatingPanel testSevenRadioRowsTalkBackCollectionAndSingleShotSelection \
             testInitialSelectAllDecimalKeyboardPreviewDpAndActions testValidationBoundsDecimalsAndInvalidFallbackToInitialSize \
             testSameEpochRerenderPreservesCursorAndStaleEpochIgnored testNarrowScreenLargeFontScrollableAndRtl \
-            testInvalidRenderAndDisposeEmitNoActions \
+            testShortKeyboardViewportScrollsActionsWithoutRecreatingEditor testInvalidRenderAndDisposeEmitNoActions \
             testDynamicFontScaleAndRtlAt320dp testInvalidRenderThrowsWithoutEmittingActions; do
             grep -rq --include='*.xml' "$method" build/outputs/androidTest-results/connected
           done

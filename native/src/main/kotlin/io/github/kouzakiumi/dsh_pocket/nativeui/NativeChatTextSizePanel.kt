@@ -251,6 +251,7 @@ class NativeChatTextSizePanel(
     private var disposed: Boolean = false
 
     internal val scrollView: ScrollView
+    private val scrollingBody = LinearLayout(context).apply { orientation = VERTICAL }
     internal val titleView: TextView
     private val inputCard: LinearLayout
     internal val editText: EditText
@@ -399,7 +400,8 @@ class NativeChatTextSizePanel(
         previewCard.addView(previewTextView, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         content.addView(previewCard, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
-        scrollView.addView(content, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        scrollingBody.addView(content, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        scrollView.addView(scrollingBody, MATCH_PARENT, WRAP_CONTENT)
         addView(scrollView, LayoutParams(MATCH_PARENT, 0, 1f))
 
         bottomBar = LinearLayout(context).apply {
@@ -422,6 +424,20 @@ class NativeChatTextSizePanel(
             },
         )
         addView(bottomBar, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        // Only pin the actions if at least one touch target remains for editing.
+        // Measure the actual labels so large fonts and translations count too.
+        bottomBar.measure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        val short = MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED &&
+            MeasureSpec.getSize(heightMeasureSpec) < bottomBar.measuredHeight + dp(48)
+        val parent = if (short) scrollingBody else this
+        if (bottomBar.parent !== parent) {
+            (bottomBar.parent as ViewGroup).removeView(bottomBar)
+            parent.addView(bottomBar, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
     private fun actionButton(onTap: () -> Unit, compact: Boolean = false) = TextView(context).apply {
