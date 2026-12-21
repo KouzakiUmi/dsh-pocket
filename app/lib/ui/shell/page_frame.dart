@@ -171,6 +171,7 @@ class _AppPageState extends State<AppPage> {
       if (mounted) _measureHeader();
     });
     final theme = Theme.of(context);
+    final title = theme.textTheme.titleMedium;
     final padding = MediaQuery.paddingOf(context);
     const barHeight = 56.0;
     final top = padding.top + barHeight;
@@ -310,7 +311,7 @@ class _AppPageState extends State<AppPage> {
                         textAlign: TextAlign.center,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleMedium,
+                        style: title == null ? null : DshThemeStyle.of(context).headerTitleTextStyle(title),
                       ),
                     ),
                   ),
@@ -373,6 +374,8 @@ class GlassIconButton extends StatelessWidget {
       dimension: size,
       child: GlassSurface(
         tier: tier,
+        // Ungrouped keys float over images and videos and need a visible backdrop.
+        style: grouped && tier == GlassTier.chrome ? DshThemeStyle.of(context).headerGlass(scheme) : null,
         circle: true,
         grouped: grouped,
         onTap: onPressed,

@@ -7,7 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../state/commands_state.dart';
 import '../common/app_sheet.dart' show groupTitleStyle;
-import '../common/smooth_size.dart';
+import 'composer_popover.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'native_composer_palette.dart';
@@ -163,7 +163,7 @@ class SlashPalette extends ConsumerWidget {
   /// The composer's radius; rows inside sit [rowInset] in, so their own
   /// highlight is concentric with it.
   static const radius = AppShape.xl;
-  static const rowInset = 6.0;
+  static const rowInset = ComposerPopover.rowInset;
 
   List<ComposerPaletteRow> _nativeRows(L10n l10n) {
     ComposerPaletteRow row(SlashCommand command, {bool hint = false, bool selected = false, bool suffix = false}) {
@@ -250,28 +250,7 @@ class SlashPalette extends ConsumerWidget {
             ),
           };
 
-    const shape = RoundedSuperellipseBorder(borderRadius: BorderRadius.all(Radius.circular(radius)));
-    return Semantics(
-      container: true,
-      label: l10n.activitySlashCommands,
-      child: GlassSurface(
-        tier: GlassTier.sheet,
-        borderRadius: const BorderRadius.all(Radius.circular(radius)),
-        // Popover over live content: near-opaque so rows never read through,
-        // even where the device has blur turned off.
-        child: Material(
-          color: DshSurfaces.of(context).backdropTop.withValues(alpha: 0.94),
-          clipBehavior: Clip.antiAlias,
-          shape: shape,
-          child: SmoothSize(
-            duration: AppMotion.of(context, AppMotion.quick),
-            curve: AppMotion.std,
-            alignment: Alignment.bottomCenter,
-            child: body,
-          ),
-        ),
-      ),
-    );
+    return ComposerPopover(label: l10n.activitySlashCommands, radius: radius, child: body);
   }
 }
 
@@ -311,12 +290,9 @@ class _CommandTile extends StatelessWidget {
   final bool showHintOnly;
   final VoidCallback? onTap;
 
-  static const _shape = RoundedSuperellipseBorder(
-    borderRadius: BorderRadius.all(Radius.circular(SlashPalette.radius - SlashPalette.rowInset)),
-  );
-
   @override
   Widget build(BuildContext context) {
+    final shape = suggestionShape(context, radius: SlashPalette.radius, inset: SlashPalette.rowInset);
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
@@ -335,16 +311,16 @@ class _CommandTile extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: SlashPalette.rowInset),
         child: Material(
           type: MaterialType.transparency,
-          shape: _shape,
+          shape: shape,
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onTap,
-            customBorder: _shape,
+            customBorder: shape,
             child: AnimatedContainer(
               duration: AppMotion.of(context, AppMotion.quick),
               decoration: ShapeDecoration(
                 color: colors.onSurface.withValues(alpha: highlighted ? 0.06 : 0),
-                shape: _shape,
+                shape: shape,
               ),
               constraints: const BoxConstraints(minHeight: 52),
               // 6 + 6 + half of 32 = 28: the icon's centre over the ＋ key's.

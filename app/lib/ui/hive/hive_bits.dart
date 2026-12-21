@@ -238,12 +238,20 @@ class HivePane extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context), tint = HiveTint.of(context), tap = onTap == null ? null : feelTap(onTap!);
-    final shape = RoundedSuperellipseBorder(
-      borderRadius: BorderRadius.all(Radius.circular(radius)),
-      side: BorderSide(color: quietCardRim(theme), width: 0.5),
-    );
+    final style = DshThemeStyle.of(context), surfaces = DshSurfaces.of(context);
+    final hasPack = style.pack != null;
+    final side = hasPack
+        ? BorderSide(color: surfaces.card.hairline, width: surfaces.card.hairlineWidth)
+        : BorderSide(color: quietCardRim(theme), width: 0.5);
+    final shape = hasPack
+        ? style.shapeFor(BorderRadius.circular(style.shapes.cardRadius ?? style.scaleRadius(radius)), side)
+        : RoundedSuperellipseBorder(borderRadius: BorderRadius.all(Radius.circular(radius)), side: side);
     final pane = Material(
-      color: solid ? tint.solid : Colors.white.withValues(alpha: tint.dark ? 0.07 : 0.62),
+      color: solid
+          ? tint.solid
+          : hasPack
+          ? const GlassSurface().resolveFinish(context).fill
+          : Colors.white.withValues(alpha: tint.dark ? 0.07 : 0.62),
       shape: shape,
       clipBehavior: Clip.antiAlias,
       child: tap == null ? child : InkWell(onTap: tap, customBorder: shape, child: child),
@@ -314,10 +322,18 @@ class _HiveInputState extends State<HiveInput> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context), tint = HiveTint.of(context);
-    final rim = BorderSide(color: quietCardRim(theme), width: 0.5);
+    final style = DshThemeStyle.of(context), surfaces = DshSurfaces.of(context);
+    final hasPack = style.pack != null;
+    final rim = hasPack
+        ? BorderSide(color: style.composerBorder ?? surfaces.card.hairline, width: surfaces.card.hairlineWidth)
+        : BorderSide(color: quietCardRim(theme), width: 0.5);
+    final fieldRadius = BorderRadius.circular(hasPack ? style.scaleRadius(widget.height / 2) : widget.height / 2);
+    final idleFill = hasPack
+        ? (style.composerFill ?? tint.solid.withValues(alpha: tint.dark ? 0.6 : 0.9))
+        : tint.solid.withValues(alpha: tint.dark ? 0.6 : 0.9);
     final InputBorder border = widget.bare
         ? InputBorder.none
-        : OutlineInputBorder(borderRadius: BorderRadius.circular(widget.height / 2), borderSide: rim);
+        : OutlineInputBorder(borderRadius: fieldRadius, borderSide: rim);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       spacing: 8,
@@ -338,7 +354,7 @@ class _HiveInputState extends State<HiveInput> {
               hintStyle: theme.textTheme.bodyMedium?.copyWith(color: DshColors.of(context).textTertiary),
               isDense: true,
               filled: !widget.bare,
-              fillColor: tint.solid.withValues(alpha: tint.dark ? 0.6 : 0.9),
+              fillColor: idleFill,
               contentPadding: EdgeInsets.symmetric(
                 horizontal: widget.bare ? 4 : 16,
                 vertical: (widget.height - 21) / 2,
@@ -348,7 +364,7 @@ class _HiveInputState extends State<HiveInput> {
               focusedBorder: widget.bare
                   ? border
                   : OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(widget.height / 2),
+                      borderRadius: fieldRadius,
                       borderSide: BorderSide(color: theme.colorScheme.primary.withValues(alpha: 0.6)),
                     ),
             ),
@@ -359,8 +375,38 @@ class _HiveInputState extends State<HiveInput> {
           child: ListenableBuilder(
             listenable: _text,
             builder: (context, _) {
-              // Quiet while there is nothing to send, the chat's own blue once there is.
+              // Quiet while there is nothing to send, the theme's send key once there is.
               final ready = (_text.text.trim().isNotEmpty || widget.sendEmpty) && !_sending, scheme = theme.colorScheme;
+              final sendStyle = style.components.sendButtonStyle;
+              final tonalKey = hasPack && sendStyle == ThemeSendButtonStyle.tonal;
+              final outlinedKey = hasPack && sendStyle == ThemeSendButtonStyle.outlined;
+              final sendBg = !ready
+                  ? idleFill
+                  : hasPack
+                  ? (style.sendButton ??
+                        (outlinedKey
+                            ? Colors.transparent
+                            : tonalKey
+                            ? scheme.primaryContainer
+                            : scheme.primary))
+                  : scheme.primary;
+              final sendFg = !ready
+                  ? DshColors.of(context).textTertiary
+                  : hasPack
+                  ? (style.onSendButton ??
+                        (outlinedKey
+                            ? scheme.primary
+                            : tonalKey
+                            ? scheme.onPrimaryContainer
+                            : scheme.onPrimary))
+                  : scheme.onPrimary;
+              final sendSide = ready
+                  ? (outlinedKey ? BorderSide(color: scheme.primary, width: 1.5) : BorderSide.none)
+                  : rim;
+              final keyShape = hasPack ? style.keyShape : null;
+              final ShapeBorder sendShape = keyShape == null
+                  ? CircleBorder(side: sendSide)
+                  : keyShape.copyWith(side: sendSide);
               return Tooltip(
                 message: context.l10n.hiveSend,
                 child: Semantics(
@@ -373,15 +419,8 @@ class _HiveInputState extends State<HiveInput> {
                     child: AnimatedContainer(
                       duration: AppMotion.of(context, AppMotion.quick),
                       curve: AppMotion.std,
-                      decoration: ShapeDecoration(
-                        shape: CircleBorder(side: ready ? BorderSide.none : rim),
-                        color: ready ? scheme.primary : tint.solid.withValues(alpha: tint.dark ? 0.6 : 0.9),
-                      ),
-                      child: Icon(
-                        AppIcons.send,
-                        size: widget.height * 0.44,
-                        color: ready ? scheme.onPrimary : DshColors.of(context).textTertiary,
-                      ),
+                      decoration: ShapeDecoration(shape: sendShape, color: sendBg),
+                      child: Icon(AppIcons.send, size: widget.height * 0.44, color: sendFg),
                     ),
                   ),
                 ),
@@ -407,13 +446,24 @@ class HiveKey extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context), scheme = theme.colorScheme, tint = HiveTint.of(context);
-    final shape = StadiumBorder(side: on ? BorderSide.none : BorderSide(color: quietCardRim(theme), width: 0.5));
+    final style = DshThemeStyle.of(context), surfaces = DshSurfaces.of(context);
+    final hasPack = style.pack != null;
+    final side = on
+        ? BorderSide.none
+        : hasPack
+        ? BorderSide(color: surfaces.pill.hairline, width: surfaces.pill.hairlineWidth)
+        : BorderSide(color: quietCardRim(theme), width: 0.5);
+    final shape = hasPack ? style.shapeFor(style.scaledBorderRadius(height / 2), side) : StadiumBorder(side: side);
     return Semantics(
       selected: on,
       button: true,
       child: Pressable(
         child: Material(
-          color: on ? scheme.primary.withValues(alpha: 0.14) : Colors.white.withValues(alpha: tint.dark ? 0.07 : 0.62),
+          color: on
+              ? scheme.primary.withValues(alpha: 0.14)
+              : hasPack
+              ? surfaces.pill.fill
+              : Colors.white.withValues(alpha: tint.dark ? 0.07 : 0.62),
           shape: shape,
           clipBehavior: Clip.antiAlias,
           child: InkWell(
@@ -486,7 +536,11 @@ class HiveSteps extends StatelessWidget {
               step,
               style: theme.textTheme.labelMedium?.copyWith(
                 color: working && index == task.step
-                    ? (tint.dark ? const Color(0xFF2A1E05) : Colors.white)
+                    ? (DshThemeStyle.of(context).pack == null
+                          ? (tint.dark ? const Color(0xFF2A1E05) : Colors.white)
+                          : (ThemeData.estimateBrightnessForColor(tint.honey) == Brightness.dark
+                                ? Colors.white
+                                : const Color(0xFF1A1A1A)))
                     : index < task.step
                     ? colors.textTertiary
                     : theme.colorScheme.onSurfaceVariant,

@@ -3,6 +3,7 @@
 import 'dart:math' as math;
 
 import 'package:dsh_app/ui/hive/hive_recipient.dart';
+import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,13 +23,13 @@ void main() {
   late List<String?> picked;
   late int taps;
 
-  Future<void> pump(WidgetTester tester, {String? selected}) async {
+  Future<void> pump(WidgetTester tester, {String? selected, ThemeData? theme}) async {
     picked = [];
     taps = 0;
     usePhoneView(tester);
     await tester.pumpWidget(
       MaterialApp(
-        theme: testTheme(Brightness.light),
+        theme: theme ?? testTheme(Brightness.light),
         locale: const Locale('zh', 'CN'),
         supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -64,6 +65,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(taps, 1);
     expect(find.bySemanticsLabel('Codex'), findsNothing);
+  });
+
+  testWidgets('the recipient dial preserves the theme sheet opacity while open', (tester) async {
+    const pack = ThemePack(
+      id: 'dial',
+      name: 'Dial',
+      palette: ThemePaletteSpec(light: ThemeColorOverrides(sheetFill: 0xbbeeccaa)),
+    );
+    await pump(tester, theme: buildLightTheme(themePack: pack));
+    final finger = await tester.startGesture(tester.getCenter(find.byType(HiveDial)));
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.bySemanticsLabel('Codex'), findsOneWidget);
+    expect(
+      tester.widgetList<ColoredBox>(find.byType(ColoredBox)).map((box) => box.color.toARGB32()),
+      contains(0xbbeeccaa),
+    );
+    await finger.cancel();
+    await tester.pumpAndSettle();
+    expect(picked, isEmpty);
   });
 
   testWidgets('held, the finger slides along the quarter circle and lifting it picks whoever is under it', (

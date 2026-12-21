@@ -137,7 +137,10 @@ class _ThinkingPillState extends State<ThinkingPill> {
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
     // 深色底上品牌蓝提一档亮度,图形才不发闷。
-    final brand = dark ? Color.lerp(_brandBlue, Colors.white, 0.3)! : _brandBlue;
+    final style = DshThemeStyle.of(context);
+    final brand = style.pack == null
+        ? (dark ? Color.lerp(_brandBlue, Colors.white, 0.3)! : _brandBlue)
+        : theme.colorScheme.primary;
     final active = widget.active;
     final detail = StreamRow.detail(context);
 
@@ -148,7 +151,9 @@ class _ThinkingPillState extends State<ThinkingPill> {
           child: DecoratedBox(
             decoration: ShapeDecoration(
               color: brand.withValues(alpha: dark ? 0.18 : 0.10),
-              shape: Squircle.border(StreamRow.lead * 0.32),
+              shape: style.pack == null
+                  ? Squircle.border(StreamRow.lead * 0.32)
+                  : style.shapeFor(style.scaledBorderRadius(StreamRow.lead * 0.32)),
             ),
             child: Center(
               // 思考中是一颗慢慢变形的点阵小光球(Libraries.dev 思考光球),想完换回静止的图形
@@ -185,10 +190,13 @@ class _ThinkingPillState extends State<ThinkingPill> {
     return Semantics(
       button: true,
       expanded: _expanded,
-      child: StreamRowFrame(onTap: () {
-        Feel.tick();
-        setState(() => _expanded = !_expanded);
-      }, child: header),
+      child: StreamRowFrame(
+        onTap: () {
+          Feel.tick();
+          setState(() => _expanded = !_expanded);
+        },
+        child: header,
+      ),
     );
   }
 
@@ -803,6 +811,7 @@ class _TranslateChip extends StatelessWidget {
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
     final fg = theme.colorScheme.onSurfaceVariant;
+    final style = DshThemeStyle.of(context);
     return Pressable(
       onTap: onTap,
       onLongPress: () => _settings(context),
@@ -811,8 +820,10 @@ class _TranslateChip extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: height),
         padding: const EdgeInsets.symmetric(horizontal: padding),
         decoration: ShapeDecoration(
-          color: dark ? Colors.white.withValues(alpha: 0.08) : theme.colorScheme.onSurface.withValues(alpha: 0.06),
-          shape: const StadiumBorder(),
+          color: style.pack == null
+              ? (dark ? Colors.white.withValues(alpha: 0.08) : theme.colorScheme.onSurface.withValues(alpha: 0.06))
+              : const GlassSurface(tier: GlassTier.pill).resolveFinish(context).fill,
+          shape: style.pack == null ? const StadiumBorder() : style.shapeFor(style.scaledBorderRadius(height / 2)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,

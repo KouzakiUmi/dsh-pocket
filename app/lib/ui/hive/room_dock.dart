@@ -217,7 +217,9 @@ class _Card extends StatelessWidget {
                   Feel.tap();
                   onTap!();
                 },
-                customBorder: const RoundedSuperellipseBorder(borderRadius: DockMetrics.shape),
+                customBorder: DshThemeStyle.of(context).pack == null
+                    ? const RoundedSuperellipseBorder(borderRadius: DockMetrics.shape)
+                    : DshThemeStyle.of(context).shapeFor(DockMetrics.shape),
                 child: line,
               ),
             ),

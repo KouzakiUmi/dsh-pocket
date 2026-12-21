@@ -107,6 +107,9 @@ class _Chip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context), scheme = theme.colorScheme;
+    final style = DshThemeStyle.of(context);
+    final pill = DshSurfaces.of(context).pill;
+    final themed = style.pack != null;
     return Semantics(
       button: true,
       label: label,
@@ -120,8 +123,15 @@ class _Chip extends StatelessWidget {
             constraints: const BoxConstraints(maxWidth: 220),
             padding: EdgeInsets.fromLTRB(icon == null ? 10 : 7, 5, 10, 5),
             decoration: ShapeDecoration(
-              shape: const StadiumBorder(),
-              color: scheme.onSurface.withValues(alpha: theme.brightness == Brightness.dark ? 0.08 : 0.055),
+              shape: themed
+                  ? style.shapeFor(
+                      style.scaledBorderRadius(14),
+                      BorderSide(color: pill.hairline, width: pill.hairlineWidth),
+                    )
+                  : const StadiumBorder(),
+              color: themed
+                  ? pill.fill
+                  : scheme.onSurface.withValues(alpha: theme.brightness == Brightness.dark ? 0.08 : 0.055),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,

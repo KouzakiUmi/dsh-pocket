@@ -2,9 +2,11 @@
 // tokens, shapes, typography, and each chat component that reads them.
 
 import 'package:dsh_app/state/chat_state.dart';
+import 'package:dsh_app/ui/bots/bot_chat_kit.dart';
 import 'package:dsh_app/ui/chat/chat_header.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
+import 'package:dsh_app/ui/chat/composer_popover.dart';
 import 'package:dsh_app/ui/chat/empty_actions.dart';
 import 'package:dsh_app/ui/chat/empty_state.dart';
 import 'package:dsh_app/ui/chat/model_sheet.dart';
@@ -506,5 +508,52 @@ void main() {
     );
     expect(glass.style?.fallbackFill, const Color(0xFF111111));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('only replies use the assistant foreground, including Bot chat', (tester) async {
+    const pack = ThemePack(
+      id: 'contrast',
+      name: 'Contrast',
+      palette: ThemePaletteSpec(light: ThemeColorOverrides(assistantBubble: 0xff141414, onAssistantBubble: 0xffffffff)),
+      components: ThemeComponentSpec(assistantStyle: ThemeAssistantStyle.card),
+    );
+    await _pump(
+      tester,
+      pack,
+      const Column(
+        children: [
+          MarkdownBody(text: '普通说明'),
+          BotReplyText(text: '机器人回复'),
+        ],
+      ),
+    );
+    final markdown = tester.widgetList<GptMarkdown>(find.byType(GptMarkdown)).toList();
+    expect(markdown.first.style?.color, _theme(pack).colorScheme.onSurface);
+    expect(markdown.last.style?.color, Colors.white);
+    expect(_decorationOf<ShapeDecoration>(tester, find.byType(BotReplyText)).color, const Color(0xff141414));
+  });
+
+  testWidgets('composer suggestions leave the themed sheet visible and use packed corners', (tester) async {
+    const pack = ThemePack(
+      id: 'corners',
+      name: 'Corners',
+      shapes: ThemeShapeSpec(cornerStyle: ThemeCornerStyle.bevel, composerRadius: 12),
+    );
+    await _pump(
+      tester,
+      pack,
+      const Column(
+        children: [
+          ComposerPopover(label: '指令', radius: 22, child: Text('指令列表')),
+          QuietChip(label: '建议'),
+        ],
+      ),
+    );
+    Material surface(String label) =>
+        tester.widget<Material>(find.ancestor(of: find.text(label), matching: find.byType(Material)).first);
+    expect(surface('指令列表').color, Colors.transparent);
+    expect(surface('指令列表').shape, isA<BeveledRectangleBorder>());
+    expect(surface('建议').shape, isA<BeveledRectangleBorder>());
+    expect(surface('建议').color, _theme(pack).extension<DshSurfaces>()!.pill.fill);
   });
 }

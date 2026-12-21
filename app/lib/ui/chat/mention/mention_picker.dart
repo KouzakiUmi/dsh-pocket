@@ -6,7 +6,7 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../l10n/l10n.dart';
-import '../../common/smooth_size.dart';
+import '../composer_popover.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../native_composer_palette.dart';
@@ -137,26 +137,7 @@ class MentionPicker extends ConsumerWidget {
       );
     }
 
-    const shape = RoundedSuperellipseBorder(borderRadius: BorderRadius.all(Radius.circular(SlashPalette.radius)));
-    return Semantics(
-      container: true,
-      label: l10n.chatQuote,
-      child: GlassSurface(
-        tier: GlassTier.sheet,
-        borderRadius: const BorderRadius.all(Radius.circular(SlashPalette.radius)),
-        child: Material(
-          color: DshSurfaces.of(context).backdropTop.withValues(alpha: 0.94),
-          clipBehavior: Clip.antiAlias,
-          shape: shape,
-          child: SmoothSize(
-            duration: AppMotion.of(context, AppMotion.quick),
-            curve: AppMotion.std,
-            alignment: Alignment.bottomCenter,
-            child: body,
-          ),
-        ),
-      ),
-    );
+    return ComposerPopover(label: l10n.chatQuote, radius: SlashPalette.radius, child: body);
   }
 }
 
@@ -190,12 +171,9 @@ class _MentionTile extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback? onDrill;
 
-  static const _shape = RoundedSuperellipseBorder(
-    borderRadius: BorderRadius.all(Radius.circular(SlashPalette.radius - SlashPalette.rowInset)),
-  );
-
   @override
   Widget build(BuildContext context) {
+    final shape = suggestionShape(context, radius: SlashPalette.radius, inset: SlashPalette.rowInset);
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
@@ -205,16 +183,16 @@ class _MentionTile extends StatelessWidget {
 
     final tile = Material(
       type: MaterialType.transparency,
-      shape: _shape,
+      shape: shape,
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
-        customBorder: _shape,
+        customBorder: shape,
         child: AnimatedContainer(
           duration: AppMotion.of(context, AppMotion.quick),
           decoration: ShapeDecoration(
             color: colors.onSurface.withValues(alpha: highlighted ? 0.06 : 0),
-            shape: _shape,
+            shape: shape,
           ),
           constraints: const BoxConstraints(minHeight: 52),
           padding: EdgeInsets.fromLTRB(6, 8, onDrill == null ? 12 : 0, 8),

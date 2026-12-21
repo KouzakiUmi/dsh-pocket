@@ -171,25 +171,33 @@ class _Tile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context), scheme = theme.colorScheme;
-    const shape = RoundedSuperellipseBorder(borderRadius: AppShape.radiusSm);
+    final style = DshThemeStyle.of(context);
+    final pill = DshSurfaces.of(context).pill;
+    final themed = style.pack != null;
+    final shape = themed
+        ? style.shapeFor(
+            style.scaledBorderRadius(AppShape.sm),
+            BorderSide(color: pill.hairline, width: style.borderWidth),
+          )
+        : const RoundedSuperellipseBorder(borderRadius: AppShape.radiusSm);
     if (image case final bytes?) {
-      return ClipRSuperellipse(
-        borderRadius: AppShape.radiusSm,
-        child: Image.memory(
-          bytes,
-          width: height,
-          height: height,
-          fit: BoxFit.cover,
-          gaplessPlayback: true,
-          cacheHeight: (height * MediaQuery.devicePixelRatioOf(context)).round(),
-        ),
+      final imageWidget = Image.memory(
+        bytes,
+        width: height,
+        height: height,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        cacheHeight: (height * MediaQuery.devicePixelRatioOf(context)).round(),
       );
+      return themed
+          ? style.clipFor(style.scaleRadius(AppShape.sm), imageWidget)
+          : ClipRSuperellipse(borderRadius: AppShape.radiusSm, child: imageWidget);
     }
     return Container(
       height: height,
       constraints: const BoxConstraints(maxWidth: 190),
       padding: const EdgeInsets.fromLTRB(10, 0, 12, 0),
-      decoration: ShapeDecoration(shape: shape, color: scheme.onSurface.withValues(alpha: 0.06)),
+      decoration: ShapeDecoration(shape: shape, color: themed ? pill.fill : scheme.onSurface.withValues(alpha: 0.06)),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         spacing: 8,

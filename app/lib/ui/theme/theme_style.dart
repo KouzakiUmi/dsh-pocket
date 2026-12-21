@@ -191,6 +191,38 @@ class DshThemeStyle extends ThemeExtension<DshThemeStyle> {
     ),
   };
 
+  /// Use the same material for the chat and room input, including reduced transparency.
+  GlassStyle? composerGlass(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final GlassStyle? variantStyle = switch (components.composerStyle) {
+      ThemeComposerStyle.floatingGlass => null,
+      ThemeComposerStyle.solidPaper => GlassStyle(
+        fill: scheme.surfaceContainerLowest,
+        fallbackFill: scheme.surfaceContainerLowest,
+        hairline: scheme.outlineVariant,
+        hairlineWidth: borderWidth.clamp(0.5, 2.5),
+        rim: Colors.transparent,
+      ),
+      ThemeComposerStyle.outlined => GlassStyle(
+        fill: scheme.surface.withValues(alpha: 0.92),
+        fallbackFill: scheme.surface,
+        hairline: scheme.outline,
+        hairlineWidth: borderWidth.clamp(1.0, 2.5),
+        rim: Colors.transparent,
+      ),
+    };
+    final fill = composerFill;
+    final border = composerBorder;
+    return fill == null && border == null
+        ? variantStyle
+        : (variantStyle ?? DshSurfaces.of(context).chrome).copyWith(
+            fill: fill,
+            // Without blur the fill has to be opaque: flattened onto the page.
+            fallbackFill: fill == null ? null : Color.alphaBlend(fill, scheme.surface),
+            hairline: border,
+          );
+  }
+
   /// The composer's keys (send, attach); null is the default circle.
   OutlinedBorder? get keyShape => switch (components.sendButtonShape) {
     ThemeSendButtonShape.circle => null,

@@ -93,6 +93,14 @@ class RoomSideSheetState extends State<RoomSideSheet> with SingleTickerProviderS
     final side = widget.side;
     if (side == null) return widget.child;
     final theme = Theme.of(context), settings = MediaQuery.maybeGestureSettingsOf(context);
+    final style = DshThemeStyle.of(context), surfaces = DshSurfaces.of(context);
+    const radius = BorderRadiusDirectional.horizontal(start: Radius.circular(AppShape.xl));
+    final shape = style.pack == null
+        ? const RoundedSuperellipseBorder(borderRadius: radius)
+        : style.shapeFor(
+            BorderRadiusDirectional.horizontal(start: Radius.circular(style.scaleRadius(AppShape.xl)))
+                .resolve(Directionality.of(context)),
+          );
     return PopScope(
       canPop: !_shown,
       onPopInvokedWithResult: (popped, _) {
@@ -127,7 +135,9 @@ class RoomSideSheetState extends State<RoomSideSheet> with SingleTickerProviderS
                   child: FadeTransition(
                     opacity: _side,
                     child: ColoredBox(
-                      color: Colors.black.withValues(alpha: theme.brightness == Brightness.dark ? 0.5 : 0.28),
+                      color: style.pack == null
+                          ? Colors.black.withValues(alpha: theme.brightness == Brightness.dark ? 0.5 : 0.28)
+                          : surfaces.scrim,
                     ),
                   ),
                 ),
@@ -141,24 +151,26 @@ class RoomSideSheetState extends State<RoomSideSheet> with SingleTickerProviderS
                   position: Tween(begin: const Offset(1, 0), end: Offset.zero).animate(_side),
                   child: DecoratedBox(
                     // A soft shade on the page it lies over, not an edge.
-                    decoration: BoxDecoration(
-                      borderRadius: const BorderRadiusDirectional.horizontal(start: Radius.circular(AppShape.xl)),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: theme.brightness == Brightness.dark ? 0.4 : 0.14),
-                          blurRadius: 36,
-                          offset: const Offset(-6, 0),
-                        ),
-                      ],
+                    decoration: ShapeDecoration(
+                      shape: shape,
+                      shadows: style.pack == null
+                          ? [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: theme.brightness == Brightness.dark ? 0.4 : 0.14),
+                                blurRadius: 36,
+                                offset: const Offset(-6, 0),
+                              ),
+                            ]
+                          : surfaces.card.shadows,
                     ),
                     child: Material(
-                      color: Color.alphaBlend(
-                        theme.colorScheme.onSurface.withValues(alpha: 0.02),
-                        theme.colorScheme.surface,
-                      ),
-                      shape: const RoundedSuperellipseBorder(
-                        borderRadius: BorderRadiusDirectional.horizontal(start: Radius.circular(AppShape.xl)),
-                      ),
+                      color: style.pack == null
+                          ? Color.alphaBlend(
+                              theme.colorScheme.onSurface.withValues(alpha: 0.02),
+                              theme.colorScheme.surface,
+                            )
+                          : surfaces.sheet.fallbackFill,
+                      shape: shape,
                       clipBehavior: Clip.antiAlias,
                       child: side,
                     ),
@@ -187,9 +199,14 @@ class HiveSeatModelButton extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
+    final style = DshThemeStyle.of(context);
+    final pill = DshSurfaces.of(context).pill;
+    final themed = style.pack != null;
     final fg = scheme.onSurfaceVariant;
-    final bg = scheme.onSurface.withValues(alpha: dark ? 0.08 : 0.055);
-    const shape = StadiumBorder();
+    final bg = themed ? pill.fill : scheme.onSurface.withValues(alpha: dark ? 0.08 : 0.055);
+    final shape = themed
+        ? style.shapeFor(style.scaledBorderRadius(11), BorderSide(color: pill.hairline, width: pill.hairlineWidth))
+        : const StadiumBorder();
     final body = SizedBox(
       height: 22.0,
       child: Padding(
@@ -274,6 +291,7 @@ class RoomSide extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n, theme = Theme.of(context), colors = DshColors.of(context), view = room.view;
     final label = theme.textTheme.labelLarge?.copyWith(color: colors.textTertiary);
+    final heading = theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600);
     final quiet = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
     final watch = room.source.watch, began = view.records.firstOrNull?.time ?? now;
     final files = [for (final record in view.records) ...record.files];
@@ -292,7 +310,7 @@ class RoomSide extends StatelessWidget {
               view.title,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+              style: heading == null ? null : DshThemeStyle.of(context).headerTitleTextStyle(heading),
             ),
           ),
           Padding(

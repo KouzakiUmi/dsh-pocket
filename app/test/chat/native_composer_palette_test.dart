@@ -7,9 +7,11 @@ import 'package:dsh_app/state/voice_state.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/ui/chat/mention/mention_chip.dart';
+import 'package:dsh_app/ui/chat/native_composer_palette.dart';
 import 'package:dsh_app/ui/chat/slash_palette.dart';
 import 'package:dsh_app/ui/chat/voice/voice_bridge.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
+import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -152,6 +154,42 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     await tester.pump();
   }
+
+  testWidgets('native selection follows the inset composer bevel and clears it without replacing the view', (
+    tester,
+  ) async {
+    const pack = ThemePack(
+      id: 'bevel',
+      name: 'Bevel',
+      shapes: ThemeShapeSpec(cornerStyle: ThemeCornerStyle.bevel, composerRadius: 16),
+    );
+    Future<void> pump(ThemePack? pack) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          themeAnimationDuration: Duration.zero,
+          theme: buildLightTheme(themePack: pack),
+          home: Scaffold(
+            body: NativeComposerPalette(
+              rows: const [
+                ComposerPaletteRow({'kind': 'item', 'title': '/test', 'selected': true}),
+              ],
+              scope: 'picker',
+              isCurrent: () => true,
+            ),
+          ),
+        ),
+      );
+      await pumpFrames(tester, 8);
+    }
+
+    await pump(pack);
+    expect(model()['cardStyle'], {'shape': 'bevel', 'radius': 5.0, 'width': 0.0, 'rim': 0, 'stroke': 0});
+    final first = revision();
+    await pump(null);
+    expect(model().containsKey('cardStyle'), isFalse);
+    expect(revision(), first);
+    expect(channels, hasLength(1));
+  });
 
   testWidgets('slash rejects stale and invalid picks before an immediate command', (tester) async {
     final harness = await slash(tester);

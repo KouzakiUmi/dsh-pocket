@@ -965,10 +965,16 @@ class _NewRoomRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context), scheme = theme.colorScheme;
-    final shape = RoundedSuperellipseBorder(
-      borderRadius: AppShape.radiusLg,
-      side: BorderSide(color: quietCardRim(theme), width: 0.5),
-    );
+    final style = DshThemeStyle.of(context), surfaces = DshSurfaces.of(context);
+    final shape = style.pack == null
+        ? RoundedSuperellipseBorder(
+            borderRadius: AppShape.radiusLg,
+            side: BorderSide(color: quietCardRim(theme), width: 0.5),
+          )
+        : style.shapeFor(
+            style.modelRadius,
+            BorderSide(color: surfaces.card.hairline, width: surfaces.card.hairlineWidth),
+          );
     return Material(
       type: MaterialType.transparency,
       shape: shape,

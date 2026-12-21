@@ -28,22 +28,33 @@ import 'hive_motion.dart';
 
 part 'native_hive_canvas.dart';
 
-/// The few colours of the hive. Honey is its only one of its own: work and words.
+/// Work and messages use honey in the stock palette and the active pack’s accents otherwise.
 class HiveTint {
-  HiveTint._(this.dark, ThemeData theme)
-    : honey = dark ? const Color(0xFFF0B548) : const Color(0xFFD9931A),
-      accent = theme.colorScheme.primary,
-      ink = theme.colorScheme.onSurfaceVariant,
-      ghost = dark ? const Color(0xFFBECDFF) : const Color(0xFF425AA0),
-      cell = dark ? const Color(0xF53E465E) : const Color(0xF7FFFFFF),
-      plate = Colors.white.withValues(alpha: dark ? 0.055 : 0.5),
-      rim = dark ? const Color(0x1FFFFFFF) : const Color(0x295064A0),
-      shadow = dark ? const Color(0x59000000) : const Color(0x29324690),
-      solid = dark ? const Color(0xFF262A36) : const Color(0xFFFBFCFF);
+  HiveTint._(this.dark, ColorScheme scheme, DshSurfaces? surfaces)
+    : honey = surfaces == null
+          ? (dark ? const Color(0xFFF0B548) : const Color(0xFFD9931A))
+          : (Color.lerp(scheme.tertiary, scheme.primary, 0.25) ?? scheme.tertiary),
+      accent = scheme.primary,
+      ink = scheme.onSurfaceVariant,
+      ghost = surfaces == null
+          ? (dark ? const Color(0xFFBECDFF) : const Color(0xFF425AA0))
+          : (Color.lerp(scheme.onSurfaceVariant, scheme.primary, 0.18) ?? scheme.onSurfaceVariant),
+      cell = surfaces == null
+          ? (dark ? const Color(0xF53E465E) : const Color(0xF7FFFFFF))
+          : scheme.surfaceContainerHigh.withValues(alpha: dark ? 0.96 : 0.97),
+      plate = surfaces == null ? Colors.white.withValues(alpha: dark ? 0.055 : 0.5) : surfaces.card.fill,
+      rim = surfaces == null ? (dark ? const Color(0x1FFFFFFF) : const Color(0x295064A0)) : surfaces.card.hairline,
+      shadow = surfaces == null
+          ? (dark ? const Color(0x59000000) : const Color(0x29324690))
+          : scheme.shadow.withValues(alpha: dark ? 0.35 : 0.16),
+      solid = surfaces == null
+          ? (dark ? const Color(0xFF262A36) : const Color(0xFFFBFCFF))
+          : scheme.surfaceContainerLow;
 
   factory HiveTint.of(BuildContext context) {
     final theme = Theme.of(context);
-    return HiveTint._(theme.brightness == Brightness.dark, theme);
+    final surfaces = theme.extension<DshThemeStyle>()?.pack == null ? null : theme.extension<DshSurfaces>();
+    return HiveTint._(theme.brightness == Brightness.dark, theme.colorScheme, surfaces);
   }
 
   final bool dark;
@@ -63,10 +74,20 @@ class HiveTint {
 
   @override
   bool operator ==(Object other) =>
-      other is HiveTint && other.dark == dark && other.accent == accent && other.ink == ink;
+      other is HiveTint &&
+      other.dark == dark &&
+      other.honey == honey &&
+      other.accent == accent &&
+      other.ink == ink &&
+      other.ghost == ghost &&
+      other.cell == cell &&
+      other.plate == plate &&
+      other.rim == rim &&
+      other.shadow == shadow &&
+      other.solid == solid;
 
   @override
-  int get hashCode => Object.hash(dark, accent, ink);
+  int get hashCode => Object.hash(dark, honey, accent, ink, ghost, cell, plate, rim, shadow, solid);
 }
 
 class HiveMap extends StatefulWidget {
@@ -382,17 +403,21 @@ class _DeviceTag extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n, theme = Theme.of(context);
+    final style = DshThemeStyle.of(context), surfaces = DshSurfaces.of(context);
     final name = theme.textTheme.labelMedium?.copyWith(color: tint.ink, fontWeight: FontWeight.w600);
+    final shape = style.pack == null
+        ? StadiumBorder(side: BorderSide(color: tint.rim, width: 0.5))
+        : style.shapeFor(
+            style.scaledBorderRadius(14),
+            BorderSide(color: surfaces.pill.hairline, width: surfaces.pill.hairlineWidth),
+          );
     return Semantics(
       button: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: DecoratedBox(
-          decoration: ShapeDecoration(
-            color: tint.plate,
-            shape: StadiumBorder(side: BorderSide(color: tint.rim, width: 0.5)),
-          ),
+          decoration: ShapeDecoration(color: style.pack == null ? tint.plate : surfaces.pill.fill, shape: shape),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(8, 4, 10, 4),
             child: Row(
@@ -903,10 +928,15 @@ class _CaptionState extends State<_Caption> with SingleTickerProviderStateMixin 
       child: DecoratedBox(
         decoration: ShapeDecoration(
           color: tint.solid,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: const BorderRadius.all(Radius.circular(13)),
-            side: BorderSide(color: tint.rim, width: 0.5),
-          ),
+          shape: () {
+            final style = DshThemeStyle.of(context);
+            return style.pack == null
+                ? RoundedSuperellipseBorder(
+                    borderRadius: const BorderRadius.all(Radius.circular(13)),
+                    side: BorderSide(color: tint.rim, width: 0.5),
+                  )
+                : style.shapeFor(style.scaledBorderRadius(13), BorderSide(color: tint.rim, width: style.borderWidth));
+          }(),
           shadows: [BoxShadow(color: tint.shadow, blurRadius: 18, offset: const Offset(0, 6))],
         ),
         child: Padding(

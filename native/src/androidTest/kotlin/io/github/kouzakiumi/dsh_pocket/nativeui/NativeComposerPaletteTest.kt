@@ -4,6 +4,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.test.InstrumentationTestCase
 import android.text.TextUtils
 import android.view.ContextThemeWrapper
@@ -111,6 +112,19 @@ class NativeComposerPaletteTest : InstrumentationTestCase() {
             assertFalse(palette.listView.adapter.isEnabled(i))
         }
         assertTrue(actions.isEmpty())
+
+        val base = payload(rows = listOf(mapOf("kind" to "item", "title" to "main.dart", "selected" to true)))
+        val style = mapOf("shape" to "bevel", "radius" to 5.0, "stroke" to 0, "width" to 0.0, "rim" to 0)
+        val themed = base + ("cardStyle" to style)
+        assertEquals("bevel", NativeComposerPaletteModel.parse(themed)?.highlight?.shape)
+        palette.render(themed, Typeface.DEFAULT, Typeface.DEFAULT)
+        val adapter = palette.listView.adapter
+        val row = adapter.getView(0, null, palette.listView) as ViewGroup
+        assertFalse(row.getChildAt(0).background is GradientDrawable)
+        assertFalse(row.getChildAt(0).clipToOutline)
+        palette.render(base, Typeface.DEFAULT, Typeface.DEFAULT)
+        val recycled = adapter.getView(0, row, palette.listView) as ViewGroup
+        assertTrue(recycled.getChildAt(0).background is GradientDrawable)
     }
 
     fun testPickAndDrillEmitRevisionAndOriginalIndexIncludingHeadings() = runTestOnUiThread {

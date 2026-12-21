@@ -31,6 +31,7 @@ import '../../state/hive_state.dart';
 import '../../state/hive_timeline.dart';
 import '../chat/empty_actions.dart' show quietCardRim;
 import '../chat/render/markdown_body.dart';
+import '../chat/widgets/message_surface.dart';
 import '../common/empty_view.dart';
 import '../common/expand_reveal.dart';
 import '../shell/page_frame.dart';
@@ -73,6 +74,9 @@ class RoomPage extends ConsumerStatefulWidget {
 
 class _RoomPageState extends ConsumerState<RoomPage> with WidgetsBindingObserver, HiveActiveClockMixin<RoomPage> {
   final _line = FocusNode();
+  // Blur and shadow wrappers change with the pack. Keep the draft, selection
+  // and in-flight send attached to the room across those changes.
+  final _composer = GlobalKey();
   final _side = GlobalKey<RoomSideSheetState>();
   final _dial = GlobalKey();
 
@@ -110,6 +114,7 @@ class _RoomPageState extends ConsumerState<RoomPage> with WidgetsBindingObserver
     }
     final now = ref.read(hiveClockProvider)(), side = AppPage.sideFor(MediaQuery.sizeOf(context).width);
 
+    final style = DshThemeStyle.of(context);
     final view = room.view, watch = room.source.watch, limits = room.source.view.attachments;
     final privateEvents = ref.watch(hivePrivateChatProvider(room.id));
     final events = roomTimeline(model, room, privateEvents).where(hiveEventListed).toList();
@@ -181,15 +186,11 @@ class _RoomPageState extends ConsumerState<RoomPage> with WidgetsBindingObserver
       // One composer, as the chat has one: whom the words are for, the words, and sending them.
       if (watch != null)
         Padding(
-          padding: EdgeInsets.fromLTRB(
-            12,
-            6,
-            12,
-            10 + (keyboardVisible ? 0 : MediaQuery.paddingOf(context).bottom),
-          ),
+          padding: EdgeInsets.fromLTRB(12, 6, 12, 10 + (keyboardVisible ? 0 : MediaQuery.paddingOf(context).bottom)),
           child: GlassSurface(
             tier: GlassTier.chrome,
-            borderRadius: const BorderRadius.all(Radius.circular(AppShape.xl)),
+            style: style.composerGlass(context),
+            borderRadius: BorderRadius.circular(style.composerRadius),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -213,6 +214,7 @@ class _RoomPageState extends ConsumerState<RoomPage> with WidgetsBindingObserver
                         ),
                       Expanded(
                         child: HiveInput(
+                          key: _composer,
                           height: 40,
                           bare: true,
                           focusNode: _line,
@@ -377,13 +379,8 @@ class _RoomPageState extends ConsumerState<RoomPage> with WidgetsBindingObserver
                                   ),
                             onModelTap: liveRoom.source.watch == null || cell.device < 0 || cell.isYou
                                 ? null
-                                : () => unawaited(
-                                    showHiveSeatModelSheet(
-                                      context,
-                                      roomId: liveRoom.id,
-                                      seatId: seat.id,
-                                    ),
-                                  ),
+                                : () =>
+                                      unawaited(showHiveSeatModelSheet(context, roomId: liveRoom.id, seatId: seat.id)),
                           ),
                     ],
                   ),
@@ -402,6 +399,9 @@ class _RoomPageState extends ConsumerState<RoomPage> with WidgetsBindingObserver
 
   Widget _header(BuildContext context, HiveRoom room, HiveModel model) {
     final l10n = context.l10n, theme = Theme.of(context), to = room.view.seats[_to];
+    final style = DshThemeStyle.of(context);
+    final header = style.headerGlass(theme.colorScheme);
+    final title = theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600);
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 6, 16, 10),
       child: Row(
@@ -419,6 +419,7 @@ class _RoomPageState extends ConsumerState<RoomPage> with WidgetsBindingObserver
               child: GlassSurface(
                 tier: GlassTier.chrome,
                 stadium: true,
+                style: header,
                 // The same as the pull to the left, for who does not pull.
                 onTap: MediaQuery.sizeOf(context).width >= HivePage.wideMin ? null : () => _side.currentState?.open(),
                 child: Padding(
@@ -434,7 +435,7 @@ class _RoomPageState extends ConsumerState<RoomPage> with WidgetsBindingObserver
                           room.view.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                          style: title == null ? null : style.headerTitleTextStyle(title),
                         ),
                       ),
                       Text(
@@ -477,6 +478,7 @@ class _RoomPageState extends ConsumerState<RoomPage> with WidgetsBindingObserver
             child: GlassSurface(
               tier: GlassTier.chrome,
               stadium: true,
+              style: header,
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
                 // One picked: that one alone, ringed; else everybody.
@@ -733,16 +735,34 @@ class _WordsState extends State<_Words> {
         : null;
     // Whom it is for leads the line, unless the words are more than a line of text.
     final plain = !_long && !event.text.trim().contains(_marked);
+    final style = DshThemeStyle.of(context);
+    final packed = style.pack != null;
+    final user = packed && you ? userMessageSurface(context) : null;
+    final foreground = user?.textColor ?? style.onAssistantBubble;
+    final detailColor = foreground?.withValues(alpha: 0.78);
+    final detailStyle = detailColor == null ? faint : faint?.copyWith(color: detailColor);
+    final baseText = theme.textTheme.bodyMedium?.copyWith(color: foreground);
+    final messageText = !you && style.components.useReadingFontForReply && baseText != null
+        ? style.readingTextStyle(baseText)
+        : baseText;
+    final markdown = MarkdownBody(
+      text: event.text,
+      selectable: false,
+      replyTypography: !you,
+      foreground: user?.textColor,
+    );
     // "@椴树" on a tint: a mark and a name alone would read as who says it, as the line over a bubble does.
     final marked = theme.textTheme.bodyMedium?.copyWith(
-      color: scheme.primary,
+      color: user?.textColor ?? scheme.primary,
       fontWeight: FontWeight.w600,
       height: 1.3,
     );
     final mention = DecoratedBox(
       decoration: ShapeDecoration(
-        color: scheme.primary.withValues(alpha: tint.dark ? 0.2 : 0.1),
-        shape: const RoundedSuperellipseBorder(borderRadius: BorderRadius.all(Radius.circular(7))),
+        color: (user?.textColor ?? scheme.primary).withValues(alpha: tint.dark ? 0.2 : 0.1),
+        shape: packed
+            ? style.shapeFor(style.scaledBorderRadius(7))
+            : const RoundedSuperellipseBorder(borderRadius: BorderRadius.all(Radius.circular(7))),
       ),
       child: Padding(
         padding: const EdgeInsetsDirectional.fromSTEB(6, 2, 7, 2),
@@ -759,87 +779,100 @@ class _WordsState extends State<_Words> {
         ),
       ),
     );
-    final bubble = Material(
-      color: you ? scheme.primary.withValues(alpha: 0.13) : Colors.white.withValues(alpha: tint.dark ? 0.08 : 0.64),
-      shape: RoundedSuperellipseBorder(
-        borderRadius: BorderRadius.only(
-          topLeft: Radius.circular(you ? AppShape.lg : AppShape.xs),
-          topRight: Radius.circular(you ? AppShape.xs : AppShape.lg),
-          bottomLeft: const Radius.circular(AppShape.lg),
-          bottomRight: const Radius.circular(AppShape.lg),
-        ),
-        side: you ? BorderSide.none : BorderSide(color: quietCardRim(theme), width: 0.5),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: _long ? () => setState(() => _open = !_open) : null,
-        onLongPress: feelPress(() => unawaited(Clipboard.setData(ClipboardData(text: event.text)))),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(13, 8, 13, 9),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (widget.quote case final quote?)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 5),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      border: Border(left: BorderSide(color: tint.ghost.withValues(alpha: 0.3), width: 2)),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: 8),
-                      child: Text(
-                        '${widget.model.who(quote.from)?.name ?? ''}：${quote.headline}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-                      ),
+    final interactive = InkWell(
+      onTap: _long ? () => setState(() => _open = !_open) : null,
+      onLongPress: feelPress(() => unawaited(Clipboard.setData(ClipboardData(text: event.text)))),
+      child: Padding(
+        padding: !packed
+            ? const EdgeInsets.fromLTRB(13, 8, 13, 9)
+            : you
+            ? EdgeInsets.symmetric(horizontal: style.shapes.bubblePadH, vertical: style.shapes.bubblePadV)
+            : const EdgeInsets.symmetric(vertical: 3),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (widget.quote case final quote?)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 5),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    border: Border(left: BorderSide(color: style.rule ?? tint.ghost.withValues(alpha: 0.3), width: 2)),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: Text(
+                      '${widget.model.who(quote.from)?.name ?? ''}：${quote.headline}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(color: detailColor ?? scheme.onSurfaceVariant),
                     ),
                   ),
                 ),
-              if (to != null && !plain) Padding(padding: const EdgeInsets.only(bottom: 3), child: mention),
-              if (_long) ...[
-                if (!_open)
-                  Text(event.headline, maxLines: 4, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodyMedium),
-                ExpandReveal(
-                  open: _open,
-                  child: MarkdownBody(text: event.text, selectable: false),
-                ),
-                const SizedBox(height: 3),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  spacing: 4,
+              ),
+            if (to != null && !plain) Padding(padding: const EdgeInsets.only(bottom: 3), child: mention),
+            if (_long) ...[
+              if (!_open) Text(event.headline, maxLines: 4, overflow: TextOverflow.ellipsis, style: messageText),
+              ExpandReveal(open: _open, child: markdown),
+              const SizedBox(height: 3),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 4,
+                children: [
+                  Text(_open ? l10n.roomLess : l10n.roomWhole(event.text.length), style: detailStyle),
+                  AnimatedRotation(
+                    turns: _open ? 0.5 : 0,
+                    duration: AppMotion.of(context, AppMotion.standard),
+                    curve: AppMotion.std,
+                    child: Icon(AppIcons.expand, size: 11, color: detailStyle?.color),
+                  ),
+                ],
+              ),
+            ] else if (plain && to != null)
+              Text.rich(
+                TextSpan(
                   children: [
-                    Text(_open ? l10n.roomLess : l10n.roomWhole(event.text.length), style: faint),
-                    AnimatedRotation(
-                      turns: _open ? 0.5 : 0,
-                      duration: AppMotion.of(context, AppMotion.standard),
-                      curve: AppMotion.std,
-                      child: Icon(AppIcons.expand, size: 11, color: faint?.color),
+                    WidgetSpan(
+                      alignment: PlaceholderAlignment.middle,
+                      child: Padding(padding: const EdgeInsetsDirectional.only(end: 6), child: mention),
                     ),
+                    TextSpan(text: event.text.trim()),
                   ],
                 ),
-              ] else if (plain && to != null)
-                Text.rich(
-                  TextSpan(
-                    children: [
-                      WidgetSpan(
-                        alignment: PlaceholderAlignment.middle,
-                        child: Padding(padding: const EdgeInsetsDirectional.only(end: 6), child: mention),
-                      ),
-                      TextSpan(text: event.text.trim()),
-                    ],
-                  ),
-                  style: theme.textTheme.bodyMedium?.copyWith(height: 1.5),
-                )
-              else
-                MarkdownBody(text: event.text, selectable: false),
-            ],
-          ),
+                style: messageText?.copyWith(height: 1.5),
+              )
+            else
+              markdown,
+          ],
         ),
       ),
     );
+    final ink = Material(type: MaterialType.transparency, child: interactive);
+    final bubble = !packed
+        ? Material(
+            color: you
+                ? scheme.primary.withValues(alpha: 0.13)
+                : Colors.white.withValues(alpha: tint.dark ? 0.08 : 0.64),
+            shape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.only(
+                topLeft: Radius.circular(you ? AppShape.lg : AppShape.xs),
+                topRight: Radius.circular(you ? AppShape.xs : AppShape.lg),
+                bottomLeft: const Radius.circular(AppShape.lg),
+                bottomRight: const Radius.circular(AppShape.lg),
+              ),
+              side: you ? BorderSide.none : BorderSide(color: quietCardRim(theme), width: 0.5),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: interactive,
+          )
+        : user != null
+        ? LayoutBuilder(
+            builder: (context, box) => ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: box.maxWidth * style.shapes.bubbleMaxWidth),
+              child: DecoratedBox(decoration: user.decoration, child: ink),
+            ),
+          )
+        : assistantMessageSurface(context, ink);
     // What came with the words: pictures to look at, files by name.
     final files =
         widget.room.view.records.where((record) => record.id == event.id).firstOrNull?.files ?? const <RoomFile>[];
@@ -868,7 +901,9 @@ class _WordsState extends State<_Words> {
       final tag = DecoratedBox(
         decoration: ShapeDecoration(
           color: accent.withValues(alpha: tint.dark ? 0.2 : 0.12),
-          shape: const RoundedSuperellipseBorder(borderRadius: BorderRadius.all(Radius.circular(6))),
+          shape: packed
+              ? style.shapeFor(style.scaledBorderRadius(6))
+              : const RoundedSuperellipseBorder(borderRadius: BorderRadius.all(Radius.circular(6))),
         ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),

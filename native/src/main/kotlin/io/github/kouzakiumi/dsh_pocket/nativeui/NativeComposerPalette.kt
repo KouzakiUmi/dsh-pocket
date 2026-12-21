@@ -45,6 +45,7 @@ internal data class NativeComposerPaletteModel(
     val enterIcon: Int,
     val drillIcon: Int,
     val rows: List<NativeComposerPaletteRow>,
+    val highlight: NativeCardStyle?,
 ) {
     companion object {
         val VALID_KINDS = setOf("item", "hint", "heading", "empty", "loading")
@@ -125,6 +126,7 @@ internal data class NativeComposerPaletteModel(
                 enterIcon = enterIcon,
                 drillIcon = drillIcon,
                 rows = rows,
+                highlight = NativeCardStyle.from(map),
             )
         }
     }
@@ -532,11 +534,14 @@ public class NativeComposerPalette(
 
         val hasDrill = isItem && !row.drillLabel.isNullOrBlank()
         holder.container.setPaddingRelative(dp(6), dp(8), if (hasDrill) 0 else dp(12), dp(8))
-        holder.container.background = GradientDrawable().apply {
+        val fill = if (row.selected) withAlpha(model.fg, 0.06f) else Color.TRANSPARENT
+        holder.container.background = model.highlight?.drawable(holder.container, fill) ?: GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(HIGHLIGHT_RADIUS_DP).toFloat()
-            setColor(if (row.selected) withAlpha(model.fg, 0.06f) else Color.TRANSPARENT)
+            setColor(fill)
         }
+        // Only the highlight changes shape. Never clip the drill button or its text.
+        holder.container.clipToOutline = false
         holder.container.isSelected = row.selected
         holder.container.isClickable = isItem
         holder.container.contentDescription = listOfNotNull(row.semantics ?: row.title, row.detail).joinToString(" · ")

@@ -91,15 +91,22 @@ class _Callout extends StatelessWidget {
   final List<String> lines;
   final Color color;
 
+  ShapeBorder _shape(BuildContext context) {
+    final style = DshThemeStyle.of(context);
+    return style.pack == null
+        ? RoundedSuperellipseBorder(
+            borderRadius: AppShape.radiusSm,
+            side: BorderSide(color: color.withValues(alpha: 0.2), width: 0.6),
+          )
+        : style.shapeFor(
+            style.scaledBorderRadius(AppShape.sm),
+            BorderSide(color: color.withValues(alpha: 0.2), width: style.borderWidth),
+          );
+  }
+
   @override
   Widget build(BuildContext context) => DecoratedBox(
-    decoration: ShapeDecoration(
-      color: color.withValues(alpha: 0.08),
-      shape: RoundedSuperellipseBorder(
-        borderRadius: AppShape.radiusSm,
-        side: BorderSide(color: color.withValues(alpha: 0.2), width: 0.6),
-      ),
-    ),
+    decoration: ShapeDecoration(color: color.withValues(alpha: 0.08), shape: _shape(context)),
     child: Padding(
       padding: const EdgeInsets.fromLTRB(11, 8, 11, 9),
       child: Column(
@@ -514,13 +521,16 @@ class _Card extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final style = DshThemeStyle.of(context);
     return DecoratedBox(
       decoration: ShapeDecoration(
         color: tint.withValues(alpha: dark ? 0.09 : 0.055),
-        shape: RoundedSuperellipseBorder(
-          borderRadius: AppShape.radiusMd,
-          side: BorderSide(color: tint.withValues(alpha: dark ? 0.22 : 0.16), width: 0.6),
-        ),
+        shape: style.pack == null
+            ? RoundedSuperellipseBorder(
+                borderRadius: AppShape.radiusMd,
+                side: BorderSide(color: tint.withValues(alpha: dark ? 0.22 : 0.16), width: 0.6),
+              )
+            : style.cardShape(tint.withValues(alpha: dark ? 0.22 : 0.16)),
       ),
       child: Padding(padding: const EdgeInsets.fromLTRB(12, 9, 12, 10), child: child),
     );

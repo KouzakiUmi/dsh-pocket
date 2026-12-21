@@ -23,6 +23,16 @@ class HiveHow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n, theme = Theme.of(context), scheme = theme.colorScheme, tint = HiveTint.of(context);
+    final style = DshThemeStyle.of(context), surfaces = DshSurfaces.of(context);
+    final hasPack = style.pack != null;
+    final side = on
+        ? BorderSide(color: scheme.primary.withValues(alpha: 0.55), width: 1.2)
+        : hasPack
+        ? BorderSide(color: surfaces.card.hairline, width: surfaces.card.hairlineWidth)
+        : BorderSide(color: quietCardRim(theme), width: 0.5);
+    final OutlinedBorder shape = hasPack
+        ? style.shapeFor(BorderRadius.all(Radius.circular(style.cardRadius)), side)
+        : RoundedRectangleBorder(borderRadius: AppShape.radiusMd, side: side);
     final duration = AppMotion.of(context, AppMotion.emphasized);
     return Semantics(
       button: true,
@@ -31,19 +41,17 @@ class HiveHow extends StatelessWidget {
         child: AnimatedContainer(
           duration: AppMotion.of(context, AppMotion.quick),
           decoration: ShapeDecoration(
-            color: on ? scheme.primary.withValues(alpha: 0.1) : Colors.white.withValues(alpha: tint.dark ? 0.05 : 0.5),
-            shape: RoundedRectangleBorder(
-              borderRadius: AppShape.radiusMd,
-              side: BorderSide(
-                color: on ? scheme.primary.withValues(alpha: 0.55) : quietCardRim(theme),
-                width: on ? 1.2 : 0.5,
-              ),
-            ),
+            color: on
+                ? scheme.primary.withValues(alpha: 0.1)
+                : hasPack
+                ? surfaces.card.fill
+                : Colors.white.withValues(alpha: tint.dark ? 0.05 : 0.5),
+            shape: shape,
           ),
           child: Material(
             type: MaterialType.transparency,
             child: InkWell(
-              borderRadius: AppShape.radiusMd,
+              customBorder: shape,
               onTap: feelTap(onTap),
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(12, 12, 12, 11),

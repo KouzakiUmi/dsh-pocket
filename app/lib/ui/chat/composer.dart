@@ -850,34 +850,7 @@ class _ComposerGlass extends StatelessWidget {
         ? AppShape.radiusXl
         : BorderRadius.all(Radius.circular(themeStyle.composerRadius));
     final openedRadius = themeStyle.pack == null ? _opened : themeStyle.scaledBorderRadius(AppShape.lg);
-    final scheme = Theme.of(context).colorScheme;
-    final GlassStyle? variantStyle = switch (themeStyle.components.composerStyle) {
-      ThemeComposerStyle.floatingGlass => null,
-      ThemeComposerStyle.solidPaper => GlassStyle(
-        fill: scheme.surfaceContainerLowest,
-        fallbackFill: scheme.surfaceContainerLowest,
-        hairline: scheme.outlineVariant,
-        hairlineWidth: themeStyle.borderWidth.clamp(0.5, 2.5),
-        rim: Colors.transparent,
-      ),
-      ThemeComposerStyle.outlined => GlassStyle(
-        fill: scheme.surface.withValues(alpha: 0.92),
-        fallbackFill: scheme.surface,
-        hairline: scheme.outline,
-        hairlineWidth: themeStyle.borderWidth.clamp(1.0, 2.5),
-        rim: Colors.transparent,
-      ),
-    };
-    final fill = themeStyle.composerFill;
-    final border = themeStyle.composerBorder;
-    final overrideStyle = fill == null && border == null
-        ? variantStyle
-        : (variantStyle ?? DshSurfaces.of(context).chrome).copyWith(
-            fill: fill,
-            // Without blur the fill has to be opaque: flattened onto the page.
-            fallbackFill: fill == null ? null : Color.alphaBlend(fill, scheme.surface),
-            hairline: border,
-          );
+    final overrideStyle = themeStyle.composerGlass(context);
     return AnimatedBuilder(
       animation: open,
       builder: (context, child) => GlassSurface(

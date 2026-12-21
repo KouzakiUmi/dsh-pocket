@@ -89,6 +89,7 @@ class MarkdownBody extends StatefulWidget {
     this.secondary = false,
     this.repairBareViews = false,
     this.replyTypography = false,
+    this.foreground,
   });
 
   final String text;
@@ -111,6 +112,9 @@ class MarkdownBody extends StatefulWidget {
 
   /// 助手回复正文:当主题包声明启用阅读字体/行高时应用阅读排版。
   final bool replyTypography;
+
+  /// A message painted on a different surface, such as a person's room reply.
+  final Color? foreground;
 
   /// 表格单列最宽多少;更长的单元格在列内换行,而不是把整表拉得很长。
   static const _maxColumnWidth = 260.0;
@@ -805,7 +809,10 @@ class _MarkdownBodyState extends State<MarkdownBody> {
     final reply = widget.replyTypography && themeStyle.pack != null;
     final baseBody = widget.secondary
         ? AppType.chatBody(context, scale: 0.9, color: theme.colorScheme.onSurfaceVariant)
-        : AppType.chatBody(context, color: themeStyle.onAssistantBubble ?? theme.colorScheme.onSurface);
+        : AppType.chatBody(
+            context,
+            color: widget.foreground ?? (reply ? themeStyle.onAssistantBubble : null) ?? theme.colorScheme.onSurface,
+          );
     final body = (widget.replyTypography && themeStyle.components.useReadingFontForReply)
         ? themeStyle.readingTextStyle(baseBody)
         : baseBody;

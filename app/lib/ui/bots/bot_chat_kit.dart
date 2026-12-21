@@ -18,6 +18,7 @@ import '../chat/render/markdown_body.dart';
 import '../chat/widgets/chat_card.dart';
 import '../chat/widgets/message_actions.dart';
 import '../chat/widgets/message_selection.dart';
+import '../chat/widgets/message_surface.dart';
 import '../chat/widgets/notice_row.dart';
 import '../chat/widgets/user_bubble.dart';
 import '../common/capsule_chip.dart';
@@ -86,6 +87,8 @@ class BotChatHeader extends StatelessWidget {
     final dsh = DshColors.of(context);
     final top = MediaQuery.paddingOf(context).top;
     final faceInset = (key44 - faceSize) / 2;
+    final headerStyle = DshThemeStyle.of(context);
+    final baseTitle = theme.textTheme.titleSmall?.copyWith(fontSize: 15, height: 1.3);
     return Stack(
       clipBehavior: Clip.none,
       children: [
@@ -124,6 +127,7 @@ class BotChatHeader extends StatelessWidget {
                           key: const ValueKey('bot-title'),
                           tier: GlassTier.chrome,
                           stadium: true,
+                          style: headerStyle.headerGlass(theme.colorScheme),
                           grouped: true,
                           onTap: onDetails,
                           child: ConstrainedBox(
@@ -148,7 +152,9 @@ class BotChatHeader extends StatelessWidget {
                                             title,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
-                                            style: theme.textTheme.titleSmall?.copyWith(fontSize: 15, height: 1.3),
+                                            style: baseTitle == null
+                                                ? null
+                                                : headerStyle.headerTitleTextStyle(baseTitle),
                                           ),
                                           Row(
                                             mainAxisSize: MainAxisSize.min,
@@ -216,6 +222,7 @@ class _RoundKey extends StatelessWidget {
       child: GlassSurface(
         tier: GlassTier.chrome,
         circle: true,
+        style: DshThemeStyle.of(context).headerGlass(Theme.of(context).colorScheme),
         grouped: true,
         onTap: onTap,
         child: Tooltip(
@@ -581,7 +588,16 @@ class BotReplyText extends StatelessWidget {
         onMore: more,
         onQuote: streaming ? null : onQuote,
         live: streaming,
-        child: MarkdownBody(text: text, streaming: streaming, selectable: false, repairBareViews: true),
+        child: assistantMessageSurface(
+          context,
+          MarkdownBody(
+            text: text,
+            streaming: streaming,
+            selectable: false,
+            repairBareViews: true,
+            replyTypography: true,
+          ),
+        ),
       ),
     );
   }

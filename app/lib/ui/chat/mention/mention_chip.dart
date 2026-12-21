@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../../../l10n/l10n.dart';
 import '../../theme/app_icons.dart';
+import '../../theme/theme.dart';
 import '../secret_mask.dart';
 import 'mention_syntax.dart';
 
@@ -59,13 +60,15 @@ class MentionChip extends StatelessWidget {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final themeStyle = DshThemeStyle.of(context);
     final base = style ?? DefaultTextStyle.of(context).style;
+    final foreground = themeStyle.pack == null ? colors.onSurface : base.color ?? colors.onSurface;
     final size = base.fontSize ?? 16;
     final labelStyle = base.copyWith(
       fontSize: size * 0.875,
       height: 1.25,
       fontWeight: FontWeight.w500,
-      color: colors.onSurface,
+      color: foreground,
       decoration: TextDecoration.none,
     );
     final dark = theme.brightness == Brightness.dark;
@@ -77,8 +80,12 @@ class MentionChip extends StatelessWidget {
         margin: const EdgeInsets.symmetric(horizontal: 1),
         padding: const EdgeInsets.fromLTRB(5, 1, 7, 1),
         decoration: ShapeDecoration(
-          color: dark ? Colors.white.withValues(alpha: 0.09) : colors.onSurface.withValues(alpha: 0.06),
-          shape: const StadiumBorder(),
+          color: themeStyle.pack == null
+              ? (dark ? Colors.white.withValues(alpha: 0.09) : colors.onSurface.withValues(alpha: 0.06))
+              : foreground.withValues(alpha: 0.1),
+          shape: themeStyle.pack == null
+              ? const StadiumBorder()
+              : themeStyle.shapeFor(themeStyle.scaledBorderRadius(10)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,

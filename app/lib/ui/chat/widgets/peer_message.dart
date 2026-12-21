@@ -20,6 +20,7 @@ import '../chat_rows.dart';
 import '../empty_actions.dart' show quietCardRim;
 import '../render/markdown_body.dart';
 import '../tool_view.dart';
+import 'message_surface.dart';
 import 'stream_row.dart';
 
 /// What people call the agent at [address].
@@ -409,107 +410,121 @@ class _PeerBubbleState extends State<_PeerBubble> {
         ? l10n.hiveMsgFinalReviewBody
         : entry.text;
     final folded = _long && !_open;
+    final style = DshThemeStyle.of(context);
+    final detail = style.onAssistantBubble?.withValues(alpha: 0.78) ?? colors.textTertiary;
+    final child = InkWell(
+      onTap: _long ? () => setState(() => _open = !_open) : null,
+      child: AnimatedSize(
+        duration: AppMotion.of(context, AppMotion.standard),
+        curve: AppMotion.std,
+        alignment: Alignment.topLeft,
+        child: Padding(
+          padding: style.pack == null
+              ? const EdgeInsets.fromLTRB(14, 10, 14, 11)
+              : const EdgeInsets.symmetric(vertical: 3),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (_question case final question?)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: _Quote(
+                    color: detail,
+                    text: entry.taskTitle != null && entry.taskTitle!.isNotEmpty
+                        ? l10n.roomAbout(entry.taskTitle!, question)
+                        : question,
+                  ),
+                ),
+              if (entry.taskTitle case final title?
+                  when title.isNotEmpty && entry.kind != PeerEntryKind.roomAnswerQuestion)
+                Padding(
+                  padding: EdgeInsets.only(bottom: bodyText.isNotEmpty || entry.refusedPrevious ? 5 : 0),
+                  child: Text(
+                    title,
+                    style: AppType.chatBody(
+                      context,
+                      color: style.onAssistantBubble,
+                    ).copyWith(fontWeight: FontWeight.w500),
+                  ),
+                ),
+              if (entry.refusedPrevious)
+                Padding(
+                  padding: EdgeInsets.only(bottom: bodyText.isNotEmpty ? 6 : 0),
+                  child: Text(l10n.hiveMsgTaskRefusedNote, style: theme.textTheme.bodySmall?.copyWith(color: detail)),
+                ),
+              if (bodyText.isNotEmpty)
+                if (folded) ...[
+                  Text(
+                    entry.headline,
+                    maxLines: 4,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyLarge?.copyWith(color: style.onAssistantBubble),
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        l10n.peersWhole(entry.fullLength ?? bodyText.length),
+                        style: theme.textTheme.bodySmall?.copyWith(color: detail),
+                      ),
+                      const SizedBox(width: 4),
+                      const StreamChevron(open: false),
+                    ],
+                  ),
+                ] else
+                  MarkdownBody(text: bodyText, selectable: false, replyTypography: true),
+              if (entry.files.isNotEmpty)
+                Padding(
+                  padding: EdgeInsets.only(top: bodyText.isNotEmpty ? 8 : 0),
+                  child: Wrap(
+                    spacing: 10,
+                    runSpacing: 4,
+                    children: [
+                      for (final file in entry.files)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(file.isImage ? AppIcons.image : AppIcons.file, size: 14, color: detail),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                file.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: style.onAssistantBubble ?? theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ),
+              if (entry.fullLength case final length? when !folded)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    l10n.peersCut(length - bodyText.length, identity.name),
+                    style: theme.textTheme.bodySmall?.copyWith(color: detail),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (style.pack != null) {
+      return assistantMessageSurface(context, Material(type: MaterialType.transparency, child: child));
+    }
     return Material(
       // This agent's own words in a talk are fainter: the other's are what is new.
       color: _bubbleFill(theme, own: widget.speaker != null),
       shape: _bubbleShape(theme),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: _long ? () => setState(() => _open = !_open) : null,
-        child: AnimatedSize(
-          duration: AppMotion.of(context, AppMotion.standard),
-          curve: AppMotion.std,
-          alignment: Alignment.topLeft,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 11),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (_question case final question?)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: _Quote(
-                      text: entry.taskTitle != null && entry.taskTitle!.isNotEmpty
-                          ? l10n.roomAbout(entry.taskTitle!, question)
-                          : question,
-                    ),
-                  ),
-                if (entry.taskTitle case final title?
-                    when title.isNotEmpty && entry.kind != PeerEntryKind.roomAnswerQuestion)
-                  Padding(
-                    padding: EdgeInsets.only(bottom: bodyText.isNotEmpty || entry.refusedPrevious ? 5 : 0),
-                    child: Text(title, style: AppType.chatBody(context).copyWith(fontWeight: FontWeight.w500)),
-                  ),
-                if (entry.refusedPrevious)
-                  Padding(
-                    padding: EdgeInsets.only(bottom: bodyText.isNotEmpty ? 6 : 0),
-                    child: Text(
-                      l10n.hiveMsgTaskRefusedNote,
-                      style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
-                    ),
-                  ),
-                if (bodyText.isNotEmpty)
-                  if (folded) ...[
-                    Text(
-                      entry.headline,
-                      maxLines: 4,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyLarge,
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          l10n.peersWhole(entry.fullLength ?? bodyText.length),
-                          style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
-                        ),
-                        const SizedBox(width: 4),
-                        const StreamChevron(open: false),
-                      ],
-                    ),
-                  ] else
-                    MarkdownBody(text: bodyText, selectable: false),
-                if (entry.files.isNotEmpty)
-                  Padding(
-                    padding: EdgeInsets.only(top: bodyText.isNotEmpty ? 8 : 0),
-                    child: Wrap(
-                      spacing: 10,
-                      runSpacing: 4,
-                      children: [
-                        for (final file in entry.files)
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(file.isImage ? AppIcons.image : AppIcons.file, size: 14, color: colors.textTertiary),
-                              const SizedBox(width: 4),
-                              Flexible(
-                                child: Text(
-                                  file.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                                ),
-                              ),
-                            ],
-                          ),
-                      ],
-                    ),
-                  ),
-                if (entry.fullLength case final length? when !folded)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Text(
-                      l10n.peersCut(length - bodyText.length, identity.name),
-                      style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
+      child: child,
     );
   }
 }
@@ -757,16 +772,19 @@ class _RoomContextStripState extends State<_RoomContextStrip> {
 
 /// One line of what was asked, behind a hairline.
 class _Quote extends StatelessWidget {
-  const _Quote({required this.text});
+  const _Quote({required this.text, this.color});
+
+  final Color? color;
 
   final String text;
 
   @override
   Widget build(BuildContext context) {
-    final colors = DshColors.of(context);
+    final style = DshThemeStyle.of(context);
+    final detail = color ?? DshColors.of(context).textTertiary;
     return DecoratedBox(
       decoration: BoxDecoration(
-        border: Border(left: BorderSide(color: colors.textTertiary.withValues(alpha: 0.4), width: 2)),
+        border: Border(left: BorderSide(color: style.rule ?? detail.withValues(alpha: 0.4), width: 2)),
       ),
       child: Padding(
         padding: const EdgeInsets.only(left: 8),
@@ -774,7 +792,7 @@ class _Quote extends StatelessWidget {
           text.replaceAll(RegExp(r'\s+'), ' '),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: detail),
         ),
       ),
     );
@@ -939,6 +957,8 @@ class _TypingState extends State<_Typing> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final style = DshThemeStyle.of(context);
+    final card = DshSurfaces.of(context).card;
     return Semantics(
       label: context.l10n.peersWaiting(peerName(widget.address)),
       excludeSemantics: true,
@@ -947,13 +967,18 @@ class _TypingState extends State<_Typing> with SingleTickerProviderStateMixin {
           peerMark(widget.address, size: 28),
           const SizedBox(width: 10),
           DecoratedBox(
-            decoration: ShapeDecoration(color: _bubbleFill(theme), shape: _bubbleShape(theme)),
+            decoration: style.pack == null
+                ? ShapeDecoration(color: _bubbleFill(theme), shape: _bubbleShape(theme))
+                : ShapeDecoration(
+                    color: style.assistantBubble ?? card.fill,
+                    shape: style.cardShape(style.assistantBorder ?? card.hairline),
+                  ),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
               child: RepaintBoundary(
                 child: CustomPaint(
                   size: const Size(28, 8),
-                  painter: _DotsPainter(_beat, DshColors.of(context).textTertiary),
+                  painter: _DotsPainter(_beat, style.onAssistantBubble ?? DshColors.of(context).textTertiary),
                 ),
               ),
             ),

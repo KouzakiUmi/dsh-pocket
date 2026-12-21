@@ -71,6 +71,9 @@ class HiveModeBadge extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final dsh = DshColors.of(context);
+    final style = DshThemeStyle.of(context);
+    final pillStyle = DshSurfaces.of(context).pill;
+    final themed = style.pack != null;
     final dark = theme.brightness == Brightness.dark;
     final label = hiveModeLabel(l10n, mode);
     final bypass = agentModeIsBypass(mode);
@@ -90,17 +93,23 @@ class HiveModeBadge extends StatelessWidget {
         : plan
         ? (AppIcons.planMode, dsh.info.withValues(alpha: dark ? 0.20 : 0.10), dsh.info, null)
         : readOnly
-        ? (AppIcons.lock, scheme.onSurface.withValues(alpha: dark ? 0.10 : 0.06), scheme.onSurfaceVariant, null)
+        ? (
+            AppIcons.lock,
+            themed ? pillStyle.fill : scheme.onSurface.withValues(alpha: dark ? 0.10 : 0.06),
+            scheme.onSurfaceVariant,
+            themed ? pillStyle.hairline : null,
+          )
         : (
             AppIcons.permissions,
-            scheme.onSurface.withValues(alpha: dark ? 0.08 : 0.055),
+            themed ? pillStyle.fill : scheme.onSurface.withValues(alpha: dark ? 0.08 : 0.055),
             scheme.onSurfaceVariant,
-            null,
+            themed ? pillStyle.hairline : null,
           );
 
     final height = compact ? 22.0 : 26.0;
     final iconSize = compact ? 11.5 : 13.0;
-    final shape = StadiumBorder(side: rim == null ? BorderSide.none : BorderSide(color: rim, width: 0.5));
+    final side = rim == null ? BorderSide.none : BorderSide(color: rim, width: themed ? style.borderWidth : 0.5);
+    final shape = themed ? style.shapeFor(style.scaledBorderRadius(height / 2), side) : StadiumBorder(side: side);
     final body = SizedBox(
       height: height,
       child: Padding(

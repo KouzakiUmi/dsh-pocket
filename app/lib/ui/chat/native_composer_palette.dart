@@ -9,6 +9,7 @@ import '../theme/app_icons.dart';
 import '../theme/native_card_theme.dart';
 import '../theme/semantic_colors.dart';
 import '../theme/theme_style.dart';
+import 'composer_popover.dart';
 
 bool usesAndroidPalette(WidgetRef ref) => !kIsWeb && ref.watch(operatingSystemProvider) == 'android';
 
@@ -38,6 +39,8 @@ class _NativeComposerPaletteState extends State<NativeComposerPalette> {
   bool _consumed = false;
   bool _current = true;
   NativeThemeFont? _themeFont;
+  Object? _corners;
+  Map<String, Object>? _highlight;
   String? _family;
   Map<String, Object> _fontFields = const {};
   late List<Map<String, Object>> _fields = _snapshot();
@@ -90,7 +93,20 @@ class _NativeComposerPaletteState extends State<NativeComposerPalette> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final font = nativeThemeFont(DshThemeStyle.of(context));
+    final style = DshThemeStyle.of(context);
+    final font = nativeThemeFont(style);
+    // The selection is inset from the sheet, with no second stroke or rim.
+    // Preserve map identity across streamed updates, just like the font below.
+    final corners = style.pack == null ? null : (style.shapes.cornerStyle, style.composerRadius);
+    if (_corners != corners) {
+      _corners = corners;
+      _highlight = null;
+      if (corners != null) {
+        final radius = (style.composerRadius - ComposerPopover.rowInset).clamp(0.0, 44.0);
+        final card = nativeCardTheme(context, modelRadius: BorderRadius.circular(radius));
+        if (card != null) _highlight = {...card.style, 'stroke': 0, 'rim': 0, 'width': 0.0};
+      }
+    }
     final family = theme.textTheme.bodyMedium?.fontFamily;
     // NativePanel compares the model shallowly. Keep the nested font map
     // stable so an unrelated streaming update doesn't rebind the whole list.
@@ -118,6 +134,7 @@ class _NativeComposerPaletteState extends State<NativeComposerPalette> {
           'accent': colors.primary.toARGB32(),
           'enterIcon': AppIcons.enterKey.codePoint,
           'drillIcon': AppIcons.disclosure.codePoint,
+          'cardStyle': ?_highlight,
           ..._fontFields,
           'rows': _fields,
         },

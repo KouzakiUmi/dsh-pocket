@@ -58,9 +58,12 @@ abstract final class EmptyActions {
 }
 
 /// The quiet chip's fill: the filter capsules' unselected tone.
-Color quietChipFill(ThemeData theme) => theme.brightness == Brightness.dark
-    ? Colors.white.withValues(alpha: 0.07)
-    : theme.colorScheme.onSurface.withValues(alpha: 0.05);
+Color quietChipFill(ThemeData theme) {
+  if (theme.extension<DshThemeStyle>()?.pack != null) return theme.extension<DshSurfaces>()!.pill.fill;
+  return theme.brightness == Brightness.dark
+      ? Colors.white.withValues(alpha: 0.07)
+      : theme.colorScheme.onSurface.withValues(alpha: 0.05);
+}
 
 /// Shared shell of both tiers: a stadium [Material] with an ink ripple and
 /// the 0.97 press, one row of content, [EmptyActions.height] tall.
@@ -90,6 +93,10 @@ class _Pill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tap = enabled ? onTap : null;
+    final style = DshThemeStyle.of(context);
+    final shape = style.pack == null
+        ? const StadiumBorder()
+        : style.shapeFor(style.scaledBorderRadius(EmptyActions.height / 2));
     return Semantics(
       button: true,
       enabled: tap != null,
@@ -101,11 +108,11 @@ class _Pill extends StatelessWidget {
         enabled: tap != null,
         child: Material(
           color: color,
-          shape: const StadiumBorder(),
+          shape: shape,
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: tap,
-            customBorder: const StadiumBorder(),
+            customBorder: shape,
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: EmptyActions.height),
               // Shrinks to the content, or (expand) fills the cell and
@@ -279,9 +286,12 @@ abstract final class SuggestionCardMetrics {
 }
 
 /// The hairline around a quiet card: the same weight as the chips' fill.
-Color quietCardRim(ThemeData theme) => theme.brightness == Brightness.dark
-    ? Colors.white.withValues(alpha: 0.08)
-    : theme.colorScheme.onSurface.withValues(alpha: 0.06);
+Color quietCardRim(ThemeData theme) {
+  if (theme.extension<DshThemeStyle>()?.pack != null) return theme.extension<DshSurfaces>()!.card.hairline;
+  return theme.brightness == Brightness.dark
+      ? Colors.white.withValues(alpha: 0.08)
+      : theme.colorScheme.onSurface.withValues(alpha: 0.06);
+}
 
 /// One suggestion: a tinted glyph badge at the start, and beside it a short
 /// title over one line of what it will do, in a low quiet card. The whole
@@ -325,7 +335,11 @@ class SuggestionCard extends StatelessWidget {
     final ShapeBorder shape = themeStyle.pack == null
         ? AppShape.outlined(quietCardRim(theme), radius: AppShape.lg, width: 0.5)
         : switch (cardVariant) {
-            ThemeSuggestionCardStyle.glass => themed(quietCardRim(theme), AppShape.lg, 0.5),
+            ThemeSuggestionCardStyle.glass => themed(
+              quietCardRim(theme),
+              AppShape.lg,
+              DshSurfaces.of(context).card.hairlineWidth,
+            ),
             ThemeSuggestionCardStyle.paper => themed(
               scheme.outlineVariant,
               AppShape.md,
@@ -339,7 +353,8 @@ class SuggestionCard extends StatelessWidget {
             ThemeSuggestionCardStyle.minimal => themed(Colors.transparent, AppShape.sm, 0),
           };
     final cardFill = switch (cardVariant) {
-      ThemeSuggestionCardStyle.glass => quietChipFill(theme),
+      ThemeSuggestionCardStyle.glass =>
+        themeStyle.pack == null ? quietChipFill(theme) : const GlassSurface().resolveFinish(context).fill,
       ThemeSuggestionCardStyle.paper => scheme.surfaceContainerLow,
       ThemeSuggestionCardStyle.outlined => Colors.transparent,
       ThemeSuggestionCardStyle.minimal => Colors.transparent,
@@ -539,10 +554,7 @@ class _DesktopGlassSuggestionCardState extends State<_DesktopGlassSuggestionCard
                           color: widget.tint.withValues(alpha: dark ? 0.18 : 0.12),
                           shape: SquircleBorder(
                             borderRadius: AppShape.radiusSm,
-                            side: BorderSide(
-                              color: widget.tint.withValues(alpha: dark ? 0.28 : 0.16),
-                              width: 0.5,
-                            ),
+                            side: BorderSide(color: widget.tint.withValues(alpha: dark ? 0.28 : 0.16), width: 0.5),
                           ),
                         ),
                         child: SizedBox.square(

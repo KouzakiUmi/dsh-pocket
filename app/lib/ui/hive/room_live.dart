@@ -173,6 +173,9 @@ class _HiveLiveState extends State<HiveLive> with SingleTickerProviderStateMixin
       ],
     );
     if (widget.bare) return lines;
+    final style = DshThemeStyle.of(context);
+    final card = DshSurfaces.of(context).card;
+    final themed = style.pack != null;
     final pane = who.isEmpty
         ? const SizedBox(width: double.infinity)
         : Padding(
@@ -180,10 +183,12 @@ class _HiveLiveState extends State<HiveLive> with SingleTickerProviderStateMixin
             // One quiet pane for all of them: it is the pulse of the place, not more talk.
             child: DecoratedBox(
               decoration: ShapeDecoration(
-                color: theme.colorScheme.onSurface.withValues(
-                  alpha: theme.brightness == Brightness.dark ? 0.05 : 0.035,
-                ),
-                shape: const RoundedSuperellipseBorder(borderRadius: AppShape.radiusMd),
+                color: themed
+                    ? card.fill
+                    : theme.colorScheme.onSurface.withValues(alpha: theme.brightness == Brightness.dark ? 0.05 : 0.035),
+                shape: themed
+                    ? style.cardShape(card.hairline, card.hairlineWidth)
+                    : const RoundedSuperellipseBorder(borderRadius: AppShape.radiusMd),
               ),
               child: lines,
             ),

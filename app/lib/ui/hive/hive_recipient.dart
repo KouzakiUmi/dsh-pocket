@@ -365,9 +365,14 @@ class _HiveDialState extends State<HiveDial> with TickerProviderStateMixin {
       _stale = false;
       _forgetGlyphs();
     }
-    final fill = tint.dark ? scheme.surfaceContainerHigh : scheme.surfaceContainerLowest;
+    final style = DshThemeStyle.of(context), surfaces = DshSurfaces.of(context);
+    final hasPack = style.pack != null;
     // Real glass where the theme blurs; the plain surface where it does not.
-    final glass = DshSurfaces.of(context).blurEnabled && !(MediaQuery.maybeHighContrastOf(context) ?? false);
+    final finish = hasPack ? const GlassSurface(tier: GlassTier.sheet).resolveFinish(context) : null;
+    final glass = finish == null
+        ? surfaces.blurEnabled && !(MediaQuery.maybeHighContrastOf(context) ?? false)
+        : finish.filter != null;
+    final fill = finish?.fill ?? (tint.dark ? scheme.surfaceContainerHigh : scheme.surfaceContainerLowest);
     final name = theme.textTheme.labelMedium!.copyWith(
       fontWeight: FontWeight.w600,
       fontSize: 12 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.2),
@@ -401,7 +406,7 @@ class _HiveDialState extends State<HiveDial> with TickerProviderStateMixin {
       open: _open.value,
       focus: _focus.value,
       fill: fill,
-      rim: Colors.white.withValues(alpha: tint.dark ? 0.16 : 0.7),
+      rim: hasPack ? surfaces.sheet.hairline : Colors.white.withValues(alpha: tint.dark ? 0.16 : 0.7),
       line: scheme.onSurface.withValues(alpha: tint.dark ? 0.1 : 0.07),
       thumb: scheme.primary,
     );
@@ -469,9 +474,12 @@ class _HiveDialState extends State<HiveDial> with TickerProviderStateMixin {
                     ClipPath(
                       clipper: _BandClipper(layer(_DialLayer.fill)),
                       child: BackdropFilter(
-                        filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                        filterConfig: finish?.filter,
+                        filter: finish == null ? ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22) : null,
                         child: ColoredBox(
-                          color: fill.withValues(alpha: (tint.dark ? 0.62 : 0.72) * _open.value.clamp(0.0, 1.0)),
+                          color: fill.withValues(
+                            alpha: (finish?.fill.a ?? (tint.dark ? 0.62 : 0.72)) * _open.value.clamp(0.0, 1.0),
+                          ),
                         ),
                       ),
                     )
@@ -621,7 +629,7 @@ class _DialPainter extends CustomPainter {
             ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 22),
         );
       case _DialLayer.fill:
-        canvas.drawPath(path, Paint()..color = fill.withValues(alpha: out.shown));
+        canvas.drawPath(path, Paint()..color = fill.withValues(alpha: fill.a * out.shown));
       case _DialLayer.over:
         final bounds = path.getBounds();
         // A lit edge, brighter where the light comes from.
@@ -684,6 +692,9 @@ class _DialPainter extends CustomPainter {
       old.centre != centre ||
       old.radius != radius ||
       old.fill != fill ||
+      old.rim != rim ||
+      old.line != line ||
+      old.thumb != thumb ||
       old.letters != letters;
 }
 
