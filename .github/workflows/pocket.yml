@@ -98,6 +98,9 @@ jobs:
           # Use the same session contracts with and without native reads.
           session_tests=(
             test/chat/native_chat_wiring_test.dart test/state/native_session_bridge_test.dart
+            test/search/native_session_search_test.dart test/search/session_search_logic_test.dart test/search/session_search_widget_test.dart
+            test/search/archive_browser_test.dart test/search/archive_initial_loading_test.dart test/search/session_search_reconnect_test.dart
+            test/search/session_search_supplementary_case_test.dart test/search/session_search_checkpoint_io_test.dart
             test/chat/native_session_replay_test.dart test/chat/assistant_turn_test.dart test/chat/chat_prepend_anchor_test.dart
             test/chat/native_chat_projection_test.dart test/chat/native_chat_reader_test.dart
             test/chat/native_diff_test.dart
@@ -226,13 +229,15 @@ jobs:
             sleep 2
           done
           ./gradlew --max-workers=2 connectedDebugAndroidTest \
-            -Pandroid.testInstrumentationRunnerArguments.class=io.github.kouzakiumi.dsh_pocket.nativeui.NativeComposerPaletteTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePetVoicePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeCardStyleAndroidTest,io.github.kouzakiumi.dsh_pocket.nativeui.SettingsIndicatorTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyPrefsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeLanguagePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSlimModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeTableTintPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeUiModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeStartupModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeQuickPanelItemsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPickerPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeChatTextSizePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeDiffViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePhoneRecordsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsSearchPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsRowTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeModelPickerViewTest
+            -Pandroid.testInstrumentationRunnerArguments.class=io.github.kouzakiumi.dsh_pocket.nativeui.NativeComposerPaletteTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePetVoicePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeCardStyleAndroidTest,io.github.kouzakiumi.dsh_pocket.nativeui.SettingsIndicatorTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyPrefsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeLanguagePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSlimModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeTableTintPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeUiModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeStartupModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeQuickPanelItemsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPickerPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeChatTextSizePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeDiffViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePhoneRecordsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSessionSearchPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsSearchPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsRowTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeModelPickerViewTest
           # A platform runner that discovers zero tests can still exit successfully.
           for method in testRenderItemHintHeadingEmptyLoadingAndHeightCap testPickAndDrillEmitRevisionAndOriginalIndexIncludingHeadings testStaleRevisionClickAndDisposeGuard \
             testLongListReusesViewsCapsHeightAndScrollsToSelected testNoFocusStealingAndEllipsisOnNarrowLargeFont testInvalidPayloadThrowsWithoutEmittingHeightOrActions \
             testReadyFiresOnceAfterFirstLayoutAndButtonsEmitCloseAndToggle testRerenderWhileEditableKeepsInputAndSyncsOnlyWhenDisabledOrNewEpoch testActiveAndDisabledActionStillAllowsCloseAndBlocksToggle \
             testDisposeStopsAllCallbacksAndIgnoresSubsequentRenders testLongTextAndMessageRespect320x360BoundsAndRemainScrollable testInvalidPayloadThrowsWithoutEmittingReady \
             testThemeCardStyleFontAndSemanticColorsPreserved \
+            testNormalAutofocusComposingSpansClearAndMaxLength testLateRenderPreservesLocalInputAndBlocksStaleCallbacks \
+            testArchivedOnlyNoAutofocusGroupingHighlightAndOriginalIndex testNoticeLoadingFooterRetryThemeAndInvalidModel testRtlNarrowScreenAndLargeFontStacksFooter \
             testUsageNoticeAndToggleRemainAccessibleOnNarrowSettingsPage testObserveRowVisibleCallbackDeduplicationScrollReturnAndMissingRow testInfoRowReadOnlyMonoLongTextAndRebind \
             testPermissionRadioWaitsForConfirmedSelection testMultilinePersonaRequiresExplicitSaveAndPreservesNewlines \
             testDshUsesMeasuredRowsAndThemeShapeAtLargeScale testThemeSwitchUsesPackTrackThumbAndCheck testAgentCardDescriptionAndCheckResetOnPillReuse \

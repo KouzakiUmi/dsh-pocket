@@ -468,6 +468,18 @@ void main() {
       expect(c.read(sessionSearchViewProvider).query, '登录');
     });
 
+    testWidgets('a changed IME range updates the committed prefix without sending composition', (tester) async {
+      final backend = FakeContentSearch();
+      final c = containerWith(backend);
+      type(c, '登录an', composing: const TextRange(start: 0, end: 4));
+      expect(c.read(sessionSearchViewProvider).query, isEmpty);
+      // The IME commits part of the text by moving the composing span only.
+      type(c, '登录an', composing: const TextRange(start: 2, end: 4));
+      expect(c.read(sessionSearchViewProvider).query, '登录');
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(backend.calls, isEmpty);
+    });
+
     testWidgets('a late answer for an older query is dropped', (tester) async {
       final backend = FakeContentSearch(
         results: {'登录': (items: loginHits, hasMore: false), '深色': (items: const [], hasMore: false)},

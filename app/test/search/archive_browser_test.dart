@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/session_deletion_state.dart';
@@ -10,6 +11,7 @@ import 'package:dsh_app/ui/shell/home_shell.dart';
 import 'package:dsh_app/ui/shell/session_search_page.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -49,6 +51,7 @@ Future<(DrawerHost, ProviderContainer)> _openArchive(
   WidgetTester tester, {
   _DeletionBackend? backend,
   bool archivedOnly = true,
+  bool android = false,
 }) async {
   SharedPreferences.setMockInitialValues({});
   final host = DrawerHost();
@@ -61,6 +64,7 @@ Future<(DrawerHost, ProviderContainer)> _openArchive(
       brightness: Brightness.light,
       home: HomeShell(chatBuilder: (_) => const SizedBox.expand(), initiallyOpen: true),
       overrides: [
+        if (android) operatingSystemProvider.overrideWithValue('android'),
         ...workspaceOverrides(host, prefs: const WorkspacePrefs(loaded: true), current: null),
         if (backend != null) sessionDeletionBackendProvider.overrideWithValue(backend),
       ],
@@ -83,7 +87,7 @@ Future<(DrawerHost, ProviderContainer)> _openArchive(
     await settle(tester);
   }
   expect(find.byType(SessionSearchPage), findsOneWidget);
-  expect(find.byType(SearchResultTile), findsOneWidget);
+  expect(find.byType(SearchResultTile), android ? findsNothing : findsOneWidget);
   return (host, container);
 }
 
@@ -108,6 +112,58 @@ Future<void> _askDelete(WidgetTester tester) async {
 }
 
 void main() {
+  for (final switchHost in [false, true]) {
+    testWidgets('Android drawer archive requires confirmation on the original host (switch: $switchHost)', (
+      tester,
+    ) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      late MethodChannel channel;
+      late Map model;
+      messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+        if (call.method == 'resize') return call.arguments;
+        if (call.method != 'create') return null;
+        final args = call.arguments as Map;
+        expect(args['viewType'], 'dsh/native/session_search');
+        final native = channel = MethodChannel('dsh/native/session_search/${args['id']}');
+        messenger.setMockMethodCallHandler(native, (render) async {
+          expect(render.method, 'render');
+          model = render.arguments as Map;
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(native, null));
+        return args['id'];
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform_views, null));
+      final (host, container) = await _openArchive(tester, android: true);
+      expect(model['archivedOnly'], isTrue);
+      expect((model['rows'] as List).single['title'], '归档的旧对话');
+      final pick = channel.codec.encodeMethodCall(
+        MethodCall('pick', {
+          'viewEpoch': model['viewEpoch'],
+          'revision': model['revision'],
+          'inputSeq': model['inputSeq'],
+          'index': 0,
+        }),
+      );
+      final reply = messenger.handlePlatformMessage(channel.name, pick, (_) {});
+      await settle(tester);
+      expect(find.text('恢复并打开'), findsOneWidget);
+      expect(host.argsOf('workspace/unarchiveSession'), isEmpty);
+      if (switchHost) {
+        container.read(activeHostProvider.notifier).select(const HostRef.ssh('other'));
+        container.read(activeHostProvider.notifier).select(HostRef.local);
+        await settle(tester);
+      }
+      await tester.tap(find.text('恢复并打开'));
+      await settle(tester);
+      await reply;
+      expect(host.argsOf('workspace/unarchiveSession'), hasLength(switchHost ? 0 : 1));
+      expect(container.read(currentSessionProvider), switchHost ? isNull : 'a1');
+      expect(find.byType(SessionSearchPage), switchHost ? findsOneWidget : findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('all-archived drawer remains browsable and restores before opening', (tester) async {
     final (host, container) = await _openArchive(tester);
     await tester.tap(find.byType(SearchResultTile));

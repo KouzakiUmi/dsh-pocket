@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../desktop/platform.dart';
 import '../../desktop/ui/desktop_bits.dart' show desktopFocusRing, desktopHoverFill;
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart' show operatingSystemProvider;
 import '../../state/connection_state.dart';
 import '../../state/hosts_state.dart';
 import '../../state/session_deletion_state.dart';
@@ -18,15 +20,20 @@ import '../../state/sessions_state.dart';
 import '../common/app_sheet.dart';
 import '../common/empty_view.dart';
 import '../common/fade_in.dart';
+import '../common/native_panel_host.dart';
 import '../common/pressable.dart';
 import '../common/scroll_edge_fade.dart';
+import '../common/search_capsule.dart';
 import '../common/side_insets.dart';
 import '../common/status_dot.dart';
 import '../theme/app_icons.dart';
+import '../theme/native_card_theme.dart';
 import '../theme/theme.dart';
 import 'drawer/session_deletion.dart';
 import 'page_frame.dart';
 import 'sessions_drawer.dart' show sessionSelectionColor, sessionTitle;
+
+part 'native_session_search.dart';
 
 /// "搜索对话" at the top of the sessions drawer. Opens [SessionSearchPage];
 /// picking a result opens that conversation and closes the drawer.
@@ -127,7 +134,7 @@ Future<String?> showSessionSearch(BuildContext context, {bool archivedOnly = fal
 /// you type, the Host's message-content search (when it has one) adds hits
 /// with an excerpt, archived conversations come last and can be restored.
 /// Pops with the picked session id.
-class SessionSearchPage extends ConsumerStatefulWidget {
+class SessionSearchPage extends ConsumerWidget {
   const SessionSearchPage({super.key, this.now, this.archivedOnly = false});
 
   /// Browse archived chats without first knowing a title or search keyword.
@@ -145,10 +152,25 @@ class SessionSearchPage extends ConsumerStatefulWidget {
   final DateTime? now;
 
   @override
-  ConsumerState<SessionSearchPage> createState() => _SessionSearchPageState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!kIsWeb && ref.watch(operatingSystemProvider) == 'android') {
+      return _NativeSessionSearch(key: ValueKey(archivedOnly), archivedOnly: archivedOnly, now: now);
+    }
+    return _FlutterSessionSearch(archivedOnly: archivedOnly, now: now);
+  }
 }
 
-class _SessionSearchPageState extends ConsumerState<SessionSearchPage> {
+class _FlutterSessionSearch extends ConsumerStatefulWidget {
+  const _FlutterSessionSearch({required this.archivedOnly, this.now});
+
+  final bool archivedOnly;
+  final DateTime? now;
+
+  @override
+  ConsumerState<_FlutterSessionSearch> createState() => _SessionSearchPageState();
+}
+
+class _SessionSearchPageState extends ConsumerState<_FlutterSessionSearch> {
   final _field = TextEditingController();
   final _focus = FocusNode();
   final _highlightedKey = GlobalKey();
@@ -420,7 +442,105 @@ class _SearchField extends StatelessWidget {
   }
 }
 
+/// Visible strings and UTF-16 offsets for both native and Flutter rows.
+class _SearchRow {
+  _SearchRow(BuildContext context, SessionSearchResult result, List<String> terms, bool showFolder, DateTime now) {
+    final l = context.l10n;
+    final session = result.session;
+    title = sessionTitle(session);
+    titleRanges = session.title == null ? const [] : matchRanges(title, terms);
+    final directory = showFolder ? folderLabel(session.cwd) : null;
+    folder = directory;
+    folderRanges = directory == null ? const [] : matchRanges(directory, terms);
+    final text = result.snippet;
+    excerpt = text == null || text.isEmpty ? null : excerptAround(text, matchRanges(text, terms));
+    date = searchDateLabel(session.updatedAt, now);
+    semantics = [
+      title,
+      if (session.running) l.shellCurrentlyRunning,
+      if (result.archived) l.shellArchived,
+      ?folder,
+      date,
+      ?excerpt?.text,
+    ].join(l.shellSemanticsSeparator);
+  }
+
+  late final String title, date, semantics;
+  late final String? folder;
+  late final List<MatchRange> titleRanges, folderRanges;
+  late final ({String text, List<MatchRange> ranges})? excerpt;
+}
+
 enum _ArchivedAction { restore, delete }
+
+/// Search policy is shared by both renderers. Archive browsing has its own
+/// empty state and must never offer active matches, even after a host refresh.
+class _SearchContent {
+  const _SearchContent(this.view, this.results) : icon = null, title = null, detail = null, retryList = false;
+  const _SearchContent.notice(this.view, {required this.icon, required this.title, this.detail, this.retryList = false})
+    : results = SessionSearchResults.empty;
+  final SessionSearchView view;
+  final SessionSearchResults results;
+  final IconData? icon;
+  final String? title;
+  final String? detail;
+  final bool retryList;
+}
+
+_SearchContent _searchContent(BuildContext context, WidgetRef ref, bool archivedOnly) {
+  final l10n = context.l10n;
+  final view = ref.watch(sessionSearchViewProvider);
+  final sessions = ref.watch(sessionsProvider);
+  if ((archivedOnly || view.query.isNotEmpty) &&
+      TickerMode.valuesOf(context).enabled &&
+      ModalRoute.isCurrentOf(context) != false) {
+    ref.watch(sessionListRefreshProvider(archivedOnly ? SessionArchiveFilter.archived : null));
+  }
+  final connected = ref.watch(activeConnectionProvider.select((c) => c.value != null));
+  final host = ref.watch(activeHostProvider);
+  final hostName =
+      ref.watch(hostNameProvider(host)) ??
+      (host.isLocal ? (isDesktop ? l10n.desktopThisComputer : l10n.commonThisPhone) : l10n.commonRemoteHost);
+
+  if (!connected && (sessions.value?.isEmpty ?? true)) {
+    return _SearchContent.notice(
+      view,
+      icon: host.isLocal ? AppIcons.power : AppIcons.disconnected,
+      title: host.isLocal ? l10n.shellEngineNotRunning : l10n.shellHostNotConnected(hostName),
+      detail: l10n.shellSearchAfterConnecting,
+    );
+  }
+  if (sessions.value == null && sessions.hasError) {
+    return _SearchContent.notice(view, icon: AppIcons.offline, title: l10n.shellChatsLoadFailed, retryList: true);
+  }
+  if (view.query.isEmpty && !archivedOnly) {
+    final titlesOnly = ref.watch(sessionContentSearchProvider)?.knownUnsupported ?? false;
+    return _SearchContent.notice(
+      view,
+      icon: AppIcons.search,
+      title: l10n.shellSearchHostChats(hostName),
+      detail: titlesOnly ? l10n.shellSearchTitlesHint : l10n.shellSearchContentHint,
+    );
+  }
+  if (sessions.value == null) {
+    return _SearchContent.notice(view, icon: AppIcons.loading, title: l10n.shellLoadingChatsEllipsis);
+  }
+
+  late final archived = ref.read(sessionsProvider.notifier).archivedSessions;
+  final results = !archivedOnly
+      ? view.results
+      : SessionSearchResults(
+          terms: view.results.terms,
+          archived: view.query.isEmpty
+              ? [for (final session in archived) SessionSearchResult(session: session, archived: true, byTitle: true)]
+              : view.results.archived,
+          showFolders: view.query.isEmpty ? archived.map((s) => s.cwd).toSet().length > 1 : view.results.showFolders,
+        );
+  if (archivedOnly && view.query.isEmpty && archived.isEmpty) {
+    return _SearchContent.notice(view, icon: AppIcons.archive, title: l10n.shellArchived, detail: l10n.shellNoChatsYet);
+  }
+  return _SearchContent(view, results);
+}
 
 class _SearchBody extends ConsumerWidget {
   const _SearchBody({
@@ -441,63 +561,18 @@ class _SearchBody extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final view = ref.watch(sessionSearchViewProvider);
-    final sessions = ref.watch(sessionsProvider);
-    if ((archivedOnly || view.query.isNotEmpty) &&
-        TickerMode.valuesOf(context).enabled &&
-        ModalRoute.isCurrentOf(context) != false) {
-      ref.watch(sessionListRefreshProvider(archivedOnly ? SessionArchiveFilter.archived : null));
-    }
-    final connected = ref.watch(activeConnectionProvider.select((c) => c.value != null));
-    final host = ref.watch(activeHostProvider);
-    final hostName =
-        ref.watch(hostNameProvider(host)) ??
-        (host.isLocal ? (isDesktop ? l10n.desktopThisComputer : l10n.commonThisPhone) : l10n.commonRemoteHost);
-
-    if (!connected && (sessions.value?.isEmpty ?? true)) {
+    final content = _searchContent(context, ref, archivedOnly);
+    if (content.icon case final icon?) {
       onResults(const []);
       return _Notice(
-        icon: host.isLocal ? AppIcons.power : AppIcons.disconnected,
-        title: host.isLocal ? l10n.shellEngineNotRunning : l10n.shellHostNotConnected(hostName),
-        body: l10n.shellSearchAfterConnecting,
+        icon: icon,
+        title: content.title!,
+        body: content.detail,
+        action: content.retryList ? (l10n.commonRetry, () => ref.read(sessionsProvider.notifier).refresh()) : null,
       );
     }
-    if (sessions.value == null && sessions.hasError) {
-      onResults(const []);
-      return _Notice(
-        icon: AppIcons.offline,
-        title: l10n.shellChatsLoadFailed,
-        action: (l10n.commonRetry, () => ref.read(sessionsProvider.notifier).refresh()),
-      );
-    }
-    if (view.query.isEmpty && !archivedOnly) {
-      onResults(const []);
-      final titlesOnly = ref.watch(sessionContentSearchProvider)?.knownUnsupported ?? false;
-      return _Notice(
-        icon: AppIcons.search,
-        title: l10n.shellSearchHostChats(hostName),
-        body: titlesOnly ? l10n.shellSearchTitlesHint : l10n.shellSearchContentHint,
-      );
-    }
-    if (sessions.value == null) {
-      onResults(const []);
-      return _Notice(icon: AppIcons.loading, title: l10n.shellLoadingChatsEllipsis);
-    }
-
-    late final archived = ref.read(sessionsProvider.notifier).archivedSessions;
-    final results = !archivedOnly
-        ? view.results
-        : SessionSearchResults(
-            terms: view.results.terms,
-            archived: view.query.isEmpty
-                ? [for (final session in archived) SessionSearchResult(session: session, archived: true, byTitle: true)]
-                : view.results.archived,
-            showFolders: view.query.isEmpty ? archived.map((s) => s.cwd).toSet().length > 1 : view.results.showFolders,
-          );
-    if (archivedOnly && view.query.isEmpty && archived.isEmpty) {
-      onResults(const []);
-      return _Notice(icon: AppIcons.archive, title: l10n.shellArchived, body: l10n.shellNoChatsYet);
-    }
+    final view = content.view;
+    final results = content.results;
     if (results.isEmpty) {
       onResults(const []);
       if (view.content == ContentSearchStatus.pending) {
@@ -563,76 +638,76 @@ Future<void> _openArchived(
   SessionSummary session,
   ValueChanged<String> onPick,
 ) async {
-    final container = ProviderScope.containerOf(context, listen: false);
-    final owner = container.read(activeHostProvider);
-    final connection = container.read(activeConnectionProvider).value;
-    final generation = connection?.client.mux.generation;
-    final deletionOwner = captureSessionDeletionOwner(ref);
-    var retired = false;
-    final hosts = container.listen(activeHostProvider, (_, next) {
-      if (next != owner) retired = true;
-    });
-    final connections = container.listen(activeConnectionProvider, (_, next) {
-      if (next.isLoading || next.hasError || !identical(next.value, connection)) retired = true;
-    }, fireImmediately: true);
-    bool owned() =>
-        !retired && !hosts.closed && !connections.closed && identical(connection?.client.mux.generation, generation);
-    try {
-      final action = await showAppSheet<_ArchivedAction>(
-        context,
-        builder: (sheet) => SafeArea(
-          top: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SheetHeader(sessionTitle(session)),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(kSheetGutter, 0, kSheetGutter, 8),
-                child: Text(
-                  context.l10n.shellRestoreBeforeOpening,
-                  style: Theme.of(sheet).textTheme.bodyMedium
-                      ?.copyWith(color: Theme.of(sheet).colorScheme.onSurfaceVariant),
+  final container = ProviderScope.containerOf(context, listen: false);
+  final owner = container.read(activeHostProvider);
+  final connection = container.read(activeConnectionProvider).value;
+  final generation = connection?.client.mux.generation;
+  final deletionOwner = captureSessionDeletionOwner(ref);
+  var retired = false;
+  final hosts = container.listen(activeHostProvider, (_, next) {
+    if (next != owner) retired = true;
+  });
+  final connections = container.listen(activeConnectionProvider, (_, next) {
+    if (next.isLoading || next.hasError || !identical(next.value, connection)) retired = true;
+  }, fireImmediately: true);
+  bool owned() =>
+      !retired && !hosts.closed && !connections.closed && identical(connection?.client.mux.generation, generation);
+  try {
+    final action = await showAppSheet<_ArchivedAction>(
+      context,
+      builder: (sheet) => SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SheetHeader(sessionTitle(session)),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(kSheetGutter, 0, kSheetGutter, 8),
+              child: Text(
+                context.l10n.shellRestoreBeforeOpening,
+                style: Theme.of(sheet).textTheme.bodyMedium
+                    ?.copyWith(color: Theme.of(sheet).colorScheme.onSurfaceVariant),
+              ),
+            ),
+            SheetGroup(
+              children: [
+                ListTile(
+                  leading: const Icon(AppIcons.unarchive),
+                  title: Text(context.l10n.shellRestoreAndOpen),
+                  onTap: () => Navigator.pop(sheet, _ArchivedAction.restore),
                 ),
-              ),
-              SheetGroup(
-                children: [
-                  ListTile(
-                    leading: const Icon(AppIcons.unarchive),
-                    title: Text(context.l10n.shellRestoreAndOpen),
-                    onTap: () => Navigator.pop(sheet, _ArchivedAction.restore),
-                  ),
-                  SessionDeleteTile(
-                    ids: [session.sessionId],
-                    owner: deletionOwner,
-                    archived: true,
-                    onTap: () => Navigator.pop(sheet, _ArchivedAction.delete),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-            ],
-          ),
+                SessionDeleteTile(
+                  ids: [session.sessionId],
+                  owner: deletionOwner,
+                  archived: true,
+                  onTap: () => Navigator.pop(sheet, _ArchivedAction.delete),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+          ],
         ),
-      );
-      if (!context.mounted) return;
-      if (action == _ArchivedAction.delete && deletionOwner != null) {
-        await deleteSessionsFlow(context, ref, [session.sessionId], owner: deletionOwner, archived: true);
-        return;
-      }
-      if (action != _ArchivedAction.restore || !owned()) return;
-      final messenger = ScaffoldMessenger.maybeOf(context);
-      try {
-        await unarchiveSession(ref, session.sessionId);
-        if (context.mounted && owned()) onPick(session.sessionId);
-      } catch (_) {
-        if (context.mounted && owned()) messenger?.showSnackBar(SnackBar(content: Text(appL10n.shellRestoreFailed)));
-      }
-    } finally {
-      deletionOwner?.close();
-      hosts.close();
-      connections.close();
+      ),
+    );
+    if (!context.mounted) return;
+    if (action == _ArchivedAction.delete && deletionOwner != null) {
+      await deleteSessionsFlow(context, ref, [session.sessionId], owner: deletionOwner, archived: true);
+      return;
     }
+    if (action != _ArchivedAction.restore || !owned()) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      await unarchiveSession(ref, session.sessionId);
+      if (context.mounted && owned()) onPick(session.sessionId);
+    } catch (_) {
+      if (context.mounted && owned()) messenger?.showSnackBar(SnackBar(content: Text(appL10n.shellRestoreFailed)));
+    }
+  } finally {
+    deletionOwner?.close();
+    hosts.close();
+    connections.close();
+  }
 }
 
 /// One search hit: highlighted title with its date, the folder when the host's
@@ -661,7 +736,6 @@ class SearchResultTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = context.l10n;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final colors = DshColors.of(context);
@@ -670,24 +744,15 @@ class SearchResultTile extends StatelessWidget {
     final shape = skin.pack == null
         ? Squircle.border(AppShape.md, side: side)
         : skin.shapeFor(BorderRadius.circular(skin.cardRadius), side);
+    final row = _SearchRow(context, result, terms, showFolder, now);
     final session = result.session;
-    final title = sessionTitle(session);
-    final folder = showFolder ? folderLabel(session.cwd) : null;
-    final snippet = result.snippet;
-    final excerpt = snippet == null || snippet.isEmpty ? null : excerptAround(snippet, matchRanges(snippet, terms));
+    final title = row.title, folder = row.folder, excerpt = row.excerpt, date = row.date;
     final hit = TextStyle(color: scheme.primary, fontWeight: FontWeight.w600);
-    final date = searchDateLabel(session.updatedAt, now);
 
     return Semantics(
       button: true,
       selected: current || highlighted,
-      label: [
-        title,
-        if (session.running) l10n.shellCurrentlyRunning,
-        if (result.archived) l10n.shellArchived,
-        date,
-        ?excerpt?.text,
-      ].join(l10n.shellSemanticsSeparator),
+      label: row.semantics,
       excludeSemantics: true,
       onTap: onTap,
       child: Pressable(
@@ -707,9 +772,7 @@ class SearchResultTile extends StatelessWidget {
               builder: (context, t, child) {
                 final base = sessionSelectionColor(context);
                 final currentFill = base.withValues(alpha: base.a * t);
-                final fill = highlighted
-                    ? Color.alphaBlend(desktopHoverFill(context), currentFill)
-                    : currentFill;
+                final fill = highlighted ? Color.alphaBlend(desktopHoverFill(context), currentFill) : currentFill;
                 return Ink(
                   decoration: ShapeDecoration(color: fill, shape: shape),
                   padding: const EdgeInsets.fromLTRB(12, 10, 12, 11),
@@ -724,7 +787,7 @@ class SearchResultTile extends StatelessWidget {
                       Expanded(
                         child: HighlightedText(
                           title,
-                          ranges: session.title == null ? const [] : matchRanges(title, terms),
+                          ranges: row.titleRanges,
                           maxLines: 1,
                           style: theme.textTheme.bodyLarge!.copyWith(
                             fontSize: 15,
@@ -759,7 +822,7 @@ class SearchResultTile extends StatelessWidget {
                         Flexible(
                           child: HighlightedText(
                             folder,
-                            ranges: matchRanges(folder, terms),
+                            ranges: row.folderRanges,
                             maxLines: 1,
                             style: theme.textTheme.bodySmall!.copyWith(color: colors.textTertiary),
                             highlight: hit,

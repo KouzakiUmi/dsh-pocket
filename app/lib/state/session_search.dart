@@ -5,7 +5,7 @@
 // Session search: local title matches merged with the Host's ranked content
 // hits, as DSH Web's sidebar search does (`deriveSearchResults`). Every term
 // must match, in any order, ignoring case and width; archived sessions come
-// last (the app has no archive view).
+// last unless browsing the archive on its own.
 
 import 'dart:async';
 import 'dart:convert';
@@ -992,8 +992,9 @@ class SessionSearchController extends Notifier<SessionSearchState> {
   void setInput(TextEditingValue value) {
     final range = value.composing;
     final composing = range.isValid && !range.isCollapsed && range.end <= value.text.length;
-    if (value.text == state.text && composing == state.composing) return; // cursor / selection only
     final committed = composing ? range.textBefore(value.text) + range.textAfter(value.text) : value.text;
+    // Some IMEs commit a prefix by shrinking a span without replacing any characters.
+    if (value.text == state.text && composing == state.composing && committed == state.committed) return;
     state = state.copyWith(text: value.text, committed: committed, composing: composing);
     // Pinyin (or a half-typed word) is not a query yet; a request already on
     // its way for the committed text stays valid.
