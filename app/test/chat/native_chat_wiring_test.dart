@@ -3182,6 +3182,72 @@ void main() {
     });
   });
 
+  test('draft tool key collisions keep the durable row until dispatch releases the key', () async {
+    final draft = {
+      'type': 'tool',
+      'key': 'tcall-1',
+      'callId': 'call-1',
+      'name': 'bash',
+      'arguments': '{"command":"ls draft"}',
+      'status': 'STREAMING',
+      'resultText': '',
+    };
+    await scenario(
+      (h) async {
+        List<ToolChatItem> tools() => h.state.items.whereType<ToolChatItem>().toList();
+        List<ToolCallRow> rows() => deriveRows(items: h.state.items).whereType<ToolCallRow>().toList();
+
+        await h.ready(native: true);
+        await h.settle();
+        final durable = tools().single;
+        expect((durable.key, durable.callSeq, durable.status), ('tcall-1', null, ToolStatus.running));
+        expect(durable.arguments, '{"path":"a.txt"}');
+        expect(rows().single.item, same(durable));
+
+        nativeChannel.syncResult = _incrementalSync(
+          events: [
+            {
+              'type': 'tool/call',
+              'seq': 2,
+              'time': 1792700000002,
+              'data': {
+                'turn': 1,
+                'step': 1,
+                'callId': 'call-1',
+                'name': 'read_file',
+                'arguments': durable.arguments,
+              },
+            },
+          ],
+          draftItems: [draft],
+        );
+        await nativeChannel.publish(cursor: 2);
+        await waitSync(() => tools().length == 2, 'tool dispatch releases the draft key');
+        await h.settle();
+        expect(rows().map((row) => row.key), ['tool-call:2:call-1', 'tcall-1']);
+        expect((tools().first.callSeq, tools().last.callSeq), (2, null));
+        expect((tools().first.name, tools().last.name), ('read_file', 'bash'));
+        expect(tools().last.arguments, draft['arguments']);
+        expect(tools().last.status, ToolStatus.streaming);
+        expect(h.state.usingNativeSession, isTrue);
+        expect(h.primaryFollows, isEmpty);
+        expect(nativeChannel.openCalls, hasLength(1));
+        expect(nativeChannel.closeCalls, isEmpty);
+        expect(_rpcCount(h, 'session/prompt'), 0);
+        _expectNoDualTransport(h);
+      },
+      initialSync: _baselineSync(
+        cursor: 1,
+        records: [
+          _turnStart(),
+          {'type': 'event', 'event': _layoutAssistant(1)},
+        ],
+        draftItems: [draft],
+      ),
+      nativeEnabled: true,
+    );
+  });
+
   group('S2 native main-chat wiring', () {
     test('flag on: zero primary Dart follows and exactly one native open', () async {
       await scenario((h) async {
