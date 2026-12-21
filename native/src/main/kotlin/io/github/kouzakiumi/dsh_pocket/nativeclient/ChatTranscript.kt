@@ -313,8 +313,8 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
 // avoids concatenating the entire text and reasoning for that projection.
 internal fun AssistantMessageEvent.hasVisibleReply(): Boolean = interrupted || message.parts.any { part ->
     when (part) {
-        is TextPart -> part.text.isNotBlank()
-        is ReasoningPart -> part.text.isNotBlank()
+        is TextPart -> part.text.hasDartNonWhitespace()
+        is ReasoningPart -> part.text.hasDartNonWhitespace()
         else -> false
     }
 }

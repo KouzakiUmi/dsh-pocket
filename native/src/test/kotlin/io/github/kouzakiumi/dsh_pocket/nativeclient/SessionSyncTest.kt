@@ -463,6 +463,43 @@ class SessionSyncTest {
     }
 
     @Test
+    fun replyKeysAndFinalAnswersUseDartWhitespaceRules() {
+        fun reply(seq: Int, text: String, reasoning: String? = null, interrupted: Boolean = false): AssistantMessageEvent {
+            val wire = assistantEvent(seq, text, finalAnswer = true, reasoning = reasoning, interrupted = interrupted)
+                .getJSONObject("event")
+            wire.getJSONObject("data").put("step", 1)
+            return SessionLogEvent.fromJson(wire) as AssistantMessageEvent
+        }
+
+        val blanks = "\t\n\u000B\u000C\r \u0085\u00A0\u1680" +
+            (0x2000..0x200A).map { it.toChar() }.joinToString("") + "\u2028\u2029\u202F\u205F\u3000\uFEFF"
+        for (char in blanks) {
+            assertFalse(reply(1, char.toString()).hasVisibleReply())
+            assertFalse(reply(1, "", reasoning = char.toString()).hasVisibleReply())
+        }
+        for (char in "\u001C\u001D\u001E\u001F\u180E\u200B") {
+            assertTrue(reply(1, char.toString()).hasVisibleReply())
+            assertTrue(reply(1, "", reasoning = char.toString()).hasVisibleReply())
+        }
+
+        val events = listOf(
+            reply(1, "\uFEFF"),
+            reply(2, "", reasoning = "\u0085"),
+            reply(3, "\u001C"),
+            reply(4, "\uFEFF", interrupted = true),
+            reply(5, "visible"),
+        )
+        val transcript = ChatTranscript()
+        events.forEach { transcript.apply(it) }
+        val rows = transcript.items.filterIsInstance<AssistantChatItem>()
+        assertEquals(listOf("m1.1", "a4", "a5"), rows.map { it.key })
+        assertEquals(listOf(true, false, true), rows.map { it.isFinalAnswer })
+        val display = SessionSync.history(HistoryPage(events, hasMore = false)).assistantDisplay()
+        assertEquals(listOf(3, 4, 5), display.map { it["seq"] })
+        assertEquals(listOf(true, false, true), display.map { it["isFinalAnswer"] })
+    }
+
+    @Test
     fun assistantDisplayReportsReturnedWindowMetadataWithoutLeakingText() {
         val whitelist = setOf("seq", "time", "screenLine", "isFinalAnswer")
         val follow = SessionFollow("s")

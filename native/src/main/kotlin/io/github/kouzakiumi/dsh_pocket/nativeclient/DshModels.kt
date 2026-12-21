@@ -128,6 +128,20 @@ class MessageSource(val kind: String, val raw: JSONObject) {
     }
 }
 
+// Match Dart's String.trim() whitespace code units so BOM (U+FEFF), NEL (U+0085),
+// and ASCII separators (U+001C..U+001F) classify replies identically and keep
+// m<turn>.<step> row keys aligned.
+private fun Char.isDartWhitespace(): Boolean = when (this) {
+    '\t', '\n', '\u000B', '\u000C', '\r', ' ',
+    '\u0085', '\u00A0', '\u1680',
+    in '\u2000'..'\u200A',
+    '\u2028', '\u2029', '\u202F', '\u205F', '\u3000',
+    '\uFEFF' -> true
+    else -> false
+}
+
+internal fun String.hasDartNonWhitespace(): Boolean = any { !it.isDartWhitespace() }
+
 class Message(
     val id: String,
     val role: MessageRole,
@@ -153,7 +167,7 @@ class Message(
             }
             for (i in parts.indices) {
                 val part = parts[i]
-                if (part !is TextPart || part.text.trim().isEmpty()) continue
+                if (part !is TextPart || !part.text.hasDartNonWhitespace()) continue
                 val block = jsonObject(blocks.opt(i)) ?: continue
                 if (jStr(block, "type") != "text") continue
                 val signature = jStr(block, "textSignature") ?: continue
