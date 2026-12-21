@@ -8,6 +8,7 @@
 | 2.3.7 正式版（`v2.3.7+12201646` / `ec120c1`） | Android「设置 → 诊断」可保存下次启动偏好，查看本次状态和活跃原生订阅数。未设置时采用编译默认值（正式包默认关闭）。持久消息、发送、取消、审批和提问仍由 Dart 处理 | 尚未完成[同一应用真机验收](native-session-in-app.md) |
 | [2.3.8 正式版](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.8%2B12210028)（`afb6084`） | [正式工作流](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50650016441)已完成。重同步、鉴权去重、关闭确认、迟到事件隔离和通话豁免已接入 | 原生读取仍只开放给本机引擎，远程由 Dart 读取 |
 | [2.3.9 正式版](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.9%2B12210409)（S4，`fc3491db`） | 独立开启 SSH 和已配对电脑的 DSH 主聊天读取。支持向上翻页、静默切换、重连、转发端点更换和活动条流速。原生助手行可附带时间、用量及已播报标记 | 两个开关默认关闭。中继、子代理、仅有 Agent 的电脑不启用。持久时间线、控制请求、审批和提问仍由 Dart 处理。真机实测待补 |
+| [2.3.10 正式版](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.10%2B12210731)（`9f14ac5e`） | 主聊天复用原生消息分组。编辑重发和伙伴回执查询复用当前原生连接。阅读器在补页后保留窗口内的同文定位 | 主列表渲染和写操作仍由 Flutter 与 Dart 负责。两个原生读取开关仍默认关闭 |
 
 [自动检查](../../.github/workflows/pocket.yml) 在两种编译默认值下运行同一组会话测试，覆盖[偏好保存](../../app/test/state/native_session_settings_test.dart)、[诊断统计](../../app/test/state/native_session_stats_test.dart)、[切换与回退](../../app/test/chat/native_chat_wiring_test.dart)。
 
@@ -48,6 +49,17 @@
 [接收端](../../app/lib/state/native_session_bridge.dart)核对序号和预算。[主列表](../../packages/dsh_client/lib/src/transcript.dart)复用按类型分好的内容，补页后仍按合并顺序分配行键。缺省或超限时使用通用解析路径，单条消息的类型与原始内容不一致时只放弃该条的分组。完整历史、工具结果关联和实时审批仍由 Dart 维护。
 
 [跨端回放](../../app/test/chat/native_session_replay_test.dart)对照同一组消息的原生行、通用解析和应用分组后的结果，覆盖混合文本、图片、文件、未知块、思考和工具调用。[客户端测试](../../packages/dsh_client/test/message_display_parts_test.dart)检查分组结果和原始对象的一致性。
+
+### 原生草稿与持久行去重
+
+在 2.3.10 之后的开发分支上，[主聊天](../../app/lib/state/chat_state.dart)把原生草稿交给 [ChatTranscript.itemsWithDraftTail](../../packages/dsh_client/lib/src/transcript.dart) 合并。常规草稿直接查询已加载步骤和工具，省去持久列表变化后单独遍历全部行来建键集合的操作。遇到可能和其他行重名的特殊键时，才按需建立完整的行键集合，同一份持久列表上的后续草稿可以复用它。持久列表本身仍需构建，真机性能待测。
+
+- 同一步最早的可见回复使用 `m<turn>.<step>`。Kotlin 以 Dart 的 `String.trim()` 为准判断正文和思考是否为空白。仅含 BOM 或 NEL 的普通回复不会占用行键。被中断的回复仍可显示，空白正文不能标为最终答案。
+- 工具声明和草稿同为 `t<id>` 时只显示持久行。普通工具派发后使用 `tool-call:<seq>:<id>`，手机任务使用 `phone-call:<seq>:<id>`，新草稿可以复用该 ID。只有结果的旧记录可能仍占用 `t<id>`，上翻补入派发记录后重新核对。
+
+[客户端测试](../../packages/dsh_client/test/transcript_incremental_test.dart)覆盖补页、同 ID 调用、特殊键和快照替换。[主聊天接线](../../app/test/chat/native_chat_wiring_test.dart)在两种编译默认值下显式开启原生读取，检查工具派发前后显示的行及订阅数。[Kotlin 工具行测试](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionToolKeyBoundaryTest.kt)、[显示信息测试](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionSyncTest.kt)和[跨端回放](../../app/test/chat/native_session_replay_test.dart)核对持久行、草稿和重连后行键归属。
+
+本地验证（`fe2874af`）使用默认的 `/tmp` 实体目录。原生模块和插件 JVM 测试 311 项全部通过，`assembleDebug` 成功。客户端相关测试通过 108 项，未配置 `DSH_LIVE_URL` 的 3 项跳过。Flutter 复跑主聊天接线、会话回放、聊天投影、前插定位、助手轮次、回复查询、流式重建和会话桥 8 个文件。默认关闭时通过 227 项，跳过 9 项仅开启时运行的测试。默认开启时通过 236 项。未跑整套云端工作流或同一应用真机验收。
 
 ### 编辑重发与命令回执
 
