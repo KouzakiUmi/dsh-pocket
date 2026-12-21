@@ -9,6 +9,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
+import '../../state/hosts_state.dart';
 import '../../state/engine_settings_state.dart';
 import '../../state/plugin_config/plugin_config_state.dart';
 import '../../state/plugins_state.dart';
@@ -17,6 +19,8 @@ import '../plugins/config/plugin_config_entries.dart';
 import '../plugins/config/plugin_config_page.dart';
 import '../plugins/plugin_inventory_page.dart';
 import '../settings/index/spots.dart';
+import '../settings/native_settings_page.dart';
+import '../settings/native_offline_row.dart';
 import '../settings/settings_widgets.dart' as sw show SettingsSection, SettingsTile;
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
@@ -67,6 +71,65 @@ class EngineSettingsHubPage extends ConsumerWidget {
       ),
       (AppIcons.commandTimeout, SettingsPageId.shell, number(shellNs, 'timeoutMs'), const ShellSettingsPage()),
     ];
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      final data = NativeSettingsData(l10n);
+      final host = ref.watch(activeHostProvider);
+      if (settings == null) {
+        return NativeSettingsPage(
+          title: l10n.engineSettingsTitle,
+          data: data,
+          scope: host,
+          groups: [
+            data.group('state', '', [
+              if (async.hasError) ...[
+                data.info('engine-error', l10n.engineSettingsReadFailed, describeSettingsError(async.error!)),
+                data.link('engine-retry', l10n.commonRetry, () => ref.invalidate(engineSettingsProvider)),
+              ] else if (async.isLoading)
+                data.info('engine-loading', l10n.stateLoading, '')
+              else
+                nativeOfflineRow(ref, data),
+            ]),
+          ],
+        );
+      }
+
+      NativeRow entry(SettingSpot spot, Widget page, {String? detail}) =>
+          data.link(spot.id, spot.title(l10n), () => _open(context, page), spot: spot, detail: detail);
+
+      NativeRow plugin(String ns) {
+        final spot = pluginFormSpot(ns, (l) => pluginConfigTitle(ns, bundles, state: config, l10n: l));
+        return entry(
+          spot,
+          PluginConfigPage(ns: ns, title: spot.title(l10n)),
+          detail: pluginConfigReadOnlyNote(config, ns, l10n: l10n),
+        );
+      }
+
+      return NativeSettingsPage(
+        title: l10n.engineSettingsTitle,
+        subtitle: settings.local ? null : settings.hostLabel,
+        data: data,
+        scope: (host, settings, config, bundles),
+        groups: [
+          if (!settings.writable)
+            data.group('read-only', '', [data.info('read-only', l10n.engineSettingsReadOnly, '')]),
+          data.group('run', l10n.engineSettingsRun, [
+            for (final (_, id, value, page) in rows) entry(SettingsIndex.entry(id), page, detail: value),
+          ]),
+          data.group('plugins', l10n.engineSettingsPlugins, [
+            entry(SettingsIndex.entry(SettingsPageId.pluginInventory), const PluginInventoryPage()),
+            if (config?.scope.status == PluginScopeStatus.failed)
+              data.link(
+                'plugin-config-retry',
+                l10n.pluginConfigListFailed,
+                () => retryPluginList(ref),
+                detail: l10n.commonRetry,
+              ),
+            for (final ns in plugins) plugin(ns),
+          ]),
+        ],
+      );
+    }
     return AppPage.list(
       title: l10n.engineSettingsTitle,
       subtitle: settings == null || settings.local ? null : Text(settings.hostLabel),
