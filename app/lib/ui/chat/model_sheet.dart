@@ -534,9 +534,10 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
   /// Search query for filtering models.
   String _searchQuery = '';
   ProviderGroup? _nativeGroup;
+  bool? _searchNative;
+  List<ModelInfo>? _nativeModels;
   List<AgentOption>? _nativeOptions;
   late ModelSearchIndex _search;
-  bool _nativeFailed = false;
   late final TextEditingController _searchController = TextEditingController();
 
   /// Closes the sheet once the effort thumb has landed.
@@ -773,50 +774,65 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     );
   }
 
-  List<AgentOption> _optionsFor(ProviderGroup group) {
+  ({List<ModelInfo> models, List<AgentOption> options}) _nativeEntriesFor(ProviderGroup group) {
     final ids = <String>{};
+    final models = <ModelInfo>[];
     final options = <AgentOption>[];
     for (final m in group.models) {
-      // Native rows are keyed by ID. Leave ambiguous catalogs on the grid.
-      if (m.provider != group.id || m.id.trim().isEmpty || !ids.add(m.id)) return const [];
+      // Keep the first matching model per ID to match findModel() and
+      // NativeModelPicker catalog indexing.
+      if (m.provider != group.id || m.id.trim().isEmpty || !ids.add(m.id)) continue;
+      models.add(m);
       options.add(AgentOption(id: m.id, label: shortModelName(m.name), description: m.description));
     }
-    return options;
+    return (models: models, options: options);
   }
 
   Widget _modelList(ProviderGroup group, ModelInfo? selected, bool readOnly, String query) {
+    final useNative = NativeModelList.supported();
     // A new catalog owns a new platform view, even when providers use
     // identical model IDs. Only filter the prepared labels while typing.
-    if (!identical(_nativeGroup, group)) {
+    if (!identical(_nativeGroup, group) || _searchNative != useNative) {
       _nativeGroup = group;
-      _nativeOptions = null;
-      _search = ModelSearchIndex(group.models.length, (i) {
-        final model = group.models[i];
-        return (_nativeOptions?.elementAtOrNull(i)?.label ?? shortModelName(model.name), model.description);
-      });
-    }
-    if (!_nativeFailed && group.models.length > 8 && NativeModelList.supported(context)) {
-      final options = _nativeOptions ??= _optionsFor(group);
-      if (options.isNotEmpty) {
-        final visible = _search.visible(query);
-        if (visible.isEmpty) return const _EmptySearch();
-        return NativeModelList(
-          key: ObjectKey(group),
-          models: options,
-          visible: visible,
-          current: selected?.provider == group.id ? selected?.id : null,
-          onPick: readOnly
-              ? null
-              : (id) {
-                  if (!mounted || _channelExpanded || !identical(group, _nativeGroup)) return;
-                  final model = group.models.where((m) => m.id == id).firstOrNull;
-                  if (model != null) _pickModel(model);
-                },
-          onFailure: () {
-            if (mounted && identical(group, _nativeGroup)) setState(() => _nativeFailed = true);
-          },
-        );
+      _searchNative = useNative;
+      if (useNative) {
+        final entries = _nativeEntriesFor(group);
+        _nativeModels = entries.models;
+        _nativeOptions = entries.options;
+        _search = ModelSearchIndex(entries.options.length, (i) {
+          final option = entries.options[i];
+          return (option.label, option.description);
+        });
+      } else {
+        _nativeModels = null;
+        _nativeOptions = null;
+        _search = ModelSearchIndex(group.models.length, (i) {
+          final model = group.models[i];
+          return (shortModelName(model.name), model.description);
+        });
       }
+    }
+    if (useNative) {
+      final models = _nativeModels!;
+      final options = _nativeOptions!;
+      if (options.isEmpty) {
+        return EmptyView(padding: _emptyPadding, icon: AppIcons.noApiKey, title: context.l10n.viewModelNone);
+      }
+      final visible = _search.visible(query);
+      if (visible.isEmpty) return const _EmptySearch();
+      return NativeModelList(
+        key: ObjectKey(group),
+        models: options,
+        visible: visible,
+        current: selected?.provider == group.id ? selected?.id : null,
+        onPick: readOnly
+            ? null
+            : (id) {
+                if (!mounted || _channelExpanded || !identical(group, _nativeGroup)) return;
+                final model = models.where((m) => m.id == id).firstOrNull;
+                if (model != null) _pickModel(model);
+              },
+      );
     }
     final filtered = query.isEmpty ? group.models : [for (final i in _search.visible(query)) group.models[i]];
     if (filtered.isEmpty) return const _EmptySearch();

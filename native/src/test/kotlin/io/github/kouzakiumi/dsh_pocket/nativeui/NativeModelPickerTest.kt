@@ -189,6 +189,33 @@ class NativeModelPickerTest {
         assertEquals(0xFF60A5FA.toInt(), ModelPickerLogic.withAlpha(0x0060A5FA, 300))
     }
 
+    @Test fun textScaleParsingAndLargeFontSizing() {
+        assertEquals(1f, ModelPickerLogic.parseTextScale(null))
+        assertEquals(1f, ModelPickerLogic.parseTextScale(Double.NaN))
+        assertEquals(1f, ModelPickerLogic.parseTextScale(Double.POSITIVE_INFINITY))
+        assertEquals(0.8f, ModelPickerLogic.parseTextScale(0.2))
+        assertEquals(3.0f, ModelPickerLogic.parseTextScale(5.0))
+        assertEquals(1.5f, ModelPickerLogic.parseTextScale(1.5))
+
+        assertFalse(ModelPickerLogic.isLargeText(1.0f))
+        assertFalse(ModelPickerLogic.isLargeText(1.375f))
+        assertTrue(ModelPickerLogic.isLargeText(1.5f))
+        assertTrue(ModelPickerLogic.isLargeText(2.0f))
+
+        assertEquals(68, ModelPickerLogic.rowHeightDp(1.0f))
+        assertEquals(68, ModelPickerLogic.rowHeightDp(1.3f))
+        assertEquals(125, ModelPickerLogic.rowHeightDp(1.5f))
+        assertEquals(160, ModelPickerLogic.rowHeightDp(2.0f))
+        assertEquals(320, ModelPickerLogic.preferredHeightDp(2, 2.0f))
+        assertEquals(400, ModelPickerLogic.preferredHeightDp(3, 2.0f))
+
+        val normal = ModelPickerLogic.parse(payload(revision = 1) + ("textScale" to 1.0))
+        val large = ModelPickerLogic.parse(payload(revision = 2) + ("textScale" to 2.0))
+        assertEquals(1.0f, normal.textScale)
+        assertEquals(2.0f, large.textScale)
+        assertTrue(ModelPickerLogic.shouldApply(hasRendered = true, current = normal, next = large))
+    }
+
     @Test fun reuseVisibleKeepsTheFilteredModelsReferenceAndAppliesControlUpdates() {
         val initial = ModelPickerLogic.parse(payload())
         val filtered = ModelPickerLogic.parse(

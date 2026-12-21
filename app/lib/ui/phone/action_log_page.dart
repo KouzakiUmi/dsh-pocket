@@ -1,15 +1,19 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../state/phone_state.dart';
 import '../common/list_page_row.dart';
+import '../common/native_panel_host.dart';
 import '../features/feature_kit.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'native_phone_records.dart';
 
 /// Chinese name of a phone tool (`tap`, `mcp__phone__tap`, …).
 String phoneToolLabel(String tool) {
@@ -64,6 +68,65 @@ String formatLogTime(DateTime? t, {DateTime? now}) {
   return '${appL10n.monthDay(t)} $hm';
 }
 
+/// Shared display formatting for both Flutter [ActionLogRow] and Android
+/// `NativePhoneRecords` rows so titles, details, decisions and colors match.
+({IconData icon, Color color, String title, String detail, String decision}) phoneActionLogDisplay(
+  BuildContext context,
+  PhoneLogEntry entry,
+) {
+  final colors = DshColors.of(context);
+  final (icon, color) = switch (entry.decision) {
+    PhoneDecision.done || PhoneDecision.allowed => (AppIcons.allowed, colors.success),
+    PhoneDecision.denied || PhoneDecision.stopped => (AppIcons.stopped, colors.warning),
+    PhoneDecision.blocked => (AppIcons.blocked, colors.danger),
+    PhoneDecision.failed => (AppIcons.error, colors.danger),
+    PhoneDecision.unknown => (AppIcons.pending, colors.textTertiary),
+  };
+  final tool = phoneToolLabel(entry.tool);
+  final title = entry.summary.isEmpty ? tool : entry.summary;
+  final detail = [
+    ?entry.app,
+    if (entry.summary.isNotEmpty) tool,
+    formatLogTime(entry.time),
+  ].where((s) => s.isNotEmpty).join(' · ');
+  return (icon: icon, color: color, title: title, detail: detail, decision: phoneDecisionLabel(entry));
+}
+
+/// Builds the fixed `NativePhoneRecords` payload for [PhoneActionLogPage].
+@visibleForTesting
+Map<String, Object> phoneActionRecordsModel({
+  required BuildContext context,
+  required List<PhoneLogEntry> log,
+  required int revision,
+  required String status,
+}) {
+  final l10n = context.l10n;
+  final rows = <Map<String, Object>>[
+    for (final entry in log.take(nativePhoneRecordsMaxRows))
+      () {
+        final display = phoneActionLogDisplay(context, entry);
+        return {
+          'title': display.title,
+          'detail': display.detail,
+          'decision': display.decision,
+          'tone': display.color.toARGB32(),
+        };
+      }(),
+  ];
+  return nativePhoneRecordsModel(
+    context: context,
+    mode: 'actions',
+    revision: revision,
+    status: status,
+    subtitle: l10n.phoneActionLogSubtitle,
+    empty: l10n.phoneActionLogEmpty,
+    emptyHint: l10n.phoneActionLogEmptyHint,
+    failed: l10n.commonFailedTryAgain,
+    retry: l10n.commonRetry,
+    rows: rows,
+  );
+}
+
 /// One action-log line: what was done, in which app, when, and how it was decided.
 class ActionLogRow extends StatelessWidget {
   const ActionLogRow(this.entry, {super.key});
@@ -72,29 +135,14 @@ class ActionLogRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = DshColors.of(context);
-    final (icon, color) = switch (entry.decision) {
-      PhoneDecision.done || PhoneDecision.allowed => (AppIcons.allowed, colors.success),
-      PhoneDecision.denied || PhoneDecision.stopped => (AppIcons.stopped, colors.warning),
-      PhoneDecision.blocked => (AppIcons.blocked, colors.danger),
-      PhoneDecision.failed => (AppIcons.error, colors.danger),
-      PhoneDecision.unknown => (AppIcons.pending, colors.textTertiary),
-    };
-    final tool = phoneToolLabel(entry.tool);
-    final title = entry.summary.isEmpty ? tool : entry.summary;
-    final meta = [
-      ?entry.app,
-      if (entry.summary.isNotEmpty) tool,
-      formatLogTime(entry.time),
-    ].where((s) => s.isNotEmpty).join(' · ');
-    final decision = phoneDecisionLabel(entry);
+    final display = phoneActionLogDisplay(context, entry);
     return MergeSemantics(
       child: ListPageRow(
-        leading: Icon(icon, size: 20, color: color),
-        title: title,
-        subtitle: meta.isEmpty ? null : meta,
-        meta: decision,
-        metaColor: color,
+        leading: Icon(display.icon, size: 20, color: display.color),
+        title: display.title,
+        subtitle: display.detail.isEmpty ? null : display.detail,
+        meta: display.decision,
+        metaColor: display.color,
       ),
     );
   }
@@ -111,16 +159,75 @@ class PhoneActionLogPage extends ConsumerStatefulWidget {
 }
 
 class _PhoneActionLogPageState extends ConsumerState<PhoneActionLogPage> {
+  bool _loading = true;
+  int _revision = 0;
+  int _requestId = 0;
+
   @override
   void initState() {
     super.initState();
-    unawaited(ref.read(phoneProvider.notifier).refreshLog(limit: PhoneActionLogPage.limit));
+    unawaited(_refresh(notifyStart: false));
+  }
+
+  Future<void> _refresh({bool notifyStart = true}) async {
+    final requestId = ++_requestId;
+    if (notifyStart && mounted) {
+      setState(() {
+        _loading = true;
+        _revision++;
+      });
+    }
+    await ref.read(phoneProvider.notifier).refreshLog(limit: PhoneActionLogPage.limit);
+    if (!mounted || requestId != _requestId) return;
+    setState(() {
+      _loading = false;
+      _revision++;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final log = ref.watch(phoneProvider.select((s) => s.log));
+    final records = phoneProvider.select((s) => (s.log, s.logFailed));
+    ref.listen(records, (_, _) => _revision++);
+    final (log, failed) = ref.watch(records);
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      final status = failed && !_loading
+          ? 'error'
+          : _loading && log.isEmpty
+          ? 'loading'
+          : log.isEmpty
+          ? 'empty'
+          : 'ready';
+      return AppPage(
+        title: l10n.phoneActionLogTitle,
+        showLargeTitle: false,
+        padBottom: false,
+        actions: [
+          GlassIconButton(
+            icon: AppIcons.refresh,
+            tooltip: l10n.phoneActionLogRefresh,
+            onPressed: _loading ? null : () => unawaited(_refresh()),
+          ),
+        ],
+        slivers: [
+          SliverFillRemaining(
+            child: NativePanelHost(
+              viewType: nativePhoneRecordsViewType,
+              errorKey: const ValueKey('native-phone-records-error'),
+              retryKey: const ValueKey('native-phone-records-retry'),
+              eagerGestures: true,
+              model: phoneActionRecordsModel(context: context, log: log, revision: _revision, status: status),
+              onAction: (call) async {
+                if (call.method == 'retry' && call.arguments == _revision && failed && !_loading) {
+                  await _refresh();
+                }
+              },
+            ),
+          ),
+        ],
+      );
+    }
     return AppPage.list(
       title: l10n.phoneActionLogTitle,
       subtitle: Text(l10n.phoneActionLogSubtitle),
@@ -128,7 +235,7 @@ class _PhoneActionLogPageState extends ConsumerState<PhoneActionLogPage> {
         GlassIconButton(
           icon: AppIcons.refresh,
           tooltip: l10n.phoneActionLogRefresh,
-          onPressed: () => unawaited(ref.read(phoneProvider.notifier).refreshLog(limit: PhoneActionLogPage.limit)),
+          onPressed: () => unawaited(_refresh()),
         ),
       ],
       children: [

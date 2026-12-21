@@ -498,10 +498,10 @@ void main() {
     expect(saved.effort, 'high');
   });
 
-  testWidgets('large text keeps searchable Flutter fallback and ignores tapping current or default when unchanged', (
-    tester,
-  ) async {
-    SessionModelPicker.debugUseNative = true;
+  testWidgets('large text keeps native SessionModelPicker on Android and ignores unchanged picks', (tester) async {
+    final renders = <Map>[];
+    final getChannel = mockNativePicker(tester, renders);
+    final bus = tester.binding.defaultBinaryMessenger;
     final container = await openSettings(
       tester,
       modelOptions: models(10),
@@ -515,14 +515,22 @@ void main() {
     await pumpFrames(tester);
 
     expect(find.byType(SessionModelPicker), findsOneWidget);
-    expect(find.byType(AndroidView), findsNothing);
+    expect(find.byType(AndroidView), findsOneWidget);
+    expect(renders.last['textScale'], 1.5);
     expect(find.byKey(const ValueKey('agent-default-model-clear')), findsOneWidget);
 
-    // Search and pick a different model through the Flutter fallback.
+    // Search and pick a different model through the native picker.
     await tester.enterText(find.byType(TextField), 'vendor/model-9');
-    await tester.pump();
-    expect(find.byKey(const ValueKey('agent-default-model-vendor/model-0')), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('agent-default-model-vendor/model-9')));
+    await pumpFrames(tester);
+    expect(renders.last['visible'], [9]);
+    final channel = getChannel();
+    await bus.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(
+        MethodCall('pick', {'revision': renders.last['revision'], 'id': 'vendor/model-9'}),
+      ),
+      (_) {},
+    );
     await pumpFrames(tester);
 
     final updated = container.read(agentChatDefaultsProvider('claude'));
@@ -533,14 +541,17 @@ void main() {
     // Tapping the already-selected model or clear when already default leaves state unchanged.
     await tester.tap(find.text('模型'));
     await pumpFrames(tester);
-    final selectedCard = find.byKey(const ValueKey('agent-default-model-vendor/model-9'));
-    await tester.ensureVisible(selectedCard);
-    await tester.tap(selectedCard);
+    final reopened = getChannel();
+    await bus.handlePlatformMessage(
+      reopened.name,
+      reopened.codec.encodeMethodCall(
+        MethodCall('pick', {'revision': renders.last['revision'], 'id': 'vendor/model-9'}),
+      ),
+      (_) {},
+    );
     await pumpFrames(tester);
     expect(container.read(agentChatDefaultsProvider('claude')).model, 'vendor/model-9');
 
-    await tester.tap(find.text('模型'));
-    await pumpFrames(tester);
     await tester.tap(find.byKey(const ValueKey('agent-default-model-clear')));
     await pumpFrames(tester);
     expect(container.read(agentChatDefaultsProvider('claude')).model, isNull);

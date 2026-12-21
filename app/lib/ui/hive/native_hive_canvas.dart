@@ -3,7 +3,9 @@ part of 'hive_map.dart';
 /// Only static geometry crosses the channel. Hit targets, semantics, zoom and
 /// animation remain in the same Flutter stack, with no embedded platform view.
 class _HiveCanvas extends StatefulWidget {
-  const _HiveCanvas(this.ground);
+  const _HiveCanvas(this.ground, {required this.children});
+
+  final List<Widget> children;
 
   final _Ground ground;
 
@@ -17,7 +19,9 @@ class _HiveCanvasState extends State<_HiveCanvas> with WidgetsBindingObserver {
   MethodChannel? _events;
   double? _density;
   bool _rendering = false, _dirty = false;
-  bool _enabled = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  Timer? _deadline;
+  bool _failed = false;
+  final bool _android = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   bool _paused = false;
   int _generation = 0;
@@ -25,14 +29,15 @@ class _HiveCanvasState extends State<_HiveCanvas> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    if (_enabled) WidgetsBinding.instance.addObserver(this);
+    if (_android) WidgetsBinding.instance.addObserver(this);
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (!_enabled) return;
+    if (!_android) return;
     if (state == AppLifecycleState.paused && !_paused) {
-      _suspend();
+      _paused = true;
+      _retire(failed: false);
     } else if (state == AppLifecycleState.resumed && _paused) {
       _paused = false;
       _invalidate();
@@ -42,7 +47,7 @@ class _HiveCanvasState extends State<_HiveCanvas> with WidgetsBindingObserver {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!_enabled) return;
+    if (!_android) return;
     final density = MediaQuery.devicePixelRatioOf(context);
     if (_density == density) return;
     _density = density;
@@ -52,20 +57,22 @@ class _HiveCanvasState extends State<_HiveCanvas> with WidgetsBindingObserver {
   @override
   void didUpdateWidget(_HiveCanvas oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_enabled && widget.ground.shouldRepaint(oldWidget.ground)) _invalidate();
+    if (_android && widget.ground.shouldRepaint(oldWidget.ground)) _invalidate();
   }
 
   void _invalidate() {
     _dirty = true;
-    if (!_rendering && !_paused) unawaited(_render());
+    if (!_rendering && !_paused && !_failed) unawaited(_render());
   }
 
-  // At most one request in flight. A resize during texture creation reuses
+  // At most one request per generation in flight. A resize during texture creation reuses
   // the returned texture and draws only the latest geometry.
   Future<void> _render() async {
     _rendering = true;
-    while (mounted && _enabled && !_paused && _dirty) {
+    while (mounted && _android && !_paused && _dirty) {
       final generation = _generation;
+      final previous = _texture;
+      _deadline = Timer(const Duration(seconds: 4), () => _retire(failed: true));
       _dirty = false;
       final scene = widget.ground, layout = scene.layout, tint = scene.tint;
       int? id;
@@ -99,23 +106,26 @@ class _HiveCanvasState extends State<_HiveCanvas> with WidgetsBindingObserver {
           ]),
         });
       } on MissingPluginException {
-        // Desktop tests and engines without this plugin keep the painter.
+        id = null;
       } on PlatformException {
-        // Unsupported graphics backends also keep the painter.
+        id = null;
       }
       if (!mounted || generation != _generation) {
-        if (id != null) unawaited(_release(id));
-        continue;
+        // A pending creation still owns its new texture. A resize reuses
+        // the old one, which was already released when we retired it.
+        if (id != null && id != previous) unawaited(_release(id));
+        return;
       }
-      if (id == null) {
-        _enabled = false;
-        _suspend();
+      _deadline?.cancel();
+      if (id == null || (previous != null && id != previous)) {
+        if (id != null) unawaited(_release(id));
+        _retire(failed: true);
         return;
       }
       if (_texture == null) {
         _events = MethodChannel('${_channel.name}/$id')
           ..setMethodCallHandler((call) async {
-            if (mounted && generation == _generation && call.method == 'unavailable') _suspend();
+            if (mounted && generation == _generation && call.method == 'unavailable') _retire(failed: true);
             return null;
           });
         setState(() => _texture = id);
@@ -124,16 +134,22 @@ class _HiveCanvasState extends State<_HiveCanvas> with WidgetsBindingObserver {
     _rendering = false;
   }
 
-  // Keep the painter while backgrounded. Release GPU resources and
-  // invalidate in-flight replies, then re-create once on the next resume.
-  void _suspend() {
-    _paused = true;
+  void _retire({required bool failed}) {
     _generation++;
+    _deadline?.cancel();
+    _rendering = false;
     _events?.setMethodCallHandler(null);
-    if (_texture case final id?) {
-      unawaited(_release(id));
-      setState(() => _texture = null);
-    }
+    _events = null;
+    if (_texture case final id?) unawaited(_release(id));
+    setState(() {
+      _texture = null;
+      _failed = failed;
+    });
+  }
+
+  void _retry() {
+    setState(() => _failed = false);
+    _invalidate();
   }
 
   static Future<void> _release(int id) async {
@@ -149,14 +165,36 @@ class _HiveCanvasState extends State<_HiveCanvas> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _deadline?.cancel();
     _events?.setMethodCallHandler(null);
     if (_texture case final id?) unawaited(_release(id));
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (_texture case final id?) return IgnorePointer(child: Texture(textureId: id));
-    return CustomPaint(painter: widget.ground);
-  }
+  Widget build(BuildContext context) => Stack(
+    clipBehavior: Clip.none,
+    children: [
+      Positioned.fill(
+        child: RepaintBoundary(
+          child: !_android
+              ? CustomPaint(painter: widget.ground)
+              : _texture == null
+              ? const SizedBox.shrink()
+              : IgnorePointer(child: Texture(textureId: _texture!)),
+        ),
+      ),
+      ...widget.children,
+      if (_failed)
+        PositionedDirectional(
+          top: 0,
+          end: 0,
+          child: IconButton.filledTonal(
+            tooltip: context.l10n.commonRetry,
+            icon: const Icon(AppIcons.retry),
+            onPressed: _retry,
+          ),
+        ),
+    ],
+  );
 }

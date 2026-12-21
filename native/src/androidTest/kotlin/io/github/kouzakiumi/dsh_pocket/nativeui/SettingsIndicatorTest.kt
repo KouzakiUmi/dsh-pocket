@@ -67,6 +67,29 @@ class SettingsIndicatorTest : InstrumentationTestCase() {
         assertEquals(listOf("blur" to true), calls)
     }
 
+    fun testPerformanceSearchRevealsRowOnlyOnce() = runTestOnUiThread {
+        val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
+        val panel = PerformancePanel(context) { _, _ -> fail("Search cannot change preferences") }
+        val model = colors + mapOf("animations" to true, "motionAllowed" to true, "target" to "text-scramble")
+        panel.render(model)
+        panel.layoutPanel()
+        assertNotNull(panel.row("textScramble").background)
+        assertTrue(panel.scrollY > 0)
+        panel.row("details").performClick()
+        panel.layoutPanel()
+        assertNull(panel.findViewWithTag<View>("textScramble"))
+        panel.scrollTo(0, 0)
+        panel.render(model)
+        panel.layoutPanel()
+        assertEquals(0, panel.scrollY)
+        assertNull(panel.findViewWithTag<View>("textScramble"))
+        val reduced = PerformancePanel(context) { _, _ -> fail("Motion setting changed") }
+        reduced.render(model + ("motionAllowed" to false))
+        reduced.layoutPanel()
+        assertNotNull(reduced.row("animations").background)
+        assertNull(reduced.findViewWithTag<View>("textScramble"))
+    }
+
     fun testDeveloperSwitchMirrorsInRtlAndRespectsAvailability() = runTestOnUiThread {
         val calls = mutableListOf<Pair<String, Any?>>()
         // The host may force LTR for compatibility. Opt in for this view

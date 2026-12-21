@@ -45,6 +45,8 @@ class OutputPage extends StatefulWidget {
   final Color? color;
 
   static const _nativeChannel = MethodChannel('io.github.kouzakiumi.dsh_pocket/native_output');
+  static int _nextNativeOwner = 0;
+  static int? _nativeHandlerOwner;
 
   /// Test hook to force or disable the Android native output path on host test runners.
   @visibleForTesting
@@ -67,6 +69,36 @@ class OutputPage extends StatefulWidget {
       MaterialPageRoute<void>(
         builder: (_) => OutputPage(title: title, text: text, ansi: ansi, color: color),
       );
+
+  static void _listenForNative(int owner, L10n l10n) {
+    _nativeHandlerOwner = owner;
+    _nativeChannel.setMethodCallHandler((call) async {
+      if (call.method == 'dismissed') {
+        if (call.arguments == owner) _clearNativeHandler(owner);
+        return null;
+      }
+      if (call.method != 'formatSummary' || _nativeHandlerOwner != owner) throw MissingPluginException();
+      if (call.arguments case [final int source, final int lines, final int chars] when source == owner) {
+        final numbers = NumberFormat.decimalPattern(l10n.localeName);
+        return l10n.chatOutputSummary(lines, numbers.format(lines), numbers.format(chars));
+      }
+      return null;
+    });
+  }
+
+  static void _clearNativeHandler(int owner) {
+    if (_nativeHandlerOwner != owner) return;
+    _nativeHandlerOwner = null;
+    _nativeChannel.setMethodCallHandler(null);
+  }
+
+  static Future<void> _closeNative(int owner) async {
+    try {
+      await _nativeChannel.invokeMethod<void>('close', owner);
+    } on Object {
+      // Closing must still finish when the activity or plugin has gone away.
+    }
+  }
 
   @override
   State<OutputPage> createState() => _OutputPageState();
@@ -280,8 +312,9 @@ class _OutputPageState extends State<OutputPage> {
   }
 }
 
-/// Tries the Android native fullscreen output dialog first and falls back to
-/// Flutter [OutputPage] if the plugin is unavailable or fails to show.
+/// Opens Android's native fullscreen output dialog. Failures stay in this
+/// small gate with retry and close actions; the Flutter document page is only
+/// used on non-Android platforms.
 class _NativeOutputGate extends StatefulWidget {
   const _NativeOutputGate({required this.title, required this.text, required this.ansi, this.color});
 
@@ -295,27 +328,25 @@ class _NativeOutputGate extends StatefulWidget {
 }
 
 class _NativeOutputGateState extends State<_NativeOutputGate> {
-  bool _started = false;
+  int? _owner;
+  bool _opening = false;
+  bool _failed = false;
+  bool _handedOff = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _started) return;
-      _started = true;
+      if (!mounted || _handedOff) return;
       unawaited(_openNative());
     });
   }
 
-  static Future<Object?> Function(MethodCall) _summaryHandler(L10n l10n) => (call) async {
-    if (call.method != 'formatSummary') throw MissingPluginException();
-    final counts = call.arguments as List;
-    final lines = counts[0] as int;
-    final numbers = NumberFormat.decimalPattern(l10n.localeName);
-    return l10n.chatOutputSummary(lines, numbers.format(lines), numbers.format(counts[1] as int));
-  };
-
   Future<void> _openNative() async {
+    if (_handedOff || _opening) return;
+    // A timed-out attempt may still have a queued dismissal or summary.
+    final owner = _owner = ++OutputPage._nextNativeOwner;
+    setState(() => _opening = true);
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
@@ -324,9 +355,10 @@ class _NativeOutputGateState extends State<_NativeOutputGate> {
 
     // The gate closes as soon as Android shows its dialog. Retain only the
     // locale, never the route, its context or the potentially huge document.
-    OutputPage._nativeChannel.setMethodCallHandler(_summaryHandler(l10n));
+    OutputPage._listenForNative(owner, l10n);
 
     final args = <String, Object?>{
+      'owner': owner,
       'title': widget.title,
       'text': widget.text,
       'ansi': widget.ansi,
@@ -352,33 +384,76 @@ class _NativeOutputGateState extends State<_NativeOutputGate> {
 
     var opened = false;
     try {
-      opened = await OutputPage._nativeChannel.invokeMethod<bool>('open', args) ?? false;
-    } on PlatformException {
-      opened = false;
-    } on MissingPluginException {
+      opened =
+          await OutputPage._nativeChannel.invokeMethod<bool>('open', args).timeout(const Duration(seconds: 4)) ?? false;
+    } on TimeoutException {
+      // The native channel processes open and close in order. Only close
+      // this attempt, even if another output has already taken its place.
+      unawaited(OutputPage._closeNative(owner));
+    } on Object {
       opened = false;
     }
 
-    if (!mounted) return;
+    if (!mounted) {
+      if (opened) await OutputPage._closeNative(owner);
+      return;
+    }
     final route = ModalRoute.of(context);
     final navigator = Navigator.of(context);
-    if (route == null || !route.isActive) return;
+    if (route == null || !route.isActive) {
+      if (opened) await OutputPage._closeNative(owner);
+      return;
+    }
 
     if (opened) {
+      _handedOff = true;
       navigator.removeRoute(route);
       return;
     }
-    navigator.replace(
-      oldRoute: route,
-      newRoute: OutputPage._flutterRoute(
-        title: widget.title,
-        text: widget.text,
-        ansi: widget.ansi,
-        color: widget.color,
-      ),
-    );
+    OutputPage._clearNativeHandler(owner);
+    setState(() {
+      _opening = false;
+      _failed = true;
+    });
   }
 
   @override
-  Widget build(BuildContext context) => const SizedBox.shrink();
+  void dispose() {
+    final owner = _owner;
+    if (!_handedOff && owner != null) {
+      OutputPage._clearNativeHandler(owner);
+      unawaited(OutputPage._closeNative(owner));
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_failed) return const SizedBox.shrink();
+    final l10n = context.l10n;
+    return ColoredBox(
+      color: Colors.black54,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: AlertDialog(
+            scrollable: true,
+            title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(l10n.commonFailedTryAgain),
+                if (_opening) const Padding(padding: EdgeInsets.only(top: 16), child: LinearProgressIndicator()),
+              ],
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(context).maybePop(), child: Text(l10n.commonClose)),
+              FilledButton(onPressed: _opening ? null : _openNative, child: Text(l10n.commonRetry)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

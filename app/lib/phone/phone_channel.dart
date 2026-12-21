@@ -1620,17 +1620,21 @@ class PhoneChannel {
     'unlocks': {unlock.name: on},
   });
 
-  Future<List<PhoneLogEntry>> actionLog({int limit = 100}) async {
+  /// Null means the native log could not be read. An empty list is a successful read.
+  Future<List<PhoneLogEntry>?> actionLog({int limit = 100}) async {
     try {
-      final list = await _methods.invokeListMethod<Object?>('actionLog', {'limit': limit});
-      return [
-        for (final e in list ?? const [])
-          if (e is Map) PhoneLogEntry.fromMap(e.cast<Object?, Object?>()),
-      ];
+      final list = await _methods.invokeMethod<Object?>('actionLog', {'limit': limit});
+      if (list is! List) return null;
+      final entries = <PhoneLogEntry>[];
+      for (final row in list) {
+        if (row is! Map) return null;
+        entries.add(PhoneLogEntry.fromMap(row.cast<Object?, Object?>()));
+      }
+      return entries;
     } on MissingPluginException {
-      return const [];
+      return null;
     } on PlatformException {
-      return const [];
+      return null;
     }
   }
 

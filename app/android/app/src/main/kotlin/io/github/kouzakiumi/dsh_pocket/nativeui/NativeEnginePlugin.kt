@@ -26,11 +26,14 @@ class NativeEnginePlugin : FlutterPlugin {
                         action = { method, value -> channel.invokeMethod(method, value) },
                         onHeightChanged = { heightDp -> channel.invokeMethod("height", heightDp) },
                     )
-                    if (args is Map<*, *>) panel.render(args)
                     channel.setMethodCallHandler { call, result ->
                         if (call.method == "render" && call.arguments is Map<*, *>) {
-                            panel.render(call.arguments as Map<*, *>)
-                            result.success(null)
+                            try {
+                                panel.render(call.arguments as Map<*, *>)
+                                result.success(null)
+                            } catch (_: RuntimeException) {
+                                result.error("render_failed", "Cannot render engine settings", null)
+                            }
                         } else {
                             result.notImplemented()
                         }

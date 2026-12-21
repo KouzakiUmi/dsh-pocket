@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.nativeui
 
 import android.content.Context
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
@@ -20,6 +21,19 @@ class PerformancePanel(context: Context, private val change: (String, Any?) -> U
         setPadding(dp(16), dp(8), dp(16), dp(92))
     }
     private var expanded = false
+    private var revealed = false
+    private val detailIds = listOf("progressiveBlur", "textShimmer", "textScramble", "dynamicToolbar")
+    private fun target() = when (val id = text("target")) {
+        "refresh-rate" -> "refresh"
+        "fluid-motion" -> "fluid"
+        "progressive-blur" -> "progressiveBlur"
+        "text-shimmer" -> "textShimmer"
+        "text-scramble" -> "textScramble"
+        "dynamic-toolbar" -> "dynamicToolbar"
+        "animations", "blur" -> id
+        else -> null
+    }
+
     private var model: Map<*, *> = emptyMap<String, Any>()
     private fun text(key: String) = model[key] as? String ?: ""
     private fun color(key: String) = (model[key] as Number).toInt()
@@ -92,6 +106,7 @@ class PerformancePanel(context: Context, private val change: (String, Any?) -> U
     fun render(data: Map<*, *>) {
         val y = scrollY
         model = data
+        if (!revealed && target() in detailIds) expanded = true
         body.removeAllViews()
         val modes = group()
         for (mode in listOf("auto", "full", "light")) {
@@ -100,7 +115,7 @@ class PerformancePanel(context: Context, private val change: (String, Any?) -> U
             row(modes, mode, radio) { change("mode", mode) }
         }
         note(text("hint"))
-        val rates = group()
+        val rates = group().apply { tag = "refresh" }
         rates.addView(label(text("refreshTitle"), 16f).apply { setPadding(dp(16), dp(14), dp(16), dp(6)) })
         val segments = LinearLayout(context).apply { setPadding(dp(8), 0, dp(8), dp(8)) }
         for (key in listOf("auto", "max", "system")) {
@@ -121,16 +136,31 @@ class PerformancePanel(context: Context, private val change: (String, Any?) -> U
         toggle(effects, "animations")
         if (flag("animations") && flag("motionAllowed")) {
             toggle(effects, "fluid")
-            val ids = listOf("progressiveBlur", "textShimmer", "textScramble", "dynamicToolbar")
-            val count = ids.count { flag(it) }
+            val count = detailIds.count { flag(it) }
             row(effects, "details", label("$count/4  " + if (expanded) "⌃" else "⌄", 14f, "muted")) {
                 expanded = !expanded
                 render(model)
             }
-            if (expanded) ids.forEach { toggle(effects, it, it != "progressiveBlur" || flag("blur")) }
+            if (expanded) detailIds.forEach { toggle(effects, it, it != "progressiveBlur" || flag("blur")) }
         }
         if (flag("overrides")) row(effects, "reset") { change("reset", null) }
         // ScrollView clamps the offset against the new content during layout.
         scrollTo(0, y)
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        if (revealed || height == 0) return
+        val id = target() ?: return
+        // If motion is disabled, show the switch that controls the hidden row.
+        val row = body.findViewWithTag<View>(id) ?: body.findViewWithTag<View>("animations") ?: return
+        revealed = true
+        val bounds = Rect()
+        row.getDrawingRect(bounds)
+        offsetDescendantRectToMyCoords(row, bounds)
+        scrollTo(0, bounds.top - (height - bounds.height()) / 3)
+        val before = row.background
+        row.background = pill(color("selection"))
+        row.postDelayed({ row.background = before }, 1600L)
     }
 }

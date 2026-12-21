@@ -1,10 +1,12 @@
 # Android 完全原生迁移清单
 
-正式版基线为 2.3.10（`9f14ac5e`）。原生读取按需启用，真机验收和默认启用仍待决定。详见[覆盖范围](native-session-coverage.md)及[同一应用验收步骤](native-session-in-app.md)。
+正式版基线为 2.3.11（`a568cfd9`）。原生读取按需启用，真机验收和默认启用仍待决定。详见[覆盖范围](native-session-coverage.md)及[同一应用验收步骤](native-session-in-app.md)。
 
 **正式版已接入**　原生读取支持本机和合格的远程连接、后台静默与恢复、实时速度样本和助手显示信息。Kotlin 负责原生连接的上翻请求、连续性校验和相邻历史前插。主列表复用原生消息分组，阅读器使用窗口内的临时编号定位同文回复。原生读取下，分叉和伙伴屏幕回执查询复用当前注册，命令回执按页合并。重试与停止按已加载日志中的请求 ID 查询回显。
 
-**2.3.10 之后的开发分支**　[合并原生草稿](native-session-coverage.md#原生草稿与持久行去重)时复用时间线已有的消息和工具索引。Kotlin 与 Dart 对空白回复的行键归属和最终答案标记使用相同规则。Dart 仍维护完整时间线和列表行键，Flutter 负责主列表渲染。
+**2.3.11**　[合并原生草稿](native-session-coverage.md#原生草稿与持久行去重)时复用时间线已有的消息和工具索引。Kotlin 与 Dart 对空白回复的行键归属和最终答案标记使用相同规则。
+
+**当前优先级**　先推进 Android 前端，复用已有会话与权限逻辑。迁移后的 Android 页面直接使用原生实现，取消旧页面回退。见[文件改动详情页](#文件改动详情页)和[原生页面入口](#原生页面入口)。
 
 ## 1. 生产入口与当前边界
 
@@ -25,10 +27,10 @@
 | 2 | 写操作与权限网关 | 仍在 Dart/Flutter。`chat_state.dart:1540,1960,2657,2878,2920` 仍负责 `watchHostRequests`、send、cancel、审批和提问 | 原生通道无写端点；命令所有权、幂等请求、审批策略、自动批准、通知按钮回写、旧 Host 回调隔离仍在 Dart | `chat_host_approval_test.dart`、`auto_approve_test.dart`、`chat_lifecycle_test.dart`、`session_sync_*`；必须证明发送/取消/审批/提问恰好一次、先关旧读源再切换、断线重连不重复、旧 Host 迟到回复不生效 |
 | 3 | 外部 Agent 与蜂群 | 部分原生。`NativeModelPicker.kt`、`NativeHiveCanvas.kt` 已提供局部原生 UI | `agent_backend_state.dart` 的 attach/resume/close/模型切换/权限模式、`hive_state.dart` 的 `HiveWatch/HiveModel/RoomLog`、房间与成员状态、ACP 队列和运行时桥仍在 Dart；`AgentChatScreen`、`ui/hive/*` 仍是 Flutter | `app/test/agents/*`、`app/test/hive/*`、`runtime/tests/pocket-{agy,dsh}-model.test.mjs`；核对模型切换读回、单成员 stop 与 room stop、跨主机身份、休眠唤醒、迟到回调、审批/提问和长列表 |
 | 4 | 系统服务状态机 | 部分原生。`DshFlutterEngine.kt` 已注册 Runtime、Notify、Update、Files、Media、Voice、Phone、Companion、Pet、Shortcuts、Usage 等 Kotlin 插件 | 服务生命周期、偏好、重试、缓存、权限结果、后台调度和 UI 状态仍由 `connection_state.dart`、`notify_state.dart`、`update_state.dart`、`terminal_state.dart`、`companion_state.dart` 等编排 | `app/test/update/*`、`app/test/notify/*`、`app/test/engine/*`、`app/test/files/*`、`app/test/phone/*`、`app/test/media/*`；真机核对进程死亡/强停、冷启、后台服务、通知恰一次、安装摘要/签名、文件授权与取消 |
-| 5 | 功能 UI 与交互 | 部分原生。已有原生阅读、搜索、模型列表、蜂群画布、引擎/日志/长输出面板 | 主导航、会话列表、输入区、设置、渠道、文件、终端、插件、工坊、酒馆、伙伴、宠物、远程/配对、更新等大部分页面仍是 Flutter；`app/lib/ui` 与 `app/lib/state` 是主要残留 | `app/test/chat/*`、`app/test/shell/*`、`app/test/settings/*`、`app/test/hive/*`、`app/test/engine/*`；320dp、动态字号、TalkBack、键盘、旋转、手势、返回栈和长列表验收 |
+| 5 | 功能 UI 与交互 | 部分原生。已有原生阅读、搜索、模型列表、蜂群底图、文件改动、长输出、日志、性能和引擎设置、手机记录 | 主导航、会话列表、输入区、设置、渠道、文件、终端、插件、工坊、酒馆、伙伴、宠物、远程/配对、更新等大部分页面仍是 Flutter；`app/lib/ui` 与 `app/lib/state` 是主要残留 | `app/test/chat/*`、`app/test/shell/*`、`app/test/settings/*`、`app/test/hive/*`、`app/test/engine/*`；320dp、动态字号、TalkBack、键盘、旋转、手势、返回栈和长列表验收 |
 | 6 | 根导航与生产入口切换 | 仍在 Dart/Flutter。`main.dart`、`app.dart`、`RootGate`、`HomeShell` 是真实生产入口 | 需要用 Kotlin 根导航/生命周期替换 Flutter `MaterialApp` 主导航，处理 onboarding、deep link、设置、启动页、返回栈、进程恢复；这是最后切换点 | `app/test/shell/*`、`app/test/launch/*`、`app/integration_test/*`；冷启/热启、前后台、进程死亡、深链、返回栈、无 Flutter 主流程依赖 |
 
-依赖规则：1→2→3 是会话主权顺序；4 可与 1 之后并行，但必须在 6 前完成；5 依赖 1–4；6 只能在主要 feature screen 和系统服务状态机可原生承载后切换。不得先删 Flutter 入口再补状态与权限契约。
+1→2→3 是会话主权迁移顺序。4 可与 1 之后的工作并行。5 中的数据展示页面可先用现有控制器和原生视图交付。涉及会话写入、权限或系统服务的能力，仍按 1–4 的契约逐项验收。6 在主要页面和服务可由原生承载后切换，保留现有入口直至验收完成。
 
 ## 3. 明确保留 Dart 的边界
 
@@ -59,6 +61,27 @@
 - 验收：模型切换“已切换 + 读回一致”；单成员停止不影响房间，房间停止不影响邻居；跨主机/休眠/迟到回调不串会话；通知、审批和提问恰一次；长成员列表与房间长列表可操作。
 
 ## 7. UI 与系统服务分组
+
+### 文件改动详情页
+
+聊天[改动卡](../../app/lib/ui/chat/widgets/change_card.dart)、[步骤详情](../../app/lib/ui/chat/step_detail_page.dart)和[会话详情](../../app/lib/ui/session/session_detail_page.dart)沿用 [ChangeDiffPage](../../app/lib/ui/chat/diff_page.dart)。Android 通过[视图插件](../../app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeDiffPlugin.kt)打开 [Kotlin 页面](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeDiffView.kt)。文件切换、换行、横向滚动和行号显示由原生控件处理。Flutter 保留路由、文案、差异数据整理与剪贴板操作。复制补丁只对当前文件且改动完整时可用。
+
+- 页面不依赖会话读取开关，不创建会话订阅。Android 的小屏、横屏、大字号和大改动均走同一原生视图。超过 64 个文件时，文件选择器复用列表行。原生页先接收文件目录，仅加载选中文件的正文，每批最多 512 行、64,000 个 UTF-16 单元。超过 16,000 个单元的行分段显示，续段不增加行号，复制使用完整原文。
+- 切换文件后，旧批次不能写入新视图。初始化或正文批次超时、渲染失败时可重试或返回，重试保留文件与换行选择。非 Android 继续使用 Flutter。
+- [路由回归](../../app/test/chat/native_diff_test.dart)和[跨端回放](../../tooling/draft-replay/NativeDiffReplay.kt)覆盖目录与正文消息、行号、复制、切换竞态和重试。[Android 布局检查](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeDiffViewTest.kt)覆盖窄屏、低高度、不换行宽度和首行位置。
+
+### 原生页面入口
+
+- DSH、外部 Agent 和蜂群的[模型列表](../../app/lib/ui/chat/native_model_list.dart)在 Android 统一使用原生视图。短列表和大字号也走同一入口。同一渠道的重复 ID 取首项，过滤和点击使用同一份目录。重试保留搜索条件。
+- [蜂群底图](../../app/lib/ui/hive/native_hive_canvas.dart)使用 Android 原生纹理，失败时可重试。后台释放纹理，恢复时按最新布局创建。成员点击、标记和动画仍由 Flutter 处理。
+- [长输出页](../../app/lib/ui/chat/output_page.dart)从聊天长文本和步骤详情进入，统一由 [NativeOutputPlugin](../../app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeOutputPlugin.kt) 打开原生对话框。每次打开或重试使用独立编号。打开失败或 4 秒内未收到确认时可重试或关闭。旧编号的关闭请求、关闭通知和行数字数汇总不能影响新对话框。非 Android 页面保留独立实现。
+- [日志视图](../../app/lib/ui/engine/log_view.dart)在引擎、安装、安全模式和后台任务入口均使用 [Android 原生日志列表](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeLogView.kt)。创建视图、读取初始滚动状态或更新日志超时（4 秒）时提供重试。重试使用当前日志、样式和筛选条件，后续更新只传差量。已销毁视图的消息不能改变新视图。
+- [引擎设置面板](../../app/lib/ui/settings/direct_engine_settings.dart)在注册高度回调后才发出首次渲染请求。加载失败时可重试，旧面板和被其他页面覆盖的面板不能再提交设置变更。引擎启动失败时的安全恢复机制保持不变。
+- [性能页](../../app/lib/ui/settings/performance_page.dart)从搜索和行链接打开时由原生面板定位目标，按需展开动效详情。系统禁用动效时定位到控制开关。面板创建超时或渲染失败时可重试，重试保留搜索目标并读取最新偏好。偏好写入和热状态策略沿用原控制器。
+- [手机操作记录](../../app/lib/ui/phone/action_log_page.dart)和[任务轨迹](../../app/lib/ui/phone/trace/phone_trace_page.dart)复用 [NativePhoneRecords](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativePhoneRecords.kt)。列表接收最多 200 条展示数据。操作记录只接受最新请求的结果，读取失败保留上次数据。轨迹导出核对列表版本和索引，再按原轨迹 ID 读取并生成脱敏摘要。离页后放弃迟到的复制，已发起的下载继续执行。
+- 手机记录、性能和引擎设置共用 [NativePanelHost](../../app/lib/ui/common/native_panel_host.dart)。创建或渲染超过 4 秒时显示重试，旧视图不能再提交操作。
+
+### 待迁移范围
 
 - **UI**：`RootGate/HomeShell`、会话抽屉、聊天输入区、设置/渠道、文件/终端/插件、工坊/酒馆、伙伴/宠物、远程/配对、更新与诊断。逐组迁移，不按文件数量估算进度。
 - **系统服务**：Kotlin 插件已覆盖 Runtime、Notify、Update、Files、Media/Voice、Phone、Companion、Pet、Shortcuts、Usage、Performance；未完成的是 Dart 侧状态机、偏好、重试/缓存/权限编排和对应原生 UI。

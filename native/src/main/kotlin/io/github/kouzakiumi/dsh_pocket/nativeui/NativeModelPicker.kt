@@ -8,6 +8,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -20,6 +21,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -74,6 +76,7 @@ internal data class ModelPickerState(
     val models: List<ModelPickerItem> = catalog,
     val current: String? = null,
     val enabled: Boolean = true,
+    val textScale: Float = 1f,
     val colors: ModelPickerColors = ModelPickerColors.DEFAULT,
 )
 
@@ -81,19 +84,31 @@ internal data class ModelPickerState(
 internal object ModelPickerLogic {
     const val ROW_HEIGHT_DP = 68
     const val MAX_HEIGHT_DP = 340
+    const val LARGE_MAX_HEIGHT_DP = 400
+    const val MIN_TEXT_SCALE = 0.8f
+    const val MAX_TEXT_SCALE = 3.0f
+    const val LARGE_TEXT_SCALE = 1.375f
+
+    fun parseTextScale(raw: Any?): Float {
+        val value = (raw as? Number)?.toFloat() ?: return 1f
+        return if (value.isFinite()) value.coerceIn(MIN_TEXT_SCALE, MAX_TEXT_SCALE) else 1f
+    }
+
+    fun isLargeText(textScale: Float): Boolean = textScale > LARGE_TEXT_SCALE
 
     fun parse(args: Map<*, *>, previous: ModelPickerState? = null): ModelPickerState {
         val revision = (args["revision"] as? Number)?.toInt() ?: 0
         val currentRaw = args["current"] as? String
         val current = currentRaw?.takeIf { it.isNotEmpty() }
         val enabled = args["enabled"] as? Boolean ?: true
+        val textScale = parseTextScale(args["textScale"])
         val colors = ModelPickerColors.parse(args["colors"])
         val hasModels = "models" in args
         val catalog = if (hasModels) {
             parseCatalog(args["models"] as? List<*> ?: emptyList<Any?>())
         } else {
             // A failed delta must reach the channel as an error so Flutter
-            // can fall back instead of displaying unrelated model names.
+            // can show a failure prompt and retry instead of displaying stale rows.
             require(previous != null && args["baseRevision"] == previous.revision && revision > previous.revision)
             previous.catalog
         }
@@ -119,6 +134,7 @@ internal object ModelPickerLogic {
             models = items,
             current = current,
             enabled = enabled,
+            textScale = textScale,
             colors = colors,
         )
     }
@@ -192,14 +208,24 @@ internal object ModelPickerLogic {
         return (color and 0x00FFFFFF) or (clamped shl 24)
     }
 
-    fun preferredHeightDp(itemCount: Int): Int =
-        (itemCount.coerceAtLeast(0) * ROW_HEIGHT_DP).coerceAtMost(MAX_HEIGHT_DP)
+    fun rowHeightDp(textScale: Float = 1f): Int {
+        val scale = if (textScale.isFinite()) textScale.coerceIn(MIN_TEXT_SCALE, MAX_TEXT_SCALE) else 1f
+        val lines = if (isLargeText(scale)) 2 else 1
+        val content = 16f + 3f + (15f * lines + 12f * lines) * 1.3f * scale
+        return max(ROW_HEIGHT_DP, ceil(content.toDouble()).toInt())
+    }
+
+    fun preferredHeightDp(itemCount: Int, textScale: Float = 1f): Int {
+        val scale = if (textScale.isFinite()) textScale.coerceIn(MIN_TEXT_SCALE, MAX_TEXT_SCALE) else 1f
+        val cap = if (isLargeText(scale)) LARGE_MAX_HEIGHT_DP else MAX_HEIGHT_DP
+        return (itemCount.coerceAtLeast(0) * rowHeightDp(scale)).coerceAtMost(cap)
+    }
 }
 
 /**
  * Android-native scrollable model picker backed by a recycling [ListView].
  *
- * Flutter sizes the host container at 68dp per row (capped at 340dp, scrolling beyond that).
+ * The host sizes the viewport from the text scale and visible row count.
  * Each render includes either the full catalog or its acknowledged baseRevision.
  * Optional visible indices are relative to that catalog, never to a filtered list.
  */
@@ -302,11 +328,19 @@ class NativeModelPicker(
             holder.id = item.id
             holder.selected = selected
             holder.rowEnabled = enabled
+            val largeText = ModelPickerLogic.isLargeText(state.textScale)
+            val density = resources.displayMetrics.density
+            holder.title.setTextSize(TypedValue.COMPLEX_UNIT_PX, density * 15f * state.textScale)
+            holder.title.maxLines = if (largeText) 2 else 1
+            holder.title.ellipsize = if (largeText) TextUtils.TruncateAt.END else TextUtils.TruncateAt.MIDDLE
             holder.title.text = item.label
             holder.title.setTextColor(if (selected) colors.primary else colors.text)
             holder.title.paint.isFakeBoldText = selected
 
             val subtitle = ModelPickerLogic.rowSubtitle(item, item.label in duplicatedLabels)
+            holder.description.setTextSize(TypedValue.COMPLEX_UNIT_PX, density * 12f * state.textScale)
+            holder.description.maxLines = if (largeText) 2 else 1
+            holder.description.ellipsize = if (largeText) TextUtils.TruncateAt.END else TextUtils.TruncateAt.MIDDLE
             if (subtitle.isNullOrEmpty()) {
                 holder.description.visibility = View.GONE
                 holder.description.text = ""
@@ -332,7 +366,7 @@ class NativeModelPicker(
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(16), dp(8), dp(16), dp(8))
                 minimumHeight = dp(ModelPickerLogic.ROW_HEIGHT_DP)
-                layoutParams = AbsListView.LayoutParams(MATCH_PARENT, dp(ModelPickerLogic.ROW_HEIGHT_DP))
+                layoutParams = AbsListView.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
             }
 

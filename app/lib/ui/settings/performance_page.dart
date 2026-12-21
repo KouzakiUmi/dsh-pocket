@@ -1,8 +1,6 @@
 import 'dart:async';
-import 'dart:io' show Platform;
 
-import 'package:flutter/foundation.dart' show Factory, mapEquals, visibleForTesting;
-import 'package:flutter/gestures.dart' show EagerGestureRecognizer;
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 
 import 'package:flutter/material.dart';
@@ -12,6 +10,7 @@ import '../../l10n/l10n.dart';
 import '../../performance/performance_state.dart';
 import '../../state/android_features.dart';
 import '../common/expand_reveal.dart';
+import '../common/native_panel_host.dart';
 import '../common/row_marks.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
@@ -68,18 +67,24 @@ class _PerformancePageState extends ConsumerState<PerformancePage> {
     final defaults = ref.watch(performanceDefaultsProvider);
     final thermal = ref.watch(performanceProvider.select((s) => s.thermalLightweight));
     final notifier = ref.read(performancePrefsProvider.notifier);
-    final ohos = ref.watch(operatingSystemProvider) == 'ohos';
-    // Keep anchor scrolling and highlight semantics when launched by search.
-    if (Platform.isAndroid && SpotFocus.maybeOf(context) == null) {
+    final os = ref.watch(operatingSystemProvider);
+    final ohos = os == 'ohos';
+    if (os == 'android') {
+      // The platform view owns the scroll position. Stop AppPage looking
+      // for a Flutter row while the native panel reveals the search hit.
+      SpotFocus.maybeOf(context)?.giveUp();
       return AppPage(
         title: l10n.performanceTitle,
         showLargeTitle: false,
         padBottom: false,
         slivers: [
           SliverFillRemaining(
-            child: _NativePerformance(
+            child: NativePanelHost(
+              viewType: 'dsh/native/performance',
+              retryKey: const ValueKey('native-performance-retry'),
+              eagerGestures: true,
               model: nativePerformanceModel(context, prefs, defaults, thermal),
-              onChange: (call) => applyNativePerformanceChange(notifier, call),
+              onAction: (call) => applyNativePerformanceChange(notifier, call),
             ),
           ),
         ],
@@ -119,7 +124,7 @@ class _PerformancePageState extends ConsumerState<PerformancePage> {
           ],
         ),
         // iOS paces frames itself (RefreshRateService leaves it alone).
-        if (ref.watch(operatingSystemProvider) != 'ios')
+        if (os != 'ios')
           SettingsSection(
             footer: Text(ohos ? l10n.performanceRefreshHintOhos : l10n.performanceRefreshHint),
             children: [
@@ -263,7 +268,9 @@ Map<String, Object> nativePerformanceModel(
 ) {
   final l = context.l10n;
   final c = Theme.of(context).colorScheme;
+  final target = SpotFocus.maybeOf(context)?.target;
   return {
+    'target': ?target,
     'fg': c.onSurface.toARGB32(),
     'muted': c.onSurfaceVariant.toARGB32(),
     'card': c.surfaceContainerLowest.toARGB32(),
@@ -328,57 +335,4 @@ Future<void> applyNativePerformanceChange(PerformancePrefsController prefs, Meth
     ('reset', null) => prefs.resetEffects(),
     _ => throw ArgumentError('Unexpected performance command ${call.method}'),
   };
-}
-
-class _NativePerformance extends StatefulWidget {
-  const _NativePerformance({required this.model, required this.onChange});
-  final Map<String, Object> model;
-  final Future<void> Function(MethodCall call) onChange;
-
-  @override
-  State<_NativePerformance> createState() => _NativePerformanceState();
-}
-
-class _NativePerformanceState extends State<_NativePerformance> {
-  static const _name = 'dsh/native/performance';
-  MethodChannel? _channel;
-  // creationParams already rendered this model. Only catch up changes
-  // that arrived while the platform view was being created.
-  late final Map<String, Object> _initialModel = widget.model;
-
-  void _created(int id) {
-    if (!mounted) return;
-    _channel?.setMethodCallHandler(null);
-    _channel = MethodChannel('$_name/$id')..setMethodCallHandler((call) => widget.onChange(call));
-    if (!mapEquals(_initialModel, widget.model)) unawaited(_render());
-  }
-
-  Future<void> _render() async {
-    try {
-      await _channel?.invokeMethod<void>('render', widget.model);
-    } on MissingPluginException {
-      // The platform view may already have detached during a back gesture.
-    }
-  }
-
-  @override
-  void didUpdateWidget(_NativePerformance oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!mapEquals(oldWidget.model, widget.model)) unawaited(_render());
-  }
-
-  @override
-  void dispose() {
-    _channel?.setMethodCallHandler(null);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AndroidView(
-    viewType: _name,
-    creationParams: _initialModel,
-    creationParamsCodec: const StandardMessageCodec(),
-    onPlatformViewCreated: _created,
-    gestureRecognizers: const {Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new)},
-  );
 }

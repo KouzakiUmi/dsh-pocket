@@ -78,7 +78,7 @@ class NativeOutputDialog(
         val ansiPalette: IntArray,
     )
 
-    private enum class IconKind { BACK, TO_END, TO_START, COPY }
+    internal enum class IconKind { BACK, TO_END, TO_START, COPY, WRAP }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val hideNoticeRunnable = Runnable { noticeView?.visibility = View.GONE }
@@ -497,7 +497,7 @@ class NativeOutputDialog(
         }
     }
 
-    private class VectorIconDrawable(
+    internal class VectorIconDrawable(
         private val kind: IconKind,
         private val color: Int,
         private val sizePx: Float,
@@ -547,6 +547,17 @@ class NativeOutputDialog(
                     path.moveTo(ox + s * 0.30f, oy + s * 0.52f)
                     path.lineTo(ox + s * 0.50f, oy + s * 0.32f)
                     path.lineTo(ox + s * 0.70f, oy + s * 0.52f)
+                }
+                IconKind.WRAP -> {
+                    path.moveTo(ox + s * 0.15f, oy + s * 0.24f)
+                    path.lineTo(ox + s * 0.85f, oy + s * 0.24f)
+                    path.moveTo(ox + s * 0.15f, oy + s * 0.48f)
+                    path.lineTo(ox + s * 0.69f, oy + s * 0.48f)
+                    path.cubicTo(ox + s * 0.91f, oy + s * 0.48f, ox + s * 0.91f, oy + s * 0.76f, ox + s * 0.69f, oy + s * 0.76f)
+                    path.lineTo(ox + s * 0.45f, oy + s * 0.76f)
+                    path.rLineTo(s * 0.10f, -s * 0.10f)
+                    path.moveTo(ox + s * 0.45f, oy + s * 0.76f)
+                    path.rLineTo(s * 0.10f, s * 0.10f)
                 }
                 IconKind.COPY -> {
                     val left1 = ox + s * 0.34f

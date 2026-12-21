@@ -51,8 +51,7 @@ int _matchingTail(List<String> previous, List<String> next) {
 
 List<String> _capture(List<String> lines) => lines is PublishedLogLines ? lines : List<String>.of(lines);
 
-/// Translated style/colors passed to the native log view (and its Flutter
-/// fallback) so labels and error/[dsh-app] highlighting stay identical.
+/// Localized labels and colors for the Android log view.
 @visibleForTesting
 Map<String, Object?> nativeLogStyleFor({required BuildContext context, required bool terminal, String? emptyText}) {
   final l10n = context.l10n;
@@ -89,7 +88,7 @@ class LogView extends StatefulWidget {
   final bool terminal;
 
   /// Optional case-insensitive substring filter over the displayed (ANSI-free)
-  /// lines; the same filter is applied by both the native view and fallback.
+  /// lines on all platforms.
   final String? filter;
 
   /// Platform view type registered by `NativeLogPlugin`.
@@ -109,7 +108,6 @@ class LogView extends StatefulWidget {
 class _LogViewState extends State<LogView> {
   late List<String> _lines;
   bool _hasSelection = false;
-  bool _unavailable = false;
   final _viewportKey = GlobalKey();
   final _selectionKey = GlobalKey<SelectionAreaState>();
   Offset? _menuPosition;
@@ -118,7 +116,7 @@ class _LogViewState extends State<LogView> {
   @override
   void initState() {
     super.initState();
-    _lines = LogView._useNative ? widget.lines : List.of(widget.lines);
+    if (!LogView._useNative) _lines = List.of(widget.lines);
   }
 
   Future<void> _selectAllAfterLayout(SelectableRegionState region, VoidCallback selectAll) async {
@@ -178,7 +176,7 @@ class _LogViewState extends State<LogView> {
     // Reversed indices change meaning on every append (and on log-ring trimming).
     // Keep selectable paragraphs intact until the user clears/copies the selection;
     // collection and the card's copy-all/share actions still use the latest logs.
-    if ((!LogView._useNative || _unavailable) && !_hasSelection) _lines = List.of(widget.lines);
+    if (!LogView._useNative && !_hasSelection) _lines = List.of(widget.lines);
   }
 
   void _selectionChanged(SelectedContent? content) {
@@ -191,16 +189,10 @@ class _LogViewState extends State<LogView> {
 
   @override
   Widget build(BuildContext context) {
-    if (LogView._useNative && !_unavailable) {
+    if (LogView._useNative) {
       return _NativeLogView(
-        onFailure: () {
-          if (!mounted) return;
-          setState(() {
-            _unavailable = true;
-            _lines = _capture(widget.lines);
-          });
-        },
         lines: widget.lines,
+        terminal: widget.terminal,
         style: nativeLogStyleFor(context: context, terminal: widget.terminal, emptyText: widget.emptyText),
         filter: widget.filter,
       );
@@ -299,13 +291,13 @@ class _LogViewState extends State<LogView> {
 
 /// Android platform-view host for [LogView]. Creation params carry one full
 /// snapshot; later updates carry only a delta plus changed style/filter.
+/// Failures stay on this native host with an explicit retry.
 class _NativeLogView extends StatefulWidget {
-  const _NativeLogView({required this.lines, required this.style, required this.onFailure, this.filter});
-
-  final VoidCallback onFailure;
+  const _NativeLogView({required this.lines, required this.style, required this.terminal, this.filter});
 
   final List<String> lines;
   final Map<String, Object?> style;
+  final bool terminal;
   final String? filter;
 
   @override
@@ -314,56 +306,92 @@ class _NativeLogView extends StatefulWidget {
 
 class _NativeLogViewState extends State<_NativeLogView> {
   static const _name = LogView.nativeViewType;
+  static const _timeout = Duration(seconds: 4);
+  int _attempt = 0;
   MethodChannel? _channel;
   late List<String> _sentLines;
   late Map<String, Object?> _sentStyle;
   String? _sentFilter;
-  late final Map<String, Object?> _creationParams;
+  late Map<String, Object?> _creationParams;
   Timer? _creationTimeout;
   bool _canScroll = false;
+  bool _failed = false;
 
   @override
   void initState() {
     super.initState();
-    _creationTimeout = Timer(const Duration(seconds: 4), () {
-      if (mounted && _channel == null) widget.onFailure();
-    });
+    _prepareSnapshot();
+    _armCreationTimeout(_attempt);
+  }
+
+  void _prepareSnapshot() {
     _sentLines = _capture(widget.lines);
     _sentStyle = Map<String, Object?>.of(widget.style);
     _sentFilter = widget.filter;
     _creationParams = {'lines': _sentLines, 'style': _sentStyle, if (widget.filter != null) 'filter': widget.filter};
   }
 
-  void _created(int id) {
-    if (!mounted) return;
+  void _armCreationTimeout(int attempt) {
+    _creationTimeout?.cancel();
+    _creationTimeout = Timer(_timeout, () {
+      if (mounted && !_failed && attempt == _attempt && _channel == null) _fail();
+    });
+  }
+
+  void _fail() {
+    if (!mounted || _failed) return;
+    _creationTimeout?.cancel();
+    _channel?.setMethodCallHandler(null);
+    _channel = null;
+    _canScroll = false;
+    setState(() => _failed = true);
+  }
+
+  void _retry() {
+    if (!mounted || !_failed) return;
+    _prepareSnapshot();
+    setState(() {
+      _failed = false;
+      _attempt++;
+    });
+    _armCreationTimeout(_attempt);
+  }
+
+  bool _current(int attempt, MethodChannel channel) =>
+      mounted && !_failed && attempt == _attempt && identical(channel, _channel);
+
+  Future<void> _created(int attempt, int id) async {
+    if (!mounted || _failed || attempt != _attempt) return;
     _creationTimeout?.cancel();
     _channel?.setMethodCallHandler(null);
     final channel = _channel = MethodChannel('$_name/$id');
+    // Layout notifications can arrive before the initial query returns.
+    // Once one arrives, the query can no longer describe the latest layout.
+    var notified = false;
     channel.setMethodCallHandler((call) async {
-      if (call.method == 'scrollable') _scrollable(channel, call.arguments == true);
+      if (call.method == 'scrollable' && _current(attempt, channel)) {
+        notified = true;
+        _scrollable(call.arguments == true);
+      }
       return null;
     });
-    unawaited(_probe(channel));
+    final probe = channel.invokeMethod<bool>('canScroll').timeout(_timeout);
     _push();
-  }
-
-  void _scrollable(MethodChannel channel, bool value) {
-    if (mounted && channel == _channel && value != _canScroll) setState(() => _canScroll = value);
-  }
-
-  Future<void> _probe(MethodChannel channel) async {
     try {
-      _scrollable(channel, await channel.invokeMethod<bool>('canScroll') == true);
-    } on MissingPluginException {
-      if (mounted && channel == _channel) widget.onFailure();
-    } on PlatformException {
-      if (mounted && channel == _channel) widget.onFailure();
+      final canScroll = await probe;
+      if (!notified && _current(attempt, channel)) _scrollable(canScroll == true);
+    } on Object {
+      if (!notified && _current(attempt, channel)) _fail();
     }
+  }
+
+  void _scrollable(bool value) {
+    if (value != _canScroll) setState(() => _canScroll = value);
   }
 
   void _push() {
     final channel = _channel;
-    if (channel == null) return;
+    if (_failed || channel == null) return;
     final update = nativeLogDelta(_sentLines, widget.lines);
     final styleChanged = !mapEquals(_sentStyle, widget.style);
     final filterChanged = _sentFilter != widget.filter;
@@ -376,16 +404,14 @@ class _NativeLogViewState extends State<_NativeLogView> {
     _sentLines = _capture(widget.lines);
     _sentStyle = Map<String, Object?>.of(widget.style);
     _sentFilter = widget.filter;
-    unawaited(_invoke(channel, payload));
+    unawaited(_invoke(_attempt, channel, payload));
   }
 
-  Future<void> _invoke(MethodChannel channel, Map<String, Object?> payload) async {
+  Future<void> _invoke(int attempt, MethodChannel channel, Map<String, Object?> payload) async {
     try {
-      await channel.invokeMethod<void>('update', payload);
-    } on MissingPluginException {
-      if (mounted && channel == _channel) widget.onFailure();
-    } on PlatformException {
-      if (mounted && channel == _channel) widget.onFailure();
+      await channel.invokeMethod<void>('update', payload).timeout(_timeout);
+    } on Object {
+      if (_current(attempt, channel)) _fail();
     }
   }
 
@@ -404,13 +430,54 @@ class _NativeLogViewState extends State<_NativeLogView> {
   }
 
   @override
-  Widget build(BuildContext context) => AndroidView(
-    viewType: _name,
-    creationParams: _creationParams,
-    creationParamsCodec: const StandardMessageCodec(),
-    onPlatformViewCreated: _created,
-    gestureRecognizers: _canScroll ? const {Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new)} : const {},
-  );
+  Widget build(BuildContext context) {
+    if (_failed) {
+      final l10n = context.l10n;
+      final theme = Theme.of(context);
+      final colors = widget.terminal ? TerminalCard.colorsOf(context) : DshColors.of(context);
+      final errorBody = Center(
+        key: const ValueKey('native-log-error'),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(AppIcons.offline, size: 24, color: colors.textTertiary),
+              const SizedBox(height: 8),
+              Text(
+                l10n.commonFailedTryAgain,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium?.copyWith(color: colors.textTertiary),
+              ),
+              const SizedBox(height: 12),
+              FilledButton.tonal(
+                key: const ValueKey('native-log-retry'),
+                onPressed: _retry,
+                child: Text(l10n.commonRetry),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (widget.terminal) return errorBody;
+      return DecoratedBox(
+        decoration: ShapeDecoration(
+          color: colors.codeWellBg,
+          shape: AppShape.outlined(colors.codeWellBorder, width: 0.5),
+        ),
+        child: ClipRSuperellipse(borderRadius: AppShape.radiusMd, child: errorBody),
+      );
+    }
+    final attempt = _attempt;
+    return AndroidView(
+      key: ValueKey(attempt),
+      viewType: _name,
+      creationParams: _creationParams,
+      creationParamsCodec: const StandardMessageCodec(),
+      onPlatformViewCreated: (id) => _created(attempt, id),
+      gestureRecognizers: _canScroll ? const {Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new)} : const {},
+    );
+  }
 }
 
 /// A dark terminal card (dark in light mode too): a title row with a quiet

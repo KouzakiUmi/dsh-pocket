@@ -93,6 +93,7 @@ jobs:
             test/chat/native_chat_wiring_test.dart test/state/native_session_bridge_test.dart
             test/chat/native_session_replay_test.dart test/chat/assistant_turn_test.dart test/chat/chat_prepend_anchor_test.dart
             test/chat/native_chat_projection_test.dart test/chat/native_chat_reader_test.dart
+            test/chat/native_diff_test.dart
             test/share/share_content_test.dart
             test/state/run_pulse_test.dart test/state/run_pulse_background_test.dart test/state/run_pulse_sampling_test.dart
             test/remote/ssh_link_test.dart test/remote/ssh_forward_deadline_test.dart test/remote/ssh_cancellation_test.dart
@@ -137,7 +138,8 @@ jobs:
             test/hive/hive_page_test.dart test/chat/dock/dock_stack_test.dart test/chat/dock/dock_geometry_test.dart \
             test/hive/hive_model_entry_test.dart test/hive/hive_session_model_test.dart \
             test/hive/native_hive_canvas_test.dart test/engine/native_log_view_test.dart \
-            test/chat/native_output_page_test.dart test/chat/agent_stream_rebuild_test.dart \
+            test/phone/native_phone_records_test.dart test/phone/phone_state_test.dart test/phone/phone_channel_test.dart \
+            test/chat/native_output_page_test.dart test/chat/long_output_test.dart test/chat/agent_stream_rebuild_test.dart \
             test/chat/agent_lock_resume_test.dart test/agents/agent_permissions_state_test.dart test/agents/codex_context_test.dart \
             test/engine/runtime_upgrade_error_test.dart test/state/root_restart_handoff_test.dart \
             test/runtime/runtime_logs_test.dart test/hive/hive_map_perf_test.dart \
@@ -160,7 +162,7 @@ jobs:
         with:
           java-version: '17'
           distribution: temurin
-      - name: Check native settings indicators on Android
+      - name: Check native settings, change viewer and phone records on Android
         working-directory: native
         run: |
           sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|' gradle/wrapper/gradle-wrapper.properties
@@ -190,9 +192,9 @@ jobs:
             sleep 2
           done
           ./gradlew --max-workers=2 connectedDebugAndroidTest \
-            -Pandroid.testInstrumentationRunnerArguments.class=io.github.kouzakiumi.dsh_pocket.nativeui.SettingsIndicatorTest
+            -Pandroid.testInstrumentationRunnerArguments.class=io.github.kouzakiumi.dsh_pocket.nativeui.SettingsIndicatorTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeDiffViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePhoneRecordsTest
           # A platform runner that discovers zero tests can still exit successfully.
-          for method in testPerformanceModeAndEffectIndicators testDeveloperSwitchMirrorsInRtlAndRespectsAvailability; do
+          for method in testPerformanceModeAndEffectIndicators testPerformanceSearchRevealsRowOnlyOnce testDeveloperSwitchMirrorsInRtlAndRespectsAvailability testDiffActionsAndCodeWidthOnNarrowScreen testActionsModeReadOnlyAndToneColors testTracesModeCopySaveAndBusyPreservesScroll testStaleRevisionAndRecycledCallbacksBlocked; do
             grep -rq --include='*.xml' "$method" build/outputs/androidTest-results/connected
           done
 

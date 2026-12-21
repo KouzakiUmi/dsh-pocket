@@ -60,15 +60,20 @@ void main() {
     });
   });
 
-  Future<void> open(WidgetTester tester, {bool confirm = false, bool readOnly = false, int count = 10}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    bool confirm = false,
+    bool readOnly = false,
+    int count = 10,
+    List<ProviderGroup>? groups,
+    ModelSelection? current,
+  }) async {
     usePhoneView(tester);
+    final resolvedGroups = groups ?? [_group('First', count: count), _group('Second', count: count)];
     final catalog = ModelCatalog(
-      defaultSelection: const ModelSelection(provider: 'First', model: 'shared-0', reasoningEffort: 'high'),
-      routableProviders: const ['First', 'Second'],
-      groups: [
-        _group('First', count: count),
-        _group('Second', count: count),
-      ],
+      defaultSelection: current ?? const ModelSelection(provider: 'First', model: 'shared-0', reasoningEffort: 'high'),
+      routableProviders: [for (final g in resolvedGroups) g.id],
+      groups: resolvedGroups,
       failures: const [],
     );
     final harness = ChatHarness(catalog: catalog);
@@ -196,30 +201,143 @@ void main() {
     expect(picks, isEmpty);
   });
 
-  testWidgets('native failure retains the search and the original DSH card action', (tester) async {
+  testWidgets('native failure shows retry prompt, retains search, and never falls back to Flutter cards', (
+    tester,
+  ) async {
     await open(tester);
+    final l10n = tester.element(find.byType(TextField)).l10n;
     fail = true;
     await tester.enterText(find.byType(TextField), 'model 7');
     await pumpFrames(tester);
     expect(find.byType(AndroidView), findsNothing);
-    expect(find.text('Model 8'), findsNothing);
-    await tester.tap(find.text('Model 7'));
+    expect(find.byType(ModelCardGrid<ModelInfo>), findsNothing);
+    expect(find.text(l10n.viewModelLoadFailed), findsOneWidget);
+    expect(find.byKey(const ValueKey('native-model-retry')), findsOneWidget);
+
+    // Retry recreates the native view, resends the full catalog with the kept filter, and picks safely.
+    fail = false;
+    final rendersBefore = renders.length;
+    await tester.tap(find.byKey(const ValueKey('native-model-retry')));
     await pumpFrames(tester);
+    expect(channels, hasLength(2));
+    expect(find.byType(AndroidView), findsOneWidget);
+    expect(find.byKey(const ValueKey('native-model-retry')), findsNothing);
+    expect(renders.length, greaterThan(rendersBefore));
+    expect(renders.last['models'], hasLength(10));
+    expect(renders.last['visible'], [7]);
+    await pick(tester, 'shared-7');
     expect(picks.single.model, 'shared-7');
   });
 
-  testWidgets('large system fonts use wrapping Flutter cards for a long catalog', (tester) async {
+  testWidgets('initial native timeout shows failure prompt and retries cleanly', (tester) async {
+    final bus = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var hang = true;
+    bus.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+      if (call.method == 'resize') return call.arguments;
+      if (call.method != 'create') return null;
+      final args = call.arguments as Map;
+      final channel = MethodChannel("dsh/native/session_models/${args['id']}");
+      channels.add(channel);
+      bus.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'render');
+        renders.add(call.arguments as Map);
+        if (hang) await Future<void>.delayed(const Duration(seconds: 5));
+        return null;
+      });
+      return channels.length;
+    });
+    await open(tester);
+    expect(find.byType(AndroidView), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    await pumpFrames(tester);
+    expect(find.byType(AndroidView), findsNothing);
+    expect(find.byKey(const ValueKey('native-model-retry')), findsOneWidget);
+    expect(find.byType(ModelCardGrid<ModelInfo>), findsNothing);
+
+    hang = false;
+    await tester.tap(find.byKey(const ValueKey('native-model-retry')));
+    await pumpFrames(tester);
+    expect(channels, hasLength(2));
+    expect(find.byType(AndroidView), findsOneWidget);
+    expect(find.byKey(const ValueKey('native-model-retry')), findsNothing);
+    await pick(tester, 'shared-1');
+    expect(picks.single.model, 'shared-1');
+    // Drain the delayed first render future so the test binding stays clean.
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('large system fonts stay on native list and pass textScale without overflow', (tester) async {
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await open(tester);
-    expect(channels, isEmpty);
-    expect(find.text('Model 1'), findsOneWidget);
+    expect(channels, hasLength(1));
+    expect(find.byType(AndroidView), findsOneWidget);
+    expect(find.byType(ModelCardGrid<ModelInfo>), findsNothing);
+    expect(renders.last['textScale'], 2.0);
+    expect(tester.getSize(find.byType(NativeModelList)).height, 400.0);
     expect(tester.takeException(), isNull);
+    await pick(tester, 'shared-2');
+    expect(picks.single.model, 'shared-2');
   });
 
-  testWidgets('short catalogs keep the grid', (tester) async {
-    await open(tester, count: 8);
+  testWidgets('short catalogs use native list on Android', (tester) async {
+    await open(tester, count: 2);
+    expect(channels, hasLength(1));
+    expect(find.byType(AndroidView), findsOneWidget);
+    expect(find.byType(ModelCardGrid<ModelInfo>), findsNothing);
+    expect(renders.last['models'], hasLength(2));
+    await pick(tester, 'shared-1');
+    expect(picks.single.model, 'shared-1');
+  });
+
+  testWidgets('duplicate IDs in a DSH group stay native with aligned search indices and first-entry selection', (
+    tester,
+  ) async {
+    const dupGroup = ProviderGroup('First', 'First', [
+      ModelInfo(provider: 'First', id: 'dup', name: 'Alpha First', description: 'Keep this'),
+      ModelInfo(provider: 'First', id: 'dup', name: 'Alpha Second', description: 'Ignored duplicate'),
+      ModelInfo(provider: 'First', id: 'other', name: 'Beta Unique', description: 'Second index'),
+      ModelInfo(provider: 'Wrong', id: 'wrong', name: 'Wrong Provider', description: 'Skipped'),
+      ModelInfo(provider: 'First', id: '   ', name: 'Blank ID', description: 'Skipped'),
+    ]);
+    await open(
+      tester,
+      groups: const [dupGroup],
+      current: const ModelSelection(provider: 'First', model: 'dup'),
+    );
+    expect(find.byType(AndroidView), findsOneWidget);
+    expect(find.byType(ModelCardGrid<ModelInfo>), findsNothing);
+    final sent = renders.last['models'] as List;
+    expect(sent.map((e) => (e as Map)['id']), ['dup', 'other']);
+    expect((sent.first as Map)['label'], 'Alpha First');
+
+    await tester.enterText(find.byType(TextField), 'beta');
+    await pumpFrames(tester);
+    expect(renders.last['visible'], [1]);
+    await pick(tester, 'dup');
+    expect(picks, isEmpty);
+    await pick(tester, 'other');
+    expect(picks.single.model, 'other');
+  });
+
+  testWidgets('non-Android keeps Flutter model card grid', (tester) async {
+    NativeModelList.debugUseNative = false;
+    await open(tester, count: 2);
     expect(channels, isEmpty);
+    expect(find.byType(AndroidView), findsNothing);
+    expect(find.byType(ModelCardGrid<ModelInfo>), findsOneWidget);
     expect(find.text('Model 1'), findsOneWidget);
+  });
+
+  testWidgets('a group with only malformed models shows empty state without Flutter grid fallback', (tester) async {
+    const badGroup = ProviderGroup('First', 'First', [
+      ModelInfo(provider: 'Other', id: 'x', name: 'Wrong provider'),
+      ModelInfo(provider: 'First', id: '  ', name: 'Blank id'),
+    ]);
+    await open(tester, groups: const [badGroup], current: null);
+    final l10n = tester.element(find.byType(TextField)).l10n;
+    expect(find.byType(AndroidView), findsNothing);
+    expect(find.byType(ModelCardGrid<ModelInfo>), findsNothing);
+    expect(find.text(l10n.viewModelNone), findsOneWidget);
   });
 }

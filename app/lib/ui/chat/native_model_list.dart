@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io' show Platform;
+import 'dart:math' as math;
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/foundation.dart';
@@ -7,16 +8,37 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../l10n/l10n.dart';
+import '../theme/app_icons.dart';
+
 /// Display-only Android list shared by the DSH, Hive and Agent sheets.
-/// [visible] indexes [models] in catalog order. Each caller owns search,
-/// selection policy and the Flutter fallback for its sheet.
+/// [visible] indexes [models] in catalog order. Each caller owns search and
+/// selection policy; failures stay on this native view with an explicit retry.
 class NativeModelList extends StatefulWidget {
   @visibleForTesting
   static bool? debugUseNative;
 
-  static bool supported(BuildContext context, {bool? platformOverride}) =>
-      (platformOverride ?? debugUseNative ?? (!kIsWeb && Platform.isAndroid)) &&
-      MediaQuery.textScalerOf(context).scale(16) <= 22;
+  static const double rowHeightDpBase = 68.0;
+  static const double maxHeightDp = 340.0;
+  static const double largeMaxHeightDp = 400.0;
+  static const double minTextScale = 0.8;
+  static const double maxTextScale = 3.0;
+  static const double largeTextScaleThreshold = 1.375;
+
+  static bool supported({bool? platformOverride}) =>
+      platformOverride ?? debugUseNative ?? (!kIsWeb && Platform.isAndroid);
+
+  static double effectiveTextScale(BuildContext context) {
+    final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+    return scale.isFinite ? scale.clamp(minTextScale, maxTextScale) : 1.0;
+  }
+
+  static double rowHeightDp(double textScale) {
+    final scale = textScale.isFinite ? textScale.clamp(minTextScale, maxTextScale) : 1.0;
+    final lines = scale > largeTextScaleThreshold ? 2 : 1;
+    final content = 16.0 + 3.0 + (15.0 * lines + 12.0 * lines) * 1.3 * scale;
+    return math.max(rowHeightDpBase, content.ceilToDouble());
+  }
 
   const NativeModelList({
     super.key,
@@ -24,12 +46,10 @@ class NativeModelList extends StatefulWidget {
     required this.visible,
     required this.current,
     required this.onPick,
-    required this.onFailure,
   });
   final List<AgentOption> models;
   final String? current;
   final ValueChanged<String>? onPick;
-  final VoidCallback onFailure;
   final List<int> visible;
   @override
   State<NativeModelList> createState() => _NativeModelListState();
@@ -37,10 +57,12 @@ class NativeModelList extends StatefulWidget {
 
 class _NativeModelListState extends State<NativeModelList> {
   static const _name = 'dsh/native/session_models';
+  int _attempt = 0;
   MethodChannel? _channel;
   Timer? _timeout;
   int _revision = 0;
   ColorScheme? _theme;
+  double? _textScale;
   // Edits invalidate taps immediately, even if the platform is still drawing
   // an older revision. Only the latest state is sent after it acknowledges.
   bool _rendering = false;
@@ -55,17 +77,37 @@ class _NativeModelListState extends State<NativeModelList> {
 
   void _fail() {
     if (!mounted || _failed) return;
-    _failed = true;
     _timeout?.cancel();
-    widget.onFailure();
+    _channel?.setMethodCallHandler(null);
+    _channel = null;
+    _acknowledged = null;
+    _rendering = false;
+    setState(() => _failed = true);
+  }
+
+  void _retry() {
+    if (!mounted || !_failed) return;
+    _timeout?.cancel();
+    _channel?.setMethodCallHandler(null);
+    _channel = null;
+    _acknowledged = null;
+    _rendering = false;
+    _revision++;
+    setState(() {
+      _failed = false;
+      _attempt++;
+    });
+    _timeout = Timer(const Duration(seconds: 4), _fail);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final colors = Theme.of(context).colorScheme;
-    if (_theme != colors) {
+    final textScale = NativeModelList.effectiveTextScale(context);
+    if (_theme != colors || _textScale != textScale) {
       _theme = colors;
+      _textScale = textScale;
       _scheduleRender();
     }
   }
@@ -81,8 +123,23 @@ class _NativeModelListState extends State<NativeModelList> {
     }
   }
 
-  void _created(int id) {
-    if (!mounted || _failed) return;
+  bool _isVisible(String choice) {
+    final models = widget.models;
+    for (final i in widget.visible) {
+      if (i >= 0 && i < models.length && models[i].id == choice) return true;
+    }
+    return false;
+  }
+
+  static bool _isIdentity(List<int> visible) {
+    for (var i = 0; i < visible.length; i++) {
+      if (visible[i] != i) return false;
+    }
+    return true;
+  }
+
+  void _created(int id, int attempt) {
+    if (!mounted || _failed || attempt != _attempt) return;
     _channel?.setMethodCallHandler(null);
     _acknowledged = null;
     _rendering = false;
@@ -92,9 +149,11 @@ class _NativeModelListState extends State<NativeModelList> {
       final args = call.arguments;
       if (call.method != 'pick' || args is! Map || args['revision'] != _revision) return;
       if (ModalRoute.of(context)?.isCurrent == false) return;
+      final onPick = widget.onPick;
+      if (onPick == null) return;
       final choice = args['id'];
-      if (choice is String && choice != widget.current && widget.visible.any((i) => widget.models[i].id == choice)) {
-        widget.onPick?.call(choice);
+      if (choice is String && choice.trim().isNotEmpty && choice != widget.current && _isVisible(choice)) {
+        onPick(choice);
       }
     });
     _scheduleRender();
@@ -110,11 +169,13 @@ class _NativeModelListState extends State<NativeModelList> {
   Future<void> _render(MethodChannel channel) async {
     _rendering = true;
     final colors = _theme!;
+    final textScale = _textScale ?? NativeModelList.effectiveTextScale(context);
     final revision = _revision;
     final models = widget.models;
     final visible = widget.visible;
     final base = _acknowledged;
     final reuse = base != null && listEquals(base.models, models);
+    final allVisible = visible.length == models.length && _isIdentity(visible);
     try {
       await channel
           .invokeMethod<void>('render', {
@@ -125,13 +186,14 @@ class _NativeModelListState extends State<NativeModelList> {
               'models': [
                 for (final m in models) {'id': m.id, 'label': m.label, 'description': ?m.description},
               ],
-            if (visible.length != models.length)
+            if (!allVisible)
               if (reuse && listEquals(base.visible, visible))
                 'reuseVisible': true
               else
                 'visible': Int32List.fromList(visible),
             'current': widget.current,
             'enabled': widget.onPick != null,
+            'textScale': textScale,
             'colors': {
               'surface': colors.surface.toARGB32(),
               'primary': colors.primary.toARGB32(),
@@ -160,19 +222,57 @@ class _NativeModelListState extends State<NativeModelList> {
   }
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    height: 68.0 * widget.visible.length.clamp(1, 5),
-    // A disabled Android list must not win the gesture arena while the
-    // sheet is waiting for a model switch. Let Flutter scroll or dismiss it.
-    child: IgnorePointer(
-      ignoring: widget.onPick == null,
-      child: AndroidView(
-        viewType: _name,
-        onPlatformViewCreated: _created,
-        gestureRecognizers: widget.visible.length > 5
-            ? const {Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new)}
-            : const {},
+  Widget build(BuildContext context) {
+    if (_failed) {
+      final l10n = context.l10n;
+      final theme = Theme.of(context);
+      final colors = theme.colorScheme;
+      return Padding(
+        key: const ValueKey('native-model-error'),
+        padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(AppIcons.offline, size: 24, color: colors.onSurfaceVariant),
+            const SizedBox(height: 8),
+            Text(
+              l10n.viewModelLoadFailed,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
+            ),
+            const SizedBox(height: 12),
+            FilledButton.tonal(
+              key: const ValueKey('native-model-retry'),
+              onPressed: _retry,
+              child: Text(l10n.commonRetry),
+            ),
+          ],
+        ),
+      );
+    }
+    final textScale = _textScale ?? NativeModelList.effectiveTextScale(context);
+    final rowHeight = NativeModelList.rowHeightDp(textScale);
+    final maxHeight = textScale > NativeModelList.largeTextScaleThreshold
+        ? NativeModelList.largeMaxHeightDp
+        : NativeModelList.maxHeightDp;
+    final height = math.min(maxHeight, rowHeight * widget.visible.length.clamp(1, 5));
+    final scrollable = rowHeight * widget.visible.length > maxHeight;
+    final attempt = _attempt;
+    return SizedBox(
+      height: height,
+      // A disabled Android list must not win the gesture arena while the
+      // sheet is waiting for a model switch. Let Flutter scroll or dismiss it.
+      child: IgnorePointer(
+        ignoring: widget.onPick == null,
+        child: AndroidView(
+          key: ValueKey(_attempt),
+          viewType: _name,
+          onPlatformViewCreated: (id) => _created(id, attempt),
+          gestureRecognizers: scrollable
+              ? const {Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new)}
+              : const {},
+        ),
       ),
-    ),
-  );
+    );
+  }
 }

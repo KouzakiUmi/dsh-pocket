@@ -74,7 +74,6 @@ class SessionModelPicker extends StatefulWidget {
 
 class _SessionModelPickerState extends State<SessionModelPicker> {
   String _filter = '';
-  bool _fallback = false;
 
   late _ModelCatalog _catalog = _ModelCatalog(widget.models);
 
@@ -84,16 +83,15 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
     if (!identical(oldWidget.models, widget.models) && !_catalog.matches(widget.models)) {
       _catalog = _ModelCatalog(widget.models);
     }
-    if (widget.models.length <= 8) _filter = '';
+    if (_catalog.models.length <= 8) _filter = '';
   }
 
   @override
   Widget build(BuildContext context) {
-    final searchable = widget.models.length > 8;
-    final visible = _catalog.search.visible(searchable ? _filter : '');
     final models = _catalog.models;
-    final useNative =
-        !_fallback && NativeModelList.supported(context, platformOverride: SessionModelPicker.debugUseNative);
+    final searchable = models.length > 8;
+    final visible = _catalog.search.visible(searchable ? _filter : '');
+    final useNative = NativeModelList.supported(platformOverride: SessionModelPicker.debugUseNative);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -112,15 +110,7 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
         if (visible.isEmpty)
           Text(context.l10n.engineProviderNoMatchingModels)
         else if (useNative)
-          NativeModelList(
-            models: models,
-            visible: visible,
-            current: widget.current,
-            onPick: widget.onPick,
-            onFailure: () {
-              if (mounted) setState(() => _fallback = true);
-            },
-          )
+          NativeModelList(models: models, visible: visible, current: widget.current, onPick: widget.onPick)
         else
           ModelCardGrid<String>(
             entries: [
@@ -142,22 +132,32 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
 
 /// An equal RPC response may contain entirely new AgentOption instances.
 /// Preserve the native catalog and the search index until a row changes.
+/// Duplicate IDs keep their first entry to match NativeModelPicker and callers.
 class _ModelCatalog {
-  _ModelCatalog(List<AgentOption> options)
-    : models = <String, AgentOption>{
-        for (final m in options)
-          if (m.id.trim().isNotEmpty) m.id: m,
-      }.values.toList(growable: false);
+  _ModelCatalog(List<AgentOption> options) : models = _normalize(options);
+
+  static List<AgentOption> _normalize(List<AgentOption> options) {
+    final seen = <String>{};
+    final result = <AgentOption>[];
+    for (final m in options) {
+      if (m.id.trim().isEmpty || !seen.add(m.id)) continue;
+      result.add(m);
+    }
+    return List.unmodifiable(result);
+  }
 
   final List<AgentOption> models;
   late final search = ModelSearchIndex(models.length, (i) => (models[i].id, models[i].label));
 
   bool matches(List<AgentOption> options) {
-    if (options.length != models.length) return false;
-    for (var i = 0; i < models.length; i++) {
-      final a = models[i], b = options[i];
+    final seen = <String>{};
+    var idx = 0;
+    for (final b in options) {
+      if (b.id.trim().isEmpty || !seen.add(b.id)) continue;
+      if (idx >= models.length) return false;
+      final a = models[idx++];
       if (!identical(a, b) && (a.id != b.id || a.label != b.label || a.description != b.description)) return false;
     }
-    return true;
+    return idx == models.length;
   }
 }

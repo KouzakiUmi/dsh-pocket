@@ -33,7 +33,7 @@ class NativeHivePlugin : FlutterPlugin {
                         result.success(ground.id)
                     } catch (_: RuntimeException) {
                         target?.let { grounds.remove(it.id)?.close() }
-                        result.success(null) // Keep the Flutter fallback on unsupported surfaces.
+                        result.success(null) // The map can request a fresh surface on retry.
                     }
                 }
                 "release" -> {

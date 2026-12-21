@@ -263,7 +263,7 @@ class NativeEnginePanel(
 
     private fun measureAndReportHeight() {
         val w = width
-        if (w <= 0) return
+        if (w <= 0 || model.isEmpty()) return
         measure(
             MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),

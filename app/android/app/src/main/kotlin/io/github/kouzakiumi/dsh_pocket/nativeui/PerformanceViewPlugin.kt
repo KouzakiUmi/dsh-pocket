@@ -15,11 +15,14 @@ class PerformanceViewPlugin : FlutterPlugin {
             override fun create(context: Context, viewId: Int, args: Any?): PlatformView {
                 val channel = MethodChannel(binding.binaryMessenger, "$name/$viewId")
                 val panel = PerformancePanel(context) { key, value -> channel.invokeMethod(key, value) }
-                panel.render(args as Map<*, *>)
                 channel.setMethodCallHandler { call, result ->
                     if (call.method == "render" && call.arguments is Map<*, *>) {
-                        panel.render(call.arguments as Map<*, *>)
-                        result.success(null)
+                        try {
+                            panel.render(call.arguments as Map<*, *>)
+                            result.success(null)
+                        } catch (_: RuntimeException) {
+                            result.error("render_failed", "Cannot render performance settings", null)
+                        }
                     } else result.notImplemented()
                 }
                 return object : PlatformView {

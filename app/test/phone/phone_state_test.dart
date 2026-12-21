@@ -47,6 +47,39 @@ void main() {
     'tasks': [{'id': taskId, 'active': active, 'stopped': !active}],
   };
 
+  test('newer log wins, background refresh keeps page size and failed reads keep the snapshot', () async {
+    final native = FakePhoneNative()..install();
+    final c = make();
+    final controller = c.read(phoneProvider.notifier);
+    await settle();
+    expect(c.read(phoneProvider).log, hasLength(native.log.length));
+
+    final delayed = Completer<List<Map<String, Object?>>>();
+    final limits = <int>[];
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(phoneMethods, (call) async {
+      expect(call.method, 'actionLog');
+      limits.add((call.arguments as Map)['limit'] as int);
+      if (limits.length == 1) return delayed.future;
+      if (limits.length == 2) return [native.log.first];
+      if (limits.length == 3) throw PlatformException(code: 'unavailable');
+      return [];
+    });
+    final old = controller.refreshLog(limit: 200);
+    await controller.refreshLog();
+    delayed.complete(native.log);
+    await old;
+    final snapshot = c.read(phoneProvider).log;
+    expect(snapshot, hasLength(1));
+    await controller.refreshLog();
+    expect(c.read(phoneProvider).logFailed, isTrue);
+    expect(c.read(phoneProvider).log, same(snapshot));
+    await controller.refreshLog();
+    expect(c.read(phoneProvider).logFailed, isFalse);
+    expect(c.read(phoneProvider).log, isEmpty);
+    expect(limits, [200, 200, 200, 200]);
+  });
+
   test('status reads and events share one revision gate before task side effects', () async {
     final old = orderedStatus(1, 71, active: false);
     final latest = orderedStatus(2, 72);

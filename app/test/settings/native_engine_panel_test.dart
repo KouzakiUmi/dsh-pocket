@@ -155,7 +155,7 @@ void main() {
     );
   });
 
-  testWidgets('non-Android Flutter fallback shows current mode and preserves all switches', (tester) async {
+  testWidgets('non-Android Flutter panel shows current mode and preserves all switches', (tester) async {
     DirectEngineSettings.debugUseNativeOverride = false;
     final runtime = _Runtime(
       const RuntimeStatus(
@@ -176,7 +176,7 @@ void main() {
     expect(find.byKey(const ValueKey('ordinary-direct-enabled')), findsOneWidget);
   });
 
-  testWidgets('Android native panel bridges render updates, height resize, actions and fallback', (tester) async {
+  testWidgets('Android native panel bridges render updates, height resize and actions', (tester) async {
     DirectEngineSettings.debugUseNativeOverride = true;
     const stopped = RuntimeStatus(
       phase: RuntimePhase.installed,
@@ -216,6 +216,7 @@ void main() {
 
     // Runtime still loading disables all switches and blocks native toggle actions.
     await _mountPanel(tester, runtime, bridge);
+    expect(renderModels.first['rootEnabled'], isFalse);
     await messenger.handlePlatformMessage(
       viewChannel.name,
       viewChannel.codec.encodeMethodCall(const MethodCall('root', true)),
@@ -294,60 +295,244 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(PhoneTracePage), findsOneWidget);
     expect(listed, isTrue);
+    // The running engine still allows opening the trace. A delayed second
+    // invocation from the covered panel must not push another trace page.
+    await messenger.handlePlatformMessage(
+      viewChannel.name,
+      viewChannel.codec.encodeMethodCall(const MethodCall('openTrace', null)),
+      (_) {},
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(PhoneTracePage, skipOffstage: false), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('missing platform creation reply restores Flutter controls', (tester) async {
+  testWidgets('missing platform creation reply shows retry without Flutter fallback and ignores late reply', (
+    tester,
+  ) async {
     DirectEngineSettings.debugUseNativeOverride = true;
     final runtime = _Runtime(const RuntimeStatus(phase: RuntimePhase.installed, directEngineAvailable: true));
     final pending = Completer<int>();
     final messenger = tester.binding.defaultBinaryMessenger;
+    var createCount = 0;
+    final createdChannels = <MethodChannel>[];
+    final renders = <Map<Object?, Object?>>[];
     messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
-      if (call.method == 'create') return pending.future;
-      return null;
+      if (call.method == 'resize') return call.arguments;
+      if (call.method != 'create') return null;
+      createCount++;
+      final args = call.arguments as Map;
+      final id = args['id'];
+      expect(args['params'], isNull);
+      final channel = MethodChannel('dsh/native/engine/$id');
+      createdChannels.add(channel);
+      messenger.setMockMethodCallHandler(channel, (method) async {
+        expect(method.method, 'render');
+        renders.add((method.arguments as Map).cast<Object?, Object?>());
+        return null;
+      });
+      if (createCount == 1) return pending.future;
+      return 16;
     });
-    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform_views, null));
-    await _mountPanel(tester, runtime, _Bridge());
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+      for (final channel in createdChannels) {
+        messenger.setMockMethodCallHandler(channel, null);
+      }
+    });
+    final bridge = _Bridge();
+    await _mountPanel(tester, runtime, bridge);
     await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    final l10n = lookupL10n(AppLocale.zhCN);
     expect(find.byType(AndroidView), findsNothing);
-    expect(find.byKey(const ValueKey('personal-root-enabled')), findsOneWidget);
+    expect(find.byType(SettingsSection), findsNothing);
+    expect(find.byKey(const ValueKey('personal-root-enabled')), findsNothing);
+    expect(find.text(l10n.engineSettingsReadFailed), findsOneWidget);
+    expect(find.byKey(const ValueKey('native-engine-retry')), findsOneWidget);
+
+    // A late creation reply from the timed-out attempt must stay dead.
     pending.complete(15);
     await tester.pump();
+    expect(find.byType(AndroidView), findsNothing);
+    await messenger.handlePlatformMessage(
+      createdChannels.first.name,
+      createdChannels.first.codec.encodeMethodCall(const MethodCall('root', true)),
+      (_) {},
+    );
+    await tester.pump();
+    expect(bridge.rootChanges, isEmpty);
+
+    // Updating runtime while failed passes the latest model on retry.
+    runtime.update(
+      const RuntimeStatus(phase: RuntimePhase.installed, directEngineAvailable: true, directEngineEnabled: true),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('native-engine-retry')));
+    await tester.pumpAndSettle();
+    expect(createCount, 2);
+    expect(find.byType(AndroidView), findsOneWidget);
+    expect(find.byKey(const ValueKey('native-engine-retry')), findsNothing);
+    expect(renders.single['directValue'], isTrue);
+
+    // Stale callbacks from the old channel must still be ignored after retry.
+    await messenger.handlePlatformMessage(
+      createdChannels.first.name,
+      createdChannels.first.codec.encodeMethodCall(const MethodCall('direct', false)),
+      (_) {},
+    );
+    await tester.pump();
+    expect(bridge.directChanges, isEmpty);
+
+    // The retried channel accepts valid actions.
+    await messenger.handlePlatformMessage(
+      createdChannels.last.name,
+      createdChannels.last.codec.encodeMethodCall(const MethodCall('direct', false)),
+      (_) {},
+    );
+    await tester.pump();
+    expect(bridge.directChanges, [false]);
   });
 
-  testWidgets('falls back to Flutter SettingsSection if native render channel is missing', (tester) async {
+  testWidgets('render failure shows retry without Flutter fallback and invalidates the old instance', (tester) async {
     DirectEngineSettings.debugUseNativeOverride = true;
     final runtime = _Runtime(const RuntimeStatus(phase: RuntimePhase.installed, directEngineAvailable: true));
+    final bridge = _Bridge();
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     var missingRender = false;
+    var failRender = true;
+    final channels = <MethodChannel>[];
+    final renders = <Map<Object?, Object?>>[];
     messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
       if (call.method == 'create') {
         final id = (call.arguments as Map)['id'];
         final channel = MethodChannel('dsh/native/engine/$id');
+        channels.add(channel);
         messenger.setMockMethodCallHandler(channel, (method) async {
           expect(method.method, 'render');
-          missingRender = true;
-          throw MissingPluginException();
+          renders.add((method.arguments as Map).cast<Object?, Object?>());
+          if (failRender) {
+            missingRender = true;
+            throw MissingPluginException();
+          }
+          return null;
         });
-        return 9;
+        return 8 + channels.length;
       }
       if (call.method == 'resize') return call.arguments;
       return null;
     });
-    // A null platform reply (not an unresolved host Future) signals a missing plugin.
-    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform_views, null));
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+      for (final channel in channels) {
+        messenger.setMockMethodCallHandler(channel, null);
+      }
+    });
 
-    await _mountPanel(tester, runtime, _Bridge());
+    await _mountPanel(tester, runtime, bridge);
 
-    // Trigger didUpdateWidget -> _render() while native channel is missing -> falls back to Flutter UI.
+    // The initial render failed. Keep the latest model for the retry.
+    expect(missingRender, isTrue);
+    expect(renders.single['directValue'], isFalse);
     runtime.update(
       const RuntimeStatus(phase: RuntimePhase.installed, directEngineAvailable: true, directEngineEnabled: true),
     );
     await tester.pumpAndSettle();
 
-    expect(missingRender, isTrue);
     expect(find.byType(AndroidView), findsNothing);
-    expect(find.byType(SettingsSection), findsOneWidget);
-    expect(find.byKey(const ValueKey('personal-root-enabled')), findsOneWidget);
+    expect(find.byType(SettingsSection), findsNothing);
+    expect(find.byKey(const ValueKey('personal-root-enabled')), findsNothing);
+    expect(find.text(lookupL10n(AppLocale.zhCN).engineSettingsReadFailed), findsOneWidget);
+    expect(find.byKey(const ValueKey('native-engine-retry')), findsOneWidget);
+
+    // Old channel callbacks must be ignored once failed.
+    await messenger.handlePlatformMessage(
+      channels.first.name,
+      channels.first.codec.encodeMethodCall(const MethodCall('root', true)),
+      (_) {},
+    );
+    await tester.pump();
+    expect(bridge.rootChanges, isEmpty);
+
+    // Retry mounts a fresh AndroidView and rejects stale height/action calls from the old channel.
+    failRender = false;
+    await tester.tap(find.byKey(const ValueKey('native-engine-retry')));
+    await tester.pumpAndSettle();
+    expect(channels, hasLength(2));
+    expect(renders.last['directValue'], isTrue);
+    expect(find.byType(AndroidView), findsOneWidget);
+    expect(find.byKey(const ValueKey('native-engine-retry')), findsNothing);
+
+    await messenger.handlePlatformMessage(
+      channels.first.name,
+      channels.first.codec.encodeMethodCall(const MethodCall('height', 900.0)),
+      (_) {},
+    );
+    await messenger.handlePlatformMessage(
+      channels.first.name,
+      channels.first.codec.encodeMethodCall(const MethodCall('root', true)),
+      (_) {},
+    );
+    await tester.pump();
+    final box = tester.widget<SizedBox>(
+      find.ancestor(of: find.byType(AndroidView), matching: find.byType(SizedBox)).first,
+    );
+    expect(box.height, 560.0);
+    expect(bridge.rootChanges, isEmpty);
+
+    await messenger.handlePlatformMessage(
+      channels.last.name,
+      channels.last.codec.encodeMethodCall(const MethodCall('root', true)),
+      (_) {},
+    );
+    await tester.pump();
+    expect(bridge.rootChanges, [true]);
+  });
+
+  testWidgets('render timeout shows retry prompt without Flutter fallback', (tester) async {
+    DirectEngineSettings.debugUseNativeOverride = true;
+    final runtime = _Runtime(const RuntimeStatus(phase: RuntimePhase.installed, directEngineAvailable: true));
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final channels = <MethodChannel>[];
+    var hang = false;
+    messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+      if (call.method == 'resize') return call.arguments;
+      if (call.method != 'create') return null;
+      final id = (call.arguments as Map)['id'];
+      final channel = MethodChannel('dsh/native/engine/$id');
+      channels.add(channel);
+      messenger.setMockMethodCallHandler(channel, (method) async {
+        if (hang) await Future<void>.delayed(const Duration(seconds: 5));
+        return null;
+      });
+      return 20 + channels.length;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+      for (final channel in channels) {
+        messenger.setMockMethodCallHandler(channel, null);
+      }
+    });
+
+    await _mountPanel(tester, runtime, _Bridge());
+    hang = true;
+    runtime.update(
+      const RuntimeStatus(phase: RuntimePhase.installed, directEngineAvailable: true, directEngineEnabled: true),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump();
+    expect(find.byType(AndroidView), findsNothing);
+    expect(find.byType(SettingsSection), findsNothing);
+    expect(find.byKey(const ValueKey('native-engine-retry')), findsOneWidget);
+
+    hang = false;
+    await tester.tap(find.byKey(const ValueKey('native-engine-retry')));
+    await tester.pumpAndSettle();
+    expect(channels, hasLength(2));
+    expect(find.byType(AndroidView), findsOneWidget);
+    // Drain the old hanging render timer cleanly.
+    await tester.pump(const Duration(seconds: 2));
   });
 }

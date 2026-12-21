@@ -12,13 +12,14 @@ import java.lang.ref.WeakReference
  * Native long-text output page plugin (`io.github.kouzakiumi.dsh_pocket/native_output`).
  *
  * Registered on the shared [FlutterEngine]; opens a fullscreen [NativeOutputDialog] on the
- * attached [Activity], and falls back cleanly (returning `false`) when no live activity is
- * attached so Dart can open the Flutter `OutputPage` instead.
+ * attached [Activity]. Returning `false` asks Dart to keep its retry/close error gate; the
+ * Flutter document page is not an Android fallback.
  */
 class NativeOutputPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandler {
     private var methods: MethodChannel? = null
     private var activityRef: WeakReference<Activity>? = null
     private var activeDialog: NativeOutputDialog? = null
+    private var activeOwner: Long? = null
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         methods = MethodChannel(binding.binaryMessenger, CHANNEL).also { it.setMethodCallHandler(this) }
@@ -47,6 +48,7 @@ class NativeOutputPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCal
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "open" -> open(call, result)
+            "close" -> close(call, result)
             else -> result.notImplemented()
         }
     }
@@ -62,7 +64,12 @@ class NativeOutputPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCal
             result.error("bad_args", "Expected a map of output arguments", null)
             return
         }
-        val payload = parsePayload(args)
+        val owner = (args["owner"] as? Number)?.toLong()
+        if (owner == null) {
+            result.error("bad_args", "Expected an output owner", null)
+            return
+        }
+        val payload = parsePayload(args, owner)
         if (payload == null) {
             result.error("bad_args", "Missing required output arguments", null)
             return
@@ -71,27 +78,50 @@ class NativeOutputPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCal
         try {
             val dialog = NativeOutputDialog(activity, payload)
             dialog.setOnDismissListener {
-                if (activeDialog === dialog) activeDialog = null
+                if (activeDialog === dialog) {
+                    activeDialog = null
+                    activeOwner = null
+                    notifyDismissed(owner)
+                }
             }
-            dialog.show()
             activeDialog = dialog
+            activeOwner = owner
+            dialog.show()
             result.success(true)
         } catch (_: Throwable) {
-            activeDialog = null
+            dismissActiveDialog()
             result.success(false)
         }
     }
 
+    private fun close(call: MethodCall, result: MethodChannel.Result) {
+        val owner = (call.arguments as? Number)?.toLong()
+        if (owner == null) {
+            result.error("bad_args", "Expected an output owner", null)
+            return
+        }
+        if (activeOwner == owner) dismissActiveDialog()
+        result.success(true)
+    }
+
     private fun dismissActiveDialog() {
         val dialog = activeDialog ?: return
+        val owner = activeOwner
         activeDialog = null
+        activeOwner = null
         try {
             if (dialog.isShowing) dialog.dismiss()
         } catch (_: Throwable) {
+        } finally {
+            if (owner != null) notifyDismissed(owner)
         }
     }
 
-    private fun parsePayload(args: Map<*, *>): NativeOutputDialog.Payload? {
+    private fun notifyDismissed(owner: Long) {
+        methods?.invokeMethod("dismissed", owner)
+    }
+
+    private fun parsePayload(args: Map<*, *>, owner: Long): NativeOutputDialog.Payload? {
         val title = args["title"] as? String ?: return null
         val text = args["text"] as? String ?: return null
         val ansi = args["ansi"] as? Boolean ?: false
@@ -123,8 +153,8 @@ class NativeOutputPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCal
             text = text,
             ansi = ansi,
             formatSummary = { lines, chars, display ->
-                methods?.invokeMethod("formatSummary", listOf(lines, chars), object : MethodChannel.Result {
-                    override fun success(result: Any?) { if (result is String) display(result) }
+                methods?.invokeMethod("formatSummary", listOf(owner, lines, chars), object : MethodChannel.Result {
+                    override fun success(result: Any?) { if (activeOwner == owner && result is String) display(result) }
                     override fun error(code: String, message: String?, details: Any?) = Unit
                     override fun notImplemented() = Unit
                 })

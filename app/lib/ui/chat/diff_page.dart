@@ -3,8 +3,11 @@
 // unified diff with line-number gutters, wrap toggle and copy patch.
 
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -18,6 +21,8 @@ import 'render/diff_view.dart';
 import 'turn_summary.dart';
 import 'widgets/change_card.dart';
 import '../common/brief_notice.dart';
+
+part 'native_diff.dart';
 
 /// 换行开关在一次运行内记住(上次怎么看,下次还怎么看)。默认换行:
 /// 手机上横向滚动的代码会吃掉"左右滑切文件"的手势,不换行时切文件靠
@@ -33,6 +38,9 @@ class ChangeDiffPage extends StatefulWidget {
   final int initialIndex;
   final String? title;
 
+  @visibleForTesting
+  static bool? debugUseNative;
+
   static Route<void> route(List<FileChange> files, {int initialIndex = 0, String? title}) => MaterialPageRoute<void>(
     builder: (_) => ChangeDiffPage(files: files, initialIndex: initialIndex, title: title),
   );
@@ -42,15 +50,36 @@ class ChangeDiffPage extends StatefulWidget {
 }
 
 class _ChangeDiffPageState extends State<ChangeDiffPage> {
-  late final PageController _pages = PageController(initialPage: widget.initialIndex);
+  PageController? _controller;
+  PageController get _pages => _controller ??= PageController(initialPage: _index);
   late int _index = widget.initialIndex.clamp(0, widget.files.length - 1);
   bool _wrap = _wrapPreference;
   final _chipKeys = <int, GlobalKey>{};
   bool _selecting = false;
 
+  Future<void> _nativeAction(String action, int index, bool wrap) async {
+    if (!mounted) return;
+    if (index < 0 || index >= widget.files.length) return;
+    if (action == 'state') {
+      if (index != _index) Feel.tick();
+      _index = index;
+      _wrap = _wrapPreference = wrap;
+      return;
+    }
+    if (index != _index || ModalRoute.of(context)?.isCurrent == false) return;
+    switch (action) {
+      case 'back':
+        await Navigator.of(context).maybePop();
+      case 'copyPatch':
+        if (widget.files[index].hasCompletePatch) await _copyPatch();
+      case 'copyPath':
+        await copyPath(context, widget.files[index].path);
+    }
+  }
+
   @override
   void dispose() {
-    _pages.dispose();
+    _controller?.dispose();
     super.dispose();
   }
 
@@ -65,7 +94,9 @@ class _ChangeDiffPageState extends State<ChangeDiffPage> {
     } else {
       // A chip tap felt its own; the pages it passes don't tick again.
       _selecting = true;
-      unawaited(_pages.animateToPage(index, duration: duration, curve: AppMotion.std).whenComplete(() => _selecting = false));
+      unawaited(
+        _pages.animateToPage(index, duration: duration, curve: AppMotion.std).whenComplete(() => _selecting = false),
+      );
     }
   }
 
@@ -101,6 +132,36 @@ class _ChangeDiffPageState extends State<ChangeDiffPage> {
     const barHeight = 56.0;
     final added = files.fold(0, (sum, f) => sum + f.added);
     final removed = files.fold(0, (sum, f) => sum + f.removed);
+    if (files.isEmpty) {
+      return Scaffold(
+        appBar: AppBar(),
+        body: Center(child: Text(l10n.activityDiffEmpty)),
+      );
+    }
+    if (ChangeDiffPage.debugUseNative ?? (!kIsWeb && Platform.isAndroid)) {
+      return AnnotatedRegion<SystemUiOverlayStyle>(
+        value: dshSystemOverlay(theme.brightness),
+        child: Scaffold(
+          backgroundColor: theme.colorScheme.surface,
+          body: SideSafeArea(
+            child: SafeArea(
+              child: _NativeDiff(
+                key: ValueKey((files, widget.title, theme.colorScheme, l10n.localeName)),
+                files: files,
+                index: _index,
+                wrap: _wrap,
+                title: widget.title ?? l10n.activityDiffTitle,
+                summary: [
+                  l10n.activityDiffFileCount(files.length),
+                  if (files.every((f) => f.hasCompletePatch)) _counts(added, removed),
+                ].join(' · '),
+                onAction: _nativeAction,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: dshSystemOverlay(theme.brightness),
@@ -146,7 +207,8 @@ class _ChangeDiffPageState extends State<ChangeDiffPage> {
                                       ),
                                     ),
                                     const SizedBox(width: 6),
-                                    if (files.every((f) => f.hasCompletePatch)) DiffCounts(added: added, removed: removed),
+                                    if (files.every((f) => f.hasCompletePatch))
+                                      DiffCounts(added: added, removed: removed),
                                   ],
                                 ),
                               ],
@@ -274,7 +336,8 @@ class _FileChip extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      label: file.hasCompletePatch ? l10n.activityDiffFileSemantics(file.shownPath, file.added, file.removed)
+      label: file.hasCompletePatch
+          ? l10n.activityDiffFileSemantics(file.shownPath, file.added, file.removed)
           : '${file.shownPath} · ${l10n.alpha4NoPatchHunks}',
       excludeSemantics: true,
       onTap: onTap,
@@ -320,18 +383,15 @@ final class _LineRow extends _Row {
   final int? newNo;
 }
 
-List<_Row> _rowsOf(FileChange file) {
-  final rows = <_Row>[];
+Iterable<_Row> _rowsOf(FileChange file) sync* {
   final hunks = file.hunks;
   if (hunks.isEmpty) {
     for (final line in file.lines) {
-      rows.add(
-        line.kind == DiffLineKind.hunk || line.kind == DiffLineKind.meta
-            ? _HunkRow(line.text)
-            : _LineRow(line.kind, _body(line.text), null, null),
-      );
+      yield line.kind == DiffLineKind.hunk || line.kind == DiffLineKind.meta
+          ? _HunkRow(line.text)
+          : _LineRow(line.kind, _body(line.text), null, null);
     }
-    return rows;
+    return;
   }
   final perEdit = <int, int>{};
   for (final hunk in hunks) {
@@ -346,28 +406,27 @@ List<_Row> _rowsOf(FileChange file) {
       if (hunk.newStart case final at? when !file.created) appL10n.activityDiffFromLine(at),
     ];
     if (parts.isNotEmpty) {
-      rows.add(_HunkRow(parts.join(' · ')));
+      yield _HunkRow(parts.join(' · '));
     } else if (i > 0) {
-      rows.add(const _HunkRow('…'));
+      yield const _HunkRow('…');
     }
     var oldNo = hunk.oldStart;
     var newNo = hunk.newStart;
     for (final line in hunk.lines) {
       switch (line.kind) {
         case DiffLineKind.add:
-          rows.add(_LineRow(line.kind, _body(line.text), null, newNo));
+          yield _LineRow(line.kind, _body(line.text), null, newNo);
           if (newNo != null) newNo++;
         case DiffLineKind.del:
-          rows.add(_LineRow(line.kind, _body(line.text), oldNo, null));
+          yield _LineRow(line.kind, _body(line.text), oldNo, null);
           if (oldNo != null) oldNo++;
         default:
-          rows.add(_LineRow(line.kind, _body(line.text), oldNo, newNo));
+          yield _LineRow(line.kind, _body(line.text), oldNo, newNo);
           if (oldNo != null) oldNo++;
           if (newNo != null) newNo++;
       }
     }
   }
-  return rows;
 }
 
 /// diff 行去掉首列的 +/−/空格。
@@ -386,7 +445,7 @@ class FileDiffPane extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final dsh = DshColors.of(context);
-    final rows = _rowsOf(file);
+    final rows = _rowsOf(file).toList();
     final lines = rows.whereType<_LineRow>();
     final hasOld = lines.any((l) => l.oldNo != null);
     final hasNew = lines.any((l) => l.newNo != null);
@@ -586,10 +645,7 @@ class _FileHeader extends StatelessWidget {
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
     final directory = file.directory;
-    final facts = [
-      if (file.operationWithoutHunks case final op? when file.hunks.isEmpty) op.label else if (file.created) l10n.activityDiffNewFile else if (file.edits > 1) l10n.activityDiffEditCount(file.edits),
-      if (!file.created && file.hunks.isNotEmpty && !file.hunks.any((h) => h.numbered)) l10n.activityDiffUnknownLines,
-    ];
+    final facts = _fileFacts(file, l10n);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 8, 12),
       child: Row(
@@ -616,8 +672,10 @@ class _FileHeader extends StatelessWidget {
                   ],
                 ),
                 if (!file.hasCompletePatch)
-                  Text(file.hunks.isEmpty ? l10n.alpha4NoPatchHunks : l10n.alpha4SomePatchHunks,
-                      style: theme.textTheme.bodySmall),
+                  Text(
+                    file.hunks.isEmpty ? l10n.alpha4NoPatchHunks : l10n.alpha4SomePatchHunks,
+                    style: theme.textTheme.bodySmall,
+                  ),
               ],
             ),
           ),

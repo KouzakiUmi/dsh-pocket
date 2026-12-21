@@ -23,9 +23,15 @@ class NativeModelPlugin : FlutterPlugin {
                     if (call.method != "render" || state !is Map<*, *>) {
                         result.notImplemented()
                     } else {
-                        picker.render(state)
-                        picker.alpha = 1f
-                        result.success(null)
+                        try {
+                            picker.render(state)
+                            picker.alpha = 1f
+                            result.success(null)
+                        } catch (e: IllegalArgumentException) {
+                            result.error("invalid_state", e.message, null)
+                        } catch (e: IndexOutOfBoundsException) {
+                            result.error("invalid_visible", e.message, null)
+                        }
                     }
                 }
                 return object : PlatformView {

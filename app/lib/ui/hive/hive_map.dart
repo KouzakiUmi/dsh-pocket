@@ -7,7 +7,7 @@
 // Three layers: what stays, under the marks, and over them. Only the last two are
 // painted again, and only while something moves.
 
-import 'dart:async' show unawaited;
+import 'dart:async' show Timer, unawaited;
 import 'dart:math';
 import 'dart:typed_data' show Float32List;
 import 'dart:ui' show PathMetric;
@@ -262,12 +262,9 @@ class _HiveMapState extends State<HiveMap> with SingleTickerProviderStateMixin {
                   return (at: at, reach: spots.map((spot) => (spot - at).distance).reduce(max) + radius * 2.3);
                 }(),
           ];
-          return Stack(
-            clipBehavior: Clip.none,
+          return _HiveCanvas(
+            _Ground(layout, tint, nests),
             children: [
-              Positioned.fill(
-                child: RepaintBoundary(child: _HiveCanvas(_Ground(layout, tint, nests))),
-              ),
               Positioned.fill(
                 child: RepaintBoundary(
                   child: GestureDetector(

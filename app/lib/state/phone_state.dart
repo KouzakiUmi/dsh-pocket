@@ -25,6 +25,7 @@ class PhoneState {
     this.policies,
     this.retained = const [],
     this.log = const [],
+    this.logFailed = false,
     this.toggling = false,
     this.retryingCleanup = const {},
     this.disclosureAccepted = false,
@@ -44,6 +45,7 @@ class PhoneState {
 
   /// Newest first.
   final List<PhoneLogEntry> log;
+  final bool logFailed;
 
   /// The master switch is being flipped.
   final bool toggling;
@@ -60,6 +62,7 @@ class PhoneState {
     PhonePolicies? policies,
     List<String>? retained,
     List<PhoneLogEntry>? log,
+    bool? logFailed,
     bool? toggling,
     Set<int>? retryingCleanup,
     bool? disclosureAccepted,
@@ -69,6 +72,7 @@ class PhoneState {
     policies: policies ?? this.policies,
     retained: retained ?? this.retained,
     log: log ?? this.log,
+    logFailed: logFailed ?? this.logFailed,
     toggling: toggling ?? this.toggling,
     retryingCleanup: retryingCleanup ?? this.retryingCleanup,
     disclosureAccepted: disclosureAccepted ?? this.disclosureAccepted,
@@ -94,6 +98,8 @@ class PhoneController extends Notifier<PhoneState> {
   StreamSubscription<PhoneStatus>? _sub;
   Future<bool>? _applying;
   int? _statusRevision;
+  int _logRequest = 0;
+  int _logLimit = 50;
 
   PhoneChannel get _channel => ref.read(phoneChannelProvider);
 
@@ -179,13 +185,21 @@ class PhoneController extends Notifier<PhoneState> {
   }
 
   Future<void> refreshLog({int limit = 50}) async {
-    final log = await _channel.actionLog(limit: limit);
-    if (!ref.mounted) return;
+    // Task-end and status refreshes must not truncate the expanded history.
+    if (limit > _logLimit) _logLimit = limit;
+    final request = ++_logRequest;
+    final owner = ref;
+    final log = await _channel.actionLog(limit: _logLimit);
+    if (!owner.mounted || request != _logRequest) return;
+    if (log == null) {
+      state = state.copyWith(logFailed: true);
+      return;
+    }
     final sorted = [...log];
     if (sorted.every((e) => e.time != null)) {
       sorted.sort((a, b) => b.time!.compareTo(a.time!));
     }
-    state = state.copyWith(log: List.unmodifiable(sorted));
+    state = state.copyWith(log: List.unmodifiable(sorted), logFailed: false);
   }
 
   Future<void> acceptDisclosure() async {
