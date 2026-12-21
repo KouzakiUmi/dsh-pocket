@@ -37,6 +37,15 @@ class NativeSettingsData {
     'footer': ?footer,
   };
 
+  NativeRow info(String id, String title, String detail, {bool mono = false}) => {
+    'id': id,
+    'title': title,
+    'detail': detail,
+    'kind': 'info',
+    'enabled': true,
+    if (mono) 'mono': true,
+  };
+
   NativeRow toggle(SettingSpot spot, String detail, bool value, Future<void> Function(bool)? set) =>
       switchRow(spot.id, spot.title(l10n), detail, value, set, spot);
 
@@ -88,13 +97,17 @@ class NativeSettingsPage extends StatefulWidget {
     this.scope,
     this.hub = false,
     this.subtitle,
-  });
+    this.observeRow,
+    this.onRowVisible,
+  }) : assert((observeRow == null) == (onRowVisible == null));
   final String title;
   final NativeSettingsData data;
   final List<NativeRow> groups;
   final Object? scope;
   final bool hub;
   final String? subtitle;
+  final String? observeRow;
+  final VoidCallback? onRowVisible;
 
   @override
   State<NativeSettingsPage> createState() => _NativeSettingsPageState();
@@ -108,7 +121,7 @@ class _NativeSettingsPageState extends State<NativeSettingsPage> {
   @override
   void didUpdateWidget(NativeSettingsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.scope != oldWidget.scope) {
+    if (widget.scope != oldWidget.scope || widget.observeRow != oldWidget.observeRow) {
       _reset();
     } else {
       for (final name in oldWidget.data.panels.keys) {
@@ -145,7 +158,17 @@ class _NativeSettingsPageState extends State<NativeSettingsPage> {
       return;
     }
     if (args.containsKey('panel') || args['viewEpoch'] is! int || args['viewEpoch'] != _epoch) return;
-    if (call.method == 'back') {
+    if (call.method == 'visible') {
+      final id = widget.observeRow;
+      if (id != null &&
+          args['id'] == id &&
+          widget.groups.any((group) {
+            final rows = group['rows'];
+            return rows is List && rows.any((row) => row is Map && row['id'] == id);
+          })) {
+        widget.onRowVisible?.call();
+      }
+    } else if (call.method == 'back') {
       await Navigator.of(context).maybePop();
     } else if (call.method == 'row') {
       await widget.data.actions[args['id']]?.call(args['value']);
@@ -178,6 +201,7 @@ class _NativeSettingsPageState extends State<NativeSettingsPage> {
             if (widget.hub) 'hub': true,
             'title': widget.title,
             'subtitle': ?widget.subtitle,
+            'observeRow': ?widget.observeRow,
             'backLabel': l.commonBack,
             'target': ?SpotFocus.maybeOf(context)?.target,
             'bg': colors.surface.toARGB32(),

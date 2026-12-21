@@ -22,10 +22,10 @@ class AgentLoopSettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return EngineFormScaffold(
+    return EngineFormScaffold.fields(
       title: l10n.engineAgentLoopTitle,
       namespaces: const [ns, 'system-prompt', 'action-cards'],
-      builder: (context, settings) => schemaFormGroups([
+      sections: (context, settings) => [
         SchemaFormSection(fields: [_field(ns, 'maxParallelToolCalls')]),
         SchemaFormSection(
           title: l10n.enginePersonaTitle,
@@ -36,7 +36,7 @@ class AgentLoopSettingsPage extends StatelessWidget {
           ],
         ),
         SchemaFormSection(fields: [_field('action-cards', 'enabled')]),
-      ], settings: settings),
+      ],
     );
   }
 }
@@ -47,20 +47,20 @@ class ShellSettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return EngineFormScaffold(
+    return EngineFormScaffold.fields(
       title: l10n.engineShellTitle,
       namespaces: const ['bash-sandbox', 'pwsh-sandbox'],
-      builder: (context, settings) {
+      sections: (context, settings) {
         final ns = settings.served('pwsh-sandbox') && !settings.served('bash-sandbox')
             ? 'pwsh-sandbox'
             : 'bash-sandbox';
-        return schemaFormGroups([
+        return [
           SchemaFormSection(fields: [_field(ns, 'timeoutMs'), _field(ns, 'maxOutputBytes')]),
           SchemaFormSection(
             title: l10n.commonMore,
             fields: [_field(ns, 'maxTimeoutMs'), _field(ns, 'maxSpillBytes'), _field(ns, 'graceMs')],
           ),
-        ], settings: settings);
+        ];
       },
     );
   }

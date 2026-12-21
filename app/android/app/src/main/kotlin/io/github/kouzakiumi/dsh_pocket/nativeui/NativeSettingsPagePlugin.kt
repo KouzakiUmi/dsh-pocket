@@ -31,6 +31,9 @@ private class SettingsPageView(
         onRow = { epoch, id, value ->
             channel.invokeMethod("row", mapOf("viewEpoch" to epoch, "id" to id, "value" to value))
         },
+        onVisible = { epoch, id ->
+            channel.invokeMethod("visible", mapOf("viewEpoch" to epoch, "id" to id))
+        },
     )
 
     override fun prepare(data: Map<*, *>): () -> Unit {

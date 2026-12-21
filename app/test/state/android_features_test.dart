@@ -55,6 +55,9 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:flutter/services.dart' show MethodCall;
+
+import '../chat/support/harness.dart' show fakeConnection;
 import '../onboarding/parallel_setup_support.dart';
 import '../pets/support.dart' show FixedPetPrefs;
 import '../phone/support.dart' show FixedActiveHost, FixedHosts;
@@ -630,8 +633,56 @@ void main() {
 
     testWidgets('on Android: the phone group', (tester) async {
       await _pump(tester, const PermissionPage(), android: true, overrides: permission());
-      expect(find.text(_zh.hubPermissionPhone), findsOneWidget);
-      expect(find.text(_zh.hubPermissionPhoneConfirm), findsOneWidget);
+      final panel = tester.widget<NativePanelHost>(find.byType(NativePanelHost));
+      expect(panel.viewType, 'dsh/native/settings_page');
+      final phone = (panel.model['groups'] as List).singleWhere((g) => g['id'] == 'phone');
+      expect(phone['title'], _zh.hubPermissionPhone);
+      expect(
+        (phone['rows'] as List).map((r) => r['title']),
+        containsAll([_zh.hubSettingsPhoneFiles, _zh.hubPermissionPhoneConfirm]),
+      );
+    });
+
+    testWidgets('Android shows the two preset groups separately and waits for consent', (tester) async {
+      await _pump(
+        tester,
+        const PermissionPage(sessionId: 's1'),
+        android: true,
+        overrides: [
+          activeConnectionProvider.overrideWithValue(AsyncData(fakeConnection)),
+          permissionStateProvider.overrideWith(
+            (ref, id) async => const PermissionState(
+              options: [
+                PermissionOption('read-only', 'Read'),
+                PermissionOption('auto', 'Auto'),
+                PermissionOption('danger-full-access', 'Full'),
+              ],
+              current: 'auto',
+              hostDefault: 'read-only',
+              defaultRevision: 2,
+            ),
+          ),
+        ],
+      );
+      NativePanelHost panel() => tester.widget<NativePanelHost>(find.byType(NativePanelHost));
+      List rows(SettingSpot spot) =>
+          (panel().model['groups'] as List).singleWhere((g) => g['spot'] == spot.id)['rows'] as List;
+      expect(rows(Spots.permissionCurrent), hasLength(3));
+      expect(rows(Spots.permissionDefault), hasLength(2));
+      expect(rows(Spots.permissionCurrent)[1]['value'], isTrue);
+      expect(rows(Spots.permissionDefault).first['value'], isTrue);
+      final full = rows(Spots.permissionDefault).last;
+      expect(full['kind'], 'radio');
+      final request = panel().onAction(
+        MethodCall('row', {'viewEpoch': panel().model['viewEpoch'], 'id': full['id'], 'value': true}),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('risk-confirm')), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('risk-confirm')), findsNothing);
+      await request;
+      expect(rows(Spots.permissionDefault).last['value'], isFalse);
     });
 
     testWidgets('on HarmonyOS: no phone group', (tester) async {

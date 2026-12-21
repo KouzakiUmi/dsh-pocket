@@ -59,7 +59,15 @@ class DiagnosticsExportCard extends ConsumerStatefulWidget {
   ConsumerState<DiagnosticsExportCard> createState() => _DiagnosticsExportCardState();
 }
 
-class _DiagnosticsExportCardState extends ConsumerState<DiagnosticsExportCard> {
+mixin DiagnosticsExportControls<T extends ConsumerStatefulWidget> on ConsumerState<T> {
+  ValueChanged<String>? get onBundleSaved => null;
+  VoidCallback? get onBundleShared => null;
+  bool get exportingBundle => _busy != null;
+  Future<void> shareBundle() => _run(_Action.share);
+  Future<void> saveBundle() => _run(_Action.save);
+  String get shareStatus => _subtitle(_Action.share, context.l10n.phoneDiagnosticsShareHint);
+  String get saveStatus => _subtitle(_Action.save, context.l10n.phoneDiagnosticsSaveHint);
+
   _Action? _busy;
   DiagnosticsStep? _step;
 
@@ -82,10 +90,10 @@ class _DiagnosticsExportCardState extends ConsumerState<DiagnosticsExportCard> {
       switch (action) {
         case _Action.share:
           final sent = await exporter.share(onStep: _onStep);
-          if (sent) widget.onShared?.call();
+          if (sent) onBundleShared?.call();
         case _Action.save:
           final where = await exporter.saveToDownloads(onStep: _onStep);
-          if (widget.onSaved case final onSaved?) {
+          if (onBundleSaved case final onSaved?) {
             onSaved(where);
           } else if (mounted) {
             showBriefNotice(context, diagnosticsSavedText(where));
@@ -106,6 +114,18 @@ class _DiagnosticsExportCardState extends ConsumerState<DiagnosticsExportCard> {
     }
   }
 
+  bool get _harmony => ref.watch(operatingSystemProvider) == 'ohos';
+
+  String _subtitle(_Action action, String idle) =>
+      _busy == action && _step != null ? diagnosticsStepText(_step!, harmony: _harmony) : idle;
+}
+
+class _DiagnosticsExportCardState extends ConsumerState<DiagnosticsExportCard> with DiagnosticsExportControls {
+  @override
+  ValueChanged<String>? get onBundleSaved => widget.onSaved;
+  @override
+  VoidCallback? get onBundleShared => widget.onShared;
+
   Widget? _ring(_Action action) => _busy == action
       ? SizedBox.square(
           dimension: 18,
@@ -116,11 +136,6 @@ class _DiagnosticsExportCardState extends ConsumerState<DiagnosticsExportCard> {
           ),
         )
       : null;
-
-  bool get _harmony => ref.watch(operatingSystemProvider) == 'ohos';
-
-  String _subtitle(_Action action, String idle) =>
-      _busy == action && _step != null ? diagnosticsStepText(_step!, harmony: _harmony) : idle;
 
   @override
   Widget build(BuildContext context) {

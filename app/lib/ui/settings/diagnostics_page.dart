@@ -32,9 +32,12 @@ import '../theme/app_icons.dart';
 import 'settings_widgets.dart';
 import 'direct_engine_settings.dart';
 import 'native_session_section.dart';
+import 'native_settings_page.dart';
 import '../common/brief_notice.dart';
 
 export 'native_session_section.dart';
+
+part 'native_diagnostics_page.dart';
 
 /// Self-service diagnostics: what the app knows about the runtime and the
 /// connection, plus a copyable report with every secret redacted.
@@ -108,6 +111,21 @@ class DiagnosticsPage extends ConsumerWidget {
       showBriefNotice(context, published == null ? l10n.diagnosticsForAiFailed : l10n.diagnosticsForAiDone);
     }
 
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      return ListenableBuilder(
+        listenable: Listenable.merge([
+          ref.watch(automaticDiagnosticsProvider),
+          ref.watch(systemImeDiagnosticsProvider),
+        ]),
+        builder: (context, _) => _NativeDiagnosticsPage(
+          runtime: runtime,
+          settings: settings,
+          connection: connection,
+          copyReport: copyReport,
+          publishForAi: publishForAi,
+        ),
+      );
+    }
     return AppPage.list(
       title: l10n.pluginsDiagnostics,
       subtitle: Text(l10n.pluginsDiagnosticsDescription),
@@ -161,10 +179,6 @@ class DiagnosticsPage extends ConsumerWidget {
         // The note belongs to the export card; the next group starts 24 below
         // it, as groups do.
         const DiagnosticsBundleNote(),
-        if (ref.watch(operatingSystemProvider) == 'android') ...[
-          const SizedBox(height: 24),
-          const NativeSessionSection(),
-        ],
         if (ref.watch(androidSystemFeaturesProvider)) ...[const SizedBox(height: 24), const DirectEngineSettings()],
       ],
     );
@@ -179,15 +193,23 @@ class AutomaticDiagnosticsSection extends ConsumerStatefulWidget {
   ConsumerState<AutomaticDiagnosticsSection> createState() => _AutomaticDiagnosticsSectionState();
 }
 
-class _AutomaticDiagnosticsSectionState extends ConsumerState<AutomaticDiagnosticsSection> with WidgetsBindingObserver {
-  bool _changing = false;
-  int _recoveryEpoch = 0;
-
+mixin _DiagnosticsLifecycle<T extends ConsumerStatefulWidget> on ConsumerState<T>, WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
   }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+}
+
+mixin _AutomaticControls<T extends ConsumerStatefulWidget> on ConsumerState<T>, WidgetsBindingObserver {
+  bool _changing = false;
+  int _recoveryEpoch = 0;
 
   @override
   void didChangeDependencies() {
@@ -197,13 +219,13 @@ class _AutomaticDiagnosticsSectionState extends ConsumerState<AutomaticDiagnosti
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
     if (state != AppLifecycleState.resumed) _recoveryEpoch++;
   }
 
   @override
   void dispose() {
     _recoveryEpoch++;
-    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
@@ -251,36 +273,51 @@ class _AutomaticDiagnosticsSectionState extends ConsumerState<AutomaticDiagnosti
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final settings = ref.watch(settingsProvider);
-    final local = ref.watch(activeHostProvider).isLocal;
-    final automatic = ref.watch(automaticDiagnosticsProvider);
+  void _watchRecoveryScope() {
     ref.listen(activeHostProvider, (previous, next) {
       if (previous != next) _recoveryEpoch++;
     });
     ref.listen(settingsProvider.select((s) => s.automaticDiagnostics), (previous, next) {
       if (previous != next) _recoveryEpoch++;
     });
+  }
+
+  String _automaticStatus(L10n l10n, AutomaticDiagnostics automatic, AppSettings settings) => switch (automatic.phase) {
+    AutomaticDiagnosticsPhase.failed =>
+      automatic.failureCode == 'store_failed'
+          ? l10n.automaticDiagnosticsStoreFailed
+          : automatic.failureCode == 'cancel_failed'
+          ? l10n.automaticDiagnosticsCancelFailed
+          : l10n.automaticDiagnosticsFailed,
+    _ when !settings.automaticDiagnostics => l10n.automaticDiagnosticsOff,
+    _ when !automatic.eligible => l10n.automaticDiagnosticsWaiting,
+    AutomaticDiagnosticsPhase.collecting => l10n.automaticDiagnosticsCollecting,
+    AutomaticDiagnosticsPhase.analyzing => l10n.automaticDiagnosticsAnalyzing,
+    AutomaticDiagnosticsPhase.complete => l10n.automaticDiagnosticsComplete,
+    AutomaticDiagnosticsPhase.cancelled => l10n.automaticDiagnosticsCancelled,
+    _ => l10n.automaticDiagnosticsReady,
+  };
+
+  void _openReport(String id) {
+    if (!ref.read(activeHostProvider).isLocal || ref.read(automaticDiagnosticsProvider).reportSessionId != id) return;
+    ref.read(currentSessionProvider.notifier).select(id);
+    Navigator.of(context).popUntil((route) => route.isFirst);
+  }
+}
+
+class _AutomaticDiagnosticsSectionState extends ConsumerState<AutomaticDiagnosticsSection>
+    with WidgetsBindingObserver, _DiagnosticsLifecycle, _AutomaticControls {
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final settings = ref.watch(settingsProvider);
+    final local = ref.watch(activeHostProvider).isLocal;
+    final automatic = ref.watch(automaticDiagnosticsProvider);
+    _watchRecoveryScope();
     return ListenableBuilder(
       listenable: automatic,
       builder: (context, _) {
-        final status = switch (automatic.phase) {
-          AutomaticDiagnosticsPhase.failed =>
-            automatic.failureCode == 'store_failed'
-                ? l10n.automaticDiagnosticsStoreFailed
-                : automatic.failureCode == 'cancel_failed'
-                ? l10n.automaticDiagnosticsCancelFailed
-                : l10n.automaticDiagnosticsFailed,
-          _ when !settings.automaticDiagnostics => l10n.automaticDiagnosticsOff,
-          _ when !automatic.eligible => l10n.automaticDiagnosticsWaiting,
-          AutomaticDiagnosticsPhase.collecting => l10n.automaticDiagnosticsCollecting,
-          AutomaticDiagnosticsPhase.analyzing => l10n.automaticDiagnosticsAnalyzing,
-          AutomaticDiagnosticsPhase.complete => l10n.automaticDiagnosticsComplete,
-          AutomaticDiagnosticsPhase.cancelled => l10n.automaticDiagnosticsCancelled,
-          _ => l10n.automaticDiagnosticsReady,
-        };
+        final status = _automaticStatus(l10n, automatic, settings);
         return SettingsSection(
           title: l10n.automaticDiagnosticsTitle,
           children: [
@@ -301,14 +338,7 @@ class _AutomaticDiagnosticsSectionState extends ConsumerState<AutomaticDiagnosti
               SettingsTile(
                 title: l10n.automaticDiagnosticsViewReport,
                 subtitle: l10n.automaticDiagnosticsReportHint,
-                onTap: !local
-                    ? null
-                    : () {
-                        // Only a deliberate tap selects this ordinary conversation.
-                        if (!ref.read(activeHostProvider).isLocal) return;
-                        ref.read(currentSessionProvider.notifier).select(id);
-                        Navigator.of(context).popUntil((route) => route.isFirst);
-                      },
+                onTap: local ? () => _openReport(id) : null,
               ),
           ],
         );
@@ -325,7 +355,7 @@ class SystemImeDiagnosticsSection extends ConsumerStatefulWidget {
   ConsumerState<SystemImeDiagnosticsSection> createState() => _SystemImeDiagnosticsSectionState();
 }
 
-class _SystemImeDiagnosticsSectionState extends ConsumerState<SystemImeDiagnosticsSection> with WidgetsBindingObserver {
+mixin _ImeControls<T extends ConsumerStatefulWidget> on ConsumerState<T>, WidgetsBindingObserver {
   late final SystemImeDiagnostics _diagnostics;
   ModalRoute<dynamic>? _route;
 
@@ -333,7 +363,6 @@ class _SystemImeDiagnosticsSectionState extends ConsumerState<SystemImeDiagnosti
   void initState() {
     super.initState();
     _diagnostics = ref.read(systemImeDiagnosticsProvider);
-    WidgetsBinding.instance.addObserver(this);
   }
 
   @override
@@ -345,6 +374,7 @@ class _SystemImeDiagnosticsSectionState extends ConsumerState<SystemImeDiagnosti
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
     // A native consent dialog makes Flutter inactive without leaving the Activity.
     // Native onActivityPaused also revokes consent when the user actually leaves.
     if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
@@ -354,11 +384,43 @@ class _SystemImeDiagnosticsSectionState extends ConsumerState<SystemImeDiagnosti
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     _diagnostics.cancelPending(notify: false);
     super.dispose();
   }
 
+  void _openImePermissions() {
+    _diagnostics.cancelPending();
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const PhoneControlScreen()));
+  }
+
+  void _collectIme() {
+    if (!_diagnostics.collecting) {
+      _diagnostics.collect(isCurrent: () => mounted && (_route?.isCurrent ?? true));
+    }
+  }
+
+  String _imeStatus(L10n l10n, {required bool ohos}) {
+    final evidence = _diagnostics.evidence;
+    return _diagnostics.collecting
+        ? l10n.systemImeCollecting
+        : switch (evidence?.code) {
+            null => l10n.systemImeNotCollected,
+            'ok' => l10n.systemImeRetained,
+            'noEvents' => l10n.systemImeNoEvents,
+            'unavailable' => ohos ? l10n.systemImeOhosUnavailable : l10n.systemImeUnavailable,
+            'unsupported' => l10n.systemImeUnsupported,
+            'denied' => l10n.systemImeDenied,
+            'cancelled' => l10n.systemImeCancelled,
+            'busy' => l10n.systemImeBusy,
+            'timeout' => l10n.systemImeTimeout,
+            'limitExceeded' => l10n.systemImeLimitExceeded,
+            _ => l10n.systemImeFailed,
+          };
+  }
+}
+
+class _SystemImeDiagnosticsSectionState extends ConsumerState<SystemImeDiagnosticsSection>
+    with WidgetsBindingObserver, _DiagnosticsLifecycle, _ImeControls {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _diagnostics,
@@ -367,21 +429,7 @@ class _SystemImeDiagnosticsSectionState extends ConsumerState<SystemImeDiagnosti
       final evidence = _diagnostics.evidence;
       // HarmonyOS records this app's own window geometry: no privileged log, nothing to grant.
       final ohos = ref.watch(operatingSystemProvider) == 'ohos';
-      final status = _diagnostics.collecting
-          ? l10n.systemImeCollecting
-          : switch (evidence?.code) {
-              null => l10n.systemImeNotCollected,
-              'ok' => l10n.systemImeRetained,
-              'noEvents' => l10n.systemImeNoEvents,
-              'unavailable' => ohos ? l10n.systemImeOhosUnavailable : l10n.systemImeUnavailable,
-              'unsupported' => l10n.systemImeUnsupported,
-              'denied' => l10n.systemImeDenied,
-              'cancelled' => l10n.systemImeCancelled,
-              'busy' => l10n.systemImeBusy,
-              'timeout' => l10n.systemImeTimeout,
-              'limitExceeded' => l10n.systemImeLimitExceeded,
-              _ => l10n.systemImeFailed,
-            };
+      final status = _imeStatus(l10n, ohos: ohos);
       return SettingsSection(
         title: ohos ? l10n.systemImeOhosTitle : l10n.systemImeTitle,
         children: [
@@ -389,9 +437,7 @@ class _SystemImeDiagnosticsSectionState extends ConsumerState<SystemImeDiagnosti
             icon: AppIcons.exportLog,
             title: ohos ? l10n.systemImeOhosCollect : l10n.systemImeCollect,
             subtitle: ohos ? l10n.systemImeOhosPrivacy : l10n.systemImePrivacy,
-            onTap: _diagnostics.collecting
-                ? null
-                : () => _diagnostics.collect(isCurrent: () => mounted && (_route?.isCurrent ?? true)),
+            onTap: _diagnostics.collecting ? null : _collectIme,
             tinted: false,
           ),
           SettingsTile(title: status, subtitle: l10n.systemImeEvidenceLimits),
@@ -406,10 +452,7 @@ class _SystemImeDiagnosticsSectionState extends ConsumerState<SystemImeDiagnosti
               icon: AppIcons.permissions,
               title: l10n.systemImePermissions,
               subtitle: l10n.systemImePermissionsHint,
-              onTap: () {
-                _diagnostics.cancelPending();
-                Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const PhoneControlScreen()));
-              },
+              onTap: _openImePermissions,
               tinted: false,
             ),
           SettingsTile(
@@ -431,9 +474,7 @@ class RuntimeLaunchFacts extends StatelessWidget {
   const RuntimeLaunchFacts({super.key, required this.status});
   final RuntimeStatus status;
 
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
+  static List<({String title, String detail})> entries(L10n l10n, RuntimeStatus status) {
     String method(String mode) => switch (mode) {
       'direct' => l10n.phoneLaunchDirect,
       'proot' => l10n.phoneLaunchCompatible,
@@ -441,48 +482,50 @@ class RuntimeLaunchFacts extends StatelessWidget {
       'ohos-embedded' => l10n.harmonyLaunchEmbedded,
       _ => mode,
     };
-    // One child of the card: keep SheetGroup's 2dp between its rows.
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      spacing: 2,
-      children: [
-        InfoRow(
-          label: l10n.phoneActualLaunchMode,
-          value: switch (status.currentExecutionMode) {
-            final String mode => method(mode),
-            null => l10n.phoneLaunchNotObserved,
+    return [
+      (
+        title: l10n.phoneActualLaunchMode,
+        detail: switch (status.currentExecutionMode) {
+          final String mode => method(mode),
+          null => l10n.phoneLaunchNotObserved,
+        },
+      ),
+      // A live process is that launch: the attempt only adds news once it ended.
+      if (status.launchSelectedMode case final selected? when status.currentExecutionMode == null)
+        (title: l10n.phoneLastLaunchSelection, detail: method(selected)),
+      if (status.directEngineFallbackReason case final reason?)
+        (
+          title: l10n.phoneDirectRejectedReason,
+          detail: switch (reason) {
+            'incompatibleFiles' => l10n.phoneDirectIncompatibleFiles,
+            'notEnoughSpace' => l10n.phoneDirectNotEnoughSpace,
+            'migrationFailed' => l10n.phoneDirectMigrationFailed,
+            'directFailed' => l10n.phoneDirectLaunchFailed,
+            'tawcrootFailed' => l10n.phoneTawcLaunchFailed,
+            'tawcrootUnsupported' => l10n.phoneTawcUnsupported,
+            'tawcrootNotBundled' || 'tawcrootApiTooOld' => l10n.phoneTawcUnavailable,
+            'safeRecovery' => l10n.phoneSafeMode,
+            _ => reason,
           },
         ),
-        // A live process is that launch: the attempt only adds news once it ended.
-        if (status.launchSelectedMode case final selected? when status.currentExecutionMode == null)
-          InfoRow(label: l10n.phoneLastLaunchSelection, value: method(selected)),
-        if (status.directEngineFallbackReason case final reason?)
-          InfoRow(
-            label: l10n.phoneDirectRejectedReason,
-            value: switch (reason) {
-              'incompatibleFiles' => l10n.phoneDirectIncompatibleFiles,
-              'notEnoughSpace' => l10n.phoneDirectNotEnoughSpace,
-              'migrationFailed' => l10n.phoneDirectMigrationFailed,
-              'directFailed' => l10n.phoneDirectLaunchFailed,
-              'tawcrootFailed' => l10n.phoneTawcLaunchFailed,
-              'tawcrootUnsupported' => l10n.phoneTawcUnsupported,
-              'tawcrootNotBundled' || 'tawcrootApiTooOld' => l10n.phoneTawcUnavailable,
-              'safeRecovery' => l10n.phoneSafeMode,
-              _ => reason,
-            },
-          ),
-        if (status.launchFailureReason case final reason?)
-          InfoRow(
-            label: l10n.phoneLaunchFailureReason,
-            value: reason == 'startFailed'
-                ? l10n.phoneLaunchStartFailed
-                : reason == 'ohos_node_exited'
-                ? l10n.harmonyLaunchNodeExited
-                : reason.startsWith('exit:') && int.tryParse(reason.substring(5)) != null
-                ? l10n.phoneLaunchExited(reason.substring(5))
-                : reason,
-          ),
-      ],
-    );
+      if (status.launchFailureReason case final reason?)
+        (
+          title: l10n.phoneLaunchFailureReason,
+          detail: reason == 'startFailed'
+              ? l10n.phoneLaunchStartFailed
+              : reason == 'ohos_node_exited'
+              ? l10n.harmonyLaunchNodeExited
+              : reason.startsWith('exit:') && int.tryParse(reason.substring(5)) != null
+              ? l10n.phoneLaunchExited(reason.substring(5))
+              : reason,
+        ),
+    ];
   }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    spacing: 2,
+    children: [for (final fact in entries(context.l10n, status)) InfoRow(label: fact.title, value: fact.detail)],
+  );
 }

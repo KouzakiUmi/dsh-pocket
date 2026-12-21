@@ -32,6 +32,7 @@ import '../account/support.dart' show FakeBrowser;
 import '../engine_settings/support.dart' as engine;
 import '../remote/support/fake_relay.dart';
 import '../shell/golden_harness.dart';
+import '../support/native_settings_view.dart';
 
 final _zh = lookupL10n(AppLocale.zhCN);
 
@@ -190,8 +191,11 @@ void main() {
 
     testWidgets('on Android: no row, and the channel is never asked', (tester) async {
       vault.failure = 'secrets_unreadable';
+      late Map page;
+      mockNativeSettingsView((_, model) => page = model);
       await pumpPrivacy(tester, 'android');
-      expect(find.text(_zh.harmonyCredentialsClear), findsNothing);
+      final rows = (page['groups'] as List).expand((g) => (g['rows'] as List));
+      expect(rows.map((r) => r['title']), isNot(contains(_zh.harmonyCredentialsClear)));
       expect(vault.calls, isEmpty);
     });
   });

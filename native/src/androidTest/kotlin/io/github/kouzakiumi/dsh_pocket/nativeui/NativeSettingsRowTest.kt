@@ -24,6 +24,30 @@ class NativeSettingsRowTest : InstrumentationTestCase() {
         "divider" to Color.LTGRAY,
     )
 
+    fun testPermissionRadioWaitsForConfirmedSelection() = runTestOnUiThread {
+        val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
+        val row = NativeSettingsRow(context)
+        val events = mutableListOf<Pair<String, Any>>()
+        fun bind(checked: Boolean, enabled: Boolean) {
+            row.bind(
+                mapOf("id" to "preset", "kind" to "radio", "title" to "Full", "enabled" to enabled, "value" to checked),
+                theme,
+            ) { id, value -> events.add(id to value) }
+        }
+        bind(false, true)
+        row.headerRow.performClick()
+        val node = row.headerRow.createAccessibilityNodeInfo()
+        assertEquals(RadioButton::class.java.name, node.className)
+        assertFalse(node.isChecked)
+        bind(true, true)
+        assertTrue(row.headerRow.createAccessibilityNodeInfo().isChecked)
+        row.headerRow.performClick()
+        bind(false, false)
+        row.headerRow.performClick()
+        assertEquals(listOf("preset" to true), events)
+        row.dispose()
+    }
+
     fun testToggleActionChoiceAndRebindCallbackGuard() = runTestOnUiThread {
         val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
         val row = NativeSettingsRow(context)
@@ -99,6 +123,24 @@ class NativeSettingsRowTest : InstrumentationTestCase() {
         row.activeResetButton!!.performClick()
         assertEquals(listOf("mode" to mapOf("reset" to true)), events2)
         row.dispose()
+    }
+
+    fun testMultilinePersonaRequiresExplicitSaveAndPreservesNewlines() = runTestOnUiThread {
+        val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
+        val row = NativeSettingsRow(context)
+        val values = mutableListOf<Any>()
+        row.bind(mapOf(
+            "id" to "persona", "title" to "Persona", "kind" to "text",
+            "multiline" to true, "value" to "Start", "enabled" to true,
+        ), theme) { _, value -> values.add(value) }
+        row.headerRow.performClick()
+        val edit = row.activeEditText!!
+        assertTrue(edit.maxLines > 1)
+        assertTrue(edit.inputType and android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0)
+        edit.setText("First\nSecond")
+        assertTrue(values.isEmpty())
+        row.activeSaveButton!!.performClick()
+        assertEquals(listOf("First\nSecond"), values)
     }
 
     fun testNumberAndTextPreserveDraftAcrossRebindAndRejectInvalidInputs() = runTestOnUiThread {
@@ -371,6 +413,76 @@ class NativeSettingsRowTest : InstrumentationTestCase() {
             } catch (_: IllegalArgumentException) {
                 // Expected.
             }
+        }
+        row.dispose()
+    }
+
+    fun testInfoRowReadOnlyMonoLongTextAndRebind() = runTestOnUiThread {
+        val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
+        val row = NativeSettingsRow(context)
+        val events = mutableListOf<Pair<String, Any>>()
+        val longDetail = "diag/" + "segment_".repeat(18) + "end.log"
+
+        row.bind(
+            mapOf(
+                "id" to "diag-path",
+                "title" to "日志文件路径",
+                "detail" to longDetail,
+                "kind" to "info",
+                "mono" to true,
+                "enabled" to false,
+            ),
+            theme,
+        ) { id, value -> events.add(id to value) }
+        assertEquals(1f, row.headerRow.alpha, 0.001f)
+        assertFalse(row.headerRow.isEnabled)
+        assertFalse(row.headerRow.isClickable)
+        assertEquals(View.GONE, row.headerRow.getChildAt(2).visibility)
+        assertEquals(Typeface.MONOSPACE, row.detailView.typeface)
+        assertEquals(Int.MAX_VALUE, row.detailView.maxLines)
+        assertNull(row.detailView.ellipsize)
+        assertEquals(longDetail, row.detailView.text.toString())
+        assertEquals("日志文件路径, $longDetail", row.headerRow.contentDescription.toString())
+        row.headerRow.performClick()
+        assertTrue(events.isEmpty())
+
+        // Re-binding plain info with omitted enabled/mono restores normal typeface.
+        row.bind(
+            mapOf(
+                "id" to "version",
+                "title" to "版本",
+                "detail" to "2.3.13",
+                "kind" to "info",
+            ),
+            theme,
+        ) { id, value -> events.add(id to value) }
+        assertEquals(1f, row.headerRow.alpha, 0.001f)
+        assertFalse(row.headerRow.isClickable)
+        assertTrue(row.detailView.typeface !== Typeface.MONOSPACE)
+
+        // Re-binding back to an action row restores trailing container and clickability.
+        row.bind(
+            mapOf(
+                "id" to "act",
+                "title" to "打开",
+                "kind" to "action",
+                "enabled" to true,
+            ),
+            theme,
+        ) { id, value -> events.add(id to value) }
+        assertEquals(View.VISIBLE, row.headerRow.getChildAt(2).visibility)
+        assertTrue(row.headerRow.isClickable)
+        row.headerRow.performClick()
+        assertEquals(listOf("act" to true), events)
+
+        try {
+            row.bind(
+                mapOf("id" to "bad", "title" to "Bad", "kind" to "info", "mono" to "yes"),
+                theme,
+            ) { _, _ -> }
+            fail("Expected IllegalArgumentException for non-boolean mono")
+        } catch (_: IllegalArgumentException) {
+            // Expected.
         }
         row.dispose()
     }

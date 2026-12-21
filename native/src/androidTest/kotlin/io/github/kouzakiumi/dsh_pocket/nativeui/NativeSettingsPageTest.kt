@@ -376,4 +376,65 @@ class NativeSettingsPageTest : InstrumentationTestCase() {
         assertTrue(page.findViewWithTag<LinearLayout>("overview-group")!!.measuredHeight > 0)
         page.dispose()
     }
+
+    fun testObserveRowVisibleCallbackDeduplicationScrollReturnAndMissingRow() = runTestOnUiThread {
+        val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
+        val rowEvents = mutableListOf<Triple<Int, String, Any>>()
+        val visibleEvents = mutableListOf<Pair<Int, String>>()
+        val page = NativeSettingsPage(
+            context,
+            onBack = {},
+            onRow = { epoch, id, value -> rowEvents.add(Triple(epoch, id, value)) },
+            onVisible = { epoch, id -> visibleEvents.add(epoch to id) },
+        )
+        val rows = (0 until 20).map { i ->
+            mapOf(
+                "id" to "r$i",
+                "title" to "诊断项 $i",
+                "detail" to "只读说明 $i",
+                "kind" to "info",
+            )
+        }
+        val groups = listOf(mapOf("id" to "diag-group", "title" to "诊断", "rows" to rows))
+
+        // Non-existent observeRow never fires.
+        page.render(pageModel(viewEpoch = 1, groups = groups) + ("observeRow" to "missing"), emptyMap())
+        page.layoutAt(360, 320)
+        assertFalse(page.checkObservedRowVisible())
+        assertTrue(visibleEvents.isEmpty())
+
+        // Offscreen observed row waits until its center enters the scroll viewport.
+        page.render(pageModel(viewEpoch = 1, groups = groups) + ("observeRow" to "r18"), emptyMap())
+        page.layoutAt(360, 320)
+        assertFalse(page.checkObservedRowVisible())
+        assertTrue(visibleEvents.isEmpty())
+
+        page.scrollView.scrollTo(0, page.contentLayout.height)
+        page.checkObservedRowVisible()
+        assertEquals(listOf(1 to "r18"), visibleEvents)
+        assertTrue(rowEvents.isEmpty())
+
+        // Same viewEpoch + id is deduplicated across re-checks and re-renders.
+        assertFalse(page.checkObservedRowVisible())
+        page.render(pageModel(viewEpoch = 1, groups = groups) + ("observeRow" to "r18"), emptyMap())
+        page.layoutAt(360, 320)
+        assertFalse(page.checkObservedRowVisible())
+        assertEquals(listOf(1 to "r18"), visibleEvents)
+
+        // New viewEpoch (e.g. returning to the page) reports again once visible.
+        page.scrollView.scrollTo(0, 0)
+        page.render(pageModel(viewEpoch = 2, groups = groups) + ("observeRow" to "r18"), emptyMap())
+        page.layoutAt(360, 320)
+        assertFalse(page.checkObservedRowVisible())
+        assertEquals(listOf(1 to "r18"), visibleEvents)
+
+        page.scrollView.scrollTo(0, page.contentLayout.height)
+        page.checkObservedRowVisible()
+        assertEquals(listOf(1 to "r18", 2 to "r18"), visibleEvents)
+        assertTrue(rowEvents.isEmpty())
+
+        page.dispose()
+        assertFalse(page.checkObservedRowVisible())
+        assertEquals(listOf(1 to "r18", 2 to "r18"), visibleEvents)
+    }
 }

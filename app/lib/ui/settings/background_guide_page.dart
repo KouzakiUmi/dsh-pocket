@@ -15,6 +15,7 @@ import '../common/brief_notice.dart';
 import '../shell/page_frame.dart';
 import '../theme/theme.dart';
 import 'settings_widgets.dart';
+import 'native_background_guide.dart';
 import '../common/row_marks.dart';
 import '../common/smooth_size.dart';
 
@@ -23,8 +24,11 @@ class BackgroundGuidePage extends ConsumerWidget {
   const BackgroundGuidePage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) =>
-      ref.watch(androidSystemFeaturesProvider) ? const _KeepRunningGuide() : const _SuspendedPage();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final os = ref.watch(operatingSystemProvider);
+    if (os == 'android') return const NativeBackgroundGuidePage();
+    return ref.watch(androidSystemFeaturesProvider) ? const _KeepRunningGuide() : const _SuspendedPage();
+  }
 }
 
 /// Keeping conversations running in the background: this phone maker's own
@@ -43,7 +47,53 @@ class _KeepRunningGuide extends ConsumerStatefulWidget {
 }
 
 /// One maker's switch: the name it has in their settings, and the way there.
-typedef _VendorSwitch = ({String name, String key, String path});
+typedef BackgroundVendorSwitch = ({String name, String key, String path});
+
+/// This phone's row, by the native vendor key; `{app}` is the app's name in system settings.
+Map<String, BackgroundVendorSwitch> backgroundVendorSwitches(L10n l10n) => <String, BackgroundVendorSwitch>{
+  'vivo': (name: 'vivo / iQOO', key: l10n.pluginsAllowHighPower, path: l10n.pluginsVivoBatteryPath('{app}')),
+  'xiaomi': (
+    name: l10n.brandXiaomi,
+    key: l10n.pluginsXiaomiBatterySetting,
+    path: l10n.pluginsXiaomiBatteryPath('{app}'),
+  ),
+  'huawei': (
+    name: l10n.brandHuawei,
+    key: l10n.pluginsHuaweiBatterySetting,
+    path: l10n.pluginsHuaweiBatteryPath('{app}'),
+  ),
+  'honor': (name: l10n.brandHonor, key: l10n.pluginsHuaweiBatterySetting, path: l10n.pluginsHuaweiBatteryPath('{app}')),
+  'oppo': (name: l10n.brandOppo, key: l10n.pluginsOppoBatterySetting, path: l10n.pluginsOppoBatteryPath('{app}')),
+  'samsung': (
+    name: l10n.brandSamsung,
+    key: l10n.pluginsSamsungBatterySetting,
+    path: l10n.pluginsSamsungBatteryPath('{app}'),
+  ),
+};
+
+/// Every maker, for phones of the others: (vendor keys, label, where).
+List<(Set<String>, String, List<String>)> backgroundVendorList(L10n l10n) => [
+  ({'vivo'}, l10n.brandVivoOs, [l10n.pluginsVivoBatteryPath('{app}'), l10n.pluginsVivoBatteryStep]),
+  ({'xiaomi'}, l10n.brandXiaomiOs, [l10n.pluginsXiaomiBatteryFullPath('{app}'), l10n.pluginsXiaomiAutostart]),
+  ({'huawei', 'honor'}, l10n.brandHuaweiOs, [l10n.pluginsHuaweiBatteryPath('{app}'), l10n.pluginsHuaweiBatteryStep]),
+  ({'oppo'}, l10n.brandOppoOs, [l10n.pluginsOppoBatteryPath('{app}'), l10n.pluginsOppoBatteryStep]),
+  ({'samsung'}, l10n.brandSamsungOs, [l10n.pluginsSamsungBatteryPath('{app}'), l10n.pluginsSamsungBatteryStep]),
+];
+
+/// Status text shared by the Android native and Flutter background protection sections.
+String formatAudioAndLocationStatus(L10n l10n, BackgroundProtection protection, String? issue) {
+  final active = switch ((protection.audioActive, protection.locationActive)) {
+    (true, true) => l10n.backgroundProtectionBothActive,
+    (true, false) => l10n.backgroundProtectionAudioActive,
+    (false, true) => l10n.backgroundProtectionLocationActive,
+    _ => null,
+  };
+  if (issue != null) return active == null ? issue : '$active · $issue';
+  return active ??
+      (protection.audioEnabled || protection.locationEnabled
+          ? l10n.backgroundProtectionReady
+          : l10n.backgroundProtectionOff);
+}
 
 class _KeepRunningGuideState extends _ProtectionPageState<_KeepRunningGuide> {
   late final AppLifecycleListener _lifecycle;
@@ -65,56 +115,9 @@ class _KeepRunningGuideState extends _ProtectionPageState<_KeepRunningGuide> {
     super.dispose();
   }
 
-  /// This phone's row, by the native vendor key; `{app}` is the app's name in system settings.
-  static Map<String, _VendorSwitch> get _switches => <String, _VendorSwitch>{
-    'vivo': (name: 'vivo / iQOO', key: appL10n.pluginsAllowHighPower, path: appL10n.pluginsVivoBatteryPath('{app}')),
-    'xiaomi': (
-      name: appL10n.brandXiaomi,
-      key: appL10n.pluginsXiaomiBatterySetting,
-      path: appL10n.pluginsXiaomiBatteryPath('{app}'),
-    ),
-    'huawei': (
-      name: appL10n.brandHuawei,
-      key: appL10n.pluginsHuaweiBatterySetting,
-      path: appL10n.pluginsHuaweiBatteryPath('{app}'),
-    ),
-    'honor': (
-      name: appL10n.brandHonor,
-      key: appL10n.pluginsHuaweiBatterySetting,
-      path: appL10n.pluginsHuaweiBatteryPath('{app}'),
-    ),
-    'oppo': (
-      name: appL10n.brandOppo,
-      key: appL10n.pluginsOppoBatterySetting,
-      path: appL10n.pluginsOppoBatteryPath('{app}'),
-    ),
-    'samsung': (
-      name: appL10n.brandSamsung,
-      key: appL10n.pluginsSamsungBatterySetting,
-      path: appL10n.pluginsSamsungBatteryPath('{app}'),
-    ),
-  };
+  static Map<String, BackgroundVendorSwitch> get _switches => backgroundVendorSwitches(appL10n);
 
-  /// Every maker, for phones of the others: (vendor keys, label, where).
-  static List<(Set<String>, String, List<String>)> get _vendors => [
-    ({'vivo'}, appL10n.brandVivoOs, [appL10n.pluginsVivoBatteryPath('{app}'), appL10n.pluginsVivoBatteryStep]),
-    (
-      {'xiaomi'},
-      appL10n.brandXiaomiOs,
-      [appL10n.pluginsXiaomiBatteryFullPath('{app}'), appL10n.pluginsXiaomiAutostart],
-    ),
-    (
-      {'huawei', 'honor'},
-      appL10n.brandHuaweiOs,
-      [appL10n.pluginsHuaweiBatteryPath('{app}'), appL10n.pluginsHuaweiBatteryStep],
-    ),
-    ({'oppo'}, appL10n.brandOppoOs, [appL10n.pluginsOppoBatteryPath('{app}'), appL10n.pluginsOppoBatteryStep]),
-    (
-      {'samsung'},
-      appL10n.brandSamsungOs,
-      [appL10n.pluginsSamsungBatteryPath('{app}'), appL10n.pluginsSamsungBatteryStep],
-    ),
-  ];
+  static List<(Set<String>, String, List<String>)> get _vendors => backgroundVendorList(appL10n);
 
   Widget _androidProtectionSection(BackgroundProtection protection, {required bool readFailed}) {
     final l10n = context.l10n;
@@ -259,20 +262,8 @@ abstract class _ProtectionPageState<T extends ConsumerStatefulWidget> extends Co
     if (!opened) showBriefNotice(context, context.l10n.accessOpenFailed);
   }
 
-  String _audioAndLocationStatus(BackgroundProtection protection, String? issue) {
-    final l10n = context.l10n;
-    final active = switch ((protection.audioActive, protection.locationActive)) {
-      (true, true) => l10n.backgroundProtectionBothActive,
-      (true, false) => l10n.backgroundProtectionAudioActive,
-      (false, true) => l10n.backgroundProtectionLocationActive,
-      _ => null,
-    };
-    if (issue != null) return active == null ? issue : '$active · $issue';
-    return active ??
-        (protection.audioEnabled || protection.locationEnabled
-            ? l10n.backgroundProtectionReady
-            : l10n.backgroundProtectionOff);
-  }
+  String _audioAndLocationStatus(BackgroundProtection protection, String? issue) =>
+      formatAudioAndLocationStatus(context.l10n, protection, issue);
 
   List<Widget> _audioAndLocationSwitches(BackgroundProtection protection, {bool android = false}) {
     final l10n = context.l10n;

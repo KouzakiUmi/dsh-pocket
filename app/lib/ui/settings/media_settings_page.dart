@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../state/engine_settings_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/media_generation.dart';
@@ -26,6 +27,7 @@ import '../plugins/plugins_screen.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import 'media/media_settings_home.dart';
+import 'media/native_media_settings_page.dart';
 
 class MediaSettingsPage extends ConsumerWidget {
   const MediaSettingsPage({super.key});
@@ -33,17 +35,85 @@ class MediaSettingsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
+    final android = ref.watch(operatingSystemProvider) == 'android';
     final namespaces = ref.watch(engineSettingsProvider.select((s) => s.value?.namespaces));
     final ns =
         (namespaces == null ? null : mediaNamespacesOf(namespaces).firstOrNull) ??
         mediaSettingsNamespaces.where((n) => namespaces?.containsKey(n) ?? false).firstOrNull;
     final plugin = ref.watch(mediaPluginProvider);
-    if (ns != null) return MediaSettingsHomePage(ns: ns);
+    if (ns != null) {
+      return MediaSettingsHomePage(ns: ns);
+    }
     // Still reading what the host has: the scaffold's own loading state.
     if (namespaces == null && plugin == MediaPluginState.ready) {
       return MediaSettingsHomePage(ns: mediaSettingsNamespaces.first);
     }
-    return AppPage.list(title: l10n.mediaSettingsTitle, children: const [SizedBox(height: 48), MediaInstallPrompt()]);
+    return android
+        ? const NativeMediaInstallPage()
+        : AppPage.list(title: l10n.mediaSettingsTitle, children: const [SizedBox(height: 48), MediaInstallPrompt()]);
+  }
+}
+
+/// Whether this host refuses installing the media plugin (and it isn't already installed).
+bool mediaInstallRefused(WidgetRef ref) =>
+    (ref.watch(pluginHostProvider)?.installRefused ?? false) &&
+    !(ref
+            .watch(installedPluginsProvider)
+            .value
+            ?.any((b) => isMediaPluginName(b.name) && (b.installed || b.availability == 'profile')) ??
+        false);
+
+/// Installs the official market's media plugin or opens the right management sheet,
+/// keeping host, client, and route ownership guards identical on Flutter and Android.
+Future<void> installMediaPluginFromPrompt(
+  BuildContext context,
+  WidgetRef ref,
+  MarketEntry? entry, {
+  VoidCallback? onInstalled,
+}) async {
+  final listed =
+      ref
+          .read(installedPluginsProvider)
+          .value
+          ?.any((b) => isMediaPluginName(b.name) && (b.installed || b.availability == 'profile')) ??
+      false;
+  if (entry == null || listed) {
+    await openMediaPluginMarket(context, tab: listed ? PluginsTab.installed : PluginsTab.market);
+    return;
+  }
+  final host = ref.read(pluginHostProvider);
+  if (host == null || !host.canInstall || marketNeedsApp(entry, ref.read(appVersionProvider)) != null) {
+    await showMarketPluginSheet(context, entry);
+    return;
+  }
+  // This consumer closes its sheet; the shared install result may still be
+  // returned after its Host or route has lost ownership.
+  final container = ProviderScope.containerOf(context, listen: false);
+  final originHost = container.read(activeHostProvider);
+  final route = ModalRoute.of(context);
+  var retired = false;
+  final hostChanges = container.listen(activeHostProvider, (_, next) {
+    if (next != originHost) retired = true;
+  });
+  // A display PluginHost can disappear/rebuild while this same client
+  // recovers a lost install response. Only a replacement client retires it.
+  final connectionChanges = container.listen(activeConnectionProvider, (_, next) {
+    final client = next.value?.client;
+    if (client != null && !identical(client, host.client)) retired = true;
+  });
+  try {
+    final job = await installMarketEntry(context, entry);
+    if (job?.phase == PluginInstallPhase.succeeded &&
+        context.mounted &&
+        !retired &&
+        container.read(activeHostProvider) == originHost &&
+        identical(container.read(activeConnectionProvider).value?.client, host.client) &&
+        route?.isCurrent == true) {
+      onInstalled?.call();
+    }
+  } finally {
+    hostChanges.close();
+    connectionChanges.close();
   }
 }
 
@@ -60,66 +130,13 @@ class MediaInstallPrompt extends ConsumerWidget {
   /// The plugin is on this host now (the sheet closes).
   final VoidCallback? onInstalled;
 
-  Future<void> _install(BuildContext context, WidgetRef ref, MarketEntry? entry) async {
-    final listed =
-        ref
-            .read(installedPluginsProvider)
-            .value
-            ?.any((b) => isMediaPluginName(b.name) && (b.installed || b.availability == 'profile')) ??
-        false;
-    if (entry == null || listed) {
-      await openMediaPluginMarket(context, tab: listed ? PluginsTab.installed : PluginsTab.market);
-      return;
-    }
-    final host = ref.read(pluginHostProvider);
-    if (host == null || !host.canInstall || marketNeedsApp(entry, ref.read(appVersionProvider)) != null) {
-      await showMarketPluginSheet(context, entry);
-      return;
-    }
-    // This consumer closes its sheet; the shared install result may still be
-    // returned after its Host or route has lost ownership.
-    final container = ProviderScope.containerOf(context, listen: false);
-    final originHost = container.read(activeHostProvider);
-    final route = ModalRoute.of(context);
-    var retired = false;
-    final hostChanges = container.listen(activeHostProvider, (_, next) {
-      if (next != originHost) retired = true;
-    });
-    // A display PluginHost can disappear/rebuild while this same client
-    // recovers a lost install response. Only a replacement client retires it.
-    final connectionChanges = container.listen(activeConnectionProvider, (_, next) {
-      final client = next.value?.client;
-      if (client != null && !identical(client, host.client)) retired = true;
-    });
-    try {
-      final job = await installMarketEntry(context, entry);
-      if (job?.phase == PluginInstallPhase.succeeded &&
-          context.mounted &&
-          !retired &&
-          container.read(activeHostProvider) == originHost &&
-          identical(container.read(activeConnectionProvider).value?.client, host.client) &&
-          route?.isCurrent == true) {
-        onInstalled?.call();
-      }
-    } finally {
-      hostChanges.close();
-      connectionChanges.close();
-    }
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final entry = ref.watch(mediaMarketEntryProvider);
     final job = entry == null ? null : ref.watch(pluginInstallsProvider.select((jobs) => jobs[entry.name]));
     // Installed and off still has the plugin pages to go to; otherwise this engine has no way to get it.
-    final refused =
-        (ref.watch(pluginHostProvider)?.installRefused ?? false) &&
-        !(ref
-                .watch(installedPluginsProvider)
-                .value
-                ?.any((b) => isMediaPluginName(b.name) && (b.installed || b.availability == 'profile')) ??
-            false);
+    final refused = mediaInstallRefused(ref);
     return EmptyView(
       icon: AppIcons.generateMedia,
       compact: compact,
@@ -136,7 +153,7 @@ class MediaInstallPrompt extends ConsumerWidget {
               ),
             )
           : OutlinedButton(
-              onPressed: () => unawaited(_install(context, ref, entry)),
+              onPressed: () => unawaited(installMediaPluginFromPrompt(context, ref, entry, onInstalled: onInstalled)),
               style: OutlinedButton.styleFrom(
                 minimumSize: Size(0, compact ? 38 : 44),
                 padding: const EdgeInsets.symmetric(horizontal: 20),

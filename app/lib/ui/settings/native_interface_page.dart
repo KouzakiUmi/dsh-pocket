@@ -6,7 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../personal_build.dart';
-import '../../state/engine_settings/schema_fields.dart';
+import '../engine_settings/native_engine_fields.dart';
 import '../../state/engine_settings_state.dart';
 import '../../state/quick_panel_state.dart';
 import '../../state/settings_state.dart';
@@ -145,98 +145,8 @@ class _NativeInterfacePageState extends ConsumerState<NativeInterfacePage> {
         ),
       ], spot: Spots.quickPanel),
       data.panel(TableTintSection.nativePanel(context, ref), l.hubTableTint, spot: Spots.tableTint),
-      if (engine != null) ..._engineGroups(data, engine, _editor!),
+      if (engine != null) ...nativeEngineGroups(context, ref, data, engine, _editor!, webInterfaceGroups(l)),
     ];
     return NativeSettingsPage(title: l.hubSettingsInterface, data: data, groups: groups, scope: _scope);
-  }
-
-  Iterable<NativeRow> _engineGroups(NativeSettingsData data, EngineSettings engine, SettingsEditSession editor) sync* {
-    final l = context.l10n;
-    for (final (index, section) in webInterfaceGroups(l).indexed) {
-      final rows = <NativeRow>[];
-      for (final spec in section.fields) {
-        final field = spec.ref;
-        final node = engine.nodeOf(field);
-        if (node == null) continue;
-        final kind = kindOf(node);
-        // These eight web preferences are scalar. Never send a secret or an
-        // unexpected compound value to an Android text editor.
-        if (!const {FieldKind.toggle, FieldKind.choice, FieldKind.number, FieldKind.text}.contains(kind)) continue;
-        final copy = spec.copy;
-        final meta = valueNodeOf(node).meta;
-        final value = engine.valueOf(field) ?? engine.inheritedOf(field, fallback: copy.fallback);
-        final layer = engine.layerOf(field);
-        final modified = layer == FieldLayer.user;
-        final enabled =
-            editor.active &&
-            engine.canWrite(field.ns) &&
-            !engine.isSaving(field) &&
-            !schemaPathDisabled(engine[field.ns]!.schema, field.path) &&
-            !node.effective.meta.disabled &&
-            !node.meta.disabled;
-        final options = kind == FieldKind.choice ? choicesFor(node, copy) : const <(Object?, String)>[];
-        final detail =
-            engine.errorOf(field) ?? (layer == FieldLayer.locked ? l.engineFieldLocked : hintFor(node, copy));
-        final id = field.toString();
-        rows.add({
-          'id': id,
-          'spot': ?SettingsIndex.forField(field.ns, field.path)?.id,
-          'title': labelFor(spec.key, node, copy),
-          'detail': [
-            ?detail,
-            if (engine.isStaged(field)) l.pluginConfigUnsaved else if (modified && enabled) l.engineFieldModified,
-          ].join(' · '),
-          'kind': kind.name,
-          'modified': modified,
-          'enabled': enabled,
-          'saveLabel': l.commonSave,
-          'resetLabel': l.engineFieldRestoreDefault,
-          'cancelLabel': l.commonCancel,
-          'value': switch (kind) {
-            FieldKind.toggle => value == true,
-            FieldKind.choice => options.indexWhere((o) => o.$1 == choiceValue(value, copy)),
-            _ => value?.toString() ?? '',
-          },
-          if (kind == FieldKind.choice) 'options': [for (final option in options) option.$2],
-          if (kind == FieldKind.number) ...{
-            'min': ?meaningfulMin(meta),
-            'max': ?meaningfulMax(meta),
-            'integer': isInteger(meta),
-          },
-        });
-        if (!enabled) continue;
-        data.actions[id] = (input) async {
-          if (!editor.active || !identical(ref.read(engineSettingsProvider).value, engine)) return;
-          if (input case {'reset': true}) {
-            if (modified) await editor.reset(field);
-            return;
-          }
-          final Object? next;
-          switch (kind) {
-            case FieldKind.toggle:
-              if (input is! bool) return;
-              Feel.toggle(input);
-              next = input;
-            case FieldKind.choice:
-              if (input is! int || input < 0 || input >= options.length) return;
-              next = options[input].$1;
-            case FieldKind.number:
-              if (input is! String || input.trim().isEmpty || validateNumber(input, meta, FieldUnit.plain) != null) {
-                return;
-              }
-              next = num.tryParse(input);
-              if (next is! num || !next.isFinite) return;
-            case FieldKind.text:
-              if (input is! String || validateText(input, meta, patternMessage: copy.patternMessage) != null) return;
-              next = input;
-            default:
-              return;
-          }
-          editor.clearError(field);
-          await editor.set(field, next, fallback: copy.fallback);
-        };
-      }
-      if (rows.isNotEmpty) yield data.group('engine-$index', section.title!, rows, footer: section.footer);
-    }
   }
 }

@@ -5,6 +5,7 @@ import 'package:dsh_app/runtime/runtime_state.dart';
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/notify_state.dart' show notifyChannelProvider;
 import 'package:dsh_app/ui/settings/background_guide_page.dart';
+import 'package:dsh_app/ui/common/native_panel_host.dart';
 import 'package:dsh_app/ui/settings/settings_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -283,8 +284,11 @@ void main() {
       await pump(tester, _Notify(const NotifySystemStatus()), os: 'android');
       expect(find.text(zh.harmonyBackgroundSubtitle), findsNothing);
       expect(find.byKey(row), findsNothing);
-      expect(find.text(zh.pluginsSystemBatteryOptimization), findsOneWidget);
-      expect(find.text(zh.pluginsBackgroundDescription), findsOneWidget);
+      final panel = tester.widget<NativePanelHost>(find.byType(NativePanelHost));
+      expect(panel.viewType, 'dsh/native/settings_page');
+      final battery = (panel.model['groups'] as List).singleWhere((g) => g['id'] == 'battery');
+      expect(battery['rows'].single['title'], zh.pluginsSystemBatteryOptimization);
+      expect(panel.model['subtitle'], zh.pluginsBackgroundDescription);
     });
   });
 }

@@ -15,6 +15,9 @@ import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../runtime/runtime_state.dart';
 import '../../state/android_features.dart';
+import '../../state/ask_ai.dart' show askAiAvailableProvider;
+import '../settings/native_settings_page.dart';
+import '../settings/native_offline_row.dart';
 import '../../state/connection_state.dart';
 import '../../state/engine_settings_state.dart' show describeSettingsError;
 import '../../state/features_state.dart';
@@ -90,7 +93,13 @@ class _PermissionPageState extends ConsumerState<PermissionPage> {
     final sessionId = widget.sessionId;
     final client = ref.read(activeConnectionProvider).value?.client;
     if (sessionId == null || client == null || _busy) return;
-    if (!await _confirm(value) || !mounted) return;
+    if (!await _confirm(value) ||
+        !mounted ||
+        _busy ||
+        widget.sessionId != sessionId ||
+        !identical(ref.read(activeConnectionProvider).value?.client, client)) {
+      return;
+    }
     setState(() => _busy = true);
     try {
       final result = await client.setPermissionPreset(sessionId, value);
@@ -98,8 +107,10 @@ class _PermissionPageState extends ConsumerState<PermissionPage> {
     } catch (e) {
       if (mounted) _toast(featureErrorText(context.l10n.featuresSwitchFailed, e));
     } finally {
-      ref.invalidate(permissionStateProvider(sessionId));
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        ref.invalidate(permissionStateProvider(sessionId));
+        setState(() => _busy = false);
+      }
     }
   }
 
@@ -109,30 +120,52 @@ class _PermissionPageState extends ConsumerState<PermissionPage> {
     final state = ref.read(permissionStateProvider(widget.sessionId)).value;
     final allowed = state?.defaultOptions ?? state?.options.where((o) => o.value != 'auto');
     if (client == null || _busy || revision == null || allowed?.any((o) => o.value == value) != true) return;
-    if (!await _confirm(value) || !mounted || ref.read(activeHostProvider) != owner) return;
+    if (!await _confirm(value) ||
+        !mounted ||
+        _busy ||
+        ref.read(activeHostProvider) != owner ||
+        !identical(ref.read(activeConnectionProvider).value?.client, client) ||
+        ref.read(permissionStateProvider(widget.sessionId)).value?.defaultRevision != revision) {
+      return;
+    }
     setState(() => _busy = true);
     try {
       final problem = await writePermissionDefault(ref, client, value, revision);
       if (problem != null && mounted) _toast(problem);
     } finally {
-      ref.invalidate(permissionStateProvider(widget.sessionId));
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        ref.invalidate(permissionStateProvider(widget.sessionId));
+        setState(() => _busy = false);
+      }
     }
   }
 
   /// 访问手机文件: what AI may touch first, then the system's own grant; the
   /// engine restarts so its mounts follow.
   Future<void> _onPhoneFiles(bool next) async {
+    if (_busy || !ref.read(activeHostProvider).isLocal) return;
+    setState(() => _busy = true);
+    try {
+      await _applyPhoneFiles(next);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _applyPhoneFiles(bool next) async {
+    bool current() => mounted && ref.read(activeHostProvider).isLocal;
     final l10n = context.l10n;
     final notifier = ref.read(settingsProvider.notifier);
     if (next) {
       final ok = await confirmRisk(context, RiskNotices.phoneFiles);
-      if (!ok || !mounted) return;
+      if (!ok || !current()) return;
       final bridge = ref.read(runtimeBridgeProvider);
       var access = await bridge.requestStorage();
+      if (!current()) return;
       if (!access.granted && access.permission && !access.legacy) {
         // Device ignores legacy storage: fall back to the "All files access" page.
         await bridge.openAllFilesAccess();
+        if (!current()) return;
         access = await bridge.storageStatus();
       }
       if (!access.granted) {
@@ -140,9 +173,12 @@ class _PermissionPageState extends ConsumerState<PermissionPage> {
         return;
       }
     }
+    if (!current()) return;
     await notifier.setPhoneStorage(next);
     // Binds are fixed at launch: restart a running engine so the change applies.
-    if (ref.read(localRuntimeProvider).status.phase == RuntimePhase.running && mounted) {
+    if (mounted &&
+        ref.read(activeHostProvider).isLocal &&
+        ref.read(localRuntimeProvider).status.phase == RuntimePhase.running) {
       unawaited(EngineControl.restart(ProviderScope.containerOf(context, listen: false)));
     }
   }
@@ -189,6 +225,111 @@ class _PermissionPageState extends ConsumerState<PermissionPage> {
     final phoneFiles = ref.watch(settingsProvider.select((s) => s.phoneStorage));
     final android = !isDesktop && ref.watch(androidSystemFeaturesProvider);
     final confirm = android ? ref.watch(phoneProvider.select((s) => s.policies?.confirmMode)) : null;
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      final data = NativeSettingsData(l10n);
+      final host = ref.watch(activeHostProvider);
+      NativeRow presets(
+        SettingSpot spot,
+        String title,
+        Iterable<PermissionOption> choices,
+        String? selected,
+        Future<void> Function(String)? pick, {
+        String? footer,
+      }) {
+        final rows = <NativeRow>[];
+        final seen = <String>{};
+        for (final option in choices) {
+          if (option.value.isEmpty || !seen.add(option.value)) continue;
+          final id = '${spot.id}:${Uri.encodeComponent(option.value)}';
+          final checked = selected == option.value;
+          final enabled = !_busy && pick != null;
+          rows.add({
+            'id': id,
+            'kind': 'radio',
+            'title': permissionName(option.value, option.name),
+            'detail': ?permissionHint(option.value, option.description),
+            'value': checked,
+            'enabled': enabled,
+          });
+          if (enabled && !checked) {
+            data.actions[id] = (next) async {
+              if (next != true || _busy) return;
+              Feel.tap();
+              await pick(option.value);
+            };
+          }
+        }
+        if (rows.isEmpty) rows.add(data.info('${spot.id}:empty', l10n.featuresPermissionsReadFailed, ''));
+        return data.group(spot.id, title, rows, spot: spot, footer: footer);
+      }
+
+      return NativeSettingsPage(
+        title: l10n.featuresPermissions,
+        subtitle: l10n.featuresPermissionsSubtitle,
+        data: data,
+        scope: (host, widget.sessionId, ref.watch(activeConnectionProvider).value?.client, value?.defaultRevision),
+        groups: [
+          if (!connected || value == null)
+            data.group('status', '', [
+              if (!connected)
+                nativeOfflineRow(ref, data)
+              else if (state.hasError)
+                data.link(
+                  'retry',
+                  l10n.commonRetry,
+                  () => ref.invalidate(permissionStateProvider(widget.sessionId)),
+                  detail: [l10n.featuresPermissionsReadFailed, ?featureErrorReason(state.error!)].join(' · '),
+                )
+              else
+                data.info('loading', l10n.commonInProgress, ''),
+            ])
+          else if (value.invalidDefault)
+            data.group('invalid', '', [
+              if (value.defaultRevision case final revision?)
+                data.link(
+                  'reset',
+                  l10n.featuresPermissionResetDefault,
+                  _busy ? null : () => _resetDefault(revision),
+                  detail: l10n.featuresPermissionResetHint,
+                )
+              else
+                data.info('invalid-default', l10n.featuresPermissionResetHint, ''),
+            ])
+          else ...[
+            if (widget.sessionId != null)
+              presets(
+                Spots.permissionCurrent,
+                l10n.featuresCurrentChat,
+                value.options,
+                value.current,
+                _setCurrent,
+                footer: value.current == 'custom' ? l10n.featuresPermissionCustomHint : null,
+              ),
+            presets(
+              Spots.permissionDefault,
+              l10n.featuresNewChatDefault,
+              value.defaultOptions ?? value.options.where((o) => o.value != 'auto'),
+              forced ? 'danger-full-access' : value.hostDefault,
+              value.defaultRevision == null ? null : (v) => _setDefault(v, value.defaultRevision),
+            ),
+          ],
+          if (android)
+            data.group('phone', l10n.hubPermissionPhone, [
+              if (host.isLocal)
+                data.toggle(Spots.phoneFiles, l10n.hubSettingsPhoneFilesHint, phoneFiles, _busy ? null : _onPhoneFiles),
+              data.link(
+                Spots.permissionPhoneConfirm.id,
+                Spots.permissionPhoneConfirm.title(l10n),
+                () => openSpot(context, Spots.phoneConfirm),
+                spot: Spots.permissionPhoneConfirm,
+                detail: confirm?.label,
+              ),
+            ]),
+          if (ref.watch(askAiAvailableProvider))
+            data.group('help', '', [data.link('ask', l10n.askAiTooltip, () => askAi(context, AskAiTopic.fullAccess))]),
+        ],
+      );
+    }
     final phone = ListPageCard(
       title: l10n.hubPermissionPhone,
       children: [

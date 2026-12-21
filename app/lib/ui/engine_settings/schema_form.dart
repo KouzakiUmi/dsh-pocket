@@ -18,6 +18,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'sequence_field.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
+import '../settings/native_offline_row.dart';
+import '../../state/hosts_state.dart';
+import '../settings/native_settings_page.dart';
+import 'native_engine_fields.dart';
 import '../../state/engine_settings/schema_sections.dart' show SchemaFieldSpec, SchemaFormSection;
 import '../../state/engine_settings_state.dart';
 import '../../state/settings_state.dart';
@@ -665,17 +670,39 @@ class _UniformCapsules extends StatelessWidget {
 /// The frame every engine settings page shares: not connected, loading,
 /// failed and "this host has none of it" states, the host in the subtitle
 /// when it is a remote one, and a note when the settings are read-only.
-class EngineFormScaffold extends ConsumerWidget {
+class EngineFormScaffold extends ConsumerStatefulWidget {
   const EngineFormScaffold({
     super.key,
     required this.title,
     required this.namespaces,
     required this.builder,
+    this.nativeGroups,
     this.subtitle,
     this.missingTitle,
     this.missingBody,
     this.actions,
   });
+
+  factory EngineFormScaffold.fields({
+    Key? key,
+    required String title,
+    required List<String> namespaces,
+    String? missingTitle,
+    String? missingBody,
+    required List<SchemaFormSection> Function(BuildContext context, EngineSettings engine) sections,
+  }) => EngineFormScaffold(
+    key: key,
+    title: title,
+    namespaces: namespaces,
+    missingTitle: missingTitle,
+    missingBody: missingBody,
+    builder: (context, engine) => schemaFormGroups(sections(context, engine), settings: engine),
+    nativeGroups: (context, ref, data, engine, editor) =>
+        nativeEngineGroups(context, ref, data, engine, editor, sections(context, engine)).toList(),
+  );
+
+  final List<NativeRow> Function(BuildContext, WidgetRef, NativeSettingsData, EngineSettings, SettingsEditSession)?
+  nativeGroups;
 
   final String title;
   final String? subtitle;
@@ -688,12 +715,71 @@ class EngineFormScaffold extends ConsumerWidget {
   final List<Widget> Function(BuildContext context, EngineSettings settings)? actions;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<EngineFormScaffold> createState() => _EngineFormState();
+}
+
+class _EngineFormState extends ConsumerState<EngineFormScaffold> {
+  SettingsEditSession? _editor;
+  int _epoch = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final EngineFormScaffold(
+      :title,
+      :namespaces,
+      :subtitle,
+      :actions,
+      :builder,
+      :missingTitle,
+      :missingBody,
+      :nativeGroups,
+    ) = widget;
     final l10n = context.l10n;
     final async = ref.watch(engineSettingsProvider);
     final settings = async.value;
     final served = settings != null && namespaces.any(settings.served);
     final subtitleText = [if (settings != null && !settings.local) settings.hostLabel, ?subtitle].join(' · ');
+    if (nativeGroups != null && ref.watch(operatingSystemProvider) == 'android') {
+      final data = NativeSettingsData(l10n);
+      if (_editor != null && (!_editor!.active || settings == null)) _epoch++;
+      _editor = settings == null ? null : ref.read(engineSettingsProvider.notifier).edit(settings);
+      final groups = <NativeRow>[
+        if (settings == null || !served)
+          data.group('status', '', [
+            if (settings == null && async.hasError)
+              data.link(
+                'engine-retry',
+                l10n.commonRetry,
+                () => ref.invalidate(engineSettingsProvider),
+                detail: '${l10n.engineSettingsReadFailed} · ${describeSettingsError(async.error!)}',
+              )
+            else if (settings == null && async.isLoading)
+              data.info('loading', l10n.commonInProgress, '')
+            else if (settings == null)
+              nativeOfflineRow(ref, data)
+            else
+              data.info(
+                'missing',
+                missingTitle ?? l10n.engineSettingsMissing,
+                missingBody ?? l10n.engineSettingsPluginDisabled,
+              ),
+          ])
+        else ...[
+          if (!settings.writable) data.group('readonly', '', [data.info('read-only', l10n.engineSettingsReadOnly, '')]),
+          ...nativeGroups(context, ref, data, settings, _editor!),
+        ],
+      ];
+      if (groups.isEmpty) {
+        groups.add(data.group('empty', '', [data.info('no-fields', l10n.engineSettingsNoEditableFields, '')]));
+      }
+      return NativeSettingsPage(
+        title: title,
+        subtitle: subtitleText.isEmpty ? null : subtitleText,
+        data: data,
+        groups: groups,
+        scope: (ref.watch(activeHostProvider), _epoch),
+      );
+    }
     return AppPage.list(
       title: title,
       actions: served ? actions?.call(context, settings) ?? const [] : const [],

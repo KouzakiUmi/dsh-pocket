@@ -2,24 +2,15 @@
 // SPDX-License-Identifier: MIT
 // See THIRD_PARTY_NOTICES.md.
 
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/native_session_settings.dart';
-import '../theme/app_icons.dart';
-import 'settings_widgets.dart';
+import 'native_settings_page.dart';
 
 /// The Android-only native session switches. Saved preferences take effect on
 /// the next full app launch; the status rows always describe this one.
-class NativeSessionSection extends ConsumerStatefulWidget {
-  const NativeSessionSection({super.key});
-
-  @override
-  ConsumerState<NativeSessionSection> createState() => _NativeSessionSectionState();
-}
-
-class _NativeSessionSectionState extends ConsumerState<NativeSessionSection> {
+mixin SessionDiagnosticControls<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   bool _saving = false;
   bool? _retryValue;
   bool _savingRemote = false;
@@ -53,8 +44,7 @@ class _NativeSessionSectionState extends ConsumerState<NativeSessionSection> {
 
   void _refreshStats() => ref.invalidate(nativeSessionStatsProvider);
 
-  @override
-  Widget build(BuildContext context) {
+  NativeRow sessionSettingsGroup(NativeSettingsData data) {
     final l10n = context.l10n;
     final enabled = ref.watch(nativeSessionEnabledProvider);
     final preference = ref.watch(nativeSessionPreferenceProvider);
@@ -72,59 +62,46 @@ class _NativeSessionSectionState extends ConsumerState<NativeSessionSection> {
     final retry = _retryValue;
     final remoteRetry = _remoteRetryValue;
 
-    return SettingsSection(
-      footer: pendingRestart ? Text(l10n.nativeSessionRestart) : null,
-      children: [
-        SettingsSwitchTile(
-          key: const ValueKey('native-session-preference'),
-          title: l10n.nativeSessionTitle,
-          subtitle: l10n.nativeSessionHint,
-          value: preference,
-          onChanged: _saving ? null : (value) => _change(remote: false, enabled: value),
+    return data.group('session-reading', '', [
+      data.switchRow(
+        'native-session-preference',
+        l10n.nativeSessionTitle,
+        l10n.nativeSessionHint,
+        preference,
+        _saving ? null : (value) => _change(remote: false, enabled: value),
+      ),
+      data.info(
+        'native-session-status',
+        l10n.commonStatus,
+        enabled ? l10n.nativeSessionEnabled : l10n.nativeSessionDisabled,
+      ),
+      if (retry != null)
+        data.link(
+          'native-session-save-failed',
+          l10n.nativeSessionSaveFailed,
+          _saving ? null : () => _change(remote: false, enabled: retry),
+          detail: l10n.commonRetry,
         ),
-        InfoRow(
-          key: const ValueKey('native-session-status'),
-          label: l10n.commonStatus,
-          value: enabled ? l10n.nativeSessionEnabled : l10n.nativeSessionDisabled,
+      data.switchRow(
+        'native-remote-session-preference',
+        l10n.nativeRemoteSessionTitle,
+        l10n.nativeRemoteSessionHint,
+        remotePreference,
+        _savingRemote ? null : (value) => _change(remote: true, enabled: value),
+      ),
+      data.info(
+        'native-remote-session-status',
+        l10n.commonStatus,
+        remoteEnabled ? l10n.nativeSessionEnabled : l10n.nativeSessionDisabled,
+      ),
+      if (remoteRetry != null)
+        data.link(
+          'native-remote-session-save-failed',
+          l10n.nativeSessionSaveFailed,
+          _savingRemote ? null : () => _change(remote: true, enabled: remoteRetry),
+          detail: l10n.commonRetry,
         ),
-        if (retry != null)
-          SettingsTile(
-            key: const ValueKey('native-session-save-failed'),
-            title: l10n.nativeSessionSaveFailed,
-            subtitle: l10n.commonRetry,
-            onTap: _saving ? null : () => _change(remote: false, enabled: retry),
-            tinted: false,
-          ),
-        SettingsSwitchTile(
-          key: const ValueKey('native-remote-session-preference'),
-          title: l10n.nativeRemoteSessionTitle,
-          subtitle: l10n.nativeRemoteSessionHint,
-          value: remotePreference,
-          onChanged: _savingRemote ? null : (value) => _change(remote: true, enabled: value),
-        ),
-        InfoRow(
-          key: const ValueKey('native-remote-session-status'),
-          label: l10n.commonStatus,
-          value: remoteEnabled ? l10n.nativeSessionEnabled : l10n.nativeSessionDisabled,
-        ),
-        if (remoteRetry != null)
-          SettingsTile(
-            key: const ValueKey('native-remote-session-save-failed'),
-            title: l10n.nativeSessionSaveFailed,
-            subtitle: l10n.commonRetry,
-            onTap: _savingRemote ? null : () => _change(remote: true, enabled: remoteRetry),
-            tinted: false,
-          ),
-        SettingsTile(
-          key: const ValueKey('native-session-stats'),
-          icon: AppIcons.refresh,
-          title: statsTitle,
-          subtitle: statsHint,
-          onTap: stats.isLoading ? null : _refreshStats,
-          tinted: false,
-          chevron: false,
-        ),
-      ],
-    );
+      data.link('native-session-stats', statsTitle, stats.isLoading ? null : _refreshStats, detail: statsHint),
+    ], footer: pendingRestart ? l10n.nativeSessionRestart : null);
   }
 }

@@ -17,10 +17,12 @@ import '../../state/engine_settings_state.dart';
 import '../../state/models_state.dart';
 import '../features/feature_kit.dart' show QuietSpinner;
 import '../providers/providers_page.dart' show openProviders;
+import '../settings/native_settings_page.dart' show NativeRow, NativeSettingsData;
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'field_row.dart';
 import 'namespace_copy.dart';
+import 'native_engine_fields.dart' show nativeEngineGroups;
 import 'schema_form.dart';
 
 /// One allowed route (`{provider, model}`).
@@ -98,11 +100,45 @@ class _SubagentSettingsPageState extends ConsumerState<SubagentSettingsPage> {
   /// A local refusal (removing the last model).
   String? _note;
 
-  EngineSettingsController get _controller => ref.read(engineSettingsProvider.notifier);
+  /// The last edit session rendered; when it goes inactive the host changed
+  /// and local transient flags belong to the previous host.
+  SettingsEditSession? _lastEditor;
 
-  void _toggle(EngineSettings settings, bool on) {
+  bool _stillCurrent(SettingsEditSession editor) => mounted && editor.active;
+
+  void _syncEditor(SettingsEditSession editor, EngineSettings settings) {
+    final prev = _lastEditor;
+    if (prev != null && !prev.active) {
+      _pendingOn = false;
+      _note = null;
+    } else if (_pendingOn && settings.valueOf(_enabled) == true) {
+      _pendingOn = false;
+    }
+    _lastEditor = editor;
+  }
+
+  List<SchemaFormSection> _limitSections(L10n l10n) {
+    const ns = SubagentSettingsPage.limitsNs;
+    SchemaFieldSpec limit(String key) => SchemaFieldSpec(ns, [key], copy: copyOf(ns, [key]));
+    return [
+      SchemaFormSection(title: l10n.engineSubagentLimits, fields: [limit('maxDepth'), limit('maxActiveSubagents')]),
+    ];
+  }
+
+  Future<void> _toggle(EngineSettings settings, SettingsEditSession editor, bool on) async {
+    if (!_stillCurrent(editor)) return;
+    if (!settings.canWrite(SubagentSettingsPage.modelsNs) ||
+        settings.isSaving(_enabled) ||
+        settings.isSaving(_allowed)) {
+      return;
+    }
+    final enabledValue = settings.valueOf(_enabled) == true;
+    final pendingOn = _pendingOn && !enabledValue;
+    final currentOn = enabledValue || pendingOn;
+    if (on == currentOn) return;
+
     setState(() => _note = null);
-    _controller
+    editor
       ..clearError(_enabled)
       ..clearError(_allowed);
     final allowed = routesOf(settings.valueOf(_allowed));
@@ -110,16 +146,23 @@ class _SubagentSettingsPageState extends ConsumerState<SubagentSettingsPage> {
       setState(() => _pendingOn = true);
       return;
     }
-    if (!on && _pendingOn) {
+    if (!on && pendingOn) {
       setState(() => _pendingOn = false);
-      if (settings.valueOf(_enabled) != true) return;
+      if (!enabledValue) return;
     }
-    unawaited(_controller.set(_enabled, on));
+    await editor.set(_enabled, on);
   }
 
-  void _pick(EngineSettings settings, ModelRoute route) {
+  Future<void> _pick(EngineSettings settings, SettingsEditSession editor, ModelRoute route, {bool? target}) async {
+    if (!_stillCurrent(editor)) return;
+    if (!settings.canWrite(SubagentSettingsPage.modelsNs) ||
+        settings.isSaving(_enabled) ||
+        settings.isSaving(_allowed)) {
+      return;
+    }
     final allowed = routesOf(settings.valueOf(_allowed));
     final selected = allowed.contains(route);
+    if (target != null && target == selected) return;
     final enabled = settings.valueOf(_enabled) == true;
     if (selected) {
       if (allowed.length == 1 && enabled) {
@@ -127,26 +170,24 @@ class _SubagentSettingsPageState extends ConsumerState<SubagentSettingsPage> {
         return;
       }
       setState(() => _note = null);
-      unawaited(_controller.set(_allowed, routesJson([...allowed]..remove(route))));
+      await editor.set(_allowed, routesJson([...allowed]..remove(route)));
       return;
     }
     setState(() => _note = null);
     final next = routesJson([...allowed, route]);
     if (_pendingOn && !enabled) {
       setState(() => _pendingOn = false);
-      unawaited(
-        _controller.write(
-          SubagentSettingsPage.modelsNs,
-          [
-            const SettingsOp.set(['enabled'], true),
-            SettingsOp.set(['allowedModels'], next),
-          ],
-          fields: [_enabled, _allowed],
-        ),
+      await editor.write(
+        SubagentSettingsPage.modelsNs,
+        [
+          const SettingsOp.set(['enabled'], true),
+          SettingsOp.set(['allowedModels'], next),
+        ],
+        fields: [_enabled, _allowed],
       );
       return;
     }
-    unawaited(_controller.set(_allowed, next));
+    await editor.set(_allowed, next);
   }
 
   @override
@@ -155,30 +196,128 @@ class _SubagentSettingsPageState extends ConsumerState<SubagentSettingsPage> {
     return EngineFormScaffold(
       title: l10n.engineSubagentTitle,
       namespaces: const [SubagentSettingsPage.limitsNs, SubagentSettingsPage.modelsNs],
+      nativeGroups: (context, ref, data, settings, editor) {
+        _syncEditor(editor, settings);
+        return [
+          ...nativeEngineGroups(context, ref, data, settings, editor, _limitSections(l10n)),
+          if (settings.served(SubagentSettingsPage.modelsNs))
+            ..._nativeModelGroups(context, ref, data, settings, editor),
+        ];
+      },
       builder: (context, settings) {
-        const ns = SubagentSettingsPage.limitsNs;
-        SchemaFieldSpec limit(String key) => SchemaFieldSpec(ns, [key], copy: copyOf(ns, [key]));
+        final editor = ref.read(engineSettingsProvider.notifier).edit(settings);
+        _syncEditor(editor, settings);
         return schemaFormGroups([
-          SchemaFormSection(title: l10n.engineSubagentLimits, fields: [limit('maxDepth'), limit('maxActiveSubagents')]),
-          if (settings.served(SubagentSettingsPage.modelsNs)) ..._modelSections(context, settings),
+          ..._limitSections(l10n),
+          if (settings.served(SubagentSettingsPage.modelsNs)) ..._modelSections(context, settings, editor),
         ], settings: settings);
       },
     );
   }
 
-  List<SchemaFormSection> _modelSections(BuildContext context, EngineSettings settings) {
+  List<NativeRow> _nativeModelGroups(
+    BuildContext context,
+    WidgetRef ref,
+    NativeSettingsData data,
+    EngineSettings settings,
+    SettingsEditSession editor,
+  ) {
     final l10n = context.l10n;
-    final colors = DshColors.of(context);
-    final scheme = Theme.of(context).colorScheme;
     final enabledValue = settings.valueOf(_enabled) == true;
-    final on = enabledValue || _pendingOn;
+    final pendingOn = _pendingOn && !enabledValue;
+    final on = enabledValue || pendingOn;
     final allowed = routesOf(settings.valueOf(_allowed));
     final canWrite = settings.canWrite(SubagentSettingsPage.modelsNs);
     final saving = settings.isSaving(_enabled) || settings.isSaving(_allowed);
     final error = settings.errorOf(_enabled) ?? settings.errorOf(_allowed);
     final layer = settings.layerOf(_enabled);
     final enabledCopy = copyOf(SubagentSettingsPage.modelsNs, ['enabled']);
-    final change = feelToggle(canWrite && !saving ? (v) => _toggle(settings, v) : null);
+    final switchDetail =
+        error ??
+        (layer == FieldLayer.locked
+            ? lockedHint
+            : (layer == FieldLayer.user && canWrite ? l10n.engineFieldModified : ''));
+    final groups = <NativeRow>[
+      data.group('subagent-model-selection', l10n.engineSubagentModelSelection, [
+        data.switchRow(
+          'subagent-model-selection:enabled',
+          enabledCopy.label!,
+          switchDetail,
+          on,
+          canWrite && !saving ? (v) => _toggle(settings, editor, v) : null,
+        ),
+      ], footer: _note ?? (pendingOn && allowed.isEmpty ? l10n.engineSubagentPickFirstModel : null)),
+    ];
+    if (!on) return groups;
+
+    final catalog = ref.watch(modelCatalogProvider);
+    if (catalog.isLoading && !catalog.hasValue) {
+      groups.add(
+        data.group('subagent-models-state', '', [
+          data.info('subagent-models:loading', l10n.engineSubagentModelSelection, l10n.pluginsLoading),
+        ]),
+      );
+      return groups;
+    }
+    final candidateGroups = modelCandidates(catalog.value, allowed);
+    if (catalog.hasError && !catalog.hasValue) {
+      groups.add(
+        data.group('subagent-models-state', '', [
+          data.link('subagent-models:retry', l10n.engineSubagentReadModelsFailed, () {
+            if (_stillCurrent(editor)) ref.invalidate(modelCatalogProvider);
+          }, detail: l10n.commonRetry),
+        ]),
+      );
+    } else if (candidateGroups.isEmpty) {
+      groups.add(
+        data.group('subagent-models-state', '', [
+          data.link('subagent-models:connect', l10n.engineSubagentNoModels, () {
+            if (_stillCurrent(editor)) openProviders(context);
+          }, detail: l10n.engineSubagentConnectModel),
+        ]),
+      );
+    }
+    final seenModelIds = <String>{};
+    for (final (groupIndex, (title, models)) in candidateGroups.indexed) {
+      final rows = <NativeRow>[];
+      for (final m in models) {
+        final id = 'subagent-model:${Uri.encodeComponent(m.route.provider)}/${Uri.encodeComponent(m.route.model)}';
+        if (!seenModelIds.add(id)) continue;
+        final selected = allowed.contains(m.route);
+        final detail = m.available
+            ? (m.name == m.route.model ? '' : m.route.model)
+            : l10n.engineSubagentUnavailableProvider(m.providerName);
+        rows.add(
+          data.switchRow(
+            id,
+            m.name,
+            detail,
+            selected,
+            canWrite && !saving ? (next) => _pick(settings, editor, m.route, target: next) : null,
+          ),
+        );
+      }
+      if (rows.isNotEmpty) {
+        groups.add(data.group('subagent-group:$groupIndex', title, rows));
+      }
+    }
+    return groups;
+  }
+
+  List<SchemaFormSection> _modelSections(BuildContext context, EngineSettings settings, SettingsEditSession editor) {
+    final l10n = context.l10n;
+    final colors = DshColors.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final enabledValue = settings.valueOf(_enabled) == true;
+    final pendingOn = _pendingOn && !enabledValue;
+    final on = enabledValue || pendingOn;
+    final allowed = routesOf(settings.valueOf(_allowed));
+    final canWrite = settings.canWrite(SubagentSettingsPage.modelsNs);
+    final saving = settings.isSaving(_enabled) || settings.isSaving(_allowed);
+    final error = settings.errorOf(_enabled) ?? settings.errorOf(_allowed);
+    final layer = settings.layerOf(_enabled);
+    final enabledCopy = copyOf(SubagentSettingsPage.modelsNs, ['enabled']);
+    final change = feelToggle(canWrite && !saving ? (v) => unawaited(_toggle(settings, editor, v)) : null);
     final switchRow = MergeSemantics(
       child: EngineFieldRow(
         title: enabledCopy.label!,
@@ -194,7 +333,7 @@ class _SubagentSettingsPageState extends ConsumerState<SubagentSettingsPage> {
       SchemaFormSection(
         title: l10n.engineSubagentModelSelection,
         children: [switchRow],
-        footer: _note ?? (_pendingOn && allowed.isEmpty ? l10n.engineSubagentPickFirstModel : null),
+        footer: _note ?? (pendingOn && allowed.isEmpty ? l10n.engineSubagentPickFirstModel : null),
       ),
     ];
     if (!on) return sections;
@@ -212,7 +351,9 @@ class _SubagentSettingsPageState extends ConsumerState<SubagentSettingsPage> {
             EngineFieldRow(
               title: l10n.engineSubagentReadModelsFailed,
               value: l10n.commonRetry,
-              onTap: () => ref.invalidate(modelCatalogProvider),
+              onTap: () {
+                if (_stillCurrent(editor)) ref.invalidate(modelCatalogProvider);
+              },
             ),
           ],
         ),
@@ -224,7 +365,9 @@ class _SubagentSettingsPageState extends ConsumerState<SubagentSettingsPage> {
             EngineFieldRow(
               title: l10n.engineSubagentNoModels,
               value: l10n.engineSubagentConnectModel,
-              onTap: () => openProviders(context),
+              onTap: () {
+                if (_stillCurrent(editor)) openProviders(context);
+              },
             ),
           ],
         ),
@@ -246,7 +389,7 @@ class _SubagentSettingsPageState extends ConsumerState<SubagentSettingsPage> {
                       : l10n.engineSubagentUnavailableProvider(m.providerName),
                   enabled: canWrite && !saving,
                   chevron: false,
-                  onTap: canWrite && !saving ? () => _pick(settings, m.route) : null,
+                  onTap: canWrite && !saving ? () => unawaited(_pick(settings, editor, m.route)) : null,
                   trailing: allowed.contains(m.route)
                       ? Icon(AppIcons.radioOn, size: 22, color: scheme.primary)
                       : Icon(AppIcons.radioOff, size: 22, color: colors.textTertiary),

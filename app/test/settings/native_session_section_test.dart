@@ -7,12 +7,13 @@ import 'dart:async';
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/native_session_settings.dart';
 import 'package:dsh_app/ui/settings/native_session_section.dart';
-import 'package:dsh_app/ui/settings/settings_widgets.dart';
+import 'package:dsh_app/ui/settings/native_settings_page.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../support/native_settings_view.dart';
 import '../support/test_fonts.dart';
 
 class _Preference extends NativeSessionPreference {
@@ -57,6 +58,21 @@ class _RemotePreference extends NativeRemoteSessionPreference {
   }
 }
 
+class _Section extends ConsumerStatefulWidget {
+  const _Section();
+
+  @override
+  ConsumerState<_Section> createState() => _SectionState();
+}
+
+class _SectionState extends ConsumerState<_Section> with SessionDiagnosticControls {
+  @override
+  Widget build(BuildContext context) {
+    final data = NativeSettingsData(context.l10n);
+    return NativeSettingsPage(title: context.l10n.pluginsDiagnostics, data: data, groups: [sessionSettingsGroup(data)]);
+  }
+}
+
 Future<void> _pump(
   WidgetTester tester, {
   required bool enabled,
@@ -81,30 +97,35 @@ Future<void> _pump(
         localizationsDelegates: L10n.localizationsDelegates,
         supportedLocales: AppLocale.supported,
         theme: withTestFonts(buildLightTheme()),
-        home: const Scaffold(body: SingleChildScrollView(child: NativeSessionSection())),
+        home: const _Section(),
       ),
     ),
   );
   await tester.pumpAndSettle();
 }
 
-Finder get _preference => find.byKey(const ValueKey('native-session-preference'));
-Finder get _localStatus => find.byKey(const ValueKey('native-session-status'));
-Finder get _remotePreference => find.byKey(const ValueKey('native-remote-session-preference'));
-Finder get _remoteStatus => find.byKey(const ValueKey('native-remote-session-status'));
-Finder get _stats => find.byKey(const ValueKey('native-session-stats'));
-Finder get _saveFailed => find.byKey(const ValueKey('native-session-save-failed'));
-Finder get _remoteSaveFailed => find.byKey(const ValueKey('native-remote-session-save-failed'));
+const _preference = 'native-session-preference';
+const _remotePreference = 'native-remote-session-preference';
+const _stats = 'native-session-stats';
+const _saveFailed = 'native-session-save-failed';
+const _remoteSaveFailed = 'native-remote-session-save-failed';
 
-SettingsSwitchTile _switchTile(WidgetTester tester, [Finder? finder]) =>
-    tester.widget<SettingsSwitchTile>(finder ?? _preference);
+NativeSettingsPage _page(WidgetTester tester) => tester.widget<NativeSettingsPage>(find.byType(NativeSettingsPage));
+NativeRow? _find(WidgetTester tester, String id) =>
+    (_page(tester).groups.single['rows'] as List<NativeRow>).where((row) => row['id'] == id).firstOrNull;
+NativeRow _row(WidgetTester tester, String id) => _find(tester, id)!;
+Future<void> _send(WidgetTester tester, String id, [bool value = true]) async {
+  await _page(tester).data.actions[id]!(value);
+}
 
-Future<void> _toggle(WidgetTester tester, [Finder? finder]) async {
-  await tester.tap(find.descendant(of: finder ?? _preference, matching: find.byType(Switch)));
+Future<void> _toggle(WidgetTester tester, [String id = _preference]) async {
+  await _send(tester, id, _row(tester, id)['value'] != true);
   await tester.pumpAndSettle();
 }
 
 void main() {
+  setUp(() => mockNativeSettingsView());
+
   testWidgets('shows this launch separately from the next preference and active subscriptions', (tester) async {
     final preference = _Preference(false);
     var reads = 0;
@@ -119,17 +140,17 @@ void main() {
     );
     final l10n = lookupL10n(AppLocale.zhCN);
 
-    expect(_switchTile(tester).value, isFalse);
-    expect(find.text(l10n.nativeSessionEnabled), findsOneWidget);
-    expect(find.text(l10n.nativeSessionRestart), findsOneWidget);
-    expect(find.text(l10n.nativeSessionSubscriptions(2)), findsOneWidget);
+    expect(_row(tester, _preference)['value'], isFalse);
+    expect(_row(tester, 'native-session-status')['detail'], l10n.nativeSessionEnabled);
+    expect(_page(tester).groups.single['footer'], l10n.nativeSessionRestart);
+    expect(_row(tester, _stats)['title'], l10n.nativeSessionSubscriptions(2));
     expect(reads, 1);
 
     await _toggle(tester);
     expect(preference.changes, [true]);
-    expect(_switchTile(tester).value, isTrue);
-    expect(find.text(l10n.nativeSessionRestart), findsNothing);
-    expect(find.text(l10n.nativeSessionEnabled), findsOneWidget);
+    expect(_row(tester, _preference)['value'], isTrue);
+    expect(_page(tester).groups.single['footer'], isNull);
+    expect(_row(tester, 'native-session-status')['detail'], l10n.nativeSessionEnabled);
 
     await tester.pump(const Duration(seconds: 10));
     expect(reads, 1); // Status is sampled on demand, never polled.
@@ -139,17 +160,18 @@ void main() {
     final preference = _Preference(false)..pending = Completer<bool>();
     await _pump(tester, enabled: false, preference: preference, stats: () => 0);
     final l10n = lookupL10n(AppLocale.zhCN);
-    expect(find.text(l10n.nativeSessionSubscriptions(0)), findsOneWidget);
+    expect(_row(tester, _stats)['title'], l10n.nativeSessionSubscriptions(0));
 
-    await tester.tap(find.descendant(of: _preference, matching: find.byType(Switch)));
+    final pending = _send(tester, _preference);
     await tester.pump();
     expect(preference.changes, [true]);
-    expect(_switchTile(tester).onChanged, isNull);
+    expect(_page(tester).data.actions[_preference], isNull);
 
     preference.pending!.complete(true);
+    await pending;
     await tester.pumpAndSettle();
-    expect(_switchTile(tester).value, isTrue);
-    expect(_switchTile(tester).onChanged, isNotNull);
+    expect(_row(tester, _preference)['value'], isTrue);
+    expect(_page(tester).data.actions[_preference], isNotNull);
   });
 
   testWidgets('a failed save keeps the old preference and can be retried', (tester) async {
@@ -159,15 +181,15 @@ void main() {
 
     await _toggle(tester);
     expect(preference.changes, [true]);
-    expect(_switchTile(tester).value, isFalse);
-    expect(find.text(l10n.nativeSessionSaveFailed), findsOneWidget);
+    expect(_row(tester, _preference)['value'], isFalse);
+    expect(_row(tester, _saveFailed)['title'], l10n.nativeSessionSaveFailed);
 
     preference.fail = false;
-    await tester.tap(_saveFailed);
+    await _send(tester, _saveFailed);
     await tester.pumpAndSettle();
     expect(preference.changes, [true, true]);
-    expect(_switchTile(tester).value, isTrue);
-    expect(find.text(l10n.nativeSessionSaveFailed), findsNothing);
+    expect(_row(tester, _preference)['value'], isTrue);
+    expect(_find(tester, _saveFailed), isNull);
   });
 
   testWidgets('subscription errors and null samples offer an on-demand refresh', (tester) async {
@@ -186,19 +208,19 @@ void main() {
     );
     final l10n = lookupL10n(AppLocale.zhCN);
 
-    expect(find.text(l10n.nativeSessionUnavailable), findsOneWidget);
+    expect(_row(tester, _stats)['title'], l10n.nativeSessionUnavailable);
     expect(reads, 1);
 
     fail = false;
-    await tester.tap(_stats);
+    await _send(tester, _stats);
     await tester.pumpAndSettle();
-    expect(find.text(l10n.nativeSessionSubscriptions(3)), findsOneWidget);
+    expect(_row(tester, _stats)['title'], l10n.nativeSessionSubscriptions(3));
     expect(reads, 2);
 
     count = null;
-    await tester.tap(_stats);
+    await _send(tester, _stats);
     await tester.pumpAndSettle();
-    expect(find.text(l10n.nativeSessionUnavailable), findsOneWidget);
+    expect(_row(tester, _stats)['title'], l10n.nativeSessionUnavailable);
     expect(reads, 3);
 
     await tester.pump(const Duration(seconds: 10));
@@ -218,30 +240,31 @@ void main() {
     );
     final l10n = lookupL10n(AppLocale.zhCN);
 
-    expect(find.descendant(of: _localStatus, matching: find.text(l10n.nativeSessionEnabled)), findsOneWidget);
-    expect(find.descendant(of: _remoteStatus, matching: find.text(l10n.nativeSessionDisabled)), findsOneWidget);
-    expect(find.text(l10n.nativeSessionSubscriptions(2)), findsOneWidget);
-    expect(find.text(l10n.nativeSessionRestart), findsNothing);
+    expect(_row(tester, 'native-session-status')['detail'], l10n.nativeSessionEnabled);
+    expect(_row(tester, 'native-remote-session-status')['detail'], l10n.nativeSessionDisabled);
+    expect(_row(tester, _stats)['title'], l10n.nativeSessionSubscriptions(2));
+    expect(_page(tester).groups.single['footer'], isNull);
 
     await _toggle(tester, _remotePreference);
     expect(remote.changes, [true]);
     expect(local.changes, isEmpty);
-    expect(_switchTile(tester, _remotePreference).value, isFalse);
-    expect(_saveFailed, findsNothing);
-    expect(_remoteSaveFailed, findsOneWidget);
+    expect(_row(tester, _remotePreference)['value'], isFalse);
+    expect(_find(tester, _saveFailed), isNull);
+    expect(_find(tester, _remoteSaveFailed), isNotNull);
 
     remote.fail = false;
     remote.pending = Completer<bool>();
-    await tester.tap(_remoteSaveFailed);
+    final pending = _send(tester, _remoteSaveFailed);
     await tester.pump();
-    expect(_switchTile(tester, _remotePreference).onChanged, isNull);
-    expect(_switchTile(tester).onChanged, isNotNull);
+    expect(_page(tester).data.actions[_remotePreference], isNull);
+    expect(_page(tester).data.actions[_preference], isNotNull);
 
     remote.pending!.complete(true);
+    await pending;
     await tester.pumpAndSettle();
-    expect(_switchTile(tester, _remotePreference).value, isTrue);
-    expect(find.descendant(of: _remoteStatus, matching: find.text(l10n.nativeSessionDisabled)), findsOneWidget);
-    expect(find.text(l10n.nativeSessionRestart), findsOneWidget);
-    expect(_remoteSaveFailed, findsNothing);
+    expect(_row(tester, _remotePreference)['value'], isTrue);
+    expect(_row(tester, 'native-remote-session-status')['detail'], l10n.nativeSessionDisabled);
+    expect(_page(tester).groups.single['footer'], l10n.nativeSessionRestart);
+    expect(_find(tester, _remoteSaveFailed), isNull);
   });
 }

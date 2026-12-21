@@ -34,4 +34,35 @@ class NativeSettingsPageModelTest {
         assertNull(NativeSettingsPageModel.parse(page + ("groups" to listOf(mixed))))
         assertNull(NativeSettingsRowModel.parse(uploads + ("kind" to "unknown")))
     }
+
+    @Test fun infoRowAndObserveRowParsingRules() {
+        val withObserve = checkNotNull(NativeSettingsPageModel.parse(page + ("observeRow" to "target-row")))
+        assertEquals("target-row", withObserve.observeRow)
+        assertNull(checkNotNull(NativeSettingsPageModel.parse(page + ("observeRow" to ""))).observeRow)
+        assertNull(NativeSettingsPageModel.parse(page + ("observeRow" to 42)))
+
+        val plainInfo = checkNotNull(
+            NativeSettingsRowModel.parse(
+                mapOf("id" to "i1", "title" to "版本", "detail" to "2.3.13", "kind" to "info"),
+            ),
+        )
+        assertFalse(plainInfo.mono)
+        assertTrue(plainInfo.enabled)
+
+        val monoInfo = checkNotNull(
+            NativeSettingsRowModel.parse(
+                mapOf(
+                    "id" to "i2",
+                    "title" to "日志路径",
+                    "detail" to "/data/user/0/example/logs",
+                    "kind" to "info",
+                    "mono" to true,
+                    "enabled" to false,
+                ),
+            ),
+        )
+        assertTrue(monoInfo.mono)
+        assertFalse(monoInfo.enabled)
+        assertNull(NativeSettingsRowModel.parse(mapOf("id" to "i3", "title" to "bad", "kind" to "info", "mono" to "yes")))
+    }
 }

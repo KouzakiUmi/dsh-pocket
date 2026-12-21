@@ -21,12 +21,12 @@ class GeneralSettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return EngineFormScaffold(
+    return EngineFormScaffold.fields(
       title: l10n.engineGeneralTitle,
       namespaces: namespaces,
       missingTitle: l10n.engineGeneralMissing,
       missingBody: l10n.engineSettingsVersionRequired,
-      builder: (context, settings) => schemaFormGroups([
+      sections: (context, settings) => [
         SchemaFormSection(
           title: l10n.engineGeneralWebDisplay,
           footer: l10n.engineGeneralWebOnlyHint,
@@ -49,7 +49,7 @@ class GeneralSettingsPage extends StatelessWidget {
         ),
         if (settings.served('session-log-deepseek'))
           SchemaFormSection(title: l10n.engineGeneralData, fields: [_field('session-log-deepseek', 'enabled')]),
-      ], settings: settings),
+      ],
     );
   }
 }

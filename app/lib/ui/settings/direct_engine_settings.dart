@@ -16,6 +16,7 @@ import '../common/native_panel_host.dart';
 import '../phone/trace/phone_trace_page.dart';
 import '../theme/app_icons.dart';
 import 'settings_widgets.dart';
+import 'native_settings_page.dart';
 
 const _guardianName = 'dsh-pocket-guardian.zip';
 
@@ -239,10 +240,123 @@ class DirectEngineSettings extends ConsumerStatefulWidget {
   ConsumerState<DirectEngineSettings> createState() => _DirectEngineSettingsState();
 }
 
-class _DirectEngineSettingsState extends ConsumerState<DirectEngineSettings> {
+mixin EngineDiagnosticControls<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   bool _saving = false;
   bool _exporting = false;
 
+  NativeRow developerSettingsGroup(NativeSettingsData data) {
+    final runtime = ref.watch(localRuntimeProvider);
+    final l = data.l10n;
+    final status = runtime.status;
+    final view = _deriveEnginePanelState(l, runtime, saving: _saving);
+    Future<void> change(String method, bool value) => applyNativeEnginePanelAction(
+      context,
+      ref.read(localRuntimeProvider),
+      MethodCall(method, value),
+      saving: _saving,
+      exporting: _exporting,
+      onOpenTrace: _openTrace,
+      onExportGuardian: _exportGuardian,
+      onChangeRoot: _changeRoot,
+      onChangeDirect: _change,
+      onChangeTawc: _changeTawc,
+    );
+    return data.group('developer', l.phoneDeveloperOptions, [
+      data.link('engine-trace', '${l.phoneControlTitle} · ${l.activityTraceTitle}', _openTrace),
+      data.info(
+        'engine-current-mode',
+        l.phoneActualLaunchMode,
+        [view.currentModeValue, ?view.currentModeHint].join(' · '),
+      ),
+      if (view.showReturnCompatible)
+        data.link(
+          'return-compatible',
+          l.phoneReturnCompatible,
+          view.enabled ? () => change('returnCompatible', false) : null,
+          detail: view.stopped ? null : l.phoneDirectStopFirst,
+        ),
+      data.switchRow(
+        'personal-root-enabled',
+        l.phonePersonalRootStart,
+        view.rootHint,
+        status.personalRootEnabled,
+        view.canChange ? (value) => change('root', value) : null,
+      ),
+      data.link(
+        'export-root-guardian',
+        l.phoneGuardianExport,
+        _exporting ? null : _exportGuardian,
+        detail: _exporting ? l.commonInProgress : l.phoneGuardianHint,
+      ),
+      data.switchRow(
+        'direct-engine',
+        l.phoneDirectEngine,
+        view.directHint,
+        status.directEngineEnabled,
+        view.enabled ? (value) => change('direct', value) : null,
+      ),
+      data.switchRow(
+        'tawc-engine',
+        l.phoneTawcEngine,
+        view.tawcHint,
+        status.tawcEngineEnabled,
+        view.tawcEnabled ? (value) => change('tawc', value) : null,
+      ),
+    ]);
+  }
+
+  void _openTrace() => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const PhoneTracePage()));
+
+  Future<void> _exportGuardian() async {
+    if (_exporting) return;
+    setState(() => _exporting = true);
+    try {
+      final where = await exportRootGuardian(ref.read(filesChannelProvider));
+      if (!mounted) return;
+      final l10n = context.l10n;
+      showBriefNotice(context, where == null ? l10n.phoneGuardianMissing : l10n.chatSavedToPath(where));
+    } catch (error) {
+      if (mounted && !saveWindowDismissed(error)) showBriefNotice(context, context.l10n.phoneGuardianSaveFailed);
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  Future<void> _changeTawc(bool value) async {
+    setState(() => _saving = true);
+    try {
+      await ref.read(runtimeBridgeProvider).setTawcEngine(value);
+    } catch (_) {
+      if (mounted) showBriefNotice(context, context.l10n.phoneDirectChangeFailed);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _changeRoot(bool value) async {
+    setState(() => _saving = true);
+    try {
+      await ref.read(runtimeBridgeProvider).setPersonalRoot(value);
+    } catch (_) {
+      if (mounted) showBriefNotice(context, context.l10n.phoneDirectChangeFailed);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _change(bool value) async {
+    setState(() => _saving = true);
+    try {
+      await ref.read(runtimeBridgeProvider).setDirectEngine(value);
+    } catch (_) {
+      if (mounted) showBriefNotice(context, context.l10n.phoneDirectChangeFailed);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+}
+
+class _DirectEngineSettingsState extends ConsumerState<DirectEngineSettings> with EngineDiagnosticControls {
   @override
   Widget build(BuildContext context) {
     final runtime = ref.watch(localRuntimeProvider);
@@ -263,8 +377,7 @@ class _DirectEngineSettingsState extends ConsumerState<DirectEngineSettings> {
           call,
           saving: _saving,
           exporting: _exporting,
-          onOpenTrace: () =>
-              Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const PhoneTracePage())),
+          onOpenTrace: _openTrace,
           onExportGuardian: _exportGuardian,
           onChangeRoot: _changeRoot,
           onChangeDirect: _change,
@@ -329,53 +442,5 @@ class _DirectEngineSettingsState extends ConsumerState<DirectEngineSettings> {
         ),
       ],
     );
-  }
-
-  Future<void> _exportGuardian() async {
-    if (_exporting) return;
-    setState(() => _exporting = true);
-    try {
-      final where = await exportRootGuardian(ref.read(filesChannelProvider));
-      if (!mounted) return;
-      final l10n = context.l10n;
-      showBriefNotice(context, where == null ? l10n.phoneGuardianMissing : l10n.chatSavedToPath(where));
-    } catch (error) {
-      if (mounted && !saveWindowDismissed(error)) showBriefNotice(context, context.l10n.phoneGuardianSaveFailed);
-    } finally {
-      if (mounted) setState(() => _exporting = false);
-    }
-  }
-
-  Future<void> _changeTawc(bool value) async {
-    setState(() => _saving = true);
-    try {
-      await ref.read(runtimeBridgeProvider).setTawcEngine(value);
-    } catch (_) {
-      if (mounted) showBriefNotice(context, context.l10n.phoneDirectChangeFailed);
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  Future<void> _changeRoot(bool value) async {
-    setState(() => _saving = true);
-    try {
-      await ref.read(runtimeBridgeProvider).setPersonalRoot(value);
-    } catch (_) {
-      if (mounted) showBriefNotice(context, context.l10n.phoneDirectChangeFailed);
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  Future<void> _change(bool value) async {
-    setState(() => _saving = true);
-    try {
-      await ref.read(runtimeBridgeProvider).setDirectEngine(value);
-    } catch (_) {
-      if (mounted) showBriefNotice(context, context.l10n.phoneDirectChangeFailed);
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
   }
 }

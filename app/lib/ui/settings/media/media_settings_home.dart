@@ -28,6 +28,7 @@ import '../../features/feature_widgets.dart';
 import '../settings_widgets.dart';
 import 'media_service_detail_page.dart';
 import 'media_shared.dart';
+import 'native_media_settings_page.dart' show nativeMediaGroups;
 
 class MediaSettingsHomePage extends ConsumerWidget {
   const MediaSettingsHomePage({super.key, required this.ns});
@@ -38,7 +39,9 @@ class MediaSettingsHomePage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) => EngineFormScaffold(
+    key: ValueKey(ns),
     title: context.l10n.mediaSettingsTitle,
+    nativeGroups: (context, ref, data, engine, editor) => nativeMediaGroups(context, ref, data, engine, editor, ns),
     namespaces: [ns],
     builder: (context, settings) => [MediaSettingsHome(ns: ns, settings: settings)],
   );
@@ -237,7 +240,16 @@ class MediaSettingsHome extends ConsumerWidget {
                   if (value is! MediaPreset) return;
                   final match = addable.where((entry) => entry.$1.id == value.id).firstOrNull;
                   if (match == null) return;
-                  unawaited(_add(context, editor, servicesField, services, match.$2));
+                  unawaited(
+                    addMediaService(
+                      context,
+                      ns: ns,
+                      editor: editor,
+                      field: servicesField,
+                      services: services,
+                      service: match.$2,
+                    ),
+                  );
                 },
               ),
             )
@@ -293,7 +305,7 @@ class MediaSettingsHome extends ConsumerWidget {
                 title: l10n.mediaSettingsLimits,
                 subtitle: l10n.mediaSettingsLimitsHint,
                 onTap: () => unawaited(
-                  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => _MediaLimitsPage(ns: ns))),
+                  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MediaLimitsPage(ns: ns))),
                 ),
               ),
             ],
@@ -301,39 +313,41 @@ class MediaSettingsHome extends ConsumerWidget {
       ],
     );
   }
+}
 
-  Future<void> _add(
-    BuildContext context,
-    SettingsEditSession editor,
-    FieldRef field,
-    List<MediaServiceConfig> services,
-    MediaServiceConfig service,
-  ) async {
-    final saved = await editor.set(field, mediaServiceRows([...services, service]));
-    if (!saved || !context.mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => MediaServiceDetailPage(ns: ns, serviceId: service.id),
-      ),
-    );
-  }
+/// Persists a newly added service and opens its detail page when saved.
+Future<void> addMediaService(
+  BuildContext context, {
+  required String ns,
+  required SettingsEditSession editor,
+  required FieldRef field,
+  required List<MediaServiceConfig> services,
+  required MediaServiceConfig service,
+}) async {
+  final saved = await editor.set(field, mediaServiceRows([...services, service]));
+  if (!saved || !context.mounted) return;
+  await Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => MediaServiceDetailPage(ns: ns, serviceId: service.id),
+    ),
+  );
 }
 
 /// 请求与存储上限, kept off the main page but not removed: the old generated
 /// form exposed them and a low-bandwidth host may need them. The plugin's own
 /// descriptions are Chinese; these labels follow the app language.
-class _MediaLimitsPage extends ConsumerWidget {
-  const _MediaLimitsPage({required this.ns});
+class MediaLimitsPage extends ConsumerWidget {
+  const MediaLimitsPage({super.key, required this.ns});
 
   final String ns;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    return EngineFormScaffold(
+    return EngineFormScaffold.fields(
       title: l10n.mediaSettingsLimits,
       namespaces: [ns],
-      builder: (context, settings) => schemaFormGroups([
+      sections: (context, settings) => [
         SchemaFormSection(
           fields: [
             SchemaFieldSpec(ns, const ['limits', 'maxImages'], copy: FieldCopy(label: l10n.mediaSettingsMaxImages)),
@@ -355,7 +369,7 @@ class _MediaLimitsPage extends ConsumerWidget {
             ], copy: FieldCopy(label: l10n.mediaSettingsMaxVideoBytes)),
           ],
         ),
-      ], settings: settings),
+      ],
     );
   }
 }

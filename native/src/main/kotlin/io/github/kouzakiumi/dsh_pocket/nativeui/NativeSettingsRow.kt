@@ -90,6 +90,8 @@ internal data class NativeSettingsRowModel(
     val detailColor: Int? = null,
     val semanticLabel: String? = null,
     val style: String? = null,
+    val mono: Boolean = false,
+    val multiline: Boolean = false,
 ) {
     fun isValidNumber(raw: String): Boolean {
         val text = raw.trim()
@@ -108,7 +110,7 @@ internal data class NativeSettingsRowModel(
     }
 
     companion object {
-        private val VALID_KINDS = setOf("toggle", "action", "choice", "number", "text")
+        private val VALID_KINDS = setOf("toggle", "radio", "action", "choice", "number", "text", "info")
         private val VALID_STYLES = setOf("search", "overview")
         private val INTEGER_PATTERN = Regex("^[+-]?\\d+$")
         private val DECIMAL_PATTERN = Regex("^[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[eE][+-]?\\d+)?$")
@@ -125,7 +127,21 @@ internal data class NativeSettingsRowModel(
             val kind = (map["kind"] as? String)?.takeIf { it in VALID_KINDS } ?: return null
             val spot = (map["spot"] as? String)?.ifBlank { null }
             val detail = (map["detail"] as? String).orEmpty()
-            val enabled = map["enabled"] as? Boolean ?: return null
+            val enabled = when (val rawEnabled = map["enabled"]) {
+                is Boolean -> rawEnabled
+                null -> if (kind == "info") true else return null
+                else -> return null
+            }
+            val mono = when (val rawMono = map["mono"]) {
+                null -> false
+                is Boolean -> rawMono
+                else -> return null
+            }
+            val multiline = when (val raw = map["multiline"]) {
+                null -> false
+                is Boolean -> raw && kind == "text"
+                else -> return null
+            }
             val rawIcon = map["icon"]
             val icon = when (rawIcon) {
                 null -> null
@@ -149,7 +165,7 @@ internal data class NativeSettingsRowModel(
                 else -> return null
             }
             val base = when (kind) {
-                "toggle" -> {
+                "toggle", "radio" -> {
                     val value = map["value"] as? Boolean ?: return null
                     NativeSettingsRowModel(
                         id = id,
@@ -168,6 +184,15 @@ internal data class NativeSettingsRowModel(
                     spot = spot,
                     detail = detail,
                     enabled = enabled,
+                )
+                "info" -> NativeSettingsRowModel(
+                    id = id,
+                    title = title,
+                    kind = kind,
+                    spot = spot,
+                    detail = detail,
+                    enabled = enabled,
+                    mono = mono,
                 )
                 "choice" -> {
                     val rawOptions = map["options"] as? List<*> ?: return null
@@ -241,6 +266,7 @@ internal data class NativeSettingsRowModel(
                 }
             }
             return base.copy(
+                multiline = multiline,
                 icon = icon,
                 tint = tint,
                 detailColor = detailColor,
@@ -303,7 +329,7 @@ private class RowChevronView(context: Context) : View(context) {
 }
 
 /**
- * Reusable generic Android settings row supporting `toggle`, `action`,
+ * Reusable generic Android settings row supporting `toggle`, `radio`, `info`, `action`,
  * `choice`, `number`, and `text` kinds with inline expansion and no Activity
  * dependency. Preserves in-progress drafts across re-binds of the same
  * `(id, kind)`, replaces action callbacks cleanly on re-bind, and guards
@@ -329,6 +355,7 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
     internal val titleView: TextView
     private val baseTitleTypeface: Typeface
     internal val detailView: TextView
+    private val baseDetailTypeface: Typeface
     internal val valueView: TextView
     private val trailingContainer: LinearLayout
     private val chevronView: RowChevronView
@@ -382,6 +409,7 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
             gravity = Gravity.START
             setPaddingRelative(0, dp(2), 0, 0)
         }
+        baseDetailTypeface = detailView.typeface ?: Typeface.DEFAULT
         textColumn.addView(titleView, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         textColumn.addView(detailView, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         headerRow.addView(
@@ -463,7 +491,7 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
         val previous = model
         currentAction = onAction
         if (next == previous && nextTheme == this.theme && iconTypeface == this.iconTypeface) return
-        val sameIdentity = previous != null && previous.id == next.id && previous.kind == next.kind
+        val sameIdentity = previous != null && previous.id == next.id && previous.kind == next.kind && previous.multiline == next.multiline
 
         if (!sameIdentity) {
             collapseAndClearEditor()
@@ -483,11 +511,13 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
 
         applyVisualStyle(next, nextTheme)
 
-        headerRow.isEnabled = next.enabled
-        headerRow.isClickable = next.enabled
-        headerRow.alpha = if (next.enabled) 1f else 0.5f
-
         bindHeaderTrailing(next, nextTheme)
+        // Even a null listener can mark the View clickable. Set the final
+        // state after binding so read-only rows stay inert on reuse.
+        val interactive = next.kind != "info" && next.enabled
+        headerRow.isEnabled = interactive
+        headerRow.isClickable = interactive
+        headerRow.alpha = if (next.kind == "info" || next.enabled) 1f else 0.5f
         if (expanded && (next.kind == "choice" || next.kind == "number" || next.kind == "text")) {
             if (next.kind == "choice") {
                 renderChoiceEditor(next, nextTheme)
@@ -499,8 +529,10 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
 
     private fun applyVisualStyle(current: NativeSettingsRowModel, t: NativeSettingsRowTheme) {
         val hasIcon = current.icon != null && iconTypeface != null
+        val isInfo = current.kind == "info"
         val textLp = textColumn.layoutParams as LayoutParams
         val badgeLp = iconBadge.layoutParams as LayoutParams
+        detailView.typeface = if (isInfo && current.mono) Typeface.MONOSPACE else baseDetailTypeface
 
         when (current.style) {
             "search" -> {
@@ -592,9 +624,9 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
                 titleView.ellipsize = null
                 detailView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 detailView.setTextColor(current.detailColor ?: t.muted)
-                textLp.marginEnd = dp(12)
+                textLp.marginEnd = if (isInfo) 0 else dp(12)
                 textColumn.layoutParams = textLp
-                trailingContainer.visibility = View.VISIBLE
+                trailingContainer.visibility = if (isInfo) View.GONE else View.VISIBLE
             }
         }
     }
@@ -606,15 +638,16 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
         chevronView.expanded = expanded
 
         when (current.kind) {
-            "toggle" -> {
+            "toggle", "radio" -> {
                 valueView.visibility = View.GONE
                 chevronView.visibility = View.GONE
+                val radio = current.kind == "radio"
                 val indicator = SettingsIndicator(
                     context,
                     checked = current.toggleValue,
                     style = t.switchStyle,
-                    ink = if (current.toggleValue) t.onAccent else t.muted,
-                    track = if (current.toggleValue) t.accent else withAlpha(t.muted, 0x44),
+                    ink = if (!current.toggleValue) t.muted else if (radio) t.accent else t.onAccent,
+                    track = if (radio) null else if (current.toggleValue) t.accent else withAlpha(t.muted, 0x44),
                 ).apply {
                     isClickable = false
                     isFocusable = false
@@ -633,6 +666,12 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
                             if (disposed) return@OnClickListener
                             val latest = model ?: return@OnClickListener
                             if (!latest.enabled) return@OnClickListener
+                            // A permission preset may need consent or fail at the host.
+                            // Only the next authoritative render selects a radio.
+                            if (latest.kind == "radio") {
+                                if (!latest.toggleValue) currentAction?.invoke(latest.id, true)
+                                return@OnClickListener
+                            }
                             val changed = latest.copy(toggleValue = !latest.toggleValue)
                             model = changed
                             bindHeaderTrailing(changed, theme)
@@ -642,6 +681,15 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
                         null
                     },
                 )
+            }
+            "info" -> {
+                valueView.visibility = View.GONE
+                chevronView.visibility = View.GONE
+                trailingContainer.visibility = View.GONE
+                headerRow.contentDescription = current.semanticLabel ?: listOf(current.title, current.detail)
+                    .filter { it.isNotBlank() }.joinToString(", ")
+                headerRow.accessibilityDelegate = null
+                headerRow.setOnClickListener(null)
             }
             "action" -> {
                 valueView.visibility = View.GONE
@@ -820,18 +868,21 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
         draftWatcher = watcher
 
         val edit = EditText(context).apply {
-            isSingleLine = true
-            maxLines = 1
+            isSingleLine = !current.multiline
+            maxLines = if (current.multiline) 8 else 1
             textSize = 15f
             minimumHeight = dp(44)
             setPaddingRelative(dp(12), dp(8), dp(12), dp(8))
             inputType = if (current.kind == "number") {
                 val base = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
                 if (current.integer) base else base or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            } else if (current.multiline) {
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             } else {
                 InputType.TYPE_CLASS_TEXT
             }
-            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            val action = if (current.multiline) EditorInfo.IME_ACTION_NONE else EditorInfo.IME_ACTION_DONE
+            imeOptions = action or EditorInfo.IME_FLAG_NO_EXTRACT_UI
             applyingDraft = true
             try {
                 setText(draftText)
@@ -841,7 +892,7 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
             }
             addTextChangedListener(watcher)
             setOnEditorActionListener { _, actionId, _ ->
-                if (actionId == EditorInfo.IME_ACTION_DONE) {
+                if (!current.multiline && actionId == EditorInfo.IME_ACTION_DONE) {
                     emitSave()
                     true
                 } else {

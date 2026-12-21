@@ -39,6 +39,7 @@ internal data class NativeSettingsPageModel(
     val backLabel: String,
     val subtitle: String?,
     val target: String?,
+    val observeRow: String? = null,
     val bg: Int,
     val card: Int,
     val fg: Int,
@@ -75,6 +76,11 @@ internal data class NativeSettingsPageModel(
             val target = when (targetRaw) {
                 null -> null
                 is String -> targetRaw.takeIf { it.length <= MAX_TEXT_LENGTH }?.ifBlank { null } ?: return null
+                else -> return null
+            }
+            val observeRow = when (val raw = map["observeRow"]) {
+                null -> null
+                is String -> if (raw.length > MAX_TEXT_LENGTH) return null else raw.ifBlank { null }
                 else -> return null
             }
             val bg = parseColor(map, "bg") ?: return null
@@ -132,6 +138,7 @@ internal data class NativeSettingsPageModel(
                 backLabel = backLabel,
                 subtitle = parseOptionalText(map, "subtitle"),
                 target = target,
+                observeRow = observeRow,
                 bg = bg,
                 card = card,
                 fg = fg,
@@ -247,10 +254,11 @@ internal class SettingsTopBar(context: Context) : LinearLayout(context) {
  * dark/light theme colors, RTL mirroring, TalkBack headings, and strict
  * `viewEpoch` isolation against late callbacks.
  */
-class NativeSettingsPage(
+class NativeSettingsPage @JvmOverloads constructor(
     context: Context,
     private val onBack: (Int) -> Unit,
     private val onRow: (Int, String, Any) -> Unit,
+    private val onVisible: (Int, String) -> Unit = { _, _ -> },
 ) : LinearLayout(context) {
 
     private class RowEntry(
@@ -293,6 +301,8 @@ class NativeSettingsPage(
 
     private val locateTargetRunnable = Runnable { applyPendingTargetHighlight() }
     private val clearHighlightRunnable = Runnable { clearHighlight() }
+    private val checkVisibleRunnable = Runnable { checkObservedRowVisible() }
+    private val reportedVisibleRows = HashSet<Pair<Int, String>>()
 
     init {
         orientation = VERTICAL
@@ -309,6 +319,9 @@ class NativeSettingsPage(
         scrollView = ScrollView(context).apply {
             isVerticalScrollBarEnabled = true
             isFillViewport = false
+            setOnScrollChangeListener { _, _, _, _, _ ->
+                if (!disposed) checkObservedRowVisible()
+            }
         }
         contentLayout = LinearLayout(context).apply {
             orientation = VERTICAL
@@ -318,9 +331,15 @@ class NativeSettingsPage(
         addView(scrollView, LayoutParams(MATCH_PARENT, 0, 1f))
 
         contentLayout.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            if (!disposed && pendingTarget != null) {
-                removeCallbacks(locateTargetRunnable)
-                post(locateTargetRunnable)
+            if (!disposed) {
+                if (pendingTarget != null) {
+                    removeCallbacks(locateTargetRunnable)
+                    post(locateTargetRunnable)
+                }
+                if (model?.observeRow != null) {
+                    removeCallbacks(checkVisibleRunnable)
+                    post(checkVisibleRunnable)
+                }
             }
         }
     }
@@ -348,6 +367,7 @@ class NativeSettingsPage(
         val isNewEpoch = !rendered || next.viewEpoch > activeEpoch
         if (isNewEpoch) {
             clearHighlight()
+            reportedVisibleRows.clear()
             // A newly connected host may use exactly the same field IDs.
             // Retire its predecessor's draft editors and callback closures.
             for (group in groupEntries.values) {
@@ -382,6 +402,10 @@ class NativeSettingsPage(
             pendingTarget = target
             removeCallbacks(locateTargetRunnable)
             post(locateTargetRunnable)
+        }
+        if (next.observeRow != null) {
+            removeCallbacks(checkVisibleRunnable)
+            post(checkVisibleRunnable)
         }
     }
 
@@ -687,8 +711,52 @@ class NativeSettingsPage(
         requestLayout()
     }
 
+    private fun findRowView(rowId: String): NativeSettingsRow? {
+        for (group in groupEntries.values) {
+            group.rowEntries[rowId]?.let { return it.view }
+        }
+        return null
+    }
+
+    internal fun checkObservedRowVisible(): Boolean {
+        if (disposed) return false
+        val current = model ?: return false
+        val rowId = current.observeRow ?: return false
+        val epoch = activeEpoch
+        val key = epoch to rowId
+        if (key in reportedVisibleRows) return false
+        val rowView = findRowView(rowId) ?: return false
+        if (rowView.height <= 0 || scrollView.height <= 0) return false
+        var ancestor: View? = rowView
+        while (ancestor != null && ancestor !== contentLayout) {
+            if (ancestor.visibility != View.VISIBLE) return false
+            ancestor = ancestor.parent as? View
+        }
+        if (ancestor !== contentLayout) return false
+
+        val rect = Rect(0, 0, rowView.width, rowView.height)
+        contentLayout.offsetDescendantRectToMyCoords(rowView, rect)
+        val centerY = (rect.top + rect.bottom) * 0.5f
+        val visibleTop = (scrollView.scrollY + scrollView.paddingTop).toFloat()
+        val visibleBottom = (scrollView.scrollY + scrollView.height - scrollView.paddingBottom).toFloat()
+        if (centerY < visibleTop || centerY > visibleBottom) return false
+
+        reportedVisibleRows.add(key)
+        onVisible(epoch, rowId)
+        return true
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (!disposed && model?.observeRow != null) {
+            removeCallbacks(checkVisibleRunnable)
+            post(checkVisibleRunnable)
+        }
+    }
+
     override fun onDetachedFromWindow() {
         removeCallbacks(locateTargetRunnable)
+        removeCallbacks(checkVisibleRunnable)
         clearHighlight()
         super.onDetachedFromWindow()
     }
@@ -697,7 +765,10 @@ class NativeSettingsPage(
         disposed = true
         pendingTarget = null
         removeCallbacks(locateTargetRunnable)
+        removeCallbacks(checkVisibleRunnable)
         removeCallbacks(clearHighlightRunnable)
+        scrollView.setOnScrollChangeListener(null)
+        reportedVisibleRows.clear()
         clearHighlight()
         backButton.setOnClickListener(null)
         for (entry in groupEntries.values) {
