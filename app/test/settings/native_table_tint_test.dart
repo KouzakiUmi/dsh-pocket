@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/table_tint_state.dart';
+import 'package:dsh_app/ui/chat/render/markdown_body.dart';
 import 'package:dsh_app/ui/settings/table_tint_section.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:flutter/material.dart';
@@ -57,7 +58,12 @@ class _NativeTint {
   }
 }
 
-Future<ProviderContainer> _pump(WidgetTester tester, {String platform = 'android'}) async {
+Future<ProviderContainer> _pump(
+  WidgetTester tester, {
+  String platform = 'android',
+  ThemeData? theme,
+  Widget child = const TableTintSection(),
+}) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [operatingSystemProvider.overrideWithValue(platform)],
@@ -65,10 +71,10 @@ Future<ProviderContainer> _pump(WidgetTester tester, {String platform = 'android
         locale: AppLocale.zhCN,
         localizationsDelegates: L10n.localizationsDelegates,
         supportedLocales: AppLocale.supported,
-        theme: buildLightTheme(),
+        theme: theme ?? buildLightTheme(),
         builder: (context, child) =>
             MediaQuery(data: MediaQuery.of(context).copyWith(disableAnimations: true), child: child!),
-        home: const Scaffold(body: SingleChildScrollView(child: TableTintSection())),
+        home: Scaffold(body: SingleChildScrollView(child: child)),
       ),
     ),
   );
@@ -175,6 +181,48 @@ void main() {
     expect(native.renders.last['revision'], 3);
     expect(container.read(tableTintProvider), TableTint.follow);
     expect(await _stored(), 'follow');
+  });
+
+  testWidgets('native previews match a mounted reply table as tint changes over dark wallpaper', (tester) async {
+    final native = _NativeTint(tester.binding.defaultBinaryMessenger);
+    addTearDown(native.dispose);
+    final theme = buildDarkTheme();
+    final surfaces = theme.extension<DshSurfaces>()!.forWallpaper(Brightness.dark);
+    await _pump(
+      tester,
+      theme: theme.copyWith(
+        extensions: [
+          for (final extension in theme.extensions.values)
+            if (extension is DshSurfaces) surfaces else extension,
+        ],
+      ),
+      child: const Column(
+        children: [
+          TableTintSection(),
+          MarkdownBody(text: '| A | B |\n| --- | --- |\n| a | b |\n| c | d |', selectable: false),
+        ],
+      ),
+    );
+
+    void checkReply(String id) {
+      final model = native.renders.last;
+      expect(model['selected'], id);
+      final preview = (model['rows'] as List).cast<Map>().singleWhere((row) => row['id'] == id);
+      final rows = tester.widget<Table>(find.byType(Table)).children;
+      expect(rows, hasLength(3));
+      int? color(int index) => (rows[index].decoration as BoxDecoration?)?.color?.toARGB32();
+      expect(color(0), preview['header']);
+      expect(color(1), isNull);
+      expect(color(2), preview['stripe']);
+    }
+
+    checkReply('follow');
+    await native.emit(tester, 1, 1, 'fill');
+    checkReply('fill');
+    await native.emit(tester, 1, 2, 'none');
+    checkReply('none');
+    await native.emit(tester, 1, 3, 'follow');
+    checkReply('follow');
   });
 
   testWidgets('render retry isolates retired, stale, unknown and gapped actions', (tester) async {
