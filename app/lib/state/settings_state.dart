@@ -8,6 +8,7 @@ import '../companion/companion_mind.dart';
 import '../desktop/platform.dart';
 import '../performance/performance_state.dart';
 import '../secrets/secure_storage.dart';
+import 'preference_write_queue.dart';
 import 'provider_keys.dart';
 import 'read_list_epoch.dart';
 
@@ -205,6 +206,9 @@ class SettingsController extends Notifier<AppSettings> {
   static const _companionTypedKey = 'companion_mind_typed';
   static const _secure = AppSecureStorage();
   late Future<void> _loaded;
+  final _uiFontWrites = PreferenceWriteQueue();
+  final _monoFontWrites = PreferenceWriteQueue();
+  final _chatTextScaleWrites = PreferenceWriteQueue();
 
   @override
   AppSettings build() {
@@ -375,15 +379,13 @@ class SettingsController extends Notifier<AppSettings> {
   }
 
   Future<void> setUiFont(UiFontChoice font) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_uiFontKey, font.name);
-    state = state.copyWith(uiFont: font);
+    await _uiFontWrites.save((prefs) => prefs.setString(_uiFontKey, font.name));
+    if (ref.mounted) state = state.copyWith(uiFont: font);
   }
 
   Future<void> setMonoFont(MonoFontChoice font) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_monoFontKey, font.name);
-    state = state.copyWith(monoFont: font);
+    await _monoFontWrites.save((prefs) => prefs.setString(_monoFontKey, font.name));
+    if (ref.mounted) state = state.copyWith(monoFont: font);
   }
 
   Future<void> setAutoApproveCommands(bool value) async {
@@ -419,8 +421,7 @@ class SettingsController extends Notifier<AppSettings> {
   Future<void> setChatTextScale(double value) async {
     if (!ChatTextSize.isValidScale(value)) return;
     if (!state.loaded) await _loaded;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setDouble(_chatTextScaleKey, value);
+    await _chatTextScaleWrites.save((prefs) => prefs.setDouble(_chatTextScaleKey, value));
     if (ref.mounted) state = state.copyWith(chatTextScale: value);
   }
 

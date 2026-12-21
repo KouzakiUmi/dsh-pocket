@@ -137,7 +137,7 @@ jobs:
             test/performance/performance_ui_test.dart test/performance/refresh_rate_test.dart \
             test/settings/direct_engine_settings_test.dart test/settings/native_engine_panel_test.dart \
             test/settings/chat_text_size_test.dart test/settings/native_chat_text_size_test.dart \
-            test/settings/font_settings_test.dart test/settings/native_font_picker_test.dart \
+            test/settings/font_settings_test.dart test/settings/native_font_picker_test.dart test/state/settings_write_order_test.dart \
             test/state/ui_mode_state_test.dart test/settings/native_ui_mode_test.dart test/drawer/root_web_switch_test.dart \
             test/state/table_tint_test.dart test/settings/native_table_tint_test.dart \
             test/settings/quick_panel_settings_test.dart test/settings/native_quick_panel_items_test.dart test/shell/quick_panel_test.dart \

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'drawer_destination.dart';
+import 'preference_write_queue.dart';
 
 class QuickPanelPrefs {
   const QuickPanelPrefs({this.swipe = true, this.items = defaultItems});
@@ -31,7 +32,8 @@ class QuickPanelController extends Notifier<QuickPanelPrefs> {
   static const itemsKey = 'quick_panel_items';
 
   late Future<void> _loaded;
-  Future<void> _itemsWrite = Future.value();
+  final _swipeWrites = PreferenceWriteQueue();
+  final _itemsWrites = PreferenceWriteQueue();
 
   /// Editors need the stored order before taking their initial snapshot.
   Future<void> get loaded => _loaded;
@@ -64,28 +66,18 @@ class QuickPanelController extends Notifier<QuickPanelPrefs> {
   Future<void> setSwipe(bool on) async {
     await _loaded;
     if (!ref.mounted) return;
+    final write = _swipeWrites.save((prefs) => prefs.setBool(swipeKey, on));
     state = state.copyWith(swipe: on);
-    try {
-      await (await SharedPreferences.getInstance()).setBool(swipeKey, on);
-    } catch (_) {
-      // Kept for this run only.
-    }
+    await write.catchError((Object _) {}); // Keep the choice for this run if storage fails.
   }
 
   Future<void> setItems(List<DrawerDestination> items) async {
     await _loaded;
     if (!ref.mounted) return;
     final snapshot = List<DrawerDestination>.unmodifiable(items);
-    // Publish immediately, but never let a slower earlier write win on disk.
-    _itemsWrite = _itemsWrite.then((_) async {
-      try {
-        await (await SharedPreferences.getInstance()).setStringList(itemsKey, [for (final d in snapshot) d.name]);
-      } catch (_) {
-        // Keep this edit for the current run and let later edits persist.
-      }
-    });
+    final write = _itemsWrites.save((prefs) => prefs.setStringList(itemsKey, [for (final d in snapshot) d.name]));
     state = state.copyWith(items: snapshot);
-    await _itemsWrite;
+    await write.catchError((Object _) {});
   }
 }
 
