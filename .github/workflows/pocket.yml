@@ -34,7 +34,7 @@ jobs:
           node-version: '24'
       - name: Test the local bridge and Agent installer
         run: |
-          node --test runtime/tests/agent-rooms.test.mjs runtime/tests/agent-peer-messaging.test.mjs runtime/tests/pocket-acp-model.test.mjs \
+          node --test runtime/tests/agent-rooms.test.mjs runtime/tests/hive-redispatch.test.mjs runtime/tests/agent-peer-messaging.test.mjs runtime/tests/pocket-acp-model.test.mjs \
             runtime/tests/agent-peers.test.mjs runtime/tests/agent-host-acp-queue.test.mjs \
             runtime/tests/pocket-dsh-model.test.mjs runtime/tests/pocket-agy-model.test.mjs \
             runtime/tests/pocket-cli-recognition.test.mjs runtime/tests/pocket-credential-import.test.mjs \
@@ -198,14 +198,15 @@ jobs:
             sleep 2
           done
           ./gradlew --max-workers=2 connectedDebugAndroidTest \
-            -Pandroid.testInstrumentationRunnerArguments.class=io.github.kouzakiumi.dsh_pocket.nativeui.SettingsIndicatorTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeUsageStatsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyPrefsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeDiffViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePhoneRecordsTest
+            -Pandroid.testInstrumentationRunnerArguments.class=io.github.kouzakiumi.dsh_pocket.nativeui.SettingsIndicatorTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeUsageStatsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyPrefsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeLanguagePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeDiffViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePhoneRecordsTest
           # A platform runner that discovers zero tests can still exit successfully.
           for method in testPerformanceModeAndEffectIndicators testPerformanceSearchRevealsRowOnlyOnce testDeveloperSwitchMirrorsInRtlAndRespectsAvailability testDiffActionsAndCodeWidthOnNarrowScreen testActionsModeReadOnlyAndToneColors testTracesModeCopySaveAndBusyPreservesScroll testStaleRevisionAndRecycledCallbacksBlocked \
             testTalkBackSemanticsHeadingAndRapidTogglePreservesRowIdentity testVisibleNoticeAndSearchHighlightWaitUntilActuallyVisible \
             testDynamicFontScaleAndRtlAtNarrowWidthMeasureWithoutClipping testInvalidRenderThrowsWithoutEmittingVisible \
             testTalkBackSemanticsSingleFlightSaveAndRetryButton \
             testGraphemeFilterAllowsEmojiAndCombiningAndDoesNotTruncatePreexistingLongFile \
-            testInvalidRenderThrowsWithoutMutatingPanel; do
+            testInvalidRenderThrowsWithoutMutatingPanel testSevenRadioRowsTalkBackCollectionAndSingleShotSelection \
+            testDynamicFontScaleAndRtlAt320dp testInvalidRenderThrowsWithoutEmittingActions; do
             grep -rq --include='*.xml' "$method" build/outputs/androidTest-results/connected
           done
 
