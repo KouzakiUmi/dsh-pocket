@@ -59,7 +59,8 @@ final petOverlayBridgeProvider = Provider<void>((ref) {
 /// Keeps [petOverlayBridgeProvider] alive where it is mounted (the home
 /// shell, so the overlay is fed in both 原生 and 网页 modes). Draws nothing.
 class PetOverlayBridge extends ConsumerStatefulWidget {
-  const PetOverlayBridge({super.key});
+  const PetOverlayBridge({super.key, this.child = const SizedBox.shrink()});
+  final Widget child;
   @override
   ConsumerState<PetOverlayBridge> createState() => _PetOverlayBridgeState();
 }
@@ -97,6 +98,6 @@ class _PetOverlayBridgeState extends ConsumerState<PetOverlayBridge> {
   @override
   Widget build(BuildContext context) {
     ref.listen<void>(petOverlayBridgeProvider, (_, _) {});
-    return const SizedBox.shrink();
+    return widget.child;
   }
 }

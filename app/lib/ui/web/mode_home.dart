@@ -7,7 +7,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../pets/pet_overlay_bridge.dart';
 import '../../runtime/android_background_turns.dart';
+import '../../state/android_features.dart';
 import '../../state/sessions_state.dart';
 import '../../state/ui_mode_state.dart';
 import '../modes/mode_switch.dart';
@@ -57,7 +59,7 @@ class _ModeHomeState extends ConsumerState<ModeHome> {
           )
         : KeyedSubtree(key: const ValueKey(UiMode.native), child: widget.native ?? const HomeShell());
     // A launch into 伙伴 or 酒馆 opens that page over the home first.
-    return ModeLaunch(
+    final launch = ModeLaunch(
       child: AnimatedSwitcher(
         duration: AppMotion.of(context, AppMotion.page),
         switchInCurve: AppMotion.enter,
@@ -65,5 +67,7 @@ class _ModeHomeState extends ConsumerState<ModeHome> {
         child: home,
       ),
     );
+    // Keep the foreground voice handoff installed across home switches.
+    return ref.watch(operatingSystemProvider) == 'android' ? PetOverlayBridge(child: launch) : launch;
   }
 }

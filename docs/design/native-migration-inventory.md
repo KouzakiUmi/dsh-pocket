@@ -74,6 +74,7 @@
 
 ### 原生页面入口
 
+- 桌宠悬浮窗在后台无法录音时，[两种首页](../../app/lib/ui/web/mode_home.dart)共用[前台语音入口](../../app/lib/pets/pet_voice_dialog.dart)。[原生面板](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativePetVoicePanel.kt)完成布局且应用回到前台后才可开始录音，保留权限检查与本机离线识别。关闭或加载失败时停止录音，识别结果只回填桌宠草稿。
 - Android [模型选择器](../../app/lib/ui/chat/native_model_list.dart)按入口排版。DSH 按主题字体测量所有名称，在半宽内都能排进两行时用双列，否则整组用单列，同一行等高，单出的末项占满整行。Agent 用单列卡片展示说明和勾选标记，蜂群沿用紧凑按钮。主题包的卡片底色、边框、切角和字体传给原生视图，字体在后台加载。同一渠道的重复 ID 取首项，过滤和点击使用同一份目录。重试保留搜索条件。
 - [蜂群底图](../../app/lib/ui/hive/native_hive_canvas.dart)使用 Android 原生纹理，失败时可重试。后台释放纹理，恢复时按最新布局创建。成员点击、标记和动画仍由 Flutter 处理。
 - [长输出页](../../app/lib/ui/chat/output_page.dart)从聊天长文本和步骤详情进入，统一由 [NativeOutputPlugin](../../app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeOutputPlugin.kt) 打开原生对话框。每次打开或重试使用独立编号。打开失败或 4 秒内未收到确认时可重试或关闭。旧编号的关闭请求、关闭通知和行数字数汇总不能影响新对话框。非 Android 页面保留独立实现。

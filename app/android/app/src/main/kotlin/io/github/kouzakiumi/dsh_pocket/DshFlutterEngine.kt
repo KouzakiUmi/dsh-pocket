@@ -29,6 +29,7 @@ object DshFlutterEngine {
         return FlutterEngine(appContext).also { engine ->
             val runtime = RuntimePlugin()
             engine.plugins.add(runtime)
+            engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativePetVoicePlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeOutputPlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeDiffPlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyPrefsPlugin())

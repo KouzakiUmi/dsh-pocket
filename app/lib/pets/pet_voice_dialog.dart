@@ -1,12 +1,14 @@
-// Foreground fallback when Android refuses/silences the overlay microphone.
+// Foreground voice handoff when Android refuses or silences the overlay microphone.
 // It uses chat's recorder/controller, the phone's offline model, and its own
 // text field so no existing chat draft is replaced or sent.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../l10n/l10n.dart';
+import '../platform/native_panel.dart';
 import '../state/connection_state.dart';
 import '../state/voice_settings.dart';
 import '../state/voice_state.dart';
@@ -25,7 +27,12 @@ class _PetVoiceDialogState extends ConsumerState<PetVoiceDialog> with WidgetsBin
   late final TextEditingController _input;
   late final VoiceInputController _voice;
   String? _message;
-  bool _started = false;
+  int _epoch = 1;
+  bool _ready = false;
+  bool _startRequested = true;
+  bool _closing = false;
+  bool get _current => mounted && !_closing && ModalRoute.of(context)?.isCurrent == true;
+  bool get _canToggle => _voice.phase == VoicePhase.idle || _voice.phase == VoicePhase.listening;
 
   @override
   void initState() {
@@ -40,32 +47,42 @@ class _PetVoiceDialogState extends ConsumerState<PetVoiceDialog> with WidgetsBin
             mode: () async => VoiceMode.engine,
             requiredProviderId: voiceModelProviderId,
             modelReady: () => true,
-            onRecognized: () => scheduleMicrotask(_return),
+            onRecognized: () => scheduleMicrotask(() {
+              if (_ready) _return();
+            }),
           )
           ..onMessage = (message) {
             if (mounted) setState(() => _message = message.text);
           };
     _voice.addListener(_changed);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _start());
   }
 
   void _changed() {
-    if (mounted) setState(() {});
+    if (mounted && !_closing) setState(() {});
   }
 
   void _start() {
-    if (!mounted || _started || WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
-    _started = true;
+    if (!_current ||
+        !_ready ||
+        !_startRequested ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    _startRequested = false;
     unawaited(_voice.start());
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _start();
+    if (state == AppLifecycleState.resumed) scheduleMicrotask(_start);
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) _startRequested = false;
   }
 
   void _return() {
-    if (mounted) Navigator.of(context).pop(_input.text);
+    if (!_current) return;
+    _closing = true;
+    if (_voice.active) unawaited(_voice.cancel());
+    Navigator.of(context).pop(_input.text);
   }
 
   @override
@@ -77,25 +94,85 @@ class _PetVoiceDialogState extends ConsumerState<PetVoiceDialog> with WidgetsBin
     super.dispose();
   }
 
+  Future<void> _handle(MethodCall call) async {
+    final args = call.arguments;
+    if (!_current || args is! Map || args['viewEpoch'] is! int || args['viewEpoch'] != _epoch) return;
+    if (call.method == 'ready') {
+      if (_ready) return;
+      _ready = true;
+      _start();
+      return;
+    }
+    final text = args['text'];
+    if (!_ready || text is! String) return;
+    if (call.method == 'close') {
+      if (!_voice.active) _input.text = text;
+      _return();
+      return;
+    }
+    if (call.method != 'toggle' || !_canToggle) return;
+    if (_voice.active) {
+      unawaited(_voice.stop());
+    } else if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+      _input.value = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      );
+      setState(() => _message = null);
+      unawaited(_voice.start());
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(appL10n.petActionVoiceTitle),
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        TextField(controller: _input, maxLines: 4, minLines: 2, enabled: !_voice.active),
-        if (_message != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_message!)),
-      ],
-    ),
-    actions: [
-      TextButton(onPressed: _return, child: Text(appL10n.petActionVoiceReturn)),
-      FilledButton.icon(
-        onPressed: _voice.phase == VoicePhase.transcribing || _voice.phase == VoicePhase.starting
-            ? null
-            : () => _voice.active ? unawaited(_voice.stop()) : unawaited(_voice.start()),
-        icon: Icon(_voice.active ? AppIcons.stop : AppIcons.voice),
-        label: Text(_voice.active ? appL10n.petActionVoiceStop : appL10n.petActionVoiceStart),
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    final colors = Theme.of(context).colorScheme;
+    return PopScope<String>(
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped || _closing) return;
+        _closing = true;
+        unawaited(_voice.cancel());
+      },
+      child: Dialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+        clipBehavior: Clip.antiAlias,
+        backgroundColor: colors.surface,
+        child: SizedBox(
+          width: 380,
+          height: 320,
+          child: NativePanel(
+            viewType: 'dsh/native/pet_voice',
+            eagerGestures: true,
+            errorIcon: AppIcons.offline,
+            errorTitle: l.petActionVoiceTitle,
+            retryKey: const ValueKey('pet-voice-retry'),
+            onFailure: () {
+              _ready = false;
+              unawaited(_voice.cancel());
+            },
+            onRetry: () => setState(() {
+              _epoch++;
+            }),
+            onCancel: _return,
+            onAction: _handle,
+            model: {
+              'viewEpoch': _epoch,
+              'title': l.petActionVoiceTitle,
+              'text': _input.text,
+              'message': _message ?? '',
+              'editable': !_voice.active,
+              'actionEnabled': _canToggle,
+              'actionLabel': _voice.active ? l.petActionVoiceStop : l.petActionVoiceStart,
+              'returnLabel': l.petActionVoiceReturn,
+              'bg': colors.surface.toARGB32(),
+              'fg': colors.onSurface.toARGB32(),
+              'muted': colors.onSurfaceVariant.toARGB32(),
+              'accent': colors.primary.toARGB32(),
+              'onAccent': colors.onPrimary.toARGB32(),
+            },
+          ),
+        ),
       ),
-    ],
-  );
+    );
+  }
 }
