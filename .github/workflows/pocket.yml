@@ -203,7 +203,7 @@ jobs:
           for method in testPerformanceModeAndEffectIndicators testPerformanceSearchRevealsRowOnlyOnce testDeveloperSwitchMirrorsInRtlAndRespectsAvailability testDiffActionsAndCodeWidthOnNarrowScreen testActionsModeReadOnlyAndToneColors testTracesModeCopySaveAndBusyPreservesScroll testStaleRevisionAndRecycledCallbacksBlocked \
             testTalkBackSemanticsHeadingAndRapidTogglePreservesRowIdentity testVisibleNoticeAndSearchHighlightWaitUntilActuallyVisible \
             testDynamicFontScaleAndRtlAtNarrowWidthMeasureWithoutClipping testInvalidRenderThrowsWithoutEmittingVisible \
-            testTalkBackSemanticsSingleFlightSaveAndStaleRenderProtection \
+            testTalkBackSemanticsSingleFlightSaveAndRetryButton \
             testGraphemeFilterAllowsEmojiAndCombiningAndDoesNotTruncatePreexistingLongFile \
             testInvalidRenderThrowsWithoutMutatingPanel; do
             grep -rq --include='*.xml' "$method" build/outputs/androidTest-results/connected
