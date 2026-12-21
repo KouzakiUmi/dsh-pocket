@@ -131,6 +131,7 @@ jobs:
             test/performance/native_performance_test.dart test/performance/performance_state_test.dart \
             test/performance/performance_ui_test.dart test/performance/refresh_rate_test.dart \
             test/settings/direct_engine_settings_test.dart test/settings/native_engine_panel_test.dart \
+            test/l10n/language_switch_test.dart \
             test/agents/session_model_picker_test.dart test/agents/agent_model_reopen_test.dart test/agents/android_session_probe_test.dart \
             test/agents/native_session_probe_test.dart test/agents/probe_session_server_test.dart \
             test/chat/native_dsh_model_sheet_test.dart \
