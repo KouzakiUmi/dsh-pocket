@@ -75,6 +75,7 @@ Future<ProviderContainer> _pump(
   WidgetTester tester, {
   Map<String, Object> initialPreferences = const {},
   Size size = const Size(390, 844),
+  ThemeData? theme,
 }) async {
   SharedPreferences.setMockInitialValues(initialPreferences);
   FlutterSecureStorage.setMockInitialValues({});
@@ -88,7 +89,7 @@ Future<ProviderContainer> _pump(
         locale: AppLocale.zhCN,
         localizationsDelegates: L10n.localizationsDelegates,
         supportedLocales: AppLocale.supported,
-        theme: buildLightTheme(),
+        theme: theme ?? buildLightTheme(),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(textScaler: const _SystemScale(), disableAnimations: true),
           child: child!,
@@ -116,6 +117,38 @@ Future<void> _open(WidgetTester tester) async {
 Map<String, Object?> _action(int viewEpoch, [String? draft]) => {'viewEpoch': viewEpoch, 'draft': ?draft};
 
 void main() {
+  testWidgets('size preview follows the selected interface font independently of the code font', (tester) async {
+    final native = _NativeEditor(tester.binding.defaultBinaryMessenger);
+    addTearDown(native.dispose);
+    AppType.configureFonts(UiFontChoice.sourceHan, MonoFontChoice.maple);
+    addTearDown(() => AppType.configureFonts(UiFontChoice.system, MonoFontChoice.jetBrains));
+    await _pump(tester, initialPreferences: const {'ui_font': 'sourceHan', 'mono_font': 'maple'});
+    await _open(tester);
+    expect(native.renders.single['previewFamily'], 'NotoSansSC');
+    expect(native.renders.single.containsKey('themeId'), isFalse);
+    await native.emit(tester, 'cancel', _action(1));
+    await tester.pumpAndSettle();
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('ui_font'), 'sourceHan');
+    expect(prefs.getString('mono_font'), 'maple');
+  });
+
+  testWidgets('only an active loaded theme font is used for the size preview', (tester) async {
+    final native = _NativeEditor(tester.binding.defaultBinaryMessenger);
+    addTearDown(native.dispose);
+    final base = ThemePack.builtInById('terminal-noir')!;
+    final pack = base.copyWith(
+      id: 'user-preview',
+      typography: base.typography.copyWith(uiFont: 'Body.ttf'),
+    );
+    final theme = buildLightTheme(themePack: pack, loadedFonts: const {'Body.ttf': 'dsh-theme-user-preview-Body.ttf'});
+    await _pump(tester, theme: theme);
+    await _open(tester);
+    expect(native.renders.single['previewFamily'], 'theme');
+    expect(native.renders.single['themeId'], 'user-preview');
+    expect(native.renders.single['themeFont'], 'Body.ttf');
+  });
+
   testWidgets('Android real entry sends the complete codec-safe model and Save independently commits', (tester) async {
     final native = _NativeEditor(tester.binding.defaultBinaryMessenger);
     addTearDown(native.dispose);
@@ -142,6 +175,7 @@ void main() {
       'range': l10n.tavernNumberRange('8', '32'),
       'previewTitle': l10n.chatPreview,
       'previewText': l10n.viewEmptySubtitle,
+      'previewFamily': 'system',
       'reset': l10n.remoteRestoreDefault,
       'cancel': l10n.commonCancel,
       'save': l10n.commonSave,

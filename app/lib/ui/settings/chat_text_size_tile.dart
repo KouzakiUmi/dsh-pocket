@@ -130,6 +130,19 @@ class _ChatTextSizeSheetState extends State<_ChatTextSizeSheet> {
   }
 }
 
+// Use the resolved chat style, including theme packs that override the system
+// font. Only an already loaded theme asset can identify an installed file.
+Map<String, String> _previewFont(BuildContext context) {
+  final family = AppType.chatBody(context).fontFamily;
+  final style = DshThemeStyle.of(context);
+  final pack = style.pack;
+  if (family != null && pack != null && style.loadedFonts[pack.typography.uiFont] == family) {
+    return {'previewFamily': 'theme', 'themeId': pack.id, 'themeFont': pack.typography.uiFont};
+  }
+  const supported = {'NotoSansSC', 'JetBrainsMono', 'MapleMonoNF', 'monospace', 'serif'};
+  return {'previewFamily': family != null && supported.contains(family) ? family : 'system'};
+}
+
 class _NativeChatTextSizeSheet extends StatefulWidget {
   const _NativeChatTextSizeSheet(this.scale);
 
@@ -202,6 +215,7 @@ class _NativeChatTextSizeSheetState extends State<_NativeChatTextSizeSheet> {
         'range': l10n.tavernNumberRange('${ChatTextSize.min}', '${ChatTextSize.max}'),
         'previewTitle': l10n.chatPreview,
         'previewText': l10n.viewEmptySubtitle,
+        ..._previewFont(context),
         'reset': l10n.remoteRestoreDefault,
         'cancel': l10n.commonCancel,
         'save': l10n.commonSave,

@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.nativeui
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Typeface
 import android.test.InstrumentationTestCase
 import android.text.InputType
 import android.view.ContextThemeWrapper
@@ -196,12 +197,14 @@ class NativeChatTextSizePanelTest : InstrumentationTestCase() {
         val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
         val panel = NativeChatTextSizePanel(context) { method, value -> actions.add(method to value) }
 
-        panel.render(model(viewEpoch = 2, draft = "20.75"))
+        panel.render(model(viewEpoch = 2, draft = "20.75"), Typeface.SERIF)
+        assertSame(Typeface.SERIF, panel.previewTextView.typeface)
         val originalEdit = panel.editText
         panel.editText.setSelection(2, 4)
 
         // Same-epoch rerender with matching draft preserves exact selection and view identity.
-        panel.render(model(viewEpoch = 2, draft = "20.75", title = "Updated Title"))
+        panel.render(model(viewEpoch = 2, draft = "20.75", title = "Updated Title"), Typeface.MONOSPACE)
+        assertSame(Typeface.MONOSPACE, panel.previewTextView.typeface)
         assertSame(originalEdit, panel.editText)
         assertEquals(2, panel.editText.selectionStart)
         assertEquals(4, panel.editText.selectionEnd)
@@ -210,6 +213,7 @@ class NativeChatTextSizePanelTest : InstrumentationTestCase() {
 
         // Stale epoch render is completely ignored.
         panel.render(model(viewEpoch = 1, draft = "9", title = "Stale Title"))
+        assertSame(Typeface.MONOSPACE, panel.previewTextView.typeface)
         assertEquals("20.75", panel.editText.text.toString())
         assertEquals("Updated Title", panel.titleView.text.toString())
         assertEquals(2, panel.editText.selectionStart)

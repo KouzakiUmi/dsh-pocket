@@ -484,7 +484,7 @@ class NativeChatTextSizePanel(
         setColor(fill)
     }
 
-    fun render(data: Map<*, *>) {
+    fun render(data: Map<*, *>, previewFace: Typeface = Typeface.DEFAULT) {
         if (disposed) return
         val next = NativeChatTextSizeModel.parse(data)
             ?: throw IllegalArgumentException("Invalid chat text size model")
@@ -508,6 +508,7 @@ class NativeChatTextSizePanel(
         resetButton.setTextColor(next.accent)
 
         previewCard.background = previewCardDrawable(next.card)
+        previewTextView.typeface = previewFace
         previewTextView.text = next.previewText
         previewTextView.setTextColor(next.fg)
 
