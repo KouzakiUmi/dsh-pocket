@@ -401,18 +401,22 @@ void main() {
       expect(renders.last['text'], '恢复后的内容');
     });
 
-    testWidgets('save completing while covered or during exit transition never pops wrong route', (tester) async {
+    testWidgets('save completing while covered, retried, or exiting never pops wrong route', (tester) async {
       final fs = _ControlledGuestFs(tempGuest().root);
       addTearDown(() => fs.root.parent.deleteSync(recursive: true));
       final messenger = tester.binding.defaultBinaryMessenger;
       final channels = <MethodChannel>[];
+      var failRender = false;
       messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
         if (call.method == 'resize') return call.arguments;
         if (call.method != 'create') return null;
         final channel = MethodChannel('$nativeReplyPrefsViewType/${call.arguments['id']}');
         channels.add(channel);
-        messenger.setMockMethodCallHandler(channel, (_) async => null);
-        return 217;
+        messenger.setMockMethodCallHandler(channel, (request) async {
+          if (request.method == 'render' && failRender) throw PlatformException(code: 'render_failed');
+          return null;
+        });
+        return 217 + channels.length;
       });
       addTearDown(() {
         for (final channel in [SystemChannels.platform_views, ...channels]) {
@@ -443,13 +447,34 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(ReplyPrefsPage), findsOneWidget);
 
-      // Case 2: mid-exit pop animation while save settles (page still mounted).
+      // Case 2: a failed native view is retried while the old save is in flight.
       fs.nextWrite = Completer<void>();
+      failRender = true;
       await emit(
         tester,
         channels.first,
-        const MethodCall('save', {'viewEpoch': 1, 'text': '退场期间保存', 'editSeq': 2, 'saveSeq': 2}),
+        const MethodCall('save', {'viewEpoch': 1, 'text': '重试期间保存', 'editSeq': 2, 'saveSeq': 2}),
       );
+      await tester.pumpAndSettle();
+      expect(find.byKey(nativeReplyPrefsErrorKey), findsOneWidget);
+      failRender = false;
+      await tester.tap(find.byKey(nativeReplyPrefsRetryKey));
+      await tester.pumpAndSettle();
+      expect(channels.length, greaterThan(1));
+
+      fs.nextWrite!.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(ReplyPrefsPage), findsOneWidget);
+      expect(find.text(appL10n.commonSaved), findsNothing);
+
+      // Case 3: mid-exit pop animation while save settles (page still mounted).
+      fs.nextWrite = Completer<void>();
+      await emit(
+        tester,
+        channels.last,
+        const MethodCall('save', {'viewEpoch': 2, 'text': '退场期间保存', 'editSeq': 1, 'saveSeq': 1}),
+      );
+      expect(fs.writeCalls, 3);
       navigator.pop();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));

@@ -200,7 +200,7 @@ class _ReplyPrefsPageState extends ConsumerState<ReplyPrefsPage> {
         _ackSaveSeq = saveSeq;
       }
       ref.invalidate(replyPrefsProvider);
-      if (originRoute != null && originRoute.isCurrent && originRoute.isActive) {
+      if (epoch == _viewEpoch && originRoute != null && originRoute.isCurrent && originRoute.isActive) {
         showBriefNotice(context, appL10n.commonSaved);
         Navigator.of(context).pop();
       } else if (originRoute != null && originRoute.isActive) {

@@ -75,37 +75,42 @@ internal class GraphemeLengthFilter(
         if (countGraphemes(candidate) <= maxGraphemes) return null
 
         val base = StringBuilder(prefix.length + suffix.length).append(prefix).append(suffix)
-        if (countGraphemes(base) >= maxGraphemes) return ""
+        if (countGraphemes(base) >= maxGraphemes) return dest.subSequence(dstart, dend)
 
-        // Keep the longest grapheme-aligned prefix of [added] that fits.
-        val boundaries = graphemeEndBoundaries(added)
+        // Keep the longest prefix that is a grapheme boundary in the full
+        // replacement context. Isolated paste boundaries differ for regional
+        // indicators and other sequences joined to the surrounding text.
+        // Binary search bounds full-text scans to O(log n) for a large paste.
+        val boundaries = codePointEndBoundaries(added)
         var lo = 0
-        var hi = boundaries.size - 1
-        var best = 0
+        var hi = boundaries.lastIndex
+        var best = -1
         while (lo <= hi) {
             val mid = (lo + hi) ushr 1
             val endIdx = boundaries[mid]
             val trial = StringBuilder(prefix.length + endIdx + suffix.length)
                 .append(prefix).append(added, 0, endIdx).append(suffix)
             if (countGraphemes(trial) <= maxGraphemes) {
-                best = endIdx
-                lo = mid + 1
-            } else {
-                hi = mid - 1
+                val boundary = BreakIterator.getCharacterInstance(Locale.ROOT)
+                boundary.setText(trial.toString())
+                if (boundary.isBoundary(prefix.length + endIdx)) {
+                    best = endIdx
+                    lo = mid + 1
+                    continue
+                }
             }
+            hi = mid - 1
         }
-        return added.subSequence(0, best)
+        // Rejecting a replacement must not delete the selected original text.
+        return if (best >= 0) added.subSequence(0, best) else dest.subSequence(dstart, dend)
     }
 
-    private fun graphemeEndBoundaries(text: CharSequence): IntArray {
-        val it = BreakIterator.getCharacterInstance(Locale.ROOT)
-        it.setText(text.toString())
+    private fun codePointEndBoundaries(text: CharSequence): IntArray {
         val ends = ArrayList<Int>()
-        it.first()
-        while (true) {
-            val next = it.next()
-            if (next == BreakIterator.DONE) break
-            ends.add(next)
+        var index = 0
+        while (index < text.length) {
+            index += Character.charCount(Character.codePointAt(text, index))
+            ends.add(index)
         }
         return ends.toIntArray()
     }

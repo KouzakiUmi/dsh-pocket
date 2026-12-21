@@ -133,6 +133,10 @@ class NativeReplyPrefsPanelTest : InstrumentationTestCase() {
         assertEquals(preexisting, panel.editText.text.toString())
         assertTrue(panel.saveButton.measuredHeight >= (48 * scaledContext.resources.displayMetrics.density).toInt())
 
+        // Rejecting a replacement in an over-limit existing file preserves the selection.
+        panel.editText.text.replace(1, 2, "X")
+        assertEquals(preexisting, panel.editText.text.toString())
+
         // User input allows complex graphemes (3 clusters = 15 UTF-16 units) and blocks a 4th cluster.
         panel.render(model(maxChars = 3, text = "", savedText = ""))
         panel.editText.text.replace(0, 0, "aa🌙")
@@ -148,6 +152,13 @@ class NativeReplyPrefsPanelTest : InstrumentationTestCase() {
         panel.editText.text.insert(3, "\u0301")
         assertEquals("aae\u0301", panel.editText.text.toString())
         panel.dispose()
+
+        // Regional-indicator boundaries are decided in the full replacement context.
+        val riPanel = NativeReplyPrefsPanel(base) { _, _ -> }
+        riPanel.render(model(maxChars = 2, text = "🇨", savedText = ""))
+        riPanel.editText.text.insert(riPanel.editText.text.length, "🇳🇺🇸🇦")
+        assertEquals("🇨🇳🇺🇸", riPanel.editText.text.toString())
+        riPanel.dispose()
     }
 
     fun testInvalidRenderThrowsWithoutMutatingPanel() = runTestOnUiThread {
