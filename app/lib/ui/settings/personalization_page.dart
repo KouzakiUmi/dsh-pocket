@@ -42,7 +42,13 @@ class PersonalizationPage extends ConsumerWidget {
   /// the next start; offer one now rather than restarting behind the user's back.
   Future<void> _onVisualReplies(BuildContext context, WidgetRef ref, bool next) async {
     await ref.read(settingsProvider.notifier).setVisualReplies(next);
-    if (!context.mounted || ref.read(localRuntimeProvider).status.phase != RuntimePhase.running) return;
+    if (!context.mounted ||
+        ModalRoute.isCurrentOf(context) == false ||
+        !ref.read(activeHostProvider).isLocal ||
+        ref.read(settingsProvider).visualReplies != next ||
+        ref.read(localRuntimeProvider).status.phase != RuntimePhase.running) {
+      return;
+    }
     final container = ProviderScope.containerOf(context, listen: false);
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()

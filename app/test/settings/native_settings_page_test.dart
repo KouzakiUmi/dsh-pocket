@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:dsh_app/runtime/runtime_state.dart';
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
@@ -12,6 +15,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../access/support.dart';
 import '../phone/support.dart' show FixedActiveHost;
 import '../shell/golden_harness.dart';
+
+class _PendingSettings extends FakeSettings {
+  _PendingSettings() : super(const AppSettings(loaded: true));
+
+  final saved = Completer<void>();
+
+  @override
+  Future<void> setVisualReplies(bool value) {
+    state = state.copyWith(visualReplies: value);
+    return saved.future;
+  }
+}
 
 void main() {
   late Map model;
@@ -39,6 +54,37 @@ void main() {
   Iterable<Map> rows() => (model['groups'] as List).expand((group) => (group['rows'] as List).cast<Map>());
   Future<void> emit(String method, Map args) =>
       messenger.handlePlatformMessage(channel.name, channel.codec.encodeMethodCall(MethodCall(method, args)), (_) {});
+
+  testWidgets('saving visual replies cannot offer an engine restart over a different route', (tester) async {
+    usePhoneSurface(tester);
+    final settings = _PendingSettings();
+    await tester.pumpWidget(
+      goldenApp(
+        home: const PersonalizationPage(),
+        brightness: Brightness.light,
+        overrides: [
+          operatingSystemProvider.overrideWithValue('android'),
+          activeHostProvider.overrideWith(() => FixedActiveHost(HostRef.local)),
+          localRuntimeProvider.overrideWith(
+            () => FakeRuntime(const LocalRuntimeState(loaded: true, status: runningStatus)),
+          ),
+          settingsProvider.overrideWith(() => settings),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+    final pending = emit('row', {'viewEpoch': model['viewEpoch'], 'id': Spots.visualReplies.id, 'value': false});
+    await tester.pumpAndSettle();
+    expect(rows().singleWhere((r) => r['id'] == Spots.visualReplies.id)['value'], isFalse);
+    final nav = tester.state<NavigatorState>(find.byType(Navigator));
+    unawaited(nav.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('other')))));
+    await tester.pumpAndSettle();
+    settings.saved.complete();
+    await pending;
+    await tester.pumpAndSettle();
+    expect(find.text('other'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+  });
 
   testWidgets('Android system access shows shared permission status and keeps enabled items inert', (tester) async {
     usePhoneSurface(tester);

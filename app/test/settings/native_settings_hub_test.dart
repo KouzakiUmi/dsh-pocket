@@ -5,6 +5,7 @@ import 'package:dsh_app/state/account_state.dart';
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
+import 'package:dsh_app/state/notify_state.dart' show notifyChannelProvider;
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/remote/remote_screen.dart';
 import 'package:dsh_app/ui/settings/index/spot_anchor.dart';
@@ -16,11 +17,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../account/support.dart' show FixedAccount;
+import '../notify/support.dart' show FakeNotifyChannel;
 import '../phone/support.dart' show FixedActiveHost, FixedHosts;
 import '../shell/golden_harness.dart';
 
 void main() {
   const hub = 'dsh/native/settings_page';
+  const search = 'dsh/native/settings_search';
+  late Map catalog;
+  late Map notifications;
+  late MethodChannel searchChannel;
+  late MethodChannel notificationsChannel;
   const secret = 'sk-0123456789abcdef';
   final messenger = TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
   late Map model;
@@ -40,10 +47,18 @@ void main() {
       views.add(type);
       final created = MethodChannel("$type/${args['id']}");
       messenger.setMockMethodCallHandler(created, (call) async {
-        if (call.method == 'render' && (call.arguments as Map)['hub'] == true) {
+        if (call.method != 'render') return null;
+        final page = call.arguments as Map;
+        if (type == search) {
+          catalog = page;
+          searchChannel = created;
+        } else if (type == hub && page['target'] == Spots.notifyEnabled.id) {
+          notifications = page;
+          notificationsChannel = created;
+        } else if (page['hub'] == true) {
           expect(type, hub);
           channel = created;
-          model = call.arguments as Map;
+          model = page;
           if (fail) throw PlatformException(code: 'render_failed');
         }
         return null;
@@ -63,6 +78,7 @@ void main() {
         brightness: Brightness.dark,
         overrides: [
           operatingSystemProvider.overrideWithValue('android'),
+          notifyChannelProvider.overrideWithValue(FakeNotifyChannel()),
           localRuntimeProvider.overrideWith(
             () => FakeRuntime(LocalRuntimeState(loaded: true, status: remote ? missing : runningStatus)),
           ),
@@ -128,6 +144,38 @@ void main() {
     tester.state<NavigatorState>(find.byType(Navigator).first).pop();
     await tester.pumpAndSettle();
     expect(row('fold-turns')['value'], isTrue);
+  });
+
+  testWidgets('Android hub search opens the notification switch and reflects changes on return', (tester) async {
+    await open(tester);
+    expect(row('page:notifications')['detail'], '已开启');
+    await tap('settings-search');
+    await tester.pumpAndSettle();
+    final id = Spots.notifyEnabled.id;
+    final hit = (catalog['entries'] as List).singleWhere((e) => e['id'] == 'spot:$id');
+    Future<void> send(MethodChannel source, String method, Map args) async {
+      await messenger.handlePlatformMessage(
+        source.name,
+        source.codec.encodeMethodCall(MethodCall(method, args)),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final query = hit['title'];
+    final searchEpoch = catalog['viewEpoch'];
+    await send(searchChannel, 'open', {'viewEpoch': searchEpoch, 'query': query, 'id': hit['id']});
+    expect(views, [hub, search, hub]);
+    expect(notifications['target'], id);
+    await tap(id, source: notificationsChannel, epoch: notifications['viewEpoch'] as int, value: false);
+    await tester.pumpAndSettle();
+    await send(notificationsChannel, 'back', {'viewEpoch': notifications['viewEpoch']});
+    expect(catalog['recent'], [query]);
+    expect(catalog['viewEpoch'], greaterThan(searchEpoch));
+    await send(searchChannel, 'back', {'viewEpoch': catalog['viewEpoch']});
+    expect(find.byType(AndroidView), findsOneWidget);
+    expect(row('page:notifications')['detail'], '已关闭');
+    expect((await SharedPreferences.getInstance()).getBool('notify_enabled'), isFalse);
   });
 
   testWidgets('Android hub retries without fallback and ignores retired and stale toggle messages', (tester) async {

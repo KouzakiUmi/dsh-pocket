@@ -19,6 +19,7 @@ import '../../../state/hosts_state.dart';
 import '../../../state/phone_state.dart';
 import '../../../state/plugin_config/plugin_config_state.dart';
 import '../../../state/plugins_state.dart';
+import '../../../state/preference_write_queue.dart';
 import '../../../state/sessions_state.dart';
 import '../../../state/slim_mode_state.dart';
 import '../../../personal_build.dart';
@@ -44,25 +45,30 @@ import 'settings_search.dart';
 class RecentSearches extends Notifier<List<String>> {
   static const key = 'settings_search.recent';
   static const limit = 5;
+  final _writes = PreferenceWriteQueue();
+  late Future<void> _loaded;
 
   @override
   List<String> build() {
-    unawaited(_load());
+    _loaded = _load();
     return const [];
   }
 
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
     final stored = prefs.getStringList(key);
-    if (stored != null && state.isEmpty) state = stored.take(limit).toList();
+    if (ref.mounted && stored != null) state = stored.take(limit).toList();
   }
 
   Future<void> add(String query) async {
     final q = query.trim();
     if (q.isEmpty) return;
-    state = [q, ...state.where((s) => s != q)].take(limit).toList();
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(key, state);
+    // Opening the first result can outrun the initial preferences read.
+    await _loaded;
+    if (!ref.mounted) return;
+    final next = [q, ...state.where((s) => s != q)].take(limit).toList();
+    state = next;
+    await _writes.save((prefs) => prefs.setStringList(key, next));
   }
 }
 

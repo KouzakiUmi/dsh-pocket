@@ -209,6 +209,7 @@ class SettingsController extends Notifier<AppSettings> {
   final _uiFontWrites = PreferenceWriteQueue();
   final _monoFontWrites = PreferenceWriteQueue();
   final _chatTextScaleWrites = PreferenceWriteQueue();
+  final _visualRepliesWrites = PreferenceWriteQueue();
   final _foldTurnsWrites = PreferenceWriteQueue();
   final _webPhoneLayoutWrites = PreferenceWriteQueue();
   final _hardwareEnterWrites = PreferenceWriteQueue();
@@ -455,9 +456,10 @@ class SettingsController extends Notifier<AppSettings> {
   /// Takes effect at the next engine start (the instructions live in the
   /// managed AGENTS.md, written before DSH starts).
   Future<void> setVisualReplies(bool value) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_visualRepliesKey, value);
+    if (!state.loaded) await _loaded;
+    if (!ref.mounted) return;
     state = state.copyWith(visualReplies: value);
+    await _visualRepliesWrites.save((prefs) => prefs.setBool(_visualRepliesKey, value));
   }
 
   Future<void> setHiveAcross(bool value) async {

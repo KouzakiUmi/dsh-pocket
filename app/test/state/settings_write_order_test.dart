@@ -4,6 +4,7 @@ import 'package:dsh_app/state/app_mode_state.dart';
 import 'package:dsh_app/state/notify_state.dart' show notifyPrefsProvider;
 import 'package:dsh_app/state/quick_panel_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
+import 'package:dsh_app/ui/settings/search/settings_search_page.dart' show RecentSearches, recentSearchesProvider;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -110,10 +111,27 @@ void main() {
     });
   }
 
+  checkToggle('visual_replies', (s) => s.setVisualReplies, (s) => s.visualReplies);
   checkToggle('fold_completed_turns', (s) => s.setFoldCompletedTurns, (s) => s.foldCompletedTurns);
   checkToggle('web_phone_layout', (s) => s.setWebPhoneLayout, (s) => s.webPhoneLayout);
   checkToggle('hardware_enter_sends', (s) => s.setHardwareEnterSends, (s) => s.hardwareEnterSends);
   checkToggle('chat_suggestions', (s) => s.setChatSuggestions, (s) => s.chatSuggestions);
+
+  test('a slow settings search save cannot remove a newer search', () async {
+    final recent = container.read(recentSearchesProvider.notifier);
+    await changeTwice((first) => recent.add(first ? '字号' : '通知'));
+    expect(container.read(recentSearchesProvider), ['通知', '字号']);
+    expect((await SharedPreferences.getInstance()).getStringList(RecentSearches.key), ['通知', '字号']);
+  });
+
+  test('opening a result before recent searches load keeps older history', () async {
+    store.release.complete();
+    await store.setValue('StringList', 'flutter.${RecentSearches.key}', ['字体', '通知', '首页']);
+    final recent = container.read(recentSearchesProvider.notifier);
+    await recent.add(' 通知 ');
+    expect(container.read(recentSearchesProvider), ['通知', '字体', '首页']);
+    expect((await SharedPreferences.getInstance()).getStringList(RecentSearches.key), ['通知', '字体', '首页']);
+  });
 
   test('a slow write cannot re-enable notifications after they are disabled', () async {
     final controller = container.read(notifyPrefsProvider.notifier);
