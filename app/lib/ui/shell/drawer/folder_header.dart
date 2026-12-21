@@ -59,7 +59,7 @@ class DrawerFolderHeader extends StatelessWidget {
             // The long press feels its own way; InkWell's would buzz a second time.
             enableFeedback: false,
             splashFactory: rowSplash(context),
-            customBorder: Squircle.border(AppShape.md),
+            customBorder: drawerRowShape(context),
             child: SizedBox(
               height: SessionTile.height,
               child: Padding(

@@ -7,6 +7,7 @@ import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/ui_mode_state.dart';
 import 'package:dsh_app/state/voice_state.dart';
+import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_app/ui/web/mode_home.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -33,7 +34,7 @@ void main() {
   late Future<String?> result;
   late bool failRender;
 
-  Future<void> open(WidgetTester tester, {bool fail = false, UiMode mode = UiMode.native}) async {
+  Future<void> open(WidgetTester tester, {bool fail = false, UiMode mode = UiMode.native, ThemePack? pack}) async {
     SharedPreferences.setMockInitialValues({UiModeController.key: mode.name});
     failRender = fail;
     messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
@@ -76,7 +77,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
-          theme: testTheme(Brightness.dark),
+          theme: pack == null ? testTheme(Brightness.dark) : buildDarkTheme(themePack: pack),
           localizationsDelegates: L10n.localizationsDelegates,
           supportedLocales: AppLocale.supported,
           home: ModeHome(native: const SizedBox(), web: (_) => const SizedBox()),
@@ -170,6 +171,24 @@ void main() {
     await emit(tester, 'ready');
     expect(bridge.calls, contains('cancel'));
     await tester.tap(find.byType(TextButton));
+    await tester.pumpAndSettle();
+    expect(await result, 'typed draft ');
+  });
+
+  testWidgets('native voice editor receives the theme outline and font before recording', (tester) async {
+    const pack = ThemePack(
+      id: 'pet',
+      name: 'Voice',
+      typography: ThemeTypographySpec(uiFont: 'serif'),
+      shapes: ThemeShapeSpec(cornerStyle: ThemeCornerStyle.bevel, cardRadius: 12),
+    );
+    await open(tester, pack: pack);
+    expect(model['uiFont'], {'family': 'serif'});
+    expect(model['cardStyle']['shape'], 'bevel');
+    expect(model['cardStyle']['radius'], 6.0);
+    expect(tester.widget<Dialog>(find.byType(Dialog)).shape, isA<BeveledRectangleBorder>());
+    expect(bridge.calls, isEmpty);
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(await result, 'typed draft ');
   });

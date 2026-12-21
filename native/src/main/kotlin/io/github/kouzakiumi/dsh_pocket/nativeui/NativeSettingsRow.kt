@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.text.Editable
 import android.text.InputType
@@ -38,6 +39,7 @@ internal data class NativeSettingsRowTheme(
     private val packOnAccent: Int? = null,
     val switchStyle: Map<*, *>? = null,
     val danger: Int = 0xFFDC2626.toInt(),
+    val cardStyle: NativeCardStyle? = null,
 ) {
     val onAccent: Int
         get() {
@@ -63,6 +65,7 @@ internal data class NativeSettingsRowTheme(
             switchStyle = map["switchStyle"] as? Map<*, *>,
             packOnAccent = (map["onAccent"] as? Number)?.toInt(),
             danger = parseColor(map, "danger", 0xFFDC2626.toInt()),
+            cardStyle = NativeCardStyle.from(map),
         )
     }
 }
@@ -339,6 +342,7 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
 
     private var model: NativeSettingsRowModel? = null
     private var theme: NativeSettingsRowTheme = NativeSettingsRowTheme.parse(emptyMap<String, Any>())
+    private var uiFont: Typeface? = null
     private var iconTypeface: Typeface? = null
     private var currentStyle: String? = null
     internal val rowStyle: String? get() = currentStyle
@@ -465,32 +469,40 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
         setColor(fill)
     }
 
-    private fun buttonDrawable(fill: Int, stroke: Int? = null) = GradientDrawable().apply {
-        cornerRadius = dp(18).toFloat()
-        setColor(fill)
-        if (stroke != null) {
-            setStroke(max(1, (resources.displayMetrics.density * 1f).roundToInt()), stroke)
+    private fun buttonDrawable(fill: Int, stroke: Int? = null) =
+        theme.cardStyle?.control(this, fill, stroke ?: Color.TRANSPARENT, 1f) ?: GradientDrawable().apply {
+            cornerRadius = dp(18).toFloat()
+            setColor(fill)
+            if (stroke != null) {
+                setStroke(max(1, (resources.displayMetrics.density * 1f).roundToInt()), stroke)
+            }
         }
-    }
 
-    private fun inputDrawable(fill: Int, stroke: Int, strokeDp: Float = 1f) = GradientDrawable().apply {
-        cornerRadius = dp(12).toFloat()
-        setColor(fill)
-        setStroke(max(1, (resources.displayMetrics.density * strokeDp).roundToInt()), stroke)
-    }
+    private fun inputDrawable(fill: Int, stroke: Int, strokeDp: Float = 1f) =
+        theme.cardStyle?.control(this, fill, stroke, strokeDp) ?: GradientDrawable().apply {
+            cornerRadius = dp(12).toFloat()
+            setColor(fill)
+            setStroke(max(1, (resources.displayMetrics.density * strokeDp).roundToInt()), stroke)
+        }
 
     fun bind(row: Map<*, *>, theme: Map<*, *>, onAction: (String, Any) -> Unit) {
-        bind(row, theme, null, onAction)
+        bind(row, theme, null, null, onAction)
     }
 
     fun bind(row: Map<*, *>, theme: Map<*, *>, iconTypeface: Typeface?, onAction: (String, Any) -> Unit) {
+        bind(row, theme, iconTypeface, null, onAction)
+    }
+
+    internal fun bind(
+        row: Map<*, *>, theme: Map<*, *>, iconTypeface: Typeface?, font: Typeface?, onAction: (String, Any) -> Unit,
+    ) {
         if (disposed) return
         val next = NativeSettingsRowModel.parse(row)
             ?: throw IllegalArgumentException("Invalid settings row model")
         val nextTheme = NativeSettingsRowTheme.parse(theme)
         val previous = model
         currentAction = onAction
-        if (next == previous && nextTheme == this.theme && iconTypeface == this.iconTypeface) return
+        if (next == previous && nextTheme == this.theme && iconTypeface == this.iconTypeface && uiFont == font) return
         val sameIdentity = previous != null && previous.id == next.id && previous.kind == next.kind && previous.multiline == next.multiline
 
         if (!sameIdentity) {
@@ -502,7 +514,9 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
 
         model = next
         this.theme = nextTheme
+        uiFont = font
         this.iconTypeface = iconTypeface
+        valueView.typeface = font ?: baseDetailTypeface
         this.currentStyle = next.style
 
         titleView.text = next.title
@@ -528,16 +542,17 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
     }
 
     private fun applyVisualStyle(current: NativeSettingsRowModel, t: NativeSettingsRowTheme) {
+        headerRow.clipToOutline = false
         val hasIcon = current.icon != null && iconTypeface != null
         val isInfo = current.kind == "info"
         val textLp = textColumn.layoutParams as LayoutParams
         val badgeLp = iconBadge.layoutParams as LayoutParams
-        detailView.typeface = if (isInfo && current.mono) Typeface.MONOSPACE else baseDetailTypeface
+        detailView.typeface = if (isInfo && current.mono) Typeface.MONOSPACE else uiFont ?: baseDetailTypeface
 
         when (current.style) {
             "search" -> {
                 val dark = isDark(t.bg)
-                headerRow.background = roundedFill(
+                headerRow.background = t.cardStyle?.drawable(headerRow, t.card) ?: roundedFill(
                     withAlpha(if (dark) Color.WHITE else t.fg, if (dark) 0x12 else 0x0D),
                     24,
                 )
@@ -558,7 +573,7 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
                     iconBadge.visibility = View.GONE
                 }
                 titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                titleView.typeface = Typeface.create(baseTitleTypeface, Typeface.NORMAL)
+                titleView.typeface = Typeface.create(uiFont ?: baseTitleTypeface, Typeface.NORMAL)
                 titleView.setTextColor(t.muted)
                 titleView.maxLines = 1
                 titleView.ellipsize = TextUtils.TruncateAt.END
@@ -588,7 +603,7 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
                     iconBadge.visibility = View.GONE
                 }
                 titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-                titleView.typeface = Typeface.create(baseTitleTypeface, Typeface.BOLD)
+                titleView.typeface = Typeface.create(uiFont ?: baseTitleTypeface, Typeface.BOLD)
                 titleView.setTextColor(t.fg)
                 titleView.maxLines = Int.MAX_VALUE
                 titleView.ellipsize = null
@@ -618,7 +633,7 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
                     iconBadge.visibility = View.GONE
                 }
                 titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                titleView.typeface = Typeface.create(baseTitleTypeface, Typeface.NORMAL)
+                titleView.typeface = Typeface.create(uiFont ?: baseTitleTypeface, Typeface.NORMAL)
                 titleView.setTextColor(t.fg)
                 titleView.maxLines = Int.MAX_VALUE
                 titleView.ellipsize = null
@@ -800,7 +815,7 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
                 text = option
                 textSize = 14f
                 setTextColor(if (selected) t.accent else t.fg)
-                setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+                setTypeface(uiFont, if (selected) Typeface.BOLD else Typeface.NORMAL)
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
             }
             optionRow.addView(label, LayoutParams(0, WRAP_CONTENT, 1f))
@@ -882,6 +897,7 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
                 InputType.TYPE_CLASS_TEXT
             }
             val action = if (current.multiline) EditorInfo.IME_ACTION_NONE else EditorInfo.IME_ACTION_DONE
+            typeface = uiFont
             imeOptions = action or EditorInfo.IME_FLAG_NO_EXTRACT_UI
             applyingDraft = true
             try {
@@ -969,10 +985,19 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
             }
         }
         edit.isEnabled = current.enabled
+        activeCancelButton?.apply {
+            setTypeface(uiFont, Typeface.BOLD)
+            background = buttonDrawable(Color.TRANSPARENT, withAlpha(t.muted, 0x66))
+            setTextColor(t.fg)
+        }
+        activeResetButton?.setTypeface(uiFont, Typeface.BOLD)
+        activeSaveButton?.setTypeface(uiFont, Typeface.BOLD)
         activeCancelButton?.text = current.cancelLabel.ifEmpty { "Cancel" }
         activeSaveButton?.text = current.saveLabel.ifEmpty { "Save" }
         activeResetButton?.apply {
             text = current.resetLabel
+            background = buttonDrawable(Color.TRANSPARENT, withAlpha(t.muted, 0x66))
+            setTextColor(t.accent)
             isEnabled = current.enabled
             isClickable = current.enabled
             visibility = if (current.modified && current.resetLabel.isNotEmpty()) View.VISIBLE else View.GONE
@@ -988,6 +1013,7 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
             !valid -> t.danger
             else -> withAlpha(t.muted, 0x80)
         }
+        edit.typeface = uiFont
         edit.setTextColor(t.fg)
         edit.background = inputDrawable(t.bg, borderColor, if (valid) 1f else 1.5f)
         val canSave = current.enabled && valid
@@ -1001,13 +1027,13 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
     private fun makeActionButton(
         label: String,
         ink: Int,
-        bg: GradientDrawable,
+        bg: Drawable,
         enabled: Boolean,
         onClick: () -> Unit,
     ): TextView = TextView(context).apply {
         text = label
         textSize = 13f
-        setTypeface(typeface, Typeface.BOLD)
+        setTypeface(uiFont, Typeface.BOLD)
         setTextColor(ink)
         background = bg
         gravity = Gravity.CENTER

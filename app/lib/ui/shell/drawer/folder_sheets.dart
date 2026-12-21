@@ -462,6 +462,9 @@ class ManageFoldersSheet extends ConsumerWidget {
     final folders = ref.watch(drawerViewProvider.select((v) => v.folders));
     final scheme = Theme.of(context).colorScheme;
     final colors = DshColors.of(context);
+    final style = DshThemeStyle.of(context);
+    final surfaces = DshSurfaces.of(context);
+    final themed = style.pack != null;
     Widget row(DrawerFolder f, int index) => ListPageRow(
       key: ValueKey(f.id),
       leading: FolderMarkGlyph.of(f),
@@ -489,11 +492,13 @@ class ManageFoldersSheet extends ConsumerWidget {
                 padding: _groupMargin,
                 child: GlassSurface(
                   tier: GlassTier.card,
-                  borderRadius: AppShape.radiusLg,
+                  borderRadius: style.groupRadius,
                   child: Material(
                     type: MaterialType.transparency,
                     clipBehavior: Clip.antiAlias,
-                    shape: const RoundedSuperellipseBorder(borderRadius: AppShape.radiusLg),
+                    shape: themed
+                        ? style.shapeFor(style.groupRadius)
+                        : const RoundedSuperellipseBorder(borderRadius: AppShape.radiusLg),
                     child: ReorderableListView.builder(
                       shrinkWrap: true,
                       buildDefaultDragHandles: false,
@@ -503,10 +508,14 @@ class ManageFoldersSheet extends ConsumerWidget {
                       proxyDecorator: (child, _, animation) => AnimatedBuilder(
                         animation: animation,
                         builder: (context, child) => Material(
-                          color: scheme.surface.withValues(alpha: 0.92),
+                          color: themed
+                              ? surfaces.card.fallbackFill.withValues(alpha: 0.92)
+                              : scheme.surface.withValues(alpha: 0.92),
                           elevation: 6 * animation.value,
-                          shadowColor: Colors.black26,
-                          shape: Squircle.border(AppShape.md),
+                          shadowColor: themed
+                              ? (surfaces.card.shadows.isEmpty ? scheme.shadow : surfaces.card.shadows.first.color)
+                              : Colors.black26,
+                          shape: themed ? style.cardShape() : Squircle.border(AppShape.md),
                           clipBehavior: Clip.antiAlias,
                           child: child,
                         ),

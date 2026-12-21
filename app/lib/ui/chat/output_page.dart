@@ -18,6 +18,7 @@ import '../common/brief_notice.dart';
 import '../common/side_insets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
+import '../theme/native_card_theme.dart';
 import '../theme/theme.dart';
 import 'render/ansi_text.dart';
 
@@ -376,6 +377,11 @@ class _NativeOutputGateState extends State<_NativeOutputGate> {
       'buttonBorder': (surfaces?.chrome.hairline ?? (dark ? const Color(0x24FFFFFF) : const Color(0x14000000)))
           .toARGB32(),
       'buttonFg': theme.colorScheme.onSurface.toARGB32(),
+      ...nativeCodeWellFields(context),
+      if (DshThemeStyle.of(context).pack != null) ...{
+        'noticeBg': theme.colorScheme.inverseSurface.toARGB32(),
+        'noticeFg': theme.colorScheme.onInverseSurface.toARGB32(),
+      },
       'wellBg': dsh.codeWellBg.toARGB32(),
       'wellBorder': dsh.codeWellBorder.toARGB32(),
       'textColor': (widget.color ?? dsh.codeWellFg).toARGB32(),

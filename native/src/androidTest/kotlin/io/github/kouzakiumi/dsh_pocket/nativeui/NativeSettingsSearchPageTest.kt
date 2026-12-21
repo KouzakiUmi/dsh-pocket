@@ -3,6 +3,8 @@ package io.github.kouzakiumi.dsh_pocket.nativeui
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Typeface
+import android.widget.TextView
 import android.test.InstrumentationTestCase
 import android.view.ContextThemeWrapper
 import android.view.View
@@ -125,7 +127,8 @@ class NativeSettingsSearchPageTest : InstrumentationTestCase() {
 
         // Re-render on same epoch preserves typed query, cursor, and hides Ask AI when askTemplate is null.
         page.searchInput.setSelection(2)
-        page.render(model(viewEpoch = 1, askTemplate = null), index)
+        page.render(model(viewEpoch = 1, askTemplate = null), index, Typeface.SERIF)
+        assertEquals(Typeface.SERIF, page.searchInput.typeface)
         assertEquals("不存在XYZ", page.searchInput.text.toString())
         assertEquals(2, page.searchInput.selectionStart)
         assertNull(page.contentLayout.findViewWithTag<View>("ask-ai"))
@@ -143,6 +146,8 @@ class NativeSettingsSearchPageTest : InstrumentationTestCase() {
         assertEquals("", page.searchInput.text.toString())
         assertEquals(View.GONE, page.clearButton.visibility)
         assertNotNull(page.contentLayout.findViewWithTag<View>("suggestion:深色"))
+
+        assertEquals(Typeface.SERIF, page.contentLayout.findViewWithTag<TextView>("suggestion:深色")!!.typeface)
 
         // Stale epoch render ignored; dispose blocks callbacks.
         page.render(model(viewEpoch = 2), index)

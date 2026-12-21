@@ -71,6 +71,9 @@ internal abstract class NativeFontPanelView(
     private val themes = File(context.filesDir, "themes")
     private var lastFont: Pair<Triple<String, String, Long>, Typeface>? = null
 
+    protected fun settingsTypeface(data: Map<*, *>): Typeface =
+        (data["uiFont"] as? Map<*, *>)?.let(::uiTypeface) ?: Typeface.DEFAULT
+
     // Only the active pack's validated local filename is sent by Flutter.
     // Resolve it on the serial channel queue, never in ListView.getView.
     protected fun uiTypeface(colors: Map<*, *>): Typeface {

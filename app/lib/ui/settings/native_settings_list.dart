@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import '../../l10n/l10n.dart';
 import '../common/native_panel_host.dart';
+import '../theme/native_card_theme.dart';
 import 'settings_widgets.dart';
 
 /// Inline lists acknowledge each valid tap, including taps arriving before
@@ -122,7 +123,7 @@ class _NativeSettingsListState extends State<NativeSettingsList> {
       errorMessage: context.l10n.commonFailedTryAgain,
       onRetry: () => setState(_sequence.reset),
       onAction: _handleAction,
-      model: _sequence.render(panel, colors),
+      model: {..._sequence.render(panel, colors), ...nativeSettingsFont(context)},
     );
   }
 }

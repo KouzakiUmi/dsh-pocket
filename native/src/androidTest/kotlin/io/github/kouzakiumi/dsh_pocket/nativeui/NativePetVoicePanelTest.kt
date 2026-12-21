@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.nativeui
 
 import android.graphics.Color
+import android.graphics.Typeface
 import android.test.InstrumentationTestCase
 import android.view.ContextThemeWrapper
 import android.view.View
@@ -104,7 +105,8 @@ class NativePetVoicePanelTest : InstrumentationTestCase() {
         panel.editText.setSelection(3)
 
         // Re-rendering while editable must not clobber user text or cursor.
-        panel.render(model(viewEpoch = 1, text = "旧快照", message = "状态更新", editable = true))
+        panel.render(model(viewEpoch = 1, text = "旧快照", message = "状态更新", editable = true), Typeface.SERIF)
+        assertEquals(Typeface.SERIF, panel.editText.typeface)
         assertEquals("正在编辑的内容", panel.editText.text.toString())
         assertEquals(3, panel.editText.selectionStart)
         assertEquals(3, panel.editText.selectionEnd)

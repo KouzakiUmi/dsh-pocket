@@ -169,8 +169,15 @@ class NativeSettingsRowTest : InstrumentationTestCase() {
         edit.setText("4")
 
         // Re-binding same (id, kind) preserves the in-progress draft.
-        row.bind(numberRow("3"), theme) { id, value -> events.add(id to value) }
+        row.bind(numberRow("3"), theme, null, Typeface.SERIF) { id, value -> events.add(id to value) }
+        assertSame(edit, row.activeEditText)
         assertEquals("4", row.activeEditText!!.text.toString())
+        assertEquals(Typeface.SERIF, edit.typeface)
+        assertEquals(Typeface.SERIF, row.titleView.typeface)
+        row.bind(numberRow("3"), theme) { id, value -> events.add(id to value) }
+        assertSame(edit, row.activeEditText)
+        assertEquals("4", edit.text.toString())
+        assertFalse(Typeface.SERIF == edit.typeface)
 
         // Out-of-range / decimal input disables Save and emits nothing.
         for (bad in listOf("", "abc", "2.5", "0", "6")) {

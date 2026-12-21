@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.nativeui
 
 import android.content.Context
+import android.graphics.Typeface
 import android.content.res.Configuration
 import android.graphics.Color
 import android.util.TypedValue
@@ -136,7 +137,9 @@ abstract class NativeSettingsRadioList internal constructor(
             applySizes()
         }
 
-        fun bind(titleText: String, detailText: String, fg: Int, muted: Int) {
+        fun bind(titleText: String, detailText: String, fg: Int, muted: Int, font: Typeface) {
+            title.typeface = font
+            detail.typeface = font
             title.text = titleText
             title.setTextColor(fg)
             detail.text = detailText

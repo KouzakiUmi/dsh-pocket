@@ -482,7 +482,7 @@ class NativeLogView(
             terminal = raw["terminal"] as? Boolean ?: defaults.terminal,
             textSizePx = (raw["textSizePx"] as? Number)?.toFloat() ?: defaults.textSizePx,
         )
-        applyBackground()
+        applyBackground(raw["codeShape"] as? String)
         applyPadding()
         emptyView.text = style.emptyText
         emptyView.setTextColor(style.emptyColor)
@@ -493,7 +493,14 @@ class NativeLogView(
         }
     }
 
-    private fun applyBackground() {
+    private fun applyBackground(shapeName: String?) {
+        clipToOutline = false
+        if (!style.terminal && shapeName != null && shapeName in NativeCardStyle.VALID_SHAPES) {
+            background = NativeCardStyle(
+                shapeName, style.cornerRadius, style.borderColor, Color.TRANSPARENT, style.borderWidth,
+            ).drawable(this, style.background)
+            return
+        }
         if (style.terminal) {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE

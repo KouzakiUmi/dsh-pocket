@@ -308,15 +308,22 @@ class NativePetVoicePanel(
         emitReadyIfNeeded()
     }
 
-    fun render(data: Map<*, *>) {
+    fun render(data: Map<*, *>, font: Typeface = Typeface.DEFAULT) {
         if (disposed) return
         val next = NativePetVoiceModel.parse(data)
             ?: throw IllegalArgumentException("Invalid pet voice panel model")
         val previous = current
         val epochChanged = previous == null || previous.viewEpoch != next.viewEpoch
         current = next
+        val style = NativeCardStyle.from(data)
+        titleView.setTypeface(font, Typeface.BOLD)
+        editText.typeface = font
+        messageView.typeface = font
+        returnButton.typeface = font
+        actionButton.typeface = font
 
-        background = GradientDrawable().apply {
+        clipToOutline = style != null
+        background = style?.drawable(this, next.bg) ?: GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(20).toFloat()
             setColor(next.bg)
@@ -337,14 +344,13 @@ class NativePetVoicePanel(
         editText.isFocusable = next.editable
         editText.isFocusableInTouchMode = next.editable
         editText.setTextColor(if (next.editable) next.fg else next.muted)
-        editText.background = GradientDrawable().apply {
+        val fieldFill = withAlpha(next.fg, if (next.editable) 0.04f else 0.02f)
+        val fieldStroke = if (next.editable) withAlpha(next.accent, 0.55f) else withAlpha(next.muted, 0.3f)
+        editText.background = style?.control(editText, fieldFill, fieldStroke, 1f) ?: GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(12).toFloat()
-            setColor(withAlpha(next.fg, if (next.editable) 0.04f else 0.02f))
-            setStroke(
-                max(1, dp(1)),
-                if (next.editable) withAlpha(next.accent, 0.55f) else withAlpha(next.muted, 0.3f),
-            )
+            setColor(fieldFill)
+            setStroke(max(1, dp(1)), fieldStroke)
         }
 
         if (next.message.isEmpty()) {
@@ -365,7 +371,7 @@ class NativePetVoicePanel(
         actionButton.isEnabled = next.actionEnabled
         actionButton.alpha = if (next.actionEnabled) 1f else 0.45f
         actionButton.setTextColor(next.onAccent)
-        actionButton.background = GradientDrawable().apply {
+        actionButton.background = style?.control(actionButton, next.accent) ?: GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(999).toFloat()
             setColor(next.accent)

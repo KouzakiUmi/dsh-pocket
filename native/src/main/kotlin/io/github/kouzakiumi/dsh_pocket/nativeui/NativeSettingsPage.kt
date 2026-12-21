@@ -230,7 +230,8 @@ internal class SettingsTopBar(context: Context) : LinearLayout(context) {
         addView(titleView, LayoutParams(0, WRAP_CONTENT, 1f))
     }
 
-    fun bind(title: String, backLabel: String, fg: Int, bg: Int) {
+    fun bind(title: String, backLabel: String, fg: Int, bg: Int, font: Typeface) {
+        titleView.setTypeface(font, Typeface.BOLD)
         setBackgroundColor(bg)
         (backButton as BackChevronView).tintColor = fg
         backButton.contentDescription = backLabel
@@ -358,7 +359,9 @@ class NativeSettingsPage @JvmOverloads constructor(
         render(data, panels, null)
     }
 
-    fun render(data: Map<*, *>, panels: Map<String, View>, iconTypeface: Typeface?) {
+    private var uiFont = Typeface.DEFAULT
+
+    fun render(data: Map<*, *>, panels: Map<String, View>, iconTypeface: Typeface?, font: Typeface = Typeface.DEFAULT) {
         if (disposed) return
         val next = NativeSettingsPageModel.parse(data)
             ?: throw IllegalArgumentException("Invalid settings page model")
@@ -387,7 +390,9 @@ class NativeSettingsPage @JvmOverloads constructor(
         val cardStyle = NativeCardStyle.from(data)
         val background = if (cardStyle == null) next.bg else Color.TRANSPARENT
         setBackgroundColor(background)
-        topBar.bind(next.title, next.backLabel, next.fg, background)
+        uiFont = font
+        topBar.bind(next.title, next.backLabel, next.fg, background, font)
+        subtitleView.typeface = font
         subtitleView.text = next.subtitle
         subtitleView.setTextColor(next.muted)
         subtitleView.visibility = if (next.subtitle.isNullOrBlank()) GONE else VISIBLE
@@ -433,6 +438,8 @@ class NativeSettingsPage @JvmOverloads constructor(
         for (group in page.groups) {
             val entry = groupEntries.getOrPut(group.id) { createGroupEntry(group.id) }
             entry.spot = group.spot
+            entry.headerView.setTypeface(uiFont, Typeface.BOLD)
+            entry.footerView.typeface = uiFont
             entry.headerView.text = group.title
             entry.headerView.setTextColor(page.muted)
             entry.headerView.visibility = if (group.title.isNotEmpty()) View.VISIBLE else View.GONE
@@ -585,7 +592,7 @@ class NativeSettingsPage @JvmOverloads constructor(
             }
             rowEntry.spot = spot
             val boundEpoch = activeEpoch
-            rowEntry.view.bind(rowMap, themeData, iconTypeface) { id, value ->
+            rowEntry.view.bind(rowMap, themeData, iconTypeface, uiFont) { id, value ->
                 if (!disposed && boundEpoch == activeEpoch) {
                     onRow(boundEpoch, id, value)
                 }

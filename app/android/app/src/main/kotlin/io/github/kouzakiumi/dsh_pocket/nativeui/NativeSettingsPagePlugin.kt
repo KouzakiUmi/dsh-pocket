@@ -54,13 +54,14 @@ private class SettingsPageView(
         }
         val needsRowIcons = data["hub"] == true || hasRowIcon
         val icons = if ("slim_mode" in models || needsRowIcons) typeface("DshIcons") else Typeface.DEFAULT
+        val font = settingsTypeface(data)
         val rowIcons = if (needsRowIcons) icons else null
         return {
             for (id in panels.keys - models.keys) panels.remove(id)?.dispose?.invoke()
             for ((id, model) in models) {
-                panels.getOrPut(id) { createPanel(id, icons) }.render(model)
+                panels.getOrPut(id) { createPanel(id, icons) }.render(model, font)
             }
-            page.render(data, panels.mapValues { it.value.view }, rowIcons)
+            page.render(data, panels.mapValues { it.value.view }, rowIcons, font)
         }
     }
 
@@ -71,7 +72,7 @@ private class SettingsPageView(
         // Native children measure at their natural height inside the page.
         return when (id) {
             "slim_mode" -> NativeSlimModePanel(context, action, {}).let {
-                SettingsListBinding(it, { data -> it.render(data, icons) }, it::dispose)
+                SettingsListBinding(it, { data, face -> it.render(data, icons, face) }, it::dispose)
             }
             "startup_mode" -> NativeStartupModePanel(context, action, {}).let {
                 SettingsListBinding(it, it::render, it::dispose)

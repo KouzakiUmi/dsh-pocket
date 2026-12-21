@@ -135,7 +135,7 @@ class NativeSlimModePanel(
 
     private var switchStyle: Map<*, *>? = null
 
-    fun render(data: Map<*, *>, iconTypeface: Typeface) {
+    fun render(data: Map<*, *>, iconTypeface: Typeface, font: Typeface = Typeface.DEFAULT) {
         if (disposed) return
         val next = NativeSlimModeModel.parse(data)
             ?: throw IllegalArgumentException("Invalid slim mode model")
@@ -151,7 +151,7 @@ class NativeSlimModePanel(
         switchStyle = data["switchStyle"] as? Map<*, *>
         localSeq = next.revision
         for (divider in dividers) divider.setBackgroundColor(next.divider)
-        next.rows.forEachIndexed { index, item -> switches[index].bind(next, item, iconTypeface) }
+        next.rows.forEachIndexed { index, item -> switches[index].bind(next, item, iconTypeface, font) }
     }
 
     private fun rebuildRows() {
@@ -212,7 +212,9 @@ class NativeSlimModePanel(
             applySizes()
         }
 
-        fun bind(current: NativeSlimModeModel, item: NativeSlimModeRow, iconTypeface: Typeface) {
+        fun bind(current: NativeSlimModeModel, item: NativeSlimModeRow, iconTypeface: Typeface, font: Typeface) {
+            title.typeface = font
+            detail.typeface = font
             icon.typeface = iconTypeface
             icon.text = String(Character.toChars(item.icon))
             icon.setTextColor(current.muted)

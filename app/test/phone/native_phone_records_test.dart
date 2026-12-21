@@ -411,4 +411,115 @@ void main() {
     await lateCopy;
     expect(copied, hasLength(1));
   });
+
+  testWidgets('nativePhoneRecordsModel omits theme fields without a pack and encodes them with one', (tester) async {
+    const pack = ThemePack(
+      id: 'phone-theme',
+      name: 'Phone Theme',
+      palette: ThemePaletteSpec(
+        dark: ThemeColorOverrides(
+          primary: 0xFF33AA77,
+          onPrimary: 0xFF0A1F16,
+          cardFill: 0xFF1A2B24,
+          hairline: 0xFF55BB88,
+        ),
+      ),
+      shapes: ThemeShapeSpec(cornerStyle: ThemeCornerStyle.bevel, cardRadius: 12),
+      typography: ThemeTypographySpec(uiFont: 'serif'),
+    );
+
+    Map<String, Object> capture(BuildContext context) => phoneActionRecordsModel(
+      context: context,
+      log: [
+        PhoneLogEntry(
+          tool: 'tap',
+          summary: 'Tap OK',
+          app: 'Maps',
+          decision: PhoneDecision.allowed,
+          time: DateTime(2026, 12, 21, 14, 30),
+        ),
+        PhoneLogEntry(
+          tool: 'tap',
+          summary: 'Tap Blocked',
+          app: 'Maps',
+          decision: PhoneDecision.blocked,
+          time: DateTime(2026, 12, 21, 14, 31),
+        ),
+      ],
+      revision: 1,
+      status: 'ready',
+    );
+
+    late Map<String, Object> plain;
+    await tester.pumpWidget(
+      _app(
+        Builder(
+          builder: (context) {
+            plain = capture(context);
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+    expect(plain.containsKey('cardStyle'), isFalse);
+    expect(plain.containsKey('onAccent'), isFalse);
+    expect(plain.containsKey('themeFont'), isFalse);
+    expect(plain.containsKey('family'), isFalse);
+
+    late Map<String, Object> themed;
+    late Map<String, Object> themedTraces;
+    late DshColors semantic;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: withTestFonts(buildDarkTheme(themePack: pack)),
+        themeAnimationDuration: Duration.zero,
+        locale: AppLocale.zhCN,
+        supportedLocales: AppLocale.supported,
+        localizationsDelegates: const [L10n.delegate, ...GlobalMaterialLocalizations.delegates],
+        home: Builder(
+          builder: (context) {
+            semantic = DshColors.of(context);
+            themed = capture(context);
+            themedTraces = phoneTraceRecordsModel(
+              context: context,
+              entries: const [
+                PhoneTraceEntry(
+                  traceId: _sampleTraceId,
+                  taskId: 1,
+                  startMs: 100,
+                  endMs: 220,
+                  completed: true,
+                  callCount: 3,
+                  callsTruncated: false,
+                  waitsTruncated: false,
+                ),
+              ],
+              revision: 2,
+              status: 'ready',
+            );
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+    final cardStyle = themed['cardStyle']! as Map<String, Object>;
+    expect(cardStyle['shape'], 'bevel');
+    expect(cardStyle['radius']! as num, greaterThan(0));
+    expect(cardStyle['stroke'], isA<int>());
+    expect(cardStyle['rim'], isA<int>());
+    expect(cardStyle['width']! as num, greaterThanOrEqualTo(0.5));
+    expect(themed['card'], 0xFF1A2B24);
+    expect(themed['onAccent'], 0xFF0A1F16);
+    expect(themed['family'], 'serif');
+    expect(themedTraces['cardStyle'], cardStyle);
+    expect(themedTraces['onAccent'], 0xFF0A1F16);
+    expect(themedTraces['family'], 'serif');
+    expect(
+      const StandardMessageCodec().decodeMessage(const StandardMessageCodec().encodeMessage(themed)),
+      themed,
+    );
+    final rows = themed['rows']! as List<Map<String, Object>>;
+    expect(rows[0]['tone'], semantic.success.toARGB32());
+    expect(rows[1]['tone'], semantic.danger.toARGB32());
+  });
 }

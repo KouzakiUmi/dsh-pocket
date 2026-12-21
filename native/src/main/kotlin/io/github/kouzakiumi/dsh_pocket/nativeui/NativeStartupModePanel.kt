@@ -129,6 +129,7 @@ internal class StartupModePill(
     private val onDragSelect: (Int, String) -> Unit,
 ) : ViewGroup(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    var uiFont: Typeface = Typeface.DEFAULT
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
     }
@@ -256,7 +257,7 @@ internal class StartupModePill(
 
     fun naturalWidthPx(): Int {
         if (rows.isEmpty()) return 0
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = Typeface.create(uiFont, Typeface.BOLD)
         textPaint.textSize = baseTextSizePx()
         var widest = 0f
         for (row in rows) {
@@ -266,7 +267,7 @@ internal class StartupModePill(
     }
 
     fun desiredHeightPx(): Int {
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = Typeface.create(uiFont, Typeface.BOLD)
         textPaint.textSize = baseTextSizePx()
         val fm = textPaint.fontMetrics
         val lineH = fm.descent - fm.ascent
@@ -344,7 +345,7 @@ internal class StartupModePill(
         // Single-line labels, scaled down uniformly if any label would overflow.
         val maxLabelW = max(1f, segW - dpF(12f))
         var labelSize = baseTextSizePx()
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textPaint.typeface = Typeface.create(uiFont, Typeface.BOLD)
         textPaint.textSize = labelSize
         var widest = 0f
         for (row in rows) widest = max(widest, textPaint.measureText(row.title))
@@ -357,7 +358,7 @@ internal class StartupModePill(
             val visual = visualSlotFor(index)
             val isActive = visual == activeVisual
             textPaint.typeface = Typeface.create(
-                Typeface.DEFAULT,
+                uiFont,
                 if (isActive) Typeface.BOLD else Typeface.NORMAL,
             )
             textPaint.textSize = labelSize
@@ -531,12 +532,14 @@ class NativeStartupModePanel(
 
     private fun dp(value: Int) = (resources.displayMetrics.density * value).roundToInt()
 
-    fun render(data: Map<*, *>) {
+    fun render(data: Map<*, *>, font: Typeface = Typeface.DEFAULT) {
         if (disposed) return
         val next = NativeStartupModeModel.parse(data)
             ?: throw IllegalArgumentException("Invalid startup mode model")
         if (model?.accepts(next) == false) return
         model = next
+        titleView.typeface = font
+        pillView.uiFont = font
         titleView.text = next.title
         titleView.setTextColor(next.fg)
         pillView.bind(next)

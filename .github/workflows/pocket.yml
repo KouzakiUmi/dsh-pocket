@@ -159,6 +159,7 @@ jobs:
             test/agents/native_session_probe_test.dart test/agents/probe_session_server_test.dart \
             test/chat/native_dsh_model_sheet_test.dart \
             test/remote/agent_settings_default_model_test.dart test/engine_settings/new_chat_defaults_test.dart \
+            test/themes/controls_theme_test.dart test/common/search_capsule_geometry_test.dart test/drawer/drawer_geometry_test.dart \
             test/themes/theme_seams_wiring_test.dart test/chat/peer_message_test.dart test/bots/bots_geometry_test.dart \
             test/hive/hive_theme_test.dart test/hive/room_theme_test.dart test/hive/hive_recipient_test.dart \
             test/hive/hive_page_test.dart test/chat/dock/dock_stack_test.dart test/chat/dock/dock_geometry_test.dart \
@@ -231,6 +232,7 @@ jobs:
             testLongListReusesViewsCapsHeightAndScrollsToSelected testNoFocusStealingAndEllipsisOnNarrowLargeFont testInvalidPayloadThrowsWithoutEmittingHeightOrActions \
             testReadyFiresOnceAfterFirstLayoutAndButtonsEmitCloseAndToggle testRerenderWhileEditableKeepsInputAndSyncsOnlyWhenDisabledOrNewEpoch testActiveAndDisabledActionStillAllowsCloseAndBlocksToggle \
             testDisposeStopsAllCallbacksAndIgnoresSubsequentRenders testLongTextAndMessageRespect320x360BoundsAndRemainScrollable testInvalidPayloadThrowsWithoutEmittingReady \
+            testThemeCardStyleFontAndSemanticColorsPreserved \
             testUsageNoticeAndToggleRemainAccessibleOnNarrowSettingsPage testObserveRowVisibleCallbackDeduplicationScrollReturnAndMissingRow testInfoRowReadOnlyMonoLongTextAndRebind \
             testPermissionRadioWaitsForConfirmedSelection testMultilinePersonaRequiresExplicitSaveAndPreservesNewlines \
             testDshUsesMeasuredRowsAndThemeShapeAtLargeScale testThemeSwitchUsesPackTrackThumbAndCheck testAgentCardDescriptionAndCheckResetOnPillReuse \

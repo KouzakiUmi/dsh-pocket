@@ -74,6 +74,7 @@ import 'drawer/drawer_filter_bar.dart';
 import 'drawer/drawer_list.dart';
 import 'drawer/selection_bars.dart';
 import 'drawer/session_deletion.dart';
+import 'drawer/session_tile.dart' show drawerRowShape;
 import 'session_search_page.dart';
 
 export '../../state/drawer_view_state.dart' show SessionDay, sessionDayOf;
@@ -284,7 +285,8 @@ class SessionsDrawer extends ConsumerWidget {
       child: DrawerSessionList(onClose: onClose, now: now),
     );
 
-    const radius = BorderRadius.only(topRight: Radius.circular(AppShape.xl), bottomRight: Radius.circular(AppShape.xl));
+    final corner = Radius.circular(DshThemeStyle.of(context).scaleRadius(AppShape.xl));
+    final radius = BorderRadius.only(topRight: corner, bottomRight: corner);
     final content = Material(
       type: MaterialType.transparency,
       child: SafeArea(
@@ -444,7 +446,7 @@ class NewChatButton extends StatelessWidget {
       child: Pressable(
         child: Material(
           color: scheme.primary,
-          shape: const StadiumBorder(),
+          shape: DshThemeStyle.of(context).pillShape(36),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onTap,
@@ -833,7 +835,7 @@ class DsBotDrawerRow extends ConsumerWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final unread = ref.watch(dsBotInboxProvider.select((i) => i.total));
-    final shape = Squircle.border(AppShape.md);
+    final shape = drawerRowShape(context);
     return Semantics(
       button: true,
       label: [
@@ -1206,7 +1208,7 @@ class IdentityBar extends ConsumerWidget {
                     child: InkWell(
                       key: const ValueKey('identity-host-switcher'),
                       onTap: onHost,
-                      customBorder: Squircle.border(AppShape.md),
+                      customBorder: drawerRowShape(context),
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(minHeight: IdentityBar.keySize),
                         child: Padding(

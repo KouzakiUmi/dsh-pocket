@@ -33,7 +33,8 @@ private class SlimModeView(
 
     override fun prepare(data: Map<*, *>): () -> Unit {
         val icons = typeface("DshIcons")
-        return { panel.render(data, icons) }
+        val font = settingsTypeface(data)
+        return { panel.render(data, icons, font) }
     }
 
     override fun getView() = panel

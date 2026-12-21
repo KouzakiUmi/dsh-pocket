@@ -274,28 +274,36 @@ class NativeReplyPrefsPanel(
 
     private fun dp(value: Int) = (resources.displayMetrics.density * value).roundToInt()
 
+    private var cardStyle: NativeCardStyle? = null
+
     private fun cardDrawable(fill: Int, stroke: Int) = GradientDrawable().apply {
         cornerRadius = dp(22).toFloat()
         setColor(fill)
         setStroke(max(1, (resources.displayMetrics.density * 0.75f).roundToInt()), stroke)
     }
 
-    private fun buttonDrawable(fill: Int) = GradientDrawable().apply {
+    private fun buttonDrawable(fill: Int) = cardStyle?.control(this, fill) ?: GradientDrawable().apply {
         cornerRadius = dp(24).toFloat()
         setColor(fill)
     }
 
-    fun render(data: Map<*, *>) {
+    fun render(data: Map<*, *>, font: Typeface = Typeface.DEFAULT) {
         if (disposed) return
         val next = NativeReplyPrefsModel.parse(data)
             ?: throw IllegalArgumentException("Invalid reply prefs model")
         if (!sync.onRender(next)) return
         model = next
+        cardStyle = NativeCardStyle.from(data)
 
+        descriptionView.typeface = font
+        editText.typeface = font
+        errorView.typeface = font
+        retryButton.setTypeface(font, Typeface.BOLD)
+        saveButton.setTypeface(font, Typeface.BOLD)
         descriptionView.text = next.description
         descriptionView.setTextColor(next.muted)
 
-        cardView.background = NativeCardStyle.from(data)?.drawable(cardView, next.card) ?: cardDrawable(next.card, next.border)
+        cardView.background = cardStyle?.drawable(cardView, next.card) ?: cardDrawable(next.card, next.border)
 
         if (appliedMaxChars != next.maxChars) {
             appliedMaxChars = next.maxChars

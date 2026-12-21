@@ -176,6 +176,11 @@ class NativeOutputPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCal
             wellBorder = wellBorder,
             textColor = textColor,
             ansiPalette = palette,
+            codeShape = args["codeShape"] as? String,
+            cornerRadius = (args["cornerRadius"] as? Number)?.toFloat() ?: 12f,
+            borderWidth = (args["borderWidth"] as? Number)?.toFloat() ?: 0.5f,
+            noticeBg = intArg(args, "noticeBg"),
+            noticeFg = intArg(args, "noticeFg"),
         )
     }
 

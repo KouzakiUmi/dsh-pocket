@@ -2,6 +2,8 @@ package io.github.kouzakiumi.dsh_pocket.nativeui
 
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.test.InstrumentationTestCase
 import android.view.ContextThemeWrapper
 import android.view.View
@@ -334,5 +336,81 @@ class NativePhoneRecordsTest : InstrumentationTestCase() {
 
         assertEquals(Color.WHITE, PhoneRecordsLogic.contrastTextColor(0xFF1E3A8A.toInt()))
         assertEquals(0xFF111827.toInt(), PhoneRecordsLogic.contrastTextColor(0xFFE0F2FE.toInt()))
+    }
+
+    fun testThemeCardStyleFontAndSemanticColorsPreserved() = runTestOnUiThread {
+        val style = mapOf(
+            "shape" to "bevel",
+            "radius" to 6.0,
+            "stroke" to 0xFF55BB88L,
+            "rim" to 0x66FFFFFFL,
+            "width" to 1.0,
+        )
+        val themedColors = darkColors + ("onAccent" to 0xFF0A1F16L)
+        val view = NativePhoneRecords(scaledContext(dark = true)) { _, _ -> }
+
+        val plainActions = payload(mode = "actions", revision = 1, colors = darkColors, rows = actionRows(2))
+        view.render(plainActions)
+        view.layoutAt()
+        val plainRow = view.list().visibleRowFor(0)!!
+        assertTrue(plainRow.findViewWithTag<View>("card").background is GradientDrawable)
+        assertEquals(Typeface.DEFAULT_BOLD, plainRow.findViewWithTag<TextView>("row-title").typeface)
+        assertEquals(Typeface.DEFAULT, plainRow.findViewWithTag<TextView>("row-detail").typeface)
+
+        // Active theme pack applies NativeCardStyle and font while preserving row semantic tones.
+        val themedActions = plainActions + mapOf("revision" to 2, "cardStyle" to style) + themedColors
+        view.render(themedActions, Typeface.SERIF)
+        view.layoutAt()
+        val themedRow = view.list().visibleRowFor(0)!!
+        val themedDecision0 = themedRow.findViewWithTag<TextView>("row-decision")
+        val themedDecision1 = view.list().visibleRowFor(1)!!.findViewWithTag<TextView>("row-decision")
+        assertFalse(themedRow.findViewWithTag<View>("card").background is GradientDrawable)
+        assertEquals(Typeface.create(Typeface.SERIF, Typeface.BOLD), themedRow.findViewWithTag<TextView>("row-title").typeface)
+        assertEquals(Typeface.SERIF, themedRow.findViewWithTag<TextView>("row-detail").typeface)
+        assertEquals(Typeface.create(Typeface.SERIF, Typeface.BOLD), themedDecision0.typeface)
+        assertEquals(Typeface.SERIF, view.findViewWithTag<TextView>("subtitle").typeface)
+        assertEquals(0xFF16A34A.toInt(), themedDecision0.currentTextColor)
+        assertEquals(0xFFDC2626.toInt(), themedDecision1.currentTextColor)
+
+        // Pure font change at the same revision re-applies cleanly.
+        view.render(themedActions, Typeface.MONOSPACE)
+        view.layoutAt()
+        val monoRow = view.list().visibleRowFor(0)!!
+        assertEquals(Typeface.MONOSPACE, monoRow.findViewWithTag<TextView>("row-detail").typeface)
+
+        // Traces mode also uses NativeCardStyle and theme font.
+        val themedTraces = payload(
+            mode = "traces",
+            revision = 3,
+            colors = themedColors,
+            rows = traceRows(2),
+        ) + ("cardStyle" to style)
+        view.render(themedTraces, Typeface.SERIF)
+        view.layoutAt()
+        val traceRow = view.list().visibleRowFor(0)!!
+        assertFalse(traceRow.findViewWithTag<View>("card").background is GradientDrawable)
+        assertEquals(Typeface.create(Typeface.SERIF, Typeface.BOLD), traceRow.findViewWithTag<TextView>("copy").typeface)
+        assertEquals(Typeface.create(Typeface.SERIF, Typeface.BOLD), traceRow.findViewWithTag<TextView>("save").typeface)
+
+        // Error retry respects theme onAccent color.
+        view.render(payload(status = "error", revision = 4, colors = themedColors) + ("cardStyle" to style), Typeface.SERIF)
+        view.layoutAt()
+        assertEquals(0xFF0A1F16.toInt(), view.findViewWithTag<TextView>("retry").currentTextColor)
+        assertEquals(Typeface.create(Typeface.SERIF, Typeface.BOLD), view.findViewWithTag<TextView>("retry").typeface)
+
+        // Clearing theme pack restores default GradientDrawable and Typeface.DEFAULT.
+        val clearedActions = payload(mode = "actions", revision = 5, colors = darkColors, rows = actionRows(2))
+        view.render(clearedActions)
+        view.layoutAt()
+        val restoredRow = view.list().visibleRowFor(0)!!
+        assertTrue(restoredRow.findViewWithTag<View>("card").background is GradientDrawable)
+        assertEquals(Typeface.DEFAULT_BOLD, restoredRow.findViewWithTag<TextView>("row-title").typeface)
+        assertEquals(Typeface.DEFAULT, restoredRow.findViewWithTag<TextView>("row-detail").typeface)
+
+        val parsed = PhoneRecordsLogic.parse(themedActions + ("onAccent" to 0x1_0000_0000L))
+        assertEquals("bevel", parsed.cardStyle?.shape)
+        assertNull(parsed.colors.onAccent)
+        assertNull(PhoneRecordsLogic.parse(plainActions).cardStyle)
+        view.dispose()
     }
 }

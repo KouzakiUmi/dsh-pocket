@@ -60,6 +60,11 @@ class SegmentedPill<T> extends StatefulWidget {
 
   /// Shared by Flutter segments and the Android startup mode control.
   static ({Color track, Color thumb}) fills(ThemeData theme) {
+    if (theme.extension<DshThemeStyle>()?.pack != null) {
+      final surfaces = theme.extension<DshSurfaces>()!;
+      final track = surfaces.blurEnabled ? surfaces.pill.fill : surfaces.pill.fallbackFill;
+      return (track: track, thumb: theme.colorScheme.primary.withValues(alpha: 0.20));
+    }
     final dark = theme.brightness == Brightness.dark;
     return (
       track: dark ? Colors.white.withValues(alpha: 0.07) : theme.colorScheme.onSurface.withValues(alpha: 0.06),
@@ -132,6 +137,7 @@ class _SegmentedPillState<T> extends State<SegmentedPill<T>> {
       MediaQuery.textScalerOf(context).scale(style.fontSize!) * style.height! + 2 * SegmentedPill.inset + 14,
     );
 
+    final skin = DshThemeStyle.of(context);
     final fluid = AppMotion.fluid(context);
 
     Widget pill(double width) {
@@ -169,7 +175,7 @@ class _SegmentedPillState<T> extends State<SegmentedPill<T>> {
           child: Container(
             width: width,
             height: height,
-            decoration: ShapeDecoration(color: track, shape: const StadiumBorder()),
+            decoration: ShapeDecoration(color: track, shape: skin.pillShape(height)),
             child: Stack(
               children: [
                 if (fluid)
@@ -189,11 +195,15 @@ class _SegmentedPillState<T> extends State<SegmentedPill<T>> {
                             top: SegmentedPill.inset,
                             bottom: SegmentedPill.inset,
                             width: segment,
-                            child: const LiquidItem(
+                            child: LiquidItem(
                               effect: LiquidEffect.move,
                               move: LiquidTabs.move,
-                              radius: BorderRadius.all(Radius.circular(999)),
-                              child: SizedBox.expand(),
+                              radius: skin.pack == null
+                                  ? const BorderRadius.all(Radius.circular(999))
+                                  : BorderRadius.circular(
+                                      (skin.scaleRadius(height / 2) - SegmentedPill.inset).clamp(0.0, 44.0),
+                                    ),
+                              child: const SizedBox.expand(),
                             ),
                           ),
                         ],
@@ -211,8 +221,10 @@ class _SegmentedPillState<T> extends State<SegmentedPill<T>> {
                     child: DecoratedBox(
                       decoration: ShapeDecoration(
                         color: thumb,
-                        shape: const StadiumBorder(),
-                        shadows: dark
+                        shape: skin.pillShape(height, inset: SegmentedPill.inset),
+                        shadows: skin.pack != null
+                            ? DshSurfaces.of(context).pill.shadows
+                            : dark
                             ? null
                             : [
                                 BoxShadow(

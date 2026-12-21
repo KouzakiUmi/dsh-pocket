@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.nativeui
 
 import android.content.Context
+import android.graphics.Typeface
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -199,7 +200,7 @@ class NativeTableTintPanel(
     private var localSelected = ""
     private var previews = emptyList<TableTintPreview>()
 
-    fun render(data: Map<*, *>) {
+    fun render(data: Map<*, *>, font: Typeface = Typeface.DEFAULT) {
         if (disposed) return
         val next = NativeTableTintModel.parse(data)
             ?: throw IllegalArgumentException("Invalid table tint model")
@@ -221,7 +222,7 @@ class NativeTableTintPanel(
         localSelected = next.selected
         setDividerColor(next.divider)
         next.rows.forEachIndexed { index, item ->
-            rows[index].bind(item.title, item.detail, next.fg, next.muted)
+            rows[index].bind(item.title, item.detail, next.fg, next.muted, font)
             val preview = previews[index]
             preview.headerColor = item.header
             preview.stripeColor = item.stripe

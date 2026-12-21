@@ -1398,7 +1398,7 @@ class _ModelCard extends StatelessWidget {
         child: GlassSurface(
           tier: GlassTier.card,
           stadium: pill,
-          borderRadius: pill ? null : style.modelRadius,
+          borderRadius: pill ? null : style.groupRadius,
           child: AnimatedContainer(
             constraints: BoxConstraints(minHeight: pill ? NativeModelList.compactHeight : 48),
             duration: duration,
@@ -1411,8 +1411,8 @@ class _ModelCard extends StatelessWidget {
               shape: pill
                   ? StadiumBorder(side: edge)
                   : style.pack == null
-                  ? RoundedSuperellipseBorder(borderRadius: style.modelRadius, side: edge)
-                  : style.shapeFor(style.modelRadius, edge),
+                  ? RoundedSuperellipseBorder(borderRadius: style.groupRadius, side: edge)
+                  : style.shapeFor(style.groupRadius, edge),
             ),
             child: Row(
               children: [

@@ -20,6 +20,7 @@ class PerformancePanel(context: Context, private val change: (String, Any?) -> U
         orientation = LinearLayout.VERTICAL
         setPadding(dp(16), dp(8), dp(16), dp(92))
     }
+    private var uiFont = Typeface.DEFAULT
     private var expanded = false
     private var revealed = false
     private val detailIds = listOf("progressiveBlur", "textShimmer", "textScramble", "dynamicToolbar")
@@ -50,7 +51,7 @@ class PerformancePanel(context: Context, private val change: (String, Any?) -> U
             text = value
             textSize = size
             setTextColor(color(ink))
-            if (bold) setTypeface(typeface, Typeface.BOLD)
+            setTypeface(uiFont, if (bold) Typeface.BOLD else Typeface.NORMAL)
             if (size < 15) setLineSpacing(dp(1).toFloat(), 1.04f)
         }
 
@@ -104,7 +105,8 @@ class PerformancePanel(context: Context, private val change: (String, Any?) -> U
         row(group, id, control, enabled) { change(id, !checked) }
     }
 
-    fun render(data: Map<*, *>) {
+    fun render(data: Map<*, *>, font: Typeface = Typeface.DEFAULT) {
+        uiFont = font
         val y = scrollY
         model = data
         if (!revealed && target() in detailIds) expanded = true
@@ -140,7 +142,7 @@ class PerformancePanel(context: Context, private val change: (String, Any?) -> U
             val count = detailIds.count { flag(it) }
             row(effects, "details", label("$count/4  " + if (expanded) "⌃" else "⌄", 14f, "muted")) {
                 expanded = !expanded
-                render(model)
+                render(model, uiFont)
             }
             if (expanded) detailIds.forEach { toggle(effects, it, it != "progressiveBlur" || flag("blur")) }
         }

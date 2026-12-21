@@ -256,7 +256,7 @@ class NativeSettingsPageTest : InstrumentationTestCase() {
             ),
         ) + ("hub" to true)
 
-        page.render(hubModel, emptyMap(), Typeface.MONOSPACE)
+        page.render(hubModel, emptyMap(), Typeface.MONOSPACE, Typeface.SERIF)
         page.layoutAt(360, 640)
 
         // Search group drops its outer card background so only the capsule draws.
@@ -266,6 +266,8 @@ class NativeSettingsPageTest : InstrumentationTestCase() {
         assertFalse(searchCard.clipToOutline)
         val searchRow = searchGroup.findViewWithTag<NativeSettingsRow>("search")!!
         assertEquals(Typeface.MONOSPACE, searchRow.iconView.typeface)
+        assertEquals(Typeface.SERIF, searchRow.titleView.typeface)
+        assertEquals(Typeface.create(Typeface.SERIF, Typeface.BOLD), page.titleView.typeface)
         assertEquals(View.VISIBLE, searchRow.iconBadge.visibility)
         assertTrue(searchRow.headerRow.background is GradientDrawable)
 

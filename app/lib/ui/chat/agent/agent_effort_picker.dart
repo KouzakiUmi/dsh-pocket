@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 
 import '../../../feel/feel.dart';
 import '../../common/segmented_pill.dart';
+import '../../theme/theme.dart';
 import '../model_sheet.dart' show effortLabel;
 
 /// A thinking-depth option after duplicate display-label disambiguation.
@@ -127,7 +128,10 @@ class _EffortPillWrap extends StatelessWidget {
     final pillConstraints = maxWidth.isFinite
         ? BoxConstraints(minHeight: minHeight, maxWidth: maxWidth)
         : BoxConstraints(minHeight: minHeight);
-    final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(AgentEffortPicker._pillRadius));
+    final skin = DshThemeStyle.of(context);
+    final shape = skin.pack == null
+        ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(AgentEffortPicker._pillRadius))
+        : skin.pillShape(minHeight);
 
     return Opacity(
       opacity: enabled ? 1 : 0.5,
@@ -162,7 +166,7 @@ class _EffortPillWrap extends StatelessWidget {
     required Color borderColor,
     required TextStyle textStyle,
     required BoxConstraints constraints,
-    required RoundedRectangleBorder shape,
+    required OutlinedBorder shape,
   }) {
     final onTap = enabled ? () => _pick(choice.value) : null;
     return Semantics(

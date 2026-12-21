@@ -126,7 +126,7 @@ class NativeModelList extends StatelessWidget {
         width: constraints.maxWidth,
         scale: scale,
         colors: theme.colorScheme,
-        card: nativeCardTheme(context, modelRadius: layout == ModelCardLayout.hive ? null : style.modelRadius),
+        card: nativeCardTheme(context, modelRadius: layout == ModelCardLayout.hive ? null : style.groupRadius),
         metrics: modelCardMetrics(context),
         themeFont: nativeThemeFont(style),
         muted: theme.extension<DshColors>()?.textTertiary ?? theme.colorScheme.onSurfaceVariant,

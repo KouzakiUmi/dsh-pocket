@@ -14,6 +14,7 @@ import '../../runtime/runtime_state.dart' show PublishedLogLines;
 import '../../state/android_features.dart' show operatingSystemProvider;
 import '../terminal/terminal_palette.dart';
 import '../theme/app_icons.dart';
+import '../theme/native_card_theme.dart';
 import '../theme/theme.dart';
 import '../common/brief_notice.dart';
 
@@ -71,6 +72,7 @@ Map<String, Object?> nativeLogStyleFor({required BuildContext context, required 
     'borderColor': colors.codeWellBorder.toARGB32(),
     'borderWidth': terminal ? 0.0 : 0.5,
     'cornerRadius': AppShape.md,
+    if (!terminal) ...nativeCodeWellFields(context),
     'textSizePx': textSizePx,
   };
 }

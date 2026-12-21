@@ -110,6 +110,7 @@ class _OverviewCardState extends State<OverviewCard> {
     final onFooterTap = widget.onFooterTap;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final skin = DshThemeStyle.of(context);
     final highlight = scheme.onSurface.withValues(alpha: 0.05);
 
     Widget tappable(Widget child, VoidCallback? onTap) => onTap == null
@@ -181,7 +182,9 @@ class _OverviewCardState extends State<OverviewCard> {
               height: 0.5,
               child: ColoredBox(
                 // A hairline as quiet as the card's own edge, a touch firmer.
-                color: theme.brightness == Brightness.dark
+                color: skin.pack != null
+                    ? DshSurfaces.of(context).card.hairline
+                    : theme.brightness == Brightness.dark
                     ? Colors.white.withValues(alpha: 0.08)
                     : scheme.onSurface.withValues(alpha: 0.08),
               ),
@@ -217,11 +220,13 @@ class _OverviewCardState extends State<OverviewCard> {
         enabled: onTap != null || onFooterTap != null,
         child: GlassSurface(
           tier: GlassTier.card,
-          borderRadius: AppShape.radiusLg,
+          borderRadius: skin.groupRadius,
           child: Material(
             type: MaterialType.transparency,
             clipBehavior: Clip.antiAlias,
-            shape: const RoundedSuperellipseBorder(borderRadius: AppShape.radiusLg),
+            shape: skin.pack == null
+                ? const RoundedSuperellipseBorder(borderRadius: AppShape.radiusLg)
+                : skin.shapeFor(skin.groupRadius),
             child: content,
           ),
         ),

@@ -76,6 +76,11 @@ class NativeOutputDialog(
         val wellBorder: Int,
         val textColor: Int,
         val ansiPalette: IntArray,
+        val codeShape: String? = null,
+        val cornerRadius: Float = 12f,
+        val borderWidth: Float = 0.5f,
+        val noticeBg: Int? = null,
+        val noticeFg: Int? = null,
     )
 
     internal enum class IconKind { BACK, TO_END, TO_START, COPY, WRAP }
@@ -219,7 +224,10 @@ class NativeOutputDialog(
         })
 
         wellContainer = FrameLayout(hostActivity).apply {
-            background = GradientDrawable().apply {
+            val codeStyle = payload.codeShape?.takeIf { it in NativeCardStyle.VALID_SHAPES }?.let {
+                NativeCardStyle(it, payload.cornerRadius, payload.wellBorder, Color.TRANSPARENT, payload.borderWidth)
+            }
+            background = codeStyle?.drawable(this, payload.wellBg) ?: GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dpF(12f)
                 setColor(payload.wellBg)
@@ -269,12 +277,12 @@ class NativeOutputDialog(
         val pill = TextView(hostActivity).apply {
             text = payload.copiedNotice
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTextColor(if (payload.dark) 0xFF14171E.toInt() else 0xFFF6F9FE.toInt())
+            setTextColor(payload.noticeFg ?: if (payload.dark) 0xFF14171E.toInt() else 0xFFF6F9FE.toInt())
             setPadding(dp(16), dp(10), dp(16), dp(10))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dpF(20f)
-                setColor(if (payload.dark) 0xFFE6E9F0.toInt() else 0xFF1E232E.toInt())
+                setColor(payload.noticeBg ?: if (payload.dark) 0xFFE6E9F0.toInt() else 0xFF1E232E.toInt())
             }
             elevation = dpF(4f)
             visibility = View.GONE

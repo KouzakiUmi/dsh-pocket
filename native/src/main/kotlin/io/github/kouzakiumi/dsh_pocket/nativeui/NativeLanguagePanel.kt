@@ -138,12 +138,15 @@ class NativeLanguagePanel(
         }
     }
 
-    fun render(data: Map<*, *>) {
+    private var uiFont = Typeface.DEFAULT
+
+    fun render(data: Map<*, *>, font: Typeface = Typeface.DEFAULT) {
         if (disposed) return
         val next = NativeLanguageModel.parse(data)
             ?: throw IllegalArgumentException("Invalid language picker model")
         if (!sync.onRender(next)) return
         model = next
+        uiFont = font
 
         cardView.background = NativeCardStyle.from(data)?.drawable(cardView, next.card) ?: cardDrawable(next.card)
         ensureRows(next.options, next.divider)
@@ -161,7 +164,7 @@ class NativeLanguagePanel(
 
             label.text = option.label
             label.setTextColor(if (selected) current.accent else current.fg)
-            label.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+            label.setTypeface(uiFont, if (selected) Typeface.BOLD else Typeface.NORMAL)
 
             indicators.remove(option.id)?.let { row.removeView(it) }
             val indicator = SettingsIndicator(

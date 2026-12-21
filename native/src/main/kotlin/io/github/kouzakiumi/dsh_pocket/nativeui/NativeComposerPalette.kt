@@ -535,13 +535,11 @@ public class NativeComposerPalette(
         val hasDrill = isItem && !row.drillLabel.isNullOrBlank()
         holder.container.setPaddingRelative(dp(6), dp(8), if (hasDrill) 0 else dp(12), dp(8))
         val fill = if (row.selected) withAlpha(model.fg, 0.06f) else Color.TRANSPARENT
-        holder.container.background = model.highlight?.drawable(holder.container, fill) ?: GradientDrawable().apply {
+        holder.container.background = model.highlight?.control(holder.container, fill) ?: GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(HIGHLIGHT_RADIUS_DP).toFloat()
             setColor(fill)
         }
-        // Only the highlight changes shape. Never clip the drill button or its text.
-        holder.container.clipToOutline = false
         holder.container.isSelected = row.selected
         holder.container.isClickable = isItem
         holder.container.contentDescription = listOfNotNull(row.semantics ?: row.title, row.detail).joinToString(" · ")

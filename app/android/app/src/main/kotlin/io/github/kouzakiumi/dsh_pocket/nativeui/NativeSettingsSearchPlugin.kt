@@ -21,7 +21,7 @@ private class SettingsSearchView(
     context: Context,
     binding: FlutterPlugin.FlutterPluginBinding,
     channelName: String,
-) : NativeQueuedPanelView(binding, channelName) {
+) : NativeFontPanelView(context, binding, channelName) {
     private var epoch = 0
     private var index: NativeSettingsSearchIndex? = null
     private val page = NativeSettingsSearchPage(context, ::dispatch)
@@ -42,11 +42,12 @@ private class SettingsSearchView(
     // Decode and index on the channel's serial background queue. No Flutter
     // frames or channel round trips are involved in typing or clearing text.
     override fun prepare(data: Map<*, *>): () -> Unit {
+        val font = settingsTypeface(data)
         val next = NativeSettingsSearchIndex(data["entries"] as List<*>)
         val revision = data["viewEpoch"] as Int
         return {
             if (revision > epoch) {
-                page.render(data, next)
+                page.render(data, next, font)
                 epoch = revision
                 index = next
             }

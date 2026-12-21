@@ -49,6 +49,10 @@ internal data class NativeCardStyle(
         return CardStyleDrawable(this, density, fill)
     }
 
+    /** A field or chip follows the pack outline without clipping text or a touch target. */
+    fun control(view: View, fill: Int, edge: Int = Color.TRANSPARENT, edgeWidth: Float = width): Drawable =
+        CardStyleDrawable(copy(stroke = edge, rim = Color.TRANSPARENT, width = edgeWidth), view.resources.displayMetrics.density, fill)
+
     internal companion object {
         val VALID_SHAPES = setOf("bevel", "round", "squircle")
 

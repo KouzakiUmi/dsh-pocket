@@ -11,6 +11,7 @@ import '../../../state/drawer_view_state.dart';
 import '../../../state/workspaces_state.dart';
 import '../../../state/session_deletion_state.dart';
 import 'session_deletion.dart';
+import 'session_tile.dart' show drawerRowShape;
 import '../../common/pressable.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
@@ -266,7 +267,7 @@ class _ActionKey extends StatelessWidget {
           type: MaterialType.transparency,
           child: InkWell(
             onTap: onTap,
-            customBorder: Squircle.border(AppShape.md),
+            customBorder: drawerRowShape(context),
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: SelectionActionBar.keyHeight),
               child: Column(

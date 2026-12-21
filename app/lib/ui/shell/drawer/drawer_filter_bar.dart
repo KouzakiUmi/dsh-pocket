@@ -92,12 +92,7 @@ class DrawerFilterBar extends ConsumerWidget {
 
 /// Compact frosted filter capsule sized so all four filters fit inside the 256px desktop sidebar.
 class _DesktopFilterChip extends StatelessWidget {
-  const _DesktopFilterChip({
-    super.key,
-    required this.label,
-    required this.selected,
-    required this.onSelected,
-  });
+  const _DesktopFilterChip({super.key, required this.label, required this.selected, required this.onSelected});
 
   final String label;
   final bool selected;
@@ -111,21 +106,27 @@ class _DesktopFilterChip extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
+    final style = DshThemeStyle.of(context);
     final surfaces = DshSurfaces.maybeOf(context);
-    final hairline = surfaces?.card.hairline ?? scheme.onSurface.withValues(alpha: dark ? 0.08 : 0.07);
+    final hairline =
+        (style.pack == null ? surfaces?.card.hairline : surfaces?.pill.hairline) ??
+        scheme.onSurface.withValues(alpha: dark ? 0.08 : 0.07);
     final rest = selected
         ? scheme.onSurface
+        : style.pack != null && surfaces != null
+        ? surfaces.pill.fill
         : surfaces != null
         ? surfaces.pill.fill.withValues(alpha: dark ? 0.055 : 0.48)
         : (dark ? Colors.white.withValues(alpha: 0.055) : scheme.onSurface.withValues(alpha: 0.045));
+    final borderWidth = style.pack == null ? 0.5 : style.borderWidth;
     final border = selected
-        ? BorderSide(color: scheme.onSurface, width: 0.5)
-        : BorderSide(color: hairline, width: 0.5);
+        ? BorderSide(color: scheme.onSurface, width: borderWidth)
+        : BorderSide(color: hairline, width: borderWidth);
     final hoverBorder = BorderSide(color: scheme.onSurface.withValues(alpha: dark ? 0.16 : 0.13), width: 0.5);
     return DesktopHover(
       onTap: () => Feel.unlessFelt(onSelected, Haptic.tick),
       selected: selected,
-      borderRadius: _radius,
+      borderRadius: style.pack == null ? _radius : style.scaledBorderRadius(13),
       rest: rest,
       border: border,
       hoverBorder: hoverBorder,

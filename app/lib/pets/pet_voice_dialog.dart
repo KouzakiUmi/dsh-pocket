@@ -14,6 +14,8 @@ import '../state/voice_settings.dart';
 import '../state/voice_state.dart';
 import '../ui/chat/voice/voice_controller.dart';
 import '../ui/theme/app_icons.dart';
+import '../ui/theme/native_card_theme.dart';
+import '../ui/theme/theme.dart';
 import '../voice/voice_model_assets.dart';
 
 class PetVoiceDialog extends ConsumerStatefulWidget {
@@ -127,6 +129,9 @@ class _PetVoiceDialogState extends ConsumerState<PetVoiceDialog> with WidgetsBin
   Widget build(BuildContext context) {
     final l = context.l10n;
     final colors = Theme.of(context).colorScheme;
+    final skin = DshThemeStyle.of(context);
+    final card = nativeCardTheme(context);
+    final background = card == null ? colors.surface : DshSurfaces.of(context).sheet.fallbackFill;
     return PopScope<String>(
       onPopInvokedWithResult: (popped, _) {
         if (!popped || _closing) return;
@@ -136,7 +141,8 @@ class _PetVoiceDialogState extends ConsumerState<PetVoiceDialog> with WidgetsBin
       child: Dialog(
         insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
         clipBehavior: Clip.antiAlias,
-        backgroundColor: colors.surface,
+        backgroundColor: background,
+        shape: card == null ? null : skin.shapeFor(skin.groupRadius),
         child: SizedBox(
           // Match NativePetVoicePanel.MAX_WIDTH_DP on wide screens.
           width: 320,
@@ -166,7 +172,9 @@ class _PetVoiceDialogState extends ConsumerState<PetVoiceDialog> with WidgetsBin
               'actionEnabled': _canToggle,
               'actionLabel': _voice.active ? l.petActionVoiceStop : l.petActionVoiceStart,
               'returnLabel': l.petActionVoiceReturn,
-              'bg': colors.surface.toARGB32(),
+              ...nativeSettingsFont(context),
+              'cardStyle': ?card?.style,
+              'bg': background.toARGB32(),
               'fg': colors.onSurface.toARGB32(),
               'muted': colors.onSurfaceVariant.toARGB32(),
               'accent': colors.primary.toARGB32(),

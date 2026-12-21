@@ -383,7 +383,8 @@ class AgentSessionTile extends StatelessWidget {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final shape = Squircle.border(AppShape.md);
+    final shape = drawerRowShape(context);
+    final style = DshThemeStyle.of(context);
     final title = row.session.title.isEmpty ? l10n.commonNewChat : row.session.title;
     final detail = agentSessionDetail(row.session, folder: folder);
     final tap = feelTap(onTap);
@@ -418,13 +419,15 @@ class AgentSessionTile extends StatelessWidget {
               builder: (context, t, child) {
                 final fill = sessionSelectionColor(context);
                 final activeShape = desktop && t > 0
-                    ? RoundedSuperellipseBorder(
-                        borderRadius: AppShape.radiusMd,
-                        side: BorderSide(
-                          color: scheme.primary.withValues(alpha: (dark ? 0.22 : 0.14) * t),
-                          width: 0.5,
-                        ),
-                      )
+                    ? style.pack == null
+                          ? RoundedSuperellipseBorder(
+                              borderRadius: AppShape.radiusMd,
+                              side: BorderSide(
+                                color: scheme.primary.withValues(alpha: (dark ? 0.22 : 0.14) * t),
+                                width: 0.5,
+                              ),
+                            )
+                          : style.cardShape(scheme.primary.withValues(alpha: (dark ? 0.22 : 0.14) * t))
                     : shape;
                 return Ink(
                   decoration: ShapeDecoration(

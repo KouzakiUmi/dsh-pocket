@@ -11,6 +11,11 @@ import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../sessions_drawer.dart' show sessionSelectionColor;
 
+ShapeBorder drawerRowShape(BuildContext context) {
+  final style = DshThemeStyle.of(context);
+  return style.pack == null ? Squircle.border(AppShape.md) : style.cardShape();
+}
+
 /// One conversation row: 44 high, the highlight on the 10 line, the title on
 /// the 20 line (plus [indent] inside a folder). At the end, one marker at
 /// most: what it waits for (待确认 / 待回答), a breathing dot while it works,
@@ -68,7 +73,7 @@ class SessionTile extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final colors = DshColors.of(context);
-    final shape = Squircle.border(AppShape.md);
+    final shape = drawerRowShape(context);
     final highlighted = selecting ? selected : current;
     final Widget? marker = switch ((pending, running, unread)) {
       (final PendingKind kind, _, _) => Text(

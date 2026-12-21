@@ -42,6 +42,9 @@ class SearchCapsule extends StatelessWidget {
   /// The capsule's fill.
   static Color fillOf(BuildContext context) {
     final theme = Theme.of(context);
+    if (DshThemeStyle.of(context).pack != null) {
+      return const GlassSurface(tier: GlassTier.card).resolveFinish(context).fill;
+    }
     return theme.brightness == Brightness.dark
         ? Colors.white.withValues(alpha: 0.07)
         : theme.colorScheme.onSurface.withValues(alpha: 0.05);
@@ -55,62 +58,69 @@ class SearchCapsule extends StatelessWidget {
     final style = theme.textTheme.bodyMedium!;
     // Taller only when a large system text size needs it.
     final height = heightOf(context);
-    const capsule = OutlineInputBorder(
-      borderRadius: BorderRadius.all(Radius.circular(999)),
-      borderSide: BorderSide.none,
-    );
+    final skin = DshThemeStyle.of(context);
+    final themed = skin.pack != null;
+    final InputBorder capsule = themed
+        ? InputBorder.none
+        : const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(999)), borderSide: BorderSide.none);
     return SizedBox(
       height: height,
-      child: TextField(
-        controller: controller,
-        focusNode: focusNode,
-        autofocus: autofocus,
-        onChanged: onChanged,
-        textInputAction: TextInputAction.search,
-        textAlignVertical: TextAlignVertical.center,
-        style: style,
-        decoration: InputDecoration(
-          isDense: true,
-          filled: true,
-          fillColor: fillOf(context),
-          hintText: hint,
-          hintStyle: style.copyWith(color: dsh.textTertiary),
-          contentPadding: EdgeInsets.zero,
-          prefixIcon: Icon(AppIcons.search, size: 20, color: dsh.textTertiary),
-          prefixIconConstraints: BoxConstraints.tightFor(width: slot, height: height),
-          suffixIcon: ValueListenableBuilder<TextEditingValue>(
-            valueListenable: controller,
-            builder: (context, value, _) => AnimatedSwitcher(
-              duration: AppMotion.of(context, AppMotion.quick),
-              switchInCurve: AppMotion.std,
-              switchOutCurve: AppMotion.std,
-              transitionBuilder: (child, anim) => FadeTransition(
-                opacity: anim,
-                child: ScaleTransition(scale: Tween(begin: 0.8, end: 1.0).animate(anim), child: child),
-              ),
-              child: value.text.isEmpty
-                  ? SizedBox(key: const ValueKey('empty'), width: slot, height: height)
-                  : Semantics(
-                      key: const ValueKey('clear'),
-                      button: true,
-                      label: l10n.commonClear,
-                      onTap: onClear,
-                      excludeSemantics: true,
-                      child: Pressable(
+      child: DecoratedBox(
+        decoration: ShapeDecoration(
+          shape: skin.pillShape(height),
+          color: themed ? fillOf(context) : Colors.transparent,
+        ),
+        child: TextField(
+          controller: controller,
+          focusNode: focusNode,
+          autofocus: autofocus,
+          onChanged: onChanged,
+          textInputAction: TextInputAction.search,
+          textAlignVertical: TextAlignVertical.center,
+          style: style,
+          decoration: InputDecoration(
+            isDense: true,
+            filled: !themed,
+            fillColor: themed ? null : fillOf(context),
+            hintText: hint,
+            hintStyle: style.copyWith(color: dsh.textTertiary),
+            contentPadding: EdgeInsets.zero,
+            prefixIcon: Icon(AppIcons.search, size: 20, color: dsh.textTertiary),
+            prefixIconConstraints: BoxConstraints.tightFor(width: slot, height: height),
+            suffixIcon: ValueListenableBuilder<TextEditingValue>(
+              valueListenable: controller,
+              builder: (context, value, _) => AnimatedSwitcher(
+                duration: AppMotion.of(context, AppMotion.quick),
+                switchInCurve: AppMotion.std,
+                switchOutCurve: AppMotion.std,
+                transitionBuilder: (child, anim) => FadeTransition(
+                  opacity: anim,
+                  child: ScaleTransition(scale: Tween(begin: 0.8, end: 1.0).animate(anim), child: child),
+                ),
+                child: value.text.isEmpty
+                    ? SizedBox(key: const ValueKey('empty'), width: slot, height: height)
+                    : Semantics(
+                        key: const ValueKey('clear'),
+                        button: true,
+                        label: l10n.commonClear,
                         onTap: onClear,
-                        child: SizedBox(
-                          width: slot,
-                          height: height,
-                          child: Icon(AppIcons.clear, size: 18, color: dsh.textTertiary),
+                        excludeSemantics: true,
+                        child: Pressable(
+                          onTap: onClear,
+                          child: SizedBox(
+                            width: slot,
+                            height: height,
+                            child: Icon(AppIcons.clear, size: 18, color: dsh.textTertiary),
+                          ),
                         ),
                       ),
-                    ),
+              ),
             ),
+            suffixIconConstraints: BoxConstraints.tightFor(width: slot, height: height),
+            border: capsule,
+            enabledBorder: capsule,
+            focusedBorder: capsule,
           ),
-          suffixIconConstraints: BoxConstraints.tightFor(width: slot, height: height),
-          border: capsule,
-          enabledBorder: capsule,
-          focusedBorder: capsule,
         ),
       ),
     );
@@ -137,7 +147,10 @@ class SearchCapsuleButton extends StatelessWidget {
       child: ExcludeSemantics(
         child: Container(
           height: height,
-          decoration: ShapeDecoration(color: SearchCapsule.fillOf(context), shape: const StadiumBorder()),
+          decoration: ShapeDecoration(
+            color: SearchCapsule.fillOf(context),
+            shape: DshThemeStyle.of(context).pillShape(height),
+          ),
           child: Row(
             children: [
               SizedBox(

@@ -33,7 +33,8 @@ private class ChatTextSizeView(
     override fun prepare(data: Map<*, *>): () -> Unit {
         val family = data["previewFamily"] as String
         val face = if (family == "theme") themeFace(data) else typeface(family)
-        return { panel.render(data, face) }
+        val font = settingsTypeface(data)
+        return { panel.render(data, face, font) }
     }
 
     // Mirror ThemeLibrary's installed directory and single-file font rules.

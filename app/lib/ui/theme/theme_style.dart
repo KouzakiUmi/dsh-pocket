@@ -100,10 +100,16 @@ class DshThemeStyle extends ThemeExtension<DshThemeStyle> {
 
   BorderRadius scaledBorderRadius(double base) => BorderRadius.all(Radius.circular(scaleRadius(base)));
 
+  /// Keep ordinary pills round by default. Theme packs can cut or scale
+  /// those same corners, including the inset thumb of a segmented control.
+  OutlinedBorder pillShape(double height, {double inset = 0}) => pack == null
+      ? const StadiumBorder()
+      : shapeFor(BorderRadius.circular((scaleRadius(height / 2) - inset).clamp(0, 44)));
+
   /// Per-component radii: the pack's absolute value, else the scaled step.
   double get bubbleRadius => shapes.bubbleRadius ?? scaleRadius(AppShape.lg);
-  BorderRadius get groupRadius => pack == null ? AppShape.radiusLg : scaledBorderRadius(AppShape.lg);
-  BorderRadius get modelRadius => shapes.cardRadius == null ? groupRadius : BorderRadius.circular(shapes.cardRadius!);
+  BorderRadius get groupRadius =>
+      pack == null ? AppShape.radiusLg : BorderRadius.circular(shapes.cardRadius ?? scaleRadius(AppShape.lg));
   double get cardRadius => shapes.cardRadius ?? scaleRadius(AppShape.md);
   double get codeRadius => shapes.codeRadius ?? scaleRadius(AppShape.md);
   double get composerRadius => shapes.composerRadius ?? scaleRadius(AppShape.xl);

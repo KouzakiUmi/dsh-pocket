@@ -52,6 +52,15 @@ NativeCardTheme? nativeCardTheme(BuildContext context, {BorderRadius? modelRadiu
   );
 }
 
+/// Flat values keep log updates comparable without re-sending a nested style on every line.
+Map<String, Object> nativeCodeWellFields(BuildContext context) {
+  final style = DshThemeStyle.of(context);
+  if (style.pack == null) return const {};
+  final card = nativeCardTheme(context, modelRadius: BorderRadius.circular(style.codeRadius));
+  if (card == null) return const {};
+  return {'codeShape': card.shape, 'cornerRadius': card.radius, 'borderWidth': style.borderWidth};
+}
+
 Map<String, int>? nativeSwitchStyle(BuildContext context) {
   if (DshThemeStyle.of(context).pack == null) return null;
   final switches = Theme.of(context).switchTheme;
@@ -66,9 +75,19 @@ Map<String, int>? nativeSwitchStyle(BuildContext context) {
   };
 }
 
+// Keep UI text separate from the font being previewed by the size editor.
+Map<String, Object> nativeSettingsFont(BuildContext context) {
+  final font = nativeFontFields(
+    nativeThemeFont(DshThemeStyle.of(context)),
+    Theme.of(context).textTheme.bodyMedium?.fontFamily,
+  );
+  return {if (font.isNotEmpty) 'uiFont': font};
+}
+
 Map<String, Object> nativeCardFields(BuildContext context, Color fallback) {
   final card = nativeCardTheme(context);
   return {
+    ...nativeSettingsFont(context),
     'card': card?.fill ?? fallback.toARGB32(),
     'cardStyle': ?card?.style,
     if (card != null) ...{

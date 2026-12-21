@@ -972,7 +972,7 @@ class _NewRoomRow extends StatelessWidget {
             side: BorderSide(color: quietCardRim(theme), width: 0.5),
           )
         : style.shapeFor(
-            style.modelRadius,
+            style.groupRadius,
             BorderSide(color: surfaces.card.hairline, width: surfaces.card.hairlineWidth),
           );
     return Material(

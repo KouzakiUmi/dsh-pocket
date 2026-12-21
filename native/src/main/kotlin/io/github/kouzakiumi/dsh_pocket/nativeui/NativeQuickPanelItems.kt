@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.nativeui
 
 import android.content.Context
+import android.graphics.Typeface
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
@@ -336,7 +337,7 @@ class NativeQuickPanelItems(
         }
     }
 
-    fun render(data: Map<*, *>) {
+    fun render(data: Map<*, *>, font: Typeface = Typeface.DEFAULT) {
         if (disposed) return
         val next = NativeQuickPanelItemsModel.parse(data)
             ?: throw IllegalArgumentException("Invalid quick panel items model")
@@ -359,6 +360,7 @@ class NativeQuickPanelItems(
         model = next
 
         ensureRowViews()
+        for (label in labelViews.values) label.typeface = font
         cardView.background = NativeCardStyle.from(data)?.drawable(cardView, next.card) ?: cardDrawable(next.card)
         rebuildOrderIfNeeded(next.divider)
         bindRows(next)

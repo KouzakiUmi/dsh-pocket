@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.nativeui
 
 import android.content.Context
+import android.graphics.Typeface
 
 internal data class NativeUiModeRow(
     val id: String,
@@ -89,7 +90,7 @@ class NativeUiModePanel(
     private var model: NativeUiModeModel? = null
     private var pending: String? = null
 
-    fun render(data: Map<*, *>) {
+    fun render(data: Map<*, *>, font: Typeface = Typeface.DEFAULT) {
         if (disposed) return
         val next = NativeUiModeModel.parse(data)
             ?: throw IllegalArgumentException("Invalid UI mode model")
@@ -105,7 +106,7 @@ class NativeUiModePanel(
         model = next
         setDividerColor(next.divider)
         next.rows.forEachIndexed { index, item ->
-            rows[index].bind(item.title, item.detail, next.fg, next.muted)
+            rows[index].bind(item.title, item.detail, next.fg, next.muted, font)
         }
         updateSelection(next)
     }

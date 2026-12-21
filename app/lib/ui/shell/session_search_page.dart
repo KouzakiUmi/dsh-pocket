@@ -58,6 +58,7 @@ class SessionSearchBar extends ConsumerWidget {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final tertiary = DshColors.of(context).textTertiary;
+    final skin = DshThemeStyle.of(context);
     final bar = Semantics(
       button: true,
       label: l10n.shellSearchChats,
@@ -65,7 +66,7 @@ class SessionSearchBar extends ConsumerWidget {
       excludeSemantics: true,
       child: GlassSurface(
         tier: GlassTier.pill,
-        stadium: true,
+        borderRadius: skin.pack == null ? null : skin.scaledBorderRadius(20),
         onTap: () => _open(context, ref),
         padding: const EdgeInsets.symmetric(horizontal: 12),
         child: ConstrainedBox(
@@ -367,9 +368,11 @@ class _SearchField extends StatelessWidget {
     final theme = Theme.of(context);
     final tertiary = DshColors.of(context).textTertiary;
     const none = InputBorder.none;
+    final skin = DshThemeStyle.of(context);
     return GlassSurface(
       tier: GlassTier.chrome,
-      stadium: true,
+      stadium: skin.pack == null,
+      borderRadius: skin.pack == null ? null : skin.scaledBorderRadius(22),
       grouped: true,
       // As tall as the 44 dp back button (a bare TextField takes 48); large
       // text grows it.
@@ -662,10 +665,11 @@ class SearchResultTile extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final colors = DshColors.of(context);
-    final shape = Squircle.border(
-      AppShape.md,
-      side: highlighted ? BorderSide(color: desktopFocusRing(context), width: 1.2) : BorderSide.none,
-    );
+    final skin = DshThemeStyle.of(context);
+    final side = highlighted ? BorderSide(color: desktopFocusRing(context), width: 1.2) : BorderSide.none;
+    final shape = skin.pack == null
+        ? Squircle.border(AppShape.md, side: side)
+        : skin.shapeFor(BorderRadius.circular(skin.cardRadius), side);
     final session = result.session;
     final title = sessionTitle(session);
     final folder = showFolder ? folderLabel(session.cwd) : null;

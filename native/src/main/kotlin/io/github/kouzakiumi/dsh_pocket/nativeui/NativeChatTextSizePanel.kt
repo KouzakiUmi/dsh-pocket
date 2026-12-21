@@ -462,7 +462,9 @@ class NativeChatTextSizePanel(
     private fun withAlpha(color: Int, alpha: Int): Int =
         (color and 0x00FFFFFF) or (alpha.coerceIn(0, 255) shl 24)
 
-    private fun inputCardDrawable(fill: Int, stroke: Int, strokeDp: Float) = GradientDrawable().apply {
+    private var cardStyle: NativeCardStyle? = null
+
+    private fun inputCardDrawable(fill: Int, stroke: Int, strokeDp: Float) = cardStyle?.control(this, fill, stroke, strokeDp) ?: GradientDrawable().apply {
         cornerRadius = dp(14).toFloat()
         setColor(fill)
         setStroke(max(1, (resources.displayMetrics.density * strokeDp).roundToInt()), stroke)
@@ -473,18 +475,18 @@ class NativeChatTextSizePanel(
         setColor(fill)
     }
 
-    private fun outlineButtonDrawable(stroke: Int) = GradientDrawable().apply {
+    private fun outlineButtonDrawable(stroke: Int) = cardStyle?.control(this, 0, stroke, 1f) ?: GradientDrawable().apply {
         cornerRadius = dp(24).toFloat()
         setColor(0x00000000)
         setStroke(max(1, (resources.displayMetrics.density * 1f).roundToInt()), stroke)
     }
 
-    private fun filledButtonDrawable(fill: Int) = GradientDrawable().apply {
+    private fun filledButtonDrawable(fill: Int) = cardStyle?.control(this, fill) ?: GradientDrawable().apply {
         cornerRadius = dp(24).toFloat()
         setColor(fill)
     }
 
-    fun render(data: Map<*, *>, previewFace: Typeface = Typeface.DEFAULT) {
+    fun render(data: Map<*, *>, previewFace: Typeface = Typeface.DEFAULT, font: Typeface = Typeface.DEFAULT) {
         if (disposed) return
         val next = NativeChatTextSizeModel.parse(data)
             ?: throw IllegalArgumentException("Invalid chat text size model")
@@ -492,7 +494,14 @@ class NativeChatTextSizePanel(
         if (next.viewEpoch < activeEpoch) return
         val isNewEpoch = next.viewEpoch > activeEpoch
         model = next
+        cardStyle = NativeCardStyle.from(data)
 
+        titleView.setTypeface(font, Typeface.BOLD)
+        rangeView.typeface = font
+        previewTitleView.setTypeface(font, Typeface.BOLD)
+        resetButton.setTypeface(font, Typeface.BOLD)
+        cancelButton.setTypeface(font, Typeface.BOLD)
+        saveButton.setTypeface(font, Typeface.BOLD)
         titleView.text = next.title
         titleView.setTextColor(next.fg)
 
@@ -507,7 +516,7 @@ class NativeChatTextSizePanel(
         resetButton.text = next.reset
         resetButton.setTextColor(next.accent)
 
-        previewCard.background = NativeCardStyle.from(data)?.drawable(previewCard, next.card) ?: previewCardDrawable(next.card)
+        previewCard.background = cardStyle?.drawable(previewCard, next.card) ?: previewCardDrawable(next.card)
         previewTextView.typeface = previewFace
         previewTextView.text = next.previewText
         previewTextView.setTextColor(next.fg)

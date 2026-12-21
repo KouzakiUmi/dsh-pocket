@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.text.Editable
@@ -407,6 +408,7 @@ class NativeSettingsSearchPage(
     private fun withAlpha(color: Int, alpha: Int): Int =
         (color and 0x00FFFFFF) or (alpha.coerceIn(0, 255) shl 24)
 
+    private var uiFont = Typeface.DEFAULT
     private var cardStyle: NativeCardStyle? = null
 
     private fun cardDrawable(fill: Int) = GradientDrawable().apply {
@@ -414,11 +416,14 @@ class NativeSettingsSearchPage(
         setColor(fill)
     }
 
-    private fun capsuleDrawable(fill: Int, stroke: Int? = null, strokeDp: Float = 1f) = GradientDrawable().apply {
-        cornerRadius = dp(24).toFloat()
-        setColor(fill)
-        if (stroke != null) {
-            setStroke(max(1, (resources.displayMetrics.density * strokeDp).roundToInt()), stroke)
+    private fun capsuleDrawable(view: View, fill: Int, stroke: Int? = null, strokeDp: Float = 1f): Drawable {
+        cardStyle?.let { return it.control(view, fill, stroke ?: Color.TRANSPARENT, strokeDp) }
+        return GradientDrawable().apply {
+            cornerRadius = dp(24).toFloat()
+            setColor(fill)
+            if (stroke != null) {
+                setStroke(max(1, (resources.displayMetrics.density * strokeDp).roundToInt()), stroke)
+            }
         }
     }
 
@@ -431,12 +436,12 @@ class NativeSettingsSearchPage(
     private fun updateSearchBoxChrome(current: NativeSettingsSearchModel) {
         val focused = searchInput.hasFocus()
         val stroke = if (focused) current.accent else withAlpha(current.divider, 0xCC)
-        searchBox.background = capsuleDrawable(current.card, stroke, if (focused) 1.5f else 1f)
+        searchBox.background = capsuleDrawable(searchBox, current.card, stroke, if (focused) 1.5f else 1f)
         searchLens.tintColor = if (focused) current.accent else current.muted
         (clearButton as SearchGlyphView).tintColor = current.muted
     }
 
-    fun render(data: Map<*, *>, index: NativeSettingsSearchIndex) {
+    fun render(data: Map<*, *>, index: NativeSettingsSearchIndex, font: Typeface = Typeface.DEFAULT) {
         if (disposed) return
         val next = NativeSettingsSearchModel.parse(data)
             ?: throw IllegalArgumentException("Invalid settings search model")
@@ -460,7 +465,9 @@ class NativeSettingsSearchPage(
         cardStyle = NativeCardStyle.from(data)
         val background = if (cardStyle == null) next.bg else Color.TRANSPARENT
         setBackgroundColor(background)
-        topBar.bind(next.title, next.backLabel, next.fg, background)
+        uiFont = font
+        topBar.bind(next.title, next.backLabel, next.fg, background, font)
+        searchInput.typeface = font
 
         searchInput.hint = next.hint
         searchInput.setTextColor(next.fg)
@@ -512,6 +519,7 @@ class NativeSettingsSearchPage(
     }
 
     private fun sectionHeader(text: String, muted: Int): TextView = TextView(context).apply {
+        typeface = uiFont
         this.text = text
         textSize = 14f
         setTypeface(typeface, Typeface.BOLD)
@@ -534,13 +542,14 @@ class NativeSettingsSearchPage(
             val chips = CapsuleChipWrapLayout(context, hGapPx = dp(8), vGapPx = dp(8))
             for (word in current.suggestions) {
                 val chip = TextView(context).apply {
+                    typeface = uiFont
                     text = word
                     textSize = 14f
                     setTextColor(current.fg)
                     gravity = Gravity.CENTER
                     minimumHeight = dp(38)
                     setPaddingRelative(dp(16), dp(8), dp(16), dp(8))
-                    background = capsuleDrawable(current.card, withAlpha(current.divider, 0xAA), 0.8f)
+                    background = capsuleDrawable(this, current.card, withAlpha(current.divider, 0xAA), 0.8f)
                     isFocusable = true
                     isClickable = true
                     tag = "suggestion:$word"
@@ -600,6 +609,7 @@ class NativeSettingsSearchPage(
                 }
                 row.addView(icon, LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(10) })
                 val label = TextView(context).apply {
+                    typeface = uiFont
                     text = word
                     textSize = 15f
                     setTextColor(current.fg)
@@ -620,6 +630,7 @@ class NativeSettingsSearchPage(
             setPaddingRelative(dp(20), dp(24), dp(20), dp(24))
         }
         val msg = TextView(context).apply {
+            typeface = uiFont
             text = current.noResults
             textSize = 15f
             setTextColor(current.muted)
@@ -632,11 +643,12 @@ class NativeSettingsSearchPage(
         if (!template.isNullOrBlank()) {
             val boundEpoch = activeEpoch
             val askButton = TextView(context).apply {
+                typeface = uiFont
                 text = template.replace("{query}", trimmedQuery)
                 textSize = 14f
                 setTypeface(typeface, Typeface.BOLD)
                 setTextColor(current.onAccent)
-                background = capsuleDrawable(current.accent)
+                background = capsuleDrawable(this, current.accent)
                 gravity = Gravity.CENTER
                 minimumHeight = dp(44)
                 setPaddingRelative(dp(20), dp(10), dp(20), dp(10))
@@ -721,6 +733,7 @@ class NativeSettingsSearchPage(
             val titleText = if (hit.synonym.isNullOrBlank()) hit.title else "${hit.title} · ${hit.synonym}"
             col.addView(
                 TextView(context).apply {
+                    typeface = uiFont
                     text = titleText
                     textSize = 15f
                     setLineSpacing(dp(1).toFloat(), 1.12f)
@@ -732,6 +745,7 @@ class NativeSettingsSearchPage(
             if (hit.detail.isNotBlank()) {
                 col.addView(
                     TextView(context).apply {
+                        typeface = uiFont
                         text = hit.detail
                         textSize = 13f
                         setLineSpacing(dp(1).toFloat(), 1.08f)

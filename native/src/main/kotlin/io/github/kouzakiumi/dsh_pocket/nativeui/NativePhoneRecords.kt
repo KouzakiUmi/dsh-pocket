@@ -32,6 +32,7 @@ internal data class PhoneRecordsColors(
     val muted: Int,
     val card: Int,
     val accent: Int,
+    val onAccent: Int? = null,
 ) {
     companion object {
         val DEFAULT = PhoneRecordsColors(
@@ -39,6 +40,7 @@ internal data class PhoneRecordsColors(
             muted = 0xFF6B7280.toInt(),
             card = 0xFFFFFFFF.toInt(),
             accent = 0xFF2563EB.toInt(),
+            onAccent = null,
         )
 
         fun parse(data: Map<*, *>): PhoneRecordsColors = PhoneRecordsColors(
@@ -46,6 +48,7 @@ internal data class PhoneRecordsColors(
             muted = intColor(data["muted"], DEFAULT.muted),
             card = intColor(data["card"], DEFAULT.card),
             accent = intColor(data["accent"], DEFAULT.accent),
+            onAccent = optionalIntColor(data["onAccent"]),
         )
 
         fun intColor(value: Any?, fallback: Int): Int = when (value) {
@@ -53,6 +56,12 @@ internal data class PhoneRecordsColors(
             is Long -> value.toInt()
             is Number -> value.toInt()
             else -> fallback
+        }
+
+        fun optionalIntColor(value: Any?): Int? = when (value) {
+            is Int -> value
+            is Long -> value.takeIf { it in 0L..0xFFFF_FFFFL }?.toInt()
+            else -> null
         }
     }
 }
@@ -79,6 +88,7 @@ internal data class PhoneRecordsState(
     val save: String = "",
     val busy: Int = PhoneRecordsLogic.IDLE_BUSY,
     val colors: PhoneRecordsColors = PhoneRecordsColors.DEFAULT,
+    val cardStyle: NativeCardStyle? = null,
     val rows: List<PhoneRecordRow> = emptyList(),
 )
 
@@ -138,6 +148,7 @@ internal object PhoneRecordsLogic {
             save = data["save"] as? String ?: "",
             busy = busy,
             colors = colors,
+            cardStyle = NativeCardStyle.from(data),
             rows = rows,
         )
     }
@@ -225,6 +236,8 @@ class NativePhoneRecords(
 ) : FrameLayout(context) {
 
     private var state = PhoneRecordsState()
+    private var currentTypeface: Typeface = Typeface.DEFAULT
+    private var currentBoldTypeface: Typeface = Typeface.DEFAULT_BOLD
     private var hasRendered = false
     private var disposed = false
     private var retryBoundRevision = -1
@@ -381,11 +394,19 @@ class NativePhoneRecords(
         addView(rootColumn, LayoutParams(MATCH_PARENT, MATCH_PARENT))
     }
 
-    fun render(data: Map<*, *>) {
+    fun render(data: Map<*, *>, typeface: Typeface = Typeface.DEFAULT) {
         if (disposed) return
         val next = PhoneRecordsLogic.parse(data)
-        if (!PhoneRecordsLogic.shouldApply(hasRendered, state, next)) return
+        if (hasRendered && next.revision < state.revision) return
+        val fontChanged = typeface != currentTypeface
+        if (!fontChanged && !PhoneRecordsLogic.shouldApply(hasRendered, state, next)) return
         state = next
+        currentTypeface = typeface
+        currentBoldTypeface = if (typeface == Typeface.DEFAULT) {
+            Typeface.DEFAULT_BOLD
+        } else {
+            Typeface.create(typeface, Typeface.BOLD)
+        }
         hasRendered = true
         applyChrome(next)
         adapter.notifyDataSetChanged()
@@ -396,6 +417,8 @@ class NativePhoneRecords(
         disposed = true
         retryBoundRevision = -1
         retryButton.setOnClickListener(null)
+        currentTypeface = Typeface.DEFAULT
+        currentBoldTypeface = Typeface.DEFAULT_BOLD
         state = PhoneRecordsState(busy = PhoneRecordsLogic.IDLE_BUSY, rows = emptyList())
         listView.adapter = null
         removeAllViews()
@@ -404,6 +427,7 @@ class NativePhoneRecords(
     private fun applyChrome(next: PhoneRecordsState) {
         val colors = next.colors
 
+        subtitleView.typeface = currentTypeface
         if (next.subtitle.isBlank()) {
             subtitleView.text = ""
             subtitleView.visibility = View.GONE
@@ -415,8 +439,10 @@ class NativePhoneRecords(
 
         loadingSpinner.indeterminateTintList = ColorStateList.valueOf(colors.accent)
 
+        emptyTitleView.typeface = currentBoldTypeface
         emptyTitleView.text = next.empty
         emptyTitleView.setTextColor(colors.fg)
+        emptyHintView.typeface = currentTypeface
         if (next.emptyHint.isBlank()) {
             emptyHintView.text = ""
             emptyHintView.visibility = View.GONE
@@ -428,12 +454,14 @@ class NativePhoneRecords(
 
         retryBoundRevision = next.revision
         val retryEnabled = PhoneRecordsLogic.isRetryEnabled(disposed, next)
+        errorTitleView.typeface = currentTypeface
         errorTitleView.text = next.failed
         errorTitleView.setTextColor(colors.muted)
+        retryButton.typeface = currentBoldTypeface
         retryButton.text = next.retry
         retryButton.isEnabled = retryEnabled
         retryButton.alpha = if (retryEnabled) 1f else 0.46f
-        retryButton.setTextColor(PhoneRecordsLogic.contrastTextColor(colors.accent))
+        retryButton.setTextColor(colors.onAccent ?: PhoneRecordsLogic.contrastTextColor(colors.accent))
         retryButton.background = buildSolidButtonBackground(colors.accent, retryEnabled)
         retryButton.contentDescription = next.retry
 
@@ -550,11 +578,14 @@ class NativePhoneRecords(
             holder.boundIndex = position
             holder.boundMode = current.mode
 
-            holder.card.background = buildCardBackground(colors.card)
+            holder.card.background = current.cardStyle?.drawable(holder.card, colors.card)
+                ?: buildCardBackground(colors.card)
 
+            holder.title.typeface = currentBoldTypeface
             holder.title.text = row.title
             holder.title.setTextColor(colors.fg)
 
+            holder.detail.typeface = currentTypeface
             if (row.detail.isBlank()) {
                 holder.detail.text = ""
                 holder.detail.visibility = View.GONE
@@ -564,6 +595,7 @@ class NativePhoneRecords(
                 holder.detail.visibility = View.VISIBLE
             }
 
+            holder.decision.typeface = currentBoldTypeface
             if (!isTrace && row.decision.isNotBlank()) {
                 holder.decision.text = row.decision
                 holder.decision.setTextColor(row.tone)
@@ -574,6 +606,9 @@ class NativePhoneRecords(
                 holder.decision.background = null
                 holder.decision.visibility = View.GONE
             }
+
+            holder.copyButton.typeface = currentBoldTypeface
+            holder.saveButton.typeface = currentBoldTypeface
 
             if (isTrace) {
                 holder.textBlock.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
