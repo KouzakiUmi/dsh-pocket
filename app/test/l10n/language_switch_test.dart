@@ -294,12 +294,16 @@ void main() {
       final messenger = tester.binding.defaultBinaryMessenger;
       final pending = Completer<int>();
       final channels = <MethodChannel>[];
+      final epochs = <int>[];
       messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
         if (call.method == 'resize') return call.arguments;
         if (call.method != 'create') return null;
         final channel = MethodChannel('$nativeLanguageViewType/${call.arguments['id']}');
         channels.add(channel);
-        messenger.setMockMethodCallHandler(channel, (_) async => null);
+        messenger.setMockMethodCallHandler(channel, (request) async {
+          if (request.method == 'render') epochs.add((request.arguments as Map)['viewEpoch'] as int);
+          return null;
+        });
         return channels.length == 1 ? pending.future : 322;
       });
       addTearDown(() {
@@ -335,6 +339,15 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('覆盖页面'), findsOneWidget);
       expect(controller.writes, isEmpty);
+
+      // Returning re-arms the native rows with a new epoch; the next choice wins once.
+      navigator.pop();
+      await tester.pumpAndSettle();
+      expect(epochs.last, 3);
+      await emit(tester, channels.last, const MethodCall('select', {'viewEpoch': 3, 'language': 'ja'}));
+      await tester.pumpAndSettle();
+      expect(controller.writes, [AppLanguage.ja]);
+      expect(find.byType(AndroidView), findsNothing);
     });
   });
 }

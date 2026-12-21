@@ -123,10 +123,27 @@ class _NativeLanguageSheetBody extends ConsumerStatefulWidget {
 class _NativeLanguageSheetBodyState extends ConsumerState<_NativeLanguageSheetBody> {
   int _viewEpoch = 1;
   bool _settled = false;
+  bool _routeCurrent = true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final current = ModalRoute.isCurrentOf(context) != false;
+    if (!_routeCurrent && current) {
+      // NativePanelHost drops actions while covered, after native has locked
+      // its rows. A fresh epoch re-arms selection when the sheet returns.
+      _viewEpoch++;
+      _settled = false;
+    }
+    _routeCurrent = current;
+  }
 
   void _handleRetry() {
     if (!mounted) return;
-    setState(() => _viewEpoch++);
+    setState(() {
+      _viewEpoch++;
+      _settled = false;
+    });
   }
 
   Future<void> _handleAction(MethodCall call) async {
