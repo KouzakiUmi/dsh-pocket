@@ -29,7 +29,7 @@
 | 2 | 写操作与权限网关 | 仍在 Dart/Flutter。`chat_state.dart:1540,1960,2657,2878,2920` 仍负责 `watchHostRequests`、send、cancel、审批和提问 | 原生通道无写端点；命令所有权、幂等请求、审批策略、自动批准、通知按钮回写、旧 Host 回调隔离仍在 Dart | `chat_host_approval_test.dart`、`auto_approve_test.dart`、`chat_lifecycle_test.dart`、`session_sync_*`；必须证明发送/取消/审批/提问恰好一次、先关旧读源再切换、断线重连不重复、旧 Host 迟到回复不生效 |
 | 3 | 外部 Agent 与蜂群 | 部分原生。`NativeModelPicker.kt`、`NativeHiveCanvas.kt` 已提供局部原生 UI | `agent_backend_state.dart` 的 attach/resume/close/模型切换/权限模式、`hive_state.dart` 的 `HiveWatch/HiveModel/RoomLog`、房间与成员状态、ACP 队列和运行时桥仍在 Dart；`AgentChatScreen`、`ui/hive/*` 仍是 Flutter | `app/test/agents/*`、`app/test/hive/*`、`runtime/tests/pocket-{agy,dsh}-model.test.mjs`；核对模型切换读回、单成员 stop 与 room stop、跨主机身份、休眠唤醒、迟到回调、审批/提问和长列表 |
 | 4 | 系统服务状态机 | 部分原生。`DshFlutterEngine.kt` 已注册 Runtime、Notify、Update、Files、Media、Voice、Phone、Companion、Pet、Shortcuts、Usage 等 Kotlin 插件 | 服务生命周期、偏好、重试、缓存、权限结果、后台调度和 UI 状态仍由 `connection_state.dart`、`notify_state.dart`、`update_state.dart`、`terminal_state.dart`、`companion_state.dart` 等编排 | `app/test/update/*`、`app/test/notify/*`、`app/test/engine/*`、`app/test/files/*`、`app/test/phone/*`、`app/test/media/*`；真机核对进程死亡/强停、冷启、后台服务、通知恰一次、安装摘要/签名、文件授权与取消 |
-| 5 | 功能 UI 与交互 | 部分原生。已有原生阅读、搜索、模型列表、蜂群底图、文件改动、长输出、日志、性能、引擎设置、使用统计和手机记录 | 主导航、会话列表、输入区、设置、渠道、文件、终端、插件、工坊、酒馆、伙伴、宠物、远程/配对、更新等大部分页面仍是 Flutter；`app/lib/ui` 与 `app/lib/state` 是主要残留 | `app/test/chat/*`、`app/test/shell/*`、`app/test/settings/*`、`app/test/hive/*`、`app/test/engine/*`；320dp、动态字号、TalkBack、键盘、旋转、手势、返回栈和长列表验收 |
+| 5 | 功能 UI 与交互 | 部分原生。已有原生阅读、搜索、模型列表、蜂群底图、文件改动、长输出、日志、性能、引擎设置、使用统计、个人偏好编辑器和手机记录 | 主导航、会话列表、输入区、设置、渠道、文件、终端、插件、工坊、酒馆、伙伴、宠物、远程/配对、更新等大部分页面仍是 Flutter；`app/lib/ui` 与 `app/lib/state` 是主要残留 | `app/test/chat/*`、`app/test/shell/*`、`app/test/settings/*`、`app/test/hive/*`、`app/test/engine/*`；320dp、动态字号、TalkBack、键盘、旋转、手势、返回栈和长列表验收 |
 | 6 | 根导航与生产入口切换 | 仍在 Dart/Flutter。`main.dart`、`app.dart`、`RootGate`、`HomeShell` 是真实生产入口 | 需要用 Kotlin 根导航/生命周期替换 Flutter `MaterialApp` 主导航，处理 onboarding、deep link、设置、启动页、返回栈、进程恢复；这是最后切换点 | `app/test/shell/*`、`app/test/launch/*`、`app/integration_test/*`；冷启/热启、前后台、进程死亡、深链、返回栈、无 Flutter 主流程依赖 |
 
 1→2→3 是会话主权迁移顺序。4 可与 1 之后的工作并行。5 中的数据展示页面可先用现有控制器和原生视图交付。涉及会话写入、权限或系统服务的能力，仍按 1–4 的契约逐项验收。6 在主要页面和服务可由原生承载后切换，保留现有入口直至验收完成。
@@ -82,7 +82,8 @@
 - [性能页](../../app/lib/ui/settings/performance_page.dart)从搜索和行链接打开时由原生面板定位目标，按需展开动效详情。系统禁用动效时定位到控制开关。面板创建超时或渲染失败时可重试，重试保留搜索目标并读取最新偏好。偏好写入和热状态策略沿用原控制器。
 - [手机操作记录](../../app/lib/ui/phone/action_log_page.dart)和[任务轨迹](../../app/lib/ui/phone/trace/phone_trace_page.dart)复用 [NativePhoneRecords](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativePhoneRecords.kt)。列表接收最多 200 条展示数据。操作记录只接受最新请求的结果，读取失败保留上次数据。轨迹导出核对列表版本和索引，再按原轨迹 ID 读取并生成脱敏摘要。离页后放弃迟到的复制，已发起的下载继续执行。
 - [隐私与分享](../../app/lib/ui/settings/privacy_page.dart)中的[匿名使用统计开关](../../app/lib/ui/settings/usage_stats_section.dart)在 Android 使用 [NativeUsageStatsPanel](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeUsageStatsPanel.kt)。原生报告开关位置，Flutter 核对当前页面和滚动视口后记录已告知。偏好读写仍由 `usageStatsProvider` 负责，快速点击按序写入，失败重试保留搜索目标。其他平台及首次使用提示沿用原有实现。
-- 手机记录、性能、匿名使用统计和引擎设置共用 [NativePanelHost](../../app/lib/ui/common/native_panel_host.dart)。创建或渲染超过 4 秒时显示重试，旧视图不能再提交操作。
+- 个性化中的[个人偏好编辑器](../../app/lib/ui/settings/reply_prefs_page.dart)在 Android 使用原生多行输入和保存栏。`GuestFs` 仍负责 `/root/.agents/AGENTS.md` 的读写；编辑器专用严格读取把缺文件与 I/O 错误分开，失败可重试并保留草稿。输入和保存按扩展字素簇计数，程序加载不过滤已有长文件；编辑、保存和视图代次阻止旧回调覆盖草稿或误退路由。
+- 手机记录、性能、匿名使用统计、个人偏好编辑器和引擎设置共用 [NativePanelHost](../../app/lib/ui/common/native_panel_host.dart)。创建或渲染超过 4 秒时显示重试，旧视图不能再提交操作。
 
 ### 待迁移范围
 
