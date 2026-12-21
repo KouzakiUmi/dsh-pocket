@@ -119,6 +119,25 @@ void main() {
     expect(setup.carrier.argsOf('sessionReferenceResolver/candidates').first, {'agentId': 'main', 'query': ''});
   });
 
+  testWidgets('outside touch and back dismiss only the mention picker and keep the unsent text', (tester) async {
+    final setup = _Setup();
+    await setup.pump(tester);
+    for (final back in [false, true]) {
+      await _type(tester, '');
+      await _type(tester, '看看 @mai');
+      expect(find.byType(MentionPicker), findsOneWidget);
+      if (back) {
+        await tester.binding.handlePopRoute();
+      } else {
+        await tester.tapAt(const Offset(195, 350));
+      }
+      await _settle(tester);
+      expect(find.byType(MentionPicker), findsNothing);
+      expect(_draft(tester).text, '看看 @mai');
+      expect(setup.harness.controllers['main']!.sent, isEmpty);
+    }
+  });
+
   testWidgets('typing filters; sending picks the marked row; then it sends', (tester) async {
     final setup = _Setup();
     await setup.pump(tester);

@@ -1572,13 +1572,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final caret = atCaret && value.selection.isValid ? value.selection.end : value.text.length;
     final (:leading, :suffix) = slashCompletionContext(_commands, value.text, caret);
     if (slashPickInsertsText(command, hasSuffix: suffix.isNotEmpty)) {
-      final prefix = '${value.text.substring(0, leading)}/${command.name}';
-      final separator = suffix.isEmpty || !RegExp(r'^\s').hasMatch(suffix) ? ' ' : '';
-      final text = '$prefix$separator$suffix';
-      _input.value = TextEditingValue(
-        text: text,
-        selection: TextSelection.collapsed(offset: (prefix.length + 1).clamp(0, text.length)),
-      );
+      _input.value = slashCompletionValue(value.text, command, leading: leading, suffix: suffix);
       _focus.requestFocus();
       return;
     }
@@ -2235,6 +2229,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                     final editing = _fullscreenDraft && !readOnly;
                     final live = connected && !readOnly && !editing;
                     final mention = live && _mentions.isOpen;
+                    final scope = _draftScope;
+                    // Committing IME composition alone doesn't refresh @ results.
+                    // A mention belongs to its query, a command to its entire draft.
+                    final input = mention ? _mentions.query : _input.value;
+                    final client = conn?.client;
+                    final generation = client?.mux.generation;
+                    final paletteScope = (scope, input, client, generation);
+                    bool ownsPalette() =>
+                        mounted &&
+                        !_fullscreenDraft &&
+                        identical(_draftScope, scope) &&
+                        input == (mention ? _mentions.query : _input.value) &&
+                        sessionId == ref.read(currentSessionProvider) &&
+                        host == ref.read(activeHostProvider) &&
+                        client != null &&
+                        _sameConnection(client, generation);
                     final content = live && !mention ? _slashContent(commands) : null;
                     // The pet steps aside while a panel is up.
                     final sendToolbarOpen =
@@ -2244,13 +2254,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                         (chat?.running ?? false) &&
                         AppMotion.dynamicToolbar(context);
                     return PopScope<Object?>(
-                      canPop: !editing && content == null && !sendToolbarOpen,
+                      canPop: !editing && !mention && content == null && !sendToolbarOpen,
                       onPopInvokedWithResult: (didPop, _) {
                         if (!didPop) {
                           if (editing) {
                             _setDraftEditor(false);
                           } else if (sendToolbarOpen) {
                             _dismissSendToolbar();
+                          } else if (mention) {
+                            _mentions.dismiss();
                           } else {
                             _dismissSlashPalette();
                           }
@@ -2259,14 +2271,28 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                       child: PaletteSwitcher(
                         active: mention || content != null,
                         child: mention
-                            ? MentionPicker(key: const ValueKey('mention'), controller: _mentions)
+                            ? TextFieldTapRegion(
+                                key: const ValueKey('mention'),
+                                groupId: _composerGroup,
+                                onTapOutside: (_) => _mentions.dismiss(),
+                                child: MentionPicker(controller: _mentions, scope: paletteScope, isCurrent: ownsPalette),
+                              )
                             : content == null
                             ? const SizedBox(key: ValueKey('none'), width: double.infinity)
                             : TextFieldTapRegion(
                                 key: ValueKey(content is PaletteHint),
                                 groupId: _composerGroup,
                                 onTapOutside: (_) => _dismissSlashPalette(),
-                                child: SlashPalette(content: content, onPick: _pick),
+                                child: SlashPalette(
+                                  content: content,
+                                  scope: paletteScope,
+                                  isCurrent: () =>
+                                      ownsPalette() &&
+                                      _dismissedSlashText == null &&
+                                      !_mentions.isOpen &&
+                                      identical(commands, _commands),
+                                  onPick: _pick,
+                                ),
                               ),
                       ),
                     );

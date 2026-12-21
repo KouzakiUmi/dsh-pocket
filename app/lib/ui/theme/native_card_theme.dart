@@ -5,6 +5,22 @@ import 'semantic_colors.dart';
 import 'surfaces.dart';
 import 'theme_style.dart';
 
+typedef NativeThemeFont = ({String id, String file, int revision});
+
+NativeThemeFont? nativeThemeFont(DshThemeStyle style) {
+  final file = style.typography.uiFont;
+  if (style.folderPath == null || !style.loadedFonts.containsKey(file)) return null;
+  return (id: style.pack!.id, file: file, revision: style.assetRevision);
+}
+
+Map<String, Object> nativeFontFields(NativeThemeFont? font, String? family) => {
+  if (font != null)
+    'themeFont': {'id': font.id, 'file': font.file, 'revision': font.revision}
+  else if (family != null &&
+      const {'NotoSansSC', 'serif', 'monospace', 'JetBrainsMono', 'MapleMonoNF'}.contains(family))
+    'family': family,
+};
+
 /// Geometry and paint resolved by the same surface as SheetGroup. A native
 /// view can draw the fill and edges over the Flutter backdrop, without
 /// receiving the pack, wallpaper path or any theme-specific assets.

@@ -676,18 +676,21 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
 
   void _pick(SlashCommand command) {
     Feel.tick();
+    final value = _input.value;
+    final (:leading, :suffix) = slashCompletionContext(
+      _commandsOf(ref.read(agentChatProvider)),
+      value.text,
+      value.selection.isValid ? value.selection.end : value.text.length,
+    );
+    if (slashPickInsertsText(command, hasSuffix: suffix.isNotEmpty)) {
+      _input.value = slashCompletionValue(value.text, command, leading: leading, suffix: suffix);
+      if (suffix.isNotEmpty) _dismissPalette();
+      _focus.requestFocus();
+      return;
+    }
     if (command.kind == SlashCommandKind.app) {
       _input.clear();
       _runOwn(command.name);
-      return;
-    }
-    if (command.takesInput) {
-      final text = '/${command.name} ';
-      _input.value = TextEditingValue(
-        text: text,
-        selection: TextSelection.collapsed(offset: text.length),
-      );
-      _focus.requestFocus();
       return;
     }
     _input.clear();
@@ -829,6 +832,21 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     ref.watch(_busySendProvider);
     final commands = _commandsOf(view);
     final palette = _fullscreenDraft || !connected ? null : _palette(commands);
+    final draft = _draftKey;
+    final input = _input.value;
+    final generation = connection?.client.mux.generation;
+    bool ownsPalette() {
+      if (!mounted || _fullscreenDraft || _dismissedSlash != null || input != _input.value || draft != _draftKey) {
+        return false;
+      }
+      final current = ref.read(agentChatProvider);
+      final client = ref.read(activeConnectionProvider).value?.client;
+      return current.connected &&
+          draft == _keyOf(current.backendId, current.conversationKey) &&
+          client != null &&
+          identical(client, connection?.client) &&
+          identical(generation, client.mux.generation);
+    }
     final activity = _activityOf(view);
     final fraction = view.contextFraction;
     final quote = ref.watch(composerQuoteProvider.select((quotes) => quotes[_draftKey]));
@@ -944,7 +962,13 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
                       key: ValueKey(palette is PaletteHint),
                       groupId: _composerGroup,
                       onTapOutside: (_) => _dismissPalette(),
-                      child: SlashPalette(content: palette, onPick: _pick, iconOf: agentSlashIcon),
+                      child: SlashPalette(
+                        content: palette,
+                        scope: (draft, input, connection?.client, generation),
+                        isCurrent: ownsPalette,
+                        onPick: _pick,
+                        iconOf: agentSlashIcon,
+                      ),
                     ),
             ),
           ),

@@ -3,11 +3,13 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../l10n/l10n.dart';
 import '../../common/smooth_size.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
+import '../native_composer_palette.dart';
 import '../slash_palette.dart';
 import 'mention_chip.dart';
 import 'mention_controller.dart';
@@ -27,9 +29,11 @@ import 'mention_controller.dart';
 /// ```
 ///
 /// 分组标题与行文字左对齐;行首图标的中心和 ＋ 键的中心对齐。
-class MentionPicker extends StatelessWidget {
-  const MentionPicker({super.key, required this.controller});
+class MentionPicker extends ConsumerWidget {
+  const MentionPicker({super.key, required this.controller, required this.scope, required this.isCurrent});
 
+  final Object scope;
+  final bool Function() isCurrent;
   final MentionPickerController controller;
 
   static const _maxHeight = 300.0;
@@ -38,7 +42,7 @@ class MentionPicker extends StatelessWidget {
   static const textInset = SlashPalette.rowInset + 6 + 32 + 10;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
@@ -46,8 +50,44 @@ class MentionPicker extends StatelessWidget {
     final query = controller.query;
 
     final Widget body;
-    if (sections.isEmpty) {
-      final loading = controller.loading;
+    final loading = controller.loading;
+    final message = loading
+        ? l10n.chatMentionSearching
+        : query != null && query.pathOnly
+        ? l10n.chatMentionNoFiles
+        : l10n.chatMentionNoMatches;
+    if (usesAndroidPalette(ref)) {
+      var index = 0;
+      body = NativeComposerPalette(
+        scope: (scope, sections),
+        isCurrent: () => isCurrent() && controller.isOpen && identical(sections, controller.sections),
+        rows: [
+          if (sections.isEmpty)
+            ComposerPaletteRow({
+              'kind': loading ? 'loading' : 'empty',
+              'title': message,
+              if (!loading) 'icon': AppIcons.noResults.codePoint,
+            }),
+          for (final section in sections) ...[
+            ComposerPaletteRow({'kind': 'heading', 'title': section.title}),
+            for (final item in section.items)
+              ComposerPaletteRow(
+                {
+                  'kind': 'item',
+                  'title': item.label,
+                  'detail': ?item.detail,
+                  'icon': (item.subagent ? AppIcons.subagents : MentionChip.iconFor(item.kind)).codePoint,
+                  'semantics': l10n.chatMentionSemantics(MentionChip.semanticKind(item.kind), item.label),
+                  'selected': index++ == controller.highlighted,
+                  if (item.drillable) 'drillLabel': l10n.chatOpenFolder,
+                },
+                pick: () => controller.pick(item),
+                drill: item.drillable ? () => controller.drill(item) : null,
+              ),
+          ],
+        ],
+      );
+    } else if (sections.isEmpty) {
       body = Padding(
         padding: const EdgeInsets.fromLTRB(SlashPalette.rowInset + 6, 14, 18, 14),
         child: Row(
@@ -65,14 +105,7 @@ class MentionPicker extends StatelessWidget {
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: Text(
-                loading
-                    ? l10n.chatMentionSearching
-                    : query != null && query.pathOnly
-                    ? l10n.chatMentionNoFiles
-                    : l10n.chatMentionNoMatches,
-                style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),
-              ),
+              child: Text(message, style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary)),
             ),
           ],
         ),

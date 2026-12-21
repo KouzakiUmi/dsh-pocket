@@ -727,7 +727,9 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
                     ? () => _startVoice(hold: true)
                     : null,
                 onEnd: (interrupted) => voice?.releaseHold(interrupted: interrupted),
-                child: sendKey,
+                // A send tap first accepts the highlighted / or @ row. Keep
+                // the picker open through pointer-down until _send runs.
+                child: TextFieldTapRegion(groupId: widget.groupId, enabled: mode == _KeyMode.send, child: sendKey),
               ),
             ];
             final row = _ComposerRows(

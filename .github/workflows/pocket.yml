@@ -111,6 +111,9 @@ jobs:
             test/chat/activation_discovery_test.dart test/chat/chat_host_approval_test.dart
             test/chat/session_sync_draft_test.dart test/chat/session_sync_network_test.dart
             test/chat/session_sync_screen_test.dart test/chat/stream_rebuild_guard_test.dart
+            test/chat/native_composer_palette_test.dart test/agents/native_agent_palette_test.dart
+            test/chat/slash_palette_dismiss_test.dart test/chat/slash_pick_intent_test.dart test/chat/slash_hint_visibility_test.dart
+            test/chat/mention_selection_generation_test.dart test/chat/mention_result_owner_test.dart
             test/chat/phone_skill_composer_test.dart test/remote/local_connection_test.dart
             test/chat/auto_approve_test.dart test/chat/chat_lifecycle_test.dart test/chat/command_history_test.dart
             test/chat/send_controller_test.dart test/chat/stop_reconnect_test.dart
@@ -168,6 +171,7 @@ jobs:
             test/hive/hive_idle_refresh_test.dart test/hive/hive_private_chat_test.dart test/hive/hive_timeline_test.dart
           run_session_tests native
           # The project does not track reference images for this suite.
+          flutter test --no-pub -r expanded test/chat/composer_mention_picker_test.dart --name '^(?!.*golden:).*'
           flutter test --no-pub -r expanded test/chat/model_sheet_test.dart test/chat/personal_model_footer_test.dart --name '^(?!.*goldens).*'
           flutter test --no-pub -r expanded test/remote/model_channels_ui_test.dart
           # The welcome and upgrade notice image baselines are also untracked.
@@ -219,9 +223,11 @@ jobs:
             sleep 2
           done
           ./gradlew --max-workers=2 connectedDebugAndroidTest \
-            -Pandroid.testInstrumentationRunnerArguments.class=io.github.kouzakiumi.dsh_pocket.nativeui.NativePetVoicePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeCardStyleAndroidTest,io.github.kouzakiumi.dsh_pocket.nativeui.SettingsIndicatorTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyPrefsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeLanguagePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSlimModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeTableTintPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeUiModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeStartupModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeQuickPanelItemsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPickerPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeChatTextSizePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeDiffViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePhoneRecordsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsSearchPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsRowTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeModelPickerViewTest
+            -Pandroid.testInstrumentationRunnerArguments.class=io.github.kouzakiumi.dsh_pocket.nativeui.NativeComposerPaletteTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePetVoicePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeCardStyleAndroidTest,io.github.kouzakiumi.dsh_pocket.nativeui.SettingsIndicatorTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyPrefsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeLanguagePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSlimModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeTableTintPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeUiModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeStartupModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeQuickPanelItemsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPickerPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeChatTextSizePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeDiffViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePhoneRecordsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsSearchPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsRowTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeModelPickerViewTest
           # A platform runner that discovers zero tests can still exit successfully.
-          for method in testReadyFiresOnceAfterFirstLayoutAndButtonsEmitCloseAndToggle testRerenderWhileEditableKeepsInputAndSyncsOnlyWhenDisabledOrNewEpoch testActiveAndDisabledActionStillAllowsCloseAndBlocksToggle \
+          for method in testRenderItemHintHeadingEmptyLoadingAndHeightCap testPickAndDrillEmitRevisionAndOriginalIndexIncludingHeadings testStaleRevisionClickAndDisposeGuard \
+            testLongListReusesViewsCapsHeightAndScrollsToSelected testNoFocusStealingAndEllipsisOnNarrowLargeFont testInvalidPayloadThrowsWithoutEmittingHeightOrActions \
+            testReadyFiresOnceAfterFirstLayoutAndButtonsEmitCloseAndToggle testRerenderWhileEditableKeepsInputAndSyncsOnlyWhenDisabledOrNewEpoch testActiveAndDisabledActionStillAllowsCloseAndBlocksToggle \
             testDisposeStopsAllCallbacksAndIgnoresSubsequentRenders testLongTextAndMessageRespect320x360BoundsAndRemainScrollable testInvalidPayloadThrowsWithoutEmittingReady \
             testUsageNoticeAndToggleRemainAccessibleOnNarrowSettingsPage testObserveRowVisibleCallbackDeduplicationScrollReturnAndMissingRow testInfoRowReadOnlyMonoLongTextAndRebind \
             testPermissionRadioWaitsForConfirmedSelection testMultilinePersonaRequiresExplicitSaveAndPreservesNewlines \

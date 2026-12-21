@@ -20,14 +20,6 @@ bool usesAndroidModelPicker(WidgetRef ref) => !kIsWeb && ref.watch(operatingSyst
 
 enum ModelCardLayout { dsh, agent, hive }
 
-typedef _ThemeFont = ({String id, String file, int revision});
-
-_ThemeFont? _themeFont(DshThemeStyle style) {
-  final file = style.typography.uiFont;
-  if (style.folderPath == null || !style.loadedFonts.containsKey(file)) return null;
-  return (id: style.pack!.id, file: file, revision: style.assetRevision);
-}
-
 /// DSH measures every name at its selected weight, including the odd last
 /// entry. Search and the platform view use exactly the same width budget.
 typedef ModelCardMetrics = ({TextStyle title, TextStyle detail, TextScaler scaler, TextDirection direction});
@@ -136,7 +128,7 @@ class NativeModelList extends StatelessWidget {
         colors: theme.colorScheme,
         card: nativeCardTheme(context, modelRadius: layout == ModelCardLayout.hive ? null : style.modelRadius),
         metrics: modelCardMetrics(context),
-        themeFont: _themeFont(style),
+        themeFont: nativeThemeFont(style),
         muted: theme.extension<DshColors>()?.textTertiary ?? theme.colorScheme.onSurfaceVariant,
       ),
     );
@@ -163,7 +155,7 @@ class _ModelViewport extends StatefulWidget {
   final ColorScheme colors;
   final NativeCardTheme? card;
   final ModelCardMetrics metrics;
-  final _ThemeFont? themeFont;
+  final NativeThemeFont? themeFont;
   final Color muted;
 
   @override
@@ -395,11 +387,7 @@ class _ModelViewportState extends State<_ModelViewport> {
             'colors': {
               'surface': surface.toARGB32(),
               'cardStyle': ?card?.style,
-              if (widget.themeFont case final font?)
-                'themeFont': {'id': font.id, 'file': font.file, 'revision': font.revision}
-              else if (widget.metrics.title.fontFamily case final family?)
-                if (const {'NotoSansSC', 'serif', 'monospace', 'JetBrainsMono', 'MapleMonoNF'}.contains(family))
-                  'family': family,
+              ...nativeFontFields(widget.themeFont, widget.metrics.title.fontFamily),
               if (card != null) ...{
                 'selectedFill': Color.alphaBlend(
                   colors.primary.withValues(alpha: dark ? 0.18 : 0.10),

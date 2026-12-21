@@ -1,0 +1,261 @@
+import 'package:dsh_app/state/android_features.dart';
+import 'package:dsh_app/state/chat_state.dart';
+import 'package:dsh_app/state/features_state.dart';
+import 'package:dsh_app/state/mention_state.dart';
+import 'package:dsh_app/state/settings_state.dart';
+import 'package:dsh_app/state/voice_state.dart';
+import 'package:dsh_app/ui/chat/chat_screen.dart';
+import 'package:dsh_app/ui/chat/composer.dart';
+import 'package:dsh_app/ui/chat/mention/mention_chip.dart';
+import 'package:dsh_app/ui/chat/slash_palette.dart';
+import 'package:dsh_app/ui/chat/voice/voice_bridge.dart';
+import 'package:dsh_app/ui/theme/app_icons.dart';
+import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/composer_fakes.dart';
+import 'support/harness.dart';
+
+class _Sessions extends FakeSessions {
+  _Sessions(this.list);
+  final List<SessionSummary> list;
+
+  @override
+  Future<List<SessionSummary>> build() async => list;
+}
+
+class _Harness extends ChatHarness {
+  _Harness(this._sessions, {super.session, super.states, super.settings});
+  final _Sessions _sessions;
+
+  @override
+  FakeSessions get sessions => _sessions;
+}
+
+class _Setup {
+  _Setup({String? session = 'main'})
+    : harness = _Harness(
+        _Sessions(const []),
+        session: session,
+        states: {?session: const ChatState(loading: false)},
+        settings: const AppSettings(loaded: true, apiKey: testKey),
+      ),
+      carrier = referenceHost(now: DateTime.now());
+
+  final ChatHarness harness;
+  final FakeRpcCarrier carrier;
+  final recents = MentionRecents(persist: false);
+  late final client = DshClient.withCarrier(carrier);
+
+  Future<void> pump(WidgetTester tester) async {
+    usePhoneView(tester);
+    mockClipboard(tester);
+    await tester.pumpWidget(
+      testApp(
+        const ChatScreen(),
+        overrides: [
+          ...harness.overrides,
+          operatingSystemProvider.overrideWithValue('android'),
+          mentionSourceProvider.overrideWithValue(ClientMentionSource(client)),
+          mentionRecentsProvider.overrideWithValue(recents),
+          voiceBridgeProvider.overrideWithValue(FakeVoiceBridge(caps: VoiceCapabilities.none)),
+        ],
+      ),
+    );
+    await pumpFrames(tester, 8);
+  }
+}
+
+void main() {
+  setUpAll(loadTestFonts);
+  late List<Map> renders;
+  late List<MethodChannel> channels;
+  late bool fail;
+  final messenger = TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
+
+  setUp(() {
+    renders = [];
+    channels = [];
+    fail = false;
+    messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+      if (call.method == 'resize') return call.arguments;
+      if (call.method != 'create') return null;
+      final args = call.arguments as Map;
+      expect(args['viewType'], 'dsh/native/composer_palette');
+      final created = MethodChannel('dsh/native/composer_palette/${args['id']}');
+      channels.add(created);
+      messenger.setMockMethodCallHandler(created, (call) async {
+        expect(call.method, 'render');
+        if (fail) throw PlatformException(code: 'render_failed');
+        renders.add(call.arguments as Map);
+        return null;
+      });
+      return channels.length;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+      for (final channel in channels) {
+        messenger.setMockMethodCallHandler(channel, null);
+      }
+    });
+  });
+
+  Map model() => renders.last;
+  int revision() => model()['revision'] as int;
+
+  int rowIndex(String title) => (model()['rows'] as List).indexWhere((row) => '${row['title']}'.contains(title));
+
+  Future<void> emit(WidgetTester tester, String method, Map args, {MethodChannel? channel}) async {
+    final target = channel ?? channels.last;
+    await messenger.handlePlatformMessage(target.name, target.codec.encodeMethodCall(MethodCall(method, args)), (_) {});
+    await tester.pump();
+  }
+
+  Future<ChatHarness> slash(WidgetTester tester) async {
+    final harness = ChatHarness(
+      session: 's1',
+      extra: [
+        skillsProvider.overrideWith((ref, id) async => const [SkillInfo(name: 'code-review', description: 'Review')]),
+      ],
+    );
+    usePhoneView(tester);
+    mockClipboard(tester);
+    await tester.pumpWidget(
+      testApp(
+        const ChatScreen(),
+        overrides: [...harness.overrides, operatingSystemProvider.overrideWithValue('android')],
+      ),
+    );
+    await pumpFrames(tester, 8);
+    return harness;
+  }
+
+  TextEditingController input(WidgetTester tester) => tester
+      .widget<TextField>(find.descendant(of: find.byType(Composer), matching: find.byType(TextField)))
+      .controller!;
+
+  Future<void> enter(WidgetTester tester, String text, {int? caret}) async {
+    final field = find.descendant(of: find.byType(Composer), matching: find.byType(TextField));
+    await tester.enterText(field, text);
+    if (caret != null) input(tester).selection = TextSelection.collapsed(offset: caret);
+    await pumpFrames(tester, 3);
+  }
+
+  TextEditingController mentionDraft(WidgetTester tester) =>
+      tester.widget<TextField>(find.byType(TextField)).controller!;
+
+  Future<void> typeMention(WidgetTester tester, String text) async {
+    await tester.enterText(find.byType(TextField), text);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+  }
+
+  testWidgets('slash rejects stale and invalid picks before an immediate command', (tester) async {
+    final harness = await slash(tester);
+    await enter(tester, '/');
+    final beforeFilter = revision();
+    await enter(tester, '/comp');
+    expect(model()['rows'], isNotEmpty);
+    final compact = rowIndex('/compact');
+    expect(compact, 0);
+    expect(revision(), greaterThan(beforeFilter));
+    for (final args in [
+      {'revision': beforeFilter, 'index': compact},
+      {'revision': revision(), 'index': -1},
+      {'revision': revision(), 'index': 999},
+      {'revision': revision(), 'index': 'bad'},
+    ]) {
+      await emit(tester, 'pick', args);
+    }
+    expect(harness.controllers['s1']!.commandLines, isEmpty);
+
+    await emit(tester, 'pick', {'revision': revision(), 'index': compact});
+    await pumpFrames(tester, 3);
+    expect(harness.controllers['s1']!.commandLines, ['/compact']);
+    expect(harness.controllers['s1']!.sent, isEmpty);
+    expect(input(tester).text, isEmpty);
+  });
+
+  testWidgets('slash insertion completes the command instead of executing it', (tester) async {
+    final harness = await slash(tester);
+    await enter(tester, '/per');
+    await emit(tester, 'pick', {'revision': revision(), 'index': rowIndex('/permission')});
+    await pumpFrames(tester, 3);
+    expect(input(tester).text, '/permission ');
+    expect(harness.controllers['s1']!.commandLines, isEmpty);
+    expect(find.byType(SlashPalette), findsNothing);
+    await enter(tester, '/permission read-only');
+    await tester.tap(find.byIcon(AppIcons.send));
+    await pumpFrames(tester, 3);
+    expect(harness.controllers['s1']!.commandLines, ['/permission read-only']);
+  });
+
+  testWidgets('mention pick inserts a file chip and a later send uses the wire text', (tester) async {
+    final setup = _Setup();
+    await setup.pump(tester);
+    await typeMention(tester, '看看 @mai');
+    expect(rowIndex('main.dart'), greaterThan(0));
+    final controller = mentionDraft(tester);
+    controller.value = controller.value.copyWith(composing: const TextRange(start: 4, end: 7));
+    await tester.pump();
+    controller.clearComposing();
+    await tester.pump();
+    await emit(tester, 'pick', {'revision': revision(), 'index': rowIndex('main.dart')});
+    await pumpFrames(tester, 3);
+    expect(mentionDraft(tester).text, '看看 @lib/main.dart ');
+    expect(find.byType(MentionChip), findsOneWidget);
+    expect(setup.harness.controllers['main']!.sent, isEmpty);
+
+    final draft = mentionDraft(tester);
+    draft.value = TextEditingValue(
+      text: '${draft.text}为什么报错',
+      selection: TextSelection.collapsed(offset: draft.text.length + 4),
+    );
+    await tester.pump();
+    await tester.tap(find.byIcon(AppIcons.send));
+    await pumpFrames(tester, 2);
+    expect(setup.harness.controllers['main']!.sent, ['看看 @lib/main.dart 为什么报错']);
+  });
+
+  testWidgets('folder drill enters only files and folder pick creates a chip', (tester) async {
+    final setup = _Setup();
+    await setup.pump(tester);
+    await typeMention(tester, '@');
+    final heading = (model()['rows'] as List).indexWhere((row) => row['kind'] == 'heading');
+    expect(heading, isNonNegative);
+    await emit(tester, 'pick', {'revision': revision(), 'index': heading});
+    await emit(tester, 'drill', {'revision': revision(), 'index': rowIndex('README.md')});
+    expect(mentionDraft(tester).text, '@');
+    await emit(tester, 'drill', {'revision': revision(), 'index': rowIndex('lib/')});
+    await pumpFrames(tester, 3);
+    expect(mentionDraft(tester).text, '@lib/');
+    expect(rowIndex('main.dart'), isNonNegative);
+    expect(rowIndex('对话'), -1);
+    await emit(tester, 'pick', {'revision': revision(), 'index': rowIndex('ui/')});
+    await pumpFrames(tester, 3);
+    expect(mentionDraft(tester).text, '@lib/ui/ ');
+    expect(find.byType(MentionChip), findsOneWidget);
+  });
+
+  testWidgets('failed native view retries with a new revision and detaches the old channel', (tester) async {
+    final harness = await slash(tester);
+    fail = true;
+    await enter(tester, '/compact');
+    expect(find.byKey(const ValueKey('native-composer-palette-retry')), findsOneWidget);
+    final old = channels.single;
+    fail = false;
+    await tester.tap(find.byKey(const ValueKey('native-composer-palette-retry')));
+    await pumpFrames(tester, 5);
+    expect(channels, hasLength(2));
+    expect(revision(), greaterThan(1));
+    final compact = rowIndex('/compact');
+    await emit(tester, 'pick', {'revision': 1, 'index': compact}, channel: old);
+    expect(harness.controllers['s1']!.commandLines, isEmpty);
+    await emit(tester, 'pick', {'revision': revision(), 'index': compact});
+    await pumpFrames(tester, 3);
+    expect(harness.controllers['s1']!.commandLines, ['/compact']);
+  });
+}

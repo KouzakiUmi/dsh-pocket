@@ -2,6 +2,7 @@
 // for the first-party commands, prefix-first filtering.
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/commands_state.dart';
@@ -9,6 +10,7 @@ import '../common/app_sheet.dart' show groupTitleStyle;
 import '../common/smooth_size.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'native_composer_palette.dart';
 
 /// The part kept when completing at [caret]. A known token is replaced as a
 /// whole, while an unknown token leaves the draft to the right untouched.
@@ -19,6 +21,22 @@ import '../theme/theme.dart';
       ? leading + 1 + full.token.length
       : caret;
   return (leading: leading, suffix: text.substring(end));
+}
+
+/// Keep the draft after the caret when completing a command on either chat surface.
+TextEditingValue slashCompletionValue(
+  String draft,
+  SlashCommand command, {
+  required int leading,
+  required String suffix,
+}) {
+  final prefix = '${draft.substring(0, leading)}/${command.name}';
+  final separator = suffix.isEmpty || !RegExp(r'^\s').hasMatch(suffix) ? ' ' : '';
+  final text = '$prefix$separator$suffix';
+  return TextEditingValue(
+    text: text,
+    selection: TextSelection.collapsed(offset: (prefix.length + 1).clamp(0, text.length)),
+  );
 }
 
 /// The row's click hint and ChatScreen use the same decision.
@@ -85,6 +103,26 @@ final class PaletteHint extends PaletteContent {
   final SlashCommand command;
 }
 
+String _description(L10n l10n, SlashCommand command, {required bool showHintOnly, required bool hasSuffix}) {
+  final intent = command.kind == SlashCommandKind.skill
+      ? l10n.activitySlashSkillIntent
+      : slashPickInsertsText(command, hasSuffix: hasSuffix)
+      ? l10n.activitySlashInsertIntent
+      : l10n.activitySlashRunIntent;
+  return showHintOnly
+      ? (command.description.isEmpty
+            ? l10n.activitySlashEnterArgs
+            : l10n.activitySlashDescriptionArgs(command.description))
+      : [intent, if (command.description.isNotEmpty) command.description].join(' · ');
+}
+
+List<Object> _grouped(List<SlashCommand> commands, bool typed) => [
+  for (final (i, command) in commands.indexed) ...[
+    if (!typed && command.group != null && (i == 0 || commands[i - 1].group != command.group)) command.group!,
+    command,
+  ],
+];
+
 /// 输入框上方的玻璃指令面板:和输入条同宽、同样 28 的圆角,浮在它上方 6。
 ///
 /// ```
@@ -101,9 +139,18 @@ final class PaletteHint extends PaletteContent {
 ///
 /// Commands with a [SlashCommand.group] are listed under their headings while
 /// nothing is typed; a filtered list is one ranked list.
-class SlashPalette extends StatelessWidget {
-  const SlashPalette({super.key, required this.content, required this.onPick, this.iconOf = slashIcon});
+class SlashPalette extends ConsumerWidget {
+  const SlashPalette({
+    super.key,
+    required this.content,
+    required this.onPick,
+    required this.scope,
+    required this.isCurrent,
+    this.iconOf = slashIcon,
+  });
 
+  final Object scope;
+  final bool Function() isCurrent;
   final PaletteContent content;
   final ValueChanged<SlashCommand> onPick;
 
@@ -118,63 +165,90 @@ class SlashPalette extends StatelessWidget {
   static const radius = AppShape.xl;
   static const rowInset = 6.0;
 
+  List<ComposerPaletteRow> _nativeRows(L10n l10n) {
+    ComposerPaletteRow row(SlashCommand command, {bool hint = false, bool selected = false, bool suffix = false}) {
+      final name = command.name;
+      return ComposerPaletteRow({
+        'kind': hint ? 'hint' : 'item',
+        'title': [
+          if (command.label != name) command.label,
+          '/$name',
+          if (command.hint case final arg? when arg.isNotEmpty) arg,
+        ].join(' '),
+        'detail': _description(l10n, command, showHintOnly: hint, hasSuffix: suffix),
+        'semantics': l10n.activitySlashCommandSemantics(command.label, name),
+        'icon': iconOf(command).codePoint,
+        'selected': selected,
+      }, pick: hint ? null : () => onPick(command));
+    }
+
+    return switch (content) {
+      PaletteHint(:final command) => [row(command, hint: true)],
+      PaletteMatches(:final commands) when commands.isEmpty => [
+        ComposerPaletteRow({'kind': 'empty', 'title': l10n.activitySlashNoMatch, 'icon': AppIcons.noResults.codePoint}),
+      ],
+      PaletteMatches(:final commands, :final typed, :final hasSuffix) => [
+        for (final (index, entry) in _grouped(commands, typed).indexed)
+          if (entry is String)
+            ComposerPaletteRow({'kind': 'heading', 'title': entry})
+          else
+            row(entry as SlashCommand, selected: typed && index == 0, suffix: hasSuffix),
+      ],
+    };
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
 
-    final Widget body = switch (content) {
-      PaletteMatches(:final commands) when commands.isEmpty => Padding(
-        padding: const EdgeInsets.fromLTRB(14, 14, 18, 14),
-        child: Row(
-          children: [
-            SizedBox(width: 32, child: Icon(AppIcons.noResults, size: 20, color: dsh.textTertiary)),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                l10n.activitySlashNoMatch,
-                style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),
+    final Widget body = usesAndroidPalette(ref)
+        ? NativeComposerPalette(scope: scope, isCurrent: isCurrent, rows: _nativeRows(l10n))
+        : switch (content) {
+            PaletteMatches(:final commands) when commands.isEmpty => Padding(
+              padding: const EdgeInsets.fromLTRB(14, 14, 18, 14),
+              child: Row(
+                children: [
+                  SizedBox(width: 32, child: Icon(AppIcons.noResults, size: 20, color: dsh.textTertiary)),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      l10n.activitySlashNoMatch,
+                      style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),
+                    ),
+                  ),
+                ],
               ),
             ),
-          ],
-        ),
-      ),
-      PaletteMatches(:final commands, :final typed, :final hasSuffix) => ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: _rowHeight * _maxRows),
-        child: Builder(
-          builder: (context) {
-            // A heading before each group's first row (String), then the rows.
-            final rows = <Object>[
-              for (final (i, command) in commands.indexed) ...[
-                if (!typed && command.group != null && (i == 0 || commands[i - 1].group != command.group))
-                  command.group!,
-                command,
-              ],
-            ];
-            return ListView.builder(
-              shrinkWrap: true,
+            PaletteMatches(:final commands, :final typed, :final hasSuffix) => ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: _rowHeight * _maxRows),
+              child: Builder(
+                builder: (context) {
+                  final rows = _grouped(commands, typed);
+                  return ListView.builder(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.symmetric(vertical: rowInset),
+                    itemCount: rows.length,
+                    itemBuilder: (context, i) => switch (rows[i]) {
+                      final String heading => _GroupHeading(heading),
+                      final command as SlashCommand => _CommandTile(
+                        command: command,
+                        icon: iconOf(command),
+                        highlighted: typed && identical(command, commands.first),
+                        hasSuffix: hasSuffix,
+                        onTap: () => onPick(command),
+                      ),
+                    },
+                  );
+                },
+              ),
+            ),
+            PaletteHint(:final command) => Padding(
               padding: const EdgeInsets.symmetric(vertical: rowInset),
-              itemCount: rows.length,
-              itemBuilder: (context, i) => switch (rows[i]) {
-                final String heading => _GroupHeading(heading),
-                final command as SlashCommand => _CommandTile(
-                  command: command,
-                  icon: iconOf(command),
-                  highlighted: typed && identical(command, commands.first),
-                  hasSuffix: hasSuffix,
-                  onTap: () => onPick(command),
-                ),
-              },
-            );
-          },
-        ),
-      ),
-      PaletteHint(:final command) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: rowInset),
-        child: _CommandTile(command: command, icon: iconOf(command), showHintOnly: true),
-      ),
-    };
+              child: _CommandTile(command: command, icon: iconOf(command), showHintOnly: true),
+            ),
+          };
 
     const shape = RoundedSuperellipseBorder(borderRadius: BorderRadius.all(Radius.circular(radius)));
     return Semantics(
@@ -248,16 +322,7 @@ class _CommandTile extends StatelessWidget {
     final colors = theme.colorScheme;
     final dsh = DshColors.of(context);
     final hint = command.hint;
-    final intent = command.kind == SlashCommandKind.skill
-        ? l10n.activitySlashSkillIntent
-        : slashPickInsertsText(command, hasSuffix: hasSuffix)
-        ? l10n.activitySlashInsertIntent
-        : l10n.activitySlashRunIntent;
-    final description = showHintOnly
-        ? (command.description.isEmpty
-              ? l10n.activitySlashEnterArgs
-              : l10n.activitySlashDescriptionArgs(command.description))
-        : [intent, if (command.description.isNotEmpty) command.description].join(' · ');
+    final description = _description(l10n, command, showHintOnly: showHintOnly, hasSuffix: hasSuffix);
     final named = command.label != command.name;
 
     return Semantics(
