@@ -38,6 +38,7 @@ class _ReplyPrefsPageState extends ConsumerState<ReplyPrefsPage> {
   String _draft = '';
   bool _hasLocalDraft = false;
   String? _error;
+  bool _loadFailed = false;
   bool _loading = false;
   bool _saving = false;
   int _loadGeneration = 0;
@@ -54,17 +55,37 @@ class _ReplyPrefsPageState extends ConsumerState<ReplyPrefsPage> {
     unawaited(_load());
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool retry = false}) async {
     final generation = ++_loadGeneration;
     _loading = true;
+    final android = ref.read(operatingSystemProvider) == 'android';
+    if (retry && mounted) {
+      ref.invalidate(guestFsProvider);
+      setState(() {
+        _loadFailed = false;
+        if (!_saving) _error = null;
+      });
+    }
     try {
       final fs = await ref.read(guestFsProvider.future);
-      if (fs == null || !mounted || generation != _loadGeneration) return;
-      final text = await fs.readImportedAgentsMd() ?? '';
+      if (!mounted || generation != _loadGeneration) return;
+      if (fs == null) {
+        if (android) {
+          setState(() {
+            _loadFailed = true;
+            _error = appL10n.commonFailedTryAgain;
+          });
+        }
+        return;
+      }
+      final text = android
+          ? (await fs.readImportedAgentsMdOrThrow() ?? '')
+          : (await fs.readImportedAgentsMd() ?? '');
       if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _fs = fs;
         _saved = text;
+        _loadFailed = false;
         if (!_saving && _error == appL10n.commonFailedTryAgain) {
           _error = null;
         }
@@ -75,7 +96,10 @@ class _ReplyPrefsPageState extends ConsumerState<ReplyPrefsPage> {
       });
     } catch (_) {
       if (!mounted || generation != _loadGeneration) return;
-      setState(() => _error = appL10n.commonFailedTryAgain);
+      setState(() {
+        _loadFailed = true;
+        _error = appL10n.commonFailedTryAgain;
+      });
     } finally {
       if (generation == _loadGeneration) _loading = false;
     }
@@ -90,8 +114,8 @@ class _ReplyPrefsPageState extends ConsumerState<ReplyPrefsPage> {
       _lastSaveSeq = 0;
       _ackSaveSeq = 0;
     });
-    if (_fs == null && !_loading) {
-      unawaited(_load());
+    if ((_fs == null || _loadFailed) && !_loading) {
+      unawaited(_load(retry: _loadFailed));
     }
   }
 
@@ -110,6 +134,13 @@ class _ReplyPrefsPageState extends ConsumerState<ReplyPrefsPage> {
           _draft = draft.text;
           _hasLocalDraft = true;
         });
+      case 'retryLoad':
+        final epoch = parseNativeReplyPrefsRetryLoad(call);
+        if (epoch == null) {
+          throw ArgumentError('Unexpected reply prefs command ${call.method}: ${call.arguments}');
+        }
+        if (epoch != _viewEpoch || _loading) return;
+        unawaited(_load(retry: true));
       case 'save':
         final req = parseNativeReplyPrefsSave(call);
         if (req == null) {
@@ -118,13 +149,18 @@ class _ReplyPrefsPageState extends ConsumerState<ReplyPrefsPage> {
         if (req.viewEpoch != _viewEpoch || req.saveSeq <= _lastSaveSeq) return;
         _lastSaveSeq = req.saveSeq;
         if (_saving) return;
-        if (_fs == null || req.text.length > ProfileShare.maxAgentsMdChars || req.text == _saved) {
+        if (req.editSeq < _lastEditSeq) {
+          // Stale save predating a newer draft: acknowledge to unlock native
+          // without overwriting the newer draft or persisting stale content.
+          if (mounted) setState(() => _ackSaveSeq = req.saveSeq);
+          return;
+        }
+        final tooLong = req.text.characters.length > ProfileShare.maxAgentsMdChars;
+        if (_fs == null || tooLong || req.text == _saved) {
           if (mounted) {
             setState(() {
               _ackSaveSeq = req.saveSeq;
-              if (req.text.length > ProfileShare.maxAgentsMdChars) {
-                _error = appL10n.commonSaveFailed;
-              }
+              if (tooLong) _error = appL10n.commonSaveFailed;
             });
           }
           return;
@@ -144,6 +180,7 @@ class _ReplyPrefsPageState extends ConsumerState<ReplyPrefsPage> {
     if (fs == null || _saving) return;
     final saveGeneration = ++_saveGeneration;
     final epoch = _viewEpoch;
+    final originRoute = ModalRoute.of(context);
     setState(() {
       _saving = true;
       _error = null;
@@ -163,8 +200,12 @@ class _ReplyPrefsPageState extends ConsumerState<ReplyPrefsPage> {
         _ackSaveSeq = saveSeq;
       }
       ref.invalidate(replyPrefsProvider);
-      showBriefNotice(context, appL10n.commonSaved);
-      Navigator.of(context).pop();
+      if (originRoute != null && originRoute.isCurrent && originRoute.isActive) {
+        showBriefNotice(context, appL10n.commonSaved);
+        Navigator.of(context).pop();
+      } else if (originRoute != null && originRoute.isActive) {
+        setState(() {});
+      }
     } catch (_) {
       if (!mounted || saveGeneration != _saveGeneration) return;
       setState(() {
@@ -216,6 +257,7 @@ class _ReplyPrefsPageState extends ConsumerState<ReplyPrefsPage> {
                   text: _hasLocalDraft ? _draft : _saved,
                   savedText: _saved,
                   error: _error,
+                  retryLabel: _loadFailed ? l10n.commonRetry : null,
                 ),
                 onAction: _handleNativeAction,
               ),

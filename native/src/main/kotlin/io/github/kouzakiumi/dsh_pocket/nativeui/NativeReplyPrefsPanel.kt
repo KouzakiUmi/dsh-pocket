@@ -4,9 +4,11 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.icu.text.BreakIterator
 import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
+import android.text.Spanned
 import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
@@ -20,22 +22,108 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+/**
+ * Counts Unicode extended grapheme clusters using Android ICU (`minSdk >= 24`),
+ * matching Flutter's `characters.length` behavior for emoji, ZWJ sequences and
+ * combining marks.
+ */
+internal fun countAndroidGraphemes(text: CharSequence): Int {
+    if (text.isEmpty()) return 0
+    val it = BreakIterator.getCharacterInstance(Locale.ROOT)
+    it.setText(text.toString())
+    var count = 0
+    var pos = it.first()
+    while (pos != BreakIterator.DONE) {
+        val next = it.next()
+        if (next != BreakIterator.DONE) count++
+        pos = next
+    }
+    return count
+}
+
+/**
+ * Enforces [maxGraphemes] extended grapheme clusters for user input while:
+ * - bypassing programmatic loads so pre-existing long files are never truncated,
+ * - always allowing deletions and combining marks that merge into an existing cluster,
+ * - cutting additions only on grapheme boundaries so surrogate pairs and ZWJ
+ *   sequences are never split.
+ */
+internal class GraphemeLengthFilter(
+    private val maxGraphemes: Int,
+    private val isBypassed: () -> Boolean,
+    private val countGraphemes: (CharSequence) -> Int = ::countAndroidGraphemes,
+) : InputFilter {
+    override fun filter(
+        source: CharSequence,
+        start: Int,
+        end: Int,
+        dest: Spanned,
+        dstart: Int,
+        dend: Int,
+    ): CharSequence? {
+        if (isBypassed() || start >= end) return null
+        val added = source.subSequence(start, end)
+        val prefix = dest.subSequence(0, dstart)
+        val suffix = dest.subSequence(dend, dest.length)
+        if (prefix.length + added.length + suffix.length <= maxGraphemes) return null
+        val candidate = StringBuilder(prefix.length + added.length + suffix.length)
+            .append(prefix).append(added).append(suffix)
+        if (countGraphemes(candidate) <= maxGraphemes) return null
+
+        val base = StringBuilder(prefix.length + suffix.length).append(prefix).append(suffix)
+        if (countGraphemes(base) >= maxGraphemes) return ""
+
+        // Keep the longest grapheme-aligned prefix of [added] that fits.
+        val boundaries = graphemeEndBoundaries(added)
+        var lo = 0
+        var hi = boundaries.size - 1
+        var best = 0
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val endIdx = boundaries[mid]
+            val trial = StringBuilder(prefix.length + endIdx + suffix.length)
+                .append(prefix).append(added, 0, endIdx).append(suffix)
+            if (countGraphemes(trial) <= maxGraphemes) {
+                best = endIdx
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+        }
+        return added.subSequence(0, best)
+    }
+
+    private fun graphemeEndBoundaries(text: CharSequence): IntArray {
+        val it = BreakIterator.getCharacterInstance(Locale.ROOT)
+        it.setText(text.toString())
+        val ends = ArrayList<Int>()
+        it.first()
+        while (true) {
+            val next = it.next()
+            if (next == BreakIterator.DONE) break
+            ends.add(next)
+        }
+        return ends.toIntArray()
+    }
+}
 
 /**
  * Android-native personal preferences editor (`dsh/native/reply_prefs`).
  *
  * File reading/writing remains owned by Dart's `GuestFs`; this view handles
  * native multiline editing, keyboard scrolling, dynamic font scaling, RTL,
- * TalkBack labeling, and single-flight save submission.
+ * TalkBack labeling, load-failure retry, and single-flight save submission.
  */
 class NativeReplyPrefsPanel(
     context: Context,
     private val action: (String, Any?) -> Unit,
 ) : LinearLayout(context) {
 
-    private val sync = NativeReplyPrefsSyncState()
+    private val sync = NativeReplyPrefsSyncState(::countAndroidGraphemes)
     private var model: NativeReplyPrefsModel? = null
     private var applyingText = false
     private var appliedMaxChars = -1
@@ -46,6 +134,7 @@ class NativeReplyPrefsPanel(
     private val cardView: LinearLayout
     internal val editText: EditText
     private val errorView: TextView
+    internal val retryButton: TextView
     private val bottomBar: LinearLayout
     internal val saveButton: TextView
 
@@ -121,6 +210,35 @@ class NativeReplyPrefsPanel(
         }
         content.addView(errorView, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
+        retryButton = TextView(context).apply {
+            textSize = 14f
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            minimumHeight = dp(48)
+            setPaddingRelative(dp(20), dp(10), dp(20), dp(10))
+            isFocusable = true
+            isClickable = true
+            visibility = View.GONE
+            accessibilityDelegate = object : AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.className = Button::class.java.name
+                }
+            }
+            setOnClickListener {
+                if (disposed) return@setOnClickListener
+                val current = model ?: return@setOnClickListener
+                action("retryLoad", mapOf("viewEpoch" to current.viewEpoch))
+            }
+        }
+        content.addView(
+            retryButton,
+            LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+                topMargin = dp(8)
+                marginStart = dp(4)
+            },
+        )
+
         scrollView.addView(content, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         addView(scrollView, LayoutParams(MATCH_PARENT, 0, 1f))
 
@@ -176,7 +294,9 @@ class NativeReplyPrefsPanel(
 
         if (appliedMaxChars != next.maxChars) {
             appliedMaxChars = next.maxChars
-            editText.filters = arrayOf(InputFilter.LengthFilter(next.maxChars))
+            editText.filters = arrayOf(
+                GraphemeLengthFilter(next.maxChars, isBypassed = { applyingText }),
+            )
         }
         editText.hint = next.hint
         editText.setHintTextColor(next.muted)
@@ -190,7 +310,8 @@ class NativeReplyPrefsPanel(
 
         val targetText = sync.displayedText
         // Skip setText when text already matches so active CJK/IME composition
-        // and cursor position are never disturbed.
+        // and cursor position are never disturbed. Bypass the grapheme filter
+        // during programmatic loads so pre-existing long files stay intact.
         if (editText.text?.toString() != targetText) {
             applyingText = true
             try {
@@ -208,6 +329,16 @@ class NativeReplyPrefsPanel(
         } else {
             errorView.text = ""
             errorView.visibility = View.GONE
+        }
+
+        if (next.retryLabel.isNotEmpty()) {
+            retryButton.text = next.retryLabel
+            retryButton.setTextColor(next.accent)
+            retryButton.background = buttonDrawable(next.disabledBg)
+            retryButton.visibility = View.VISIBLE
+        } else {
+            retryButton.text = ""
+            retryButton.visibility = View.GONE
         }
 
         updateSaveButton(next)
@@ -241,6 +372,7 @@ class NativeReplyPrefsPanel(
         descriptionView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         editText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
         errorView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        retryButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         saveButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
         requestLayout()
     }
@@ -248,6 +380,7 @@ class NativeReplyPrefsPanel(
     fun dispose() {
         disposed = true
         editText.removeTextChangedListener(textWatcher)
+        retryButton.setOnClickListener(null)
         saveButton.setOnClickListener(null)
     }
 }

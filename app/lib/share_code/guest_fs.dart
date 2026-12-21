@@ -87,6 +87,14 @@ class GuestFs {
     }
   }
 
+  /// Strict read for the preferences editor: returns null only when the file
+  /// does not exist, and rethrows I/O or decode failures so the UI can retry.
+  Future<String?> readImportedAgentsMdOrThrow() async {
+    final f = file(importedAgentsMd);
+    if (!f.existsSync()) return null;
+    return f.readAsStringSync();
+  }
+
   /// User skills from DSH home and the shared agents root (`<name>/SKILL.md`
   /// folders with their small text files, or flat `<name>.md`). The first
   /// root wins a name, as in DSH's own rank order.

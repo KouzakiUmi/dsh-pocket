@@ -24,6 +24,7 @@ class NativeReplyPrefsPanelTest : InstrumentationTestCase() {
         text: String = "用中文回答。",
         savedText: String = "用中文回答。",
         error: String = "",
+        retryLabel: String = "",
     ): Map<String, Any?> = mapOf(
         "viewEpoch" to viewEpoch,
         "ackEditSeq" to ackEditSeq,
@@ -38,6 +39,7 @@ class NativeReplyPrefsPanelTest : InstrumentationTestCase() {
         "saveLabel" to "保存",
         "savingLabel" to "正在保存",
         "error" to error,
+        "retryLabel" to retryLabel,
         "fg" to Color.BLACK,
         "muted" to Color.DKGRAY,
         "card" to Color.WHITE,
@@ -58,11 +60,11 @@ class NativeReplyPrefsPanelTest : InstrumentationTestCase() {
         layout(0, 0, measuredWidth, measuredHeight)
     }
 
-    fun testTalkBackSemanticsSingleFlightSaveAndStaleRenderProtection() = runTestOnUiThread {
+    fun testTalkBackSemanticsSingleFlightSaveAndRetryButton() = runTestOnUiThread {
         val actions = mutableListOf<Pair<String, Any?>>()
         val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
         val panel = NativeReplyPrefsPanel(context) { method, value -> actions.add(method to value) }
-        panel.render(model(maxChars = 20))
+        panel.render(model(maxChars = 20, loaded = false, error = "加载失败", retryLabel = "重试"))
         panel.layoutAt(320, 640)
 
         val scroll = panel.getChildAt(0) as ScrollView
@@ -71,7 +73,16 @@ class NativeReplyPrefsPanelTest : InstrumentationTestCase() {
         val errorView = content.getChildAt(2) as TextView
         assertEquals(panel.editText.id, description.labelFor)
         assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, errorView.accessibilityLiveRegion)
+        assertEquals(Button::class.java.name, panel.retryButton.createAccessibilityNodeInfo().className)
         assertEquals(Button::class.java.name, panel.saveButton.createAccessibilityNodeInfo().className)
+        assertEquals(View.VISIBLE, panel.retryButton.visibility)
+        assertFalse(panel.editText.isEnabled)
+        panel.retryButton.performClick()
+        assertEquals(listOf("retryLoad" to mapOf("viewEpoch" to 1)), actions)
+        actions.clear()
+
+        panel.render(model(maxChars = 20, loaded = true, error = "", retryLabel = ""))
+        assertEquals(View.GONE, panel.retryButton.visibility)
         assertFalse(panel.saveButton.isEnabled)
 
         val input: EditText = panel.editText
@@ -104,7 +115,7 @@ class NativeReplyPrefsPanelTest : InstrumentationTestCase() {
         panel.dispose()
     }
 
-    fun testMaxCharsFilterDynamicFontScaleAndRtlAt320dp() = runTestOnUiThread {
+    fun testGraphemeFilterAllowsEmojiAndCombiningAndDoesNotTruncatePreexistingLongFile() = runTestOnUiThread {
         val base = instrumentation.targetContext
         val scaledConfig = Configuration(base.resources.configuration).apply { fontScale = 2.0f }
         val scaledContext = object : ContextThemeWrapper(base.createConfigurationContext(scaledConfig), android.R.style.Theme_Light_NoTitleBar) {
@@ -114,12 +125,28 @@ class NativeReplyPrefsPanelTest : InstrumentationTestCase() {
         }
         val panel = NativeReplyPrefsPanel(scaledContext) { _, _ -> }
         panel.layoutDirection = View.LAYOUT_DIRECTION_RTL
-        panel.render(model(maxChars = 8, text = "", savedText = ""))
-        panel.layoutAt(320, 640)
 
-        panel.editText.setText("1234567890")
-        assertEquals("12345678", panel.editText.text.toString())
+        // Programmatic load of an existing file longer than maxChars must NOT be truncated.
+        val preexisting = "1234567890"
+        panel.render(model(maxChars = 3, text = preexisting, savedText = preexisting))
+        panel.layoutAt(320, 640)
+        assertEquals(preexisting, panel.editText.text.toString())
         assertTrue(panel.saveButton.measuredHeight >= (48 * scaledContext.resources.displayMetrics.density).toInt())
+
+        // User input allows complex graphemes (3 clusters = 15 UTF-16 units) and blocks a 4th cluster.
+        panel.render(model(maxChars = 3, text = "", savedText = ""))
+        panel.editText.text.replace(0, 0, "aa🌙")
+        assertEquals("aa🌙", panel.editText.text.toString())
+        assertTrue(panel.saveButton.isEnabled)
+
+        panel.editText.text.replace(0, panel.editText.text.length, "e\u0301👨‍👩‍👧‍👦🇨🇳x")
+        assertEquals("e\u0301👨‍👩‍👧‍👦🇨🇳", panel.editText.text.toString())
+        assertTrue(panel.saveButton.isEnabled)
+
+        // Combining mark merging into the final cluster keeps grapheme count at 3.
+        panel.editText.text.replace(0, panel.editText.text.length, "aae")
+        panel.editText.text.insert(3, "\u0301")
+        assertEquals("aae\u0301", panel.editText.text.toString())
         panel.dispose()
     }
 

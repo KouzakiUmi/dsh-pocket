@@ -23,6 +23,7 @@ class NativeReplyPrefsModelTest {
             "saveLabel" to "Save",
             "savingLabel" to "Saving",
             "error" to "",
+            "retryLabel" to "",
             "fg" to 0xff111111L,
             "muted" to 0xff666666L,
             "card" to 0xffffffffL,
@@ -37,13 +38,43 @@ class NativeReplyPrefsModelTest {
         return base
     }
 
-    @Test fun parsesValidModelIncludingEmptyTextAndUnsignedLongColors() {
-        val model = checkNotNull(NativeReplyPrefsModel.parse(validMap("text" to "", "savedText" to "", "error" to "")))
+    @Test fun parsesValidModelIncludingRetryLabelAndLongComplexGraphemes() {
+        val zwj = "👨‍👩‍👧‍👦".repeat(100)
+        val emojiLimit = "a".repeat(65535) + "🌙"
+        val longPreexisting = "👨‍👩‍👧‍👦".repeat(30_000) // > 65536 * 4 UTF-16 code units!
+        val model = checkNotNull(
+            NativeReplyPrefsModel.parse(
+                validMap(
+                    "text" to longPreexisting,
+                    "savedText" to emojiLimit,
+                    "error" to "Load failed",
+                    "retryLabel" to "Retry",
+                ),
+            ),
+        )
         assertEquals(1, model.viewEpoch)
         assertEquals(65536, model.maxChars)
-        assertEquals("", model.text)
+        assertEquals(longPreexisting, model.text)
+        assertEquals("Retry", model.retryLabel)
         assertEquals(0xff111111L.toInt(), model.fg)
         assertEquals(0x004455ff, model.accent)
+        assertEquals(100, countExtendedGraphemes(zwj))
+        assertEquals(65536, countExtendedGraphemes(emojiLimit))
+    }
+
+    @Test fun countsExtendedGraphemesAccurately() {
+        assertEquals(0, countExtendedGraphemes(""))
+        assertEquals(1, countExtendedGraphemes("🌙"))
+        assertEquals(1, countExtendedGraphemes("e\u0301"))
+        assertEquals(1, countExtendedGraphemes("👨‍👩‍👧‍👦"))
+        assertEquals(1, countExtendedGraphemes("👍🏽"))
+        assertEquals(1, countExtendedGraphemes("🇨🇳"))
+        assertEquals(2, countExtendedGraphemes("🇨🇳🇺🇸"))
+        assertEquals(1, countExtendedGraphemes("\r\n"))
+        assertEquals(2, countExtendedGraphemes("a\r\nb".replace("b", "")))
+        assertEquals(65536, countExtendedGraphemes("a".repeat(65535) + "🌙"))
+        assertEquals(65536, countExtendedGraphemes("a".repeat(65535) + "e\u0301"))
+        assertEquals(65537, countExtendedGraphemes("a".repeat(65536) + "🌙"))
     }
 
     @Test fun rejectsMalformedPayloads() {
@@ -62,7 +93,7 @@ class NativeReplyPrefsModelTest {
             validMap("hint" to "   "),
             validMap("saveLabel" to ""),
             validMap("savingLabel" to ""),
-            validMap("text" to "a".repeat(65536 * 4 + 1)),
+            validMap("retryLabel" to 123),
             validMap("fg" to "bad"),
             validMap("card" to 0x1_0000_0000L),
             validMap("border" to -1L),
@@ -100,43 +131,51 @@ class NativeReplyPrefsModelTest {
         assertEquals("ABC", sync.displayedText)
     }
 
-    @Test fun saveIsSingleFlightAndRespectsLimitsAndTrimDelete() {
+    @Test fun saveUsesGraphemeClustersIsSingleFlightAndRespectsTrimDelete() {
         val sync = NativeReplyPrefsSyncState()
-        val model = checkNotNull(NativeReplyPrefsModel.parse(validMap("maxChars" to 10, "text" to "hello", "savedText" to "hello")))
+        val model = checkNotNull(NativeReplyPrefsModel.parse(validMap("maxChars" to 3, "text" to "", "savedText" to "")))
         sync.onRender(model)
+        assertFalse(sync.canSave(model))
+
+        // 2 ASCII + 1 astral emoji = 3 graphemes (4 UTF-16 units) -> allowed!
+        assertEquals(1, sync.onTextChanged("aa🌙", loaded = true, saving = false))
+        assertTrue(sync.canSave(model))
+
+        // Combining mark + ZWJ family + flag = 3 graphemes (17 UTF-16 units) -> allowed!
+        assertEquals(2, sync.onTextChanged("e\u0301👨‍👩‍👧‍👦🇨🇳", loaded = true, saving = false))
+        assertTrue(sync.canSave(model))
+
+        // 4 graphemes -> blocked!
+        assertEquals(3, sync.onTextChanged("e\u0301👨‍👩‍👧‍👦🇨🇳x", loaded = true, saving = false))
         assertFalse(sync.canSave(model))
         assertNull(sync.onSaveTap(model))
 
-        // Clearing saved text to whitespace enables saving (delete on Dart side).
-        assertEquals(1, sync.onTextChanged("   ", loaded = true, saving = false))
-        assertTrue(sync.canSave(model))
-        val firstSave = checkNotNull(sync.onSaveTap(model))
+        // Clearing to whitespace enables saving (delete on Dart side).
+        assertEquals(4, sync.onTextChanged("   ", loaded = true, saving = false))
+        val nonEmptySaved = model.copy(savedText = "hello")
+        assertTrue(sync.canSave(nonEmptySaved))
+        val firstSave = checkNotNull(sync.onSaveTap(nonEmptySaved))
         assertEquals(1, firstSave["viewEpoch"])
         assertEquals("   ", firstSave["text"])
-        assertEquals(1, firstSave["editSeq"])
+        assertEquals(4, firstSave["editSeq"])
         assertEquals(1, firstSave["saveSeq"])
 
         // Duplicate tap while submitting is rejected.
         assertTrue(sync.submitting)
-        assertFalse(sync.canSave(model))
-        assertNull(sync.onSaveTap(model))
+        assertFalse(sync.canSave(nonEmptySaved))
+        assertNull(sync.onSaveTap(nonEmptySaved))
         assertNull(sync.onTextChanged("x", loaded = true, saving = false))
 
         // Stale ackSaveSeq keeps submitting locked.
-        val stillBusy = checkNotNull(NativeReplyPrefsModel.parse(validMap("maxChars" to 10, "ackSaveSeq" to 0, "saving" to false, "text" to "   ", "savedText" to "hello")))
+        val stillBusy = nonEmptySaved.copy(ackSaveSeq = 0, saving = false, text = "   ")
         sync.onRender(stillBusy)
         assertTrue(sync.submitting)
 
         // Matching ackSaveSeq with saving=false unlocks after failure.
-        val failed = checkNotNull(NativeReplyPrefsModel.parse(validMap("maxChars" to 10, "ackSaveSeq" to 1, "saving" to false, "text" to "   ", "savedText" to "hello", "error" to "Couldn't save")))
+        val failed = nonEmptySaved.copy(ackSaveSeq = 1, saving = false, text = "   ", error = "Couldn't save")
         sync.onRender(failed)
         assertFalse(sync.submitting)
         assertTrue(sync.canSave(failed))
-
-        // Text exceeding maxChars cannot be saved.
-        assertEquals(2, sync.onTextChanged("12345678901", loaded = true, saving = false))
-        assertFalse(sync.canSave(failed))
-        assertNull(sync.onSaveTap(failed))
         assertNotNull(failed)
     }
 }

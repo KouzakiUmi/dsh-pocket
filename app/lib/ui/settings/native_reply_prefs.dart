@@ -25,6 +25,7 @@ Map<String, Object> nativeReplyPrefsModel(
   required String text,
   required String savedText,
   required String? error,
+  String? retryLabel,
 }) {
   final l10n = context.l10n;
   final colors = Theme.of(context).colorScheme;
@@ -43,6 +44,7 @@ Map<String, Object> nativeReplyPrefsModel(
     'saveLabel': l10n.commonSave,
     'savingLabel': l10n.pluginsSaving,
     'error': error ?? '',
+    'retryLabel': retryLabel ?? '',
     'fg': colors.onSurface.toARGB32(),
     'muted': colors.onSurfaceVariant.toARGB32(),
     'card': colors.surfaceContainerLowest.toARGB32(),
@@ -83,4 +85,14 @@ Map<String, Object> nativeReplyPrefsModel(
   if (editSeq is! int || editSeq < 0) return null;
   if (saveSeq is! int || saveSeq < 1) return null;
   return (viewEpoch: viewEpoch, text: text, editSeq: editSeq, saveSeq: saveSeq);
+}
+
+/// Parses a `retryLoad` action emitted by `NativeReplyPrefsPanel`.
+int? parseNativeReplyPrefsRetryLoad(MethodCall call) {
+  if (call.method != 'retryLoad') return null;
+  final args = call.arguments;
+  if (args is! Map) return null;
+  final viewEpoch = args['viewEpoch'];
+  if (viewEpoch is! int || viewEpoch < 1) return null;
+  return viewEpoch;
 }

@@ -224,18 +224,31 @@ void main() {
 
       await openPage(tester, loadFs: () async => fs);
 
-      // Oversize text is rejected without writing or popping.
+      // 65535 * 'a' + '🌙' is 65536 grapheme clusters (65537 UTF-16 units): MUST succeed!
+      final atGraphemeLimit = '${'a' * 65535}🌙';
       await emit(
         tester,
         channels.single,
+        MethodCall('save', {'viewEpoch': 1, 'text': atGraphemeLimit, 'editSeq': 1, 'saveSeq': 1}),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(ReplyPrefsPage), findsNothing);
+      expect(await fs.readImportedAgentsMd(), atGraphemeLimit);
+
+      // Re-open and test oversize grapheme count (65537 grapheme clusters): MUST fail!
+      await tester.tap(find.text('打开偏好'));
+      await tester.pumpAndSettle();
+      await emit(
+        tester,
+        channels.last,
         MethodCall('save', {
           'viewEpoch': 1,
-          'text': 'x' * (ProfileShare.maxAgentsMdChars + 1),
+          'text': '${'a' * 65536}🌙',
           'editSeq': 1,
           'saveSeq': 1,
         }),
       );
-      expect(fs.writeCalls, 0);
+      expect(fs.writeCalls, 1);
       expect(find.byType(ReplyPrefsPage), findsOneWidget);
       expect(renders.last['error'], appL10n.commonSaveFailed);
       expect(renders.last['ackSaveSeq'], 1);
@@ -244,15 +257,15 @@ void main() {
       fs.nextWrite = Completer<void>();
       await emit(
         tester,
-        channels.single,
+        channels.last,
         const MethodCall('save', {'viewEpoch': 1, 'text': '第一次保存', 'editSeq': 2, 'saveSeq': 2}),
       );
       await emit(
         tester,
-        channels.single,
+        channels.last,
         const MethodCall('save', {'viewEpoch': 1, 'text': '重复提交', 'editSeq': 3, 'saveSeq': 3}),
       );
-      expect(fs.writeCalls, 1);
+      expect(fs.writeCalls, 2);
       expect(renders.last['saving'], isTrue);
       expect(find.byType(ReplyPrefsPage), findsOneWidget);
 
@@ -268,13 +281,186 @@ void main() {
       fs.nextWrite = null;
       await emit(
         tester,
-        channels.single,
+        channels.last,
         const MethodCall('save', {'viewEpoch': 1, 'text': '最终文本', 'editSeq': 4, 'saveSeq': 4}),
       );
       await tester.pumpAndSettle();
-      expect(fs.writeCalls, 2);
+      expect(fs.writeCalls, 3);
       expect(find.byType(ReplyPrefsPage), findsNothing);
       expect(await fs.readImportedAgentsMd(), '最终文本');
+    });
+
+    testWidgets('stale editSeq save does not overwrite newer draft and unlocks native', (tester) async {
+      final fs = _ControlledGuestFs(tempGuest().root);
+      addTearDown(() => fs.root.parent.deleteSync(recursive: true));
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final channels = <MethodChannel>[];
+      final renders = <Map<Object?, Object?>>[];
+      messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+        if (call.method == 'resize') return call.arguments;
+        if (call.method != 'create') return null;
+        final channel = MethodChannel('$nativeReplyPrefsViewType/${call.arguments['id']}');
+        channels.add(channel);
+        messenger.setMockMethodCallHandler(channel, (request) async {
+          if (request.method == 'render') {
+            renders.add((request.arguments as Map).cast<Object?, Object?>());
+          }
+          return null;
+        });
+        return 215;
+      });
+      addTearDown(() {
+        for (final channel in [SystemChannels.platform_views, ...channels]) {
+          messenger.setMockMethodCallHandler(channel, null);
+        }
+      });
+
+      await openPage(tester, loadFs: () async => fs);
+      await emit(
+        tester,
+        channels.single,
+        const MethodCall('draftChanged', {'viewEpoch': 1, 'text': '新草稿', 'editSeq': 2}),
+      );
+      // Delayed save with editSeq=1 must NOT overwrite '新草稿' or write to disk.
+      await emit(
+        tester,
+        channels.single,
+        const MethodCall('save', {'viewEpoch': 1, 'text': '旧草稿', 'editSeq': 1, 'saveSeq': 1}),
+      );
+      expect(fs.writeCalls, 0);
+      expect(renders.last['text'], '新草稿');
+      expect(renders.last['ackSaveSeq'], 1);
+
+      // Save carrying an even newer editSeq=3 (without prior draftChanged) succeeds.
+      await emit(
+        tester,
+        channels.single,
+        const MethodCall('save', {'viewEpoch': 1, 'text': '最新草稿', 'editSeq': 3, 'saveSeq': 2}),
+      );
+      await tester.pumpAndSettle();
+      expect(fs.writeCalls, 1);
+      expect(await fs.readImportedAgentsMd(), '最新草稿');
+      expect(find.byType(ReplyPrefsPage), findsNothing);
+    });
+
+    testWidgets('load failure exposes retryLoad that invalidates provider and keeps draft', (tester) async {
+      final fs = _ControlledGuestFs(tempGuest().root);
+      addTearDown(() => fs.root.parent.deleteSync(recursive: true));
+      writeGuest(fs, GuestFs.importedAgentsMd, '恢复后的内容');
+      var attempts = 0;
+      fs.failRead = true;
+
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final channels = <MethodChannel>[];
+      final renders = <Map<Object?, Object?>>[];
+      messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+        if (call.method == 'resize') return call.arguments;
+        if (call.method != 'create') return null;
+        final channel = MethodChannel('$nativeReplyPrefsViewType/${call.arguments['id']}');
+        channels.add(channel);
+        messenger.setMockMethodCallHandler(channel, (request) async {
+          if (request.method == 'render') {
+            renders.add((request.arguments as Map).cast<Object?, Object?>());
+          }
+          return null;
+        });
+        return 216;
+      });
+      addTearDown(() {
+        for (final channel in [SystemChannels.platform_views, ...channels]) {
+          messenger.setMockMethodCallHandler(channel, null);
+        }
+      });
+
+      await openPage(
+        tester,
+        loadFs: () async {
+          attempts++;
+          if (attempts == 1) throw StateError('runtime unavailable');
+          return fs;
+        },
+      );
+      expect(renders.last['loaded'], isFalse);
+      expect(renders.last['error'], appL10n.commonFailedTryAgain);
+      expect(renders.last['retryLabel'], appL10n.commonRetry);
+
+      // Retry re-fetches guestFsProvider; strict read error keeps retry visible.
+      await emit(tester, channels.single, const MethodCall('retryLoad', {'viewEpoch': 1}));
+      await tester.pumpAndSettle();
+      expect(attempts, 2);
+      expect(renders.last['loaded'], isFalse);
+      expect(renders.last['retryLabel'], appL10n.commonRetry);
+
+      // Once read succeeds, editor unlocks with the file contents.
+      fs.failRead = false;
+      await emit(tester, channels.single, const MethodCall('retryLoad', {'viewEpoch': 1}));
+      await tester.pumpAndSettle();
+      expect(attempts, 3);
+      expect(renders.last['loaded'], isTrue);
+      expect(renders.last['retryLabel'], '');
+      expect(renders.last['text'], '恢复后的内容');
+    });
+
+    testWidgets('save completing while covered or during exit transition never pops wrong route', (tester) async {
+      final fs = _ControlledGuestFs(tempGuest().root);
+      addTearDown(() => fs.root.parent.deleteSync(recursive: true));
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final channels = <MethodChannel>[];
+      messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+        if (call.method == 'resize') return call.arguments;
+        if (call.method != 'create') return null;
+        final channel = MethodChannel('$nativeReplyPrefsViewType/${call.arguments['id']}');
+        channels.add(channel);
+        messenger.setMockMethodCallHandler(channel, (_) async => null);
+        return 217;
+      });
+      addTearDown(() {
+        for (final channel in [SystemChannels.platform_views, ...channels]) {
+          messenger.setMockMethodCallHandler(channel, null);
+        }
+      });
+
+      // Case 1: covered by another pushed route.
+      await openPage(tester, loadFs: () async => fs);
+      fs.nextWrite = Completer<void>();
+      await emit(
+        tester,
+        channels.first,
+        const MethodCall('save', {'viewEpoch': 1, 'text': '覆盖期间保存', 'editSeq': 1, 'saveSeq': 1}),
+      );
+      final navigator = Navigator.of(tester.element(find.byType(ReplyPrefsPage)));
+      unawaited(
+        navigator.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('覆盖页面')))),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('覆盖页面'), findsOneWidget);
+
+      fs.nextWrite!.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('覆盖页面'), findsOneWidget);
+      expect(find.text(appL10n.commonSaved), findsNothing);
+      navigator.pop();
+      await tester.pumpAndSettle();
+      expect(find.byType(ReplyPrefsPage), findsOneWidget);
+
+      // Case 2: mid-exit pop animation while save settles (page still mounted).
+      fs.nextWrite = Completer<void>();
+      await emit(
+        tester,
+        channels.first,
+        const MethodCall('save', {'viewEpoch': 1, 'text': '退场期间保存', 'editSeq': 2, 'saveSeq': 2}),
+      );
+      navigator.pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byType(ReplyPrefsPage), findsOneWidget);
+
+      fs.nextWrite!.complete();
+      await tester.pumpAndSettle();
+      // Only ReplyPrefsPage popped; the home route underneath stays intact.
+      expect(find.byType(ReplyPrefsPage), findsNothing);
+      expect(find.text('打开偏好'), findsOneWidget);
+      expect(find.text(appL10n.commonSaved), findsNothing);
     });
 
     testWidgets('render failure shows retry without Flutter fallback, preserves draft, and ignores late callbacks', (
@@ -440,7 +626,14 @@ class _ControlledGuestFs extends GuestFs {
   _ControlledGuestFs(super.root);
 
   int writeCalls = 0;
+  bool failRead = false;
   Completer<void>? nextWrite;
+
+  @override
+  Future<String?> readImportedAgentsMdOrThrow() async {
+    if (failRead) throw const FileSystemException('read failed');
+    return super.readImportedAgentsMdOrThrow();
+  }
 
   @override
   Future<void> writeImportedAgentsMd(String text) async {
