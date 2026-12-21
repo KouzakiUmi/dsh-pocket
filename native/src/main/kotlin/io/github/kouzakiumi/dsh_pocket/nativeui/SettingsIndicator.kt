@@ -20,26 +20,42 @@ internal class SettingsIndicator(
     private val checked: Boolean,
     private val ink: Int,
     private val track: Int? = null,
+    private val style: Map<*, *>? = null,
 ) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     init {
         val density = resources.displayMetrics.density
-        val widthDp = if (track == null) 24 else 44
-        layoutParams = LinearLayout.LayoutParams((widthDp * density).roundToInt(), (24 * density).roundToInt()).apply {
+        val themed = track != null && style != null
+        val widthDp = if (track == null) 24 else if (themed) 52 else 44
+        val heightDp = if (themed) 32 else 24
+        layoutParams = LinearLayout.LayoutParams((widthDp * density).roundToInt(), (heightDp * density).roundToInt()).apply {
             marginStart = (12 * density).roundToInt()
         }
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
+    private fun color(key: String) = (style?.get(key) as? Number)?.toInt()
+
     override fun onDraw(canvas: Canvas) {
         val radius = height / 2f
         if (track != null) {
-            paint.color = track
+            paint.color = color(if (checked) "onTrack" else "offTrack") ?: track
             canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), radius, radius, paint)
             val right = checked != (layoutDirection == LAYOUT_DIRECTION_RTL)
-            paint.color = ink
-            canvas.drawCircle(if (right) width - radius else radius, radius, radius * 0.75f, paint)
+            val center = if (right) width - radius else radius
+            paint.color = color(if (checked) "onThumb" else "offThumb") ?: ink
+            canvas.drawCircle(center, radius, radius * 0.75f, paint)
+            val check = color("check")
+            if (checked && check != null) {
+                paint.color = check
+                paint.strokeWidth = radius * 0.11f
+                paint.strokeCap = Paint.Cap.ROUND
+                val joint = center - radius * 0.10f
+                val bottom = radius * 1.28f
+                canvas.drawLine(center - radius * 0.36f, radius, joint, bottom, paint)
+                canvas.drawLine(joint, bottom, center + radius * 0.39f, radius * 0.76f, paint)
+            }
         } else {
             paint.color = ink
             paint.style = Paint.Style.STROKE

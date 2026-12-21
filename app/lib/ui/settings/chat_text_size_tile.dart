@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../theme/native_card_theme.dart';
 import '../../l10n/l10n.dart';
 import '../../state/android_features.dart';
 import '../../state/settings_state.dart';
@@ -223,7 +224,7 @@ class _NativeChatTextSizeSheetState extends State<_NativeChatTextSizeSheet> {
         'save': l10n.commonSave,
         'fg': colors.onSurface.toARGB32(),
         'muted': colors.onSurfaceVariant.toARGB32(),
-        'card': colors.surfaceContainerLowest.toARGB32(),
+        ...nativeCardFields(context, colors.surfaceContainerLowest),
         'accent': colors.primary.toARGB32(),
         'onAccent': colors.onPrimary.toARGB32(),
         'error': colors.error.toARGB32(),

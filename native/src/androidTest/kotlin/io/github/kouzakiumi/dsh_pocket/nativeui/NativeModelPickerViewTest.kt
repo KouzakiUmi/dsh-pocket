@@ -6,6 +6,7 @@ import android.graphics.drawable.GradientDrawable
 import android.test.InstrumentationTestCase
 import android.view.ContextThemeWrapper
 import android.view.View
+import android.widget.TextView
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import kotlin.math.roundToInt
@@ -29,6 +30,56 @@ class NativeModelPickerViewTest : InstrumentationTestCase() {
             View.MeasureSpec.makeMeasureSpec((heightDp * density).roundToInt(), View.MeasureSpec.EXACTLY),
         )
         layout(0, 0, measuredWidth, measuredHeight)
+    }
+
+    fun testDshUsesMeasuredRowsAndThemeShapeAtLargeScale() = runTestOnUiThread {
+        val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
+        val picker = NativeModelPicker(context) { _, _ -> }
+        val style = mapOf("shape" to "bevel", "radius" to 8, "stroke" to Color.CYAN, "width" to 1, "rim" to 0)
+        val models = (1..3).map { mapOf("id" to "m$it", "label" to "M$it") }
+        picker.render(mapOf(
+            "revision" to 1, "models" to models, "current" to "m1", "textScale" to 2.0,
+            "columns" to 2, "colors" to colors + ("cardStyle" to style), "dshRowHeights" to intArrayOf(85, 72),
+        ))
+        picker.layoutAt(360, 180)
+        assertEquals(2, picker.listView.adapter.count)
+        val row = picker.listView.getChildAt(0) as LinearLayout
+        val card = row.getChildAt(0) as LinearLayout
+        assertEquals((85 * context.resources.displayMetrics.density).roundToInt(), row.height)
+        val title = (card.getChildAt(0) as LinearLayout).getChildAt(0) as TextView
+        assertEquals(View.TEXT_ALIGNMENT_VIEW_START, title.textAlignment)
+        assertEquals(Color.WHITE, title.currentTextColor)
+        assertEquals(View.GONE, card.getChildAt(1).visibility)
+        val image = android.graphics.Bitmap.createBitmap(card.width, card.height, android.graphics.Bitmap.Config.ARGB_8888)
+        card.background.draw(android.graphics.Canvas(image))
+        assertEquals(0, Color.alpha(image.getPixel(0, 0)))
+        // The top edge starts after the bevel cut, much earlier than a stadium arc.
+        assertTrue(Color.alpha(image.getPixel((12 * context.resources.displayMetrics.density).roundToInt(), 0)) > 0)
+    }
+
+    fun testAgentCardDescriptionAndCheckResetOnPillReuse() = runTestOnUiThread {
+        val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
+        val picker = NativeModelPicker(context) { _, _ -> }
+        val models = (1..2).map { mapOf("id" to "m$it", "label" to "Model $it", "description" to "Demo") }
+        val model = mapOf("models" to models, "current" to "m1", "colors" to colors, "columns" to 2)
+        picker.render(model + mapOf("revision" to 1, "agentCards" to true))
+        val adapter = picker.listView.adapter
+        assertEquals(2, adapter.count)
+        val row = adapter.getView(0, null, picker.listView) as LinearLayout
+        val card = row.getChildAt(0) as LinearLayout
+        val labels = card.getChildAt(0) as LinearLayout
+        val detail = labels.getChildAt(1) as TextView
+        assertEquals(2, detail.maxLines)
+        assertEquals(View.TEXT_ALIGNMENT_VIEW_START, detail.textAlignment)
+        assertEquals(View.VISIBLE, card.getChildAt(1).visibility)
+        assertEquals(View.GONE, row.getChildAt(2).visibility)
+        picker.render(model + ("revision" to 2))
+        assertEquals(1, adapter.count)
+        assertSame(row, adapter.getView(0, row, picker.listView))
+        assertEquals(View.GONE, card.getChildAt(1).visibility)
+        assertEquals(View.VISIBLE, row.getChildAt(2).visibility)
+        assertEquals(1, detail.maxLines)
+        assertEquals(View.TEXT_ALIGNMENT_CENTER, detail.textAlignment)
     }
 
     fun testTransparentPillGridEqualWidthOddSpanAndSelectionCallback() = runTestOnUiThread {

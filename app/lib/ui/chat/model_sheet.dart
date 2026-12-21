@@ -528,7 +528,6 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
 
   /// Whether the channel dropdown is expanded.
   bool _channelExpanded = false;
-  final _channelButtonKey = GlobalKey();
   final _channelOverlay = OverlayPortalController();
 
   /// Search query for filtering models.
@@ -551,6 +550,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
   }
 
   void _toggleChannels() {
+    if (!_channelExpanded) FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _channelExpanded = !_channelExpanded);
     if (_channelExpanded) {
       _channelOverlay.show();
@@ -647,6 +647,12 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
       }
     }
 
+    if (_channelExpanded && (!picking || catalog!.groups.where((g) => g.models.isNotEmpty).length < 2)) {
+      // A catalog refresh may remove the portal while its menu is open.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _channelExpanded) _toggleChannels();
+      });
+    }
     final sheet = AnimatedPadding(
       // 搜索框唤起输入法时,弹层随其抬起——与主页 composer 同一套动效。
       duration: AppMotion.of(context, AppMotion.quick),
@@ -725,7 +731,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
           Row(
             children: [
               Expanded(
-                child: _SearchField(
+                child: ModelSearchField(
                   controller: _searchController,
                   query: _searchQuery,
                   onChanged: (v) => setState(() => _searchQuery = v),
@@ -734,32 +740,47 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
               ),
               if (groups.length > 1) ...[
                 const SizedBox(width: 8),
-                OverlayPortal(
-                  overlayLocation: OverlayChildLocation.rootOverlay,
-                  controller: _channelOverlay,
-                  overlayChildBuilder: (overlayContext) {
-                    final button = _channelButtonKey.currentContext?.findRenderObject();
-                    if (button is! RenderBox || !button.attached) return const SizedBox.shrink();
-                    return CustomSingleChildLayout(
-                      delegate: _ChannelDropdownLayout(
-                        anchor: button.localToGlobal(Offset.zero) & button.size,
-                        safeArea: MediaQuery.paddingOf(overlayContext),
-                      ),
-                      child: _ChannelDropdownList(
-                        groups: groups,
-                        shown: shown.id,
-                        onSelected: (id) {
-                          setState(() {
-                            _channel = id;
-                            _channelExpanded = false;
-                          });
-                          _channelOverlay.hide();
-                        },
-                      ),
-                    );
+                PopScope(
+                  canPop: !_channelExpanded,
+                  onPopInvokedWithResult: (didPop, _) {
+                    if (!didPop && _channelExpanded) _toggleChannels();
                   },
-                  child: SizedBox(
-                    key: _channelButtonKey,
+                  child: OverlayPortal.overlayChildLayoutBuilder(
+                    overlayLocation: OverlayChildLocation.rootOverlay,
+                    controller: _channelOverlay,
+                    overlayChildBuilder: (overlayContext, info) {
+                      final anchor = MatrixUtils.transformRect(info.childPaintTransform, Offset.zero & info.childSize);
+                      final media = MediaQueryData.fromView(View.of(overlayContext));
+                      return Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          ModalBarrier(
+                            key: const ValueKey('model-channel-dismiss'),
+                            color: Colors.transparent,
+                            semanticsLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+                            onDismiss: () {
+                              if (_channelExpanded) _toggleChannels();
+                            },
+                          ),
+                          CustomSingleChildLayout(
+                            delegate: _ChannelDropdownLayout(
+                              anchor: anchor,
+                              safeArea: media.padding + media.viewInsets,
+                              rtl: Directionality.of(overlayContext) == TextDirection.rtl,
+                            ),
+                            child: _ChannelDropdownList(
+                              groups: groups,
+                              shown: shown.id,
+                              onSelected: (id) {
+                                if (!_channelExpanded) return;
+                                _channel = id;
+                                _toggleChannels();
+                              },
+                            ),
+                          ),
+                        ],
+                      );
+                    },
                     child: _ChannelPillButton(label: shown.name, expanded: _channelExpanded, onTap: _toggleChannels),
                   ),
                 ),
@@ -913,8 +934,17 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
   }
 }
 
-double _pickerControlHeight(BuildContext context) =>
-    math.max(40, MediaQuery.textScalerOf(context).scale(14) * 1.4 + 14);
+double pickerControlHeight(BuildContext context) => math.max(40, MediaQuery.textScalerOf(context).scale(14) * 1.4 + 14);
+
+Color _pickerControlFill(BuildContext context) {
+  if (DshThemeStyle.of(context).pack != null) {
+    return const GlassSurface(tier: GlassTier.chrome, stadium: true).resolveFinish(context).fill;
+  }
+  final theme = Theme.of(context);
+  return theme.brightness == Brightness.dark
+      ? Colors.white.withValues(alpha: 0.07)
+      : theme.colorScheme.onSurface.withValues(alpha: 0.06);
+}
 
 /// 渠道选择胶囊按钮，显示当前渠道名和箭头。
 class _ChannelPillButton extends StatelessWidget {
@@ -930,7 +960,6 @@ class _ChannelPillButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
     final quick = AppMotion.of(context, AppMotion.quick);
     return Semantics(
       button: true,
@@ -940,15 +969,12 @@ class _ChannelPillButton extends StatelessWidget {
       child: Pressable(
         onTap: onTap,
         child: SizedBox(
-          height: _pickerControlHeight(context),
+          height: pickerControlHeight(context),
           child: AnimatedContainer(
             duration: quick,
             curve: AppMotion.std,
             padding: const EdgeInsetsDirectional.only(start: 12, end: 10),
-            decoration: ShapeDecoration(
-              color: dark ? Colors.white.withValues(alpha: 0.07) : colors.onSurface.withValues(alpha: 0.06),
-              shape: const StadiumBorder(),
-            ),
+            decoration: ShapeDecoration(color: _pickerControlFill(context), shape: const StadiumBorder()),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -984,77 +1010,95 @@ class _ChannelPillButton extends StatelessWidget {
 }
 
 class _ChannelDropdownLayout extends SingleChildLayoutDelegate {
-  const _ChannelDropdownLayout({required this.anchor, required this.safeArea});
+  const _ChannelDropdownLayout({required this.anchor, required this.safeArea, required this.rtl});
 
   final Rect anchor;
   final EdgeInsets safeArea;
+  final bool rtl;
 
   static const _gap = 8.0;
-  static const _margin = 8.0;
-  static const _maxWidth = 320.0;
+  static const _margin = 16.0;
+  static const _maxWidth = 300.0;
 
   @override
   BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
-    final room = math.max(0.0, anchor.left - _gap - safeArea.left - _margin);
-    final width = math.min(_maxWidth, room);
-    return BoxConstraints(
-      minWidth: width,
-      maxWidth: width,
-      maxHeight: math.max(0.0, constraints.maxHeight - safeArea.vertical - _margin * 2),
-    );
+    final available = math.max(0.0, constraints.maxHeight - safeArea.vertical - _margin * 2);
+    final width = math.min(_maxWidth, math.max(0.0, constraints.maxWidth - safeArea.horizontal - _margin * 2));
+    final above = anchor.top - _gap - safeArea.top - _margin;
+    final below = constraints.maxHeight - safeArea.bottom - _margin - anchor.bottom - _gap;
+    // Leave an obvious dismissal area, including in landscape and with the IME up.
+    final height = math.min(360.0, math.min(available * 0.68, math.max(144.0, math.max(above, below))));
+    return BoxConstraints(minWidth: width, maxWidth: width, maxHeight: height);
   }
 
   @override
   Offset getPositionForChild(Size size, Size childSize) {
-    final minY = safeArea.top + _margin;
-    final maxY = math.max(minY, size.height - safeArea.bottom - _margin - childSize.height);
-    final centeredY = anchor.center.dy - childSize.height / 2;
-    final y = math.max(minY, math.min(maxY, centeredY));
-    return Offset(math.max(safeArea.left + _margin, anchor.left - _gap - childSize.width), y);
+    final left = safeArea.left + _margin;
+    final right = math.max(left, size.width - safeArea.right - _margin - childSize.width);
+    final top = safeArea.top + _margin;
+    final bottom = math.max(top, size.height - safeArea.bottom - _margin - childSize.height);
+    final x = rtl ? anchor.left : anchor.right - childSize.width;
+    final y = anchor.bottom + _gap <= bottom ? anchor.bottom + _gap : anchor.top - _gap - childSize.height;
+    return Offset(x.clamp(left, right), y.clamp(top, bottom));
   }
 
   @override
-  bool shouldRelayout(_ChannelDropdownLayout oldDelegate) =>
-      anchor != oldDelegate.anchor || safeArea != oldDelegate.safeArea;
+  bool shouldRelayout(_ChannelDropdownLayout old) => anchor != old.anchor || safeArea != old.safeArea || rtl != old.rtl;
 }
 
-/// 展开的渠道菜单:与斜杠面板 / @ 选择器同款的玻璃浮层(连续圆角、发丝
-/// 描边、近乎不透明的背衬),里面是圆角行,不画分隔线。
-class _ChannelDropdownList extends StatelessWidget {
+/// 渠道菜单沿用当前主题的弹层材质和分组轮廓。
+class _ChannelDropdownList extends StatefulWidget {
   const _ChannelDropdownList({required this.groups, required this.shown, required this.onSelected});
 
   final List<ProviderGroup> groups;
   final String shown;
   final ValueChanged<String> onSelected;
 
-  /// 菜单外框与模型卡同档(20),行缩进 6,行自己的圆角 10,同心。
-  static const radius = AppShape.lg;
-  static const inset = 6.0;
+  @override
+  State<_ChannelDropdownList> createState() => _ChannelDropdownListState();
+}
+
+class _ChannelDropdownListState extends State<_ChannelDropdownList> {
+  final _selected = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _selected.currentContext;
+      if (target != null) Scrollable.of(target).position.ensureVisible(target.findRenderObject()!, alignment: 0.5);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    const shape = RoundedSuperellipseBorder(borderRadius: BorderRadius.all(Radius.circular(radius)));
+    final groups = widget.groups;
+    final style = DshThemeStyle.of(context);
+    final radius = style.groupRadius;
+    final shape = style.shapeFor(radius);
     return Semantics(
       container: true,
       child: GlassSurface(
         tier: GlassTier.sheet,
-        borderRadius: const BorderRadius.all(Radius.circular(radius)),
+        key: const ValueKey('model-channel-menu'),
+        borderRadius: radius,
         child: Material(
-          // 浮在活内容上:近乎不透明,关掉模糊时行也不会透出底下。
-          color: DshSurfaces.of(context).backdropTop.withValues(alpha: 0.94),
+          type: MaterialType.transparency,
           clipBehavior: Clip.antiAlias,
           shape: shape,
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(inset),
+            primary: false,
+            padding: const EdgeInsets.all(6),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 for (var i = 0; i < groups.length; i++) ...[
                   if (i > 0) const SizedBox(height: 2),
                   _ChannelDropdownItem(
+                    key: groups[i].id == widget.shown ? _selected : null,
                     label: groups[i].name,
-                    selected: groups[i].id == shown,
-                    onTap: () => onSelected(groups[i].id),
+                    selected: groups[i].id == widget.shown,
+                    onTap: () => widget.onSelected(groups[i].id),
                   ),
                 ],
               ],
@@ -1069,21 +1113,18 @@ class _ChannelDropdownList extends StatelessWidget {
 /// 菜单里的一行渠道:10 的连续圆角,与 20 的外框同心;选中行染一层
 /// 主色,行尾打勾。
 class _ChannelDropdownItem extends StatelessWidget {
-  const _ChannelDropdownItem({required this.label, required this.selected, required this.onTap});
+  const _ChannelDropdownItem({super.key, required this.label, required this.selected, required this.onTap});
 
   final String label;
   final bool selected;
   final VoidCallback onTap;
 
-  static const _shape = RoundedSuperellipseBorder(
-    borderRadius: BorderRadius.all(Radius.circular(_ChannelDropdownList.radius - _ChannelDropdownList.inset - 4)),
-  );
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
+    final pack = DshThemeStyle.of(context);
+    final shape = pack.shapeFor(pack.scaledBorderRadius(AppShape.sm));
     final quick = AppMotion.of(context, AppMotion.quick);
     return Semantics(
       button: true,
@@ -1099,8 +1140,10 @@ class _ChannelDropdownItem extends StatelessWidget {
           curve: AppMotion.std,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: ShapeDecoration(
-            color: selected ? colors.primary.withValues(alpha: dark ? 0.16 : 0.1) : colors.primary.withValues(alpha: 0),
-            shape: _shape,
+            color: selected
+                ? colors.primary.withValues(alpha: theme.brightness == Brightness.dark ? 0.16 : 0.1)
+                : colors.primary.withValues(alpha: 0),
+            shape: shape,
           ),
           child: Row(
             children: [
@@ -1124,14 +1167,15 @@ class _ChannelDropdownItem extends StatelessWidget {
   }
 }
 
-/// 搜索框:胶囊形状,左侧搜索图标,右侧清空按钮。
-class _SearchField extends StatelessWidget {
-  static const _border = OutlineInputBorder(
-    borderRadius: BorderRadius.all(Radius.circular(999)),
-    borderSide: BorderSide.none,
-  );
-
-  const _SearchField({required this.controller, required this.query, required this.onChanged, required this.onClear});
+/// 搜索框与渠道按钮等高，圆角沿用主题输入框的尺寸。
+class ModelSearchField extends StatelessWidget {
+  const ModelSearchField({
+    super.key,
+    required this.controller,
+    required this.query,
+    required this.onChanged,
+    required this.onClear,
+  });
 
   final TextEditingController controller;
   final String query;
@@ -1142,8 +1186,11 @@ class _SearchField extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
-    final height = _pickerControlHeight(context);
+    final height = pickerControlHeight(context);
+    final border = OutlineInputBorder(
+      borderRadius: DshThemeStyle.of(context).scaledBorderRadius(AppShape.md),
+      borderSide: BorderSide.none,
+    );
     return SizedBox(
       height: height,
       child: TextField(
@@ -1155,10 +1202,10 @@ class _SearchField extends StatelessWidget {
           isCollapsed: true,
           contentPadding: EdgeInsetsDirectional.only(end: query.isEmpty ? 12 : 0),
           filled: true,
-          fillColor: dark ? Colors.white.withValues(alpha: 0.07) : colors.onSurface.withValues(alpha: 0.06),
-          border: _border,
-          enabledBorder: _border,
-          focusedBorder: _border.copyWith(borderSide: BorderSide(color: colors.primary, width: 1.5)),
+          fillColor: _pickerControlFill(context),
+          border: border,
+          enabledBorder: border,
+          focusedBorder: border.copyWith(borderSide: BorderSide(color: colors.primary, width: 1.5)),
           prefixIconConstraints: BoxConstraints.tightFor(width: 40, height: height),
           suffixIconConstraints: const BoxConstraints(minWidth: 36),
           prefixIcon: Icon(AppIcons.search, size: 16, color: colors.onSurfaceVariant),
@@ -1207,12 +1254,18 @@ Key _cardKey(ModelInfo model) => ValueKey('${model.provider}\u0000${model.id}');
 /// One card of a [ModelCardGrid]: [name] as shown, [description] its one line.
 typedef ModelCardEntry<T> = ({T value, Key key, String name, String? description});
 
-/// 两列等宽的模型卡,同一行等高、间距 12;单数时最后一张占满整行。An external
-/// agent's model sheet lays out its models with it too.
+/// DSH 按名称宽度决定列数，Agent 固定为一列。
 class ModelCardGrid<T> extends StatelessWidget {
-  const ModelCardGrid({super.key, required this.entries, required this.selected, required this.onPick});
+  const ModelCardGrid({
+    super.key,
+    this.layout = ModelCardLayout.dsh,
+    required this.entries,
+    required this.selected,
+    required this.onPick,
+  });
 
   final List<ModelCardEntry<T>> entries;
+  final ModelCardLayout layout;
 
   /// The [ModelCardEntry.key] of the selected card.
   final Key? selected;
@@ -1224,6 +1277,7 @@ class ModelCardGrid<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     Widget card(ModelCardEntry<T> entry) => _ModelCard(
       key: entry.key,
+      layout: layout,
       name: entry.name,
       description: entry.description,
       selected: entry.key == selected,
@@ -1234,7 +1288,15 @@ class ModelCardGrid<T> extends StatelessWidget {
         // Two columns while every name fits its card in two lines; a longer
         // one (a channel's own model name, a price tag after it) gets the
         // whole row, the group in one column.
-        if (!_namesFit(context, (constraints.maxWidth - gap) / 2)) {
+        if (layout == ModelCardLayout.agent ||
+            measureModelCards(
+                  modelCardMetrics(context),
+                  constraints.maxWidth,
+                  entries.length,
+                  (i) => entries[i].name,
+                  (i) => entries[i].description?.isNotEmpty ?? false,
+                ).columns ==
+                1) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
@@ -1246,30 +1308,6 @@ class ModelCardGrid<T> extends StatelessWidget {
         return _pairs(card);
       },
     );
-  }
-
-  /// Every name in two lines on a card [cardWidth] wide.
-  bool _namesFit(BuildContext context, double cardWidth) {
-    final room = cardWidth - 2 * (_ModelCard.horizontalPadding + _ModelCard.border);
-    final painter = TextPainter(
-      maxLines: 2,
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-    );
-    try {
-      // 卡面没有勾选圈,整行宽度都给名字;按选中态的加粗量,两列时都不截断。
-      var style = _ModelCard.nameStyle(Theme.of(context), selected: true);
-      // As [Text] draws it under the system's bold text.
-      if (MediaQuery.boldTextOf(context)) style = style?.merge(const TextStyle(fontWeight: FontWeight.bold));
-      for (final entry in entries) {
-        painter.text = TextSpan(text: entry.name, style: style);
-        painter.layout(maxWidth: room);
-        if (painter.didExceedMaxLines) return false;
-      }
-      return true;
-    } finally {
-      painter.dispose();
-    }
   }
 
   Widget _pairs(Widget Function(ModelCardEntry<T>) card) {
@@ -1298,18 +1336,19 @@ class ModelCardGrid<T> extends StatelessWidget {
   }
 }
 
-/// 一张模型卡:短名(最多两行)+ 一行描述。选中时卡面染主色浅色背景、
-/// 描一圈主色细边——单选靠底色和边框区分,不用勾选圈。
+/// Agent options keep the description and check visible on a full-width card.
 class _ModelCard extends StatelessWidget {
   const _ModelCard({
     super.key,
     required this.name,
+    required this.layout,
     required this.description,
     required this.selected,
     required this.onTap,
   });
 
   final String name;
+  final ModelCardLayout layout;
   final String? description;
   final bool selected;
   final VoidCallback? onTap;
@@ -1327,7 +1366,14 @@ class _ModelCard extends StatelessWidget {
     final colors = theme.colorScheme;
     final dsh = DshColors.of(context);
     final dark = theme.brightness == Brightness.dark;
+    final agent = layout == ModelCardLayout.agent;
+    final pill = layout == ModelCardLayout.hive;
     final description = this.description;
+    final style = DshThemeStyle.of(context);
+    final edge = BorderSide(
+      color: colors.primary.withValues(alpha: selected ? (dark ? 0.7 : 0.55) : 0),
+      width: border,
+    );
     final duration = AppMotion.of(context, AppMotion.quick);
     return Semantics(
       button: true,
@@ -1341,9 +1387,10 @@ class _ModelCard extends StatelessWidget {
         onTap: onTap,
         child: GlassSurface(
           tier: GlassTier.card,
-          stadium: true,
+          stadium: pill,
+          borderRadius: pill ? null : style.modelRadius,
           child: AnimatedContainer(
-            constraints: const BoxConstraints(minHeight: NativeModelList.compactHeight),
+            constraints: BoxConstraints(minHeight: pill ? NativeModelList.compactHeight : 48),
             duration: duration,
             curve: AppMotion.std,
             padding: _ModelCard.padding,
@@ -1351,42 +1398,53 @@ class _ModelCard extends StatelessWidget {
               color: selected
                   ? colors.primary.withValues(alpha: dark ? 0.18 : 0.1)
                   : colors.primary.withValues(alpha: 0),
-              shape: StadiumBorder(
-                side: BorderSide(
-                  color: selected
-                      ? colors.primary.withValues(alpha: dark ? 0.7 : 0.55)
-                      : colors.primary.withValues(alpha: 0),
-                  width: border,
-                ),
-              ),
+              shape: pill
+                  ? StadiumBorder(side: edge)
+                  : style.pack == null
+                  ? RoundedSuperellipseBorder(borderRadius: style.modelRadius, side: edge)
+                  : style.shapeFor(style.modelRadius, edge),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              mainAxisAlignment: MainAxisAlignment.center,
+            child: Row(
               children: [
-                // 14 / two lines: the row leaves the name ~109 dp on a
-                // 390 dp phone, so "GPT 5.6 Terra" at titleMedium's 16 was
-                // cut after the first words.
-                Text(
-                  name,
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: nameStyle(
-                    theme,
-                    selected: selected,
-                  )?.copyWith(color: selected ? colors.primary : colors.onSurface),
-                ),
-                if (description != null && description.isNotEmpty) ...[
-                  const SizedBox(height: 3),
-                  Text(
-                    description,
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: pill ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      // 14 / two lines: the row leaves the name ~109 dp on a
+                      // 390 dp phone, so "GPT 5.6 Terra" at titleMedium's 16 was
+                      // cut after the first words.
+                      Text(
+                        name,
+                        textAlign: pill ? TextAlign.center : TextAlign.start,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: nameStyle(theme, selected: selected)?.copyWith(
+                          color: layout == ModelCardLayout.dsh
+                              ? null
+                              : selected
+                              ? colors.primary
+                              : colors.onSurface,
+                        ),
+                      ),
+                      if (description != null && description.isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          description,
+                          textAlign: pill ? TextAlign.center : TextAlign.start,
+                          maxLines: agent ? 2 : 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),
+                        ),
+                      ],
+                    ],
                   ),
-                ],
+                ),
+                if (agent && selected)
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(start: 10),
+                    child: Icon(Icons.check_rounded, size: 20, color: colors.primary),
+                  ),
               ],
             ),
           ),

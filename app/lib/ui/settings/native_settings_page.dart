@@ -3,6 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../theme/native_card_theme.dart';
+import '../theme/theme_style.dart';
+import '../shell/page_frame.dart' show AppPageBackdrop;
+import '../theme/backdrop.dart' show AppBackdrop;
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../common/native_panel_host.dart';
@@ -159,7 +163,7 @@ class _NativeSettingsPageState extends State<NativeSettingsPage> {
         else
           group,
     ];
-    return Scaffold(
+    return NativeSettingsScaffold(
       body: SafeArea(
         child: NativePanelHost(
           viewType: 'dsh/native/settings_page',
@@ -177,7 +181,7 @@ class _NativeSettingsPageState extends State<NativeSettingsPage> {
             'backLabel': l.commonBack,
             'target': ?SpotFocus.maybeOf(context)?.target,
             'bg': colors.surface.toARGB32(),
-            'card': colors.surfaceContainerLow.toARGB32(),
+            ...nativeCardFields(context, colors.surfaceContainerLow),
             'fg': colors.onSurface.toARGB32(),
             'muted': colors.onSurfaceVariant.toARGB32(),
             'accent': colors.primary.toARGB32(),
@@ -186,6 +190,27 @@ class _NativeSettingsPageState extends State<NativeSettingsPage> {
           },
         ),
       ),
+    );
+  }
+}
+
+/// Native pages own their scroll view and toolbar. Flutter owns the same
+/// full-window picture, texture and glow layer as the other settings pages.
+class NativeSettingsScaffold extends StatelessWidget {
+  const NativeSettingsScaffold({super.key, required this.body});
+  final Widget body;
+
+  @override
+  Widget build(BuildContext context) {
+    final packed = DshThemeStyle.of(context).pack != null;
+    final custom = AppPageBackdrop.maybeOf(context);
+    const canvas = SizedBox.expand();
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (packed) custom?.call(context, canvas) ?? const AppBackdrop(child: canvas),
+        Scaffold(backgroundColor: packed ? Colors.transparent : null, body: body),
+      ],
     );
   }
 }

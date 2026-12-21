@@ -178,17 +178,41 @@ class NativeModelPickerTest {
         }
     }
 
+    @Test fun dshRowHeightsMatchTheVisibleSliceAndRejectBrokenGeometry() {
+        val data = payload() + mapOf("columns" to 2, "dshRowHeights" to intArrayOf(66))
+        val initial = ModelPickerLogic.parse(data)
+        assertEquals(listOf(66), initial.dshRowHeights)
+        val filtered = ModelPickerLogic.parse(mapOf(
+            "revision" to 2, "baseRevision" to 1, "visible" to intArrayOf(1),
+            "columns" to 1, "dshRowHeights" to intArrayOf(48),
+        ), initial)
+        assertEquals(listOf(48), filtered.dshRowHeights)
+        for (bad in listOf(intArrayOf(-1), intArrayOf(52, 52), intArrayOf())) {
+            assertThrows(IllegalArgumentException::class.java) {
+                ModelPickerLogic.parse(data + ("dshRowHeights" to bad))
+            }
+        }
+    }
+
+    @Test fun agentCardLayoutIsIndependentOfDshColumnHints() {
+        val model = ModelPickerLogic.parse(payload() + mapOf("agentCards" to true, "columns" to 2))
+        assertTrue(model.agentCards)
+        assertEquals(1, model.columns)
+        assertEquals(70, ModelPickerLogic.rowHeightDp(agentCards = true))
+        assertEquals(316, ModelPickerLogic.preferredHeightDp(9, columns = 2, agentCards = true))
+    }
+
     @Test fun heightAndAlphaHelpersMatchHostSpec() {
         assertEquals(0, ModelPickerLogic.preferredHeightDp(-1))
         assertEquals(68, ModelPickerLogic.preferredHeightDp(1))
-        assertEquals(340, ModelPickerLogic.preferredHeightDp(5))
-        assertEquals(340, ModelPickerLogic.preferredHeightDp(12))
+        assertEquals(388, ModelPickerLogic.preferredHeightDp(5))
+        assertEquals(308, ModelPickerLogic.preferredHeightDp(12))
 
         // Pill grid heights with 12dp gap between rows.
         assertEquals(52, ModelPickerLogic.preferredHeightDp(1, compact = true, columns = 2))
         assertEquals(180, ModelPickerLogic.preferredHeightDp(5, compact = true, columns = 2))
         assertEquals(228, ModelPickerLogic.preferredHeightDp(5, compact = false, columns = 2))
-        assertEquals(340, ModelPickerLogic.preferredHeightDp(12, compact = true, columns = 2))
+        assertEquals(372, ModelPickerLogic.preferredHeightDp(12, compact = true, columns = 2))
 
         assertEquals(0x1A60A5FA, ModelPickerLogic.withAlpha(0xFF60A5FA.toInt(), 0x1A))
         assertEquals(0x0060A5FA, ModelPickerLogic.withAlpha(0xFF60A5FA.toInt(), -5))
@@ -213,7 +237,7 @@ class NativeModelPickerTest {
         assertEquals(125, ModelPickerLogic.rowHeightDp(1.5f))
         assertEquals(160, ModelPickerLogic.rowHeightDp(2.0f))
         assertEquals(332, ModelPickerLogic.preferredHeightDp(2, 2.0f))
-        assertEquals(400, ModelPickerLogic.preferredHeightDp(3, 2.0f))
+        assertEquals(332, ModelPickerLogic.preferredHeightDp(3, 2.0f))
 
         val normal = ModelPickerLogic.parse(payload(revision = 1) + ("textScale" to 1.0))
         val large = ModelPickerLogic.parse(payload(revision = 2) + ("textScale" to 2.0))
@@ -305,8 +329,8 @@ class NativeModelPickerTest {
         assertEquals(308, ModelPickerLogic.preferredHeightDp(5, 1.0f, compact = true, columns = 1))
         assertEquals(180, ModelPickerLogic.preferredHeightDp(5, 1.0f, compact = true, columns = 2))
         assertEquals(52, ModelPickerLogic.preferredHeightDp(1, 1.0f, compact = true, columns = 2))
-        assertEquals(340, ModelPickerLogic.preferredHeightDp(8, 1.0f, compact = true, columns = 1))
-        assertEquals(340, ModelPickerLogic.preferredHeightDp(12, 1.0f, compact = true, columns = 2))
+        assertEquals(308, ModelPickerLogic.preferredHeightDp(8, 1.0f, compact = true, columns = 1))
+        assertEquals(372, ModelPickerLogic.preferredHeightDp(12, 1.0f, compact = true, columns = 2))
 
         // Any visible description or duplicate label disables compact layout for the whole list.
         val withDesc = ModelPickerLogic.parse(payload(revision = 3) + ("compact" to true))

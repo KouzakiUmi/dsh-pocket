@@ -142,6 +142,7 @@ class NativeEnginePanel(
             context, checked,
             color(if (checked) "accent" else "muted"),
             color(if (checked) "selection" else "track"),
+            style = model["switchStyle"] as? Map<*, *>,
         )
         addRow(
             card = card,
@@ -170,7 +171,7 @@ class NativeEnginePanel(
 
         val card = LinearLayout(context).apply {
             orientation = VERTICAL
-            background = cardDrawable(color("card"))
+            background = NativeCardStyle.from(data)?.drawable(this, color("card")) ?: cardDrawable(color("card"))
             clipToOutline = true
         }
         addView(card, LayoutParams(MATCH_PARENT, WRAP_CONTENT))

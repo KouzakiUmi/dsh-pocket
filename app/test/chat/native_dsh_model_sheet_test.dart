@@ -4,6 +4,7 @@ import 'package:dsh_app/state/read_list_cache.dart';
 import 'package:dsh_app/ui/chat/model_search_index.dart';
 import 'package:dsh_app/ui/chat/model_sheet.dart';
 import 'package:dsh_app/ui/chat/native_model_list.dart';
+import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -115,6 +116,34 @@ void main() {
     await pumpFrames(tester);
   }
 
+  testWidgets('long channel popup reveals the current provider and consumes outside taps', (tester) async {
+    await open(
+      tester,
+      groups: [for (var i = 0; i < 22; i++) _group('Provider $i', count: 5, plain: true)],
+      current: const ModelSelection(provider: 'Provider 16', model: 'shared-0'),
+    );
+    await tester.tap(find.text('Provider 16'));
+    await pumpFrames(tester);
+    final menu = find.byKey(const ValueKey('model-channel-menu'));
+    final selected = find.descendant(of: menu, matching: find.text('Provider 16'));
+    final rect = tester.getRect(menu);
+    expect(rect.height, lessThanOrEqualTo(360));
+    expect(rect.contains(tester.getCenter(selected)), isTrue);
+    await pick(tester, 'shared-1');
+    expect(picks, isEmpty);
+    final field = find.byType(TextField);
+    final outside = tester.getRect(field).centerLeft + const Offset(8, 0);
+    expect(rect.contains(outside), isFalse);
+    await tester.tapAt(outside);
+    await pumpFrames(tester);
+    expect(menu, findsNothing);
+    expect(find.text('Provider 16'), findsOneWidget);
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(picks, isEmpty);
+    await pick(tester, 'shared-1');
+    expect(picks.single.provider, 'Provider 16');
+  });
+
   test('model search narrows hits, keeps prior indices stable and restores wider queries', () {
     var reads = 0;
     final index = ModelSearchIndex(1000, (i) {
@@ -163,16 +192,102 @@ void main() {
     expect(picks.single.reasoningEffort, 'high');
   });
 
-  testWidgets('five short names use two compact columns and search returns one 52dp pill', (tester) async {
+  testWidgets('DSH remeasures all labels including a long odd last card and applies live pack changes', (tester) async {
+    const pack = ThemePack(
+      id: 'custom',
+      name: 'Custom',
+      palette: ThemePaletteSpec(
+        dark: ThemeColorOverrides(cardFill: 0xff123456, hairline: 0xffabcdef, textTertiary: 0xff998877),
+      ),
+      typography: ThemeTypographySpec(uiFont: 'serif'),
+      shapes: ThemeShapeSpec(cornerStyle: ThemeCornerStyle.bevel, cardRadius: 12),
+    );
+    const models = [
+      AgentOption(id: 'a', label: 'One'),
+      AgentOption(id: 'b', label: 'Two'),
+      AgentOption(
+        id: 'c',
+        label: 'A very long custom model name priced separately by the channel for each million tokens',
+      ),
+    ];
+    Future<void> show(ThemePack? active, List<int> visible, {Map<String, String> fonts = const {}}) async {
+      await tester.pumpWidget(
+        testApp(
+          Theme(
+            data: buildDarkTheme(themePack: active, loadedFonts: fonts),
+            child: Scaffold(
+              body: SizedBox(
+                width: 320,
+                child: NativeModelList(models: models, visible: visible, current: 'a', onPick: (_) {}),
+              ),
+            ),
+          ),
+        ),
+      );
+      await pumpFrames(tester);
+    }
+
+    await show(null, [0, 1, 2]);
+    expect(renders.last['columns'], 1);
+    final heights = renders.last['dshRowHeights'] as List;
+    expect(heights, hasLength(3));
+    expect(heights.last, greaterThan(heights.first as int));
+    await show(pack, [0, 1, 2]);
+    expect(renders.last['models'], isNull);
+    final colors = renders.last['colors'] as Map;
+    expect(colors['surface'], 0xff123456);
+    expect(colors['muted'], 0xff998877);
+    expect(colors['family'], 'serif');
+    final style = colors['cardStyle'] as Map;
+    expect(style['shape'], 'bevel');
+    expect(style['radius'], 6);
+    expect(style['stroke'], 0xffabcdef);
+    await show(pack, [0, 1]);
+    expect(renders.last['columns'], 2);
+    expect(renders.last['dshRowHeights'], hasLength(1));
+    await show(ThemePack.terminalNoir, [0, 1]);
+    final terminal = renders.last['colors'] as Map;
+    expect(terminal['family'], AppType.monoFamily);
+    expect((terminal['cardStyle'] as Map)['shape'], 'bevel');
+    expect((terminal['cardStyle'] as Map)['radius'], 5);
+    const imported = ThemePack(
+      id: 'user-test',
+      name: 'Test',
+      folderPath: '/private/themes/user-test',
+      assetRevision: 7,
+      typography: ThemeTypographySpec(uiFont: 'Demo.ttf'),
+    );
+    await show(imported, [0, 1], fonts: const {'Demo.ttf': 'dsh-theme-user-test-Demo.ttf'});
+    expect((renders.last['colors'] as Map)['themeFont'], {'id': 'user-test', 'file': 'Demo.ttf', 'revision': 7});
+    expect(renders.last.toString(), isNot(contains('/private')));
+    await show(null, [0, 1]);
+    expect(((renders.last['colors'] as Map)['cardStyle'] as Map)['shape'], 'squircle');
+    expect(channels, hasLength(1));
+  });
+
+  testWidgets('five short names share three measured rows and search returns one full card', (tester) async {
     await open(tester, count: 5, plain: true);
     expect(renders.last['models'], hasLength(5));
     expect(renders.last['compact'], isTrue);
     expect(renders.last['columns'], 2);
     expect(
       renders.last.keys,
-      unorderedEquals(['revision', 'models', 'current', 'enabled', 'textScale', 'compact', 'columns', 'colors']),
+      unorderedEquals([
+        'revision',
+        'models',
+        'current',
+        'enabled',
+        'textScale',
+        'compact',
+        'columns',
+        'dshRowHeights',
+        'colors',
+      ]),
     );
-    expect(tester.getSize(find.byType(NativeModelList)).height, 180);
+    final rows = (renders.last['dshRowHeights'] as List).cast<int>();
+    expect(rows, hasLength(3));
+    expect(tester.getSize(find.byType(NativeModelList)).height, rows.reduce((a, b) => a + b) + 24);
+    expect(((renders.last['colors'] as Map)['cardStyle'] as Map)['shape'], 'squircle');
 
     final full = renders.last['revision'] as int;
     await tester.enterText(find.byType(TextField), 'MODEL 4');
@@ -192,10 +307,12 @@ void main() {
         'textScale',
         'compact',
         'columns',
+        'dshRowHeights',
         'colors',
       ]),
     );
-    expect(tester.getSize(find.byType(NativeModelList)).height, 52);
+    final narrowed = renders.last['dshRowHeights'] as List;
+    expect(tester.getSize(find.byType(NativeModelList)).height, narrowed.single);
     await pick(tester, 'shared-4');
     expect(picks.single.model, 'shared-4');
     expect(picks.single.reasoningEffort, 'high');
@@ -315,8 +432,11 @@ void main() {
     expect(find.byType(ModelCardGrid<ModelInfo>), findsNothing);
     expect(renders.last['textScale'], 2.0);
     expect(renders.last['compact'], isFalse);
-    expect(renders.last['columns'], 1);
-    expect(tester.getSize(find.byType(NativeModelList)).height, 400.0);
+    final rows = (renders.last['dshRowHeights'] as List).cast<int>();
+    expect(rows.first, greaterThan(68));
+    final height = tester.getSize(find.byType(NativeModelList)).height;
+    expect(height, lessThanOrEqualTo(400));
+    expect((height + 12) % (rows.first + 12), 0);
     expect(tester.takeException(), isNull);
     await pick(tester, 'shared-2');
     expect(picks.single.model, 'shared-2');
@@ -330,7 +450,7 @@ void main() {
     expect(renders.last['models'], hasLength(2));
     expect(renders.last['compact'], isFalse);
     expect(renders.last['columns'], 2);
-    expect(tester.getSize(find.byType(NativeModelList)).height, 68);
+    expect(tester.getSize(find.byType(NativeModelList)).height, (renders.last['dshRowHeights'] as List).single);
     await pick(tester, 'shared-1');
     expect(picks.single.model, 'shared-1');
   });

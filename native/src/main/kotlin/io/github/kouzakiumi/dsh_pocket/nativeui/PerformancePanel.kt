@@ -56,7 +56,7 @@ class PerformancePanel(context: Context, private val change: (String, Any?) -> U
 
     private fun group(): LinearLayout = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        background = pill(color("card"))
+        background = NativeCardStyle.from(model)?.drawable(this, color("card")) ?: pill(color("card"))
         clipToOutline = true
         body.addView(this, MATCH_PARENT, WRAP_CONTENT)
     }
@@ -99,6 +99,7 @@ class PerformancePanel(context: Context, private val change: (String, Any?) -> U
             context, checked,
             color(if (checked) "accent" else "muted"),
             color(if (checked) "selection" else "track"),
+            style = model["switchStyle"] as? Map<*, *>,
         )
         row(group, id, control, enabled) { change(id, !checked) }
     }

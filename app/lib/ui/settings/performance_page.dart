@@ -1,11 +1,11 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../theme/native_card_theme.dart';
 import '../../l10n/l10n.dart';
 import '../../performance/performance_state.dart';
 import '../../state/android_features.dart';
@@ -273,7 +273,7 @@ Map<String, Object> nativePerformanceModel(
     'target': ?target,
     'fg': c.onSurface.toARGB32(),
     'muted': c.onSurfaceVariant.toARGB32(),
-    'card': c.surfaceContainerLowest.toARGB32(),
+    ...nativeCardFields(context, c.surfaceContainerLowest),
     'accent': c.primary.toARGB32(),
     'selection': c.primaryContainer.toARGB32(),
     'track': c.outlineVariant.toARGB32(),

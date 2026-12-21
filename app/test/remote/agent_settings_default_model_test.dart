@@ -388,6 +388,8 @@ void main() {
     expect(find.byType(AndroidView), findsOneWidget);
     expect(find.byKey(const ValueKey('agent-default-model-clear')), findsOneWidget);
     expect(renders.last['models'], hasLength(12));
+    expect(renders.last['agentCards'], isTrue);
+    expect(renders.last['columns'], 1);
     expect(renders.last['current'], 'vendor/model-1');
 
     // Filter on model ID/label and pick via native callback.

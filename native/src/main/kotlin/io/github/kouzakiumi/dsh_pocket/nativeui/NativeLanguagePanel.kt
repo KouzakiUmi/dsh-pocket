@@ -145,7 +145,7 @@ class NativeLanguagePanel(
         if (!sync.onRender(next)) return
         model = next
 
-        cardView.background = cardDrawable(next.card)
+        cardView.background = NativeCardStyle.from(data)?.drawable(cardView, next.card) ?: cardDrawable(next.card)
         ensureRows(next.options, next.divider)
         updateRows(next)
         scheduleHeightReport()

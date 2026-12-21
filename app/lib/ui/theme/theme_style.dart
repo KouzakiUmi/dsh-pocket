@@ -102,6 +102,8 @@ class DshThemeStyle extends ThemeExtension<DshThemeStyle> {
 
   /// Per-component radii: the pack's absolute value, else the scaled step.
   double get bubbleRadius => shapes.bubbleRadius ?? scaleRadius(AppShape.lg);
+  BorderRadius get groupRadius => pack == null ? AppShape.radiusLg : scaledBorderRadius(AppShape.lg);
+  BorderRadius get modelRadius => shapes.cardRadius == null ? groupRadius : BorderRadius.circular(shapes.cardRadius!);
   double get cardRadius => shapes.cardRadius ?? scaleRadius(AppShape.md);
   double get codeRadius => shapes.codeRadius ?? scaleRadius(AppShape.md);
   double get composerRadius => shapes.composerRadius ?? scaleRadius(AppShape.xl);

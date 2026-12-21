@@ -570,6 +570,7 @@ class _NewChatDefaults extends ConsumerWidget {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: SheetTitleBar.inset),
                     child: SessionModelPicker(
+                      agentCards: true,
                       models: models,
                       current: defaults.model,
                       keyPrefix: 'agent-default-model-',

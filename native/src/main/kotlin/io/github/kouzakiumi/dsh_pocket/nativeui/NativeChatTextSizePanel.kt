@@ -507,7 +507,7 @@ class NativeChatTextSizePanel(
         resetButton.text = next.reset
         resetButton.setTextColor(next.accent)
 
-        previewCard.background = previewCardDrawable(next.card)
+        previewCard.background = NativeCardStyle.from(data)?.drawable(previewCard, next.card) ?: previewCardDrawable(next.card)
         previewTextView.typeface = previewFace
         previewTextView.text = next.previewText
         previewTextView.setTextColor(next.fg)

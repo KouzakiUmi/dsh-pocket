@@ -342,6 +342,27 @@ void main() {
       semantics.dispose();
     });
 
+    testWidgets('outside tap and back dismiss only the channel menu', (tester) async {
+      final harness = _harness(crowdedCatalog);
+      await _openSheet(tester, harness);
+      final menu = find.byKey(const ValueKey('model-channel-menu'));
+      final before = _picked(tester, harness);
+      for (final back in [false, true]) {
+        await _showChannels(tester, 'DeepSeek');
+        expect(tester.getSize(menu).height, lessThanOrEqualTo(360));
+        if (back) {
+          await tester.binding.handlePopRoute();
+        } else {
+          await tester.tapAt(const Offset(4, 90));
+        }
+        await pumpFrames(tester, 5);
+        expect(menu, findsNothing);
+        expect(_modelSearch, findsOneWidget);
+        expect(find.text('DeepSeek'), findsOneWidget);
+        expect(_picked(tester, harness), before);
+      }
+    });
+
     testWidgets('crowded channels open a scrollable menu beside search', (tester) async {
       await _openSheet(tester, _harness(crowdedCatalog));
       expect(find.byType(SegmentedPill<String>), findsOneWidget);
@@ -454,7 +475,7 @@ void main() {
   });
 
   group('geometry', () {
-    testWidgets('five models show two pairs of pills and a full-width selected pill', (tester) async {
+    testWidgets('DSH uses leading labels, themed cards and a full-width odd last item', (tester) async {
       const names = ['SenseNova 6.9 Flash', 'Qwen 4 Max', 'MiniMax M4', 'GLM 5.4', 'Kimi K3.1 Pro'];
       const selected = ModelSelection(provider: 'raccoon', model: 'm4', reasoningEffort: 'medium');
       final catalog = ModelCatalog(
@@ -471,8 +492,10 @@ void main() {
       );
       await _openSheet(tester, _harness(catalog, model: selected), brightness: Brightness.dark);
       for (final name in names) {
-        expect(tester.widget<GlassSurface>(_card(name)).stadium, isTrue);
-        expect(tester.widget<Text>(find.text(name).first).textAlign, TextAlign.center);
+        final glass = tester.widget<GlassSurface>(_card(name));
+        expect(glass.stadium, isFalse);
+        expect(glass.resolveFinish(tester.element(_card(name))).shape, isA<RoundedSuperellipseBorder>());
+        expect(tester.widget<Text>(find.text(name).first).textAlign, TextAlign.start);
       }
       final rects = names.map((name) => tester.getRect(_card(name))).toList();
       expect(rects[1].left - rects[0].right, 12);
@@ -483,10 +506,7 @@ void main() {
       expect(rects[4].top - rects[2].bottom, 12);
       final search = tester.getRect(find.descendant(of: _modelSearch, matching: find.byType(Icon)).first);
       expect(search.center.dy, tester.getCenter(find.text('Raccoon')).dy);
-      expect(
-        tester.widget<Text>(find.text(names.last).first).style?.color,
-        Theme.of(tester.element(_card(names.last))).colorScheme.primary,
-      );
+      expect(tester.widget<Text>(find.text(names.last).first).style?.fontWeight, FontWeight.w600);
     });
 
     for (final scale in [1.0, 1.3]) {

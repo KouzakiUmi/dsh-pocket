@@ -13,6 +13,7 @@ import '../../personal_build.dart';
 import '../../state/android_features.dart';
 import '../../state/slim_mode_state.dart';
 import '../theme/app_icons.dart';
+import '../theme/native_card_theme.dart';
 import 'native_settings_list.dart';
 import 'settings_widgets.dart';
 
@@ -76,6 +77,7 @@ class SlimModeSection extends ConsumerWidget {
       ],
       options: {
         'loaded': slim.loaded,
+        'switchStyle': ?nativeSwitchStyle(context),
         'onAccent': colors.onPrimary.toARGB32(),
         'track': colors.outlineVariant.toARGB32(),
         'thumb': colors.outline.toARGB32(),

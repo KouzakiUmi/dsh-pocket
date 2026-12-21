@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.nativeui
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
@@ -37,6 +38,9 @@ internal data class ModelPickerColors(
     val text: Int,
     val muted: Int,
     val outline: Int,
+    val cardStyle: NativeCardStyle? = null,
+    val selectedFill: Int? = null,
+    val selectedStroke: Int? = null,
 ) {
     companion object {
         val DEFAULT = ModelPickerColors(
@@ -55,6 +59,9 @@ internal data class ModelPickerColors(
                 text = intColor(map["text"], DEFAULT.text),
                 muted = intColor(map["muted"], DEFAULT.muted),
                 outline = intColor(map["outline"], DEFAULT.outline),
+                cardStyle = NativeCardStyle.from(map),
+                selectedFill = (map["selectedFill"] as? Number)?.toInt(),
+                selectedStroke = (map["selectedStroke"] as? Number)?.toInt(),
             )
         }
 
@@ -76,6 +83,8 @@ internal data class ModelPickerState(
     val enabled: Boolean = true,
     val textScale: Float = 1f,
     val compact: Boolean = false,
+    val agentCards: Boolean = false,
+    val dshRowHeights: List<Int>? = null,
     val columns: Int = ModelPickerLogic.DEFAULT_COLUMNS,
     val colors: ModelPickerColors = ModelPickerColors.DEFAULT,
 )
@@ -106,7 +115,7 @@ internal object ModelPickerLogic {
         val count = itemCount.coerceAtLeast(0)
         if (count == 0) return 0
         val cols = columns.coerceIn(1, 2)
-        return (count + cols - 1) / cols
+        return 1 + (count - 1) / cols
     }
 
     fun parse(args: Map<*, *>, previous: ModelPickerState? = null): ModelPickerState {
@@ -151,6 +160,14 @@ internal object ModelPickerLogic {
             }
         }
 
+        val agentCards = args["agentCards"] == true
+        // DSH supplies heights measured from all visible titles at the host
+        // text scale. Do not override the host column count for large text.
+        val heights = args["dshRowHeights"]?.let {
+            require(!agentCards && it is IntArray && it.size == rowCount(items.size, columns))
+            require(it.all { height -> height in 1..4096 })
+            it.asList()
+        }
         return ModelPickerState(
             revision = revision,
             catalog = catalog,
@@ -159,7 +176,9 @@ internal object ModelPickerLogic {
             enabled = enabled,
             textScale = textScale,
             compact = compact,
-            columns = columns,
+            agentCards = agentCards,
+            dshRowHeights = heights,
+            columns = if (agentCards) 1 else columns,
             colors = colors,
         )
     }
@@ -242,11 +261,11 @@ internal object ModelPickerLogic {
         return visibleModels.none { !rowSubtitle(it, it.label in duplicatedLabels).isNullOrEmpty() }
     }
 
-    fun rowHeightDp(textScale: Float = 1f, compact: Boolean = false): Int {
+    fun rowHeightDp(textScale: Float = 1f, compact: Boolean = false, agentCards: Boolean = false): Int {
         val scale = if (textScale.isFinite()) textScale.coerceIn(MIN_TEXT_SCALE, MAX_TEXT_SCALE) else 1f
         if (compact && !isLargeText(scale)) return COMPACT_ROW_HEIGHT_DP
         val lines = if (isLargeText(scale)) 2 else 1
-        val content = 16f + 3f + (15f * lines + 12f * lines) * 1.3f * scale
+        val content = 16f + 3f + (15f * lines + 12f * (if (agentCards) 2 else lines)) * 1.3f * scale
         return max(ROW_HEIGHT_DP, ceil(content.toDouble()).toInt())
     }
 
@@ -255,24 +274,24 @@ internal object ModelPickerLogic {
         textScale: Float = 1f,
         compact: Boolean = false,
         columns: Int = 1,
+        agentCards: Boolean = false,
     ): Int {
         val count = itemCount.coerceAtLeast(0)
         if (count == 0) return 0
         val scale = if (textScale.isFinite()) textScale.coerceIn(MIN_TEXT_SCALE, MAX_TEXT_SCALE) else 1f
-        val rows = rowCount(count, effectiveColumns(columns, scale))
+        val rows = rowCount(count, if (agentCards) 1 else effectiveColumns(columns, scale))
         val cap = if (isLargeText(scale)) LARGE_MAX_HEIGHT_DP else MAX_HEIGHT_DP
-        val total = rows * rowHeightDp(scale, compact) + (rows - 1) * GAP_DP
-        return total.coerceAtMost(cap)
+        val step = rowHeightDp(scale, compact, agentCards) + GAP_DP
+        val fitSheet = !agentCards && rows <= 6 && !isLargeText(scale)
+        val visible = if (fitSheet) rows else minOf(rows, max(1, (cap + GAP_DP) / step))
+        return visible * step - GAP_DP
     }
 }
 
 /**
- * Android-native scrollable model picker rendered as independent stadium pills
- * grouped into recycled rows inside a transparent [ListView].
- *
- * Defaults to 2 equal-width columns with 12dp column/row gaps; an odd trailing
- * item spans the full row width. Each pill owns its own click handler, visual
- * highlight, and TalkBack RadioButton semantics.
+ * DSH uses measured theme cards in one or two columns. Agent uses a full-width card
+ * with a leading title, two lines of detail and a trailing check. Both layouts
+ * share recycled rows, revision guards and TalkBack RadioButton semantics.
  */
 class NativeModelPicker(
     context: Context,
@@ -282,6 +301,7 @@ class NativeModelPicker(
     internal val listView = ListView(context)
     private val adapter = ModelRowAdapter()
     private var state = ModelPickerState()
+    private var face = Typeface.DEFAULT
     private var duplicatedLabels: Set<String> = emptySet()
     private var compactRows = false
     private var hasRendered = false
@@ -307,17 +327,24 @@ class NativeModelPicker(
         addView(listView, LayoutParams(MATCH_PARENT, MATCH_PARENT))
     }
 
-    fun render(args: Map<*, *>) {
+    fun render(args: Map<*, *>, typeface: Typeface = Typeface.DEFAULT) {
         if (disposed) return
         val next = ModelPickerLogic.parse(args, if (hasRendered) state else null)
         if (!ModelPickerLogic.shouldApply(hasRendered, state, next)) return
         // Filtering keeps the acknowledged catalog, including its duplicate labels.
         if (state.catalog !== next.catalog) duplicatedLabels = ModelPickerLogic.duplicateLabels(next.catalog)
         compactRows = ModelPickerLogic.isCompactLayout(next.compact, next.textScale, next.models, duplicatedLabels)
+        val resetScroll = !hasRendered || next.agentCards != state.agentCards ||
+            next.columns != state.columns || next.models != state.models
+        face = typeface
         state = next
         hasRendered = true
         listView.isEnabled = next.enabled
         adapter.notifyDataSetChanged()
+        if (resetScroll) {
+            val index = if (next.agentCards) next.models.indexOfFirst { it.id == next.current } else 0
+            listView.setSelection(index.coerceAtLeast(0))
+        }
     }
 
     fun dispose() {
@@ -330,7 +357,8 @@ class NativeModelPicker(
 
     private fun dp(value: Int): Int = (resources.displayMetrics.density * value).roundToInt()
 
-    private fun effectiveCols(): Int = ModelPickerLogic.effectiveColumns(state.columns, state.textScale)
+    private fun effectiveCols(): Int = if (state.dshRowHeights != null) state.columns
+        else ModelPickerLogic.effectiveColumns(state.columns, state.textScale)
 
     private inner class ModelRowAdapter : BaseAdapter() {
         override fun getCount(): Int = ModelPickerLogic.rowCount(state.models.size, effectiveCols())
@@ -356,7 +384,8 @@ class NativeModelPicker(
             }
 
             val cols = effectiveCols()
-            val rowHeightDp = ModelPickerLogic.rowHeightDp(state.textScale, compactRows)
+            val rowHeightDp = state.dshRowHeights?.get(rowIndex)
+                ?: ModelPickerLogic.rowHeightDp(state.textScale, compactRows, state.agentCards)
             val rowHeightPx = dp(rowHeightDp)
             if (row.layoutParams?.height != rowHeightPx) {
                 row.layoutParams = AbsListView.LayoutParams(MATCH_PARENT, rowHeightPx)
@@ -401,9 +430,8 @@ class NativeModelPicker(
 
         private fun createPillHolder(): PillHolder {
             val root = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setPadding(dp(12), dp(6), dp(12), dp(6))
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 isFocusable = true
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
             }
@@ -420,13 +448,25 @@ class NativeModelPicker(
                 textAlignment = View.TEXT_ALIGNMENT_CENTER
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
+                includeFontPadding = false
                 setPadding(0, dp(2), 0, 0)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
-            root.addView(title, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            root.addView(description, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            val labels = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(title, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                addView(description, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            }
+            val check = TextView(context).apply {
+                text = "✓"
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(20).toFloat())
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            root.addView(labels, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            root.addView(check, LinearLayout.LayoutParams(dp(24), WRAP_CONTENT).apply { marginStart = dp(8) })
 
-            val holder = PillHolder(root, title, description)
+            val holder = PillHolder(root, title, description, check)
             root.setOnClickListener {
                 val target = ModelPickerLogic.pickTarget(
                     disposed = disposed,
@@ -472,25 +512,41 @@ class NativeModelPicker(
             holder.selected = selected
             holder.pillEnabled = enabled
 
-            val titleSp = if (compactRows) 14f else 15f
+            val agent = state.agentCards
+            val dsh = state.dshRowHeights != null
+            val card = dsh || agent
+            val inset = dp(if (card) 16 else 12)
+            holder.root.setPadding(inset, dp(4), inset, dp(4))
+            holder.check.visibility = if (agent && selected) View.VISIBLE else View.GONE
+            holder.check.setTextColor(colors.primary)
+            val alignment = if (card) View.TEXT_ALIGNMENT_VIEW_START else View.TEXT_ALIGNMENT_CENTER
+            holder.title.textAlignment = alignment
+            holder.description.textAlignment = alignment
+            val gravity = if (card) Gravity.START else Gravity.CENTER
+            holder.title.gravity = gravity
+            holder.description.gravity = gravity
+            holder.title.typeface = face
+            holder.description.typeface = face
+            val titleSp = if (agent || (!dsh && !compactRows)) 15f else 14f
             holder.title.setTextSize(TypedValue.COMPLEX_UNIT_PX, density * titleSp * state.textScale)
-            holder.title.maxLines = if (compactRows || largeText) 2 else 1
-            holder.title.ellipsize = if (compactRows || largeText) {
-                TextUtils.TruncateAt.END
-            } else {
-                TextUtils.TruncateAt.MIDDLE
-            }
+            holder.title.maxLines = if (dsh || compactRows || largeText) 2 else 1
+            holder.title.ellipsize = TextUtils.TruncateAt.END
             holder.title.text = item.label
-            holder.title.setTextColor(if (selected) colors.primary else colors.text)
+            holder.title.setTextColor(if (selected && !dsh) colors.primary else colors.text)
             holder.title.paint.isFakeBoldText = selected
 
-            val subtitle = ModelPickerLogic.rowSubtitle(item, item.label in duplicatedLabels)
-            holder.description.setTextSize(TypedValue.COMPLEX_UNIT_PX, density * 12f * state.textScale)
-            holder.description.maxLines = if (largeText) 2 else 1
-            holder.description.ellipsize = if (largeText) {
-                TextUtils.TruncateAt.END
+            val duplicate = item.label in duplicatedLabels
+            val subtitle = if (agent && duplicate) {
+                listOfNotNull(item.id, item.description).joinToString(" · ")
             } else {
+                ModelPickerLogic.rowSubtitle(item, duplicate)
+            }
+            holder.description.setTextSize(TypedValue.COMPLEX_UNIT_PX, density * 12f * state.textScale)
+            holder.description.maxLines = if (agent || (!dsh && largeText)) 2 else 1
+            holder.description.ellipsize = if (duplicate && !agent && !largeText) {
                 TextUtils.TruncateAt.MIDDLE
+            } else {
+                TextUtils.TruncateAt.END
             }
             if (subtitle.isNullOrEmpty()) {
                 holder.description.visibility = View.GONE
@@ -504,7 +560,7 @@ class NativeModelPicker(
             holder.root.isEnabled = enabled
             holder.root.isClickable = enabled
             holder.root.alpha = if (enabled) 1f else 0.48f
-            holder.root.background = buildPillBackground(colors, selected, enabled, rowHeightPx / 2f)
+            holder.root.background = buildPillBackground(holder.root, colors, selected, enabled, rowHeightPx / 2f)
             holder.root.contentDescription = ModelPickerLogic.rowContentDescription(item)
         }
 
@@ -520,36 +576,37 @@ class NativeModelPicker(
         }
 
         private fun buildPillBackground(
+            view: View,
             colors: ModelPickerColors,
             selected: Boolean,
             enabled: Boolean,
             radiusPx: Float,
         ): StateListDrawable {
             val density = resources.displayMetrics.density
-            val strokePx = max(1, (density * 1.5f).roundToInt())
-            val normal = GradientDrawable().apply {
-                cornerRadius = radiusPx
-                if (selected) {
-                    setColor(ModelPickerLogic.withAlpha(colors.primary, 0x1F))
-                    setStroke(strokePx, colors.primary)
-                } else {
-                    setColor(colors.surface)
+            val card = state.agentCards || state.dshRowHeights != null
+            val style = colors.cardStyle?.let {
+                if (card) it else it.copy(shape = "round", radius = radiusPx / density)
+            }
+            fun layer(pressed: Boolean): android.graphics.drawable.Drawable {
+                val fill = when {
+                    pressed -> ModelPickerLogic.withAlpha(colors.primary, if (selected) 0x2E else 0x1A)
+                    selected -> colors.selectedFill ?: ModelPickerLogic.withAlpha(colors.primary, 0x1F)
+                    else -> colors.surface
+                }
+                val stroke = colors.selectedStroke ?: colors.primary
+                if (style != null) {
+                    val edge = if (selected) style.copy(stroke = stroke, width = 1.5f) else style
+                    return edge.drawable(view, fill)
+                }
+                return GradientDrawable().apply {
+                    cornerRadius = if (card) dp(20).toFloat() else radiusPx
+                    setColor(fill)
+                    if (selected) setStroke(max(1, (density * 1.5f).roundToInt()), stroke)
                 }
             }
             return StateListDrawable().apply {
-                if (enabled) {
-                    val pressed = GradientDrawable().apply {
-                        cornerRadius = radiusPx
-                        if (selected) {
-                            setColor(ModelPickerLogic.withAlpha(colors.primary, 0x2E))
-                            setStroke(strokePx, colors.primary)
-                        } else {
-                            setColor(ModelPickerLogic.withAlpha(colors.primary, 0x1A))
-                        }
-                    }
-                    addState(intArrayOf(android.R.attr.state_pressed), pressed)
-                }
-                addState(intArrayOf(), normal)
+                if (enabled) addState(intArrayOf(android.R.attr.state_pressed), layer(true))
+                addState(intArrayOf(), layer(false))
             }
         }
     }
@@ -565,6 +622,7 @@ class NativeModelPicker(
         val root: LinearLayout,
         val title: TextView,
         val description: TextView,
+        val check: TextView,
         var position: Int = -1,
         var revision: Int = -1,
         var id: String = "",

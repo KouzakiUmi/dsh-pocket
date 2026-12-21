@@ -364,13 +364,15 @@ class NativeSettingsPage(
         }
         model = next
 
-        setBackgroundColor(next.bg)
-        topBar.bind(next.title, next.backLabel, next.fg, next.bg)
+        val cardStyle = NativeCardStyle.from(data)
+        val background = if (cardStyle == null) next.bg else Color.TRANSPARENT
+        setBackgroundColor(background)
+        topBar.bind(next.title, next.backLabel, next.fg, background)
         subtitleView.text = next.subtitle
         subtitleView.setTextColor(next.muted)
         subtitleView.visibility = if (next.subtitle.isNullOrBlank()) GONE else VISIBLE
 
-        syncGroups(next, data, panels, iconTypeface)
+        syncGroups(next, data, panels, iconTypeface, cardStyle)
 
         val target = next.target
         if (target == null) {
@@ -388,6 +390,7 @@ class NativeSettingsPage(
         themeData: Map<*, *>,
         panels: Map<String, View>,
         iconTypeface: Typeface?,
+        cardStyle: NativeCardStyle?,
     ) {
         val nextIds = page.groups.map { it.id }
         val nextIdSet = nextIds.toSet()
@@ -416,7 +419,7 @@ class NativeSettingsPage(
                 entry.cardView.setBackgroundColor(Color.TRANSPARENT)
             } else {
                 entry.cardView.clipToOutline = true
-                entry.cardView.background = cardDrawable(page.card)
+                entry.cardView.background = cardStyle?.drawable(entry.cardView, page.card) ?: cardDrawable(page.card)
             }
 
             val footerText = group.footer.orEmpty()

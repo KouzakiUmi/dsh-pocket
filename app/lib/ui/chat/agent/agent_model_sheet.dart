@@ -5,10 +5,11 @@
 //                    ───
 //   选择模型                               (×)
 //     Claude Agent
-//   ╭─────────────────╮  ╭─────────────────╮
-//   │ Opus 4.5     (✓)│  │ Sonnet 4.5   ( )│
-//   │ 最强，适合复杂任务 │  │ 日常编码        │
-//   ╰─────────────────╯  ╰─────────────────╯
+//   [ Search models          ] [ Channel ]
+//   ╭─────────────────────────────────────╮
+//   │ Opus 4.5                         ✓  │
+//   │ 最强，适合复杂任务                  │
+//   ╰─────────────────────────────────────╯
 //     思考深度
 //   (( 默认 )  低    中    高    最高   )
 //               Agent 设置 ›
@@ -31,7 +32,6 @@ import '../../../state/agent_backend_state.dart';
 import '../../../state/agent_settings_state.dart';
 import '../../../state/pi_channel_models.dart';
 import '../../common/app_sheet.dart';
-import '../../common/segmented_pill.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../common/smooth_size.dart';
 import '../../remote/agent_settings_page.dart';
@@ -40,8 +40,9 @@ import '../../remote/channels/channel_bits.dart' show agentHasChannels;
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../composer.dart' show Composer;
-import '../model_sheet.dart' show ComposerFootPill, effortLabel;
+import '../model_sheet.dart' show ComposerFootPill, effortLabel, pickerControlHeight;
 import '../session_model_picker.dart';
+import 'agent_effort_picker.dart';
 
 /// A model id the backend gave no label for, without its vendor path and
 /// release date: `anthropic/claude-sonnet-4-5-20250929` → `claude-sonnet-4-5`.
@@ -346,7 +347,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     return SessionModelSheet(
       children: [
         // What the models below come from; a tap switches it.
-        if (routes)
+        if (routes && (saved || models.isEmpty))
           Padding(
             padding: const EdgeInsets.fromLTRB(inset, 0, inset, 8),
             child: Row(
@@ -394,6 +395,8 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: inset),
             child: SessionModelPicker(
+              agentCards: true,
+              channel: routes ? AgentRouteChip(backendId: view.backendId, height: pickerControlHeight(context)) : null,
               key: ValueKey((view.backendId, view.conversation, view.conversationKey)),
               models: models,
               current: unavailable ? null : model,
@@ -416,16 +419,13 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
                         ? l10n.piThinkingOffOnly
                         : effortLabel(efforts.single.id, efforts.single.label),
                   )
-                : SegmentedPill<String?>(
+                : AgentEffortPicker(
                     height: 40,
-                    segments: [
-                      if (!livePi) PillSegment(null, l10n.commonDefault),
-                      for (final e in efforts) PillSegment(e.id, effortLabel(e.id, e.label)),
-                    ],
+                    efforts: efforts,
+                    includeDefault: !livePi,
+                    defaultLabel: l10n.commonDefault,
                     selected: efforts.any((e) => e.id == effort) ? effort : null,
-                    onChanged: (next) {
-                      if (!locked) unawaited(_pickEffort(next));
-                    },
+                    onChanged: locked ? null : (next) => unawaited(_pickEffort(next)),
                   ),
           ),
           if (!livePi && channelModels?.offOnly(model) == true)

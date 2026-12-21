@@ -295,7 +295,7 @@ class NativeReplyPrefsPanel(
         descriptionView.text = next.description
         descriptionView.setTextColor(next.muted)
 
-        cardView.background = cardDrawable(next.card, next.border)
+        cardView.background = NativeCardStyle.from(data)?.drawable(cardView, next.card) ?: cardDrawable(next.card, next.border)
 
         if (appliedMaxChars != next.maxChars) {
             appliedMaxChars = next.maxChars

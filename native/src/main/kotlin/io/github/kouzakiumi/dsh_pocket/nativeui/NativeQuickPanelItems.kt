@@ -359,7 +359,7 @@ class NativeQuickPanelItems(
         model = next
 
         ensureRowViews()
-        cardView.background = cardDrawable(next.card)
+        cardView.background = NativeCardStyle.from(data)?.drawable(cardView, next.card) ?: cardDrawable(next.card)
         rebuildOrderIfNeeded(next.divider)
         bindRows(next)
         scheduleHeightReport()

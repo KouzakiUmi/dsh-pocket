@@ -48,9 +48,11 @@ internal data class NativeSettingsSearchModel(
     val muted: Int,
     val accent: Int,
     val divider: Int,
+    private val packOnAccent: Int? = null,
 ) {
     val onAccent: Int
         get() {
+            packOnAccent?.let { return it }
             val lum = 0.299 * Color.red(accent) + 0.587 * Color.green(accent) + 0.114 * Color.blue(accent)
             return if (lum > 155) Color.BLACK else Color.WHITE
         }
@@ -122,6 +124,7 @@ internal data class NativeSettingsSearchModel(
                 muted = muted,
                 accent = accent,
                 divider = divider,
+                packOnAccent = parseColor(map, "onAccent"),
             )
         }
     }
@@ -404,6 +407,8 @@ class NativeSettingsSearchPage(
     private fun withAlpha(color: Int, alpha: Int): Int =
         (color and 0x00FFFFFF) or (alpha.coerceIn(0, 255) shl 24)
 
+    private var cardStyle: NativeCardStyle? = null
+
     private fun cardDrawable(fill: Int) = GradientDrawable().apply {
         cornerRadius = dp(22).toFloat()
         setColor(fill)
@@ -452,8 +457,10 @@ class NativeSettingsSearchPage(
         model = next
         this.index = index
 
-        setBackgroundColor(next.bg)
-        topBar.bind(next.title, next.backLabel, next.fg, next.bg)
+        cardStyle = NativeCardStyle.from(data)
+        val background = if (cardStyle == null) next.bg else Color.TRANSPARENT
+        setBackgroundColor(background)
+        topBar.bind(next.title, next.backLabel, next.fg, background)
 
         searchInput.hint = next.hint
         searchInput.setTextColor(next.fg)
@@ -557,7 +564,7 @@ class NativeSettingsSearchPage(
             contentLayout.addView(sectionHeader(current.recentLabel, current.muted), LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             val card = LinearLayout(context).apply {
                 orientation = VERTICAL
-                background = cardDrawable(current.card)
+                background = cardStyle?.drawable(this, current.card) ?: cardDrawable(current.card)
                 clipToOutline = true
             }
             val dividerH = max(1, (resources.displayMetrics.density * 0.5f).roundToInt())
@@ -609,7 +616,7 @@ class NativeSettingsSearchPage(
         val card = LinearLayout(context).apply {
             orientation = VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = cardDrawable(current.card)
+            background = cardStyle?.drawable(this, current.card) ?: cardDrawable(current.card)
             setPaddingRelative(dp(20), dp(24), dp(20), dp(24))
         }
         val msg = TextView(context).apply {
@@ -666,7 +673,7 @@ class NativeSettingsSearchPage(
         contentLayout.addView(sectionHeader(groupTitle, current.muted), LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         val card = LinearLayout(context).apply {
             orientation = VERTICAL
-            background = cardDrawable(current.card)
+            background = cardStyle?.drawable(this, current.card) ?: cardDrawable(current.card)
             clipToOutline = true
         }
         val dividerH = max(1, (resources.displayMetrics.density * 0.5f).roundToInt())

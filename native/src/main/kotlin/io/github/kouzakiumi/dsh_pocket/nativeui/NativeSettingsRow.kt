@@ -35,9 +35,13 @@ internal data class NativeSettingsRowTheme(
     val muted: Int,
     val accent: Int,
     val divider: Int,
+    private val packOnAccent: Int? = null,
+    val switchStyle: Map<*, *>? = null,
+    val danger: Int = 0xFFDC2626.toInt(),
 ) {
     val onAccent: Int
         get() {
+            packOnAccent?.let { return it }
             val lum = 0.299 * Color.red(accent) + 0.587 * Color.green(accent) + 0.114 * Color.blue(accent)
             return if (lum > 155) Color.BLACK else Color.WHITE
         }
@@ -56,6 +60,9 @@ internal data class NativeSettingsRowTheme(
             muted = parseColor(map, "muted", Color.DKGRAY),
             accent = parseColor(map, "accent", 0xFF2563EB.toInt()),
             divider = parseColor(map, "divider", Color.LTGRAY),
+            switchStyle = map["switchStyle"] as? Map<*, *>,
+            packOnAccent = (map["onAccent"] as? Number)?.toInt(),
+            danger = parseColor(map, "danger", 0xFFDC2626.toInt()),
         )
     }
 }
@@ -605,6 +612,7 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
                 val indicator = SettingsIndicator(
                     context,
                     checked = current.toggleValue,
+                    style = t.switchStyle,
                     ink = if (current.toggleValue) t.onAccent else t.muted,
                     track = if (current.toggleValue) t.accent else withAlpha(t.muted, 0x44),
                 ).apply {
@@ -926,7 +934,7 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
         val saveBtn = activeSaveButton ?: return
         val valid = current.kind != "number" || current.isValidNumber(draftText)
         val borderColor = when {
-            !valid -> 0xFFDC2626.toInt()
+            !valid -> t.danger
             else -> withAlpha(t.muted, 0x80)
         }
         edit.setTextColor(t.fg)

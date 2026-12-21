@@ -10,8 +10,76 @@ import 'package:flutter/services.dart';
 
 import '../../l10n/l10n.dart';
 import '../theme/app_icons.dart';
+import '../theme/native_card_theme.dart';
+import '../theme/semantic_colors.dart';
+import '../theme/theme_style.dart';
 
-/// Native model pills shared by the DSH, Hive and Agent sheets.
+enum ModelCardLayout { dsh, agent, hive }
+
+typedef _ThemeFont = ({String id, String file, int revision});
+
+_ThemeFont? _themeFont(DshThemeStyle style) {
+  final file = style.typography.uiFont;
+  if (style.folderPath == null || !style.loadedFonts.containsKey(file)) return null;
+  return (id: style.pack!.id, file: file, revision: style.assetRevision);
+}
+
+/// DSH measures every name at its selected weight, including the odd last
+/// entry. Search and the platform view use exactly the same width budget.
+typedef ModelCardMetrics = ({TextStyle title, TextStyle detail, TextScaler scaler, TextDirection direction});
+
+ModelCardMetrics modelCardMetrics(BuildContext context) {
+  final text = Theme.of(context).textTheme;
+  return (
+    title: (text.titleSmall ?? const TextStyle(fontSize: 14)).copyWith(
+      height: 1.3,
+      fontWeight: MediaQuery.boldTextOf(context) ? FontWeight.bold : FontWeight.w600,
+    ),
+    detail: text.bodySmall ?? const TextStyle(fontSize: 12),
+    scaler: MediaQuery.textScalerOf(context),
+    direction: Directionality.of(context),
+  );
+}
+
+({int columns, Int32List heights}) measureModelCards(
+  ModelCardMetrics metrics,
+  double width,
+  int count,
+  String Function(int) name,
+  bool Function(int) hasDetail,
+) {
+  const horizontal = 2 * (14 + 1.5); // label padding and selection border
+  const vertical = 2 * (12 + 1.5);
+  final half = (width - NativeModelList.gap) / 2 - horizontal;
+  final full = math.max(0.0, width - horizontal);
+  final painter = TextPainter(textDirection: metrics.direction, textScaler: metrics.scaler, maxLines: 2);
+  try {
+    painter.text = TextSpan(text: 'Ag', style: metrics.detail);
+    painter.layout();
+    final detail = 3 + painter.height;
+    Int32List? measure(int columns) {
+      final rows = Int32List((count + columns - 1) ~/ columns);
+      for (var i = 0; i < count; i++) {
+        final paired = columns == 2;
+        painter.text = TextSpan(text: name(i), style: metrics.title);
+        painter.layout(maxWidth: paired ? half : full);
+        if (paired && painter.didExceedMaxLines) return null;
+        if (paired && i == count - 1 && count.isOdd) painter.layout(maxWidth: full);
+        final height = (vertical + painter.height + (hasDetail(i) ? detail : 0)).ceil();
+        final row = i ~/ columns;
+        rows[row] = math.max(rows[row], math.max(48, height));
+      }
+      return rows;
+    }
+
+    final pairs = half > 0 ? measure(2) : null;
+    return pairs == null ? (columns: 1, heights: measure(1)!) : (columns: 2, heights: pairs);
+  } finally {
+    painter.dispose();
+  }
+}
+
+/// Native model options shared by the DSH, Hive and Agent sheets.
 /// [visible] indexes [models] in catalog order. Each caller owns search and
 /// selection policy; failures stay on this native view with an explicit retry.
 class NativeModelList extends StatelessWidget {
@@ -35,10 +103,10 @@ class NativeModelList extends StatelessWidget {
     return scale.isFinite ? scale.clamp(minTextScale, maxTextScale) : 1.0;
   }
 
-  static double rowHeightDp(double textScale) {
+  static double rowHeightDp(double textScale, {bool agentCards = false}) {
     final scale = textScale.isFinite ? textScale.clamp(minTextScale, maxTextScale) : 1.0;
     final lines = scale > largeTextScaleThreshold ? 2 : 1;
-    final content = 16.0 + 3.0 + (15.0 * lines + 12.0 * lines) * 1.3 * scale;
+    final content = 16.0 + 3.0 + (15.0 * lines + 12.0 * (agentCards ? 2 : lines)) * 1.3 * scale;
     return math.max(rowHeightDpBase, content.ceilToDouble());
   }
 
@@ -46,6 +114,7 @@ class NativeModelList extends StatelessWidget {
     super.key,
     required this.models,
     required this.visible,
+    this.layout = ModelCardLayout.dsh,
     required this.current,
     required this.onPick,
   });
@@ -53,18 +122,24 @@ class NativeModelList extends StatelessWidget {
   final String? current;
   final ValueChanged<String>? onPick;
   final List<int> visible;
+  final ModelCardLayout layout;
+  bool get agentCards => layout == ModelCardLayout.agent;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scale = effectiveTextScale(context);
+    final style = DshThemeStyle.of(context);
     return LayoutBuilder(
       builder: (context, constraints) => _ModelViewport(
         picker: this,
         width: constraints.maxWidth,
         scale: scale,
         colors: theme.colorScheme,
-        direction: Directionality.of(context),
+        card: nativeCardTheme(context, modelRadius: layout == ModelCardLayout.hive ? null : style.modelRadius),
+        metrics: modelCardMetrics(context),
+        themeFont: _themeFont(style),
+        muted: theme.extension<DshColors>()?.textTertiary ?? theme.colorScheme.onSurfaceVariant,
       ),
     );
   }
@@ -78,14 +153,20 @@ class _ModelViewport extends StatefulWidget {
     required this.width,
     required this.scale,
     required this.colors,
-    required this.direction,
+    required this.card,
+    required this.metrics,
+    required this.themeFont,
+    required this.muted,
   });
 
   final NativeModelList picker;
   final double width;
   final double scale;
   final ColorScheme colors;
-  final TextDirection direction;
+  final NativeCardTheme? card;
+  final ModelCardMetrics metrics;
+  final _ThemeFont? themeFont;
+  final Color muted;
 
   @override
   State<_ModelViewport> createState() => _ModelViewportState();
@@ -96,6 +177,7 @@ class _ModelViewportState extends State<_ModelViewport> {
   late Set<String> _duplicates;
   late bool _compact;
   late int _columns;
+  Int32List? _dshRowHeights;
   static const _name = 'dsh/native/session_models';
   int _attempt = 0;
   MethodChannel? _channel;
@@ -163,6 +245,24 @@ class _ModelViewportState extends State<_ModelViewport> {
           final model = picker.models[index];
           return (model.description?.trim().isNotEmpty ?? false) || _duplicates.contains(_label(model));
         });
+    _dshRowHeights = null;
+    if (picker.agentCards) {
+      _columns = 1;
+      return;
+    }
+    if (picker.layout == ModelCardLayout.dsh) {
+      AgentOption model(int i) => picker.models[picker.visible[i]];
+      final measured = measureModelCards(
+        widget.metrics,
+        widget.width,
+        picker.visible.length,
+        (i) => _label(model(i)),
+        (i) => (model(i).description?.trim().isNotEmpty ?? false) || _duplicates.contains(_label(model(i))),
+      );
+      _columns = measured.columns;
+      _dshRowHeights = measured.heights;
+      return;
+    }
     _columns = !large && _fitsPair() ? 2 : 1;
   }
 
@@ -172,7 +272,7 @@ class _ModelViewportState extends State<_ModelViewport> {
     final fontSize = (_compact ? 14 : 15) * widget.scale;
     if (room < fontSize * 6) return false;
     final lines = _compact && widget.scale <= 1.15 ? 2 : 1;
-    final painter = TextPainter(textDirection: widget.direction, maxLines: lines);
+    final painter = TextPainter(textDirection: widget.metrics.direction, maxLines: lines);
     final style = TextStyle(fontSize: fontSize, fontWeight: FontWeight.w600);
     try {
       // An unmatched last pill already has a full row.
@@ -198,13 +298,17 @@ class _ModelViewportState extends State<_ModelViewport> {
     if (changed) _indexLabels();
     final relayout =
         changed ||
+        old.picker.layout != picker.layout ||
+        old.metrics != widget.metrics ||
+        old.themeFont != widget.themeFont ||
         old.width != widget.width ||
         old.scale != widget.scale ||
-        old.direction != widget.direction ||
         !listEquals(old.picker.visible, picker.visible);
     if (relayout) _layout();
     if (relayout ||
         old.colors != widget.colors ||
+        old.card != widget.card ||
+        old.muted != widget.muted ||
         picker.current != old.picker.current ||
         (picker.onPick == null) != (old.picker.onPick == null)) {
       _scheduleRender();
@@ -257,6 +361,11 @@ class _ModelViewportState extends State<_ModelViewport> {
   Future<void> _render(MethodChannel channel) async {
     _rendering = true;
     final colors = widget.colors;
+    final card = widget.card;
+    final dark = colors.brightness == Brightness.dark;
+    final surface = card == null
+        ? (dark ? Colors.white.withValues(alpha: 0.08) : colors.onSurface.withValues(alpha: 0.06))
+        : Color(card.fill);
     final revision = _revision;
     final models = picker.models;
     final visible = picker.visible;
@@ -283,13 +392,26 @@ class _ModelViewportState extends State<_ModelViewport> {
             'textScale': widget.scale,
             'compact': _compact,
             'columns': _columns,
+            if (picker.agentCards) 'agentCards': true,
+            'dshRowHeights': ?_dshRowHeights,
             'colors': {
-              'surface': colors.brightness == Brightness.dark
-                  ? Colors.white.withValues(alpha: 0.08).toARGB32()
-                  : colors.onSurface.withValues(alpha: 0.06).toARGB32(),
+              'surface': surface.toARGB32(),
+              'cardStyle': ?card?.style,
+              if (widget.themeFont case final font?)
+                'themeFont': {'id': font.id, 'file': font.file, 'revision': font.revision}
+              else if (widget.metrics.title.fontFamily case final family?)
+                if (const {'NotoSansSC', 'serif', 'monospace', 'JetBrainsMono', 'MapleMonoNF'}.contains(family))
+                  'family': family,
+              if (card != null) ...{
+                'selectedFill': Color.alphaBlend(
+                  colors.primary.withValues(alpha: dark ? 0.18 : 0.10),
+                  surface,
+                ).toARGB32(),
+                'selectedStroke': colors.primary.withValues(alpha: dark ? 0.70 : 0.55).toARGB32(),
+              },
               'primary': colors.primary.toARGB32(),
               'text': colors.onSurface.toARGB32(),
-              'muted': colors.onSurfaceVariant.toARGB32(),
+              'muted': widget.muted.toARGB32(),
               'outline': colors.outlineVariant.toARGB32(),
             },
           })
@@ -342,14 +464,28 @@ class _ModelViewportState extends State<_ModelViewport> {
       );
     }
     final textScale = widget.scale;
-    final rowHeight = _compact ? NativeModelList.compactHeight : NativeModelList.rowHeightDp(textScale);
+    final rowHeight = _compact
+        ? NativeModelList.compactHeight
+        : NativeModelList.rowHeightDp(textScale, agentCards: picker.agentCards);
     final maxHeight = textScale > NativeModelList.largeTextScaleThreshold
         ? NativeModelList.largeMaxHeightDp
         : NativeModelList.maxHeightDp;
     final rows = math.max(1, (picker.visible.length + _columns - 1) ~/ _columns);
-    final contentHeight = rowHeight * rows + NativeModelList.gap * (rows - 1);
-    final height = math.min(maxHeight, contentHeight);
-    final scrollable = contentHeight > maxHeight;
+    // Keep small grids in the outer scroll view. Long catalogs open on
+    // complete rows, including when only some cards have a description.
+    final fitSheet = !picker.agentCards && rows <= 6 && textScale <= NativeModelList.largeTextScaleThreshold;
+    var height = 0.0;
+    var scrollable = false;
+    for (var i = 0; i < rows; i++) {
+      final heights = _dshRowHeights;
+      final h = heights == null || heights.isEmpty ? rowHeight : heights[i].toDouble();
+      final next = height + h + (i == 0 ? 0 : NativeModelList.gap);
+      if (!fitSheet && i > 0 && next > maxHeight) {
+        scrollable = true;
+        break;
+      }
+      height = next;
+    }
     final attempt = _attempt;
     return SizedBox(
       height: height,

@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../l10n/l10n.dart';
 import '../common/sheet_title_bar.dart';
-import 'model_sheet.dart' show ModelCardGrid;
+import 'model_sheet.dart' show ModelCardGrid, ModelSearchField;
 import 'model_search_index.dart';
 import 'native_model_list.dart';
 
@@ -58,12 +58,16 @@ class SessionModelPicker extends StatefulWidget {
     required this.current,
     required this.onPick,
     this.keyPrefix = '',
+    this.channel,
+    this.agentCards = false,
   });
 
   final List<AgentOption> models;
   final String? current;
   final ValueChanged<String>? onPick;
   final String keyPrefix;
+  final Widget? channel;
+  final bool agentCards;
 
   @visibleForTesting
   static bool? debugUseNative;
@@ -74,6 +78,18 @@ class SessionModelPicker extends StatefulWidget {
 
 class _SessionModelPickerState extends State<SessionModelPicker> {
   String _filter = '';
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _clear() {
+    _controller.clear();
+    setState(() => _filter = '');
+  }
 
   late _ModelCatalog _catalog = _ModelCatalog(widget.models);
 
@@ -83,13 +99,16 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
     if (!identical(oldWidget.models, widget.models) && !_catalog.matches(widget.models)) {
       _catalog = _ModelCatalog(widget.models);
     }
-    if (_catalog.models.length <= 8) _filter = '';
+    if (_catalog.models.length <= 8 && widget.channel == null && _filter.isNotEmpty) {
+      _controller.clear();
+      _filter = '';
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final models = _catalog.models;
-    final searchable = models.length > 8;
+    final searchable = models.length > 8 || widget.channel != null;
     final visible = _catalog.search.visible(searchable ? _filter : '');
     final useNative = NativeModelList.supported(platformOverride: SessionModelPicker.debugUseNative);
     return Column(
@@ -98,21 +117,42 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
       children: [
         if (searchable)
           Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: TextField(
-              decoration: InputDecoration(
-                hintText: context.l10n.engineProviderSearchModels,
-                prefixIcon: const Icon(Icons.search),
+            padding: const EdgeInsets.only(bottom: 10),
+            child: LayoutBuilder(
+              builder: (context, constraints) => Row(
+                children: [
+                  Expanded(
+                    child: ModelSearchField(
+                      controller: _controller,
+                      query: _filter,
+                      onChanged: (text) => setState(() => _filter = text),
+                      onClear: _clear,
+                    ),
+                  ),
+                  if (widget.channel case final channel?) ...[
+                    const SizedBox(width: 8),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.43),
+                      child: channel,
+                    ),
+                  ],
+                ],
               ),
-              onChanged: (text) => setState(() => _filter = text),
             ),
           ),
         if (visible.isEmpty)
           Text(context.l10n.engineProviderNoMatchingModels)
         else if (useNative)
-          NativeModelList(models: models, visible: visible, current: widget.current, onPick: widget.onPick)
+          NativeModelList(
+            layout: widget.agentCards ? ModelCardLayout.agent : ModelCardLayout.hive,
+            models: models,
+            visible: visible,
+            current: widget.current,
+            onPick: widget.onPick,
+          )
         else
           ModelCardGrid<String>(
+            layout: widget.agentCards ? ModelCardLayout.agent : ModelCardLayout.hive,
             entries: [
               for (final m in visible.map((i) => models[i]))
                 (

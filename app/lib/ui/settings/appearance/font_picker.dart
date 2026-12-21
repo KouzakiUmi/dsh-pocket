@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../theme/native_card_theme.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/android_features.dart';
 import '../../../state/settings_state.dart';
@@ -207,7 +208,7 @@ class _NativeFontOptionsState<T extends Enum> extends State<_NativeFontOptions<T
         ],
         'fg': colors.onSurface.toARGB32(),
         'muted': colors.onSurfaceVariant.toARGB32(),
-        'card': colors.surfaceContainerLowest.toARGB32(),
+        ...nativeCardFields(context, colors.surfaceContainerLowest),
         'accent': colors.primary.toARGB32(),
         'divider': colors.outlineVariant.toARGB32(),
       },

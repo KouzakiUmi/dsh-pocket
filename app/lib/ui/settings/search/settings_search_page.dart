@@ -9,6 +9,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../theme/native_card_theme.dart';
+import '../native_settings_page.dart' show NativeSettingsScaffold;
 import '../../../desktop/platform.dart';
 import '../../../l10n/l10n.dart';
 import '../../../performance/performance_state.dart';
@@ -290,7 +292,7 @@ class _SettingsSearchPageState extends ConsumerState<SettingsSearchPage> {
     // A covered search route cannot act on a stale result when it returns.
     final active = ModalRoute.isCurrentOf(context) != false;
     final epoch = ++_epoch;
-    return Scaffold(
+    return NativeSettingsScaffold(
       body: SafeArea(
         child: NativePanelHost(
           viewType: 'dsh/native/settings_search',
@@ -314,7 +316,7 @@ class _SettingsSearchPageState extends ConsumerState<SettingsSearchPage> {
             'suggestions': SettingsSearchPage.suggestions(l),
             'recent': ref.watch(recentSearchesProvider),
             'bg': colors.surface.toARGB32(),
-            'card': colors.surfaceContainerLow.toARGB32(),
+            ...nativeCardFields(context, colors.surfaceContainerLow),
             'fg': colors.onSurface.toARGB32(),
             'muted': colors.onSurfaceVariant.toARGB32(),
             'accent': colors.primary.toARGB32(),

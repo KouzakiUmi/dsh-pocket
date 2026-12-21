@@ -126,17 +126,20 @@ class NativeUsageStatsPanel(
         return switchRow.getGlobalVisibleRect(rect) && !rect.isEmpty
     }
 
+    private var switchStyle: Map<*, *>? = null
+
     fun render(data: Map<*, *>) {
         if (disposed) return
         val next = NativeUsageStatsModel.parse(data)
             ?: throw IllegalArgumentException("Invalid usage stats model")
+        switchStyle = data["switchStyle"] as? Map<*, *>
         model = next
         val checked = sync.onRender(next)
 
         headerView.text = next.sectionTitle
         headerView.setTextColor(next.muted)
 
-        cardView.background = pill(next.card)
+        cardView.background = NativeCardStyle.from(data)?.drawable(cardView, next.card) ?: pill(next.card)
 
         titleView.text = next.switchTitle
         titleView.setTextColor(next.fg)
@@ -156,6 +159,7 @@ class NativeUsageStatsPanel(
             checked,
             if (checked) current.accent else current.muted,
             if (checked) current.selection else current.track,
+            style = switchStyle,
         ).apply {
             isEnabled = current.interactive
             isClickable = false

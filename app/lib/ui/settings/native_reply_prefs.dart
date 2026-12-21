@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../theme/native_card_theme.dart';
 import '../../l10n/l10n.dart';
 import '../../share_code/share_models.dart';
 import '../theme/theme.dart';
@@ -47,7 +48,7 @@ Map<String, Object> nativeReplyPrefsModel(
     'retryLabel': retryLabel ?? '',
     'fg': colors.onSurface.toARGB32(),
     'muted': colors.onSurfaceVariant.toARGB32(),
-    'card': colors.surfaceContainerLowest.toARGB32(),
+    ...nativeCardFields(context, colors.surfaceContainerLowest),
     'border': colors.outlineVariant.toARGB32(),
     'accent': colors.primary.toARGB32(),
     'onAccent': colors.onPrimary.toARGB32(),

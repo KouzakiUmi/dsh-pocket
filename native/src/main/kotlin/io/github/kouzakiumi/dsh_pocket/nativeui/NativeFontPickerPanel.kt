@@ -187,7 +187,7 @@ class NativeFontPickerPanel(
         model = next
         currentTypefaces = resolvedTypefaces
 
-        cardView.background = cardDrawable(next.card)
+        cardView.background = NativeCardStyle.from(data)?.drawable(cardView, next.card) ?: cardDrawable(next.card)
         ensureRows(next, previous?.kind == next.kind)
         updateRows(next)
         scheduleHeightReport()

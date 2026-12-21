@@ -461,6 +461,8 @@ void main() {
     await _openSheet(tester);
     expect(find.byType(AndroidView), findsOneWidget);
     expect(renders.last['models'], hasLength(12));
+    expect(renders.last['agentCards'], isTrue);
+    expect(renders.last['columns'], 1);
     expect(renders.last['current'], 'pi/model-0');
     expect(renders.last['enabled'], isTrue);
 

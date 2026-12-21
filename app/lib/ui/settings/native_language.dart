@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../theme/native_card_theme.dart';
 import '../../l10n/l10n.dart';
 import '../../state/locale_state.dart';
 
@@ -28,11 +29,7 @@ String labelForAppLanguage(L10n l10n, AppLanguage language) => switch (language)
 ///
 /// `appLanguageProvider` and persistence stay owned by Dart; native renders
 /// the 7-item single-choice list and emits `select` once per attempt.
-Map<String, Object> nativeLanguageModel(
-  BuildContext context, {
-  required int viewEpoch,
-  required AppLanguage selected,
-}) {
+Map<String, Object> nativeLanguageModel(BuildContext context, {required int viewEpoch, required AppLanguage selected}) {
   final l10n = context.l10n;
   final colors = Theme.of(context).colorScheme;
   return {
@@ -43,7 +40,7 @@ Map<String, Object> nativeLanguageModel(
     ],
     'fg': colors.onSurface.toARGB32(),
     'muted': colors.onSurfaceVariant.toARGB32(),
-    'card': colors.surfaceContainerLowest.toARGB32(),
+    ...nativeCardFields(context, colors.surfaceContainerLowest),
     'accent': colors.primary.toARGB32(),
     'selection': colors.primaryContainer.toARGB32(),
     'divider': colors.outlineVariant.toARGB32(),

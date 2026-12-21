@@ -44,6 +44,25 @@ class SettingsIndicatorTest : InstrumentationTestCase() {
         return Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
     }
 
+    fun testThemeSwitchUsesPackTrackThumbAndCheck() = runTestOnUiThread {
+        val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Black_NoTitleBar)
+        val panel = PerformancePanel(context) { _, _ -> }
+        panel.layoutDirection = View.LAYOUT_DIRECTION_LTR
+        val style = mapOf("onTrack" to Color.GREEN, "onThumb" to Color.WHITE, "check" to Color.RED)
+        panel.render(colors + mapOf("switchStyle" to style, "animations" to true, "motionAllowed" to true))
+        panel.layoutPanel()
+        val on = panel.row("animations").indicator(true)
+        assertEquals(Color.GREEN, on.getPixel(on.width / 4, on.height / 2))
+        val center = on.width - on.height / 2
+        assertEquals(Color.WHITE, on.getPixel(center, on.height / 4))
+        assertTrue((center until on.width).any { x ->
+            (0 until on.height).any { y ->
+                val pixel = on.getPixel(x, y)
+                Color.red(pixel) > 200 && Color.green(pixel) < 128
+            }
+        })
+    }
+
     fun testPerformanceModeAndEffectIndicators() = runTestOnUiThread {
         val calls = mutableListOf<Pair<String, Any?>>()
         val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Black_NoTitleBar)

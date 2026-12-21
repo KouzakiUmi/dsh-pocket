@@ -19,6 +19,49 @@ void main() {
   tearDown(() => SessionModelPicker.debugUseNative = null);
   const choices = [AgentOption(id: 'a', label: 'Alpha'), AgentOption(id: 'b', label: 'Beta')];
 
+  testWidgets('Agent keeps one full card per row across filter and uses two lines for descriptions', (tester) async {
+    final renders = <Map>[];
+    mockSessionModelPicker(tester, renders);
+    final models = [
+      for (var i = 0; i < 9; i++)
+        AgentOption(
+          id: 'a/$i',
+          label: 'Model $i',
+          description: 'An extended model description for coding and analysis',
+        ),
+    ];
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(
+          body: SizedBox(
+            width: 328,
+            child: SessionModelPicker(
+              agentCards: true,
+              channel: const Text('Channel'),
+              models: models,
+              current: 'a/8',
+              onPick: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await pumpFrames(tester);
+    expect(renders.last['agentCards'], isTrue);
+    expect(renders.last['columns'], 1);
+    expect(renders.last['compact'], isFalse);
+    expect((renders.last['colors'] as Map)['cardStyle'], isA<Map>());
+    expect(tester.getCenter(find.text('Channel')).dy, closeTo(tester.getCenter(find.byType(TextField)).dy, 1));
+    expect(tester.getSize(find.byType(AndroidView)).height, 4 * 70 + 3 * 12);
+    await tester.enterText(find.byType(TextField), 'model 1');
+    await pumpFrames(tester);
+    expect(renders.last['agentCards'], isTrue);
+    expect(renders.last['columns'], 1);
+    expect(renders.last['visible'], [1]);
+    expect(tester.getSize(find.byType(AndroidView)).height, 70);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('native picker ignores stale, disabled, unchanged and unlisted picks', (tester) async {
     final bus = tester.binding.defaultBinaryMessenger;
     final picks = <String>[];

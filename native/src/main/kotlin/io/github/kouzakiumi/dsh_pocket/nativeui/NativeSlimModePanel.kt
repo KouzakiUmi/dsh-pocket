@@ -133,6 +133,8 @@ class NativeSlimModePanel(
 
     private fun dp(value: Int) = (resources.displayMetrics.density * value).roundToInt()
 
+    private var switchStyle: Map<*, *>? = null
+
     fun render(data: Map<*, *>, iconTypeface: Typeface) {
         if (disposed) return
         val next = NativeSlimModeModel.parse(data)
@@ -146,6 +148,7 @@ class NativeSlimModePanel(
             // replace a more recent set of taps awaiting acknowledgement.
             return
         }
+        switchStyle = data["switchStyle"] as? Map<*, *>
         localSeq = next.revision
         for (divider in dividers) divider.setBackgroundColor(next.divider)
         next.rows.forEachIndexed { index, item -> switches[index].bind(next, item, iconTypeface) }
@@ -241,6 +244,7 @@ class NativeSlimModePanel(
             val next = SettingsIndicator(
                 context,
                 checked = shown,
+                style = switchStyle,
                 ink = if (shown) current.onAccent else current.thumb,
                 track = if (shown) current.accent else current.track,
             )

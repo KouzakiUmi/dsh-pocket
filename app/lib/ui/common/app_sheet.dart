@@ -564,7 +564,7 @@ class SheetGroup extends StatelessWidget {
   Widget build(BuildContext context) {
     final horizontal = _InAppSheet.of(context) ? kSheetGutter : 16.0;
     final themeStyle = DshThemeStyle.of(context);
-    final radius = themeStyle.pack == null ? AppShape.radiusLg : themeStyle.scaledBorderRadius(AppShape.lg);
+    final radius = themeStyle.groupRadius;
     final shape = themeStyle.pack == null
         ? const RoundedSuperellipseBorder(borderRadius: AppShape.radiusLg)
         : themeStyle.shapeFor(radius);
