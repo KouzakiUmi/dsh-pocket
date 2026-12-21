@@ -4,15 +4,19 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../share_code/guest_fs.dart';
 import '../../share_code/share_models.dart';
+import '../../state/android_features.dart';
+import '../common/brief_notice.dart';
+import '../common/native_panel_host.dart';
 import '../providers/provider_widgets.dart' show FormBottomBar, FormFieldGroup;
 import '../shell/page_frame.dart';
 import '../theme/theme.dart';
-import '../common/brief_notice.dart';
+import 'native_reply_prefs.dart';
 
 /// The saved text, for the settings row; null without the on-device runtime.
 final replyPrefsProvider = FutureProvider.autoDispose<String?>((ref) async {
@@ -31,8 +35,18 @@ class _ReplyPrefsPageState extends ConsumerState<ReplyPrefsPage> {
   final _text = TextEditingController();
   GuestFs? _fs;
   String _saved = '';
+  String _draft = '';
+  bool _hasLocalDraft = false;
   String? _error;
+  bool _loading = false;
   bool _saving = false;
+  int _loadGeneration = 0;
+  int _saveGeneration = 0;
+  int _viewEpoch = 1;
+  int _lastEditSeq = 0;
+  int _ackEditSeq = 0;
+  int _lastSaveSeq = 0;
+  int _ackSaveSeq = 0;
 
   @override
   void initState() {
@@ -41,46 +55,132 @@ class _ReplyPrefsPageState extends ConsumerState<ReplyPrefsPage> {
   }
 
   Future<void> _load() async {
-    final fs = await ref.read(guestFsProvider.future);
-    if (fs == null || !mounted) return;
-    final text = await fs.readImportedAgentsMd() ?? '';
-    if (!mounted) return;
-    setState(() {
-      _fs = fs;
-      _saved = text;
-      _text.text = text;
-    });
+    final generation = ++_loadGeneration;
+    _loading = true;
+    try {
+      final fs = await ref.read(guestFsProvider.future);
+      if (fs == null || !mounted || generation != _loadGeneration) return;
+      final text = await fs.readImportedAgentsMd() ?? '';
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _fs = fs;
+        _saved = text;
+        if (!_saving && _error == appL10n.commonFailedTryAgain) {
+          _error = null;
+        }
+        if (!_hasLocalDraft) {
+          _draft = text;
+          _text.text = text;
+        }
+      });
+    } catch (_) {
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() => _error = appL10n.commonFailedTryAgain);
+    } finally {
+      if (generation == _loadGeneration) _loading = false;
+    }
   }
 
-  Future<void> _save() async {
-    final fs = _fs!;
+  void _handleRetry() {
+    if (!mounted) return;
+    setState(() {
+      _viewEpoch++;
+      _lastEditSeq = 0;
+      _ackEditSeq = 0;
+      _lastSaveSeq = 0;
+      _ackSaveSeq = 0;
+    });
+    if (_fs == null && !_loading) {
+      unawaited(_load());
+    }
+  }
+
+  Future<void> _handleNativeAction(MethodCall call) async {
+    switch (call.method) {
+      case 'draftChanged':
+        final draft = parseNativeReplyPrefsDraft(call);
+        if (draft == null) {
+          throw ArgumentError('Unexpected reply prefs command ${call.method}: ${call.arguments}');
+        }
+        if (draft.viewEpoch != _viewEpoch || draft.editSeq <= _lastEditSeq) return;
+        if (_saving || _fs == null) return;
+        setState(() {
+          _lastEditSeq = draft.editSeq;
+          _ackEditSeq = draft.editSeq;
+          _draft = draft.text;
+          _hasLocalDraft = true;
+        });
+      case 'save':
+        final req = parseNativeReplyPrefsSave(call);
+        if (req == null) {
+          throw ArgumentError('Unexpected reply prefs command ${call.method}: ${call.arguments}');
+        }
+        if (req.viewEpoch != _viewEpoch || req.saveSeq <= _lastSaveSeq) return;
+        _lastSaveSeq = req.saveSeq;
+        if (_saving) return;
+        if (_fs == null || req.text.length > ProfileShare.maxAgentsMdChars || req.text == _saved) {
+          if (mounted) {
+            setState(() {
+              _ackSaveSeq = req.saveSeq;
+              if (req.text.length > ProfileShare.maxAgentsMdChars) {
+                _error = appL10n.commonSaveFailed;
+              }
+            });
+          }
+          return;
+        }
+        _draft = req.text;
+        _hasLocalDraft = true;
+        if (req.editSeq > _lastEditSeq) _lastEditSeq = req.editSeq;
+        _ackEditSeq = _lastEditSeq;
+        unawaited(_performSave(req.text, saveSeq: req.saveSeq));
+      default:
+        throw ArgumentError('Unexpected reply prefs command ${call.method}');
+    }
+  }
+
+  Future<void> _performSave(String text, {int? saveSeq}) async {
+    final fs = _fs;
+    if (fs == null || _saving) return;
+    final saveGeneration = ++_saveGeneration;
+    final epoch = _viewEpoch;
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
       // Nothing left: no file, rather than an empty one.
-      if (_text.text.trim().isEmpty) {
+      if (text.trim().isEmpty) {
         await fs.deleteImportedAgentsMd();
       } else {
-        await fs.writeImportedAgentsMd(_text.text);
+        await fs.writeImportedAgentsMd(text);
       }
-      if (!mounted) return;
+      if (!mounted || saveGeneration != _saveGeneration) return;
+      _saved = text;
+      _hasLocalDraft = false;
+      _saving = false;
+      if (saveSeq != null && epoch == _viewEpoch && saveSeq >= _ackSaveSeq) {
+        _ackSaveSeq = saveSeq;
+      }
       ref.invalidate(replyPrefsProvider);
       showBriefNotice(context, appL10n.commonSaved);
       Navigator.of(context).pop();
     } catch (_) {
-      if (mounted) {
-        setState(() {
-          _saving = false;
-          _error = appL10n.commonSaveFailed;
-        });
-      }
+      if (!mounted || saveGeneration != _saveGeneration) return;
+      setState(() {
+        _saving = false;
+        _error = appL10n.commonSaveFailed;
+        if (saveSeq != null && epoch == _viewEpoch && saveSeq >= _ackSaveSeq) {
+          _ackSaveSeq = saveSeq;
+        }
+      });
     }
   }
 
   @override
   void dispose() {
+    _loadGeneration++;
+    _saveGeneration++;
     _text.dispose();
     super.dispose();
   }
@@ -88,6 +188,43 @@ class _ReplyPrefsPageState extends ConsumerState<ReplyPrefsPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      return AppPage(
+        title: l10n.pluginsPersonalPreferences,
+        showLargeTitle: false,
+        padBottom: false,
+        slivers: [
+          SliverFillRemaining(
+            hasScrollBody: true,
+            child: SafeArea(
+              top: false,
+              child: NativePanelHost(
+                viewType: nativeReplyPrefsViewType,
+                eagerGestures: true,
+                errorKey: nativeReplyPrefsErrorKey,
+                retryKey: nativeReplyPrefsRetryKey,
+                errorTitle: l10n.pluginsPersonalPreferences,
+                errorMessage: l10n.commonFailedTryAgain,
+                onRetry: _handleRetry,
+                model: nativeReplyPrefsModel(
+                  context,
+                  viewEpoch: _viewEpoch,
+                  ackEditSeq: _ackEditSeq,
+                  ackSaveSeq: _ackSaveSeq,
+                  loaded: _fs != null,
+                  saving: _saving,
+                  text: _hasLocalDraft ? _draft : _saved,
+                  savedText: _saved,
+                  error: _error,
+                ),
+                onAction: _handleNativeAction,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
     final changed = _fs != null && _text.text != _saved;
     return Stack(
       children: [
@@ -104,7 +241,10 @@ class _ReplyPrefsPageState extends ConsumerState<ReplyPrefsPage> {
                   minLines: 8,
                   maxLines: null,
                   maxLength: ProfileShare.maxAgentsMdChars,
-                  onChanged: (_) => setState(() {}),
+                  onChanged: (value) => setState(() {
+                    _draft = value;
+                    _hasLocalDraft = true;
+                  }),
                   decoration: InputDecoration(hintText: l10n.pluginsPreferencesHint, counterText: ''),
                 ),
                 if (_error case final error?)
@@ -127,7 +267,7 @@ class _ReplyPrefsPageState extends ConsumerState<ReplyPrefsPage> {
           child: FormBottomBar(
             child: FilledButton(
               key: const ValueKey('reply-prefs-save'),
-              onPressed: changed && !_saving ? _save : null,
+              onPressed: changed && !_saving ? () => unawaited(_performSave(_text.text)) : null,
               child: Text(_saving ? l10n.pluginsSaving : l10n.commonSave),
             ),
           ),
