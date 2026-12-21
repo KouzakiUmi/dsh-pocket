@@ -20,6 +20,7 @@ import 'package:dsh_app/ui/settings/search/settings_search_page.dart';
 import 'package:dsh_app/ui/settings/settings_screen.dart';
 import 'package:dsh_app/ui/shell/sessions_drawer.dart' show IdentityBar;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -265,6 +266,41 @@ void main() {
       expect(_container(tester).read(recentSearchesProvider), ['字号']);
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getStringList(RecentSearches.key), ['字号']);
+    });
+
+    testWidgets('Android search reveals the native slim mode switches and keeps the target on retry', (tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final channels = <MethodChannel>[];
+      messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+        if (call.method == 'resize') return call.arguments;
+        if (call.method != 'create') return null;
+        final args = call.arguments as Map;
+        expect(args['viewType'], 'dsh/native/slim_mode');
+        final channel = MethodChannel('dsh/native/slim_mode/${args['id']}');
+        channels.add(channel);
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (channels.length == 1) throw PlatformException(code: 'font_load_failed');
+          return null;
+        });
+        return 900 + channels.length;
+      });
+      addTearDown(() {
+        for (final channel in [SystemChannels.platform_views, ...channels]) {
+          messenger.setMockMethodCallHandler(channel, null);
+        }
+      });
+      await _pumpSearch(tester, overrides: [..._overrides(), operatingSystemProvider.overrideWithValue('android')]);
+      await _type(tester, '精简');
+      await tester.tap(find.text(_zh.slimTitle));
+      await tester.pumpAndSettle();
+      final anchor = find.byKey(SpotKey(Spots.slimMode.id));
+      final retry = find.descendant(of: anchor, matching: find.byKey(const ValueKey('native-slim-mode-retry')));
+      expect(retry.hitTestable(), findsOneWidget);
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(channels, hasLength(2));
+      expect(find.descendant(of: anchor, matching: find.byType(AndroidView)).hitTestable(), findsOneWidget);
+      expect(tester.widget<SpotFocus>(find.byType(SpotFocus)).target, Spots.slimMode.id);
     });
 
     testWidgets('recent searches show before typing and fill the field', (tester) async {

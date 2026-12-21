@@ -127,15 +127,18 @@ void main() {
   testWidgets('Android interface settings open the native editor and reflect the saved choices', (tester) async {
     final messenger = tester.binding.defaultBinaryMessenger;
     const viewType = 'dsh/native/quick_panel_items';
-    late MethodChannel channel;
+    const slimType = 'dsh/native/slim_mode';
+    final channels = <String, MethodChannel>{};
     messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
       if (call.method == 'resize') return call.arguments;
       if (call.method != 'create') return null;
       final args = call.arguments as Map;
-      expect(args['viewType'], viewType);
-      channel = MethodChannel('$viewType/${args['id']}');
+      final type = args['viewType'] as String;
+      expect(type, isIn([slimType, viewType]));
+      final channel = channels[type] = MethodChannel('$type/${args['id']}');
       messenger.setMockMethodCallHandler(channel, (_) async => null);
-      return 920;
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      return 920 + (args['id'] as int);
     });
     addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform_views, null));
     await engine.pumpPage(
@@ -150,7 +153,8 @@ void main() {
     await _openSheet(tester);
     expect(_inSheet(find.byType(AndroidView)), findsOneWidget);
     expect(_inSheet(find.byType(ReorderableListView)), findsNothing);
-    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    expect(channels.keys, containsAll([slimType, viewType]));
+    final channel = channels[viewType]!;
     await messenger.handlePlatformMessage(
       channel.name,
       channel.codec.encodeMethodCall(

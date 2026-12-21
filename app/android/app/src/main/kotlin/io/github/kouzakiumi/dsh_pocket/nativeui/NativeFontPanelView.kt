@@ -33,6 +33,7 @@ internal abstract class NativeFontPanelView(
         "serif" -> Typeface.SERIF
         else -> bundled.getOrPut(family) {
             val file = when (family) {
+                "DshIcons" -> "DshIcons.ttf"
                 "NotoSansSC" -> "NotoSansSC-VF.ttf"
                 "JetBrainsMono" -> "JetBrainsMono-Regular.ttf"
                 "MapleMonoNF" -> "MapleMono-NF-CN-Regular.ttf"
@@ -56,14 +57,14 @@ internal abstract class NativeFontPanelView(
             val render = try {
                 prepare(data)
             } catch (_: Exception) {
-                result.error("font_load_failed", "Cannot load font preview", null)
+                result.error("font_load_failed", "Cannot load panel font", null)
                 return@setMethodCallHandler
             }
             main.post {
                 try {
                     if (!disposed) render()
                 } catch (_: RuntimeException) {
-                    result.error("render_failed", "Cannot render font settings", null)
+                    result.error("render_failed", "Cannot render settings panel", null)
                     return@post
                 }
                 result.success(null)

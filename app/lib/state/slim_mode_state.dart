@@ -71,6 +71,7 @@ class SlimModeController extends Notifier<SlimModeState> {
   static String optInKey(SlimFeature feature) => 'pocket.show.${feature.name}';
 
   late Future<void> _loaded;
+  Future<void> _writes = Future.value();
 
   /// Done once the stored choice is read (or found unreadable).
   Future<void> get ready => _loaded;
@@ -107,11 +108,18 @@ class SlimModeController extends Notifier<SlimModeState> {
     state = SlimModeState(hidden: Set.unmodifiable(hidden), loaded: true);
     if (away.contains(SlimFeature.companion)) _companionAway();
     if (back.contains(SlimFeature.companion)) _companionBack();
+    // Changes and their service effects are immediate. Serialize storage so
+    // an earlier write can't finish after a later choice for the same switch.
+    _writes = _writes.then((_) => _persist({...away, ...back}));
+    await _writes;
+  }
+
+  Future<void> _persist(Set<SlimFeature> changed) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       for (final feature in SlimModeState.defaults) {
         if (!ref.mounted) return;
-        if (away.contains(feature) || back.contains(feature)) {
+        if (changed.contains(feature)) {
           await prefs.setBool(optInKey(feature), state.shows(feature));
         }
       }

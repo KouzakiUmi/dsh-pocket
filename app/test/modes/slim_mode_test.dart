@@ -2,6 +2,8 @@
 // across launches, leaves 模式 and the tips, takes the pet out of the chat,
 // stops 她一直在 with her room, and comes back from 设置 › 界面.
 
+import 'dart:async';
+
 import 'package:dsh_app/companion/companion_residency.dart';
 import 'package:dsh_app/pets/pet_signals.dart';
 import 'package:dsh_app/state/app_mode_state.dart';
@@ -19,6 +21,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import '../support/test_fonts.dart';
 
@@ -59,8 +62,52 @@ Future<ProviderContainer> _loaded() async {
   return container;
 }
 
+class _DelayedStore extends InMemorySharedPreferencesStore {
+  _DelayedStore() : super.withData({});
+
+  final release = Completer<void>();
+  bool first = true;
+
+  @override
+  Future<bool> setValue(String type, String key, Object value) async {
+    if (first) {
+      first = false;
+      await release.future;
+    }
+    return super.setValue(type, key, value);
+  }
+}
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  test('rapid changes persist the latest choice even when the first write is slow', () async {
+    final previous = SharedPreferencesStorePlatform.instance;
+    final store = _DelayedStore();
+    SharedPreferencesStorePlatform.instance = store;
+    addTearDown(() {
+      if (!store.release.isCompleted) store.release.complete();
+      SharedPreferencesStorePlatform.instance = previous;
+    });
+    final container = await _loaded();
+    final controller = container.read(slimModeProvider.notifier);
+    final feature = SlimModeState.defaults.isEmpty ? SlimFeature.community : SlimFeature.tavern;
+    final initial = container.read(slimModeProvider).shows(feature);
+    final first = controller.show(feature, !initial);
+    await pumpEventQueue();
+    expect(store.first, isFalse);
+    final second = controller.show(feature, initial);
+    await pumpEventQueue();
+    expect(container.read(slimModeProvider).shows(feature), initial);
+    store.release.complete();
+    await Future.wait([first, second]);
+    final saved = await store.getAll();
+    final hidden = saved['flutter.${SlimModeController.key}'] as List;
+    expect(hidden.contains(feature.name), !initial);
+    if (SlimModeState.defaults.contains(feature)) {
+      expect(saved['flutter.${SlimModeController.optInKey(feature)}'], initial);
+    }
+  });
 
   group('the choice', () {
     test('nothing is put away until the person says so', () async {
