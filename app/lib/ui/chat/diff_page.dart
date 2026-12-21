@@ -3,16 +3,17 @@
 // unified diff with line-number gutters, wrap toggle and copy patch.
 
 import 'dart:async';
-import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart' show operatingSystemProvider;
 import '../common/side_insets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
@@ -31,25 +32,22 @@ bool _wrapPreference = true;
 
 /// 一组文件的改动:顶上一排文件胶囊,左右滑切换文件;每个文件是带行号的
 /// 统一 diff。右上角:换行开关、复制补丁。
-class ChangeDiffPage extends StatefulWidget {
+class ChangeDiffPage extends ConsumerStatefulWidget {
   const ChangeDiffPage({super.key, required this.files, this.initialIndex = 0, this.title});
 
   final List<FileChange> files;
   final int initialIndex;
   final String? title;
 
-  @visibleForTesting
-  static bool? debugUseNative;
-
   static Route<void> route(List<FileChange> files, {int initialIndex = 0, String? title}) => MaterialPageRoute<void>(
     builder: (_) => ChangeDiffPage(files: files, initialIndex: initialIndex, title: title),
   );
 
   @override
-  State<ChangeDiffPage> createState() => _ChangeDiffPageState();
+  ConsumerState<ChangeDiffPage> createState() => _ChangeDiffPageState();
 }
 
-class _ChangeDiffPageState extends State<ChangeDiffPage> {
+class _ChangeDiffPageState extends ConsumerState<ChangeDiffPage> {
   PageController? _controller;
   PageController get _pages => _controller ??= PageController(initialPage: _index);
   late int _index = widget.initialIndex.clamp(0, widget.files.length - 1);
@@ -138,7 +136,7 @@ class _ChangeDiffPageState extends State<ChangeDiffPage> {
         body: Center(child: Text(l10n.activityDiffEmpty)),
       );
     }
-    if (ChangeDiffPage.debugUseNative ?? (!kIsWeb && Platform.isAndroid)) {
+    if (!kIsWeb && ref.watch(operatingSystemProvider) == 'android') {
       return AnnotatedRegion<SystemUiOverlayStyle>(
         value: dshSystemOverlay(theme.brightness),
         child: Scaffold(

@@ -3,16 +3,17 @@
 // kept, selectable, with copy-all and a jump to the end.
 
 import 'dart:async';
-import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart' show operatingSystemProvider;
 import '../common/brief_notice.dart';
 import '../common/side_insets.dart';
 import '../shell/page_frame.dart';
@@ -48,27 +49,26 @@ class OutputPage extends StatefulWidget {
   static int _nextNativeOwner = 0;
   static int? _nativeHandlerOwner;
 
-  /// Test hook to force or disable the Android native output path on host test runners.
-  @visibleForTesting
-  static bool? debugUseNativeOverride;
-
-  static bool get _useNative => debugUseNativeOverride ?? (!kIsWeb && Platform.isAndroid);
-
-  static Route<void> route({required String title, required String text, bool ansi = false, Color? color}) {
-    if (!_useNative) return _flutterRoute(title: title, text: text, ansi: ansi, color: color);
-    return PageRouteBuilder<void>(
-      opaque: false,
-      barrierColor: Colors.transparent,
-      transitionDuration: Duration.zero,
-      reverseTransitionDuration: Duration.zero,
-      pageBuilder: (_, _, _) => _NativeOutputGate(title: title, text: text, ansi: ansi, color: color),
+  static Route<void> route(
+    BuildContext context, {
+    required String title,
+    required String text,
+    bool ansi = false,
+    Color? color,
+  }) {
+    if (!kIsWeb && ProviderScope.containerOf(context, listen: false).read(operatingSystemProvider) == 'android') {
+      return PageRouteBuilder<void>(
+        opaque: false,
+        barrierColor: Colors.transparent,
+        transitionDuration: Duration.zero,
+        reverseTransitionDuration: Duration.zero,
+        pageBuilder: (_, _, _) => _NativeOutputGate(title: title, text: text, ansi: ansi, color: color),
+      );
+    }
+    return MaterialPageRoute<void>(
+      builder: (_) => OutputPage(title: title, text: text, ansi: ansi, color: color),
     );
   }
-
-  static Route<void> _flutterRoute({required String title, required String text, bool ansi = false, Color? color}) =>
-      MaterialPageRoute<void>(
-        builder: (_) => OutputPage(title: title, text: text, ansi: ansi, color: color),
-      );
 
   static void _listenForNative(int owner, L10n l10n) {
     _nativeHandlerOwner = owner;

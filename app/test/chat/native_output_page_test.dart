@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/ui/chat/output_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,14 +9,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/harness.dart';
 
 const _nativeChannel = MethodChannel('io.github.kouzakiumi.dsh_pocket/native_output');
+final _android = [operatingSystemProvider.overrideWithValue('android')];
+final _ios = [operatingSystemProvider.overrideWithValue('ios')];
 
 void main() {
   setUpAll(loadTestFonts);
 
   testWidgets('OutputPage.route invokes native channel on Android and closes gate when handled', (tester) async {
-    OutputPage.debugUseNativeOverride = true;
-    addTearDown(() => OutputPage.debugUseNativeOverride = null);
-
     final calls = <MethodCall>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(_nativeChannel, (call) async {
       calls.add(call);
@@ -29,10 +29,11 @@ void main() {
           builder: (context) => TextButton(
             onPressed: () =>
                 Navigator.of(context)
-                    .push(OutputPage.route(title: '输出', text: 'ok\n\x1B[31mfailed\nhere\x1B[0m', ansi: true)),
+                    .push(OutputPage.route(context, title: '输出', text: 'ok\n\x1B[31mfailed\nhere\x1B[0m', ansi: true)),
             child: const Text('open'),
           ),
         ),
+        overrides: _android,
       ),
     );
 
@@ -67,9 +68,6 @@ void main() {
   });
 
   testWidgets('Android native failure stays out of Flutter OutputPage and can retry', (tester) async {
-    OutputPage.debugUseNativeOverride = true;
-    addTearDown(() => OutputPage.debugUseNativeOverride = null);
-
     final calls = <MethodCall>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(_nativeChannel, (call) async {
       calls.add(call);
@@ -82,10 +80,11 @@ void main() {
         Builder(
           builder: (context) => TextButton(
             onPressed: () =>
-                Navigator.of(context).push(OutputPage.route(title: '输出', text: 'line 1\nline 2', ansi: false)),
+                Navigator.of(context).push(OutputPage.route(context, title: '输出', text: 'line 1\nline 2', ansi: false)),
             child: const Text('open'),
           ),
         ),
+        overrides: _android,
       ),
     );
 
@@ -111,9 +110,6 @@ void main() {
   });
 
   testWidgets('Android plugin errors offer retry and safe close without Flutter fallback', (tester) async {
-    OutputPage.debugUseNativeOverride = true;
-    addTearDown(() => OutputPage.debugUseNativeOverride = null);
-
     final calls = <MethodCall>[];
     Object failure = MissingPluginException();
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(_nativeChannel, (call) async {
@@ -127,10 +123,11 @@ void main() {
       testApp(
         Builder(
           builder: (context) => TextButton(
-            onPressed: () => Navigator.of(context).push(OutputPage.route(title: '日志', text: 'hello')),
+            onPressed: () => Navigator.of(context).push(OutputPage.route(context, title: '日志', text: 'hello')),
             child: const Text('open'),
           ),
         ),
+        overrides: _android,
       ),
     );
 
@@ -160,7 +157,6 @@ void main() {
   });
 
   testWidgets('timeout closes only the stalled output and late messages cannot affect retry', (tester) async {
-    OutputPage.debugUseNativeOverride = true;
     final bus = tester.binding.defaultBinaryMessenger;
     final pending = Completer<bool>();
     final owners = <int>[];
@@ -174,12 +170,10 @@ void main() {
       if (owners.length == 1) return pending.future;
       return true;
     });
-    addTearDown(() {
-      OutputPage.debugUseNativeOverride = null;
-      bus.setMockMethodCallHandler(_nativeChannel, null);
-    });
-    await tester.pumpWidget(testApp(const SizedBox()));
-    unawaited(tester.state<NavigatorState>(find.byType(Navigator)).push(OutputPage.route(title: '日志', text: 'output')));
+    addTearDown(() => bus.setMockMethodCallHandler(_nativeChannel, null));
+    await tester.pumpWidget(testApp(const SizedBox(), overrides: _android));
+    final context = tester.element(find.byType(Navigator));
+    unawaited(Navigator.of(context).push(OutputPage.route(context, title: '日志', text: 'output')));
     await tester.pump();
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
@@ -212,9 +206,6 @@ void main() {
   });
 
   testWidgets('closing an in-flight Android route cleans up a late native dialog', (tester) async {
-    OutputPage.debugUseNativeOverride = true;
-    addTearDown(() => OutputPage.debugUseNativeOverride = null);
-
     final opened = Completer<bool>();
     final calls = <MethodCall>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(_nativeChannel, (call) {
@@ -227,10 +218,11 @@ void main() {
       testApp(
         Builder(
           builder: (context) => TextButton(
-            onPressed: () => Navigator.of(context).push(OutputPage.route(title: '日志', text: 'hello')),
+            onPressed: () => Navigator.of(context).push(OutputPage.route(context, title: '日志', text: 'hello')),
             child: const Text('open'),
           ),
         ),
+        overrides: _android,
       ),
     );
 
@@ -252,9 +244,6 @@ void main() {
   });
 
   testWidgets('OutputPage.route skips native channel on non-Android platforms', (tester) async {
-    OutputPage.debugUseNativeOverride = false;
-    addTearDown(() => OutputPage.debugUseNativeOverride = null);
-
     var called = false;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(_nativeChannel, (call) async {
       called = true;
@@ -266,10 +255,11 @@ void main() {
       testApp(
         Builder(
           builder: (context) => TextButton(
-            onPressed: () => Navigator.of(context).push(OutputPage.route(title: '输出', text: 'plain')),
+            onPressed: () => Navigator.of(context).push(OutputPage.route(context, title: '输出', text: 'plain')),
             child: const Text('open'),
           ),
         ),
+        overrides: _ios,
       ),
     );
 

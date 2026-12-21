@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/ui/chat/diff_page.dart';
 import 'package:dsh_app/ui/chat/render/diff_view.dart';
 import 'package:dsh_app/ui/chat/tool_view.dart';
@@ -51,8 +52,10 @@ void main() {
   late Future<bool> Function() acceptBatch;
   final clipboard = <String>[];
   late Future<bool> Function() render;
+  final android = [operatingSystemProvider.overrideWithValue('android')];
+  final ios = [operatingSystemProvider.overrideWithValue('ios')];
+
   setUp(() {
-    ChangeDiffPage.debugUseNative = true;
     render = () async => true;
     acceptBatch = () async => true;
     final bus = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -80,7 +83,6 @@ void main() {
       return channels.length;
     });
     addTearDown(() {
-      ChangeDiffPage.debugUseNative = null;
       for (final channel in [_availability, SystemChannels.platform, SystemChannels.platform_views, ...channels]) {
         bus.setMockMethodCallHandler(channel, null);
       }
@@ -110,7 +112,12 @@ void main() {
 
   Future<void> open(WidgetTester tester) async {
     usePhoneView(tester);
-    await tester.pumpWidget(testApp(const Scaffold(body: ChangeCard(files: _files))));
+    await tester.pumpWidget(
+      testApp(
+        const Scaffold(body: ChangeCard(files: _files)),
+        overrides: android,
+      ),
+    );
     await tester.tap(find.textContaining('removed.dart').first);
     await tester.pumpAndSettle();
   }
@@ -150,7 +157,7 @@ void main() {
   final classpath = Platform.environment['DSH_DRAFT_CLASSPATH'];
   testWidgets('Kotlin accepts the change card sent through the Flutter codec', (tester) async {
     usePhoneView(tester);
-    await tester.pumpWidget(testApp(const ChangeDiffPage(files: _files)));
+    await tester.pumpWidget(testApp(const ChangeDiffPage(files: _files), overrides: android));
     await tester.pumpAndSettle();
     final page = renders.single;
     const codec = StandardMethodCodec();
@@ -250,6 +257,7 @@ void main() {
             child: const ChangeDiffPage(files: _files),
           ),
         ),
+        overrides: android,
       ),
     );
     await pumpFrames(tester);
@@ -259,7 +267,9 @@ void main() {
 
   testWidgets('large catalogs send only the selected file body', (tester) async {
     usePhoneView(tester);
-    await tester.pumpWidget(testApp(ChangeDiffPage(files: List.filled(129, _files.first), initialIndex: 128)));
+    await tester.pumpWidget(
+      testApp(ChangeDiffPage(files: List.filled(129, _files.first), initialIndex: 128), overrides: android),
+    );
     await tester.pumpAndSettle();
     expect(renders.single['files'], hasLength(129));
     expect(batches.single['index'], 128);
@@ -310,7 +320,7 @@ void main() {
       lines: lines,
       hunks: [DiffHunk(lines: lines, edit: 1, newStart: 40)],
     );
-    await tester.pumpWidget(testApp(ChangeDiffPage(files: [file])));
+    await tester.pumpWidget(testApp(ChangeDiffPage(files: [file]), overrides: android));
     await tester.pumpAndSettle();
     expect(find.byType(AndroidView), findsOneWidget);
     expect(batches.length, greaterThan(24));
@@ -325,5 +335,14 @@ void main() {
     expect(rows.skip(1).first[3], isNull);
     expect(rows.last[3], 12040);
     expect(rows.map((r) => r[1]).join(), '$long${'z' * 12000}');
+  });
+
+  testWidgets('non-Android keeps Flutter ChangeDiffPage without AndroidView', (tester) async {
+    usePhoneView(tester);
+    await tester.pumpWidget(testApp(const ChangeDiffPage(files: _files), overrides: ios));
+    await tester.pumpAndSettle();
+    expect(find.byType(AndroidView), findsNothing);
+    expect(find.byType(FileDiffPane), findsOneWidget);
+    expect(channels, isEmpty);
   });
 }

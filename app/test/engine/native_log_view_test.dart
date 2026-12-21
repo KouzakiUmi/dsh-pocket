@@ -1,12 +1,16 @@
 import 'dart:async';
 
 import 'package:dsh_app/l10n/l10n.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/ui/engine/log_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../chat/support/harness.dart';
+
+final _android = [operatingSystemProvider.overrideWithValue('android')];
+final _ios = [operatingSystemProvider.overrideWithValue('ios')];
 
 void main() {
   setUpAll(loadTestFonts);
@@ -69,8 +73,6 @@ void main() {
   });
 
   testWidgets('engine search persists over new lines and exits before sharing the full log', (tester) async {
-    LogView.debugUseNativeOverride = false;
-    addTearDown(() => LogView.debugUseNativeOverride = null);
     Future<void> show(List<String> lines) async {
       await tester.pumpWidget(
         testApp(
@@ -80,6 +82,7 @@ void main() {
               child: TerminalCard(height: 260, title: 'Long engine log title', lines: lines, searchable: true),
             ),
           ),
+          overrides: _ios,
         ),
       );
       await tester.pumpAndSettle();
@@ -101,8 +104,6 @@ void main() {
   });
 
   testWidgets('Non-Android LogView filters ANSI-free lines', (tester) async {
-    LogView.debugUseNativeOverride = false;
-    addTearDown(() => LogView.debugUseNativeOverride = null);
     await tester.pumpWidget(
       testApp(
         const Scaffold(
@@ -115,6 +116,7 @@ void main() {
             ),
           ),
         ),
+        overrides: _ios,
       ),
     );
     await tester.pumpAndSettle();
@@ -131,6 +133,7 @@ void main() {
             child: LogView(lines: [], emptyText: 'nothing here'),
           ),
         ),
+        overrides: _ios,
       ),
     );
     await tester.pumpAndSettle();
@@ -138,7 +141,6 @@ void main() {
   });
 
   testWidgets('LogView defaults to Flutter outside Android without a native channel', (tester) async {
-    LogView.debugUseNativeOverride = null;
     await tester.pumpWidget(
       testApp(
         const Scaffold(
@@ -154,8 +156,6 @@ void main() {
   testWidgets('Android creation timeout shows retry without Flutter fallback and ignores late creation', (
     tester,
   ) async {
-    LogView.debugUseNativeOverride = true;
-    addTearDown(() => LogView.debugUseNativeOverride = null);
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final pendingCreate = Completer<int>();
     final channels = <MethodChannel>[];
@@ -196,6 +196,7 @@ void main() {
               child: LogView(lines: lines, filter: filter),
             ),
           ),
+          overrides: _android,
         ),
       );
       await tester.pump();
@@ -256,8 +257,6 @@ void main() {
   testWidgets('Android canScroll and update failures retry without Flutter fallback and ignore late old errors', (
     tester,
   ) async {
-    LogView.debugUseNativeOverride = true;
-    addTearDown(() => LogView.debugUseNativeOverride = null);
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final channels = <MethodChannel>[];
     final updates = <Map<Object?, Object?>>[];
@@ -305,6 +304,7 @@ void main() {
               child: LogView(lines: lines, filter: filter, terminal: true),
             ),
           ),
+          overrides: _android,
         ),
       );
       await tester.pump();
@@ -368,7 +368,6 @@ void main() {
   testWidgets('live scroll state wins over a delayed probe and a stalled update retries the latest log', (
     tester,
   ) async {
-    LogView.debugUseNativeOverride = true;
     final bus = tester.binding.defaultBinaryMessenger;
     final channels = <MethodChannel>[];
     final probe = Completer<bool>();
@@ -386,7 +385,6 @@ void main() {
       return 70 + channels.length;
     });
     addTearDown(() {
-      LogView.debugUseNativeOverride = null;
       for (final channel in [SystemChannels.platform_views, ...channels]) {
         bus.setMockMethodCallHandler(channel, null);
       }
@@ -398,6 +396,7 @@ void main() {
           Scaffold(
             body: LogView(lines: lines, filter: 'boot'),
           ),
+          overrides: _android,
         ),
       );
       await tester.pump();
@@ -431,8 +430,6 @@ void main() {
   });
 
   testWidgets('TerminalCard keeps active search filter across Android native retry', (tester) async {
-    LogView.debugUseNativeOverride = true;
-    addTearDown(() => LogView.debugUseNativeOverride = null);
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final channels = <MethodChannel>[];
     final createdParams = <Map<Object?, Object?>>[];
@@ -471,6 +468,7 @@ void main() {
               child: TerminalCard(height: 260, title: 'Engine log', lines: lines, searchable: true),
             ),
           ),
+          overrides: _android,
         ),
       );
       await tester.pump();

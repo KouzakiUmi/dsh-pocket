@@ -569,7 +569,7 @@ Widget _mono(BuildContext context, String text) => SelectableText(
   if (text.length <= _maxShownChars) return null;
   return (
     context.l10n.chatOutputViewAll,
-    () => Navigator.of(context).push(OutputPage.route(title: title, text: text, ansi: ansi, color: color)),
+    () => Navigator.of(context).push(OutputPage.route(context, title: title, text: text, ansi: ansi, color: color)),
   );
 }
 

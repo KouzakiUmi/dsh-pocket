@@ -164,8 +164,9 @@ class _LongTextWellState extends State<LongTextWell> {
   }
 
   void _openAll() {
-    Navigator.of(context)
-        .push(OutputPage.route(title: widget.title, text: widget.text, ansi: widget.ansi, color: widget.style.color));
+    Navigator.of(context).push(
+      OutputPage.route(context, title: widget.title, text: widget.text, ansi: widget.ansi, color: widget.style.color),
+    );
   }
 
   Widget _text(String text, {bool first = false}) {

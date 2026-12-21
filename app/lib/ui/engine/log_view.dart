@@ -1,16 +1,17 @@
 import 'dart:async';
-import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show Factory, kIsWeb, mapEquals, visibleForTesting;
 import 'package:flutter/gestures.dart' show EagerGestureRecognizer;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show MatrixUtils, RenderBox, SelectedContent;
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../diagnostics/ansi.dart';
 import '../../l10n/l10n.dart';
 import '../../runtime/runtime_state.dart' show PublishedLogLines;
+import '../../state/android_features.dart' show operatingSystemProvider;
 import '../terminal/terminal_palette.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -80,7 +81,7 @@ Map<String, Object?> nativeLogStyleFor({required BuildContext context, required 
 ///
 /// [terminal] draws it as a bare dark terminal (dark palette in both themes,
 /// no well of its own) for [TerminalCard].
-class LogView extends StatefulWidget {
+class LogView extends ConsumerWidget {
   const LogView({super.key, required this.lines, this.emptyText, this.terminal = false, this.filter});
 
   final List<String> lines;
@@ -94,30 +95,38 @@ class LogView extends StatefulWidget {
   /// Platform view type registered by `NativeLogPlugin`.
   static const nativeViewType = 'dsh/native/log';
 
-  /// Test hook to force the Android native path on a host test runner. Null
-  /// follows the real platform: native only on Android, Flutter elsewhere.
-  @visibleForTesting
-  static bool? debugUseNativeOverride;
-
-  static bool get _useNative => debugUseNativeOverride ?? (!kIsWeb && Platform.isAndroid);
-
   @override
-  State<LogView> createState() => _LogViewState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!kIsWeb && ref.watch(operatingSystemProvider) == 'android') {
+      return _NativeLogView(
+        lines: lines,
+        terminal: terminal,
+        style: nativeLogStyleFor(context: context, terminal: terminal, emptyText: emptyText),
+        filter: filter,
+      );
+    }
+    return _SelectableLogView(lines: lines, terminal: terminal, emptyText: emptyText, filter: filter);
+  }
 }
 
-class _LogViewState extends State<LogView> {
-  late List<String> _lines;
+class _SelectableLogView extends StatefulWidget {
+  const _SelectableLogView({required this.lines, required this.terminal, this.emptyText, this.filter});
+  final List<String> lines;
+  final bool terminal;
+  final String? emptyText;
+  final String? filter;
+
+  @override
+  State<_SelectableLogView> createState() => _SelectableLogViewState();
+}
+
+class _SelectableLogViewState extends State<_SelectableLogView> {
+  late List<String> _lines = List.of(widget.lines);
   bool _hasSelection = false;
   final _viewportKey = GlobalKey();
   final _selectionKey = GlobalKey<SelectionAreaState>();
   Offset? _menuPosition;
   int _selectionRequest = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    if (!LogView._useNative) _lines = List.of(widget.lines);
-  }
 
   Future<void> _selectAllAfterLayout(SelectableRegionState region, VoidCallback selectAll) async {
     final request = ++_selectionRequest;
@@ -171,12 +180,12 @@ class _LogViewState extends State<LogView> {
   }
 
   @override
-  void didUpdateWidget(LogView oldWidget) {
+  void didUpdateWidget(_SelectableLogView oldWidget) {
     super.didUpdateWidget(oldWidget);
     // Reversed indices change meaning on every append (and on log-ring trimming).
     // Keep selectable paragraphs intact until the user clears/copies the selection;
     // collection and the card's copy-all/share actions still use the latest logs.
-    if (!LogView._useNative && !_hasSelection) _lines = List.of(widget.lines);
+    if (!_hasSelection) _lines = List.of(widget.lines);
   }
 
   void _selectionChanged(SelectedContent? content) {
@@ -189,14 +198,6 @@ class _LogViewState extends State<LogView> {
 
   @override
   Widget build(BuildContext context) {
-    if (LogView._useNative) {
-      return _NativeLogView(
-        lines: widget.lines,
-        terminal: widget.terminal,
-        style: nativeLogStyleFor(context: context, terminal: widget.terminal, emptyText: widget.emptyText),
-        filter: widget.filter,
-      );
-    }
     final query = widget.filter?.trim().toLowerCase() ?? '';
     final lines = query.isEmpty
         ? _lines
@@ -489,7 +490,7 @@ class _NativeLogViewState extends State<_NativeLogView> {
 /// │ [gateway] listening on 127.0.0.1…   │
 /// ╰──────────────────────────────────────╯
 /// ```
-class TerminalCard extends StatefulWidget {
+class TerminalCard extends ConsumerStatefulWidget {
   const TerminalCard({
     super.key,
     required this.title,
@@ -523,10 +524,10 @@ class TerminalCard extends StatefulWidget {
       DshColors.forAccent(Brightness.dark, DshSurfaces.of(context).accent);
 
   @override
-  State<TerminalCard> createState() => _TerminalCardState();
+  ConsumerState<TerminalCard> createState() => _TerminalCardState();
 }
 
-class _TerminalCardState extends State<TerminalCard> {
+class _TerminalCardState extends ConsumerState<TerminalCard> {
   String? _filter;
 
   @override
@@ -629,7 +630,7 @@ class _TerminalCardState extends State<TerminalCard> {
               ),
             Expanded(
               // Lines scrolled up melt into the title row instead of being cut.
-              child: LogView._useNative
+              child: (!kIsWeb && ref.watch(operatingSystemProvider) == 'android')
                   ? LogView(lines: lines, emptyText: emptyText, terminal: true, filter: query)
                   : ShaderMask(
                       blendMode: BlendMode.dstIn,
