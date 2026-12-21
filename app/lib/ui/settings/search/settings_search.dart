@@ -232,9 +232,7 @@ class SettingsSearchIndex {
         _features.add((
           item: item,
           section: section,
-          langs: [
-            for (final l in catalogs) _Words(item.titleIn(l), const [], section.titleIn(l)),
-          ],
+          langs: [for (final l in catalogs) _Words(item.titleIn(l), const [], section.titleIn(l))],
         ));
       }
     }
@@ -242,6 +240,24 @@ class SettingsSearchIndex {
 
   final _spots = <({SettingSpot spot, List<_Words> langs})>[];
   final _features = <({FeatureItem item, FeatureSection section, List<_Words> langs})>[];
+
+  /// Share the exact filtered, localized catalog with Android. Index words
+  /// are immutable and only rebuilt when the catalog or locale changes.
+  static List<Map<String, Object>> _words(List<_Words> langs) => [
+    for (final w in langs)
+      {
+        'title': w.title,
+        'path': w.path,
+        'synonyms': [
+          for (final s in w.synonyms) {'text': s.text, 'normalized': s.normalized},
+        ],
+      },
+  ];
+
+  late final nativeSpots = [for (final entry in _spots) (spot: entry.spot, words: _words(entry.langs))];
+  late final nativeFeatures = [
+    for (final entry in _features) (item: entry.item, section: entry.section, words: _words(entry.langs)),
+  ];
 
   List<SearchHit> search(String query) {
     final q = normalizeQuery(query);

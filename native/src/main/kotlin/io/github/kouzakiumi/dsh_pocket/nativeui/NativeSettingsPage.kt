@@ -185,6 +185,50 @@ private class BackChevronView(context: Context) : View(context) {
     }
 }
 
+internal class SettingsTopBar(context: Context) : LinearLayout(context) {
+    val backButton: View = BackChevronView(context)
+    val titleView: TextView
+
+    private fun dp(value: Int) = (resources.displayMetrics.density * value).roundToInt()
+
+    init {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        minimumHeight = dp(56)
+        setPaddingRelative(dp(8), dp(4), dp(16), dp(4))
+        addView(backButton, LayoutParams(dp(48), dp(48)))
+        titleView = TextView(context).apply {
+            textSize = 20f
+            setTypeface(typeface, Typeface.BOLD)
+            setLineSpacing(dp(1).toFloat(), 1.12f)
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setPaddingRelative(dp(4), dp(6), dp(8), dp(6))
+            accessibilityDelegate = object : AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        info.isHeading = true
+                    }
+                }
+            }
+        }
+        addView(titleView, LayoutParams(0, WRAP_CONTENT, 1f))
+    }
+
+    fun bind(title: String, backLabel: String, fg: Int, bg: Int) {
+        setBackgroundColor(bg)
+        (backButton as BackChevronView).tintColor = fg
+        backButton.contentDescription = backLabel
+        titleView.text = title
+        titleView.setTextColor(fg)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+    }
+}
+
 /**
  * Reusable Android-native full settings page frame (`topBar` + scrolling
  * rounded cards).
@@ -230,9 +274,9 @@ class NativeSettingsPage(
     private var highlightedView: View? = null
     private var savedForeground: android.graphics.drawable.Drawable? = null
 
-    private val topBar: LinearLayout
-    internal val backButton: View
-    internal val titleView: TextView
+    private val topBar = SettingsTopBar(context)
+    internal val backButton get() = topBar.backButton
+    internal val titleView get() = topBar.titleView
     private val subtitleView = TextView(context)
     internal val scrollView: ScrollView
     internal val contentLayout: LinearLayout
@@ -246,30 +290,6 @@ class NativeSettingsPage(
         orientation = VERTICAL
         layoutParams = LayoutParams(MATCH_PARENT, MATCH_PARENT)
 
-        topBar = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(56)
-            setPaddingRelative(dp(8), dp(4), dp(16), dp(4))
-        }
-        backButton = BackChevronView(context)
-        topBar.addView(backButton, LayoutParams(dp(48), dp(48)))
-        titleView = TextView(context).apply {
-            textSize = 20f
-            setTypeface(typeface, Typeface.BOLD)
-            setLineSpacing(dp(1).toFloat(), 1.12f)
-            gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            setPaddingRelative(dp(4), dp(6), dp(8), dp(6))
-            accessibilityDelegate = object : AccessibilityDelegate() {
-                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
-                    super.onInitializeAccessibilityNodeInfo(host, info)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        info.isHeading = true
-                    }
-                }
-            }
-        }
-        topBar.addView(titleView, LayoutParams(0, WRAP_CONTENT, 1f))
         addView(topBar, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         subtitleView.apply {
@@ -333,11 +353,7 @@ class NativeSettingsPage(
         model = next
 
         setBackgroundColor(next.bg)
-        topBar.setBackgroundColor(next.bg)
-        (backButton as BackChevronView).tintColor = next.fg
-        backButton.contentDescription = next.backLabel
-        titleView.text = next.title
-        titleView.setTextColor(next.fg)
+        topBar.bind(next.title, next.backLabel, next.fg, next.bg)
         subtitleView.text = next.subtitle
         subtitleView.setTextColor(next.muted)
         subtitleView.visibility = if (next.subtitle.isNullOrBlank()) GONE else VISIBLE
@@ -617,7 +633,6 @@ class NativeSettingsPage(
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
         subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         for (entry in groupEntries.values) {
             entry.headerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)

@@ -282,6 +282,9 @@ void main() {
       testWidgets('Android search reveals native $name and keeps the target on retry', (tester) async {
         final messenger = tester.binding.defaultBinaryMessenger;
         const target = 'dsh/native/settings_page';
+        const search = 'dsh/native/settings_search';
+        late MethodChannel searchChannel;
+        late Map catalog;
         var attempts = 0;
         late MethodChannel live;
         late int epoch;
@@ -290,11 +293,15 @@ void main() {
           if (call.method != 'create') return null;
           final args = call.arguments as Map;
           final type = args['viewType'] as String;
-          expect(type, target);
+          expect(type, isIn([target, search]));
           final channel = MethodChannel('$type/${args['id']}');
           final fail = type == target && ++attempts == 1;
           messenger.setMockMethodCallHandler(channel, (call) async {
             if (fail) throw PlatformException(code: 'render_failed');
+            if (type == search && call.method == 'render') {
+              searchChannel = channel;
+              catalog = call.arguments as Map;
+            }
             if (type == target && call.method == 'render') {
               live = channel;
               final page = call.arguments as Map;
@@ -325,9 +332,27 @@ void main() {
         final navigator = tester.state<NavigatorState>(find.byType(Navigator));
         unawaited(navigator.push(MaterialPageRoute<void>(builder: (_) => const SettingsSearchPage())));
         await tester.pumpAndSettle();
-        await _type(tester, query);
-        await tester.tap(find.text(title));
-        await tester.pumpAndSettle();
+        expect(tester.widget<AndroidView>(find.byType(AndroidView)).viewType, search);
+        expect(find.byType(TextField), findsNothing);
+        final entries = catalog['entries'] as List;
+        expect(entries.map((e) => e['id']).toSet(), hasLength(entries.length));
+        final entry = entries.singleWhere((e) => e['id'] == 'spot:${spot.id}');
+        expect(entry['title'], title);
+        expect((entry['words'] as List).map((w) => w['title']), contains(normalizeQuery(title)));
+        Future<void> open(int revision, String id) async {
+          await messenger.handlePlatformMessage(
+            searchChannel.name,
+            searchChannel.codec.encodeMethodCall(MethodCall('open', {'id': id, 'query': query, 'viewEpoch': revision})),
+            (_) {},
+          );
+          await tester.pumpAndSettle();
+        }
+
+        await open(0, entry['id'] as String);
+        await open(catalog['viewEpoch'] as int, 'spot:unknown');
+        expect(attempts, 0);
+        await open(catalog['viewEpoch'] as int, entry['id'] as String);
+        expect((await SharedPreferences.getInstance()).getStringList(RecentSearches.key)?.first, query);
         final retry = find.byKey(const ValueKey('native-settings-page-retry'));
         expect(retry.hitTestable(), findsOneWidget);
         await tester.tap(retry);
@@ -424,16 +449,53 @@ void main() {
       expect(find.text(_zh.liveSettingsSwitch), findsNothing);
     });
 
-    testWidgets('on Android: those words find their pages, and it never says so', (tester) async {
+    testWidgets('Android search retries the native view and sends bilingual terms, suggestions and recents', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({
+        RecentSearches.key: ['字体'],
+      });
+      final messenger = tester.binding.defaultBinaryMessenger;
+      var attempts = 0;
+      late Map page;
+      messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+        if (call.method == 'resize') return call.arguments;
+        if (call.method != 'create') return null;
+        final args = call.arguments as Map;
+        expect(args['viewType'], 'dsh/native/settings_search');
+        final channel = MethodChannel("dsh/native/settings_search/${args['id']}");
+        final fail = ++attempts == 1;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (fail) throw PlatformException(code: 'test');
+          page = call.arguments as Map;
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        return 800 + attempts;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform_views, null));
       await _pumpSearch(tester, overrides: [..._overrides(), operatingSystemProvider.overrideWithValue('android')]);
+      expect(find.byType(TextField), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('native-settings-search-retry')));
+      await tester.pumpAndSettle();
+      expect(attempts, 2);
+      expect(page['recent'], ['字体']);
+      expect(page['suggestions'], SettingsSearchPage.suggestions(_zh));
+      expect(page['noResults'], _zh.searchNoResults);
+      expect(page['askTemplate'], contains('{query}'));
+      final entries = page['entries'] as List;
+      final words = [
+        for (final e in entries)
+          for (final w in e['words'] as List) ...[
+            w['title'],
+            w['path'],
+            for (final synonym in w['synonyms'] as List) synonym['normalized'],
+          ],
+      ];
       for (final q in ['悬浮窗', '手机操控', '无障碍', 'phone control', '电池优化']) {
-        await _type(tester, q);
-        expect(find.text('没有找到相关设置'), findsNothing, reason: q);
-        expect(find.text(_zh.harmonySearchUnavailable), findsNothing, reason: q);
+        expect(words.any((w) => (w as String).contains(normalizeQuery(q))), isTrue, reason: q);
       }
-      await _type(tester, '怎么把对话导出成 PDF');
-      expect(find.text('没有找到相关设置'), findsOneWidget);
-      expect(find.text(_zh.harmonySearchUnavailable), findsNothing);
+      expect(words.any((w) => (w as String).contains(normalizeQuery('怎么把对话导出成 PDF'))), isFalse);
     });
   });
 
