@@ -291,6 +291,16 @@ export class Rooms {
     }
     if (taskId) {
       const task = room.log.board().get(taskId), seat = mine.find(each => each.id === task?.who);
+      // A reservation can leave its only eligible member in tried after a
+      // drop or an idle release. Rearm that pair on progress from any host,
+      // never on the release itself. Scheduling still goes through #offer.
+      if (change?.state === 'done' && task?.rev === id && room.tried.size) {
+        for (const ready of room.log.ready()) {
+          if (!ready.for) continue;
+          const pair = `${ready.id} ${ready.for}`;
+          if (room.tried.delete(pair)) room.passed.delete(pair);
+        }
+      }
       if (by === YOU && seat && task.state === 'doing') {
         this.#wake(room, seat, change.answer === undefined && room.log.about.each
           ? `The person asks everybody in ${this.#address(room)} the same, each on their own. Work it out by yourself: do not ask the others, and change no files unless you are asked to. What they come to is kept from you until all are done. Finish with work (done): your conclusion in one sentence, then what it rests on.`
