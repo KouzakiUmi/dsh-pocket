@@ -594,6 +594,53 @@ class SessionRowsTest {
         assertTrue((oversized.items().single()["text"] as String).endsWith(SessionRows.TRUNCATION_MARKER))
     }
 
+    @Test fun surrogateSafeTextTruncationCountsTheActualSerializedLength() {
+        val snapshot = rows(follow(listOf(
+            user(0, "x".repeat(59_836)),
+            user(1, "x".repeat(SessionRows.MAX_FIELD_UTF16)),
+            user(2, "x".repeat(SessionRows.MAX_FIELD_UTF16)),
+            user(3, "x".repeat(59_986) + "🌙" + "x".repeat(13)),
+        )))
+        fun utf16(value: Any?): Int = when (value) {
+            is String -> value.length
+            is Map<*, *> -> value.entries.sumOf { utf16(it.key) + utf16(it.value) }
+            is List<*> -> value.sumOf { utf16(it) }
+            else -> 0
+        }
+        assertEquals(59_999, snapshot.items().last()["text"].toString().length)
+        assertEquals(SessionRows.MAX_UTF16, utf16(snapshot.items()))
+        assertEquals(0, snapshot["windowStart"])
+        assertEquals(false, snapshot["truncated"])
+    }
+
+    @Test fun surrogateSafeSplitResultTruncationCountsTheActualSerializedLength() {
+        val prefixLength = SessionRows.MAX_FIELD_UTF16 - SessionRows.TRUNCATION_MARKER.length
+        val result = event(3, "tool/result", JSONObject().put(
+            "message", JSONObject().put("role", "tool").put("id", "result").put("toolCallId", "call")
+                .put("content", JSONArray()
+                    .put(JSONObject().put("type", "text").put("text", "x".repeat(prefixLength - 1) + "🌙".first()))
+                    .put(JSONObject().put("type", "text").put("text", "🌙".last() + "x".repeat(13)))),
+        ))
+        fun utf16(value: Any?): Int = when (value) {
+            is String -> value.length
+            is Map<*, *> -> value.entries.sumOf { utf16(it.key) + utf16(it.value) }
+            is List<*> -> value.sumOf { utf16(it) }
+            else -> 0
+        }
+        fun window(firstLength: Int) = rows(follow(listOf(
+            user(0, "x".repeat(firstLength)),
+            user(1, "x".repeat(SessionRows.MAX_FIELD_UTF16)),
+            user(2, "x".repeat(SessionRows.MAX_FIELD_UTF16)),
+            result,
+        )))
+        val remaining = SessionRows.MAX_UTF16 - utf16(window(0).items())
+        val exact = window(remaining)
+        assertEquals(SessionRows.MAX_FIELD_UTF16 - 1, exact.items().last()["resultText"].toString().length)
+        assertEquals(SessionRows.MAX_UTF16, utf16(exact.items()))
+        assertEquals(0, exact["windowStart"])
+        assertEquals(1, window(remaining + 1)["windowStart"])
+    }
+
     @Test fun truncationKeepsWholeCodePointsInUserTextAndSplitToolResults() {
         val marker = SessionRows.TRUNCATION_MARKER
         val limit = SessionRows.MAX_FIELD_UTF16 - marker.length

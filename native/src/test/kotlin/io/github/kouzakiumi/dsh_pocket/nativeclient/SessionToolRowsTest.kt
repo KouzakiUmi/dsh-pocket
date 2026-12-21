@@ -175,6 +175,108 @@ class SessionToolRowsTest {
     private fun noticeItems(follow: SessionFollow): List<NoticeChatItem> =
         follow.transcript.items.filterIsInstance<NoticeChatItem>()
 
+    // Keep the full list cold until after the bounded read. The small rows
+    // here fit the text budget, so only the row count can shift the window.
+    private fun checkedSuffix(follow: SessionFollow): List<Map<String, Any?>> {
+        val window = rows(follow)
+        val full = follow.transcript.items
+        val suffix = full.takeLast(SessionRows.MAX_ROWS)
+        assertEquals(full.size, window["totalLength"])
+        assertEquals(full.size - suffix.size, window["windowStart"])
+        assertEquals(suffix.map { it.key }, window.items().map { it["key"] })
+        return window.items()
+    }
+
+    @Test
+    fun pendingApprovalFollowsTheOnlyUnresolvedCallAcrossTheWindowBoundary() {
+        val follow = follow(buildList {
+            add(toolCall(0, "same"))
+            for (seq in 1..500) add(user(seq, "pad"))
+            add(toolCall(501, "same"))
+        })
+        val transcript = follow.transcript
+        transcript.apply(ApprovalRequestedEvent(ApprovalRequest("ask", "s", "probe", callId = "same")))
+        val ambiguous = checkedSuffix(follow).last()
+        assertEquals("tool-call:501:same", ambiguous["key"])
+        assertEquals("RUNNING", ambiguous["status"])
+
+        val late = toolResult(502, "same", JSONArray().put(textPart("old")), callSeq = 0)
+        transcript.apply(SessionLogEvent.fromJson(late.getJSONObject("event")))
+        val pending = checkedSuffix(follow).last()
+        assertEquals("AWAITING_APPROVAL", pending["status"])
+        assertEquals("", pending["resultText"])
+        assertEquals("old", (transcript.items.first() as ToolChatItem).resultText)
+        transcript.apply(HostRequestCancelledEvent("ask"))
+        assertEquals("RUNNING", checkedSuffix(follow).last()["status"])
+        assertEquals("AWAITING_APPROVAL", pending["status"])
+    }
+
+    @Test
+    fun lateDispatchReusesTheDeclarationOutsideTheWindow() {
+        val follow = follow(buildList {
+            add(assistantToolCall(0, "same"))
+            for (seq in 1..500) add(user(seq, "pad"))
+            add(toolCall(501, "same"))
+            add(toolResult(502, "same", JSONArray().put(textPart("old"))))
+        })
+        assertFalse(checkedSuffix(follow).any { it["type"] == "tool" })
+        assertEquals("old", toolItems(follow).single().resultText)
+        follow.transcript.apply(SessionLogEvent.fromJson(toolCall(503, "same").getJSONObject("event")))
+        val next = checkedSuffix(follow).last()
+        assertEquals("tool-call:503:same", next["key"])
+        assertEquals("", next["resultText"])
+    }
+
+    @Test
+    fun largeLateResultShiftsTheTextWindowWithoutAddingAToolRow() {
+        val follow = SessionFollow("s")
+        val epoch = follow.begin()
+        val records = (1..3).map { user(it, "x".repeat(60_000)) } + toolCall(4, "large")
+        val frame = snapshot(*records.toTypedArray()).put("cursor", 4).put("hasMore", true)
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(frame))
+        assertEquals(0, rows(follow)["windowStart"])
+
+        val late = toolResult(5, "large", JSONArray().put(textPart("y".repeat(60_001))), callSeq = 4)
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(late))
+        val updated = rows(follow)
+        assertEquals(4, updated["totalLength"])
+        assertEquals(1, updated["windowStart"])
+        assertEquals(listOf("u2", "u3", "tool-call:4:large"), updated.items().map { it["key"] })
+        assertEquals(true, updated.items().last()["resultTruncated"])
+
+        val older = SessionLogEvent.fromJson(user(0, "older").getJSONObject("event"))
+        follow.transcript.prependHistory(HistoryPage(listOf(older), false))
+        val paged = rows(follow)
+        assertEquals(5, paged["cursor"])
+        assertEquals(2, paged["windowStart"])
+        assertEquals(updated.items(), paged.items())
+    }
+
+    @Test
+    fun prependingTheMissingDispatchMovesItsResultOutOfTheDraftWindow() {
+        val follow = SessionFollow("s")
+        val records = (2..500).map { user(it, "pad") } +
+            toolResult(501, "old", JSONArray().put(textPart("done")), callSeq = 0)
+        val frame = snapshot(*records.toTypedArray()).put("cursor", 501).put("hasMore", true)
+        assertEquals(SessionFollow.Result.APPLIED, follow.begin().accept(frame))
+        val transcript = follow.transcript
+        transcript.apply(AssistantStreamStarted("live", 1, turn = 2, step = 1, startedAfterSeq = 501))
+        transcript.apply(AssistantChunkEvent("live", 2, 0, 0L, TextDeltaChunk(0, "draft")))
+        assertEquals(listOf("told", "m2.1"), checkedSuffix(follow).takeLast(2).map { it["key"] })
+
+        val older = listOf(toolCall(0, "old"), user(1, "earlier"))
+        transcript.prependHistory(HistoryPage(older.map { SessionLogEvent.fromJson(it.getJSONObject("event")) }, false))
+        val visible = checkedSuffix(follow)
+        assertEquals("u2", visible.first()["key"])
+        assertEquals("m2.1", visible.last()["key"])
+        assertFalse(visible.any { it["type"] == "tool" })
+        assertEquals("done", (transcript.items.first() as ToolChatItem).resultText)
+        val window = rows(follow)
+        assertEquals(501, window["cursor"])
+        assertEquals(501, window["durableLength"])
+        assertEquals(2, window["windowStart"])
+    }
+
     @Test
     fun multipleTextShardsJoinAndNonTextPartsStayOutOfResultText() {
         val content = JSONArray()

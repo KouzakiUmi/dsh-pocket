@@ -602,7 +602,7 @@ class SessionSyncTest {
     }
 
     @Test
-    fun syncCountsToolPlaceholdersInTheWindowAndOnlyBuildsFullRowsOnDemand() {
+    fun syncAndRowsCountToolPlaceholdersWithoutMaterializingTheFullList() {
         val records = (0..501).map { seq ->
             if (seq <= 2 || seq == 501) assistantEvent(seq, "reply-$seq")
             else event(seq, JSONObject().put("callId", "call-$seq").put("name", "read").put("arguments", "{}"))
@@ -626,11 +626,37 @@ class SessionSyncTest {
         assertNull(cachedItems(follow))
 
         val rows = checkNotNull(SessionRows.snapshot(1, "s", follow.transcript, follow.revision ?: 0, follow.ready))
-        assertNotNull(cachedItems(follow))
+        assertNull(cachedItems(follow))
         assertEquals(502, rows["totalLength"])
         assertEquals(2, rows["windowStart"])
-        assertEquals(500, (rows["items"] as List<*>).size)
+        val items = rows["items"] as List<*>
+        assertEquals(500, items.size)
+        assertEquals("done", (items[498] as Map<*, *>)["resultText"])
         assertEquals("done", (follow.transcript.items[500] as ToolChatItem).resultText)
+        assertNotNull(cachedItems(follow))
+    }
+
+    @Test
+    fun rowsStopAtTheFirstDraftThatDoesNotFitEvenWhenOlderHistoryWouldFit() {
+        val follow = SessionFollow("s")
+        val epoch = follow.begin()
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot(assistantEvent(0, "short"))))
+        val transcript = follow.transcript
+        val text = "x".repeat(SessionRows.MAX_FIELD_UTF16)
+        repeat(4) { i ->
+            val id = "draft-$i"
+            transcript.apply(AssistantStreamStarted(id, 8 + i * 2, turn = i + 2, step = 1, startedAfterSeq = 0))
+            transcript.apply(AssistantChunkEvent(id, 9 + i * 2, 0, 0L, TextDeltaChunk(0, text)))
+        }
+        val draft = checkNotNull(SessionRows.draft(transcript))
+        val rows = checkNotNull(SessionRows.snapshot(1, "s", transcript, 15, true))
+        assertEquals(1, rows["durableLength"])
+        assertEquals(5, rows["totalLength"])
+        assertEquals(2, rows["windowStart"])
+        assertEquals(true, rows["truncated"])
+        assertEquals(draft["items"], rows["items"])
+        assertEquals(listOf("m3.1", "m4.1", "m5.1"), (rows["items"] as List<*>).map { (it as Map<*, *>)["key"] })
+        assertNull(cachedItems(follow))
     }
 
     @Test

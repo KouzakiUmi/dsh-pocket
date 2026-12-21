@@ -9,6 +9,7 @@
 | [2.3.8 正式版](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.8%2B12210028)（`afb6084`） | [正式工作流](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50650016441)已完成。重同步、鉴权去重、关闭确认、迟到事件隔离和通话豁免已接入 | 原生读取仍只开放给本机引擎，远程由 Dart 读取 |
 | [2.3.9 正式版](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.9%2B12210409)（S4，`fc3491db`） | 独立开启 SSH 和已配对电脑的 DSH 主聊天读取。支持向上翻页、静默切换、重连、转发端点更换和活动条流速。原生助手行可附带时间、用量及已播报标记 | 两个开关默认关闭。中继、子代理、仅有 Agent 的电脑不启用。持久时间线、控制请求、审批和提问仍由 Dart 处理。真机实测待补 |
 | [2.3.10 正式版](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.10%2B12210731)（`9f14ac5e`） | 主聊天复用原生消息分组。编辑重发和伙伴回执查询复用当前原生连接。阅读器在补页后保留窗口内的同文定位 | 主列表渲染和写操作仍由 Flutter 与 Dart 负责。两个原生读取开关仍默认关闭 |
+| [2.3.11 正式版](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.11%2B12211136)（`a568cfd9`） | 原生草稿合并复用消息和工具索引，统一空白回复的可见性与最终答案标记 | 原生读取仍默认关闭，完整时间线仍由 Dart 维护 |
 
 [自动检查](../../.github/workflows/pocket.yml) 在两种编译默认值下运行同一组会话测试，覆盖[偏好保存](../../app/test/state/native_session_settings_test.dart)、[诊断统计](../../app/test/state/native_session_stats_test.dart)、[切换与回退](../../app/test/chat/native_chat_wiring_test.dart)。
 
@@ -36,7 +37,7 @@
 
 首次连接和重连时，同步模板只保留静态元数据。生成基线时直接从当前会话读取完整历史和最新修订号，草稿单独返回。同步过程不再把整份快照转成 JSON 字符串后重新解析。[快照回归](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionSyncTest.kt)检查未知字段、重读基线和草稿去重。
 
-原生同步直接读取草稿尾部和持久行末尾 500 行内的助手显示信息。工具占位行仍占一个位置。同步仍需合并事件、维护行键，首次快照和重新同步仍会返回所需的完整事件。只有读取完整 `items` 或 `rows` 时才把工具状态和其他行组装成整份展示列表。[草稿缓存回归](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/LiveChatItemsTest.kt)核对多个草稿、补页、提交及新快照。真机内存和耗时仍需同机对照。
+原生同步直接读取草稿尾部和持久行末尾 500 行内的助手显示信息。工具占位行仍占一个位置。同步仍需合并事件、维护行键，首次快照和重新同步仍会返回所需的完整事件。[草稿缓存回归](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/LiveChatItemsTest.kt)核对多个草稿、补页、提交及新快照。真机内存和耗时仍需同机对照。
 
 向上加载历史时，Kotlin 只从本次返回的事件提取回复的显示时间、已播报标记和最终答案标记。每页最多附带 500 条可见助手回复的显示信息，按序号升序返回。原始事件仍完整传递，正文、思考和工具参数不在显示信息里重复发送。Dart 对照本页的序号范围检查结果。缺少投影、序号越界、序号重复或字段损坏时整页回到原有计算方式。已播报标记与消息 ID 不符时只对该条回复回退。
 
@@ -52,7 +53,7 @@
 
 ### 原生草稿与持久行去重
 
-在 2.3.10 之后的开发分支上，[主聊天](../../app/lib/state/chat_state.dart)把原生草稿交给 [ChatTranscript.itemsWithDraftTail](../../packages/dsh_client/lib/src/transcript.dart) 合并。常规草稿直接查询已加载步骤和工具，省去持久列表变化后单独遍历全部行来建键集合的操作。遇到可能和其他行重名的特殊键时，才按需建立完整的行键集合，同一份持久列表上的后续草稿可以复用它。持久列表本身仍需构建，真机性能待测。
+从 2.3.11 起，[主聊天](../../app/lib/state/chat_state.dart)把原生草稿交给 [ChatTranscript.itemsWithDraftTail](../../packages/dsh_client/lib/src/transcript.dart) 合并。常规草稿直接查询已加载步骤和工具，省去持久列表变化后单独遍历全部行来建键集合的操作。遇到可能和其他行重名的特殊键时，才按需建立完整的行键集合，同一份持久列表上的后续草稿可以复用它。持久列表本身仍需构建，真机性能待测。
 
 - 同一步最早的可见回复使用 `m<turn>.<step>`。Kotlin 以 Dart 的 `String.trim()` 为准判断正文和思考是否为空白。仅含 BOM 或 NEL 的普通回复不会占用行键。被中断的回复仍可显示，空白正文不能标为最终答案。
 - 工具声明和草稿同为 `t<id>` 时只显示持久行。普通工具派发后使用 `tool-call:<seq>:<id>`，手机任务使用 `phone-call:<seq>:<id>`，新草稿可以复用该 ID。只有结果的旧记录可能仍占用 `t<id>`，上翻补入派发记录后重新核对。
@@ -125,6 +126,14 @@
 2.3.9 发布后，开发分支的[实时阅读器](../../app/lib/ui/chat/native_chat_reader.dart)在最多 500 条可见文本的窗口内为持久消息分配临时正整数 `anchorId`。助手按序号与消息 ID 识别，同一条伙伴投递拆出的多段文本各有编号。共享行键换了归属、正文被截短或列表重新生成时，仍在窗口内的消息保留编号。原始序号和消息 ID 留在 Dart 端。移出窗口后再进入会重新编号。草稿与旧版无编号数据沿用原有定位逻辑。
 
 [投影测试](../../app/test/chat/native_chat_projection_test.dart)和[通道测试](../../app/test/chat/native_chat_reader_test.dart)覆盖窗口滚动、增量与草稿提交。[Android 搜索测试](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeChatReaderTest.kt)检查同文前插后首行与偏移量。真机仍需检查搜索中补页、清空查询和引用。主聊天完整时间线仍由 Dart 维护。
+
+### 只读行窗口
+
+2.3.11 之后的开发分支中，[SessionRows.snapshot](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionRows.kt) 先从最新草稿往前读取，再用剩余预算读取持久行。最多返回连续的 500 行和 240,000 个 UTF-16 单元，遇到放不下的整行就停止。返回顺序仍从旧到新，`windowStart` 等于总行数减去返回行数。草稿单独同步时独享同样的预算。正文和跨分片工具结果在代理对处截断时，预算按实际保留的前缀和截断标记计量。
+
+[ChatTranscript](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/ChatTranscript.kt) 仍合并完整日志并维护全局工具和审批归属。首次读取或前插后仍可能重建这些索引。窗口读取只解析候选行的工具状态，显式访问 `items` 才组装完整持久列表。主聊天继续使用 `sync`，本次未切换主列表数据源。
+
+[窗口回归](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionSyncTest.kt)检查完整列表缓存和草稿超限。[工具回归](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionToolRowsTest.kt)核对窗口外的派发、迟到结果、审批与补页。[插件回归](../../tooling/draft-replay/NativeSessionPluginTest.kt)从 501 条持久行开始，检查草稿更新、提交和只读查询后的增量同步，确认查询不会消费持久事件或流速采样，采样在同步后不重复返回。
 
 ### 持久行字段
 

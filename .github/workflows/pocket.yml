@@ -149,6 +149,9 @@ jobs:
           # The project does not track reference images for this suite.
           flutter test --no-pub -r expanded test/chat/model_sheet_test.dart --name '^(?!.*goldens).*'
           flutter test --no-pub -r expanded test/remote/model_channels_ui_test.dart
+          # The welcome and upgrade notice image baselines are also untracked.
+          flutter test --no-pub --concurrency=2 -r expanded test/usage/usage_ui_test.dart test/usage/usage_upgrade_notice_test.dart \
+            --name '^(?!.*(welcome, in English|the toast [(])).*'
 
   settings-ui:
     if: startsWith(github.ref, 'refs/heads/ci/pocket-')
@@ -192,9 +195,11 @@ jobs:
             sleep 2
           done
           ./gradlew --max-workers=2 connectedDebugAndroidTest \
-            -Pandroid.testInstrumentationRunnerArguments.class=io.github.kouzakiumi.dsh_pocket.nativeui.SettingsIndicatorTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeDiffViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePhoneRecordsTest
+            -Pandroid.testInstrumentationRunnerArguments.class=io.github.kouzakiumi.dsh_pocket.nativeui.SettingsIndicatorTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeUsageStatsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeDiffViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePhoneRecordsTest
           # A platform runner that discovers zero tests can still exit successfully.
-          for method in testPerformanceModeAndEffectIndicators testPerformanceSearchRevealsRowOnlyOnce testDeveloperSwitchMirrorsInRtlAndRespectsAvailability testDiffActionsAndCodeWidthOnNarrowScreen testActionsModeReadOnlyAndToneColors testTracesModeCopySaveAndBusyPreservesScroll testStaleRevisionAndRecycledCallbacksBlocked; do
+          for method in testPerformanceModeAndEffectIndicators testPerformanceSearchRevealsRowOnlyOnce testDeveloperSwitchMirrorsInRtlAndRespectsAvailability testDiffActionsAndCodeWidthOnNarrowScreen testActionsModeReadOnlyAndToneColors testTracesModeCopySaveAndBusyPreservesScroll testStaleRevisionAndRecycledCallbacksBlocked \
+            testTalkBackSemanticsHeadingAndRapidTogglePreservesRowIdentity testVisibleNoticeAndSearchHighlightWaitUntilActuallyVisible \
+            testDynamicFontScaleAndRtlAtNarrowWidthMeasureWithoutClipping testInvalidRenderThrowsWithoutEmittingVisible; do
             grep -rq --include='*.xml' "$method" build/outputs/androidTest-results/connected
           done
 

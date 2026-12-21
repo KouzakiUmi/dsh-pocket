@@ -119,6 +119,11 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
         currentFold().forEachRecentAssistant(limit, visit)
     }
 
+    /** Returns the full durable count even when the draft has exhausted the
+     * window. Visit newest first, stopping as soon as a row no longer fits. */
+    internal fun visitDurableTail(limit: Int, accept: (ChatItem) -> Boolean): Int =
+        currentFold().visitTail(approvals.values, limit, accept)
+
     /// Applies one follow/host event; returns true when it may have changed
     /// projection state.
     fun apply(event: DshEvent): Boolean {
@@ -553,19 +558,32 @@ private class DurableFold(private val showSyntheticUserMessages: Boolean) {
         }
     }
 
-    fun build(approvals: Collection<ApprovalRequest>): List<ChatItem> {
+    private fun pendingOwners(approvals: Collection<ApprovalRequest>): Map<ToolBuilder, ApprovalRequest> {
+        if (approvals.isEmpty()) return emptyMap()
         val pendingByOwner = HashMap<ToolBuilder, ApprovalRequest>()
         for (request in approvals) {
             val callId = request.callId ?: continue
             val owner = approvalOwner(callId) ?: continue
             pendingByOwner[owner] = request
         }
-        val out = ArrayList<ChatItem>(items.size)
-        for (item in items) {
-            if (item is ToolPlaceholder) out.add(item.builder.build(pendingByOwner[item.builder]))
-            else out.add(item as ChatItem)
+        return pendingByOwner
+    }
+
+    private fun resolve(item: Any, pending: Map<ToolBuilder, ApprovalRequest>): ChatItem =
+        if (item is ToolPlaceholder) item.builder.build(pending[item.builder]) else item as ChatItem
+
+    fun visitTail(approvals: Collection<ApprovalRequest>, limit: Int, accept: (ChatItem) -> Boolean): Int {
+        if (limit <= 0 || items.isEmpty()) return items.size
+        val pending = pendingOwners(approvals)
+        for (index in items.lastIndex downTo maxOf(0, items.size - limit)) {
+            if (!accept(resolve(items[index], pending))) break
         }
-        return Collections.unmodifiableList(out)
+        return items.size
+    }
+
+    fun build(approvals: Collection<ApprovalRequest>): List<ChatItem> {
+        val pending = pendingOwners(approvals)
+        return Collections.unmodifiableList(items.map { resolve(it, pending) })
     }
 
     companion object {

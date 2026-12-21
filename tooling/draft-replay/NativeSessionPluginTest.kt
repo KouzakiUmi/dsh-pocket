@@ -131,6 +131,135 @@ class NativeSessionPluginTest {
         }
     }
 
+    @Test
+    fun longSessionRowsReserveDraftSlotAcrossChangesAndCommitWithoutDisturbingSync() {
+        MockWebServer().use { server ->
+            val peer = SessionPeer(server)
+            val queue = LinkedBlockingQueue<() -> Unit>()
+            SessionOwner(publishExecutor = { queue.add(it) }).use { owner ->
+                val plugin = NativeSessionPlugin()
+                fun call(method: String, args: Map<String, Any?>?) =
+                    Result().also { handle(plugin, owner, method, args, it) }
+                fun drain() = checkNotNull(queue.poll(5, TimeUnit.SECONDS)).invoke()
+                fun record(seq: Int) = JSONObject().put("type", "event").put("event", JSONObject()
+                    .put("type", "test").put("seq", seq).put("time", 1000 + seq))
+                fun user(seq: Int) = record(seq).also {
+                    it.getJSONObject("event").put("type", "user/message").put("data", JSONObject()
+                        .put("id", "u$seq").put("role", "user")
+                        .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", "row-$seq")))
+                        .put("source", JSONObject().put("kind", "user")))
+                }
+                fun assistant(seq: Int, text: String) = record(seq).also {
+                    it.getJSONObject("event").put("type", "assistant/message").put("data", JSONObject()
+                        .put("turn", 9).put("step", 1).put("message", JSONObject()
+                            .put("id", "m$seq").put("role", "assistant")
+                            .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", text)))
+                            .put("source", JSONObject().put("kind", "model"))))
+                }
+                fun stream(frame: JSONObject) = JSONObject().put("type", "assistant-stream").put("frame", frame)
+
+                val life = (call("attach", null).value as Map<*, *>)["lifetime"] as Int
+                val base = mapOf("lifetime" to life, "session" to "a")
+                val opened = call("open", base + mapOf("binding" to 1, "host" to server.url("/").toString()))
+                val registration = (opened.value as Map<*, *>)["registration"] as Int
+                val holder = base + ("registration" to registration)
+                fun rows(): Map<*, *> {
+                    val result = call("rows", base)
+                    drain()
+                    assertEquals(1, result.successes)
+                    assertEquals(0, result.errors)
+                    return result.value as Map<*, *>
+                }
+                fun sync(sinceSeq: Int, baseline: Boolean = false): Map<*, *> {
+                    val result = call("sync", holder + mapOf("sinceSeq" to sinceSeq, "baseline" to baseline))
+                    drain()
+                    assertEquals(1, result.successes)
+                    assertEquals(0, result.errors)
+                    return result.value as Map<*, *>
+                }
+                fun items(rows: Map<*, *>) = (rows["items"] as List<*>).map { it as Map<*, *> }
+                fun assertWindow(
+                    rows: Map<*, *>, durableLength: Int, totalLength: Int, windowStart: Int,
+                    cursor: Int, revision: Int, firstKey: String, lastKey: String,
+                ) {
+                    val projected = items(rows)
+                    assertEquals(500, projected.size)
+                    assertEquals(durableLength, rows["durableLength"])
+                    assertEquals(totalLength, rows["totalLength"])
+                    assertEquals(windowStart, rows["windowStart"])
+                    assertEquals(cursor, rows["cursor"])
+                    assertEquals(revision, rows["revision"])
+                    assertEquals(true, rows["ready"])
+                    assertEquals(true, rows["truncated"])
+                    assertEquals(firstKey, projected.first()["key"])
+                    assertEquals(lastKey, projected.last()["key"])
+                }
+
+                peer.ready()
+                val streamId = peer.follow("a")
+                val records = JSONArray().apply { for (seq in 0..500) put(user(seq)) }
+                peer.item(streamId, JSONObject().put("type", "snapshot").put("cursor", 500)
+                    .put("hasMore", false).put("records", records)
+                    .put("assistantStream", JSONObject().put("revision", 0)))
+                drain()
+
+                val beforeRows = sync(-1, baseline = true)
+                val durable = rows()
+                assertWindow(durable, 501, 501, 1, 500, 0, "u1", "u500")
+                assertEquals(beforeRows, sync(-1, baseline = true))
+
+                fun draft(frame: JSONObject) {
+                    peer.item(streamId, stream(frame))
+                    drain()
+                }
+                draft(JSONObject().put("type", "start").put("attemptId", "live")
+                    .put("revision", 1).put("turn", 9).put("step", 1).put("startedAfterSeq", 500))
+                draft(JSONObject().put("type", "chunk").put("attemptId", "live").put("revision", 2)
+                    .put("index", 0).put("chunk", JSONObject().put("type", "text-delta")
+                        .put("index", 0).put("text", "draft")))
+                val withDraft = rows()
+                assertWindow(withDraft, 501, 502, 2, 500, 2, "u2", "m9.1")
+                assertEquals("draft", items(withDraft).last()["text"])
+                assertEquals(true, items(withDraft).last()["streaming"])
+
+                draft(JSONObject().put("type", "chunk").put("attemptId", "live").put("revision", 3)
+                    .put("index", 1).put("chunk", JSONObject().put("type", "text-delta")
+                        .put("index", 0).put("text", " changed")))
+                val changed = rows()
+                assertWindow(changed, 501, 502, 2, 500, 3, "u2", "m9.1")
+                assertEquals("draft changed", items(changed).last()["text"])
+
+                val draftSync = sync(500)
+                assertEquals(false, draftSync["baseline"])
+                assertEquals(500, draftSync["cursor"])
+                assertTrue((draftSync["events"] as List<*>).isEmpty())
+                val draftTail = draftSync["draft"] as Map<*, *>
+                assertEquals(500, draftTail["durableCursor"])
+                assertEquals("draft changed", items(draftTail).single()["text"])
+                assertEquals(listOf(0, 1), (draftSync["pulse"] as List<*>).map { (it as Map<*, *>)["index"] })
+                assertFalse(sync(500).containsKey("pulse"))
+
+                peer.item(streamId, assistant(501, "draft changed"))
+                drain()
+                val committed = rows()
+                assertWindow(committed, 502, 502, 2, 501, 3, "u2", "m9.1")
+                assertEquals("a501", items(committed).last()["id"])
+                assertEquals(false, items(committed).last()["streaming"])
+
+                // The preceding rows read must not consume the durable sync event.
+                val committedSync = sync(500)
+                assertEquals(false, committedSync["baseline"])
+                assertEquals(501, committedSync["cursor"])
+                val event = (committedSync["events"] as List<*>).single() as Map<*, *>
+                assertEquals("assistant/message", event["type"])
+                assertEquals(501, event["seq"])
+                val committedDraft = committedSync["draft"] as Map<*, *>
+                assertEquals(501, committedDraft["durableCursor"])
+                assertTrue(items(committedDraft).isEmpty())
+            }
+        }
+    }
+
     @Test fun openAndAbandonValidateAttemptAndNeverCancelAnotherHolder() {
         SessionOwner().use { owner ->
             val plugin = NativeSessionPlugin()

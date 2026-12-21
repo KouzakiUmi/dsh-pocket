@@ -8,8 +8,8 @@ import java.util.Collections
  * Keeps the newest contiguous whole-row suffix (500 rows / 240,000 UTF-16 code
  * units). The budget counts field names and string values. Each display text
  * field is capped at 60,000 code units including a visible truncation marker,
- * so one huge tool result cannot evict the rest of the conversation. The
- * pre-scan measures lengths only; just the selected window is serialized.
+ * so one huge tool result cannot evict the rest of the conversation. Each
+ * candidate is measured before serialization, newest first.
  * User attachments share a 60,000-unit, 64-entry limit per row. When either
  * limit is exceeded, omit both lists and set `attachmentsTruncated` so that
  * callers can distinguish incomplete metadata from a text-only message.
@@ -30,6 +30,34 @@ internal object SessionRows {
     const val MAX_ATTACHMENTS_PER_ROW = 64
     const val TRUNCATION_MARKER = "\n…[truncated]"
 
+    // Drafts occupy the newest positions. Never skip a rejected draft to
+    // include an older durable row, even when the row count is below the cap.
+    private class Window(drafts: List<ChatItem>) {
+        private val rows = ArrayList<Map<String, Any?>>()
+        private var remaining = MAX_UTF16.toLong()
+        val durableLimit: Int
+
+        init {
+            for (index in drafts.lastIndex downTo maxOf(0, drafts.size - MAX_ROWS)) {
+                if (!addOlder(drafts[index])) break
+            }
+            durableLimit = if (rows.size == drafts.size) MAX_ROWS - rows.size else 0
+        }
+
+        fun addOlder(item: ChatItem): Boolean {
+            val size = measure(item)
+            if (size > remaining) return false
+            remaining -= size
+            rows.add(serialize(item))
+            return true
+        }
+
+        fun finish(): List<Map<String, Any?>> {
+            rows.reverse()
+            return Collections.unmodifiableList(rows)
+        }
+    }
+
     fun snapshot(
         generation: Int,
         session: String,
@@ -37,20 +65,12 @@ internal object SessionRows {
         revision: Int,
         ready: Boolean,
     ): Map<String, Any>? = try {
-        val items = transcript.items
-        val durableLength = (items as? LiveChatItems)?.durableLength ?: items.size
-        val earliest = maxOf(0, items.size - MAX_ROWS)
-        var first = items.size
-        var total = 0L
-        // Newest first, lengths only. Stop at the first row that does not fit:
-        // skipping it would expose a non-contiguous conversation suffix.
-        for (index in items.lastIndex downTo earliest) {
-            val size = measure(items[index])
-            if (total + size > MAX_UTF16) break
-            total += size
-            first = index
-        }
-        val bounded = (first until items.size).map { serialize(items[it]) }
+        val drafts = transcript.draftItems
+        val window = Window(drafts)
+        val durableLength = transcript.visitDurableTail(window.durableLimit, window::addOlder)
+        val totalLength = durableLength + drafts.size
+        val bounded = window.finish()
+        val first = totalLength - bounded.size
         Collections.unmodifiableMap(
             linkedMapOf(
                 "generation" to generation,
@@ -59,10 +79,10 @@ internal object SessionRows {
                 "revision" to revision,
                 "ready" to ready,
                 "durableLength" to durableLength,
-                "totalLength" to items.size,
+                "totalLength" to totalLength,
                 "windowStart" to first,
                 "truncated" to (first > 0),
-                "items" to Collections.unmodifiableList(bounded),
+                "items" to bounded,
             ),
         )
     } catch (_: Throwable) {
@@ -76,20 +96,12 @@ internal object SessionRows {
      * their row and are reported by the existing `*Truncated` flags. */
     fun draft(transcript: ChatTranscript): Map<String, Any>? = try {
         val items = transcript.draftItems
-        var first = items.size
-        var total = 0L
-        for (index in items.lastIndex downTo maxOf(0, items.size - MAX_ROWS)) {
-            val size = measure(items[index])
-            if (total + size > MAX_UTF16) break
-            total += size
-            first = index
-        }
-        val bounded = (first until items.size).map { serialize(items[it]) }
+        val bounded = Window(items).finish()
         Collections.unmodifiableMap(
             linkedMapOf(
                 "durableCursor" to transcript.cursor,
-                "items" to Collections.unmodifiableList(bounded),
-                "truncated" to (first > 0),
+                "items" to bounded,
+                "truncated" to (bounded.size < items.size),
             ),
         )
     } catch (_: Throwable) {
@@ -101,7 +113,7 @@ internal object SessionRows {
             val truncated = item.text.length > MAX_FIELD_UTF16
             names("type", "key", "seq", "time", "text", "sourceKind") +
                 (if (truncated) names("textTruncated") else 0L) +
-                values("user", item.key, item.sourceKind) + fieldLength(item.text.length) +
+                values("user", item.key, item.sourceKind) + fieldLength(item.text) +
                 optional("requestId", item.requestId) +
                 (measureAttachments(item) ?: names("attachmentsTruncated"))
         }
@@ -119,7 +131,7 @@ internal object SessionRows {
                 (if (textTruncated) names("textTruncated") else 0L) +
                 (if (reasoningTruncated) names("reasoningTruncated") else 0L) +
                 values("assistant", item.key, item.id, item.model) +
-                fieldLength(item.text.length) + fieldLength(item.reasoning.length)
+                fieldLength(item.text) + fieldLength(item.reasoning)
         }
         is ToolChatItem -> {
             val argumentsTruncated = item.arguments.length > MAX_FIELD_UTF16
@@ -131,7 +143,7 @@ internal object SessionRows {
                 (if (argumentsTruncated) names("argumentsTruncated") else 0L) +
                 (if (resultTruncated) names("resultTruncated") else 0L) +
                 values("tool", item.key, item.callId, item.name, item.status.name) +
-                fieldLength(item.arguments.length) + fieldLength(resultLength) +
+                fieldLength(item.arguments) + resultFieldLength(item.resultParts, resultLength) +
                 (if (item.callSeq != null) names("callSeq") else 0L) +
                 optional("phoneRunId", item.phoneRunId) + optional("approvalOutcome", item.approvalOutcome?.name) +
                 (item.failure?.let {
@@ -143,7 +155,7 @@ internal object SessionRows {
             val truncated = item.text.length > MAX_FIELD_UTF16
             names("type", "key", "seq", "kind", "text") +
                 (if (truncated) names("textTruncated") else 0L) +
-                values("notice", item.key, item.kind) + fieldLength(item.text.length) +
+                values("notice", item.key, item.kind) + fieldLength(item.text) +
                 optional("senderSessionId", item.senderSessionId) + displaySize("details", item.details) +
                 (item.failure?.let {
                     names("failure", "code") + values(it.code) + displaySize("message", it.message) +
@@ -234,7 +246,7 @@ internal object SessionRows {
 
     private fun displaySize(key: String, value: String?): Long {
         if (value == null) return 0
-        return key.length + fieldLength(value.length) +
+        return key.length + fieldLength(value) +
             (if (value.length > MAX_FIELD_UTF16) names("${key}Truncated") else 0L)
     }
 
@@ -322,18 +334,37 @@ internal object SessionRows {
             // The common single-part case reuses the original string.
             return if (texts.size == 1) texts.single().text else texts.joinToString("") { it.text }
         }
-        val prefixLength = MAX_FIELD_UTF16 - TRUNCATION_MARKER.length
+        val prefixLength = resultPrefixLength(parts)
         val out = StringBuilder(MAX_FIELD_UTF16)
-        // Read one unit past the cut so the same check works even when
-        // the two halves of a surrogate pair are in different text parts.
         for (part in parts) {
             if (part !is TextPart) continue
-            val remaining = prefixLength + 1 - out.length
+            val remaining = prefixLength - out.length
+            if (remaining <= 0) break
             out.append(part.text, 0, minOf(remaining, part.text.length))
-            if (out.length > prefixLength) break
         }
-        out.setLength(truncateAt(out, prefixLength))
         return out.append(TRUNCATION_MARKER).toString()
+    }
+
+    /** Locate the same code-point-safe prefix used by [boundedResult] without
+     * allocating the serialized text, including when a pair crosses parts. */
+    private fun resultPrefixLength(parts: List<Part>): Int {
+        val limit = MAX_FIELD_UTF16 - TRUNCATION_MARKER.length
+        var position = 0
+        var highBeforeLimit = false
+        for (part in parts) {
+            if (part !is TextPart) continue
+            val text = part.text
+            val highIndex = limit - 1 - position
+            if (highIndex >= 0 && highIndex < text.length) {
+                highBeforeLimit = Character.isHighSurrogate(text[highIndex])
+            }
+            val lowIndex = limit - position
+            if (lowIndex >= 0 && lowIndex < text.length) {
+                return if (highBeforeLimit && Character.isLowSurrogate(text[lowIndex])) limit - 1 else limit
+            }
+            position += text.length
+        }
+        return limit
     }
 
     private fun resultLength(parts: List<Part>): Long = parts.fold(0L) { sum, part ->
@@ -356,8 +387,14 @@ internal object SessionRows {
             limit
         }
 
-    private fun fieldLength(length: Int): Long = if (length > MAX_FIELD_UTF16) MAX_FIELD_UTF16.toLong() else length.toLong()
-    private fun fieldLength(length: Long): Long = if (length > MAX_FIELD_UTF16) MAX_FIELD_UTF16.toLong() else length
+    private fun fieldLength(text: CharSequence): Long {
+        if (text.length <= MAX_FIELD_UTF16) return text.length.toLong()
+        val end = truncateAt(text, MAX_FIELD_UTF16 - TRUNCATION_MARKER.length)
+        return (end + TRUNCATION_MARKER.length).toLong()
+    }
+
+    private fun resultFieldLength(parts: List<Part>, length: Long): Long =
+        if (length <= MAX_FIELD_UTF16) length else (resultPrefixLength(parts) + TRUNCATION_MARKER.length).toLong()
 
     private fun names(vararg values: String): Long = values.fold(0L) { sum, value -> sum + value.length }
     private fun values(vararg values: String?): Long = values.fold(0L) { sum, value -> sum + (value?.length ?: 0) }
