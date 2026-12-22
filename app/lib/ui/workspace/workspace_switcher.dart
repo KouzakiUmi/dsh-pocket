@@ -363,26 +363,24 @@ class _NativeWorkspaceSheetState extends ConsumerState<_NativeWorkspaceSheet> {
       minimum: EdgeInsets.only(bottom: searchable ? MediaQuery.viewInsetsOf(context).bottom : 0),
       child: ConstrainedBox(
         constraints: BoxConstraints(minHeight: searchable ? height : 0, maxHeight: height),
-        child: SingleChildScrollView(
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (searchable)
-                Padding(
-                  padding: margin,
-                  child: SearchCapsule(
-                    controller: _search,
-                    hint: MaterialLocalizations.of(context).searchFieldLabel,
-                    onChanged: (_) => setState(() {}),
-                    onClear: () => setState(_search.clear),
-                  ),
+        // The eager native ScrollView must receive a bounded viewport.
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (searchable)
+              Padding(
+                padding: margin,
+                child: SearchCapsule(
+                  controller: _search,
+                  hint: MaterialLocalizations.of(context).searchFieldLabel,
+                  onChanged: (_) => setState(() {}),
+                  onClear: () => setState(_search.clear),
                 ),
-              NativeActionPanel(title: l10n.remoteWorkspace, groups: groups),
-              const SizedBox(height: 4),
-            ],
-          ),
+              ),
+            Flexible(child: NativeActionPanel(title: l10n.remoteWorkspace, groups: groups)),
+            const SizedBox(height: 4),
+          ],
         ),
       ),
     );

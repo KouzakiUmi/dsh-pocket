@@ -79,7 +79,7 @@ class _NativeViews {
 
   Map<String, Object?> settingsRow(String id) => settingsRows.singleWhere((row) => row['id'] == id);
 
-  Future<void> _emit(MethodChannel channel, String method, Map<String, Object?> args) async {
+  Future<void> _emit(MethodChannel channel, String method, Object args) async {
     await messenger.handlePlatformMessage(
       channel.name,
       channel.codec.encodeMethodCall(MethodCall(method, args)),
@@ -261,6 +261,11 @@ void main() {
     expect(find.byType(ListPageRow), findsNothing);
     expect(views.actionRows().map((row) => row['label']), contains('博客'));
 
+    await views._emit(views.actionChannel!, 'height', 1200.0);
+    final panel = tester.getRect(find.byType(AndroidView));
+    expect(panel.height, inExclusiveRange(160, 800));
+    expect(panel.top, greaterThanOrEqualTo(tester.getBottomLeft(find.byType(SearchCapsule)).dy));
+    expect(panel.bottom, lessThanOrEqualTo(1000));
     await views.actionPick('博客', method: 'longPress');
     expect(views.action!['title'], '博客');
     expect(container.read(workspacePrefsProvider).selected, isNot('ws-2'));
