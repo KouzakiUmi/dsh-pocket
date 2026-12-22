@@ -9,6 +9,7 @@ import 'agent_backend_state.dart';
 import 'chat_state.dart';
 import 'hive_state.dart';
 import 'hosts_state.dart';
+import 'notify_state.dart' show appForegroundProvider;
 import 'sessions_state.dart';
 
 final hivePrivateChatProvider = NotifierProvider.family<HivePrivateChat, List<HiveEvent>, String>(HivePrivateChat.new);
@@ -152,6 +153,26 @@ class HivePrivateChat extends Notifier<List<HiveEvent>> {
         );
       }
 
+      // Room tasks can finish without any further push. Only recover the
+      // member being viewed, never a different conversation on this Host.
+      close.add(
+        container.listen(appForegroundProvider, (previous, visible) {
+          if (previous != false || !visible) return;
+          scheduleMicrotask(() {
+            final id = session;
+            if (closed ||
+                !accepting ||
+                id == null ||
+                container.read(currentSessionProvider) != id ||
+                !container.read(appForegroundProvider)) {
+              return;
+            }
+            final current = container.read(chatProvider(id));
+            if (current.syncing && !current.streamLost || current.loading || current.resyncing) return;
+            unawaited(container.read(chatProvider(id).notifier).resync());
+          });
+        }).close,
+      );
       if (session != null) observe(session!);
       close.add(
         container.listen(currentSessionProvider, (_, id) {

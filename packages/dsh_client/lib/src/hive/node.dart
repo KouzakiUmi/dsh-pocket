@@ -84,6 +84,15 @@ class FeedSubscription {
 
   FeedPosition get position => FeedPosition(epoch: epoch, after: after, mark: mark, done: _done);
 
+  /// Ask for a fresh head after sleep, retaining our acknowledged position.
+  /// A new channel number makes any queued frames from the old read inert.
+  void refresh() {
+    final link = _link;
+    if (link == null || !link.up) return; // routing will reopen it
+    _node._leave(this);
+    _node._open(this, link);
+  }
+
   void close() {
     _node._subscriptions.remove(this);
     _node._leave(this);

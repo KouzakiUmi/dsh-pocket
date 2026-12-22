@@ -297,6 +297,19 @@ void main() {
     expect(view.started, isTrue);
     expect(view.running, isFalse);
     expect(view.items.whereType<AssistantChatItem>().last.text, 'final answer after lock');
+
+    // Reopening the same seat must not reuse an old transcript indefinitely.
+    await container
+        .read(agentChatProvider.notifier)
+        .resume(const AgentSessionSummary(id: 's-run', cwd: '/work', title: 'Lock Run'), fromRoom: true);
+    expect(server.requests.skip(requestsBefore).where((r) => r['op'] == 'attach'), hasLength(2));
+    // Hiding the window without pausing also requires a fresh watermark.
+    _setLifecycle(AppLifecycleState.inactive);
+    _setLifecycle(AppLifecycleState.hidden);
+    _setLifecycle(AppLifecycleState.inactive);
+    _setLifecycle(AppLifecycleState.resumed);
+    await _waitUntil(() => server.requests.skip(requestsBefore).where((r) => r['op'] == 'attach').length == 3);
+    expect(server.requests.where((r) => r['op'] == 'open' || r['op'] == 'submit'), isEmpty);
   });
 
   test('not-live session with non-empty cache previews new logs on resume without open or submit', () async {

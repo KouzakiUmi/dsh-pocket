@@ -159,6 +159,25 @@ class HiveWatch {
     return _join();
   }
 
+  /// A live socket does not mean the foreground has the current room log.
+  /// Reopen the reads, including rooms on neighbouring Hosts, without
+  /// detaching the mesh, replacing the view or repeating any user operation.
+  void refresh() {
+    if (_closed) return;
+    if (_host == null || _channel._linkedValue != true) {
+      _again?.cancel();
+      _again = null;
+      unawaited(start().then<void>((_) {}, onError: (Object _) => _retry()));
+      return;
+    }
+    for (final feed in [
+      ..._feeds.values,
+      for (final neighbour in _neighbours.values) ...neighbour.feeds.values,
+    ]) {
+      feed.refresh();
+    }
+  }
+
   void _retry() {
     if (_closed) return;
     _again ??= Timer(const Duration(seconds: 2), () async {

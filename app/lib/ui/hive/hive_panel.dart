@@ -84,7 +84,7 @@ Future<void> openHiveSession(
     unawaited(
       ref
           .read(agentChatProvider.notifier)
-          .resume(AgentSessionSummary(id: id, title: summary?.title ?? '', cwd: summary?.cwd ?? '')),
+          .resume(AgentSessionSummary(id: id, title: summary?.title ?? '', cwd: summary?.cwd ?? ''), fromRoom: true),
     );
   }
   show();

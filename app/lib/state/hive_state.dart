@@ -7,6 +7,7 @@ import 'dart:async';
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../desktop/platform.dart';
@@ -41,6 +42,10 @@ final hiveWatchProvider = Provider.autoDispose.family<HiveWatch, DshClient>((ref
 
 final _hiveViewProvider = StreamProvider.autoDispose.family<HiveHostView, DshClient>((ref, client) {
   final watch = ref.watch(hiveWatchProvider(client));
+  // One listener per live Host, even when a member conversation covers
+  // the room. onShow also fires when a native window still owns focus.
+  final lifecycle = AppLifecycleListener(onShow: watch.refresh);
+  ref.onDispose(lifecycle.dispose);
   final changes = StreamController<HiveHostView>();
   changes.add(watch.view);
   final heard = watch.changes.listen(changes.add);

@@ -487,6 +487,7 @@ class AgentChatController extends Notifier<AgentChatView> {
   // A live socket can survive a pause without delivering the last turn.
   // Keep this separate from _parked: a busy session must stay attached.
   var _refreshOnResume = false;
+  var _refreshAfterOpen = false;
 
   /// What 重试 does.
   Future<void> Function()? _again;
@@ -519,7 +520,12 @@ class AgentChatController extends Notifier<AgentChatView> {
     _pushes = channel.pushes.listen(_onPush);
     // A visible native window may keep Flutter inactive until it closes.
     // Restore the existing feed on show, even before activity focus returns.
-    final lifecycle = AppLifecycleListener(onShow: _foreground, onResume: _foreground, onPause: _park);
+    final lifecycle = AppLifecycleListener(
+      onHide: _hidden,
+      onShow: _foreground,
+      onResume: _foreground,
+      onPause: _park,
+    );
     ref.onDispose(() {
       lifecycle.dispose();
       _retryTimer?.cancel();
@@ -542,7 +548,7 @@ class AgentChatController extends Notifier<AgentChatView> {
 
   /// Nothing of a conversation in hand.
   void _blank() {
-    _refreshOnResume = false;
+    _refreshOnResume = _refreshAfterOpen = false;
     _cancelFlush();
     _pendingDeltas = [];
     _transcript.reset(const []);
@@ -795,6 +801,11 @@ class AgentChatController extends Notifier<AgentChatView> {
       if (!ref.mounted || !identical(channel, _channel) || generation != _generation) return false;
       _openFailed(saved, error, wake: wake, quiet: quiet);
       return false;
+    } finally {
+      if (ref.mounted && generation == _generation && _refreshAfterOpen && !state.opening) {
+        _refreshAfterOpen = false;
+        if (state.connected && state.error == null) unawaited(_reattach(refresh: true));
+      }
     }
   }
 
@@ -867,7 +878,7 @@ class AgentChatController extends Notifier<AgentChatView> {
   /// one waiting for an answer, stays attached: its events keep coming.
   void _park() {
     if (!ref.mounted) return;
-    _refreshOnResume = state.session != null || state.saved != null;
+    _hidden();
     _save();
     unawaited(_cache.flush());
     final session = state.session;
@@ -879,10 +890,35 @@ class AgentChatController extends Notifier<AgentChatView> {
     unawaited(channel.detach(session.key).catchError((_) {}));
   }
 
+  void _hidden() {
+    // A window can become visible again without ever reaching paused.
+    _refreshOnResume = state.session != null || state.saved != null;
+  }
+
   void _foreground() {
     final refresh = _refreshOnResume;
     _refreshOnResume = false;
-    if (!state.opening) unawaited(_reattach(refresh: refresh));
+    if (refresh) {
+      unawaited(_refreshConversation());
+    } else if (!state.opening) {
+      unawaited(_reattach());
+    }
+  }
+
+  Future<void> _refreshConversation() async {
+    if (state.opening) {
+      _refreshAfterOpen = true;
+      return;
+    }
+    // An attach started before hiding may carry a pre-sleep watermark.
+    // Wait for it, then share one new read across simultaneous requests.
+    final pending = _attaching;
+    if (pending != null) {
+      final generation = _generation;
+      await pending;
+      if (!ref.mounted || generation != _generation || state.opening) return;
+    }
+    await _reattach(refresh: true);
   }
 
   void _adopt(AgentAttachment attachment) {
@@ -1751,10 +1787,13 @@ class AgentChatController extends Notifier<AgentChatView> {
   /// the phone kept of it. Attached where it runs on the Host; where it does
   /// not, it stays asleep, and its agent is only started here when the phone
   /// kept nothing of it (its history has to come from somewhere).
-  Future<void> resume(AgentSessionSummary summary) async {
+  Future<void> resume(AgentSessionSummary summary, {bool fromRoom = false}) async {
     final channel = _channel;
     if (channel == null) return;
     final here = summary.id == state.sessionId;
+    // A room member may have worked outside the conversation we cached.
+    // Re-read its log without waking a finished agent or resending a prompt.
+    if (here && fromRoom) return _refreshConversation();
     // Already here (attached, or asleep with something to read), or on its way.
     if (here && (state.session != null || state.opening || _events.isNotEmpty)) return;
     final previous = state.session?.key;
@@ -1771,7 +1810,7 @@ class AgentChatController extends Notifier<AgentChatView> {
     }
     unawaited(_remember(saved));
     if (previous != null) unawaited(channel.detach(previous).catchError((_) {}));
-    await _open(saved, generation, wake: _Wake.unlessKept);
+    await _open(saved, generation, wake: fromRoom ? _Wake.never : _Wake.unlessKept);
   }
 
   Future<void> _guard(Future<void> Function() action, {bool quiet = false}) async {

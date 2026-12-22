@@ -16,7 +16,9 @@ class _Socket extends StreamView<dynamic> implements WebSocket {
   final StreamController<dynamic> incoming;
   HiveLink? link;
 
+  bool muted = false;
   void send(Object? message) {
+    if (muted && message is List && message.first == 'data') return;
     if (!incoming.isClosed) incoming.add(jsonEncode(message));
   }
 
@@ -143,6 +145,40 @@ void main() {
     view = await until((view) => view.rooms['r1']!.all.length == 3);
     expect([for (final record in view.rooms['r1']!.all) ?record.say], ['on it', 'thanks']);
     expect(view.talk, isEmpty);
+  });
+
+  test('foreground catches a missed finish over the same socket without replaying messages', () async {
+    host
+      ..here(true)
+      ..room('r1')
+      ..record('r1', 2, {'by': 'codex', 'say': 'working'});
+    host.node.append('talk', {'time': 1, 'from': 'a', 'to': 'b', 'kind': 'note', 'text': 'started'});
+    await watch.start();
+    await until((v) => v.rooms['r1']?.all.length == 2 && v.talk.length == 1);
+    final socket = host.socket!..muted = true;
+    host
+      ..record('r1', 3, {'by': 'codex', 'say': 'answer'})
+      ..here(false)
+      ..room('r2');
+    host.node.append('talk', {'time': 2, 'from': 'a', 'to': 'b', 'kind': 'note', 'text': 'finished'});
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(watch.view.sessions.single.busy, isTrue);
+    expect(watch.view.rooms['r1']!.all, hasLength(2));
+    socket.muted = false;
+    watch.refresh();
+    final refreshed = await until(
+      (v) =>
+          !v.sessions.single.busy &&
+          v.rooms['r2']?.all.length == 1 &&
+          v.rooms['r1']?.all.length == 3 &&
+          v.talk.length == 2,
+    );
+    expect(host.socket, same(socket));
+    expect(refreshed.talk.map((t) => t.text), ['started', 'finished']);
+    expect([for (final r in refreshed.rooms['r1']!.all) ?r.say], ['working', 'answer']);
+    expect(host.asked, isEmpty);
+    host.record('r1', 4, {'by': 'you', 'say': 'thanks'});
+    await until((v) => v.rooms['r1']!.all.length == 4);
   });
 
   test('speaks in rooms', () async {
