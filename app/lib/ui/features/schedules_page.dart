@@ -25,6 +25,7 @@ import '../common/list_page_row.dart';
 import '../common/page_hero.dart';
 import '../common/search_capsule.dart';
 import '../common/segmented_pill.dart';
+import '../settings/native_settings_page.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -343,6 +344,23 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
     final session = sessions?.where((s) => s.sessionId == task.sessionId).firstOrNull;
     final sessionTitle = session?.projections.title?.trim();
     final history = ref.watch(scheduleHistoryProvider(widget.task));
+    final host = ref.watch(activeHostProvider);
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      return _nativeDetail(
+        context,
+        task: task,
+        host: host,
+        chatOpenable: session != null,
+        linkedChat: sessions == null
+            ? null
+            : session == null
+            ? l10n.featuresScheduleChatDeleted
+            : sessionTitle == null || sessionTitle.isEmpty
+            ? l10n.commonUntitledChat
+            : sessionTitle,
+        history: history,
+      );
+    }
     const gap = SizedBox(height: 24);
     return AppPage(
       title: task.title.isEmpty ? l10n.featuresScheduleUntitled : task.title,
@@ -484,6 +502,93 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
             ),
           ],
         ),
+      ],
+    );
+  }
+
+  /// The same page on Android, as the registered native settings page: the
+  /// rows carry the rule, the instruction, the operations and the run
+  /// history. Deleting still asks first; a row is inert while an operation
+  /// runs and once the active host is another one, so nothing a replaced host
+  /// sent can act on this page.
+  Widget _nativeDetail(
+    BuildContext context, {
+    required ScheduleTask task,
+    required Object? host,
+    required bool chatOpenable,
+    required String? linkedChat,
+    required AsyncValue<ScheduleHistory> history,
+  }) {
+    final l10n = context.l10n;
+    final data = NativeSettingsData(l10n);
+    bool owned() => mounted && ref.read(activeHostProvider) == host;
+    VoidCallback? when(bool ready, VoidCallback run) => ready && owned() ? run : null;
+    final retention = history.value case final h? when h.pruned && h.retentionDays != null
+        ? h.retentionRecords == null
+              ? l10n.featuresScheduleRetentionUnknown(h.retentionDays!)
+              : l10n.featuresScheduleRetention(h.retentionDays!, h.retentionRecords!)
+        : null;
+    return NativeSettingsPage(
+      title: task.title.isEmpty ? l10n.featuresScheduleUntitled : task.title,
+      data: data,
+      // A new host retires what the page sent before it.
+      scope: (host, task.id),
+      groups: [
+        data.group('rule', l10n.featuresScheduleRule, [
+          if (task.active)
+            if (task.lastDeliveredAt case final last?)
+              data.info('last-run', l10n.featuresScheduleLastRun, formatWhen(last, now: widget.now)),
+          if (task.timeZone case final tz?)
+            data.info('time-zone', l10n.featuresTimeZone, zoneLabel(tz, at: widget.now)),
+          data.link(
+            'linked-chat',
+            l10n.featuresScheduleLinkedChat,
+            when(chatOpenable, () => openSessionInChat(context, ref, task.sessionId)),
+            detail: linkedChat,
+          ),
+        ]),
+        data.group('instruction', l10n.featuresScheduleInstruction, [
+          data.info('prompt', l10n.featuresScheduleInstruction, task.prompt.isEmpty ? '—' : task.prompt),
+        ]),
+        data.group('operations', '', [
+          if (task.active)
+            data.link('edit', l10n.featuresScheduleEdit, when(!_busy, () => unawaited(_openEditor()))),
+          data.link('run-now', l10n.featuresScheduleRunNow, when(!_busy, () => unawaited(_runNow()))),
+        ]),
+        data.group(
+          'history',
+          l10n.featuresScheduleHistory,
+          switch (history) {
+            AsyncData(:final value) when value.runs.isEmpty => [
+              data.link(
+                'history-empty',
+                value.missing == null ? l10n.featuresScheduleNeverRun : l10n.featuresScheduleHistoryUnavailable,
+                null,
+              ),
+            ],
+            AsyncData(:final value) => [
+              for (final (i, run) in value.runs.indexed)
+                data.info(
+                  'run-$i',
+                  run.deliveredAt == null ? '—' : formatWhen(run.deliveredAt!, now: widget.now),
+                  run.prompt?.split('\n').first ?? '—',
+                ),
+            ],
+            AsyncError(:final error) => [
+              data.link(
+                'history-retry',
+                l10n.featuresScheduleHistoryReadFailed,
+                when(true, () => ref.invalidate(scheduleHistoryProvider(widget.task))),
+                detail: featureErrorReason(error),
+              ),
+            ],
+            _ => [data.link('history-loading', l10n.featuresScheduleHistory, null, detail: '…')],
+          },
+          footer: retention,
+        ),
+        data.group('delete', '', [
+          data.link('delete', l10n.featuresScheduleDelete, when(!_busy, () => unawaited(_delete()))),
+        ]),
       ],
     );
   }
