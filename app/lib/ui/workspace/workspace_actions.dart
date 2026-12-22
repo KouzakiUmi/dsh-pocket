@@ -43,6 +43,23 @@ bool Function() _workspaceOwner(ProviderContainer container) {
       identical(container.read(activeConnectionProvider).value?.client, client);
 }
 
+// Returning to the original host must not revalidate an unanswered dialog.
+Future<T?> _workspaceAnswer<T>(ProviderContainer container, Future<T?> Function() ask) async {
+  var retired = false;
+  final host = container.listen(activeHostProvider, (_, _) => retired = true);
+  final connection = container.listen(
+    activeConnectionProvider.select((state) => state.value?.client),
+    (_, _) => retired = true,
+  );
+  try {
+    final result = await ask();
+    return retired ? null : result;
+  } finally {
+    connection.close();
+    host.close();
+  }
+}
+
 /// Picks a folder and registers it as a workspace, then shows that
 /// workspace in the drawer. Returns it, or null when dismissed or failed.
 Future<Workspace?> addWorkspace(BuildContext context) async {
@@ -50,7 +67,10 @@ Future<Workspace?> addWorkspace(BuildContext context) async {
   final container = ProviderScope.containerOf(context, listen: false);
   final messenger = ScaffoldMessenger.maybeOf(context);
   final current = _workspaceOwner(container);
-  final path = await showDirectoryPicker(context, title: l10n.remoteWorkspaceAdd, confirmLabel: l10n.commonAdd);
+  final path = await _workspaceAnswer(
+    container,
+    () => showDirectoryPicker(context, title: l10n.remoteWorkspaceAdd, confirmLabel: l10n.commonAdd),
+  );
   if (path == null || !context.mounted || !current()) return null;
   try {
     final workspace = await container.read(workspacesProvider.notifier).add(path);
@@ -141,7 +161,7 @@ Future<void> _rename(
   final current = container.read(workspacesProvider).byId(id);
   if (current == null || !context.mounted) return;
   final owned = _workspaceOwner(container);
-  final title = await askWorkspaceTitle(context, workspaceTitle(current));
+  final title = await _workspaceAnswer(container, () => askWorkspaceTitle(context, workspaceTitle(current)));
   if (title == null || title.isEmpty || title == current.title || !context.mounted || !owned()) return;
   try {
     await container.read(workspacesProvider.notifier).rename(id, title);
@@ -161,8 +181,8 @@ Future<void> _remove(
   if (current == null || !context.mounted) return;
   final name = workspaceTitle(current);
   final owned = _workspaceOwner(container);
-  final ok = await confirmRemoveWorkspace(context, name);
-  if (!ok || !context.mounted || !owned()) return;
+  final ok = await _workspaceAnswer(container, () => confirmRemoveWorkspace(context, name));
+  if (ok != true || !context.mounted || !owned()) return;
   try {
     await container.read(workspacesProvider.notifier).remove(id);
     messenger?.showBriefNotice(l10n.remoteWorkspaceRemoved(name));

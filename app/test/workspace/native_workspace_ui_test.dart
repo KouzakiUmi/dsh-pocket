@@ -349,6 +349,36 @@ void main() {
     expect(container.read(workspacePrefsProvider).selected, second.workspaces.single['workspaceId']);
   });
 
+  for (final roundTrip in [false, true]) {
+    testWidgets('changing hosts retires the remove dialog even for reused IDs, round trip = $roundTrip', (
+      tester,
+    ) async {
+      final first = sampleWorkspaceHost();
+      final second = sampleWorkspaceHost();
+      final initial = workspaceHost(first);
+      final views = _NativeViews(tester);
+      final container = await _pumpContainer(tester, const WorkspacesPage(), [
+        ..._dynamicOverrides(first, _testConnectionProvider),
+        operatingSystemProvider.overrideWithValue('android'),
+        _testConnectionProvider.overrideWith((ref) => AsyncData(initial)),
+      ]);
+      await views.settingsTap(views.workspaceRow('dsh-app'));
+      await views.actionPick(zh.remoteWorkspaceRemoveAction);
+      expect(find.text(zh.remoteWorkspaceRemoveTitle('dsh-app')), findsOneWidget);
+      final connection = container.read(_testConnectionProvider.notifier);
+      connection.state = AsyncData(workspaceHost(second));
+      await engine.flush(tester);
+      if (roundTrip) {
+        connection.state = AsyncData(initial);
+        await engine.flush(tester);
+      }
+      await tester.tap(find.text(zh.remoteWorkspaceRemove));
+      await engine.flush(tester);
+      expect(first.argsOf('workspace/delete'), isEmpty);
+      expect(second.argsOf('workspace/delete'), isEmpty);
+    });
+  }
+
   testWidgets('non-Android overview keeps the Flutter page', (tester) async {
     await _pump(tester, const WorkspacesPage(), [
       ...workspaceOverrides(sampleWorkspaceHost()),
