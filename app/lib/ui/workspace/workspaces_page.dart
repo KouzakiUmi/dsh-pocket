@@ -17,6 +17,7 @@ import '../features/feature_kit.dart';
 import '../features/feature_widgets.dart';
 import '../shell/page_frame.dart';
 import '../settings/native_settings_page.dart';
+import '../settings/native_offline_row.dart';
 import '../theme/app_icons.dart';
 import 'workspace_actions.dart';
 import 'workspace_format.dart';
@@ -129,11 +130,7 @@ class _NativeWorkspacesPage extends ConsumerWidget {
 
     switch (state.status) {
       case WorkspacesStatus.offline:
-        groups.add(
-          data.group('workspace-status', '', [
-            withIcon(data.info('workspaces-offline', l10n.commonEngineUnreachable, ''), AppIcons.disconnected),
-          ]),
-        );
+        groups.add(data.group('workspace-status', '', [nativeOfflineRow(ref, data)]));
       case WorkspacesStatus.failed:
         groups.add(
           data.group('workspace-status', '', [
@@ -167,13 +164,14 @@ class _NativeWorkspacesPage extends ConsumerWidget {
           ]),
         );
         var index = 0;
+        var position = 0;
         for (final section in sections) {
           groups.add(
             data.group('workspace-section-${index++}', section.title ?? '', [
               for (final w in section.items)
                 withIcon(
                   data.link(
-                    'workspace-${w.workspaceId}',
+                    'workspace-${position++}',
                     workspaceTitle(w),
                     () => showWorkspaceActions(
                       context,
@@ -199,7 +197,7 @@ class _NativeWorkspacesPage extends ConsumerWidget {
       subtitle: state.ready && state.workspaces.isNotEmpty ? l10n.remoteWorkspaceCount(state.workspaces.length) : null,
       data: data,
       groups: groups,
-      scope: ref.watch(activeConnectionProvider),
+      scope: (ref.watch(activeConnectionProvider).value?.client, sections, state.status),
     );
   }
 }

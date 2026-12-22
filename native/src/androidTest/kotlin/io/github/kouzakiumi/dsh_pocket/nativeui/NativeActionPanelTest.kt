@@ -104,7 +104,7 @@ class NativeActionPanelTest : InstrumentationTestCase() {
             mapOf(
                 "title" to "操作",
                 "rows" to listOf(
-                    row("重命名", hint = "修改标题", icon = iconCp, enabled = true, danger = false),
+                    row("重命名", hint = "修改标题", icon = iconCp, enabled = true, danger = false) + ("longPress" to true),
                     row("导出", hint = "暂不可用", enabled = false, danger = false),
                 ),
             ),
@@ -158,9 +158,16 @@ class NativeActionPanelTest : InstrumentationTestCase() {
             calls,
         )
 
+        val held = panel.findViewWithTag<View>("row:0:0")
+        assertTrue(held.performLongClick())
+        assertEquals("longPress" to mapOf("revision" to 3, "group" to 0, "index" to 0), calls.last())
+        assertFalse(disabledRow.isLongClickable)
+
         // Removing cardStyle restores GradientDrawable.
         panel.render(basePayload(revision = 4, groups = groups))
         panel.layoutAt()
+        held.performLongClick()
+        assertEquals(3, calls.size)
         assertTrue(panel.findViewWithTag<View>("group-card:0").background is GradientDrawable)
         panel.dispose()
     }

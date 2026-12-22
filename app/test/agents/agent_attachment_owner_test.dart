@@ -132,7 +132,7 @@ void main() {
     await rig.session(tester, 'A');
     await rig.finish(tester);
 
-    expect(find.text('selected.txt'), findsNothing);
+    expect(rig.grid.composer.models.values.where((m) => m['mode'] == 'draft'), isEmpty);
     expect(rig.attachments, isEmpty);
     expect(tester.takeException(), isNull);
   });
@@ -157,7 +157,7 @@ void main() {
     await rig.choose(tester);
     await rig.finish(tester);
 
-    expect(find.text('selected.txt'), findsOneWidget);
+    expect(rig.grid.composer.model('draft')['items'].single['label'], 'selected.txt');
     expect(rig.attachments.single.name, 'selected.txt');
     expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'keep this draft');
     expect(tester.takeException(), isNull);

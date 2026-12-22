@@ -30,6 +30,7 @@ internal data class NativeActionRow(
     val icon: Int? = null,
     val enabled: Boolean,
     val danger: Boolean,
+    val longPress: Boolean = false,
 )
 
 /** One rounded card group of rows inside [NativeActionPanel]. */
@@ -91,6 +92,7 @@ internal data class NativeActionPanelModel(
                 hint = hint,
                 icon = icon,
                 enabled = enabled,
+                longPress = map["longPress"] == true,
                 danger = danger,
             )
         }
@@ -165,7 +167,7 @@ internal data class NativeActionPanelModel(
  * Displays an optional full-text title and warning/detail, an optional 3-line
  * preview block, and grouped action cards reusing [NativeCardStyle], theme
  * fonts, and `DshIcons`. When `busy` is true, only progress and explanation
- * copy are displayed and all row clicks are blocked. Emits only `pick` with
+ * copy are displayed and all row clicks are blocked. Emits `pick` or an opted-in `longPress` with
  * `{revision, group, index}` and automatically reports its natural height in dp.
  */
 class NativeActionPanel(
@@ -240,6 +242,7 @@ class NativeActionPanel(
     private fun clearRows() {
         for (view in rowViews) {
             view.setOnClickListener(null)
+            view.setOnLongClickListener(null)
         }
         rowViews.clear()
     }
@@ -440,6 +443,10 @@ class NativeActionPanel(
                 setOnClickListener {
                     handlePick(boundRevision, groupIndex, rowIndex)
                 }
+                if (row.longPress) setOnLongClickListener {
+                    handlePick(boundRevision, groupIndex, rowIndex, longPress = true)
+                    true
+                }
             }
         }
         rowViews.add(view)
@@ -497,13 +504,13 @@ class NativeActionPanel(
         return view
     }
 
-    private fun handlePick(boundRevision: Int, groupIndex: Int, rowIndex: Int) {
+    private fun handlePick(boundRevision: Int, groupIndex: Int, rowIndex: Int, longPress: Boolean = false) {
         val current = model ?: return
         if (disposed || current.busy || activeRevision != boundRevision || current.revision != boundRevision) return
         val group = current.groups.getOrNull(groupIndex) ?: return
         val row = group.rows.getOrNull(rowIndex) ?: return
-        if (!row.enabled) return
-        action("pick", mapOf("revision" to boundRevision, "group" to groupIndex, "index" to rowIndex))
+        if (!row.enabled || (longPress && !row.longPress)) return
+        action(if (longPress) "longPress" else "pick", mapOf("revision" to boundRevision, "group" to groupIndex, "index" to rowIndex))
     }
 
     private fun headingDelegate(): AccessibilityDelegate = object : AccessibilityDelegate() {

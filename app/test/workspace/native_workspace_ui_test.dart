@@ -74,10 +74,8 @@ class _NativeViews {
   List<Map<String, Object?>> get settingsGroups => _maps(settings?['groups']);
   List<Map<String, Object?>> get settingsRows => [for (final group in settingsGroups) ..._maps(group['rows'])];
   List<Map<String, Object?>> actionGroups() => _maps(action?['groups']);
-  List<Map<String, Object?>> actionRows([int group = 0]) {
-    final groups = actionGroups();
-    return group < groups.length ? _maps(groups[group]['rows']) : const [];
-  }
+  List<Map<String, Object?>> actionRows() => [for (final group in actionGroups()) ..._maps(group['rows'])];
+  String workspaceRow(String title) => settingsRows.singleWhere((row) => row['title'] == title)['id'] as String;
 
   Map<String, Object?> settingsRow(String id) => settingsRows.singleWhere((row) => row['id'] == id);
 
@@ -95,14 +93,14 @@ class _NativeViews {
     await _emit(settingsChannel!, 'row', {'viewEpoch': settings!['viewEpoch'], 'id': id, 'value': true});
   }
 
-  Future<void> actionPick(String label, {int? revision}) async {
+  Future<void> actionPick(String label, {int? revision, String method = 'pick'}) async {
     expect(actionChannel, isNotNull);
     final groups = actionGroups();
     for (final (groupIndex, group) in groups.indexed) {
       final rows = _maps(group['rows']);
       final index = rows.indexWhere((row) => row['label'] == label);
       if (index >= 0) {
-        await _emit(actionChannel!, 'pick', {
+        await _emit(actionChannel!, method, {
           'revision': revision ?? action!['revision'],
           'group': groupIndex,
           'index': index,
@@ -172,19 +170,19 @@ void main() {
     expect(views.settings!['subtitle'], zh.remoteWorkspaceCount(3));
     expect(
       views.settingsRows.map((row) => row['id']),
-      containsAll(['add-workspace', 'workspace-ws-1', 'workspace-ws-2', 'workspace-ws-3']),
+      containsAll(['add-workspace', 'workspace-0', 'workspace-1', 'workspace-2']),
     );
     final ids = views.settingsRows.map((row) => row['id']).toList();
     expect(ids.toSet(), hasLength(ids.length));
     expect(views.settingsGroups.map((group) => group['title']), containsAll(['置顶', '个人', '其他']));
-    final blog = views.settingsRow('workspace-ws-2');
+    final blog = views.settingsRow(views.workspaceRow('博客'));
     expect(blog['detail'], contains('手机存储'));
     expect(blog['detail'], contains(zh.remoteWorkspaceChatCount(1)));
 
-    await views.settingsTap('workspace-ws-3');
+    await views.settingsTap(views.workspaceRow('dsh-app'));
     expect(views.action, isNotNull);
     expect(views.action!['title'], 'dsh-app');
-    expect(views.action!['detail'], contains('/root/code/dsh-app'));
+    expect(views.action!['detail'], contains('~/code/dsh-app'));
     expect(views.action!['detail'], contains(zh.remoteWorkspaceChatCount(4)));
     expect(
       views.actionRows().map((row) => row['label']),
@@ -224,7 +222,7 @@ void main() {
     expect(find.byType(ListPageCard), findsNothing);
     await views.settingsTap('workspaces-retry');
     expect(registry.builds, 2);
-    expect(views.settingsRow('workspace-ws-3')['title'], 'dsh-app');
+    expect(views.settingsRow(views.workspaceRow('dsh-app'))['title'], 'dsh-app');
   });
 
   testWidgets('native overview exposes failure and retry when its platform view fails', (tester) async {
@@ -240,7 +238,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('native-settings-page-retry')));
     await engine.flush(tester);
     expect(views.settings, isNotNull);
-    expect(views.settingsRow('workspace-ws-3')['title'], 'dsh-app');
+    expect(views.settingsRow(views.workspaceRow('dsh-app'))['title'], 'dsh-app');
   });
 
   testWidgets('native switcher filters, selects and manages workspaces', (tester) async {
@@ -263,6 +261,11 @@ void main() {
     expect(find.byType(ListPageRow), findsNothing);
     expect(views.actionRows().map((row) => row['label']), contains('博客'));
 
+    await views.actionPick('博客', method: 'longPress');
+    expect(views.action!['title'], '博客');
+    expect(container.read(workspacePrefsProvider).selected, isNot('ws-2'));
+    await tester.binding.handlePopRoute();
+    await engine.flush(tester);
     await tester.enterText(find.byType(SearchCapsule), '博客');
     await engine.flush(tester);
     expect(views.actionRows().map((row) => row['label']), contains('博客'));
@@ -304,7 +307,7 @@ void main() {
       ...workspaceOverrides(sampleWorkspaceHost()),
       operatingSystemProvider.overrideWithValue('android'),
     ]);
-    await views.settingsTap('workspace-ws-3');
+    await views.settingsTap(views.workspaceRow('dsh-app'));
     await views.actionPick(zh.remoteWorkspaceUnpin);
     expect(container.read(workspacePrefsProvider).pinned, isNot(contains('ws-3')));
     expect(views.actionRows().map((row) => row['label']), contains(zh.commonPin));
@@ -343,7 +346,7 @@ void main() {
     expect(container.read(workspacePrefsProvider).selected, isNull);
 
     await views.actionPick('Other Host');
-    expect(container.read(workspacePrefsProvider).selected, 'other-ws');
+    expect(container.read(workspacePrefsProvider).selected, second.workspaces.single['workspaceId']);
   });
 
   testWidgets('non-Android overview keeps the Flutter page', (tester) async {

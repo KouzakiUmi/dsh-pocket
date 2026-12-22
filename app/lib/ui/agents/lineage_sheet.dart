@@ -7,6 +7,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agents_state.dart';
 import '../../state/sessions_state.dart';
+import '../../state/connection_state.dart';
+import '../../state/hosts_state.dart';
+import '../chat/run_info.dart' show formatSpan;
+import '../chat/widgets/live_clock.dart';
+import '../features/native_feature_page.dart';
 import '../common/app_sheet.dart';
 import '../common/empty_view.dart';
 import '../common/feature_tile.dart';
@@ -16,7 +21,11 @@ import 'agent_widgets.dart';
 /// The lineage under [sessionId] as a sheet; a row opens that conversation.
 Future<void> showLineageSheet(BuildContext context, {required String sessionId}) {
   // Fresh activity for the rows (the list hints refresh on status events).
-  ProviderScope.containerOf(context, listen: false).read(sessionsProvider.notifier).refresh().ignore();
+  final container = ProviderScope.containerOf(context, listen: false);
+  container.read(sessionsProvider.notifier).refresh().ignore();
+  if (container.read(nativeActionsProvider)) {
+    return Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => LineageSheet(sessionId: sessionId)));
+  }
   return showAppSheet<void>(context, isScrollControlled: true, builder: (_) => LineageSheet(sessionId: sessionId));
 }
 
@@ -29,6 +38,69 @@ class LineageSheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final nodes = ref.watch(subagentLineageProvider(sessionId));
+    if (ref.watch(nativeActionsProvider)) {
+      final client = ref.watch(activeConnectionProvider).value?.client;
+      final owner = ref.watch(activeHostProvider);
+      final since = nodes
+          .expand((node) => node.flattened)
+          .where((node) => node.running)
+          .map((node) => node.timing?.activeSince)
+          .whereType<DateTime>()
+          .firstOrNull;
+      return LiveElapsed(
+        since: since,
+        builder: (context, _) {
+          final data = NativeSettingsData(l10n);
+          final rows = <NativeRow>[];
+          void add(SubagentNode node, int depth) {
+            final timing = node.timing;
+            final start = timing?.activeSince;
+            final time = node.running && start != null
+                ? timing!.settled + LiveElapsed.elapsedSince(start, Duration.zero)
+                : timing?.total;
+            rows.add(
+              data.link(
+                'child-${rows.length}',
+                '${'↳ ' * depth}${node.label}',
+                node.openable
+                    ? () {
+                        if (owner != ref.read(activeHostProvider) ||
+                            !identical(client, ref.read(activeConnectionProvider).value?.client)) {
+                          return;
+                        }
+                        selectSubagent(ref, node.address);
+                        Navigator.of(context).pop();
+                      }
+                    : null,
+                detail: [
+                  node.state.label,
+                  subagentModeLabel(node.mode),
+                  if (time != null && time > Duration.zero) formatSpan(time),
+                  if (node.children.isNotEmpty) l10n.botsChildCount(node.children.length),
+                  if (node.model case final model?) l10n.viewModelLabel('${model.provider} / ${model.model}'),
+                ].join(' · '),
+              ),
+            );
+            for (final child in node.children) {
+              add(child, depth + 1);
+            }
+          }
+
+          for (final node in nodes) {
+            add(node, 0);
+          }
+          return NativeSettingsPage(
+            title: nodes.isEmpty ? l10n.botsSubagents : lineageTitle(nodes),
+            subtitle: lineageSubtitle(nodes),
+            data: data,
+            scope: (owner, client, sessionId, nodes),
+            groups: [
+              data.group('tree', '', rows.isEmpty ? [data.info('empty', l10n.botsNoSubagents, '')] : rows),
+            ],
+          );
+        },
+      );
+    }
     final bottom = MediaQuery.paddingOf(context).bottom;
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.8),

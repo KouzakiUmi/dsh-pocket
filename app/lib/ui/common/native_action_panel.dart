@@ -13,6 +13,7 @@ class PanelAction {
     this.label,
     this.onTap, {
     this.icon,
+    this.onLongPress,
     this.hint,
     this.danger = false,
     this.key,
@@ -21,6 +22,7 @@ class PanelAction {
 
   final String label;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final IconData? icon;
   final String? hint;
   final bool danger;
@@ -33,6 +35,7 @@ class PanelAction {
     'icon': ?icon?.codePoint,
     'enabled': onTap != null && !working,
     'danger': danger,
+    if (onLongPress != null) 'longPress': true,
   };
 }
 
@@ -98,13 +101,18 @@ class _NativeActionPanelState extends State<NativeActionPanel> {
         ],
       },
       onAction: (call) async {
-        if (!mounted || _picked || widget.busy || call.method != 'pick') return;
+        if (!mounted || _picked || widget.busy || ModalRoute.isCurrentOf(context) == false) return;
+        if (call.method != 'pick' && call.method != 'longPress') return;
         if (call.arguments case {'revision': int version, 'group': int group, 'index': int index}) {
           if (version != revision || group < 0 || group >= groups.length) return;
           final rows = groups[group].rows;
           if (index < 0 || index >= rows.length || rows[index].working) return;
           final tap = rows[index].onTap;
           if (tap == null) return;
+          if (call.method == 'longPress') {
+            rows[index].onLongPress?.call();
+            return;
+          }
           _picked = true;
           tap();
         }

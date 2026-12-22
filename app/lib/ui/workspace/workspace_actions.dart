@@ -13,6 +13,7 @@ import '../../l10n/l10n.dart';
 import '../../state/android_features.dart';
 import '../../state/connection_state.dart';
 import '../../state/deepseek_import_state.dart';
+import '../../state/hosts_state.dart';
 import '../../state/sessions_state.dart';
 import '../../state/workspaces_state.dart';
 import '../common/app_dialog.dart';
@@ -32,18 +33,31 @@ import '../common/brief_notice.dart';
 bool usesNativeWorkspaceUi(BuildContext context) =>
     !kIsWeb && ProviderScope.containerOf(context, listen: false).read(operatingSystemProvider) == 'android';
 
+// Host-local workspace IDs may be reused on another computer. Keep the
+// originating connection through directory selection and confirmation dialogs.
+bool Function() _workspaceOwner(ProviderContainer container) {
+  final host = container.read(activeHostProvider);
+  final client = container.read(activeConnectionProvider).value?.client;
+  return () =>
+      container.read(activeHostProvider) == host &&
+      identical(container.read(activeConnectionProvider).value?.client, client);
+}
+
 /// Picks a folder and registers it as a workspace, then shows that
 /// workspace in the drawer. Returns it, or null when dismissed or failed.
 Future<Workspace?> addWorkspace(BuildContext context) async {
   final l10n = context.l10n;
   final container = ProviderScope.containerOf(context, listen: false);
   final messenger = ScaffoldMessenger.maybeOf(context);
+  final current = _workspaceOwner(container);
   final path = await showDirectoryPicker(context, title: l10n.remoteWorkspaceAdd, confirmLabel: l10n.commonAdd);
-  if (path == null) return null;
+  if (path == null || !context.mounted || !current()) return null;
   try {
     final workspace = await container.read(workspacesProvider.notifier).add(path);
+    if (!context.mounted || !current()) return null;
     final prefs = container.read(workspacePrefsProvider.notifier);
     if (parentFolder(path) case final parent?) await prefs.remember(parent);
+    if (!context.mounted || !current()) return null;
     await prefs.select(workspace.workspaceId);
     messenger?.showBriefNotice(l10n.remoteWorkspaceAdded(workspaceTitle(workspace)));
     return workspace;
@@ -70,46 +84,50 @@ Future<void> showWorkspaceActions(BuildContext context, Workspace workspace, {Vo
   final container = ProviderScope.containerOf(context, listen: false);
   final messenger = ScaffoldMessenger.maybeOf(context);
   final native = usesNativeWorkspaceUi(context);
+  final current = _workspaceOwner(container);
   return showAppSheet<void>(
     context,
     isScrollControlled: true,
-    builder: (sheet) => SheetNavigator(
-      root: (_) => native
-          ? _NativeWorkspaceActions(
-              workspaceId: workspace.workspaceId,
-              onRename: () async {
-                Navigator.of(sheet).pop();
-                await _rename(context, container, messenger, workspace.workspaceId);
-              },
-              onRemove: () async {
-                Navigator.of(sheet).pop();
-                await _remove(context, container, messenger, workspace.workspaceId);
-              },
-              onNewConversation: onNewConversation == null
-                  ? null
-                  : () {
-                      Navigator.of(sheet).pop();
-                      onNewConversation();
-                    },
-            )
-          : _WorkspaceActions(
-              workspaceId: workspace.workspaceId,
-              onRename: () async {
-                Navigator.of(sheet).pop();
-                await _rename(context, container, messenger, workspace.workspaceId);
-              },
-              onRemove: () async {
-                Navigator.of(sheet).pop();
-                await _remove(context, container, messenger, workspace.workspaceId);
-              },
-              onNewConversation: onNewConversation == null
-                  ? null
-                  : () {
-                      Navigator.of(sheet).pop();
-                      onNewConversation();
-                    },
-            ),
-    ),
+    builder: (sheet) {
+      void closeAnd(VoidCallback run) {
+        if (!context.mounted || !current()) return;
+        Navigator.of(sheet).pop();
+        run();
+      }
+
+      void rename() => closeAnd(() => _rename(context, container, messenger, workspace.workspaceId));
+      void remove() => closeAnd(() => _remove(context, container, messenger, workspace.workspaceId));
+      final create = onNewConversation == null ? null : () => closeAnd(onNewConversation);
+      final navigator = SheetNavigator(
+        root: (_) => native
+            ? _NativeWorkspaceActions(
+                workspaceId: workspace.workspaceId,
+                onRename: rename,
+                onRemove: remove,
+                onNewConversation: create,
+              )
+            : _WorkspaceActions(
+                workspaceId: workspace.workspaceId,
+                onRename: rename,
+                onRemove: remove,
+                onNewConversation: create,
+              ),
+      );
+      if (!native) return navigator;
+      return Consumer(
+        builder: (context, ref, _) {
+          ref.watch(activeHostProvider);
+          ref.watch(activeConnectionProvider);
+          if (current()) return navigator;
+          return NativeActionPanel(
+            title: context.l10n.remoteWorkspace,
+            groups: [
+              PanelActionGroup([PanelAction(context.l10n.commonBack, () => Navigator.of(sheet).pop())]),
+            ],
+          );
+        },
+      );
+    },
   );
 }
 
@@ -122,8 +140,9 @@ Future<void> _rename(
   final l10n = context.l10n;
   final current = container.read(workspacesProvider).byId(id);
   if (current == null || !context.mounted) return;
+  final owned = _workspaceOwner(container);
   final title = await askWorkspaceTitle(context, workspaceTitle(current));
-  if (title == null || title.isEmpty || title == current.title) return;
+  if (title == null || title.isEmpty || title == current.title || !context.mounted || !owned()) return;
   try {
     await container.read(workspacesProvider.notifier).rename(id, title);
   } catch (e) {
@@ -141,8 +160,9 @@ Future<void> _remove(
   final current = container.read(workspacesProvider).byId(id);
   if (current == null || !context.mounted) return;
   final name = workspaceTitle(current);
+  final owned = _workspaceOwner(container);
   final ok = await confirmRemoveWorkspace(context, name);
-  if (!ok) return;
+  if (!ok || !context.mounted || !owned()) return;
   try {
     await container.read(workspacesProvider.notifier).remove(id);
     messenger?.showBriefNotice(l10n.remoteWorkspaceRemoved(name));
@@ -395,8 +415,9 @@ class _NativeGroupPickerState extends ConsumerState<_NativeGroupPicker> {
     final sheet = SheetNavigator.of(context);
 
     Future<void> pick(String? group) async {
+      if (!mounted || !sheet.canPop) return;
       await prefs.setGroup(widget.workspaceId, group);
-      sheet.pop();
+      if (mounted && sheet.mounted && sheet.canPop) sheet.pop();
     }
 
     return NativeActionPanel(
@@ -422,6 +443,7 @@ class _NativeGroupPickerState extends ConsumerState<_NativeGroupPicker> {
             }
             await pick(name);
           }, icon: AppIcons.add),
+          PanelAction(l10n.commonBack, sheet.pop, icon: AppIcons.back),
         ]),
       ],
     );

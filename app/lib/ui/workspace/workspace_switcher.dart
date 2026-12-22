@@ -334,8 +334,9 @@ class _NativeWorkspaceSheetState extends ConsumerState<_NativeWorkspaceSheet> {
             PanelAction(
               workspaceTitle(w),
               () => pick(w.workspaceId),
+              onLongPress: feelPress(() => showWorkspaceActions(context, w)),
               icon: selected == w.workspaceId ? AppIcons.selected : AppIcons.workspace,
-              hint: counts[w.workspaceId] == 0
+              hint: (counts[w.workspaceId] ?? 0) == 0
                   ? displayPath(w.path, local: local)
                   : '${displayPath(w.path, local: local)} · ${counts[w.workspaceId]}',
             ),
