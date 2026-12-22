@@ -50,6 +50,8 @@ class NativePageViews {
   List<Map<String, Object?>> get settingsGroups => _maps(settings?['groups']);
   List<Map<String, Object?>> get settingsRows => [for (final group in settingsGroups) ..._maps(group['rows'])];
 
+  Map<String, Object?> settingsRow(String id) => settingsRows.singleWhere((row) => row['id'] == id);
+
   List<Map<String, Object?>> actionRows() => [for (final group in _maps(action?['groups'])) ..._maps(group['rows'])];
 
   Future<void> _emit(MethodChannel channel, String method, Map<String, Object?> args) async {

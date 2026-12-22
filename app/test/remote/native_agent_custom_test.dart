@@ -18,6 +18,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../chat/support/harness.dart';
+import '../support/native_page_views.dart';
 
 class _Host extends DshConnection {
   _Host(this.answer) : super(Uri.parse('http://127.0.0.1:9'));
@@ -75,100 +76,22 @@ class _Hosts extends ActiveHostController {
   void switchTo(HostRef next) => state = next;
 }
 
-class _NativeViews {
-  _NativeViews(this.tester) {
-    messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
-      if (call.method == 'resize') return call.arguments;
-      if (call.method != 'create') return null;
-      final args = call.arguments as Map;
-      final type = args['viewType'];
-      expect(type, anyOf('dsh/native/settings_page', 'dsh/native/action_panel'));
-      final channel = MethodChannel('$type/${args['id']}');
-      messenger.setMockMethodCallHandler(channel, (render) async {
-        expect(render.method, 'render');
-        final model = Map<String, Object?>.from(render.arguments as Map);
-        if (type == 'dsh/native/settings_page') {
-          if (failSettings) throw PlatformException(code: 'render_failure');
-          settings = model;
-          settingsChannel = channel;
-        } else {
-          if (failAction) throw PlatformException(code: 'render_failure');
-          action = model;
-          actionChannel = channel;
-        }
-        return null;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-      return args['id'];
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform_views, null));
-  }
+Map<String, Object?> _agent(String id, String label, String command, List<String> args) => {
+  'id': id,
+  'label': label,
+  'command': command,
+  'args': args,
+};
 
-  final WidgetTester tester;
-  final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  bool failSettings = false;
-  bool failAction = false;
-  Map<String, Object?>? settings;
-  Map<String, Object?>? action;
-  MethodChannel? settingsChannel;
-  MethodChannel? actionChannel;
-
-  List<Map<String, Object?>> _maps(Object? value) => [
-    for (final item in value as List? ?? const []) Map<String, Object?>.from(item as Map),
-  ];
-
-  List<Map<String, Object?>> get settingsRows => [
-    for (final group in _maps(settings?['groups'])) ..._maps(group['rows']),
-  ];
-
-  Map<String, Object?> settingsRow(String id) => settingsRows.singleWhere((row) => row['id'] == id);
-
-  List<Map<String, Object?>> actionRows() => [for (final group in _maps(action?['groups'])) ..._maps(group['rows'])];
-
-  Future<void> _emit(MethodChannel channel, String method, Object args) async {
-    await messenger.handlePlatformMessage(
-      channel.name,
-      channel.codec.encodeMethodCall(MethodCall(method, args)),
-      (_) {},
-    );
-    await pumpFrames(tester, 8);
-  }
-
-  Future<void> settingsTap(String id, {int? epoch}) async {
-    expect(settingsChannel, isNotNull);
-    await _emit(settingsChannel!, 'row', {'viewEpoch': epoch ?? settings!['viewEpoch'], 'id': id, 'value': true});
-  }
-
-  Future<void> actionPick(String label, {int? revision}) async {
-    expect(actionChannel, isNotNull);
-    final groups = _maps(action!['groups']);
-    for (final (groupIndex, group) in groups.indexed) {
-      final rows = _maps(group['rows']);
-      final index = rows.indexWhere((row) => row['label'] == label);
-      if (index >= 0) {
-        await _emit(actionChannel!, 'pick', {
-          'revision': revision ?? action!['revision'],
-          'group': groupIndex,
-          'index': index,
-        });
-        return;
-      }
-    }
-    throw TestFailure('No native action labelled $label in $groups');
-  }
-}
-
-AgentCustomAgent _agent(String id, String label, String command, List<String> args) =>
-    AgentCustomAgent(id: id, label: label, command: command, args: args);
-
-Future<_NativeViews> _pump(
+Future<NativePageViews> _pump(
   WidgetTester tester, {
   required _Hosts hosts,
   required StateProvider<AsyncValue<HostConnection?>> connection,
   String os = 'android',
+  bool failSettings = false,
 }) async {
   usePhoneView(tester);
-  final views = _NativeViews(tester);
+  final views = NativePageViews(tester)..failSettings = failSettings;
   await tester.pumpWidget(
     testApp(
       const AgentCustomAgentsPage(),
@@ -176,7 +99,6 @@ Future<_NativeViews> _pump(
         operatingSystemProvider.overrideWithValue(os),
         activeHostProvider.overrideWith(() => hosts),
         activeConnectionProvider.overrideWith((ref) => ref.watch(connection)),
-        agentBackendsRefreshProvider.overrideWith(AgentBackendsRefresh.new),
       ],
     ),
   );
@@ -211,7 +133,6 @@ void main() {
     final connection = StateProvider<AsyncValue<HostConnection?>>(
       (ref) => AsyncData(HostConnection(client: DshClient(host), isLocal: true)),
     );
-    addTearDown(() => connection.dispose());
     final views = await _pump(tester, hosts: hosts, connection: connection);
 
     expect(find.byType(NativeSettingsPage), findsOneWidget);
@@ -244,7 +165,7 @@ void main() {
       if (request['op'] == 'custom-agents') return {'agents': agents};
       if (request['op'] == 'custom-agent-remove') {
         removed.add(request['backend'] as String);
-        agents.removeWhere((agent) => agent.id == request['backend']);
+        agents.removeWhere((agent) => agent['id'] == request['backend']);
         return {};
       }
       return {};
@@ -253,7 +174,6 @@ void main() {
     final connection = StateProvider<AsyncValue<HostConnection?>>(
       (ref) => AsyncData(HostConnection(client: DshClient(host), isLocal: true)),
     );
-    addTearDown(() => connection.dispose());
     final views = await _pump(tester, hosts: hosts, connection: connection);
 
     await views.settingsTap('agent-0');
@@ -262,7 +182,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, zh.commonDelete));
     await pumpFrames(tester, 8);
     expect(removed, ['acp:custom-a']);
-    expect(views.settingsRows.map((row) => row['title']), [zh.agentCustomAdd]);
+    expect(views.settingsRows.map((row) => row['title']), [zh.agentCustomEmpty, zh.agentCustomAdd]);
     expect(views.settings.toString(), isNot(contains('top-secret')));
   });
 
@@ -289,13 +209,14 @@ void main() {
     final connection = StateProvider<AsyncValue<HostConnection?>>(
       (ref) => AsyncData(HostConnection(client: DshClient(host1), isLocal: true)),
     );
-    addTearDown(() => connection.dispose());
     final views = await _pump(tester, hosts: hosts, connection: connection);
     await views.settingsTap('agent-0');
     expect(views.actionRows().map((row) => row['label']), [zh.agentCustomCopyCommand, zh.commonDelete]);
 
     hosts.switchTo(const HostRef.relay('other'));
-    connection.state = AsyncData(
+    ProviderScope.containerOf(tester.element(find.byType(AgentCustomAgentsPage)))
+        .read(connection.notifier)
+        .state = AsyncData(
       HostConnection(client: DshClient(host2), isLocal: false, kind: HostKind.relay, hostId: 'other'),
     );
     await pumpFrames(tester, 8);
@@ -321,17 +242,15 @@ void main() {
     final connection = StateProvider<AsyncValue<HostConnection?>>(
       (ref) => AsyncData(HostConnection(client: DshClient(host), isLocal: true)),
     );
-    addTearDown(() => connection.dispose());
     final views = await _pump(tester, hosts: hosts, connection: connection);
     expect(views.settingsRow('retry')['title'], zh.commonRetry);
     await views.settingsTap('retry');
     expect(reads, 2);
     expect(views.settingsRow('agent-0')['title'], 'Recovered');
 
-    views.failSettings = true;
     await tester.pumpWidget(const SizedBox.shrink());
     await pumpFrames(tester);
-    final failed = await _pump(tester, hosts: hosts, connection: connection);
+    final failed = await _pump(tester, hosts: _Hosts(HostRef.local), connection: connection, failSettings: true);
     expect(find.byKey(const ValueKey('native-settings-page-error')), findsOneWidget);
     failed.failSettings = false;
     await tester.tap(find.byKey(const ValueKey('native-settings-page-retry')));
@@ -340,7 +259,7 @@ void main() {
   });
 
   testWidgets('add keeps the Flutter preset form on Android and adds the executable and arguments', (tester) async {
-    final agents = <AgentCustomAgent>[];
+    final agents = <Map<String, Object?>>[];
     final added = <Object?>[];
     final host = _Host((request) async {
       if (request['op'] == 'custom-agents') return {'agents': agents};
@@ -348,7 +267,7 @@ void main() {
         added.add(request['agent']);
         final agent = _agent('acp:custom-new', 'TRAE CLI', 'traecli', ['acp', 'serve']);
         agents.add(agent);
-        return {'id': agent.id, 'label': agent.label, 'command': agent.command, 'args': agent.args};
+        return agent;
       }
       return {};
     });
@@ -356,7 +275,6 @@ void main() {
     final connection = StateProvider<AsyncValue<HostConnection?>>(
       (ref) => AsyncData(HostConnection(client: DshClient(host), isLocal: true)),
     );
-    addTearDown(() => connection.dispose());
     final views = await _pump(tester, hosts: hosts, connection: connection);
     await views.settingsTap('add');
     await pumpFrames(tester, 8);
@@ -379,6 +297,42 @@ void main() {
     expect(views.settingsRow('agent-0')['title'], 'TRAE CLI');
   });
 
+  testWidgets('returning to the same host cannot authorize an earlier add or deletion', (tester) async {
+    final writes = <String>[];
+    final host = _Host((request) {
+      if (request['op'] != 'custom-agents') writes.add(request['op'] as String);
+      return {
+        'agents': [
+          _agent('acp:custom-a', 'Same', 'agent-one', ['--acp']),
+        ],
+      };
+    });
+    final hosts = _Hosts(HostRef.local);
+    final connection = StateProvider<AsyncValue<HostConnection?>>(
+      (ref) => AsyncData(HostConnection(client: DshClient(host), isLocal: true)),
+    );
+    final views = await _pump(tester, hosts: hosts, connection: connection);
+    Future<void> roundTrip() async {
+      hosts.switchTo(const HostRef.ssh('other'));
+      await pumpFrames(tester, 8);
+      hosts.switchTo(HostRef.local);
+      await pumpFrames(tester, 8);
+    }
+
+    await views.settingsTap('agent-0');
+    await views.actionPick(zh.commonDelete);
+    await roundTrip();
+    await tester.tap(find.widgetWithText(FilledButton, zh.commonDelete));
+    await tester.pumpAndSettle();
+    expect(writes, isEmpty);
+    await views.settingsTap('add');
+    await tester.tap(find.text('TRAE CLI'));
+    await tester.pump();
+    await roundTrip();
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, zh.commonAdd)).onPressed, isNull);
+    expect(writes, isEmpty);
+  });
+
   testWidgets('non-Android keeps the Flutter list', (tester) async {
     final host = _Host(
       (request) async => {
@@ -391,7 +345,6 @@ void main() {
     final connection = StateProvider<AsyncValue<HostConnection?>>(
       (ref) => AsyncData(HostConnection(client: DshClient(host), isLocal: true)),
     );
-    addTearDown(() => connection.dispose());
     await _pump(tester, hosts: hosts, connection: connection, os: 'ios');
     expect(find.byType(AndroidView), findsNothing);
     expect(find.text('Private Agent'), findsOneWidget);

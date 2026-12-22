@@ -5,7 +5,6 @@
 import 'dart:async';
 
 import 'package:dsh_client/dsh_client.dart';
-import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -53,8 +52,13 @@ const _presets = [
 
 /// The active Host's custom agents; null without a connection.
 final _customAgentsProvider = FutureProvider.autoDispose<List<AgentCustomAgent>?>((ref) async {
+  final host = ref.watch(activeHostProvider);
   final connection = ref.watch(activeConnectionProvider.select((connection) => connection.value));
-  if (connection == null) return null;
+  if (connection == null ||
+      connection.kind != host.kind ||
+      (connection.hostId != null && connection.hostId != host.id)) {
+    return null;
+  }
   return _withChannel(connection, (channel) => channel.customAgents());
 }, retry: (_, _) => null);
 
@@ -114,11 +118,7 @@ class AgentCustomAgentsPage extends ConsumerStatefulWidget {
 }
 
 class _AgentCustomAgentsPageState extends ConsumerState<AgentCustomAgentsPage> {
-  /// Rows being removed. A removed id stays: its row keeps the spinner until
-  /// the list reloads without it.
-  final _removing = <String>{};
-  HostRef? _trackedHost;
-  HostConnection? _trackedConnection;
+  final _removing = <AgentCustomAgent>{};
 
   void _changed() {
     ref.invalidate(_customAgentsProvider);
@@ -128,23 +128,20 @@ class _AgentCustomAgentsPageState extends ConsumerState<AgentCustomAgentsPage> {
   bool _ownerCurrent(HostRef host, HostConnection connection) =>
       ref.read(activeHostProvider) == host && identical(ref.read(activeConnectionProvider).value, connection);
 
-  bool _sameAgent(AgentCustomAgent a, AgentCustomAgent b) =>
-      a.id == b.id && a.label == b.label && a.command == b.command && listEquals(a.args, b.args);
-
-  AgentCustomAgent? _currentAgent(AgentCustomAgent agent) {
-    final agents = ref.read(_customAgentsProvider).value;
-    return agents?.where((candidate) => _sameAgent(candidate, agent)).firstOrNull;
-  }
+  // The host returns new objects on every list read. Even an identical
+  // name and command cannot revive a menu from a previous visit.
+  bool _currentAgent(AgentCustomAgent agent) => ref.read(_customAgentsProvider).asData?.value?.contains(agent) == true;
 
   Future<void> _add() async {
     final host = ref.read(activeHostProvider);
     final connection = ref.read(activeConnectionProvider).value;
-    if (connection == null) return;
+    final list = ref.read(_customAgentsProvider).asData?.value;
+    if (connection == null || list == null) return;
     final added = await showAppSheet<bool>(
       context,
       dismissal: SheetDismissal.button,
       isScrollControlled: true,
-      builder: (_) => _AddAgentSheet(connection: connection),
+      builder: (_) => _AddAgentSheet(connection: connection, list: list),
     );
     if (added == true && mounted && _ownerCurrent(host, connection)) _changed();
   }
@@ -156,7 +153,7 @@ class _AgentCustomAgentsPageState extends ConsumerState<AgentCustomAgentsPage> {
   }
 
   Future<void> _openActions(HostRef host, HostConnection connection, AgentCustomAgent agent) async {
-    if (!mounted || !_ownerCurrent(host, connection) || _currentAgent(agent) == null) return;
+    if (!mounted || !_ownerCurrent(host, connection) || !_currentAgent(agent)) return;
     final picked = await showAppSheet<String>(
       context,
       isScrollControlled: true,
@@ -166,11 +163,9 @@ class _AgentCustomAgentsPageState extends ConsumerState<AgentCustomAgentsPage> {
           builder: (context, ref, _) {
             final currentHost = ref.watch(activeHostProvider);
             final currentConnection = ref.watch(activeConnectionProvider).value;
-            final agents = ref.watch(_customAgentsProvider).value;
+            final agents = ref.watch(_customAgentsProvider).asData?.value;
             final available =
-                currentHost == host &&
-                identical(currentConnection, connection) &&
-                agents?.any((candidate) => _sameAgent(candidate, agent)) == true;
+                currentHost == host && identical(currentConnection, connection) && agents?.contains(agent) == true;
             final l10n = context.l10n;
             void choose(String action) {
               if (available) Navigator.of(sheet).pop(action);
@@ -198,7 +193,7 @@ class _AgentCustomAgentsPageState extends ConsumerState<AgentCustomAgentsPage> {
         ),
       ),
     );
-    if (!mounted || picked == null || !_ownerCurrent(host, connection) || _currentAgent(agent) == null) return;
+    if (!mounted || picked == null || !_ownerCurrent(host, connection) || !_currentAgent(agent)) return;
     if (picked == 'copy') {
       _copy(agent);
     } else if (picked == 'remove') {
@@ -208,24 +203,24 @@ class _AgentCustomAgentsPageState extends ConsumerState<AgentCustomAgentsPage> {
 
   Future<void> _remove(HostRef host, HostConnection connection, AgentCustomAgent agent) async {
     final l10n = context.l10n;
-    if (!mounted || !_ownerCurrent(host, connection) || _currentAgent(agent) == null) return;
+    if (!mounted || !_ownerCurrent(host, connection) || !_currentAgent(agent)) return;
     final sure = await confirmDelete(
       context,
       title: l10n.agentCustomRemoveTitle(agent.label),
       body: l10n.agentCustomRemoveBody,
     );
-    if (!sure || !mounted || !_ownerCurrent(host, connection) || _currentAgent(agent) == null) return;
-    setState(() => _removing.add(agent.id));
+    if (!sure || !mounted || !_ownerCurrent(host, connection) || !_currentAgent(agent)) return;
+    setState(() => _removing.add(agent));
     try {
       await _withChannel(connection, (channel) => channel.removeCustomAgent(agent.id));
     } catch (error) {
       if (!mounted || !_ownerCurrent(host, connection)) return;
-      setState(() => _removing.remove(agent.id));
+      setState(() => _removing.remove(agent));
       ScaffoldMessenger.maybeOf(context)
           ?.showSnackBar(SnackBar(content: Text(l10n.agentCustomRemoveFailed(_reason(error)))));
       return;
     }
-    if (!mounted || !_ownerCurrent(host, connection)) return;
+    if (!mounted || !_ownerCurrent(host, connection) || !_currentAgent(agent)) return;
     Feel.thud();
     // The chat should not stay on an agent that is gone.
     if (ref.read(agentBackendChoiceProvider) == agent.id) {
@@ -242,12 +237,11 @@ class _AgentCustomAgentsPageState extends ConsumerState<AgentCustomAgentsPage> {
   }) {
     final l10n = context.l10n;
     final data = NativeSettingsData(l10n);
-    final list = agents.value;
+    final list = agents.asData?.value;
     final rows = <NativeRow>[];
-    if (connection == null) {
+    if (connection == null || (list == null && !agents.hasError && !agents.isLoading)) {
       rows.add(nativeOfflineRow(ref, data));
     } else if (list == null && agents.hasError) {
-      rows.add(data.info('load-failed', l10n.agentCustomLoadFailed, ''));
       rows.add(
         data.link(
           'retry',
@@ -261,7 +255,7 @@ class _AgentCustomAgentsPageState extends ConsumerState<AgentCustomAgentsPage> {
     } else {
       for (var i = 0; i < list.length; i++) {
         final agent = list[i];
-        final busy = _removing.contains(agent.id);
+        final busy = _removing.contains(agent);
         rows.add({
           ...data.link(
             'agent-$i',
@@ -291,14 +285,7 @@ class _AgentCustomAgentsPageState extends ConsumerState<AgentCustomAgentsPage> {
     final host = ref.watch(activeHostProvider);
     final connection = ref.watch(activeConnectionProvider).value;
     final agents = ref.watch(_customAgentsProvider);
-    if (_trackedHost != host || !identical(_trackedConnection, connection)) {
-      _trackedHost = host;
-      _trackedConnection = connection;
-      _removing.clear();
-    }
-    if (agents.value case final list?) {
-      _removing.removeWhere((id) => !list.any((agent) => agent.id == id));
-    }
+    _removing.retainAll(agents.asData?.value ?? const <AgentCustomAgent>[]);
     if (ref.watch(nativeActionsProvider)) {
       return _nativePage(context, host: host, connection: connection, agents: agents);
     }
@@ -333,10 +320,11 @@ class _AgentCustomAgentsPageState extends ConsumerState<AgentCustomAgentsPage> {
               for (final agent in list)
                 _AgentRow(
                   agent: agent,
-                  busy: _removing.contains(agent.id),
+                  busy: _removing.contains(agent),
                   onCopy: () => _copy(agent),
-                  onRemove: () =>
-                      unawaited(connection == null ? Future<void>.value() : _remove(host, connection, agent)),
+                  onRemove: () {
+                    if (connection != null) unawaited(_remove(host, connection, agent));
+                  },
                 ),
               ListPageRow(icon: AppIcons.add, title: l10n.agentCustomAdd, chevron: false, onTap: _add),
             ],
@@ -422,16 +410,17 @@ class _AgentRow extends StatelessWidget {
 }
 
 /// 「添加 Agent」: presets, a name, one command line and what it will run.
-class _AddAgentSheet extends StatefulWidget {
-  const _AddAgentSheet({required this.connection});
+class _AddAgentSheet extends ConsumerStatefulWidget {
+  const _AddAgentSheet({required this.connection, required this.list});
 
   final HostConnection connection;
+  final List<AgentCustomAgent> list;
 
   @override
-  State<_AddAgentSheet> createState() => _AddAgentSheetState();
+  ConsumerState<_AddAgentSheet> createState() => _AddAgentSheetState();
 }
 
-class _AddAgentSheetState extends State<_AddAgentSheet> {
+class _AddAgentSheetState extends ConsumerState<_AddAgentSheet> {
   final _name = TextEditingController();
   final _command = TextEditingController();
   bool _saving = false;
@@ -452,7 +441,13 @@ class _AddAgentSheetState extends State<_AddAgentSheet> {
     _edited();
   }
 
+  bool get _current =>
+      mounted &&
+      identical(ref.read(_customAgentsProvider).asData?.value, widget.list) &&
+      identical(ref.read(activeConnectionProvider).value, widget.connection);
+
   Future<void> _save(List<String> words) async {
+    if (!_current || _saving) return;
     setState(() {
       _saving = true;
       _error = null;
@@ -462,10 +457,11 @@ class _AddAgentSheetState extends State<_AddAgentSheet> {
         widget.connection,
         (channel) => channel.addCustomAgent(label: _name.text.trim(), command: words.first, args: words.sublist(1)),
       );
+      if (!mounted || !_current || ModalRoute.of(context)?.isCurrent != true) return;
       Feel.finished();
-      if (mounted) Navigator.of(context).pop(true);
+      Navigator.of(context).pop(true);
     } catch (error) {
-      if (!mounted) return;
+      if (!_current) return;
       setState(() {
         _saving = false;
         _error = _reason(error);
@@ -480,7 +476,8 @@ class _AddAgentSheetState extends State<_AddAgentSheet> {
     final scheme = theme.colorScheme;
     final colors = DshColors.of(context);
     final words = splitCommandLine(_command.text);
-    final ready = !_saving && _name.text.trim().isNotEmpty && words.isNotEmpty;
+    final current = identical(ref.watch(_customAgentsProvider).asData?.value, widget.list);
+    final ready = current && !_saving && _name.text.trim().isNotEmpty && words.isNotEmpty;
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: SafeArea(
@@ -538,7 +535,7 @@ class _AddAgentSheetState extends State<_AddAgentSheet> {
                         onChanged: (_) => _edited(),
                       ),
                     ),
-                    if (_error case final error?)
+                    if ((current ? _error : l10n.voiceScribeHostChanged) case final error?)
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: FormFieldLabel.indent),
                         child: Semantics(
@@ -554,7 +551,7 @@ class _AddAgentSheetState extends State<_AddAgentSheet> {
               padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 12, SheetTitleBar.inset, 16),
               child: FilledButton(
                 onPressed: ready ? () => _save(words) : null,
-                child: Text(_saving ? l10n.agentCustomAdding : l10n.commonAdd),
+                child: Text(current && _saving ? l10n.agentCustomAdding : l10n.commonAdd),
               ),
             ),
           ],
