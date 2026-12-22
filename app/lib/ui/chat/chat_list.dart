@@ -1651,7 +1651,7 @@ Widget _chatRowFrame(
                 duration: snapPadding ? Duration.zero : AppMotion.of(context, AppMotion.quick),
                 curve: AppMotion.std,
                 padding: padding,
-                child: SizedBox(width: double.infinity, child: body),
+                child: _ReplyBodyBox(child: body),
               )
             : Container(
                 width: double.infinity,

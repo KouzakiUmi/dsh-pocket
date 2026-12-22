@@ -364,7 +364,7 @@ mixin _Following<T extends ConsumerStatefulWidget> on ConsumerState<T>, TickerPr
 
   // Only the visible rows, and only until the next layout. A large native
   // image can push the first row beyond the sliver cache in the first pass.
-  final _readingAnchors = <String, ({double top, double bottom})>{};
+  final _readingAnchors = <String, ({double top, double bottom, _ReplyBlockAnchor? block})>{};
 
   bool _onPanelResize(NativePanelResizeNotification notification) {
     // Several panels can report heights before the same layout. Save only
@@ -395,7 +395,10 @@ mixin _Following<T extends ConsumerStatefulWidget> on ConsumerState<T>, TickerPr
       if (center + start + height <= _topInset || center + start >= bottom) continue;
       // The split can move when a restored turn folds. Compare like edges
       // on either side without reading child sizes during viewport layout.
-      _readingAnchors[key] = (top: start, bottom: start + height);
+      final edge = _topInset - center - start;
+      final body = row.body;
+      final block = body is _RenderReplyBody && edge > 0 ? body.readingBlock(edge, bottom - center - start) : null;
+      _readingAnchors[key] = (top: start, bottom: start + height, block: block);
       if (nextIndex != null) break;
     }
   }
@@ -406,7 +409,13 @@ mixin _Following<T extends ConsumerStatefulWidget> on ConsumerState<T>, TickerPr
       if (_pinned) return 0;
       for (final row in _layout.bodies(_rows, _split, historyFirst: true)) {
         final anchor = _readingAnchors[row.key];
-        if (anchor != null) return row.offset - (row.forward ? anchor.top : anchor.bottom);
+        if (anchor == null) continue;
+        final body = row.body;
+        if (body is _RenderReplyBody) {
+          final start = row.forward ? row.offset : row.offset - body.measuredHeight;
+          return start - anchor.top + (anchor.block?.shiftWithin(body) ?? 0);
+        }
+        return row.offset - (row.forward ? anchor.top : anchor.bottom);
       }
       return 0;
     } finally {

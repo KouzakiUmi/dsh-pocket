@@ -127,6 +127,7 @@ class _NativePanelState extends State<NativePanel> {
   void _fail() {
     if (!mounted || _failed) return;
     _detach();
+    if (widget.inlineRetry) const NativePanelResizeNotification().dispatch(context);
     setState(() => _failed = true);
     widget.onFailure?.call();
   }
@@ -134,6 +135,7 @@ class _NativePanelState extends State<NativePanel> {
   void _retry() {
     if (!mounted || !_failed) return;
     widget.onRetry?.call();
+    if (widget.inlineRetry) const NativePanelResizeNotification().dispatch(context);
     setState(_start);
   }
 

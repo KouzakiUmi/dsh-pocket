@@ -16,6 +16,7 @@ import 'package:dsh_app/ui/chat/render/markdown_image.dart';
 import 'package:dsh_app/ui/chat/render/markdown_math.dart';
 import 'package:dsh_app/ui/chat/widgets/message_menu.dart' show MenuImagePreview;
 import 'package:dsh_app/ui/chat/widgets/user_bubble.dart';
+import 'package:dsh_app/ui/common/native_panel_host.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -41,6 +42,7 @@ void main() {
   final models = <MethodChannel, Map>{};
   final android = operatingSystemProvider.overrideWithValue('android');
   var fail = false;
+  Completer<void>? pendingCode;
   final clipboard = <String>[];
 
   setUp(() {
@@ -58,6 +60,10 @@ void main() {
       (channels[type] ??= []).add(channel);
       bus.setMockMethodCallHandler(channel, (call) async {
         expect(call.method, 'render');
+        if (type == _code && pendingCode != null) {
+          await pendingCode!.future;
+          throw PlatformException(code: 'render_failed');
+        }
         if (type.startsWith('dsh/native/message_') && fail) throw PlatformException(code: 'render_failed');
         models[channel] = call.arguments as Map;
         return null;
@@ -74,6 +80,7 @@ void main() {
       channels.clear();
       models.clear();
       fail = false;
+      pendingCode = null;
     });
   });
 
@@ -684,7 +691,148 @@ $$x^2$$
     expect((plain['spans'] as List).single['bg'], isNot(code['bg']));
   });
 
+  testWidgets('code and image failure and retry inside one reply preserve the text above', (tester) async {
+    usePhoneView(tester);
+    final firstRender = Completer<void>();
+    pendingCode = firstRender;
+    final text = [
+      for (var i = 0; i < 10; i++) '## Before $i',
+      '## Reading here',
+      '```dart\nprint(1);\nprint(2);\nprint(3);\n```',
+      '![300x180](data:image/png;base64,${base64Encode(tinyPng)})',
+      for (var i = 0; i < 35; i++) '## After $i',
+    ].join('\n\n');
+    final harness = ChatHarness(
+      session: 's1',
+      states: {
+        's1': ChatState(
+          loading: false,
+          items: [AssistantChatItem(seq: 1, id: 'long', text: text, reasoning: '')],
+        ),
+      },
+    );
+    await tester.pumpWidget(
+      testApp(
+        const Scaffold(body: ChatList(sessionId: 's1', topInset: 24, bottomInset: 0)),
+        overrides: [...harness.overrides, android],
+      ),
+    );
+    await pumpFrames(tester, 10);
+    final reading = find.byWidgetPredicate((w) => w is NativePanelHost && w.model['text'] == 'Reading here');
+    final position = tester.widget<CustomScrollView>(find.byType(CustomScrollView)).controller!.position;
+    position.jumpTo(position.pixels + tester.getTopLeft(reading).dy - 20);
+    await pumpFrames(tester, 5);
+    void checkReading() => expect(tester.getTopLeft(reading).dy, closeTo(20, .5));
+    checkReading();
+    final retired = channels[_code]!.single;
+    pendingCode = null;
+    firstRender.complete();
+    await pumpFrames(tester, 3);
+    final retry = find.byKey(const ValueKey('message-code-retry'));
+    expect(retry, findsOneWidget);
+    checkReading();
+    await tester.tap(retry);
+    await pumpFrames(tester, 3);
+    expect(channels[_code], hasLength(2));
+    checkReading();
+    await bus.handlePlatformMessage(
+      retired.name,
+      retired.codec.encodeMethodCall(const MethodCall('height', 700)),
+      (_) {},
+    );
+    await tester.pump();
+    checkReading();
+
+    final image = channels[_image]!.single;
+    await emit(tester, 'error', {'revision': models[image]!['revision']}, channel: image);
+    checkReading();
+    await tester.tap(find.textContaining('重试').first);
+    await pumpFrames(tester, 3);
+    expect(channels[_image], hasLength(2));
+    checkReading();
+    final fresh = channels[_image]!.last;
+    await bus.handlePlatformMessage(fresh.name, fresh.codec.encodeMethodCall(const MethodCall('height', 80)), (_) {});
+    await tester.pump();
+    checkReading();
+  });
+
   for (final agent in [false, true]) {
+    for (final running in [false, true]) {
+      testWidgets('measurements inside one reply keep the reading block (agent=$agent, running=$running)', (
+        tester,
+      ) async {
+        usePhoneView(tester);
+        final content = [
+          for (var i = 1; i <= 24; i++) ...['## Section $i', 'Body $i with several words in this paragraph.'],
+        ].join('\n\n');
+        final items = <ChatItem>[AssistantChatItem(seq: 2, id: 'long', text: content, reasoning: '')];
+        final turns = [if (running) TurnTrace(turn: 1, startSeq: 1, start: DateTime(2026), spans: const [])];
+        final harness = ChatHarness(
+          session: 's1',
+          states: {'s1': ChatState(items: items, loading: false, turns: turns, running: running)},
+        );
+        await tester.pumpWidget(
+          testApp(
+            Scaffold(
+              body: agent
+                  ? AgentChatList(items: items, turns: turns, running: running, topPadding: 24)
+                  : const ChatList(sessionId: 's1', topInset: 24, bottomInset: 0),
+            ),
+            overrides: [...harness.overrides, android],
+          ),
+        );
+        await pumpFrames(tester, 20);
+        final position = tester.widget<CustomScrollView>(find.byType(CustomScrollView)).controller!.position;
+        Finder section(int i) => find.byWidgetPredicate((w) => w is NativePanelHost && w.model['text'] == 'Section $i');
+        final reading = section(12);
+        position.jumpTo(position.pixels + tester.getTopLeft(reading).dy - 18);
+        await pumpFrames(tester, 8);
+        expect(tester.getTopLeft(reading).dy, closeTo(18, .5));
+        expect(position.extentBefore, greaterThan(300));
+        expect(position.extentAfter, greaterThan(300));
+        Future<void> measure(int i, double height) async {
+          final channel = models.entries.singleWhere((e) => e.value['text'] == 'Section $i').key;
+          await bus.handlePlatformMessage(
+            channel.name,
+            channel.codec.encodeMethodCall(MethodCall('height', height)),
+            (_) {},
+          );
+        }
+
+        for (final (above, below, y) in [(123.0, 250.0, 18.0), (42.0, 50.0, 26.0)]) {
+          position.jumpTo(position.pixels + tester.getTopLeft(reading).dy - y);
+          await tester.pump();
+          await measure(5, above);
+          await measure(18, below);
+          await tester.pump();
+          expect(tester.getSize(section(5)).height, closeTo(above, .5));
+          expect(tester.getSize(section(18)).height, closeTo(below, .5));
+          expect(tester.getTopLeft(reading).dy, closeTo(y, .5), reason: 'First frame');
+          await pumpFrames(tester, 4);
+          expect(tester.getTopLeft(reading).dy, closeTo(y, .5));
+        }
+
+        if (!agent) {
+          // An older page can arrive between a native callback and layout.
+          await measure(5, 98);
+          await measure(18, 185);
+          harness.controllers['s1']!.emit(
+            ChatState(
+              items: [
+                UserChatItem(seq: 0, time: DateTime(2026), text: 'Earlier', images: const [], files: const []),
+                ...items,
+              ],
+              turns: turns,
+              running: running,
+              loading: false,
+            ),
+          );
+          await tester.pump();
+          expect(tester.getTopLeft(reading).dy, closeTo(26, .5), reason: 'Resize plus history prepend');
+        }
+      });
+    }
+
     for (final running in [false, true]) {
       testWidgets('late native heights keep visible text still (agent=$agent, running=$running)', (tester) async {
         usePhoneView(tester);
