@@ -5,6 +5,7 @@
 import 'dart:async';
 
 import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,14 +14,18 @@ import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/connection_state.dart';
+import '../../state/hosts_state.dart';
 import '../bots/bot_sheets.dart' show confirmDelete;
 import '../chat/agent/agent_mark.dart';
 import '../common/app_sheet.dart';
 import '../common/capsule_chip.dart';
 import '../common/list_page_row.dart';
 import '../common/sheet_title_bar.dart';
+import '../features/feature_format.dart';
 import '../features/feature_widgets.dart';
+import '../features/native_feature_page.dart';
 import '../providers/provider_widgets.dart' show FormFieldBlock, FormFieldLabel;
+import '../settings/native_offline_row.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -112,13 +117,27 @@ class _AgentCustomAgentsPageState extends ConsumerState<AgentCustomAgentsPage> {
   /// Rows being removed. A removed id stays: its row keeps the spinner until
   /// the list reloads without it.
   final _removing = <String>{};
+  HostRef? _trackedHost;
+  HostConnection? _trackedConnection;
 
   void _changed() {
     ref.invalidate(_customAgentsProvider);
     ref.read(agentBackendsRefreshProvider.notifier).refresh();
   }
 
+  bool _ownerCurrent(HostRef host, HostConnection connection) =>
+      ref.read(activeHostProvider) == host && identical(ref.read(activeConnectionProvider).value, connection);
+
+  bool _sameAgent(AgentCustomAgent a, AgentCustomAgent b) =>
+      a.id == b.id && a.label == b.label && a.command == b.command && listEquals(a.args, b.args);
+
+  AgentCustomAgent? _currentAgent(AgentCustomAgent agent) {
+    final agents = ref.read(_customAgentsProvider).value;
+    return agents?.where((candidate) => _sameAgent(candidate, agent)).firstOrNull;
+  }
+
   Future<void> _add() async {
+    final host = ref.read(activeHostProvider);
     final connection = ref.read(activeConnectionProvider).value;
     if (connection == null) return;
     final added = await showAppSheet<bool>(
@@ -127,7 +146,7 @@ class _AgentCustomAgentsPageState extends ConsumerState<AgentCustomAgentsPage> {
       isScrollControlled: true,
       builder: (_) => _AddAgentSheet(connection: connection),
     );
-    if (added == true && mounted) _changed();
+    if (added == true && mounted && _ownerCurrent(host, connection)) _changed();
   }
 
   void _copy(AgentCustomAgent agent) {
@@ -136,28 +155,78 @@ class _AgentCustomAgentsPageState extends ConsumerState<AgentCustomAgentsPage> {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(context.l10n.commonCopied)));
   }
 
-  Future<void> _remove(AgentCustomAgent agent) async {
+  Future<void> _openActions(HostRef host, HostConnection connection, AgentCustomAgent agent) async {
+    if (!mounted || !_ownerCurrent(host, connection) || _currentAgent(agent) == null) return;
+    final picked = await showAppSheet<String>(
+      context,
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(
+        top: false,
+        child: Consumer(
+          builder: (context, ref, _) {
+            final currentHost = ref.watch(activeHostProvider);
+            final currentConnection = ref.watch(activeConnectionProvider).value;
+            final agents = ref.watch(_customAgentsProvider).value;
+            final available =
+                currentHost == host &&
+                identical(currentConnection, connection) &&
+                agents?.any((candidate) => _sameAgent(candidate, agent)) == true;
+            final l10n = context.l10n;
+            void choose(String action) {
+              if (available) Navigator.of(sheet).pop(action);
+            }
+
+            return NativeActionPanel(
+              title: agent.label,
+              groups: [
+                PanelActionGroup([
+                  PanelAction(
+                    l10n.agentCustomCopyCommand,
+                    available ? () => choose('copy') : null,
+                    icon: AppIcons.copy,
+                  ),
+                  PanelAction(
+                    l10n.commonDelete,
+                    available ? () => choose('remove') : null,
+                    icon: AppIcons.delete,
+                    danger: true,
+                  ),
+                ]),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+    if (!mounted || picked == null || !_ownerCurrent(host, connection) || _currentAgent(agent) == null) return;
+    if (picked == 'copy') {
+      _copy(agent);
+    } else if (picked == 'remove') {
+      await _remove(host, connection, agent);
+    }
+  }
+
+  Future<void> _remove(HostRef host, HostConnection connection, AgentCustomAgent agent) async {
     final l10n = context.l10n;
-    final connection = ref.read(activeConnectionProvider).value;
-    if (connection == null) return;
+    if (!mounted || !_ownerCurrent(host, connection) || _currentAgent(agent) == null) return;
     final sure = await confirmDelete(
       context,
       title: l10n.agentCustomRemoveTitle(agent.label),
       body: l10n.agentCustomRemoveBody,
     );
-    if (!sure || !mounted) return;
+    if (!sure || !mounted || !_ownerCurrent(host, connection) || _currentAgent(agent) == null) return;
     setState(() => _removing.add(agent.id));
     try {
       await _withChannel(connection, (channel) => channel.removeCustomAgent(agent.id));
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || !_ownerCurrent(host, connection)) return;
       setState(() => _removing.remove(agent.id));
       ScaffoldMessenger.maybeOf(context)
           ?.showSnackBar(SnackBar(content: Text(l10n.agentCustomRemoveFailed(_reason(error)))));
       return;
     }
+    if (!mounted || !_ownerCurrent(host, connection)) return;
     Feel.thud();
-    if (!mounted) return;
     // The chat should not stay on an agent that is gone.
     if (ref.read(agentBackendChoiceProvider) == agent.id) {
       unawaited(ref.read(agentBackendChoiceProvider.notifier).select(null));
@@ -165,16 +234,80 @@ class _AgentCustomAgentsPageState extends ConsumerState<AgentCustomAgentsPage> {
     _changed();
   }
 
+  Widget _nativePage(
+    BuildContext context, {
+    required HostRef host,
+    required HostConnection? connection,
+    required AsyncValue<List<AgentCustomAgent>?> agents,
+  }) {
+    final l10n = context.l10n;
+    final data = NativeSettingsData(l10n);
+    final list = agents.value;
+    final rows = <NativeRow>[];
+    if (connection == null) {
+      rows.add(nativeOfflineRow(ref, data));
+    } else if (list == null && agents.hasError) {
+      rows.add(data.info('load-failed', l10n.agentCustomLoadFailed, ''));
+      rows.add(
+        data.link(
+          'retry',
+          l10n.commonRetry,
+          () => ref.invalidate(_customAgentsProvider),
+          detail: featureErrorText(l10n.agentCustomLoadFailed, agents.error!),
+        ),
+      );
+    } else if (list == null) {
+      rows.add(data.info('loading', l10n.stateLoading, ''));
+    } else {
+      for (var i = 0; i < list.length; i++) {
+        final agent = list[i];
+        final busy = _removing.contains(agent.id);
+        rows.add({
+          ...data.link(
+            'agent-$i',
+            agent.label,
+            busy ? null : () => unawaited(_openActions(host, connection, agent)),
+            detail: busy ? l10n.agentHostRemoving : null,
+          ),
+          'icon': AppIcons.bot.codePoint,
+        });
+      }
+      if (list.isEmpty) rows.add(data.info('empty', l10n.agentCustomEmpty, ''));
+      rows.add(data.entry('add', l10n.agentCustomAdd, AppIcons.add, () => unawaited(_add())));
+    }
+    return NativeSettingsPage(
+      title: l10n.agentCustomTitle,
+      subtitle: l10n.agentCustomIntro,
+      data: data,
+      scope: (host, connection?.client, list, agents.hasError),
+      groups: [data.group('agents', '', rows)],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
+    final host = ref.watch(activeHostProvider);
+    final connection = ref.watch(activeConnectionProvider).value;
+    final agents = ref.watch(_customAgentsProvider);
+    if (_trackedHost != host || !identical(_trackedConnection, connection)) {
+      _trackedHost = host;
+      _trackedConnection = connection;
+      _removing.clear();
+    }
+    if (agents.value case final list?) {
+      _removing.removeWhere((id) => !list.any((agent) => agent.id == id));
+    }
+    if (ref.watch(nativeActionsProvider)) {
+      return _nativePage(context, host: host, connection: connection, agents: agents);
+    }
     return AppPage.list(
       title: l10n.agentCustomTitle,
       subtitle: Text(l10n.agentCustomIntro),
       children: [
-        switch (ref.watch(_customAgentsProvider)) {
-          AsyncValue(value: final agents?) when agents.isEmpty => Padding(
+        switch (agents) {
+          AsyncValue(value: final list?) when list.isEmpty => Padding(
             padding: const EdgeInsets.fromLTRB(32, 40, 32, 24),
             child: Column(
               children: [
@@ -195,14 +328,15 @@ class _AgentCustomAgentsPageState extends ConsumerState<AgentCustomAgentsPage> {
               ],
             ),
           ),
-          AsyncValue(value: final agents?) => ListPageCard(
+          AsyncValue(value: final list?) => ListPageCard(
             children: [
-              for (final agent in agents)
+              for (final agent in list)
                 _AgentRow(
                   agent: agent,
                   busy: _removing.contains(agent.id),
                   onCopy: () => _copy(agent),
-                  onRemove: () => unawaited(_remove(agent)),
+                  onRemove: () =>
+                      unawaited(connection == null ? Future<void>.value() : _remove(host, connection, agent)),
                 ),
               ListPageRow(icon: AppIcons.add, title: l10n.agentCustomAdd, chevron: false, onTap: _add),
             ],
