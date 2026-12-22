@@ -79,6 +79,35 @@ class NativeMessageImageTest : InstrumentationTestCase() {
         }
     }
 
+    fun testMessageImageCancelAndRetiredPress() {
+        val calls = mutableListOf<Pair<String, Map<String, Any>>>()
+        lateinit var view: NativeMessageImage
+        runTestOnUiThread {
+            view = NativeMessageImage(
+                ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Light_NoTitleBar),
+                { method, args -> calls.add(method to args) }, {},
+            )
+        }
+        val bytes = png()
+        val first = view.prepare(payload(1, bytes))
+        val second = view.prepare(payload(2, bytes, source = 2))
+        runTestOnUiThread {
+            first()
+            view.layoutAt(140)
+            checkCancelledMessagePress(view, second) {
+                view.performLongClick()
+                view.performClick()
+                assertTrue(calls.isEmpty())
+            }
+            assertTrue(calls.isEmpty())
+            // Independent accessibility actions must work after the gesture ends.
+            view.performClick()
+            view.performLongClick()
+            assertEquals(listOf("open" to mapOf("revision" to 2), "actions" to mapOf("revision" to 2)), calls)
+            view.dispose()
+        }
+    }
+
     fun testMessageImageRejectsInvalidPayloadAndReportsDecodeFailure() {
         val calls = mutableListOf<Pair<String, Map<String, Any>>>()
         lateinit var view: NativeMessageImage

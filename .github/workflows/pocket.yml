@@ -246,13 +246,13 @@ jobs:
             testDisposeStopsAllCallbacksAndIgnoresSubsequentRenders testLongTextAndMessageRespect320x360BoundsAndRemainScrollable testInvalidPayloadThrowsWithoutEmittingReady \
             testThemeCardStyleFontAndSemanticColorsPreserved \
             testFactsCallsTextAnsiSpansCardStyleAndCallbacks testLiveTimerFactsUpdatePreservesSelectionScrollAndViewIdentity testMissingStaleRevisionDisposeAndInvalidModels testStepDetailPageRtlLargeFontNarrowScreenAndAccessibility \
-            testMessageImageAspectClippingActionsAndRevision testMessageImageRejectsInvalidPayloadAndReportsDecodeFailure \
+            testMessageImageAspectClippingActionsAndRevision testMessageImageCancelAndRetiredPress testMessageImageRejectsInvalidPayloadAndReportsDecodeFailure \
             testPathTextFontCenterScrollAndTap testWideFormulaScrollDoesNotTurnDragIntoTap testMathStaleRevisionAndDispose testMathInvalidModelsAreRejected \
             testHeaderBodyEventsHeightThemeAndDispose testRtlAndInvalidModels \
             testRenderGridHeaderAlignmentsScrollAndForwardedCallbacks testCellReusePreservesSelectionWhenAppendingRows \
             testTableTransparentCellsAndSynchronizedBands testStaleRevisionDisposeRtlLargeFontAndInvalidModels \
             testHeadingWeightDecorationSwitchRtlAndInvalidModels testHeaderThemeCallbacksMermaidAndCopyWrapStates testHorizontalScrollWrapTogglePreservesSelectionAndHeaderFalse \
-            testCodeStaleRevisionDisposedAndInvalidModels testRtlNarrowScreenLargeFontAndAccessibility \
+            testCodeStaleRevisionDisposedAndInvalidModels testCodeCancelAndRetiredPress testRtlNarrowScreenLargeFontAndAccessibility \
             testLinksTapAccessibilityWhitespaceAndStaleInvalidation testInvalidLinksRejected \
             testRenderMetricsSelectionActionsAndSurrogateGuard testLiveAppendPreservesSelectionAndUpdatesHeight testWidthChangeTapGuardStaleRevisionDisposeAndInvalidModels \
             testOverlappingSpansCopyAllCloseAndSelectionPreserved testQuoteMenuVisibilityNormalizationAndWithoutQuoteLabel testStaleRevisionDisposeAndInvalidModels testMessageSelectionRtlLargeFontNarrowScreenAndAccessibility \

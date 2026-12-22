@@ -188,6 +188,29 @@ class NativeMessageCodeTest : InstrumentationTestCase() {
         view.dispose()
     }
 
+    fun testCodeCancelAndRetiredPress() = runTestOnUiThread {
+        val calls = mutableListOf<Pair<String, Map<String, Any>>>()
+        val view = NativeMessageCode(lightContext(), { method, args -> calls.add(method to args) }, {})
+        var revision = 1
+        view.render(payload(revision = revision, previewLabel = "预览"))
+        view.layoutAt()
+        for (method in listOf("copy", "wrap", "preview")) {
+            val button = view.findViewWithTag<View>("code-$method")
+            checkCancelledMessagePress(button, {
+                revision++
+                view.render(payload(revision = revision, text = "revision $revision", previewLabel = "预览"))
+            }) {
+                button.performClick()
+                assertTrue(calls.isEmpty())
+            }
+            assertTrue(calls.isEmpty())
+            button.performClick()
+            assertEquals(listOf(method to mapOf("revision" to revision)), calls)
+            calls.clear()
+        }
+        view.dispose()
+    }
+
     fun testCodeStaleRevisionDisposedAndInvalidModels() = runTestOnUiThread {
         val calls = mutableListOf<Pair<String, Map<String, Any>>>()
         val view = NativeMessageCode(
