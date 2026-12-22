@@ -73,6 +73,9 @@ Widget assistantMessageSurface(BuildContext context, Widget child, {bool showRol
     ),
     ThemeAssistantStyle.leftRule => DecoratedBox(
       decoration: BoxDecoration(
+        color: DshSurfaces.of(context).hasWallpaper
+            ? themeStyle.assistantBubble ?? scheme.surface.withValues(alpha: 0.36)
+            : null,
         border: Border(left: BorderSide(color: rule, width: 2.5)),
       ),
       child: Padding(padding: const EdgeInsets.only(left: 12), child: child),

@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
 import android.text.TextUtils
 import android.util.TypedValue
@@ -304,6 +305,9 @@ class NativeModelPicker(
     private var face = Typeface.DEFAULT
     private var duplicatedLabels: Set<String> = emptySet()
     private var compactRows = false
+    // Immediately fence clicks, but don't flash the entire grid at half
+    // opacity during a short catalog revalidation.
+    private val dimGrid = Runnable { if (!disposed && !state.enabled) listView.alpha = 0.48f }
     private var hasRendered = false
     private var disposed = false
 
@@ -330,7 +334,25 @@ class NativeModelPicker(
     fun render(args: Map<*, *>, typeface: Typeface = Typeface.DEFAULT) {
         if (disposed) return
         val next = ModelPickerLogic.parse(args, if (hasRendered) state else null)
-        if (!ModelPickerLogic.shouldApply(hasRendered, state, next)) return
+        if (hasRendered && next.revision < state.revision) return
+        if (face == typeface && !ModelPickerLogic.shouldApply(hasRendered, state, next)) return
+        if (!hasRendered || state.enabled != next.enabled) {
+            listView.isEnabled = next.enabled
+            listView.removeCallbacks(dimGrid)
+            when {
+                next.enabled -> listView.alpha = 1f
+                !hasRendered -> listView.alpha = 0.48f
+                else -> listView.postDelayed(dimGrid, 180L)
+            }
+        }
+        // Keep the native ListView and unmodified cards painted during a pick.
+        if (hasRendered && face == typeface &&
+            next == state.copy(revision = next.revision, current = next.current, enabled = next.enabled)) {
+            val previous = state.revision
+            state = next
+            adapter.refreshSelection(previous)
+            return
+        }
         // Filtering keeps the acknowledged catalog, including its duplicate labels.
         if (state.catalog !== next.catalog) duplicatedLabels = ModelPickerLogic.duplicateLabels(next.catalog)
         compactRows = ModelPickerLogic.isCompactLayout(next.compact, next.textScale, next.models, duplicatedLabels)
@@ -339,7 +361,6 @@ class NativeModelPicker(
         face = typeface
         state = next
         hasRendered = true
-        listView.isEnabled = next.enabled
         adapter.notifyDataSetChanged()
         if (resetScroll) {
             val index = if (next.agentCards) next.models.indexOfFirst { it.id == next.current } else 0
@@ -350,6 +371,7 @@ class NativeModelPicker(
     fun dispose() {
         if (disposed) return
         disposed = true
+        listView.removeCallbacks(dimGrid)
         state = ModelPickerState(enabled = false)
         duplicatedLabels = emptySet()
         adapter.notifyDataSetChanged()
@@ -406,6 +428,38 @@ class NativeModelPicker(
                 holder.second.root.visibility = View.GONE
             }
             return row
+        }
+
+        fun refreshSelection(previous: Int) {
+            for (i in 0 until listView.childCount) {
+                val row = listView.getChildAt(i).tag as? RowHolder ?: continue
+                for (pill in listOf(row.first, row.second)) {
+                    val item = state.models.getOrNull(pill.position) ?: continue
+                    if (pill.revision != previous || pill.id != item.id) continue
+                    pill.revision = state.revision
+                    val selected = ModelPickerLogic.isSelected(state, item)
+                    val availabilityChanged = pill.pillEnabled != state.enabled
+                    if (availabilityChanged) {
+                        pill.pillEnabled = state.enabled
+                        pill.root.isEnabled = state.enabled
+                        pill.root.isClickable = state.enabled
+                    }
+                    if (pill.selected == selected) continue
+                    val height = row.root.layoutParams.height
+                    if (state.dshRowHeights != null) {
+                        // DSH reserves both text lines in advance. Do not call
+                        // setText or change layout params for a selection.
+                        pill.selected = selected
+                        pill.title.paint.isFakeBoldText = selected
+                        pill.title.invalidate()
+                        pill.root.background = buildPillBackground(
+                            pill.root, state.colors, selected, height / 2f,
+                        )
+                    } else {
+                        bindPill(pill, pill.position, item, compactRows, height)
+                    }
+                }
+            }
         }
 
         private fun createRowHolder(): RowHolder {
@@ -559,8 +613,7 @@ class NativeModelPicker(
 
             holder.root.isEnabled = enabled
             holder.root.isClickable = enabled
-            holder.root.alpha = if (enabled) 1f else 0.48f
-            holder.root.background = buildPillBackground(holder.root, colors, selected, enabled, rowHeightPx / 2f)
+            holder.root.background = buildPillBackground(holder.root, colors, selected, rowHeightPx / 2f)
             holder.root.contentDescription = ModelPickerLogic.rowContentDescription(item)
         }
 
@@ -579,7 +632,6 @@ class NativeModelPicker(
             view: View,
             colors: ModelPickerColors,
             selected: Boolean,
-            enabled: Boolean,
             radiusPx: Float,
         ): StateListDrawable {
             val density = resources.displayMetrics.density
@@ -605,7 +657,9 @@ class NativeModelPicker(
                 }
             }
             return StateListDrawable().apply {
-                if (enabled) addState(intArrayOf(android.R.attr.state_pressed), layer(true))
+                // Keep the card's original opacity while a finger is down.
+                addState(intArrayOf(android.R.attr.state_enabled, android.R.attr.state_pressed),
+                    LayerDrawable(arrayOf(layer(false), layer(true))))
                 addState(intArrayOf(), layer(false))
             }
         }

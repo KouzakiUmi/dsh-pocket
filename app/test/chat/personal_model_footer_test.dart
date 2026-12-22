@@ -296,10 +296,13 @@ void main() {
     a.holdWrite = Completer<void>();
     await t.tap(find.text('500K'));
     await t.pump();
+    final height = t.getSize(find.byType(PersonalModelFooter)).height;
+    expect(height, greaterThan(0));
     a.holdRead = Completer<void>();
     route.value = const ModelInfo(provider: 'p', id: 'm2', name: 'M2');
     await pumpFrames(t, 2);
     expect(find.byType(ChoiceChip), findsNothing);
+    expect(t.getSize(find.byType(PersonalModelFooter)).height, height);
     a.holdWrite!.complete();
     await pumpFrames(t, 2);
     expect(find.byType(ChoiceChip), findsNothing);

@@ -186,6 +186,7 @@ class _HivePanelState extends ConsumerState<HivePanel> {
     Widget? action,
   }) {
     final theme = Theme.of(context);
+    final style = DshThemeStyle.of(context);
     Widget header({Widget? trailing}) => Row(
       spacing: 12,
       children: [
@@ -223,7 +224,12 @@ class _HivePanelState extends ConsumerState<HivePanel> {
         IconButton(
           tooltip: context.l10n.hiveClose,
           visualDensity: VisualDensity.compact,
-          style: IconButton.styleFrom(backgroundColor: theme.colorScheme.onSurface.withValues(alpha: 0.06)),
+          style: IconButton.styleFrom(
+            backgroundColor: style.pack == null
+                ? theme.colorScheme.onSurface.withValues(alpha: 0.06)
+                : DshSurfaces.of(context).pill.fill,
+            shape: style.pack == null ? null : style.pillShape(32),
+          ),
           iconSize: 16,
           onPressed: widget.onClose,
           icon: const Icon(AppIcons.close),
@@ -300,6 +306,7 @@ class _HivePanelState extends ConsumerState<HivePanel> {
         if (event.kind == HiveEventKind.say && (event.from == cell.id || event.to.contains(cell.id))) event,
     ];
     final own = talk.where((event) => event.from == cell.id || !event.all).take(3);
+    final style = DshThemeStyle.of(context);
     final faint = theme.textTheme.labelSmall?.copyWith(color: DshColors.of(context).textTertiary);
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -335,6 +342,9 @@ class _HivePanelState extends ConsumerState<HivePanel> {
               : FilledButton.tonalIcon(
                   style: FilledButton.styleFrom(
                     minimumSize: const Size(0, 36),
+                    backgroundColor: style.pack == null ? null : scheme.primary.withValues(alpha: 0.14),
+                    foregroundColor: style.pack == null ? null : scheme.primary,
+                    shape: style.pack == null ? null : style.shapeFor(style.groupRadius),
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
                     textStyle: theme.textTheme.labelLarge,
@@ -358,7 +368,7 @@ class _HivePanelState extends ConsumerState<HivePanel> {
           const SizedBox(height: 12),
           Material(
             color: scheme.primary.withValues(alpha: 0.08),
-            shape: AppShape.card,
+            shape: style.pack == null ? AppShape.card : style.cardShape(),
             clipBehavior: Clip.antiAlias,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 11),
@@ -527,7 +537,7 @@ class _Across extends ConsumerWidget {
     return MergeSemantics(
       child: Material(
         color: theme.colorScheme.onSurface.withValues(alpha: 0.04),
-        shape: AppShape.card,
+        shape: DshThemeStyle.of(context).pack == null ? AppShape.card : DshThemeStyle.of(context).cardShape(),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: () => change(!on),

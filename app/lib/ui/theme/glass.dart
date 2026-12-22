@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../desktop/platform.dart';
 import '../../feel/feel.dart';
+import '../../themes/theme_pack.dart';
 import '../common/pressable.dart';
 import '../common/ui_trace.dart';
 
@@ -19,15 +20,32 @@ typedef GlassFinish = ({
   GlassStyle style,
   TextDirection? direction,
   Color fill,
+  bool liquid,
   ImageFilterConfig? filter,
 });
 
 extension GlassFinishPainters on GlassFinish {
+  // A cool transmitted tint with a narrow wash along the lit edge. The
+  // cropped dock and the complete surface share the same gradient bounds.
+  LinearGradient? get wash => liquid
+      ? LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color.alphaBlend(const Color(0x21FFFFFF), fill),
+            fill,
+            Color.alphaBlend(const Color(0x0DADDCFF), fill),
+          ],
+          stops: const [0, 0.42, 1],
+        )
+      : null;
+
   CustomPainter get edge => _GlassEdgePainter(
     shape: shape,
     hairline: style.hairline,
     hairlineWidth: style.hairlineWidth,
     rim: style.rim,
+    liquid: liquid,
     textDirection: direction,
   );
 
@@ -127,7 +145,12 @@ class GlassSurface extends StatelessWidget {
 
   ShapeBorder _shapeFor(DshThemeStyle themeStyle, TextDirection? textDirection) {
     if (circle) return const CircleBorder();
-    if (_isStadium) return const StadiumBorder();
+    if (_isStadium) {
+      if (tier == GlassTier.chrome && themeStyle.shapes.cornerStyle == ThemeCornerStyle.bevel) {
+        return themeStyle.shapeFor(BorderRadius.circular(themeStyle.composerRadius));
+      }
+      return const StadiumBorder();
+    }
     if (themeStyle.pack == null) return RoundedSuperellipseBorder(borderRadius: _radius);
     final resolved = _radius.resolve(textDirection);
     final scaled = borderRadius == null && tier == GlassTier.card
@@ -139,10 +162,38 @@ class GlassSurface extends StatelessWidget {
   GlassFinish resolveFinish(BuildContext context) {
     final surfaces = DshSurfaces.of(context);
     final themeStyle = DshThemeStyle.of(context);
-    final s = style ?? surfaces.glass(tier);
+    var s = style ?? surfaces.glass(tier);
+    // An outlined header can be clear over a plain page, but over a
+    // wallpaper the header, dock and input need the same visual backing.
+    if (tier == GlassTier.chrome &&
+        surfaces.hasWallpaper &&
+        themeStyle.components.headerStyle == ThemeHeaderStyle.outlined) {
+      final base = s.fill.a == 0 ? surfaces.chrome.fill : s.fill;
+      final tint = base.withValues(alpha: 0.80);
+      s = s.copyWith(
+        fill: tint,
+        fallbackFill: Color.alphaBlend(tint, surfaces.backdropTop.withValues(alpha: 1)),
+        hairline: Color.alphaBlend(Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.12), s.hairline),
+      );
+    }
     final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
     final reduce = !surfaces.blurEnabled || highContrast || uiTraceNoBlur;
     final useBlur = !reduce && (blur ?? s.blurs);
+    final liquid =
+        useBlur && themeStyle.pack == null && style == null && (tier == GlassTier.chrome || tier == GlassTier.sheet);
+    if (liquid) {
+      final dark = Theme.of(context).brightness == Brightness.dark;
+      final sheet = tier == GlassTier.sheet;
+      s = s.copyWith(
+        fill: dark
+            ? const Color(0xFF101B2B).withValues(alpha: sheet ? 0.71 : 0.52)
+            : Colors.white.withValues(alpha: sheet ? 0.68 : 0.46),
+        saturation: 1.55,
+        hairline: Colors.white.withValues(alpha: dark ? 0.17 : 0.38),
+        rim: Colors.white.withValues(alpha: dark ? 0.48 : 0.83),
+        hairlineWidth: 0.85,
+      );
+    }
     if (uiTraceEnabled) {
       uiTrace('glass', 'build', {'tier': tier.name, 'blur': useBlur, 'grouped': grouped});
     }
@@ -155,6 +206,7 @@ class GlassSurface extends StatelessWidget {
       style: s,
       direction: textDirection,
       fill: fill,
+      liquid: liquid,
       filter: useBlur ? _filterFor(s.blurs ? s.blurSigma : 14, s.saturation) : null,
     );
   }
@@ -190,7 +242,7 @@ class GlassSurface extends StatelessWidget {
     content = CustomPaint(
       foregroundPainter: finish.edge,
       child: DecoratedBox(
-        decoration: ShapeDecoration(shape: shape, color: finish.fill),
+        decoration: ShapeDecoration(shape: shape, color: finish.liquid ? null : finish.fill, gradient: finish.wash),
         child: content,
       ),
     );
@@ -214,13 +266,16 @@ class GlassSurface extends StatelessWidget {
 
   Widget _clip(Widget child, ShapeBorder shape) {
     if (circle) return ClipOval(child: child);
-    if (_isStadium) {
+    if (shape is StadiumBorder) {
       return ClipRRect(borderRadius: const BorderRadius.all(Radius.circular(999)), child: child);
     }
     if (shape is RoundedSuperellipseBorder) {
       return ClipRSuperellipse(borderRadius: shape.borderRadius, child: child);
     }
-    return ClipPath(clipper: ShapeBorderClipper(shape: shape), child: child);
+    return ClipPath(
+      clipper: ShapeBorderClipper(shape: shape),
+      child: child,
+    );
   }
 
   /// Maximum Gaussian blur sigma used on desktop Skia (20px physical radius at 2x DPR),
@@ -345,6 +400,7 @@ class _GlassEdgePainter extends CustomPainter {
     required this.hairline,
     required this.hairlineWidth,
     required this.rim,
+    required this.liquid,
     required this.textDirection,
   });
 
@@ -352,6 +408,7 @@ class _GlassEdgePainter extends CustomPainter {
   final Color hairline;
   final double hairlineWidth;
   final Color rim;
+  final bool liquid;
   final TextDirection? textDirection;
 
   @override
@@ -378,12 +435,18 @@ class _GlassEdgePainter extends CustomPainter {
       final highlight = Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = math.max(width, 0.8)
-        ..shader = desktopSkia
+        ..shader = liquid
             ? ui.Gradient.linear(
-                Offset(0, rect.top),
-                Offset(0, rect.top + rect.height * 0.45),
-                [rim, rim.withValues(alpha: 0)],
+                rect.topLeft,
+                rect.bottomRight,
+                [rim, rim.withValues(alpha: 0), rim.withValues(alpha: 0), rim.withValues(alpha: rim.a * 0.55)],
+                const [0, 0.36, 0.69, 1],
               )
+            : desktopSkia
+            ? ui.Gradient.linear(Offset(0, rect.top), Offset(0, rect.top + rect.height * 0.45), [
+                rim,
+                rim.withValues(alpha: 0),
+              ])
             : LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
@@ -404,6 +467,7 @@ class _GlassEdgePainter extends CustomPainter {
       old.hairline != hairline ||
       old.hairlineWidth != hairlineWidth ||
       old.rim != rim ||
+      old.liquid != liquid ||
       old.textDirection != textDirection;
 }
 
@@ -495,9 +559,7 @@ class _SlidingGlassState extends State<SlidingGlass> with SingleTickerProviderSt
   );
 
   bool get _atRest =>
-      widget.motion.value == 1 &&
-      widget.motion.status != AnimationStatus.reverse &&
-      (widget.held?.value ?? 0) == 0;
+      widget.motion.value == 1 && widget.motion.status != AnimationStatus.reverse && (widget.held?.value ?? 0) == 0;
 
   bool _instant(BuildContext context) =>
       AppMotion.reduced(context) ||

@@ -21,6 +21,7 @@ import 'package:dsh_app/ui/chat/widgets/whale_tail.dart';
 import 'package:dsh_app/ui/common/status_dot.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
+import 'package:dsh_app/ui/wallpaper/wallpaper_backdrop.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -139,6 +140,73 @@ void main() {
     await loadTestFonts();
     await WhaleSprites.load();
     chatClock = () => DateTime(2026, 10, 23, 15, 20);
+  });
+
+  test('dark celadon and sakura cards keep their labels readable', () {
+    for (final pack in [ThemePack.bambooCeladon, ThemePack.sakuraCard]) {
+      final theme = _theme(pack, Brightness.dark);
+      final surfaces = theme.extension<DshSurfaces>()!;
+      for (final ink in [theme.colorScheme.onSurface, theme.colorScheme.onSurfaceVariant]) {
+        for (final fill in [surfaces.card.fill, surfaces.card.fallbackFill]) {
+          final surface = Color.alphaBlend(fill, surfaces.backdropTop.withValues(alpha: 1));
+          final contrast = (ink.computeLuminance() + 0.05) / (surface.computeLuminance() + 0.05);
+          expect(contrast, greaterThanOrEqualTo(4.5), reason: pack.id);
+        }
+      }
+    }
+  });
+
+  testWidgets('liquid finish respects contrast, blur preference and outlined wallpaper chrome', (tester) async {
+    Future<GlassFinish> finish(ThemeData theme, {bool contrast = false, GlassStyle? style}) async {
+      late GlassFinish result;
+      await tester.pumpWidget(
+        MediaQuery(
+          data: MediaQueryData(highContrast: contrast),
+          child: Theme(
+            data: theme,
+            child: Directionality(
+              textDirection: TextDirection.ltr,
+              child: Builder(
+                builder: (context) {
+                  final glass = GlassSurface(
+                    tier: GlassTier.chrome,
+                    stadium: true,
+                    style: style,
+                    child: const SizedBox(width: 120, height: 44),
+                  );
+                  result = glass.resolveFinish(context);
+                  return Center(child: glass);
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      return result;
+    }
+
+    for (final mode in Brightness.values) {
+      final theme = _theme(null, mode);
+      final clear = await finish(theme);
+      expect(clear.wash, isNotNull);
+      expect(clear.style.saturation, greaterThan(1.2));
+      expect(clear.fill.a, lessThan(0.6));
+      final solid = await finish(theme, contrast: true);
+      expect(solid.wash, isNull);
+      expect(solid.filter, isNull);
+      expect(solid.fill.a, greaterThan(0.9));
+    }
+    final reduced = await finish(buildDarkTheme(glassBlur: false));
+    expect(reduced.filter, isNull);
+    expect(reduced.wash, isNull);
+    final terminal = wallpaperThemeFor(_theme(ThemePack.terminalNoir, Brightness.dark));
+    final outlined = await finish(
+      terminal,
+      style: terminal.extension<DshThemeStyle>()!.headerGlass(terminal.colorScheme),
+    );
+    expect(outlined.wash, isNull);
+    expect(outlined.fill.a, greaterThan(0.65));
+    expect(outlined.shape, isNot(isA<StadiumBorder>()));
   });
 
   test('tokens land on the surfaces, the semantic colours and the style', () {

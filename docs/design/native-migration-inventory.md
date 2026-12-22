@@ -74,6 +74,8 @@
 
 ### 原生页面入口
 
+- 开发版新增 [Android 聊天过程行](../../app/lib/ui/chat/widgets/native_process_row.dart)。工具调用、工具组、回合折叠摘要、通知和指令结果共用 [NativeProcessRow](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeProcessRow.kt)。原生端只展示摘要与状态、处理选字和回报操作，展开后的工具详情、滚动补偿和审批仍由原有聊天列表管理。
+
 - 主聊天和 Agent 通过 [ReplyActionRow](../../app/lib/ui/chat/widgets/message_actions.dart) 与 [ChangeCard](../../app/lib/ui/chat/widgets/change_card.dart) 使用 Android 原生操作栏和文件改动卡。回放共用文件改动卡。操作栏仅接收可见按钮和状态，改动卡只接收前三个文件的显示信息与汇总。回调按版本和下标校验，复制、分享、分叉和打开详情仍使用原业务入口。主列表滚动容器仍由 Flutter 绘制。
 - [回合脚注](../../app/lib/ui/chat/widgets/turn_footnote.dart) 在宽度足够时与回复操作栏共用一个原生视图，窄屏和独立脚注另起一行。DSH 进入[本轮轨迹](../../app/lib/ui/chat/trajectory_sheet.dart)，Agent 沿用进度入口，回放脚注只读。弹层和会话详情中的步骤列表共用 [NativeTrajectoryPanel](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeTrajectoryPanel.kt)，嵌入列表由外层页面滚动。
 - [单步详情](../../app/lib/ui/chat/step_detail_page.dart) 在 Android 上由 [NativeStepDetailPage](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeStepDetailPage.kt) 显示。模型请求、工具调用和审批记录共用详情数据。复制、打开全文、查看改动和进入工具步骤按版本与下标校验，完整文本和导航目标由页面持有。

@@ -704,7 +704,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
               // Keep the same live footer mounted, but do not start actions from a stale list.
               if (picking && active && (!view.readOnly || view.authoritative && catalogAsync.isLoading))
                 PersonalModelFooter(
-                  key: ValueKey((_scope, widget.sessionId, _selection?.provider, _selection?.model)),
+                  key: ValueKey((_scope, widget.sessionId)),
                   sessionId: widget.sessionId,
                   model: findModel(catalog, _selection),
                   scope: _scope,
@@ -821,8 +821,8 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
 
   Widget _modelList(ProviderGroup group, ModelInfo? selected, bool readOnly, String query) {
     final useNative = usesAndroidModelPicker(ref);
-    // A new catalog owns a new platform view, even when providers use
-    // identical model IDs. Only filter the prepared labels while typing.
+    // Keep the platform view within one host and channel. A refreshed
+    // catalog updates the revision without tearing down the Android surface.
     if (!identical(_nativeGroup, group) || _searchNative != useNative) {
       _nativeGroup = group;
       _searchNative = useNative;
@@ -852,7 +852,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
       final visible = _search.visible(query);
       if (visible.isEmpty) return const _EmptySearch();
       return NativeModelList(
-        key: ObjectKey(group),
+        key: ValueKey((_scope, group.id)),
         models: options,
         visible: visible,
         current: selected?.provider == group.id ? selected?.id : null,

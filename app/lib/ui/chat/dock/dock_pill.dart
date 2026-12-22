@@ -329,7 +329,13 @@ class _RenderPeekPaint extends RenderProxyBox {
       );
     }
     finish.shadow?.paint(canvas, _shellSize);
-    canvas.drawPath(outline(height), Paint()..color = finish.fill);
+    final paint = Paint();
+    if (finish.wash case final wash?) {
+      paint.shader = wash.createShader(Offset.zero & _shellSize);
+    } else {
+      paint.color = finish.fill;
+    }
+    canvas.drawPath(outline(height), paint);
     finish.edge.paint(canvas, _shellSize);
     canvas.restore();
   }

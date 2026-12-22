@@ -14,6 +14,7 @@ android {
         minSdk = 26
         testInstrumentationRunner = "android.test.InstrumentationTestRunner"
     }
+    sourceSets.getByName("androidTest").assets.srcDir("../app/assets/fonts")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

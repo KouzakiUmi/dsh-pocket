@@ -1,5 +1,6 @@
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
@@ -229,96 +230,137 @@ class _PersonalModelFooterState extends ConsumerState<PersonalModelFooter> {
     final image = window?.image;
     final choices = window?.capacities ?? const <WindowChoice>[];
     final writable = window != null && s != null && live.isLocal && choices.length > 1 && window.revision != null;
-    if (capacity == null && image == null && team == null && !problem && !_unconfirmed) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 12, SheetTitleBar.inset, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (capacity != null || image != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
-              child: Row(
+    final empty = capacity == null && image == null && team == null && !problem && !_unconfirmed;
+    return _FooterSpace(
+      loading: _pending && window == null,
+      child: empty
+          ? const SizedBox.shrink()
+          : Padding(
+              padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 12, SheetTitleBar.inset, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(
-                    child: Text(
-                      [
-                        if (capacity != null)
-                          writable && choices.any((c) => c.tokens == capacity)
-                              ? l.engineModelContextLength
-                              : l.pickerContextWindow(_windowNumber(capacity)),
-                        if (image != null) image ? l.pickerSupportsImage : l.pickerTextInput,
-                      ].join(' · '),
-                      style: groupTitleStyle(context),
+                  if (capacity != null || image != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              [
+                                if (capacity != null)
+                                  writable && choices.any((c) => c.tokens == capacity)
+                                      ? l.engineModelContextLength
+                                      : l.pickerContextWindow(_windowNumber(capacity)),
+                                if (image != null) image ? l.pickerSupportsImage : l.pickerTextInput,
+                              ].join(' · '),
+                              style: groupTitleStyle(context),
+                            ),
+                          ),
+                          if (writable)
+                            SizedBox.square(
+                              dimension: 14,
+                              child: _pending ? const CircularProgressIndicator(strokeWidth: 2) : null,
+                            ),
+                        ],
+                      ),
                     ),
-                  ),
-                  if (writable)
-                    SizedBox.square(
-                      dimension: 14,
-                      child: _pending ? const CircularProgressIndicator(strokeWidth: 2) : null,
+                  if (writable) ...[
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        for (final c in choices)
+                          ChoiceChip(
+                            label: Text(_windowNumber(c.tokens)),
+                            shape: const StadiumBorder(),
+                            side: BorderSide.none,
+                            backgroundColor: colors.onSurface.withValues(alpha: 0.07),
+                            selectedColor: colors.primary.withValues(alpha: 0.16),
+                            checkmarkColor: colors.primary,
+                            selected: window.selected(c),
+                            onSelected: _pending || _unconfirmed || widget.readOnly
+                                ? null
+                                : (_) => _choose(s, window, c.id),
+                          ),
+                      ],
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+                      child: Text(switch (window.scope) {
+                        'max-mode' => l.pickerMaxModeScope,
+                        'paired-routes' => l.pickerPairedRoutes,
+                        'account-model' => l.pickerAccountScope,
+                        _ => l.pickerModelScope,
+                      }, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
+                    ),
+                  ],
+                  if (t != null && team != null)
+                    SwitchListTile.adaptive(
+                      contentPadding: const EdgeInsetsDirectional.only(start: 8),
+                      dense: true,
+                      title: Text(l.pickerTeamTitle),
+                      subtitle: Text(l.pickerTeamScope),
+                      value: team.enabled,
+                      onChanged: busy || widget.readOnly || team.hasRequests == null
+                          ? null
+                          : (value) => _changeTeam(t, team, value),
+                    ),
+                  if (problem || _unconfirmed)
+                    TextButton(
+                      onPressed: busy || _pending || widget.readOnly
+                          ? null
+                          : () {
+                              if (_unconfirmed && s != null && _current(s, _request)) {
+                                final ticket = ++_request;
+                                setState(() => _pending = true);
+                                _load(s, ticket);
+                              }
+                              if (problem) {
+                                if (t != null) ref.invalidate(_mode(t));
+                                setState(() => problem = false);
+                              }
+                            },
+                      child: Text(l.pickerVerifyAgain),
                     ),
                 ],
               ),
             ),
-          if (writable) ...[
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                for (final c in choices)
-                  ChoiceChip(
-                    label: Text(_windowNumber(c.tokens)),
-                    shape: const StadiumBorder(),
-                    side: BorderSide.none,
-                    backgroundColor: colors.onSurface.withValues(alpha: 0.07),
-                    selectedColor: colors.primary.withValues(alpha: 0.16),
-                    checkmarkColor: colors.primary,
-                    selected: window.selected(c),
-                    onSelected: _pending || _unconfirmed || widget.readOnly ? null : (_) => _choose(s, window, c.id),
-                  ),
-              ],
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
-              child: Text(switch (window.scope) {
-                'max-mode' => l.pickerMaxModeScope,
-                'paired-routes' => l.pickerPairedRoutes,
-                'account-model' => l.pickerAccountScope,
-                _ => l.pickerModelScope,
-              }, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
-            ),
-          ],
-          if (t != null && team != null)
-            SwitchListTile.adaptive(
-              contentPadding: const EdgeInsetsDirectional.only(start: 8),
-              dense: true,
-              title: Text(l.pickerTeamTitle),
-              subtitle: Text(l.pickerTeamScope),
-              value: team.enabled,
-              onChanged: busy || widget.readOnly || team.hasRequests == null
-                  ? null
-                  : (value) => _changeTeam(t, team, value),
-            ),
-          if (problem || _unconfirmed)
-            TextButton(
-              onPressed: busy || _pending || widget.readOnly
-                  ? null
-                  : () {
-                      if (_unconfirmed && s != null && _current(s, _request)) {
-                        final ticket = ++_request;
-                        setState(() => _pending = true);
-                        _load(s, ticket);
-                      }
-                      if (problem) {
-                        if (t != null) ref.invalidate(_mode(t));
-                        setState(() => problem = false);
-                      }
-                    },
-              child: Text(l.pickerVerifyAgain),
-            ),
-        ],
-      ),
     );
+  }
+}
+
+// Keep the sheet anchored while the new model's capabilities load. Old
+// controls are disposed immediately and cannot receive any more gestures.
+class _FooterSpace extends SingleChildRenderObjectWidget {
+  const _FooterSpace({required this.loading, required super.child});
+  final bool loading;
+
+  @override
+  _FooterRender createRenderObject(BuildContext context) => _FooterRender(loading);
+
+  @override
+  void updateRenderObject(BuildContext context, _FooterRender renderObject) {
+    if (renderObject.loading != loading) {
+      renderObject.loading = loading;
+      renderObject.markNeedsLayout();
+    }
+  }
+}
+
+class _FooterRender extends RenderProxyBox {
+  _FooterRender(this.loading);
+  bool loading;
+  double _lastHeight = 0;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    if (!loading) {
+      _lastHeight = size.height;
+    } else if (size.height < _lastHeight) {
+      size = constraints.constrain(Size(size.width, _lastHeight));
+    }
   }
 }
 

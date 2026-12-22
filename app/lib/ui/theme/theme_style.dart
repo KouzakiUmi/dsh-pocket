@@ -616,7 +616,13 @@ DshSurfaces applyThemePackSurfaces(
     var next = style;
     if (blur != null) next = next.copyWith(blurSigma: blur);
     if (fillOpacity != null) {
-      next = next.copyWith(fill: next.fill.withValues(alpha: fillOpacity.clamp(0.0, 1.0)));
+      // Dark glass starts as a faint white highlight. Applying a pack's
+      // opacity directly to white turns a dark card almost white. Resolve
+      // the actual tinted surface first, then apply the requested opacity.
+      final page = top.withValues(alpha: 1);
+      final tint = isDark && s.preset == ThemeSurfacePreset.glass ? Color.alphaBlend(style.fill, page) : style.fill;
+      final fill = tint.withValues(alpha: fillOpacity.clamp(0.0, 1.0));
+      next = next.copyWith(fill: fill, fallbackFill: Color.alphaBlend(fill, page));
     }
     if (s.hairlineWidth != null) {
       next = next.copyWith(hairlineWidth: s.hairlineWidth);
