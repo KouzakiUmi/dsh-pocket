@@ -15,6 +15,34 @@ void main() {
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test('retired Gemini CLI cannot reappear from selected, known or legacy host entries', () async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    await container.read(activeHostProvider.notifier).ready;
+    final host = container.read(activeHostProvider);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(AgentBackendChoiceController.keyFor(host), 'acp:gemini');
+    await prefs.setString(
+      'agent_known.${host.kind.name}.${host.id}',
+      '[{"id":"acp:gemini","label":"Gemini"},{"id":"acp:agy","label":"Antigravity"}]',
+    );
+    container.read(knownAgentsProvider);
+    container.read(agentBackendChoiceProvider);
+    await container.read(disabledAgentBackendsProvider.future);
+    await Future<void>.delayed(Duration.zero);
+    expect(container.read(knownAgentsProvider).single.id, 'acp:agy');
+    expect(container.read(agentBackendChoiceProvider), isNull);
+    await container.read(agentBackendChoiceProvider.notifier).select('acp:gemini');
+    expect(container.read(agentBackendChoiceProvider), isNull);
+    final snapshot = AgentBackendsSnapshot.fromJson({
+      'backends': [
+        {'id': 'acp:gemini', 'installed': true},
+        {'id': 'acp:agy', 'installed': true},
+      ],
+    });
+    expect(snapshot.backends.single.id, 'acp:agy');
+  });
+
   test('an empty detection wins over the old installed list still loading', () async {
     final container = ProviderContainer();
     addTearDown(container.dispose);
