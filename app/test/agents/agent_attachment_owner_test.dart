@@ -1,0 +1,180 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:dsh_app/state/agent_backend_state.dart';
+import 'package:dsh_app/state/android_features.dart';
+import 'package:dsh_app/state/attachments.dart';
+import 'package:dsh_app/state/draft_store.dart';
+import 'package:dsh_app/ui/chat/agent_chat_screen.dart';
+import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../chat/support/harness.dart';
+
+class _Agent extends AgentChatController {
+  var _sessionId = 'A';
+  var _conversation = 0;
+
+  @override
+  AgentChatView build() => _view();
+
+  void open(String sessionId) {
+    _sessionId = sessionId;
+    _conversation++;
+    state = _view();
+  }
+
+  AgentChatView _view() => AgentChatView(
+    backendId: 'claude',
+    session: AgentLiveSession(
+      key: 'claude/$_sessionId',
+      backendId: 'claude',
+      sessionId: _sessionId,
+      cwd: '/work',
+      status: 'idle',
+    ),
+    capabilities: const AgentSessionCapabilities(),
+    conversation: _conversation,
+  );
+}
+
+class _PendingPicker extends FakePicker {
+  final result = Completer<List<DraftAttachment>>();
+
+  @override
+  Future<PickedAttachments> pickFiles({
+    int limit = maxAttachments,
+    int heldBytes = 0,
+    bool forWorkspace = false,
+  }) {
+    calls.add(forWorkspace ? 'workspace files' : 'files');
+    return result.future.then((files) => PickedAttachments(files));
+  }
+}
+
+class _Rig {
+  final picker = _PendingPicker();
+  late final _Agent agent;
+  late final ChatHarness ui;
+  late ProviderContainer container;
+
+  _Rig() {
+    agent = _Agent();
+    ui = ChatHarness(
+      picker: picker,
+      extra: [
+        operatingSystemProvider.overrideWithValue('linux'),
+        agentBackendsProvider.overrideWith((ref) async => null),
+        agentChatProvider.overrideWith(() => agent),
+      ],
+    );
+  }
+
+  Future<void> pump(WidgetTester tester) async {
+    usePhoneView(tester);
+    mockClipboard(tester);
+    SharedPreferences.setMockInitialValues({});
+    await tester.pumpWidget(
+      testApp(const AgentChatScreen(), overrides: ui.overrides),
+    );
+    await pumpFrames(tester);
+    container = ProviderScope.containerOf(
+      tester.element(find.byType(AgentChatScreen)),
+    );
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      if (!picker.result.isCompleted) picker.result.complete([]);
+      await tester.pump();
+    });
+  }
+
+  Future<void> choose(WidgetTester tester) async {
+    await tester.tap(find.bySemanticsLabel('添加图片或文件'));
+    await pumpFrames(tester);
+    await tester.tap(find.text('文件'));
+    await pumpFrames(tester);
+    expect(picker.calls, ['files']);
+  }
+
+  Future<void> session(WidgetTester tester, String sessionId) async {
+    agent.open(sessionId);
+    await pumpFrames(tester);
+  }
+
+  Future<void> finish(WidgetTester tester) async {
+    picker.result.complete([
+      DraftAttachment.sniff(
+        'selected.txt',
+        Uint8List.fromList('selected contents'.codeUnits),
+      ),
+    ]);
+    await pumpFrames(tester);
+  }
+
+  List<DraftAttachment> get attachments => container
+      .read(draftStoreProvider)
+      .drafts
+      .values
+      .expand((draft) => draft.attachments)
+      .toList();
+}
+
+void main() {
+  setUpAll(loadTestFonts);
+
+  testWidgets(
+    'a file picked in A is not written after switching to B and back to A',
+    (tester) async {
+      final rig = _Rig();
+      await rig.pump(tester);
+      await rig.choose(tester);
+      await rig.session(tester, 'B');
+      await rig.session(tester, 'A');
+      await rig.finish(tester);
+
+      expect(find.text('selected.txt'), findsNothing);
+      expect(rig.attachments, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'an attachment error from A does not appear after switching to B',
+    (tester) async {
+      final rig = _Rig();
+      await rig.pump(tester);
+      await rig.choose(tester);
+      await rig.session(tester, 'B');
+      rig.picker.result.completeError(
+        PlatformException(code: 'permission_denied'),
+      );
+      await pumpFrames(tester);
+
+      expect(find.byType(SnackBar), findsNothing);
+      expect(rig.attachments, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('a file picked for the current agent draft is added normally', (
+    tester,
+  ) async {
+    final rig = _Rig();
+    await rig.pump(tester);
+    await tester.enterText(find.byType(TextField), 'keep this draft');
+    await rig.choose(tester);
+    await rig.finish(tester);
+
+    expect(find.text('selected.txt'), findsOneWidget);
+    expect(rig.attachments.single.name, 'selected.txt');
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      'keep this draft',
+    );
+    expect(tester.takeException(), isNull);
+  });
+}
