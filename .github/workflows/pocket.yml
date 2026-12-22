@@ -119,6 +119,7 @@ jobs:
             test/desktop/computer_link_test.dart test/desktop/paired_computer_test.dart
             test/state/native_session_settings_test.dart test/state/native_session_stats_test.dart test/state/native_session_provider_test.dart
             test/settings/native_session_section_test.dart test/settings/native_diagnostics_page_test.dart test/chat/native_activity_strip_test.dart
+            test/settings/voice_settings_test.dart test/settings/native_voice_settings_test.dart
             test/chat/activation_discovery_test.dart test/chat/chat_host_approval_test.dart
             test/chat/session_sync_draft_test.dart test/chat/session_sync_network_test.dart
             test/chat/session_sync_screen_test.dart test/chat/stream_rebuild_guard_test.dart

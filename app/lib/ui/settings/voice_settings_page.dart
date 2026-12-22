@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dsh_client/dsh_client.dart' hide SettingsSection;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -18,11 +19,13 @@ import '../../state/voice_settings.dart';
 import '../../state/voice_state.dart';
 import '../common/app_dialog.dart';
 import '../companion/companion_voice_page.dart';
+import '../engine_settings/field_sheets.dart' show showSecretSheet;
 import '../providers/provider_widgets.dart';
 import '../speech/call/call_backdrop.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'native_settings_page.dart';
 import 'remote_speech_settings.dart';
 import 'settings_widgets.dart';
 
@@ -117,9 +120,16 @@ class VoiceSettingsPage extends ConsumerStatefulWidget {
 }
 
 class _VoiceSettingsPageState extends ConsumerState<VoiceSettingsPage> {
+  bool _cloudReady = false;
+  String? _remotePending;
+  Object? _remotePendingClient;
+
   @override
   void initState() {
     super.initState();
+    if (ref.read(operatingSystemProvider) == 'android') {
+      unawaited(_readCloud());
+    }
     // What is on disk may have changed since the controller last looked.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && ref.read(activeHostProvider).kind != HostKind.relay) {
@@ -128,15 +138,51 @@ class _VoiceSettingsPageState extends ConsumerState<VoiceSettingsPage> {
     });
   }
 
+  Future<void> _readCloud() async {
+    await ref.read(cloudAsrProvider.notifier).ready();
+    if (mounted) setState(() => _cloudReady = true);
+  }
+
+  Future<void> _changeRemote(Object client, String id, Future<void> Function() action) async {
+    final activeClient = ref.read(activeConnectionProvider).asData?.value?.client;
+    if (identical(_remotePendingClient, client) || !identical(activeClient, client)) {
+      return;
+    }
+    setState(() {
+      _remotePending = id;
+      _remotePendingClient = client;
+    });
+    try {
+      await action();
+    } catch (_) {
+      if (mounted && identical(ref.read(activeConnectionProvider).asData?.value?.client, client)) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.l10n.commonFailedTryAgain)));
+      }
+    } finally {
+      if (mounted) {
+        ref.invalidate(remoteSpeechCatalogProvider);
+        if (identical(_remotePendingClient, client)) {
+          setState(() {
+            _remotePending = null;
+            _remotePendingClient = null;
+          });
+        }
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final android = ref.watch(operatingSystemProvider) == 'android';
+    final activeHost = ref.watch(activeHostProvider);
     final harmonyLocal = ref.watch(harmonyLocalVoiceProvider);
-    final remote = !wordsForIos && ref.watch(activeHostProvider).kind == HostKind.relay;
+    final remote = !wordsForIos && activeHost.kind == HostKind.relay;
     final host = remote ? ref.watch(activeConnectionProvider).asData?.value : null;
     final stored = ref.watch(voiceSettingsProvider);
     final settings = ref.read(voiceSettingsProvider.notifier);
-    final catalog = host != null ? ref.watch(remoteSpeechCatalogProvider).asData?.value : null;
+    final remoteCatalog = host != null ? ref.watch(remoteSpeechCatalogProvider) : null;
+    final catalog = remoteCatalog?.asData?.value;
     final ready = catalog?.selected?.usable == true;
     final selected = remote && stored == VoiceMode.engine && (host == null || !settings.allowsRemote(host.client))
         ? null
@@ -148,6 +194,106 @@ class _VoiceSettingsPageState extends ConsumerState<VoiceSettingsPage> {
     final chineseOnly = languages != null && languages.isNotEmpty && languages.every((l) => l.startsWith('zh'));
     final call = ref.watch(callSettingsProvider);
     final calls = ref.read(callSettingsProvider.notifier);
+    if (android) {
+      final data = NativeSettingsData(l10n);
+      return NativeSettingsPage(
+        title: l10n.voiceSettingsTitle,
+        data: data,
+        scope: host?.client ?? activeHost,
+        groups: [
+          data.group('reading', l10n.speechReadSection, [
+            data.link(
+              'speech-voice',
+              l10n.speechVoiceTitle,
+              () =>
+                  Navigator.of(context)
+                      .push(MaterialPageRoute<void>(builder: (_) => const CompanionVoicePage(shared: true))),
+              detail: speechVoiceLabel(l10n, ref.watch(speechVoiceSettingsProvider)),
+              spot: SettingsIndex.entry(SettingsPageId.voiceReading),
+            ),
+          ], footer: l10n.speechReadFooter),
+          data.group('mode', l10n.voiceModeSection, [
+            for (final mode in VoiceMode.values)
+              () {
+                final hint = switch (mode) {
+                  VoiceMode.auto => l10n.voiceModeAutoHint,
+                  VoiceMode.deepseek => l10n.voiceModeDeepseekHint,
+                  VoiceMode.system => l10n.voiceModeSystemHint,
+                  VoiceMode.engine => remote ? l10n.voiceRemoteHint : l10n.voiceModeEngineHint,
+                  VoiceMode.cloud => l10n.voiceModeCloudHint,
+                };
+                final id = 'voice-mode-${mode.name}';
+                final enabled = !(remote && mode == VoiceMode.engine && !ready);
+                if (enabled) {
+                  data.actions[id] = (value) async {
+                    if (value != true) return;
+                    await settings.setMode(mode, remote: host?.client);
+                  };
+                }
+                return {
+                  'id': id,
+                  'title': voiceModeLabel(l10n, mode),
+                  'detail': hint,
+                  'kind': 'radio',
+                  'enabled': enabled,
+                  'value': selected == mode,
+                };
+              }(),
+          ], footer: harmonyLocal ? l10n.harmonyVoiceLocalLine : null),
+          if (selected == VoiceMode.cloud) _nativeCloudGroup(data),
+          if (remote) _nativeRemoteGroup(data, host, remoteCatalog) else _nativeVoiceModelGroup(data),
+          _nativeStreamingGroup(data),
+          data.group('call', l10n.speechCallSection, [
+            data.link(
+              'speech-call-backdrop',
+              l10n.speechBackdropTitle,
+              () => unawaited(showCallBackdropSheet(context)),
+              detail: switch (call.backdrop) {
+                CallBackdrop.sea => l10n.speechBackdropSea,
+                CallBackdrop.image => l10n.speechBackdropImage,
+                CallBackdrop.companion => l10n.speechBackdropCompanion,
+              },
+            ),
+            data.switchRow(
+              'speech-call-barge-in',
+              l10n.speechCallBargeIn,
+              l10n.speechCallBargeInHint,
+              call.bargeIn,
+              (on) => calls.edit((saved) => saved.copyWith(bargeIn: on)),
+            ),
+            _nativeCallPause(data, call, calls),
+            data.switchRow(
+              'speech-call-spoken',
+              l10n.speechCallSpoken,
+              l10n.speechCallSpokenHint,
+              call.spoken,
+              (on) => calls.edit((saved) => saved.copyWith(spoken: on)),
+            ),
+            data.switchRow(
+              'speech-call-speaker',
+              l10n.speechCallSpeaker,
+              l10n.speechCallSpeakerHint,
+              call.speaker,
+              (on) => calls.edit((saved) => saved.copyWith(speaker: on)),
+            ),
+            data.switchRow(
+              'speech-call-cue',
+              l10n.speechCallCue,
+              l10n.speechCallCueHint,
+              call.cue,
+              (on) => calls.edit((saved) => saved.copyWith(cue: on)),
+            ),
+            data.switchRow(
+              'speech-call-background',
+              l10n.speechCallBackground,
+              l10n.speechCallBackgroundHint,
+              call.background,
+              (on) => calls.edit((saved) => saved.copyWith(background: on)),
+            ),
+          ], footer: l10n.speechCallFooter),
+        ],
+      );
+    }
     return AppPage.list(
       title: l10n.voiceSettingsTitle,
       children: [
@@ -281,6 +427,268 @@ class _VoiceSettingsPageState extends ConsumerState<VoiceSettingsPage> {
           ],
         ),
       ],
+    );
+  }
+
+  NativeRow _nativeCallPause(NativeSettingsData data, CallSettings call, CallSettingsController calls) {
+    final l10n = data.l10n;
+    final segments = callPauseSegments(l10n);
+    const id = 'speech-call-pause';
+    data.actions[id] = (value) async {
+      if (value is! int || value < 0 || value >= segments.length) return;
+      await calls.edit((saved) => saved.copyWith(pause: segments[value].value));
+    };
+    return {
+      'id': id,
+      'title': l10n.speechCallPause,
+      'detail': l10n.speechCallPauseHint,
+      'kind': 'choice',
+      'enabled': true,
+      'value': segments.indexWhere((segment) => segment.value == call.pause),
+      'options': [for (final segment in segments) segment.label],
+      'saveLabel': l10n.commonSave,
+      'resetLabel': l10n.engineFieldRestoreDefault,
+      'cancelLabel': l10n.commonCancel,
+    };
+  }
+
+  NativeRow _nativeVoiceModelGroup(NativeSettingsData data) {
+    final l10n = data.l10n;
+    final model = ref.watch(voiceModelProvider);
+    final controller = ref.read(voiceModelProvider.notifier);
+    final total = voiceModelMegabytes(model.totalBytes);
+    final partial = model.doneBytes > 0 && model.doneBytes < model.totalBytes;
+    final status = switch (model.status) {
+      VoiceModelStatus.waiting => l10n.voiceModelWaiting,
+      VoiceModelStatus.unsupported => l10n.voiceModelUnsupported,
+      VoiceModelStatus.absent => l10n.voiceModelAbsent,
+      VoiceModelStatus.downloading => '${((model.fraction ?? 0) * 100).floor()}%',
+      VoiceModelStatus.preparing => l10n.voiceModelPreparing,
+      VoiceModelStatus.ready => l10n.voiceModelReady,
+      VoiceModelStatus.failed => l10n.voiceModelFailed,
+    };
+    final note = switch (model.status) {
+      VoiceModelStatus.downloading => l10n.voiceModelBytes(voiceModelMegabytes(model.doneBytes), total),
+      VoiceModelStatus.preparing => null,
+      VoiceModelStatus.ready => l10n.voiceModelReadyNote(total),
+      VoiceModelStatus.failed => voiceModelFailureText(l10n, model.failure, neededBytes: model.neededBytes),
+      VoiceModelStatus.waiting when model.wanted => l10n.voiceModelWaitingNote,
+      VoiceModelStatus.absent ||
+      VoiceModelStatus.waiting when partial => l10n.voiceModelBytes(voiceModelMegabytes(model.doneBytes), total),
+      VoiceModelStatus.absent || VoiceModelStatus.waiting => l10n.voiceModelAbsentNote(total),
+      VoiceModelStatus.unsupported => null,
+    };
+    final rows = <NativeRow>[
+      data.info('voice-model-status', voiceModelName, [status, ?note].join('\n')),
+    ];
+    void download({bool again = false}) => unawaited(downloadVoiceModel(context, ref, again: again));
+    switch (model.status) {
+      case VoiceModelStatus.unsupported:
+        break;
+      case VoiceModelStatus.waiting when model.wanted:
+      case VoiceModelStatus.downloading:
+      case VoiceModelStatus.preparing:
+        rows.add(data.link('voice-model-cancel', l10n.commonCancel, () => unawaited(controller.cancel())));
+      case VoiceModelStatus.absent:
+      case VoiceModelStatus.waiting:
+        rows.add(
+          data.link('voice-model-download', partial ? l10n.voiceModelResume : l10n.voiceModelDownload, download),
+        );
+      case VoiceModelStatus.ready:
+        rows.add(data.link('voice-model-redownload', l10n.voiceModelRedownload, () => download(again: true)));
+        rows.add(
+          data.link('voice-model-delete', l10n.commonDelete, () => unawaited(VoiceModelCard._delete(context, ref))),
+        );
+      case VoiceModelStatus.failed:
+        rows.add(data.link('voice-model-retry', l10n.commonRetry, download));
+    }
+    return data.group('voice-model', l10n.voiceModelSection, rows, footer: l10n.voiceModelFooter);
+  }
+
+  NativeRow _nativeStreamingGroup(NativeSettingsData data) {
+    final l10n = data.l10n;
+    ref.listen(streamingAsrModelProvider.select((model) => model.status), (before, now) {
+      if (now == StreamingAsrModelStatus.ready &&
+          (before == StreamingAsrModelStatus.downloading || before == StreamingAsrModelStatus.verifying)) {
+        Feel.finished();
+      }
+    });
+    final model = ref.watch(streamingAsrModelProvider);
+    final controller = ref.read(streamingAsrModelProvider.notifier);
+    final total = voiceModelMegabytes(model.totalBytes);
+    final partial = model.doneBytes > 0 && model.doneBytes < model.totalBytes;
+    final status = switch (model.status) {
+      StreamingAsrModelStatus.checking => l10n.stateLoading,
+      StreamingAsrModelStatus.cancelling || StreamingAsrModelStatus.deleting => l10n.commonStopping,
+      StreamingAsrModelStatus.absent => l10n.voiceModelAbsent,
+      StreamingAsrModelStatus.downloading => '${(model.fraction * 100).floor()}%',
+      StreamingAsrModelStatus.verifying => l10n.voiceModelPreparing,
+      StreamingAsrModelStatus.ready when model.blocked => l10n.speechLiveBlocked,
+      StreamingAsrModelStatus.ready => l10n.voiceModelReady,
+      StreamingAsrModelStatus.failed => l10n.voiceModelFailed,
+    };
+    final note = switch (model.status) {
+      StreamingAsrModelStatus.ready when model.blocked => l10n.speechLiveBlockedNote,
+      StreamingAsrModelStatus.ready => l10n.speechLiveReadyNote(total),
+      StreamingAsrModelStatus.downloading ||
+      StreamingAsrModelStatus.absent when partial => l10n.voiceModelBytes(voiceModelMegabytes(model.doneBytes), total),
+      StreamingAsrModelStatus.absent || StreamingAsrModelStatus.failed => l10n.speechLiveAbsentNote(total),
+      _ => null,
+    };
+    final rows = <NativeRow>[
+      data.info('live-model-status', l10n.speechLiveName, [status, ?note].join('\n')),
+    ];
+    switch (model.status) {
+      case StreamingAsrModelStatus.absent:
+      case StreamingAsrModelStatus.failed:
+        rows.add(
+          data.link(
+            'live-model-download',
+            partial ? l10n.voiceModelResume : l10n.voiceModelDownload,
+            () => unawaited(controller.download()),
+          ),
+        );
+      case StreamingAsrModelStatus.downloading:
+      case StreamingAsrModelStatus.verifying:
+        rows.add(data.link('live-model-cancel', l10n.commonCancel, () => unawaited(controller.cancel())));
+      case StreamingAsrModelStatus.ready:
+        rows.add(
+          data.link(
+            'live-model-delete',
+            l10n.commonDelete,
+            () => unawaited(StreamingAsrModelCard._delete(context, controller)),
+          ),
+        );
+      default:
+        break;
+    }
+    return data.group('live-model', l10n.speechLiveSection, rows, footer: l10n.speechLiveFooter);
+  }
+
+  NativeRow _nativeCloudGroup(NativeSettingsData data) {
+    final l10n = data.l10n;
+    final cloud = ref.watch(cloudAsrProvider);
+    final controller = ref.read(cloudAsrProvider.notifier);
+    NativeRow text(String id, String title, String hint, String value, CloudAsrSettings Function(String) save) {
+      data.actions[id] = (next) async {
+        if (!_cloudReady || next is! String) return;
+        await controller.update(save(next));
+      };
+      return {
+        'id': id,
+        'title': title,
+        'detail': hint,
+        'kind': 'text',
+        'enabled': _cloudReady,
+        'value': value,
+        'saveLabel': l10n.commonSave,
+        'resetLabel': l10n.engineFieldRestoreDefault,
+        'cancelLabel': l10n.commonCancel,
+      };
+    }
+
+    final configured = cloud.key.trim().isNotEmpty;
+    return data.group('cloud', l10n.voiceCloudSection, [
+      text(
+        'voice-cloud-base',
+        l10n.companionVoiceBase,
+        l10n.voiceCloudBaseHelper,
+        cloud.base,
+        (value) => ref.read(cloudAsrProvider).copyWith(base: value.trim()),
+      ),
+      data.link(
+        'voice-cloud-key',
+        'API Key',
+        !_cloudReady
+            ? null
+            : () => unawaited(
+                showSecretSheet(
+                  context,
+                  title: 'API Key',
+                  configured: configured,
+                  writable: true,
+                  onSave: (value) => controller.update(ref.read(cloudAsrProvider).copyWith(key: value)),
+                  onClear: () => controller.update(ref.read(cloudAsrProvider).copyWith(key: '')),
+                ),
+              ),
+        detail: configured ? l10n.engineFieldConfigured : l10n.engineFieldNotConfigured,
+      ),
+      text(
+        'voice-cloud-model',
+        l10n.companionVoiceModel,
+        l10n.voiceCloudModelHelper,
+        cloud.model,
+        (value) => ref.read(cloudAsrProvider).copyWith(model: value.trim()),
+      ),
+    ], footer: l10n.voiceCloudFooter);
+  }
+
+  NativeRow _nativeRemoteGroup(NativeSettingsData data, HostConnection? host, AsyncValue<SpeechCatalog?>? catalog) {
+    final l10n = data.l10n;
+    if (host == null) {
+      return data.group('remote-speech', l10n.commonRemoteHost, [
+        data.info('remote-speech-status', l10n.commonNotConnected, ''),
+      ]);
+    }
+    final current = catalog!;
+    final pending = identical(_remotePendingClient, host.client) ? _remotePending : null;
+    final rows = <NativeRow>[];
+    final value = current.asData?.value;
+    if (current.isLoading) {
+      rows.add(data.info('remote-speech-status', l10n.stateLoading, ''));
+    } else if (current.hasError) {
+      rows.add(data.info('remote-speech-status', l10n.voiceSettingsFailed, ''));
+      rows.add(data.link('remote-speech-retry', l10n.commonRetry, () => ref.invalidate(remoteSpeechCatalogProvider)));
+    } else if (value == null || value.providers.isEmpty) {
+      rows.add(data.info('remote-speech-status', l10n.voiceRemoteUnavailable, ''));
+    } else {
+      for (final provider in value.providers) {
+        final id = provider.id;
+        final selected = id == value.providerId;
+        final location = provider.location == 'cloud' ? l10n.voiceRemoteCloud : l10n.commonRemoteHost;
+        final status = switch (provider.phase) {
+          'downloading' => l10n.voiceModelDownloading,
+          'checking' || 'loading' => l10n.voiceModelPreparing,
+          'cancelling' => l10n.commonStopping,
+          'failed' => l10n.voiceModelFailed,
+          'cancelled' || 'unprepared' => l10n.voiceModelAbsent,
+          _ => provider.usable ? l10n.voiceModelReady : l10n.stateChatModelUnavailable,
+        };
+        final (String, Future<void> Function())? action = switch (provider.phase) {
+          'unprepared' || 'cancelled' || 'failed' => (l10n.voiceModelDownload, () => host.client.prepareSpeech(id)),
+          'checking' ||
+          'downloading' ||
+          'loading' => (l10n.commonCancel, () => host.client.cancelSpeechPreparation(id)),
+          _ when provider.usable && !selected => (
+            l10n.voiceRemoteUse,
+            () => host.client.configureSpeech(providerId: id),
+          ),
+          _ => null,
+        };
+        rows.add(
+          data.info(
+            'remote-speech-$id',
+            provider.name,
+            [location, status, if (selected) l10n.commonDefault].join(' · '),
+          ),
+        );
+        if (action != null) {
+          rows.add(
+            data.link(
+              'remote-speech-action-$id',
+              action.$1,
+              pending != null || current.isLoading ? null : () => unawaited(_changeRemote(host.client, id, action.$2)),
+              detail: provider.name,
+            ),
+          );
+        }
+      }
+    }
+    return data.group(
+      'remote-speech',
+      '${l10n.voiceModelSection} · ${host.label}',
+      rows,
+      footer: value?.providers.isNotEmpty == true ? l10n.voiceRemoteFooter : null,
     );
   }
 }
