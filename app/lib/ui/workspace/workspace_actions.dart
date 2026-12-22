@@ -5,10 +5,12 @@
 import 'dart:async';
 
 import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../state/connection_state.dart';
 import '../../state/deepseek_import_state.dart';
 import '../../state/sessions_state.dart';
@@ -16,6 +18,7 @@ import '../../state/workspaces_state.dart';
 import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
 import '../common/list_page_row.dart';
+import '../common/native_action_panel.dart';
 import '../common/sheet_navigator.dart';
 import '../common/sheet_title_bar.dart';
 import '../theme/app_icons.dart';
@@ -25,6 +28,9 @@ import 'directory_picker.dart';
 import 'text_prompt.dart';
 import 'workspace_format.dart';
 import '../common/brief_notice.dart';
+
+bool usesNativeWorkspaceUi(BuildContext context) =>
+    !kIsWeb && ProviderScope.containerOf(context, listen: false).read(operatingSystemProvider) == 'android';
 
 /// Picks a folder and registers it as a workspace, then shows that
 /// workspace in the drawer. Returns it, or null when dismissed or failed.
@@ -63,27 +69,46 @@ String conversationCountLabel(int n) => n == 0 ? appL10n.remoteWorkspaceNoChats 
 Future<void> showWorkspaceActions(BuildContext context, Workspace workspace, {VoidCallback? onNewConversation}) {
   final container = ProviderScope.containerOf(context, listen: false);
   final messenger = ScaffoldMessenger.maybeOf(context);
+  final native = usesNativeWorkspaceUi(context);
   return showAppSheet<void>(
     context,
     isScrollControlled: true,
     builder: (sheet) => SheetNavigator(
-      root: (_) => _WorkspaceActions(
-        workspaceId: workspace.workspaceId,
-        onRename: () async {
-          Navigator.of(sheet).pop();
-          await _rename(context, container, messenger, workspace.workspaceId);
-        },
-        onRemove: () async {
-          Navigator.of(sheet).pop();
-          await _remove(context, container, messenger, workspace.workspaceId);
-        },
-        onNewConversation: onNewConversation == null
-            ? null
-            : () {
+      root: (_) => native
+          ? _NativeWorkspaceActions(
+              workspaceId: workspace.workspaceId,
+              onRename: () async {
                 Navigator.of(sheet).pop();
-                onNewConversation();
+                await _rename(context, container, messenger, workspace.workspaceId);
               },
-      ),
+              onRemove: () async {
+                Navigator.of(sheet).pop();
+                await _remove(context, container, messenger, workspace.workspaceId);
+              },
+              onNewConversation: onNewConversation == null
+                  ? null
+                  : () {
+                      Navigator.of(sheet).pop();
+                      onNewConversation();
+                    },
+            )
+          : _WorkspaceActions(
+              workspaceId: workspace.workspaceId,
+              onRename: () async {
+                Navigator.of(sheet).pop();
+                await _rename(context, container, messenger, workspace.workspaceId);
+              },
+              onRemove: () async {
+                Navigator.of(sheet).pop();
+                await _remove(context, container, messenger, workspace.workspaceId);
+              },
+              onNewConversation: onNewConversation == null
+                  ? null
+                  : () {
+                      Navigator.of(sheet).pop();
+                      onNewConversation();
+                    },
+            ),
     ),
   );
 }
@@ -231,9 +256,7 @@ class _WorkspaceActions extends ConsumerWidget {
                   ListPageRow(
                     icon: AppIcons.download,
                     title: l10n.dsImportTitle,
-                    onTap: () => SheetNavigator.of(
-                      context,
-                    ).push((_) => DeepSeekImportPane(workspaceId: workspaceId)),
+                    onTap: () => SheetNavigator.of(context).push((_) => DeepSeekImportPane(workspaceId: workspaceId)),
                   ),
                 ListPageRow(icon: AppIcons.rename, title: l10n.commonRename, chevron: false, onTap: onRename),
                 ListPageRow(
@@ -266,6 +289,141 @@ class _WorkspaceActions extends ConsumerWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _NativeWorkspaceActions extends ConsumerStatefulWidget {
+  const _NativeWorkspaceActions({
+    required this.workspaceId,
+    required this.onRename,
+    required this.onRemove,
+    this.onNewConversation,
+  });
+
+  final String workspaceId;
+  final VoidCallback onRename;
+  final VoidCallback onRemove;
+  final VoidCallback? onNewConversation;
+
+  @override
+  ConsumerState<_NativeWorkspaceActions> createState() => _NativeWorkspaceActionsState();
+}
+
+class _NativeWorkspaceActionsState extends ConsumerState<_NativeWorkspaceActions> {
+  int _revision = 0;
+
+  void _reset() {
+    if (mounted) setState(() => _revision++);
+  }
+
+  void _push(WidgetBuilder page) {
+    // NativeActionPanel is one-shot. Replace it before pushing so the root
+    // menu is usable again when the secondary page returns.
+    _reset();
+    SheetNavigator.of(context).push(page);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final workspace = ref.watch(workspacesProvider.select((s) => s.byId(widget.workspaceId)));
+    if (workspace == null) return NativeActionPanel(title: l10n.remoteWorkspace);
+    final prefs = ref.watch(workspacePrefsProvider);
+    final count = ref.watch(workspaceCountsProvider.select((c) => c[workspace.workspaceId] ?? 0));
+    final connection = ref.watch(activeConnectionProvider);
+    final local = connection.value?.isLocal ?? true;
+    final pinned = prefs.pinned.contains(workspace.workspaceId);
+    final group = prefs.groups[workspace.workspaceId];
+    return NativeActionPanel(
+      key: ValueKey(_revision),
+      title: workspaceTitle(workspace),
+      detail: '${displayPath(workspace.path, local: local)} · ${conversationCountLabel(count)}',
+      groups: [
+        PanelActionGroup([
+          if (widget.onNewConversation != null)
+            PanelAction(l10n.remoteWorkspaceNewChatHere, widget.onNewConversation, icon: AppIcons.newChat),
+          if (ref.watch(deepSeekImportLimitsProvider).value != null)
+            PanelAction(
+              l10n.dsImportTitle,
+              () => _push((_) => DeepSeekImportPane(workspaceId: workspace.workspaceId)),
+              icon: AppIcons.download,
+            ),
+          PanelAction(l10n.commonRename, widget.onRename, icon: AppIcons.rename),
+          PanelAction(pinned ? l10n.remoteWorkspaceUnpin : l10n.commonPin, () async {
+            await ref.read(workspacePrefsProvider.notifier).setPinned(workspace.workspaceId, !pinned);
+            _reset();
+          }, icon: pinned ? AppIcons.pinActive : AppIcons.pin),
+          PanelAction(
+            l10n.remoteWorkspaceGroup,
+            () => _push((_) => _NativeGroupPicker(workspaceId: workspace.workspaceId)),
+            icon: AppIcons.workspaceGroup,
+            hint: group ?? l10n.remoteWorkspaceUngrouped,
+          ),
+        ]),
+        PanelActionGroup([
+          PanelAction(l10n.remoteWorkspaceRemoveAction, widget.onRemove, icon: AppIcons.remove, danger: true),
+        ]),
+      ],
+    );
+  }
+}
+
+class _NativeGroupPicker extends ConsumerStatefulWidget {
+  const _NativeGroupPicker({required this.workspaceId});
+
+  final String workspaceId;
+
+  @override
+  ConsumerState<_NativeGroupPicker> createState() => _NativeGroupPickerState();
+}
+
+class _NativeGroupPickerState extends ConsumerState<_NativeGroupPicker> {
+  int _revision = 0;
+
+  void _reset() {
+    if (mounted) setState(() => _revision++);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final groups = ref.watch(workspaceGroupsProvider);
+    ref.watch(activeConnectionProvider);
+    final current = ref.watch(workspacePrefsProvider.select((p) => p.groups[widget.workspaceId]));
+    final prefs = ref.read(workspacePrefsProvider.notifier);
+    final sheet = SheetNavigator.of(context);
+
+    Future<void> pick(String? group) async {
+      await prefs.setGroup(widget.workspaceId, group);
+      sheet.pop();
+    }
+
+    return NativeActionPanel(
+      key: ValueKey(_revision),
+      title: l10n.remoteWorkspaceGroup,
+      groups: [
+        PanelActionGroup([
+          PanelAction(
+            l10n.remoteWorkspaceUngrouped,
+            () => pick(null),
+            icon: current == null ? AppIcons.selected : AppIcons.workspace,
+          ),
+          for (final group in groups)
+            PanelAction(group, () => pick(group), icon: current == group ? AppIcons.selected : AppIcons.workspaceGroup),
+        ]),
+        PanelActionGroup([
+          PanelAction(l10n.remoteWorkspaceNewGroup, () async {
+            final name = await askGroupName(context);
+            if (!mounted) return;
+            if (name == null || name.isEmpty) {
+              _reset();
+              return;
+            }
+            await pick(name);
+          }, icon: AppIcons.add),
+        ]),
+      ],
     );
   }
 }
