@@ -77,6 +77,29 @@ class NativeSettingsPageTest : InstrumentationTestCase() {
         layout(0, 0, measuredWidth, measuredHeight)
     }
 
+    fun testFilterKeepsCursorAcrossResultsAndRetiresWithPage() = runTestOnUiThread {
+        val events = mutableListOf<Triple<Int, String, Any>>()
+        val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
+        val page = NativeSettingsPage(context, {}, { epoch, id, value -> events.add(Triple(epoch, id, value)) })
+        fun model(epoch: Int, query: String) = pageModel(viewEpoch = epoch, groups = emptyList()) +
+            ("filter" to mapOf("hint" to "搜索", "clear" to "清空", "query" to query))
+        page.render(model(1, ""), emptyMap())
+        page.layoutAt(320)
+        val input = checkNotNull(page.filterField)
+        input.setText("周报")
+        input.setSelection(1)
+        page.render(model(1, "周"), emptyMap())
+        assertEquals("周报", input.text.toString())
+        assertEquals(1, input.selectionStart)
+        assertEquals(listOf(Triple(1, "filter-query", "周报")), events)
+        page.render(model(2, "周报"), emptyMap())
+        input.text.clear()
+        assertEquals(Triple(2, "filter-query", ""), events.last())
+        page.dispose()
+        input.setText("late")
+        assertEquals(2, events.size)
+    }
+
     fun testPanelInjectionRowReuseDynamicRemovalEpochIsolationAndTargetHighlight() = runTestOnUiThread {
         val backs = mutableListOf<Int>()
         val rowEvents = mutableListOf<Triple<Int, String, Any>>()

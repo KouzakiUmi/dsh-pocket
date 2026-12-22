@@ -10,6 +10,10 @@ import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -295,6 +299,12 @@ class NativeSettingsPage @JvmOverloads constructor(
     internal val backButton get() = topBar.backButton
     internal val titleView get() = topBar.titleView
     private val subtitleView = TextView(context)
+    internal var filterField: EditText? = null
+        private set
+    private var filterBox: LinearLayout? = null
+    private var filterLens: SearchGlyphView? = null
+    private var clearFilter: SearchGlyphView? = null
+    private var filterWatcher: TextWatcher? = null
     internal val scrollView: ScrollView
     internal val contentLayout: LinearLayout
     private val groupEntries = LinkedHashMap<String, GroupEntry>()
@@ -397,6 +407,7 @@ class NativeSettingsPage @JvmOverloads constructor(
         subtitleView.setTextColor(next.muted)
         subtitleView.visibility = if (next.subtitle.isNullOrBlank()) GONE else VISIBLE
 
+        bindFilter(data["filter"] as? Map<*, *>, next, font, isNewEpoch)
         syncGroups(next, data, panels, iconTypeface, cardStyle)
 
         val target = next.target
@@ -412,6 +423,98 @@ class NativeSettingsPage @JvmOverloads constructor(
             removeCallbacks(checkVisibleRunnable)
             post(checkVisibleRunnable)
         }
+    }
+
+    // A query is edited locally. Renders triggered by previous keystrokes must
+    // never replace composing text or move the cursor.
+    private fun bindFilter(filter: Map<*, *>?, page: NativeSettingsPageModel, font: Typeface, newEpoch: Boolean) {
+        if (filter == null) {
+            releaseFilter()
+            return
+        }
+        if (filterBox == null) {
+            val box = LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(48)
+                setPaddingRelative(dp(14), 0, dp(4), 0)
+            }
+            val lens = SearchGlyphView(context, SearchGlyphView.LENS)
+            val input = EditText(context).apply {
+                isSingleLine = true
+                textSize = 15f
+                background = null
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                setPaddingRelative(dp(8), dp(10), dp(4), dp(10))
+            }
+            val clear = SearchGlyphView(context, SearchGlyphView.CLEAR).apply {
+                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+                isFocusable = true
+                accessibilityDelegate = object : AccessibilityDelegate() {
+                    override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                        super.onInitializeAccessibilityNodeInfo(host, info)
+                        info.className = Button::class.java.name
+                    }
+                }
+                setOnClickListener { input.text.clear() }
+            }
+            box.addView(lens, LayoutParams(dp(20), dp(20)))
+            box.addView(input, LayoutParams(0, WRAP_CONTENT, 1f))
+            box.addView(clear, LayoutParams(dp(44), dp(44)))
+            addView(box, indexOfChild(scrollView), LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                marginStart = dp(16)
+                marginEnd = dp(16)
+                bottomMargin = dp(6)
+            })
+            filterBox = box
+            filterField = input
+            filterLens = lens
+            clearFilter = clear
+        }
+        val input = checkNotNull(filterField)
+        val clear = checkNotNull(clearFilter)
+        filterBox?.background = cardDrawable(page.card)
+        filterLens?.tintColor = page.muted
+        clear.tintColor = page.muted
+        clear.contentDescription = filter["clear"] as String
+        input.hint = filter["hint"] as String
+        input.typeface = font
+        input.setTextColor(page.fg)
+        input.setHintTextColor(page.muted)
+        if (newEpoch || filterWatcher == null) {
+            filterWatcher?.let { input.removeTextChangedListener(it) }
+            val query = filter["query"] as String
+            if (input.text.toString() != query) {
+                input.setText(query)
+                input.setSelection(query.length)
+            }
+            clear.visibility = if (query.isEmpty()) GONE else VISIBLE
+            val epoch = activeEpoch
+            val watcher = object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(text: Editable?) {
+                    if (disposed || epoch != activeEpoch || filterField !== input) return
+                    clear.visibility = if (text.isNullOrEmpty()) GONE else VISIBLE
+                    scrollView.scrollTo(0, 0)
+                    onRow(epoch, "filter-query", text?.toString().orEmpty())
+                }
+            }
+            filterWatcher = watcher
+            input.addTextChangedListener(watcher)
+        }
+    }
+
+    private fun releaseFilter() {
+        filterWatcher?.let { filterField?.removeTextChangedListener(it) }
+        clearFilter?.setOnClickListener(null)
+        filterBox?.let { removeView(it) }
+        filterWatcher = null
+        filterBox = null
+        filterField = null
+        filterLens = null
+        clearFilter = null
     }
 
     private fun syncGroups(
@@ -770,6 +873,7 @@ class NativeSettingsPage @JvmOverloads constructor(
 
     fun dispose() {
         disposed = true
+        releaseFilter()
         pendingTarget = null
         removeCallbacks(locateTargetRunnable)
         removeCallbacks(checkVisibleRunnable)

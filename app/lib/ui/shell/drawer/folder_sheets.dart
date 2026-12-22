@@ -8,7 +8,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show MethodCall;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../feel/feel.dart';
@@ -17,11 +16,11 @@ import '../../../state/drawer_view_state.dart';
 import '../../common/app_sheet.dart';
 import '../../common/list_page_row.dart';
 import '../../common/native_action_panel.dart';
-import '../../common/native_panel_host.dart';
+import '../../common/native_option_list.dart';
+import '../../../state/hosts_state.dart';
 import '../../common/segmented_pill.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../theme/app_icons.dart';
-import '../../theme/native_card_theme.dart';
 import '../../theme/theme.dart';
 import 'folder_mark.dart';
 
@@ -56,36 +55,38 @@ class DrawerViewSheet extends ConsumerWidget {
           children: [
             SheetTitleBar(l10n.shellChatList),
             Flexible(
-              child: _NativeRows(
+              child: NativeOptionList(
+                id: 'drawer-rows',
+                scope: ref.watch(activeHostProvider),
                 rows: [
-                  _NativeRow({'kind': 'heading', 'title': l10n.shellSort}),
-                  _NativeRow({
+                  NativeOptionRow({'kind': 'heading', 'title': l10n.shellSort}),
+                  NativeOptionRow({
                     'kind': 'item',
                     'title': l10n.shellRecentActivity,
                     'selected': sort == DrawerSort.activity,
                   }, pick: () => apply(DrawerSort.activity)),
-                  _NativeRow({
+                  NativeOptionRow({
                     'kind': 'item',
                     'title': l10n.shellCreatedTime,
                     'selected': sort == DrawerSort.created,
                   }, pick: () => apply(DrawerSort.created)),
-                  _NativeRow({
+                  NativeOptionRow({
                     'kind': 'item',
                     'title': l10n.shellNewFolder,
                     'icon': AppIcons.newFolder.codePoint,
                   }, pick: () => act(DrawerViewAction.newFolder)),
                   if (hasFolders)
-                    _NativeRow({
+                    NativeOptionRow({
                       'kind': 'item',
                       'title': l10n.shellManageFolders,
                       'icon': AppIcons.manageFolders.codePoint,
                     }, pick: () => act(DrawerViewAction.manageFolders)),
-                  _NativeRow({
+                  NativeOptionRow({
                     'kind': 'item',
                     'title': l10n.shellArchived,
                     'icon': AppIcons.archive.codePoint,
                   }, pick: () => act(DrawerViewAction.archived)),
-                  _NativeRow({
+                  NativeOptionRow({
                     'kind': 'item',
                     'title': l10n.shellMultiSelect,
                     'icon': AppIcons.multiSelect.codePoint,
@@ -642,80 +643,6 @@ class ManageFoldersSheet extends ConsumerWidget {
   }
 }
 
-// ── The native lists ─────────────────────────────────────────────────────────
-
-/// One row of a native list: its wire fields and what picking it does. A row
-/// with no [pick] is drawn as a hint, which the native list never reports.
-class _NativeRow {
-  const _NativeRow(this.fields, {this.pick});
-
-  final Map<String, Object?> fields;
-  final VoidCallback? pick;
-}
-
-/// A list drawn by the registered native candidate palette
-/// (`dsh/native/composer_palette`): the same rows the Flutter sheets show,
-/// with the mark, the count, the current selection and inert rows kept.
-///
-/// Picks are not one-shot, so sorting can be tapped repeatedly; a pick for a
-/// model that has since been replaced is dropped.
-class _NativeRows extends StatefulWidget {
-  const _NativeRows({required this.rows});
-
-  final List<_NativeRow> rows;
-
-  @override
-  State<_NativeRows> createState() => _NativeRowsState();
-}
-
-class _NativeRowsState extends State<_NativeRows> {
-  int _revision = 0;
-  List<Map<String, Object?>> _fields = const [];
-
-  Future<void> _handle(MethodCall call) async {
-    final args = call.arguments;
-    if (!mounted || ModalRoute.isCurrentOf(context) == false || call.method != 'pick' || args is! Map) return;
-    if (args['revision'] != _revision) return;
-    final index = args['index'];
-    if (index is! int || index < 0 || index >= widget.rows.length) return;
-    if (_fields[index]['kind'] != 'item') return;
-    widget.rows[index].pick?.call();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final next = [for (final row in widget.rows) row.fields];
-    if (_revision == 0 || !sameNativeField(_fields, next)) {
-      _fields = next;
-      _revision++;
-    }
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxHeight: 308),
-      child: NativePanelHost(
-        viewType: 'dsh/native/composer_palette',
-        eagerGestures: true,
-        autoResize: true,
-        initialHeight: 48,
-        retryKey: const ValueKey('native-drawer-rows-retry'),
-        onAction: _handle,
-        model: {
-          'revision': _revision,
-          'fg': colors.onSurface.toARGB32(),
-          'muted': colors.onSurfaceVariant.toARGB32(),
-          'subtle': DshColors.of(context).textTertiary.toARGB32(),
-          'accent': colors.primary.toARGB32(),
-          'enterIcon': AppIcons.selected.codePoint,
-          'drillIcon': AppIcons.disclosure.codePoint,
-          ...nativeFontFields(nativeThemeFont(DshThemeStyle.of(context)), theme.textTheme.bodyMedium?.fontFamily),
-          'rows': _fields,
-        },
-      ),
-    );
-  }
-}
-
 /// 移到文件夹 on Android: the folders with their mark, count and the check on
 /// the one every chosen conversation already is, then 新建文件夹 / 移出文件夹.
 class _NativeMoveSheet extends StatelessWidget {
@@ -756,10 +683,12 @@ class _NativeMoveSheet extends StatelessWidget {
           children: [
             SheetTitleBar(title ?? l10n.shellMoveToFolder),
             Flexible(
-              child: _NativeRows(
+              child: NativeOptionList(
+                id: 'drawer-rows',
+                scope: folders,
                 rows: [
                   for (final folder in folders)
-                    _NativeRow({
+                    NativeOptionRow({
                       'kind': 'item',
                       'title': folder.name,
                       'detail': ?_count(folder.id),
@@ -769,13 +698,13 @@ class _NativeMoveSheet extends StatelessWidget {
                       'selected': folder.id == currentFolder,
                     }, pick: () => Navigator.of(context).pop(PickFolder(folder.id))),
                   if (allowCreate)
-                    _NativeRow({
+                    NativeOptionRow({
                       'kind': 'item',
                       'title': l10n.shellNewFolder,
                       'icon': AppIcons.newFolder.codePoint,
                     }, pick: () => Navigator.of(context).pop(const PickNewFolder())),
                   if (anyFiled)
-                    _NativeRow({
+                    NativeOptionRow({
                       'kind': 'item',
                       'title': l10n.shellMoveOutOfFolder,
                       'icon': AppIcons.noFolder.codePoint,

@@ -22,6 +22,15 @@ class NativeSettingsData {
   NativeSettingsData(this.l10n);
   final L10n l10n;
   final panels = <String, NativeSettingsPanel>{};
+  Map<String, String>? _filter;
+
+  void filter(String hint, String query, ValueChanged<String> changed) {
+    _filter = {'hint': hint, 'query': query, 'clear': l10n.commonClear};
+    actions['filter-query'] = (value) {
+      if (value is String) changed(value);
+    };
+  }
+
   final actions = <String, FutureOr<void> Function(Object?)>{};
 
   NativeRow panel(NativeSettingsPanel panel, String title, {SettingSpot? spot, String? footer}) {
@@ -201,6 +210,7 @@ class _NativeSettingsPageState extends State<NativeSettingsPage> {
             if (widget.hub) 'hub': true,
             'title': widget.title,
             'subtitle': ?widget.subtitle,
+            'filter': ?widget.data._filter,
             'observeRow': ?widget.observeRow,
             'backLabel': l.commonBack,
             'target': ?SpotFocus.maybeOf(context)?.target,

@@ -22,10 +22,11 @@ import '../../state/sessions_state.dart';
 import '../common/app_dialog.dart';
 import '../common/feature_tile.dart';
 import '../common/list_page_row.dart';
+import 'native_feature_page.dart';
 import '../common/page_hero.dart';
 import '../common/search_capsule.dart';
 import '../common/segmented_pill.dart';
-import '../settings/native_settings_page.dart';
+import '../settings/native_offline_row.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -76,9 +77,11 @@ class _SchedulesPageState extends ConsumerState<SchedulesPage> {
   );
 
   Future<void> _create() async {
+    final host = ref.read(activeHostProvider);
     final created = await Navigator.of(context)
         .push<ScheduleTask>(MaterialPageRoute(builder: (_) => ScheduleEditorPage(now: widget.now)));
-    if (created == null || !mounted) return;
+    // A task saved after the active host changed belongs to that other host.
+    if (created == null || !mounted || ref.read(activeHostProvider) != host) return;
     showBriefNotice(context, context.l10n.featuresScheduleCreated);
     unawaited(_open(created));
   }
@@ -88,6 +91,7 @@ class _SchedulesPageState extends ConsumerState<SchedulesPage> {
     final l10n = context.l10n;
     final tasks = ref.watch(schedulesProvider);
     final list = tasks.value;
+    final online = ref.watch(activeConnectionProvider).value != null;
     final shown = [
       for (final t in list ?? const <ScheduleTask>[])
         if (_matches(t) &&
@@ -98,8 +102,11 @@ class _SchedulesPageState extends ConsumerState<SchedulesPage> {
             })
           t,
     ];
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      return _nativePage(tasks, shown, online);
+    }
     final Widget body;
-    if (ref.watch(activeConnectionProvider).value == null) {
+    if (!online) {
       body = const FeatureOffline();
     } else if (list == null && tasks.hasError) {
       body = FeatureMessage.error(
@@ -141,7 +148,7 @@ class _SchedulesPageState extends ConsumerState<SchedulesPage> {
         GlassIconButton(
           icon: AppIcons.add,
           tooltip: l10n.featuresNew,
-          onPressed: ref.watch(activeConnectionProvider).value == null ? null : () => unawaited(_create()),
+          onPressed: online ? () => unawaited(_create()) : null,
         ),
       ],
       children: [
@@ -201,6 +208,101 @@ class _SchedulesPageState extends ConsumerState<SchedulesPage> {
       ],
     );
   }
+
+  Widget _nativePage(AsyncValue<List<ScheduleTask>?> tasks, List<ScheduleTask> shown, bool online) {
+    final l = context.l10n;
+    final data = NativeSettingsData(l);
+    final list = tasks.value;
+    final host = ref.watch(activeHostProvider);
+    final client = ref.watch(activeConnectionProvider).value?.client;
+    bool current() =>
+        mounted &&
+        ref.read(activeHostProvider) == host &&
+        identical(ref.read(activeConnectionProvider).value?.client, client);
+    final groups = <NativeRow>[];
+    if (!online) {
+      groups.add(data.group('state', '', [nativeOfflineRow(ref, data)]));
+    } else {
+      groups.add(
+        data.group('create', '', [
+          data.entry('new', list?.isEmpty == true ? l.featuresScheduleNewTask : l.featuresNew, AppIcons.add, () {
+            if (current()) unawaited(_create());
+          }),
+        ]),
+      );
+      if (list == null) {
+        groups.add(
+          data.group('state', '', [
+            if (tasks.hasError)
+              data.link(
+                'retry',
+                l.commonRetry,
+                () => ref.invalidate(schedulesProvider),
+                detail: featureErrorText(l.featuresSchedulesReadFailed, tasks.error!),
+              )
+            else
+              data.info('loading', l.stateLoading, ''),
+          ]),
+        );
+      } else if (list.isEmpty) {
+        groups.add(
+          data.group('state', '', [data.info('empty', l.featuresSchedulesEmpty, l.featuresSchedulesEmptyHint)]),
+        );
+      } else {
+        data.filter(l.featuresSchedulesSearch, _query, (query) => setState(() => _query = query));
+        final active = list.where((task) => task.active).length;
+        groups.add(
+          data.group('filters', '', [
+            for (final (filter, label) in [
+              (ScheduleFilter.all, l.featuresSchedulesAllCount(list.length)),
+              (ScheduleFilter.active, l.featuresSchedulesActiveCount(active)),
+              (ScheduleFilter.ended, l.featuresSchedulesEndedCount(list.length - active)),
+            ])
+              {
+                ...data.link(filter.name, label, () => setState(() => _filter = filter)),
+                'kind': 'radio',
+                'value': _filter == filter,
+              },
+          ]),
+        );
+        // Use the unfiltered position. While a search is in flight a tap
+        // cannot be reinterpreted as the new first result.
+        final visible = shown.toSet();
+        groups.add(
+          data.group('tasks', '', [
+            if (shown.isEmpty)
+              data.info(
+                'no-results',
+                _query.trim().isNotEmpty
+                    ? l.featuresSchedulesNoMatch
+                    : _filter == ScheduleFilter.active
+                    ? l.featuresSchedulesNoActive
+                    : l.featuresSchedulesNoEnded,
+                '',
+              ),
+            for (final (i, task) in list.indexed)
+              if (visible.contains(task))
+                data.entry(
+                  'task-$i',
+                  task.title.isEmpty ? l.featuresScheduleUntitled : task.title,
+                  task.recurring ? AppIcons.recurring : AppIcons.automation,
+                  () {
+                    if (current()) unawaited(_open(task));
+                  },
+                  detail: scheduleSummary(task, now: widget.now),
+                ),
+          ]),
+        );
+      }
+    }
+    return NativeSettingsPage(
+      title: l.featuresSchedules,
+      subtitle: l.featuresSchedulesSubtitle,
+      data: data,
+      groups: groups,
+      scope: (host, client, list),
+    );
+  }
 }
 
 class _TaskRow extends StatelessWidget {
@@ -238,6 +340,25 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
   late ScheduleTask _task = widget.task;
   bool _busy = false;
 
+  /// The host this page was opened on. Once another host is active the task
+  /// is gone: nothing on this page may act any more.
+  late final HostRef _host;
+  bool _retired = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _host = ref.read(activeHostProvider);
+  }
+
+  bool get _owned => mounted && !_retired && ref.read(activeHostProvider) == _host;
+
+  /// A page that outlived its host leaves as soon as nothing covers it.
+  void _leave() {
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    if (Navigator.of(context).canPop()) Navigator.of(context).pop();
+  }
+
   void _toast(String text) => ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(text)));
 
   /// The freshest copy of the task: the catalog's, else the last one seen.
@@ -247,17 +368,24 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
   }
 
   Future<void> _openEditor() async {
+    if (!_owned || _busy) return;
     final saved = await Navigator.of(context).push<ScheduleTask>(
       MaterialPageRoute(
         builder: (_) => ScheduleEditorPage(task: _current(), now: widget.now),
       ),
     );
-    if (saved == null || !mounted) return;
+    if (!mounted) return;
+    if (!_owned) {
+      _leave();
+      return;
+    }
+    if (saved == null) return;
     setState(() => _task = saved);
     showBriefNotice(context, context.l10n.commonSaved);
   }
 
   Future<void> _runNow() async {
+    if (!_owned || _busy) return;
     final client = ref.read(activeConnectionProvider).value?.client;
     if (client == null) return _toast(context.l10n.commonEngineUnreachable);
     final task = _current();
@@ -265,18 +393,28 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
     try {
       await runScheduleNow(client, task, timeZone: ref.read(deviceTimeZoneProvider).value);
       if (!mounted) return;
+      if (!_owned) {
+        _leave();
+        return;
+      }
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
           content: Text(context.l10n.featuresScheduleSent),
           persist: false,
           action: SnackBarAction(
             label: context.l10n.featuresView,
-            onPressed: () => openSessionInChat(context, ref, task.sessionId),
+            onPressed: () {
+              if (_owned) openSessionInChat(context, ref, task.sessionId);
+            },
           ),
         ),
       );
     } catch (error) {
       if (!mounted) return;
+      if (!_owned) {
+        _leave();
+        return;
+      }
       final unavailable = task.usesTargetProtocol && client.isOptionalEndpointAbsent(error, 'schedule/run');
       _toast(unavailable ? context.l10n.remoteWorkspaceErrUnsupported : context.l10n.featuresSendFailed);
     } finally {
@@ -285,6 +423,7 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
   }
 
   Future<void> _delete() async {
+    if (!_owned || _busy) return;
     final ok = await showAppDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
@@ -303,7 +442,14 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
         ],
       ),
     );
-    if (ok != true || !mounted) return;
+    if (!mounted) return;
+    // The host may have changed while the question was up: that answer was
+    // for the old one, and a retired page does not act on it.
+    if (!_owned) {
+      _leave();
+      return;
+    }
+    if (ok != true) return;
     final client = ref.read(activeConnectionProvider).value?.client;
     if (client == null) return _toast(context.l10n.commonEngineUnreachable);
     Feel.thud();
@@ -311,8 +457,12 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
     final task = _current();
     try {
       final deleted = await client.deleteSchedule(task);
-      ref.invalidate(schedulesProvider);
       if (!mounted) return;
+      if (!_owned) {
+        _leave();
+        return;
+      }
+      ref.invalidate(schedulesProvider);
       if (deleted) {
         showBriefNotice(context, context.l10n.featuresScheduleDeleted);
       } else {
@@ -320,22 +470,32 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
       }
       Navigator.of(context).pop();
     } catch (e) {
-      if (mounted) {
-        setState(() => _busy = false);
-        if (task.usesTargetProtocol && client.isOptionalEndpointAbsent(e, 'schedule/edit')) {
-          _toast(context.l10n.remoteWorkspaceErrUnsupported);
-        } else if (e is DshRemoteException && e.code == 'schedule_conflict') {
-          ref.invalidate(schedulesProvider);
-          _toast(context.l10n.featuresScheduleConflict);
-        } else {
-          _toast(featureErrorText(context.l10n.featuresDeleteFailed, e));
-        }
+      if (!mounted) return;
+      if (!_owned) {
+        _leave();
+        return;
+      }
+      setState(() => _busy = false);
+      if (task.usesTargetProtocol && client.isOptionalEndpointAbsent(e, 'schedule/edit')) {
+        _toast(context.l10n.remoteWorkspaceErrUnsupported);
+      } else if (e is DshRemoteException && e.code == 'schedule_conflict') {
+        ref.invalidate(schedulesProvider);
+        _toast(context.l10n.featuresScheduleConflict);
+      } else {
+        _toast(featureErrorText(context.l10n.featuresDeleteFailed, e));
       }
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    // A page that outlived its host leaves as soon as nothing covers it.
+    ref.listen(activeHostProvider, (previous, next) {
+      if (next != _host) {
+        _retired = true;
+        _leave();
+      }
+    });
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
@@ -344,12 +504,11 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
     final session = sessions?.where((s) => s.sessionId == task.sessionId).firstOrNull;
     final sessionTitle = session?.projections.title?.trim();
     final history = ref.watch(scheduleHistoryProvider(widget.task));
-    final host = ref.watch(activeHostProvider);
+    final owned = ref.watch(activeHostProvider) == _host && !_retired;
     if (ref.watch(operatingSystemProvider) == 'android') {
       return _nativeDetail(
         context,
         task: task,
-        host: host,
         chatOpenable: session != null,
         linkedChat: sessions == null
             ? null
@@ -418,7 +577,7 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
                       : sessionTitle == null || sessionTitle.isEmpty
                       ? l10n.commonUntitledChat
                       : sessionTitle,
-                  onTap: session == null ? null : () => openSessionInChat(context, ref, task.sessionId),
+                  onTap: session == null || !owned ? null : () => openSessionInChat(context, ref, task.sessionId),
                 ),
               ],
             ),
@@ -439,13 +598,13 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
                   ListPageRow(
                     icon: AppIcons.edit,
                     title: l10n.featuresScheduleEdit,
-                    onTap: _busy ? null : () => unawaited(_openEditor()),
+                    onTap: _busy || !owned ? null : () => unawaited(_openEditor()),
                   ),
                 ListPageRow(
                   icon: AppIcons.play,
                   title: l10n.featuresScheduleRunNow,
                   chevron: false,
-                  onTap: _busy ? null : () => unawaited(_runNow()),
+                  onTap: _busy || !owned ? null : () => unawaited(_runNow()),
                 ),
               ],
             ),
@@ -476,7 +635,7 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
                     title: l10n.featuresScheduleHistoryReadFailed,
                     subtitle: featureErrorReason(error),
                     meta: l10n.commonRetry,
-                    onTap: () => ref.invalidate(scheduleHistoryProvider(widget.task)),
+                    onTap: owned ? () => ref.invalidate(scheduleHistoryProvider(widget.task)) : null,
                   ),
                 ],
                 _ => [const QuietSpinner(padding: EdgeInsets.symmetric(vertical: 18))],
@@ -496,7 +655,7 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
                   danger: true,
                   title: l10n.featuresScheduleDelete,
                   chevron: false,
-                  onTap: _busy ? null : () => unawaited(_delete()),
+                  onTap: _busy || !owned ? null : () => unawaited(_delete()),
                 ),
               ],
             ),
@@ -509,36 +668,41 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
   /// The same page on Android, as the registered native settings page: the
   /// rows carry the rule, the instruction, the operations and the run
   /// history. Deleting still asks first; a row is inert while an operation
-  /// runs and once the active host is another one, so nothing a replaced host
-  /// sent can act on this page.
+  /// runs and once the page's host is no longer the active one.
   Widget _nativeDetail(
     BuildContext context, {
     required ScheduleTask task,
-    required Object? host,
     required bool chatOpenable,
     required String? linkedChat,
     required AsyncValue<ScheduleHistory> history,
   }) {
     final l10n = context.l10n;
     final data = NativeSettingsData(l10n);
-    bool owned() => mounted && ref.read(activeHostProvider) == host;
-    VoidCallback? when(bool ready, VoidCallback run) => ready && owned() ? run : null;
-    final h = history.value;
-    final retention = h != null && h.pruned && h.retentionDays != null
-        ? h.retentionRecords == null
-              ? l10n.featuresScheduleRetentionUnknown(h.retentionDays!)
-              : l10n.featuresScheduleRetention(h.retentionDays!, h.retentionRecords!)
+    VoidCallback? when(bool ready, VoidCallback run) => ready && _owned
+        ? () {
+            if (_owned) run();
+          }
         : null;
+    String? retention;
+    if (history.value case final h? when h.pruned && h.retentionDays != null) {
+      retention = h.retentionRecords == null
+          ? l10n.featuresScheduleRetentionUnknown(h.retentionDays!)
+          : l10n.featuresScheduleRetention(h.retentionDays!, h.retentionRecords!);
+    }
     return NativeSettingsPage(
       title: task.title.isEmpty ? l10n.featuresScheduleUntitled : task.title,
       data: data,
-      // A new host retires what the page sent before it.
-      scope: (host, task.id),
+      // The page's own host: a retired page's rows are turned off, never
+      // re-armed for the host that replaced it.
+      scope: (_host, task, _busy, _retired),
+      subtitle: task.active ? l10n.featuresScheduleActive : l10n.featuresEnded,
       groups: [
         data.group('rule', l10n.featuresScheduleRule, [
-          if (task.active)
-            if (task.lastDeliveredAt case final last?)
-              data.info('last-run', l10n.featuresScheduleLastRun, formatWhen(last, now: widget.now)),
+          data.info('rule-summary', l10n.featuresScheduleRun, scheduleRule(task)),
+          if (task.active && task.scheduledAt != null)
+            data.info('next-run', l10n.featuresScheduleNextRun, formatWhen(task.scheduledAt!, now: widget.now)),
+          if (task.lastDeliveredAt case final last?)
+            data.info('last-run', l10n.featuresScheduleLastRun, formatWhen(last, now: widget.now)),
           if (task.timeZone case final tz?)
             data.info('time-zone', l10n.featuresTimeZone, zoneLabel(tz, at: widget.now)),
           data.link(
@@ -549,44 +713,41 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
           ),
         ]),
         data.group('instruction', l10n.featuresScheduleInstruction, [
-          data.info('prompt', l10n.featuresScheduleInstruction, task.prompt.isEmpty ? '—' : task.prompt),
+          {
+            ...data.info('prompt', l10n.featuresScheduleInstruction, task.prompt.isEmpty ? '—' : task.prompt),
+            'selectable': true,
+          },
         ]),
         data.group('operations', '', [
-          if (task.active)
-            data.link('edit', l10n.featuresScheduleEdit, when(!_busy, () => unawaited(_openEditor()))),
+          if (task.active) data.link('edit', l10n.featuresScheduleEdit, when(!_busy, () => unawaited(_openEditor()))),
           data.link('run-now', l10n.featuresScheduleRunNow, when(!_busy, () => unawaited(_runNow()))),
         ]),
-        data.group(
-          'history',
-          l10n.featuresScheduleHistory,
-          switch (history) {
-            AsyncData(:final value) when value.runs.isEmpty => [
-              data.link(
-                'history-empty',
-                value.missing == null ? l10n.featuresScheduleNeverRun : l10n.featuresScheduleHistoryUnavailable,
-                null,
+        data.group('history', l10n.featuresScheduleHistory, switch (history) {
+          AsyncData(:final value) when value.runs.isEmpty => [
+            data.link(
+              'history-empty',
+              value.missing == null ? l10n.featuresScheduleNeverRun : l10n.featuresScheduleHistoryUnavailable,
+              null,
+            ),
+          ],
+          AsyncData(:final value) => [
+            for (final (i, run) in value.runs.indexed)
+              data.info(
+                'run-$i',
+                run.deliveredAt == null ? '—' : formatWhen(run.deliveredAt!, now: widget.now),
+                run.prompt?.split('\n').first ?? '—',
               ),
-            ],
-            AsyncData(:final value) => [
-              for (final (i, run) in value.runs.indexed)
-                data.info(
-                  'run-$i',
-                  run.deliveredAt == null ? '—' : formatWhen(run.deliveredAt!, now: widget.now),
-                  run.prompt?.split('\n').first ?? '—',
-                ),
-            ],
-            AsyncError(:final error) => [
-              data.link(
-                'history-retry',
-                l10n.featuresScheduleHistoryReadFailed,
-                when(true, () => ref.invalidate(scheduleHistoryProvider(widget.task))),
-                detail: featureErrorReason(error),
-              ),
-            ],
-            _ => [data.link('history-loading', l10n.featuresScheduleHistory, null, detail: '…')],
-          },
-          footer: retention,
-        ),
+          ],
+          AsyncError(:final error) => [
+            data.link(
+              'history-retry',
+              l10n.featuresScheduleHistoryReadFailed,
+              when(true, () => ref.invalidate(scheduleHistoryProvider(widget.task))),
+              detail: featureErrorReason(error),
+            ),
+          ],
+          _ => [data.link('history-loading', l10n.featuresScheduleHistory, null, detail: '…')],
+        }, footer: retention),
         data.group('delete', '', [
           data.link('delete', l10n.featuresScheduleDelete, when(!_busy, () => unawaited(_delete()))),
         ]),

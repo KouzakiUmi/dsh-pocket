@@ -131,7 +131,7 @@ internal data class NativeSettingsSearchModel(
     }
 }
 
-private class SearchGlyphView(context: Context, private val kind: Int) : View(context) {
+internal class SearchGlyphView(context: Context, private val kind: Int) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND

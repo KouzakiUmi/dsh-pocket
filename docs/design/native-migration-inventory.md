@@ -24,6 +24,16 @@
 - [聊天加号菜单](../../app/lib/ui/chat/widgets/plus_panel.dart)在 Android 的 DSH 和 Agent 聊天中使用[原生网格](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativePlusGrid.kt)。内置入口按连接能力显示，DSH 可另列最多八个插件工具。跨端只传显示信息、版本和位置。等值重建和主题、字号调整保留当前操作版本，插件被替换或操作内容改变后旧点击失效。按钮内的竖向拖动超过系统阈值后取消点击。弹层滚动、会话设置、插件执行、文件选取和草稿归属仍由 Flutter 与 Dart 管理。原生加载失败可在弹层内重试或取消。
 - [Agent 聊天](../../app/lib/ui/chat/agent_chat_screen.dart)在切换会话或主机后丢弃旧菜单的点击、文件选择结果和报错。切回原会话也不会恢复已失效的选择。正常选取保留草稿文字。
 
+- [聊天输入区](../../app/lib/ui/chat/composer.dart)和蜂群使用[原生按键](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeComposerKey.kt)和[原生横条](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeComposerStrip.kt)。覆盖添加、发送、停止、语音开始与结束、取消、音量、全屏完成、待发文件、脱敏引用和发送方式。Android 只接收显示字段与最长边 160 像素的首帧缩略图。输入法编辑、长按说话的松手判定、原始附件、会话身份和发送仍由原控制器管理。
+- [侧滑快捷入口](../../app/lib/ui/shell/quick_panel.dart)、[会话抽屉](../../app/lib/ui/shell/drawer/folder_sheets.dart)的排序、文件夹操作和移动菜单，以及[终端](../../app/lib/ui/terminal/terminal_page.dart)的标签菜单和 Shell 选择使用 Android 列表。文件夹编辑、拖动排序和终端文字输入仍沿用既有界面。
+
+**2.3.14 之后的功能与管理页面（未发布）**
+
+- [全部功能](../../app/lib/ui/features/all_features_page.dart)用原生分组行保留当前会话、机器人未读数、插件、网页次入口和全部设置。外部 Agent 会话不具备 DSH 会话操作资格。技能目录和详情、后台任务列表、会话日志导出、Agent 预设列表、操作与可选取的配置文档复用原生页面。技能只写入指定草稿，手机技能复核仍检查来源。后台输出沿用已有日志视图。
+- [自动化任务](../../app/lib/ui/features/schedules_page.dart)的查询、筛选、列表、详情和运行记录由一个列表页和一个详情页承载。原生输入框保留输入法组合文字和光标，Dart 继续按名称、指令和规则筛选。删除仍需确认，切换主机后旧详情失效。新建和编辑表单沿用原流程。
+- [Agent 团队](../../app/lib/ui/agents/team_page.dart)的成员、任务看板、消息及详情和[子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)直接使用 Android 页面。切换成员仍由 Dart 登记父子会话关系。安全模式下不能启用已停用的团队插件。
+- [工作区](../../app/lib/ui/workspace/workspaces_page.dart)总览、切换列表、操作与分组菜单使用原生行。长按工作区打开操作菜单，点按切换。搜索输入、目录选择器、重命名和移除确认沿用原流程。[关于](../../app/lib/ui/settings/about_page.dart)的版本、更新偏好、项目链接、许可入口和作者彩蛋使用原生行，更新与安装流程仍由已有控制器负责。
+
 **当前优先级**　先推进 Android 前端，复用已有会话与权限逻辑。迁移后的 Android 页面直接使用原生实现，取消旧页面回退。见[文件改动详情页](#文件改动详情页)和[原生页面入口](#原生页面入口)。[Node 运行期优化与 Bun AOT 兼容性](../node-runtime.md)留待前端迁移完成后再评估。
 
 ## 1. 生产入口与当前边界
@@ -45,7 +55,7 @@
 | 2 | 写操作与权限网关 | 仍在 Dart/Flutter。`chat_state.dart:1540,1960,2657,2878,2920` 仍负责 `watchHostRequests`、send、cancel、审批和提问 | 原生通道无写端点；命令所有权、幂等请求、审批策略、自动批准、通知按钮回写、旧 Host 回调隔离仍在 Dart | `chat_host_approval_test.dart`、`auto_approve_test.dart`、`chat_lifecycle_test.dart`、`session_sync_*`；必须证明发送/取消/审批/提问恰好一次、先关旧读源再切换、断线重连不重复、旧 Host 迟到回复不生效 |
 | 3 | 外部 Agent 与蜂群 | 部分原生。`NativeModelPicker.kt`、`NativeHiveCanvas.kt` 已提供局部原生 UI | `agent_backend_state.dart` 的 attach/resume/close/模型切换/权限模式、`hive_state.dart` 的 `HiveWatch/HiveModel/RoomLog`、房间与成员状态、ACP 队列和运行时桥仍在 Dart；`AgentChatScreen`、`ui/hive/*` 仍是 Flutter | `app/test/agents/*`、`app/test/hive/*`、`runtime/tests/pocket-{agy,dsh}-model.test.mjs`；核对模型切换读回、单成员 stop 与 room stop、跨主机身份、休眠唤醒、迟到回调、审批/提问和长列表 |
 | 4 | 系统服务状态机 | 部分原生。`DshFlutterEngine.kt` 已注册 Runtime、Notify、Update、Files、Media、Voice、Phone、Companion、Pet、Shortcuts、Usage 等 Kotlin 插件 | 服务生命周期、偏好、重试、缓存、权限结果、后台调度和 UI 状态仍由 `connection_state.dart`、`notify_state.dart`、`update_state.dart`、`terminal_state.dart`、`companion_state.dart` 等编排 | `app/test/update/*`、`app/test/notify/*`、`app/test/engine/*`、`app/test/files/*`、`app/test/phone/*`、`app/test/media/*`；真机核对进程死亡/强停、冷启、后台服务、通知恰一次、安装摘要/签名、文件授权与取消 |
-| 5 | 功能 UI 与交互 | 部分原生。普通消息正文、标题、普通引用、围栏代码、表格、提示框、Markdown 位图、块级公式、长文分段、链接及原位选字、单步详情、消息选文、回合脚注、本轮轨迹与会话详情的步骤列表、回复操作栏、文件改动卡、消息与会话操作菜单、删除确认、会话搜索和归档浏览、设置首页、设置搜索、界面、个性化、系统权限、通知、诊断、后台运行、隐私与分享、会话权限、图像与视频、语音设置、引擎参数首页和多项引擎表单已迁移到原生界面，以及原生阅读、搜索、输入区候选列表和加号菜单网格、模型选择器、蜂群底图、文件改动、长输出、日志、性能、引擎设置、使用统计、个人偏好编辑器、语言选择、对话字号、字体选择、快捷入口编辑、精简模式开关、启动模式、首页选择、表格底色和手机记录 | 主导航、会话列表、输入区、设置、渠道、文件、终端、插件、工坊、酒馆、伙伴、宠物、远程/配对、更新等大部分页面仍是 Flutter；`app/lib/ui` 与 `app/lib/state` 是主要残留 | `app/test/chat/*`、`app/test/shell/*`、`app/test/settings/*`、`app/test/hive/*`、`app/test/engine/*`；320dp、动态字号、TalkBack、键盘、旋转、手势、返回栈和长列表验收 |
+| 5 | 功能 UI 与交互 | 部分原生。普通消息正文、标题、普通引用、围栏代码、表格、提示框、Markdown 位图、块级公式、长文分段、链接及原位选字、单步详情、消息选文、回合脚注、本轮轨迹与会话详情的步骤列表、回复操作栏、文件改动卡、消息与会话操作菜单、删除确认、会话搜索和归档浏览、设置首页、设置搜索、界面、个性化、系统权限、通知、诊断、后台运行、隐私与分享、会话权限、图像与视频、语音设置、引擎参数首页和多项引擎表单已迁移到原生界面，以及原生阅读、搜索、输入区候选列表和加号菜单网格、模型选择器、蜂群底图、文件改动、长输出、日志、性能、引擎设置、使用统计、个人偏好编辑器、语言选择、对话字号、字体选择、快捷入口编辑、精简模式开关、启动模式、首页选择、表格底色和手机记录 | 主导航、会话列表、输入法编辑、主题预览、渠道、文件管理、终端正文、插件、工坊、酒馆、伙伴、宠物、远程配对、更新安装等仍含 Flutter 界面；`app/lib/ui` 与 `app/lib/state` 是主要残留 | `app/test/chat/*`、`app/test/shell/*`、`app/test/settings/*`、`app/test/hive/*`、`app/test/engine/*`；320dp、动态字号、TalkBack、键盘、旋转、手势、返回栈和长列表验收 |
 | 6 | 根导航与生产入口切换 | 仍在 Dart/Flutter。`main.dart`、`app.dart`、`RootGate`、`HomeShell` 是真实生产入口 | 需要用 Kotlin 根导航/生命周期替换 Flutter `MaterialApp` 主导航，处理 onboarding、deep link、设置、启动页、返回栈、进程恢复；这是最后切换点 | `app/test/shell/*`、`app/test/launch/*`、`app/integration_test/*`；冷启/热启、前后台、进程死亡、深链、返回栈、无 Flutter 主流程依赖 |
 
 1→2→3 是会话主权迁移顺序。4 可与 1 之后的工作并行。5 中的数据展示页面可先用现有控制器和原生视图交付。涉及会话写入、权限或系统服务的能力，仍按 1–4 的契约逐项验收。6 在主要页面和服务可由原生承载后切换，保留现有入口直至验收完成。
