@@ -440,7 +440,7 @@ void main() {
     expect(server.requests.where((r) => r['op'] == 'open'), hasLength(1));
   });
 
-  for (final backend in ['claude', 'acp:gemini', 'acp:qwen', 'acp:agy']) {
+  for (final backend in ['claude', 'acp:qwen', 'acp:agy']) {
     testWidgets('$backend shows channel names separately and refreshes only confirmed live options', (tester) async {
       final (:server, :container) = await mountHarness(
         tester,

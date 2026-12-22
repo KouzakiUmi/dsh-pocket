@@ -53,7 +53,7 @@ class AgentEngineOption {
 /// Converts a detection snapshot's installed backends into [KnownAgent] entries.
 List<KnownAgent> knownAgentsFromBackends(Iterable<AgentBackendInfo> backends) => [
   for (final b in backends)
-    if (b.installed) KnownAgent(id: b.id, label: b.label, signInMissing: b.signInMissing),
+    if (b.installed && b.id != 'acp:gemini') KnownAgent(id: b.id, label: b.label, signInMissing: b.signInMissing),
 ];
 
 /// Builds the deduplicated switcher list: one DSH entry plus each non-DSH known agent.
@@ -134,11 +134,12 @@ class KnownAgents extends Notifier<List<KnownAgent>> {
         if (stored == null || !ref.mounted || _host != host || revision != _revision) return;
         state = [
           for (final row in jsonDecode(stored) as List)
-            KnownAgent(
-              id: (row as Map)['id'] as String,
-              label: row['label'] as String,
-              signInMissing: row['signInMissing'] == true,
-            ),
+            if (row is Map && row['id'] != 'acp:gemini')
+              KnownAgent(
+                id: row['id'] as String,
+                label: row['label'] as String,
+                signInMissing: row['signInMissing'] == true,
+              ),
         ];
       } catch (_) {
         // A later detection replaces an unreadable list.

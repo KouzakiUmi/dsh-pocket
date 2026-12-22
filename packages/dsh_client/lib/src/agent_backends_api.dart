@@ -1,5 +1,5 @@
 /// External agent backends on a Host — Claude Code, Codex and agents that
-/// speak ACP (Antigravity, OpenCode, Gemini CLI…) — served by the bridge next
+/// speak ACP (Antigravity, OpenCode, Qwen Code…) — served by the bridge next
 /// to DSH (`runtime/bridge/dsh-go-bridge/lib/agents/`).
 ///
 /// * `GET /dsh-go/v1/agent-backends`: every backend with what detection found
@@ -237,7 +237,7 @@ class AgentBackendsSnapshot {
   factory AgentBackendsSnapshot.fromJson(Object? json) {
     final map = asMapOrEmpty(json);
     return AgentBackendsSnapshot(
-      backends: asListOrEmpty(map['backends']).map(AgentBackendInfo.fromJson).toList(growable: false),
+      backends: asListOrEmpty(map['backends']).map(AgentBackendInfo.fromJson).where((b) => b.id != 'acp:gemini').toList(growable: false),
       live: asListOrEmpty(map['live']).map(AgentLiveSession.fromJson).toList(growable: false),
     );
   }

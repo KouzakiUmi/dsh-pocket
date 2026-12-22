@@ -674,7 +674,6 @@ void main() {
         ('claude', 'ok', null, 'anthropic', null, false, 0),
         ('codex', 'missing', null, 'responses', null, false, 0),
         ('acp:agy', 'unknown', null, 'gemini', null, false, 0),
-        ('acp:gemini', 'missing', null, 'gemini', null, false, 0),
         ('acp:qwen', 'unknown', null, 'openai', null, false, 0),
         ('acp:pi', 'ok', null, 'multi', null, false, 0),
         ('acp:custom-foo', 'unknown', null, 'multi', null, false, 0),

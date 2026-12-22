@@ -161,7 +161,7 @@ void main() {
           'companion_touch_hint_done': true,
           'companion_home_hint_done': true,
           'companion_initiative_enabled': true,
-          'companion_hive_helpers': ['claude', 'codex', 'acp:gemini'],
+          'companion_hive_helpers': ['claude', 'codex', 'acp:agy'],
         });
         await tester.pumpWidget(
           RepaintBoundary(

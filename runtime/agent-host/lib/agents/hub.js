@@ -313,7 +313,7 @@ export class AgentHub {
         resolveEnv: () => this.#resolveAgyEnv(module),
       });
     }
-    if (spec.key === 'gemini' || spec.key === 'opencode') {
+    if (spec.key === 'opencode') {
       return attachPresetAcpChannel(spec, {
         resolveEnv: () => this.#resolveAcpEnv(module, backendId),
       });
@@ -355,7 +355,7 @@ export class AgentHub {
       useInstalledClaudeSdk(module, this.#dataRoot);
       const customSpecs = await this.#custom.list();
       const specs = [
-        ...module.ACP_PRESETS.map(spec => this.#wrapPresetSpec(module, spec)),
+        ...module.ACP_PRESETS.filter(spec => spec.key !== 'gemini').map(spec => this.#wrapPresetSpec(module, spec)),
         ...this.#dshAgent ? [DSH_AGENT] : [],
         ...customSpecs.map(spec => this.#wrapCustomSpec(module, spec)),
       ];

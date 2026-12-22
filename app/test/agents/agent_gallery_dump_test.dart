@@ -115,13 +115,6 @@ AgentBackendsSnapshot _backends({bool agyInstalled = false}) => AgentBackendsSna
       'installed': false,
       'hint': 'npm install -g opencode-ai',
     },
-    {
-      'id': 'acp:gemini',
-      'label': 'Gemini CLI',
-      'kind': 'acp',
-      'installed': false,
-      'hint': 'npm install -g @google/gemini-cli',
-    },
   ],
   'live': const <Object?>[],
 });

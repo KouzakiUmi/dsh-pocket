@@ -4,14 +4,15 @@
   "patches": [
     "pocket-codex-context",
     "pocket-agy-model",
-    "pocket-acp-timeout"
+    "pocket-acp-timeout",
+    "pocket-remove-gemini-cli"
   ],
   "version": "0.21.2",
   "commit": "ede33a9878c0a011468fdf54b2f699169f7e8ecf",
   "files": {
     "agent-backends.mjs": {
-      "bytes": 1175903,
-      "sha256": "c991b28b57836d1871539e7c81a0542c1210edd9851368a403fc72cf44874845"
+      "bytes": 1175727,
+      "sha256": "91b22ed20e2c4fee4cb6b3c17a7038cf65ac4b3645fb18f78d23c8ac32bd72ba"
     }
   }
 }

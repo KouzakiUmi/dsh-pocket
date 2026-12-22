@@ -13,6 +13,7 @@ import 'package:dsh_app/state/workspaces_state.dart';
 import 'package:dsh_app/ui/chat/agent/agent_empty_state.dart';
 import 'package:dsh_app/ui/remote/agent_backend_section.dart';
 import 'package:dsh_app/ui/remote/agent_settings_page.dart';
+import 'package:dsh_app/ui/remote/agent_setup.dart';
 import 'package:dsh_app/ui/remote/agent_sign_in_page.dart';
 import 'package:dsh_app/ui/remote/agents_page.dart';
 import 'package:dsh_app/ui/terminal/terminal_page.dart';
@@ -155,7 +156,6 @@ void main() {
 
   for (final (id, name, package, login) in [
     ('acp:opencode', 'OpenCode', 'opencode-ai', 'opencode auth login'),
-    ('acp:gemini', 'Gemini CLI', '@google/gemini-cli', 'gemini'),
     ('acp:qwen', 'Qwen Code', '@qwen-code/qwen-code', 'qwen'),
   ]) {
     testWidgets('$name: only the npm command reaches the clipboard and shell; returning refreshes detection', (
@@ -222,8 +222,8 @@ void main() {
   });
 
   testWidgets('a detection timeout keeps re-check and the manual install command one expansion away', (tester) async {
-    const id = 'acp:gemini';
-    const command = 'npm i -g @google/gemini-cli';
+    const id = 'acp:qwen';
+    const command = 'npm i -g @qwen-code/qwen-code';
     await open(tester, const AgentSettingsPage(backendId: id), id, hint: 'detection timed out');
     // Collapsed: still nothing executable, and the timeout copy replaces 「未安装」.
     expect(find.byType(AgentCommandBox), findsNothing);
@@ -295,15 +295,15 @@ void main() {
   }
 
   testWidgets('manual re-check bypasses old detection after installing elsewhere', (tester) async {
-    const id = 'acp:gemini';
-    await open(tester, const AgentSettingsPage(backendId: id), id, hint: 'npm install -g @google/gemini-cli');
+    const id = 'acp:qwen';
+    await open(tester, const AgentSettingsPage(backendId: id), id, hint: 'npm install -g @qwen-code/qwen-code');
     await tester.tap(find.text('重新检测'));
     await pumpFrames(tester);
     expect(refreshes, 1);
     expect(find.byType(AgentCommandBox), findsNothing);
     await tester.tap(find.text('登录'));
     await pumpFrames(tester);
-    expect(tester.widget<AgentCommandBox>(find.byType(AgentCommandBox)).command, 'gemini');
+    expect(tester.widget<AgentCommandBox>(find.byType(AgentCommandBox)).command, 'qwen');
   });
 
   testWidgets('Codex still offers native sign-in and API keys', (tester) async {
@@ -486,7 +486,9 @@ void main() {
       isFalse,
     );
     expect(offerAgentSignIn(agent('acp:custom-demo', auth: 'unknown')), isFalse);
-    expect(offerAgentSignIn(agent('acp:gemini', installed: false)), isFalse);
+    expect(terminalAgentSetup.containsKey('acp:gemini'), isFalse);
+    expect(agentLoginCommand('acp:gemini'), isNull);
+    expect(offerAgentSignIn(agent('acp:gemini', installed: true)), isFalse);
     expect(offerAgentSignIn(agent('acp:pi', auth: 'unknown')), isTrue);
     expect(offerAgentSignIn(agent('acp:agy', auth: 'missing')), isTrue);
   });

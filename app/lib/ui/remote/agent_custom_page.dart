@@ -26,7 +26,7 @@ import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 
 /// Name and command line the add sheet fills in.
-// Agents the Host does not already list (Gemini CLI, OpenCode, Qwen Code, Pi
+// Agents the Host does not already list (OpenCode, Qwen Code, Pi
 // and Antigravity are built in; Claude Code and Codex are native).
 const _presets = [('Goose', 'goose acp')];
 

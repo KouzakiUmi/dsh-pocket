@@ -386,7 +386,7 @@ class HiveWatch {
       hasAvailability: here['disabled'] is List,
       agents: [
         for (final agent in asListOrEmpty(here['agents']).map(asMapOrEmpty))
-          if (asString(agent['id']) case final id?) (id: id, label: asString(agent['label']) ?? id),
+          if (asString(agent['id']) case final id? when id != 'acp:gemini') (id: id, label: asString(agent['label']) ?? id),
       ],
       sessions: [
         for (final session in asListOrEmpty(here['sessions']).map(asMapOrEmpty))

@@ -145,7 +145,7 @@ class AgentBackendChoiceController extends Notifier<String?> {
   Future<void> _load(String key, int selection) async {
     try {
       final stored = (await SharedPreferences.getInstance()).getString(key);
-      if (!ref.mounted || _key != key || stored == null || stored.isEmpty) return;
+      if (!ref.mounted || _key != key || stored == null || stored.isEmpty || stored == 'acp:gemini') return;
       final disabled = await ref.read(disabledAgentBackendsProvider.future);
       if (ref.mounted && _key == key && _selection == selection && !disabled.contains(stored)) {
         state = stored;
@@ -154,6 +154,7 @@ class AgentBackendChoiceController extends Notifier<String?> {
   }
 
   Future<void> select(String? backendId) async {
+    if (backendId == 'acp:gemini') return;
     final key = _key;
     final selection = ++_selection;
     if (backendId != null) {

@@ -277,8 +277,8 @@ class ModelChannel {
       piModelProvider: asString(map['piModelProvider']),
       piReasoningModels: asStringList(map['piReasoningModels']),
       dsh: asString(map['dsh']),
-      fits: asStringList(map['fits']).toSet(),
-      uses: asStringList(map['uses']).toSet(),
+      fits: asStringList(map['fits']).where((id) => id != 'acp:gemini').toSet(),
+      uses: asStringList(map['uses']).where((id) => id != 'acp:gemini').toSet(),
       note: asString(map['note']) ?? '',
       modelSlots: _asStringMap(map['modelSlots']),
       authHeader: _nonEmptyString(map['authHeader']) ?? 'auto',
@@ -353,7 +353,7 @@ class ModelChannelTarget {
                ? 'anthropic'
                : backend == 'codex'
                ? 'responses'
-               : backend == 'acp:agy' || backend == 'acp:gemini'
+               : backend == 'acp:agy'
                ? 'gemini'
                : backend == 'acp:qwen'
                ? 'openai'
@@ -407,7 +407,7 @@ class ModelChannels {
     final gatewayMap = asMap(map['gateway']);
     return ModelChannels(
       channels: asListOrEmpty(map['channels']).map(ModelChannel.fromJson).toList(growable: false),
-      targets: asListOrEmpty(map['targets']).map(ModelChannelTarget.fromJson).toList(growable: false),
+      targets: asListOrEmpty(map['targets']).map(ModelChannelTarget.fromJson).where((t) => t.backend != 'acp:gemini').toList(growable: false),
       gateway: gatewayMap == null ? null : AgentGatewayStatus.fromJson(gatewayMap),
     );
   }

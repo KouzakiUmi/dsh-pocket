@@ -17,7 +17,6 @@ import '../empty_actions.dart' show quietCardRim, quietChipFill;
     'claude' => 'claude',
     'codex' => 'codex',
     'acp:agy' => 'antigravity',
-    'acp:gemini' => 'gemini',
     'acp:qwen' => 'qwen',
     'acp:opencode' => 'opencode',
     'acp:pi' => 'pi',

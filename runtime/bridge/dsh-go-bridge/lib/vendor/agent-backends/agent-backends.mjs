@@ -27747,7 +27747,6 @@ function acpSessionPrefs(host) {
 var ACP_PRESETS = [
   { key: "agy", label: "Antigravity", command: "agy", args: ["acp"], versionArgs: ["--version"], hint: "Install the Antigravity CLI (agy) and run `agy login`." },
   { key: "opencode", label: "OpenCode", command: "opencode", args: ["acp"], versionArgs: ["--version"], hint: "Install OpenCode: npm i -g opencode-ai" },
-  { key: "gemini", label: "Gemini CLI", command: "gemini", args: ["--experimental-acp"], versionArgs: ["--version"], hint: "Install Gemini CLI: npm i -g @google/gemini-cli" },
   { key: "qwen", label: "Qwen Code", command: "qwen", args: ["--experimental-acp"], versionArgs: ["--version"], hint: "Install Qwen Code: npm i -g @qwen-code/qwen-code" },
   { key: "pi", label: "Pi", command: "pi-acp", args: [], hint: "Install Pi and its ACP adapter: npm i -g @earendil-works/pi-coding-agent pi-acp. Run `pi` to sign in." }
 ];

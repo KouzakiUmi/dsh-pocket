@@ -145,7 +145,7 @@ void main() {
       (id: 'a', agent: 'claude', name: 'Claude'),
       (id: 'b', agent: 'codex', name: 'Codex'),
       (id: 'c', agent: 'dsh', name: 'DSH'),
-      (id: 'd', agent: 'acp:gemini', name: 'Gemini'),
+      (id: 'd', agent: 'acp:agy', name: 'Antigravity'),
       (id: 'e', agent: 'acp:qwen', name: 'Qwen'),
       (id: 'f', agent: 'acp:pi', name: 'Pi'),
     ];
@@ -183,7 +183,7 @@ void main() {
       expect(find.bySemanticsLabel(name), findsOneWidget, reason: name);
     }
     expect(find.bySemanticsLabel('DSH'), findsNothing, reason: 'its place went to whoever is picked');
-    expect(find.bySemanticsLabel('Gemini'), findsNothing);
+    expect(find.bySemanticsLabel('Antigravity'), findsNothing);
     await finger.moveTo(tester.getCenter(find.bySemanticsLabel('更多')));
     await tester.pump(const Duration(milliseconds: 200));
     await finger.up();

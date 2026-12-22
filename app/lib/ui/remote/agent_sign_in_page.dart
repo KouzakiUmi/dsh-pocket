@@ -96,7 +96,6 @@ bool agentTakesKeys(String backend) => backend == 'claude' || backend == 'codex'
 String? _knownAccountAuth(AgentBackendInfo backend) {
   if ((backend.id == 'acp:qwen' ||
           backend.id == 'acp:pi' ||
-          backend.id == 'acp:gemini' ||
           backend.id == 'acp:opencode') &&
       backend.oauth == 'ok') {
     return 'ok';
