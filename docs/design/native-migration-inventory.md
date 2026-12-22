@@ -1,12 +1,19 @@
 # Android 完全原生迁移清单
 
-正式版基线为 2.3.11（`a568cfd9`）。原生读取按需启用，真机验收和默认启用仍待决定。详见[覆盖范围](native-session-coverage.md)及[同一应用验收步骤](native-session-in-app.md)。
+正式版基线为 2.3.14（`06734819`）。原生读取按需启用，真机验收和默认启用仍待决定。详见[覆盖范围](native-session-coverage.md)及[同一应用验收步骤](native-session-in-app.md)。
 
 **正式版已接入**　原生读取支持本机和合格的远程连接、后台静默与恢复、实时速度样本和助手显示信息。Kotlin 负责原生连接的上翻请求、连续性校验和相邻历史前插。主列表复用原生消息分组，阅读器使用窗口内的临时编号定位同文回复。原生读取下，分叉和伙伴屏幕回执查询复用当前注册，命令回执按页合并。重试与停止按已加载日志中的请求 ID 查询回显。
 
 **2.3.11**　[合并原生草稿](native-session-coverage.md#原生草稿与持久行去重)时复用时间线已有的消息和工具索引。Kotlin 与 Dart 对空白回复的行键归属和最终答案标记使用相同规则。
 
 **开发分支**　[只读行窗口](native-session-coverage.md#只读行窗口)按需组装最近的聊天行。Dart 仍从 `sync` 维护完整时间线和列表行键，Flutter 负责主列表渲染。
+
+**2.3.14 之后的聊天阅读改动（未发布）**
+
+- [主列表](../../app/lib/ui/chat/chat_list.dart)补历史和跳到指定回合时共用[行定位逻辑](../../app/lib/ui/chat/chat_list_layout.dart)。补齐回合信息会让工具调用重新折叠。当屏幕里只有历史消息时，以仍可见的第一条历史消息为锚点，在同一次布局中补偿偏移。主列表和滚动仍由 Flutter 管理。
+- [Android 阅读器](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeChatReader.kt)清空无结果的搜索时，按消息身份和行内偏移恢复搜索前的位置。原消息已离开窗口时定位到邻近行的起点。有匹配时仍保留当前命中位置，原先贴底时继续跟随末尾。
+- Android 8 的聊天预览与分享图片共用 [EXIF 方向变换](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/media/ExifTransform.kt)，按转正后的宽高计算缩采样和显示比例。Android 9 及以上仍使用系统图片解码器。
+- [双配置测试](../../.github/workflows/pocket.yml)覆盖补页、跳转、键盘变化和顶部边界。设备测试新增照片旋转与镜像、图片和代码复制按钮取消触摸、按下后刷新与无障碍点击。仍需在设备上执行，并按[同机验收步骤](native-session-in-app.md)检查长会话滚动表现。
 
 **当前优先级**　先推进 Android 前端，复用已有会话与权限逻辑。迁移后的 Android 页面直接使用原生实现，取消旧页面回退。见[文件改动详情页](#文件改动详情页)和[原生页面入口](#原生页面入口)。[Node 运行期优化与 Bun AOT 兼容性](../node-runtime.md)留待前端迁移完成后再评估。
 
