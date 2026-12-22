@@ -15,6 +15,7 @@
 import 'dart:async';
 
 import 'package:dsh_client/dsh_client.dart' hide SettingsSection;
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -64,14 +65,58 @@ class _ChannelModelsSectionState extends ConsumerState<ChannelModelsSection> {
   ModelChannelTestResult? _probe;
   String? _probeFailure;
   var _probing = false;
+  var _generation = 0;
+  late int _sourceRevision;
 
   ChannelDraft get _draft => widget.draft;
 
   @override
+  void initState() {
+    super.initState();
+    _sourceRevision = _draft.modelSourceRevision;
+    _draft.addListener(_draftEdited);
+  }
+
+  @override
+  void didUpdateWidget(ChannelModelsSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.draft, widget.draft)) {
+      oldWidget.draft.removeListener(_draftEdited);
+      _draft.addListener(_draftEdited);
+      _retireSource();
+    } else if (oldWidget.channelId != widget.channelId) {
+      _retireSource();
+    }
+    _sourceRevision = _draft.modelSourceRevision;
+  }
+
+  @override
   void dispose() {
+    _draft.removeListener(_draftEdited);
     _typed.dispose();
     super.dispose();
   }
+
+  void _draftEdited() {
+    if (!mounted) return;
+    setState(() {
+      if (_draft.modelSourceRevision != _sourceRevision) _retireSource();
+      _sourceRevision = _draft.modelSourceRevision;
+    });
+  }
+
+  void _retireSource() {
+    _generation++;
+    _listed = null;
+    _listFailure = null;
+    _listing = false;
+    _probe = null;
+    _probeFailure = null;
+    _probing = false;
+  }
+
+  bool _isCurrent(int generation, int revision, String? channelId) =>
+      mounted && generation == _generation && revision == _draft.modelSourceRevision && channelId == widget.channelId;
 
   /// The key to ask with, or the saved channel's when none is typed.
   ({String? key, String? channelId}) get _credentials {
@@ -91,23 +136,32 @@ class _ChannelModelsSectionState extends ConsumerState<ChannelModelsSection> {
       setState(() => _listFailure = l10n.channelNeedsAddressAndKey);
       return;
     }
+    final generation = _generation;
+    final revision = _draft.modelSourceRevision;
+    final channelId = widget.channelId;
+    final credentials = _credentials;
     setState(() {
       _listing = true;
       _listFailure = null;
     });
-    final (:key, :channelId) = _credentials;
     try {
       final listed = await ref
           .read(modelChannelActionsProvider)
-          .models(_draft.endpointMap, key: key, channelId: channelId, authHeader: _draft.authHeader, headers: _headers);
-      if (!mounted) return;
+          .models(
+            _draft.endpointMap,
+            key: credentials.key,
+            channelId: credentials.channelId,
+            authHeader: _draft.authHeader,
+            headers: _headers,
+          );
+      if (!_isCurrent(generation, revision, channelId)) return;
       setState(() {
         _listing = false;
         _listed = listed;
       });
       await _choose();
     } on DshException catch (error) {
-      if (mounted) {
+      if (_isCurrent(generation, revision, channelId)) {
         setState(() {
           _listing = false;
           _listFailure = error.message;
@@ -117,7 +171,10 @@ class _ChannelModelsSectionState extends ConsumerState<ChannelModelsSection> {
   }
 
   Future<void> _choose() async {
-    final before = _draft.models;
+    final generation = _generation;
+    final revision = _draft.modelSourceRevision;
+    final channelId = widget.channelId;
+    final before = [..._draft.models];
     final chosen = await showModelPicker(
       context,
       // What was typed by hand stays choosable.
@@ -128,7 +185,7 @@ class _ChannelModelsSectionState extends ConsumerState<ChannelModelsSection> {
       picked: {...before},
       confirmLabel: context.l10n.modelChannelModelsUse,
     );
-    if (chosen == null || !mounted) return;
+    if (chosen == null || !_isCurrent(generation, revision, channelId) || !listEquals(before, _draft.models)) return;
     final ids = [for (final model in chosen) model.id];
     // What was chosen before keeps its place, so the default stays first.
     _draft.edit(() => _draft.models = [...before.where(ids.contains), ...ids.where((id) => !before.contains(id))]);
@@ -157,32 +214,35 @@ class _ChannelModelsSectionState extends ConsumerState<ChannelModelsSection> {
       });
       return;
     }
+    final generation = _generation;
+    final revision = _draft.modelSourceRevision;
+    final channelId = widget.channelId;
+    final credentials = _credentials;
     setState(() {
       _probing = true;
       _probe = null;
       _probeFailure = null;
     });
-    final (:key, :channelId) = _credentials;
     try {
       final result = await ref
           .read(modelChannelActionsProvider)
           .test(
-            channelId: channelId,
+            channelId: credentials.channelId,
             protocol: endpoint.protocol,
             baseUrl: endpoint.url.text.trim(),
-            key: key,
+            key: credentials.key,
             model: _draft.models.firstOrNull ?? _draft.slotMap['default'],
             authHeader: _draft.authHeader,
             headers: _headers,
           );
-      if (!mounted) return;
+      if (!_isCurrent(generation, revision, channelId)) return;
       result.ok ? Feel.finished() : Feel.thud();
       setState(() {
         _probing = false;
         _probe = result;
       });
     } on DshException catch (error) {
-      if (mounted) {
+      if (_isCurrent(generation, revision, channelId)) {
         setState(() {
           _probing = false;
           _probeFailure = error.message;
