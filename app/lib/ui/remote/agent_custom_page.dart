@@ -29,6 +29,11 @@ import '../theme/theme.dart';
 // Agents the Host does not already list (OpenCode, Qwen Code, Pi
 // and Antigravity are built in; Claude Code and Codex are native).
 const _presets = [
+  ('TRAE CLI', 'traecli acp serve'),
+  ('WorkBuddy Code CLI', 'codebuddy --acp'),
+  ('WorkBuddy Code IDE 5+', 'buddy --acp'),
+  ('Qoder CLI', 'qodercli --acp'),
+  ('MiniMax Code', 'mcode acp'),
   ('Kiro CLI', 'kiro-cli acp'),
   ('Devin', 'devin acp'),
   ('Perch', 'perch acp'),

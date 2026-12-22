@@ -4,6 +4,11 @@
 
 | 预设 | 启动命令 | 核查依据 |
 | --- | --- | --- |
+| TRAE CLI | `traecli acp serve` | [TRAE 的 ACP 接入说明](https://docs.trae.cn/cli_agent-client-protocol?lang=zh)。先运行 `traecli login status`，可用性取决于所装版本与[账号套餐](https://docs.trae.cn/cli_about-trae-cli?lang=zh) |
+| WorkBuddy Code CLI | `codebuddy --acp` | [腾讯独立命令行](https://www.codebuddy.cn/docs/cli/acp)，包名 `@tencent-ai/codebuddy-code`。一个进程处理一个项目目录，可在无桌面主机上优先尝试 |
+| WorkBuddy Code IDE 5+ | `buddy --acp` | [腾讯桌面协作入口](https://www.workbuddy.ai/docs/zh/ide/User-guide/Collaboration)。需要 5.0 或更新版本，可能自动启动 IDE 并连接最近使用的窗口，请先核对工作目录 |
+| Qoder CLI | `qodercli --acp` | [Qoder CLI](https://qoder.com/cli)，ACP 目录中的 qoder 使用 `@qoder-ai/qodercli` |
+| MiniMax Code | `mcode acp` | [MiniMax 的 ACP 说明](https://www.npmjs.com/package/@minimax-ai/code-acp)。预设直接使用主机已安装的 `mcode` |
 | Kiro CLI | `kiro-cli acp` | [Kiro 官方说明](https://kiro.dev/docs/cli/acp/)。V3 启动时可能自动升级旧版配置 |
 | Devin | `devin acp` | [Devin 官方说明](https://docs.devin.ai/cli/acp/zed)。使用本地 CLI，需登录 Devin 账号 |
 | Perch | `perch acp` | [perchai-cli 文档](https://www.npmjs.com/package/perchai-cli)。先执行 `perch login`，2.4.153 的包清单要求 Node.js 22 或更高 |
@@ -15,7 +20,9 @@
 | Mistral Vibe | `vibe-acp` | ACP 目录中的 mistral-vibe |
 | Goose | `goose acp` | 原有预设 |
 
-[ACP 官方目录](https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json)还列出 Junie、Auggie、Qoder、Factory Droid 等。部分启动方式依赖指定的运行环境、额外的环境变量或特定发行包，先在目标主机确认版本和命令。
+[ACP 官方目录](https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json)还列出 Junie、Auggie、Grok Build、Factory Droid 等。部分启动方式依赖指定的运行环境、额外的环境变量或特定发行包，先在目标主机确认版本和命令。
+
+腾讯的两个预设都属于编程产品 WorkBuddy Code。办公产品 WorkBuddy 的 `@workbuddy/cli` 1.0.4 提供 `wb` 和 `workbuddy` 两个命令，本次未查到该包支持 ACP 的官方说明。同名第三方 npm 包也提供 `workbuddy` 命令，添加前应核实来源。
 
 私有 CLI 沿用自身账号、权限和模型配置。这里没有新增专用渠道、模型别名、密钥转发或自动安装。会话是否提供模型、档位、恢复、审批和蜂群工具，取决于实际 ACP 握手及 CLI 版本。Linux ARM64 发行包不能保证在 Android 本机运行。当前已核对文档和预设填充、提交参数，尚未执行各厂商账号的端到端验收。
 
@@ -24,3 +31,15 @@
 1. 在临时空目录新建会话，核实无凭据时报错可见，完成登录后可重试。
 2. 核对会话返回的模型、权限模式和命令。拒绝一次文件写入并验证未写入，取消生成后确认可继续。
 3. 测试断开后恢复历史、重新连接及关闭后的进程回收。只在 CLI 明确支持 MCP 服务后验证房间委派。
+
+## 2026-12-23 上游对照
+
+核对了 [DSH Go 2.3.0](https://github.com/ccch1mneyyy/dsh-Go/commit/6887ed0eb319a85e6316b33834aa3fe3e88939b0) 和 [DSH TUI 的 CLI 发现改动](https://github.com/ccch1mneyyy/dsh-TUI/commit/aa9eb25a0c876f755fbd9c9db95c33fd04b0fae3)。以下区分本次已接入的改动和仍待评估的功能。
+
+| 上游变更 | Pocket 当前处理 |
+| --- | --- |
+| [长会话的运行状态与停止按钮](https://github.com/ccch1mneyyy/dsh-Go/commit/8529e7e50be3531d96fa4514d3ec6f2867156651) | 已适配。主回合状态在裁剪后保留，子任务结束不会让主回合丢失停止目标 |
+| [跨主机投递确认与顺序](https://github.com/ccch1mneyyy/dsh-Go/commit/77e63ba86aace810860b0326ae175c14d09f6029) | 现有网络续做保留原任务。上游跨主机回执协商涉及两端协议，尚未合入 |
+| [同一后端多个席位和逐席位配置](https://github.com/ccch1mneyyy/dsh-Go/commit/c33f6cf18e9a1504cdfcc9c1665a1cd41f7211cf) | 尚未合入。独立席位需要单独保存模型、档位、工作区和任务归属 |
+| [WebDSH 与 DSH Desktop](https://github.com/ccch1mneyyy/dsh-Go/commit/1476978dae1708bf97ce7c4e4b461b11deaa5e94) | 两者有各自的原生会话和路由，尚未作为 Pocket 新入口接入 |
+| [动态 ACP 目录与终端接管](https://github.com/ccch1mneyyy/dsh-TUI/commit/b7f8878c091f3b205f3b4f9f9dc523ffc2e271e8) | 本次沿用用户确认的命令预设。未引入远程目录自动安装、后台批量探测或新的模型渠道 |

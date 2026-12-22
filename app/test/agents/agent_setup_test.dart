@@ -216,6 +216,10 @@ void main() {
     await pumpFrames(tester);
     for (final (name, command) in [
       ('Kiro CLI', 'kiro-cli acp'),
+      ('WorkBuddy Code CLI', 'codebuddy --acp'),
+      ('WorkBuddy Code IDE 5+', 'buddy --acp'),
+      ('Qoder CLI', 'qodercli --acp'),
+      ('MiniMax Code', 'mcode acp'),
       ('Devin', 'devin acp'),
       ('Perch', 'perch acp'),
       ('Kimi', 'kimi acp'),
@@ -225,6 +229,7 @@ void main() {
       ('Kilo Code', 'kilo acp'),
       ('Goose', 'goose acp'),
       ('GitHub Copilot', 'copilot --acp'),
+      ('TRAE CLI', 'traecli acp serve'),
     ]) {
       await tester.ensureVisible(find.text(name).first);
       await tester.tap(find.text(name).first);
@@ -236,9 +241,9 @@ void main() {
     await pumpFrames(tester);
     expect(saved, [
       {
-        'label': 'GitHub Copilot',
-        'command': 'copilot',
-        'args': ['--acp'],
+        'label': 'TRAE CLI',
+        'command': 'traecli',
+        'args': ['acp', 'serve'],
       },
     ]);
   });
