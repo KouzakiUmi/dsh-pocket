@@ -8,13 +8,16 @@ import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.Space
 import android.widget.TextView
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -62,6 +65,7 @@ class NativePlusGrid(
     private val reportHeight: (Double) -> Unit,
 ) : LinearLayout(context) {
     private val square = NativeCardStyle("squircle", 20f, 0, 0, 0f)
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var revision = 0
     private var disposed = false
     private var lastHeight = 0
@@ -73,7 +77,8 @@ class NativePlusGrid(
     fun render(data: Map<*, *>, font: Typeface, icons: Typeface) {
         if (disposed) return
         val model = requireNotNull(PlusGridModel.parse(data)) { "Invalid plus grid" }
-        if (model.revision <= revision) return
+        // A theme or text scale change keeps the same actions.
+        if (model.revision < revision) return
         revision = model.revision
         removeAllViews()
         fun row(start: Int, columns: Int, gap: Int) {
@@ -99,6 +104,35 @@ class NativePlusGrid(
     private fun tile(model: PlusGridModel, index: Int, font: Typeface, icons: Typeface): View {
         val item = model.tiles[index]
         val cell = object : LinearLayout(context) {
+            private var downY = 0f
+            private var dragging = false
+
+            // The sheet normally wins vertical drags. Also cancel locally if
+            // the entire gesture reaches this tall cell without leaving it.
+            override fun onTouchEvent(event: MotionEvent): Boolean {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downY = event.y
+                        dragging = false
+                    }
+                    MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
+                        if (dragging) return true
+                        if (abs(event.y - downY) > touchSlop) {
+                            dragging = true
+                            val cancel = MotionEvent.obtain(event)
+                            try {
+                                cancel.action = MotionEvent.ACTION_CANCEL
+                                super.onTouchEvent(cancel)
+                            } finally {
+                                cancel.recycle()
+                            }
+                            return true
+                        }
+                    }
+                }
+                return super.onTouchEvent(event)
+            }
+
             override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
         }.apply {
             orientation = VERTICAL

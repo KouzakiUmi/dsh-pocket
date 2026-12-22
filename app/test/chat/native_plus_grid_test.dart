@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../plugins/native/support.dart' show FakeBridge, contributions, nativeOverrides, plugin;
 import 'support/harness.dart';
 import 'support/plus_grid.dart';
 
@@ -85,6 +86,54 @@ void main() {
   }
 
   Future<void> pick(WidgetTester tester, int index) => emit(tester, {'revision': grid.revision, 'index': index});
+
+  testWidgets('Android caps plugin tools after filtering and lets a drag over the grid scroll the sheet', (
+    tester,
+  ) async {
+    usePhoneView(tester);
+    tester.view.physicalSize = const Size(640, 560);
+    final bridge = FakeBridge(
+      contributions([
+        for (var i = 0; i < 10; i++)
+          {
+            ...plugin('p$i'),
+            'contributes': {
+              'composer.tools': [
+                {'ready': true, 'id': 'blank', 'label': '   '},
+                {'ready': true, 'id': 'tool', 'label': '工具$i', 'icon': 'unknown-icon'},
+              ],
+            },
+          },
+      ]),
+    );
+    await tester.pumpWidget(
+      testApp(
+        Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async => choices.add(await showPlusPanel(context)),
+              child: const Text('打开菜单'),
+            ),
+          ),
+        ),
+        overrides: [...nativeOverrides(bridge), operatingSystemProvider.overrideWithValue('android')],
+      ),
+    );
+    await tester.tap(find.text('打开菜单'));
+    await tester.pumpAndSettle();
+    final visible = grid.tiles.skip(grid.model['builtinCount'] as int);
+    expect(visible.map((tile) => tile['label']), [for (var i = 0; i < 8; i++) '工具$i']);
+    expect(visible.map((tile) => tile['icon']), everyElement(AppIcons.plugin.codePoint));
+    final view = find.byType(AndroidView);
+    final scroll = Scrollable.of(tester.element(view)).position;
+    final start = tester.getTopLeft(view) + const Offset(45, 65);
+    await tester.dragFrom(start, const Offset(0, -80));
+    await tester.pumpAndSettle();
+    expect(scroll.pixels, greaterThan(0));
+    expect(choices, isEmpty);
+    await pick(tester, grid.tiles.length - 1);
+    expect((choices.single as NativeToolChoice).action.package, 'p7');
+  });
 
   testWidgets('Agent hides plugin tools and honors disabled builtins', (tester) async {
     await mount(tester, dsh: false, files: false);
@@ -226,11 +275,25 @@ void main() {
     expect((choices.single as NativeToolChoice).action, same(replacement));
   });
 
+  testWidgets('a text scale update repaints the same actions without dropping an in-flight tap', (tester) async {
+    await mount(tester);
+    final before = grid.revision;
+    final size = grid.model['labelSize'] as double;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    await pumpFrames(tester);
+    expect(grid.model['labelSize'], greaterThan(size));
+    expect(grid.revision, before);
+    await emit(tester, {'revision': before, 'index': 0});
+    expect((choices.single as AttachChoice).source, AttachSource.gallery);
+  });
+
   testWidgets('Android tool revisions ignore equal replacements but reject changed effects', (tester) async {
     await mount(tester);
     final container = ProviderScope.containerOf(tester.element(find.byType(AndroidView)));
     final pluginIndex = grid.model['builtinCount'] as int;
     final originalRevision = grid.revision;
+    final originalModel = grid.model;
 
     tools = [
       for (final tool in _tools)
@@ -246,6 +309,7 @@ void main() {
     container.invalidate(nativeComposerToolsProvider);
     await pumpFrames(tester);
     expect(grid.revision, originalRevision);
+    expect(grid.model, same(originalModel));
     await emit(tester, {'revision': originalRevision, 'index': pluginIndex});
     expect(choices, hasLength(1));
     expect((choices.single as NativeToolChoice).action, tools[0]);

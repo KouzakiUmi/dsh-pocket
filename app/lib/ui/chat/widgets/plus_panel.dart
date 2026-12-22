@@ -222,6 +222,8 @@ class _PlusGrid extends ConsumerStatefulWidget {
 class _PlusGridState extends ConsumerState<_PlusGrid> {
   static const _perRow = 4;
   int _revision = 0;
+  List<Object> _actions = const [];
+  Map<String, Object> _model = const {};
   bool _picked = false;
 
   @override
@@ -240,29 +242,45 @@ class _PlusGridState extends ConsumerState<_PlusGrid> {
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
     final labelStyle = theme.textTheme.labelLarge;
-    final revision = ++_revision;
+    // Only a change to what an index does invalidates an in-flight pick.
+    // Presentation changes still reach Android with the same action revision.
+    final actions = <Object>[
+      for (final (choice, _, _, _) in tiles)
+        switch (choice) {
+          AttachChoice(:final source) => source,
+          NativeToolChoice(:final action) => action,
+          _ => choice,
+        },
+    ];
+    if (!sameNativeField(_actions, actions)) {
+      _actions = actions;
+      _revision++;
+    }
+    final revision = _revision;
+    final model = <String, Object>{
+      'revision': revision,
+      'builtinCount': count,
+      'labelColor': (labelStyle?.color ?? theme.colorScheme.onSurface).toARGB32(),
+      'labelSize': MediaQuery.textScalerOf(context).scale(labelStyle?.fontSize ?? 14),
+      ...nativeSettingsFont(context),
+      'tiles': [
+        for (final (_, icon, label, tint) in tiles)
+          {
+            'label': label,
+            'icon': icon.codePoint,
+            'fill': colors.identity[tint % colors.identity.length].toARGB32(),
+            'fg': colors.onIdentity[tint % colors.onIdentity.length].toARGB32(),
+          },
+      ],
+    };
+    if (!sameNativeField(_model, model)) _model = model;
     return NativePanelHost(
       viewType: 'dsh/native/plus_grid',
       initialHeight: 108 + 116.0 * pluginRows,
       autoResize: true,
       retryKey: const ValueKey('native-plus-grid-retry'),
       onCancel: () => Navigator.of(context).maybePop(),
-      model: {
-        'revision': revision,
-        'builtinCount': count,
-        'labelColor': (labelStyle?.color ?? theme.colorScheme.onSurface).toARGB32(),
-        'labelSize': MediaQuery.textScalerOf(context).scale(labelStyle?.fontSize ?? 14),
-        ...nativeSettingsFont(context),
-        'tiles': [
-          for (final (_, icon, label, tint) in tiles)
-            {
-              'label': label,
-              'icon': icon.codePoint,
-              'fill': colors.identity[tint % colors.identity.length].toARGB32(),
-              'fg': colors.onIdentity[tint % colors.onIdentity.length].toARGB32(),
-            },
-        ],
-      },
+      model: _model,
       onAction: (call) async {
         if (!mounted || _picked || call.method != 'pick' || SheetNavigator.of(context).canPop) return;
         if (call.arguments case {'revision': int version, 'index': int index}) {

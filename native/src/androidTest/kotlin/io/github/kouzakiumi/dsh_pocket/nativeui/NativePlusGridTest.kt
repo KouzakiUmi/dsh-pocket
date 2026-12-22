@@ -1,10 +1,15 @@
 package io.github.kouzakiumi.dsh_pocket.nativeui
 
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.graphics.Typeface
+import android.os.SystemClock
 import android.test.InstrumentationTestCase
 import android.view.ContextThemeWrapper
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -67,6 +72,55 @@ class NativePlusGridTest : InstrumentationTestCase() {
         assertEquals(1, grid.childCount)
         assertTrue(heights.last() < heights.first())
         grid.dispose()
+    }
+
+    fun testPlusGridDragWithinTileCancelsOnlyThatGesture() {
+        val intent = Intent(instrumentation.targetContext, MessageTouchActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val activity = instrumentation.startActivitySync(intent)
+        val picks = mutableListOf<Any?>()
+        lateinit var cell: View
+        try {
+            runTestOnUiThread {
+                val grid = NativePlusGrid(activity, { _, args -> picks.add(args["index"]) }, {})
+                grid.render(data(1, 0), Typeface.DEFAULT, Typeface.DEFAULT)
+                grid.render(data(1, 0) + ("labelColor" to 0xffaabbccL), Typeface.SERIF, Typeface.DEFAULT)
+                cell = (grid.getChildAt(0) as LinearLayout).getChildAt(0)
+                val label = (cell as LinearLayout).getChildAt(1) as TextView
+                assertEquals(0xffaabbcc.toInt(), label.currentTextColor)
+                activity.setContentView(grid)
+            }
+            instrumentation.waitForIdleSync()
+            fun gesture(drag: Boolean, end: Int) {
+                runTestOnUiThread {
+                    val down = SystemClock.uptimeMillis()
+                    val start = cell.height / 2f
+                    val stop = if (drag) start + ViewConfiguration.get(activity).scaledTouchSlop + 2 else start
+                    assertTrue(start > 0 && stop < cell.height)
+                    fun send(action: Int, y: Float) {
+                        val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, cell.width / 2f, y, 0)
+                        try {
+                            assertTrue(cell.dispatchTouchEvent(event))
+                        } finally {
+                            event.recycle()
+                        }
+                    }
+                    send(MotionEvent.ACTION_DOWN, start)
+                    if (drag) send(MotionEvent.ACTION_MOVE, stop)
+                    send(end, stop)
+                }
+                instrumentation.waitForIdleSync()
+            }
+            gesture(true, MotionEvent.ACTION_UP)
+            gesture(false, MotionEvent.ACTION_CANCEL)
+            assertTrue(picks.isEmpty())
+            runTestOnUiThread { assertTrue(cell.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null)) }
+            assertEquals(listOf(0), picks)
+            gesture(false, MotionEvent.ACTION_UP)
+            assertEquals(listOf(0, 0), picks)
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+        }
     }
 
     fun testPlusGridGlobalIndexAndRetiredButtons() = runTestOnUiThread {

@@ -355,21 +355,6 @@ List<_MessagePart> _messageParts(TextPainter painter, String text, double limit)
   return parts;
 }
 
-// The wire format contains nested rows, spans and font descriptors.
-bool _sameField(Object? a, Object? b) {
-  if (a == b) return true;
-  if (a is List && b is List && a.length == b.length) {
-    for (var i = 0; i < a.length; i++) {
-      if (!_sameField(a[i], b[i])) return false;
-    }
-    return true;
-  }
-  if (a is Map && b is Map && a.length == b.length) {
-    return a.entries.every((e) => b.containsKey(e.key) && _sameField(e.value, b[e.key]));
-  }
-  return false;
-}
-
 typedef _MessageRun = ({String text, List<Map<String, Object>> spans, List<MessageLink> links});
 
 extension on _MessageRun {
@@ -468,7 +453,7 @@ class _InlineMessageState extends ConsumerState<_InlineMessage> with AutomaticKe
         previous != null &&
         listEquals(_destinations, destinations) &&
         previous.length == data.length + 1 &&
-        data.entries.every((e) => _sameField(previous[e.key], e.value))) {
+        data.entries.every((e) => sameNativeField(previous[e.key], e.value))) {
       return previous;
     }
     data['revision'] = ++_revision;

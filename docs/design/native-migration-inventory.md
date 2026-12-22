@@ -21,7 +21,7 @@
 
 **2.3.14 之后的聊天输入区改动（未发布）**
 
-- [聊天加号菜单](../../app/lib/ui/chat/widgets/plus_panel.dart)在 Android 的 DSH 和 Agent 聊天中使用[原生网格](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativePlusGrid.kt)。内置入口按连接能力显示，DSH 可另列最多八个插件工具。跨端只传显示信息、版本和位置。弹层滚动、会话设置、插件执行、文件选取和草稿归属仍由 Flutter 与 Dart 管理。原生加载失败可在弹层内重试或取消。
+- [聊天加号菜单](../../app/lib/ui/chat/widgets/plus_panel.dart)在 Android 的 DSH 和 Agent 聊天中使用[原生网格](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativePlusGrid.kt)。内置入口按连接能力显示，DSH 可另列最多八个插件工具。跨端只传显示信息、版本和位置。等值重建和主题、字号调整保留当前操作版本，插件被替换或操作内容改变后旧点击失效。按钮内的竖向拖动超过系统阈值后取消点击。弹层滚动、会话设置、插件执行、文件选取和草稿归属仍由 Flutter 与 Dart 管理。原生加载失败可在弹层内重试或取消。
 - [Agent 聊天](../../app/lib/ui/chat/agent_chat_screen.dart)在切换会话或主机后丢弃旧菜单的点击、文件选择结果和报错。切回原会话也不会恢复已失效的选择。正常选取保留草稿文字。
 
 **当前优先级**　先推进 Android 前端，复用已有会话与权限逻辑。迁移后的 Android 页面直接使用原生实现，取消旧页面回退。见[文件改动详情页](#文件改动详情页)和[原生页面入口](#原生页面入口)。[Node 运行期优化与 Bun AOT 兼容性](../node-runtime.md)留待前端迁移完成后再评估。
