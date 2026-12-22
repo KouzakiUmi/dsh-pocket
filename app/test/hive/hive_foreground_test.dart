@@ -8,6 +8,7 @@ import 'package:dsh_app/state/hive_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/notify_state.dart' show appForegroundProvider;
 import 'package:dsh_app/state/sessions_state.dart';
+import 'package:dsh_app/ui/notify/chat_alert_host.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -30,7 +31,7 @@ class _Watch extends Fake implements HiveWatch {
   @override
   Stream<HiveHostView> get changes => const Stream.empty();
   @override
-  void refresh() => refreshes++;
+  void refresh({Duration timeout = const Duration(seconds: 8)}) => refreshes++;
 }
 
 class _RoomChat extends ChatController {
@@ -63,6 +64,7 @@ void main() {
     );
     container.listen(hiveNearProvider, (_, _) {});
     container.listen(hiveNearProvider, (_, _) {});
+    await tester.pumpWidget(UncontrolledProviderScope(container: container, child: const ChatAlertHost()));
     await tester.pump();
     container.read(hiveNearProvider);
     final change = tester.binding.handleAppLifecycleStateChanged;
@@ -80,6 +82,7 @@ void main() {
 
     returnFromBackground();
     expect(watch.refreshes, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
     container.dispose();
     returnFromBackground();
     expect(watch.refreshes, 1);

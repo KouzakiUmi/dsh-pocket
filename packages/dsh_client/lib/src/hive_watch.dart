@@ -143,7 +143,7 @@ class HiveWatch {
   String? _host;
   void Function()? _stopNodes;
   StreamSubscription<AgentChannelPush>? _pushes;
-  Timer? _again, _soon;
+  Timer? _again, _soon, _awaitingHead;
   bool _closed = false;
 
   HiveHostView view = HiveHostView.empty;
@@ -162,13 +162,20 @@ class HiveWatch {
   /// A live socket does not mean the foreground has the current room log.
   /// Reopen the reads, including rooms on neighbouring Hosts, without
   /// detaching the mesh, replacing the view or repeating any user operation.
-  void refresh() {
+  void refresh({Duration timeout = const Duration(seconds: 8)}) {
     if (_closed) return;
+    _awaitingHead?.cancel();
     if (_host == null || _channel._linkedValue != true) {
       _again?.cancel();
       _again = null;
       unawaited(start().then<void>((_) {}, onError: (Object _) => _retry()));
       return;
+    }
+    // Even an unchanged hive returns a first frame with the current head.
+    // If that frame never comes, let the normal reconnect path take over.
+    final expected = _channel._linked;
+    if (_feeds['hive']?.routed == true) {
+      _awaitingHead = Timer(timeout, () => _channel._retireSilentLink(expected));
     }
     for (final feed in [
       ..._feeds.values,
@@ -212,6 +219,7 @@ class HiveWatch {
     _follow(
       'hive',
       (entries, change) {
+        _awaitingHead?.cancel();
         if (!supported.isCompleted) supported.complete(true);
         for (final entry in entries) {
           final body = asMapOrEmpty(entry.body);
@@ -220,6 +228,7 @@ class HiveWatch {
         }
       },
       onGone: () {
+        _awaitingHead?.cancel();
         if (!supported.isCompleted) supported.complete(false);
       },
     );
@@ -551,6 +560,7 @@ class HiveWatch {
     _closed = true;
     _again?.cancel();
     _soon?.cancel();
+    _awaitingHead?.cancel();
     _stopNodes?.call();
     _stopNodes = null;
     for (final feed in _feeds.values) {

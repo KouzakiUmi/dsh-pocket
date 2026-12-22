@@ -754,7 +754,22 @@ class AgentChannel {
     return result == null ? null : AgentSessionPreview.fromJson(result);
   }
 
-  Future<AgentAttachment> attach(String key) => _attachment('attach', {'key': key});
+  Future<AgentAttachment> attach(String key, {Duration timeout = const Duration(seconds: 90)}) =>
+      _attachment('attach', {'key': key}, timeout: timeout);
+
+  // A socket can accept writes after sleep but never answer. Retire only
+  // this link, never the shared mux or a connection handling a user request.
+  void _retireSilentLink(Future<bool>? expected) {
+    if (_closed || !identical(_linked, expected) || _pending.isNotEmpty) return;
+    if (_remote case final remote?) {
+      remote._restartLink?.call();
+      return;
+    }
+    final socket = _socket;
+    if (socket == null) return;
+    _down();
+    socket.then((s) => s.close()).ignore();
+  }
 
   Future<void> detach(String key) async {
     _detachSeq[key] = (_detachSeq[key] ?? 0) + 1;
@@ -764,7 +779,11 @@ class AgentChannel {
 
   /// A session as [op] answers it: read as a feed where the Host links, else
   /// with its whole log in the answer.
-  Future<AgentAttachment> _attachment(String op, Map<String, Object?> args) async {
+  Future<AgentAttachment> _attachment(
+    String op,
+    Map<String, Object?> args, {
+    Duration timeout = const Duration(seconds: 90),
+  }) async {
     var linked = _linkedValue;
     if (linked == null) {
       final key = op == 'attach' ? asString(args['key']) : null;
@@ -775,8 +794,15 @@ class AgentChannel {
         throw const DshClosedException('agent attachment detached');
       }
     }
-    if (!linked) return AgentAttachment.fromJson(await request(op, args));
-    return _feeds.follow(asMapOrEmpty(await request(op, {...args, 'feed': true})), const Duration(seconds: 90));
+    if (!linked) return AgentAttachment.fromJson(await request(op, args, timeout: timeout));
+    final expected = _linked;
+    final view = await request(op, {...args, 'feed': true}, timeout: timeout);
+    try {
+      return await _feeds.follow(asMapOrEmpty(view), timeout);
+    } on DshTransportException {
+      if (op == 'attach') _retireSilentLink(expected);
+      rethrow;
+    }
   }
 
   Future<bool> _link() async {

@@ -181,6 +181,59 @@ void main() {
     await until((v) => v.rooms['r1']!.all.length == 4);
   });
 
+  test('a missed task completion updates the existing room board even without another message', () async {
+    host
+      ..here(true)
+      ..room('r1')
+      ..record('r1', 2, {
+        'by': 'you',
+        'add': {'id': 'task', 'title': 'finish', 'steps': ['check']},
+      })
+      ..record('r1', 3, {
+        'by': 'codex',
+        'task': 'task',
+        'on': '2.pc.2',
+        'change': {'state': 'doing', 'who': 'codex'},
+      });
+    await watch.start();
+    final before = await until((v) => v.rooms['r1']?.all.length == 3);
+    final log = before.rooms['r1']!;
+    expect(log.view().tasks['task']!.state, RoomTaskState.doing);
+    host.socket!.muted = true;
+    host.record('r1', 4, {
+      'by': 'codex',
+      'task': 'task',
+      'on': '3.pc.3',
+      'change': {'state': 'done', 'result': 'verified', 'step': 1},
+    });
+    await Future<void>.delayed(Duration.zero);
+    host.socket!.muted = false;
+    watch.refresh();
+    watch.refresh();
+    final after = await until((v) => v.rooms['r1']?.all.length == 4);
+    expect(after.rooms['r1'], same(log));
+    final task = log.view().tasks['task']!;
+    expect((task.state, task.progress, task.result), (RoomTaskState.done, 1.0, 'verified'));
+    expect(host.asked, isEmpty);
+  });
+
+  test('a silent link is replaced without opening another room or repeating a write', () async {
+    host
+      ..here(true)
+      ..room('r1');
+    await watch.start();
+    await until((v) => v.rooms['r1']?.all.length == 1);
+    final old = host.socket!..muted = true;
+    host
+      ..record('r1', 2, {'by': 'codex', 'say': 'finished'})
+      ..here(false);
+    watch.refresh(timeout: const Duration(milliseconds: 50));
+    final fresh = await until((v) => !v.sessions.single.busy && v.rooms['r1']?.all.length == 2);
+    expect(host.socket, isNot(same(old)));
+    expect(fresh.rooms['r1']!.all.last.say, 'finished');
+    expect(host.asked, isEmpty);
+  });
+
   test('speaks in rooms', () async {
     host.here(false);
     await watch.start();

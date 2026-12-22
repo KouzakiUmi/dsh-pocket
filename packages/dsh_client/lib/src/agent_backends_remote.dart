@@ -75,6 +75,7 @@ class _AgentRemoteChannel {
   /// time so they keep their order; what gathers meanwhile goes together.
   StreamSubscription<Object?>? _linkWatch;
   void Function()? _abortLink;
+  void Function()? _restartLink;
   void Function()? _onUnlinked;
 
   /// False from a Host that predates links.
@@ -88,6 +89,7 @@ class _AgentRemoteChannel {
     void lost(Object error) {
       if (!open) return;
       open = false;
+      _restartLink = null;
       unawaited(watch.cancel());
       unawaited(stream.cancel());
       if (!answer.isCompleted) { answer.completeError(error); return; }
@@ -128,6 +130,7 @@ class _AgentRemoteChannel {
       _abortLink = null;
     }
     if (host == null) return false;
+    _restartLink = () => lost(const DshTransportException('agent feed did not answer'));
     feeds.linked(host, (frame) => unawaited(send(frame)));
     return true;
   }

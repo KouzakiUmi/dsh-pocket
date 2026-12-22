@@ -687,7 +687,9 @@ class AgentChatController extends Notifier<AgentChatView> {
   /// ordinary answer for a conversation left a while ago).
   Future<AgentAttachment?> _attach(AgentChannel channel, AgentConversation saved) async {
     try {
-      return await channel.attach('$_backend/${saved.sessionId}');
+      final key = '$_backend/${saved.sessionId}';
+      if (_reattaching) return await channel.attach(key, timeout: const Duration(seconds: 10));
+      return await channel.attach(key);
     } on DshRemoteException catch (error) {
       if (!_notLive(error)) rethrow;
       return null;

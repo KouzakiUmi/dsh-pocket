@@ -7,7 +7,6 @@ import 'dart:async';
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../desktop/platform.dart';
@@ -20,6 +19,7 @@ import 'computer_introductions.dart';
 import 'computers_state.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
+import 'notify_state.dart' show appForegroundProvider;
 import 'settings_state.dart';
 
 /// This phone among the Hosts. What it passes on from one to another: who is there, the
@@ -42,10 +42,12 @@ final hiveWatchProvider = Provider.autoDispose.family<HiveWatch, DshClient>((ref
 
 final _hiveViewProvider = StreamProvider.autoDispose.family<HiveHostView, DshClient>((ref, client) {
   final watch = ref.watch(hiveWatchProvider(client));
-  // One listener per live Host, even when a member conversation covers
-  // the room. onShow also fires when a native window still owns focus.
-  final lifecycle = AppLifecycleListener(onShow: watch.refresh);
-  ref.onDispose(lifecycle.dispose);
+  // A member route can pause the room widgets. Follow the app's visibility
+  // once per Host for the full lifetime of the subscription, including relay.
+  final visibility = ref.container.listen(appForegroundProvider, (previous, visible) {
+    if (previous == false && visible) watch.refresh();
+  });
+  ref.onDispose(visibility.close);
   final changes = StreamController<HiveHostView>();
   changes.add(watch.view);
   final heard = watch.changes.listen(changes.add);

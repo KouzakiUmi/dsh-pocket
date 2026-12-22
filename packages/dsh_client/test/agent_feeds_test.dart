@@ -137,6 +137,22 @@ void main() {
     expect(host.ops, ['link', 'attach', 'attach']);
   });
 
+  test('an attach reply with a silent event feed retires the connection and recovers the tail', () async {
+    final host = _Host()..say('one');
+    final channel = host.channel();
+    addTearDown(channel.dispose);
+    await channel.attach(key);
+    final old = host.socket..suppressData = true;
+    host.say('done');
+    await expectLater(
+      channel.attach(key, timeout: const Duration(milliseconds: 50)),
+      throwsA(isA<DshTransportException>()),
+    );
+    expect(texts((await channel.attach(key)).events), ['one', 'done']);
+    expect(host.socket, isNot(same(old)));
+    expect(host.ops, ['link', 'attach', 'attach', 'link', 'attach']);
+  });
+
   test('a timed-out attach abandons the silent socket before retrying', () async {
     final host = _Host()..say('one');
     final channel = host.channel();
