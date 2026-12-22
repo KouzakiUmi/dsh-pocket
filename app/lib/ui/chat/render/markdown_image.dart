@@ -711,12 +711,20 @@ class _MarkdownImageState extends ConsumerState<MarkdownImage> {
       if (shownInMediaCard(shown, _path!)) return const SizedBox.shrink();
     }
     final name = imageDisplayName(widget.url);
-    Widget placeholder() => _emojiSide == null
-        ? _ImagePlaceholder(size: _knownSizes[_sizeKey], hint: _hint)
-        : SizedBox.square(
-            dimension: _emojiSide,
-            child: _ImagePlaceholder(hint: _hint),
-          );
+    final nativeSizes = ref.watch(nativeActionsProvider) ? ref.watch(_nativeImageSizesProvider) : null;
+    Widget placeholder() {
+      if (_emojiSide != null) {
+        return SizedBox.square(dimension: _emojiSide, child: _ImagePlaceholder(hint: _hint));
+      }
+      final fallback = _ImagePlaceholder(size: _knownSizes[_sizeKey], hint: _hint);
+      final cache = nativeSizes;
+      if (cache == null) return fallback;
+      return LayoutBuilder(builder: (context, constraints) {
+        final key = _nativeImageSizeKey(_sizeKey, _hint, constraints);
+        final size = cache.peek(key);
+        return size == null ? fallback : SizedBox(width: size.width, height: size.height, child: fallback);
+      });
+    }
     Widget failed(Object? error) {
       final message = error == null ? l10n.chatImageDisplayFailed : imageErrorText(error);
       // Too big to draw inline, but the full-screen preview can still show it.
@@ -796,8 +804,11 @@ class _MarkdownImageState extends ConsumerState<MarkdownImage> {
   }) {
     _galleryImage = provider;
     if (ref.watch(nativeActionsProvider)) {
+      final cache = ref.watch(_nativeImageSizesProvider);
       return _NativeMessageImage(
-        key: ValueKey((_sizeKey, provider, _attempt)),
+        key: ValueKey((cache, _sizeKey, provider, _attempt)),
+        sizeCache: cache,
+        sizeSource: _sizeKey,
         provider: provider,
         name: context.l10n.chatImage,
         hint: _hint,

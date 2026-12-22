@@ -3,12 +3,48 @@ part of 'markdown_image.dart';
 /// Only for public web images. Authenticated media uses engineImageReaderProvider.
 final markdownImageClientProvider = Provider<http.Client Function()>((ref) => http.Client.new);
 
+// Dimensions only: no providers, image bytes, or client references are retained.
+// Replacing the connection retires its cache even for an identical URL/path.
+final _nativeImageSizesProvider = Provider((ref) {
+  ref.watch(artifactFilesProvider.select((files) => files.connection?.client));
+  return _NativeImageSizes();
+});
+
+typedef _NativeImageSizeKey = (String, double, double);
+
+_NativeImageSizeKey _nativeImageSizeKey(String source, Size? hint, BoxConstraints constraints) => (
+  source,
+  math.min(constraints.maxWidth, math.min(hint?.width ?? AppSpace.readingWidth, AppSpace.readingWidth)),
+  math.min(hint?.height ?? maxMarkdownImageHeight, maxMarkdownImageHeight),
+);
+
+class _NativeImageSizes {
+  final _sizes = <_NativeImageSizeKey, Size>{};
+
+  Size? peek(_NativeImageSizeKey key) {
+    final size = _sizes.remove(key);
+    if (size != null) _sizes[key] = size;
+    return size;
+  }
+
+  void remember(_NativeImageSizeKey key, double height) {
+    if (!key.$2.isFinite || key.$2 <= 0 || !height.isFinite || height <= 0 || height > key.$3) return;
+    _sizes.remove(key);
+    _sizes[key] = Size(key.$2, height);
+    while (_sizes.length > 256) {
+      _sizes.remove(_sizes.keys.first);
+    }
+  }
+}
+
 /// Fetch once per mounted source. Never pass a workspace path, engine cookie
 /// or web address to a platform view. A retry creates a new state and channel.
 class _NativeMessageImage extends ConsumerStatefulWidget {
   const _NativeMessageImage({
     super.key,
     required this.provider,
+    required this.sizeCache,
+    required this.sizeSource,
     required this.name,
     required this.hint,
     required this.emoji,
@@ -20,6 +56,8 @@ class _NativeMessageImage extends ConsumerStatefulWidget {
   });
 
   final ImageProvider provider;
+  final _NativeImageSizes sizeCache;
+  final String sizeSource;
   final String name;
   final Size? hint;
   final bool emoji;
@@ -99,12 +137,17 @@ class _NativeMessageImageState extends ConsumerState<_NativeMessageImage> {
     if (_error != null) return widget.failed(_error);
     final bytes = _bytes;
     if (bytes == null) return widget.placeholder();
+    return LayoutBuilder(builder: (context, constraints) => _panel(context, constraints, bytes));
+  }
+
+  Widget _panel(BuildContext context, BoxConstraints constraints, Uint8List bytes) {
     // Reuse the exact web response for preview, saving and sharing. The
     // public URL may return different content on a later request.
     if (widget.provider is NetworkImage) widget.onLoaded(MemoryImage(bytes));
     final hint = widget.hint;
-    final width = math.min(hint?.width ?? AppSpace.readingWidth, AppSpace.readingWidth);
-    final height = math.min(hint?.height ?? maxMarkdownImageHeight, maxMarkdownImageHeight);
+    final sizeKey = _nativeImageSizeKey(widget.sizeSource, hint, constraints);
+    final width = sizeKey.$2;
+    final height = sizeKey.$3;
     final style = DshThemeStyle.of(context);
     final radius = widget.emoji ? 0.0 : style.scaleRadius(AppShape.md);
     final edge = widget.emoji ? 0 : Theme.of(context).colorScheme.outlineVariant.withValues(alpha: .6).toARGB32();
@@ -130,10 +173,17 @@ class _NativeMessageImageState extends ConsumerState<_NativeMessageImage> {
     }
     final revision = _revision;
     return NativePanelHost(
+      // A new width must retire the old channel before accepting measurements.
+      key: ValueKey(sizeKey),
       viewType: 'dsh/native/message_image',
       model: _model!,
       viewWidth: width,
-      initialHeight: hint == null ? math.min(width * .75, height) : height,
+      initialHeight: (widget.emoji ? null : widget.sizeCache.peek(sizeKey)?.height) ??
+          (hint == null ? math.min(width * .75, height) : height),
+      onMeasuredHeight: (double measured) {
+        if (!mounted || _error != null || widget.emoji || revision != _revision) return;
+        widget.sizeCache.remember(sizeKey, measured);
+      },
       textGestures: true,
       autoResize: true,
       inlineRetry: true,
