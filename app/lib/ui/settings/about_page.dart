@@ -10,6 +10,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/app_info.dart';
+import '../../state/android_features.dart';
+import 'native_settings_page.dart';
 import '../../state/easter_egg_state.dart';
 import '../../state/star_prompt.dart' show starLinkOpenerProvider;
 import '../../state/update_state.dart';
@@ -38,6 +40,68 @@ class AboutPage extends ConsumerWidget {
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
     final version = installedVersionLabel(ref);
+    void star() => unawaited(
+      openStarProject(ProviderScope.containerOf(context, listen: false), ScaffoldMessenger.maybeOf(context)),
+    );
+    void licenses() => showLicensePage(
+      context: context,
+      applicationName: AppInfo.name,
+      applicationVersion: version,
+      applicationIcon: const Padding(padding: EdgeInsets.all(12), child: BrandMark(size: 56, tile: true)),
+      applicationLegalese: AppInfo.disclaimer,
+    );
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      return _AuthorKnockTile(
+        nativePage: (ref, knock, hint) {
+          final data = NativeSettingsData(l10n);
+          NativeRow profile(String id, String title, String handle, String url, {VoidCallback? visited}) => {
+            ...data.link(id, title, () {
+              visited?.call();
+              unawaited(_openAuthorLink(context, ref, Uri.parse(url)));
+            }, detail: handle),
+            'icon': AppIcons.openExternal.codePoint,
+          };
+          final author = data.link('author', AppInfo.author, knock, detail: hint);
+          // Knock feedback has its own escalating haptics.
+          data.actions['author'] = (value) {
+            if (value == true) knock();
+          };
+          return NativeSettingsPage(
+            title: l10n.hubAbout,
+            data: data,
+            groups: [
+              data.group('app', AppInfo.name, [
+                {...data.info(Spots.version.id, Spots.version.title(l10n), version), 'spot': Spots.version.id},
+                ...AppUpdateTiles.nativeRows(context, ref, data),
+                data.link(Spots.star.id, Spots.star.title(l10n), star, spot: Spots.star),
+                data.link(Spots.licenses.id, Spots.licenses.title(l10n), licenses, spot: Spots.licenses),
+              ]),
+              data.group('author-links', l10n.hubAboutAuthor, [
+                author,
+                profile(
+                  'about-author-website',
+                  l10n.hubAboutWebsite,
+                  AppInfo.officialRepoHost,
+                  AppInfo.officialRepoUrl,
+                  visited: () => ref.read(easterEggProvider.notifier).markHorizonVisited(),
+                ),
+                profile('about-author-github', l10n.hubAboutGithub, '@${AppInfo.author}', AppInfo.authorGithubUrl),
+                profile(
+                  'about-author-bilibili',
+                  l10n.hubAboutBilibili,
+                  AppInfo.authorBilibiliHost,
+                  AppInfo.authorBilibiliUrl,
+                ),
+              ]),
+              data.group('upstream', '${l10n.hubAboutUpstream} · ${AppInfo.upstreamAuthor}', [
+                for (final (id, title, handle, url) in AppInfo.upstreamLinks(l10n))
+                  profile('about-upstream-$id', title, handle, url),
+              ], footer: '${AppInfo.slogan}\n\n${AppInfo.disclaimer}'),
+            ],
+          );
+        },
+      );
+    }
     return AppPage.list(
       title: l10n.hubAbout,
       children: [
@@ -48,23 +112,8 @@ class AboutPage extends ConsumerWidget {
               value: Text(version, style: AppType.tabular(theme.textTheme.bodyMedium!)),
             ),
             const AppUpdateTiles(),
-            SettingsTile(
-              key: const ValueKey('settings-star'),
-              spot: Spots.star,
-              onTap: () => unawaited(
-                openStarProject(ProviderScope.containerOf(context, listen: false), ScaffoldMessenger.maybeOf(context)),
-              ),
-            ),
-            SettingsTile(
-              spot: Spots.licenses,
-              onTap: () => showLicensePage(
-                context: context,
-                applicationName: AppInfo.name,
-                applicationVersion: version,
-                applicationIcon: const Padding(padding: EdgeInsets.all(12), child: BrandMark(size: 56, tile: true)),
-                applicationLegalese: AppInfo.disclaimer,
-              ),
-            ),
+            SettingsTile(key: const ValueKey('settings-star'), spot: Spots.star, onTap: star),
+            SettingsTile(spot: Spots.licenses, onTap: licenses),
           ],
         ),
         SettingsSection(
@@ -177,7 +226,8 @@ class AboutPage extends ConsumerWidget {
 /// escalating in haptic crispness up to the 10th knock. Once unlocked, wears
 /// a subtle keepsake pill that opens the Deep-Sea Keepsake Cabinet directly.
 class _AuthorKnockTile extends ConsumerStatefulWidget {
-  const _AuthorKnockTile();
+  const _AuthorKnockTile({this.nativePage});
+  final Widget Function(WidgetRef ref, VoidCallback knock, String? hint)? nativePage;
 
   @override
   ConsumerState<_AuthorKnockTile> createState() => _AuthorKnockTileState();
@@ -238,6 +288,14 @@ class _AuthorKnockTileState extends ConsumerState<_AuthorKnockTile> {
     final egg = ref.watch(easterEggProvider);
     final total = EasterEggBadgeId.values.length;
 
+    if (widget.nativePage case final buildPage?) {
+      final hint = _knocks >= 4
+          ? l10n.easterEggKnockHint(easterEggRequiredKnocks - _knocks)
+          : egg.isUnlocked
+          ? l10n.easterEggKeepsakePill(egg.unlockedCount, total)
+          : null;
+      return buildPage(ref, () => unawaited(_onTap()), hint);
+    }
     Widget? statusValue;
     if (_knocks >= 4) {
       final remaining = easterEggRequiredKnocks - _knocks;

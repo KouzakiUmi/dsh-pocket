@@ -10,6 +10,7 @@ import '../../update/update_config.dart';
 import '../common/app_dialog.dart';
 import '../fx/metal/metal_badge.dart';
 import '../settings/settings_widgets.dart';
+import '../settings/native_settings_page.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'update_sheet.dart';
@@ -38,23 +39,8 @@ class AppUpdateTiles extends ConsumerWidget {
             icon: tint == null ? null : AppIcons.lockActive,
             tint: tint ?? 0,
             title: l10n.privateUpdateAccess,
-            subtitle: ref
-                .watch(privateUpdateConfiguredProvider)
-                .when(
-                  data: (saved) => saved ? l10n.privateUpdateSet : l10n.privateUpdateMissing,
-                  loading: () => null,
-                  error: (_, _) => l10n.privateUpdateReadError,
-                ),
-            onTap: update.busy || update.check == UpdateCheckPhase.checking
-                ? null
-                : () async {
-                    final saved = await showAppDialog<bool>(
-                      context: context,
-                      barrierDismissible: false,
-                      builder: (_) => const _ReleaseAccessDialog(),
-                    );
-                    if (saved == true && context.mounted) await checkForUpdates(context, ref);
-                  },
+            subtitle: _accessLabel(ref, l10n),
+            onTap: _accessAction(context, ref, update),
           ),
           const SizedBox(height: 2),
         ],
@@ -79,39 +65,95 @@ class AppUpdateTiles extends ConsumerWidget {
     );
   }
 
-  Widget? _value(BuildContext context, AppUpdateState update) {
-    final colors = DshColors.of(context);
-    final l10n = context.l10n;
-    if (update.check == UpdateCheckPhase.checking) {
-      return const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2));
-    }
+  static String? _accessLabel(WidgetRef ref, L10n l) => ref
+      .watch(privateUpdateConfiguredProvider)
+      .when(
+        data: (saved) => saved ? l.privateUpdateSet : l.privateUpdateMissing,
+        loading: () => null,
+        error: (_, _) => l.privateUpdateReadError,
+      );
+
+  static VoidCallback? _accessAction(BuildContext context, WidgetRef ref, AppUpdateState update) =>
+      update.busy || update.check == UpdateCheckPhase.checking
+      ? null
+      : () async {
+          final saved = await showAppDialog<bool>(
+            context: context,
+            barrierDismissible: false,
+            builder: (_) => const _ReleaseAccessDialog(),
+          );
+          if (saved == true && context.mounted) await checkForUpdates(context, ref);
+        };
+
+  static List<NativeRow> nativeRows(BuildContext context, WidgetRef ref, NativeSettingsData data) {
+    final update = ref.watch(appUpdateProvider);
+    if (!update.checkable) return [];
+    final l = context.l10n;
+    final checking = update.check == UpdateCheckPhase.checking;
+    return [
+      if (privateUpdates && update.installable)
+        data.link(
+          'private-access',
+          l.privateUpdateAccess,
+          _accessAction(context, ref, update),
+          detail: _accessLabel(ref, l),
+        ),
+      data.link(
+        Spots.updateCheck.id,
+        Spots.updateCheck.title(l),
+        checking ? null : () => unawaited(checkForUpdates(context, ref)),
+        detail: checking ? l.commonInProgress : _status(l, update)?.$1,
+        spot: Spots.updateCheck,
+      ),
+      data.toggle(
+        Spots.updateAuto,
+        l.updateAutoCheckDaily,
+        update.autoCheck,
+        ref.read(appUpdateProvider.notifier).setAutoCheck,
+      ),
+    ];
+  }
+
+  static (String, _StatusStyle)? _status(L10n l, AppUpdateState update) {
     if (update.hasUpdate) {
       return switch (update.task) {
-        UpdateTaskPhase.downloading => Text(
+        UpdateTaskPhase.downloading => (
           update.progress == null
-              ? l10n.updateTileDownloading
-              : l10n.updateTileDownloadingPercent((update.progress! * 100).floor()),
+              ? l.updateTileDownloading
+              : l.updateTileDownloadingPercent((update.progress! * 100).floor()),
+          _StatusStyle.plain,
         ),
-        UpdateTaskPhase.verifying => Text(l10n.updateTileVerifying),
-        UpdateTaskPhase.ready || UpdateTaskPhase.needsPermission => UpdateBadge(l10n.updateTileReady),
-        UpdateTaskPhase.installing => Text(l10n.updateTileInstalling),
-        _ when update.isSkipped => Text(
-          l10n.updateTileSkipped(update.latest!.version.name),
-          style: TextStyle(color: colors.textTertiary),
-        ),
-        _ => UpdateBadge(l10n.updateTileNewVersion(update.latest!.version.name)),
+        UpdateTaskPhase.verifying => (l.updateTileVerifying, _StatusStyle.plain),
+        UpdateTaskPhase.ready || UpdateTaskPhase.needsPermission => (l.updateTileReady, _StatusStyle.badge),
+        UpdateTaskPhase.installing => (l.updateTileInstalling, _StatusStyle.plain),
+        _ when update.isSkipped => (l.updateTileSkipped(update.latest!.version.name), _StatusStyle.muted),
+        _ => (l.updateTileNewVersion(update.latest!.version.name), _StatusStyle.badge),
       };
     }
     return switch (update.check) {
-      UpdateCheckPhase.upToDate => Text(l10n.updateTileUpToDate),
-      UpdateCheckPhase.unavailable => Text(
-        update.checkFailure == CheckFailure.rateLimited ? l10n.updateRateLimitedShort : l10n.updateTileUnavailable,
-        style: TextStyle(color: colors.textTertiary),
+      UpdateCheckPhase.upToDate => (l.updateTileUpToDate, _StatusStyle.plain),
+      UpdateCheckPhase.unavailable => (
+        update.checkFailure == CheckFailure.rateLimited ? l.updateRateLimitedShort : l.updateTileUnavailable,
+        _StatusStyle.muted,
       ),
       _ => null,
     };
   }
+
+  Widget? _value(BuildContext context, AppUpdateState update) {
+    if (update.check == UpdateCheckPhase.checking) {
+      return const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2));
+    }
+    return switch (_status(context.l10n, update)) {
+      (final label, _StatusStyle.badge) => UpdateBadge(label),
+      (final label, _StatusStyle.plain) => Text(label),
+      (final label, _StatusStyle.muted) => Text(label, style: TextStyle(color: DshColors.of(context).textTertiary)),
+      null => null,
+    };
+  }
 }
+
+enum _StatusStyle { badge, plain, muted }
 
 /// The "new version" mark: a dot and a short label on a tinted pill.
 /// 「新版本」: a small pill of liquid metal (Libraries.dev Metal), the one on the page.
