@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:dsh_app/state/agent_backend_state.dart';
 import 'package:dsh_app/state/android_features.dart';
@@ -14,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../chat/support/harness.dart';
+import '../chat/support/plus_grid.dart';
 
 class _Agent extends AgentChatController {
   var _sessionId = 'A';
@@ -46,11 +46,7 @@ class _PendingPicker extends FakePicker {
   final result = Completer<List<DraftAttachment>>();
 
   @override
-  Future<PickedAttachments> pickFiles({
-    int limit = maxAttachments,
-    int heldBytes = 0,
-    bool forWorkspace = false,
-  }) {
+  Future<PickedAttachments> pickFiles({int limit = maxAttachments, int heldBytes = 0, bool forWorkspace = false}) {
     calls.add(forWorkspace ? 'workspace files' : 'files');
     return result.future.then((files) => PickedAttachments(files));
   }
@@ -58,6 +54,7 @@ class _PendingPicker extends FakePicker {
 
 class _Rig {
   final picker = _PendingPicker();
+  final grid = PlusGridHarness();
   late final _Agent agent;
   late final ChatHarness ui;
   late ProviderContainer container;
@@ -67,7 +64,7 @@ class _Rig {
     ui = ChatHarness(
       picker: picker,
       extra: [
-        operatingSystemProvider.overrideWithValue('linux'),
+        operatingSystemProvider.overrideWithValue('android'),
         agentBackendsProvider.overrideWith((ref) async => null),
         agentChatProvider.overrideWith(() => agent),
       ],
@@ -78,13 +75,9 @@ class _Rig {
     usePhoneView(tester);
     mockClipboard(tester);
     SharedPreferences.setMockInitialValues({});
-    await tester.pumpWidget(
-      testApp(const AgentChatScreen(), overrides: ui.overrides),
-    );
+    await tester.pumpWidget(testApp(const AgentChatScreen(), overrides: ui.overrides));
     await pumpFrames(tester);
-    container = ProviderScope.containerOf(
-      tester.element(find.byType(AgentChatScreen)),
-    );
+    container = ProviderScope.containerOf(tester.element(find.byType(AgentChatScreen)));
     addTearDown(() async {
       await tester.pumpWidget(const SizedBox.shrink());
       if (!picker.result.isCompleted) picker.result.complete([]);
@@ -95,7 +88,9 @@ class _Rig {
   Future<void> choose(WidgetTester tester) async {
     await tester.tap(find.bySemanticsLabel('添加图片或文件'));
     await pumpFrames(tester);
-    await tester.tap(find.text('文件'));
+    final index = grid.tiles.indexWhere((tile) => tile['label'] == '文件');
+    expect(index, isNonNegative);
+    await grid.pick(index);
     await pumpFrames(tester);
     expect(picker.calls, ['files']);
   }
@@ -106,63 +101,56 @@ class _Rig {
   }
 
   Future<void> finish(WidgetTester tester) async {
-    picker.result.complete([
-      DraftAttachment.sniff(
-        'selected.txt',
-        Uint8List.fromList('selected contents'.codeUnits),
-      ),
-    ]);
+    picker.result.complete([DraftAttachment.sniff('selected.txt', Uint8List.fromList('selected contents'.codeUnits))]);
     await pumpFrames(tester);
   }
 
-  List<DraftAttachment> get attachments => container
-      .read(draftStoreProvider)
-      .drafts
-      .values
-      .expand((draft) => draft.attachments)
-      .toList();
+  List<DraftAttachment> get attachments =>
+      container.read(draftStoreProvider).drafts.values.expand((draft) => draft.attachments).toList();
 }
 
 void main() {
   setUpAll(loadTestFonts);
 
-  testWidgets(
-    'a file picked in A is not written after switching to B and back to A',
-    (tester) async {
-      final rig = _Rig();
-      await rig.pump(tester);
-      await rig.choose(tester);
-      await rig.session(tester, 'B');
-      await rig.session(tester, 'A');
-      await rig.finish(tester);
+  testWidgets('switching away and back with the menu open retires the selection', (tester) async {
+    final rig = _Rig();
+    await rig.pump(tester);
+    await tester.tap(find.bySemanticsLabel('添加图片或文件'));
+    await pumpFrames(tester);
+    await rig.session(tester, 'B');
+    await rig.session(tester, 'A');
+    await rig.grid.pick(0);
+    await pumpFrames(tester);
+    expect(rig.picker.calls, isEmpty);
+  });
 
-      expect(find.text('selected.txt'), findsNothing);
-      expect(rig.attachments, isEmpty);
-      expect(tester.takeException(), isNull);
-    },
-  );
+  testWidgets('a file picked in A is not written after switching to B and back to A', (tester) async {
+    final rig = _Rig();
+    await rig.pump(tester);
+    await rig.choose(tester);
+    await rig.session(tester, 'B');
+    await rig.session(tester, 'A');
+    await rig.finish(tester);
 
-  testWidgets(
-    'an attachment error from A does not appear after switching to B',
-    (tester) async {
-      final rig = _Rig();
-      await rig.pump(tester);
-      await rig.choose(tester);
-      await rig.session(tester, 'B');
-      rig.picker.result.completeError(
-        PlatformException(code: 'permission_denied'),
-      );
-      await pumpFrames(tester);
+    expect(find.text('selected.txt'), findsNothing);
+    expect(rig.attachments, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
 
-      expect(find.byType(SnackBar), findsNothing);
-      expect(rig.attachments, isEmpty);
-      expect(tester.takeException(), isNull);
-    },
-  );
+  testWidgets('an attachment error from A does not appear after switching to B', (tester) async {
+    final rig = _Rig();
+    await rig.pump(tester);
+    await rig.choose(tester);
+    await rig.session(tester, 'B');
+    rig.picker.result.completeError(PlatformException(code: 'permission_denied'));
+    await pumpFrames(tester);
 
-  testWidgets('a file picked for the current agent draft is added normally', (
-    tester,
-  ) async {
+    expect(find.byType(SnackBar), findsNothing);
+    expect(rig.attachments, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a file picked for the current agent draft is added normally', (tester) async {
     final rig = _Rig();
     await rig.pump(tester);
     await tester.enterText(find.byType(TextField), 'keep this draft');
@@ -171,10 +159,7 @@ void main() {
 
     expect(find.text('selected.txt'), findsOneWidget);
     expect(rig.attachments.single.name, 'selected.txt');
-    expect(
-      tester.widget<TextField>(find.byType(TextField)).controller!.text,
-      'keep this draft',
-    );
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'keep this draft');
     expect(tester.takeException(), isNull);
   });
 }

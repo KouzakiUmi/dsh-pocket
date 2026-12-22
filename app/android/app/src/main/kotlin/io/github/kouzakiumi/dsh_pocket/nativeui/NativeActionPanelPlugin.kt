@@ -18,6 +18,10 @@ private class ActionView(
 /** Menus and inline chat actions use the same icon font and view-local channel. */
 class NativeActionPanelPlugin : FlutterPlugin {
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        binding.register("dsh/native/plus_grid") { context, action, height ->
+            val grid = NativePlusGrid(context, action, height)
+            ActionView(grid, grid::render, grid::dispose)
+        }
         binding.register("dsh/native/action_panel") { context, action, height ->
             val panel = NativeActionPanel(context, action, height)
             ActionView(panel, panel::render, panel::dispose)

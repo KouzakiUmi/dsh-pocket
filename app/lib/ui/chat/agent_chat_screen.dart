@@ -148,6 +148,9 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
   late final DraftStore _draftStore;
   late String _draftKey;
 
+  // An old menu or picker stays retired even if we switch back to the same key.
+  Object? _attachmentPick;
+
   /// A new chat's first send is opening its session: the session it gets
   /// takes this draft's place, unlike another conversation opening.
   bool _openingNew = false;
@@ -264,6 +267,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
 
   void _onConversation((String, String?, int)? previous, (String, String?, int) next) {
     if (previous == null) return;
+    _attachmentPick = null;
     final key = _keyOf(next.$1, next.$2);
     final sameChat = previous.$1 == next.$1 && previous.$3 == next.$3;
     if (sameChat && key != _draftKey && (previous.$2 != null || _openingNew)) {
@@ -478,7 +482,8 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
       min(maxAttachments, view.capabilities.imageLimits?.maxImagesPerMessage ?? maxAttachments);
 
   Future<void> _attach() async {
-    final key = _draftKey;
+    final pick = _attachmentPick = Object();
+    bool ownsDraft() => mounted && identical(_attachmentPick, pick);
     final view = ref.read(agentChatProvider);
     final choice = await showPlusPanel(
       context,
@@ -489,8 +494,9 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
       ),
       dsh: false,
     );
-    if (choice is ContextChoice && mounted && key == _draftKey) return showAgentUsageSheet(context);
-    if (choice is! AttachChoice || !mounted || key != _draftKey) return;
+    if (!ownsDraft()) return;
+    if (choice is ContextChoice && mounted) return showAgentUsageSheet(context);
+    if (choice is! AttachChoice) return;
     final room = maxAttachments - _drafts.length;
     if (room <= 0) {
       _toast(appL10n.chatAttachmentLimit(maxAttachments));
@@ -505,7 +511,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
         AttachSource.files => await picker.pickFiles(limit: room, heldBytes: totalAttachmentBytes(_drafts)),
       };
     } on PlatformException catch (e) {
-      if (!mounted) return;
+      if (!ownsDraft()) return;
       _toast(
         e.code.contains('denied') || e.code.contains('permission')
             ? appL10n.chatAttachmentPermission
@@ -513,10 +519,10 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
       );
       return;
     } catch (e) {
-      if (mounted) _toast(chatErrorText(e, action: appL10n.chatReadFailed));
+      if (ownsDraft()) _toast(chatErrorText(e, action: appL10n.chatReadFailed));
       return;
     }
-    if (mounted && key == _draftKey) _addDrafts(picked.attachments, problem: picked.problem);
+    if (ownsDraft()) _addDrafts(picked.attachments, problem: picked.problem);
   }
 
   /// An image from the keyboard (screenshot, sticker): into the tray, not sent.
@@ -748,6 +754,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     ref.listen(agentDraftProvider, (_, text) => _takeDraft(text));
     ref.listen(agentChatProvider.select((v) => (v.backendId, v.conversationKey, v.conversation)), _onConversation);
     ref.listen(activeHostProvider, (_, _) {
+      _attachmentPick = null;
       final view = ref.read(agentChatProvider);
       _switchDraft(_keyOf(view.backendId, view.conversationKey));
     });
@@ -847,6 +854,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
           identical(client, connection?.client) &&
           identical(generation, client.mux.generation);
     }
+
     final activity = _activityOf(view);
     final fraction = view.contextFraction;
     final quote = ref.watch(composerQuoteProvider.select((quotes) => quotes[_draftKey]));

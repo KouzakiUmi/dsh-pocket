@@ -36,6 +36,8 @@ import '../../../state/settings_state.dart';
 import '../../../state/system_actions_state.dart';
 import '../../common/app_sheet.dart';
 import '../../common/list_page_row.dart';
+import '../../common/native_action_panel.dart' show nativeActionsProvider;
+import '../../common/native_panel_host.dart';
 import '../../common/risk_notice.dart';
 import '../../common/sheet_navigator.dart';
 import '../../common/sheet_title_bar.dart';
@@ -45,6 +47,7 @@ import '../../phone/phone_control_screen.dart' show PhoneConfirmModeText;
 import '../../phone/system_actions_page.dart';
 import '../../session/conversation_overview.dart' show PanelContextRow;
 import '../../theme/app_icons.dart';
+import '../../theme/native_card_theme.dart';
 import '../../theme/theme.dart';
 import '../new_chat_options.dart' show effectiveNewChatPermission;
 
@@ -183,17 +186,8 @@ class _PlusRoot extends ConsumerWidget {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(PlusPanelMetrics.side, 4, PlusPanelMetrics.side, 0),
-          child: Row(
-            spacing: PlusPanelMetrics.gap,
-            children: [
-              for (final (choice, icon, label, tint) in tiles)
-                Expanded(
-                  child: PlusTile(icon: icon, label: label, tint: tint, onTap: () => Navigator.pop(context, choice)),
-                ),
-            ],
-          ),
+          child: _PlusGrid(builtins: tiles, dsh: dsh),
         ),
-        if (dsh) const _PluginTools(),
         if (sessionId != null || contextUse.fraction != null) ...[
           const SizedBox(height: 16),
           _ThisChatCard(sessionId: sessionId, contextUse: contextUse),
@@ -211,42 +205,120 @@ class _PlusRoot extends ConsumerWidget {
   }
 }
 
-/// Plugins' tools on the attachment tiles' grid, four to a row; nothing without any.
-class _PluginTools extends ConsumerWidget {
-  const _PluginTools();
+typedef _Tile = (PlusChoice, IconData, String, int);
 
-  static const _perRow = 4;
+/// Keep one ordered set of choices for both renderers. Only the sheet can
+/// turn a tile index into an attachment source or a plugin action.
+class _PlusGrid extends ConsumerStatefulWidget {
+  const _PlusGrid({required this.builtins, required this.dsh});
+
+  final List<_Tile> builtins;
+  final bool dsh;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final tools = ref.watch(nativeComposerToolsProvider);
-    if (tools.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      key: const ValueKey('plus-plugin-tools'),
-      padding: const EdgeInsets.fromLTRB(PlusPanelMetrics.side, 16, PlusPanelMetrics.side, 0),
-      child: Column(
-        spacing: PlusPanelMetrics.gap,
-        children: [
-          for (var start = 0; start < tools.length; start += _perRow)
-            Row(
+  ConsumerState<_PlusGrid> createState() => _PlusGridState();
+}
+
+class _PlusGridState extends ConsumerState<_PlusGrid> {
+  static const _perRow = 4;
+  int _revision = 0;
+  bool _picked = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tools = widget.dsh ? ref.watch(nativeComposerToolsProvider) : const <NativeAction>[];
+    final tiles = [
+      ...widget.builtins,
+      for (final tool in tools) (NativeToolChoice(tool), tool.icon ?? AppIcons.plugin, tool.label, 1),
+    ];
+    return ref.watch(nativeActionsProvider) ? _nativeGrid(tiles) : _flutterGrid(tiles);
+  }
+
+  Widget _nativeGrid(List<_Tile> tiles) {
+    final count = widget.builtins.length;
+    final pluginRows = (tiles.length - count + _perRow - 1) ~/ _perRow;
+    final theme = Theme.of(context);
+    final colors = DshColors.of(context);
+    final labelStyle = theme.textTheme.labelLarge;
+    final revision = ++_revision;
+    return NativePanelHost(
+      viewType: 'dsh/native/plus_grid',
+      initialHeight: 108 + 116.0 * pluginRows,
+      autoResize: true,
+      retryKey: const ValueKey('native-plus-grid-retry'),
+      onCancel: () => Navigator.of(context).maybePop(),
+      model: {
+        'revision': revision,
+        'builtinCount': count,
+        'labelColor': (labelStyle?.color ?? theme.colorScheme.onSurface).toARGB32(),
+        'labelSize': MediaQuery.textScalerOf(context).scale(labelStyle?.fontSize ?? 14),
+        ...nativeSettingsFont(context),
+        'tiles': [
+          for (final (_, icon, label, tint) in tiles)
+            {
+              'label': label,
+              'icon': icon.codePoint,
+              'fill': colors.identity[tint % colors.identity.length].toARGB32(),
+              'fg': colors.onIdentity[tint % colors.onIdentity.length].toARGB32(),
+            },
+        ],
+      },
+      onAction: (call) async {
+        if (!mounted || _picked || call.method != 'pick' || SheetNavigator.of(context).canPop) return;
+        if (call.arguments case {'revision': int version, 'index': int index}) {
+          if (version != revision || revision != _revision || index < 0 || index >= tiles.length) return;
+          final choice = tiles[index].$1;
+          // A plugin can disappear between provider invalidation and the next frame.
+          if (choice is NativeToolChoice) {
+            final current = ref.read(nativeComposerToolsProvider);
+            if (current.elementAtOrNull(index - count) != choice.action) return;
+          }
+          _picked = true;
+          Navigator.pop(context, choice);
+        }
+      },
+    );
+  }
+
+  Widget _flutterGrid(List<_Tile> tiles) {
+    final count = widget.builtins.length;
+
+    Widget tile(_Tile item) {
+      final (choice, icon, label, tint) = item;
+      return PlusTile(
+        key: choice is NativeToolChoice ? ValueKey('plus-tool|${choice.action.package}|${choice.action.id}') : null,
+        icon: icon,
+        label: label,
+        tint: tint,
+        onTap: () => Navigator.pop(context, choice),
+      );
+    }
+
+    return Column(
+      children: [
+        Row(
+          spacing: PlusPanelMetrics.gap,
+          children: [for (final item in widget.builtins) Expanded(child: tile(item))],
+        ),
+        if (tiles.length > count)
+          Padding(
+            key: const ValueKey('plus-plugin-tools'),
+            padding: const EdgeInsets.only(top: 16),
+            child: Column(
               spacing: PlusPanelMetrics.gap,
               children: [
-                for (var i = start; i < start + _perRow; i++)
-                  Expanded(
-                    child: i < tools.length
-                        ? PlusTile(
-                            key: ValueKey('plus-tool|${tools[i].package}|${tools[i].id}'),
-                            icon: tools[i].icon ?? AppIcons.plugin,
-                            label: tools[i].label,
-                            tint: 1,
-                            onTap: () => Navigator.pop(context, NativeToolChoice(tools[i])),
-                          )
-                        : const SizedBox.shrink(),
+                for (var start = count; start < tiles.length; start += _perRow)
+                  Row(
+                    spacing: PlusPanelMetrics.gap,
+                    children: [
+                      for (var i = start; i < start + _perRow; i++)
+                        Expanded(child: i < tiles.length ? tile(tiles[i]) : const SizedBox.shrink()),
+                    ],
                   ),
               ],
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 }
