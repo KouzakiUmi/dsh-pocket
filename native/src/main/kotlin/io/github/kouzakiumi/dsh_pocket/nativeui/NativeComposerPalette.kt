@@ -34,6 +34,8 @@ internal data class NativeComposerPaletteRow(
     val semantics: String?,
     val selected: Boolean,
     val drillLabel: String?,
+    val emoji: String? = null,
+    val iconTint: Int? = null,
 )
 
 internal data class NativeComposerPaletteModel(
@@ -111,6 +113,8 @@ internal data class NativeComposerPaletteModel(
                         title = title,
                         detail = detail,
                         icon = icon,
+                        emoji = parseOptionalText(item, "emoji")?.takeIf { it.length <= 32 },
+                        iconTint = parseColor(item, "iconTint"),
                         semantics = semantics,
                         selected = selected && kind == "item",
                         drillLabel = if (kind == "item") drillLabel else null,
@@ -541,9 +545,9 @@ public class NativeComposerPalette(
         holder.container.contentDescription = listOfNotNull(row.semantics ?: row.title, row.detail).joinToString(" · ")
 
         if (row.icon != null) {
-            holder.iconView.typeface = iconsTypeface
-            holder.iconView.text = glyph(row.icon)
-            holder.iconView.setTextColor(model.muted)
+            holder.iconView.typeface = if (row.emoji == null) iconsTypeface else Typeface.DEFAULT
+            holder.iconView.text = row.emoji ?: glyph(row.icon)
+            holder.iconView.setTextColor(row.iconTint ?: model.muted)
             holder.iconView.visibility = View.VISIBLE
         } else {
             holder.iconView.text = ""

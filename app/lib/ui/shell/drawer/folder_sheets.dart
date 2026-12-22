@@ -23,7 +23,6 @@ import '../../common/sheet_title_bar.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/native_card_theme.dart';
 import '../../theme/theme.dart';
-import '../../theme/theme_style.dart';
 import 'folder_mark.dart';
 
 const _groupMargin = EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12);
@@ -675,7 +674,7 @@ class _NativeRowsState extends State<_NativeRows> {
 
   Future<void> _handle(MethodCall call) async {
     final args = call.arguments;
-    if (!mounted || call.method != 'pick' || args is! Map) return;
+    if (!mounted || ModalRoute.isCurrentOf(context) == false || call.method != 'pick' || args is! Map) return;
     if (args['revision'] != _revision) return;
     final index = args['index'];
     if (index is! int || index < 0 || index >= widget.rows.length) return;
@@ -707,7 +706,7 @@ class _NativeRowsState extends State<_NativeRows> {
           'muted': colors.onSurfaceVariant.toARGB32(),
           'subtle': DshColors.of(context).textTertiary.toARGB32(),
           'accent': colors.primary.toARGB32(),
-          'enterIcon': AppIcons.enterKey.codePoint,
+          'enterIcon': AppIcons.selected.codePoint,
           'drillIcon': AppIcons.disclosure.codePoint,
           ...nativeFontFields(nativeThemeFont(DshThemeStyle.of(context)), theme.textTheme.bodyMedium?.fontFamily),
           'rows': _fields,
@@ -739,13 +738,14 @@ class _NativeMoveSheet extends StatelessWidget {
   /// The mark's glyph: the folder, the marked folder, or the emoji itself.
   static int _mark(DrawerFolder folder) => switch ((folder.emoji, folder.tint)) {
     (final emoji?, _) => emoji.runes.first,
-    (_, final tint?) => AppIcons.folderMark.codePoint,
+    (_, _?) => AppIcons.folderMark.codePoint,
     _ => AppIcons.folder.codePoint,
   };
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final hues = DshColors.of(context).onIdentity;
     return SafeArea(
       top: false,
       child: ConstrainedBox(
@@ -764,8 +764,9 @@ class _NativeMoveSheet extends StatelessWidget {
                       'title': folder.name,
                       'detail': ?_count(folder.id),
                       'icon': _mark(folder),
+                      'emoji': ?folder.emoji,
+                      if (folder.tint case final tint?) 'iconTint': hues[tint % hues.length].toARGB32(),
                       'selected': folder.id == currentFolder,
-                      'semantics': _count(folder.id) == null ? folder.name : '${folder.name} · ${_count(folder.id)}',
                     }, pick: () => Navigator.of(context).pop(PickFolder(folder.id))),
                   if (allowCreate)
                     _NativeRow({

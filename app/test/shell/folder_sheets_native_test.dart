@@ -10,7 +10,7 @@ import 'package:dsh_app/ui/shell/drawer/folder_sheets.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -87,7 +87,7 @@ class _View extends DrawerViewController {
 Future<void> _open(
   WidgetTester tester,
   String os,
-  Future<Object?> Function(BuildContext) open, {
+  Future<void> Function(BuildContext) open, {
   List<Override> overrides = const [],
 }) async {
   usePhoneView(tester);
@@ -116,15 +116,10 @@ void main() {
     final panels = _Panels(tester);
     DrawerViewAction? result;
     var closed = false;
-    await _open(
-      tester,
-      'android',
-      (context) async {
-        result = await showDrawerViewSheet(context);
-        closed = true;
-      },
-      overrides: [drawerViewProvider.overrideWith(() => _View(const DrawerView(loaded: true)))],
-    );
+    await _open(tester, 'android', (context) async {
+      result = await showDrawerViewSheet(context);
+      closed = true;
+    }, overrides: [drawerViewProvider.overrideWith(() => _View(const DrawerView(loaded: true)))]);
 
     expect(panels.all, hasLength(1));
     final panel = panels.last;
@@ -191,6 +186,8 @@ void main() {
     expect(rows[0]['icon'], AppIcons.folder.codePoint);
     expect(rows[0]['detail'], isNull);
     expect(rows[1]['icon'], AppIcons.folderMark.codePoint);
+    expect(rows[1]['iconTint'], isA<int>());
+    expect(rows[2]['emoji'], '📚');
     expect(rows[1]['detail'], '3');
     expect(rows[1]['selected'], isTrue);
     expect(rows[2]['icon'], '📚'.runes.first);
@@ -230,7 +227,7 @@ void main() {
     }
 
     // A stale model and a second pick are inert.
-    await panels.pick(tester, panel, 1, revision: panel.model!['revision'] as int - 1);
+    await panels.pick(tester, panel, 1, revision: (panel.model!['revision'] as int) - 1);
     await tester.pumpAndSettle();
     expect(closed, isFalse);
 
