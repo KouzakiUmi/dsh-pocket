@@ -353,6 +353,7 @@ void main() {
     cache.write('ssh.pc-disp', 'claude/s-disp', [
       {'type': 'session.ready', 'sessionId': 's-disp', 'cwd': '/work'},
       {'type': 'session.status', 'status': 'disposed'},
+      {'type': 'compaction.start', 'trigger': 'auto'},
     ]);
 
     final host = _FakeFeedHost(sessionId: 's-disp', supportsLinks: false, instanceId: 'inst-disp')
@@ -386,6 +387,7 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 50));
 
     final asleepView = container.read(agentChatProvider);
+    expect(asleepView.transcript.compacting, isNull);
     expect((asleepView.asleep, asleepView.transcript.status, asleepView.running), (true, 'idle', false));
 
     expect(await container.read(agentChatProvider.notifier).send('continue'), isTrue);
@@ -402,6 +404,19 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 30));
 
     expect(container.read(agentChatProvider).running, isTrue);
+    host.lastSocket!.send({
+      'op': 'events',
+      'key': host.key,
+      'events': [
+        {'type': 'compaction.start', 'trigger': 'auto'},
+      ],
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(container.read(agentChatProvider).transcript.compacting, isNotNull);
+    host.lastSocket!.send({'op': 'closed', 'key': host.key});
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(container.read(agentChatProvider).asleep, isTrue);
+    expect(container.read(agentChatProvider).transcript.compacting, isNull);
   });
 
   testWidgets('AgentChatScreen shows 运行中 and Stop button during streaming after trimmed attach and cancels on tap', (

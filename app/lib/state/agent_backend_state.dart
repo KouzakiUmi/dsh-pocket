@@ -988,8 +988,19 @@ class AgentChatController extends Notifier<AgentChatView> {
     _cache.write(_hostKey, key, _events);
   }
 
+  // A snapshot may stop at compaction.start. End the indicator only in
+  // the detached view, without recording a fake result in the host log.
+  void _endDetachedCompaction() {
+    if (_transcript.compacting == null) return;
+    _transcript.apply([
+      {'type': 'compaction.end', 'ok': false, 'error': appL10n.agentAsleep},
+    ]);
+    _touched = true;
+  }
+
   /// A conversation shown without its session does not run.
   void _rest() {
+    _endDetachedCompaction();
     if (_transcript.status == 'idle') return;
     _transcript.status = 'idle';
     _touched = true;
@@ -1025,6 +1036,7 @@ class AgentChatController extends Notifier<AgentChatView> {
   void _ended() {
     final session = state.session;
     if (session == null) return;
+    _endDetachedCompaction();
     _transcript.status = 'disposed';
     _touched = true;
     _turn = null;

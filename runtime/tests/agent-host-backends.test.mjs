@@ -117,9 +117,11 @@ test('a session outlives its client: detach keeps it running, attach replays the
   try {
     const key = await hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/w' } });
     assert.equal(key, 'codex/s1');
+    await tick(); // Include the fake session's asynchronous context read in both snapshots.
     const seen = [];
     const first = hub.attach(key, message => seen.push(message));
-    assert.deepEqual(first.events.map(e => e.type), ['session.ready']);
+    assert.deepEqual(first.events.map(e => e.type), ['session.ready', 'context.usage']);
+    assert.equal(first.events[1].used, 10);
     const session = fake.opened[0];
     session.emit([
       { type: 'assistant.attempt.start', attemptId: 'a1', turn: 1, step: 1 },
@@ -135,7 +137,7 @@ test('a session outlives its client: detach keeps it running, attach replays the
     assert.equal(seen.length, 1, 'a detached client receives nothing');
     assert.equal(session.disposed, false, 'detaching never ends the session');
     const again = hub.attach(key, () => {});
-    assert.deepEqual(again.events.map(e => e.type), ['session.ready', 'assistant.attempt.start', 'assistant.message', 'assistant.attempt.end'],
+    assert.deepEqual(again.events.map(e => e.type), ['session.ready', 'context.usage', 'assistant.attempt.start', 'assistant.message', 'assistant.attempt.end'],
       'settled deltas are dropped from the log');
     assert.equal(hub.liveSessions()[0].key, key);
   } finally { await cleanup(); }
