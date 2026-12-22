@@ -1,6 +1,6 @@
 // Model channels: an API key entered once on the host and handed to every
-// coding agent that can use it (Claude Code, Codex, Antigravity, Pi, Gemini
-// CLI, OpenCode, Qwen Code, and custom ACP agents).
+// coding agent that can use it (Claude Code, Codex, Antigravity, Pi,
+// OpenCode, Qwen Code, and custom ACP agents).
 //
 // The registry, model-channels.json in the hub's data root, keeps each
 // channel's name, addresses per protocol, models, optional modelSlots,
@@ -24,11 +24,11 @@ import { syncAcpChannelFiles } from './acp-env.js';
 import { consumeDshImport, validateDshImportRequest } from './credential-import.js';
 
 const ONE_ROUTE_NATIVE = ['claude', 'codex', 'acp:agy'];
-const ACP_BOUND_BUILTIN = ['acp:gemini', 'acp:opencode', 'acp:qwen'];
+const ACP_BOUND_BUILTIN = ['acp:opencode', 'acp:qwen'];
 export const CHANNEL_TARGETS = [...ONE_ROUTE_NATIVE, 'acp:pi', ...ACP_BOUND_BUILTIN];
 
 // Native direct protocol each single-protocol agent speaks without the gateway.
-const ROUTE = { claude: 'anthropic', codex: 'responses', 'acp:agy': 'gemini', 'acp:gemini': 'gemini', 'acp:qwen': 'openai' };
+const ROUTE = { claude: 'anthropic', codex: 'responses', 'acp:agy': 'gemini', 'acp:qwen': 'openai' };
 // pi's protocol per address, in the order a custom endpoint prefers them.
 const PI_APIS = { openai: 'openai-completions', anthropic: 'anthropic-messages', responses: 'openai-responses', gemini: 'google-generative-ai' };
 const PROTOCOL_OF = Object.fromEntries(Object.entries(PI_APIS).map(([protocol, api]) => [api, protocol]));
@@ -101,7 +101,6 @@ function fitsOf(channel, offers, targetIds, auth) {
     if (backend === 'claude') return channel.endpoints.anthropic !== undefined;
     if (backend === 'codex') return channel.endpoints.responses !== undefined;
     if (backend === 'acp:agy') return channel.endpoints.gemini !== undefined;
-    if (backend === 'acp:gemini') return channel.endpoints.gemini !== undefined;
     if (backend === 'acp:qwen') return channel.endpoints.openai !== undefined;
     if (backend === 'acp:opencode' || backend.startsWith('acp:custom-')) return hasEndpoints;
     return false;

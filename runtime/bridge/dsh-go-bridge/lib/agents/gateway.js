@@ -28,7 +28,6 @@ const KNOWN_SLUGS = {
   codex: 'codex',
   'acp:agy': 'agy',
   'acp:pi': 'pi',
-  'acp:gemini': 'gemini',
   'acp:opencode': 'opencode',
   'acp:qwen': 'qwen',
 };

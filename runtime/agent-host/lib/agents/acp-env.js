@@ -3,7 +3,7 @@
 //   at spawn time without mutating user OAuth files, and can unset conflicting
 //   parent environment variables via `undefined` values.
 // - Isolated channel homes under `<dataRoot>/channel-homes/<slug>/` (0700)
-//   for CLI config files (`acp:gemini`, `acp:opencode`).
+//   for CLI config files (`acp:opencode`).
 // - Non-enumerable `env` getter for `acp:custom-*` so `Object.keys(spec)` stays
 //   strictly `['args', 'command', 'key', 'label']`.
 import { createHash } from 'node:crypto';
@@ -21,7 +21,6 @@ const BUILTIN_SLUGS = {
   codex: 'codex',
   'acp:agy': 'agy',
   'acp:pi': 'pi',
-  'acp:gemini': 'gemini',
   'acp:opencode': 'opencode',
   'acp:qwen': 'qwen',
 };
@@ -103,15 +102,6 @@ function primaryModelOf(channel) {
   return channel.modelSlots?.default || channel.models?.[0];
 }
 
-function ensureGeminiHome(dataRoot) {
-  const dir = channelHomeDir(dataRoot, 'acp:gemini');
-  mkdirSync(join(dir, '.gemini'), { recursive: true, mode: 0o700 });
-  writeJson(join(dir, '.gemini', 'settings.json'), {
-    security: { auth: { selectedType: 'gemini-api-key' } },
-  });
-  return dir;
-}
-
 function opencodeDirectTarget(channel) {
   const protocol = OPENCODE_PROTOCOLS.find(each => channel.endpoints?.[each] !== undefined);
   if (protocol === undefined) return undefined;
@@ -164,13 +154,12 @@ function ensureOpenCodeConfig(dataRoot, channel, gatewayEndpoint) {
 /** Prepares/refreshes any isolated on-disk config needed by an ACP backend channel binding. */
 export function syncAcpChannelFiles(dataRoot, backendId, channel, { gatewayEndpoint } = {}) {
   if (!channel) {
-    if (backendId === 'acp:gemini' || backendId === 'acp:opencode') cleanChannelHome(dataRoot, backendId);
+    if (backendId === 'acp:opencode') cleanChannelHome(dataRoot, backendId);
     return;
   }
   // Never rewrite isolated configs into direct mode while a gateway channel awaits gateway startup.
   if (channel.transport === 'gateway' && !gatewayEndpoint) return;
-  if (backendId === 'acp:gemini') ensureGeminiHome(dataRoot);
-  else if (backendId === 'acp:opencode') ensureOpenCodeConfig(dataRoot, channel, gatewayEndpoint);
+  if (backendId === 'acp:opencode') ensureOpenCodeConfig(dataRoot, channel, gatewayEndpoint);
 }
 
 /** Resolves dynamic spawn `args` for `acp:qwen` without touching user `~/.qwen/settings.json`. */
@@ -204,21 +193,6 @@ export function resolveAcpChannelEnv({ dataRoot, backendId, channel, key, gatewa
       ...extra,
       GEMINI_API_KEY: effectiveKey,
       ...(baseUrl ? { GOOGLE_GEMINI_BASE_URL: baseUrl } : {}),
-    };
-  }
-
-  if (backendId === 'acp:gemini') {
-    const home = ensureGeminiHome(dataRoot);
-    const baseUrl = isGateway ? gatewayEndpoint.rootUrl : (channel.endpoints?.gemini || undefined);
-    return {
-      // Unset conflicting Google auth env vars before applying channel settings.
-      GOOGLE_API_KEY: undefined,
-      GOOGLE_GENAI_USE_VERTEXAI: undefined,
-      GOOGLE_GEMINI_BASE_URL: baseUrl,
-      ...extra,
-      GEMINI_CLI_HOME: home,
-      GEMINI_API_KEY: effectiveKey,
-      ...(primaryModel ? { GEMINI_MODEL: primaryModel } : {}),
     };
   }
 

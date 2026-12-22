@@ -10,7 +10,6 @@ const NATIVE_PROTOCOL = {
   claude: 'anthropic',
   codex: 'responses',
   'acp:agy': 'gemini',
-  'acp:gemini': 'gemini',
   'acp:qwen': 'openai',
 };
 
@@ -206,12 +205,6 @@ function detectPi(env, home, dataDir) {
   return { status: 'missing' };
 }
 
-function detectGemini(home) {
-  const creds = readJsonQuiet(join(home, '.gemini', 'oauth_creds.json'));
-  if (creds && Object.keys(creds).length > 0) return { status: 'ok', detail: 'oauth-file' };
-  return { status: 'missing' };
-}
-
 const QWEN_OAUTH_BASE_URL = 'https://auth.qwen.ai';
 const QWEN_OAUTH_CLIENT_ID = 'qwen-code-cli';
 const QWEN_CREDENTIAL_MAX_BYTES = 64 * 1024;
@@ -371,7 +364,6 @@ export function detectOAuth(backendId, { env = process.env, home, platform = pro
       if (cachedStatus === 'ok' || cachedStatus === 'missing') return { status: cachedStatus, detail: 'cli-status' };
       return { status: 'unknown' };
     case 'acp:pi': return detectPi(env, resolvedHome, dataDir);
-    case 'acp:gemini': return detectGemini(resolvedHome);
     case 'acp:qwen': return detectQwen(env, resolvedHome);
     case 'acp:opencode': return detectOpenCode(env, resolvedHome, platform);
     default: return { status: 'unknown' };

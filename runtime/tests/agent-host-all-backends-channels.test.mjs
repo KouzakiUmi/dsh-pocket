@@ -170,7 +170,7 @@ function fixture(t, { realAcp = false, gatewayOpts } = {}) {
   const script = join(root, 'fake-acp.cjs');
   writeFileSync(script, [
     "const fs = require('node:fs');",
-    "const keys = ['GEMINI_API_KEY','GOOGLE_GEMINI_BASE_URL','GEMINI_CLI_HOME','GEMINI_MODEL','GOOGLE_API_KEY','GOOGLE_GENAI_USE_VERTEXAI','OPENCODE_CONFIG','DSH_GO_OPENCODE_API_KEY','OPENAI_BASE_URL','OPENAI_API_KEY','OPENAI_MODEL','QWEN_MODEL','ANTHROPIC_BASE_URL','ANTHROPIC_AUTH_TOKEN','ANTHROPIC_API_KEY','MY_CUSTOM_FLAG','PI_ACP_PI_COMMAND'];",
+    "const keys = ['GEMINI_API_KEY','GOOGLE_GEMINI_BASE_URL','GEMINI_MODEL','GOOGLE_API_KEY','GOOGLE_GENAI_USE_VERTEXAI','OPENCODE_CONFIG','DSH_GO_OPENCODE_API_KEY','OPENAI_BASE_URL','OPENAI_API_KEY','OPENAI_MODEL','QWEN_MODEL','ANTHROPIC_BASE_URL','ANTHROPIC_AUTH_TOKEN','ANTHROPIC_API_KEY','MY_CUSTOM_FLAG','PI_ACP_PI_COMMAND'];",
     "const snapEnv = () => Object.fromEntries(keys.filter(k => Object.hasOwn(process.env, k)).map(k => [k, process.env[k]]));",
     "const record = (method) => fs.appendFileSync(process.argv[2], JSON.stringify({ tag: process.argv[3], method, argv: process.argv.slice(4), env: snapEnv() }) + '\\n');",
     "if (process.argv[4] === '--version') { record('version'); console.log('1.0.0'); process.exit(0); }",
@@ -200,7 +200,7 @@ function fixture(t, { realAcp = false, gatewayOpts } = {}) {
   });
 
   const presets = realAcp
-    ? ['agy', 'pi', 'gemini', 'opencode', 'qwen'].map(key => ({
+    ? ['agy', 'pi', 'opencode', 'qwen'].map(key => ({
       key,
       label: key,
       command: process.execPath,
@@ -210,7 +210,6 @@ function fixture(t, { realAcp = false, gatewayOpts } = {}) {
     : [
       { key: 'agy', label: 'Antigravity', command: 'agy', args: ['acp'] },
       { key: 'pi', label: 'Pi', command: 'pi-acp', args: [] },
-      { key: 'gemini', label: 'Gemini CLI', command: 'gemini', args: ['--experimental-acp'] },
       { key: 'opencode', label: 'OpenCode', command: 'opencode', args: ['acp'] },
       { key: 'qwen', label: 'Qwen Code', command: 'qwen', args: ['--experimental-acp'] },
     ];
@@ -267,7 +266,7 @@ test('oauth-detect probes local OAuth independently and is never masked by activ
   // Empty home -> missing (except darwin claude / agy / custom -> unknown).
   assert.equal(detectOAuth('codex', { home: f.home, env: process.env }).status, 'missing');
   assert.equal(detectOAuth('acp:pi', { home: f.home, env: process.env }).status, 'missing');
-  assert.equal(detectOAuth('acp:gemini', { home: f.home, env: process.env }).status, 'missing');
+  assert.equal(detectOAuth('acp:gemini', { home: f.home, env: process.env }).status, 'unknown');
   assert.equal(detectOAuth('acp:qwen', { home: f.home, env: process.env }).status, 'missing');
   assert.equal(detectOAuth('acp:opencode', { home: f.home, env: process.env }).status, 'missing');
   assert.equal(detectOAuth('acp:agy', { home: f.home, env: process.env }).status, 'unknown');
@@ -275,13 +274,14 @@ test('oauth-detect probes local OAuth independently and is never masked by activ
   assert.equal(detectOAuth('claude', { home: f.home, env: process.env, platform: 'darwin' }).status, 'unknown');
   assert.equal(detectOAuth('claude', { home: f.home, env: process.env, platform: 'linux' }).status, 'missing');
 
-  // Seed OAuth credentials for all 6 file-backed backends.
+  // Seed OAuth credentials for the 5 remaining file-backed backends; removed standalone Gemini is ignored.
   mkdirSync(join(f.home, '.claude'), { recursive: true });
   writeFileSync(join(f.home, '.claude', '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'tok' } }));
   writeFileSync(join(f.codexHome, 'auth.json'), JSON.stringify({ tokens: { access_token: 'tok' } }));
   writeFileSync(join(f.piDir, 'auth.json'), JSON.stringify({ anthropic: { type: 'oauth', access: 'tok' } }));
   mkdirSync(join(f.home, '.gemini'), { recursive: true });
   writeFileSync(join(f.home, '.gemini', 'oauth_creds.json'), JSON.stringify({ refresh_token: 'tok' }));
+  assert.equal(detectOAuth('acp:gemini', { home: f.home, env: process.env }).status, 'unknown');
   mkdirSync(join(f.home, '.qwen'), { recursive: true });
   writeFileSync(join(f.home, '.qwen', 'oauth_creds.json'), JSON.stringify({ access_token: 'tok' }));
   mkdirSync(join(f.xdgData, 'opencode'), { recursive: true });
@@ -298,22 +298,22 @@ test('oauth-detect probes local OAuth independently and is never masked by activ
   });
   assert.equal(saved.ok, true);
   assert.equal(saved.result.channel.transport, 'gateway');
-  assert.deepEqual(saved.result.channel.fits, ['claude', 'codex', 'acp:agy', 'acp:pi', 'acp:gemini', 'acp:opencode', 'acp:qwen']);
+  assert.deepEqual(saved.result.channel.fits, ['claude', 'codex', 'acp:agy', 'acp:pi', 'acp:opencode', 'acp:qwen']);
 
-  for (const backend of ['claude', 'codex', 'acp:gemini', 'acp:opencode', 'acp:qwen']) {
+  for (const backend of ['claude', 'codex', 'acp:opencode', 'acp:qwen']) {
     const used = await f.run({ op: 'channel-use', channelId: 'unified-relay', backend, on: true });
     assert.equal(used.ok, true, backend);
   }
 
   const listed = (await f.run({ op: 'channels' })).result;
   const byBackend = Object.fromEntries(listed.targets.map(row => [row.backend, row]));
-  for (const id of ['claude', 'codex', 'acp:pi', 'acp:gemini', 'acp:qwen', 'acp:opencode']) {
+  for (const id of ['claude', 'codex', 'acp:pi', 'acp:qwen', 'acp:opencode']) {
     assert.equal(byBackend[id].oauth, 'ok', `${id} oauth must stay visible even while channel is active`);
   }
   assert.equal(byBackend.claude.active, 'unified-relay');
   assert.equal(byBackend.claude.gatewayActive, true);
   assert.equal(byBackend.codex.active, 'unified-relay');
-  assert.equal(byBackend['acp:gemini'].active, 'unified-relay');
+  assert.equal(Object.hasOwn(byBackend, 'acp:gemini'), false);
 
   // hub.list() surfaces activeChannel summary + independent oauth.
   const rows = await f.hub.list();
@@ -467,15 +467,13 @@ test('acp:pi preserves OAuth in gateway mode (loopback token only) and backs up/
   assert.equal(existsSync(legacyBackupFile), false, 'legacy oauth-backup.json must be removed once restored');
 });
 
-test('acp:gemini, acp:opencode, acp:qwen, and acp:custom-* inject isolated env/config/args without touching user OAuth', { timeout: 25_000 }, async t => {
+test('acp:opencode, acp:qwen, and acp:custom-* inject isolated env/config/args without touching user OAuth', { timeout: 25_000 }, async t => {
   const f = fixture(t, { realAcp: true });
-  // Seed user OAuth files & conflicting parent vars.
+  // Seed user OAuth files.
   mkdirSync(join(f.home, '.gemini'), { recursive: true });
   writeFileSync(join(f.home, '.gemini', 'oauth_creds.json'), JSON.stringify({ refresh_token: 'user-gemini-oauth' }));
   mkdirSync(join(f.home, '.qwen'), { recursive: true });
   writeFileSync(join(f.home, '.qwen', 'settings.json'), JSON.stringify({ security: { auth: { selectedType: 'qwen-oauth' } } }));
-  process.env.GOOGLE_API_KEY = 'stale-google-key';
-  process.env.GOOGLE_GENAI_USE_VERTEXAI = '1';
 
   const customRow = await f.hub.addCustomAgent({
     label: 'My Custom ACP',
@@ -497,22 +495,7 @@ test('acp:gemini, acp:opencode, acp:qwen, and acp:custom-* inject isolated env/c
     key: KEY_A,
   });
 
-  // 1. acp:gemini
-  await f.run({ op: 'channel-use', channelId: 'multi-relay', backend: 'acp:gemini', on: true });
-  const kGemini = await f.hub.start({ backendId: 'acp:gemini', target: { kind: 'create', cwd: f.root } });
-  const geminiCall = f.calls().filter(c => c.tag === 'gemini' && c.method === 'session/new').at(-1);
-  assert.equal(geminiCall.env.GEMINI_API_KEY, KEY_A);
-  assert.equal(geminiCall.env.GOOGLE_GEMINI_BASE_URL, 'https://gemini.relay.example.com/v1beta');
-  assert.equal(geminiCall.env.GEMINI_MODEL, 'model-primary');
-  assert.equal(Object.hasOwn(geminiCall.env, 'GOOGLE_API_KEY'), false, 'conflicting GOOGLE_API_KEY must be unset');
-  assert.equal(Object.hasOwn(geminiCall.env, 'GOOGLE_GENAI_USE_VERTEXAI'), false, 'conflicting VERTEXAI must be unset');
-  assert.ok(geminiCall.env.GEMINI_CLI_HOME.includes('channel-homes'));
-  const geminiSettings = JSON.parse(readFileSync(join(geminiCall.env.GEMINI_CLI_HOME, '.gemini', 'settings.json'), 'utf8'));
-  assert.deepEqual(geminiSettings, { security: { auth: { selectedType: 'gemini-api-key' } } });
-  assert.deepEqual(JSON.parse(readFileSync(join(f.home, '.gemini', 'oauth_creds.json'), 'utf8')), { refresh_token: 'user-gemini-oauth' });
-  await f.hub.close(kGemini);
-
-  // 2. acp:opencode
+  // 1. acp:opencode
   await f.run({ op: 'channel-use', channelId: 'multi-relay', backend: 'acp:opencode', on: true });
   const kOpenCode = await f.hub.start({ backendId: 'acp:opencode', target: { kind: 'create', cwd: f.root } });
   const ocCall = f.calls().filter(c => c.tag === 'opencode' && c.method === 'session/new').at(-1);
@@ -525,7 +508,7 @@ test('acp:gemini, acp:opencode, acp:qwen, and acp:custom-* inject isolated env/c
   assert.equal(ocCfg.model, 'dsh-go-multi-relay/model-primary');
   await f.hub.close(kOpenCode);
 
-  // 3. acp:qwen
+  // 2. acp:qwen
   await f.run({ op: 'channel-use', channelId: 'multi-relay', backend: 'acp:qwen', on: true });
   const kQwen = await f.hub.start({ backendId: 'acp:qwen', target: { kind: 'create', cwd: f.root } });
   const qwenCall = f.calls().filter(c => c.tag === 'qwen' && c.method === 'session/new').at(-1);
@@ -544,7 +527,7 @@ test('acp:gemini, acp:opencode, acp:qwen, and acp:custom-* inject isolated env/c
   assert.equal(qwenAfter.env.OPENAI_API_KEY, undefined);
   await f.hub.close(kQwen2);
 
-  // 4. acp:custom-*
+  // 3. acp:custom-*
   await f.run({ op: 'channel-use', channelId: 'multi-relay', backend: customRow.id, on: true });
   const kCustom = await f.hub.start({ backendId: customRow.id, target: { kind: 'create', cwd: f.root } });
   const customCall = f.calls().filter(c => c.tag === 'custom' && c.method === 'session/new').at(-1);
@@ -555,6 +538,7 @@ test('acp:gemini, acp:opencode, acp:qwen, and acp:custom-* inject isolated env/c
   assert.equal(customCall.env.GEMINI_API_KEY, KEY_A);
   assert.equal(customCall.env.GOOGLE_GEMINI_BASE_URL, 'https://gemini.relay.example.com/v1beta');
   assert.equal(customCall.env.MY_CUSTOM_FLAG, 'yes');
+  assert.deepEqual(JSON.parse(readFileSync(join(f.home, '.gemini', 'oauth_creds.json'), 'utf8')), { refresh_token: 'user-gemini-oauth' });
   await f.hub.close(kCustom);
 });
 
@@ -766,7 +750,7 @@ test('hot-switch vs restartRequired vs restartLive, channel-use(null), channel-m
 
 test('P1-1 regression: after hub restart, list({refresh:true}) never leaks real upstream key or rewrites opencode.json to direct, and sessions() syncs gateway', { timeout: 25_000 }, async t => {
   const f = fixture(t, { realAcp: true });
-  // Bind an Anthropic-only gateway channel to agy, gemini, opencode, and qwen.
+  // Bind an Anthropic-only gateway channel to agy, opencode, and qwen.
   await f.run({
     op: 'channel-save',
     name: 'Anthropic GW',
@@ -775,7 +759,7 @@ test('P1-1 regression: after hub restart, list({refresh:true}) never leaks real 
     transport: 'gateway',
     key: KEY_A,
   });
-  for (const backend of ['acp:agy', 'acp:gemini', 'acp:opencode', 'acp:qwen']) {
+  for (const backend of ['acp:agy', 'acp:opencode', 'acp:qwen']) {
     assert.equal((await f.run({ op: 'channel-use', channelId: 'anthropic-gw', backend, on: true })).ok, true, backend);
   }
   const opencodeFile = join(f.dataRoot, 'channel-homes', 'opencode', 'opencode.json');

@@ -45,7 +45,7 @@ test('backendSlugFor produces deterministic short lowercase slugs (< 16 chars, C
   assert.equal(backendSlugFor('codex'), 'codex');
   assert.equal(backendSlugFor('acp:agy'), 'agy');
   assert.equal(backendSlugFor('acp:pi'), 'pi');
-  assert.equal(backendSlugFor('acp:gemini'), 'gemini');
+  assert.match(backendSlugFor('acp:gemini'), /^c-[0-9a-f]{8}$/);
   assert.equal(backendSlugFor('acp:opencode'), 'opencode');
   assert.equal(backendSlugFor('acp:qwen'), 'qwen');
 
@@ -55,7 +55,7 @@ test('backendSlugFor produces deterministic short lowercase slugs (< 16 chars, C
   assert.match(custom1, /^c-[0-9a-f]{8}$/);
   assert.ok(custom1.length < 16);
 
-  for (const id of ['claude', 'codex', 'acp:agy', 'acp:pi', 'acp:gemini', 'acp:opencode', 'acp:qwen', 'acp:custom-very-long-name-1234567890abcdef']) {
+  for (const id of ['claude', 'codex', 'acp:agy', 'acp:pi', 'acp:opencode', 'acp:qwen', 'acp:custom-very-long-name-1234567890abcdef']) {
     const slug = backendSlugFor(id);
     assert.ok(slug.length < 16, `${id} -> ${slug} exceeds 15 chars`);
     assert.match(slug, /^[a-z0-9-]+$/);
@@ -880,7 +880,7 @@ test('Malformed percent-encoded Gemini path never throws unhandledRejection (401
 
   const gw = createChannelGateway({
     resolveRoute: () => ({
-      backendId: 'acp:gemini',
+      backendId: 'acp:agy',
       nativeProtocol: 'gemini',
       token: 'sk-openrouter',
       channel: { id: 'or', name: 'OpenRouter', endpoints: { openai: `${mockChat.url}/v1` }, models: [] },
@@ -894,7 +894,7 @@ test('Malformed percent-encoded Gemini path never throws unhandledRejection (401
 
   try {
     await gw.ensureStarted();
-    const ep = gw.endpointFor('acp:gemini');
+    const ep = gw.endpointFor('acp:agy');
 
     // 1) Unauthenticated malformed %ZZ path -> 401 (no crash, no hang)
     const rUnauth = await fetch(`${ep.rootUrl}/v1beta/models/%ZZ:generateContent`, {
