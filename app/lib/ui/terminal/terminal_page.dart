@@ -20,12 +20,14 @@ import '../common/empty_view.dart';
 import '../common/feature_tile.dart';
 import '../common/list_page_row.dart';
 import '../common/native_action_panel.dart';
+import '../common/native_panel_host.dart';
 import '../common/pressable.dart';
 import '../common/sheet_navigator.dart';
 import '../common/sheet_title_bar.dart';
 import '../common/side_insets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
+import '../theme/native_card_theme.dart';
 import '../theme/theme.dart';
 import '../workspace/text_prompt.dart';
 import 'terminal_keys.dart';
@@ -535,23 +537,36 @@ class _TabActions extends ConsumerWidget {
         top: false,
         child: ConstrainedBox(
           constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.8),
-          child: NativeActionPanel(
-            title: title,
-            groups: [
-              if (onKeyboard != null)
-                PanelActionGroup([
-                  PanelAction(l10n.botsTerminalShowKeyboard, onKeyboard, icon: AppIcons.terminal),
-                  PanelAction(l10n.commonPaste, onPaste, icon: AppIcons.paste),
-                ]),
-              PanelActionGroup([
-                PanelAction(l10n.commonRename, onRename, icon: AppIcons.rename),
-                PanelAction(
-                  l10n.botsTerminalNew,
-                  () => SheetNavigator.of(context).push((_) => _ShellPicker(loadShells: loadShells, onPick: onNew)),
-                  icon: AppIcons.add,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SheetTitleBar(title),
+              Flexible(
+                child: _NativeMenu(
+                  isCurrent: () => !SheetNavigator.of(context).canPop,
+                  groups: [
+                    if (onKeyboard != null)
+                      PanelActionGroup([
+                        PanelAction(l10n.botsTerminalShowKeyboard, onKeyboard, icon: AppIcons.terminal),
+                        PanelAction(l10n.commonPaste, onPaste, icon: AppIcons.paste),
+                      ]),
+                    PanelActionGroup([
+                      PanelAction(l10n.commonRename, onRename, icon: AppIcons.rename),
+                      PanelAction(
+                        l10n.botsTerminalNew,
+                        () =>
+                            SheetNavigator.of(context).push((_) => _ShellPicker(loadShells: loadShells, onPick: onNew)),
+                        icon: AppIcons.add,
+                      ),
+                    ]),
+                    PanelActionGroup([
+                      PanelAction(l10n.botsTerminalClose, onClose, icon: AppIcons.close, danger: true),
+                    ]),
+                  ],
                 ),
-              ]),
-              PanelActionGroup([PanelAction(l10n.botsTerminalClose, onClose, icon: AppIcons.close, danger: true)]),
+              ),
+              const SizedBox(height: 4),
             ],
           ),
         ),
@@ -611,23 +626,92 @@ class _TabActions extends ConsumerWidget {
 }
 
 /// Installed shells; the first is the environment's default.
-class _ShellPicker extends StatefulWidget {
+class _ShellPicker extends ConsumerStatefulWidget {
   const _ShellPicker({required this.loadShells, required this.onPick});
 
   final Future<List<TerminalShell>> Function() loadShells;
   final ValueChanged<TerminalShell?> onPick;
 
   @override
-  State<_ShellPicker> createState() => _ShellPickerState();
+  ConsumerState<_ShellPicker> createState() => _ShellPickerState();
 }
 
-class _ShellPickerState extends State<_ShellPicker> {
+class _ShellPickerState extends ConsumerState<_ShellPicker> {
   late Future<List<TerminalShell>> _shells = widget.loadShells();
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final colors = DshColors.of(context);
+    if (ref.watch(nativeActionsProvider)) {
+      // The title bar stays Flutter's: it is where a pushed page goes back from.
+      return SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SheetTitleBar(l10n.botsTerminalChooseShell),
+              Flexible(
+                child: FutureBuilder<List<TerminalShell>>(
+                  future: _shells,
+                  builder: (context, snapshot) {
+                    final shells = snapshot.data;
+                    if (snapshot.hasError) {
+                      return _NativeMenu(
+                        isCurrent: () => SheetNavigator.of(context).canPop,
+                        groups: [
+                          PanelActionGroup([
+                            PanelAction(
+                              l10n.botsTerminalShellFailed,
+                              () => setState(() => _shells = widget.loadShells()),
+                              icon: AppIcons.refresh,
+                              hint: l10n.commonRetry,
+                            ),
+                          ]),
+                        ],
+                      );
+                    }
+                    if (shells == null) {
+                      return _NativeMenu(
+                        isCurrent: () => SheetNavigator.of(context).canPop,
+                        detail: l10n.botsTerminalReading,
+                        busy: true,
+                        groups: const [],
+                      );
+                    }
+                    return _NativeMenu(
+                      isCurrent: () => SheetNavigator.of(context).canPop,
+                      groups: [
+                        PanelActionGroup([
+                          if (shells.isEmpty)
+                            PanelAction(
+                              l10n.botsTerminalDefaultShell,
+                              () => widget.onPick(null),
+                              icon: AppIcons.terminal,
+                            )
+                          else
+                            for (final shell in shells)
+                              PanelAction(
+                                shell.name,
+                                () => widget.onPick(shell),
+                                icon: AppIcons.terminal,
+                                hint: shell.path,
+                              ),
+                        ]),
+                      ],
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 4),
+            ],
+          ),
+        ),
+      );
+    }
     return SafeArea(
       top: false,
       child: SingleChildScrollView(
@@ -685,6 +769,86 @@ class _ShellPickerState extends State<_ShellPicker> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// The menu rows on Android, as the registered native action panel
+/// (`dsh/native/action_panel`).
+///
+/// Unlike the shared [NativeActionPanel] its picks are not one-shot, so a page
+/// pushed from a row can be left again and the menu still answers. A pick that
+/// arrives while another page of the sheet covers this one, or for a model
+/// already replaced, is dropped. The title stays Flutter's: that is where the
+/// pushed page's back key lives.
+class _NativeMenu extends StatefulWidget {
+  const _NativeMenu({required this.groups, required this.isCurrent, this.detail, this.busy = false});
+
+  final List<PanelActionGroup> groups;
+  final String? detail;
+  final bool busy;
+
+  /// Whether this page is still the one on top of the sheet.
+  final bool Function() isCurrent;
+
+  @override
+  State<_NativeMenu> createState() => _NativeMenuState();
+}
+
+class _NativeMenuState extends State<_NativeMenu> {
+  int _revision = 1;
+  Map<String, Object?>? _base;
+  List<PanelActionGroup> _groups = const [];
+
+  Future<void> _handle(MethodCall call) async {
+    final args = call.arguments;
+    if (!mounted || widget.busy || call.method != 'pick' || args is! Map) return;
+    if (args['revision'] != _revision || !widget.isCurrent()) return;
+    final group = args['group'];
+    final index = args['index'];
+    if (group is! int || index is! int || group < 0 || group >= _groups.length) return;
+    final rows = _groups[group].rows;
+    if (index < 0 || index >= rows.length || rows[index].working) return;
+    final tap = rows[index].onTap;
+    if (tap == null) return;
+    tap();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final groups = widget.groups.where((group) => group.rows.isNotEmpty).toList();
+    final base = <String, Object?>{
+      'fg': colors.onSurface.toARGB32(),
+      'muted': colors.onSurfaceVariant.toARGB32(),
+      'accent': colors.primary.toARGB32(),
+      'danger': colors.error.toARGB32(),
+      'divider': colors.outlineVariant.toARGB32(),
+      ...nativeCardFields(context, colors.surfaceContainerLow),
+      'detail': ?widget.detail,
+      'busy': widget.busy,
+      'groups': [
+        for (final group in groups)
+          {
+            'title': ?group.title,
+            'rows': [for (final row in group.rows) row.model],
+          },
+      ],
+    };
+    if (_base == null || !sameNativeField(_base, base)) {
+      _base = base;
+      _groups = groups;
+      _revision++;
+    }
+    return NativePanelHost(
+      viewType: 'dsh/native/action_panel',
+      initialHeight: widget.busy ? 88 : 160,
+      autoResize: true,
+      eagerGestures: true,
+      retryKey: const ValueKey('native-terminal-menu-retry'),
+      onCancel: () => Navigator.of(context).maybePop(),
+      onAction: _handle,
+      model: {...base, 'revision': _revision},
     );
   }
 }
