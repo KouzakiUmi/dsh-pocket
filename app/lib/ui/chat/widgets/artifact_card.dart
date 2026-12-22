@@ -16,6 +16,7 @@ import '../../../state/android_features.dart';
 import '../../../state/artifact_files.dart';
 import '../../../state/artifacts.dart';
 import '../../../state/connection_state.dart';
+import '../../../state/hosts_state.dart';
 import '../../common/app_sheet.dart';
 import '../../common/native_action_panel.dart';
 import '../../common/sheet_title_bar.dart';
@@ -556,11 +557,22 @@ Future<ArtifactAction?> showArtifactMenu(
   final inDownloads = !harmony && !artifact.snapshotImage && artifact.inPhoneDownloads;
   Feel.tick();
   if (container.read(nativeActionsProvider)) {
+    // The workspace browser and preview use this menu too. A host change
+    // permanently retires the result, even if the user switches back.
+    var retired = false;
+    final host = container.listen(activeHostProvider, (_, _) => retired = true);
+    final client = container.listen(
+      activeConnectionProvider.select((state) => state.value?.client),
+      (_, _) => retired = true,
+    );
     return showAppSheet<ArtifactAction>(
       context,
       isScrollControlled: true,
       builder: (_) => _NativeArtifactMenu(artifact: artifact, canFetch: canFetch, officeToPdf: officeToPdf),
-    );
+    ).then((action) => retired ? null : action).whenComplete(() {
+      client.close();
+      host.close();
+    });
   }
   return showAppSheet<ArtifactAction>(
     context,

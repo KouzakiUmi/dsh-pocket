@@ -94,10 +94,10 @@ class _NativeViews {
     await engine.flush(tester);
   }
 
-  Future<void> settingsTap(String id, {MethodChannel? channel, int? epoch}) async {
+  Future<void> settingsTap(String id, {MethodChannel? channel, int? epoch, Object? value = true}) async {
     final target = channel ?? settingsChannel;
     expect(target, isNotNull);
-    await _emit(target!, 'row', {'viewEpoch': epoch ?? settings!['viewEpoch'], 'id': id, 'value': true});
+    await _emit(target!, 'row', {'viewEpoch': epoch ?? settings!['viewEpoch'], 'id': id, 'value': value});
   }
 
   Future<void> actionPick(String label, {MethodChannel? channel, int? revision}) async {
@@ -270,6 +270,38 @@ void main() {
     expect(views.fileRow(_image.name)['detail'], contains(_image.typeLabel));
     final ids = views.settingsRows.map((row) => row['id']).toList();
     expect(ids.toSet(), hasLength(ids.length));
+  });
+
+  testWidgets('native file actions reject malformed taps and stale rows at the same position', (tester) async {
+    final views = _NativeViews(tester);
+    final files = _Files(_host('a'));
+    final groups = StateProvider<List<TurnArtifacts>>(
+      (_) => const [
+        TurnArtifacts(turn: 2, endSeq: 20, files: [_pdf]),
+      ],
+    );
+    await _pump(tester, const SessionArtifactsPage(sessionId: 's1'), [
+      operatingSystemProvider.overrideWithValue('android'),
+      activeConnectionProvider.overrideWith((ref) => ref.watch(_connection)),
+      artifactFilesProvider.overrideWithValue(files),
+      sessionArtifactsProvider('s1').overrideWith((ref) => ref.watch(groups)),
+      settingsProvider.overrideWith(() => FakeSettings(AppSettings(loaded: true))),
+    ]);
+    final container = ProviderScope.containerOf(tester.element(find.byType(SessionArtifactsPage)));
+    final epoch = views.settings!['viewEpoch'] as int;
+    final id = views.fileRow(_pdf.name)['id'] as String;
+    await views.settingsTap('$id-actions', value: false);
+    expect(views.action, isNull);
+    container.read(groups.notifier).state = const [
+      TurnArtifacts(turn: 2, endSeq: 20, files: [_archive]),
+    ];
+    await engine.flush(tester);
+    expect(views.fileRow(_archive.name)['id'], id);
+    await views.settingsTap(id, epoch: epoch);
+    await views.settingsTap(id, value: 1);
+    expect(files.opens, isEmpty);
+    await views.settingsTap(id);
+    expect(files.opens.single['artifact'], _archive);
   });
 
   testWidgets('Android empty state is a native info row', (tester) async {
@@ -508,10 +540,9 @@ void main() {
     expect(filesB.saves, isEmpty);
     // The sheet was opened on A; even a B-model pick is discarded by its
     // original owner. A freshly opened B menu can act.
-    if (find.byType(NativeActionPanel).evaluate().isNotEmpty) {
-      Navigator.of(tester.element(find.byType(NativeActionPanel))).pop();
-      await engine.flush(tester);
-    }
+    await views.actionPick(zh.chatSaveToDownloads);
+    expect(filesA.saves, isEmpty);
+    expect(filesB.saves, isEmpty);
     await views.settingsTap(views.moreId(_pdf.name));
     await views.actionPick(zh.chatSaveToDownloads);
     expect(filesB.saves.single.path, _pdf.path);

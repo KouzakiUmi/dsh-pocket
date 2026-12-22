@@ -227,13 +227,12 @@ class _NativeSessionArtifactsPageState extends ConsumerState<_NativeSessionArtif
 
   Future<void> _run(
     String id,
-    Artifact artifact,
     _NativeArtifactEntry entry,
     Object? owner,
     _NativeArtifactBusy busy,
     Future<String?> Function(ArtifactFiles files, void Function(double?) onProgress) action,
   ) async {
-    if (entry.busy != null || !_sameHost(owner)) return;
+    if (entry.busy != null || !_sameHost(owner) || _entries[id] != entry) return;
     final token = ++entry.token;
     entry.clearNote?.cancel();
     setState(() {
@@ -244,13 +243,13 @@ class _NativeSessionArtifactsPageState extends ConsumerState<_NativeSessionArtif
     });
     try {
       final note = await action(ref.read(artifactFilesProvider), (progress) {
-        if (!_sameHost(owner) || token != entry.token) return;
+        if (!_sameHost(owner) || _entries[id] != entry || token != entry.token) return;
         setState(() {
           if (busy == _NativeArtifactBusy.saving) entry.busy = _NativeArtifactBusy.fetching;
           entry.progress = progress;
         });
       });
-      if (!_sameHost(owner) || token != entry.token) return;
+      if (!_sameHost(owner) || _entries[id] != entry || token != entry.token) return;
       setState(() => entry.reset());
       if (note == null) return;
       Feel.finished();
@@ -263,7 +262,7 @@ class _NativeSessionArtifactsPageState extends ConsumerState<_NativeSessionArtif
         setState(() => entry.note = null);
       });
     } catch (e) {
-      if (!_sameHost(owner) || token != entry.token) return;
+      if (!_sameHost(owner) || _entries[id] != entry || token != entry.token) return;
       // Errors stay visible until a retry succeeds or the page is replaced.
       setState(() {
         entry.reset();
@@ -274,7 +273,7 @@ class _NativeSessionArtifactsPageState extends ConsumerState<_NativeSessionArtif
   }
 
   Future<void> _preview(String id, Artifact artifact, _NativeArtifactEntry entry, Object? owner) async {
-    if (entry.busy != null || !_sameHost(owner)) return;
+    if (entry.busy != null || !_sameHost(owner) || _entries[id] != entry) return;
     final files = ref.read(artifactFilesProvider);
     if (artifactPreviewable(artifact, officeToPdf: files.canConvertOffice)) {
       await openPreview(context, ArtifactPreviewPage(sessionId: widget.sessionId, artifact: artifact));
@@ -284,19 +283,19 @@ class _NativeSessionArtifactsPageState extends ConsumerState<_NativeSessionArtif
   }
 
   Future<void> _open(String id, Artifact artifact, _NativeArtifactEntry entry, Object? owner) =>
-      _run(id, artifact, entry, owner, _NativeArtifactBusy.opening, (files, onProgress) async {
+      _run(id, entry, owner, _NativeArtifactBusy.opening, (files, onProgress) async {
         await files.open(widget.sessionId, artifact, onProgress: onProgress);
         return null;
       });
 
   Future<void> _openWith(String id, Artifact artifact, _NativeArtifactEntry entry, Object? owner) =>
-      _run(id, artifact, entry, owner, _NativeArtifactBusy.opening, (files, onProgress) async {
+      _run(id, entry, owner, _NativeArtifactBusy.opening, (files, onProgress) async {
         await files.open(widget.sessionId, artifact, chooser: true, onProgress: onProgress);
         return null;
       });
 
   Future<void> _save(String id, Artifact artifact, _NativeArtifactEntry entry, Object? owner) =>
-      _run(id, artifact, entry, owner, _NativeArtifactBusy.saving, (files, onProgress) async {
+      _run(id, entry, owner, _NativeArtifactBusy.saving, (files, onProgress) async {
         final l10n = context.l10n;
         try {
           final where = await files.saveToDownloads(widget.sessionId, artifact, onProgress: onProgress);
@@ -311,19 +310,19 @@ class _NativeSessionArtifactsPageState extends ConsumerState<_NativeSessionArtif
       });
 
   Future<void> _share(String id, Artifact artifact, _NativeArtifactEntry entry, Object? owner) =>
-      _run(id, artifact, entry, owner, _NativeArtifactBusy.sharing, (files, onProgress) async {
+      _run(id, entry, owner, _NativeArtifactBusy.sharing, (files, onProgress) async {
         await shareArtifact(context, sessionId: widget.sessionId, artifact: artifact);
         return null;
       });
 
   Future<void> _copy(String id, Artifact artifact, _NativeArtifactEntry entry, Object? owner) =>
-      _run(id, artifact, entry, owner, _NativeArtifactBusy.copying, (files, onProgress) async {
+      _run(id, entry, owner, _NativeArtifactBusy.copying, (files, onProgress) async {
         await copyPath(context, artifact.path);
         return null;
       });
 
   Future<void> _menu(String id, Artifact artifact, _NativeArtifactEntry entry, Object? owner) async {
-    if (entry.busy != null || !_sameHost(owner)) return;
+    if (entry.busy != null || !_sameHost(owner) || _entries[id] != entry) return;
     final files = ref.read(artifactFilesProvider);
     final action = await showArtifactMenu(
       context,
@@ -331,7 +330,7 @@ class _NativeSessionArtifactsPageState extends ConsumerState<_NativeSessionArtif
       canFetch: files.canFetch,
       officeToPdf: files.canConvertOffice,
     );
-    if (!_sameHost(owner)) return;
+    if (!_sameHost(owner) || _entries[id] != entry) return;
     switch (action) {
       case null:
         break;
@@ -383,14 +382,14 @@ class _NativeSessionArtifactsPageState extends ConsumerState<_NativeSessionArtif
     final groups = ref.watch(sessionArtifactsProvider(widget.sessionId));
     final total = latestArtifacts(groups).length;
     final data = NativeSettingsData(l10n);
-    final actions = <String, FutureOr<void> Function(Object?)>{};
+    final currentIds = <String>{};
     final rows = <NativeRow>[];
-    var index = 0;
+
     for (final group in groups.reversed) {
       final groupRows = <NativeRow>[];
-      for (final artifact in group.files) {
+      for (final (index, artifact) in group.files.indexed) {
         final id = 'artifact-${group.endSeq}-$index';
-        index++;
+        currentIds.add(id);
         final entry = _entry(id, artifact.path);
         final file = artifact.withImageSnapshot();
         final color = artifactColor(context, file.kind).toARGB32();
@@ -420,12 +419,14 @@ class _NativeSessionArtifactsPageState extends ConsumerState<_NativeSessionArtif
             'semanticLabel': '${file.name}, ${l10n.chatMoreActions}',
           },
         ]);
-        actions[id] = (_) {
-          if (_sameHost(owner)) unawaited(_preview(id, file, entry, owner));
-        };
-        actions['$id-actions'] = (_) {
-          if (_sameHost(owner)) unawaited(_menu(id, file, entry, owner));
-        };
+        if (enabled) {
+          data.actions[id] = (value) {
+            if (value == true) unawaited(_preview(id, file, entry, owner));
+          };
+          data.actions['$id-actions'] = (value) {
+            if (value == true) unawaited(_menu(id, file, entry, owner));
+          };
+        }
       }
       if (groupRows.isNotEmpty) {
         rows.add(
@@ -449,13 +450,17 @@ class _NativeSessionArtifactsPageState extends ConsumerState<_NativeSessionArtif
         ]),
       );
     }
-    data.actions.addAll(actions);
+    _entries.removeWhere((id, entry) {
+      if (currentIds.contains(id)) return false;
+      entry.clearNote?.cancel();
+      return true;
+    });
     return NativeSettingsPage(
       title: l10n.featuresArtifactsTitle,
       subtitle: total == 0 ? l10n.featuresArtifactsNoFiles : l10n.featuresArtifactsTotal(total),
       data: data,
       groups: rows,
-      scope: (widget.sessionId, ref.watch(activeHostProvider), owner),
+      scope: (widget.sessionId, ref.watch(activeHostProvider), owner, groups),
     );
   }
 }
