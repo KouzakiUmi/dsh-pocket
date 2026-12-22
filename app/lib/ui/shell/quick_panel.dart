@@ -3,17 +3,22 @@
 // opens them the way the drawer does; what each page requires stays with the
 // page. Which ones and in what order: 设置 › 界面 (quick_panel_items_sheet.dart).
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodCall;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/chat_reveal.dart';
 import '../../state/quick_panel_state.dart';
+import '../common/native_action_panel.dart';
+import '../common/native_panel_host.dart';
 import '../common/pressable.dart';
 import '../session/agent_conversation_panel.dart';
 import '../session/conversation_overview.dart' show ConversationPanelClose;
 import '../session/conversation_panel.dart';
 import '../theme/app_icons.dart';
+import '../theme/native_card_theme.dart';
 import '../theme/theme.dart';
 import 'drawer/drawer_destination.dart';
 
@@ -115,12 +120,15 @@ class QuickPanel extends ConsumerWidget {
                 ),
               ),
               Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  children: [
-                    for (final destination in items) _Row(destination: destination, onTap: () => onOpen(destination)),
-                  ],
-                ),
+                child: items.isNotEmpty && ref.watch(nativeActionsProvider)
+                    ? _NativeDestinations(items: items, onOpen: onOpen)
+                    : ListView(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        children: [
+                          for (final destination in items)
+                            _Row(destination: destination, onTap: () => onOpen(destination)),
+                        ],
+                      ),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 13),
@@ -184,6 +192,77 @@ class _Row extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// The destinations on Android, as the registered native action panel
+/// (`dsh/native/action_panel`): the rows carry the glyph and the name, Dart
+/// still opens what a row stands for.
+///
+/// The panel itself stays mounted between openings, so its picks are not
+/// one-shot, and a failed render offers Retry only: the panel is not a route,
+/// and a Cancel here would pop the chat behind it.
+class _NativeDestinations extends StatefulWidget {
+  const _NativeDestinations({required this.items, required this.onOpen});
+
+  final List<DrawerDestination> items;
+  final ValueChanged<DrawerDestination> onOpen;
+
+  @override
+  State<_NativeDestinations> createState() => _NativeDestinationsState();
+}
+
+class _NativeDestinationsState extends State<_NativeDestinations> {
+  int _revision = 1;
+  late List<DrawerDestination> _items = widget.items;
+
+  @override
+  void didUpdateWidget(_NativeDestinations oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!listEquals(oldWidget.items, widget.items)) {
+      _items = widget.items;
+      _revision++;
+    }
+  }
+
+  Future<void> _handle(MethodCall call) async {
+    final args = call.arguments;
+    if (!mounted || call.method != 'pick' || args is! Map) return;
+    final index = args['index'];
+    if (args['revision'] != _revision || args['group'] != 0) return;
+    if (index is! int || index < 0 || index >= _items.length) return;
+    widget.onOpen(_items[index]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final colors = Theme.of(context).colorScheme;
+    return NativePanelHost(
+      viewType: 'dsh/native/action_panel',
+      initialHeight: _items.length * 56.0 + 24,
+      autoResize: true,
+      retryKey: const ValueKey('native-quick-panel-retry'),
+      onAction: _handle,
+      model: {
+        'revision': _revision,
+        'fg': colors.onSurface.toARGB32(),
+        'muted': colors.onSurfaceVariant.toARGB32(),
+        'accent': colors.primary.toARGB32(),
+        'danger': colors.error.toARGB32(),
+        'divider': colors.outlineVariant.toARGB32(),
+        ...nativeCardFields(context, colors.surfaceContainerLow),
+        'busy': false,
+        'groups': [
+          {
+            'rows': [
+              for (final destination in _items)
+                PanelAction(destination.label(l10n), () => widget.onOpen(destination), icon: destination.icon).model,
+            ],
+          },
+        ],
+      },
     );
   }
 }

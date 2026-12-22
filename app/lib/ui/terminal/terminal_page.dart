@@ -19,6 +19,7 @@ import '../common/app_sheet.dart';
 import '../common/empty_view.dart';
 import '../common/feature_tile.dart';
 import '../common/list_page_row.dart';
+import '../common/native_action_panel.dart';
 import '../common/pressable.dart';
 import '../common/sheet_navigator.dart';
 import '../common/sheet_title_bar.dart';
@@ -503,7 +504,7 @@ class _TabsRow extends StatelessWidget {
 enum _TerminalInputAction { keyboard, paste }
 
 /// 输入 · 重命名 · 新建终端(选 Shell) · 关闭终端.
-class _TabActions extends StatelessWidget {
+class _TabActions extends ConsumerWidget {
   const _TabActions({
     required this.title,
     required this.onKeyboard,
@@ -525,8 +526,37 @@ class _TabActions extends StatelessWidget {
   static const _margin = EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12);
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
+    if (ref.watch(nativeActionsProvider)) {
+      // The same rows, the same operations: the panel only draws them and
+      // reports which one was picked. 新建终端 still drills into the shells.
+      return SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.8),
+          child: NativeActionPanel(
+            title: title,
+            groups: [
+              if (onKeyboard != null)
+                PanelActionGroup([
+                  PanelAction(l10n.botsTerminalShowKeyboard, onKeyboard, icon: AppIcons.terminal),
+                  PanelAction(l10n.commonPaste, onPaste, icon: AppIcons.paste),
+                ]),
+              PanelActionGroup([
+                PanelAction(l10n.commonRename, onRename, icon: AppIcons.rename),
+                PanelAction(
+                  l10n.botsTerminalNew,
+                  () => SheetNavigator.of(context).push((_) => _ShellPicker(loadShells: loadShells, onPick: onNew)),
+                  icon: AppIcons.add,
+                ),
+              ]),
+              PanelActionGroup([PanelAction(l10n.botsTerminalClose, onClose, icon: AppIcons.close, danger: true)]),
+            ],
+          ),
+        ),
+      );
+    }
     return SafeArea(
       top: false,
       child: SingleChildScrollView(
