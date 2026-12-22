@@ -77,6 +77,7 @@ import 'widgets/user_bubble.dart';
 
 part 'chat_list_follow.dart';
 part 'chat_list_landing.dart';
+part 'chat_list_layout.dart';
 part 'chat_row_list.dart';
 
 /// Sends [text] with [images] in conversation [sessionId] (a fork just made).
@@ -181,9 +182,9 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
   @override
   late final _scroll = _TopBoundedScrollController(_leadingBoundary, _prependCorrection);
   @override
-  final _centerKey = GlobalKey();
+  final _layout = _ChatListLayout();
   @override
-  final _beforeKey = GlobalKey();
+  GlobalKey get _centerKey => _layout.center;
   final _historyKey = GlobalKey();
   @override
   double _anchorPixels = 0;
@@ -194,7 +195,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
   // negotiation, after both sliver lists have been laid out; no frame callback
   // or change to the stable center coordinate is needed.
   double? _leadingBoundary() {
-    final before = _beforeKey.currentContext?.findRenderObject();
+    final before = _layout.before.currentContext?.findRenderObject();
     final header = _historyKey.currentContext?.findRenderObject();
     if (before is! RenderSliver || header is! RenderSliver) return null;
     final rows = before.geometry?.scrollExtent;
@@ -217,7 +218,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
   String? _splitKey;
   bool _splitChosen = false;
   int? _oldestRowSeq;
-  ({String key, double offset})? _prependAnchor;
+  ({String key, double top, double bottom})? _prependAnchor;
   String? _snapPaddingKey;
 
   // 行派生缓存:输入不变就不重算。
@@ -854,36 +855,6 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     return i == null ? 0 : i + 1;
   }
 
-  Iterable<({String key, RenderBox body, double offset})> _laidOutForwardRows(List<ChatRow> rows, int split) sync* {
-    final sliver = _centerKey.currentContext?.findRenderObject();
-    if (sliver is! RenderSliverMultiBoxAdaptor) return;
-    for (RenderBox? child = sliver.firstChild; child != null; child = sliver.childAfter(child)) {
-      final data = child.parentData! as SliverMultiBoxAdaptorParentData;
-      final index = data.index;
-      if (index == null || data.layoutOffset == null) continue;
-      final at = split + index;
-      if (at < 0 || at >= rows.length) continue;
-      // _buildRow's outer Padding owns the inter-message gap. Anchor its
-      // child so a newly inserted leading gap cannot move the read text.
-      RenderBox? box = child;
-      while (box != null && box is! RenderPadding) {
-        box = switch (box) {
-          RenderProxyBox(:final child) || RenderShiftedBox(:final child) => child,
-          _ => null,
-        };
-      }
-      if (box case RenderPadding(child: final body?) when body.hasSize) {
-        // A sliver coordinate excludes scroll motion and viewport resizing.
-        // It remains valid when a prepend arrives during a drag or fling.
-        yield (
-          key: rows[at].key,
-          body: body,
-          offset: data.layoutOffset! + body.localToGlobal(Offset.zero, ancestor: child).dy,
-        );
-      }
-    }
-  }
-
   // An earlier reply can take over a shared step key. Follow the original
   // message under its own id for layout, animations and unread counts.
   Map<String, String> _movedReplyKeys(List<ChatRow> previousRows) {
@@ -902,13 +873,17 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
   }
 
   void _rememberPrependAnchor(List<ChatRow> previousRows, int previousSplit, Map<String, String> moved) {
-    for (final row in _laidOutForwardRows(previousRows, previousSplit)) {
+    for (final row in _layout.bodies(previousRows, previousSplit)) {
       final key = moved[row.key] ?? row.key;
       if (!_index.containsKey(key)) continue;
       final viewport = RenderAbstractViewport.of(row.body);
       final top = row.body.localToGlobal(Offset.zero, ancestor: viewport).dy;
       if (top + row.body.size.height <= widget.topInset || top >= (_lastViewport ?? 0) - widget.bottomInset) continue;
-      _prependAnchor = (key: key, offset: row.offset);
+      // The split may move when a restored turn folds. Keep both edges in
+      // center coordinates so we can compare like edges after layout.
+      final height = row.body.size.height;
+      final start = row.forward ? row.offset : row.offset - height;
+      _prependAnchor = (key: key, top: start, bottom: start + height);
       return;
     }
   }
@@ -917,8 +892,8 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     final anchor = _prependAnchor;
     _prependAnchor = null;
     if (anchor == null) return 0;
-    for (final row in _laidOutForwardRows(_rows, _split)) {
-      if (row.key == anchor.key) return row.offset - anchor.offset;
+    for (final row in _layout.bodies(_rows, _split)) {
+      if (row.key == anchor.key) return row.offset - (row.forward ? anchor.top : anchor.bottom);
     }
     return 0;
   }
@@ -1073,7 +1048,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
                             ),
                           ),
                           _historySliver ??= SliverList(
-                            key: _beforeKey,
+                            key: _layout.before,
                             delegate: SliverChildBuilderDelegate(
                               (context, i) => _buildRow(split - 1 - i),
                               childCount: split,

@@ -105,6 +105,7 @@ jobs:
             test/search/archive_browser_test.dart test/search/archive_initial_loading_test.dart test/search/session_search_reconnect_test.dart
             test/search/session_search_supplementary_case_test.dart test/search/session_search_checkpoint_io_test.dart
             test/chat/native_session_replay_test.dart test/chat/assistant_turn_test.dart test/chat/chat_prepend_anchor_test.dart
+            test/chat/chat_top_boundary_test.dart test/chat/chat_completion_anchor_test.dart test/chat/turn_landing_test.dart
             test/chat/native_chat_projection_test.dart test/chat/native_chat_reader_test.dart
             test/chat/native_diff_test.dart test/chat/native_reply_actions_test.dart
             test/chat/native_message_body_test.dart test/chat/native_message_links_test.dart test/hive/hive_foreground_test.dart

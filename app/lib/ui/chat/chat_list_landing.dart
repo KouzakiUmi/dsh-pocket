@@ -32,8 +32,7 @@ mixin _Landing on ConsumerState<ChatList>, TickerProvider {
   Map<String, int> get _index;
   int get _split;
   double get _anchorPixels;
-  GlobalKey get _beforeKey;
-  GlobalKey get _centerKey;
+  _ChatListLayout get _layout;
 
   /// Stops following the bottom: the landing moves the list.
   void _leaveBottom();
@@ -61,19 +60,10 @@ mixin _Landing on ConsumerState<ChatList>, TickerProvider {
 
   /// The rows laid out now: their index in [_rows], their top in the viewport.
   Iterable<({int index, double top})> _laidOutRows() sync* {
-    final viewport = _centerKey.currentContext?.findRenderObject()?.parent;
+    final viewport = _layout.center.currentContext?.findRenderObject()?.parent;
     if (viewport is! RenderViewport || !viewport.hasSize) return;
-    final split = _split;
-    for (final (key, forward) in [(_beforeKey, false), (_centerKey, true)]) {
-      final sliver = key.currentContext?.findRenderObject();
-      if (sliver is! RenderSliverMultiBoxAdaptor) continue;
-      for (RenderBox? child = sliver.firstChild; child != null; child = sliver.childAfter(child)) {
-        final slot = (child.parentData! as SliverMultiBoxAdaptorParentData).index;
-        if (slot == null || !child.hasSize) continue;
-        final index = forward ? split + slot : split - 1 - slot;
-        if (index < 0 || index >= _rows.length) continue;
-        yield (index: index, top: child.localToGlobal(Offset.zero, ancestor: viewport).dy);
-      }
+    for (final row in _layout.children(_rows.length, _split)) {
+      yield (index: row.index, top: row.child.localToGlobal(Offset.zero, ancestor: viewport).dy);
     }
   }
 

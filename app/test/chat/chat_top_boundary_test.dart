@@ -24,6 +24,9 @@ AssistantChatItem _reply(int seq, String text, {bool streaming = false}) => Assi
 ScrollPosition _position(WidgetTester tester) =>
     tester.widget<CustomScrollView>(find.byType(CustomScrollView)).controller!.position;
 
+// The reply action bar also carries the message key. Measure the whole row.
+Finder _tailRow() => find.byWidgetPredicate((w) => w is KeyedSubtree && w.key == const ValueKey('a40'));
+
 double _firstTop(WidgetTester tester) => tester.getTopLeft(find.byKey(const ValueKey('u1'))).dy;
 double _expectedTop(WidgetTester tester) => tester.getTopLeft(find.byType(ChatList)).dy + 24 + AppSpace.sm;
 
@@ -271,7 +274,7 @@ void main() {
     chat.emit(ChatState(loading: false, items: _history()));
     await pumpFrames(tester, 20);
     _expectBottom(tester);
-    final tail = find.byKey(const ValueKey('a40'));
+    final tail = _tailRow();
     double gap() => tester.getBottomLeft(find.byType(ChatList)).dy - tester.getBottomLeft(tail).dy;
     expect(gap(), closeTo(6 + AppSpace.sm + 80, 0.5));
     container.read(petHeadroomProvider.notifier).set(0);
@@ -296,7 +299,7 @@ void main() {
       tester.view.viewInsets = FakeViewPadding(bottom: bottom);
       await pumpFrames(tester, 10);
       _expectBottom(tester);
-      final end = tester.getBottomLeft(find.byKey(const ValueKey('a40'))).dy;
+      final end = tester.getBottomLeft(_tailRow()).dy;
       expect(tester.getBottomLeft(find.byType(ChatList)).dy - end, closeTo(6 + AppSpace.sm, 0.5));
     }
   });

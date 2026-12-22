@@ -162,6 +162,35 @@ ChatState _transcriptSnapshot(ChatTranscript transcript, {bool reasoningHead = f
 void main() {
   setUpAll(loadTestFonts);
   for (final fluid in [false, true]) {
+    testWidgets('history above a restored fold stays in place (fluid=$fluid)', (tester) async {
+      final transcript = _partialTranscript(stablePrefix: true);
+      ChatState snapshot({bool older = false}) => ChatState(
+        loading: false,
+        hasMoreHistory: true,
+        turns: transcript.turns,
+        running: true,
+        items: [
+          if (older)
+            for (var i = 70; i < 90; i++) user(i, 'Earlier message $i'),
+          ...transcript.items,
+          for (var i = 110; i < 140; i++) user(i, 'Later message $i'),
+          user(201, '问题'),
+          assistant(202, '最终回答'),
+        ],
+      );
+
+      final chat = await _open(tester, initial: snapshot(), fluid: fluid);
+      final reading = find.text('Earlier prompt', findRichText: true);
+      final before = _visibleTop(tester, reading);
+      transcript.prependHistory(
+        HistoryPage([
+          _event(90, 'turn/start', {'turn': 1}),
+        ], true),
+      );
+      chat.emit(snapshot(older: true));
+      await _expectHeld(tester, before, reading: reading);
+    });
+
     for (final head in _Head.values) {
       testWidgets('partial history prepends keep visible text (fluid=$fluid, head=${head.name})', (tester) async {
         final chat = await _open(tester, head: head, fluid: fluid);
