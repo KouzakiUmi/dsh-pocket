@@ -11,13 +11,13 @@ import 'package:dsh_app/ui/shell/home_shell.dart';
 import 'package:dsh_app/ui/shell/session_search_page.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../drawer/support.dart';
 import '../shell/golden_harness.dart';
+import '../shell/native_action_harness.dart';
 import '../workspace/support.dart';
 
 class _DeletionBackend implements SessionDeletionBackend {
@@ -116,45 +116,22 @@ void main() {
     testWidgets('Android drawer archive requires confirmation on the original host (switch: $switchHost)', (
       tester,
     ) async {
-      final messenger = tester.binding.defaultBinaryMessenger;
-      late MethodChannel channel;
-      late Map model;
-      messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
-        if (call.method == 'resize') return call.arguments;
-        if (call.method != 'create') return null;
-        final args = call.arguments as Map;
-        expect(args['viewType'], 'dsh/native/session_search');
-        final native = channel = MethodChannel('dsh/native/session_search/${args['id']}');
-        messenger.setMockMethodCallHandler(native, (render) async {
-          expect(render.method, 'render');
-          model = render.arguments as Map;
-          return null;
-        });
-        addTearDown(() => messenger.setMockMethodCallHandler(native, null));
-        return args['id'];
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform_views, null));
+      final native = NativeActionHarness(tester);
       final (host, container) = await _openArchive(tester, android: true);
-      expect(model['archivedOnly'], isTrue);
-      expect((model['rows'] as List).single['title'], '归档的旧对话');
-      final pick = channel.codec.encodeMethodCall(
-        MethodCall('pick', {
-          'viewEpoch': model['viewEpoch'],
-          'revision': model['revision'],
-          'inputSeq': model['inputSeq'],
-          'index': 0,
-        }),
-      );
-      final reply = messenger.handlePlatformMessage(channel.name, pick, (_) {});
+      expect(native.search['archivedOnly'], isTrue);
+      expect((native.search['rows'] as List).single['title'], '归档的旧对话');
+      final reply = native.openArchived();
       await settle(tester);
-      expect(find.text('恢复并打开'), findsOneWidget);
+      expect(native.panel['title'], '归档的旧对话');
+      expect(native.rows().first['label'], '恢复并打开');
+      expect(native.rows().last['danger'], isTrue);
       expect(host.argsOf('workspace/unarchiveSession'), isEmpty);
       if (switchHost) {
         container.read(activeHostProvider.notifier).select(const HostRef.ssh('other'));
         container.read(activeHostProvider.notifier).select(HostRef.local);
         await settle(tester);
       }
-      await tester.tap(find.text('恢复并打开'));
+      await native.pick(0);
       await settle(tester);
       await reply;
       expect(host.argsOf('workspace/unarchiveSession'), hasLength(switchHost ? 0 : 1));
@@ -163,6 +140,29 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('Android archived deletion needs a separate confirmation and reports the Host refusal', (tester) async {
+    final native = NativeActionHarness(tester);
+    final backend = _DeletionBackend()..failure = 'writer-held';
+    final (host, _) = await _openArchive(tester, android: true, backend: backend);
+    final reply = native.openArchived();
+    await settle(tester);
+    expect(native.rows().last['enabled'], isTrue);
+    await native.pick(1);
+    await settle(tester);
+    expect(native.panel['title'], contains('归档的旧对话'));
+    expect(native.rows().last['danger'], isTrue);
+    expect(backend.calls, isEmpty);
+    await native.pick(1);
+    await settle(tester);
+    expect(backend.calls, ['a1']);
+    expect(native.panel['detail'], contains('writer-held'));
+    expect(host.argsOf('workspace/unarchiveSession'), isEmpty);
+    await native.pick(0);
+    await settle(tester);
+    await reply;
+    expect(host.archived, ['a1']);
+  });
 
   testWidgets('all-archived drawer remains browsable and restores before opening', (tester) async {
     final (host, container) = await _openArchive(tester);

@@ -7,6 +7,7 @@
 import 'dart:async';
 
 import 'package:dsh_app/plugins/native/native_model.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/composer_insert.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/drawer_view_state.dart';
@@ -24,14 +25,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../chat/support/harness.dart';
+import '../../shell/native_action_harness.dart';
 import '../../workspace/support.dart';
 import 'support.dart';
 
-Map<String, Object?> _sessionPlugin(
-  String pkg, {
-  required String title,
-  required List<Map<String, Object?>> actions,
-}) {
+Map<String, Object?> _sessionPlugin(String pkg, {required String title, required List<Map<String, Object?>> actions}) {
   final row = plugin(pkg, title: title);
   row['contributes'] = <String, Object?>{
     ...(row['contributes']! as Map<String, Object?>),
@@ -46,6 +44,7 @@ Future<({ProviderContainer container, int Function() closedCount})> _pumpDrawer(
   WidgetTester tester,
   FakeBridge bridge, {
   String activeSession = 's1',
+  bool android = false,
 }) async {
   usePhoneView(tester);
   final host = FakeWorkspaceHost()
@@ -68,6 +67,7 @@ Future<({ProviderContainer container, int Function() closedCount})> _pumpDrawer(
       overrides: [
         for (final o in ui.overrides)
           if (o.origin != activeConnectionProvider && o.origin != sessionsProvider && o.origin != activeHostProvider) o,
+        if (android) operatingSystemProvider.overrideWithValue('android'),
         ...nativeOverrides(bridge),
         activeConnectionProvider.overrideWithValue(AsyncData(connection)),
         workspacePrefsProvider.overrideWith(() => FixedWorkspacePrefs(const WorkspacePrefs(loaded: true))),
@@ -141,40 +141,52 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('dispatches runNativeAction with the tapped NON-active sessionId and reveals chat on insert', (
-    tester,
-  ) async {
-    final bridge = FakeBridge(
-      contributions([
-        _sessionPlugin(
-          'toolbox',
-          title: '工具箱',
-          actions: [
-            {'id': 'export', 'label': '导出对话'},
-          ],
-        ),
-      ]),
-    )
-      ..answer = (inv) => DshGoInvokeResult.fromJson({
-        'effects': [
-          {'type': 'insert', 'text': '来自 ${inv.scope.sessionId}'},
-        ],
-      });
-    final harness = await _pumpDrawer(tester, bridge, activeSession: 's1');
+  for (final android in [false, true]) {
+    testWidgets('dispatches plugin action to the chosen background chat and reveals it (android: $android)', (
+      tester,
+    ) async {
+      final bridge =
+          FakeBridge(
+              contributions([
+                _sessionPlugin(
+                  'toolbox',
+                  title: '工具箱',
+                  actions: [
+                    {'id': 'export', 'label': '导出对话'},
+                  ],
+                ),
+              ]),
+            )
+            ..answer = (inv) => DshGoInvokeResult.fromJson({
+              'effects': [
+                {'type': 'insert', 'text': '来自 ${inv.scope.sessionId}'},
+              ],
+            });
+      final native = android ? NativeActionHarness(tester) : null;
+      final harness = await _pumpDrawer(tester, bridge, activeSession: 's1', android: android);
 
-    await tester.longPress(find.widgetWithText(SessionTile, '后台对话'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('drawer-session-action|toolbox|export')));
-    await tester.pumpAndSettle();
+      await tester.longPress(find.widgetWithText(SessionTile, '后台对话'));
+      await tester.pumpAndSettle();
+      if (native != null) {
+        expect(native.panel['groups'][1]['title'], '工具箱');
+        expect(native.rows(1).single['label'], '导出对话');
+        expect(native.panel.toString(), isNot(contains('sessionId')));
+        await native.pick(0, group: 1);
+        await native.pick(0, group: 1);
+      } else {
+        await tester.tap(find.byKey(const ValueKey('drawer-session-action|toolbox|export')));
+      }
+      await tester.pumpAndSettle();
 
-    expect(bridge.invocations, hasLength(1));
-    final call = bridge.invocations.single;
-    expect((call.pkg, call.id, call.surface), ('toolbox', 'export', 'session.actions'));
-    expect(call.scope, const DshGoScope(sessionId: 's2'));
-    expect(harness.container.read(composerInsertProvider), const ComposerInsert(token: '来自 s2', sessionId: 's2'));
-    expect(harness.closedCount(), 1);
-    expect(tester.takeException(), isNull);
-  });
+      expect(bridge.invocations, hasLength(1));
+      final call = bridge.invocations.single;
+      expect((call.pkg, call.id, call.surface), ('toolbox', 'export', 'session.actions'));
+      expect(call.scope, const DshGoScope(sessionId: 's2'));
+      expect(harness.container.read(composerInsertProvider), const ComposerInsert(token: '来自 s2', sessionId: 's2'));
+      expect(harness.closedCount(), 1);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('isolates busy state per session so the same session.actions item can run on another tile', (
     tester,
@@ -191,8 +203,7 @@ void main() {
           ],
         ),
       ]),
-    )
-      ..answer = (inv) => inv.scope.sessionId == 's1' ? first.future : second.future;
+    )..answer = (inv) => inv.scope.sessionId == 's1' ? first.future : second.future;
     final harness = await _pumpDrawer(tester, bridge, activeSession: 's1');
 
     // Start in-flight invocation on s1.
@@ -306,9 +317,7 @@ void main() {
         ],
       ),
     );
-    final container = ProviderScope.containerOf(
-      tester.element(find.byType(DrawerSessionList, skipOffstage: false)),
-    );
+    final container = ProviderScope.containerOf(tester.element(find.byType(DrawerSessionList, skipOffstage: false)));
     for (var i = 0; i < 50 && container.read(drawerScopeProvider)?.readOnly != false; i++) {
       await tester.pump(const Duration(milliseconds: 50));
     }
@@ -333,10 +342,7 @@ void main() {
       }),
     );
     await tester.pumpAndSettle();
-    expect(
-      container.read(composerInsertProvider),
-      const ComposerInsert(token: '关闭抽屉后到达', sessionId: 's2'),
-    );
+    expect(container.read(composerInsertProvider), const ComposerInsert(token: '关闭抽屉后到达', sessionId: 's2'));
     expect(tester.takeException(), isNull);
   });
 

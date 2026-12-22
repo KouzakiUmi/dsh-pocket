@@ -1,0 +1,114 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../state/android_features.dart';
+import '../theme/native_card_theme.dart';
+import 'native_panel_host.dart';
+
+final nativeActionsProvider = Provider<bool>((ref) => !kIsWeb && ref.watch(operatingSystemProvider) == 'android');
+
+class PanelAction {
+  const PanelAction(
+    this.label,
+    this.onTap, {
+    this.icon,
+    this.hint,
+    this.danger = false,
+    this.key,
+    this.working = false,
+  });
+
+  final String label;
+  final VoidCallback? onTap;
+  final IconData? icon;
+  final String? hint;
+  final bool danger;
+  final Key? key;
+  final bool working;
+
+  Map<String, Object> get model => {
+    'label': label,
+    'hint': ?hint,
+    'icon': ?icon?.codePoint,
+    'enabled': onTap != null && !working,
+    'danger': danger,
+  };
+}
+
+class PanelActionGroup {
+  const PanelActionGroup(this.rows, {this.title});
+  final List<PanelAction> rows;
+  final String? title;
+}
+
+/// One-shot menu inside a sheet or dialog. Only visible text, icons and
+/// coordinates cross the channel. All operations stay with the owning route.
+class NativeActionPanel extends StatefulWidget {
+  const NativeActionPanel({
+    super.key,
+    this.title,
+    this.detail,
+    this.preview,
+    this.groups = const [],
+    this.busy = false,
+  });
+  final String? title, detail, preview;
+  final List<PanelActionGroup> groups;
+  final bool busy;
+
+  @override
+  State<NativeActionPanel> createState() => _NativeActionPanelState();
+}
+
+class _NativeActionPanelState extends State<NativeActionPanel> {
+  int _revision = 0;
+  bool _picked = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final revision = ++_revision;
+    final groups = widget.groups.where((group) => group.rows.isNotEmpty).toList();
+    return NativePanelHost(
+      viewType: 'dsh/native/action_panel',
+      initialHeight: widget.busy ? 88 : 160,
+      autoResize: true,
+      eagerGestures: true,
+      retryKey: const ValueKey('native-action-retry'),
+      onCancel: widget.busy ? null : () => Navigator.of(context).maybePop(),
+      model: {
+        'revision': revision,
+        'fg': colors.onSurface.toARGB32(),
+        'muted': colors.onSurfaceVariant.toARGB32(),
+        'accent': colors.primary.toARGB32(),
+        'danger': colors.error.toARGB32(),
+        'divider': colors.outlineVariant.toARGB32(),
+        ...nativeCardFields(context, colors.surfaceContainerLow),
+        'title': ?widget.title,
+        'detail': ?widget.detail,
+        'preview': ?widget.preview,
+        'busy': widget.busy,
+        'groups': [
+          for (final group in groups)
+            {
+              'title': ?group.title,
+              'rows': [for (final row in group.rows) row.model],
+            },
+        ],
+      },
+      onAction: (call) async {
+        if (!mounted || _picked || widget.busy || call.method != 'pick') return;
+        if (call.arguments case {'revision': int version, 'group': int group, 'index': int index}) {
+          if (version != revision || group < 0 || group >= groups.length) return;
+          final rows = groups[group].rows;
+          if (index < 0 || index >= rows.length || rows[index].working) return;
+          final tap = rows[index].onTap;
+          if (tap == null) return;
+          _picked = true;
+          tap();
+        }
+      },
+    );
+  }
+}

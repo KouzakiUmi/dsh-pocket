@@ -18,6 +18,7 @@ import '../../state/session_list_refresh.dart';
 import '../../state/session_search.dart';
 import '../../state/sessions_state.dart';
 import '../common/app_sheet.dart';
+import '../common/native_action_panel.dart';
 import '../common/empty_view.dart';
 import '../common/fade_in.dart';
 import '../common/native_panel_host.dart';
@@ -29,6 +30,7 @@ import '../common/status_dot.dart';
 import '../theme/app_icons.dart';
 import '../theme/native_card_theme.dart';
 import '../theme/theme.dart';
+import 'drawer/session_action_sheet.dart';
 import 'drawer/session_deletion.dart';
 import 'page_frame.dart';
 import 'sessions_drawer.dart' show sessionSelectionColor, sessionTitle;
@@ -655,39 +657,21 @@ Future<void> _openArchived(
   try {
     final action = await showAppSheet<_ArchivedAction>(
       context,
-      builder: (sheet) => SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SheetHeader(sessionTitle(session)),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(kSheetGutter, 0, kSheetGutter, 8),
-              child: Text(
-                context.l10n.shellRestoreBeforeOpening,
-                style: Theme.of(sheet).textTheme.bodyMedium
-                    ?.copyWith(color: Theme.of(sheet).colorScheme.onSurfaceVariant),
-              ),
-            ),
-            SheetGroup(
-              children: [
-                ListTile(
-                  leading: const Icon(AppIcons.unarchive),
-                  title: Text(context.l10n.shellRestoreAndOpen),
-                  onTap: () => Navigator.pop(sheet, _ArchivedAction.restore),
-                ),
-                SessionDeleteTile(
-                  ids: [session.sessionId],
-                  owner: deletionOwner,
-                  archived: true,
-                  onTap: () => Navigator.pop(sheet, _ArchivedAction.delete),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-          ],
-        ),
+      isScrollControlled: true,
+      builder: (sheet) => SessionActionSheet(
+        title: sessionTitle(session),
+        detail: sheet.l10n.shellRestoreBeforeOpening,
+        sessionId: session.sessionId,
+        archived: true,
+        owner: deletionOwner,
+        rows: [
+          PanelAction(
+            sheet.l10n.shellRestoreAndOpen,
+            () => Navigator.pop(sheet, _ArchivedAction.restore),
+            icon: AppIcons.unarchive,
+          ),
+        ],
+        onDelete: () => Navigator.pop(sheet, _ArchivedAction.delete),
       ),
     );
     if (!context.mounted) return;

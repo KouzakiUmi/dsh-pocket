@@ -97,6 +97,8 @@ jobs:
             test/update/update_http_lifecycle_test.dart test/update/update_http_redirect_timeout_test.dart
           # Use the same session contracts with and without native reads.
           session_tests=(
+            test/chat/native_message_menu_test.dart test/chat/dsh_ui/dsh_ui_actions_test.dart
+            test/state/drawer_delete_test.dart test/plugins/native/session_drawer_actions_test.dart test/plugins/native/message_menu_plugins_test.dart
             test/chat/native_chat_wiring_test.dart test/state/native_session_bridge_test.dart
             test/search/native_session_search_test.dart test/search/session_search_logic_test.dart test/search/session_search_widget_test.dart
             test/search/archive_browser_test.dart test/search/archive_initial_loading_test.dart test/search/session_search_reconnect_test.dart
@@ -124,12 +126,14 @@ jobs:
             test/chat/fork_operation_owner_test.dart test/chat/command_completion_owner_test.dart
             test/chat/model_selection_scope_test.dart test/chat/session_creation_scope_test.dart
           )
-          # The share panel suite also includes untracked golden images.
+          # The share panel and message menu suites also include untracked golden images.
           run_session_tests() {
             local -a mode=()
             if [[ "$1" == native ]]; then mode+=(--dart-define=DSH_NATIVE_SESSION=true); fi
             shift
             flutter test --no-pub --concurrency=2 -r expanded "${mode[@]}" "${session_tests[@]}" "$@"
+            flutter test --no-pub -r expanded "${mode[@]}" test/chat/message_menu_test.dart \
+              --name '^(?!.*golden:)'
             flutter test --no-pub -r expanded "${mode[@]}" test/companion/companion_agent_visit_test.dart \
               --name 'full room keeps both|full room reconciles|screen replay reads older|a replacement follow rechecks|cancelling an older screen'
             flutter test --no-pub -r expanded "${mode[@]}" test/share/share_panel_test.dart \
@@ -151,7 +155,7 @@ jobs:
             test/settings/quick_panel_settings_test.dart test/settings/native_quick_panel_items_test.dart test/shell/quick_panel_test.dart \
             test/modes/mode_switch_test.dart test/modes/native_startup_mode_test.dart test/settings/native_settings_page_test.dart test/settings/native_settings_hub_test.dart \
             test/modes/slim_mode_test.dart test/modes/native_slim_mode_test.dart test/settings/search/settings_search_test.dart test/state/android_features_test.dart \
-            test/pets/overlay/pet_voice_dialog_test.dart test/pets/overlay/pet_actions_test.dart \
+            test/pets/overlay/pet_voice_dialog_test.dart test/pets/overlay/pet_actions_test.dart test/pets/pet_import_test.dart \
             test/settings/native_privacy_page_test.dart test/settings/native_background_guide_test.dart \
             test/settings/native_media_settings_test.dart test/settings/native_media_service_test.dart \
             test/engine_settings/native_engine_hub_test.dart test/engine_settings/native_engine_fields_test.dart test/engine_settings/native_subagent_settings_test.dart \
@@ -229,13 +233,14 @@ jobs:
             sleep 2
           done
           ./gradlew --max-workers=2 connectedDebugAndroidTest \
-            -Pandroid.testInstrumentationRunnerArguments.class=io.github.kouzakiumi.dsh_pocket.nativeui.NativeComposerPaletteTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePetVoicePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeCardStyleAndroidTest,io.github.kouzakiumi.dsh_pocket.nativeui.SettingsIndicatorTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyPrefsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeLanguagePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSlimModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeTableTintPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeUiModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeStartupModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeQuickPanelItemsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPickerPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeChatTextSizePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeDiffViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePhoneRecordsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSessionSearchPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsSearchPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsRowTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeModelPickerViewTest
+            -Pandroid.testInstrumentationRunnerArguments.class=io.github.kouzakiumi.dsh_pocket.nativeui.NativeComposerPaletteTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePetVoicePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeCardStyleAndroidTest,io.github.kouzakiumi.dsh_pocket.nativeui.SettingsIndicatorTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyPrefsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeLanguagePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSlimModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeTableTintPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeUiModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeStartupModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeQuickPanelItemsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPickerPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeChatTextSizePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeDiffViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePhoneRecordsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeActionPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSessionSearchPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsSearchPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsRowTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeModelPickerViewTest
           # A platform runner that discovers zero tests can still exit successfully.
           for method in testRenderItemHintHeadingEmptyLoadingAndHeightCap testPickAndDrillEmitRevisionAndOriginalIndexIncludingHeadings testStaleRevisionClickAndDisposeGuard \
             testLongListReusesViewsCapsHeightAndScrollsToSelected testNoFocusStealingAndEllipsisOnNarrowLargeFont testInvalidPayloadThrowsWithoutEmittingHeightOrActions \
             testReadyFiresOnceAfterFirstLayoutAndButtonsEmitCloseAndToggle testRerenderWhileEditableKeepsInputAndSyncsOnlyWhenDisabledOrNewEpoch testActiveAndDisabledActionStillAllowsCloseAndBlocksToggle \
             testDisposeStopsAllCallbacksAndIgnoresSubsequentRenders testLongTextAndMessageRespect320x360BoundsAndRemainScrollable testInvalidPayloadThrowsWithoutEmittingReady \
             testThemeCardStyleFontAndSemanticColorsPreserved \
+            testRenderGroupsPickPayloadIconsCardStyleAndHeight testBusyHidesRowsBlocksStaleAndDisposedClicks testRtlLargeFontAccessibilityAndInvalidModels \
             testNormalAutofocusComposingSpansClearAndMaxLength testLateRenderPreservesLocalInputAndBlocksStaleCallbacks \
             testArchivedOnlyNoAutofocusGroupingHighlightAndOriginalIndex testNoticeLoadingFooterRetryThemeAndInvalidModel testRtlNarrowScreenAndLargeFontStacksFooter \
             testUsageNoticeAndToggleRemainAccessibleOnNarrowSettingsPage testObserveRowVisibleCallbackDeduplicationScrollReturnAndMissingRow testInfoRowReadOnlyMonoLongTextAndRebind \

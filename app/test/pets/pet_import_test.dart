@@ -9,6 +9,7 @@ import 'package:dsh_app/pets/pet_pack.dart';
 import 'package:dsh_app/pets/pet_prefs.dart';
 import 'package:dsh_app/pets/pet_signals.dart';
 import 'package:dsh_app/pets/pet_state.dart' show noPetId;
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/compose_inbox.dart';
 import 'package:dsh_app/state/ui_mode_state.dart';
 import 'package:dsh_app/ui/pets/pet_menu.dart';
@@ -19,6 +20,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../shell/native_action_harness.dart';
 import 'pet_library_test.dart' show packJson, png;
 import 'support.dart';
 
@@ -209,42 +211,51 @@ void main() {
     expect(container.read(petPrefsProvider).packId, defaultPetId);
   });
 
-  testWidgets('换宠物 with many brought pets: the sheet scrolls, 不显示 is still there', (tester) async {
-    usePhoneView(tester);
-    final brought = [for (var i = 0; i < 16; i++) PetPack.parse(packJson(id: 'user-pet$i', name: '宠物$i'))];
-    final byId = {for (final p in brought) p.id: p};
-    await tester.pumpWidget(
-      testApp(
-        Scaffold(
-          body: Builder(
-            builder: (context) => Center(
-              child: TextButton(
-                onPressed: () => showPetMenu(context, pack: girl),
-                child: const Text('打开'),
+  for (final android in [false, true]) {
+    testWidgets('换宠物 with many imported pets: scroll to 不显示 (android: $android)', (tester) async {
+      usePhoneView(tester);
+      final native = android ? NativeActionHarness(tester) : null;
+      final brought = [for (var i = 0; i < 16; i++) PetPack.parse(packJson(id: 'user-pet$i', name: '宠物$i'))];
+      final byId = {for (final p in brought) p.id: p};
+      await tester.pumpWidget(
+        testApp(
+          Scaffold(
+            body: Builder(
+              builder: (context) => Center(
+                child: TextButton(
+                  onPressed: () => showPetMenu(context, pack: brought.first),
+                  child: const Text('打开'),
+                ),
               ),
             ),
           ),
+          overrides: [
+            if (android) operatingSystemProvider.overrideWithValue('android'),
+            petClockProvider.overrideWithValue(TestClock().call),
+            userPetsProvider.overrideWith(() => _FixedPets(brought)),
+            petPackProvider.overrideWith((ref, id) async => byId[id]!),
+            petPrefsProvider.overrideWith(() => FixedPetPrefs(PetPrefs(loaded: true, packId: brought.first.id))),
+          ],
         ),
-        overrides: [
-          petClockProvider.overrideWithValue(TestClock().call),
-          userPetsProvider.overrideWith(() => _FixedPets(brought)),
-          petPackProvider.overrideWith((ref, id) async => byId[id] ?? diskPack(id)),
-          petPrefsProvider.overrideWith(() => FixedPetPrefs(const PetPrefs(loaded: true))),
-        ],
-      ),
-    );
-    await tester.tap(find.text('打开'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('换宠物'));
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull, reason: 'no overflow');
-    final grid = find.descendant(of: find.byType(BottomSheet), matching: find.byType(Scrollable));
-    await tester.scrollUntilVisible(find.text('不显示'), 200, scrollable: grid.first);
-    await tester.tap(find.text('不显示'));
-    await tester.pumpAndSettle();
-    final container = ProviderScope.containerOf(tester.element(find.text('打开')));
-    expect(container.read(petPrefsProvider).packId, noPetId);
-  });
+      );
+      await tester.tap(find.text('打开'));
+      await tester.pumpAndSettle();
+      if (native != null) {
+        expect(native.rows().first['label'], '换宠物');
+        await native.pick(0);
+      } else {
+        await tester.tap(find.text('换宠物'));
+      }
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'no overflow');
+      final grid = find.descendant(of: find.byType(BottomSheet), matching: find.byType(Scrollable));
+      await tester.scrollUntilVisible(find.text('不显示'), 200, scrollable: grid.first);
+      await tester.tap(find.text('不显示'));
+      await tester.pumpAndSettle();
+      final container = ProviderScope.containerOf(tester.element(find.text('打开')));
+      expect(container.read(petPrefsProvider).packId, noPetId);
+    });
+  }
 
   test('the first listing, back after an import listed again, does not undo it', () async {
     final library = _SlowFirstList(pets);

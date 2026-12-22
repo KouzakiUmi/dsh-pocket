@@ -39,6 +39,7 @@ import '../chat/media/media_format.dart' show chatTitleShown;
 import '../companion/companion_drawer_row.dart';
 import '../companion/companion_page.dart';
 import '../common/app_sheet.dart';
+import '../common/native_action_panel.dart';
 import '../common/empty_view.dart';
 import '../common/pressable.dart';
 import '../common/scroll_edge_fade.dart';
@@ -73,6 +74,7 @@ import 'drawer/archive_notice.dart';
 import 'drawer/drawer_filter_bar.dart';
 import 'drawer/drawer_list.dart';
 import 'drawer/selection_bars.dart';
+import 'drawer/session_action_sheet.dart';
 import 'drawer/session_deletion.dart';
 import 'drawer/session_tile.dart' show drawerRowShape;
 import 'session_search_page.dart';
@@ -553,8 +555,7 @@ class DrawerSessionList extends ConsumerWidget {
         final staleWorkspace =
             prefs.loaded &&
             prefs.selected != null &&
-            (registry.status == WorkspacesStatus.failed ||
-                (registryCurrent && registry.ready && workspace == null));
+            (registry.status == WorkspacesStatus.failed || (registryCurrent && registry.ready && workspace == null));
         if (staleWorkspace) {
           final staleId = prefs.selected;
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -637,81 +638,51 @@ class DrawerSessionList extends ConsumerWidget {
     final action = await showAppSheet<Object>(
       context,
       isScrollControlled: true,
-      builder: (sheet) => SafeArea(
-        top: false,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheet).height * 0.8),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SheetHeader(title),
-                SheetGroup(
-                  children: [
-                    // Pinning lives in the host's workspace registry.
-                    if (workspaces.ready)
-                      ListTile(
-                        leading: Icon(pinned ? AppIcons.pinActive : AppIcons.pin),
-                        title: Text(pinned ? context.l10n.shellUnpin : context.l10n.commonPin),
-                        onTap: () => Navigator.pop(sheet, pinned ? 'unpin' : 'pin'),
-                      ),
-                    ListTile(
-                      leading: const Icon(AppIcons.rename),
-                      title: Text(context.l10n.commonRename),
-                      onTap: () => Navigator.pop(sheet, 'rename'),
-                    ),
-                    ListTile(
-                      leading: const Icon(AppIcons.moveToFolder),
-                      title: Text(inFolder ? context.l10n.shellMoveToOtherFolder : context.l10n.shellMoveToFolder),
-                      onTap: () => Navigator.pop(sheet, 'folder'),
-                    ),
-                    ListTile(
-                      leading: const Icon(AppIcons.share),
-                      title: Text(context.l10n.commonShare),
-                      onTap: () => Navigator.pop(sheet, 'share'),
-                    ),
-                    ListTile(
-                      leading: const Icon(AppIcons.multiSelect),
-                      title: Text(context.l10n.shellMultiSelect),
-                      onTap: () => Navigator.pop(sheet, 'select'),
-                    ),
-                    ListTile(
-                      leading: const Icon(AppIcons.archive),
-                      title: Text(context.l10n.shellArchive),
-                      subtitle: Text(context.l10n.shellArchiveStopsTurn),
-                      onTap: () => Navigator.pop(sheet, 'archive'),
-                    ),
-                    SessionDeleteTile(
-                      ids: [s.sessionId],
-                      owner: deletionOwner,
-                      onTap: () {
-                        if (deletionOwner?.isCurrent(ref) == true) Navigator.pop(sheet, 'delete');
-                      },
-                    ),
-                  ],
+      builder: (sheet) => Consumer(
+        builder: (context, menuRef, _) {
+          final l = context.l10n;
+          void pick(Object value) => Navigator.pop(sheet, value);
+          return SessionActionSheet(
+            title: title,
+            sessionId: s.sessionId,
+            owner: deletionOwner,
+            rows: [
+              if (workspaces.ready)
+                PanelAction(
+                  pinned ? l.shellUnpin : l.commonPin,
+                  () => pick(pinned ? 'unpin' : 'pin'),
+                  icon: pinned ? AppIcons.pinActive : AppIcons.pin,
                 ),
-                _SessionPluginActionGroups(
-                  sessionId: s.sessionId,
-                  owner: deletionOwner,
-                  onPick: (picked) => Navigator.pop(sheet, picked),
-                ),
-                const SizedBox(height: 12),
-              ],
-            ),
-          ),
-        ),
+              PanelAction(l.commonRename, () => pick('rename'), icon: AppIcons.rename),
+              PanelAction(
+                inFolder ? l.shellMoveToOtherFolder : l.shellMoveToFolder,
+                () => pick('folder'),
+                icon: AppIcons.moveToFolder,
+              ),
+              PanelAction(l.commonShare, () => pick('share'), icon: AppIcons.share),
+              PanelAction(l.shellMultiSelect, () => pick('select'), icon: AppIcons.multiSelect),
+              PanelAction(l.shellArchive, () => pick('archive'), icon: AppIcons.archive, hint: l.shellArchiveStopsTurn),
+            ],
+            onDelete: () => pick('delete'),
+            extra: _sessionPluginGroups(context, menuRef, s.sessionId, deletionOwner, pick),
+          );
+        },
       ),
     );
-    if (!context.mounted || action == null) return;
+    if (!context.mounted || action == null || deletionOwner?.isCurrent(ref) == false) return;
     if (action is NativeAction) {
-      if (deletionOwner?.isCurrent(ref) != false) {
-        // DrawerSessionList stays mounted after the sheet closes and across
-        // drawer closes (maintainState) / desktop sidebar folds; never pass
-        // an active chat's composer since the tile may be another session.
-        unawaited(
-          runNativeAction(context, ref, action, scope: DshGoScope(sessionId: s.sessionId), onReveal: onClose),
-        );
-      }
+      // DrawerSessionList stays mounted after the sheet closes and across
+      // drawer closes (maintainState) / desktop sidebar folds; never pass
+      // an active chat's composer since the tile may be another session.
+      unawaited(
+        runNativeAction(
+          context,
+          ref,
+          action,
+          scope: DshGoScope(sessionId: s.sessionId),
+          onReveal: onClose,
+        ),
+      );
       return;
     }
     final messenger = ScaffoldMessenger.maybeOf(context);
@@ -736,7 +707,13 @@ class DrawerSessionList extends ConsumerWidget {
         ref.read(drawerSelectionProvider.notifier).start(s.sessionId);
       case 'rename':
         final next = await _askTitle(context, s.title?.trim() ?? '');
-        if (next == null || next.isEmpty || next == s.title) return;
+        if (!context.mounted ||
+            deletionOwner?.isCurrent(ref) == false ||
+            next == null ||
+            next.isEmpty ||
+            next == s.title) {
+          return;
+        }
         try {
           await ref.read(sessionsProvider.notifier).rename(s.sessionId, next);
         } catch (_) {
@@ -768,56 +745,35 @@ class DrawerSessionList extends ConsumerWidget {
 
 /// Plugin `session.actions` inside a conversation's long-press/context sheet,
 /// grouped by plugin under its display title after the built-in actions.
-class _SessionPluginActionGroups extends ConsumerWidget {
-  const _SessionPluginActionGroups({required this.sessionId, required this.owner, required this.onPick});
-
-  final String sessionId;
-  final SessionDeletionOwner? owner;
-  final ValueChanged<NativeAction> onPick;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final pluginActions = ref.watch(nativeSessionActionsProvider);
-    if (pluginActions.isEmpty) return const SizedBox.shrink();
-    final grouped = <String, List<NativeAction>>{};
-    for (final action in pluginActions) {
-      (grouped[action.package] ??= []).add(action);
-    }
-    final current = owner?.isCurrent(ref) != false;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final MapEntry(key: pkg, value: actions) in grouped.entries)
-          SheetGroup(
-            title: ref.watch(nativePluginTitleProvider(pkg)),
-            children: [for (final action in actions) _tile(context, ref, action, current: current)],
-          ),
-      ],
-    );
-  }
-
-  Widget _tile(BuildContext context, WidgetRef ref, NativeAction action, {required bool current}) {
+List<PanelActionGroup> _sessionPluginGroups(
+  BuildContext context,
+  WidgetRef ref,
+  String sessionId,
+  SessionDeletionOwner? owner,
+  ValueChanged<NativeAction> onPick,
+) {
+  final grouped = <String, List<PanelAction>>{};
+  for (final action in ref.watch(nativeSessionActionsProvider)) {
     final work = action.effects.isEmpty
         ? ref.watch(
             nativeWorkOfProvider(nativeControlKey(action.package, action.surface, action.id, sessionId: sessionId)),
           )
         : null;
-    final busy = work != null;
-    final enabled = current && !busy;
-    return ListTile(
-      key: ValueKey('drawer-session-action|${action.package}|${action.id}'),
-      enabled: enabled,
-      leading: Icon(action.icon ?? AppIcons.plugin),
-      title: Text(action.label),
-      subtitle: busy ? Text(work.label ?? context.l10n.plugslotsWorking) : null,
-      trailing: busy ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 1.8)) : null,
-      onTap: enabled
-          ? () {
-              if (owner?.isCurrent(ref) != false) onPick(action);
-            }
-          : null,
+    (grouped[action.package] ??= []).add(
+      PanelAction(
+        action.label,
+        work == null && owner?.isCurrent(ref) != false ? () => onPick(action) : null,
+        key: ValueKey('drawer-session-action|${action.package}|${action.id}'),
+        icon: action.icon ?? AppIcons.plugin,
+        hint: work == null ? null : work.label ?? context.l10n.plugslotsWorking,
+        working: work != null,
+      ),
     );
   }
+  return [
+    for (final entry in grouped.entries)
+      PanelActionGroup(entry.value, title: ref.watch(nativePluginTitleProvider(entry.key))),
+  ];
 }
 
 /// DS Bot's conversations as one row above the list: the glyph on the 20
@@ -1097,8 +1053,7 @@ class _RemoteEmptyState extends ConsumerWidget {
       ),
     );
     void retry() => ref.read(remoteConnectionProvider(host).notifier).retry();
-    final effectivePhase =
-        status.phase == HostLinkPhase.idle && liveConnected ? HostLinkPhase.connected : status.phase;
+    final effectivePhase = status.phase == HostLinkPhase.idle && liveConnected ? HostLinkPhase.connected : status.phase;
     final view = switch (effectivePhase) {
       HostLinkPhase.connected => EmptyView(
         compact: true,

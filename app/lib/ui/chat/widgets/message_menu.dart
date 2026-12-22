@@ -6,10 +6,12 @@
 // with the picture as the preview.
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../common/app_sheet.dart';
+import '../../common/native_action_panel.dart';
 import '../../settings/settings_widgets.dart' show SettingsTile;
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
@@ -173,7 +175,7 @@ class MenuItem {
 /// The sheet every message and picture menu uses: [preview], then each of
 /// [groups] as one card (empty groups are skipped). Taller than the screen,
 /// it scrolls.
-class MenuSheet extends StatelessWidget {
+class MenuSheet extends ConsumerWidget {
   const MenuSheet({super.key, required this.preview, required this.groups, this.titles = const []});
 
   final Widget preview;
@@ -187,7 +189,43 @@ class MenuSheet extends StatelessWidget {
   static const previewInset = kSheetGutter + 4;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(nativeActionsProvider)) {
+      // Pictures and custom previews keep their image providers on this side.
+      // Do not send the whole message just to draw a three-line excerpt.
+      final text = preview is MenuTextPreview
+          ? menuPreview((preview as MenuTextPreview).text).characters.take(360).toString()
+          : null;
+      final panel = NativeActionPanel(
+        preview: text,
+        groups: [
+          for (final (i, group) in groups.indexed)
+            PanelActionGroup([
+              for (final item in group) PanelAction(item.label, item.onTap, icon: item.icon, hint: item.hint),
+            ], title: i < titles.length ? titles[i] : null),
+        ],
+      );
+      return SafeArea(
+        top: false,
+        child: text != null
+            ? panel
+            : LayoutBuilder(
+                builder: (context, constraints) => Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: constraints.maxHeight * 0.4),
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.symmetric(horizontal: previewInset),
+                        child: preview,
+                      ),
+                    ),
+                    Flexible(child: panel),
+                  ],
+                ),
+              ),
+      );
+    }
     return SafeArea(
       top: false,
       child: SingleChildScrollView(

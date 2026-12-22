@@ -2,6 +2,7 @@
 // Never connects to or deletes a user's sessions.
 import 'dart:async';
 
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/drawer_view_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
@@ -22,6 +23,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../drawer/support.dart';
 import '../shell/golden_harness.dart';
+import '../shell/native_action_harness.dart';
 import '../workspace/support.dart';
 import 'read_list_refresh_test.dart' show SwitchConnection, switchConnectionProvider;
 
@@ -80,6 +82,7 @@ Future<({DrawerHost host, HostConnection connection, ProviderContainer container
   WidgetTester tester, {
   _DeletionBackend? backend,
   bool showChat = false,
+  bool android = false,
 }) async {
   SharedPreferences.setMockInitialValues({});
   final host = _host('A');
@@ -93,6 +96,7 @@ Future<({DrawerHost host, HostConnection connection, ProviderContainer container
       brightness: Brightness.light,
       home: HomeShell(chatBuilder: showChat ? null : (_) => const SizedBox.expand(), initiallyOpen: true),
       overrides: [
+        if (android) operatingSystemProvider.overrideWithValue('android'),
         ...workspaceOverrides(host, current: 's1', prefs: const WorkspacePrefs(loaded: true)).skip(1),
         switchConnectionProvider.overrideWith(() => SwitchConnection(connection)),
         activeConnectionProvider.overrideWith((ref) => ref.watch(switchConnectionProvider)),
@@ -141,6 +145,61 @@ Future<HostConnection> _switchToB(WidgetTester tester, ProviderContainer contain
 }
 
 void main() {
+  testWidgets('Android blocks disabled and stale menu taps, and waits for acknowledgement', (tester) async {
+    final native = NativeActionHarness(tester);
+    final backend = _DeletionBackend()
+      ..supportReply = Completer<bool>()
+      ..firstDeleteReply = Completer<void>();
+    final fixture = await _start(tester, backend: backend, android: true);
+    await tester.longPress(_tile('A first'));
+    await _settle(tester);
+    final index = native.rows().length - 1;
+    final revision = native.panel['revision'] as int;
+    expect(native.rows().last['enabled'], isFalse);
+    await native.pick(index);
+    await _settle(tester);
+    expect(_confirmation, findsNothing);
+    backend.supportReply!.complete(true);
+    await _settle(tester);
+    expect(native.rows().last['enabled'], isTrue);
+    await native.pick(index, revision: revision);
+    await _settle(tester);
+    expect(_confirmation, findsNothing);
+    await native.pick(index);
+    await _settle(tester);
+    expect(_confirmation, findsOneWidget);
+    expect(native.panel['title'], contains('A first'));
+    expect(native.rows().last['danger'], isTrue);
+    expect(backend.calls, isEmpty);
+    await native.pick(1);
+    await native.pick(1);
+    await _settle(tester);
+    expect(native.panel['busy'], isTrue);
+    expect(native.panel['groups'], isEmpty);
+    expect(backend.calls.map((call) => call.id), ['s1']);
+    expect(_tile('A first'), findsOneWidget);
+    backend.firstDeleteReply!.complete();
+    await _settle(tester);
+    expect(_tile('A first'), findsNothing);
+    expect(fixture.host.argsOf('workspace/archiveSession'), isEmpty);
+  });
+
+  testWidgets('Android bulk delete remains cancelled across host changes', (tester) async {
+    final native = NativeActionHarness(tester);
+    final fixture = await _start(tester, android: true);
+    await _bulkConfirmation(tester, fixture.container);
+    expect(native.rows().last['enabled'], isTrue);
+    await native.pick(0);
+    await _settle(tester);
+    expect(fixture.backend.calls, isEmpty);
+    await _bulkConfirmation(tester, fixture.container);
+    final revision = native.panel['revision'] as int;
+    await _switchToB(tester, fixture.container, fixture.backend);
+    await native.pick(1, revision: revision);
+    await _settle(tester);
+    expect(fixture.backend.calls, isEmpty);
+  });
+
   testWidgets('long press keeps archive, names chat, warns about retained data, and cancel sends nothing', (
     tester,
   ) async {
@@ -296,14 +355,13 @@ void main() {
         ),
       ),
     );
-    String? reason(SessionDeletionSupport support, {List<String> ids = const ['s1']}) =>
-        sessionDeletionDisabledReason(
-          context,
-          available: AsyncData(support),
-          busy: false,
-          sessions: const [],
-          ids: ids,
-        );
+    String? reason(SessionDeletionSupport support, {List<String> ids = const ['s1']}) => sessionDeletionDisabledReason(
+      context,
+      available: AsyncData(support),
+      busy: false,
+      sessions: const [],
+      ids: ids,
+    );
     // Not asked yet (no live connection / no ready mux generation) is a
     // "temporarily unavailable", never "this host does not support it".
     expect(reason(SessionDeletionSupport.unknown), '永久删除暂不可用，请重连或更新主机（未自动归档）。');

@@ -42,6 +42,7 @@ object DshFlutterEngine {
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsPagePlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsSearchPlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeSessionSearchPlugin())
+            engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeActionPanelPlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPickerPlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeChatTextSizePlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativePhoneRecordsPlugin())
