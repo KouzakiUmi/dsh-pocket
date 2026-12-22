@@ -17,11 +17,16 @@ import '../../state/connection_state.dart';
 import '../../state/hosts_state.dart';
 import '../../state/model_channels_state.dart';
 import '../bots/bot_sheets.dart' show confirmDelete;
+import '../common/app_sheet.dart';
 import '../common/fade_in.dart';
 import '../common/list_page_row.dart';
+import '../common/native_action_panel.dart';
+import '../features/feature_format.dart';
 import '../features/feature_widgets.dart';
 import '../features/schedule_editor/schedule_pickers.dart' show SelectedMark;
 import '../providers/provider_widgets.dart' show Monogram;
+import '../settings/native_offline_row.dart';
+import '../settings/native_settings_page.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -41,6 +46,17 @@ class AgentApiKeysPage extends ConsumerStatefulWidget {
   @override
   ConsumerState<AgentApiKeysPage> createState() => _AgentApiKeysPageState();
 }
+
+/// What one key's operations are called in its menu.
+enum _KeyAction { use, edit, remove }
+
+/// What a row shows of a key: its service, the last characters the Host sent
+/// and its model, without the context-window tag (「[1m]」) that only crowds
+/// the line. Nothing else of a key crosses to a row.
+String _keyDetail(AgentApiKey key) => [
+  'API Key${key.keyTail == null ? '' : ' …${key.keyTail}'}',
+  ?key.model?.replaceFirst(RegExp(r'\[[^\]]*\]$'), ''),
+].join(' · ');
 
 class _AgentApiKeysPageState extends ConsumerState<AgentApiKeysPage> {
   /// The key being switched to or removed; '' while going back to the account.
@@ -139,6 +155,48 @@ class _AgentApiKeysPageState extends ConsumerState<AgentApiKeysPage> {
     _say(_endpoints ? context.l10n.agentEndpointsNote : context.l10n.agentApiKeySwitched(saved.current?.name ?? ''));
   }
 
+  /// One key's operations, in the native menu. Every row closes the sheet
+  /// with its action, so the one-shot native panel is exactly this menu's
+  /// shape; a sheet of a host that is no longer the active one closes
+  /// without acting.
+  Future<void> _keyMenu(AgentApiKeys keys, AgentApiKey key, bool Function() current) async {
+    if (_busy != null) return;
+    final action = await showAppSheet<_KeyAction>(
+      context,
+      builder: (sheet) {
+        final l10n = sheet.l10n;
+        void pick(_KeyAction value) {
+          if (current()) Navigator.of(sheet).pop(value);
+        }
+
+        return SafeArea(
+          top: false,
+          child: NativeActionPanel(
+            title: key.name,
+            detail: _keyDetail(key),
+            groups: [
+              PanelActionGroup([
+                if (!_endpoints && key.id != keys.active)
+                  PanelAction(l10n.agentApiKeysUses(key.name), () => pick(_KeyAction.use), icon: AppIcons.selected),
+                PanelAction(l10n.commonEdit, () => pick(_KeyAction.edit), icon: AppIcons.edit),
+                PanelAction(l10n.commonDelete, () => pick(_KeyAction.remove), icon: AppIcons.delete, danger: true),
+              ]),
+            ],
+          ),
+        );
+      },
+    );
+    if (action == null || !mounted || !current()) return;
+    switch (action) {
+      case _KeyAction.use:
+        await _use(key);
+      case _KeyAction.edit:
+        await _edit(keys, key);
+      case _KeyAction.remove:
+        await _remove(key);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
@@ -150,6 +208,9 @@ class _AgentApiKeysPageState extends ConsumerState<AgentApiKeysPage> {
     final async = ref.watch(agentApiKeysProvider(_id));
     final keys = async.value;
     final connected = ref.watch(activeConnectionProvider.select((c) => c.value != null));
+    if (ref.watch(nativeActionsProvider)) {
+      return _nativePage(label: label, async: async, connected: connected);
+    }
     return AppPage.list(
       title: _endpoints ? l10n.agentEndpointsTitle : l10n.agentSettingsApi,
       subtitle: keys == null || _endpoints
@@ -176,6 +237,101 @@ class _AgentApiKeysPageState extends ConsumerState<AgentApiKeysPage> {
           _ => const FeatureLoading(),
         },
       ],
+    );
+  }
+
+  /// The same list on Android, as the registered native settings page: one
+  /// row per saved key carrying only what the Flutter row shows, the key's
+  /// operations in a native menu, and the same add, account and failure
+  /// rows. A row is inert while an operation runs and once the page's host
+  /// is no longer the active one.
+  Widget _nativePage({required String label, required AsyncValue<AgentApiKeys?> async, required bool connected}) {
+    final l10n = context.l10n;
+    final data = NativeSettingsData(l10n);
+    final host = ref.watch(activeHostProvider);
+    final client = ref.watch(activeConnectionProvider).value?.client;
+    bool current() =>
+        mounted &&
+        ref.read(activeHostProvider) == host &&
+        identical(ref.read(activeConnectionProvider).value?.client, client);
+    VoidCallback? when(VoidCallback run) => _busy == null && current() ? run : null;
+    final keys = async.value;
+    final groups = <NativeRow>[];
+    if (!connected) {
+      groups.add(data.group('state', '', [nativeOfflineRow(ref, data)]));
+    } else if (async.hasError) {
+      groups.add(
+        data.group('state', '', [
+          data.link(
+            'retry',
+            l10n.commonRetry,
+            when(() => ref.invalidate(agentApiKeysProvider(_id))),
+            detail: featureErrorText(l10n.agentApiKeysLoadFailed, async.error!),
+          ),
+        ]),
+      );
+    } else if (async.isLoading) {
+      groups.add(data.group('state', '', [data.info('loading', l10n.stateLoading, '')]));
+    } else if (keys == null) {
+      groups.add(data.group('state', '', [data.info('unsupported', l10n.agentApiKeysUnsupported, '')]));
+    } else {
+      groups.add(
+        data.group('keys', keys.keys.isEmpty ? '' : (_endpoints ? l10n.agentEndpointsSaved : l10n.agentApiKeysSaved), [
+          for (final key in keys.keys)
+            {
+              ...data.link(
+                // The key's own id: a list that changed under a row turns
+                // its taps off instead of aiming them at another key.
+                'key-${key.id}',
+                key.name,
+                when(() => unawaited(_keyMenu(keys, key, current))),
+                detail: _keyDetail(key),
+              ),
+              // New chats run on one key: the check is on that row.
+              if (!_endpoints) 'kind': 'radio',
+              if (!_endpoints) 'value': key.id == keys.active,
+            },
+          data.link(
+            'add',
+            _endpoints ? l10n.agentEndpointsAdd : l10n.agentApiKeysAdd,
+            when(() => unawaited(_edit(keys))),
+            detail: keys.keys.isNotEmpty
+                ? null
+                : _endpoints
+                ? l10n.agentEndpointsHint
+                : agentApiKeyHint(l10n, _id),
+          ),
+        ], footer: _endpoints ? l10n.agentEndpointsNote : l10n.agentApiKeyNewChatsOnly),
+      );
+      if (keys.active != null) {
+        groups.add(
+          data.group('account', '', [
+            data.link(
+              'use-account',
+              l10n.agentSignInBackToAccount,
+              when(() => unawaited(_useAccount())),
+              detail: l10n.agentSignInBackToAccountHint(label),
+            ),
+          ]),
+        );
+      }
+    }
+    return NativeSettingsPage(
+      title: _endpoints ? l10n.agentEndpointsTitle : l10n.agentSettingsApi,
+      subtitle: keys == null || _endpoints
+          ? label
+          : [
+              label,
+              if (keys.current case final key?)
+                l10n.agentApiKeysUses(key.name)
+              else
+                l10n.agentSignInBackToAccountHint(label),
+            ].join(' · '),
+      data: data,
+      groups: groups,
+      // The page's own host, list and operation: a retired page's rows are
+      // turned off, never re-armed for the host that replaced it.
+      scope: (host, client, _id, keys?.active, keys?.keys.length, _busy),
     );
   }
 
@@ -285,11 +441,7 @@ class _KeyRow extends StatelessWidget {
       child: ListPageRow(
         leading: Monogram(apiKey.name),
         title: apiKey.name,
-        // The model without its context-window tag (「[1m]」), which only crowds the line.
-        subtitle: [
-          'API Key${apiKey.keyTail == null ? '' : ' …${apiKey.keyTail}'}',
-          ?apiKey.model?.replaceFirst(RegExp(r'\[[^\]]*\]$'), ''),
-        ].join(' · '),
+        subtitle: _keyDetail(apiKey),
         chevron: false,
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
