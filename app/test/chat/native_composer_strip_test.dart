@@ -1,9 +1,11 @@
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/attachments.dart';
 import 'package:dsh_app/state/chat_state.dart' show SendMode;
 import 'package:dsh_app/ui/chat/composer.dart';
+import 'package:dsh_app/ui/chat/native_composer_strip.dart';
 import 'package:dsh_app/ui/chat/media/generate_mode.dart';
 import 'package:dsh_app/ui/chat/voice/voice_bridge.dart';
 import 'package:dsh_app/ui/chat/voice/voice_controller.dart';
@@ -29,6 +31,22 @@ void main() {
     );
     await pumpFrames(tester);
   }
+
+  test('draft previews bound the longer edge, avoid upscaling and tolerate broken data', () async {
+    for (final (w, h, x, y) in [(640, 320, 160, 80), (2, 640, 1, 160), (16, 12, 16, 12)]) {
+      final recorder = ui.PictureRecorder();
+      ui.Canvas(recorder).drawColor(const Color(0xffaabbcc), ui.BlendMode.src);
+      final picture = recorder.endRecording();
+      final original = await picture.toImage(w, h);
+      final bytes = await original.toByteData(format: ui.ImageByteFormat.png);
+      original.dispose();
+      picture.dispose();
+      final preview = await composerPreview(bytes!.buffer.asUint8List());
+      final header = ByteData.sublistView(preview!);
+      expect((header.getUint32(16), header.getUint32(20)), (x, y));
+    }
+    expect(await composerPreview(Uint8List.fromList([1, 2, 3])), isNull);
+  });
 
   testWidgets('a replaced draft file at the same index rejects old removal and sends no file bytes', (tester) async {
     final first = DraftAttachment(name: 'note.txt', bytes: Uint8List.fromList([42, 43, 44]));
@@ -75,6 +93,19 @@ void main() {
     await views.pick('modes', index: 1);
     expect(picked, [SendMode.queue]);
     expect(more, 1);
+  });
+
+  testWidgets('reopening the same send choices retires the previous native event', (tester) async {
+    final picked = <SendMode>[];
+    Widget toolbar(Object scope) => SendModeToolbar(scope: scope, modes: const {SendMode.queue}, onPick: picked.add);
+    await show(tester, toolbar('first draft'));
+    final previous = views.model('modes')['revision'] as int;
+    await show(tester, toolbar('second draft'));
+    expect(views.model('modes').toString(), isNot(contains('second draft')));
+    await views.pick('modes', index: 0, revision: previous);
+    expect(picked, isEmpty);
+    await views.pick('modes', index: 0);
+    expect(picked, [SendMode.queue]);
   });
 
   testWidgets('microphone, voice levels, stop, cancel and send stay bound to a single draft', (tester) async {

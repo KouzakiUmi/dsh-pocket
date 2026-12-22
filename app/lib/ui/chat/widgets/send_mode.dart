@@ -82,9 +82,11 @@ Future<SendMode?> showSendModeSheet(
 /// Compact floating glass capsule expanded directly above the composer when
 /// long-pressing send during a running turn (gated by `AppMotion.dynamicToolbar`).
 class SendModeToolbar extends StatelessWidget {
-  const SendModeToolbar({super.key, required this.onPick, this.modes = allSendModes, this.onDictate});
+  const SendModeToolbar({super.key, required this.onPick, this.modes = allSendModes, this.onDictate, this.scope});
 
   final ValueChanged<SendMode> onPick;
+  // Only the local binding changes when another draft offers the same modes.
+  final Object? scope;
 
   /// The ways offered: an agent that cannot be told mid-turn has no 插话.
   final Set<SendMode> modes;
@@ -126,7 +128,7 @@ class SendModeToolbar extends StatelessWidget {
                   items: [
                     for (final (id, icon, label, hint, iconColor, highlight, onTap) in items)
                       ComposerStripItem(
-                        id,
+                        (scope, id),
                         label,
                         icon,
                         hint: hint,

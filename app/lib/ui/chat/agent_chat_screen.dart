@@ -106,7 +106,17 @@ class AgentChatScreen extends ConsumerStatefulWidget {
 }
 
 /// The draft a send-mode choice belongs to (see DSH's).
-typedef _SendIntent = ({String key, String text, List<DraftAttachment> drafts});
+typedef _SendIntent = ({
+  String key,
+  String text,
+  List<DraftAttachment> drafts,
+  String? quote,
+  int conversation,
+  DshClient? client,
+  MuxGeneration? generation,
+  int? readyNumber,
+  Object menu,
+});
 
 class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsBindingObserver {
   final _toTop = defaultTargetPlatform == TargetPlatform.iOS ? StatusBarTop() : null;
@@ -386,10 +396,31 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     _saveDraft();
   }
 
-  _SendIntent _intent() => (key: _draftKey, text: _input.text, drafts: _drafts);
+  _SendIntent _intent() {
+    final client = ref.read(activeConnectionProvider).value?.client;
+    return (
+      key: _draftKey,
+      text: _input.text,
+      drafts: _drafts,
+      quote: ref.read(composerQuoteProvider)[_draftKey],
+      conversation: _conversation,
+      client: client,
+      generation: client?.mux.generation,
+      readyNumber: client?.mux.lastReadyGenerationNumber,
+      menu: Object(),
+    );
+  }
 
   bool _matches(_SendIntent intent) =>
-      mounted && intent.key == _draftKey && intent.text == _input.text && identical(intent.drafts, _drafts);
+      mounted &&
+      intent.key == _draftKey &&
+      intent.conversation == _conversation &&
+      identical(intent.client, ref.read(activeConnectionProvider).value?.client) &&
+      identical(intent.generation, intent.client?.mux.generation) &&
+      intent.readyNumber == intent.client?.mux.lastReadyGenerationNumber &&
+      intent.quote == ref.read(composerQuoteProvider)[_draftKey] &&
+      intent.text == _input.text &&
+      identical(intent.drafts, _drafts);
 
   void _dismissSendToolbar() {
     if (_sendToolbar != null) setState(() => _sendToolbar = null);
@@ -399,7 +430,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     final intent = _sendToolbar;
     if (intent == null) return;
     setState(() => _sendToolbar = null);
-    if (!_matches(intent)) return;
+    if (!_matches(intent) || !_sendModes(ref.read(agentChatProvider)).contains(mode)) return;
     Feel.tick();
     unawaited(_send(mode));
   }
@@ -428,6 +459,13 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
           unawaited(_voice.start());
         };
 
+  VoidCallback? _dictateFor(_SendIntent? intent) {
+    if (intent == null || _dictateMore == null) return null;
+    return () {
+      if (_matches(intent)) _dictateMore?.call();
+    };
+  }
+
   /// Long-press on send: how this message should land while a turn runs, else 接着说.
   Future<void> _sendOptions() async {
     final view = ref.read(agentChatProvider);
@@ -437,8 +475,10 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
       setState(() => _sendToolbar = intent);
       return;
     }
-    final mode = await showSendModeSheet(context, modes: _sendModes(view), onDictate: _dictateMore);
-    if (mode != null && _matches(intent)) await _send(mode);
+    final mode = await showSendModeSheet(context, modes: _sendModes(view), onDictate: _dictateFor(intent));
+    if (mode != null && _matches(intent) && _sendModes(ref.read(agentChatProvider)).contains(mode)) {
+      await _send(mode);
+    }
   }
 
   /// The composer's own keys: Esc closes the send-mode toolbar, then the palette.
@@ -1063,7 +1103,12 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
                 decoratePanel: false,
                 deferEscapeToFocus: _focus,
                 onDismiss: _dismissSendToolbar,
-                panel: SendModeToolbar(onPick: _pickSendToolbarMode, modes: _sendModes(view), onDictate: _dictateMore),
+                panel: SendModeToolbar(
+                  scope: _sendToolbar?.menu,
+                  onPick: _pickSendToolbarMode,
+                  modes: _sendModes(view),
+                  onDictate: _dictateFor(_sendToolbar),
+                ),
                 bar: Composer(
                   key: ValueKey(_draftKey),
                   fullscreen: _fullscreenDraft,

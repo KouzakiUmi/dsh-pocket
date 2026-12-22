@@ -87,29 +87,7 @@ class _NativeComposerStripState extends State<NativeComposerStrip> {
             .where((p) => !_previews.containsKey(p))
             .firstOrNull;
         if (photo == null) return;
-        Uint8List? preview;
-        try {
-          final buffer = await ui.ImmutableBuffer.fromUint8List(photo.bytes);
-          final codec = await ui.instantiateImageCodecWithSize(
-            buffer,
-            getTargetSize: (w, h) {
-              if (w <= 160 && h <= 160) return const ui.TargetImageSize();
-              return w > h ? const ui.TargetImageSize(width: 160) : const ui.TargetImageSize(height: 160);
-            },
-          );
-          try {
-            final frame = await codec.getNextFrame();
-            try {
-              preview = (await frame.image.toByteData(format: ui.ImageByteFormat.png))?.buffer.asUint8List();
-            } finally {
-              frame.image.dispose();
-            }
-          } finally {
-            codec.dispose();
-          }
-        } on Exception {
-          // The broken thumbnail remains removable. The gallery owns the original.
-        }
+        final preview = await composerPreview(photo.bytes);
         if (mounted && widget.items.any((item) => item.photo == photo)) {
           _previews[photo] = preview;
         }
@@ -188,5 +166,32 @@ class _NativeComposerStripState extends State<NativeComposerStrip> {
         },
       ),
     );
+  }
+}
+
+/// Release both the encoded data and descriptor even when the file is broken.
+/// For very wide or tall inputs keep the shorter side at least one pixel.
+Future<Uint8List?> composerPreview(Uint8List bytes) async {
+  final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+  ui.ImageDescriptor? descriptor;
+  ui.Codec? codec;
+  ui.Image? image;
+  try {
+    descriptor = await ui.ImageDescriptor.encoded(buffer);
+    final width = descriptor.width;
+    final height = descriptor.height;
+    final longest = width > height ? width : height;
+    int dimension(int size) => longest <= 160 ? size : (160 * size / longest).round().clamp(1, 160);
+    codec = await descriptor.instantiateCodec(targetWidth: dimension(width), targetHeight: dimension(height));
+    image = (await codec.getNextFrame()).image;
+    return (await image.toByteData(format: ui.ImageByteFormat.png))?.buffer.asUint8List();
+  } on Exception {
+    // The broken thumbnail remains removable. The gallery owns the original.
+    return null;
+  } finally {
+    image?.dispose();
+    codec?.dispose();
+    descriptor?.dispose();
+    buffer.dispose();
   }
 }

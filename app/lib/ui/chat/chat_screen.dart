@@ -1144,6 +1144,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
           unawaited(_voice.start());
         };
 
+  VoidCallback? _dictateFor(_SendToolbarIntent? intent) {
+    if (intent == null || _dictateMore == null) return null;
+    return () {
+      if (_matchesSendIntent(intent)) _dictateMore?.call();
+    };
+  }
+
   /// Long-press on send: how this message should land while a turn runs, else 接着说.
   Future<void> _sendOptions() async {
     final sessionId = ref.read(currentSessionProvider);
@@ -1156,7 +1163,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       setState(() => _sendToolbar = intent);
       return;
     }
-    final mode = await showSendModeSheet(context, onDictate: _dictateMore);
+    final mode = await showSendModeSheet(context, onDictate: _dictateFor(intent));
     if (mode == null || !_matchesSendIntent(intent)) {
       return;
     }
@@ -2512,7 +2519,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                         decoratePanel: false,
                         deferEscapeToFocus: _focus,
                         onDismiss: _dismissSendToolbar,
-                        panel: SendModeToolbar(onPick: _pickSendToolbarMode, onDictate: _dictateMore),
+                        panel: SendModeToolbar(
+                          scope: _sendToolbar,
+                          onPick: _pickSendToolbarMode,
+                          onDictate: _dictateFor(_sendToolbar),
+                        ),
                         bar: Composer(
                           // Same-host reconnects must not detach an active hold or its editor.
                           key: ValueKey((host, sessionId)),

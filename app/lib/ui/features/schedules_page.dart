@@ -712,7 +712,7 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
             detail: linkedChat,
           ),
         ]),
-        data.group('instruction', l10n.featuresScheduleInstruction, [
+        data.group('instruction', '', [
           {
             ...data.info('prompt', l10n.featuresScheduleInstruction, task.prompt.isEmpty ? '—' : task.prompt),
             'selectable': true,
