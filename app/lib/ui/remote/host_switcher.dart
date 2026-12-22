@@ -183,7 +183,7 @@ class HostSheet extends ConsumerWidget {
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
                   ),
                 ),
-              const AgentBackendSection(),
+              HostAgentDisclosure(key: ValueKey(active)),
               SheetGroup(
                 margin: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12),
                 children: [

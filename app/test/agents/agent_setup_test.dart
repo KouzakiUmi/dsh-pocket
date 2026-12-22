@@ -12,6 +12,7 @@ import 'package:dsh_app/state/terminal_state.dart';
 import 'package:dsh_app/state/workspaces_state.dart';
 import 'package:dsh_app/ui/chat/agent/agent_empty_state.dart';
 import 'package:dsh_app/ui/remote/agent_backend_section.dart';
+import 'package:dsh_app/ui/remote/agent_custom_page.dart';
 import 'package:dsh_app/ui/remote/agent_settings_page.dart';
 import 'package:dsh_app/ui/remote/agent_setup.dart';
 import 'package:dsh_app/ui/remote/agent_sign_in_page.dart';
@@ -153,6 +154,94 @@ void main() {
     expect(terminal.attaches, hasLength(1), reason: terminal.calls.toString());
     expect(terminal.attaches.single.written, expected); // No description, newline or implicit Enter.
   }
+
+  testWidgets('host switcher only detects on expansion and keeps later actions stationary', (tester) async {
+    final completion = Completer<AgentBackendsSnapshot?>();
+    var calls = 0;
+    usePhoneView(tester);
+    final host = HostConnection(client: DshClient(_Host(null)), isLocal: true);
+    await tester.pumpWidget(
+      testApp(
+        const Scaffold(
+          body: SingleChildScrollView(child: Column(children: [HostAgentDisclosure(), Text('manage')])),
+        ),
+        overrides: [
+          activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(host)),
+          agentBackendsProvider.overrideWith((ref) {
+            calls++;
+            return completion.future;
+          }),
+        ],
+      ),
+    );
+    await pumpFrames(tester);
+    expect(calls, 0);
+    final header = find.text('Agent 引擎');
+    final collapsed = tester.getTopLeft(find.text('manage'));
+    await tester.tap(header);
+    await pumpFrames(tester);
+    expect(calls, 1);
+    final pending = tester.getTopLeft(find.text('manage'));
+    completion.complete(
+      AgentBackendsSnapshot.fromJson({
+        'backends': [
+          for (var i = 0; i < 12; i++) {'id': 'acp:custom-$i', 'label': 'Test $i', 'installed': true},
+        ],
+      }),
+    );
+    await pumpFrames(tester);
+    expect(find.text('Test 0'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('manage')), pending);
+    await tester.tap(header);
+    await pumpFrames(tester);
+    expect(find.byType(AgentBackendSection), findsNothing);
+    expect(tester.getTopLeft(find.text('manage')), collapsed);
+  });
+
+  testWidgets('ACP shortcuts only prefill until Add and send an executable plus arguments', (tester) async {
+    final saved = <Object?>[];
+    await open(
+      tester,
+      const AgentCustomAgentsPage(),
+      'acp:custom-demo',
+      answer: (request) {
+        if (request['op'] == 'custom-agent-add') {
+          saved.add(request['agent']);
+          return {'id': 'acp:custom-demo', ...Map<String, Object?>.from(request['agent'] as Map)};
+        }
+        return {'agents': []};
+      },
+    );
+    await tester.tap(find.text('添加 Agent'));
+    await pumpFrames(tester);
+    for (final (name, command) in [
+      ('Kiro CLI', 'kiro-cli acp'),
+      ('Devin', 'devin acp'),
+      ('Perch', 'perch acp'),
+      ('Kimi', 'kimi acp'),
+      ('Cursor', 'cursor-agent acp'),
+      ('Mistral Vibe', 'vibe-acp'),
+      ('Cline', 'cline --acp'),
+      ('Kilo Code', 'kilo acp'),
+      ('Goose', 'goose acp'),
+      ('GitHub Copilot', 'copilot --acp'),
+    ]) {
+      await tester.ensureVisible(find.text(name).first);
+      await tester.tap(find.text(name).first);
+      await tester.pump();
+      expect(tester.widgetList<TextField>(find.byType(TextField)).map((f) => f.controller!.text), [name, command]);
+      expect(saved, isEmpty);
+    }
+    await tester.tap(find.text('添加'));
+    await pumpFrames(tester);
+    expect(saved, [
+      {
+        'label': 'GitHub Copilot',
+        'command': 'copilot',
+        'args': ['--acp'],
+      },
+    ]);
+  });
 
   for (final (id, name, package, login) in [
     ('acp:opencode', 'OpenCode', 'opencode-ai', 'opencode auth login'),

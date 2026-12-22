@@ -20,6 +20,63 @@ import 'agent_setup.dart';
 import 'agent_sign_in_page.dart';
 import 'agents_page.dart';
 
+/// Keep host actions stationary while a slow detection replaces its spinner.
+/// Closing the host sheet (or switching hosts) drops the expanded state.
+class HostAgentDisclosure extends ConsumerStatefulWidget {
+  const HostAgentDisclosure({super.key});
+
+  @override
+  ConsumerState<HostAgentDisclosure> createState() => _HostAgentDisclosureState();
+}
+
+class _HostAgentDisclosureState extends ConsumerState<HostAgentDisclosure> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final reachable = ref.watch(activeConnectionProvider.select((c) => c.value?.client.canReachAgentBackends));
+    if (reachable != true) return const SizedBox.shrink();
+    final choice = ref.watch(agentBackendChoiceProvider);
+    final label = choice == null
+        ? context.l10n.agentBackendDsh
+        : ref.watch(knownAgentsProvider).where((a) => a.id == choice).firstOrNull?.label ?? choice;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SheetGroup(
+          margin: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12),
+          children: [
+            Semantics(
+              expanded: _expanded,
+              child: SettingsTile(
+                leading: choice == null ? const AgentMark.dsh() : AgentMark(id: choice, label: label),
+                title: context.l10n.agentBackendGroup,
+                value: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .32),
+                  child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
+                trailing: Icon(_expanded ? AppIcons.collapse : AppIcons.expand, size: 18),
+                onTap: () => setState(() => _expanded = !_expanded),
+              ),
+            ),
+          ],
+        ),
+        if (_expanded)
+          SizedBox(
+            height: (MediaQuery.sizeOf(context).height * .36).clamp(144.0, 336.0),
+            child: SingleChildScrollView(
+              primary: false,
+              child: switch (ref.watch(agentBackendsProvider)) {
+                AsyncData(value: null) => Center(child: Text(context.l10n.agentSettingsUnavailable)),
+                _ => const AgentBackendSection(title: false),
+              },
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 /// 「Agent 引擎」 in the host sheet: which agent chats run on, DSH or one the
 /// Host has, each with what detection found. Everything else about them
 /// (other agents, sign-in, keys, defaults) is one row away, on [AgentsPage].
