@@ -21,7 +21,7 @@ internal fun InstrumentationTestCase.checkMessageTouch(
     target: View,
     calls: List<Pair<String, Map<String, Any>>>,
     method: String,
-    refresh: () -> Unit,
+    refresh: (Int) -> Unit,
 ) {
     val intent = Intent(instrumentation.targetContext, MessageTouchActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -29,13 +29,13 @@ internal fun InstrumentationTestCase.checkMessageTouch(
     try {
         instrumentation.runOnMainSync { activity.setContentView(root) }
         instrumentation.waitForIdleSync()
-        fun gesture(end: Int, between: () -> Unit = {}) {
+        fun gesture(end: Int, dragOut: Boolean = false, between: () -> Unit = {}) {
             runTestOnUiThread {
                 assertTrue(target.isShown && target.width > 0 && target.height > 0)
                 val down = SystemClock.uptimeMillis()
-                fun send(action: Int) {
+                fun send(action: Int, y: Float = target.height / 2f) {
                     val event = MotionEvent.obtain(
-                        down, SystemClock.uptimeMillis(), action, target.width / 2f, target.height / 2f, 0,
+                        down, SystemClock.uptimeMillis(), action, target.width / 2f, y, 0,
                     )
                     try {
                         assertTrue(target.dispatchTouchEvent(event))
@@ -45,25 +45,46 @@ internal fun InstrumentationTestCase.checkMessageTouch(
                 }
                 send(MotionEvent.ACTION_DOWN)
                 between()
-                send(end)
+                if (dragOut) {
+                    val outside = -120f * target.resources.displayMetrics.density
+                    send(MotionEvent.ACTION_MOVE, outside)
+                    send(end, outside)
+                } else {
+                    send(end)
+                }
             }
             instrumentation.waitForIdleSync()
         }
 
         gesture(MotionEvent.ACTION_CANCEL)
         assertTrue(calls.isEmpty())
-        gesture(MotionEvent.ACTION_UP, refresh)
+        gesture(MotionEvent.ACTION_UP) { refresh(2) }
         assertTrue("A stale tap must not act on the replacement", calls.isEmpty())
         gesture(MotionEvent.ACTION_UP)
         val expected = method to mapOf("revision" to 2)
         assertEquals(listOf(expected), calls)
 
+        fun activateAfterRefresh(revision: Int) {
+            runTestOnUiThread {
+                refresh(revision)
+                assertTrue(target.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+            }
+        }
+        // Neither a completed tap nor a drag ending outside the button can
+        // suppress an independent activation on the next model.
+        activateAfterRefresh(3)
+        val third = method to mapOf("revision" to 3)
+        assertEquals(listOf(expected, third), calls)
+        gesture(MotionEvent.ACTION_UP, dragOut = true)
+        assertEquals(listOf(expected, third), calls)
+        activateAfterRefresh(4)
+        val fourth = method to mapOf("revision" to 4)
+        assertEquals(listOf(expected, third, fourth), calls)
         gesture(MotionEvent.ACTION_CANCEL)
-        assertEquals(listOf(expected), calls)
         runTestOnUiThread {
             assertTrue(target.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
         }
-        assertEquals(listOf(expected, expected), calls)
+        assertEquals(listOf(expected, third, fourth, fourth), calls)
     } finally {
         instrumentation.runOnMainSync { activity.finish() }
     }

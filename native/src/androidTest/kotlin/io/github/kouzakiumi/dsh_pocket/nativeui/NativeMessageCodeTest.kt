@@ -96,7 +96,7 @@ class NativeMessageCodeTest : InstrumentationTestCase() {
             copy = view.findViewWithTag("code-copy")
         }
         try {
-            checkMessageTouch(view, copy, calls, "copy") { view.render(payload(revision = 2, text = "new")) }
+            checkMessageTouch(view, copy, calls, "copy") { view.render(payload(revision = it, text = "new")) }
         } finally {
             runTestOnUiThread { view.dispose() }
         }

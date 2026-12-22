@@ -175,7 +175,7 @@ class NativeMessageCode(
             LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(8) },
         )
 
-        previewButton = TextView(context).apply {
+        previewButton = headerButton("preview").apply {
             tag = "code-preview"
             textSize = 12.5f
             gravity = Gravity.CENTER
@@ -185,11 +185,10 @@ class NativeMessageCode(
             isFocusable = true
             visibility = View.GONE
             accessibilityDelegate = buttonDelegate(selectable = false)
-            bindHeader("preview")
         }
         headerBar.addView(previewButton, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
 
-        wrapButton = TextView(context).apply {
+        wrapButton = headerButton("wrap").apply {
             tag = "code-wrap"
             textSize = 18f
             gravity = Gravity.CENTER
@@ -198,11 +197,10 @@ class NativeMessageCode(
             isClickable = true
             isFocusable = true
             accessibilityDelegate = buttonDelegate(selectable = true)
-            bindHeader("wrap")
         }
         headerBar.addView(wrapButton, LayoutParams(dp(38), dp(36)))
 
-        copyButton = TextView(context).apply {
+        copyButton = headerButton("copy").apply {
             tag = "code-copy"
             textSize = 18f
             gravity = Gravity.CENTER
@@ -211,7 +209,6 @@ class NativeMessageCode(
             isClickable = true
             isFocusable = true
             accessibilityDelegate = buttonDelegate(selectable = false)
-            bindHeader("copy")
         }
         headerBar.addView(copyButton, LayoutParams(dp(38), dp(36)))
 
@@ -335,24 +332,15 @@ class NativeMessageCode(
         }
     }
 
-    private fun TextView.bindHeader(method: String) {
-        var pressedRevision: Int? = null
-        val clear = Runnable { pressedRevision = null }
-        setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    removeCallbacks(clear)
-                    pressedRevision = activeRevision
-                }
-                MotionEvent.ACTION_CANCEL -> pressedRevision = null
-                MotionEvent.ACTION_UP -> postDelayed(clear, 300)
-            }
-            false
+    private fun headerButton(method: String): TextView = object : TextView(context) {
+        private val press = MessagePress { post(it) }
+
+        init {
+            setOnClickListener { dispatchHeader(method, press.consume(activeRevision)) }
         }
-        setOnClickListener {
-            dispatchHeader(method, pressedRevision ?: activeRevision)
-            pressedRevision = null
-        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean =
+            press.handle(event.actionMasked, activeRevision) { super.onTouchEvent(event) }
     }
 
     private fun dispatchHeader(method: String, boundRevision: Int) {

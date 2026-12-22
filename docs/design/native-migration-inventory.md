@@ -16,6 +16,7 @@
 - [原生图片](../../app/lib/ui/chat/render/native_message_image.dart)首次加载时，带宽高提示的占位和初始预览使用相同的可用宽度和比例，高度上限为 480 个逻辑像素。图片滚出屏幕后重新创建时，等待下载的占位和原生视图的初始高度都可复用上次测量结果。缓存保留最近 256 个尺寸，按来源和显示宽高限制区分，连接客户端变化时清空。内嵌图片用临时标识查尺寸，行内表情保持原有大小。图片仍按当前来源重新读取。
 - [Android 阅读器](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeChatReader.kt)清空无结果的搜索时，按消息身份和行内偏移恢复搜索前的位置。原消息已离开窗口时定位到邻近行的起点。有匹配时仍保留当前命中位置，原先贴底时继续跟随末尾。
 - Android 8 的聊天预览与分享图片共用 [EXIF 方向变换](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/media/ExifTransform.kt)，按转正后的宽高计算缩采样和显示比例。Android 9 及以上仍使用系统图片解码器。
+- 图片和代码块按钮共用[触摸处理](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/MessagePress.kt)。手指按住期间刷新内容，旧点击不能操作新内容。松手后按 Android 点击队列的顺序清理按压状态，避免旧状态在随后 300 毫秒内拦截无障碍操作。
 - [双配置测试](../../.github/workflows/pocket.yml)覆盖补页、跳转、键盘变化和顶部边界。设备测试新增照片旋转与镜像、图片和代码复制按钮取消触摸、按下后刷新与无障碍点击。仍需在设备上执行，并按[同机验收步骤](native-session-in-app.md)检查长会话滚动表现。
 
 **2.3.14 之后的聊天输入区改动（未发布）**

@@ -93,10 +93,10 @@ class NativeMessageImageTest : InstrumentationTestCase() {
         }
         val bytes = png()
         val initial = view.prepare(payload(1, bytes))
-        val refresh = view.prepare(payload(2, bytes, source = 2))
+        val refresh = (2..4).associateWith { view.prepare(payload(it, bytes, source = it)) }
         try {
             runTestOnUiThread { initial() }
-            checkMessageTouch(view, view, calls, "open", refresh)
+            checkMessageTouch(view, view, calls, "open") { refresh.getValue(it)() }
         } finally {
             runTestOnUiThread { view.dispose() }
         }

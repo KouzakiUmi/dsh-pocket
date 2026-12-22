@@ -38,7 +38,7 @@ class NativeMessageImage(
     private var maxWidthDp = 0.0
     private var lastHeight = -1.0
     private var revision = 0
-    private var pressedRevision: Int? = null
+    private val press = MessagePress { post(it) }
     @Volatile private var disposed = false
 
     private data class Source(val id: Int, val width: Int, val height: Int)
@@ -52,22 +52,11 @@ class NativeMessageImage(
         setOnLongClickListener { send("actions"); true }
     }
 
-    private val clearPress = Runnable { pressedRevision = null }
-
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                removeCallbacks(clearPress)
-                pressedRevision = revision
-            }
-            MotionEvent.ACTION_UP -> postDelayed(clearPress, 300)
-            MotionEvent.ACTION_CANCEL -> pressedRevision = null
-        }
-        return super.onTouchEvent(event)
-    }
+    override fun onTouchEvent(event: MotionEvent): Boolean =
+        press.handle(event.actionMasked, revision) { super.onTouchEvent(event) }
 
     private fun send(method: String) {
-        if (disposed || drawable == null || (pressedRevision ?: revision) != revision) return
+        if (disposed || drawable == null || press.consume(revision) != revision) return
         action(method, mapOf("revision" to revision))
     }
 
@@ -184,7 +173,6 @@ class NativeMessageImage(
     fun dispose() {
         disposed = true
         cached = null
-        removeCallbacks(clearPress)
         stopImage()
         setOnClickListener(null)
         setOnLongClickListener(null)
