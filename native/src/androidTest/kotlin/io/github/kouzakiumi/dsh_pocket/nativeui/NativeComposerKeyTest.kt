@@ -1,0 +1,136 @@
+package io.github.kouzakiumi.dsh_pocket.nativeui
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Typeface
+import android.view.View
+import android.view.ViewGroup
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import java.io.ByteArrayOutputStream
+import android.os.SystemClock
+import android.test.InstrumentationTestCase
+import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
+
+@Suppress("DEPRECATION")
+class NativeComposerKeyTest : InstrumentationTestCase() {
+    private fun model(revision: Int = 1, mode: String = "send", enabled: Boolean = true) = mapOf(
+        "revision" to revision,
+        "mode" to mode,
+        "icon" to 0xe001,
+        "iconSize" to 20.0,
+        "label" to if (enabled) "发送" else "正在停止",
+        "enabled" to enabled,
+        "busy" to false,
+        "fill" to 0xff336699L,
+        "fg" to -1,
+        "shape" to "squircle",
+        "options" to false,
+        "outline" to 0,
+        "outlineWidth" to 0.0,
+    )
+
+    fun testComposerKeyAccessibleTapStalePressBusyAndDispose() {
+        val activity = instrumentation.startActivitySync(
+            Intent(instrumentation.targetContext, MessageTouchActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        val calls = mutableListOf<Pair<String, Map<String, Any>>>()
+        lateinit var key: NativeComposerKey
+        try {
+            runTestOnUiThread {
+                key = NativeComposerKey(activity) { method, data -> calls.add(method to data) }
+                key.render(model(), Typeface.MONOSPACE)
+                activity.setContentView(key)
+            }
+            instrumentation.waitForIdleSync()
+            runTestOnUiThread {
+                assertEquals("android.widget.Button", key.accessibilityClassName)
+                assertEquals("发送", key.contentDescription)
+                assertTrue(key.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+                assertEquals(listOf("pick" to mapOf("revision" to 1, "mode" to "send", "event" to 1)), calls)
+            }
+            runTestOnUiThread {
+                val down = SystemClock.uptimeMillis()
+                val first = MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, key.width / 2f, key.height / 2f, 0)
+                val up = MotionEvent.obtain(down, down + 10, MotionEvent.ACTION_UP, key.width / 2f, key.height / 2f, 0)
+                try {
+                    key.dispatchTouchEvent(first)
+                    key.render(model(revision = 2, mode = "stopRun"), Typeface.MONOSPACE)
+                    key.dispatchTouchEvent(up)
+                } finally {
+                    first.recycle()
+                    up.recycle()
+                }
+            }
+            instrumentation.waitForIdleSync()
+            assertEquals(1, calls.size)
+            runTestOnUiThread {
+                key.render(model(revision = 3, mode = "stopRun", enabled = false), Typeface.MONOSPACE)
+                key.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null)
+                key.render(model(4, enabled = false) + ("busy" to true), Typeface.MONOSPACE)
+                key.performClick()
+                assertEquals(1, calls.size)
+                key.render(model(5) + ("options" to true), Typeface.MONOSPACE)
+                assertTrue(key.performLongClick())
+                assertEquals("options", calls.last().first)
+                key.dispose()
+                key.performClick()
+            }
+            assertEquals(2, calls.size)
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+        }
+    }
+
+    fun testComposerTrayPreviewScrollRemovalQuoteAndLevels() {
+        val calls = mutableListOf<Pair<String, Map<String, Any>>>()
+        val preview = ByteArrayOutputStream().apply {
+            Bitmap.createBitmap(4, 3, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, this)
+        }.toByteArray()
+        val model = mapOf(
+            "revision" to 1, "mode" to "draft", "fg" to -1, "muted" to -1, "close" to 65,
+            "size" to 14.0, "fill" to -1, "surface" to 0,
+            "items" to List(4) { mapOf("label" to "photo", "remove" to "remove", "image" to true,
+                "open" to true, "preview" to preview) },
+        )
+        runTestOnUiThread {
+            val context = instrumentation.targetContext
+            val tray = NativeComposerStrip(context) { method, data -> calls.add(method to data) }
+            tray.prepare(model, Typeface.DEFAULT, Typeface.DEFAULT).invoke()
+            val width = (120 * context.resources.displayMetrics.density).toInt()
+            val exact = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
+            tray.measure(exact, exact)
+            tray.layout(0, 0, width, width)
+            val scroll = tray.getChildAt(0) as HorizontalScrollView
+            scroll.scrollTo(width, 0)
+            assertTrue(scroll.scrollX > 0)
+            val tile = (scroll.getChildAt(0) as ViewGroup).getChildAt(2) as ViewGroup
+            val image = tile.getChildAt(0) as ViewGroup
+            assertTrue(image.getChildAt(0) is ImageView)
+            image.performClick()
+            val remove = tile.getChildAt(1)
+            assertEquals("android.widget.Button", remove.accessibilityClassName)
+            assertTrue(remove.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+            assertEquals(2, calls.last().second["index"])
+            val quote = model + mapOf("revision" to 2, "mode" to "quote", "items" to listOf(
+                mapOf("label" to "masked", "hint" to "reply", "remove" to "clear", "icon" to 66)))
+            tray.prepare(quote, Typeface.DEFAULT, Typeface.DEFAULT).invoke()
+            remove.performClick()
+            val row = (tray.getChildAt(0) as ViewGroup).getChildAt(0) as ViewGroup
+            assertEquals("reply", row.getChildAt(1).contentDescription)
+            val clear = row.getChildAt(2)
+            clear.performClick()
+            tray.dispose()
+            clear.performClick()
+            assertEquals(listOf("pick", "remove", "remove"), calls.map { it.first })
+            assertEquals(2, calls.last().second["revision"])
+            val levels = NativeComposerLevels(context)
+            val data = mapOf("levels" to listOf(0, .25, .5, .75, 1), "label" to "recording", "fg" to -1)
+            levels.render(data)
+            levels.dispose()
+            levels.render(data + ("label" to "late"))
+            assertEquals("recording", levels.contentDescription)
+        }
+    }
+}

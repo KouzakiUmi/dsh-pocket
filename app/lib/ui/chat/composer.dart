@@ -26,6 +26,7 @@ import '../settings/voice_settings_page.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'fullscreen_draft.dart';
+import 'native_composer_key.dart';
 import 'voice/voice_controller.dart';
 import 'voice/voice_widgets.dart';
 import 'widgets/quote_chip.dart' show ClosingTrayChild;
@@ -554,10 +555,14 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
             final dictating = phase == VoicePhase.listening || phase == VoicePhase.transcribing;
             final empty = _draftEmpty.value && !widget.hasAttachments;
             final showStop = widget.running && (empty || !widget.sendAllowed) && !dictating;
-            final micAvailable = widget.sendAllowed && !dictating && !showStop && !widget.busy && (voice?.available ?? false);
+            final micAvailable =
+                widget.sendAllowed && !dictating && !showStop && !widget.busy && (voice?.available ?? false);
             final showMic = micAvailable && empty;
             final enabled =
-                !widget.busy && widget.connected && widget.sessionReady && (showStop || widget.sendAllowed && (!empty || widget.sendWhenEmpty));
+                !widget.busy &&
+                widget.connected &&
+                widget.sessionReady &&
+                (showStop || widget.sendAllowed && (!empty || widget.sendWhenEmpty));
             final emptySend = empty && widget.sendWhenEmpty && !showStop && !showMic && !dictating;
             final waiting = widget.waiting || widget.waitHint != null;
             final hint = switch (phase) {
@@ -596,7 +601,8 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
                 phase == VoicePhase.transcribing ||
                 phase == VoicePhase.starting;
             // Keep the same recognizer until release, even after partial text arrives.
-            final holdTarget = voice?.holding == true || (widget.holdToTalk && _draftEmpty.value && micAvailable && !keyBusy);
+            final holdTarget =
+                voice?.holding == true || (widget.holdToTalk && _draftEmpty.value && micAvailable && !keyBusy);
 
             final leadingKey = leading == null
                 ? null
@@ -674,6 +680,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
               );
             }
             final sendKey = _SendButton(
+              scope: (widget.controller, widget.voice, widget.running, widget.waiting),
               mode: mode,
               busy: keyBusy,
               quiet: (showStop && waiting && !widget.stopping) || emptySend,
@@ -1046,6 +1053,7 @@ enum _KeyMode {
 /// 禁用时是 onSurface 12% 的底。
 class _SendButton extends StatefulWidget {
   const _SendButton({
+    required this.scope,
     required this.mode,
     required this.busy,
     required this.enabled,
@@ -1055,6 +1063,7 @@ class _SendButton extends StatefulWidget {
     this.sendLabel,
   });
 
+  final Object scope;
   final _KeyMode mode;
 
   /// In place of 发送, for what sending does just now.
@@ -1123,6 +1132,27 @@ class _SendButtonState extends State<_SendButton> {
       _KeyMode.mic => (AppIcons.voice, 20.0, l10n.chatVoiceInput),
       _KeyMode.stopVoice => (AppIcons.stopGenerating, 18.0, l10n.chatStopVoiceInput),
     };
+    if (usesNativeComposer(context)) {
+      return NativeComposerKey(
+        mode: mode.name,
+        scope: widget.scope,
+        icon: icon,
+        iconSize: size,
+        label: widget.busy && mode == _KeyMode.stopRun ? l10n.commonStopping : label,
+        enabled: enabled,
+        busy: widget.busy,
+        fill: bg,
+        foreground: fg,
+        outline: outline,
+        onPressed: widget.onTap,
+        onLongPress: widget.onLongPress == null
+            ? null
+            : () {
+                Feel.press();
+                widget.onLongPress!();
+              },
+      );
+    }
     final button = Semantics(
       button: true,
       enabled: enabled,

@@ -10,11 +10,16 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'support/composer_views.dart';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/harness.dart';
 
 void main() {
+  late ComposerViews composer;
+  setUp(() => composer = ComposerViews());
   setUpAll(loadTestFonts);
   const name = 'dsh/native/reply_actions';
   final bus = TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
@@ -35,6 +40,7 @@ void main() {
       if (call.method == 'resize') return call.arguments;
       if (call.method != 'create') return null;
       final args = call.arguments as Map;
+      if (composer.create(args)) return args['id'];
       if (args['viewType'] == 'dsh/native/message_body') {
         final channel = MethodChannel("dsh/native/message_body/${args['id']}");
         final renders = texts[channel] = [];

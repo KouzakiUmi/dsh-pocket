@@ -12,6 +12,9 @@ import '../../common/pressable.dart';
 import '../../shell/page_frame.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
+import '../media/generate_mode.dart' show FrameLabel;
+import '../native_composer_key.dart';
+import '../native_composer_strip.dart';
 import '../usage_sheet.dart' show formatPercent;
 import 'context_ring.dart';
 import 'image_actions.dart';
@@ -44,6 +47,12 @@ class AttachButton extends StatefulWidget {
 class _AttachButtonState extends State<AttachButton> {
   bool _armed = false;
 
+  void _pick() {
+    if (!mounted || _armed || widget.onPressed == null) return;
+    Feel.tick();
+    widget.onPressed!();
+  }
+
   void _cancel() {
     if (_armed) setState(() => _armed = false);
   }
@@ -63,30 +72,43 @@ class _AttachButtonState extends State<AttachButton> {
     final enabled = canAttach || expand != null;
     final keyShape = DshThemeStyle.of(context).keyShape;
     final fill = _armed ? scheme.primaryContainer : scheme.onSurface.withValues(alpha: 0.06);
-    final key = InkResponse(
-      onTap: widget.onPressed == null
-          ? null
-          : () {
-              Feel.tick();
-              widget.onPressed!();
-            },
-      radius: 20,
-      child: ContextRing(
-        fraction: _armed ? null : widget.contextFraction,
-        child: Container(
-          width: 36,
-          height: 36,
-          decoration: keyShape == null
-              ? BoxDecoration(color: fill, shape: BoxShape.circle)
-              : ShapeDecoration(color: fill, shape: keyShape),
-          child: Icon(
-            _armed ? AppIcons.scrollToTop : AppIcons.add,
-            size: 22,
-            color: _armed ? scheme.onPrimaryContainer : scheme.onSurface.withValues(alpha: canAttach ? 1 : 0.38),
-          ),
-        ),
-      ),
-    );
+    final key = usesNativeComposer(context)
+        ? ContextRing(
+            fraction: _armed ? null : widget.contextFraction,
+            child: ExcludeSemantics(
+              child: NativeComposerKey(
+                mode: 'attach',
+                enabled: canAttach && !_armed,
+                label: l10n.chatAddAttachment,
+                fill: fill,
+                foreground: _armed
+                    ? scheme.onPrimaryContainer
+                    : scheme.onSurface.withValues(alpha: canAttach ? 1 : 0.38),
+                icon: _armed ? AppIcons.scrollToTop : AppIcons.add,
+                iconSize: 22,
+                onPressed: _pick,
+              ),
+            ),
+          )
+        : InkResponse(
+            onTap: canAttach ? _pick : null,
+            radius: 20,
+            child: ContextRing(
+              fraction: _armed ? null : widget.contextFraction,
+              child: Container(
+                width: 36,
+                height: 36,
+                decoration: keyShape == null
+                    ? BoxDecoration(color: fill, shape: BoxShape.circle)
+                    : ShapeDecoration(color: fill, shape: keyShape),
+                child: Icon(
+                  _armed ? AppIcons.scrollToTop : AppIcons.add,
+                  size: 22,
+                  color: _armed ? scheme.onPrimaryContainer : scheme.onSurface.withValues(alpha: canAttach ? 1 : 0.38),
+                ),
+              ),
+            ),
+          );
     return Semantics(
       button: true,
       enabled: enabled,
@@ -95,6 +117,7 @@ class _AttachButtonState extends State<AttachButton> {
         final fraction? => l10n.chatKeyContextSemantics(formatPercent(fraction)),
         null => null,
       },
+      onTap: canAttach && usesNativeComposer(context) ? _pick : null,
       onLongPress: expand,
       onLongPressHint: expand == null ? null : l10n.viewAppFullscreen,
       child: Tooltip(
@@ -148,6 +171,37 @@ class ComposerTray extends StatelessWidget {
     final l10n = context.l10n;
     final images = items.where((a) => a.isImage).toList();
     final gallery = _draftGallery(images);
+    if (usesNativeComposer(context)) {
+      final colors = DshColors.of(context);
+      ComposerStripItem tile(int index) {
+        final attachment = items[index];
+        final ext = FileCard._extension(attachment.name);
+        final (icon, tint) = FileCard._iconFor(ext);
+        final label = labels.elementAtOrNull(index);
+        return ComposerStripItem(
+          attachment,
+          attachment.name,
+          icon,
+          hint: [if (ext != null) ext.toUpperCase(), formatBytes(attachment.size)].join(' · '),
+          tint: colors.onIdentity[tint % colors.onIdentity.length],
+          fill: colors.identity[tint % colors.identity.length],
+          badge: label is FrameLabel ? label.text : null,
+          dimmed: label is FrameLabel && label.dimmed,
+          photo: attachment.isImage ? attachment : null,
+          onOpen: attachment.isImage
+              ? () => openAttachmentGallery(context, gallery, initialPage: images.indexOf(attachment))
+              : null,
+          removeLabel: l10n.chatRemoveAttachment(attachment.name),
+          onRemove: () => onRemove(attachment),
+        );
+      }
+
+      return NativeComposerStrip(
+        mode: 'draft',
+        height: height,
+        items: [for (var i = 0; i < items.length; i++) tile(i)],
+      );
+    }
     return SizedBox(
       height: height,
       child: HorizontalEdgeFade(

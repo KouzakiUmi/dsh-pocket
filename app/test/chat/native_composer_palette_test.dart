@@ -10,12 +10,13 @@ import 'package:dsh_app/ui/chat/mention/mention_chip.dart';
 import 'package:dsh_app/ui/chat/native_composer_palette.dart';
 import 'package:dsh_app/ui/chat/slash_palette.dart';
 import 'package:dsh_app/ui/chat/voice/voice_bridge.dart';
-import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'support/composer_views.dart';
 
 import 'support/composer_fakes.dart';
 import 'support/harness.dart';
@@ -71,6 +72,8 @@ class _Setup {
 }
 
 void main() {
+  late ComposerViews composer;
+  setUp(() => composer = ComposerViews());
   setUpAll(loadTestFonts);
   late List<Map> renders;
   late List<MethodChannel> channels;
@@ -85,6 +88,7 @@ void main() {
       if (call.method == 'resize') return call.arguments;
       if (call.method != 'create') return null;
       final args = call.arguments as Map;
+      if (composer.create(args)) return args['id'];
       expect(args['viewType'], 'dsh/native/composer_palette');
       final created = MethodChannel('dsh/native/composer_palette/${args['id']}');
       channels.add(created);
@@ -226,7 +230,7 @@ void main() {
     expect(harness.controllers['s1']!.commandLines, isEmpty);
     expect(find.byType(SlashPalette), findsNothing);
     await enter(tester, '/permission read-only');
-    await tester.tap(find.byIcon(AppIcons.send));
+    await composer.pick('send');
     await pumpFrames(tester, 3);
     expect(harness.controllers['s1']!.commandLines, ['/permission read-only']);
   });
@@ -253,7 +257,7 @@ void main() {
       selection: TextSelection.collapsed(offset: draft.text.length + 4),
     );
     await tester.pump();
-    await tester.tap(find.byIcon(AppIcons.send));
+    await composer.pick('send');
     await pumpFrames(tester, 2);
     expect(setup.harness.controllers['main']!.sent, ['看看 @lib/main.dart 为什么报错']);
   });

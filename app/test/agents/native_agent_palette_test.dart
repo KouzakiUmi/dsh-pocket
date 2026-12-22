@@ -7,6 +7,9 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../chat/support/composer_views.dart';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../chat/support/harness.dart';
@@ -40,6 +43,8 @@ class _Agent extends AgentChatController {
 }
 
 void main() {
+  late ComposerViews composer;
+  setUp(() => composer = ComposerViews());
   setUpAll(loadTestFonts);
   testWidgets('Android Agent commands preserve suffixes, show inert argument hints and run once', (tester) async {
     SharedPreferences.setMockInitialValues({});
@@ -53,6 +58,7 @@ void main() {
       if (call.method == 'resize') return call.arguments;
       if (call.method != 'create') return null;
       final args = call.arguments as Map;
+      if (composer.create(args)) return args['id'];
       expect(args['viewType'], 'dsh/native/composer_palette');
       final current = channel = MethodChannel("dsh/native/composer_palette/${args['id']}");
       bus.setMockMethodCallHandler(current, (call) async {

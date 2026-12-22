@@ -86,7 +86,7 @@ class _Rig {
   }
 
   Future<void> choose(WidgetTester tester) async {
-    await tester.tap(find.bySemanticsLabel('添加图片或文件'));
+    await grid.composer.pick('attach');
     await pumpFrames(tester);
     final index = grid.tiles.indexWhere((tile) => tile['label'] == '文件');
     expect(index, isNonNegative);
@@ -115,7 +115,7 @@ void main() {
   testWidgets('switching away and back with the menu open retires the selection', (tester) async {
     final rig = _Rig();
     await rig.pump(tester);
-    await tester.tap(find.bySemanticsLabel('添加图片或文件'));
+    await rig.grid.composer.pick('attach');
     await pumpFrames(tester);
     await rig.session(tester, 'B');
     await rig.session(tester, 'A');

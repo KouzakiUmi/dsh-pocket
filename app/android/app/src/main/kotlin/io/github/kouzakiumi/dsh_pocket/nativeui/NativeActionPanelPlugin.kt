@@ -18,6 +18,14 @@ private class ActionView(
 /** Menus and inline chat actions use the same icon font and view-local channel. */
 class NativeActionPanelPlugin : FlutterPlugin {
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        binding.register("dsh/native/composer_key") { context, action, _ ->
+            val key = NativeComposerKey(context, action)
+            ActionView(key, { data, _, icons -> key.render(data, icons) }, key::dispose)
+        }
+        binding.register("dsh/native/composer_levels", needsIcons = false) { context, _, _ ->
+            val levels = NativeComposerLevels(context)
+            ActionView(levels, { data, _, _ -> levels.render(data) }, levels::dispose)
+        }
         binding.register("dsh/native/plus_grid") { context, action, height ->
             val grid = NativePlusGrid(context, action, height)
             ActionView(grid, grid::render, grid::dispose)
@@ -42,6 +50,19 @@ class NativeActionPanelPlugin : FlutterPlugin {
             val math = NativeMessageMath(context, action)
             ActionView(math, { data, font, _ -> math.render(data, font) }, math::dispose)
         }
+        val stripType = "dsh/native/composer_strip"
+        binding.platformViewRegistry.registerViewFactory(stripType, object : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
+            override fun create(context: Context, viewId: Int, args: Any?) =
+                object : NativeFontPanelView(context, binding, "$stripType/$viewId") {
+                    private val strip = NativeComposerStrip(context) { method, data -> channel.invokeMethod(method, data) }
+                    override fun prepare(data: Map<*, *>) = strip.prepare(data, settingsTypeface(data), typeface("DshIcons"))
+                    override fun getView() = strip
+                    override fun dispose() {
+                        super.dispose()
+                        strip.dispose()
+                    }
+                }
+        })
         val imageType = "dsh/native/message_image"
         binding.platformViewRegistry.registerViewFactory(imageType, object : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
             override fun create(context: Context, viewId: Int, args: Any?) =

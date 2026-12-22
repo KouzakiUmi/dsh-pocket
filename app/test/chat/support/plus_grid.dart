@@ -1,13 +1,17 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'composer_views.dart';
+
 /// Exercise the real sheet and its view-local channels without an Android engine.
 class PlusGridHarness {
+  final composer = ComposerViews();
   PlusGridHarness() {
     messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
       if (call.method == 'resize') return call.arguments;
       if (call.method != 'create') return null;
       final args = call.arguments as Map;
+      if (composer.create(args)) return args['id'];
       expect(args['viewType'], 'dsh/native/plus_grid');
       final channel = MethodChannel("dsh/native/plus_grid/${args['id']}");
       channels.add(channel);

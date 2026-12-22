@@ -7,9 +7,11 @@ import 'package:flutter/material.dart';
 
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
+import '../../common/native_panel_host.dart';
 import '../../common/pressable.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
+import '../native_composer_key.dart';
 
 /// A childless translucent target lets taps and drags reach the TextField below.
 class VoicePressTarget extends StatelessWidget {
@@ -97,6 +99,22 @@ class _VoiceWaveformState extends State<VoiceWaveform> {
     final l10n = context.l10n;
     final colors = Theme.of(context).colorScheme;
     final color = colors.onSurface.withValues(alpha: widget.active ? 0.6 : 0.25);
+    if (usesNativeComposer(context)) {
+      return SizedBox(
+        width: VoiceWaveform.width,
+        height: 36,
+        child: NativePanelHost(
+          viewType: 'dsh/native/composer_levels',
+          inlineRetry: true,
+          model: {
+            'label': widget.active ? l10n.chatListening : l10n.chatTranscribing,
+            'fg': color.toARGB32(),
+            'levels': [for (final v in _history) widget.active && v.isFinite ? v.clamp(0.0, 1.0) : 0.0],
+          },
+          onAction: (_) async {},
+        ),
+      );
+    }
     final duration = AppMotion.of(context, AppMotion.press);
     return Semantics(
       label: widget.active ? l10n.chatListening : l10n.chatTranscribing,
@@ -135,6 +153,20 @@ class VoiceCancelKey extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
+    if (usesNativeComposer(context)) {
+      return NativeComposerKey(
+        mode: 'cancelVoice',
+        label: l10n.chatCancelVoiceInput,
+        fill: scheme.onSurface.withValues(alpha: 0.06),
+        foreground: scheme.onSurface,
+        icon: AppIcons.close,
+        iconSize: 22,
+        onPressed: () {
+          Feel.tick();
+          onPressed();
+        },
+      );
+    }
     return Semantics(
       button: true,
       label: l10n.chatCancelVoiceInput,
