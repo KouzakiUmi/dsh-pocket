@@ -22,9 +22,16 @@ const RETRY_DELAYS = [500, 1500];
 
 // Only retry a reported transient failure. In particular, never retry an
 // ambiguous input receipt, a user decision or a persistent account limit.
-function transient(reason) {
+function transient(reason, failure) {
+  // DSH can report a transport code with no diagnostic, or a quota
+  // response disguised as a provider's generic HTTP 429.
+  const { code, status } = failure ?? {};
+  if (['AUTH', 'QUOTA', 'ABORTED', 'INVALID_REQUEST', 'CONTEXT_WINDOW_EXCEEDED', 'NO_ADAPTER'].includes(code)) return false;
+  if (status >= 400 && status < 500 && status !== 408 && status !== 429) return false;
   if (typeof reason !== 'string') return false;
-  if (/quota|credit|billing|insufficient|unauthori[sz]ed|forbidden|permission|invalid.api.key|context.length|turn.limit|cancel(?:led|ed)|配额|余额|达到上限|权限|取消/i.test(reason)) return false;
+  if (/quota|credit|billing|insufficient|unauthori[sz]ed|forbidden|permission|invalid.api.key|context.length|turn.limit|cancel(?:led|ed)|配额|余额|达到上限|用量上限|额度(?:耗尽|用尽)|购买积分|权限|取消/i.test(reason)) return false;
+  if (['TRANSPORT', 'NETWORK_ERROR', 'TIMEOUT', 'SERVER', 'RATE_LIMIT'].includes(code) ||
+      [408, 429, 500, 502, 503, 504].includes(status)) return true;
   return /\b(?:ECONNRESET|ETIMEDOUT|EAI_AGAIN|EPIPE|UND_ERR_(?:SOCKET|CONNECT_TIMEOUT|HEADERS_TIMEOUT)|ERR_HTTP2_STREAM_ERROR)\b/i.test(reason)
     || /connection (?:error|reset|unresponsive|timed out|closed unexpectedly)|network (?:error|timeout)|socket hang up|fetch failed|request timed out|temporarily unavailable|连接超时|网络(?:异常|错误|中断)/i.test(reason)
     || /(?:HTTP(?:\/\S+)?|status(?: code)?)\s*[:=]?\s*(?:408|429|500|502|503|504)\b|^timeout$/i.test(reason);
@@ -283,13 +290,13 @@ export class Peers {
   }
 
   /** `outcome`: completed, stopped (somebody ended it), refused (it was not allowed to go on) or failed. */
-  ended(key, outcome = 'completed', why) {
+  ended(key, outcome = 'completed', why, failure) {
     const party = this.#parties.get(key);
     if (!party?.turn) return;
     const { turn } = party;
     party.turn = undefined;
     this.#release(party, undefined);
-    if (outcome === 'failed' && transient(why) && this.#retryTurn(party, turn)) return;
+    if (outcome === 'failed' && transient(why, failure) && this.#retryTurn(party, turn)) return;
     const pendingFor = ctx => ctx !== undefined && (
       [...this.#asks.values()].some(ask => open(ask) && ask.from === key && ask.ctx === ctx)
       || party.inbox.some(({ kind, ask }) => kind === 'reply' && ask.ctx === ctx)

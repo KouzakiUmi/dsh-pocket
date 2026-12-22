@@ -204,8 +204,10 @@ export function mountDshPeer(ctx, { getPeers, wanted, skips = () => false, peerD
       case 'tool/call': return peers.doing(key, event.data.name ?? '', event.data.arguments ?? '');
       case 'todo/write': return peers.planned(key, event.data.todos);
       case 'turn/end': {
-        const { kind, error } = event.data.reason ?? {};
-        return peers.ended(key, kind === 'completed' ? kind : kind === 'aborted' || kind === 'interrupted' ? 'stopped' : 'failed', error?.message ?? kind);
+        const { kind, failure, error = failure } = event.data.reason ?? {};
+        const outcome = kind === 'completed' ? kind : kind === 'aborted' || kind === 'interrupted' ? 'stopped' : 'failed';
+        const message = typeof error?.message === 'string' ? error.message.trim() : '';
+        return peers.ended(key, outcome, message || error?.code || kind, error);
       }
     }
   });

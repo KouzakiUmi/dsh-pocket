@@ -178,3 +178,56 @@ test('socket failures stop after two retries', async t => {
   assert.equal(s.sessions.get(key).turns, 3);
   assert.deepEqual([...s.room(room).board().keys()], [taskId]);
 });
+
+for (const path of ['agent-host', 'bridge/dsh-go-bridge']) {
+  test(`${path}: DSH retries a silent transport failure in the original session but respects quota and cancellation`, async t => {
+    const { mountDshPeer } = await import(`../${path}/lib/agents/dsh-peer.js`);
+    const { Peers } = await import(`../${path}/lib/agents/peers.js`);
+    clock(t);
+    const listeners = new Map(), sent = [];
+    const agents = ['caller', 'worker'].map(id => ({ status: 'idle', session: { id, header: { cwd: '/work' } } }));
+    const services = {
+      agents: { get: id => agents.find(a => a.session.id === id), list: () => agents },
+      sessionController: { prompt: async request => { sent.push(request); return { accepted: true }; } },
+    };
+    const dsh = mountDshPeer({ on: (name, fn) => listeners.set(name, fn), get: name => services[name] },
+      { wanted: () => true, getPeers: () => peers });
+    const peers = new Peers([dsh.driver]);
+    dsh.use(peers);
+    const worker = agents[1];
+    const emit = (type, data) => listeners.get('session/event')(worker.session, { type, data });
+    const ask = () => peers.call('dsh/caller', 'send', { to: 'dsh/worker', message: 'check' });
+    const end = (error, kind = 'error') => {
+      emit('turn/start', {});
+      emit('user/message', { source: { kind: 'user', rpcId: sent.at(-1).requestId } });
+      if (kind === 'completed') emit('assistant/message', { message: { content: [{ type: 'text', text: 'done' }] } });
+      emit('turn/end', { reason: { kind, [error?.code === 'TIMEOUT' ? 'failure' : 'error']: error } });
+    };
+    await ask();
+    end({ code: 'TRANSPORT', message: '' });
+    await advance(t, 500);
+    assert.equal(sent.length, 2);
+    assert.match(sent[1].content[0].text, /Automatic retry 1\/2 for a1/);
+    end({ code: 'TIMEOUT', message: 'DeepSeek Messages stream idle timeout' });
+    await advance(t, 1500);
+    assert.equal(sent.length, 3);
+    assert.ok(sent.every(item => item.sessionId === 'worker'));
+    end(undefined, 'completed');
+    assert.match(await peers.call('dsh/caller', 'wait'), /answered a1:\n\ndone/);
+    for (const [error, kind] of [
+      [{ code: 'RATE_LIMIT', status: 429, message: 'HTTP 429 已达到 Token Plan 用量上限' }],
+      [{ code: 'QUOTA', message: 'HTTP 429' }],
+      [{ code: 'AUTH', message: 'connection error' }],
+      [{ code: 'NO_ADAPTER' }],
+      [{ code: 'TRANSPORT' }, 'interrupted'],
+    ]) {
+      await ask();
+      const count = sent.length;
+      end(error, kind);
+      await advance(t, 2200);
+      assert.equal(sent.length, count, error.code);
+      assert.equal(peers.expects('dsh/worker'), false);
+      assert.match(await peers.call('dsh/caller', 'wait'), /could not answer|was stopped/);
+    }
+  });
+}
