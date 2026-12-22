@@ -13,7 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
-import '../../state/connection_state.dart';
+import '../../state/agent_settings_state.dart';
 import '../../state/providers_state.dart' show normalizeProviderKey;
 import '../common/capsule_chip.dart';
 import '../common/discard_guard.dart';
@@ -51,7 +51,9 @@ const _endpointApis = [
 
 /// Pops with the Host's keys once saved; the saved key is the one new chats use.
 class AgentApiKeyFormPage extends ConsumerStatefulWidget {
-  const AgentApiKeyFormPage({super.key, required this.backend, required this.saved, this.existing});
+  const AgentApiKeyFormPage({super.key, required this.backend, required this.saved, this.existing, this.target});
+
+  final AgentSettingsTarget? target;
 
   /// `claude`, `codex` or `acp:agy`; `acp:pi` for one of its custom endpoints.
   final String backend;
@@ -88,6 +90,7 @@ class _AgentApiKeyFormPageState extends ConsumerState<AgentApiKeyFormPage> with 
   final _url = TextEditingController();
   final _key = MaskedTextController();
   final _model = TextEditingController();
+  late final AgentSettingsTarget? _target;
   var _saving = false;
   String? _urlError;
   String? _keyError;
@@ -101,6 +104,7 @@ class _AgentApiKeyFormPageState extends ConsumerState<AgentApiKeyFormPage> with 
   @override
   void initState() {
     super.initState();
+    _target = widget.target ?? ref.read(agentSettingsTargetProvider);
     final existing = widget.existing;
     if (_endpoint) {
       _fill(null);
@@ -158,7 +162,10 @@ class _AgentApiKeyFormPageState extends ConsumerState<AgentApiKeyFormPage> with 
     setState(() => _keyError = null);
   }
 
+  bool get _current => mounted && _target != null && identical(ref.read(agentSettingsTargetProvider), _target);
+
   Future<void> _save() async {
+    if (!_current || _saving) return;
     final l10n = context.l10n;
     final key = normalizeProviderKey(_key.text);
     final url = _url.text.trim();
@@ -169,7 +176,7 @@ class _AgentApiKeyFormPageState extends ConsumerState<AgentApiKeyFormPage> with 
       _modelError = _endpoint && model.isEmpty ? l10n.agentEndpointModelsMissing : null;
       _error = null;
     });
-    final connection = ref.read(activeConnectionProvider).value;
+    final connection = _target?.connection;
     if (key.isEmpty || _urlError != null || _modelError != null || connection == null) return;
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _saving = true);
@@ -183,10 +190,17 @@ class _AgentApiKeyFormPageState extends ConsumerState<AgentApiKeyFormPage> with 
         model: model.isEmpty || _keyOnly ? null : model,
         api: _endpoint ? _api : null,
       );
+      if (!mounted || !_current) return;
+      final route = ModalRoute.of(context);
+      if (route == null || !route.isActive) return;
       Feel.finished();
-      if (mounted) Navigator.of(context).pop(saved);
+      if (route.isCurrent) {
+        Navigator.of(context).pop(saved);
+      } else {
+        Navigator.of(context).removeRoute(route, saved);
+      }
     } on DshException catch (error) {
-      if (!mounted) return;
+      if (!_current) return;
       setState(() {
         _saving = false;
         switch (error) {
@@ -209,6 +223,8 @@ class _AgentApiKeyFormPageState extends ConsumerState<AgentApiKeyFormPage> with 
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final colors = DshColors.of(context);
+    final current = _target != null && identical(ref.watch(agentSettingsTargetProvider), _target);
+    final errorText = current ? _error : l10n.voiceScribeHostChanged;
     final custom = _preset == null;
     final replaces = widget.saved.keys.where((key) => key.name == _name && key.keyTail != null).firstOrNull;
     final mono = AppType.mono(size: 15, color: scheme.onSurface, height: 1.4);
@@ -255,32 +271,32 @@ class _AgentApiKeyFormPageState extends ConsumerState<AgentApiKeyFormPage> with 
                         ),
                       ),
                     ] else
-                    FormFieldBlock(
-                      label: l10n.agentApiKeyProvider,
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          CapsuleChoiceChip(
-                            label: _keyOnly ? _gemini.name : l10n.agentApiKeyOfficial,
-                            selected: _preset == _official,
-                            onSelected: () => _pick(_official),
-                          ),
-                          for (final vendor in _vendors)
+                      FormFieldBlock(
+                        label: l10n.agentApiKeyProvider,
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
                             CapsuleChoiceChip(
-                              label: vendor.name,
-                              selected: _preset == vendor,
-                              onSelected: () => _pick(vendor),
+                              label: _keyOnly ? _gemini.name : l10n.agentApiKeyOfficial,
+                              selected: _preset == _official,
+                              onSelected: () => _pick(_official),
                             ),
-                          if (!_keyOnly)
-                            CapsuleChoiceChip(
-                              label: l10n.agentApiKeyCustom,
-                              selected: custom,
-                              onSelected: () => _pick(null),
-                            ),
-                        ],
+                            for (final vendor in _vendors)
+                              CapsuleChoiceChip(
+                                label: vendor.name,
+                                selected: _preset == vendor,
+                                onSelected: () => _pick(vendor),
+                              ),
+                            if (!_keyOnly)
+                              CapsuleChoiceChip(
+                                label: l10n.agentApiKeyCustom,
+                                selected: custom,
+                                onSelected: () => _pick(null),
+                              ),
+                          ],
+                        ),
                       ),
-                    ),
                     if (!_keyOnly)
                       FormFieldBlock(
                         label: _endpoint ? l10n.agentEndpointModels : l10n.agentApiKeyModel,
@@ -380,13 +396,13 @@ class _AgentApiKeyFormPageState extends ConsumerState<AgentApiKeyFormPage> with 
               duration: AppMotion.of(context, AppMotion.standard),
               curve: AppMotion.std,
               alignment: Alignment.topCenter,
-              child: _error == null
+              child: errorText == null
                   ? const SizedBox(width: double.infinity)
                   : Padding(
                       padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
                       child: Semantics(
                         liveRegion: true,
-                        child: Text(_error!, style: theme.textTheme.bodySmall?.copyWith(color: colors.danger)),
+                        child: Text(errorText, style: theme.textTheme.bodySmall?.copyWith(color: colors.danger)),
                       ),
                     ),
             ),
@@ -408,8 +424,8 @@ class _AgentApiKeyFormPageState extends ConsumerState<AgentApiKeyFormPage> with 
             bottom: MediaQuery.viewInsetsOf(context).bottom,
             child: FormBottomBar(
               child: FilledButton(
-                onPressed: _saving ? null : _save,
-                child: _saving
+                onPressed: _saving || !current ? null : _save,
+                child: current && _saving
                     ? Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [

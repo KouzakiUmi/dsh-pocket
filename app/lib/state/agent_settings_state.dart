@@ -21,10 +21,29 @@ import 'hosts_state.dart';
 import 'model_channels_state.dart';
 import 'pi_channel_models.dart';
 
+/// A new identity for each visit, even if a reconnect brings back the
+/// same host ID. Menus and forms keep this object locally.
+class AgentSettingsTarget {
+  AgentSettingsTarget(this.host, this.connection);
+  final HostRef host;
+  final HostConnection connection;
+}
+
+final agentSettingsTargetProvider = Provider.autoDispose<AgentSettingsTarget?>((ref) {
+  final host = ref.watch(activeHostProvider);
+  final connection = ref.watch(activeConnectionProvider.select((c) => c.value));
+  if (connection == null ||
+      connection.kind != host.kind ||
+      (connection.hostId != null && connection.hostId != host.id)) {
+    return null;
+  }
+  return AgentSettingsTarget(host, connection);
+});
+
 /// [backend]'s saved API keys on the active Host; null without a connection,
 /// or from a Host that predates API keys.
 final agentApiKeysProvider = FutureProvider.autoDispose.family<AgentApiKeys?, String>((ref, backend) async {
-  final connection = ref.watch(activeConnectionProvider.select((connection) => connection.value));
+  final connection = ref.watch(agentSettingsTargetProvider)?.connection;
   if (connection == null) return null;
   final channel = connection.client.openAgentChannel();
   try {
@@ -45,13 +64,7 @@ bool agentOpUnsupported(Object? error) =>
 /// A session key can be reused on a different connection or when a chat
 /// is opened again. Retire menus as well as reads on each such transition.
 final agentInventoryOwnerProvider = Provider.autoDispose.family<Object?, String>((ref, backend) {
-  final host = ref.watch(activeHostProvider);
-  final connection = ref.watch(activeConnectionProvider.select((c) => c.value));
-  if (connection == null ||
-      connection.kind != host.kind ||
-      (connection.hostId != null && connection.hostId != host.id)) {
-    return null;
-  }
+  if (ref.watch(agentSettingsTargetProvider) == null) return null;
   final session = ref.watch(
     agentChatProvider.select(
       (chat) => chat.backendId == backend && chat.connected && chat.session != null
@@ -447,13 +460,10 @@ typedef AgyCatalog = ({List<AgentOption> models, Map<String, List<AgentOption>> 
 /// Only queried while showing new-chat choices. Never write CLI rows over
 /// live ACP capabilities, which may use the legacy combined IDs.
 final agyCatalogProvider = FutureProvider.autoDispose<AgyCatalog?>((ref) async {
-  final host = ref.watch(activeHostProvider);
-  ref.watch(agentModelScopeProvider((host: host, backend: 'acp:agy')));
-  final connection = ref.watch(activeConnectionProvider.select((c) => c.value));
-  if (connection == null || connection.kind != host.kind || (connection.hostId != null && connection.hostId != host.id)) {
-    return null;
-  }
-  final channel = connection.client.openAgentChannel();
+  final target = ref.watch(agentSettingsTargetProvider);
+  if (target == null) return null;
+  ref.watch(agentModelScopeProvider((host: target.host, backend: 'acp:agy')));
+  final channel = target.connection.client.openAgentChannel();
   try {
     final reply = await channel.request('agy-models', {}, timeout: const Duration(seconds: 15));
     if (reply case {'models': final List rows}) {

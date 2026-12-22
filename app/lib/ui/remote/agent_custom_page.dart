@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
+import '../../state/agent_settings_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/hosts_state.dart';
 import '../bots/bot_sheets.dart' show confirmDelete;
@@ -52,13 +53,8 @@ const _presets = [
 
 /// The active Host's custom agents; null without a connection.
 final _customAgentsProvider = FutureProvider.autoDispose<List<AgentCustomAgent>?>((ref) async {
-  final host = ref.watch(activeHostProvider);
-  final connection = ref.watch(activeConnectionProvider.select((connection) => connection.value));
-  if (connection == null ||
-      connection.kind != host.kind ||
-      (connection.hostId != null && connection.hostId != host.id)) {
-    return null;
-  }
+  final connection = ref.watch(agentSettingsTargetProvider)?.connection;
+  if (connection == null) return null;
   return _withChannel(connection, (channel) => channel.customAgents());
 }, retry: (_, _) => null);
 
@@ -153,7 +149,7 @@ class _AgentCustomAgentsPageState extends ConsumerState<AgentCustomAgentsPage> {
   }
 
   Future<void> _openActions(HostRef host, HostConnection connection, AgentCustomAgent agent) async {
-    if (!mounted || !_ownerCurrent(host, connection) || !_currentAgent(agent)) return;
+    if (!mounted || _removing.contains(agent) || !_ownerCurrent(host, connection) || !_currentAgent(agent)) return;
     final picked = await showAppSheet<String>(
       context,
       isScrollControlled: true,
@@ -214,7 +210,7 @@ class _AgentCustomAgentsPageState extends ConsumerState<AgentCustomAgentsPage> {
     try {
       await _withChannel(connection, (channel) => channel.removeCustomAgent(agent.id));
     } catch (error) {
-      if (!mounted || !_ownerCurrent(host, connection)) return;
+      if (!mounted || !_ownerCurrent(host, connection) || !_currentAgent(agent)) return;
       setState(() => _removing.remove(agent));
       ScaffoldMessenger.maybeOf(context)
           ?.showSnackBar(SnackBar(content: Text(l10n.agentCustomRemoveFailed(_reason(error)))));
@@ -457,9 +453,15 @@ class _AddAgentSheetState extends ConsumerState<_AddAgentSheet> {
         widget.connection,
         (channel) => channel.addCustomAgent(label: _name.text.trim(), command: words.first, args: words.sublist(1)),
       );
-      if (!mounted || !_current || ModalRoute.of(context)?.isCurrent != true) return;
+      if (!mounted || !_current) return;
+      final route = ModalRoute.of(context);
+      if (route == null || !route.isActive) return;
       Feel.finished();
-      Navigator.of(context).pop(true);
+      if (route.isCurrent) {
+        Navigator.of(context).pop(true);
+      } else {
+        Navigator.of(context).removeRoute(route, true);
+      }
     } catch (error) {
       if (!_current) return;
       setState(() {

@@ -12,8 +12,6 @@ import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agent_settings_state.dart';
-import '../../state/connection_state.dart';
-import '../../state/hosts_state.dart';
 import '../common/discard_guard.dart';
 import '../common/smooth_size.dart';
 import '../features/feature_widgets.dart';
@@ -23,22 +21,28 @@ import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 
-typedef _InstructionView = ({String backend, int conversation, String? key, String? session});
-typedef _InstructionOwner = ({HostRef host, DshClient? client, _InstructionView view});
-
-_InstructionView _instructionView(AgentChatView view) =>
-    (backend: view.backendId, conversation: view.conversation, key: view.conversationKey, session: view.session?.key);
-
 /// `/w/app/CLAUDE.md` → `CLAUDE.md`.
 String instructionFileName(String path) => path.split(RegExp(r'[/\\]')).where((p) => p.isNotEmpty).lastOrNull ?? path;
 
 class AgentInstructionFilePage extends ConsumerStatefulWidget {
-  const AgentInstructionFilePage({super.key, required this.backendId, required this.path, required this.exists});
+  const AgentInstructionFilePage({
+    super.key,
+    required this.backendId,
+    required this.path,
+    required this.exists,
+    this.owner,
+  });
 
-  static Route<void> route({required String backendId, required String path, required bool exists}) =>
-      MaterialPageRoute<void>(
-        builder: (_) => AgentInstructionFilePage(backendId: backendId, path: path, exists: exists),
-      );
+  final Object? owner;
+
+  static Route<void> route({
+    required String backendId,
+    required String path,
+    required bool exists,
+    required Object owner,
+  }) => MaterialPageRoute<void>(
+    builder: (_) => AgentInstructionFilePage(backendId: backendId, path: path, exists: exists, owner: owner),
+  );
 
   final String backendId;
   final String path;
@@ -53,8 +57,7 @@ class AgentInstructionFilePage extends ConsumerStatefulWidget {
 class _AgentInstructionFilePageState extends ConsumerState<AgentInstructionFilePage> {
   final _text = TextEditingController();
   late final AgentChatController _controller;
-  late final _InstructionOwner _owner;
-  bool _retired = false;
+  late final Object? _owner;
 
   /// What the Host has; the page is unsaved while the field differs.
   var _clean = '';
@@ -63,19 +66,14 @@ class _AgentInstructionFilePageState extends ConsumerState<AgentInstructionFileP
   var _saving = false;
   String? _error;
 
-  _InstructionOwner _liveOwner() => (
-    host: ref.read(activeHostProvider),
-    client: ref.read(activeConnectionProvider).value?.client,
-    view: _instructionView(ref.read(agentChatProvider)),
-  );
-
-  bool get _owned => !_retired && mounted && _liveOwner() == _owner && _owner.view.backend == widget.backendId;
+  bool get _owned =>
+      mounted && _owner != null && identical(ref.read(agentInventoryOwnerProvider(widget.backendId)), _owner);
 
   @override
   void initState() {
     super.initState();
     _controller = ref.read(agentChatProvider.notifier);
-    _owner = _liveOwner();
+    _owner = widget.owner ?? ref.read(agentInventoryOwnerProvider(widget.backendId));
     if (widget.exists) unawaited(_load());
   }
 
@@ -162,25 +160,12 @@ class _AgentInstructionFilePageState extends ConsumerState<AgentInstructionFileP
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    ref.listen(activeHostProvider, (_, next) {
-      if (next != _owner.host) _retired = true;
-    });
-    ref.listen(activeConnectionProvider.select((state) => state.value?.client), (_, next) {
-      if (!identical(next, _owner.client)) _retired = true;
-    });
-    ref.listen(agentChatProvider.select(_instructionView), (_, next) {
-      if (next != _owner.view) _retired = true;
-    });
-    final liveOwner = (
-      host: ref.watch(activeHostProvider),
-      client: ref.watch(activeConnectionProvider.select((state) => state.value?.client)),
-      view: ref.watch(agentChatProvider.select(_instructionView)),
-    );
-    if (liveOwner != _owner) _retired = true;
-    final owned = !_retired && liveOwner == _owner && _owner.view.backend == widget.backendId;
+    final owner = ref.watch(agentInventoryOwnerProvider(widget.backendId));
+    final owned = owner != null && identical(owner, _owner);
+    final errorText = owned ? _error : l10n.voiceScribeHostChanged;
     final title = instructionFileName(widget.path);
-    if (_loading) return AppPage.list(title: title, children: const [FeatureLoading()]);
-    if (_loadError case final error?) {
+    if (_loading && owned) return AppPage.list(title: title, children: const [FeatureLoading()]);
+    if (_loadError case final error? when owned) {
       return AppPage.list(
         title: title,
         children: [
@@ -230,14 +215,14 @@ class _AgentInstructionFilePageState extends ConsumerState<AgentInstructionFileP
           duration: AppMotion.of(context, AppMotion.standard),
           curve: AppMotion.std,
           alignment: Alignment.topCenter,
-          child: _error == null
+          child: errorText == null
               ? const SizedBox(width: double.infinity)
               : Padding(
                   padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
                   child: Semantics(
                     liveRegion: true,
                     child: Text(
-                      _error!,
+                      errorText,
                       style: theme.textTheme.bodySmall?.copyWith(color: DshColors.of(context).danger),
                     ),
                   ),
@@ -249,7 +234,7 @@ class _AgentInstructionFilePageState extends ConsumerState<AgentInstructionFileP
 
     return DiscardGuard(
       listenable: _text,
-      isDirty: () => owned && !_saving && _text.text != _clean,
+      isDirty: () => !_saving && _text.text != _clean,
       child: Stack(
         children: [
           page,
@@ -260,7 +245,7 @@ class _AgentInstructionFilePageState extends ConsumerState<AgentInstructionFileP
             child: FormBottomBar(
               child: FilledButton(
                 onPressed: _saving || !owned ? null : () => unawaited(_save()),
-                child: _saving
+                child: owned && _saving
                     ? Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [

@@ -13,8 +13,6 @@ import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agent_settings_state.dart';
-import '../../state/connection_state.dart';
-import '../../state/hosts_state.dart';
 import '../../state/model_channels_state.dart';
 import '../bots/bot_sheets.dart' show confirmDelete;
 import '../common/app_sheet.dart';
@@ -53,16 +51,25 @@ enum _KeyAction { use, edit, remove }
 /// What a row shows of a key: its service, the last characters the Host sent
 /// and its model, without the context-window tag (「[1m]」) that only crowds
 /// the line. Nothing else of a key crosses to a row.
-String _keyDetail(AgentApiKey key) => [
-  'API Key${key.keyTail == null ? '' : ' …${key.keyTail}'}',
-  ?key.model?.replaceFirst(RegExp(r'\[[^\]]*\]$'), ''),
-].join(' · ');
+String _keyDetail(AgentApiKey key) {
+  final tail = key.keyTail;
+  return [
+    if (tail == null || tail.isEmpty)
+      'API Key'
+    else
+      'API Key …${tail.length <= 4 ? tail : tail.substring(tail.length - 4)}',
+    ?key.model?.replaceFirst(RegExp(r'\s*\[[^\]]*\]$'), ''),
+  ].join(' · ');
+}
 
 class _AgentApiKeysPageState extends ConsumerState<AgentApiKeysPage> {
   /// The key being switched to or removed; '' while going back to the account.
   String? _busy;
 
   String get _id => widget.backendId;
+
+  bool _owns(AgentSettingsTarget? target) =>
+      mounted && target != null && identical(target, ref.read(agentSettingsTargetProvider));
 
   /// pi: each saved row is an endpoint of its own, all of them on offer at
   /// once; there is no one key new chats run on, and no account to go back to.
@@ -71,14 +78,14 @@ class _AgentApiKeysPageState extends ConsumerState<AgentApiKeysPage> {
   /// Runs [change] on the Host, then reads the keys again; the row keeps its
   /// spinner until the list shows the outcome.
   Future<bool> _run(String busy, Future<void> Function(AgentChannel channel) change, {bool removing = false}) async {
-    final connection = ref.read(activeConnectionProvider).value;
-    if (connection == null || _busy != null) return false;
+    final target = ref.read(agentSettingsTargetProvider);
+    if (target == null || _busy != null) return false;
     setState(() => _busy = busy);
-    final channel = connection.client.openAgentChannel();
+    final channel = target.connection.client.openAgentChannel();
     try {
       await change(channel);
     } on DshException catch (error) {
-      if (mounted) {
+      if (mounted && _owns(target)) {
         setState(() => _busy = null);
         _say(context.l10n.agentApiKeySwitchFailed(error.message));
       }
@@ -86,26 +93,22 @@ class _AgentApiKeysPageState extends ConsumerState<AgentApiKeysPage> {
     } finally {
       unawaited(channel.dispose());
     }
-    if (!mounted) return false;
-    if (!identical(connection.client, ref.read(activeConnectionProvider).value?.client)) {
-      setState(() => _busy = null);
-      return false;
-    }
-    await _reload(removed: removing ? busy : null);
-    if (!mounted) return false;
+    if (!_owns(target)) return false;
+    await _reload(target, removed: removing ? busy : null);
+    if (!_owns(target)) return false;
     setState(() => _busy = null);
     return true;
   }
 
-  Future<void> _reload({String? removed}) async {
-    final host = ref.read(activeHostProvider);
+  Future<void> _reload(AgentSettingsTarget target, {String? removed}) async {
+    final host = target.host;
     final previous = ref.read(agentApiKeysProvider(_id)).value;
     if (_endpoints || removed == null || previous?.active == removed) {
       await ref
           .read(agentHostDefaultsProvider((host: host, backend: _id)).notifier)
           .resetModels(providers: _endpoints ? {if (removed != null) 'dsh-go-$removed'} : null);
     }
-    if (!mounted || host != ref.read(activeHostProvider)) return;
+    if (!_owns(target)) return;
     ref.invalidate(modelChannelsProvider);
     ref.read(agentBackendsRefreshProvider.notifier).refresh();
     ref.invalidate(agentApiKeysProvider(_id));
@@ -132,26 +135,30 @@ class _AgentApiKeysPageState extends ConsumerState<AgentApiKeysPage> {
 
   Future<void> _remove(AgentApiKey key) async {
     final l10n = context.l10n;
+    final target = ref.read(agentSettingsTargetProvider);
+    final keys = ref.read(agentApiKeysProvider(_id)).asData?.value;
+    if (keys == null || !keys.keys.contains(key)) return;
     final sure = await confirmDelete(
       context,
       title: l10n.agentApiKeyRemoveTitle(key.name),
       body: l10n.agentApiKeyRemoveBody,
     );
-    if (!sure || !mounted) return;
+    if (!sure || !_owns(target) || !identical(ref.read(agentApiKeysProvider(_id)).asData?.value, keys)) return;
     if (await _run(key.id, (channel) => channel.removeApiKey(_id, key.id), removing: true)) Feel.thud();
   }
 
   /// Adds a key, or replaces [existing]'s; the saved one is what new chats use.
   Future<void> _edit(AgentApiKeys keys, [AgentApiKey? existing]) async {
-    final client = ref.read(activeConnectionProvider).value?.client;
+    final target = ref.read(agentSettingsTargetProvider);
+    if (target == null) return;
     final saved = await Navigator.of(context).push(
       MaterialPageRoute<AgentApiKeys>(
-        builder: (_) => AgentApiKeyFormPage(backend: _id, saved: keys, existing: existing),
+        builder: (_) => AgentApiKeyFormPage(backend: _id, saved: keys, existing: existing, target: target),
       ),
     );
-    if (saved == null || !mounted || !identical(client, ref.read(activeConnectionProvider).value?.client)) return;
-    await _reload();
-    if (!mounted) return;
+    if (saved == null || !_owns(target)) return;
+    await _reload(target);
+    if (!mounted || !_owns(target)) return;
     _say(_endpoints ? context.l10n.agentEndpointsNote : context.l10n.agentApiKeySwitched(saved.current?.name ?? ''));
   }
 
@@ -166,7 +173,7 @@ class _AgentApiKeysPageState extends ConsumerState<AgentApiKeysPage> {
       builder: (sheet) {
         final l10n = sheet.l10n;
         void pick(_KeyAction value) {
-          if (current()) Navigator.of(sheet).pop(value);
+          Navigator.of(sheet).pop(current() ? value : null);
         }
 
         return SafeArea(
@@ -206,8 +213,11 @@ class _AgentApiKeysPageState extends ConsumerState<AgentApiKeysPage> {
         ) ??
         _id;
     final async = ref.watch(agentApiKeysProvider(_id));
-    final keys = async.value;
-    final connected = ref.watch(activeConnectionProvider.select((c) => c.value != null));
+    final keys = async.asData?.value;
+    ref.listen(agentSettingsTargetProvider, (_, _) {
+      if (_busy != null) setState(() => _busy = null);
+    });
+    final connected = ref.watch(agentSettingsTargetProvider) != null;
     if (ref.watch(nativeActionsProvider)) {
       return _nativePage(label: label, async: async, connected: connected);
     }
@@ -248,14 +258,15 @@ class _AgentApiKeysPageState extends ConsumerState<AgentApiKeysPage> {
   Widget _nativePage({required String label, required AsyncValue<AgentApiKeys?> async, required bool connected}) {
     final l10n = context.l10n;
     final data = NativeSettingsData(l10n);
-    final host = ref.watch(activeHostProvider);
-    final client = ref.watch(activeConnectionProvider).value?.client;
+    final target = ref.watch(agentSettingsTargetProvider);
+    final keys = async.asData?.value;
     bool current() =>
-        mounted &&
-        ref.read(activeHostProvider) == host &&
-        identical(ref.read(activeConnectionProvider).value?.client, client);
-    VoidCallback? when(VoidCallback run) => _busy == null && current() ? run : null;
-    final keys = async.value;
+        _owns(target) && _busy == null && identical(ref.read(agentApiKeysProvider(_id)).asData?.value, keys);
+    VoidCallback? when(VoidCallback run) => _busy == null
+        ? () {
+            if (current()) run();
+          }
+        : null;
     final groups = <NativeRow>[];
     if (!connected) {
       groups.add(data.group('state', '', [nativeOfflineRow(ref, data)]));
@@ -277,19 +288,17 @@ class _AgentApiKeysPageState extends ConsumerState<AgentApiKeysPage> {
     } else {
       groups.add(
         data.group('keys', keys.keys.isEmpty ? '' : (_endpoints ? l10n.agentEndpointsSaved : l10n.agentApiKeysSaved), [
-          for (final key in keys.keys)
+          // A selected radio cannot be tapped on Android. Keep the active
+          // key's edit and delete menu available with a checked action row.
+          for (final (index, key) in keys.keys.indexed)
             {
               ...data.link(
-                // The key's own id: a list that changed under a row turns
-                // its taps off instead of aiming them at another key.
-                'key-${key.id}',
+                'key-$index',
                 key.name,
                 when(() => unawaited(_keyMenu(keys, key, current))),
                 detail: _keyDetail(key),
               ),
-              // New chats run on one key: the check is on that row.
-              if (!_endpoints) 'kind': 'radio',
-              if (!_endpoints) 'value': key.id == keys.active,
+              if (!_endpoints && key.id == keys.active) 'icon': AppIcons.selected.codePoint,
             },
           data.link(
             'add',
@@ -303,7 +312,7 @@ class _AgentApiKeysPageState extends ConsumerState<AgentApiKeysPage> {
           ),
         ], footer: _endpoints ? l10n.agentEndpointsNote : l10n.agentApiKeyNewChatsOnly),
       );
-      if (keys.active != null) {
+      if (!_endpoints && keys.active != null) {
         groups.add(
           data.group('account', '', [
             data.link(
@@ -331,7 +340,7 @@ class _AgentApiKeysPageState extends ConsumerState<AgentApiKeysPage> {
       groups: groups,
       // The page's own host, list and operation: a retired page's rows are
       // turned off, never re-armed for the host that replaced it.
-      scope: (host, client, _id, keys?.active, keys?.keys.length, _busy),
+      scope: (target, _id, keys, async.isLoading, async.hasError, _busy),
     );
   }
 

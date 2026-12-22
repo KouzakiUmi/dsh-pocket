@@ -122,13 +122,16 @@ void main() {
     final chat = _Chat();
     final hosts = _Hosts(HostRef.local);
     final connection = StateProvider<AsyncValue<HostConnection?>>((ref) => AsyncData(_connection(1)));
-    addTearDown(() => connection.dispose());
     await _pump(tester, chat: chat, hosts: hosts, connection: connection);
     expect(chat.loads, ['s1:/work/AGENTS.md']);
     await tester.enterText(find.byType(TextField), 'old session text');
 
     hosts.switchTo(const HostRef.relay('other'));
-    connection.state = AsyncData(_connection(2, kind: HostKind.relay));
+    ProviderScope.containerOf(tester.element(find.byType(AgentInstructionFilePage)))
+        .read(connection.notifier)
+        .state = AsyncData(
+      _connection(2, kind: HostKind.relay),
+    );
     await pumpFrames(tester, 8);
     expect(find.byType(AgentInstructionFilePage), findsOneWidget);
     final save = tester.widget<FilledButton>(find.widgetWithText(FilledButton, zh.commonSave));
@@ -139,7 +142,11 @@ void main() {
 
     // Switching back does not revive the retired editor.
     hosts.switchTo(HostRef.local);
-    connection.state = AsyncData(_connection(1));
+    ProviderScope.containerOf(tester.element(find.byType(AgentInstructionFilePage)))
+        .read(connection.notifier)
+        .state = AsyncData(
+      _connection(1),
+    );
     await pumpFrames(tester, 8);
     expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, zh.commonSave)).onPressed, isNull);
   });
@@ -148,7 +155,6 @@ void main() {
     final chat = _Chat();
     final hosts = _Hosts(HostRef.local);
     final connection = StateProvider<AsyncValue<HostConnection?>>((ref) => AsyncData(_connection(1)));
-    addTearDown(() => connection.dispose());
     await _pump(tester, chat: chat, hosts: hosts, connection: connection);
     await tester.enterText(find.byType(TextField), 'old session text');
 
@@ -165,7 +171,6 @@ void main() {
     final chat = _Chat()..loadGate = Completer<String>();
     final hosts = _Hosts(HostRef.local);
     final connection = StateProvider<AsyncValue<HostConnection?>>((ref) => AsyncData(_connection(1)));
-    addTearDown(() => connection.dispose());
     await _pump(tester, chat: chat, hosts: hosts, connection: connection);
     expect(find.byType(TextField), findsNothing);
 
@@ -182,7 +187,6 @@ void main() {
     final chat = _Chat()..saveGate = Completer<void>();
     final hosts = _Hosts(HostRef.local);
     final connection = StateProvider<AsyncValue<HostConnection?>>((ref) => AsyncData(_connection(1)));
-    addTearDown(() => connection.dispose());
     await _pump(tester, chat: chat, hosts: hosts, connection: connection);
     await tester.enterText(find.byType(TextField), 'saved text');
     await tester.tap(find.widgetWithText(FilledButton, zh.commonSave));
@@ -215,7 +219,6 @@ void main() {
     final chat = _Chat();
     final hosts = _Hosts(HostRef.local);
     final connection = StateProvider<AsyncValue<HostConnection?>>((ref) => AsyncData(_connection(1)));
-    addTearDown(() => connection.dispose());
     await _pump(tester, chat: chat, hosts: hosts, connection: connection);
     await tester.enterText(find.byType(TextField), 'saved text');
     await tester.tap(find.widgetWithText(FilledButton, zh.commonSave));

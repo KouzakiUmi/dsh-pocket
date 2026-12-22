@@ -140,7 +140,8 @@ class AgentInventoryPage extends ConsumerWidget {
     void openFile(String path, bool exists) {
       if (!ownsList()) return;
       unawaited(
-        Navigator.of(context).push(AgentInstructionFilePage.route(backendId: backendId, path: path, exists: exists)),
+        Navigator.of(context)
+            .push(AgentInstructionFilePage.route(backendId: backendId, path: path, exists: exists, owner: owner!)),
       );
     }
 
