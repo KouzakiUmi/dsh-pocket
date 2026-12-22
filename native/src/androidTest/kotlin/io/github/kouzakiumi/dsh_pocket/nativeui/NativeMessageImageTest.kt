@@ -42,6 +42,26 @@ class NativeMessageImageTest : InstrumentationTestCase() {
         layout(0, 0, w, w / 2)
     }
 
+    fun testImageTouchCancellationAndRefresh() {
+        val calls = mutableListOf<Pair<String, Map<String, Any>>>()
+        lateinit var view: NativeMessageImage
+        runTestOnUiThread {
+            view = NativeMessageImage(
+                ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Light_NoTitleBar),
+                { name, data -> calls.add(name to data) }, {},
+            )
+        }
+        val bytes = png()
+        val initial = view.prepare(payload(1, bytes))
+        val refresh = view.prepare(payload(2, bytes, source = 2))
+        try {
+            runTestOnUiThread { initial() }
+            checkMessageTouch(view, view, calls, "open", refresh)
+        } finally {
+            runTestOnUiThread { view.dispose() }
+        }
+    }
+
     fun testMessageImageAspectClippingActionsAndRevision() {
         val calls = mutableListOf<Pair<String, Map<String, Any>>>()
         val heights = mutableListOf<Double>()

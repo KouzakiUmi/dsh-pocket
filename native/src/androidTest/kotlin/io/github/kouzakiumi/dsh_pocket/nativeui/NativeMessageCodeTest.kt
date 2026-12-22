@@ -86,6 +86,22 @@ class NativeMessageCodeTest : InstrumentationTestCase() {
         }
     }
 
+    fun testCodeCopyTouchCancellationAndRefresh() {
+        val calls = mutableListOf<Pair<String, Map<String, Any>>>()
+        lateinit var view: NativeMessageCode
+        lateinit var copy: View
+        runTestOnUiThread {
+            view = NativeMessageCode(lightContext(), { name, data -> calls.add(name to data) }, {})
+            view.render(payload())
+            copy = view.findViewWithTag("code-copy")
+        }
+        try {
+            checkMessageTouch(view, copy, calls, "copy") { view.render(payload(revision = 2, text = "new")) }
+        } finally {
+            runTestOnUiThread { view.dispose() }
+        }
+    }
+
     fun testHeaderThemeCallbacksMermaidAndCopyWrapStates() = runTestOnUiThread {
         val calls = mutableListOf<Pair<String, Map<String, Any>>>()
         val heights = mutableListOf<Double>()
