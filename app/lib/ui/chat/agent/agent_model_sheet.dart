@@ -220,6 +220,9 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     if (!mounted || !_sameConversation || _busy) return;
     final view = ref.read(agentChatProvider);
     final controller = ref.read(agentChatProvider.notifier);
+    final channels = ref.read(modelChannelsProvider).asData;
+    final legacyPi = view.backendId == 'acp:pi' && channels != null && channels.value == null;
+    if (legacyPi) ref.invalidate(agentApiKeysProvider('acp:pi'));
     ref.invalidate(modelChannelsProvider);
     if (!view.started && !view.asleep) {
       setState(() {
@@ -229,6 +232,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
       try {
         await Future.wait<Object?>([
           ref.read(modelChannelsProvider.future),
+          if (legacyPi) ref.read(agentApiKeysProvider('acp:pi').future),
           if (view.backendId == 'acp:agy') ref.refresh(agyCatalogProvider.future),
         ]);
       } catch (_) {
@@ -391,8 +395,13 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
               ],
             ),
           ),
-        // A blank chat may query agy models, but never opens a session.
-        if (saved || view.started || routes || channel != null || view.backendId == 'acp:agy')
+        // Pi can read older hosts' custom endpoints without opening a session.
+        if (saved ||
+            view.started ||
+            routes ||
+            channel != null ||
+            view.backendId == 'acp:agy' ||
+            view.backendId == 'acp:pi')
           TextButton(
             key: const ValueKey('agent-session-model-refresh'),
             onPressed: _busy || view.opening || !view.connected ? null : _refresh,

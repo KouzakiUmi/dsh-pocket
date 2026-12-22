@@ -46,7 +46,7 @@ void main() {
   Future<({FakeAgentServer server, ProviderContainer container})> mountNewChat(
     WidgetTester tester,
     String hostId, {
-    required ModelChannels channels,
+    required ModelChannels? channels,
     String backend = _backendId,
     ModelChannels Function()? readChannels,
     Map<String, Object> initialPrefs = const {},
@@ -115,6 +115,95 @@ void main() {
     await tester.tap(find.byKey(_openKey));
     await pumpFrames(tester, 4);
   }
+
+  testWidgets('older Pi hosts refresh endpoints before a new chat, keeping provider-qualified IDs', (tester) async {
+    final (:server, :container) = await mountNewChat(
+      tester,
+      'pi-legacy',
+      channels: null,
+      initialPrefs: {
+        'agent_defaults.ssh.pi-legacy.acp:pi': jsonEncode({
+          'learned': true,
+          'models': [
+            {'id': 'dsh-go-one/retired', 'label': 'Old'},
+            {'id': 'external/shared', 'label': 'Signed in'},
+          ],
+        }),
+      },
+    );
+    var models = 'shared, org/original';
+    server.handlers['api-keys'] = (req, socket) => socket.push({
+      'id': req['id'],
+      'ok': true,
+      'result': {
+        'backend': 'acp:pi',
+        'keys': [
+          {'id': 'one', 'name': 'One', 'model': models},
+          {'id': 'two', 'name': 'Two', 'model': 'shared'},
+        ],
+      },
+    });
+    await openSheet(tester);
+    SessionModelPicker picker() => tester.widget<SessionModelPicker>(find.byType(SessionModelPicker));
+    expect(
+      picker().models.map((m) => m.id),
+      unorderedEquals(['external/shared', 'dsh-go-one/shared', 'dsh-go-one/org/original', 'dsh-go-two/shared']),
+    );
+    final oldPick = picker().onPick!;
+    models = 'org/fresh, org/fresh, ';
+    await tester.tap(find.byKey(const ValueKey('agent-session-model-refresh')));
+    await pumpFrames(tester, 5);
+    expect(
+      picker().models.map((m) => m.id),
+      unorderedEquals(['external/shared', 'dsh-go-one/org/fresh', 'dsh-go-two/shared']),
+    );
+    oldPick('dsh-go-one/shared');
+    await pumpFrames(tester, 2);
+    expect(container.read(agentChatDefaultsProvider(_backendId)).model, isNull);
+    await tester.tap(find.byKey(const ValueKey('dsh-go-one/org/fresh')));
+    await pumpFrames(tester, 4);
+    expect(container.read(agentChatDefaultsProvider(_backendId)).model, 'dsh-go-one/org/fresh');
+    expect(server.requests.where((r) => ['open', 'model', 'submit'].contains(r['op'])), isEmpty);
+  });
+
+  testWidgets('a failed Pi endpoint read cannot bring back a retired provider; retry reloads the list', (tester) async {
+    final (:server, :container) = await mountNewChat(
+      tester,
+      'pi-retry',
+      channels: null,
+      initialPrefs: {
+        'agent_defaults.ssh.pi-retry.acp:pi': jsonEncode({
+          'learned': true,
+          'models': [
+            {'id': 'dsh-go-one/retired', 'label': 'Old'},
+          ],
+        }),
+      },
+    );
+    var reads = 0;
+    server.handlers['api-keys'] = (req, socket) {
+      final ok = ++reads > 1;
+      socket.push({
+        'id': req['id'],
+        'ok': ok,
+        if (!ok) 'error': {'code': 'unavailable', 'message': 'offline'},
+        if (ok)
+          'result': {
+            'backend': 'acp:pi',
+            'keys': [
+              {'id': 'one', 'name': 'One', 'model': 'replacement'},
+            ],
+          },
+      });
+    };
+    await openSheet(tester);
+    expect(container.read(piDefaultModelsProvider), isEmpty);
+    expect(find.text('Old'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('agent-session-model-refresh')));
+    await pumpFrames(tester, 6);
+    expect(container.read(piDefaultModelsProvider).single.id, 'dsh-go-one/replacement');
+    expect(container.read(agentChatProvider).started, isFalse);
+  });
 
   testWidgets('a fresh agy catalog replaces old models and refreshes before creating any session', (tester) async {
     const backend = 'acp:agy';

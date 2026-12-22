@@ -1,6 +1,7 @@
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'agent_settings_target.dart';
 import 'model_channels_state.dart';
 
 /// One explicitly configured model. Live ACP capabilities take precedence
@@ -100,8 +101,37 @@ final class PiChannelModels {
       models.where((option) => allows(option.id)).toList(growable: false);
 }
 
+/// Hosts predating shared channels store Pi's custom providers in
+/// models.json. The API strips the provider prefix and joins the model IDs.
+ModelChannel piEndpointChannel(AgentApiKey key) => ModelChannel(
+  id: key.id,
+  name: key.name,
+  models: [
+    for (final id in (key.model ?? '').split(','))
+      if (id.trim().isNotEmpty) id.trim(),
+  ],
+  uses: const {'acp:pi'},
+);
+
 final piChannelModelsProvider = Provider.autoDispose<PiChannelModels?>((ref) {
   final channels = ref.watch(modelChannelsProvider);
-  if (channels.hasValue && channels.value == null) return null; // Older host.
+  if (channels.asData case AsyncData(value: null)) {
+    final target = ref.watch(agentSettingsTargetProvider);
+    if (target == null || !target.connection.client.canReachAgentBackends) return null;
+    final legacy = ref.watch(agentApiKeysProvider('acp:pi'));
+    // Only an unsupported operation can fall back to the learned catalog.
+    // A failed refresh must not resurrect a retired endpoint.
+    if (legacy.isLoading || legacy.hasError) return PiChannelModels(const ModelChannels());
+    final keys = legacy.asData?.value;
+    if (keys == null || keys.backend != 'acp:pi') return null;
+    return PiChannelModels(
+      ModelChannels(
+        channels: [
+          for (final key in keys.keys)
+            if (key.id.isNotEmpty) piEndpointChannel(key),
+        ],
+      ),
+    );
+  }
   return PiChannelModels(channels.value ?? const ModelChannels());
 });

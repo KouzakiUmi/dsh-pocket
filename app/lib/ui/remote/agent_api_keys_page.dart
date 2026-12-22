@@ -14,6 +14,7 @@ import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agent_settings_state.dart';
 import '../../state/model_channels_state.dart';
+import '../../state/pi_channel_models.dart';
 import '../bots/bot_sheets.dart' show confirmDelete;
 import '../common/app_sheet.dart';
 import '../common/fade_in.dart';
@@ -100,13 +101,38 @@ class _AgentApiKeysPageState extends ConsumerState<AgentApiKeysPage> {
     return true;
   }
 
-  Future<void> _reload(AgentSettingsTarget target, {String? removed}) async {
+  Future<void> _reload(AgentSettingsTarget target, {String? removed, AgentApiKeys? saved}) async {
     final host = target.host;
     final previous = ref.read(agentApiKeysProvider(_id)).value;
     if (_endpoints || removed == null || previous?.active == removed) {
-      await ref
-          .read(agentHostDefaultsProvider((host: host, backend: _id)).notifier)
-          .resetModels(providers: _endpoints ? {if (removed != null) 'dsh-go-$removed'} : null);
+      final defaults = ref.read(agentHostDefaultsProvider((host: host, backend: _id)).notifier);
+      if (_endpoints) {
+        // Saving can replace an existing endpoint under its original id.
+        // Keep only selections that the updated provider still offers.
+        final before = {for (final key in previous?.keys ?? const <AgentApiKey>[]) key.id: key};
+        final endpoints = [
+          for (final key in saved?.keys ?? const <AgentApiKey>[])
+            if (before[key.id]?.model != key.model ||
+                before[key.id]?.name != key.name ||
+                before[key.id]?.baseUrl != key.baseUrl ||
+                before[key.id]?.api != key.api)
+              piEndpointChannel(key),
+        ];
+        final retained = {
+          for (final endpoint in endpoints)
+            for (final model in endpoint.models) 'dsh-go-${endpoint.id}/$model',
+        };
+        await defaults.resetModels(
+          providers: {
+            if (removed != null) 'dsh-go-$removed',
+            for (final endpoint in endpoints) 'dsh-go-${endpoint.id}',
+          },
+          retained: retained,
+          offOnly: retained,
+        );
+      } else {
+        await defaults.resetModels();
+      }
     }
     if (!_owns(target)) return;
     ref.invalidate(modelChannelsProvider);
@@ -157,7 +183,7 @@ class _AgentApiKeysPageState extends ConsumerState<AgentApiKeysPage> {
       ),
     );
     if (saved == null || !_owns(target)) return;
-    await _reload(target);
+    await _reload(target, saved: saved);
     if (!mounted || !_owns(target)) return;
     _say(_endpoints ? context.l10n.agentEndpointsNote : context.l10n.agentApiKeySwitched(saved.current?.name ?? ''));
   }

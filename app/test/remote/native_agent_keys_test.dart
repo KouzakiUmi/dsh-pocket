@@ -10,6 +10,7 @@ import 'package:dsh_app/state/agent_settings_state.dart';
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
+import 'package:dsh_app/state/model_channels_state.dart';
 import 'package:dsh_app/ui/remote/agent_api_key_form_page.dart';
 import 'package:dsh_app/ui/remote/agent_api_keys_page.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
@@ -19,8 +20,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../agents/fake_agent_server.dart';
 import '../chat/support/harness.dart';
-
 import '../support/native_page_views.dart';
 
 /// The active host, switchable from a test.
@@ -187,6 +188,87 @@ void main() {
     await views.actionPick(zh.commonDelete);
     expect(find.byType(AlertDialog), findsNothing);
     expect(views.settingsRow('key-1')['detail'], contains('new3'));
+  });
+
+  testWidgets('editing a legacy Pi endpoint drops its retired default without clearing another provider', (
+    tester,
+  ) async {
+    final server = FakeAgentServer();
+    final client = server.client();
+    addTearDown(client.close);
+    var models = 'old, shared';
+    void answer(Map<String, Object?> request, FakeAgentSocket socket) {
+      if (request['op'] == 'api-key-save') models = request['model'] as String;
+      socket.push({
+        'id': request['id'],
+        'ok': true,
+        'result': {
+          'backend': 'acp:pi',
+          'keys': [
+            {
+              'id': 'one',
+              'name': 'One',
+              'model': models,
+              'baseUrl': 'https://one.example/v1',
+              'api': 'openai-completions',
+            },
+            {'id': 'two', 'name': 'Two', 'model': 'shared'},
+          ],
+        },
+      });
+    }
+
+    server.handlers['api-keys'] = answer;
+    server.handlers['api-key-save'] = answer;
+    final views = NativePageViews(tester);
+    usePhoneView(tester);
+    await tester.pumpWidget(
+      testApp(
+        const AgentApiKeysPage(backendId: 'acp:pi'),
+        overrides: [
+          operatingSystemProvider.overrideWithValue('android'),
+          activeHostProvider.overrideWith(() => _Host(HostRef.local)),
+          activeConnectionProvider.overrideWithValue(AsyncData(HostConnection(client: client, isLocal: true))),
+          agentBackendsProvider.overrideWith((ref) async => null),
+          modelChannelsProvider.overrideWith((ref) async => null),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+    final container = ProviderScope.containerOf(tester.element(find.byType(AgentApiKeysPage)));
+    final defaults = container.read(agentChatDefaultsProvider('acp:pi').notifier);
+    await defaults.learn(
+      const AgentSessionCapabilities(
+        models: [
+          AgentOption(id: 'dsh-go-one/old', label: 'Old'),
+          AgentOption(id: 'dsh-go-two/shared', label: 'Other provider'),
+        ],
+      ),
+    );
+    await defaults.pick(model: 'dsh-go-one/old', effort: 'high');
+    // A model picker underneath the edit route stays subscribed through the reload.
+    final catalog = container.listen(piDefaultModelsProvider, (_, _) {});
+    addTearDown(catalog.close);
+    await tester.pumpAndSettle();
+    expect(catalog.read().map((m) => m.id), contains('dsh-go-one/old'));
+    await views.settingsTap('key-0');
+    await views.actionPick(zh.commonEdit);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'old, shared'), 'org/fresh, shared');
+    await tester.enterText(find.byType(TextField).last, 'test-only-key');
+    await tester.tap(find.widgetWithText(FilledButton, zh.commonSave));
+    await tester.pumpAndSettle();
+    expect(models, 'org/fresh, shared');
+    expect(views.settingsRow('key-0')['detail'], contains('org/fresh'));
+    final saved = await readAgentChatDefaults(HostRef.local, 'acp:pi');
+    expect(saved.model, isNull);
+    expect(saved.effort, isNull);
+    expect(saved.models.map((m) => m.id), ['dsh-go-two/shared']);
+    expect(
+      catalog.read().map((m) => m.id),
+      unorderedEquals(['dsh-go-two/shared', 'dsh-go-one/org/fresh', 'dsh-go-one/shared']),
+    );
+    expect(server.requests.where((r) => r['op'] == 'api-key-save'), hasLength(1));
   });
 
   testWidgets('a failed read offers a retry that reads again', (tester) async {
