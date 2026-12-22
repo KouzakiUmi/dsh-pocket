@@ -12,6 +12,8 @@ import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agent_settings_state.dart';
+import '../../state/connection_state.dart';
+import '../../state/hosts_state.dart';
 import '../common/discard_guard.dart';
 import '../common/smooth_size.dart';
 import '../features/feature_widgets.dart';
@@ -20,6 +22,12 @@ import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+
+typedef _InstructionView = ({String backend, int conversation, String? key, String? session});
+typedef _InstructionOwner = ({HostRef host, DshClient? client, _InstructionView view});
+
+_InstructionView _instructionView(AgentChatView view) =>
+    (backend: view.backendId, conversation: view.conversation, key: view.conversationKey, session: view.session?.key);
 
 /// `/w/app/CLAUDE.md` → `CLAUDE.md`.
 String instructionFileName(String path) => path.split(RegExp(r'[/\\]')).where((p) => p.isNotEmpty).lastOrNull ?? path;
@@ -44,7 +52,9 @@ class AgentInstructionFilePage extends ConsumerStatefulWidget {
 
 class _AgentInstructionFilePageState extends ConsumerState<AgentInstructionFilePage> {
   final _text = TextEditingController();
-  late final AgentChatController _controller = ref.read(agentChatProvider.notifier);
+  late final AgentChatController _controller;
+  late final _InstructionOwner _owner;
+  bool _retired = false;
 
   /// What the Host has; the page is unsaved while the field differs.
   var _clean = '';
@@ -53,9 +63,19 @@ class _AgentInstructionFilePageState extends ConsumerState<AgentInstructionFileP
   var _saving = false;
   String? _error;
 
+  _InstructionOwner _liveOwner() => (
+    host: ref.read(activeHostProvider),
+    client: ref.read(activeConnectionProvider).value?.client,
+    view: _instructionView(ref.read(agentChatProvider)),
+  );
+
+  bool get _owned => !_retired && mounted && _liveOwner() == _owner && _owner.view.backend == widget.backendId;
+
   @override
   void initState() {
     super.initState();
+    _controller = ref.read(agentChatProvider.notifier);
+    _owner = _liveOwner();
     if (widget.exists) unawaited(_load());
   }
 
@@ -66,6 +86,7 @@ class _AgentInstructionFilePageState extends ConsumerState<AgentInstructionFileP
   }
 
   Future<void> _load() async {
+    if (!_owned) return;
     setState(() {
       _loading = true;
       _loadError = null;
@@ -73,36 +94,60 @@ class _AgentInstructionFilePageState extends ConsumerState<AgentInstructionFileP
     try {
       final text = await _controller.instructionFile(widget.path);
       if (!mounted) return;
+      if (!_owned) {
+        setState(() => _loading = false);
+        return;
+      }
       setState(() {
         _text.text = _clean = text;
         _loading = false;
       });
     } catch (error) {
-      if (mounted) {
-        setState(() {
-          _loadError = error;
-          _loading = false;
-        });
+      if (!mounted) return;
+      if (!_owned) {
+        setState(() => _loading = false);
+        return;
       }
+      setState(() {
+        _loadError = error;
+        _loading = false;
+      });
     }
   }
 
   Future<void> _save() async {
+    if (!_owned || _saving) return;
     final l10n = context.l10n;
+    final route = ModalRoute.of(context);
+    final text = _text.text;
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      await _controller.saveInstructionFile(widget.path, _text.text);
+      await _controller.saveInstructionFile(widget.path, text);
+      if (!mounted) return;
+      if (!_owned) {
+        setState(() => _saving = false);
+        return;
+      }
       Feel.finished();
       // A new file is there now.
       ref.invalidate(agentInventoryProvider(widget.backendId));
-      _clean = _text.text;
-      if (mounted) Navigator.of(context).pop();
+      _clean = text;
+      final current = ModalRoute.of(context);
+      if (route == null || !route.isActive || !route.isCurrent || !identical(current, route)) {
+        setState(() => _saving = false);
+        return;
+      }
+      Navigator.of(context).pop();
     } catch (error) {
       if (!mounted) return;
+      if (!_owned) {
+        setState(() => _saving = false);
+        return;
+      }
       setState(() {
         _saving = false;
         _error = agentOpUnsupported(error)
@@ -117,6 +162,22 @@ class _AgentInstructionFilePageState extends ConsumerState<AgentInstructionFileP
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    ref.listen(activeHostProvider, (_, next) {
+      if (next != _owner.host) _retired = true;
+    });
+    ref.listen(activeConnectionProvider.select((state) => state.value?.client), (_, next) {
+      if (!identical(next, _owner.client)) _retired = true;
+    });
+    ref.listen(agentChatProvider.select(_instructionView), (_, next) {
+      if (next != _owner.view) _retired = true;
+    });
+    final liveOwner = (
+      host: ref.watch(activeHostProvider),
+      client: ref.watch(activeConnectionProvider.select((state) => state.value?.client)),
+      view: ref.watch(agentChatProvider.select(_instructionView)),
+    );
+    if (liveOwner != _owner) _retired = true;
+    final owned = !_retired && liveOwner == _owner && _owner.view.backend == widget.backendId;
     final title = instructionFileName(widget.path);
     if (_loading) return AppPage.list(title: title, children: const [FeatureLoading()]);
     if (_loadError case final error?) {
@@ -151,7 +212,7 @@ class _AgentInstructionFilePageState extends ConsumerState<AgentInstructionFileP
                   helper: widget.exists ? null : l10n.agentInstructionNew,
                   child: TextField(
                     controller: _text,
-                    enabled: !_saving,
+                    enabled: !_saving && owned,
                     minLines: 12,
                     maxLines: null,
                     keyboardType: TextInputType.multiline,
@@ -188,7 +249,7 @@ class _AgentInstructionFilePageState extends ConsumerState<AgentInstructionFileP
 
     return DiscardGuard(
       listenable: _text,
-      isDirty: () => !_saving && _text.text != _clean,
+      isDirty: () => owned && !_saving && _text.text != _clean,
       child: Stack(
         children: [
           page,
@@ -198,7 +259,7 @@ class _AgentInstructionFilePageState extends ConsumerState<AgentInstructionFileP
             bottom: MediaQuery.viewInsetsOf(context).bottom,
             child: FormBottomBar(
               child: FilledButton(
-                onPressed: _saving ? null : () => unawaited(_save()),
+                onPressed: _saving || !owned ? null : () => unawaited(_save()),
                 child: _saving
                     ? Row(
                         mainAxisSize: MainAxisSize.min,
