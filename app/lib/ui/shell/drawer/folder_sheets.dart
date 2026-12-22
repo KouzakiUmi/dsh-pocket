@@ -1,9 +1,14 @@
 // The drawer's sheets for folders and the list's
 // options — 对话列表 (sort, new folder, manage, multi-select), the folder
 // editor (name and mark), 移到文件夹, a folder's actions and 管理文件夹
-// (drag to reorder).
+// (drag to reorder). On Android the three menus that pick from a list
+// (对话列表, 移到文件夹, a folder's actions) are drawn by a registered native
+// panel; what a row does stays here.
+
+import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodCall;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../feel/feel.dart';
@@ -11,10 +16,14 @@ import '../../../l10n/l10n.dart';
 import '../../../state/drawer_view_state.dart';
 import '../../common/app_sheet.dart';
 import '../../common/list_page_row.dart';
+import '../../common/native_action_panel.dart';
+import '../../common/native_panel_host.dart';
 import '../../common/segmented_pill.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../theme/app_icons.dart';
+import '../../theme/native_card_theme.dart';
 import '../../theme/theme.dart';
+import '../../theme/theme_style.dart';
 import 'folder_mark.dart';
 
 const _groupMargin = EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12);
@@ -35,6 +44,61 @@ class DrawerViewSheet extends ConsumerWidget {
     final l10n = context.l10n;
     final sort = ref.watch(drawerViewProvider.select((v) => v.sort));
     final hasFolders = ref.watch(drawerViewProvider.select((v) => v.folders.isNotEmpty));
+    if (ref.watch(nativeActionsProvider)) {
+      // The same rows, native: sorting applies at once and can be tapped again
+      // and again, every other row closes the sheet with its action.
+      void apply(DrawerSort value) => unawaited(ref.read(drawerViewProvider.notifier).setSort(value));
+      void act(DrawerViewAction action) => Navigator.of(context).pop(action);
+      return SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SheetTitleBar(l10n.shellChatList),
+            Flexible(
+              child: _NativeRows(
+                rows: [
+                  _NativeRow({'kind': 'heading', 'title': l10n.shellSort}),
+                  _NativeRow({
+                    'kind': 'item',
+                    'title': l10n.shellRecentActivity,
+                    'selected': sort == DrawerSort.activity,
+                  }, pick: () => apply(DrawerSort.activity)),
+                  _NativeRow({
+                    'kind': 'item',
+                    'title': l10n.shellCreatedTime,
+                    'selected': sort == DrawerSort.created,
+                  }, pick: () => apply(DrawerSort.created)),
+                  _NativeRow({
+                    'kind': 'item',
+                    'title': l10n.shellNewFolder,
+                    'icon': AppIcons.newFolder.codePoint,
+                  }, pick: () => act(DrawerViewAction.newFolder)),
+                  if (hasFolders)
+                    _NativeRow({
+                      'kind': 'item',
+                      'title': l10n.shellManageFolders,
+                      'icon': AppIcons.manageFolders.codePoint,
+                    }, pick: () => act(DrawerViewAction.manageFolders)),
+                  _NativeRow({
+                    'kind': 'item',
+                    'title': l10n.shellArchived,
+                    'icon': AppIcons.archive.codePoint,
+                  }, pick: () => act(DrawerViewAction.archived)),
+                  _NativeRow({
+                    'kind': 'item',
+                    'title': l10n.shellMultiSelect,
+                    'icon': AppIcons.multiSelect.codePoint,
+                  }, pick: () => act(DrawerViewAction.select)),
+                ],
+              ),
+            ),
+            const SizedBox(height: 4),
+          ],
+        ),
+      );
+    }
     return SafeArea(
       top: false,
       child: Column(
@@ -347,6 +411,16 @@ Future<FolderPick?> showMoveToFolderSheet(
   isScrollControlled: true,
   builder: (sheet) {
     final scheme = Theme.of(sheet).colorScheme;
+    if (ProviderScope.containerOf(sheet, listen: false).read(nativeActionsProvider)) {
+      return _NativeMoveSheet(
+        folders: folders,
+        counts: counts,
+        currentFolder: currentFolder,
+        anyFiled: anyFiled,
+        title: title,
+        allowCreate: allowCreate,
+      );
+    }
     return SafeArea(
       top: false,
       child: ConstrainedBox(
@@ -408,41 +482,70 @@ enum FolderAction { newChat, edit, delete }
 
 Future<FolderAction?> showFolderActionSheet(BuildContext context, DrawerFolder folder) => showAppSheet<FolderAction>(
   context,
-  builder: (sheet) => SafeArea(
-    top: false,
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SheetTitleBar(folder.name),
-        SheetGroup(
-          margin: _groupMargin,
-          children: [
-            ListPageRow(
-              icon: AppIcons.newChat,
-              title: context.l10n.commonNewChat,
-              chevron: false,
-              onTap: () => Navigator.of(sheet).pop(FolderAction.newChat),
-            ),
-            ListPageRow(
-              icon: AppIcons.edit,
-              title: context.l10n.commonEdit,
-              chevron: false,
-              onTap: () => Navigator.of(sheet).pop(FolderAction.edit),
-            ),
-            ListPageRow(
-              icon: AppIcons.delete,
-              title: context.l10n.shellDeleteFolder,
-              danger: true,
-              chevron: false,
-              onTap: () => Navigator.of(sheet).pop(FolderAction.delete),
-            ),
+  builder: (sheet) {
+    final l10n = sheet.l10n;
+    if (ProviderScope.containerOf(sheet, listen: false).read(nativeActionsProvider)) {
+      // Every row closes the sheet with its action, so the one-shot native
+      // panel is exactly this menu's shape.
+      return SafeArea(
+        top: false,
+        child: NativeActionPanel(
+          title: folder.name,
+          groups: [
+            PanelActionGroup([
+              PanelAction(
+                l10n.commonNewChat,
+                () => Navigator.of(sheet).pop(FolderAction.newChat),
+                icon: AppIcons.newChat,
+              ),
+              PanelAction(l10n.commonEdit, () => Navigator.of(sheet).pop(FolderAction.edit), icon: AppIcons.edit),
+              PanelAction(
+                l10n.shellDeleteFolder,
+                () => Navigator.of(sheet).pop(FolderAction.delete),
+                icon: AppIcons.delete,
+                danger: true,
+              ),
+            ]),
           ],
         ),
-        const SizedBox(height: 4),
-      ],
-    ),
-  ),
+      );
+    }
+    return SafeArea(
+      top: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SheetTitleBar(folder.name),
+          SheetGroup(
+            margin: _groupMargin,
+            children: [
+              ListPageRow(
+                icon: AppIcons.newChat,
+                title: l10n.commonNewChat,
+                chevron: false,
+                onTap: () => Navigator.of(sheet).pop(FolderAction.newChat),
+              ),
+              ListPageRow(
+                icon: AppIcons.edit,
+                title: l10n.commonEdit,
+                chevron: false,
+                onTap: () => Navigator.of(sheet).pop(FolderAction.edit),
+              ),
+              ListPageRow(
+                icon: AppIcons.delete,
+                title: l10n.shellDeleteFolder,
+                danger: true,
+                chevron: false,
+                onTap: () => Navigator.of(sheet).pop(FolderAction.delete),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+        ],
+      ),
+    );
+  },
 );
 
 // ── 管理文件夹 ───────────────────────────────────────────────────────────────
@@ -537,5 +640,157 @@ class ManageFoldersSheet extends ConsumerWidget {
         ),
       ),
     );
+  }
+}
+
+// ── The native lists ─────────────────────────────────────────────────────────
+
+/// One row of a native list: its wire fields and what picking it does. A row
+/// with no [pick] is drawn as a hint, which the native list never reports.
+class _NativeRow {
+  const _NativeRow(this.fields, {this.pick});
+
+  final Map<String, Object?> fields;
+  final VoidCallback? pick;
+}
+
+/// A list drawn by the registered native candidate palette
+/// (`dsh/native/composer_palette`): the same rows the Flutter sheets show,
+/// with the mark, the count, the current selection and inert rows kept.
+///
+/// Picks are not one-shot, so sorting can be tapped repeatedly; a pick for a
+/// model that has since been replaced is dropped.
+class _NativeRows extends StatefulWidget {
+  const _NativeRows({required this.rows});
+
+  final List<_NativeRow> rows;
+
+  @override
+  State<_NativeRows> createState() => _NativeRowsState();
+}
+
+class _NativeRowsState extends State<_NativeRows> {
+  int _revision = 0;
+  List<Map<String, Object?>> _fields = const [];
+
+  Future<void> _handle(MethodCall call) async {
+    final args = call.arguments;
+    if (!mounted || call.method != 'pick' || args is! Map) return;
+    if (args['revision'] != _revision) return;
+    final index = args['index'];
+    if (index is! int || index < 0 || index >= widget.rows.length) return;
+    if (_fields[index]['kind'] != 'item') return;
+    widget.rows[index].pick?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final next = [for (final row in widget.rows) row.fields];
+    if (_revision == 0 || !sameNativeField(_fields, next)) {
+      _fields = next;
+      _revision++;
+    }
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxHeight: 308),
+      child: NativePanelHost(
+        viewType: 'dsh/native/composer_palette',
+        eagerGestures: true,
+        autoResize: true,
+        initialHeight: 48,
+        retryKey: const ValueKey('native-drawer-rows-retry'),
+        onAction: _handle,
+        model: {
+          'revision': _revision,
+          'fg': colors.onSurface.toARGB32(),
+          'muted': colors.onSurfaceVariant.toARGB32(),
+          'subtle': DshColors.of(context).textTertiary.toARGB32(),
+          'accent': colors.primary.toARGB32(),
+          'enterIcon': AppIcons.enterKey.codePoint,
+          'drillIcon': AppIcons.disclosure.codePoint,
+          ...nativeFontFields(nativeThemeFont(DshThemeStyle.of(context)), theme.textTheme.bodyMedium?.fontFamily),
+          'rows': _fields,
+        },
+      ),
+    );
+  }
+}
+
+/// 移到文件夹 on Android: the folders with their mark, count and the check on
+/// the one every chosen conversation already is, then 新建文件夹 / 移出文件夹.
+class _NativeMoveSheet extends StatelessWidget {
+  const _NativeMoveSheet({
+    required this.folders,
+    required this.counts,
+    required this.currentFolder,
+    required this.anyFiled,
+    required this.title,
+    required this.allowCreate,
+  });
+
+  final List<DrawerFolder> folders;
+  final Map<String, int> counts;
+  final String? currentFolder;
+  final bool anyFiled;
+  final String? title;
+  final bool allowCreate;
+
+  /// The mark's glyph: the folder, the marked folder, or the emoji itself.
+  static int _mark(DrawerFolder folder) => switch ((folder.emoji, folder.tint)) {
+    (final emoji?, _) => emoji.runes.first,
+    (_, final tint?) => AppIcons.folderMark.codePoint,
+    _ => AppIcons.folder.codePoint,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return SafeArea(
+      top: false,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SheetTitleBar(title ?? l10n.shellMoveToFolder),
+            Flexible(
+              child: _NativeRows(
+                rows: [
+                  for (final folder in folders)
+                    _NativeRow({
+                      'kind': 'item',
+                      'title': folder.name,
+                      'detail': ?_count(folder.id),
+                      'icon': _mark(folder),
+                      'selected': folder.id == currentFolder,
+                      'semantics': _count(folder.id) == null ? folder.name : '${folder.name} · ${_count(folder.id)}',
+                    }, pick: () => Navigator.of(context).pop(PickFolder(folder.id))),
+                  if (allowCreate)
+                    _NativeRow({
+                      'kind': 'item',
+                      'title': l10n.shellNewFolder,
+                      'icon': AppIcons.newFolder.codePoint,
+                    }, pick: () => Navigator.of(context).pop(const PickNewFolder())),
+                  if (anyFiled)
+                    _NativeRow({
+                      'kind': 'item',
+                      'title': l10n.shellMoveOutOfFolder,
+                      'icon': AppIcons.noFolder.codePoint,
+                    }, pick: () => Navigator.of(context).pop(const PickNoFolder())),
+                ],
+              ),
+            ),
+            const SizedBox(height: 4),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String? _count(String id) {
+    final count = counts[id] ?? 0;
+    return count == 0 ? null : '$count';
   }
 }
