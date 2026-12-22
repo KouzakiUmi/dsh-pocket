@@ -108,6 +108,7 @@ jobs:
             test/chat/chat_top_boundary_test.dart test/chat/chat_completion_anchor_test.dart test/chat/turn_landing_test.dart
             test/chat/native_chat_projection_test.dart test/chat/native_chat_reader_test.dart
             test/chat/native_diff_test.dart test/chat/native_reply_actions_test.dart
+            test/chat/native_image_placeholder_test.dart test/chat/chat_scroll_notification_phase_test.dart
             test/chat/native_message_body_test.dart test/chat/native_message_links_test.dart test/hive/hive_foreground_test.dart
             test/chat/native_trajectory_test.dart test/chat/native_step_detail_test.dart test/chat/run_info_test.dart test/chat/trajectory_header_geometry_test.dart
             test/chat/message_actions_test.dart test/chat/fork_guard_test.dart test/chat/stream_geometry_test.dart test/chat/chat_semantics_test.dart

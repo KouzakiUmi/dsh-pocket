@@ -10,27 +10,32 @@ final _nativeImageSizesProvider = Provider((ref) {
   return _NativeImageSizes();
 });
 
-typedef _NativeImageSizeKey = (String, double, double);
+typedef _NativeImageSizeKey = ({Object source, double width, double maxHeight});
 
-_NativeImageSizeKey _nativeImageSizeKey(String source, Size? hint, BoxConstraints constraints) => (
-  source,
-  math.min(constraints.maxWidth, math.min(hint?.width ?? AppSpace.readingWidth, AppSpace.readingWidth)),
-  math.min(hint?.height ?? maxMarkdownImageHeight, maxMarkdownImageHeight),
+_NativeImageSizeKey _nativeImageSizeKey(Object source, Size? hint, BoxConstraints constraints) => (
+  source: source,
+  width: math.min(constraints.maxWidth, math.min(hint?.width ?? AppSpace.readingWidth, AppSpace.readingWidth)),
+  maxHeight: math.min(hint?.height ?? maxMarkdownImageHeight, maxMarkdownImageHeight),
 );
 
 class _NativeImageSizes {
   final _sizes = <_NativeImageSizeKey, Size>{};
 
-  Size? peek(_NativeImageSizeKey key) {
+  // A data URI contains the entire picture. Keep a token only for the
+  // lifetime of the decoded source in the existing byte cache.
+  final _inlineIds = Expando<Object>();
+  Object inlineId(Uint8List bytes) => _inlineIds[bytes] ??= Object();
+
+  Size? lookup(_NativeImageSizeKey key) {
     final size = _sizes.remove(key);
     if (size != null) _sizes[key] = size;
     return size;
   }
 
   void remember(_NativeImageSizeKey key, double height) {
-    if (!key.$2.isFinite || key.$2 <= 0 || !height.isFinite || height <= 0 || height > key.$3) return;
+    if (!key.width.isFinite || key.width <= 0 || !height.isFinite || height <= 0 || height > key.maxHeight) return;
     _sizes.remove(key);
-    _sizes[key] = Size(key.$2, height);
+    _sizes[key] = Size(key.width, height);
     while (_sizes.length > 256) {
       _sizes.remove(_sizes.keys.first);
     }
@@ -57,7 +62,7 @@ class _NativeMessageImage extends ConsumerStatefulWidget {
 
   final ImageProvider provider;
   final _NativeImageSizes sizeCache;
-  final String sizeSource;
+  final Object sizeSource;
   final String name;
   final Size? hint;
   final bool emoji;
@@ -146,8 +151,9 @@ class _NativeMessageImageState extends ConsumerState<_NativeMessageImage> {
     if (widget.provider is NetworkImage) widget.onLoaded(MemoryImage(bytes));
     final hint = widget.hint;
     final sizeKey = _nativeImageSizeKey(widget.sizeSource, hint, constraints);
-    final width = sizeKey.$2;
-    final height = sizeKey.$3;
+    final width = sizeKey.width;
+    final height = sizeKey.maxHeight;
+    if (width <= 0) return const SizedBox.shrink();
     final style = DshThemeStyle.of(context);
     final radius = widget.emoji ? 0.0 : style.scaleRadius(AppShape.md);
     final edge = widget.emoji ? 0 : Theme.of(context).colorScheme.outlineVariant.withValues(alpha: .6).toARGB32();
@@ -178,7 +184,8 @@ class _NativeMessageImageState extends ConsumerState<_NativeMessageImage> {
       viewType: 'dsh/native/message_image',
       model: _model!,
       viewWidth: width,
-      initialHeight: (widget.emoji ? null : widget.sizeCache.peek(sizeKey)?.height) ??
+      initialHeight:
+          (widget.emoji ? null : widget.sizeCache.lookup(sizeKey)?.height) ??
           (hint == null ? math.min(width * .75, height) : height),
       onMeasuredHeight: (double measured) {
         if (!mounted || _error != null || widget.emoji || revision != _revision) return;

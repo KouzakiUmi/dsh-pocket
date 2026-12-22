@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/artifact_files.dart';
@@ -82,32 +81,38 @@ void main() {
 
   Future<void> mount(WidgetTester tester) async {
     usePhoneView(tester);
-    await tester.pumpWidget(testApp(
-      Scaffold(body: SingleChildScrollView(child: ValueListenableBuilder(
-        valueListenable: scene,
-        builder: (context, value, _) => Align(
-          alignment: Alignment.topLeft,
-          child: SizedBox(
-            width: value.width,
-            child: value.url == null ? const SizedBox.shrink() : MarkdownImage(
-              url: value.url!,
-              width: value.hint,
-              height: value.hint,
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(
+          body: SingleChildScrollView(
+            child: ValueListenableBuilder(
+              valueListenable: scene,
+              builder: (context, value, _) => Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: value.width,
+                  child: value.url == null
+                      ? const SizedBox.shrink()
+                      : MarkdownImage(url: value.url!, width: value.hint, height: value.hint),
+                ),
+              ),
             ),
           ),
         ),
-      ))),
-      overrides: [
-        operatingSystemProvider.overrideWithValue('android'),
-        artifactFilesProvider.overrideWith((ref) => ref.watch(_filesProvider)),
-        engineImageReaderProvider.overrideWith((ref) => CachedImageReader(_MemoryReader())),
-        markdownImageClientProvider.overrideWithValue(() => MockClient((_) {
-          final request = Completer<http.Response>();
-          requests.add(request);
-          return request.future;
-        })),
-      ],
-    ));
+        overrides: [
+          operatingSystemProvider.overrideWithValue('android'),
+          artifactFilesProvider.overrideWith((ref) => ref.watch(_filesProvider)),
+          engineImageReaderProvider.overrideWith((ref) => CachedImageReader(_MemoryReader())),
+          markdownImageClientProvider.overrideWithValue(
+            () => MockClient((_) {
+              final request = Completer<http.Response>();
+              requests.add(request);
+              return request.future;
+            }),
+          ),
+        ],
+      ),
+    );
     await tester.pump();
   }
 
@@ -125,9 +130,7 @@ void main() {
 
   Future<void> height(WidgetTester tester, double value, {MethodChannel? channel}) async {
     final target = channel ?? channels.last;
-    await bus.handlePlatformMessage(
-      target.name, target.codec.encodeMethodCall(MethodCall('height', value)), (_) {},
-    );
+    await bus.handlePlatformMessage(target.name, target.codec.encodeMethodCall(MethodCall('height', value)), (_) {});
     await tester.pump();
   }
 
@@ -222,6 +225,22 @@ void main() {
     await show(tester, null);
     await show(tester, _url);
     expect(tileHeight(tester), 225);
+    await finish(tester);
+  });
+
+  testWidgets('data images reuse sizes only for the same decoded source', (tester) async {
+    const first = 'data:image/png;base64,AQID';
+    const second = 'data:image/png;base64,BAUG';
+    await mount(tester);
+    await show(tester, first);
+    await pumpFrames(tester);
+    await height(tester, 137);
+    await show(tester, second);
+    await pumpFrames(tester);
+    expect(tileHeight(tester), 225);
+    await show(tester, first);
+    await pumpFrames(tester);
+    expect(tileHeight(tester), 137);
     await finish(tester);
   });
 

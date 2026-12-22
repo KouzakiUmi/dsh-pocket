@@ -714,17 +714,23 @@ class _MarkdownImageState extends ConsumerState<MarkdownImage> {
     final nativeSizes = ref.watch(nativeActionsProvider) ? ref.watch(_nativeImageSizesProvider) : null;
     Widget placeholder() {
       if (_emojiSide != null) {
-        return SizedBox.square(dimension: _emojiSide, child: _ImagePlaceholder(hint: _hint));
+        return SizedBox.square(
+          dimension: _emojiSide,
+          child: _ImagePlaceholder(hint: _hint),
+        );
       }
       final fallback = _ImagePlaceholder(size: _knownSizes[_sizeKey], hint: _hint);
       final cache = nativeSizes;
       if (cache == null) return fallback;
-      return LayoutBuilder(builder: (context, constraints) {
-        final key = _nativeImageSizeKey(_sizeKey, _hint, constraints);
-        final size = cache.peek(key);
-        return size == null ? fallback : SizedBox(width: size.width, height: size.height, child: fallback);
-      });
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final key = _nativeImageSizeKey(_sizeKey, _hint, constraints);
+          final size = cache.lookup(key);
+          return size == null ? fallback : SizedBox(width: size.width, height: size.height, child: fallback);
+        },
+      );
     }
+
     Widget failed(Object? error) {
       final message = error == null ? l10n.chatImageDisplayFailed : imageErrorText(error);
       // Too big to draw inline, but the full-screen preview can still show it.
@@ -805,10 +811,11 @@ class _MarkdownImageState extends ConsumerState<MarkdownImage> {
     _galleryImage = provider;
     if (ref.watch(nativeActionsProvider)) {
       final cache = ref.watch(_nativeImageSizesProvider);
+      final source = _source is DataImageSource && provider is MemoryImage ? cache.inlineId(provider.bytes) : _sizeKey;
       return _NativeMessageImage(
-        key: ValueKey((cache, _sizeKey, provider, _attempt)),
+        key: ValueKey((cache, source, provider, _attempt)),
         sizeCache: cache,
-        sizeSource: _sizeKey,
+        sizeSource: source,
         provider: provider,
         name: context.l10n.chatImage,
         hint: _hint,
