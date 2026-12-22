@@ -26,6 +26,18 @@
 
 私有 CLI 沿用自身账号、权限和模型配置。这里没有新增专用渠道、模型别名、密钥转发或自动安装。会话是否提供模型、档位、恢复、审批和蜂群工具，取决于实际 ACP 握手及 CLI 版本。Linux ARM64 发行包不能保证在 Android 本机运行。当前已核对文档和预设填充、提交参数，尚未执行各厂商账号的端到端验收。
 
+## Gemini 网页与 MCP
+
+**让现有 Agent 调用 Gemini 网页**　可在配对电脑上试用第三方 [@bool01master/gemini-web-mcp 1.0.0](https://www.npmjs.com/package/@bool01master/gemini-web-mcp/v/1.0.0)。它通过标准输入输出提供 MCP 工具，需要在同一台电脑的 Chrome 中加载配套扩展并登录 Gemini 网页。应配置在支持 MCP 的 Agent 自己的工具设置里。Pocket「添加 Agent」要求进程实现 ACP，会话、审批和蜂群成员都依赖该协议。
+
+- 本次在临时目录验证了 MCP 初始化、工具枚举和 `gemini_bridge_status`，未连接浏览器。另有 `gemini_page_status`、`gemini_run_prompt` 和 `gemini_capture_images` 三个工具。尚未验证在线回答、图片或多会话隔离。
+- 先用独立的浏览器配置和非敏感问题试用。扩展能访问网页内容，工具可以上传本地图片、保存结果。不要对外开放本机桥接端口。若有多个标签页，先核对目标标签页，避免向错误的对话发送内容。
+- 不带作者前缀的同名包 [gemini-web-mcp](https://www.npmjs.com/package/gemini-web-mcp) 调用 Gemini API，需要单独配置 API 密钥。
+
+**让 Gemini 网页使用外部工具**　按 [Google 自定义应用说明](https://support.google.com/gemini/answer/17209137?hl=en)，在网页版「Settings → Connected Apps → Custom apps」填写可访问的 MCP 服务地址。添加后可用 `@` 选择工具。核对时 Google 限定美国、年满 18 岁、个人账号、英文界面且开启历史记录。这个入口让 Gemini 调用服务，未提供供外部客户端直接访问网页聊天的官方 MCP 地址。
+
+本次仅核查可行性，没有在 Pocket 中启用第三方服务或恢复独立 Gemini CLI。
+
 ## 联调检查
 
 1. 在临时空目录新建会话，核实无凭据时报错可见，完成登录后可重试。
