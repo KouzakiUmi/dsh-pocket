@@ -116,27 +116,34 @@ class _Rig {
 void main() {
   setUpAll(loadTestFonts);
 
-  testWidgets('Android Agent keeps paste available with voice enabled', (tester) async {
-    final bridge = FakeVoiceBridge();
-    final rig = _Rig(bridge: bridge);
-    await rig.pump(tester);
-    final composer = tester.widget<Composer>(find.byType(Composer));
-    await composer.voice!.refresh();
-    await pumpFrames(tester);
-    expect(rig.grid.composer.model('mic')['enabled'], true);
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-      if (call.method == 'Clipboard.hasStrings') return {'value': true};
-      if (call.method == 'Clipboard.getData') return {'text': 'agent draft'};
-      return null;
+  for (final focused in [false, true]) {
+    testWidgets('Android Agent keeps paste available with voice enabled (focused: $focused)', (tester) async {
+      final bridge = FakeVoiceBridge();
+      final rig = _Rig(bridge: bridge);
+      await rig.pump(tester);
+      final composer = tester.widget<Composer>(find.byType(Composer));
+      await composer.voice!.refresh();
+      await pumpFrames(tester);
+      expect(rig.grid.composer.model('mic')['enabled'], true);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.hasStrings') return {'value': true};
+        if (call.method == 'Clipboard.getData') return {'text': 'agent draft'};
+        return null;
+      });
+      final field = find.byType(TextField);
+      if (focused) {
+        await tester.tap(field);
+        await pumpFrames(tester);
+      }
+      expect(composer.focusNode!.hasFocus, focused);
+      await tester.longPress(field);
+      await pumpFrames(tester);
+      expect(bridge.calls, isEmpty);
+      await tester.tap(find.text(MaterialLocalizations.of(tester.element(field)).pasteButtonLabel));
+      await pumpFrames(tester);
+      expect(composer.controller.text, 'agent draft');
     });
-    final field = find.byType(TextField);
-    await tester.longPress(field);
-    await pumpFrames(tester);
-    expect(bridge.calls, isEmpty);
-    await tester.tap(find.text(MaterialLocalizations.of(tester.element(field)).pasteButtonLabel));
-    await pumpFrames(tester);
-    expect(composer.controller.text, 'agent draft');
-  });
+  }
 
   testWidgets('switching away and back with the menu open retires the selection', (tester) async {
     final rig = _Rig();

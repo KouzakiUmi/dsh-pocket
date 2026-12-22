@@ -211,6 +211,10 @@ void main() {
     scene.bridge.emit(const VoiceFinal('spoken words'));
     await pumpFrames(tester);
     expect(scene.composer(tester).controller.text, 'spoken words');
+    expect(
+      scene.backend.wires.values.expand((wire) => wire.calls).where((call) => call.$1 == 'session/prompt'),
+      isEmpty,
+    );
   });
 
   testWidgets('a held dictation still stops on release after the same host reconnects', (tester) async {
