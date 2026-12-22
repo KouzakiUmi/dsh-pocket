@@ -26,7 +26,7 @@ Tap the plus button next to the composer and choose **Photos**, **Take photo** o
 
 Tap an image to view it full screen: pinch to zoom up to 8x, or double-tap to zoom to 2.5x and double-tap again to fit. Swipe left or right through images in the same attachment group, reply or tool output; tool image reads also preview inline in the chat stream, with thumbnail strips on folded tool groups and turn summaries. Workspace and web images in a reply form separate groups; while zoomed in, dragging pans instead of swiping. Save and the long-press menu apply to the current picture.
 
-In a new chat, press and hold the empty composer to paste text, or tap the microphone to speak. In an existing chat, you can also hold the empty composer to speak and release to stop recording. The transcript goes into the composer without being sent. If there’s already text, a long press still selects it.
+On Android, press and hold the empty composer to paste in new chats, existing chats and Agent chats. If there’s text, a long press selects it. Hold the microphone to speak and release to stop recording. The transcript stays in the composer until you send it.
 
 To dictate hands-free, tap the microphone, then tap Stop when you’re done. With a draft, hold Send to keep talking (while the AI works, choose **Keep talking** in the menu); the transcript is inserted at the cursor. Cancel to restore the draft.
 

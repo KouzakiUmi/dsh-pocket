@@ -73,6 +73,29 @@ void main() {
     expect(stops, 1);
   });
 
+  testWidgets('holding the native plus expands on release unless the finger slides away', (tester) async {
+    var expanded = 0;
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(
+          body: AttachButton(onPressed: () => attaches++, onExpand: () => expanded++),
+        ),
+        overrides: [operatingSystemProvider.overrideWithValue('android')],
+      ),
+    );
+    await pumpFrames(tester);
+    for (final slide in [true, false]) {
+      final touch = await tester.startGesture(tester.getCenter(find.byType(AttachButton)));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(expanded, 0);
+      if (slide) await touch.moveBy(const Offset(40, 0));
+      await touch.up();
+      await pumpFrames(tester);
+      expect(expanded, slide ? 0 : 1);
+      expect(attaches, 0);
+    }
+  });
+
   testWidgets('synchronizing never sends, including after retry', (tester) async {
     views.fail = true;
     await pump(tester, ready: false);

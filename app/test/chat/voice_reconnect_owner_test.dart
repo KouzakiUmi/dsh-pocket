@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dsh_app/remote/relay/relay_backend.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/draft_store.dart';
 import 'package:dsh_app/state/hosts_state.dart';
@@ -9,6 +10,7 @@ import 'package:dsh_app/state/voice_settings.dart';
 import 'package:dsh_app/state/voice_state.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
+import 'package:dsh_app/ui/chat/native_composer_key.dart';
 import 'package:dsh_app/ui/chat/voice/voice_bridge.dart';
 import 'package:dsh_app/ui/chat/voice/voice_controller.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
@@ -22,6 +24,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../plugins/support/fake_plugin_host.dart' show FakeMuxLink;
 import '../remote/support/fake_relay.dart';
 import 'support/composer_fakes.dart';
+import 'support/composer_views.dart';
 import 'support/harness.dart';
 
 const _host = HostRef.relay('mac');
@@ -87,10 +90,12 @@ class _Scene {
     WidgetTester tester, {
     VoiceMode mode = VoiceMode.system,
     String? session = 'first-chat',
+    bool android = false,
   }) async {
     SharedPreferences.setMockInitialValues({VoiceSettingsController.preferenceKey: mode.name});
     usePhoneView(tester);
     mockClipboard(tester);
+    if (android) ComposerViews().install();
     final backend = _Relay();
     final link = RelayHostLink(backend: backend, hostId: _host.id, resolveHost: () async => sampleRelayHosts.first);
     final bridge = _Bridge();
@@ -109,6 +114,7 @@ class _Scene {
         overrides: [
           for (final override in harness.overrides)
             if (override.origin != activeConnectionProvider) override,
+          if (android) operatingSystemProvider.overrideWithValue('android'),
           activeHostProvider.overrideWith(_SelectedHost.new),
           hostLinkProvider.overrideWith((ref, host) => link),
           hostNameProvider.overrideWith((ref, host) => 'Workstation'),
@@ -154,31 +160,58 @@ class _Scene {
 void main() {
   setUpAll(loadTestFonts);
 
-  for (final focused in [false, true]) {
-    testWidgets('new conversation: long press pastes without starting voice (focused: $focused)', (tester) async {
-      final scene = await _Scene.mount(tester, session: null);
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-        if (call.method == 'Clipboard.hasStrings') return {'value': true};
-        if (call.method == 'Clipboard.getData') return {'text': 'first draft'};
-        return null;
-      });
-      final field = find.byType(TextField);
-      expect(find.byIcon(AppIcons.voice), findsOneWidget);
-      if (focused) {
-        await tester.tap(field);
-        await pumpFrames(tester);
-      }
-      expect(scene.composer(tester).focusNode!.hasFocus, focused);
-      await tester.longPress(field);
-      await pumpFrames(tester);
-      expect(scene.bridge.calls, isEmpty);
-      final paste = MaterialLocalizations.of(tester.element(field)).pasteButtonLabel;
-      await tester.tap(find.text(paste));
-      await pumpFrames(tester);
-      expect(scene.composer(tester).controller.text, 'first draft');
-      expect(scene.container.read(currentSessionProvider), isNull);
-    });
+  final mic = find.byWidgetPredicate((widget) => widget is NativeComposerKey && widget.mode == 'mic');
+  for (final (android, session) in [(false, null), (true, null), (true, 'first-chat')]) {
+    for (final focused in [false, true]) {
+      testWidgets(
+        'long press pastes without starting voice (android: $android, session: $session, focused: $focused)',
+        (tester) async {
+          final scene = await _Scene.mount(tester, session: session, android: android);
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            if (call.method == 'Clipboard.hasStrings') return {'value': true};
+            if (call.method == 'Clipboard.getData') return {'text': 'first draft'};
+            return null;
+          });
+          final field = find.byType(TextField);
+          expect(android ? mic : find.byIcon(AppIcons.voice), findsOneWidget);
+          if (focused) {
+            await tester.tap(field);
+            await pumpFrames(tester);
+          }
+          expect(scene.composer(tester).focusNode!.hasFocus, focused);
+          await tester.longPress(field);
+          await pumpFrames(tester);
+          expect(scene.bridge.calls, isEmpty);
+          final paste = MaterialLocalizations.of(tester.element(field)).pasteButtonLabel;
+          await tester.tap(find.text(paste));
+          await pumpFrames(tester);
+          expect(scene.composer(tester).controller.text, 'first draft');
+          expect(scene.container.read(currentSessionProvider), session);
+          await tester.longPressAt(tester.getTopLeft(find.byType(EditableText)) + const Offset(8, 10));
+          await pumpFrames(tester);
+          final draft = scene.composer(tester).controller;
+          expect(draft.selection.textInside(draft.text), 'first');
+          expect(scene.bridge.calls, isEmpty);
+        },
+      );
+    }
   }
+
+  testWidgets('Android microphone holds through partial text and stops once on release', (tester) async {
+    final scene = await _Scene.mount(tester, android: true);
+    final touch = await tester.startGesture(tester.getCenter(mic));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(scene.bridge.calls, ['permission', 'recognizer']);
+    scene.bridge.emit(const VoicePartial('spoken'));
+    await pumpFrames(tester);
+    expect(scene.voice(tester).phase, VoicePhase.listening);
+    await touch.up();
+    await pumpFrames(tester);
+    expect(scene.bridge.calls, ['permission', 'recognizer', 'stop']);
+    scene.bridge.emit(const VoiceFinal('spoken words'));
+    await pumpFrames(tester);
+    expect(scene.composer(tester).controller.text, 'spoken words');
+  });
 
   testWidgets('a held dictation still stops on release after the same host reconnects', (tester) async {
     final scene = await _Scene.mount(tester);

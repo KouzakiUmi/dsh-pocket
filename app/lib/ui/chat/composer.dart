@@ -130,7 +130,7 @@ class Composer extends StatefulWidget {
   /// 语音输入;null 或不可用时没有麦克风。
   final VoiceInputController? voice;
 
-  /// 关闭时长按空输入框可粘贴，不影响点按麦克风。
+  /// 其他平台可长按空框说话。Android 长按输入框始终留给粘贴和选字。
   final bool holdToTalk;
 
   /// Hardware keys in the text field first go here (the `@` picker's
@@ -600,9 +600,11 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
                 (showStop && widget.stopping) ||
                 phase == VoicePhase.transcribing ||
                 phase == VoicePhase.starting;
-            // Keep the same recognizer until release, even after partial text arrives.
+            // Android reserves long press for editing in every chat. Elsewhere keep
+            // the field's recognizer until release, even after partial text arrives.
             final holdTarget =
-                voice?.holding == true || (widget.holdToTalk && _draftEmpty.value && micAvailable && !keyBusy);
+                !usesNativeComposer(context) &&
+                (voice?.holding == true || (widget.holdToTalk && _draftEmpty.value && micAvailable && !keyBusy));
 
             final leadingKey = leading == null
                 ? null
@@ -728,7 +730,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
             );
             final actions = <Widget>[
               accessorySlot,
-              // Holding the mic talks, as holding the empty field does.
+              // The microphone keeps its own hold gesture on every platform.
               VoicePressTarget(
                 onStart: voice?.holding == true || (mode == _KeyMode.mic && !keyBusy)
                     ? () => _startVoice(hold: true)

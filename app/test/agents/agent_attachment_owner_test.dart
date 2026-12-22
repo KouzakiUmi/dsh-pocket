@@ -4,7 +4,9 @@ import 'package:dsh_app/state/agent_backend_state.dart';
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/attachments.dart';
 import 'package:dsh_app/state/draft_store.dart';
+import 'package:dsh_app/state/voice_state.dart';
 import 'package:dsh_app/ui/chat/agent_chat_screen.dart';
+import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../chat/support/composer_fakes.dart';
 import '../chat/support/harness.dart';
 import '../chat/support/plus_grid.dart';
 
@@ -59,12 +62,13 @@ class _Rig {
   late final ChatHarness ui;
   late ProviderContainer container;
 
-  _Rig() {
+  _Rig({FakeVoiceBridge? bridge}) {
     agent = _Agent();
     ui = ChatHarness(
       picker: picker,
       extra: [
         operatingSystemProvider.overrideWithValue('android'),
+        if (bridge != null) voiceBridgeProvider.overrideWithValue(bridge),
         agentBackendsProvider.overrideWith((ref) async => null),
         agentChatProvider.overrideWith(() => agent),
       ],
@@ -111,6 +115,28 @@ class _Rig {
 
 void main() {
   setUpAll(loadTestFonts);
+
+  testWidgets('Android Agent keeps paste available with voice enabled', (tester) async {
+    final bridge = FakeVoiceBridge();
+    final rig = _Rig(bridge: bridge);
+    await rig.pump(tester);
+    final composer = tester.widget<Composer>(find.byType(Composer));
+    await composer.voice!.refresh();
+    await pumpFrames(tester);
+    expect(rig.grid.composer.model('mic')['enabled'], true);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.hasStrings') return {'value': true};
+      if (call.method == 'Clipboard.getData') return {'text': 'agent draft'};
+      return null;
+    });
+    final field = find.byType(TextField);
+    await tester.longPress(field);
+    await pumpFrames(tester);
+    expect(bridge.calls, isEmpty);
+    await tester.tap(find.text(MaterialLocalizations.of(tester.element(field)).pasteButtonLabel));
+    await pumpFrames(tester);
+    expect(composer.controller.text, 'agent draft');
+  });
 
   testWidgets('switching away and back with the menu open retires the selection', (tester) async {
     final rig = _Rig();
