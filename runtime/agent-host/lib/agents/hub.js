@@ -26,6 +26,8 @@
 // Claude and Codex queue input sent while a turn runs; an ACP agent takes one
 // prompt at a time, so the hub keeps that queue for it (#hold, #drain) and
 // announces it with the same `pending.changed` events the native queues emit.
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
 import { accessSync, constants, statSync } from 'node:fs';
 import { mkdir, stat } from 'node:fs/promises';
@@ -116,6 +118,28 @@ const levelOf = level => ({ id: level.id, label: level.label, ...optional('descr
 const commandOf = command => ({ name: command.name, ...optional('description', command.description), ...optional('argumentHint', command.argumentHint) });
 const imageOf = ref => ({ id: ref.id, width: ref.width, height: ref.height, ...optional('mediaType', ref.mediaType), ...optional('name', ref.name) });
 const commandsOf = async capabilities => (capabilities.commands === undefined ? [] : (await capabilities.commands.list().catch(() => [])).map(commandOf));
+
+// agy models prints one tab-separated row per effort. session/new exposes
+// the base id and thought_level separately. Keep non-effort suffixes intact.
+const AGY_EFFORT = /-(low|medium|high|xhigh)$/;
+const runFile = promisify(execFile);
+function agyCatalog(output) {
+  const models = new Map();
+  for (const line of output.split(/\r?\n/)) {
+    const fields = line.split('\t');
+    if (fields.length !== 2 || !/^[\w./:-]{1,256}$/.test(fields[0]) || !fields[1].trim()) continue;
+    const [raw, name] = fields;
+    const level = AGY_EFFORT.exec(raw)?.[1];
+    const id = raw.replace(AGY_EFFORT, '');
+    if (!id) continue;
+    const label = level ? name.replace(/\s+\((low|medium|high|xhigh)\)$/i, '') : name;
+    if (!models.has(id)) models.set(id, { id, label: label.trim(), efforts: [] });
+    const efforts = models.get(id).efforts;
+    if (level && !efforts.includes(level)) efforts.push(level);
+  }
+  if (!models.size) throw new AgentError('catalog-unavailable', 'agy returned no model choices');
+  return { models: [...models.values()] };
+}
 
 /** DSH as its own command offers it (`dsh --profile acp`), for a host DSH does not run in. */
 const DSH_AGENT = { key: 'dsh', label: 'DSH', command: 'dsh', args: ['--profile', 'acp'], versionArgs: ['--version'], hint: 'Install DSH: npm i -g @deepseek-ai/dsh' };
@@ -679,6 +703,21 @@ export class AgentHub {
   gatewayStatus() {
     if (!this.#gateway) return { running: false, host: '127.0.0.1', port: 0, routes: [] };
     return this.#gateway.status();
+  }
+
+  /** A fixed, read-only agy request on the same route as a new chat. */
+  async agyModels() {
+    const { module, backends } = await this.#backends();
+    const command = commandPathOnPath('agy');
+    if (!command || !backends.has('acp:agy')) throw new AgentError('not-installed', 'agy is not installed');
+    const env = typeof module.fileChannelTokens !== 'function' ? process.env : await this.#channelOp(async channels => {
+      await channels.syncGatewayForBackend('acp:agy', target => this.#ensureGateway(target));
+      return { ...process.env, ...this.#resolveAgyEnv(module) };
+    });
+    const { stdout } = await runFile(command, ['models'], {
+      cwd: homedir(), env, timeout: 12000, killSignal: 'SIGKILL', maxBuffer: 128 * 1024, windowsHide: true,
+    }).catch(() => { throw new AgentError('catalog-unavailable', 'could not read agy models'); });
+    return agyCatalog(stdout);
   }
 
   /** Model channels (channels.js) and the agents they can go to, as detection last saw them; nothing is started. */
@@ -2068,13 +2107,15 @@ export class AgentHub {
             if (configurePi) {
               await this.#confirmPiDefaults(created, picks);
               created.piDefaultsPending = false;
+            } else if (backendId === 'acp:agy') {
+              await this.#configureAgyPeer(key, picks);
             } else {
               await this.#setUp(key, picks);
             }
           }
           return key;
         } catch (error) {
-          if (configurePi && created && live(key) === created) await this.close(key);
+          if ((configurePi || backendId === 'acp:agy') && created && live(key) === created) await this.close(key);
           throw error;
         } finally {
           if (created) setImmediate(() => { if (live(key) === created) unclaim(key); });
@@ -2155,6 +2196,30 @@ export class AgentHub {
       if (error?.code === 'pi-config-unconfirmed') throw error;
       throw failure();
     }
+  }
+
+  // Only called for a newly created Hive member. A direct chat resolves
+  // its local preferences in the App, and a resumed member keeps its model.
+  async #configureAgyPeer(key, { model, mode, effort }) {
+    const caps = this.#require(key).session.capabilities;
+    const ids = new Set((await caps.models?.list() ?? []).map(option => option.id));
+    const base = model?.replace(AGY_EFFORT, '') ?? 'gemini-helium';
+    const level = effort ?? (model && AGY_EFFORT.exec(model)?.[1]) ?? 'high';
+    const combined = base + '-' + level;
+    const selected = ids.has(base) ? base : ids.has(combined) ? combined : model;
+    if (selected && caps.models?.current().model !== selected) {
+      if (!ids.has(selected)) throw new AgentError('model-unavailable', 'agy does not offer the selected model');
+      const result = await this.setModel(key, selected);
+      if (result?.kind === 'refused' || caps.models.current().model !== selected) {
+        throw new AgentError('model-unavailable', 'agy did not confirm the selected model');
+      }
+    }
+    if (selected === base && (effort || model !== base || base === 'gemini-helium') &&
+        caps.effort?.levels().some(option => option.id === level) && caps.effort.current() !== level) {
+      await this.setEffort(key, level);
+      if (caps.effort.current() !== level) throw new AgentError('effort-unavailable', 'agy did not confirm the selected effort');
+    }
+    if (mode) await this.#setUp(key, { mode });
   }
 
   /** A session another agent opened starts as the person's own new ones do; what it cannot take is left. */

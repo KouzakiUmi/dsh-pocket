@@ -201,6 +201,9 @@ export function createAgentCommands(hub, {
     async 'api-key-remove'(message) {
       return hub.removeApiKey(str(message.backend, 128) ?? '', str(message.keyId, 128) ?? '');
     },
+    async 'agy-models'() {
+      return hub.agyModels();
+    },
     // `channelId`, not `id`: `id` is the channel request's own.
     async channels() {
       return hub.channels();

@@ -39,6 +39,7 @@ void main() {
     required List<AgentOption> modelOptions,
     String? initialModel,
     ModelChannels? piChannels,
+    AgyCatalog? agy,
     ModelChannels Function()? readChannels,
     String initialMode = 'plan',
     String initialEffort = 'high',
@@ -55,7 +56,9 @@ void main() {
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     }
     final host = HostRef.ssh(hostId);
-    final selected = piChannels == null
+    final selected = agy != null
+        ? const AgentBackendInfo(id: 'acp:agy', label: 'Antigravity', acp: true, installed: true)
+        : piChannels == null
         ? backend
         : const AgentBackendInfo(id: 'acp:pi', label: 'Pi', acp: true, installed: true);
     final defaultsKey = 'agent_defaults.ssh.$hostId.${selected.id}';
@@ -98,6 +101,7 @@ void main() {
           ),
           modelChannelsProvider.overrideWith((ref) async => readChannels?.call() ?? piChannels),
           agentApiKeysProvider.overrideWith((ref, id) async => null),
+          if (agy != null) agyCatalogProvider.overrideWith((_) async => agy),
           agentInventoryProvider.overrideWith((ref, id) async => null),
           agentBackendChoiceProvider.overrideWith(() => _FixedChoice(selected.id)),
         ],
@@ -128,6 +132,34 @@ void main() {
     addTearDown(() => bus.setMockMethodCallHandler(SystemChannels.platform_views, null));
     return () => channel;
   }
+
+  testWidgets('agy settings show the real Helium default and remember a manual choice before first chat', (
+    tester,
+  ) async {
+    final container = await openSettings(
+      tester,
+      modelOptions: const [],
+      seedPrefs: false,
+      agy: const (
+        models: [
+          AgentOption(id: 'gemini-helium', label: 'Gemini Helium'),
+          AgentOption(id: 'gemini-4-neon', label: 'Gemini Neon'),
+        ],
+        efforts: {
+          'gemini-helium': [AgentOption(id: 'high', label: 'High')],
+        },
+      ),
+    );
+    expect(find.text('Gemini Helium'), findsOneWidget);
+    expect(container.read(agentChatDefaultsProvider('acp:agy')).model, isNull);
+    await tester.ensureVisible(find.text('Gemini Helium'));
+    await tester.tap(find.text('Gemini Helium'));
+    await pumpFrames(tester);
+    await tester.tap(find.text('Gemini Neon'));
+    await pumpFrames(tester);
+    expect(container.read(agentChatDefaultsProvider('acp:agy')).model, 'gemini-4-neon');
+    expect(find.text('Gemini Neon'), findsOneWidget);
+  });
 
   testWidgets('Android defaults replace a provider while open, even when the model name is reused', (tester) async {
     final renders = <Map>[];

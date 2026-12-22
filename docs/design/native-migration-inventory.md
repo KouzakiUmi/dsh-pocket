@@ -24,6 +24,7 @@
 - [聊天加号菜单](../../app/lib/ui/chat/widgets/plus_panel.dart)在 Android 的 DSH 和 Agent 聊天中使用[原生网格](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativePlusGrid.kt)。内置入口按连接能力显示，DSH 可另列最多八个插件工具。跨端只传显示信息、版本和位置。等值重建和主题、字号调整保留当前操作版本，插件被替换或操作内容改变后旧点击失效。按钮内的竖向拖动超过系统阈值后取消点击。弹层滚动、会话设置、插件执行、文件选取和草稿归属仍由 Flutter 与 Dart 管理。原生加载失败可在弹层内重试或取消。
 - 蜂群房间任务及成员间委派遇到连接重置、超时和临时服务错误时，宿主在原会话中最多重试两次，分别等待 0.5 秒和 1.5 秒。成员状态显示重试进度。只有确认未投递的消息可以原样重发，已经启动的任务会收到续做提示。停止、撤回、权限拒绝、配额耗尽和结果未知的投递不自动重发。
 - 「切换主机」将 Agent 引擎默认折叠，展开时在固定高度内加载和滚动。[自定义 Agent 预设](agent-cli-acp.md)新增 Kiro、Devin、Perch、Kimi、GitHub Copilot、Cursor、Cline、Kilo 和 Mistral Vibe，仅填入命令，需先在目标主机安装并登录。
+- Antigravity 新对话和设置页通过当前主机的 `agy models` 获取可用模型及其思考档位。单聊与蜂群新成员在会话支持时优先 Gemini Helium High，手选模型与档位优先，旧会话保持原样。旧宿主可沿用最近会话目录。更换提供商后以新会话回读为准。
 - 移除独立 Gemini CLI 的探测、登录、安装、渠道和蜂群成员入口。旧主机与本机缓存中的该预设也会隐藏。保留已有文件、会话记录、Gemini 协议和 Antigravity。
 - [Agent 模型选择](../../app/lib/ui/chat/agent/agent_model_sheet.dart)与[新对话默认值](../../app/lib/ui/remote/agent_settings_page.dart)共用渠道模型列表。Codex 使用原始模型 ID，OpenCode 和 Pi 使用宿主配置的完整提供商与模型 ID。切换或编辑渠道后重新读取运行中会话，忽略上个渠道的迟到回复。只有当前会话回报的选项可以直接切换。Claude、Qwen 和 Antigravity 的渠道模型单列展示，避免将上游名称当成会话档位。Codex 运行中的网关会话按实际路由更新可选项，切回直连或官方登录后，未重启的旧会话保留原网关列表。更换地址、协议、密钥和请求头后，旧的模型发现与连接测试结果失效，保留手动编辑。
 - [Agent 聊天](../../app/lib/ui/chat/agent_chat_screen.dart)在切换会话或主机后丢弃旧菜单的点击、文件选择结果和报错。切回原会话也不会恢复已失效的选择。正常选取保留草稿文字。

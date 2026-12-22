@@ -116,6 +116,140 @@ void main() {
     await pumpFrames(tester, 4);
   }
 
+  testWidgets('a fresh agy catalog replaces old models and refreshes before creating any session', (tester) async {
+    const backend = 'acp:agy';
+    final (:server, :container) = await mountNewChat(
+      tester,
+      'agy-list',
+      backend: backend,
+      channels: const ModelChannels(),
+      initialPrefs: {
+        'agent_defaults.ssh.agy-list.acp:agy': jsonEncode({
+          'learned': true,
+          'models': [
+            {'id': 'retired', 'label': 'Retired'},
+          ],
+        }),
+      },
+    );
+    var calls = 0;
+    server.handlers['agy-models'] = (req, socket) => socket.push({
+      'id': req['id'],
+      'ok': true,
+      'result': {
+        'models': [
+          {
+            'id': 'gemini-helium',
+            'label': 'Gemini Helium',
+            'efforts': ['high', 'medium'],
+          },
+          {
+            'id': 'new-${++calls}',
+            'label': 'New',
+            'efforts': ['low'],
+          },
+        ],
+      },
+    });
+    await openSheet(tester);
+    SessionModelPicker picker() => tester.widget<SessionModelPicker>(find.byType(SessionModelPicker));
+    expect(picker().models.map((m) => m.id), ['gemini-helium', 'new-1']);
+    final view = container.read(agentChatControlsProvider).view;
+    expect((view.model, view.effort), ('gemini-helium', 'high'));
+    expect(view.capabilities.efforts.map((e) => e.id), ['medium', 'high']);
+    await tester.tap(find.byKey(const ValueKey('agent-session-model-refresh')));
+    await pumpFrames(tester, 4);
+    expect(picker().models.map((m) => m.id), ['gemini-helium', 'new-2']);
+    await tester.tap(find.byKey(const ValueKey('new-2')));
+    await pumpFrames(tester, 3);
+    expect(container.read(agentChatControlsProvider).view.capabilities.efforts.single.id, 'low');
+    expect((await readAgentChatDefaults(const HostRef.ssh('agy-list'), backend)).model, 'new-2');
+    expect(server.requests.where((r) => ['open', 'model', 'submit'].contains(r['op'])), isEmpty);
+  });
+
+  test('agy preserves manual choices and resolves both ACP formats', () {
+    const helium = AgentOption(id: 'gemini-helium', label: 'Helium');
+    const other = AgentOption(id: 'other', label: 'Other');
+    const combined = AgentOption(id: 'gemini-helium-high', label: 'Helium High');
+    expect(agyChoice(const AgentChatDefaults(), [other]), (model: null, effort: null));
+    expect(agyChoice(const AgentChatDefaults(), [combined]), (model: combined.id, effort: null));
+    expect(agyChoice(const AgentChatDefaults(model: 'other', effort: 'low'), [helium, other]), (
+      model: 'other',
+      effort: 'low',
+    ));
+    expect(agyChoice(const AgentChatDefaults(model: 'gemini-helium-medium'), [helium]), (
+      model: helium.id,
+      effort: 'medium',
+    ));
+  });
+
+  for (final confirm in [true, false]) {
+    testWidgets('agy verifies live Helium and effort before first prompt (confirmed=$confirm)', (tester) async {
+      const backend = 'acp:agy';
+      final (:server, :container) = await mountNewChat(
+        tester,
+        'agy-new-$confirm',
+        backend: backend,
+        channels: const ModelChannels(),
+      );
+      var model = 'gemini-4-neon';
+      var effort = 'low';
+      server.handlers['open'] = (req, socket) => socket.push({
+        'id': req['id'],
+        'ok': true,
+        'result': {
+          'key': '$backend/new',
+          'backendId': backend,
+          'sessionId': 'new',
+          'cwd': '/work',
+          'status': 'idle',
+          'capabilities': const {},
+          'events': const [],
+        },
+      });
+      server.handlers['capabilities'] = (req, socket) => socket.push({
+        'id': req['id'],
+        'ok': true,
+        'result': {
+          'models': {
+            'current': model,
+            'options': [
+              {'id': 'gemini-helium'},
+              {'id': 'gemini-4-neon'},
+            ],
+          },
+          'effort': {
+            'current': effort,
+            'levels': [
+              {'id': 'high'},
+              {'id': 'low'},
+            ],
+          },
+        },
+      });
+      server.handlers['model'] = (req, socket) {
+        model = req['model'] as String;
+        socket.push({
+          'id': req['id'],
+          'ok': true,
+          'result': {'kind': 'switched'},
+        });
+      };
+      server.handlers['effort'] = (req, socket) {
+        if (confirm) effort = req['effort'] as String;
+        socket.push({'id': req['id'], 'ok': true, 'result': <String, Object?>{}});
+      };
+      expect(await container.read(agentChatProvider.notifier).send('hello'), confirm);
+      expect(model, 'gemini-helium');
+      expect(effort, confirm ? 'high' : 'low');
+      expect(
+        server.requests.map((r) => r['op']),
+        containsAllInOrder(['open', 'capabilities', 'model', 'capabilities', 'effort', 'capabilities']),
+      );
+      expect(server.requests.where((r) => r['op'] == 'submit'), hasLength(confirm ? 1 : 0));
+    });
+  }
+
   for (final (backend, prefix) in [('codex', ''), ('acp:opencode', 'dsh-go-new/'), ('acp:pi', 'deepseek/')]) {
     testWidgets('an open $backend picker replaces the old catalog on provider change', (tester) async {
       ModelChannels channel(String id, String model) => ModelChannels(

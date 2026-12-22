@@ -227,7 +227,10 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
         _failure = null;
       });
       try {
-        await ref.read(modelChannelsProvider.future);
+        await Future.wait<Object?>([
+          ref.read(modelChannelsProvider.future),
+          if (view.backendId == 'acp:agy') ref.refresh(agyCatalogProvider.future),
+        ]);
       } catch (_) {
         if (mounted && _sameConversation) _failure = context.l10n.modelChannelsLoadFailed;
       } finally {
@@ -388,14 +391,23 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
               ],
             ),
           ),
-        // Blank chats refresh the channel list without launching a process.
-        if (saved || view.started || routes || channel != null)
+        // A blank chat may query agy models, but never opens a session.
+        if (saved || view.started || routes || channel != null || view.backendId == 'acp:agy')
           TextButton(
             key: const ValueKey('agent-session-model-refresh'),
             onPressed: _busy || view.opening || !view.connected ? null : _refresh,
             child: Text(saved ? l10n.sessionModelWake : l10n.sessionModelRefresh),
           ),
-        if (_busy) const LinearProgressIndicator(),
+        if (_busy ||
+            (!view.started && !saved && view.backendId == 'acp:agy' && ref.watch(agyCatalogProvider).isLoading))
+          const LinearProgressIndicator(),
+        if (!_busy &&
+            _failure == null &&
+            !view.started &&
+            !saved &&
+            view.backendId == 'acp:agy' &&
+            ref.watch(agyCatalogProvider).hasError)
+          Text(l10n.modelChannelsLoadFailed),
         if (unavailable) Text(l10n.piConfigUnconfirmed),
         if (channel != null &&
             (missingConfigured || options.isEmpty || !const {'codex', 'acp:opencode'}.contains(view.backendId)))

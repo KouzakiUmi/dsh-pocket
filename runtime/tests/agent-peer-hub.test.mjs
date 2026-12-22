@@ -1,9 +1,9 @@
 // What a hub adds for its agents to take part together: DSH as an agent of its own where
 // DSH does not run the host, and sessions that start as the person's own new ones do.
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { AgentHub } from '../agent-host/lib/agents/hub.js';
 import { AgentHub as BridgeHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
@@ -62,6 +62,78 @@ test("sessions agents open for each other start with the person's picks, also af
 });
 
 for (const [name, Hub] of [['host', AgentHub], ['bridge', BridgeHub]]) {
+  test(`${name}: fixed agy command groups thought levels without opening a chat or exposing stderr`, async t => {
+    const bin = mkdtempSync(join(tmpdir(), 'agy-cli-'));
+    const original = process.env.PATH;
+    process.env.PATH = bin + delimiter + original;
+    t.after(() => { process.env.PATH = original; rmSync(bin, { recursive: true, force: true }); });
+    const cli = join(bin, 'agy');
+    writeFileSync(cli, `#!/bin/sh
+[ "$#" = 1 ] && [ "$1" = models ] || exit 1
+printf 'loading...\\ngemini-helium-high\\tGemini Helium (High)\\ngemini-helium-low\\tGemini Helium (Low)\\ngemini-pro-orchestrator-neon\\tOrchestrator (Neon)\\n'
+`, { mode: 0o755 });
+    const fake = fakeModule();
+    fake.module.ACP_PRESETS = [{ key: 'agy', label: 'AGY', command: 'agy', args: ['acp'] }, { key: 'gemini', label: 'retired' }];
+    const hub = hubs(t, Hub)(fake);
+    assert.deepEqual(await hub.agyModels(), { models: [
+      { id: 'gemini-helium', label: 'Gemini Helium', efforts: ['high', 'low'] },
+      { id: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)', efforts: [] },
+    ] });
+    await assert.rejects(hub.start({ backendId: 'acp:gemini', target: { kind: 'create', cwd: bin } }), /unknown|no such|not found/i);
+    writeFileSync(cli, '#!/bin/sh\necho secret >&2\nexit 1\n');
+    await assert.rejects(hub.agyModels(), e => e.code === 'catalog-unavailable' && !e.message.includes('secret'));
+  });
+
+  test(`${name}: new agy peers honor advertised Helium, manual settings, legacy ids and resumed sessions`, async t => {
+    const fake = fakeModule();
+    fake.module.ACP_PRESETS = [{ key: 'agy', label: 'AGY', command: 'agy', args: ['acp'] }];
+    const create = fake.module.createAcpBackend;
+    let ids = ['neon', 'gemini-helium'], refuse = false;
+    const changes = [];
+    fake.module.createAcpBackend = spec => {
+      const backend = create(spec);
+      const open = backend.open;
+      backend.open = async target => {
+        const session = await open(target);
+        let model = 'neon', effort = 'low';
+        session.capabilities.models = {
+          list: async () => ids.map(id => ({ id, label: id })),
+          current: () => ({ model }),
+          set: async ref => {
+            if (refuse) return { kind: 'refused' };
+            changes.push(model = ref.model);
+            return { kind: 'switched' };
+          },
+        };
+        session.capabilities.effort = {
+          levels: () => ['low', 'medium', 'high'].map(id => ({ id, label: id })),
+          current: () => effort,
+          set: async id => { changes.push(effort = id); },
+        };
+        return session;
+      };
+      return backend;
+    };
+    const hub = hubs(t, Hub)(fake, { peers: [] });
+    const open = session => hub.peers.open('acp:agy', '/w', session);
+    await open();
+    assert.deepEqual(changes.splice(0), ['gemini-helium', 'high']);
+    await open('acp:agy/old');
+    assert.deepEqual(changes, []);
+    await hub.keepPeerDefaults({ 'acp:agy': { model: 'neon', effort: 'medium' } });
+    await open();
+    assert.deepEqual(changes.splice(0), ['medium']);
+    await hub.keepPeerDefaults({ 'acp:agy': {} });
+    ids = ['neon'];
+    await open();
+    assert.deepEqual(changes, []);
+    ids = ['gemini-helium-high'];
+    await open();
+    assert.deepEqual(changes.splice(0), ['gemini-helium-high']);
+    refuse = true;
+    await assert.rejects(open(), /did not confirm/);
+  });
+
   test(`${name}: resuming a private chat after restart restores only its own room seat`, async t => {
     const hub = hubs(t, Hub);
     const first = hub(fakeModule(), { peers: [] });

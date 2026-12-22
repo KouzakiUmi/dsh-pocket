@@ -1054,15 +1054,23 @@ class AgentChatController extends Notifier<AgentChatView> {
 
     // Some ACP agents announce their model catalog just after session/new.
     // Re-read once before deciding whether the saved model is still offered.
-    final wanted = defaults.model;
+    final agy = _backend == 'acp:agy';
+    var wanted = defaults.model;
     if ((_backend.startsWith('acp:') || _backend == 'codex') &&
-        wanted != null &&
-        wanted != state.model &&
-        !state.capabilities.models.any((option) => option.id == wanted)) {
+        ((agy && state.capabilities.models.isEmpty) ||
+            (wanted != null &&
+                wanted != state.model &&
+                !state.capabilities.models.any((option) => option.id == wanted)))) {
       await refreshSessionModels();
       checkSession();
     }
     final caps = state.capabilities;
+    var desiredEffort = defaults.effort;
+    if (agy) {
+      final choice = agyChoice(defaults, caps.models);
+      wanted = choice.model;
+      desiredEffort = choice.effort;
+    }
     final needMode =
         defaults.mode != null &&
         defaults.mode != state.mode &&
@@ -1078,14 +1086,19 @@ class AgentChatController extends Notifier<AgentChatView> {
         final now = state.capabilities;
         // A failed switch must not change the effort of the fallback model.
         if (wanted != null && now.model != wanted) return;
-        if (differs(now.efforts, now.effort, defaults.effort)) await setEffort(defaults.effort);
+        if (differs(now.efforts, now.effort, desiredEffort)) {
+          await setEffort(desiredEffort);
+          if (agy && state.capabilities.effort != desiredEffort) {
+            throw DshProtocolException(appL10n.sessionModelMismatch);
+          }
+        }
       }(),
       if (needMode) setMode(defaults.mode!),
     ]);
     checkSession();
     // Do not silently submit the first prompt to another model when a
     // configured provider has not yet been picked up by the process.
-    if ((_backend == 'codex' || _backend == 'acp:opencode') && wanted != null && state.capabilities.model != wanted) {
+    if (_backend != 'acp:pi' && wanted != null && state.capabilities.model != wanted) {
       throw DshProtocolException(appL10n.sessionModelMismatch);
     }
     if (_backend == 'acp:pi' &&
@@ -1684,12 +1697,19 @@ class AgentChatController extends Notifier<AgentChatView> {
     try {
       await target.channel.setEffort(target.key, effort);
       if (!target.current()) return false;
-      if (_backend == 'acp:pi') {
+      if (_backend == 'acp:pi' || _backend == 'acp:agy') {
         final model = state.capabilities.model;
         final caps = await target.channel.sessionCapabilities(target.key);
         if (!target.current()) return false;
         final confirmed = caps.effort == effort && (model == null || model == caps.model);
-        _applyConfiguration(caps, error: confirmed ? null : appL10n.piConfigUnconfirmed);
+        _applyConfiguration(
+          caps,
+          error: confirmed
+              ? null
+              : _backend == 'acp:pi'
+              ? appL10n.piConfigUnconfirmed
+              : appL10n.sessionModelMismatch,
+        );
         return confirmed;
       }
       _transcript.effort = effort;

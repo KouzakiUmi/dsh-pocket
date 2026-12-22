@@ -204,8 +204,10 @@ Future<AgentChatDefaults> readAgentChatDefaults(HostRef host, String backend) as
       if (defaults.learned) return defaults;
       // Channel-backed picks can precede the first live session.
       return AgentChatDefaults(
-        model: const {'acp:pi', 'acp:opencode', 'codex'}.contains(backend) ? defaults.model : null,
-        effort: backend == 'acp:pi' && defaults.model?.startsWith('dsh-go-') == true ? defaults.effort : null,
+        model: const {'acp:pi', 'acp:opencode', 'codex', 'acp:agy'}.contains(backend) ? defaults.model : null,
+        effort: backend == 'acp:agy' || (backend == 'acp:pi' && defaults.model?.startsWith('dsh-go-') == true)
+            ? defaults.effort
+            : null,
         mode: defaults.mode,
         modes: agentKnownModes(backend),
         loaded: true,
@@ -421,8 +423,65 @@ final configuredAgentModelsProvider = Provider.autoDispose.family<List<AgentOpti
   ];
 });
 
+typedef AgyCatalog = ({List<AgentOption> models, Map<String, List<AgentOption>> efforts});
+
+/// Only queried while showing new-chat choices. Never write CLI rows over
+/// live ACP capabilities, which may use the legacy combined IDs.
+final agyCatalogProvider = FutureProvider.autoDispose<AgyCatalog?>((ref) async {
+  final host = ref.watch(activeHostProvider);
+  ref.watch(agentModelScopeProvider((host: host, backend: 'acp:agy')));
+  final connection = ref.watch(activeConnectionProvider.select((c) => c.value));
+  if (connection == null || connection.kind != host.kind || (connection.hostId != null && connection.hostId != host.id)) {
+    return null;
+  }
+  final channel = connection.client.openAgentChannel();
+  try {
+    final reply = await channel.request('agy-models', {}, timeout: const Duration(seconds: 15));
+    if (reply case {'models': final List rows}) {
+      final models = <AgentOption>[];
+      final efforts = <String, List<AgentOption>>{};
+      for (final row in rows.whereType<Map>()) {
+        final model = AgentOption.fromJson(row);
+        if (model.id.isEmpty || efforts.containsKey(model.id)) continue;
+        models.add(model);
+        final levels = row['efforts'];
+        efforts[model.id] = [
+          for (final id in const ['low', 'medium', 'high', 'xhigh'])
+            if (levels is List && levels.contains(id)) AgentOption(id: id, label: id),
+        ];
+      }
+      if (models.isNotEmpty) return (models: models, efforts: efforts);
+    }
+    throw const FormatException('Missing agy catalog');
+  } on DshRemoteException catch (error) {
+    if (agentOpUnsupported(error)) return null;
+    rethrow;
+  } finally {
+    unawaited(channel.dispose());
+  }
+}, retry: (_, _) => null);
+
+/// Project a saved choice onto the protocol advertised by this particular
+/// session. A missing Helium leaves the CLI's own default alone.
+({String? model, String? effort}) agyChoice(AgentChatDefaults defaults, List<AgentOption> models) {
+  final saved = defaults.model;
+  final suffix = saved == null ? null : RegExp(r'-(low|medium|high|xhigh)$').firstMatch(saved);
+  final base = suffix == null ? saved ?? 'gemini-helium' : saved!.substring(0, suffix.start);
+  final effort = defaults.effort ?? suffix?.group(1) ?? (base == 'gemini-helium' ? 'high' : null);
+  bool offers(String id) => models.any((m) => m.id == id);
+  if (offers(base)) return (model: base, effort: effort);
+  final combined = '$base-${effort ?? 'high'}';
+  if (offers(combined)) return (model: combined, effort: null);
+  return (model: saved, effort: defaults.effort);
+}
+
 final agentDefaultModelsProvider = Provider.autoDispose.family<List<AgentOption>, String>((ref, backend) {
   if (backend == 'acp:pi') return ref.watch(piDefaultModelsProvider);
+  if (backend == 'acp:agy') {
+    final catalog = ref.watch(agyCatalogProvider);
+    if (catalog.asData?.value case final rows?) return rows.models;
+    if (catalog.isLoading) return const [];
+  }
   final configured = ref.watch(configuredAgentModelsProvider(backend));
   if (configured.isNotEmpty) return configured;
   final learned = ref.watch(agentChatDefaultsProvider(backend).select((d) => d.models));
@@ -430,6 +489,19 @@ final agentDefaultModelsProvider = Provider.autoDispose.family<List<AgentOption>
     return learned.where((m) => !m.id.startsWith('dsh-go-')).toList(growable: false);
   }
   return learned;
+});
+
+final agentDefaultEffortsProvider = Provider.autoDispose.family<List<AgentOption>, String>((ref, backend) {
+  if (backend == 'acp:pi') return ref.watch(piDefaultEffortsProvider);
+  final defaults = ref.watch(agentChatDefaultsProvider(backend));
+  if (backend == 'acp:agy') {
+    final catalog = ref.watch(agyCatalogProvider);
+    if (catalog.asData?.value case final rows?) {
+      return rows.efforts[agyChoice(defaults, rows.models).model] ?? const [];
+    }
+    if (catalog.isLoading) return const [];
+  }
+  return defaults.efforts;
 });
 
 /// What the chat's model, thinking-depth and mode controls show and offer: the
@@ -445,19 +517,25 @@ final agentChatControlsProvider = Provider<({AgentChatView view, bool unknown})>
   final defaults = ref.watch(agentChatDefaultsProvider(view.backendId));
   final modes = defaults.modes.isNotEmpty ? defaults.modes : agentKnownModes(view.backendId);
   final models = view.saved != null ? view.capabilities.models : ref.watch(agentDefaultModelsProvider(view.backendId));
+  final choice = view.saved == null && view.backendId == 'acp:agy'
+      ? agyChoice(defaults, models)
+      : (model: defaults.model, effort: defaults.effort);
+  final efforts = view.saved != null
+      ? view.capabilities.efforts
+      : ref.watch(agentDefaultEffortsProvider(view.backendId));
   return (
     view: view.withCapabilities(
       AgentSessionCapabilities(
-        model: view.saved == null ? defaults.model : view.capabilities.model,
+        model: view.saved == null ? choice.model : view.capabilities.model,
         models: models,
         mode: view.saved != null ? (view.pendingMode ?? view.transcript.mode) : defaults.mode,
         modes: modes,
-        effort: view.saved == null ? defaults.effort : view.capabilities.effort,
-        efforts: view.saved != null
-            ? view.capabilities.efforts
-            : view.backendId == 'acp:pi'
-            ? ref.watch(piDefaultEffortsProvider)
-            : defaults.efforts,
+        effort: view.saved != null
+            ? view.capabilities.effort
+            : view.backendId == 'acp:agy' && !efforts.any((e) => e.id == choice.effort)
+            ? null
+            : choice.effort,
+        efforts: efforts,
       ),
     ),
     unknown: !defaults.learned && models.isEmpty,

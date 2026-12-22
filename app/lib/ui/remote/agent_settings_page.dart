@@ -463,14 +463,30 @@ class _NewChatDefaults extends ConsumerWidget {
     final channel = ref.watch(singleAgentChannelProvider(backendId));
     final scopeModels = backendId == 'acp:pi' ? ref.watch(piChannelModelsProvider) : null;
     final models = ref.watch(agentDefaultModelsProvider(backendId));
-    final unavailable = defaults.model != null && scopeModels?.allows(defaults.model!) == false;
     final controller = ref.read(agentChatDefaultsProvider(backendId).notifier);
     // A previous thinking default must remain clearable even after the new
     // model reports no levels at all.
-    final efforts = backendId == 'acp:pi' ? ref.watch(piDefaultEffortsProvider) : defaults.efforts;
+    final efforts = ref.watch(agentDefaultEffortsProvider(backendId));
+    final agy = backendId == 'acp:agy' ? ref.watch(agyCatalogProvider) : null;
+    final choice = agy == null ? (model: defaults.model, effort: defaults.effort) : agyChoice(defaults, models);
+    final unavailable =
+        choice.model != null &&
+        (scopeModels?.allows(choice.model!) == false ||
+            (agy?.isLoading != true && !models.any((m) => m.id == choice.model)));
+    final preferred = agy == null ? null : agyChoice(const AgentChatDefaults(), models).model;
+    final preferredName = models.where((m) => m.id == preferred).firstOrNull?.label;
+    final automaticEffort = agy != null && choice.model == 'gemini-helium' && efforts.any((e) => e.id == 'high')
+        ? effortLabel('high')
+        : null;
     final endpoint = scopeModels?.endpointFor(defaults.model);
-    final showEffort = efforts.isNotEmpty || (backendId == 'acp:pi' && defaults.effort != null);
-    if (channel == null && !unavailable && defaults.learned && models.isEmpty && defaults.modes.isEmpty && !showEffort) {
+    final showEffort = efforts.isNotEmpty || defaults.effort != null;
+    if (agy == null &&
+        channel == null &&
+        !unavailable &&
+        defaults.learned &&
+        models.isEmpty &&
+        defaults.modes.isEmpty &&
+        !showEffort) {
       return const SizedBox.shrink();
     }
 
@@ -489,6 +505,7 @@ class _NewChatDefaults extends ConsumerWidget {
       required String Function(AgentOption option) labelOf,
       String? Function(AgentOption option)? subtitleOf,
       ModelChannel? thinkingChannel,
+      String? automatic,
       required FutureOr<void> Function(String? picked) onPicked,
     }) async {
       final picked = await showChoiceSheet<Object>(
@@ -496,7 +513,7 @@ class _NewChatDefaults extends ConsumerWidget {
         title: title,
         selected: current ?? '',
         choices: [
-          Choice('', l10n.commonDefault, subtitle: l10n.agentSettingsDefaultChoice(label)),
+          Choice('', l10n.commonDefault, subtitle: automatic ?? l10n.agentSettingsDefaultChoice(label)),
           for (final option in options)
             Choice(
               option.id,
@@ -540,6 +557,7 @@ class _NewChatDefaults extends ConsumerWidget {
         await pick(
           title: l10n.agentControlModel,
           options: models,
+          automatic: preferredName,
           current: defaults.model,
           labelOf: (o) => o.label,
           onPicked: (id) => applyModel(id, defaults.model, revision),
@@ -572,7 +590,7 @@ class _NewChatDefaults extends ConsumerWidget {
                           ListPageRow(
                             key: const ValueKey('agent-default-model-clear'),
                             title: l10n.commonDefault,
-                            subtitle: l10n.agentSettingsDefaultChoice(label),
+                            subtitle: preferredName ?? l10n.agentSettingsDefaultChoice(label),
                             trailing: shown == null ? const SelectedMark() : null,
                             chevron: false,
                             onTap: () => choose(null),
@@ -616,6 +634,16 @@ class _NewChatDefaults extends ConsumerWidget {
           ListPageCard(
             title: l10n.agentSettingsDefaults,
             children: [
+              if (agy != null)
+                ListPageRow(
+                  icon: AppIcons.refresh,
+                  title: agy.hasError ? l10n.modelChannelsLoadFailed : l10n.sessionModelRefresh,
+                  chevron: false,
+                  trailing: agy.isLoading
+                      ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : null,
+                  onTap: agy.isLoading ? null : () => ref.invalidate(agyCatalogProvider),
+                ),
               if (channel != null && models.isEmpty) ChannelModelSummary(channel),
               if ((!defaults.learned || channel != null) && models.isEmpty)
                 ListPageRow(
@@ -632,17 +660,22 @@ class _NewChatDefaults extends ConsumerWidget {
                   title: l10n.agentControlModel,
                   value: unavailable
                       ? l10n.sessionModelUnknown
-                      : valueOf(defaults.model, models, (id, name) => name ?? agentShortModel(id) ?? id),
+                      : valueOf(choice.model, models, (id, name) => name ?? agentShortModel(id) ?? id),
                   onTap: () => unawaited(pickModel()),
                 ),
               if (showEffort)
                 ListPageRow(
                   leading: ThinkGlyph(size: 20, color: iconColor),
                   title: l10n.engineFieldReasoningEffort,
-                  value: valueOf(defaults.effort, efforts, effortLabel),
+                  value: choice.effort != null && !efforts.any((e) => e.id == choice.effort)
+                      ? defaults.effort == null
+                            ? l10n.commonDefault
+                            : l10n.sessionModelUnknown
+                      : valueOf(choice.effort, efforts, effortLabel),
                   onTap: () => pick(
                     title: l10n.engineFieldReasoningEffort,
                     options: efforts,
+                    automatic: automaticEffort,
                     thinkingChannel: endpoint?.reasoning == false ? endpoint?.channel : null,
                     current: defaults.effort,
                     labelOf: (o) => effortLabel(o.id, o.label),
@@ -650,7 +683,7 @@ class _NewChatDefaults extends ConsumerWidget {
                       final latest = ref.read(agentChatDefaultsProvider(backendId));
                       if (!identical(revision, ref.read(catalog))) return;
                       if (latest.model != defaults.model || latest.effort != defaults.effort) return;
-                      final available = backendId == 'acp:pi' ? ref.read(piDefaultEffortsProvider) : latest.efforts;
+                      final available = ref.read(agentDefaultEffortsProvider(backendId));
                       if (effort != null && !available.any((option) => option.id == effort)) return;
                       await controller.pick(effort: effort);
                     },
@@ -677,7 +710,11 @@ class _NewChatDefaults extends ConsumerWidget {
                 ),
             ],
           ),
-          FeatureNote(l10n.agentSettingsDefaultsHint(label)),
+          FeatureNote(
+            preferredName == null
+                ? l10n.agentSettingsDefaultsHint(label)
+                : '${l10n.agentModelDefault} · $preferredName',
+          ),
         ],
       ),
     );
