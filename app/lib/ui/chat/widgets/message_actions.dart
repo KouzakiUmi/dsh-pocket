@@ -6,12 +6,15 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../speech/read_aloud.dart';
 import '../../common/bleed.dart';
 import '../../common/fluid_bits.dart';
+import '../../common/native_action_panel.dart' show nativeActionsProvider;
+import '../../common/native_panel_host.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import 'message_menu.dart';
@@ -35,7 +38,7 @@ Future<void> copyMessage(BuildContext context, String text, {bool toast = true})
 /// conversation's last reply only) and ⋯ ([onMore]), which opens the same
 /// menu as a long-press (select, quote…). [trailing] (the turn footnote)
 /// sits at the row's right end.
-class ReplyActionRow extends StatefulWidget {
+class ReplyActionRow extends ConsumerStatefulWidget {
   const ReplyActionRow({
     super.key,
     required this.text,
@@ -77,10 +80,11 @@ class ReplyActionRow extends StatefulWidget {
   final Widget? trailing;
 
   @override
-  State<ReplyActionRow> createState() => _ReplyActionRowState();
+  ConsumerState<ReplyActionRow> createState() => _ReplyActionRowState();
 }
 
-class _ReplyActionRowState extends State<ReplyActionRow> {
+class _ReplyActionRowState extends ConsumerState<ReplyActionRow> {
+  int _revision = 0;
   bool _copied = false;
   Timer? _copiedReset;
 
@@ -105,6 +109,12 @@ class _ReplyActionRowState extends State<ReplyActionRow> {
     final l10n = context.l10n;
     final colors = Theme.of(context).colorScheme;
     final muted = DshColors.of(context).textTertiary;
+    if (ref.watch(nativeActionsProvider)) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Bleed(horizontal: 8, child: _nativeActions(context, muted, colors.primary)),
+      );
+    }
     final fluid = AppMotion.fluid(context);
     // 36 的圆钮、20 的图标:图标四周各 8,和 Bleed 的 8 一起让第一个图标
     // 贴正文左缘、脚注的箭头贴正文右缘。
@@ -190,13 +200,14 @@ class _ReplyActionRowState extends State<ReplyActionRow> {
             ),
             icon: swap(switch (reading) {
               ReadAloudPhase.idle => const Icon(AppIcons.readAloud, key: ValueKey('read-idle')),
-              ReadAloudPhase.loading => fluid
-                  ? QuietArc(key: const ValueKey('read-loading'), size: 16, color: colors.primary)
-                  : SizedBox.square(
-                      key: const ValueKey('read-loading'),
-                      dimension: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: colors.primary),
-                    ),
+              ReadAloudPhase.loading =>
+                fluid
+                    ? QuietArc(key: const ValueKey('read-loading'), size: 16, color: colors.primary)
+                    : SizedBox.square(
+                        key: const ValueKey('read-loading'),
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: colors.primary),
+                      ),
               ReadAloudPhase.playing => const Icon(AppIcons.stop, key: ValueKey('read-playing')),
             }),
           ),
@@ -226,5 +237,112 @@ class _ReplyActionRowState extends State<ReplyActionRow> {
     );
   }
 
+  Widget _nativeActions(BuildContext context, Color muted, Color accent) {
+    final l = context.l10n;
+    final reading = widget.reading;
+    final actions = <_ReplyButton>[
+      _ReplyButton(
+        _copied ? l.commonCopied : l.commonCopy,
+        _copied ? AppIcons.done : AppIcons.copy,
+        _copy,
+        active: _copied,
+      ),
+      if (widget.onShare case final share?) _ReplyButton(l.commonShare, AppIcons.share, share),
+      if (widget.onReadAloud case final read?)
+        _ReplyButton(
+          reading == ReadAloudPhase.idle ? l.speechReadAloud : l.speechReadAloudStop,
+          reading == ReadAloudPhase.idle ? AppIcons.readAloud : AppIcons.stop,
+          read,
+          active: reading != ReadAloudPhase.idle,
+          busy: reading == ReadAloudPhase.loading,
+        ),
+      if (widget.onBranch case final branch?)
+        _ReplyButton(
+          MessageAction.branch.label,
+          AppIcons.fork,
+          widget.branching ? null : branch,
+          busy: widget.branching,
+        ),
+      if (widget.onRegenerate case final regenerate?)
+        _ReplyButton(
+          MessageAction.regenerate.label,
+          AppIcons.regenerate,
+          widget.regenerating ? null : regenerate,
+          busy: widget.regenerating,
+        ),
+      if (widget.onMore case final more?) _ReplyButton(l.commonMore, AppIcons.more, more),
+    ];
+
+    // Leave vertical drags to the enclosing chat list. On a narrow split
+    // screen wrap whole buttons, never shrink their tap targets.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final capacity = width.isFinite ? (width / _button).floor().clamp(1, actions.length) : actions.length;
+        final revision = ++_revision;
+        final trailing = widget.trailing;
+        Widget line(int start) {
+          final buttons = actions.skip(start).take(capacity).toList();
+          return SizedBox(
+            width: buttons.length * _button,
+            height: _button,
+            child: NativePanelHost(
+              viewType: 'dsh/native/reply_actions',
+              inlineRetry: true,
+              retryKey: ValueKey('reply-actions-retry-$start'),
+              model: {
+                'revision': revision,
+                'fg': muted.toARGB32(),
+                'accent': accent.toARGB32(),
+                'rows': [for (final button in buttons) button.model],
+              },
+              onAction: (call) async {
+                if (!mounted || call.method != 'pick') return;
+                if (call.arguments case {'revision': int version, 'index': int index}) {
+                  if (version != revision || version != _revision || index < 0 || index >= buttons.length) return;
+                  final tap = buttons[index].onTap;
+                  if (tap == null) return;
+                  if (start + index != 0) Feel.tap();
+                  tap();
+                }
+              },
+            ),
+          );
+        }
+
+        final room = width - actions.length * _button;
+        return Wrap(
+          spacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            for (var i = 0; i < actions.length; i += capacity) line(i),
+            if (trailing != null)
+              SizedBox(
+                width: width.isFinite ? (room >= 88 ? room - 8 : width) : null,
+                child: Align(alignment: AlignmentDirectional.centerEnd, child: trailing),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
   static const _button = 36.0;
+}
+
+/// The callback stays in Dart. Loading speech can still be stopped, unlike
+/// an in-flight branch or regeneration which must not run twice.
+class _ReplyButton {
+  const _ReplyButton(this.label, this.icon, this.onTap, {this.active = false, this.busy = false});
+  final String label;
+  final IconData icon;
+  final VoidCallback? onTap;
+  final bool active, busy;
+  Map<String, Object> get model => {
+    'label': label,
+    'icon': icon.codePoint,
+    'active': active,
+    'busy': busy,
+    'enabled': onTap != null,
+  };
 }

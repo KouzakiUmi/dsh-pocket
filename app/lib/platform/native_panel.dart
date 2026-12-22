@@ -1,7 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show Factory, mapEquals;
-import 'package:flutter/gestures.dart' show EagerGestureRecognizer, HorizontalDragGestureRecognizer;
+import 'package:flutter/gestures.dart'
+    show EagerGestureRecognizer, HorizontalDragGestureRecognizer, LongPressGestureRecognizer;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -28,8 +29,10 @@ class NativePanel extends StatefulWidget {
     this.errorMessage,
     this.initialHeight,
     this.autoResize = false,
+    this.inlineRetry = false,
     this.eagerGestures = false,
     this.horizontalDrag = false,
+    this.longPress = false,
     this.timeout = const Duration(seconds: 4),
     this.onRetry,
     this.onCancel,
@@ -50,10 +53,14 @@ class NativePanel extends StatefulWidget {
   final String? errorMessage;
   final double? initialHeight;
   final bool autoResize;
+
+  /// A single accessible retry control for fixed-height inline tools.
+  final bool inlineRetry;
   final bool eagerGestures;
 
   /// Let a segmented control claim horizontal motion while the page scrolls vertically.
   final bool horizontalDrag;
+  final bool longPress;
   final Duration timeout;
   final VoidCallback? onRetry;
 
@@ -174,6 +181,25 @@ class _NativePanelState extends State<NativePanel> {
   Widget build(BuildContext context) {
     if (_failed) {
       final l10n = context.l10n;
+      if (widget.inlineRetry) {
+        final label = '${widget.errorMessage ?? l10n.commonFailedTryAgain} · ${l10n.commonRetry}';
+        return Tooltip(
+          key: widget.errorKey,
+          message: label,
+          child: InkWell(
+            key: widget.retryKey,
+            onTap: _retry,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(widget.errorIcon, size: 16),
+                const SizedBox(width: 4),
+                Flexible(child: Text(l10n.commonRetry, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              ],
+            ),
+          ),
+        );
+      }
       final theme = Theme.of(context);
       final colors = theme.colorScheme;
       return Center(
@@ -212,6 +238,8 @@ class _NativePanelState extends State<NativePanel> {
           ? const {Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new)}
           : widget.horizontalDrag
           ? const {Factory<HorizontalDragGestureRecognizer>(HorizontalDragGestureRecognizer.new)}
+          : widget.longPress
+          ? const {Factory<LongPressGestureRecognizer>(LongPressGestureRecognizer.new)}
           : const {},
     );
     final height = _height;

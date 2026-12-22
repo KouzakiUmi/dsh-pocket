@@ -8,6 +8,7 @@ import 'package:dsh_app/ui/chat/render/diff_view.dart';
 import 'package:dsh_app/ui/chat/tool_view.dart';
 import 'package:dsh_app/ui/chat/turn_summary.dart';
 import 'package:dsh_app/ui/chat/widgets/change_card.dart';
+import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -47,6 +48,9 @@ const _files = [
 void main() {
   setUpAll(loadTestFonts);
   final channels = <MethodChannel>[];
+  final cards = <MethodChannel>[];
+  late Map card;
+  late bool failCard;
   final renders = <Map>[];
   final batches = <Map>[];
   late Future<bool> Function() acceptBatch;
@@ -56,6 +60,7 @@ void main() {
   final ios = [operatingSystemProvider.overrideWithValue('ios')];
 
   setUp(() {
+    failCard = false;
     render = () async => true;
     acceptBatch = () async => true;
     final bus = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -68,6 +73,17 @@ void main() {
       if (call.method == 'resize') return call.arguments;
       if (call.method != 'create') return null;
       final args = call.arguments as Map;
+      if (args['viewType'] == 'dsh/native/change_card') {
+        final channel = MethodChannel("dsh/native/change_card/${args['id']}");
+        cards.add(channel);
+        bus.setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'render');
+          if (failCard) throw PlatformException(code: 'card_failure');
+          card = call.arguments as Map;
+          return null;
+        });
+        return 1000 + cards.length;
+      }
       expect(args['viewType'], _name);
       final channel = MethodChannel("$_name/${args['id']}");
       channels.add(channel);
@@ -83,9 +99,16 @@ void main() {
       return channels.length;
     });
     addTearDown(() {
-      for (final channel in [_availability, SystemChannels.platform, SystemChannels.platform_views, ...channels]) {
+      for (final channel in [
+        _availability,
+        SystemChannels.platform,
+        SystemChannels.platform_views,
+        ...channels,
+        ...cards,
+      ]) {
         bus.setMockMethodCallHandler(channel, null);
       }
+      cards.clear();
       channels.clear();
       renders.clear();
       batches.clear();
@@ -118,9 +141,119 @@ void main() {
         overrides: android,
       ),
     );
-    await tester.tap(find.textContaining('removed.dart').first);
+    await tester.pumpAndSettle();
+    expect(card['rows'][1]['operation'], PatchFileOperation.deleted.label);
+    expect(card.containsKey('added'), isFalse);
+    await action(tester, 'open', 1, revision: card['revision'], from: cards.last);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('inline change card limits display data, honors theme, rejects stale taps and copies real paths', (
+    tester,
+  ) async {
+    const pack = ThemePack(
+      id: 'bevel-card',
+      name: 'Bevel',
+      shapes: ThemeShapeSpec(cornerStyle: ThemeCornerStyle.bevel),
+    );
+    const newFile = FileChange(
+      path: '/root/workspace/new.dart',
+      created: true,
+      added: 1,
+      removed: 0,
+      lines: [],
+      edits: 1,
+    );
+    Future<void> show(List<FileChange> files) async {
+      await tester.pumpWidget(
+        testApp(
+          Theme(
+            data: buildLightTheme(themePack: pack),
+            child: Scaffold(
+              body: Column(children: [ChangeCard(files: files)]),
+            ),
+          ),
+          overrides: android,
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await show([_files.first, newFile, newFile, newFile]);
+    expect(card['cardStyle']['shape'], 'bevel');
+    expect(card['rows'], hasLength(3));
+    expect(card['meta'], contains('1'));
+    expect(card['added'], 5);
+    expect(card['removed'], 1);
+    expect(card['rows'][1]['created'], isTrue);
+    expect(card['rows'][1]['suffix'], isNotEmpty);
+    for (final hidden in ['not-for-display', '/root/workspace/', 'new🙂', 'hunks']) {
+      expect(card.toString(), isNot(contains(hidden)));
+    }
+    final revision = card['revision'] as int;
+    await action(tester, 'copy', 3, from: cards.single, revision: revision);
+    await show([newFile]);
+    expect(card['revision'], greaterThan(revision));
+    await action(tester, 'open', 0, from: cards.single, revision: revision);
+    await action(tester, 'copy', 0, from: cards.single, revision: revision);
+    expect(clipboard, isEmpty);
+    expect(channels, isEmpty);
+    await action(tester, 'copy', 0, from: cards.single, revision: card['revision']);
+    expect(clipboard, [newFile.path]);
+    await tester.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets('an inline card accepts natural height but leaves vertical dragging to the conversation', (tester) async {
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(
+          body: ListView(
+            controller: scroll,
+            children: const [
+              ChangeCard(files: _files),
+              SizedBox(height: 1200),
+            ],
+          ),
+        ),
+        overrides: android,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final view = find.byType(AndroidView);
+    final channel = cards.single;
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(const MethodCall('height', 286.0)),
+      (_) {},
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getSize(view).height, 286);
+    await tester.drag(view, const Offset(0, -100));
+    await tester.pumpAndSettle();
+    expect(scroll.offset, greaterThan(0));
+    expect(clipboard, isEmpty);
+    expect(channels, isEmpty);
+  });
+
+  testWidgets('inline native failure keeps retry on the card and drops retired actions', (tester) async {
+    failCard = true;
+    await tester.pumpWidget(
+      testApp(
+        const Scaffold(body: ChangeCard(files: _files)),
+        overrides: android,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('example.dart'), findsNothing);
+    failCard = false;
+    await tester.tap(find.byKey(const ValueKey('change-card-retry')));
+    await tester.pumpAndSettle();
+    expect(cards, hasLength(2));
+    await action(tester, 'copy', 0, from: cards.first, revision: card['revision']);
+    expect(clipboard, isEmpty);
+  });
 
   testWidgets('change card opens the tapped file with numbered hunks and display data only', (tester) async {
     await open(tester);
@@ -194,7 +327,7 @@ void main() {
     await action(tester, 'back', 1, wrap: !wrap);
     await tester.pumpAndSettle();
     expect(find.byType(ChangeDiffPage), findsNothing);
-    await tester.tap(find.textContaining('example.dart').first);
+    await action(tester, 'open', 0, revision: card['revision'], from: cards.last);
     await tester.pumpAndSettle();
     expect(renders.last['wrap'], !wrap);
     await action(tester, 'copyPath', 0, from: old);

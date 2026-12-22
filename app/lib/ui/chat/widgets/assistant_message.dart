@@ -277,6 +277,7 @@ class _AssistantMessageState extends State<AssistantMessage> {
           child: actions
               ? Consumer(
                   builder: (context, ref, _) => ReplyActionRow(
+                    key: ValueKey(widget.item.key),
                     // Copy / share carry a one-line summary of each visual
                     // reply, never its raw JSON.
                     text: () => dshUiPlainText(text),
