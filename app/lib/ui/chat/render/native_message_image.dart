@@ -18,6 +18,10 @@ _NativeImageSizeKey _nativeImageSizeKey(Object source, Size? hint, BoxConstraint
   maxHeight: math.min(hint?.height ?? maxMarkdownImageHeight, maxMarkdownImageHeight),
 );
 
+double _nativeImageInitialHeight(_NativeImageSizeKey key, Size? hint) => hint == null
+    ? math.min(key.width * .75, key.maxHeight)
+    : math.min(key.width * hint.height / hint.width, key.maxHeight);
+
 class _NativeImageSizes {
   final _sizes = <_NativeImageSizeKey, Size>{};
 
@@ -90,6 +94,10 @@ class _NativeMessageImageState extends ConsumerState<_NativeMessageImage> {
   }
 
   Future<void> _read() async {
+    // Memory images can finish synchronously in initState. Wait until the
+    // element is mounted before notifying ancestors about a layout change.
+    await Future<void>.value();
+    if (!mounted) return;
     try {
       final provider = widget.provider;
       final Uint8List bytes;
@@ -112,13 +120,21 @@ class _NativeMessageImageState extends ConsumerState<_NativeMessageImage> {
       if (!mounted) return;
       if (bytes.length > maxMarkdownImageBytes) throw const ImageTooLarge();
       if (bytes.isEmpty) throw const ArtifactError('empty');
+      _notifyResize();
       setState(() => _bytes = bytes);
     } on Object catch (error) {
-      if (mounted) setState(() => _error = error);
+      if (mounted) {
+        _notifyResize();
+        setState(() => _error = error);
+      }
     } finally {
       _client?.close();
       _client = null;
     }
+  }
+
+  void _notifyResize() {
+    if (mounted) const NativePanelResizeNotification().dispatch(context);
   }
 
   Future<Uint8List> _bounded(Stream<List<int>> stream) async {
@@ -186,7 +202,9 @@ class _NativeMessageImageState extends ConsumerState<_NativeMessageImage> {
       viewWidth: width,
       initialHeight:
           (widget.emoji ? null : widget.sizeCache.lookup(sizeKey)?.height) ??
-          (hint == null ? math.min(width * .75, height) : height),
+          (widget.emoji ? height : _nativeImageInitialHeight(sizeKey, hint)),
+      onFailure: _notifyResize,
+      onRetry: _notifyResize,
       onMeasuredHeight: (double measured) {
         if (!mounted || _error != null || widget.emoji || revision != _revision) return;
         widget.sizeCache.remember(sizeKey, measured);
@@ -196,7 +214,7 @@ class _NativeMessageImageState extends ConsumerState<_NativeMessageImage> {
       inlineRetry: true,
       retryKey: const ValueKey('message-image-retry'),
       onAction: (call) async {
-        if (!mounted || revision != _revision) return;
+        if (!mounted || _error != null || revision != _revision) return;
         if (call.arguments case {'revision': final int current} when current == revision) {
           switch (call.method) {
             case 'open':
@@ -204,6 +222,7 @@ class _NativeMessageImageState extends ConsumerState<_NativeMessageImage> {
             case 'actions':
               widget.onActions();
             case 'error':
+              _notifyResize();
               setState(() => _error = const ArtifactError('decode'));
           }
         }

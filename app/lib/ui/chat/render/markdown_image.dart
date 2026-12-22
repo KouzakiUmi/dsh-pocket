@@ -24,6 +24,7 @@ import '../../../state/emoji_state.dart';
 import '../../../state/image_snapshots.dart';
 import '../../../state/sessions_state.dart';
 import '../../../media/gallery.dart' show imageProviderBytes;
+import '../../../platform/native_panel.dart' show NativePanelResizeNotification;
 import '../../common/native_action_panel.dart' show nativeActionsProvider;
 import '../../common/native_panel_host.dart';
 import '../../theme/native_card_theme.dart';
@@ -568,10 +569,12 @@ class _MarkdownImageState extends ConsumerState<MarkdownImage> {
     future.then(
       (image) {
         if (!mounted || _future != future) return;
+        _notifyNativeResize();
         setState(() => _loaded = image);
       },
       onError: (Object error) {
         if (!mounted || _future != future) return;
+        _notifyNativeResize();
         setState(() => _error = error);
       },
     );
@@ -586,7 +589,15 @@ class _MarkdownImageState extends ConsumerState<MarkdownImage> {
   /// Pending workspace bitmaps can be opened lazily by the artifact preview.
   bool _workspaceGallery = false;
 
+  void _notifyNativeResize() {
+    if (mounted && ref.read(nativeActionsProvider)) {
+      const NativePanelResizeNotification().dispatch(context);
+    }
+  }
+
   void _retry() {
+    if (!mounted) return;
+    _notifyNativeResize();
     _inlineProvider?.evict();
     setState(() {
       _attempt += 1;
@@ -726,7 +737,11 @@ class _MarkdownImageState extends ConsumerState<MarkdownImage> {
         builder: (context, constraints) {
           final key = _nativeImageSizeKey(_sizeKey, _hint, constraints);
           final size = cache.lookup(key);
-          return size == null ? fallback : SizedBox(width: size.width, height: size.height, child: fallback);
+          return SizedBox(
+            width: key.width,
+            height: size?.height ?? _nativeImageInitialHeight(key, _hint),
+            child: fallback,
+          );
         },
       );
     }
