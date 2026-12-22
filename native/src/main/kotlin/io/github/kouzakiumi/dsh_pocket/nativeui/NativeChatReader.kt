@@ -119,6 +119,12 @@ internal class NativeChatReaderState(
         private set
 
     private var search: NativeChatSearch? = null
+    private data class SearchOrigin(
+        val shown: List<NativeChatRow>,
+        val firstVisible: Int,
+        val firstTop: Int,
+    )
+    private var searchOrigin: SearchOrigin? = null
 
     fun shouldFollow(): Boolean = follow && query.trim().isEmpty()
 
@@ -172,6 +178,13 @@ internal class NativeChatReaderState(
         query = nextQuery
         if (prevTerm == nextTerm) return null
         val prevShown = shown
+        if (prevTerm.isEmpty() && nextTerm.isNotEmpty()) {
+            // Capture the actual pre-search viewport, including when a query and
+            // feed revision arrive together. Query edits must not overwrite it.
+            searchOrigin = SearchOrigin(prevShown, firstVisible, firstTop)
+        }
+        val origin = searchOrigin
+        if (nextTerm.isEmpty()) searchOrigin = null
         search = if (nextTerm.isEmpty()) null else NativeChatSearch(nextTerm)
         val nextShown = search?.rebuild(rows) ?: rows
         shown = nextShown
@@ -183,6 +196,21 @@ internal class NativeChatReaderState(
         }
         if (follow) {
             return ReaderRenderPlan(nextShown, ReaderScrollAction.BOTTOM)
+        }
+        if (prevShown.isEmpty() && origin != null) {
+            // Empty results have no viewport of their own. Resolve the saved
+            // identity against the latest feed so history insertions are safe.
+            val oldFirst = origin.firstVisible
+            val target = findAnchorIndex(origin.shown, oldFirst, nextShown)
+            if (target >= 0) {
+                return ReaderRenderPlan(nextShown, ReaderScrollAction.KEEP_ANCHOR, target, origin.firstTop)
+            }
+            // The message was removed (or the old viewport was empty/footer).
+            // Keep a bounded nearby position, without another message's offset.
+            return ReaderRenderPlan(
+                nextShown, ReaderScrollAction.KEEP_ANCHOR,
+                oldFirst.coerceIn(0, nextShown.lastIndex), 0,
+            )
         }
         return keepAnchorPlan(prevShown, nextShown, firstVisible, firstTop)
     }

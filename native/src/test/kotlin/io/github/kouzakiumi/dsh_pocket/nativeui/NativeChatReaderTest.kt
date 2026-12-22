@@ -237,6 +237,137 @@ class NativeChatReaderTest {
         assertEquals(4, state.shown.size)
     }
 
+    @Test fun clearingEmptySearchRestoresPreSearchViewportAcrossQueryEdits() {
+        val rows = List(6) { NativeChatRow(false, "Agent", "row $it", anchorId = it + 1) }
+        val state = NativeChatReaderState(rows, "live")
+        state.onUserScroll(atBottom = false)
+        assertEquals(ReaderScrollAction.NONE, checkNotNull(state.applySearch("missing", 3, -123)).action)
+        assertEquals(ReaderScrollAction.NONE, checkNotNull(state.applySearch("absent", 0, 0)).action)
+        assertNull(state.applySearch(" absent ", 0, 0))
+        val clear = checkNotNull(state.applySearch(" ", 0, 0))
+        assertEquals(ReaderScrollAction.KEEP_ANCHOR, clear.action)
+        assertEquals(3, clear.anchorPosition)
+        assertEquals(-123, clear.anchorOffsetTop)
+        assertSame(rows, clear.shown)
+
+        // A new search session must capture its own viewport.
+        state.applySearch("missing", 1, -17)
+        val secondClear = checkNotNull(state.applySearch("", 0, 0))
+        assertEquals(1, secondClear.anchorPosition)
+        assertEquals(-17, secondClear.anchorOffsetTop)
+    }
+
+    @Test fun emptySearchRestoresStableIdentityAfterHistoryInsertionAndRewrite() {
+        val rows = List(4) { NativeChatRow(false, "Agent", "same", anchorId = it + 10) }
+        val state = NativeChatReaderState(rows, "live")
+        state.onUserScroll(atBottom = false)
+        state.applySearch("missing", 2, -81)
+        val next = listOf(NativeChatRow(false, "Agent", "same", anchorId = 1)) +
+            rows.map { if (it.anchorId == 12) it.copy(text = "rewritten") else it.copy() }
+        state.applyRender(next, "history", 0, 0, changedFrom = 0)
+        val clear = checkNotNull(state.applySearch("", 0, 0))
+        assertEquals(ReaderScrollAction.KEEP_ANCHOR, clear.action)
+        assertEquals(3, clear.anchorPosition)
+        assertEquals(12, clear.shown[clear.anchorPosition].anchorId)
+        assertEquals(-81, clear.anchorOffsetTop)
+    }
+
+    @Test fun pendingSearchAndHistoryRevisionCaptureTheViewportActuallyOnScreen() {
+        val rows = List(4) { NativeChatRow(false, "Agent", "row $it", anchorId = it + 10) }
+        val state = NativeChatReaderState(rows, "live")
+        state.onUserScroll(atBottom = false)
+        val next = listOf(NativeChatRow(true, "You", "history", anchorId = 1)) + rows.map { it.copy() }
+        state.applyRender(next, "history", 2, -45, changedFrom = 0, nextQuery = "missing")
+        // Clear may itself arrive with another revision before the debounce runs.
+        val newer = listOf(NativeChatRow(true, "You", "earlier", anchorId = 2)) + next
+        val clear = state.applyRender(newer, "more history", 0, 0, changedFrom = 0, nextQuery = "")
+        assertEquals(ReaderScrollAction.KEEP_ANCHOR, clear.action)
+        assertEquals(4, clear.anchorPosition)
+        assertEquals(12, clear.shown[clear.anchorPosition].anchorId)
+        assertEquals(-45, clear.anchorOffsetTop)
+    }
+
+    @Test fun clearingAfterHitsDisappearUsesOriginalViewport() {
+        val rows = List(5) { NativeChatRow(false, "Agent", "row $it", anchorId = it + 1) }
+        val state = NativeChatReaderState(rows, "live")
+        state.onUserScroll(atBottom = false)
+        state.applySearch("row", 3, -70)
+        state.applySearch("missing", 1, -20)
+        val clear = checkNotNull(state.applySearch("", 0, 0))
+        assertEquals(3, clear.anchorPosition)
+        assertEquals(-70, clear.anchorOffsetTop)
+
+        state.applySearch("row 0", 4, -60)
+        state.applyRender(rows.drop(1), "removed hit", 0, -12, changedFrom = 0)
+        assertTrue(state.shown.isEmpty())
+        val removedHitClear = checkNotNull(state.applySearch("", 0, 0))
+        assertEquals(3, removedHitClear.anchorPosition)
+        assertEquals(-60, removedHitClear.anchorOffsetTop)
+    }
+
+    @Test fun clearingWithHitsKeepsSearchViewportRatherThanOriginalViewport() {
+        val rows = List(5) { NativeChatRow(false, "Agent", "row $it", anchorId = it + 1) }
+        val state = NativeChatReaderState(rows, "live")
+        state.onUserScroll(atBottom = false)
+        state.applySearch("missing", 4, -70)
+        state.applySearch("row 1", 0, 0)
+        val clear = checkNotNull(state.applySearch("", 0, -19))
+        assertEquals(ReaderScrollAction.KEEP_ANCHOR, clear.action)
+        assertEquals(1, clear.anchorPosition)
+        assertEquals(-19, clear.anchorOffsetTop)
+    }
+
+    @Test fun missingSearchOriginFallsBackWithinBoundsWithoutStalePixelOffset() {
+        val rows = List(5) { NativeChatRow(false, "Agent", "same", anchorId = it + 1) }
+        for (remaining in listOf(rows.take(2), rows.take(4))) {
+            val state = NativeChatReaderState(rows, "live")
+            state.onUserScroll(atBottom = false)
+            state.applySearch("missing", 3, -300)
+            // Same text is not the same stable identity; never reuse its offset.
+            val replacement = remaining.map { it.copy(anchorId = it.anchorId!! + 100) }
+            state.applyRender(replacement, "trimmed", 0, 0, changedFrom = 0)
+            val clear = checkNotNull(state.applySearch("", 0, 0))
+            assertEquals(ReaderScrollAction.KEEP_ANCHOR, clear.action)
+            assertEquals(minOf(3, replacement.lastIndex), clear.anchorPosition)
+            assertEquals(0, clear.anchorOffsetTop)
+        }
+    }
+
+    @Test fun emptyFeedAndInvalidPreSearchViewportClearSafely() {
+        val row = NativeChatRow(false, "Agent", "row", anchorId = 1)
+        for (first in listOf(-1, 1, Int.MAX_VALUE)) {
+            val state = NativeChatReaderState(listOf(row), "live")
+            state.onUserScroll(atBottom = false)
+            state.applySearch("missing", first, -500)
+            val clear = checkNotNull(state.applySearch("", 0, 0))
+            assertEquals(ReaderScrollAction.KEEP_ANCHOR, clear.action)
+            assertEquals(0, clear.anchorPosition)
+            assertEquals(0, clear.anchorOffsetTop)
+        }
+        val state = NativeChatReaderState(listOf(row), "live")
+        state.onUserScroll(atBottom = false)
+        state.applySearch("missing", 0, -40)
+        state.applyRender(emptyList(), "empty", 0, 0)
+        assertEquals(ReaderScrollAction.NONE, checkNotNull(state.applySearch("", 0, 0)).action)
+        // Clearing while empty must discard the old search session's viewport.
+        state.applyRender(listOf(row), "restored", 0, 0)
+        state.applySearch("missing", 0, -9)
+        assertEquals(-9, checkNotNull(state.applySearch("", 0, 0)).anchorOffsetTop)
+    }
+
+    @Test fun clearingEmptySearchStillFollowsBottomWhenEnabled() {
+        val rows = List(3) { NativeChatRow(false, "Agent", "row $it") }
+        val state = NativeChatReaderState(rows, "live")
+        state.applySearch("missing", 1, -50)
+        state.onUserScroll(atBottom = false)
+        state.applyRender(rows + rows.last().copy(text = "tail"), "live", 0, 0)
+        assertEquals(ReaderScrollAction.BOTTOM, checkNotNull(state.applySearch("", 0, 0)).action)
+        state.onUserScroll(atBottom = false)
+        state.applySearch("missing", 1, -50)
+        state.jumpToEnd()
+        assertEquals(ReaderScrollAction.BOTTOM, checkNotNull(state.applySearch("", 0, 0)).action)
+    }
+
     @Test fun slidingSearchKeepsTheSelectedDuplicateAndSkipsHiddenWindowChanges() {
         val hidden = reply + ("text" to "nothing")
         val hit = reply + ("text" to "hit")
