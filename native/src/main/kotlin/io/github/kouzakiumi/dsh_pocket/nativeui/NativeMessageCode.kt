@@ -5,9 +5,11 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -338,6 +340,12 @@ class NativeMessageCode(
         init {
             setOnClickListener { dispatchHeader(method, press.consume(activeRevision)) }
         }
+
+        override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean =
+            press.nonTouch { super.performAccessibilityAction(action, arguments) }
+
+        override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
+            press.nonTouch { super.onKeyUp(keyCode, event) }
 
         override fun onTouchEvent(event: MotionEvent): Boolean =
             press.handle(event.actionMasked, activeRevision) { super.onTouchEvent(event) }

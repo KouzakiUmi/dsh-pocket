@@ -33,6 +33,18 @@ class MessagePressTest {
         assertEquals(2, press.consume(3))
     }
 
+    @Test fun immediateAccessibleActionLeavesThePostedTapBoundToItsOriginalRevision() {
+        val clicks = mutableListOf<Int>()
+        press.handle(MotionEvent.ACTION_DOWN, 1) { true }
+        press.handle(MotionEvent.ACTION_UP, 1) {
+            queue.addLast { clicks.add(press.consume(2)) }
+            true
+        }
+        press.nonTouch { clicks.add(press.consume(2)) }
+        while (queue.isNotEmpty()) queue.removeFirst().run()
+        assertEquals(listOf(2, 1), clicks)
+    }
+
     @Test fun secondDownCannotRebindTheFirstPostedClick() {
         val clicks = mutableListOf<Int>()
         for (revision in 1..2) {

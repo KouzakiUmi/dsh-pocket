@@ -28,7 +28,22 @@ internal class MessagePress(private val enqueue: (Runnable) -> Unit) {
         enqueue { released.remove(tap) }
     }
 
+    // Accessibility and key actions may run synchronously before a touch
+    // click or its cleanup gets a turn on the UI thread.
+    private var independent = false
+
+    fun nonTouch(dispatch: () -> Boolean): Boolean {
+        val previous = independent
+        independent = true
+        return try {
+            dispatch()
+        } finally {
+            independent = previous
+        }
+    }
+
     fun consume(current: Int): Int {
+        if (independent) return current
         released.removeFirstOrNull()?.let { return it.revision }
         val revision = pressed?.revision ?: current
         pressed = null

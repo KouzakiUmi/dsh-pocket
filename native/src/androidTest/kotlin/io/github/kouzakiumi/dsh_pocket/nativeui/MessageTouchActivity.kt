@@ -29,7 +29,12 @@ internal fun InstrumentationTestCase.checkMessageTouch(
     try {
         instrumentation.runOnMainSync { activity.setContentView(root) }
         instrumentation.waitForIdleSync()
-        fun gesture(end: Int, dragOut: Boolean = false, between: () -> Unit = {}) {
+        fun gesture(
+            end: Int,
+            dragOut: Boolean = false,
+            immediatelyAfter: () -> Unit = {},
+            between: () -> Unit = {},
+        ) {
             runTestOnUiThread {
                 assertTrue(target.isShown && target.width > 0 && target.height > 0)
                 val down = SystemClock.uptimeMillis()
@@ -52,6 +57,7 @@ internal fun InstrumentationTestCase.checkMessageTouch(
                 } else {
                     send(end)
                 }
+                immediatelyAfter()
             }
             instrumentation.waitForIdleSync()
         }
@@ -65,19 +71,18 @@ internal fun InstrumentationTestCase.checkMessageTouch(
         assertEquals(listOf(expected), calls)
 
         fun activateAfterRefresh(revision: Int) {
-            runTestOnUiThread {
-                refresh(revision)
-                assertTrue(target.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
-            }
+            refresh(revision)
+            assertTrue(target.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
         }
         // Neither a completed tap nor a drag ending outside the button can
         // suppress an independent activation on the next model.
-        activateAfterRefresh(3)
+        runTestOnUiThread { activateAfterRefresh(3) }
         val third = method to mapOf("revision" to 3)
         assertEquals(listOf(expected, third), calls)
-        gesture(MotionEvent.ACTION_UP, dragOut = true)
-        assertEquals(listOf(expected, third), calls)
-        activateAfterRefresh(4)
+        gesture(MotionEvent.ACTION_UP, dragOut = true, immediatelyAfter = {
+            assertEquals(listOf(expected, third), calls)
+            activateAfterRefresh(4)
+        })
         val fourth = method to mapOf("revision" to 4)
         assertEquals(listOf(expected, third, fourth), calls)
         gesture(MotionEvent.ACTION_CANCEL)

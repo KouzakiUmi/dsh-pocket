@@ -13,6 +13,8 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.media.ExifInterface
 import android.os.Build
+import android.os.Bundle
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.widget.ImageView
 import io.github.kouzakiumi.dsh_pocket.media.ExifTransform
@@ -51,6 +53,12 @@ class NativeMessageImage(
         setOnClickListener { send("open") }
         setOnLongClickListener { send("actions"); true }
     }
+
+    override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean =
+        press.nonTouch { super.performAccessibilityAction(action, arguments) }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
+        press.nonTouch { super.onKeyUp(keyCode, event) }
 
     override fun onTouchEvent(event: MotionEvent): Boolean =
         press.handle(event.actionMasked, revision) { super.onTouchEvent(event) }
