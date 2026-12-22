@@ -1,6 +1,6 @@
 # Android 完全原生迁移清单
 
-正式版基线为 2.3.14（`06734819`）。原生读取按需启用，真机验收和默认启用仍待决定。详见[覆盖范围](native-session-coverage.md)及[同一应用验收步骤](native-session-in-app.md)。
+正式版基线为 [2.3.15+12230540](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.15%2B12230540)（`1d317f54`）。原生读取按需启用，真机验收和默认启用仍待决定。详见[覆盖范围](native-session-coverage.md)及[同一应用验收步骤](native-session-in-app.md)。
 
 **正式版已接入**　原生读取支持本机和合格的远程连接、后台静默与恢复、实时速度样本和助手显示信息。Kotlin 负责原生连接的上翻请求、连续性校验和相邻历史前插。主列表复用原生消息分组，阅读器使用窗口内的临时编号定位同文回复。原生读取下，分叉和伙伴屏幕回执查询复用当前注册，命令回执按页合并。重试与停止按已加载日志中的请求 ID 查询回显。
 
@@ -8,7 +8,7 @@
 
 **开发分支**　[只读行窗口](native-session-coverage.md#只读行窗口)按需组装最近的聊天行。Dart 仍从 `sync` 维护完整时间线和列表行键，Flutter 负责主列表渲染。
 
-**2.3.14 之后的聊天阅读改动（未发布）**
+**2.3.15 聊天阅读**
 
 - [主列表](../../app/lib/ui/chat/chat_list.dart)补历史和跳到指定回合时共用[行定位逻辑](../../app/lib/ui/chat/chat_list_layout.dart)。补齐回合信息会让工具调用重新折叠。当屏幕里只有历史消息时，以仍可见的第一条历史消息为锚点，在同一次布局中补偿偏移。主列表和滚动仍由 Flutter 管理。
 - DSH 和 Agent 聊天共用[滚动视口](../../app/lib/ui/chat/chat_list_follow.dart)，保留各自的行构建和缓存。Android 正文等控件回报高度后，列表用变更前后都可见或仍在缓存的消息校正位置。同一帧多条测量合并处理，贴底时继续跟随，拖动中不调用跳转。新增[平台通道回归](../../app/test/chat/native_message_body_test.dart)覆盖历史段和进行中的回合。
@@ -19,7 +19,7 @@
 - 图片和代码块按钮共用[触摸处理](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/MessagePress.kt)。手指按住期间刷新内容，旧点击不能操作新内容。松手后按 Android 点击队列的顺序清理按压状态。TalkBack 和键盘激活直接使用当前内容，即使前一次触摸还在等待处理。
 - [双配置测试](../../.github/workflows/pocket.yml)覆盖补页、跳转、键盘变化和顶部边界。[设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/MessageTouchActivity.kt)让 Android 滚动容器接管从图片和代码复制按钮开始的拖动，检查子控件收到取消事件且没有触发点击。另有照片旋转与镜像、按下后刷新与无障碍点击用例。设备测试待执行，Flutter 主列表与原生控件之间的手势交接仍需按[同机验收步骤](native-session-in-app.md)核对。
 
-**2.3.14 之后的聊天输入区改动（未发布）**
+**2.3.15 聊天输入区与 Agent**
 
 - [聊天加号菜单](../../app/lib/ui/chat/widgets/plus_panel.dart)在 Android 的 DSH 和 Agent 聊天中使用[原生网格](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativePlusGrid.kt)。内置入口按连接能力显示，DSH 可另列最多八个插件工具。跨端只传显示信息、版本和位置。等值重建和主题、字号调整保留当前操作版本，插件被替换或操作内容改变后旧点击失效。按钮内的竖向拖动超过系统阈值后取消点击。弹层滚动、会话设置、插件执行、文件选取和草稿归属仍由 Flutter 与 Dart 管理。原生加载失败可在弹层内重试或取消。
 - 参考 [DSH Go 运行状态修复](https://github.com/ccch1mneyyy/dsh-Go/commit/8529e7e50be3531d96fa4514d3ec6f2867156651)，外部 Agent 在长记录裁剪、重新连接或休眠恢复后，以当前主回合与实时事件确定运行状态。保留停止按钮及对应的主回合标识，子任务结束不会覆盖它。
@@ -34,13 +34,17 @@
 - [聊天输入区](../../app/lib/ui/chat/composer.dart)和蜂群使用[原生按键](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeComposerKey.kt)和[原生横条](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeComposerStrip.kt)。覆盖添加、发送、停止、语音开始与结束、取消、音量、全屏完成、待发文件、脱敏引用和发送方式。Android 只接收显示字段与最长边 160 像素的首帧缩略图。DSH 新旧对话和 Agent 长按空输入框均可粘贴，有文字时长按选字。按住麦克风说话，松手停止。输入法编辑、麦克风的松手判定、原始附件、会话身份和发送仍由原控制器管理。
 - [侧滑快捷入口](../../app/lib/ui/shell/quick_panel.dart)、[会话抽屉](../../app/lib/ui/shell/drawer/folder_sheets.dart)的排序、文件夹操作和移动菜单，以及[终端](../../app/lib/ui/terminal/terminal_page.dart)的标签菜单和 Shell 选择使用 Android 列表。通道测试覆盖快捷入口创建超时后重试、抽屉菜单关闭时连续选择和终端关闭确认。文件夹编辑、拖动排序和终端文字输入仍沿用既有界面。
 
-**2.3.14 之后的功能与管理页面（未发布）**
+**2.3.15 功能与管理页面**
 
 - [全部功能](../../app/lib/ui/features/all_features_page.dart)用原生分组行保留当前会话、机器人未读数、插件、网页次入口和全部设置。外部 Agent 会话不具备 DSH 会话操作资格。技能目录和详情、后台任务列表、会话日志导出、Agent 预设列表、操作与可选取的配置文档复用原生页面。技能只写入指定草稿，手机技能复核仍检查来源。后台输出沿用已有日志视图。
 - [自动化任务](../../app/lib/ui/features/schedules_page.dart)的查询、筛选、列表、详情和运行记录由一个列表页和一个详情页承载。原生输入框保留输入法组合文字和光标，Dart 继续按名称、指令和规则筛选。删除仍需确认，切换主机后旧详情失效。新建和编辑表单沿用原流程。
 - [Agent 团队](../../app/lib/ui/agents/team_page.dart)的成员、任务看板、消息及详情和[子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)直接使用 Android 页面。切换成员仍由 Dart 登记父子会话关系。安全模式下不能启用已停用的团队插件。
 - [会话交付文件](../../app/lib/ui/session/session_artifacts.dart)完整列表和文件操作菜单已接入原生视图，按轮次倒序显示，按路径统计文件数。预览、分享和下载仍由 Dart 执行。主机切换后原菜单失效，原位置换文件后忽略旧点击。
 - [工作区](../../app/lib/ui/workspace/workspaces_page.dart)总览、切换列表、操作与分组菜单使用原生行。长按工作区打开操作菜单，点按切换。搜索输入、目录选择器、重命名和移除确认沿用原流程。[关于](../../app/lib/ui/settings/about_page.dart)的版本、更新偏好、项目链接、许可入口和作者彩蛋使用原生行，更新与安装流程仍由已有控制器负责。
+
+**2.3.15 之后的 Agent 页面（未发布）**
+
+- [扩展与指令](../../app/lib/ui/remote/agent_inventory_pages.dart)下的 MCP 服务器、技能与子代理、指令文件三个列表及 MCP 操作菜单在 Android 使用原生视图。从聊天和 Agent 设置进入时共用当前会话清单。重新连接、切换会话或更换主机后，旧列表和菜单失效。指令正文仍由现有编辑器处理。
 
 **当前优先级**　先推进 Android 前端，复用已有会话与权限逻辑。迁移后的 Android 页面直接使用原生实现，取消旧页面回退。见[文件改动详情页](#文件改动详情页)和[原生页面入口](#原生页面入口)。[Node 运行期优化与 Bun AOT 兼容性](../node-runtime.md)留待前端迁移完成后再评估。
 

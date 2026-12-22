@@ -1,0 +1,81 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../engine_settings/support.dart' as engine;
+
+List<Map<String, Object?>> _maps(Object? value) => [
+  for (final item in value as List? ?? const []) Map<String, Object?>.from(item as Map),
+];
+
+/// The existing settings page and action panel, on their real channels. Tests
+/// emit the same row/pick calls as Kotlin, including stale view revisions.
+class NativePageViews {
+  NativePageViews(this.tester) {
+    messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+      if (call.method == 'resize') return call.arguments;
+      if (call.method != 'create') return null;
+      final args = call.arguments as Map;
+      final type = args['viewType'];
+      expect(type, anyOf('dsh/native/settings_page', 'dsh/native/action_panel'));
+      final channel = MethodChannel('$type/${args['id']}');
+      messenger.setMockMethodCallHandler(channel, (render) async {
+        expect(render.method, 'render');
+        final model = Map<String, Object?>.from(render.arguments as Map);
+        if (type == 'dsh/native/settings_page') {
+          if (failSettings) throw PlatformException(code: 'render_failure');
+          settings = model;
+          settingsChannel = channel;
+        } else {
+          if (failAction) throw PlatformException(code: 'render_failure');
+          action = model;
+          actionChannel = channel;
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      return args['id'];
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform_views, null));
+  }
+
+  final WidgetTester tester;
+  final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  bool failSettings = false;
+  bool failAction = false;
+  Map<String, Object?>? settings;
+  Map<String, Object?>? action;
+  MethodChannel? settingsChannel;
+  MethodChannel? actionChannel;
+
+  List<Map<String, Object?>> get settingsGroups => _maps(settings?['groups']);
+  List<Map<String, Object?>> get settingsRows => [for (final group in settingsGroups) ..._maps(group['rows'])];
+
+  List<Map<String, Object?>> actionRows() => [for (final group in _maps(action?['groups'])) ..._maps(group['rows'])];
+
+  Future<void> _emit(MethodChannel channel, String method, Map<String, Object?> args) async {
+    await messenger.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(MethodCall(method, args)),
+      (_) {},
+    );
+    await engine.flush(tester);
+  }
+
+  Future<void> settingsTap(String id, {MethodChannel? channel, int? epoch, Object? value = true}) async {
+    final target = channel ?? settingsChannel;
+    expect(target, isNotNull);
+    await _emit(target!, 'row', {'viewEpoch': epoch ?? settings!['viewEpoch'], 'id': id, 'value': value});
+  }
+
+  Future<void> actionPick(String label, {MethodChannel? channel, int? revision}) async {
+    final target = channel ?? actionChannel;
+    expect(target, isNotNull);
+    for (final (group, data) in _maps(action?['groups']).indexed) {
+      final index = _maps(data['rows']).indexWhere((row) => row['label'] == label);
+      if (index < 0) continue;
+      await _emit(target!, 'pick', {'revision': revision ?? action!['revision'], 'group': group, 'index': index});
+      return;
+    }
+    fail('No native action labelled $label in ${actionRows()}');
+  }
+}

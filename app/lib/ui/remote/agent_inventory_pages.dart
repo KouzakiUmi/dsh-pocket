@@ -25,7 +25,9 @@ import '../common/app_sheet.dart';
 import '../common/list_page_row.dart';
 import '../common/sheet_title_bar.dart';
 import '../common/status_dot.dart' show StatusTone;
+import '../features/feature_format.dart';
 import '../features/feature_widgets.dart';
+import '../features/native_feature_page.dart';
 import '../providers/provider_widgets.dart' show ProviderDot;
 import '../settings/settings_widgets.dart' show SettingsTile;
 import '../shell/page_frame.dart';
@@ -46,7 +48,7 @@ class AgentInventoryCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final async = ref.watch(agentInventoryProvider(backendId));
-    final inventory = async.value;
+    final inventory = async.asData?.value;
     Widget card(List<Widget> rows) => Padding(
       padding: const EdgeInsets.only(bottom: 24),
       child: ListPageCard(title: l10n.agentInventoryGroup, children: rows),
@@ -122,7 +124,126 @@ class AgentInventoryPage extends ConsumerWidget {
       AgentInventoryPart.skills => l10n.agentInventorySkills,
       AgentInventoryPart.instructions => l10n.agentInventoryInstructions,
     };
-    final inventory = async.value;
+    final inventory = async.asData?.value;
+    final owner = ref.watch(agentInventoryOwnerProvider(backendId));
+    final caps = ref.watch(
+      agentChatProvider.select(
+        (chat) => (reconnect: chat.capabilities.mcpReconnect, toggle: chat.capabilities.mcpToggle),
+      ),
+    );
+    bool ownsList() =>
+        context.mounted &&
+        owner != null &&
+        identical(ref.read(agentInventoryOwnerProvider(backendId)), owner) &&
+        identical(ref.read(agentInventoryProvider(backendId)).asData?.value, inventory);
+
+    void openFile(String path, bool exists) {
+      if (!ownsList()) return;
+      unawaited(
+        Navigator.of(context).push(AgentInstructionFilePage.route(backendId: backendId, path: path, exists: exists)),
+      );
+    }
+
+    void showServer(String name, bool off) {
+      if (!ownsList()) return;
+      unawaited(_mcpActions(context, ref, name, off: off, ownsList: ownsList));
+    }
+
+    final empty = switch (part) {
+      AgentInventoryPart.mcp => l10n.agentInventoryNoMcp,
+      AgentInventoryPart.skills => l10n.agentInventoryNoSkills,
+      AgentInventoryPart.instructions => l10n.agentInventoryNoInstructions,
+    };
+    bool canManage(String status) => caps.toggle || (caps.reconnect && status != 'disabled');
+
+    Widget nativePage() {
+      final data = NativeSettingsData(l10n);
+      final groups = <NativeRow>[];
+      if (async.hasError && !async.isLoading) {
+        groups.add(
+          data.group('error', '', [
+            if (agentOpUnsupported(async.error))
+              data.info('unsupported', l10n.agentInventoryUpdateHost, l10n.agentInventoryUpdateHostHint)
+            else
+              data.link(
+                'retry',
+                l10n.commonRetry,
+                () => ref.invalidate(agentInventoryProvider(backendId)),
+                detail: featureErrorText(l10n.agentInventoryFailed, async.error!),
+              ),
+          ]),
+        );
+      } else if (inventory != null) {
+        switch (part) {
+          case AgentInventoryPart.mcp:
+            if (inventory.mcpServers.isNotEmpty) {
+              groups.add(
+                data.group('servers', '', [
+                  for (final (index, server) in inventory.mcpServers.indexed)
+                    data.entry(
+                      'server-$index',
+                      server.name,
+                      AppIcons.pluginInventory,
+                      canManage(server.status) ? () => showServer(server.name, server.status == 'disabled') : null,
+                      detail: _serverDetail(l10n, server.status, server.toolCount, server.scope),
+                    ),
+                ]),
+              );
+            }
+          case AgentInventoryPart.skills:
+            if (inventory.skills.isNotEmpty) {
+              groups.add(
+                data.group('skills', l10n.agentContextSkills, [
+                  for (final (index, skill) in inventory.skills.indexed)
+                    data.info('skill-$index', skill.name, skill.description ?? ''),
+                ]),
+              );
+            }
+            if (inventory.subagents.isNotEmpty) {
+              groups.add(
+                data.group('agents', l10n.hubTabSubagents, [
+                  for (final (index, agent) in inventory.subagents.indexed)
+                    data.info('agent-$index', agent.name, agent.description ?? ''),
+                ]),
+              );
+            }
+          case AgentInventoryPart.instructions:
+            if (inventory.instructionFiles.isNotEmpty) {
+              groups.add(
+                data.group('files', '', [
+                  for (final (index, file) in inventory.instructionFiles.indexed)
+                    data.entry(
+                      'file-$index',
+                      instructionFileName(file.path),
+                      file.exists ? AppIcons.instructions : AppIcons.fileNew,
+                      () => openFile(file.path, file.exists),
+                      detail: _fileDetail(l10n, file.path, file.exists, file.scope),
+                    ),
+                ]),
+              );
+            }
+        }
+      }
+      final hasEntries = inventory != null && groups.isNotEmpty;
+      if (groups.isEmpty) {
+        final status = async.isLoading
+            ? l10n.stateLoading
+            : inventory == null
+            ? l10n.agentInventoryLater
+            : empty;
+        groups.add(data.group('state', '', [data.info('status', status, '')]));
+      }
+      return NativeSettingsPage(
+        title: title,
+        subtitle: hasEntries ? l10n.agentInventoryNote(agent) : null,
+        data: data,
+        groups: groups,
+        scope: (backendId, part, owner, inventory, caps, async.isLoading, async.error),
+      );
+    }
+
+    if (ref.watch(nativeActionsProvider)) return nativePage();
+
     final List<Widget> children;
     if (async.hasError && !async.isLoading) {
       children = [
@@ -148,82 +269,102 @@ class AgentInventoryPage extends ConsumerWidget {
       ];
     } else {
       final rows = switch (part) {
-        AgentInventoryPart.mcp => _mcp(context, ref, inventory.mcpServers),
+        AgentInventoryPart.mcp => _mcp(context, inventory.mcpServers, showServer, canManage),
         AgentInventoryPart.skills => _skills(context, inventory.skills, inventory.subagents),
-        AgentInventoryPart.instructions => _instructions(context, inventory.instructionFiles),
+        AgentInventoryPart.instructions => _instructions(context, inventory.instructionFiles, openFile),
       };
       children = rows.isEmpty
-          ? [
-              FeatureMessage(
-                icon: AppIcons.pluginInventory,
-                title: switch (part) {
-                  AgentInventoryPart.mcp => l10n.agentInventoryNoMcp,
-                  AgentInventoryPart.skills => l10n.agentInventoryNoSkills,
-                  AgentInventoryPart.instructions => l10n.agentInventoryNoInstructions,
-                },
-              ),
-            ]
+          ? [FeatureMessage(icon: AppIcons.pluginInventory, title: empty)]
           : [...rows, FeatureNote(l10n.agentInventoryNote(agent))];
     }
     return AppPage.list(title: title, children: children);
   }
 
   /// A server's actions in the open session: reconnect it, turn it on or off.
-  Future<void> _mcpActions(BuildContext context, WidgetRef ref, String name, {required bool off}) async {
+  Future<void> _mcpActions(
+    BuildContext context,
+    WidgetRef ref,
+    String name, {
+    required bool off,
+    required bool Function() ownsList,
+  }) async {
     final l10n = context.l10n;
     final caps = ref.read(agentChatProvider).capabilities;
-    final controller = ref.read(agentChatProvider.notifier);
-    SettingsTile action(BuildContext sheet, IconData icon, String title, Future<void> Function() run) =>
-        SettingsTile(icon: icon, tinted: false, chevron: false, title: title, onTap: () => Navigator.pop(sheet, run));
-    final run = await showAppSheet<Future<void> Function()>(
+    final native = ref.read(nativeActionsProvider);
+    final choices = [
+      if (caps.mcpReconnect && !off) (reconnect: true, icon: AppIcons.refresh, title: l10n.agentMcpReconnect),
+      if (caps.mcpToggle)
+        (
+          reconnect: false,
+          icon: off ? AppIcons.completed : AppIcons.stopped,
+          title: off ? l10n.agentMcpEnable : l10n.agentMcpDisable,
+        ),
+    ];
+    if (choices.isEmpty) return;
+    final reconnect = await showAppSheet<bool>(
       context,
       builder: (sheet) => SafeArea(
         top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SheetTitleBar(name),
-            SheetGroup(
-              margin: const EdgeInsets.symmetric(horizontal: SheetTitleBar.inset),
-              children: [
-                if (caps.mcpReconnect && !off)
-                  action(sheet, AppIcons.refresh, l10n.agentMcpReconnect, () => controller.reconnectMcp(name)),
-                if (caps.mcpToggle)
-                  action(
-                    sheet,
-                    off ? AppIcons.completed : AppIcons.stopped,
-                    off ? l10n.agentMcpEnable : l10n.agentMcpDisable,
-                    () => controller.setMcpEnabled(name, enabled: off),
+        child: native
+            ? NativeActionPanel(
+                title: name,
+                groups: [
+                  PanelActionGroup([
+                    for (final item in choices)
+                      PanelAction(item.title, () => Navigator.pop(sheet, item.reconnect), icon: item.icon),
+                  ]),
+                ],
+              )
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SheetTitleBar(name),
+                  SheetGroup(
+                    margin: const EdgeInsets.symmetric(horizontal: SheetTitleBar.inset),
+                    children: [
+                      for (final item in choices)
+                        SettingsTile(
+                          icon: item.icon,
+                          tinted: false,
+                          chevron: false,
+                          title: item.title,
+                          onTap: () => Navigator.pop(sheet, item.reconnect),
+                        ),
+                    ],
                   ),
-              ],
-            ),
-            const SizedBox(height: 20),
-          ],
-        ),
+                  const SizedBox(height: 20),
+                ],
+              ),
       ),
     );
-    if (run == null) return;
+    if (reconnect == null || !context.mounted || !ownsList() || ModalRoute.of(context)?.isCurrent != true) return;
+    final current = ref.read(agentChatProvider).capabilities;
+    if (reconnect ? !current.mcpReconnect : !current.mcpToggle) return;
+    final controller = ref.read(agentChatProvider.notifier);
     try {
-      await run();
+      if (reconnect) {
+        await controller.reconnectMcp(name);
+      } else {
+        await controller.setMcpEnabled(name, enabled: off);
+      }
     } on DshException catch (error) {
-      if (context.mounted) {
+      if (context.mounted && ownsList() && ModalRoute.of(context)?.isCurrent == true) {
         ScaffoldMessenger.maybeOf(context)
             ?.showSnackBar(SnackBar(content: Text(l10n.agentMcpActionFailed(error.message))));
       }
     }
-    if (context.mounted) ref.invalidate(agentInventoryProvider(backendId));
+    if (ownsList()) ref.invalidate(agentInventoryProvider(backendId));
   }
 
   List<Widget> _mcp(
     BuildContext context,
-    WidgetRef ref,
     List<({String name, String status, int? toolCount, String? scope})> servers,
+    void Function(String, bool) showServer,
+    bool Function(String) canManage,
   ) {
     final l10n = context.l10n;
     if (servers.isEmpty) return const [];
-    final caps = ref.watch(agentChatProvider.select((v) => v.backendId == backendId ? v.capabilities : null));
-    bool acts(String status) => caps != null && (caps.mcpToggle || (caps.mcpReconnect && status != 'disabled'));
     return [
       ListPageCard(
         children: [
@@ -231,20 +372,8 @@ class AgentInventoryPage extends ConsumerWidget {
             ListPageRow(
               icon: AppIcons.pluginInventory,
               title: server.name,
-              subtitle: [
-                switch (server.status) {
-                  'connected' => l10n.agentMcpConnected,
-                  'failed' => l10n.agentMcpFailed,
-                  'needs-auth' => l10n.agentMcpNeedsAuth,
-                  'disabled' => l10n.agentMcpDisabled,
-                  _ => l10n.agentMcpPending,
-                },
-                if (server.toolCount case final count?) l10n.agentMcpTools(count),
-                ?_scope(l10n, server.scope),
-              ].join(' · '),
-              onTap: acts(server.status)
-                  ? () => unawaited(_mcpActions(context, ref, server.name, off: server.status == 'disabled'))
-                  : null,
+              subtitle: _serverDetail(l10n, server.status, server.toolCount, server.scope),
+              onTap: canManage(server.status) ? () => showServer(server.name, server.status == 'disabled') : null,
               trailing: ProviderDot(switch (server.status) {
                 'connected' => StatusTone.ok,
                 'failed' => StatusTone.error,
@@ -281,7 +410,11 @@ class AgentInventoryPage extends ConsumerWidget {
     ];
   }
 
-  List<Widget> _instructions(BuildContext context, List<({String path, String scope, bool exists})> files) {
+  List<Widget> _instructions(
+    BuildContext context,
+    List<({String path, String scope, bool exists})> files,
+    void Function(String, bool) openFile,
+  ) {
     final l10n = context.l10n;
     if (files.isEmpty) return const [];
     return [
@@ -291,12 +424,9 @@ class AgentInventoryPage extends ConsumerWidget {
             ListPageRow(
               icon: file.exists ? AppIcons.instructions : AppIcons.fileNew,
               title: instructionFileName(file.path),
-              subtitle: [?_scope(l10n, file.scope), file.exists ? file.path : l10n.agentInstructionNew].join(' · '),
+              subtitle: _fileDetail(l10n, file.path, file.exists, file.scope),
               chevron: true,
-              onTap: () => unawaited(
-                Navigator.of(context)
-                    .push(AgentInstructionFilePage.route(backendId: backendId, path: file.path, exists: file.exists)),
-              ),
+              onTap: () => openFile(file.path, file.exists),
             ),
         ],
       ),
@@ -310,3 +440,18 @@ String? _scope(L10n l10n, String? scope) => switch (scope) {
   'local' => l10n.agentScopeLocal,
   _ => null,
 };
+
+String _serverDetail(L10n l10n, String status, int? toolCount, String? scope) => [
+  switch (status) {
+    'connected' => l10n.agentMcpConnected,
+    'failed' => l10n.agentMcpFailed,
+    'needs-auth' => l10n.agentMcpNeedsAuth,
+    'disabled' => l10n.agentMcpDisabled,
+    _ => l10n.agentMcpPending,
+  },
+  if (toolCount != null) l10n.agentMcpTools(toolCount),
+  ?_scope(l10n, scope),
+].join(' · ');
+
+String _fileDetail(L10n l10n, String path, bool exists, String scope) =>
+    [?_scope(l10n, scope), exists ? path : l10n.agentInstructionNew].join(' · ');

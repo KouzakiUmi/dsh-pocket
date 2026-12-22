@@ -42,12 +42,31 @@ bool agentOpUnsupported(Object? error) =>
     error is DshRemoteException &&
     (error.code == 'agent-backends/unknown-op' || error.code == 'agent-backends/unsupported');
 
+/// A session key can be reused on a different connection or when a chat
+/// is opened again. Retire menus as well as reads on each such transition.
+final agentInventoryOwnerProvider = Provider.autoDispose.family<Object?, String>((ref, backend) {
+  final host = ref.watch(activeHostProvider);
+  final connection = ref.watch(activeConnectionProvider.select((c) => c.value));
+  if (connection == null ||
+      connection.kind != host.kind ||
+      (connection.hostId != null && connection.hostId != host.id)) {
+    return null;
+  }
+  final session = ref.watch(
+    agentChatProvider.select(
+      (chat) => chat.backendId == backend && chat.connected && chat.session != null
+          ? (chat.conversation, chat.session!.key)
+          : null,
+    ),
+  );
+  return session == null ? null : Object();
+});
+
 /// What the open conversation with [backend] has loaded (its MCP servers,
 /// skills, subagents and instruction files); null without one. Fails with
 /// [agentOpUnsupported] on an older Host.
 final agentInventoryProvider = FutureProvider.autoDispose.family<AgentInventory?, String>((ref, backend) async {
-  final key = ref.watch(agentChatProvider.select((v) => v.backendId == backend ? v.session?.key : null));
-  if (key == null) return null;
+  if (ref.watch(agentInventoryOwnerProvider(backend)) == null) return null;
   return ref.read(agentChatProvider.notifier).inventory();
 }, retry: (_, _) => null);
 

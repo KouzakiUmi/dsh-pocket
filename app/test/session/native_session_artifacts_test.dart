@@ -28,86 +28,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../chat/support/harness.dart' show loadTestFonts, mockClipboard;
 import '../engine_settings/support.dart' as engine;
 import '../shell/golden_harness.dart' show FakeSettings, loadGoldenFonts;
+import '../support/native_page_views.dart';
 
 final _connection = StateProvider<AsyncValue<HostConnection?>>((ref) => const AsyncData(null));
 
-List<Map<String, Object?>> _maps(Object? value) => [
-  for (final item in value as List? ?? const []) Map<String, Object?>.from(item as Map),
-];
-
-/// The existing settings page and action panel, on their real channels. Tests
-/// emit the same row/pick calls as Kotlin, including stale view revisions.
-class _NativeViews {
-  _NativeViews(this.tester) {
-    messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
-      if (call.method == 'resize') return call.arguments;
-      if (call.method != 'create') return null;
-      final args = call.arguments as Map;
-      final type = args['viewType'];
-      expect(type, anyOf('dsh/native/settings_page', 'dsh/native/action_panel'));
-      final channel = MethodChannel('$type/${args['id']}');
-      messenger.setMockMethodCallHandler(channel, (render) async {
-        expect(render.method, 'render');
-        final model = Map<String, Object?>.from(render.arguments as Map);
-        if (type == 'dsh/native/settings_page') {
-          if (failSettings) throw PlatformException(code: 'render_failure');
-          settings = model;
-          settingsChannel = channel;
-        } else {
-          if (failAction) throw PlatformException(code: 'render_failure');
-          action = model;
-          actionChannel = channel;
-        }
-        return null;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-      return args['id'];
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform_views, null));
-  }
-
-  final WidgetTester tester;
-  final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  bool failSettings = false;
-  bool failAction = false;
-  Map<String, Object?>? settings;
-  Map<String, Object?>? action;
-  MethodChannel? settingsChannel;
-  MethodChannel? actionChannel;
-
-  List<Map<String, Object?>> get settingsGroups => _maps(settings?['groups']);
-  List<Map<String, Object?>> get settingsRows => [for (final group in settingsGroups) ..._maps(group['rows'])];
-
+extension on NativePageViews {
   Map<String, Object?> fileRow(String name) =>
       settingsRows.firstWhere((row) => row['title'] == name && !('${row['id']}'.endsWith('-actions')));
 
   String moreId(String name) => '${fileRow(name)['id']}-actions';
-
-  List<Map<String, Object?>> actionRows() => [for (final group in _maps(action?['groups'])) ..._maps(group['rows'])];
-
-  Future<void> _emit(MethodChannel channel, String method, Map<String, Object?> args) async {
-    await messenger.handlePlatformMessage(
-      channel.name,
-      channel.codec.encodeMethodCall(MethodCall(method, args)),
-      (_) {},
-    );
-    await engine.flush(tester);
-  }
-
-  Future<void> settingsTap(String id, {MethodChannel? channel, int? epoch, Object? value = true}) async {
-    final target = channel ?? settingsChannel;
-    expect(target, isNotNull);
-    await _emit(target!, 'row', {'viewEpoch': epoch ?? settings!['viewEpoch'], 'id': id, 'value': value});
-  }
-
-  Future<void> actionPick(String label, {MethodChannel? channel, int? revision}) async {
-    final target = channel ?? actionChannel;
-    expect(target, isNotNull);
-    final rows = actionRows();
-    final index = rows.indexWhere((row) => row['label'] == label);
-    expect(index, greaterThanOrEqualTo(0), reason: 'No native action labelled $label in $rows');
-    await _emit(target!, 'pick', {'revision': revision ?? action!['revision'], 'group': 0, 'index': index});
-  }
 }
 
 class _Files extends ArtifactFiles {
@@ -243,7 +172,7 @@ void main() {
   });
 
   testWidgets('Android owns the full page and preserves newest-first turn grouping and deduplication', (tester) async {
-    final views = _NativeViews(tester);
+    final views = NativePageViews(tester);
     final files = _Files(_host('a'))..preview = File('${temporary.path}/chart.png');
     await _pump(tester, const SessionArtifactsPage(sessionId: 's1'), _overrides(files));
 
@@ -273,7 +202,7 @@ void main() {
   });
 
   testWidgets('native file actions reject malformed taps and stale rows at the same position', (tester) async {
-    final views = _NativeViews(tester);
+    final views = NativePageViews(tester);
     final files = _Files(_host('a'));
     final groups = StateProvider<List<TurnArtifacts>>(
       (_) => const [
@@ -305,7 +234,7 @@ void main() {
   });
 
   testWidgets('Android empty state is a native info row', (tester) async {
-    final views = _NativeViews(tester);
+    final views = NativePageViews(tester);
     final files = _Files(_host('a'));
     await _pump(tester, const SessionArtifactsPage(sessionId: 's1'), _overrides(files, groups: const []));
 
@@ -317,7 +246,7 @@ void main() {
   });
 
   testWidgets('Android preview keeps the turn image snapshot and the native menu keeps sharing', (tester) async {
-    final views = _NativeViews(tester);
+    final views = NativePageViews(tester);
     final files = _Files(_host('a'))..preview = File('${temporary.path}/chart.png');
     await _pump(
       tester,
@@ -357,7 +286,7 @@ void main() {
 
   testWidgets('Android primary rows open externally and the native menu keeps open-with and copy', (tester) async {
     mockClipboard(tester);
-    final views = _NativeViews(tester);
+    final views = NativePageViews(tester);
     final files = _Files(_host('a'));
     await _pump(
       tester,
@@ -384,7 +313,7 @@ void main() {
   });
 
   testWidgets('Android save progress and success stay on the native row', (tester) async {
-    final views = _NativeViews(tester);
+    final views = NativePageViews(tester);
     final gate = Completer<void>();
     final files = _Files(_host('a'))..saveGate = gate.future;
     await _pump(
@@ -414,7 +343,7 @@ void main() {
   });
 
   testWidgets('Android save errors remain visible until a native retry succeeds', (tester) async {
-    final views = _NativeViews(tester);
+    final views = NativePageViews(tester);
     final files = _Files(_host('a'))..saveError = PlatformException(code: 'missing');
     await _pump(
       tester,
@@ -440,7 +369,7 @@ void main() {
   });
 
   testWidgets('Android native menus keep copy-only and already-downloaded rules', (tester) async {
-    final views = _NativeViews(tester);
+    final views = NativePageViews(tester);
     final files = _Files(_host('a'), fetch: false);
     await _pump(
       tester,
@@ -477,7 +406,7 @@ void main() {
   });
 
   testWidgets('a Host switch retires the old page epoch and ignores an old save completion', (tester) async {
-    final views = _NativeViews(tester);
+    final views = NativePageViews(tester);
     final a = _host('a');
     final b = _host('b');
     final gateA = Completer<void>();
@@ -514,7 +443,7 @@ void main() {
   });
 
   testWidgets('a stale native menu revision cannot save on the next Host', (tester) async {
-    final views = _NativeViews(tester);
+    final views = NativePageViews(tester);
     final a = _host('a');
     final b = _host('b');
     final filesA = _Files(a);
@@ -549,7 +478,7 @@ void main() {
   });
 
   testWidgets('native page and action failures expose retry without Flutter fallbacks', (tester) async {
-    final views = _NativeViews(tester)..failSettings = true;
+    final views = NativePageViews(tester)..failSettings = true;
     final files = _Files(_host('a'));
     await _pump(
       tester,
@@ -580,7 +509,7 @@ void main() {
   });
 
   testWidgets('non-Android keeps the Flutter full page and file menu', (tester) async {
-    final views = _NativeViews(tester);
+    final views = NativePageViews(tester);
     final files = _Files(_host('a'));
     await _pump(tester, const SessionArtifactsPage(sessionId: 's1'), _overrides(files, os: 'linux'));
 
@@ -594,7 +523,7 @@ void main() {
   });
 
   testWidgets('Android inline artifact rows hide stale work and allow the next Host to act', (tester) async {
-    final views = _NativeViews(tester);
+    final views = NativePageViews(tester);
     final a = _host('a');
     final b = _host('b');
     final gateA = Completer<void>();
@@ -632,7 +561,7 @@ void main() {
   });
 
   testWidgets('Android inline artifact rows open the shared native menu', (tester) async {
-    final views = _NativeViews(tester);
+    final views = NativePageViews(tester);
     final files = _Files(_host('a'));
     await _pump(
       tester,
