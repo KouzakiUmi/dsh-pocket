@@ -11,6 +11,8 @@
 **2.3.14 之后的聊天阅读改动（未发布）**
 
 - [主列表](../../app/lib/ui/chat/chat_list.dart)补历史和跳到指定回合时共用[行定位逻辑](../../app/lib/ui/chat/chat_list_layout.dart)。补齐回合信息会让工具调用重新折叠。当屏幕里只有历史消息时，以仍可见的第一条历史消息为锚点，在同一次布局中补偿偏移。主列表和滚动仍由 Flutter 管理。
+- DSH 和 Agent 聊天共用[滚动视口](../../app/lib/ui/chat/chat_list_follow.dart)，保留各自的行构建和缓存。Android 正文等控件回报高度后，列表用变更前后都可见或仍在缓存的消息校正位置。同一帧多条测量合并处理，贴底时继续跟随，拖动中不调用跳转。新增[平台通道回归](../../app/test/chat/native_message_body_test.dart)覆盖历史段和进行中的回合。
+- [原生图片](../../app/lib/ui/chat/render/native_message_image.dart)滚出屏幕后重新创建时，等待下载的占位和原生视图的初始高度都可复用上次测量结果。缓存保留最近 256 个尺寸，按来源和显示宽高限制区分，连接客户端变化时清空。内嵌图片用临时标识查尺寸，行内表情保持原有大小。图片仍按当前来源重新读取。
 - [Android 阅读器](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeChatReader.kt)清空无结果的搜索时，按消息身份和行内偏移恢复搜索前的位置。原消息已离开窗口时定位到邻近行的起点。有匹配时仍保留当前命中位置，原先贴底时继续跟随末尾。
 - Android 8 的聊天预览与分享图片共用 [EXIF 方向变换](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/media/ExifTransform.kt)，按转正后的宽高计算缩采样和显示比例。Android 9 及以上仍使用系统图片解码器。
 - [双配置测试](../../.github/workflows/pocket.yml)覆盖补页、跳转、键盘变化和顶部边界。设备测试新增照片旋转与镜像、图片和代码复制按钮取消触摸、按下后刷新与无障碍点击。仍需在设备上执行，并按[同机验收步骤](native-session-in-app.md)检查长会话滚动表现。
