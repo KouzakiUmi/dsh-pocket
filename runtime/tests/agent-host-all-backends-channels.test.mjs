@@ -657,6 +657,8 @@ test('hot-switch vs restartRequired vs restartLive, channel-use(null), channel-m
   const liveKey = await f.hub.start({ backendId: 'claude', target: { kind: 'create', cwd: f.root } });
   assert.equal(f.hub.liveSessions().length, 1);
 
+  assert.equal(f.hub.liveSessions()[0].activeChannel.id, 'gw-one');
+  assert.equal(f.hub.liveSessions()[0].viaGateway, true);
   // Switch Gateway A -> Gateway B while live: TRUE hot switch!
   const hot = await f.run({ op: 'channel-use', channelId: 'gw-two', backend: 'claude', on: true });
   assert.equal(hot.ok, true);
@@ -666,6 +668,7 @@ test('hot-switch vs restartRequired vs restartLive, channel-use(null), channel-m
   assert.equal(f.hub.liveSessions().length, 1, 'live session survives hot switch');
   assert.ok(f.gw.routeChanges.includes('claude'));
 
+  assert.equal(f.hub.liveSessions()[0].activeChannel.id, 'gw-two');
   // Switch Gateway -> Official OAuth (channelId: null) without restartLive -> restartRequired: true.
   const toOAuth = await f.run({ op: 'channel-use', channelId: null, backend: 'claude', restartLive: false });
   assert.equal(toOAuth.ok, true);
@@ -674,6 +677,7 @@ test('hot-switch vs restartRequired vs restartLive, channel-use(null), channel-m
   assert.equal(toOAuth.result.closedLive, 0);
   assert.equal(f.hub.liveSessions().length, 1);
 
+  assert.equal(f.hub.liveSessions()[0].activeChannel.id, 'gw-two', 'pinned route survives a new-chat-only switch');
   // Switch again with restartLive: true -> closes live session!
   const restarted = await f.run({ op: 'channel-use', channelId: null, backend: 'claude', restartLive: true });
   assert.equal(restarted.ok, true);
@@ -785,7 +789,8 @@ test('P1-2 regression: acp:pi with both direct and gateway channels still starts
     op: 'channel-save',
     name: 'AAA Direct',
     endpoints: { openai: 'https://direct.example.com/v1' },
-    models: ['direct-m1'],
+    models: ['direct-m1', 'direct-m2', 'plain'],
+    piReasoningModels: ['direct-m1', 'direct-m2'],
     key: KEY_A,
   });
   await f.run({
@@ -793,12 +798,20 @@ test('P1-2 regression: acp:pi with both direct and gateway channels still starts
     name: 'ZZZ Gateway',
     endpoints: { anthropic: 'https://gateway.example.com' },
     models: ['gw-m1'],
+    piReasoningModels: ['gw-m1'],
     transport: 'gateway',
     key: KEY_B,
   });
   assert.equal((await f.run({ op: 'channel-use', channelId: 'aaa-direct', backend: 'acp:pi', on: true })).ok, true);
   assert.equal((await f.run({ op: 'channel-use', channelId: 'zzz-gateway', backend: 'acp:pi', on: true })).ok, true);
   assert.match(f.piModels()['dsh-go-zzz-gateway'].baseUrl, /:43210\/gw\//);
+
+  const file = join(f.piDir, 'models.json');
+  const before = JSON.parse(readFileSync(file, 'utf8'));
+  const direct = before.providers['dsh-go-aaa-direct'].models;
+  delete direct[0].thinkingLevelMap; // A previously enabled endpoint.
+  direct[1].thinkingLevelMap = { max: null };
+  writeFileSync(file, JSON.stringify(before));
 
   // Restart with new gateway port & token -> hub2.start('acp:pi') must start gateway and refresh zzz-gateway while keeping aaa-direct.
   const gw2 = createMockGatewayModule({ port: 56222, token: 'newpitoken00112233445566778899aa' });
@@ -808,6 +821,11 @@ test('P1-2 regression: acp:pi with both direct and gateway channels still starts
   assert.equal(hub2.gatewayStatus().port, 56222);
   const models = f.piModels();
   assert.equal(models['dsh-go-aaa-direct'].baseUrl, 'https://direct.example.com/v1');
+  const extended = { xhigh: 'xhigh', max: 'max' };
+  assert.deepEqual(models['dsh-go-aaa-direct'].models[0].thinkingLevelMap, extended);
+  assert.deepEqual(models['dsh-go-aaa-direct'].models[1].thinkingLevelMap, { max: null });
+  assert.deepEqual(models['dsh-go-aaa-direct'].models[2], { id: 'plain' });
+  assert.deepEqual(models['dsh-go-zzz-gateway'].models[0].thinkingLevelMap, extended);
   assert.match(models['dsh-go-zzz-gateway'].baseUrl, /:56222\/gw\//);
   assert.equal(models['dsh-go-zzz-gateway'].apiKey, 'newpitoken00112233445566778899aa');
 });

@@ -421,8 +421,23 @@ DshSurfaces applyThemePackSurfaces(
   Brightness brightness, {
   required bool blurEnabled,
 }) {
-  if (pack == null) return base;
   final isDark = brightness == Brightness.dark;
+  if (pack == null) {
+    if (!blurEnabled) return base;
+    // Share the same tint with components that paint a cropped surface or
+    // read the chrome colour directly. Pack presets keep their own material.
+    GlassStyle liquid(GlassStyle style, double opacity) => style.copyWith(
+      fill: (isDark ? const Color(0xFF101B2B) : Colors.white).withValues(alpha: opacity),
+      saturation: 1.55,
+      hairline: Colors.white.withValues(alpha: isDark ? 0.17 : 0.38),
+      rim: Colors.white.withValues(alpha: isDark ? 0.48 : 0.83),
+      hairlineWidth: 0.85,
+    );
+    return base.copyWith(
+      chrome: liquid(base.chrome, isDark ? 0.52 : 0.46),
+      sheet: liquid(base.sheet, isDark ? 0.71 : 0.68),
+    );
+  }
   final n = NeutralTones.forAccent(base.accent);
   final o = isDark ? pack.palette.dark : pack.palette.light;
   final s = pack.surfaces;

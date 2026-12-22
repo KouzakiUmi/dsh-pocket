@@ -1,9 +1,5 @@
-// The one way the App switches an agent's route from a page or a sheet: the
-// switch itself, then what it means for the conversations already running.
-// The gateway swaps upstream under a live session (next message, new route);
-// otherwise the person picks between restarting the sessions now (history
-// and folder kept) and leaving them on the old route until they end.
-
+// A gateway can switch live sessions in place. For other routes, obtain
+// the user's decision before changing the host or clearing model defaults.
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,11 +7,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/agent_channel_switch.dart';
+import '../../../state/hosts_state.dart';
 import '../../common/app_dialog.dart';
 import '../agent_live_card.dart' show confirmEndAgentSessions;
 
-/// Switches [backend] to [channel] (null: its official sign-in) and says how
-/// it took. [current]: the channel it runs on now. False when it failed.
+/// False when the switch failed or either dialog was dismissed.
 Future<bool> switchChannelWithNotice(
   BuildContext context,
   WidgetRef ref, {
@@ -27,51 +23,62 @@ Future<bool> switchChannelWithNotice(
   final l10n = context.l10n;
   final messenger = ScaffoldMessenger.maybeOf(context);
   void say(String text) => messenger?.showSnackBar(SnackBar(content: Text(text)));
+  final name = channel?.name ?? l10n.channelOfficial;
+  final host = ref.read(activeHostProvider);
+  bool here() => context.mounted && ref.read(activeHostProvider) == host && ModalRoute.of(context)?.isCurrent != false;
   final ModelChannelUseResult result;
+  var restart = false;
+  List<AgentLiveSession> live;
   try {
+    live = await agentLiveSessionsOf(ref, backend);
+    if (!context.mounted || !here()) return false;
+    final hot = channel?.transport == 'gateway' && backend != 'acp:pi' && live.every((s) => s.viaGateway == true);
+    if (live.isNotEmpty && !hot) {
+      final choice = await showAppDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(l10n.channelRestartTitle),
+          content: Text(l10n.channelRestartBody(agentLabel, name)),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(l10n.channelRestartLater)),
+            FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.channelRestartNow)),
+          ],
+        ),
+      );
+      if (choice == null || !context.mounted || !here()) return false;
+      restart = choice;
+      if (restart) {
+        final working = live.any((s) => s.status == 'running');
+        if (!await confirmEndAgentSessions(context, count: live.length, working: working) || !here()) return false;
+        // A session may have restarted, or begun a turn while the dialog
+        // was open. Never end an unconfirmed process or newly started turn.
+        final fresh = await agentLiveSessionsOf(ref, backend);
+        if (!here()) return false;
+        live = [
+          for (final s in fresh)
+            if (live.any(
+              (old) =>
+                  old.key == s.key &&
+                  old.startedAt == s.startedAt &&
+                  (s.status != 'running' || (old.status == 'running' && old.turn == s.turn)),
+            ))
+              s,
+        ];
+      }
+    }
     result = await switchAgentChannel(ref, backend: backend, channel: channel, current: current);
   } on DshException catch (error) {
     say(l10n.agentApiKeySwitchFailed(error.message));
     return false;
   }
   Feel.finished();
-  final name = channel?.name ?? l10n.channelOfficial;
   if (result.hotSwitched) {
     say(l10n.channelSwitchedHot(name));
-    return true;
-  }
-  List<AgentLiveSession> live;
-  try {
-    live = result.restartRequired ? await agentLiveSessionsOf(ref, backend) : const [];
-  } on Object {
-    // Not known what runs: the switch stands, for new chats.
-    live = const [];
-  }
-  if (live.isEmpty || !context.mounted) {
+  } else if (restart && result.restartRequired && live.isNotEmpty && here()) {
+    final failure = await restartAgentSessions(ref, live);
+    say(failure == null ? l10n.channelRestarted(name) : l10n.agentLiveEndFailed(failure));
+  } else {
     say(l10n.channelSwitchedNewChats(name));
-    return true;
   }
-  final restart = await showAppDialog<bool>(
-    context: context,
-    builder: (dialog) => AlertDialog(
-      title: Text(l10n.channelRestartTitle),
-      content: Text(l10n.channelRestartBody(agentLabel, name)),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(l10n.channelRestartLater)),
-        FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.channelRestartNow)),
-      ],
-    ),
-  );
-  if (restart != true || !context.mounted) {
-    say(l10n.channelSwitchedNewChats(name));
-    return true;
-  }
-  final working = live.any((session) => session.status == 'running');
-  if (!await confirmEndAgentSessions(context, count: live.length, working: working) || !context.mounted) {
-    say(l10n.channelSwitchedNewChats(name));
-    return true;
-  }
-  final failure = await restartAgentSessions(ref, live);
-  say(failure == null ? l10n.channelRestarted(name) : l10n.agentLiveEndFailed(failure));
   return true;
 }

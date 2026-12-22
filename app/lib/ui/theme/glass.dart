@@ -180,20 +180,11 @@ class GlassSurface extends StatelessWidget {
     final reduce = !surfaces.blurEnabled || highContrast || uiTraceNoBlur;
     final useBlur = !reduce && (blur ?? s.blurs);
     final liquid =
-        useBlur && themeStyle.pack == null && style == null && (tier == GlassTier.chrome || tier == GlassTier.sheet);
-    if (liquid) {
-      final dark = Theme.of(context).brightness == Brightness.dark;
-      final sheet = tier == GlassTier.sheet;
-      s = s.copyWith(
-        fill: dark
-            ? const Color(0xFF101B2B).withValues(alpha: sheet ? 0.71 : 0.52)
-            : Colors.white.withValues(alpha: sheet ? 0.68 : 0.46),
-        saturation: 1.55,
-        hairline: Colors.white.withValues(alpha: dark ? 0.17 : 0.38),
-        rim: Colors.white.withValues(alpha: dark ? 0.48 : 0.83),
-        hairlineWidth: 0.85,
-      );
-    }
+        useBlur &&
+        settled != 0 &&
+        themeStyle.pack == null &&
+        style == null &&
+        (tier == GlassTier.chrome || tier == GlassTier.sheet);
     if (uiTraceEnabled) {
       uiTrace('glass', 'build', {'tier': tier.name, 'blur': useBlur, 'grouped': grouped});
     }

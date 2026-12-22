@@ -357,7 +357,9 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
                   l10n.channelCurrent,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
                 ),
-                Flexible(child: AgentRouteChip(backendId: view.backendId, height: 28)),
+                Flexible(
+                  child: AgentRouteChip(backendId: view.backendId, sessionKey: view.session?.key, height: 28),
+                ),
               ],
             ),
           ),
@@ -396,7 +398,13 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
             padding: const EdgeInsets.symmetric(horizontal: inset),
             child: SessionModelPicker(
               agentCards: true,
-              channel: routes ? AgentRouteChip(backendId: view.backendId, height: pickerControlHeight(context)) : null,
+              channel: routes
+                  ? AgentRouteChip(
+                      backendId: view.backendId,
+                      sessionKey: view.session?.key,
+                      height: pickerControlHeight(context),
+                    )
+                  : null,
               key: ValueKey((view.backendId, view.conversation, view.conversationKey)),
               models: models,
               current: unavailable ? null : model,

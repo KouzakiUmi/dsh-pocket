@@ -40,6 +40,7 @@ jobs:
             runtime/tests/pocket-cli-recognition.test.mjs runtime/tests/pocket-credential-import.test.mjs \
             runtime/tests/bridge-session-companion-skip.test.mjs \
             runtime/tests/bridge-http-errors.test.mjs runtime/tests/bridge-agent-remote.test.mjs \
+            runtime/tests/agent-host-all-backends-channels.test.mjs runtime/tests/agent-host-gateway-translate.test.mjs \
             runtime/tests/agent-host-channels.test.mjs runtime/tests/agent-host-gateway-server.test.mjs runtime/tests/agent-host-selective-detection.test.mjs \
             runtime/tests/agent-host-install.test.mjs runtime/tests/agent-host-settings.test.mjs \
             runtime/tests/agent-permissions-hive.test.mjs runtime/tests/pocket-dsh-mode.test.mjs runtime/tests/pocket-proot-pid.test.mjs runtime/tests/boot-cache.test.mjs \
@@ -171,7 +172,7 @@ jobs:
             test/chat/native_dsh_model_sheet_test.dart \
             test/remote/agent_settings_default_model_test.dart test/engine_settings/new_chat_defaults_test.dart \
             test/themes/controls_theme_test.dart test/common/search_capsule_geometry_test.dart test/drawer/drawer_geometry_test.dart \
-            test/themes/theme_seams_wiring_test.dart test/chat/peer_message_test.dart test/bots/bots_geometry_test.dart \
+            test/theme/sliding_glass_test.dart test/themes/theme_seams_wiring_test.dart test/chat/peer_message_test.dart test/bots/bots_geometry_test.dart \
             test/hive/hive_theme_test.dart test/hive/room_theme_test.dart test/hive/hive_recipient_test.dart \
             test/hive/hive_page_test.dart test/chat/dock/dock_stack_test.dart test/chat/dock/dock_geometry_test.dart \
             test/hive/hive_model_entry_test.dart test/hive/hive_session_model_test.dart \
@@ -266,7 +267,7 @@ jobs:
             testArchivedOnlyNoAutofocusGroupingHighlightAndOriginalIndex testNoticeLoadingFooterRetryThemeAndInvalidModel testRtlNarrowScreenAndLargeFontStacksFooter \
             testUsageNoticeAndToggleRemainAccessibleOnNarrowSettingsPage testObserveRowVisibleCallbackDeduplicationScrollReturnAndMissingRow testInfoRowReadOnlyMonoLongTextAndRebind \
             testPermissionRadioWaitsForConfirmedSelection testMultilinePersonaRequiresExplicitSaveAndPreservesNewlines \
-            testProcessRowThemeSelectionAndRevision testNotoSansScDefaultIsRegular400AndInkExceedsWeight100 testOnlySelectedDshCardsRepaint \
+            testProcessRowVariantsAndInvalidPayloads testProcessRowThemeSelectionAndRevision testNotoSansScDefaultIsRegular400AndInkExceedsWeight100 testOnlySelectedDshCardsRepaint \
             testDshUsesMeasuredRowsAndThemeShapeAtLargeScale testThemeSwitchUsesPackTrackThumbAndCheck testAgentCardDescriptionAndCheckResetOnPillReuse \
             testTransparentFillPreservesCenterAndTopRimFadesDownward testBevelUsesFullRadiusWithoutHalvingAndSetsValidOutline \
             testSquircleHugCornerCloserThanRoundAndEmptyBoundsOutlineSafe testIdleChipsRecentGroupedHitsAskAiClearAndPreservedState testSettingsSearchRtlLargeFontAndInvalidModelThrows \

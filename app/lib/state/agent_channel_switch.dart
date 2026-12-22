@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'agent_backend_state.dart';
 import 'agent_live_state.dart';
 import 'agent_settings_state.dart';
+import 'hosts_state.dart';
 import 'model_channels_state.dart';
 
 /// Switches [backend] to [channel], or back to its official sign-in when null.
@@ -22,11 +23,15 @@ Future<ModelChannelUseResult> switchAgentChannel(
   ModelChannel? channel,
   String? current,
 }) async {
+  final host = ref.read(activeHostProvider);
   final result = await ref
       .read(modelChannelActionsProvider)
       .switchChannel(backend: backend, channelId: channel?.id, current: current);
+  if (!ref.context.mounted || ref.read(activeHostProvider) != host) return result;
   await ref.read(agentChatDefaultsProvider(backend).notifier).pick(model: null);
-  ref.read(agentBackendsRefreshProvider.notifier).refresh();
+  if (ref.context.mounted && ref.read(activeHostProvider) == host) {
+    ref.read(agentBackendsRefreshProvider.notifier).refresh();
+  }
   return result;
 }
 
@@ -46,8 +51,9 @@ Future<List<AgentLiveSession>> agentLiveSessionsOf(WidgetRef ref, String backend
 Future<String?> restartAgentSessions(WidgetRef ref, List<AgentLiveSession> sessions) async {
   final onScreen = ref.read(agentChatProvider).session?.key;
   final failure = await endAgentSessions(ref, [for (final session in sessions) session.key]);
-  if (failure != null) return failure;
+  if (failure != null || !ref.context.mounted) return failure;
   if (onScreen != null && sessions.any((session) => session.key == onScreen)) await _wakeOnceAsleep(ref, onScreen);
+  if (ref.context.mounted) ref.invalidate(agentBackendsProvider);
   return null;
 }
 
@@ -69,5 +75,7 @@ Future<void> _wakeOnceAsleep(WidgetRef ref, String key) async {
   } finally {
     watch.close();
   }
-  await ref.read(agentChatProvider.notifier).wake();
+  if (ref.context.mounted && ref.read(agentChatProvider).conversationKey == key) {
+    await ref.read(agentChatProvider.notifier).wake();
+  }
 }

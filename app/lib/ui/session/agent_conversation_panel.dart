@@ -661,9 +661,8 @@ class _Basics extends ConsumerWidget {
       if (window.utilization > (limit?.utilization ?? -1)) limit = window;
     }
     final cost = transcript.cost;
-    final backendInfo = ref.watch(
-      agentBackendsProvider.select((s) => s.value?.backends.where((b) => b.id == view.backendId).firstOrNull),
-    );
+    final snapshot = ref.watch(agentBackendsProvider).value;
+    final backendInfo = snapshot?.backends.where((b) => b.id == view.backendId).firstOrNull;
     VoidCallback sheet(Future<void> Function(BuildContext context) show) =>
         () => unawaited(show(context));
     return LayoutBuilder(
@@ -705,7 +704,7 @@ class _Basics extends ConsumerWidget {
                 key: const ValueKey('agent-overview-channel'),
                 icon: AppIcons.apiKey,
                 title: l10n.channelCurrent,
-                value: agentRouteLabel(l10n, backendInfo!.activeChannel),
+                value: agentRouteLabel(l10n, snapshot?.channelFor(view.backendId, view.session?.key)),
                 onTap: () => unawaited(showAgentChannelSheet(context, ref, view.backendId)),
               ),
             if (modelName != null)

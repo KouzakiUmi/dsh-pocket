@@ -748,6 +748,10 @@ export class AgentHub {
         nowGateway,
       };
     });
+    if (outcome.nowGateway && backendId !== 'acp:pi') {
+      const route = activeChannelSummary(join(this.#dataRoot, 'model-channels.json'), id => this.#dataDir(id), backendId);
+      for (const live of livesBefore) if (live.viaGateway) live.activeChannel = route;
+    }
     const canHotSwitch = livesBefore.length > 0
       && backendId !== 'acp:pi'
       && outcome.nowGateway
@@ -1052,6 +1056,10 @@ export class AgentHub {
       viaGateway = await this.#channelOp(channels =>
         channels.syncGatewayForBackend(backendId, target => this.#ensureGateway(target)));
     }
+    // A direct session keeps the credentials it was started with, even
+    // after the default for new chats changes. Store only the public label.
+    const activeChannel = backendId === 'acp:pi' ? undefined :
+      activeChannelSummary(join(this.#dataRoot, 'model-channels.json'), id => this.#dataDir(id), backendId);
     const cwd = target.kind === 'create' ? target.cwd : target.cwd ?? process.cwd();
     const mcpKey = this.#mcpKeys.get(requestedKey) ?? randomUUID();
     const own = await this.#mcpServers?.(cwd, mcpKey), lent = await this.#peerServer?.lend();
@@ -1071,7 +1079,7 @@ export class AgentHub {
     const startedAt = Date.now();
     const live = {
       piDefaultsPending: configurePi,
-      key, backendId, label: backend.descriptor?.label ?? backendId, session, viaGateway, feed: this.node.feed(`s/${key}`, { maxEntries: MAX_LOG }), awaited: 0, claiming: Boolean(waitForSlot), settled: new Map(), lent, images: new Map(), submissions: new Map(), clients: new Set(), lastActive: startedAt, startedAt,
+      key, backendId, label: backend.descriptor?.label ?? backendId, session, viaGateway, activeChannel, feed: this.node.feed(`s/${key}`, { maxEntries: MAX_LOG }), awaited: 0, claiming: Boolean(waitForSlot), settled: new Map(), lent, images: new Map(), submissions: new Map(), clients: new Set(), lastActive: startedAt, startedAt,
       staged: new StagedImages(), inputImages: new Map(), cost: new SessionCost(), asks: new Asks(() => this.#peers?.asking()),
       instructionPaths: new Set(),
       queue: [], // ACP only: inputs waiting for the turn to end, oldest first ({input, staged, sent})
@@ -1232,6 +1240,7 @@ export class AgentHub {
     return [...this.#live.values()]
       .sort((a, b) => b.lastActive - a.lastActive)
       .map(live => ({ key: live.key, ...this.#describe(live),
+        ...(live.activeChannel !== undefined ? { activeChannel: live.activeChannel, viaGateway: live.viaGateway } : {}),
         lastActive: live.lastActive, clients: live.clients.size + live.feed.readers.size, startedAt: live.startedAt }));
   }
 

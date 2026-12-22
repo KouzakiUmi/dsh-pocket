@@ -17,7 +17,7 @@ import { dirname } from 'node:path';
 import { AgentError } from './errors.js';
 import {
   activeApiKey, apiKeyRows, backupPiOAuth, checkedKey, checkedUrl, credentialScopeOf,
-  deactivateApiKey, piFile, piHasOAuth, piKey, putApiKey, putPiEndpoint, readPiJson,
+  deactivateApiKey, piFile, piHasOAuth, piKey, piExtendedLevels, putApiKey, putPiEndpoint, readPiJson,
   removeApiKey, restorePiOAuth, storeFailed, writeJson,
 } from './api-keys.js';
 import { syncAcpChannelFiles } from './acp-env.js';
@@ -724,6 +724,26 @@ export class ModelChannels {
    * `models.json`, or `channel-homes/`) points to the current loopback port and token.
    */
   async syncGatewayForBackend(backendId, ensureGateway) {
+    // Gateway providers are rewritten below. Direct providers from earlier
+    // builds keep their own keys and URLs, so upgrade only the opted-in models.
+    if (backendId === 'acp:pi') {
+      const file = piFile('models.json');
+      const config = readPiJson(file);
+      let changed = false;
+      for (const channel of this.#readStore().channels) {
+        if (channel.transport === 'gateway' || !channel.piReasoningModels?.length) continue;
+        const provider = config.providers?.[`dsh-go-${nativeId(channel, 'acp:pi')}`];
+        if (!Array.isArray(provider?.models)) continue;
+        for (const model of provider.models) {
+          if (model?.reasoning === true && !Object.hasOwn(model, 'thinkingLevelMap') &&
+              channel.piReasoningModels.includes(model.id)) {
+            model.thinkingLevelMap = piExtendedLevels;
+            changed = true;
+          }
+        }
+      }
+      if (changed) writeJson(file, config);
+    }
     if (!this.isBackendGatewayActive(backendId)) return false;
     const store = this.#readStore();
     const natives = this.#natives(store.bindings);

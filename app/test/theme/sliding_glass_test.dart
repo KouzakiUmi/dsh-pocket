@@ -91,7 +91,14 @@ double _settled(WidgetTester tester) => tester.widget<GlassSurface>(find.byType(
 
 Color _fill(WidgetTester tester) {
   final box = find.descendant(of: find.byType(GlassSurface), matching: find.byType(DecoratedBox)).first;
-  return (tester.widget<DecoratedBox>(box).decoration as ShapeDecoration).color!;
+  final decoration = tester.widget<DecoratedBox>(box).decoration as ShapeDecoration;
+  if (_settled(tester) == 0) {
+    expect(decoration.gradient, isNull, reason: 'motion must use the unmodified opaque surface');
+    return decoration.color!;
+  }
+  final wash = decoration.gradient as LinearGradient;
+  expect(wash.colors.first.a, greaterThan(wash.colors[1].a));
+  return wash.colors[1];
 }
 
 void main() {

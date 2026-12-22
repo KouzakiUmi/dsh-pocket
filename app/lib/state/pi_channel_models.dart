@@ -12,8 +12,8 @@ final class PiEndpointModel {
   final String model;
   final bool reasoning;
 
-  // Pi's getSupportedThinkingLevels for a custom endpoint without a
-  // thinkingLevelMap. The live session still has to confirm the pick.
+  // Mirrors the extended thinkingLevelMap written by putPiEndpoint.
+  // Running sessions always use the actual levels advertised by ACP.
   static const _off = AgentOption(id: 'off', label: 'Off');
   static const _reasoning = [
     _off,
@@ -21,6 +21,8 @@ final class PiEndpointModel {
     AgentOption(id: 'low', label: 'Low'),
     AgentOption(id: 'medium', label: 'Medium'),
     AgentOption(id: 'high', label: 'High'),
+    AgentOption(id: 'xhigh', label: 'XHigh'),
+    AgentOption(id: 'max', label: 'Max'),
   ];
 
   List<AgentOption> get efforts => reasoning ? _reasoning : const [_off];
