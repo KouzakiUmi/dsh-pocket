@@ -17,7 +17,9 @@ import '../../common/native_action_panel.dart' show nativeActionsProvider;
 import '../../common/native_panel_host.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
+import '../../theme/native_card_theme.dart';
 import 'message_menu.dart';
+import 'turn_footnote.dart';
 import '../../common/brief_notice.dart';
 
 export 'message_menu.dart';
@@ -281,10 +283,12 @@ class _ReplyActionRowState extends ConsumerState<ReplyActionRow> {
         final capacity = width.isFinite ? (width / _button).floor().clamp(1, actions.length) : actions.length;
         final revision = ++_revision;
         final trailing = widget.trailing;
+        final room = width - actions.length * _button;
+        final inline = trailing is TurnFootnote && width.isFinite && room >= 88 ? trailing : null;
         Widget line(int start) {
           final buttons = actions.skip(start).take(capacity).toList();
           return SizedBox(
-            width: buttons.length * _button,
+            width: inline == null ? buttons.length * _button : width,
             height: _button,
             child: NativePanelHost(
               viewType: 'dsh/native/reply_actions',
@@ -295,9 +299,20 @@ class _ReplyActionRowState extends ConsumerState<ReplyActionRow> {
                 'fg': muted.toARGB32(),
                 'accent': accent.toARGB32(),
                 'rows': [for (final button in buttons) button.model],
+                if (inline != null) ...{
+                  'footnote': inline.nativeModel(context, revision, end: true),
+                  ...nativeSettingsFont(context),
+                },
               },
               onAction: (call) async {
-                if (!mounted || call.method != 'pick') return;
+                if (!mounted || revision != _revision) return;
+                if (call.method == 'turn') {
+                  if (call.arguments case {'revision': int version}) {
+                    if (version == revision) inline?.onTap?.call();
+                  }
+                  return;
+                }
+                if (call.method != 'pick') return;
                 if (call.arguments case {'revision': int version, 'index': int index}) {
                   if (version != revision || version != _revision || index < 0 || index >= buttons.length) return;
                   final tap = buttons[index].onTap;
@@ -310,13 +325,17 @@ class _ReplyActionRowState extends ConsumerState<ReplyActionRow> {
           );
         }
 
-        final room = width - actions.length * _button;
         return Wrap(
           spacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             for (var i = 0; i < actions.length; i += capacity) line(i),
-            if (trailing != null)
+            if (trailing is TurnFootnote && inline == null)
+              SizedBox(
+                width: width,
+                child: NativeTurnLabel(footnote: trailing, end: true),
+              )
+            else if (trailing != null && inline == null)
               SizedBox(
                 width: width.isFinite ? (room >= 88 ? room - 8 : width) : null,
                 child: Align(alignment: AlignmentDirectional.centerEnd, child: trailing),

@@ -64,6 +64,7 @@ class AssistantMessage extends StatefulWidget {
     this.onReadChat,
     this.onSecondLook,
     this.footnote,
+    this.footnoteBuilder,
     this.onTap,
     this.stamp,
   });
@@ -94,6 +95,9 @@ class AssistantMessage extends StatefulWidget {
 
   /// 回合脚注(这一轮在这条回复处结束),挂在操作行右端。
   final Widget? footnote;
+
+  /// Watch plugin and visibility changes inside the action row only.
+  final Widget? Function(WidgetRef ref)? footnoteBuilder;
 
   /// A tap on the text (not on a link, a block's button, an image); the list
   /// opens [stamp].
@@ -291,7 +295,7 @@ class _AssistantMessageState extends State<AssistantMessage> {
                     onRegenerate: widget.onRegenerate,
                     regenerating: widget.regenerating,
                     onMore: () => _menu(text),
-                    trailing: widget.footnote,
+                    trailing: widget.footnoteBuilder?.call(ref) ?? widget.footnote,
                   ),
                 )
               : const SizedBox.shrink(),

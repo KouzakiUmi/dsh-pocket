@@ -1109,7 +1109,12 @@ class _TurnCardState extends State<_TurnCard> {
                     child: Divider(height: 0.5, thickness: 0.5, color: colors.outlineVariant.withValues(alpha: 0.5)),
                   ),
                   const SizedBox(height: 4),
-                  live(list),
+                  // Keep expanded groups and the native view alive when timing stops.
+                  LiveElapsed(
+                    since: trace.running ? trace.start : null,
+                    skew: widget.skew,
+                    builder: (_, elapsed) => list(elapsed),
+                  ),
                   const SizedBox(height: 8),
                 ],
               ),

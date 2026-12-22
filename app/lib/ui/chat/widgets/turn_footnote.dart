@@ -3,10 +3,14 @@
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../l10n/l10n.dart';
 import '../../../plugins/native/native_model.dart' show NativeTurnNotes;
+import '../../common/native_action_panel.dart' show nativeActionsProvider;
+import '../../common/native_panel_host.dart';
 import '../../plugins/native/native_tone.dart';
+import '../../theme/native_card_theme.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../run_info.dart';
@@ -15,7 +19,7 @@ import '../usage_sheet.dart' show formatTokens;
 /// 一轮结束后的**回合脚注**:`47 秒 · 12 步 · 约 ¥0.03 · 36 万 tokens · 117 tokens/秒 ›`。
 ///
 /// 放不下时依次省掉 tokens、速度、步数、花费,时长总在。点开本轮轨迹。
-class TurnFootnote extends StatelessWidget {
+class TurnFootnote extends ConsumerWidget {
   const TurnFootnote({super.key, required this.trace, this.onTap, this.notes, this.showTokens = true});
 
   final TurnTrace trace;
@@ -46,8 +50,37 @@ class TurnFootnote extends StatelessWidget {
     ];
   }
 
+  /// The offsets refer only to the full label. Shorter variants omit notes.
+  Map<String, Object> nativeModel(BuildContext context, int revision, {required bool end}) {
+    final options = variants(trace, note: notes?.text, showTokens: showTokens);
+    final dsh = DshColors.of(context);
+    final spans = <Map<String, int>>[];
+    if (notes case final pluginNotes?) {
+      var offset = options.first.length - pluginNotes.text.length;
+      for (final note in pluginNotes.notes) {
+        final limit = offset + note.text.length;
+        final color = nativeToneColor(dsh, note.tone);
+        if (color != null && limit > offset) {
+          spans.add({'start': offset, 'end': limit, 'color': color.toARGB32()});
+        }
+        offset = limit + ' · '.length;
+      }
+    }
+    return {
+      'revision': revision,
+      'options': options,
+      'notes': spans,
+      'semantics': context.l10n.chatTurnFootnoteSemantics(options.first),
+      'enabled': onTap != null,
+      'end': end,
+      'icon': AppIcons.disclosure.codePoint,
+      'fg': dsh.textTertiary.toARGB32(),
+    };
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(nativeActionsProvider)) return NativeTurnLabel(footnote: this);
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
@@ -123,5 +156,41 @@ class TurnFootnote extends StatelessWidget {
     final width = painter.width;
     painter.dispose();
     return width;
+  }
+}
+
+/// Standalone rows and the second line of a narrow toolbar.
+class NativeTurnLabel extends StatefulWidget {
+  const NativeTurnLabel({super.key, required this.footnote, this.end = false});
+  final TurnFootnote footnote;
+  final bool end;
+
+  @override
+  State<NativeTurnLabel> createState() => _NativeTurnLabelState();
+}
+
+class _NativeTurnLabelState extends State<NativeTurnLabel> {
+  int _revision = 0;
+  @override
+  Widget build(BuildContext context) {
+    final revision = ++_revision;
+    return SizedBox(
+      height: 36,
+      child: NativePanelHost(
+        viewType: 'dsh/native/turn_footnote',
+        inlineRetry: true,
+        retryKey: const ValueKey('turn-footnote-retry'),
+        model: {
+          ...widget.footnote.nativeModel(context, revision, end: widget.end),
+          ...nativeSettingsFont(context),
+        },
+        onAction: (call) async {
+          if (!mounted || call.method != 'turn') return;
+          if (call.arguments case {'revision': int version}) {
+            if (version == revision && version == _revision) widget.footnote.onTap?.call();
+          }
+        },
+      ),
+    );
   }
 }

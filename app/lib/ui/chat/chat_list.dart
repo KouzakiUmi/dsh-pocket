@@ -1348,7 +1348,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
       onSecondLook: prompt == null || _hers || ref.read(secondLookProvider('dsh')).isEmpty
           ? null
           : () => _secondLook(chat),
-      footnote: footnote == null ? null : _footnote(footnote),
+      footnoteBuilder: footnote == null ? null : (ref) => _footnote(ref, footnote),
       onTap: stamp == null ? null : () => _toggleStamp(item.key),
       stamp: stamp == null ? null : MessageStampLine(id: item.key, open: _stamp, label: stamp),
     );
@@ -1389,17 +1389,15 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     if (ask != null) await chat.send(ask);
   }
 
-  Widget _footnote(TurnTrace trace) => Consumer(
-    builder: (context, ref, _) {
-      if (ref.watch(uiHiddenProvider(UiHideItem.turnFooter))) return const SizedBox.shrink();
-      return TurnFootnote(
-        trace: trace,
-        showTokens: !ref.watch(uiHiddenProvider(UiHideItem.tokenCount)),
-        notes: ref.watch(nativeTurnNoteProvider((widget.sessionId, trace.turn))),
-        onTap: () => showTrajectorySheet(context, sessionId: widget.sessionId, turn: trace.turn),
-      );
-    },
-  );
+  TurnFootnote? _footnote(WidgetRef ref, TurnTrace trace) {
+    if (ref.watch(uiHiddenProvider(UiHideItem.turnFooter))) return null;
+    return TurnFootnote(
+      trace: trace,
+      showTokens: !ref.watch(uiHiddenProvider(UiHideItem.tokenCount)),
+      notes: ref.watch(nativeTurnNoteProvider((widget.sessionId, trace.turn))),
+      onTap: () => showTrajectorySheet(context, sessionId: widget.sessionId, turn: trace.turn),
+    );
+  }
 
   Future<void> _branch(AssistantChatItem item) async {
     if (_forkingId != null || _regeneratingId != null) return;
@@ -1713,7 +1711,10 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
       AssistantRow(:final item, :final showActions, :final footnote) => _reply(item, showActions, footnote),
       TurnFootnoteRow(:final trace) => Bleed(
         horizontal: 8,
-        child: Align(alignment: Alignment.centerLeft, child: _footnote(trace)),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Consumer(builder: (_, ref, _) => _footnote(ref, trace) ?? const SizedBox.shrink()),
+        ),
       ),
       ToolCallRow(:final item, :final card) => ToolRow(
         item: item,

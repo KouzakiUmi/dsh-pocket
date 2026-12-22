@@ -11,6 +11,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/chat_state.dart';
+import '../../state/hosts_state.dart' show activeHostProvider;
+import '../common/native_action_panel.dart' show nativeActionsProvider;
+import '../common/native_panel_host.dart';
+import '../theme/native_card_theme.dart';
+import 'secret_mask.dart' show maskSecrets;
 import '../common/app_sheet.dart';
 import '../common/expand_reveal.dart';
 import '../common/scroll_edge_fade.dart';
@@ -24,6 +29,8 @@ import 'step_detail_page.dart';
 import 'usage_sheet.dart' show formatPercent, formatTokens;
 import 'widgets/live_clock.dart';
 import 'widgets/turn_failure_text.dart';
+
+part 'native_trajectory.dart';
 
 /// 半屏弹层:一轮里每一段的用时,按真实时间排成瀑布。
 Future<void> showTrajectorySheet(BuildContext context, {required String sessionId, required int turn}) {
@@ -47,6 +54,37 @@ class TrajectorySheet extends ConsumerWidget {
     final items = ref.watch(chatProvider(sessionId).select((s) => s.items));
     final skew = ref.watch(chatProvider(sessionId).select((s) => s.clockSkew));
     final maxHeight = MediaQuery.sizeOf(context).height * 0.86;
+    if (ref.watch(nativeActionsProvider)) {
+      final host = ref.watch(activeHostProvider);
+      final tools = toolsById(items);
+      Widget panel(Duration? elapsed) => _NativeTrajectory(
+        key: ValueKey((host, sessionId, turn, trace?.startSeq)),
+        trace: trace,
+        total: trace?.duration ?? elapsed ?? Duration.zero,
+        tools: tools,
+        embedded: false,
+        onOpen: (span) {
+          if (host != ref.read(activeHostProvider)) return;
+          final current = ref.read(chatProvider(sessionId)).turns.where((t) => t.turn == turn).lastOrNull;
+          if (current?.startSeq != trace?.startSeq ||
+              current?.spans.any((s) => s.seq == span.seq && s.kind == span.kind) != true) {
+            return;
+          }
+          Navigator.of(context).push(StepDetailPage.route(sessionId: sessionId, turn: turn, span: span));
+        },
+      );
+      return SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: LiveElapsed(
+            since: trace != null && trace.running ? trace.start : null,
+            skew: skew,
+            builder: (_, elapsed) => panel(elapsed),
+          ),
+        ),
+      );
+    }
     if (trace == null) {
       return SafeArea(
         top: false,
@@ -200,19 +238,8 @@ class _Header extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
-    final dsh = DshColors.of(context);
     final time = trace.running ? formatClock(total) : formatSpan(total);
-    final reason = trace.endReason;
-    final (String? note, Color? noteColor) = trace.running
-        ? (l10n.commonInProgress, theme.colorScheme.primary)
-        : switch (reason?.kind) {
-            'aborted' => (l10n.commonStopped, dsh.textTertiary),
-            'error' => (turnFailureText(reason?.error?.code, message: reason?.error?.message), dsh.danger),
-            'max-tokens' => (l10n.activityTraceOutputLimit, dsh.warning),
-            'interrupted' => (l10n.activityTraceEngineRestarted, dsh.warning),
-            'blocked' => (l10n.activityTraceBlocked, dsh.warning),
-            _ => (null, null),
-          };
+    final (note, noteColor) = _traceNote(context, trace);
     final titleStyle = theme.textTheme.titleLarge!;
     final secondary = theme.colorScheme.onSurfaceVariant;
     final showClose = SheetDismissScope.of(context) == SheetDismissal.button;
@@ -307,15 +334,9 @@ class _Composition extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = context.l10n;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final dsh = DshColors.of(context);
-    final parts = [
-      (l10n.activityModel, trace.modelTime, colors.primary),
-      (l10n.activityTools, trace.toolTime, toolBarColor(context, ToolTone.terminal)),
-      (l10n.activityTraceWaiting, trace.waitTime, dsh.warning),
-    ].where((p) => p.$2 > Duration.zero).toList();
+    final parts = _traceParts(context, trace);
     if (parts.isEmpty) return const SizedBox(height: 4);
     final sum = parts.fold(Duration.zero, (a, p) => a + p.$2);
     final scale = math.max(math.max(total.inMilliseconds, sum.inMilliseconds), 1);
@@ -381,7 +402,7 @@ Color toolBarColor(BuildContext context, ToolTone tone) {
 }
 
 /// 轨迹行列表(弹层与会话详情共用)。[total] 是时间轴的长度。
-class TrajectoryList extends StatefulWidget {
+class TrajectoryList extends ConsumerStatefulWidget {
   const TrajectoryList({
     super.key,
     required this.trace,
@@ -400,10 +421,10 @@ class TrajectoryList extends StatefulWidget {
   final double inset;
 
   @override
-  State<TrajectoryList> createState() => _TrajectoryListState();
+  ConsumerState<TrajectoryList> createState() => _TrajectoryListState();
 }
 
-class _TrajectoryListState extends State<TrajectoryList> {
+class _TrajectoryListState extends ConsumerState<TrajectoryList> {
   /// 展开的组(按组里第一段的 seq)。
   final _expanded = <int>{};
 
@@ -411,6 +432,16 @@ class _TrajectoryListState extends State<TrajectoryList> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final trace = widget.trace;
+    if (ref.watch(nativeActionsProvider)) {
+      return _NativeTrajectory(
+        key: ValueKey((trace.turn, trace.startSeq, trace.start)),
+        trace: trace,
+        total: widget.total,
+        tools: widget.tools,
+        onOpen: widget.onOpen,
+        embedded: true,
+      );
+    }
     final rows = trajectoryRows(trace);
     if (rows.isEmpty) {
       return Padding(
@@ -929,16 +960,7 @@ class TraceUsageFooter extends StatelessWidget {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
-    final usage = trace.usage;
-    final hit = usage.cacheHitRate;
-    final ttft = trace.ttft;
-    final cost = turnCostLabel(trace);
-    final stats = [
-      (l10n.activityInput, usage.isEmpty ? '—' : formatTokens(usage.input)),
-      (l10n.activityCacheHit, hit == null ? '—' : formatPercent(hit)),
-      (l10n.activityOutput, usage.isEmpty ? '—' : formatTokens(usage.output)),
-      if (ttft != null) (l10n.activityFirstToken, formatSpan(ttft)),
-    ];
+    final (stats, footer) = _usageLabels(l10n, trace);
     final numberStyle = AppType.tabular(
       theme.textTheme.titleMedium!.copyWith(fontSize: 16, height: 1.3, fontWeight: FontWeight.w500),
     );
@@ -979,16 +1001,58 @@ class TraceUsageFooter extends StatelessWidget {
         Container(
           width: double.infinity,
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-          child: Text(
-            [
-              if (cost != null) l10n.activityTraceEstimatedCost(cost),
-              if (usage.reasoning > 0) l10n.activityTraceReasoningTokens(formatTokens(usage.reasoning)),
-              l10n.activityUsageInputIncludesCache,
-            ].join(' · '),
-            style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),
-          ),
+          child: Text(footer, style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary)),
         ),
       ],
     );
   }
+}
+
+(String?, Color?) _traceNote(BuildContext context, TurnTrace trace) {
+  final l10n = context.l10n;
+  final theme = Theme.of(context);
+  final dsh = DshColors.of(context);
+  final reason = trace.endReason;
+  return trace.running
+      ? (l10n.commonInProgress, theme.colorScheme.primary)
+      : switch (reason?.kind) {
+          'aborted' => (l10n.commonStopped, dsh.textTertiary),
+          'error' => (turnFailureText(reason?.error?.code, message: reason?.error?.message), dsh.danger),
+          'max-tokens' => (l10n.activityTraceOutputLimit, dsh.warning),
+          'interrupted' => (l10n.activityTraceEngineRestarted, dsh.warning),
+          'blocked' => (l10n.activityTraceBlocked, dsh.warning),
+          _ => (null, null),
+        };
+}
+
+List<(String, Duration, Color)> _traceParts(BuildContext context, TurnTrace trace) {
+  final l10n = context.l10n;
+  final colors = Theme.of(context).colorScheme;
+  final dsh = DshColors.of(context);
+  return [
+    (l10n.activityModel, trace.modelTime, colors.primary),
+    (l10n.activityTools, trace.toolTime, toolBarColor(context, ToolTone.terminal)),
+    (l10n.activityTraceWaiting, trace.waitTime, dsh.warning),
+  ].where((p) => p.$2 > Duration.zero).toList();
+}
+
+(List<(String, String)>, String) _usageLabels(L10n l10n, TurnTrace trace) {
+  final usage = trace.usage;
+  final hit = usage.cacheHitRate;
+  final ttft = trace.ttft;
+  final cost = turnCostLabel(trace);
+  final stats = [
+    (l10n.activityInput, usage.isEmpty ? '—' : formatTokens(usage.input)),
+    (l10n.activityCacheHit, hit == null ? '—' : formatPercent(hit)),
+    (l10n.activityOutput, usage.isEmpty ? '—' : formatTokens(usage.output)),
+    if (ttft != null) (l10n.activityFirstToken, formatSpan(ttft)),
+  ];
+  return (
+    stats,
+    [
+      if (cost != null) l10n.activityTraceEstimatedCost(cost),
+      if (usage.reasoning > 0) l10n.activityTraceReasoningTokens(formatTokens(usage.reasoning)),
+      l10n.activityUsageInputIncludesCache,
+    ].join(' · '),
+  );
 }

@@ -3,6 +3,8 @@ package io.github.kouzakiumi.dsh_pocket.nativeui
 import android.content.Context
 import android.graphics.Typeface
 import android.view.View
+import android.widget.LinearLayout
+import kotlin.math.roundToInt
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.StandardMessageCodec
 import io.flutter.plugin.platform.PlatformViewFactory
@@ -24,9 +26,17 @@ class NativeActionPanelPlugin : FlutterPlugin {
             val card = NativeChangeCard(context, action, height)
             ActionView(card, card::render, card::dispose)
         }
+        binding.register("dsh/native/turn_footnote") { context, action, _ ->
+            val label = NativeTurnFootnote(context, action)
+            ActionView(label, label::render, label::dispose)
+        }
+        binding.register("dsh/native/trajectory") { context, action, height ->
+            val panel = NativeTrajectoryPanel(context, action, height)
+            ActionView(panel, panel::render, panel::dispose)
+        }
         binding.register("dsh/native/reply_actions") { context, action, _ ->
-            val bar = NativeReplyActions(context, action)
-            ActionView(bar, { data, _, icons -> bar.render(data, icons) }, bar::dispose)
+            val row = ReplyControls(context, action)
+            ActionView(row, row::render, row::dispose)
         }
     }
 
@@ -60,4 +70,45 @@ class NativeActionPanelPlugin : FlutterPlugin {
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) = Unit
+}
+
+/** Keep a reply and its footnote in one platform view when they share a line. */
+private class ReplyControls(
+    context: Context,
+    private val action: (String, Map<String, Any>) -> Unit,
+) : LinearLayout(context) {
+    private val bar = NativeReplyActions(context, action)
+    private var label: NativeTurnFootnote? = null
+
+    init {
+        orientation = HORIZONTAL
+        isBaselineAligned = false
+        addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    fun render(data: Map<*, *>, font: Typeface, icons: Typeface) {
+        bar.render(data, icons)
+        val note = data["footnote"] as? Map<*, *>
+        if (note == null) {
+            label?.let {
+                it.dispose()
+                removeView(it)
+                label = null
+                bar.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+            }
+            return
+        }
+        val width = ((data["rows"] as List<*>).size * 36f * resources.displayMetrics.density).roundToInt()
+        if (bar.layoutParams.width != width) bar.layoutParams = LayoutParams(width, LayoutParams.MATCH_PARENT)
+        val footnote = label ?: NativeTurnFootnote(context, action).also {
+            label = it
+            addView(it, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        }
+        footnote.render(note, font, icons)
+    }
+
+    fun dispose() {
+        label?.dispose()
+        bar.dispose()
+    }
 }
