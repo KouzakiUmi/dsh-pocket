@@ -121,7 +121,7 @@ jobs:
             test/chat/activation_discovery_test.dart test/chat/chat_host_approval_test.dart
             test/chat/session_sync_draft_test.dart test/chat/session_sync_network_test.dart
             test/chat/session_sync_screen_test.dart test/chat/stream_rebuild_guard_test.dart
-            test/chat/native_composer_palette_test.dart test/agents/native_agent_palette_test.dart
+            test/chat/native_composer_palette_test.dart test/agents/native_agent_palette_test.dart test/agents/agent_channel_header_test.dart
             test/chat/slash_palette_dismiss_test.dart test/chat/slash_pick_intent_test.dart test/chat/slash_hint_visibility_test.dart
             test/chat/mention_selection_generation_test.dart test/chat/mention_result_owner_test.dart
             test/chat/phone_skill_composer_test.dart test/remote/local_connection_test.dart
