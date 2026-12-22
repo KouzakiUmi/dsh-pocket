@@ -855,7 +855,7 @@ class TrajectoryTab extends ConsumerWidget {
     if (turns.isEmpty && !more.$1) {
       return _Empty(l10n.hubSessionNoTurns, icon: AppIcons.trajectory, message: l10n.hubSessionTrajectoryHint);
     }
-    final tools = toolsById(items);
+    final tools = TurnTools(items);
     final prompts = [
       for (final item in items)
         if (item is UserChatItem) item,
@@ -887,7 +887,7 @@ class TrajectoryTab extends ConsumerWidget {
                   trace: trace,
                   prompt: prompt == null ? null : withoutAppNotes(prompt.text),
                   onOpen: prompt == null ? null : () => open(prompt),
-                  tools: tools,
+                  tools: tools.forTurn(trace),
                   skew: skew,
                   // A list of turns to pick from: finished ones start folded,
                   // so the older ones are a short scroll away. One still
@@ -1626,22 +1626,17 @@ class SubagentsTab extends ConsumerWidget {
     if (calls.isEmpty && nodes.isEmpty) {
       return _Empty(l10n.hubSessionNoSubagents, tile: FeatureKind.subagents);
     }
-    TraceSpan? spanOf(String callId) {
+    (int?, TraceSpan?) locate(ToolChatItem call) {
       for (final trace in turns) {
         for (final span in trace.spans) {
-          if (span.callId == callId && span.kind != TraceKind.approval) {
-            return span;
+          if (span.callId == call.callId &&
+              span.kind != TraceKind.approval &&
+              (call.callSeq == null || call.callSeq == span.seq)) {
+            return (trace.turn, span);
           }
         }
       }
-      return null;
-    }
-
-    int? turnOf(String callId) {
-      for (final trace in turns) {
-        if (trace.spans.any((s) => s.callId == callId)) return trace.turn;
-      }
-      return null;
+      return (null, null);
     }
 
     return ListView(
@@ -1672,8 +1667,7 @@ class SubagentsTab extends ConsumerWidget {
                         ),
                         call,
                       );
-                      final span = spanOf(call.callId);
-                      final turn = turnOf(call.callId);
+                      final (turn, span) = locate(call);
                       final status = switch (call.status) {
                         _ when view.phoneResult != null => view.phoneResult!.word,
                         ToolStatus.succeeded => l10n.commonCompleted,

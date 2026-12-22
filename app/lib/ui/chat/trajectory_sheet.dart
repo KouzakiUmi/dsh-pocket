@@ -56,7 +56,7 @@ class TrajectorySheet extends ConsumerWidget {
     final maxHeight = MediaQuery.sizeOf(context).height * 0.86;
     if (ref.watch(nativeActionsProvider)) {
       final host = ref.watch(activeHostProvider);
-      final tools = toolsById(items);
+      final tools = TurnTools(items).forTurn(trace);
       Widget panel(Duration? elapsed) => _NativeTrajectory(
         key: ValueKey((host, sessionId, turn, trace?.startSeq)),
         trace: trace,
@@ -103,7 +103,7 @@ class TrajectorySheet extends ConsumerWidget {
         ),
       );
     }
-    final tools = toolsById(items);
+    final tools = TurnTools(items).forTurn(trace);
 
     // Half height at first; drag the list up for the rest of a long turn.
     // Short turns open at their own height and stop there.

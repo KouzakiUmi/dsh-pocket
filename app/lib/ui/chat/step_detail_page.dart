@@ -12,6 +12,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/chat_state.dart';
+import '../../state/hosts_state.dart' show activeHostProvider;
+import '../common/native_action_panel.dart' show nativeActionsProvider;
+import '../common/native_panel_host.dart';
+import '../common/tool_glyph.dart';
+import '../theme/native_card_theme.dart';
 import '../common/app_sheet.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
@@ -29,6 +34,8 @@ import 'usage_sheet.dart' show formatTokens;
 import 'widgets/live_clock.dart';
 import '../common/brief_notice.dart';
 
+part 'native_step_detail.dart';
+
 /// 显示的输出上限;复制拿到的永远是全文。
 const _maxShownChars = 60000;
 
@@ -41,6 +48,7 @@ class StepDetailPage extends ConsumerWidget {
     required this.kind,
     this.step,
     this.callId,
+    this.callSeq,
   });
 
   final String sessionId;
@@ -48,6 +56,7 @@ class StepDetailPage extends ConsumerWidget {
   final TraceKind kind;
   final int? step;
   final String? callId;
+  final int? callSeq;
 
   static Route<void> route({required String sessionId, required int turn, required TraceSpan span}) =>
       MaterialPageRoute<void>(
@@ -57,6 +66,7 @@ class StepDetailPage extends ConsumerWidget {
           kind: span.kind == TraceKind.approval ? TraceKind.tool : span.kind,
           step: span.step,
           callId: span.callId,
+          callSeq: span.kind == TraceKind.tool || span.kind == TraceKind.question ? span.seq : null,
         ),
       );
 
@@ -66,12 +76,12 @@ class StepDetailPage extends ConsumerWidget {
     final trace = ref.watch(chatProvider(sessionId).select((s) => s.turns.where((t) => t.turn == turn).lastOrNull));
     final skew = ref.watch(chatProvider(sessionId).select((s) => s.clockSkew));
     if (trace == null) {
-      return AppPage(title: l10n.activityStepTitle, slivers: const [_Missing()]);
+      return _StepPage(title: l10n.activityStepTitle, missing: l10n.activityStepMissing);
     }
     if (kind == TraceKind.model) {
       final span = trace.spans.where((s) => s.kind == TraceKind.model && s.step == step).lastOrNull;
       if (span == null) {
-        return AppPage(title: l10n.activityStepTitle, slivers: const [_Missing()]);
+        return _StepPage(title: l10n.activityStepTitle, missing: l10n.activityStepMissing);
       }
       final items = ref.watch(chatProvider(sessionId).select((s) => s.items));
       final reply = items.whereType<AssistantChatItem>().where((a) => a.seq == span.seq).firstOrNull;
@@ -80,20 +90,26 @@ class StepDetailPage extends ConsumerWidget {
         trace: trace,
         span: span,
         reply: reply,
-        tools: toolsById(items),
+        tools: TurnTools(items).forTurn(trace),
         skew: skew,
       );
     }
-    final spans = trace.spans.where((s) => s.callId == callId).toList();
-    final work = spans.where((s) => s.kind != TraceKind.approval).lastOrNull;
+    final spans = trace.spans.where((s) => callId != null && s.callId == callId && (step == null || s.step == step));
+    final work = spans.where((s) => s.kind != TraceKind.approval && (callSeq == null || s.seq == callSeq)).lastOrNull;
     final wait = spans.where((s) => s.kind == TraceKind.approval).lastOrNull;
-    final anchor = work ?? wait;
+    final anchor = work ?? (callSeq == null ? wait : null);
     if (anchor == null) {
-      return AppPage(title: l10n.activityStepTitle, slivers: const [_Missing()]);
+      return _StepPage(title: l10n.activityStepTitle, missing: l10n.activityStepMissing);
     }
+    // Some providers reuse call IDs. Only a matching dispatch can supply
+    // this step's output. Older transcripts may not record a dispatch seq.
     final item = ref.watch(
-      chatProvider(sessionId)
-          .select((s) => s.items.reversed.whereType<ToolChatItem>().where((t) => t.callId == callId).firstOrNull),
+      chatProvider(sessionId).select(
+        (s) => s.items.reversed
+            .whereType<ToolChatItem>()
+            .where((t) => t.callId == callId && (t.callSeq == null || t.callSeq == work?.seq))
+            .firstOrNull,
+      ),
     );
     return _ToolStep(trace: trace, work: work, wait: wait, item: item, span: anchor, skew: skew);
   }
@@ -150,162 +166,89 @@ class _ToolStep extends StatelessWidget {
       ToolStatus.streaming || ToolStatus.running => (l10n.commonInProgress, theme.colorScheme.primary),
     };
     final outcome = wait?.outcome;
-    final facts = <(String, Widget)>[
-      (l10n.activityTools, _mono(context, tool.name)),
-      (l10n.commonStatus, Text(status.$1, style: _value(context, status.$2))),
-      if (span.dispatched ?? span.start case final at) (l10n.activityStepDispatched, _plain(context, clockTime(at))),
+    final facts = <(String, _Fact)>[
+      (l10n.activityTools, _Fact(tool.name, mono: true)),
+      (l10n.commonStatus, _Fact(status.$1, color: status.$2)),
+      if (span.dispatched ?? span.start case final at) (l10n.activityStepDispatched, _Fact(clockTime(at))),
       if (wait case final w?)
         (
           w.open ? l10n.commonWaitingApproval : l10n.activityWaitingApproval,
-          _Elapsed(span: w, skew: skew, suffix: outcome == null ? '' : ' · ${approvalLabel(outcome)}', warn: true),
+          _Fact.elapsed(w, suffix: outcome == null ? '' : ' · ${approvalLabel(outcome)}', warn: true),
         ),
       if (work case final w?)
         (
           span.kind == TraceKind.question ? l10n.commonWaitingAnswer : l10n.activityStepExecution,
-          _Elapsed(span: w, skew: skew, warn: span.kind == TraceKind.question),
+          _Fact.elapsed(w, warn: span.kind == TraceKind.question),
         ),
-      (l10n.activityStepLocation, _plain(context, l10n.activityStepPosition(trace.turn, span.step))),
+      (l10n.activityStepLocation, _Fact(l10n.activityStepPosition(trace.turn, span.step))),
     ];
 
-    final sections = <Widget>[FactsCard(facts: facts), ..._toolBody(context, view)];
-
-    return AppPage(
+    return _StepPage(
       title: title,
-      subtitle: view.summary.isEmpty
-          ? null
-          : Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SpanGlyph(span: span, size: 20),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    view.summary,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: view.summaryIsCode
-                        ? AppType.mono(size: 13, color: theme.colorScheme.onSurfaceVariant, height: 1.45)
-                        : null,
-                  ),
-                ),
-              ],
-            ),
-      slivers: [
-        SliverList.list(
-          children: [
-            for (final (i, section) in sections.indexed) ...[if (i > 0) const SizedBox(height: 12), section],
-          ],
-        ),
-      ],
+      subtitle: view.summary.isEmpty ? null : view.summary,
+      subtitleMono: view.summaryIsCode,
+      glyph: span,
+      skew: skew,
+      sections: [_StepFacts(facts), ..._toolBody(context, view)],
     );
   }
 
-  List<Widget> _toolBody(BuildContext context, ToolView view) {
-    final l10n = context.l10n;
+  Iterable<_StepText> _toolBody(BuildContext context, ToolView view) sync* {
+    final l = context.l10n;
     final tool = view.item;
-    final out = <Widget>[];
     final args = tool.arguments.trim();
     if (args.isNotEmpty && args != '{}') {
-      final pretty = prettyJson(tool.arguments);
-      out.add(
-        CodeSection(
-          title: l10n.activityStepArguments,
-          copyText: pretty,
-          action: _viewAll(context, l10n.activityStepArguments, pretty),
-          child: _wellText(context, pretty),
-        ),
-      );
+      yield _StepText(l.activityStepArguments, prettyJson(tool.arguments));
     }
     if (tool.status == ToolStatus.succeeded) {
       if (view.diff case final lines? when lines.isNotEmpty) {
         final change = fileChangesOf([tool]).firstOrNull;
-        out.add(
-          CodeSection(
-            title: l10n.activityStepChanges,
-            copyText: change?.patch ?? lines.map((l) => l.text).join('\n'),
-            action: change == null
-                ? null
-                : (l10n.activityStepFullScreen, () => Navigator.of(context).push(ChangeDiffPage.route([change]))),
-            child: DiffView(lines: lines, embedded: true),
-          ),
+        yield _StepText(
+          l.activityStepChanges,
+          change?.patch ?? lines.map((line) => line.text).join('\n'),
+          diff: lines,
+          change: change,
         );
       } else if (view.readWindow case final window?) {
-        out.add(
-          CodeSection(
-            title: l10n.activityStepReadContent,
-            copyText: window.code,
-            child: CodeBlock(
-              code: window.code,
-              language: window.language,
-              showLineNumbers: true,
-              firstLineNumber: window.firstLine,
-              embedded: true,
-            ),
-          ),
-        );
+        yield _StepText(l.activityStepReadContent, window.code, firstLine: window.firstLine, language: window.language);
       } else if (view.writtenContent case final content? when content.isNotEmpty) {
-        out.add(
-          CodeSection(
-            title: l10n.activityStepWrittenContent,
-            copyText: content,
-            child: CodeBlock(
-              code: content,
-              language: view.path == null ? null : languageForPath(view.path!),
-              showLineNumbers: true,
-              embedded: true,
-            ),
-          ),
+        yield _StepText(
+          l.activityStepWrittenContent,
+          content,
+          firstLine: 1,
+          language: view.path == null ? null : languageForPath(view.path!),
         );
       }
     }
     final result = view.shownResultText.trimRight();
     if (result.isNotEmpty) {
-      // A phone tool's reported outcome that isn't a fault (HarmonyOS) isn't an error.
-      final fault = view.phoneResult?.isFault ?? true;
-      final title = tool.status == ToolStatus.failed && fault
-          ? l10n.activityStepError
-          : view.isTerminal
-          ? l10n.activityOutput
-          : l10n.activityStepResult;
-      final color = tool.status == ToolStatus.failed && !view.sandboxBlocked && fault
-          ? DshColors.of(context).danger
-          : null;
-      out.add(
-        CodeSection(
-          title: title,
-          copyText: result,
-          action: _viewAll(context, title, result, ansi: true, color: color),
-          child: _wellText(context, result, ansi: true, color: color),
-        ),
+      // Phone tools may report an outcome without a fault.
+      final fault = tool.status == ToolStatus.failed && (view.phoneResult?.isFault ?? true);
+      yield _StepText(
+        fault
+            ? l.activityStepError
+            : view.isTerminal
+            ? l.activityOutput
+            : l.activityStepResult,
+        result,
+        ansi: true,
+        color: fault && !view.sandboxBlocked ? DshColors.of(context).danger : null,
       );
     } else if (tool.failure case final failure?) {
-      out.add(
-        CodeSection(
-          title: l10n.activityStepError,
-          copyText: failure.reason ?? failure.code,
-          child: _wellText(
-            context,
-            '${failure.name} · ${failure.code}'
-            '${failure.reason == null ? '' : '\n${failure.reason}'}',
-            color: DshColors.of(context).danger,
-          ),
-        ),
+      yield _StepText(
+        l.activityStepError,
+        '${failure.name} · ${failure.code}${failure.reason == null ? '' : '\n${failure.reason}'}',
+        copy: failure.reason ?? failure.code,
+        color: DshColors.of(context).danger,
       );
     } else if (!view.isActive) {
-      out.add(
-        CodeSection(
-          title: l10n.activityStepResult,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-            child: Text(
-              tool.status == ToolStatus.denied ? l10n.activityStepDeclined : l10n.activityStepNoOutput,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
-            ),
-          ),
-        ),
+      yield _StepText(
+        l.activityStepResult,
+        tool.status == ToolStatus.denied ? l.activityStepDeclined : l.activityStepNoOutput,
+        notice: true,
+        color: DshColors.of(context).textTertiary,
       );
     }
-    return out;
   }
 }
 
@@ -337,75 +280,54 @@ class _ModelStep extends StatelessWidget {
     final label = spanLabel(span);
     final usage = span.usage;
     final speed = span.tokensPerSecond;
-    final timing = <(String, Widget)>[
-      (l10n.activityStepStart, _plain(context, clockTime(span.start))),
-      (l10n.activityDuration, _Elapsed(span: span, skew: skew)),
-      if (span.ttft case final t?) (l10n.activityFirstToken, _measure(context, formatSpan(t))),
+    final timing = <(String, _Fact)>[
+      (l10n.activityStepStart, _Fact(clockTime(span.start))),
+      (l10n.activityDuration, _Fact.elapsed(span)),
+      if (span.ttft case final t?) (l10n.activityFirstToken, _Fact.measure(formatSpan(t))),
       if (!span.open)
-        if (span.decoding case final d?) (l10n.activityStepGeneration, _measure(context, formatSpan(d))),
+        if (span.decoding case final d?) (l10n.activityStepGeneration, _Fact.measure(formatSpan(d))),
       if (speed != null)
-        (
-          l10n.activityStepSpeed,
-          _measure(context, l10n.activityStepTokenSpeed(speed.toStringAsFixed(speed < 10 ? 1 : 0))),
-        ),
+        (l10n.activityStepSpeed, _Fact.measure(l10n.activityStepTokenSpeed(speed.toStringAsFixed(speed < 10 ? 1 : 0)))),
       if (span.retries > 0)
         (
           l10n.commonRetry,
-          Text(
+          _Fact(
             [l10n.activityStepRetryCount(span.retries), ...span.retryFailures.take(2)].join(' · '),
-            style: _value(context, dsh.warning),
+            color: dsh.warning,
           ),
         ),
-      if (span.model case final model?) (l10n.activityModel, _mono(context, model)),
-      (l10n.activityStepLocation, _plain(context, l10n.activityStepPosition(trace.turn, span.step))),
+      if (span.model case final model?) (l10n.activityModel, _Fact(model, mono: true)),
+      (l10n.activityStepLocation, _Fact(l10n.activityStepPosition(trace.turn, span.step))),
     ];
 
-    final sections = <Widget>[FactsCard(title: l10n.activityStepTiming, facts: timing)];
+    final sections = <_StepSection>[_StepFacts(timing, title: l10n.activityStepTiming)];
     if (usage != null) {
       final input = usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
       final reasoning = usage.reasoningTokens;
       sections.add(
-        FactsCard(
-          title: l10n.activityUsage,
-          facts: [
-            (l10n.activityInput, _measure(context, formatTokens(input))),
-            (l10n.activityStepCacheHit, _measure(context, formatTokens(usage.cacheReadTokens ?? 0))),
-            (l10n.activityStepCacheMiss, _measure(context, formatTokens(usage.inputTokens))),
-            if ((usage.cacheWriteTokens ?? 0) > 0)
-              (l10n.activityStepCacheWrite, _measure(context, formatTokens(usage.cacheWriteTokens!))),
-            (l10n.activityOutput, _measure(context, formatTokens(usage.outputTokens))),
-            if (reasoning != null && reasoning > 0) ...[
-              (l10n.activityStepReasoning, _measure(context, formatTokens(reasoning))),
-              (
-                l10n.activityStepAnswer,
-                _measure(context, formatTokens((usage.outputTokens - reasoning).clamp(0, 1 << 31))),
-              ),
-            ],
+        _StepFacts([
+          (l10n.activityInput, _Fact.measure(formatTokens(input))),
+          (l10n.activityStepCacheHit, _Fact.measure(formatTokens(usage.cacheReadTokens ?? 0))),
+          (l10n.activityStepCacheMiss, _Fact.measure(formatTokens(usage.inputTokens))),
+          if ((usage.cacheWriteTokens ?? 0) > 0)
+            (l10n.activityStepCacheWrite, _Fact.measure(formatTokens(usage.cacheWriteTokens!))),
+          (l10n.activityOutput, _Fact.measure(formatTokens(usage.outputTokens))),
+          if (reasoning != null && reasoning > 0) ...[
+            (l10n.activityStepReasoning, _Fact.measure(formatTokens(reasoning))),
+            (l10n.activityStepAnswer, _Fact.measure(formatTokens((usage.outputTokens - reasoning).clamp(0, 1 << 31)))),
           ],
-        ),
+        ], title: l10n.activityUsage),
       );
     }
     final reasoningText = reply?.reasoning.trim() ?? '';
     if (reasoningText.isNotEmpty) {
       sections.add(
-        CodeSection(
-          title: l10n.activityStepThinking,
-          copyText: reasoningText,
-          prose: true,
-          child: _prose(context, reasoningText, muted: true),
-        ),
+        _StepText(l10n.activityStepThinking, reasoningText, prose: true, color: theme.colorScheme.onSurfaceVariant),
       );
     }
     final text = reply?.text.trim() ?? '';
     if (text.isNotEmpty) {
-      sections.add(
-        CodeSection(
-          title: span.toolCalls > 0 ? l10n.activityStepExplanation : l10n.commonReply,
-          copyText: text,
-          prose: true,
-          child: _prose(context, text),
-        ),
-      );
+      sections.add(_StepText(span.toolCalls > 0 ? l10n.activityStepExplanation : l10n.commonReply, text, prose: true));
     }
     final calls = [
       for (final s in trace.spans)
@@ -413,55 +335,22 @@ class _ModelStep extends StatelessWidget {
     ];
     if (calls.isNotEmpty) {
       sections.add(
-        SheetGroup(
-          title: l10n.activityStepToolCalls,
-          margin: const EdgeInsets.symmetric(horizontal: AppSpace.gutter),
-          children: [
-            for (final call in calls)
-              _CallRow(
-                span: call,
-                tool: tools[call.callId],
-                onTap: () =>
-                    Navigator.of(context)
-                        .push(StepDetailPage.route(sessionId: sessionId, turn: trace.turn, span: call)),
-              ),
-          ],
+        _StepCalls(
+          calls,
+          tools,
+          (call) =>
+              Navigator.of(context).push(StepDetailPage.route(sessionId: sessionId, turn: trace.turn, span: call)),
         ),
       );
     }
 
-    return AppPage(
+    return _StepPage(
       title: label.title,
-      subtitle: Text(
-        span.open
-            ? l10n.activityStepProcessing
-            : (label.detail.isEmpty
-                  ? l10n.activityStepModelRequest
-                  : l10n.activityStepModelRequestDetail(label.detail)),
-        style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-      ),
-      slivers: [
-        SliverList.list(
-          children: [
-            for (final (i, section) in sections.indexed) ...[if (i > 0) const SizedBox(height: 12), section],
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _prose(BuildContext context, String text, {bool muted = false}) {
-    final theme = Theme.of(context);
-    final shown = text.length > _maxShownChars ? '${text.substring(0, _maxShownChars)}\n…' : text;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-      child: SelectableText(
-        shown,
-        style: theme.textTheme.bodyMedium?.copyWith(
-          color: muted ? theme.colorScheme.onSurfaceVariant : theme.colorScheme.onSurface,
-          height: 1.6,
-        ),
-      ),
+      subtitle: span.open
+          ? l10n.activityStepProcessing
+          : (label.detail.isEmpty ? l10n.activityStepModelRequest : l10n.activityStepModelRequestDetail(label.detail)),
+      skew: skew,
+      sections: sections,
     );
   }
 }
@@ -547,8 +436,6 @@ TextStyle? _value(BuildContext context, [Color? color]) => AppType.tabular(
   Theme.of(context).textTheme.bodyMedium!.copyWith(color: color ?? Theme.of(context).colorScheme.onSurface),
 );
 
-Widget _plain(BuildContext context, String text) => Text(text, style: _value(context));
-
 /// 度量值(时长、token 数、速度):数字等宽,单位小一号、次级色。
 Widget _measure(BuildContext context, String text) => Text.rich(
   TextSpan(children: measureSpans(text, _value(context)!, unitColor: Theme.of(context).colorScheme.onSurfaceVariant)),
@@ -575,9 +462,7 @@ Widget _mono(BuildContext context, String text) => SelectableText(
 
 Widget _wellText(BuildContext context, String text, {bool ansi = false, Color? color}) {
   final dsh = DshColors.of(context);
-  final shown = text.length > _maxShownChars
-      ? context.l10n.activityStepTruncated(text.substring(0, _maxShownChars), _maxShownChars ~/ 1000)
-      : text;
+  final shown = _preview(context, text);
   final style = AppType.mono(size: 12.5, color: color ?? dsh.codeWellFg, height: 1.55);
   return Padding(
     padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
@@ -698,12 +583,7 @@ class CodeSection extends StatelessWidget {
               tooltip: l10n.activityStepCopySection(title),
               iconSize: 18,
               style: IconButton.styleFrom(minimumSize: const Size(40, 40), foregroundColor: dsh.textTertiary),
-              onPressed: () async {
-                final messenger = ScaffoldMessenger.maybeOf(context);
-                Feel.tap();
-                await Clipboard.setData(ClipboardData(text: text));
-                messenger?.showBriefNotice(l10n.activityStepCopiedSection(title));
-              },
+              onPressed: () => _copySection(context, title, text),
               icon: const Icon(AppIcons.copy),
             ),
         ],
@@ -731,4 +611,200 @@ class CodeSection extends StatelessWidget {
             ),
     );
   }
+}
+
+// Project facts and sections once. Both renderers share the labels, actions,
+// full copy source and the distinction between an empty result and an error.
+class _Fact {
+  const _Fact(this.value, {this.mono = false, this.color}) : measure = false, clock = null, warn = false;
+  const _Fact.measure(this.value) : measure = true, mono = false, color = null, clock = null, warn = false;
+  const _Fact.elapsed(this.clock, {String suffix = '', this.warn = false})
+    : value = suffix,
+      measure = false,
+      mono = false,
+      color = null;
+  final String value;
+  final bool mono;
+  final Color? color;
+  final bool measure;
+  final TraceSpan? clock;
+  final bool warn;
+
+  Widget widget(BuildContext context, Duration skew) {
+    if (clock case final span?) return _Elapsed(span: span, skew: skew, suffix: value, warn: warn);
+    if (mono) return _mono(context, value);
+    if (measure) return _measure(context, value);
+    return Text(value, style: _value(context, color));
+  }
+
+  String display(L10n l, Duration skew) {
+    final span = clock;
+    if (span == null) return value;
+    if (span.duration case final d?) return '${formatSpan(d)}$value';
+    return l.activityStepLiveElapsed(formatClock(LiveElapsed.elapsedSince(span.start, skew)), value);
+  }
+}
+
+sealed class _StepSection {
+  Widget widget(BuildContext context, Duration skew);
+}
+
+class _StepFacts extends _StepSection {
+  _StepFacts(this.rows, {this.title});
+  final String? title;
+  final List<(String, _Fact)> rows;
+
+  @override
+  Widget widget(BuildContext context, Duration skew) =>
+      FactsCard(title: title, facts: [for (final (label, fact) in rows) (label, fact.widget(context, skew))]);
+}
+
+class _StepCalls extends _StepSection {
+  _StepCalls(this.calls, this.tools, this.open);
+  final List<TraceSpan> calls;
+  final Map<String, ToolChatItem> tools;
+  final ValueChanged<TraceSpan> open;
+
+  @override
+  Widget widget(BuildContext context, Duration skew) => SheetGroup(
+    title: context.l10n.activityStepToolCalls,
+    margin: const EdgeInsets.symmetric(horizontal: AppSpace.gutter),
+    children: [for (final call in calls) _CallRow(span: call, tool: tools[call.callId], onTap: () => open(call))],
+  );
+}
+
+String _preview(BuildContext context, String source, {bool prose = false}) {
+  if (source.length <= _maxShownChars) return source;
+  var end = _maxShownChars;
+  if ((source.codeUnitAt(end - 1) & 0xfc00) == 0xd800) end--;
+  final text = source.substring(0, end);
+  return prose ? '$text\n…' : context.l10n.activityStepTruncated(text, _maxShownChars ~/ 1000);
+}
+
+class _StepText extends _StepSection {
+  _StepText(
+    this.title,
+    this.text, {
+    this.color,
+    this.prose = false,
+    this.notice = false,
+    this.ansi = false,
+    this.firstLine,
+    this.language,
+    this.diff,
+    this.change,
+    String? copy,
+  }) : copyText = notice ? null : copy ?? text;
+
+  final String title;
+  final String text;
+  final String? copyText;
+  final Color? color;
+  final bool prose, notice, ansi;
+  final int? firstLine;
+  final String? language;
+  final List<DiffLine>? diff;
+  final FileChange? change;
+
+  (String, VoidCallback)? action(BuildContext context) {
+    if (change case final file?) {
+      return (context.l10n.activityStepFullScreen, () => Navigator.of(context).push(ChangeDiffPage.route([file])));
+    }
+    return _viewAll(context, title, text, ansi: ansi, color: color);
+  }
+
+  @override
+  Widget widget(BuildContext context, Duration skew) {
+    final theme = Theme.of(context);
+    final Widget child;
+    if (diff case final lines?) {
+      child = DiffView(lines: lines, embedded: true);
+    } else if (firstLine case final first?) {
+      child = CodeBlock(code: text, language: language, showLineNumbers: true, firstLineNumber: first, embedded: true);
+    } else if (notice) {
+      child = Padding(
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+        child: Text(text, style: theme.textTheme.bodySmall?.copyWith(color: color)),
+      );
+    } else if (prose) {
+      child = Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+        child: SelectableText(
+          _preview(context, text, prose: true),
+          style: theme.textTheme.bodyMedium?.copyWith(color: color ?? theme.colorScheme.onSurface, height: 1.6),
+        ),
+      );
+    } else {
+      child = _wellText(context, text, ansi: ansi, color: color);
+    }
+    return CodeSection(title: title, copyText: copyText, action: action(context), prose: prose, child: child);
+  }
+}
+
+class _StepPage extends ConsumerWidget {
+  const _StepPage({
+    required this.title,
+    this.subtitle,
+    this.subtitleMono = false,
+    this.glyph,
+    this.missing,
+    this.skew = Duration.zero,
+    this.sections = const [],
+  });
+  final String title;
+  final String? subtitle, missing;
+  final bool subtitleMono;
+  final TraceSpan? glyph;
+  final Duration skew;
+  final List<_StepSection> sections;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(nativeActionsProvider)) {
+      return _NativeStepDetail(key: ValueKey(ref.watch(activeHostProvider)), page: this);
+    }
+    if (missing != null) return AppPage(title: title, slivers: const [_Missing()]);
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    return AppPage(
+      title: title,
+      subtitle: subtitle == null
+          ? null
+          : glyph == null
+          ? Text(subtitle!, style: theme.textTheme.bodyMedium?.copyWith(color: muted))
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SpanGlyph(span: glyph!, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    subtitle!,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: subtitleMono ? AppType.mono(size: 13, color: muted, height: 1.45) : null,
+                  ),
+                ),
+              ],
+            ),
+      slivers: [
+        SliverList.list(
+          children: [
+            for (final (i, section) in sections.indexed) ...[
+              if (i > 0) const SizedBox(height: 12),
+              section.widget(context, skew),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+Future<void> _copySection(BuildContext context, String title, String text) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final notice = context.l10n.activityStepCopiedSection(title);
+  Feel.tap();
+  await Clipboard.setData(ClipboardData(text: text));
+  if (messenger != null && messenger.mounted) messenger.showBriefNotice(notice);
 }

@@ -30,6 +30,14 @@ class NativeActionPanelPlugin : FlutterPlugin {
             val label = NativeTurnFootnote(context, action)
             ActionView(label, label::render, label::dispose)
         }
+        binding.register("dsh/native/step_detail") { context, action, _ ->
+            val page = NativeStepDetailPage(context, action)
+            ActionView(page, page::render, page::dispose)
+        }
+        binding.register("dsh/native/message_selection") { context, action, _ ->
+            val panel = NativeMessageSelection(context, action)
+            ActionView(panel, panel::render, panel::dispose)
+        }
         binding.register("dsh/native/trajectory") { context, action, height ->
             val panel = NativeTrajectoryPanel(context, action, height)
             ActionView(panel, panel::render, panel::dispose)

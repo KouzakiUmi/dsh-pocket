@@ -8,15 +8,21 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:gpt_markdown/plusparse/plusparse.dart';
+
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../common/app_sheet.dart';
 import '../../common/native_action_panel.dart';
+import '../../common/native_panel_host.dart';
+import '../../theme/native_card_theme.dart';
 import '../../settings/settings_widgets.dart' show SettingsTile;
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../render/markdown_body.dart';
 import 'message_actions.dart' show copyMessage;
+
+part 'native_message_selection.dart';
 
 /// What the message menu offers, in its order. The ones that open a new conversation
 /// ([forks]) sit in the second group.
@@ -359,7 +365,7 @@ Future<void> showSelectTextSheet(
   );
 }
 
-class _SelectTextSheet extends StatefulWidget {
+class _SelectTextSheet extends ConsumerStatefulWidget {
   const _SelectTextSheet({required this.text, required this.markdown, required this.onCopyAll, this.onQuote});
 
   final String text;
@@ -368,10 +374,10 @@ class _SelectTextSheet extends StatefulWidget {
   final ValueChanged<String>? onQuote;
 
   @override
-  State<_SelectTextSheet> createState() => _SelectTextSheetState();
+  ConsumerState<_SelectTextSheet> createState() => _SelectTextSheetState();
 }
 
-class _SelectTextSheetState extends State<_SelectTextSheet> {
+class _SelectTextSheetState extends ConsumerState<_SelectTextSheet> {
   /// What is selected right now (plain text).
   String _selected = '';
 
@@ -397,6 +403,7 @@ class _SelectTextSheetState extends State<_SelectTextSheet> {
 
   @override
   Widget build(BuildContext context) {
+    if (ref.watch(nativeActionsProvider)) return _NativeMessageSelection(sheet: widget);
     final l10n = context.l10n;
     final theme = Theme.of(context);
     return Column(

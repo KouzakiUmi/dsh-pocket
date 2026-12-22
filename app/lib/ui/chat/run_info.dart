@@ -238,11 +238,33 @@ List<TrajectoryRow> trajectoryRows(TurnTrace trace) {
 String groupLabel(List<TraceSpan> spans, Map<String, ToolChatItem> tools) =>
     summarizeTools([for (final span in spans) tools[span.callId] ?? viewOfSpan(span).item]).label;
 
-/// 列表里的工具调用,按 callId。
-Map<String, ToolChatItem> toolsById(List<ChatItem> items) => {
-  for (final item in items)
-    if (item is ToolChatItem) item.callId: item,
-};
+/// Dispatch sequences disambiguate reused IDs. Index the transcript once
+/// even when the session details page shows many turns.
+class TurnTools {
+  TurnTools(List<ChatItem> items) {
+    for (final item in items.whereType<ToolChatItem>()) {
+      _calls[(item.callId, item.callSeq)] = item;
+    }
+  }
+
+  final _calls = <(String, int?), ToolChatItem>{};
+
+  Map<String, ToolChatItem> forTurn(TurnTrace? trace) {
+    if (trace == null) return const {};
+    final result = <String, ToolChatItem>{};
+    for (final span in trace.spans) {
+      final id = span.callId;
+      if (id == null) continue;
+      final dispatched = _calls[(id, span.seq)];
+      if (dispatched != null) {
+        result[id] = dispatched;
+      } else if (_calls[(id, null)] case final legacy?) {
+        result.putIfAbsent(id, () => legacy);
+      }
+    }
+    return result;
+  }
+}
 
 // -----------------------------------------------------------------------------
 // 此刻在做什么
