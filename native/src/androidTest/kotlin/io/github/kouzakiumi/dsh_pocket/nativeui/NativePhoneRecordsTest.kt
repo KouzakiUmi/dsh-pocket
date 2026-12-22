@@ -143,7 +143,9 @@ class NativePhoneRecordsTest : InstrumentationTestCase() {
         view.layoutAt(widthDp = 360, heightDp = 360)
 
         val list = view.list()
-        list.setSelectionFromTop(15, 0)
+        // The adapter deliberately disables row selection (only the buttons
+        // are actionable). Scroll as a user would, without selecting a row.
+        repeat(15) { list.scrollListBy(list.getChildAt(0).height) }
         view.layoutAt(widthDp = 360, heightDp = 360)
         val beforePos = list.firstVisiblePosition
         val beforeTop = list.getChildAt(0).top

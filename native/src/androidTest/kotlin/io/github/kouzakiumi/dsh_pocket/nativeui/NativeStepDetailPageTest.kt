@@ -321,9 +321,11 @@ class NativeStepDetailPageTest : InstrumentationTestCase() {
         page.render(basePayload(revision = 2, title = "OLD", sections = emptyList()))
         assertEquals("终端", page.findViewWithTag<TextView>("step-title").text.toString())
 
+        val detachedBack = page.findViewWithTag<View>("step-back")
         page.dispose()
         page.render(basePayload(revision = 4, sections = listOf(callSec)))
-        page.findViewWithTag<View>("step-back").performClick()
+        assertNull(page.findViewWithTag<View>("step-back"))
+        detachedBack.performClick()
         assertTrue(calls.isEmpty())
     }
 

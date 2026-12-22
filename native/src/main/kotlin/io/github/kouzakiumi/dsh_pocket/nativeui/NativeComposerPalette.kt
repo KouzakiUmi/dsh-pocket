@@ -591,6 +591,9 @@ public class NativeComposerPalette(
     }
 
     private fun createHeadingView(): TextView = TextView(context).apply {
+        // The height probe rebinds this TextView before ListView has ever
+        // attached it. TextView.checkForRelayout needs real row parameters.
+        layoutParams = android.widget.AbsListView.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END

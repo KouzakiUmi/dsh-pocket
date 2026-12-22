@@ -90,6 +90,7 @@ internal class NativeDiffBody(context: Context) : FrameLayout(context) {
         val firstTop = if (keepPos && !(this.wrap && !wrap)) {
             listView.getChildAt(0).top - listView.paddingTop
         } else 0
+        val switchingWrap = hadRows && this.wrap != wrap
         this.rows = rows
         this.colors = colors
         this.wrap = wrap
@@ -106,7 +107,10 @@ internal class NativeDiffBody(context: Context) : FrameLayout(context) {
         measureColumns()
         updateScrollLayout()
         listView.requestLayout()
-        adapter.notifyDataSetChanged()
+        // A ListView width change remembers the old first child's offset
+        // during layout, overriding setSelectionFromTop. Discard that geometry
+        // on reflow and restore the logical row in the new mode.
+        if (switchingWrap) listView.adapter = adapter else adapter.notifyDataSetChanged()
         if (reset || !hadRows) {
             listView.setSelectionFromTop(0, 0)
             hScroll.scrollTo(0, 0)

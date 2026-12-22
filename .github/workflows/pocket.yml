@@ -47,6 +47,7 @@ jobs:
       - name: Test standalone Kotlin module
         working-directory: native
         run: |
+          install -Dm644 "$GITHUB_WORKSPACE/tooling/pocket-ci-central.gradle" "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/pocket-ci-central.gradle"
           bash ../tooling/prepare-android-sdk.sh
           sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|' gradle/wrapper/gradle-wrapper.properties
           # Resolve the wrapper and build plugins before running tests once.
@@ -209,6 +210,7 @@ jobs:
       - name: Check native settings, change viewer and phone records on Android
         working-directory: native
         run: |
+          install -Dm644 "$GITHUB_WORKSPACE/tooling/pocket-ci-central.gradle" "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/pocket-ci-central.gradle"
           sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|' gradle/wrapper/gradle-wrapper.properties
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           image='system-images;android-30;google_apis;x86_64'
@@ -313,6 +315,7 @@ jobs:
           cache: false
       - name: Check Android settings and runtime integration
         run: |
+          install -Dm644 "$GITHUB_WORKSPACE/tooling/pocket-ci-central.gradle" "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/pocket-ci-central.gradle"
           bash tooling/prepare-android-sdk.sh
           sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|' native/gradle/wrapper/gradle-wrapper.properties
           python3 -I guardian/build.py --ndk "$ANDROID_HOME/ndk/28.2.13676358" --output app/assets/guardian/dsh-pocket-guardian.zip
@@ -321,26 +324,8 @@ jobs:
           printf 'sdk.dir=%s\nflutter.sdk=%s\n' "$ANDROID_HOME" "$FLUTTER_ROOT" > app/android/local.properties
           gradle=(./native/gradlew -p app/android -Ptarget-platform=android-arm64 --no-parallel --max-workers=1
             -Pkotlin.compiler.execution.strategy=in-process)
-          # Flutter's included build uses its own plugin repositories. On a
-          # Central 429, retry via Google's Central mirror in this job only.
-          set -o pipefail
-          if ! "${gradle[@]}" help 2>&1 | tee "$RUNNER_TEMP/gradle-setup.log"; then
-            grep -q 'repo[.]maven[.]apache[.]org/.*status code 429' "$RUNNER_TEMP/gradle-setup.log" || exit 1
-            cat > "$RUNNER_TEMP/flutter-central.gradle" <<'GRADLE'
-          beforeSettings { settings ->
-              def flutter = new File(System.getenv("FLUTTER_ROOT"), "packages/flutter_tools/gradle")
-              if (settings.settingsDir.canonicalFile == flutter.canonicalFile) {
-                  def central = "https://maven-central.storage-download.googleapis.com/maven2/"
-                  settings.pluginManagement.repositories.maven { url = central }
-                  settings.pluginManagement.repositories.gradlePluginPortal()
-                  settings.dependencyResolutionManagement.repositories.maven { url = central }
-              }
-          }
-          GRADLE
-            gradle+=(--init-script "$RUNNER_TEMP/flutter-central.gradle")
-            sleep 45
-            "${gradle[@]}" --refresh-dependencies help
-          fi
+          # Resolve the included Flutter build before compiling the app.
+          "${gradle[@]}" help || (sleep 15 && "${gradle[@]}" --refresh-dependencies help)
           # Compile device tests without installing an APK. Run the host tests on the runner.
           "${gradle[@]}" \
             :app:compileArm64DebugAndroidTestKotlin :app:testArm64DebugUnitTest \
@@ -388,6 +373,7 @@ jobs:
           df -h .
       - name: Prepare Android tools
         run: |
+          install -Dm644 "$GITHUB_WORKSPACE/tooling/pocket-ci-central.gradle" "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/pocket-ci-central.gradle"
           bash tooling/prepare-android-sdk.sh
           sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|;s|-all.zip|-bin.zip|' app/android/gradle/wrapper/gradle-wrapper.properties
           free -h

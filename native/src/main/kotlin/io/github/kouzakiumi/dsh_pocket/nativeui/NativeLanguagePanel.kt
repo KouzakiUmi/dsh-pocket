@@ -188,6 +188,7 @@ class NativeLanguagePanel(
                 override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
                     super.onInitializeAccessibilityNodeInfo(host, info)
                     info.className = RadioButton::class.java.name
+                    info.contentDescription = host.contentDescription
                     info.isCheckable = true
                     info.isChecked = selected
                     info.collectionItemInfo = AccessibilityNodeInfo.CollectionItemInfo.obtain(

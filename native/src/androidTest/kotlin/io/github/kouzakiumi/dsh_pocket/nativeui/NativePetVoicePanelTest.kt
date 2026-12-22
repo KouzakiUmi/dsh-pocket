@@ -68,8 +68,8 @@ class NativePetVoicePanelTest : InstrumentationTestCase() {
         assertTrue(actions.isEmpty())
         assertEquals(View.GONE, panel.messageView.visibility)
         assertEquals(panel.editText.id, panel.titleView.labelFor)
-        assertEquals(Button::class.java.name, panel.returnButton.createAccessibilityNodeInfo().className)
-        assertEquals(Button::class.java.name, panel.actionButton.createAccessibilityNodeInfo().className)
+        assertEquals(Button::class.java.name, panel.returnButton.accessibilityClassName)
+        assertEquals(Button::class.java.name, panel.actionButton.accessibilityClassName)
 
         panel.measureAndLayout()
         assertEquals(listOf("ready" to mapOf("viewEpoch" to 1)), actions)

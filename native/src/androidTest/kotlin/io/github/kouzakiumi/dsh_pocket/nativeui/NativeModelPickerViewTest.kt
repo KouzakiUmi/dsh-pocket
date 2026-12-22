@@ -5,6 +5,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.test.InstrumentationTestCase
 import android.view.ContextThemeWrapper
+import android.view.Gravity
 import android.view.View
 import android.widget.TextView
 import android.widget.LinearLayout
@@ -13,6 +14,16 @@ import kotlin.math.roundToInt
 
 @Suppress("DEPRECATION")
 class NativeModelPickerViewTest : InstrumentationTestCase() {
+    // A detached TextView may resolve its alignment to GRAVITY before it
+    // gets a layout direction. Check the effective alignment in either case.
+    private fun assertLabelAlignment(view: TextView, start: Boolean) {
+        val gravity = if (start) Gravity.START else Gravity.CENTER_HORIZONTAL
+        assertEquals(gravity, view.gravity and Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK)
+        if (view.textAlignment != View.TEXT_ALIGNMENT_GRAVITY) {
+            assertEquals(if (start) View.TEXT_ALIGNMENT_VIEW_START else View.TEXT_ALIGNMENT_CENTER, view.textAlignment)
+        }
+    }
+
     private val surface = 0x14FFFFFF.toInt()
     private val primary = 0xFF60A5FA.toInt()
     private val colors = mapOf(
@@ -47,7 +58,7 @@ class NativeModelPickerViewTest : InstrumentationTestCase() {
         val card = row.getChildAt(0) as LinearLayout
         assertEquals((85 * context.resources.displayMetrics.density).roundToInt(), row.height)
         val title = (card.getChildAt(0) as LinearLayout).getChildAt(0) as TextView
-        assertEquals(View.TEXT_ALIGNMENT_VIEW_START, title.textAlignment)
+        assertLabelAlignment(title, start = true)
         assertEquals(Color.WHITE, title.currentTextColor)
         assertEquals(View.GONE, card.getChildAt(1).visibility)
         val image = android.graphics.Bitmap.createBitmap(card.width, card.height, android.graphics.Bitmap.Config.ARGB_8888)
@@ -70,7 +81,7 @@ class NativeModelPickerViewTest : InstrumentationTestCase() {
         val labels = card.getChildAt(0) as LinearLayout
         val detail = labels.getChildAt(1) as TextView
         assertEquals(2, detail.maxLines)
-        assertEquals(View.TEXT_ALIGNMENT_VIEW_START, detail.textAlignment)
+        assertLabelAlignment(detail, start = true)
         assertEquals(View.VISIBLE, card.getChildAt(1).visibility)
         assertEquals(View.GONE, row.getChildAt(2).visibility)
         picker.render(model + ("revision" to 2))
@@ -79,7 +90,7 @@ class NativeModelPickerViewTest : InstrumentationTestCase() {
         assertEquals(View.GONE, card.getChildAt(1).visibility)
         assertEquals(View.VISIBLE, row.getChildAt(2).visibility)
         assertEquals(1, detail.maxLines)
-        assertEquals(View.TEXT_ALIGNMENT_CENTER, detail.textAlignment)
+        assertLabelAlignment(detail, start = false)
     }
 
     fun testTransparentPillGridEqualWidthOddSpanAndSelectionCallback() = runTestOnUiThread {

@@ -74,6 +74,7 @@ internal class SettingsIndicator(
             override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
                 super.onInitializeAccessibilityNodeInfo(host, info)
                 info.className = if (track == null) RadioButton::class.java.name else Switch::class.java.name
+                info.contentDescription = host.contentDescription
                 info.isCheckable = true
                 info.isChecked = checked
             }

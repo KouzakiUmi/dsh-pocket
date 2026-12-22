@@ -1,0 +1,32 @@
+// GitHub-hosted runners can be rate-limited before Gradle reaches the
+// Kotlin plugin. Keep Google's Central mirror ahead of Maven Central and
+// the plugin portal, including in Flutter's independent Gradle build.
+def central = "https://maven-central.storage-download.googleapis.com/maven2/"
+def workspace = new File(System.getenv("GITHUB_WORKSPACE")).canonicalFile
+def android = new File(workspace, "app/android")
+def standalone = new File(workspace, "native")
+
+beforeSettings { settings ->
+    def root = settings.settingsDir.canonicalFile
+    def flutterRoot = System.getenv("FLUTTER_ROOT")
+    def flutter = flutterRoot && root == new File(flutterRoot, "packages/flutter_tools/gradle").canonicalFile
+    if (root == android || root == standalone || flutter) {
+        def plugins = settings.pluginManagement.repositories
+        plugins.google()
+        plugins.maven { url = central }
+        // Defining plugin repositories disables Gradle's implicit default.
+        if (flutter) plugins.gradlePluginPortal()
+        settings.dependencyResolutionManagement.repositories.maven { url = central }
+    }
+}
+
+// Flutter's app and its plugins declare repositories at project level.
+// The Flutter SDK build itself forbids project repositories.
+beforeProject { project ->
+    if (project.rootDir.canonicalFile == android) {
+        project.buildscript.repositories.maven { url = central }
+        if (project == project.rootProject) {
+            project.allprojects { p -> p.repositories.maven { url = central } }
+        }
+    }
+}
