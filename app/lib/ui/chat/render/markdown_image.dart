@@ -595,6 +595,9 @@ class _MarkdownImageState extends ConsumerState<MarkdownImage> {
     }
   }
 
+  // The same element can be reused for another source or workspace.
+  (ImageSource, String?, int?, String?, int) get _retryOwner => (_source, _sessionId, _turn, _path, _attempt);
+
   void _retry() {
     if (!mounted) return;
     _notifyNativeResize();
@@ -752,7 +755,15 @@ class _MarkdownImageState extends ConsumerState<MarkdownImage> {
       if (error is ImageTooLarge) {
         return _ImageError(name: name, message: message, action: l10n.chatImageTapToView, onTap: () => _open(null));
       }
-      return _ImageError(name: name, message: message, action: l10n.chatImageTapToRetry, onTap: _retry);
+      final owner = _retryOwner;
+      return _ImageError(
+        name: name,
+        message: message,
+        action: l10n.chatImageTapToRetry,
+        onTap: () {
+          if (owner == _retryOwner) _retry();
+        },
+      );
     }
 
     Widget read() {
@@ -815,7 +826,7 @@ class _MarkdownImageState extends ConsumerState<MarkdownImage> {
     if (emojiSide != null) return Size.square(emojiSide);
     final w = widget.width;
     final h = widget.height;
-    return w != null && h != null && w > 0 && h > 0 ? Size(w, h) : null;
+    return w != null && h != null && w.isFinite && h.isFinite && w > 0 && h > 0 ? Size(w, h) : null;
   }
 
   Widget _raster(

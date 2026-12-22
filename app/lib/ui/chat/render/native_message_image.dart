@@ -90,51 +90,54 @@ class _NativeMessageImageState extends ConsumerState<_NativeMessageImage> {
   @override
   void initState() {
     super.initState();
-    unawaited(_read());
+    final provider = widget.provider;
+    if (provider is MemoryImage) {
+      // The first frame already has bytes. There is no old layout to notify.
+      _accept(provider.bytes);
+    } else {
+      unawaited(_read(provider));
+    }
   }
 
-  Future<void> _read() async {
-    // Memory images can finish synchronously in initState. Wait until the
-    // element is mounted before notifying ancestors about a layout change.
-    await Future<void>.value();
-    if (!mounted) return;
+  void _accept(Uint8List bytes) {
+    if (bytes.length > maxMarkdownImageBytes) {
+      _error = const ImageTooLarge();
+    } else if (bytes.isEmpty) {
+      _error = const ArtifactError('empty');
+    } else {
+      _bytes = bytes;
+    }
+  }
+
+  Future<void> _read(ImageProvider provider) async {
+    final Uint8List bytes;
     try {
-      final provider = widget.provider;
-      final Uint8List bytes;
-      if (provider is MemoryImage) {
-        bytes = provider.bytes;
-      } else if (provider is FileImage) {
-        bytes = await _bounded(provider.file.openRead());
-      } else if (provider is NetworkImage) {
-        // Only public web images arrive here. Authenticated engine resources
-        // have already been resolved by the session reader as memory images.
-        final client = _client = ref.read(markdownImageClientProvider)();
-        final request = http.Request('GET', Uri.parse(provider.url));
-        final response = await client.send(request).timeout(const Duration(seconds: 20));
-        if (response.statusCode != 200) throw const ArtifactError('download');
-        if ((response.contentLength ?? 0) > maxMarkdownImageBytes) throw const ImageTooLarge();
-        bytes = await _bounded(response.stream).timeout(const Duration(seconds: 20));
-      } else {
-        throw const ArtifactError('unsupported');
-      }
-      if (!mounted) return;
-      if (bytes.length > maxMarkdownImageBytes) throw const ImageTooLarge();
-      if (bytes.isEmpty) throw const ArtifactError('empty');
-      _notifyResize();
-      setState(() => _bytes = bytes);
+      bytes = await _fetch(provider);
     } on Object catch (error) {
       if (mounted) {
-        _notifyResize();
+        const NativePanelResizeNotification().dispatch(context);
         setState(() => _error = error);
       }
+      return;
     } finally {
       _client?.close();
       _client = null;
     }
+    if (!mounted) return;
+    const NativePanelResizeNotification().dispatch(context);
+    setState(() => _accept(bytes));
   }
 
-  void _notifyResize() {
-    if (mounted) const NativePanelResizeNotification().dispatch(context);
+  Future<Uint8List> _fetch(ImageProvider provider) async {
+    if (provider is FileImage) return _bounded(provider.file.openRead());
+    if (provider is! NetworkImage) throw const ArtifactError('unsupported');
+    // Authenticated engine resources have already been read as memory images.
+    final client = _client = ref.read(markdownImageClientProvider)();
+    final request = http.Request('GET', Uri.parse(provider.url));
+    final response = await client.send(request).timeout(const Duration(seconds: 20));
+    if (response.statusCode != 200) throw const ArtifactError('download');
+    if ((response.contentLength ?? 0) > maxMarkdownImageBytes) throw const ImageTooLarge();
+    return _bounded(response.stream).timeout(const Duration(seconds: 20));
   }
 
   Future<Uint8List> _bounded(Stream<List<int>> stream) async {
@@ -203,8 +206,6 @@ class _NativeMessageImageState extends ConsumerState<_NativeMessageImage> {
       initialHeight:
           (widget.emoji ? null : widget.sizeCache.lookup(sizeKey)?.height) ??
           (widget.emoji ? height : _nativeImageInitialHeight(sizeKey, hint)),
-      onFailure: _notifyResize,
-      onRetry: _notifyResize,
       onMeasuredHeight: (double measured) {
         if (!mounted || _error != null || widget.emoji || revision != _revision) return;
         widget.sizeCache.remember(sizeKey, measured);
@@ -222,7 +223,7 @@ class _NativeMessageImageState extends ConsumerState<_NativeMessageImage> {
             case 'actions':
               widget.onActions();
             case 'error':
-              _notifyResize();
+              const NativePanelResizeNotification().dispatch(context);
               setState(() => _error = const ArtifactError('decode'));
           }
         }

@@ -1,10 +1,10 @@
 import 'dart:async';
 
+import 'package:dsh_app/platform/native_panel.dart';
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/artifact_files.dart';
 import 'package:dsh_app/state/artifacts.dart';
 import 'package:dsh_app/state/connection_state.dart';
-import 'package:dsh_app/platform/native_panel.dart';
 import 'package:dsh_app/ui/chat/render/markdown_image.dart';
 import 'package:dsh_app/ui/common/native_panel_host.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -197,10 +197,11 @@ void main() {
     await tester.pump();
     expect(notifiedHeights, [225]);
     final failedHeight = tileHeight(tester);
-    final retry = tester.widget<GestureDetector>(find.ancestor(
-      of: find.textContaining('重试').last,
-      matching: find.byType(GestureDetector),
-    ).first).onTap!;
+    final retry = tester
+        .widget<GestureDetector>(
+          find.ancestor(of: find.textContaining('重试').last, matching: find.byType(GestureDetector)).first,
+        )
+        .onTap!;
     await tester.tap(find.textContaining('重试').last);
     expect(notifiedHeights.last, failedHeight);
     await tester.pump();
@@ -208,8 +209,17 @@ void main() {
     expect(tileHeight(tester), 225);
     expect(requests, hasLength(2));
     expect(notificationPhases, isNot(contains(SchedulerPhase.persistentCallbacks)));
-    await show(tester, null);
     final count = notifiedHeights.length;
+    retry(); // This attempt has already been retried.
+    await tester.pump();
+    expect(notifiedHeights, hasLength(count));
+    expect(requests, hasLength(2));
+    await show(tester, 'https://images.example/replaced.png');
+    retry(); // The element now belongs to a different source.
+    await tester.pump();
+    expect(notifiedHeights, hasLength(count));
+    expect(requests, hasLength(3));
+    await show(tester, null);
     retry(); // A retained action from a removed tile must be inert.
     expect(notifiedHeights, hasLength(count));
     expect(tester.takeException(), isNull);
@@ -237,10 +247,14 @@ void main() {
     final revision = models[channel]!['revision'] as int;
     notifiedHeights.clear();
     Future<void> error(int value) async {
-      await bus.handlePlatformMessage(channel.name,
-        channel.codec.encodeMethodCall(MethodCall('error', {'revision': value})), (_) {});
+      await bus.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(MethodCall('error', {'revision': value})),
+        (_) {},
+      );
       await tester.pump();
     }
+
     await error(revision - 1);
     expect(notifiedHeights, isEmpty);
     await error(revision);
@@ -381,7 +395,10 @@ void main() {
     const first = 'data:image/png;base64,AQID';
     const second = 'data:image/png;base64,BAUG';
     await mount(tester);
-    await show(tester, first);
+    scene.value = (url: first, width: 300, hint: null, hintHeight: null);
+    await tester.pump();
+    expect(find.byType(NativePanelHost), findsOneWidget);
+    expect(notifiedHeights, isEmpty);
     await pumpFrames(tester);
     await height(tester, 137);
     await show(tester, second);
