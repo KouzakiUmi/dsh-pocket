@@ -108,6 +108,8 @@ class AgentCompaction {
 
   final int seq;
   final String trigger;
+  int? _turn;
+  bool _spansTurns = false;
   bool done = false;
   bool ok = true;
   String? summary;
@@ -225,8 +227,6 @@ class AgentTranscript {
   final _relays = <String, AgentRelay>{};
   final _plans = <String, AgentPlan>{};
   final _compactions = <AgentCompaction>[];
-  final _compactionTurns = <int, int?>{};
-  final _compactionSpannedTurns = <int>{};
   final _outputs = <AgentCommandOutput>[];
   final _images = <String, List<AgentImage>>{};
   final _toasts = <AgentToast>[];
@@ -379,8 +379,6 @@ class AgentTranscript {
     _relays.clear();
     _plans.clear();
     _compactions.clear();
-    _compactionTurns.clear();
-    _compactionSpannedTurns.clear();
     _outputs.clear();
     _images.clear();
     _queued = [];
@@ -723,7 +721,7 @@ class AgentTranscript {
       case 'compaction.start':
         final compaction = AgentCompaction(++_cursor, trigger: asString(event['trigger']) ?? 'auto');
         _compactions.add(compaction);
-        _compactionTurns[compaction.seq] = asInt(event['turn']) ?? _openTurn;
+        compaction._turn = asInt(event['turn']) ?? _openTurn;
       case 'compaction.end':
         var compaction = compacting;
         if (compaction == null) _compactions.add(compaction = AgentCompaction(++_cursor, trigger: 'auto'));
@@ -735,8 +733,6 @@ class AgentTranscript {
           ..preTokens = asInt(event['preTokens'])
           ..postTokens = asInt(event['postTokens']);
         if (compaction.postTokens != null) contextUsed = compaction.postTokens;
-        _compactionTurns.remove(compaction.seq);
-        _compactionSpannedTurns.remove(compaction.seq);
       case 'context.capacity':
         contextMax = asInt(event['contextWindow']) ?? contextMax;
       case 'context.usage':
@@ -798,20 +794,15 @@ class AgentTranscript {
 
   // ── turns ─────────────────────────────────────────────────────────────────
 
-  AgentCompaction? get _unfinishedCompaction {
-    final last = _compactions.lastOrNull;
-    return last != null && !last.done ? last : null;
-  }
-
   void _finishInterruptedCompaction(String error, {int? turn}) {
-    final compaction = _unfinishedCompaction;
+    final compaction = compacting;
     if (compaction == null) return;
-    final started = _compactionTurns[compaction.seq];
+    final started = compaction._turn;
     // A compaction that began in an earlier turn, or already survived a
     // completed turn, may legitimately continue across turns (Claude); only
     // the turn it belongs to may close it early.
     if (turn != null) {
-      if (_compactionSpannedTurns.contains(compaction.seq)) return;
+      if (compaction._spansTurns) return;
       if (started != null && started != turn) return;
     }
     compaction
@@ -847,8 +838,7 @@ class AgentTranscript {
     final reason = asMapOrEmpty(event['reason']);
     final kind = asString(reason['kind']) ?? 'completed';
     if (kind == 'completed') {
-      final active = _unfinishedCompaction;
-      if (active != null) _compactionSpannedTurns.add(active.seq);
+      compacting?._spansTurns = true;
     } else {
       _finishInterruptedCompaction(_failureText(reason, kind), turn: endingTurn);
     }

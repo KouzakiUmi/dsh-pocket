@@ -27318,6 +27318,104 @@ function withTimeout(promise, ms, what) {
   ]).finally(() => clearTimeout(timer));
 }
 var errorText3 = (error) => error instanceof Error ? error.message : String(error);
+// Pocket: pi-acp 0.0.36 relays compaction progress as ordinary assistant text.
+// Keep recovery inside the same ACP turn, before any queued input is released.
+function piCompaction({ send, emit, submit, complete, fail, expire, locale }) {
+  const short = "/compact Keep the entire checkpoint under 1000 tokens. Merge and condense earlier summaries. Preserve the current goal, constraints, decisions, changed files, unresolved tasks and next steps. Omit logs and obsolete details.";
+  const chinese = locale?.startsWith("zh");
+  let active = false, retried = false, cancelled = false, answered = false;
+  let checkpoint = false, confirmed = false, timer;
+  function watch(ms) {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (!active) return;
+      const message = chinese ? "Pi 压缩超时，已断开进程。请重新打开原会话并运行 /compact。" : "Pi compaction timed out. Reopen this session and run /compact.";
+      end(false, message);
+      expire(message, cancelled);
+    }, ms);
+    timer.unref?.();
+  }
+  function begin(trigger) {
+    if (active) return;
+    active = true;
+    watch(300000);
+    emit([{ type: "compaction.start", trigger, cancellable: true, time: now() }]);
+  }
+  function end(ok, error) {
+    if (!active) return;
+    active = false;
+    clearTimeout(timer);
+    emit([{ type: "compaction.end", ok, ...error ? { error } : {}, time: now() }]);
+  }
+  function failed(error) {
+    const message = errorText3(error);
+    if (active && !checkpoint && !retried && !cancelled &&
+        /auto-compaction failed: .*generation hit the token cap and the summary is incomplete/i.test(message)) {
+      retried = true;
+      checkpoint = true;
+      watch(300000);
+      send([{ type: "text", text: short }], done, failed);
+      emit([{ type: "notice", level: "info", text: chinese ? "Pi 摘要超出长度限制，正在尝试更短的摘要。" : "Pi summary exceeded the token limit. Trying a shorter checkpoint." }]);
+      return;
+    }
+    end(false, message);
+    if (cancelled) complete({ stopReason: "cancelled" });
+    else fail(error);
+  }
+  function done(result) {
+    if (cancelled || result.stopReason === "cancelled") {
+      end(false, chinese ? "已取消压缩" : "Compaction cancelled");
+      return complete({ stopReason: "cancelled" });
+    }
+    if (checkpoint) {
+      if (result.stopReason !== "end_turn" || !confirmed) {
+        return failed(new Error(chinese ? "Pi 未确认压缩完成，请检查原会话。" : "Pi did not confirm compaction. Check the original session."));
+      }
+      checkpoint = false;
+      end(true);
+      if (cancelled) return complete({ stopReason: "cancelled" });
+      if (retried && !answered) {
+        return send([{ type: "text", text: "Continue the interrupted request from the checkpoint. Check existing progress first. Do not repeat completed actions. If nothing remains, report the result." }], done, failed);
+      }
+    } else if (active) {
+      return failed(new Error(chinese ? "Pi 未返回压缩结果。" : "Pi did not return a compaction result."));
+    }
+    complete(result);
+  }
+  return {
+    run() {
+      if (cancelled) return complete({ stopReason: "cancelled" });
+      const manual = submit.length === 1 && submit[0].type === "text" && submit[0].text.trim() === "/compact";
+      if (manual) checkpoint = true;
+      send(manual ? [{ type: "text", text: short }] : submit, done, failed);
+      if (manual) begin("manual");
+    },
+    update(update) {
+      if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "agent_thought_chunk") answered = false;
+      if (update.sessionUpdate !== "agent_message_chunk" || update.content?.type !== "text") return false;
+      const text = update.content.text;
+      if (checkpoint) {
+        if (text?.startsWith("Compaction completed.")) confirmed = true;
+        return true;
+      }
+      if (text === "Context nearing limit, running automatic compaction...") {
+        begin("auto");
+        return true;
+      }
+      if (active && text === "Automatic compaction finished; context was summarized to continue the session.") {
+        end(true);
+        return true;
+      }
+      if (text?.trim()) answered = true;
+      return false;
+    },
+    cancel() {
+      cancelled = true;
+      if (active) watch(5000);
+    },
+    close(message) { end(false, message); }
+  };
+}
 async function openAcpSession(backendId, launch, target, host, agentKey, discovery) {
   const cwd = target.kind === "create" ? target.cwd : target.cwd ?? host.cwd;
   const paths = { cwd, home: homedir8() };
@@ -27332,6 +27430,7 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
   let commands = [];
   let permissionSeq = 0;
   let authentication;
+  let piTurn;
   const agy = agentKey === "agy";
   const savedMethod = agy ? selectedAgyAuth(host, launch) : void 0;
   const selectedLaunch = agy ? agyAuthLaunch(launch, host, savedMethod) : launch;
@@ -27381,6 +27480,7 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
     const { sessionId: target2, update } = params ?? {};
     if (target2 !== sessionId && sessionId !== "") return;
     if (typeof update?.sessionUpdate !== "string") return;
+    if (piTurn?.update(update)) return;
     emit([...translator.update(update), ...config.update(update)], update.sessionUpdate === "agent_message_chunk" || update.sessionUpdate === "agent_thought_chunk" ? "frame" : "sync");
   };
   const request = (method, params) => {
@@ -27416,6 +27516,8 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
         preparing?.abort();
         preparing = void 0;
         const message = info.error?.message ?? `agent process exited (${info.signal ?? info.code ?? "unknown"})`;
+        piTurn?.close(message);
+        piTurn = void 0;
         emit([...settleAll(), ...translator.promptFailed(message), { type: "notice", level: "error", text: message }, { type: "session.status", status: "disposed" }]);
       }
     });
@@ -27647,7 +27749,9 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
       const started = [...translator.userPrompt(input.clientMessageId, input.text, blocks, input.images), { type: "session.status", status: "running" }];
       let finished = false;
       const finish = (events) => {
+        if (finished) return;
         finished = true;
+        piTurn = void 0;
         const settled = settleAll();
         if (status === "disposed") return emit([...settled, ...events]);
         status = "idle";
@@ -27659,10 +27763,37 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
         const message = acpText(host.locale(), authentication === void 0 ? "auth-open-required" : "auth-required");
         finish([...translator.promptFailed(message), { type: "notice", level: "error", text: message }]);
       };
-      void connection.request("session/prompt", { sessionId, prompt }, (result) => finish(translator.promptEnd(result)), failed).catch((error) => {
-        if (!finished) failed(error);
-      });
-      emit(started);
+      const complete = (result) => finish(translator.promptEnd(result));
+      const send = (blocks, done, reject) => {
+        const rejected = (error) => {
+          if (!finished && !disposed()) reject(error);
+        };
+        void connection.request("session/prompt", { sessionId, prompt: blocks }, done).catch(rejected);
+      };
+      if (agentKey === "pi") {
+        piTurn = piCompaction({
+          send, emit, submit: prompt, complete, fail: failed, locale: host.locale(),
+          expire(message, cancelled) {
+            if (finished || disposed()) return;
+            // Do not drain queued input into a process that could still
+            // publish a late /compact reply into the next turn.
+            connection.notify("session/cancel", { sessionId });
+            status = "disposed";
+            discovery.connections?.delete(connection);
+            authentication?.dispose();
+            const ended = cancelled ? translator.promptEnd({ stopReason: "cancelled" }) : translator.promptFailed(message);
+            finish([...ended, { type: "session.status", status }]);
+            void connection.close().catch(() => {});
+          }
+        });
+        emit(started);
+        piTurn?.run();
+      } else {
+        void connection.request("session/prompt", { sessionId, prompt }, complete, failed).catch((error) => {
+          if (!finished) failed(error);
+        });
+        emit(started);
+      }
       return { accepted: true };
     },
     cancel(_cause) {
@@ -27671,6 +27802,7 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
         preparing = void 0;
         if (status === "running") status = "idle";
       } else if (status === "running" || status === "requires-action") {
+        piTurn?.cancel();
         connection.notify("session/cancel", { sessionId });
         emit(settleAll());
       }
@@ -27678,6 +27810,8 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
     },
     async dispose() {
       discovery.connections?.delete(connection);
+      piTurn?.close("Pi session closed");
+      piTurn = void 0;
       if (status !== "disposed") {
         authentication?.dispose();
         status = "disposed";
