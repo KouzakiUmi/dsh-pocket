@@ -35,7 +35,7 @@ jobs:
       - name: Test the local bridge and Agent installer
         run: |
           node --test runtime/tests/agent-rooms.test.mjs runtime/tests/hive-redispatch.test.mjs runtime/tests/agent-peer-retry.test.mjs runtime/tests/agent-peer-messaging.test.mjs runtime/tests/pocket-acp-model.test.mjs \
-            runtime/tests/agent-peers.test.mjs runtime/tests/agent-host-acp-queue.test.mjs \
+            runtime/tests/agent-peers.test.mjs runtime/tests/agent-host-acp-queue.test.mjs runtime/tests/agent-host-feed-compaction.test.mjs \
             runtime/tests/pocket-dsh-model.test.mjs runtime/tests/pocket-agy-model.test.mjs runtime/tests/pocket-pi-compaction.test.mjs \
             runtime/tests/pocket-cli-recognition.test.mjs runtime/tests/pocket-credential-import.test.mjs \
             runtime/tests/bridge-session-companion-skip.test.mjs \
@@ -138,7 +138,7 @@ jobs:
             test/chat/send_controller_test.dart test/chat/stop_reconnect_test.dart
             test/chat/reply_lookup_snapshot_test.dart test/chat/session_quote_scope_test.dart
             test/chat/fork_operation_owner_test.dart test/chat/command_completion_owner_test.dart
-            test/agents/agent_setup_test.dart test/agents/agent_disable_test.dart
+            test/agents/agent_setup_test.dart test/agents/agent_disable_test.dart test/agents/agent_stop_button_test.dart
             test/agents/pi_channel_models_test.dart test/agents/pi_new_chat_models_test.dart test/agents/agent_model_reopen_test.dart
             test/agents/agent_permissions_state_test.dart test/remote/agent_settings_default_model_test.dart test/remote/channel_models_refresh_test.dart
             test/chat/model_selection_scope_test.dart test/chat/session_creation_scope_test.dart
