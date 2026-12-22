@@ -6,14 +6,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/hosts_state.dart';
 import '../../state/android_features.dart';
 import '../../state/artifacts.dart' show savedInChosenPlace, saveWindowDismissed;
 import '../../state/connection_state.dart';
 import '../../state/session_export.dart';
 import '../common/list_page_row.dart';
 import '../shell/page_frame.dart';
+import '../settings/native_offline_row.dart';
 import '../theme/app_icons.dart';
 import 'feature_widgets.dart';
+import 'native_feature_page.dart';
 import '../common/brief_notice.dart';
 
 enum _Action { share, save }
@@ -68,6 +71,45 @@ class _SessionExportPageState extends ConsumerState<SessionExportPage> {
     final supported = ref.watch(sessionLogExporterProvider).supported;
     final idle = _busy == null;
     final harmony = ref.watch(operatingSystemProvider) == 'ohos';
+    if (ref.watch(nativeActionsProvider)) {
+      final data = NativeSettingsData(l10n);
+      NativeRow action(_Action kind, String title, String hint, IconData icon) => data.entry(
+        kind.name,
+        title,
+        icon,
+        idle ? () => _run(kind) : null,
+        detail: _busy == kind ? l10n.commonInProgress : hint,
+      );
+      return NativeSettingsPage(
+        title: l10n.featuresExportTitle,
+        subtitle: l10n.featuresExportSubtitle,
+        scope: (
+          ref.watch(activeHostProvider),
+          ref.watch(activeConnectionProvider).value?.client,
+          widget.sessionId,
+          supported,
+          _busy,
+        ),
+        data: data,
+        groups: [
+          data.group('export', '', [
+            if (!connected)
+              nativeOfflineRow(ref, data)
+            else if (!supported)
+              data.info('unsupported', l10n.featuresExportUnavailable, l10n.featuresExportRemoteHint)
+            else ...[
+              action(_Action.share, l10n.commonShare, l10n.featuresExportShareHint, AppIcons.share),
+              action(
+                _Action.save,
+                l10n.featuresExportSaveDownloads,
+                l10n.featuresExportDownloadsHint,
+                AppIcons.download,
+              ),
+            ],
+          ], footer: connected && supported ? l10n.featuresExportContents : null),
+        ],
+      );
+    }
     return AppPage.list(
       title: l10n.featuresExportTitle,
       subtitle: Text(l10n.featuresExportSubtitle),

@@ -523,7 +523,8 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
     final data = NativeSettingsData(l10n);
     bool owned() => mounted && ref.read(activeHostProvider) == host;
     VoidCallback? when(bool ready, VoidCallback run) => ready && owned() ? run : null;
-    final retention = history.value case final h? when h.pruned && h.retentionDays != null
+    final h = history.value;
+    final retention = h != null && h.pruned && h.retentionDays != null
         ? h.retentionRecords == null
               ? l10n.featuresScheduleRetentionUnknown(h.retentionDays!)
               : l10n.featuresScheduleRetention(h.retentionDays!, h.retentionRecords!)

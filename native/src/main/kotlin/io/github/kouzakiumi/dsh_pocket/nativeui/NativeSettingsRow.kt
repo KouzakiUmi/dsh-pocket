@@ -95,6 +95,7 @@ internal data class NativeSettingsRowModel(
     val style: String? = null,
     val mono: Boolean = false,
     val multiline: Boolean = false,
+    val selectable: Boolean = false,
 ) {
     fun isValidNumber(raw: String): Boolean {
         val text = raw.trim()
@@ -196,6 +197,7 @@ internal data class NativeSettingsRowModel(
                     detail = detail,
                     enabled = enabled,
                     mono = mono,
+                    selectable = map["selectable"] == true,
                 )
                 "choice" -> {
                     val rawOptions = map["options"] as? List<*> ?: return null
@@ -520,6 +522,7 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
         this.currentStyle = next.style
 
         titleView.text = next.title
+        detailView.setTextIsSelectable(next.selectable)
         detailView.text = next.detail
         detailView.visibility = if (next.detail.isNotEmpty()) View.VISIBLE else View.GONE
 

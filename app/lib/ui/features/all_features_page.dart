@@ -10,6 +10,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/hosts_state.dart';
+import '../../state/connection_state.dart';
 import '../../state/agent_backend_state.dart' show activeAgentBackendProvider;
 import '../../state/bots_state.dart';
 import '../../state/sessions_state.dart';
@@ -28,6 +30,7 @@ import '../settings/search/settings_search_page.dart';
 import '../settings/settings_screen.dart';
 import 'feature_catalog.dart';
 import 'feature_widgets.dart';
+import 'native_feature_page.dart';
 
 /// Opens DSH Web on a target; tests swap it for a recorder.
 typedef DshWebOpener = void Function(BuildContext context, WidgetRef ref, DshWebTarget target);
@@ -73,50 +76,115 @@ class AllFeaturesPage extends ConsumerWidget {
     }
 
     final List<FeatureSection> all = sections ?? ref.watch(featureSectionsProvider);
-    final page = AppPage.list(
-      title: l10n.catalogAllFeatures,
-      subtitle: Text(l10n.catalogAllFeaturesSubtitle),
-      children: [
-        _ConversationCard(sessionId: sessionId, title: (title?.trim().isNotEmpty ?? false) ? title!.trim() : null),
-        for (final section in all) ...[
-          FeatureGroupLabel(section.title),
-          TileGrid(
-            children: [
-              for (final item in section.items)
-                FeatureTileFor(
-                  item: item,
-                  enabled: !item.needsSession || sessionId != null,
-                  onOpen: () => open(item),
-                  onOpenWeb: item.hasNative && item.web != null ? () => openWeb(item) : null,
-                ),
-            ],
+    Widget nativePage() {
+      final data = NativeSettingsData(l10n);
+      final openChat = sessionId != null;
+      final unread = all.any((section) => section.items.any((item) => item.id == 'ds-bot'))
+          ? ref.watch(dsBotInboxProvider.select((inbox) => inbox.total))
+          : 0;
+      List<NativeRow> rows(FeatureItem item, String id) {
+        final enabled = !item.needsSession || openChat;
+        final badge = item.id == 'ds-bot' && unread > 0
+            ? unread > 99
+                  ? '99+'
+                  : '$unread'
+            : item.webOnly && item.web != const DshWebTarget()
+            ? l10n.commonWeb
+            : null;
+        return [
+          data.entry(
+            id,
+            [item.title, ?badge].join(' · '),
+            item.icon,
+            enabled ? () => open(item) : null,
+            detail: enabled ? item.summary : l10n.catalogOpenChatFirst,
           ),
-          if (section.id == settingsFeatureSection)
-            Padding(
-              // The grid's 16 gutters and 12 between cards.
-              padding: const EdgeInsets.only(top: 12),
-              child: ListPageCard(
-                children: [
-                  ListPageRow(
-                    key: const ValueKey('all-settings'),
-                    icon: AppIcons.search,
-                    title: l10n.catalogAllSettings,
-                    onTap: () => openAllSettings(context),
-                  ),
-                ],
-              ),
+          if (item.hasNative && item.web != null)
+            data.entry(
+              '$id-web',
+              '${item.title} · ${l10n.commonOpenInWeb}',
+              AppIcons.webApp,
+              enabled ? () => openWeb(item) : null,
             ),
-          if (section.note case final note?)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 10, 24, 0),
-              child: Text(
-                note,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
-              ),
+        ];
+      }
+
+      return NativeSettingsPage(
+        title: l10n.catalogAllFeatures,
+        subtitle: l10n.catalogAllFeaturesSubtitle,
+        scope: (ref.watch(activeHostProvider), ref.watch(activeConnectionProvider).value?.client, sessionId, all),
+        data: data,
+        groups: [
+          data.group('chat', '', [
+            data.entry(
+              'conversation',
+              openChat
+                  ? (title?.trim().isNotEmpty == true ? title!.trim() : l10n.commonUntitledChat)
+                  : l10n.catalogNoOpenChat,
+              openChat ? AppIcons.chat : AppIcons.conversations,
+              openChat ? () => openSessionInChat(context, ref, sessionId) : null,
+              detail: openChat ? l10n.catalogOpenChat : l10n.catalogOpenOrCreateChat,
             ),
+          ]),
+          for (final (i, section) in all.indexed)
+            data.group('section-$i', section.title, [
+              for (final (j, item) in section.items.indexed) ...rows(item, 'entry-$i-$j'),
+              if (section.id == settingsFeatureSection)
+                data.entry('all-settings', l10n.catalogAllSettings, AppIcons.search, () => openAllSettings(context)),
+            ], footer: section.note),
         ],
-      ],
-    );
+      );
+    }
+
+    final page = ref.watch(nativeActionsProvider)
+        ? nativePage()
+        : AppPage.list(
+            title: l10n.catalogAllFeatures,
+            subtitle: Text(l10n.catalogAllFeaturesSubtitle),
+            children: [
+              _ConversationCard(
+                sessionId: sessionId,
+                title: (title?.trim().isNotEmpty ?? false) ? title!.trim() : null,
+              ),
+              for (final section in all) ...[
+                FeatureGroupLabel(section.title),
+                TileGrid(
+                  children: [
+                    for (final item in section.items)
+                      FeatureTileFor(
+                        item: item,
+                        enabled: !item.needsSession || sessionId != null,
+                        onOpen: () => open(item),
+                        onOpenWeb: item.hasNative && item.web != null ? () => openWeb(item) : null,
+                      ),
+                  ],
+                ),
+                if (section.id == settingsFeatureSection)
+                  Padding(
+                    // The grid's 16 gutters and 12 between cards.
+                    padding: const EdgeInsets.only(top: 12),
+                    child: ListPageCard(
+                      children: [
+                        ListPageRow(
+                          key: const ValueKey('all-settings'),
+                          icon: AppIcons.search,
+                          title: l10n.catalogAllSettings,
+                          onTap: () => openAllSettings(context),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (section.note case final note?)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 10, 24, 0),
+                    child: Text(
+                      note,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
+                    ),
+                  ),
+              ],
+            ],
+          );
     // Reads which plugins sit where when the engine hasn't said yet; outside
     // the list, so it is built at once and never part of its layout.
     return Stack(

@@ -435,6 +435,7 @@ class NativeSettingsRowTest : InstrumentationTestCase() {
                 "id" to "diag-path",
                 "title" to "日志文件路径",
                 "detail" to longDetail,
+                "selectable" to true,
                 "kind" to "info",
                 "mono" to true,
                 "enabled" to false,
@@ -448,6 +449,7 @@ class NativeSettingsRowTest : InstrumentationTestCase() {
         assertEquals(Typeface.MONOSPACE, row.detailView.typeface)
         assertEquals(Int.MAX_VALUE, row.detailView.maxLines)
         assertNull(row.detailView.ellipsize)
+        assertTrue(row.detailView.isTextSelectable)
         assertEquals(longDetail, row.detailView.text.toString())
         assertEquals("日志文件路径, $longDetail", row.headerRow.contentDescription.toString())
         row.headerRow.performClick()
@@ -465,6 +467,7 @@ class NativeSettingsRowTest : InstrumentationTestCase() {
         ) { id, value -> events.add(id to value) }
         assertEquals(1f, row.headerRow.alpha, 0.001f)
         assertFalse(row.headerRow.isClickable)
+        assertFalse(row.detailView.isTextSelectable)
         assertTrue(row.detailView.typeface !== Typeface.MONOSPACE)
 
         // Re-binding back to an action row restores trailing container and clickability.

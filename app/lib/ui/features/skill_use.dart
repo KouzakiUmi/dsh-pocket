@@ -13,6 +13,8 @@ import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agents_state.dart' show hostSessionsProvider;
 import '../../state/composer_insert.dart';
+import '../../state/connection_state.dart';
+import 'native_feature_page.dart';
 import '../../state/workspaces_state.dart';
 import '../engine_settings/field_sheets.dart' show SheetActions;
 import 'phone_skill_use.dart';
@@ -69,19 +71,83 @@ class SkillUseActions extends ConsumerWidget {
         child: label(l10n.featuresSkillUseHere),
       ),
     );
-    if (!RegExp(r'^phone-task-[a-f0-9]{32}$').hasMatch(skill.name)) return actions;
-    return Column(mainAxisSize: MainAxisSize.min, children: [
-      actions,
-      TextButton(onPressed: () async {
-        final prepared = await preparePhoneSkillUse(context, skillId: skill.name, sessionId: sessionId);
-        if (prepared == null) return;
-        if (!context.mounted) { unawaited(prepared.discard()); return; }
-        final container = ProviderScope.containerOf(context, listen: false);
-        if (!prepared.origin.current(container)) { unawaited(prepared.discard()); return; }
-        Navigator.of(context).popUntil((route) => route.isFirst);
-        container.read(composerInsertProvider.notifier).request(ComposerInsert.phoneRoute(prepared));
-      }, child: Text(l10n.phoneSkillReplayReview)),
-    ]);
+    if (!_isPhoneSkill(skill)) return actions;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        actions,
+        TextButton(onPressed: () => _review(context, skill, sessionId), child: Text(l10n.phoneSkillReplayReview)),
+      ],
+    );
+  }
+}
+
+bool _isPhoneSkill(SkillInfo skill) => RegExp(r'^phone-task-[a-f0-9]{32}$').hasMatch(skill.name);
+
+Future<void> _review(BuildContext context, SkillInfo skill, String sessionId) async {
+  final prepared = await preparePhoneSkillUse(context, skillId: skill.name, sessionId: sessionId);
+  if (prepared == null) return;
+  if (!context.mounted) {
+    unawaited(prepared.discard());
+    return;
+  }
+  final container = ProviderScope.containerOf(context, listen: false);
+  if (!prepared.origin.current(container)) {
+    unawaited(prepared.discard());
+    return;
+  }
+  Navigator.of(context).popUntil((route) => route.isFirst);
+  container.read(composerInsertProvider.notifier).request(ComposerInsert.phoneRoute(prepared));
+}
+
+class NativeSkillDetails extends ConsumerWidget {
+  const NativeSkillDetails({super.key, required this.skill, required this.sessionId, required this.owner});
+  final SkillInfo skill;
+  final String sessionId;
+  final DshClient? owner;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = context.l10n;
+    final data = NativeSettingsData(l);
+    final subagent = ref.watch(hostSessionsProvider.select((all) => all[sessionId]?.isSubagent ?? false));
+    final active = owner != null && identical(ref.watch(activeConnectionProvider).value?.client, owner);
+    bool current() => active && identical(ref.read(activeConnectionProvider).value?.client, owner);
+    void use(SkillUse how) {
+      if (!current() || how == SkillUse.here && ref.read(hostSessionsProvider)[sessionId]?.isSubagent == true) return;
+      useSkill(context, skill: skill, sessionId: sessionId, use: how);
+    }
+
+    return NativeSettingsPage(
+      title: '/${skill.name}',
+      scope: (owner, sessionId, skill, active, subagent),
+      data: data,
+      groups: [
+        data.group('skill', '', [
+          data.info(
+            'description',
+            '/${skill.name}',
+            [
+              if (skill.description.isNotEmpty) skill.description,
+              if (skill.whenToUse case final usage? when usage.trim().isNotEmpty) l.featuresSkillUsage(usage.trim()),
+              ?skill.path,
+            ].join('\n'),
+          ),
+          if (!active)
+            data.info('inactive', l.commonEngineUnreachable, '')
+          else ...[
+            if (!subagent) data.link('here', l.featuresSkillUseHere, () => use(SkillUse.here)),
+            data.link('fresh', l.featuresSkillUseNew, () => use(SkillUse.fresh)),
+            if (!subagent && _isPhoneSkill(skill))
+              data.link('review', l.phoneSkillReplayReview, () {
+                if (current() && ref.read(hostSessionsProvider)[sessionId]?.isSubagent != true) {
+                  unawaited(_review(context, skill, sessionId));
+                }
+              }),
+          ],
+        ]),
+      ],
+    );
   }
 }
 

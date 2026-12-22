@@ -9,6 +9,7 @@ import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/features_state.dart';
+import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/ui/features/schedules_page.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -70,6 +71,11 @@ class _Panels {
   }
 }
 
+class _Sessions extends SessionsController {
+  @override
+  Future<List<SessionSummary>> build() async => [];
+}
+
 final _task = ScheduleTask.fromJson({
   'id': 'target',
   'kind': 'daily',
@@ -88,6 +94,7 @@ Future<_Panels> _pump(
   String os = 'android',
   Future<ScheduleHistory> Function(ScheduleTask task)? history,
 }) async {
+  await tester.pumpWidget(const SizedBox.shrink());
   final panels = _Panels(tester);
   usePhoneView(tester);
   await tester.pumpWidget(
@@ -96,8 +103,11 @@ Future<_Panels> _pump(
       overrides: [
         operatingSystemProvider.overrideWithValue(os),
         activeConnectionProvider.overrideWithValue(AsyncData(fakeConnection)),
+        sessionsProvider.overrideWith(_Sessions.new),
         schedulesProvider.overrideWith((ref) async => [_task]),
-        scheduleHistoryProvider.overrideWith((ref, task) => history?.call(task) ?? Future.value(const ScheduleHistory())),
+        scheduleHistoryProvider.overrideWith(
+          (ref, task) => history?.call(task) ?? Future.value(const ScheduleHistory()),
+        ),
       ],
     ),
   );
@@ -145,7 +155,7 @@ void main() {
     final panels = await _pump(tester);
     final panel = panels.last;
 
-    await panels.row(tester, panel, 'delete', epoch: panel.model!['viewEpoch'] as int - 1);
+    await panels.row(tester, panel, 'delete', epoch: (panel.model!['viewEpoch'] as int) - 1);
     await tester.pumpAndSettle();
     expect(find.text(zh.featuresScheduleDeleteTitle), findsNothing);
 
