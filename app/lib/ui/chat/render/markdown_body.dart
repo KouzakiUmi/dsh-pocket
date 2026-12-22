@@ -288,7 +288,7 @@ class MarkdownBody extends StatefulWidget {
 
   // Builders stay static. gpt_markdown 1.4.0's config.isSame ignores
   // onLinkTap identity; its cached spans may retain this context-only callback.
-  static void _onLinkTap(BuildContext context, String url, String title) {
+  static void openLink(BuildContext context, String url) {
     if (!context.mounted) return;
     // `dshgo://open/<page>`: the guide's links to the app's own pages.
     if (openReplyPageLink(context, url)) return;
@@ -620,8 +620,7 @@ class MarkdownBody extends StatefulWidget {
   }
 
   /// Text-only replies use the same preparation, without the widget cursor.
-  static String? inlineSource(String text, {required bool live}) {
-    if (text.length >= blockLength) return null;
+  static String inlineSource(String text, {required bool live}) {
     final source = _prepareMarkdown(text, repairBareViews: true, streaming: live);
     return live ? repairStreamingMarkdown(source) : source;
   }
@@ -746,7 +745,7 @@ class _MarkdownBodyState extends State<MarkdownBody> {
       charactersPerSecond: MarkdownBody._revealPace,
       revealFadeSeconds: MarkdownBody._revealFade,
       inlinePatterns: patterns,
-      onLinkTap: (url, title) => MarkdownBody._onLinkTap(context, url, title),
+      onLinkTap: (url, _) => MarkdownBody.openLink(context, url),
       codeBuilder: MarkdownBody._codeBuilder,
       inlineCodeBuilder: MarkdownBody._inlineCodeBuilder,
       checkboxBuilder: MarkdownBody._checkboxBuilder,

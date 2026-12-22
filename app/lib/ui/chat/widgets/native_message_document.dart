@@ -16,18 +16,21 @@ String? selectedMessageRange(String text, Map args) {
   return selected.trim().isEmpty ? null : selected;
 }
 
+typedef MessageLink = ({int start, int end, String url});
+
 /// Keep one selectable document across paragraphs, tables and code. Only
 /// rendered characters have offsets. Markdown source stays with Copy All.
 class NativeMessageDocument {
   NativeMessageDocument(this.context);
   final BuildContext context;
   final out = StringBuffer();
+  final links = <MessageLink>[];
   final spans = <Map<String, Object>>[];
   late final colors = Theme.of(context).colorScheme;
   late final dsh = DshColors.of(context);
   late final code = inlineCodeColors(Theme.of(context), DshThemeStyle.of(context));
 
-  // Interactive blocks, heading semantics, math, links and media have
+  // Interactive blocks, heading semantics, math and media have
   // dedicated renderers. Never flatten them inside the actual conversation.
   bool _inline = true;
   bool get inline => _inline && out.isNotEmpty;
@@ -60,6 +63,7 @@ class NativeMessageDocument {
         switch (node) {
           MdText() ||
           MdParagraph() ||
+          MdLink() ||
           MdBold() ||
           MdItalic() ||
           MdInlineCode() ||
@@ -147,9 +151,18 @@ class NativeMessageDocument {
       case MdInlineLatex(:final tex) || MdBlockLatex(:final tex):
         out.write(tex);
         mark({'mono': true});
-      case MdLink(:final children):
+      case MdLink(:final children, :final url):
         nodes(children);
-        mark({'underline': true, 'color': colors.primary.toARGB32()});
+        if (out.length > start) {
+          // Keep destinations in Dart. The native text only needs hit ranges.
+          if (links.isNotEmpty && links.last.end > start) {
+            _inline = false;
+          } else {
+            links.add((start: start, end: out.length, url: url));
+          }
+          final color = DshThemeStyle.of(context).link ?? colors.primary;
+          mark({'underline': true, 'color': color.toARGB32()});
+        }
       case MdImage(:final alt):
         out.write(alt.isEmpty ? context.l10n.chatImage : alt);
       case MdSourceTag(:final id):

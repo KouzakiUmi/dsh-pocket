@@ -3,11 +3,15 @@ package io.github.kouzakiumi.dsh_pocket.nativeui
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Path
+import android.graphics.Region
 import android.graphics.Typeface
 import android.text.Editable
 import android.text.Selection
 import android.text.Spannable
 import android.text.Spanned
+import android.text.TextPaint
+import android.text.style.ClickableSpan
 import android.util.TypedValue
 import android.view.ActionMode
 import android.view.GestureDetector
@@ -15,6 +19,7 @@ import android.view.Gravity
 import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
@@ -24,11 +29,18 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+/** One ordered, non-overlapping UTF-16 link range inside [NativeMessageBody]. No URL crosses the channel. */
+internal data class NativeMessageLink(
+    val start: Int,
+    val end: Int,
+)
+
 /** Validated payload rendered by [NativeMessageBody]. */
 internal data class NativeMessageBodyModel(
     val revision: Int,
     val text: String,
     val spans: List<MessageSelectionSpan>,
+    val links: List<NativeMessageLink>,
     val fg: Int,
     val accent: Int,
     val size: Double,
@@ -43,6 +55,28 @@ internal data class NativeMessageBodyModel(
             is Int -> raw
             is Long -> raw.takeIf { it in 0L..0xFFFF_FFFFL }?.toInt()
             else -> null
+        }
+
+        private fun splitsSurrogatePair(text: String, index: Int): Boolean {
+            if (index <= 0 || index >= text.length) return false
+            return Character.isHighSurrogate(text[index - 1]) && Character.isLowSurrogate(text[index])
+        }
+
+        private fun parseLinks(raw: Any?, text: String): List<NativeMessageLink>? {
+            if (raw == null) return emptyList()
+            val list = raw as? List<*> ?: return null
+            val out = ArrayList<NativeMessageLink>(list.size)
+            var prevEnd = 0
+            for (entry in list) {
+                val map = entry as? Map<*, *> ?: return null
+                val start = map["start"] as? Int ?: return null
+                val end = map["end"] as? Int ?: return null
+                if (start < prevEnd || start < 0 || end <= start || end > text.length) return null
+                if (splitsSurrogatePair(text, start) || splitsSurrogatePair(text, end)) return null
+                out.add(NativeMessageLink(start = start, end = end))
+                prevEnd = end
+            }
+            return out
         }
 
         fun parse(value: Any?): NativeMessageBodyModel? {
@@ -60,6 +94,7 @@ internal data class NativeMessageBodyModel(
                 }
                 else -> return null
             }
+            val links = parseLinks(map["links"], text) ?: return null
             val fg = parseColor(map["fg"]) ?: return null
             val accent = parseColor(map["accent"]) ?: return null
             val size = (map["size"] as? Number)?.toDouble()?.takeIf { it.isFinite() && it > 0.0 } ?: return null
@@ -77,6 +112,7 @@ internal data class NativeMessageBodyModel(
                 revision = revision,
                 text = text,
                 spans = spans,
+                links = links,
                 fg = fg,
                 accent = accent,
                 size = size,
@@ -118,11 +154,13 @@ class NativeMessageBody(
     private var lastMeasuredWidth = -1
     private var hadSelectionOnDown = false
     private var downRevision = 0
+    private var downLinkIndex = -1
     private val finishTouch = Runnable { inTouchSequence = false }
     private var inTouchSequence = false
     private var disposed = false
 
     private val appliedSpans = mutableListOf<Any>()
+    private val appliedLinkSpans = mutableListOf<LinkSpan>()
     internal val bodyText: SelectionTextView
 
     private val reportRunnable = Runnable { measureAndReportHeight(force = false) }
@@ -133,7 +171,13 @@ class NativeMessageBody(
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
                 if (disposed || downRevision != activeRevision || hadSelectionOnDown || isSelectionActive()) return false
                 val current = model ?: return false
-                if (!current.tap || activeRevision != current.revision) return false
+                if (activeRevision != current.revision) return false
+                val hitLink = linkIndexAt(e.x, e.y)
+                if (hitLink >= 0 && hitLink == downLinkIndex) {
+                    dispatchLink(downRevision, hitLink)
+                    return true
+                }
+                if (!current.tap) return false
                 action("tap", mapOf("revision" to current.revision))
                 return false
             }
@@ -195,6 +239,10 @@ class NativeMessageBody(
                         downRevision = activeRevision
                         inTouchSequence = true
                         hadSelectionOnDown = isSelectionActive()
+                        downLinkIndex = if (!hadSelectionOnDown) linkIndexAt(event.x, event.y) else -1
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        downLinkIndex = -1
                     }
                 }
                 gestureDetector.onTouchEvent(event)
@@ -255,8 +303,11 @@ class NativeMessageBody(
         }
 
         val textOrSpansChanged = prev == null || next.text != prev.text || next.spans != prev.spans
+        val linksChanged = prev == null || next.links != prev.links || (next.revision != prev.revision && next.links.isNotEmpty())
         if (textOrSpansChanged || fontChanged) {
             applyStyledText(prev, next, styleChanged)
+        } else if (linksChanged) {
+            replaceLinkSpans(next)
         }
 
         if (styleChanged || textOrSpansChanged) {
@@ -276,7 +327,10 @@ class NativeMessageBody(
         bodyText.touchPostObserver = null
         bodyText.clickHandler = null
         (bodyText.text as? Spannable)?.let { Selection.removeSelection(it) }
+        downLinkIndex = -1
+        downRevision = 0
         appliedSpans.clear()
+        appliedLinkSpans.clear()
         model = null
         removeAllViews()
     }
@@ -296,7 +350,7 @@ class NativeMessageBody(
 
         isMutatingText = true
         try {
-            if (canPatchLive && editable != null) {
+            if (canPatchLive) {
                 val selStart = bodyText.selectionStart
                 val selEnd = bodyText.selectionEnd
                 val hadSelection = selStart >= 0 && selEnd >= 0 && selStart != selEnd
@@ -306,11 +360,16 @@ class NativeMessageBody(
                     editable.removeSpan(span)
                 }
                 appliedSpans.clear()
+                for (span in appliedLinkSpans) {
+                    editable.removeSpan(span)
+                }
+                appliedLinkSpans.clear()
 
                 if (next.text.length > prev.text.length) {
                     editable.append(next.text, prev.text.length, next.text.length)
                 }
                 applySpansFrom(styled, editable)
+                applyLinkSpans(editable, next)
 
                 if (hadSelection && selStart <= editable.length && selEnd <= editable.length) {
                     Selection.setSelection(editable, selStart, selEnd)
@@ -321,6 +380,7 @@ class NativeMessageBody(
                 val hadSelection = selStart >= 0 && selEnd >= 0 && selStart != selEnd
 
                 appliedSpans.clear()
+                appliedLinkSpans.clear()
                 bodyText.setText(styled, TextView.BufferType.EDITABLE)
                 val fresh = bodyText.text as? Editable
                 if (fresh != null) {
@@ -329,6 +389,7 @@ class NativeMessageBody(
                     if (styled is Spanned) {
                         appliedSpans.addAll(styled.getSpans(0, styled.length, Any::class.java))
                     }
+                    applyLinkSpans(fresh, next)
                     if (hadSelection && next.text.startsWith(prev?.text ?: next.text) &&
                         selStart <= fresh.length && selEnd <= fresh.length
                     ) {
@@ -353,6 +414,79 @@ class NativeMessageBody(
                 target.setSpan(span, start, end, flags)
                 appliedSpans.add(span)
             }
+        }
+    }
+
+    private fun applyLinkSpans(target: Editable, current: NativeMessageBodyModel) {
+        current.links.forEachIndexed { index, link ->
+            if (link.start >= 0 && link.end > link.start && link.end <= target.length) {
+                val span = LinkSpan(current.revision, index)
+                target.setSpan(span, link.start, link.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                appliedLinkSpans.add(span)
+            }
+        }
+    }
+
+    private fun replaceLinkSpans(current: NativeMessageBodyModel) {
+        val editable = bodyText.text as? Editable ?: return
+        isMutatingText = true
+        try {
+            for (span in appliedLinkSpans) {
+                editable.removeSpan(span)
+            }
+            appliedLinkSpans.clear()
+            applyLinkSpans(editable, current)
+        } finally {
+            isMutatingText = false
+        }
+    }
+
+    internal fun linkIndexAt(x: Float, y: Float): Int {
+        val current = model ?: return -1
+        if (current.links.isEmpty()) return -1
+        val layout = bodyText.layout ?: return -1
+        val adjX = x - bodyText.totalPaddingLeft + bodyText.scrollX
+        val adjY = y - bodyText.totalPaddingTop + bodyText.scrollY
+        if (adjX < 0f || adjY < 0f) return -1
+        val line = layout.getLineForVertical(adjY.toInt())
+        if (line < 0 || line >= layout.lineCount) return -1
+        if (adjY < layout.getLineTop(line) || adjY >= layout.getLineBottom(line)) return -1
+        // Reject taps in trailing whitespace outside the rendered line glyphs.
+        if (adjX < layout.getLineLeft(line) || adjX > layout.getLineRight(line)) return -1
+        val offset = layout.getOffsetForHorizontal(line, adjX)
+        // getOffsetForHorizontal returns the nearest caret. Either side of
+        // that caret may belong to a different link, or to plain text.
+        for ((index, link) in current.links.withIndex()) {
+            if (offset !in link.start..link.end) continue
+            val start = max(layout.getLineStart(line), link.start)
+            val end = min(layout.getLineVisibleEnd(line), link.end)
+            if (start >= end) continue
+            val path = Path()
+            layout.getSelectionPath(start, end, path)
+            val area = Region()
+            area.setPath(path, Region(0, 0, layout.width, layout.height))
+            if (area.contains(adjX.toInt(), adjY.toInt())) return index
+        }
+        return -1
+    }
+
+    private fun dispatchLink(boundRevision: Int, index: Int) {
+        val current = model ?: return
+        if (disposed || activeRevision != boundRevision || current.revision != boundRevision) return
+        if (isSelectionActive() || index !in current.links.indices) return
+        action("link", mapOf("revision" to boundRevision, "index" to index))
+    }
+
+    private inner class LinkSpan(
+        private val boundRevision: Int,
+        private val index: Int,
+    ) : ClickableSpan() {
+        override fun onClick(widget: View) {
+            dispatchLink(boundRevision, index)
+        }
+
+        override fun updateDrawState(ds: TextPaint) {
+            // Link color and underline come from `spans`; keep TextPaint untouched.
         }
     }
 
@@ -410,7 +544,7 @@ class NativeMessageBody(
     private fun syncCustomMenuItems(menu: Menu): Boolean {
         val current = model
         val valid = !disposed && current != null && validSelectRange(current.text) != null
-        val count = if (valid) min(current!!.actions.size, MAX_CUSTOM_ACTIONS) else 0
+        val count = if (valid) min(current.actions.size, MAX_CUSTOM_ACTIONS) else 0
         var changed = false
         for (i in 0 until MAX_CUSTOM_ACTIONS) {
             val id = ACTION_ID_BASE + i
