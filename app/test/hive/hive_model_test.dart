@@ -254,6 +254,7 @@ void main() {
     expect((at('codex'), at('dsh'), at('claude')), ('编辑 login_test.dart', '运行 flutter test test/api_test.dart', null));
     expect(hiveDoingShows((name: 'Read', args: {'file_path': 'a'}, title: null)), isFalse);
     expect(hiveDoingText((name: 'other', args: {}, title: 'list_agents')), isNotEmpty);
+    expect(hiveDoingText((name: 'peer.retry', args: {'attempt': 1, 'limit': 2}, title: null)), endsWith(' 1/2'));
     expect(HiveModel.of(hiveSample(), until: hiveNow - 1).cells.values.every((cell) => cell.doing == null), isTrue);
   });
 

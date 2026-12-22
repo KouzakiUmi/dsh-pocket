@@ -413,3 +413,63 @@ test('parallel sub-asks batch replies into one wake, and wake immediately on sib
   assert.equal(aHeard2.length, 2);
   assert.match(aHeard2[1], /late-C/);
 });
+
+test('an interrupted ask resumes with its original ID, answers once and can be withdrawn during backoff', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const s = stage(['a', 'b'], async ({ agent, text, n }) => {
+    if (agent !== 'b') return text;
+    if (n !== 2) throw new Error('Connection error.: HTTP/2: connection unresponsive (UND_ERR_SOCKET)');
+    assert.match(text, /a1 from/);
+    return 'recovered';
+  });
+  const a = s.open('a'), b = s.open('b');
+  await s.peers.call(a, 'send', { to: b, message: 'check' });
+  await settle();
+  assert.equal(s.peers.parkable(b), false);
+  assert.equal(s.peers.expects(b), true);
+  const backoff = (await s.peers.around()).sessions.find(x => x.key === b);
+  assert.equal(backoff.busy, true);
+  assert.equal(backoff.doing.args.attempt, 1);
+  t.mock.timers.tick(499);
+  await settle();
+  assert.equal(s.sessions.get(b).turns, 1);
+  t.mock.timers.tick(1);
+  await settle();
+  assert.match(await s.peers.call(a, 'wait'), /answered a1:\n\nrecovered/);
+  await s.peers.call(a, 'send', { to: b, message: 'cancel' });
+  await settle();
+  await s.peers.call(a, 'send', { cancel: 'a2' });
+  t.mock.timers.tick(4000);
+  await settle();
+  assert.equal(s.sessions.get(b).turns, 3);
+  assert.equal(s.peers.expects(b), false);
+});
+
+test('retry only a confirmed dropped delivery, never an unknown receipt or hard limit', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const reason of ['HTTP 503', 'ambiguous', 'HTTP 429: quota exceeded', 'permission denied', 'session turn limit']) {
+    const sent = [];
+    const driver = {
+      owns: () => true, idle: () => true, describe: key => ({ key, label: key }),
+      async deliver(key, id, text) {
+        sent.push({ key, id, text });
+        if (reason === 'ambiguous') throw new Error('connection reset');
+        return { accepted: false, dropped: true, reason };
+      },
+    };
+    const peers = new Peers([driver]);
+    await peers.call('a/1', 'send', { to: 'b/1', message: 'check' });
+    await settle();
+    t.mock.timers.tick(500);
+    await settle();
+    t.mock.timers.tick(1500);
+    await settle();
+    t.mock.timers.tick(10000);
+    await settle();
+    assert.equal(sent.length, reason === 'HTTP 503' ? 3 : 1, reason);
+    assert.equal(new Set(sent.map(x => x.id)).size, sent.length);
+    assert.equal(new Set(sent.map(x => x.text)).size, 1);
+    assert.match(await peers.call('a/1', 'wait'), /could not answer a1/);
+    assert.equal(peers.expects('b/1'), false);
+  }
+});

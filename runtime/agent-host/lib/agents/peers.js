@@ -18,6 +18,18 @@
 // ask like any other with an `origin`, and takes part of the asker's budget with it.
 const BUDGET = 20;
 const WAIT_MS = 150_000;
+const RETRY_DELAYS = [500, 1500];
+
+// Only retry a reported transient failure. In particular, never retry an
+// ambiguous input receipt, a user decision or a persistent account limit.
+function transient(reason) {
+  if (typeof reason !== 'string') return false;
+  if (/quota|credit|billing|insufficient|unauthori[sz]ed|forbidden|permission|invalid.api.key|context.length|turn.limit|cancel(?:led|ed)|配额|余额|达到上限|权限|取消/i.test(reason)) return false;
+  return /\b(?:ECONNRESET|ETIMEDOUT|EAI_AGAIN|EPIPE|UND_ERR_(?:SOCKET|CONNECT_TIMEOUT|HEADERS_TIMEOUT)|ERR_HTTP2_STREAM_ERROR)\b/i.test(reason)
+    || /connection (?:error|reset|unresponsive|timed out|closed unexpectedly)|network (?:error|timeout)|socket hang up|fetch failed|request timed out|temporarily unavailable|连接超时|网络(?:异常|错误|中断)/i.test(reason)
+    || /(?:HTTP(?:\/\S+)?|status(?: code)?)\s*[:=]?\s*(?:408|429|500|502|503|504)\b|^timeout$/i.test(reason);
+}
+
 const MAX_TEXT = 100_000;
 const SHOWN = 2_000;
 // An answer longer than this comes cut: whoever asked carries it in its context from then on,
@@ -82,7 +94,7 @@ export class Peers {
   /** Whether this session has something coming or owed, so it must not be put away. */
   expects(key) {
     const party = this.#parties.get(key);
-    return (party !== undefined && (party.inbox.some(item => item.kind !== 'note') || party.delivery !== undefined
+    return (party !== undefined && (party.inbox.some(item => item.kind !== 'note') || party.delivery !== undefined || party.retry !== undefined
       || [...this.#asks.values()].some(ask => open(ask) && (ask.from === key || ask.to === key))))
       || Boolean(this.rooms?.waking?.(key));
   }
@@ -90,7 +102,7 @@ export class Peers {
   /** Whether this session has no running turn or pending delivery and can be evicted now and resumed when replies arrive. */
   parkable(key) {
     const party = this.#parties.get(key);
-    return party !== undefined && !party.turn && !party.next && !party.delivery && !party.waiter && !party.resuming
+    return party !== undefined && !party.turn && !party.next && !party.delivery && !party.retry && !party.waiter && !party.resuming
       && !this.rooms?.waking?.(key)
       && !party.inbox.some(item => item.kind !== 'note' && !item.stale?.() && this.#replyReady(party, item));
   }
@@ -121,7 +133,11 @@ export class Peers {
     const agents = (await Promise.all(this.#drivers.map(driver => driver.agents().catch(() => [])))).flat()
       .filter(({ id }) => this.allows(id));
     const sessions = this.#drivers.flatMap(driver => driver.sessions()).map(session => {
-      const { doing, heard } = this.#parties.get(session.key)?.turn ?? {}, still = session.busy && !session.waiting && Date.now() - heard > STILL;
+      const party = this.#parties.get(session.key);
+      if (party?.retry && !party.turn) {
+        return { ...session, busy: true, doing: { name: 'peer.retry', args: { attempt: party.retry.attempt, limit: RETRY_DELAYS.length } } };
+      }
+      const { doing, heard } = party?.turn ?? {}, still = session.busy && !session.waiting && Date.now() - heard > STILL;
       return { ...session, ...(doing ? { doing } : {}), ...(still ? { still: heard } : {}) };
     });
     return { agents, sessions };
@@ -194,6 +210,11 @@ export class Peers {
     const party = this.#parties.get(key);
     if (!party) return;
     party.inbox = party.inbox.filter(item => item.ctx !== ctx);
+    if (party.retry && (party.retry.ctx === ctx || party.retry.ctx?.root === ctx)) {
+      const { ctx: pending } = party.retry;
+      this.#clearRetry(party);
+      if (isAsk(pending) && open(pending)) this.#withdraw(pending);
+    }
     const about = party.turn?.ctx ?? party.delivery?.ctx;
     if (about && (about === ctx || about.root === ctx)) void Promise.resolve(this.#driver(key).stop(key)).catch(() => {});
   }
@@ -202,7 +223,7 @@ export class Peers {
 
   started(key) {
     const party = this.#party(key);
-    party.turn = { ctx: party.next?.ctx, wakes: party.next?.wakes ?? [], text: '', held: [], heard: Date.now() };
+    party.turn = { ctx: party.next?.ctx, attempt: party.next?.attempt ?? 0, wakes: party.next?.wakes ?? [], text: '', held: [], heard: Date.now() };
     party.next = undefined;
     this.rooms?.look();
   }
@@ -229,7 +250,7 @@ export class Peers {
   took(key, id) {
     const party = this.#parties.get(key);
     if (party?.delivery?.id !== id) return;
-    if (party.turn) Object.assign(party.turn, { ctx: party.delivery.ctx, wakes: party.delivery.wakes }); else party.next = party.delivery;
+    if (party.turn) Object.assign(party.turn, { ctx: party.delivery.ctx, attempt: party.delivery.attempt, wakes: party.delivery.wakes }); else party.next = party.delivery;
     party.delivery = undefined;
   }
 
@@ -268,6 +289,7 @@ export class Peers {
     const { turn } = party;
     party.turn = undefined;
     this.#release(party, undefined);
+    if (outcome === 'failed' && transient(why) && this.#retryTurn(party, turn)) return;
     const pendingFor = ctx => ctx !== undefined && (
       [...this.#asks.values()].some(ask => open(ask) && ask.from === key && ask.ctx === ctx)
       || party.inbox.some(({ kind, ask }) => kind === 'reply' && ask.ctx === ctx)
@@ -296,6 +318,7 @@ export class Peers {
     this.rooms?.gone(key);
     const party = this.#parties.get(key);
     if (!party) return;
+    this.#clearRetry(party);
     this.#parties.delete(key);
     this.#release(party, undefined);
     for (const ask of this.#asks.values()) {
@@ -309,13 +332,19 @@ export class Peers {
   /** One tool call by the session `key`; the text the agent gets back. */
   async call(key, tool, args = {}, signal) {
     const party = this.#party(key);
-    party.turn ??= { ctx: party.next?.ctx, wakes: party.next?.wakes ?? [], text: '', held: [], heard: Date.now() };
+    party.turn ??= { ctx: party.next?.ctx, attempt: party.next?.attempt ?? 0, wakes: party.next?.wakes ?? [], text: '', held: [], heard: Date.now() };
     switch (tool) {
       case 'peers': return this.#list(key);
       case 'send': return this.#send(party, args);
       case 'wait': return this.#wait(party, args, signal);
       case 'read': return this.#read(key, args);
-      case 'work': if (this.rooms) return this.rooms.work(key, args); // falls through
+      case 'work': if (this.rooms) {
+        const turn = party.turn;
+        const result = await this.rooms.work(key, args);
+        if (args.take !== undefined) turn.released = false;
+        if (args.done !== undefined || args.drop !== undefined || args.ask) turn.released = true;
+        return result;
+      } // falls through
       default: throw new PeerError(`unknown tool ${tool}`);
     }
   }
@@ -453,6 +482,8 @@ export class Peers {
   #stateOf(key) {
     const known = this.describe(key), turn = this.#parties.get(key)?.turn;
     if (!known) return 'gone';
+    const retry = this.#parties.get(key)?.retry;
+    if (retry) return `retrying ${retry.attempt}/${RETRY_DELAYS.length}`;
     if (known.out) return 'its device cannot be reached right now';
     if (known.waiting) return 'waits for the person to allow or answer something';
     const still = known.still ?? (known.busy && turn && Date.now() - turn.heard > STILL ? turn.heard : undefined), doing = turn?.doing ?? known.doing;
@@ -540,10 +571,69 @@ export class Peers {
     return ![...this.#asks.values()].some(other => open(other) && other.from === party.key && other.ctx === ctx);
   }
 
+  #clearRetry(party, consumed = false) {
+    const retry = party.retry;
+    if (!retry) return;
+    clearTimeout(retry.timer);
+    party.retry = undefined;
+    if (!consumed) retry.rollback?.();
+  }
+
+  disposeRetries() {
+    for (const party of this.#parties.values()) this.#clearRetry(party);
+  }
+
+  #retryTurn(party, { ctx, wakes, held, released, attempt = 0 }) {
+    if (released || held.some(open)) return false;
+    const ask = isAsk(ctx);
+    if (ask ? !open(ctx) : !wakes.length) return false;
+    // Child answers already wake this conversation. Do not dispatch it twice.
+    if ([...this.#asks.values()].some(item => item.from === party.key && item.ctx === ctx)) return false;
+    return this.#scheduleRetry(party, ctx, wakes, attempt);
+  }
+
+  #scheduleRetry(party, ctx, wakes, attempt, input) {
+    if (party.retry || attempt >= RETRY_DELAYS.length) return false;
+    const current = isAsk(ctx) ? () => open(ctx) : this.rooms?.retryGuard?.(party.key, ctx, wakes);
+    if (!current?.()) return false;
+    const retry = party.retry = { ctx, wakes, current, input, attempt: attempt + 1 };
+    if (input) retry.rollback = () => {
+      for (let i = input.undo.length - 1; i >= 0; i--) input.undo[i]();
+    };
+    retry.timer = setTimeout(() => {
+      if (party.retry !== retry) return;
+      retry.ready = true;
+      this.#deliver(party);
+    }, RETRY_DELAYS[attempt]);
+    retry.timer.unref?.();
+    this.rooms?.look();
+    return true;
+  }
+
   /** Wake an idle agent for one thing: an ask, or the answers to what it had put aside. */
   #deliver(party) {
     const driver = this.#driver(party.key);
     if (!driver || party.turn || party.next || party.delivery) return;
+    if (party.retry) {
+      const { ctx, wakes, current, attempt, ready, input } = party.retry;
+      if (!ready || !driver.idle(party.key)) return;
+      const valid = current() && this.allows(party.key.split('/')[0]);
+      this.#clearRetry(party, valid);
+      if (valid) {
+        if (input) return this.#dispatch(party, driver, ctx, wakes, input.text, input.images, input.undo, attempt);
+        // The original input was consumed. Resume in the same session with
+        // a new message ID, without replaying commands, uploads or tool calls.
+        const target = isAsk(ctx) ? ctx.id : 'room/' + ctx.room;
+        const text = [
+          `Automatic retry ${attempt}/${RETRY_DELAYS.length} for ${target} after a transient failure.`,
+          'Continue the interrupted work in this session. Check progress first and do not repeat completed actions.',
+          isAsk(ctx) ? this.#asked(ctx) : this.rooms.retryView(party.key, ctx),
+        ].join('\n\n');
+        return this.#dispatch(party, driver, ctx, wakes, text, [], [], attempt);
+      }
+      if (isAsk(ctx) && open(ctx)) this.#settle(ctx, 'failed', 'this agent is disabled in Hive');
+      this.rooms?.look();
+    }
     party.inbox = party.inbox.filter(item => !item.stale?.() && (item.kind !== 'reply' || !isAsk(item.ask.ctx) || open(item.ask.ctx)));
     const first = party.inbox.find(item => item.kind !== 'note' && this.#replyReady(party, item));
     if (party.parked) {
@@ -574,7 +664,11 @@ export class Peers {
     if (first.kind === 'reply' && left.length > 0) parts.push(`Still open: ${left.map(ask => `${ask.id} (${this.#name(ask.to)})`).join(', ')}.`);
     // A wake from a room brings the room with it; anything else brings what the rooms said meanwhile.
     if (first.kind !== 'wake') parts.push(...[this.rooms?.news(party.key, undo)].filter(Boolean));
-    const delivery = party.delivery = { id: `peer-${++this.#delivered}-${Date.now().toString(36)}`, ctx, wakes, fail: undefined };
+    this.#dispatch(party, driver, ctx, wakes, parts.join('\n\n'), wakes.flatMap(wake => wake.images ?? []), undo);
+  }
+
+  #dispatch(party, driver, ctx, wakes, text, images, undo, attempt = 0) {
+    const delivery = party.delivery = { attempt, id: `peer-${++this.#delivered}-${Date.now().toString(36)}`, ctx, wakes, fail: undefined };
     const fail = reason => {
       if (party.delivery !== delivery) return;
       party.delivery = undefined;
@@ -586,7 +680,14 @@ export class Peers {
     };
     delivery.fail = fail;
     // Pictures that came with a wake go on as images; a driver whose agent cannot see them leaves them to the paths in the words.
-    driver.deliver(party.key, delivery.id, parts.join('\n\n'), wakes.flatMap(wake => wake.images ?? [])).then(({ accepted, reason }) => {
+    driver.deliver(party.key, delivery.id, text, images).then(({ accepted, dropped, reason }) => {
+      // A rejected promise can mean the submit receipt was lost. Only a
+      // definite drop permits resending the original input and attachments.
+      if (!accepted && dropped === true && party.delivery === delivery && transient(reason) &&
+          this.#scheduleRetry(party, ctx, wakes, attempt, { text, images, undo })) {
+        party.delivery = undefined;
+        return;
+      }
       if (!accepted) fail(reason ?? 'it was refused');
       else if (undo.length > 0 || wakes.length > 0) this.rooms?.delivered?.(party.key);
     }, error => fail(error.message));
@@ -627,6 +728,10 @@ export class Peers {
       const party = this.#parties.get(ask.to);
       if (party) {
         party.inbox = party.inbox.filter(item => item.ask !== ask);
+        if (party.retry?.ctx === ask) {
+          this.#clearRetry(party);
+          this.#deliver(party);
+        }
         if (party.turn?.ctx === ask || party.delivery?.ctx === ask) void Promise.resolve(this.#driver(ask.to).stop(ask.to)).catch(() => {});
       }
     }

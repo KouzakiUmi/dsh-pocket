@@ -14,6 +14,9 @@ import '../theme/app_icons.dart';
 ToolChatItem _call(HiveDoing doing) => AgentTranscript.callOf(doing.name, doing.args, title: doing.title);
 
 String hiveDoingText(HiveDoing doing) {
+  if (doing case (name: 'peer.retry', args: {'attempt': final int n, 'limit': final int limit}, title: _)) {
+    return '${appL10n.commonRetry} $n/$limit';
+  }
   final view = ToolView.of(_call(doing)), path = view.path;
   final about = path == null ? view.command ?? view.summary : path.split(RegExp(r'[/\\\\]')).last;
   return about.isEmpty ? view.verb : '${view.verb} ${headlineOf(about)}';

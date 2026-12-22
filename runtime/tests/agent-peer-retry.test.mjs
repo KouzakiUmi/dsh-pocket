@@ -128,7 +128,7 @@ for (const outcome of ['refused', 'stopped']) {
         taskId = idOf(view, `${outcome} work`);
         await turn.call('work', { take: taskId });
         key = turn.key;
-        throw Object.assign(new Error(outcome), { outcome });
+        throw Object.assign(new Error(CONNECTION_ERROR), { outcome });
       }
       return 'PASS';
     });
@@ -138,7 +138,13 @@ for (const outcome of ['refused', 'stopped']) {
     assert.deepEqual([...s.room(room).board().keys()], [taskId]);
 
     await advance(t, 5000);
-    assert.equal(s.sessions.get(key).turns, 1, `${outcome} work must not be retried`);
+    const session = s.sessions.get(key);
+    assert.equal(session.heard.some(text => text.includes('Automatic retry')), false);
+    if (outcome === 'refused') {
+      // The existing permission reminder asks for a different approach.
+      assert.equal(session.turns, 2);
+      assert.match(session.heard[1], /^The person did not allow/);
+    } else assert.equal(session.turns, 1);
   });
 }
 

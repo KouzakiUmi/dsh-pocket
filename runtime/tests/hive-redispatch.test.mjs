@@ -104,3 +104,37 @@ for (const mode of ['reserved', 'paused', 'stopped', 'unreserved']) {
     assert.equal(owner.heard.filter(offered).length, owner.turns - 1, 'no forced assignment');
   });
 }
+
+test('room stop during retry backoff cancels the timer and leaves ownership intact', async t => {
+  const s = await stage(t, ['a'], async ({ call }) => {
+    const view = await call('work', { add: { title: 'patch' } });
+    await call('work', { take: idOf(view, 'patch') });
+    throw new Error('ECONNRESET');
+  });
+  const room = await s.rooms.open({ agents: ['a'], cwd: '/work', text: 'start' });
+  await s.settle();
+  assert.deepEqual(s.tasks(room), ['patch doing a']);
+  assert.equal(s.peers.expects('a/1'), true);
+  await s.rooms.stop({ room });
+  assert.equal(s.peers.expects('a/1'), false);
+  await new Promise(resolve => setTimeout(resolve, 600));
+  assert.equal(s.sessions.get('a/1').turns, 1);
+  assert.deepEqual(s.tasks(room), ['patch doing a']);
+  assert.equal(s.room(room).paused, true);
+});
+
+test('a stopped room cannot retry a delegated ask or send a late answer', async t => {
+  const s = await stage(t, ['a', 'b'], async ({ agent, text, call }) => {
+    if (agent === 'b') throw new Error('connection reset');
+    if (text.includes('opened a room')) await call('send', { to: 'b', message: 'review' });
+    return 'PASS';
+  });
+  const room = await s.rooms.open({ agents: ['a', 'b'], cwd: '/work', text: 'start' });
+  await s.settle();
+  assert.equal(s.peers.expects('b/2'), true);
+  await s.rooms.stop({ room });
+  await new Promise(resolve => setTimeout(resolve, 600));
+  assert.equal(s.sessions.get('b/2').turns, 1);
+  assert.equal(s.peers.expects('a/1'), false);
+  assert.equal(s.room(room).all().some(e => e.kind === 'silent'), false);
+});

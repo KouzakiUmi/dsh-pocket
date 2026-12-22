@@ -189,6 +189,7 @@ export class Rooms {
   }
 
   async dispose() {
+    this.#peers.disposeRetries?.();
     clearTimeout(this.#looking);
     clearTimeout(this.#again);
     await this.ready;
@@ -563,6 +564,28 @@ export class Rooms {
     const entry = { time: Date.now(), from, to, kind, text: body, ...(ask ? { ask } : {}) };
     this.#node.feed('talk').append(entry);
     this.#store('talk.jsonl', entry);
+  }
+
+  /** An offer becomes stale as soon as it is taken. From then on the
+   * assignment, rather than the old offer, owns the continuation. */
+  retryGuard(key, ctx, wakes) {
+    const room = this.#rooms.get(ctx?.room);
+    const seat = room && this.#seatOf(room, key);
+    if (!seat || room.ctx !== ctx || seat.spoke) return;
+    const task = this.#held(room, seat);
+    return () => {
+      if (seat.key !== key || seat.out || seat.stopped || room.log.paused || !this.#available(seat)) return false;
+      if (task) {
+        const latest = room.log.board().get(task.id);
+        return latest?.state === 'doing' && latest.who === seat.id && latest.rev === task.rev;
+      }
+      return wakes.some(wake => wake.room === room.id && !wake.stale?.());
+    };
+  }
+
+  retryView(key, ctx) {
+    const room = this.#rooms.get(ctx.room);
+    return this.#view(room, this.#seatOf(room, key));
   }
 
   /** A turn is over. What an agent says last to a person who spoke in the room belongs there. */
