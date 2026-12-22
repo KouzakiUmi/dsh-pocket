@@ -1,7 +1,9 @@
 package io.github.kouzakiumi.dsh_pocket.nativeui
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.graphics.Canvas
 import android.graphics.ImageDecoder
 import android.graphics.Paint
@@ -9,9 +11,11 @@ import android.graphics.Path
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.media.ExifInterface
 import android.os.Build
 import android.view.MotionEvent
 import android.widget.ImageView
+import io.github.kouzakiumi.dsh_pocket.media.ExifTransform
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.max
@@ -118,36 +122,20 @@ class NativeMessageImage(
     }
 
     private fun decode(source: Source, bytes: ByteArray): Decoded {
-        fun scale(w: Int, h: Int): Double {
-            require(w > 0 && h > 0)
-            return minOf(
-                1.0, min(4096, source.width).toDouble() / w,
-                min(4096, source.height).toDouble() / h, sqrt(4_000_000.0 / w / h),
-            )
-        }
         if (Build.VERSION.SDK_INT >= 28) {
             var ratio = 1.0
             val image = ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
                 val w = info.size.width
                 val h = info.size.height
-                val factor = scale(w, h)
+                val factor = previewScale(w, h, source.width, source.height)
                 ratio = w.toDouble() / h
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 decoder.setTargetSize(max(1, (w * factor).toInt()), max(1, (h * factor).toInt()))
             }
             return Decoded(source, image, ratio)
         }
-        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-        val w = options.outWidth
-        val h = options.outHeight
-        val factor = scale(w, h)
-        var sample = 1
-        while (1.0 / sample > factor && sample < (1 shl 30)) sample *= 2
-        options.inSampleSize = sample
-        options.inJustDecodeBounds = false
-        val bitmap = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options))
-        return Decoded(source, BitmapDrawable(resources, bitmap), w.toDouble() / h)
+        val (bitmap, ratio) = decodeLegacyPreview(bytes, source.width, source.height)
+        return Decoded(source, BitmapDrawable(resources, bitmap), ratio)
     }
 
     private fun updateHeight(w: Int) {
@@ -201,4 +189,37 @@ class NativeMessageImage(
         setOnClickListener(null)
         setOnLongClickListener(null)
     }
+}
+
+private fun previewScale(w: Int, h: Int, maxWidth: Int, maxHeight: Int): Double {
+    require(w > 0 && h > 0)
+    return minOf(
+        1.0, min(4096, maxWidth).toDouble() / w,
+        min(4096, maxHeight).toDouble() / h, sqrt(4_000_000.0 / w / h),
+    )
+}
+
+/** Android 8 uses the static frame. Sample against the displayed axes before allocating pixels. */
+internal fun decodeLegacyPreview(bytes: ByteArray, maxWidth: Int, maxHeight: Int): Pair<Bitmap, Double> {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    val orientation = try {
+        ExifInterface(bytes.inputStream()).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    } catch (_: Exception) {
+        // An unreadable metadata block need not prevent decoding the image.
+        ExifInterface.ORIENTATION_NORMAL
+    }
+    val transform = ExifTransform.from(orientation)
+    val w = if (transform.swapsAxes) options.outHeight else options.outWidth
+    val h = if (transform.swapsAxes) options.outWidth else options.outHeight
+    val factor = previewScale(w, h, maxWidth, maxHeight)
+    var sample = 1
+    while (1.0 / sample > factor && sample < (1 shl 30)) sample *= 2
+    options.inSampleSize = sample
+    options.inJustDecodeBounds = false
+    val raw = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options))
+    val matrix = transform.applyTo(Matrix())
+    val image = if (matrix.isIdentity) raw else Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+    if (image !== raw) raw.recycle()
+    return image to (w.toDouble() / h)
 }

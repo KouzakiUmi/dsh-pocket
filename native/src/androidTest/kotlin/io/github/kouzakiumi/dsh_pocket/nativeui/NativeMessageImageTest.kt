@@ -3,10 +3,12 @@ package io.github.kouzakiumi.dsh_pocket.nativeui
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.media.ExifInterface
 import android.test.InstrumentationTestCase
 import android.view.ContextThemeWrapper
 import android.view.View
 import java.io.ByteArrayOutputStream
+import java.io.File
 
 @Suppress("DEPRECATION")
 class NativeMessageImageTest : InstrumentationTestCase() {
@@ -40,6 +42,44 @@ class NativeMessageImageTest : InstrumentationTestCase() {
             View.MeasureSpec.makeMeasureSpec(w / 2, View.MeasureSpec.EXACTLY),
         )
         layout(0, 0, w, w / 2)
+    }
+
+    // Call the Oreo path directly so the regular Android 11 CI device exercises it too.
+    fun testLegacyPreviewSamplesUprightAxesAndMirrorsPixels() {
+        val jpeg = File.createTempFile("preview", ".jpg", instrumentation.targetContext.cacheDir)
+        try {
+            val source = Bitmap.createBitmap(160, 80, Bitmap.Config.ARGB_8888)
+            source.eraseColor(Color.BLUE)
+            Canvas(source).drawRect(0f, 0f, 80f, 80f, android.graphics.Paint().apply { color = Color.RED })
+            jpeg.outputStream().use { assertTrue(source.compress(Bitmap.CompressFormat.JPEG, 100, it)) }
+            source.recycle()
+            fun check(orientation: Int?, rotated: Boolean, reversed: Boolean) {
+                if (orientation != null) {
+                    ExifInterface(jpeg.path).apply {
+                        setAttribute(ExifInterface.TAG_ORIENTATION, orientation.toString())
+                        saveAttributes()
+                    }
+                }
+                val (bitmap, ratio) = decodeLegacyPreview(jpeg.readBytes(), 80, 40)
+                try {
+                    assertEquals(if (rotated) 0.5 else 2.0, ratio, 0.001)
+                    assertEquals(if (rotated) 20 else 80, bitmap.width)
+                    assertEquals(40, bitmap.height)
+                    val first = bitmap.getPixel(bitmap.width / 4, bitmap.height / 4)
+                    val last = bitmap.getPixel(bitmap.width * 3 / 4, bitmap.height * 3 / 4)
+                    assertEquals(!reversed, Color.red(first) > Color.blue(first))
+                    assertEquals(reversed, Color.red(last) > Color.blue(last))
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+            check(null, rotated = false, reversed = false)
+            check(ExifInterface.ORIENTATION_ROTATE_90, rotated = true, reversed = false)
+            check(ExifInterface.ORIENTATION_FLIP_HORIZONTAL, rotated = false, reversed = true)
+            check(ExifInterface.ORIENTATION_TRANSVERSE, rotated = true, reversed = true)
+        } finally {
+            jpeg.delete()
+        }
     }
 
     fun testImageTouchCancellationAndRefresh() {

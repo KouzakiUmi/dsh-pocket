@@ -247,7 +247,7 @@ jobs:
             testDisposeStopsAllCallbacksAndIgnoresSubsequentRenders testLongTextAndMessageRespect320x360BoundsAndRemainScrollable testInvalidPayloadThrowsWithoutEmittingReady \
             testThemeCardStyleFontAndSemanticColorsPreserved \
             testFactsCallsTextAnsiSpansCardStyleAndCallbacks testLiveTimerFactsUpdatePreservesSelectionScrollAndViewIdentity testMissingStaleRevisionDisposeAndInvalidModels testStepDetailPageRtlLargeFontNarrowScreenAndAccessibility \
-            testImageTouchCancellationAndRefresh testCodeCopyTouchCancellationAndRefresh \
+            testImageTouchCancellationAndRefresh testCodeCopyTouchCancellationAndRefresh testLegacyPreviewSamplesUprightAxesAndMirrorsPixels \
             testMessageImageAspectClippingActionsAndRevision testMessageImageRejectsInvalidPayloadAndReportsDecodeFailure \
             testPathTextFontCenterScrollAndTap testWideFormulaScrollDoesNotTurnDragIntoTap testMathStaleRevisionAndDispose testMathInvalidModelsAreRejected \
             testHeaderBodyEventsHeightThemeAndDispose testRtlAndInvalidModels \

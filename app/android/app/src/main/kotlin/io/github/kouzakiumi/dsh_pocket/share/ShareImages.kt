@@ -9,6 +9,7 @@ import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import androidx.annotation.RequiresApi
+import io.github.kouzakiumi.dsh_pocket.media.ExifTransform
 import java.io.File
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -99,7 +100,7 @@ internal object ShareImages {
         if (width <= 0 || height <= 0) return null
         val (w, h) = fit(width, height)
         val orientation = orientation(resolver, uri)
-        val turn = upright(orientation)
+        val turn = ExifTransform.from(orientation)
         // Keep the existing passthrough: a copied original retains its mirror tag,
         // so only a plain rotation forces a re-encode here.
         if (bounds.outMimeType in keepAsIs && w == width && h == height && (turn.mirror || turn.degrees == 0)) return null
@@ -111,7 +112,7 @@ internal object ShareImages {
             val (fw, fh) = fit(decoded.width, decoded.height)
             postScale(fw.toFloat() / decoded.width, fh.toFloat() / decoded.height)
         }
-        upright(matrix, orientation)
+        turn.applyTo(matrix)
         if (matrix.isIdentity) return decoded
         val transformed = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
         if (transformed !== decoded) decoded.recycle()
@@ -127,25 +128,5 @@ internal object ShareImages {
         ExifInterface.ORIENTATION_NORMAL
     }
 
-    /** A clockwise turn, then a horizontal mirror: what one EXIF orientation needs to stand upright. */
-    internal data class Upright(val degrees: Int, val mirror: Boolean)
-
-    /** A vertical flip is the half turn mirrored; transpose and transverse are quarter turns mirrored. */
-    internal fun upright(orientation: Int): Upright = when (orientation) {
-        ExifInterface.ORIENTATION_ROTATE_90 -> Upright(90, false)
-        ExifInterface.ORIENTATION_ROTATE_180 -> Upright(180, false)
-        ExifInterface.ORIENTATION_ROTATE_270 -> Upright(270, false)
-        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> Upright(0, true)
-        ExifInterface.ORIENTATION_FLIP_VERTICAL -> Upright(180, true)
-        ExifInterface.ORIENTATION_TRANSPOSE -> Upright(90, true)
-        ExifInterface.ORIENTATION_TRANSVERSE -> Upright(270, true)
-        else -> Upright(0, false)
-    }
-
-    /** Adds [orientation]'s turn after whatever [matrix] already does. */
-    internal fun upright(matrix: Matrix, orientation: Int): Matrix = matrix.apply {
-        val turn = upright(orientation)
-        if (turn.degrees != 0) postRotate(turn.degrees.toFloat())
-        if (turn.mirror) postScale(-1f, 1f)
-    }
+    internal fun upright(matrix: Matrix, orientation: Int): Matrix = ExifTransform.from(orientation).applyTo(matrix)
 }
