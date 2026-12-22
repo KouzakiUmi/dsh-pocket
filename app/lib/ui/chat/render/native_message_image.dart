@@ -1,0 +1,156 @@
+part of 'markdown_image.dart';
+
+/// Only for public web images. Authenticated media uses engineImageReaderProvider.
+final markdownImageClientProvider = Provider<http.Client Function()>((ref) => http.Client.new);
+
+/// Fetch once per mounted source. Never pass a workspace path, engine cookie
+/// or web address to a platform view. A retry creates a new state and channel.
+class _NativeMessageImage extends ConsumerStatefulWidget {
+  const _NativeMessageImage({
+    super.key,
+    required this.provider,
+    required this.name,
+    required this.hint,
+    required this.emoji,
+    required this.placeholder,
+    required this.failed,
+    required this.onLoaded,
+    required this.onOpen,
+    required this.onActions,
+  });
+
+  final ImageProvider provider;
+  final String name;
+  final Size? hint;
+  final bool emoji;
+  final Widget Function() placeholder;
+  final Widget Function(Object?) failed;
+  final ValueChanged<ImageProvider> onLoaded;
+  final VoidCallback onOpen;
+  final VoidCallback onActions;
+
+  @override
+  ConsumerState<_NativeMessageImage> createState() => _NativeMessageImageState();
+}
+
+class _NativeMessageImageState extends ConsumerState<_NativeMessageImage> {
+  http.Client? _client;
+  Uint8List? _bytes;
+  Object? _error;
+  int _revision = 0;
+  Map<String, Object>? _model;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_read());
+  }
+
+  Future<void> _read() async {
+    try {
+      final provider = widget.provider;
+      final Uint8List bytes;
+      if (provider is MemoryImage) {
+        bytes = provider.bytes;
+      } else if (provider is FileImage) {
+        bytes = await _bounded(provider.file.openRead());
+      } else if (provider is NetworkImage) {
+        // Only public web images arrive here. Authenticated engine resources
+        // have already been resolved by the session reader as memory images.
+        final client = _client = ref.read(markdownImageClientProvider)();
+        final request = http.Request('GET', Uri.parse(provider.url));
+        final response = await client.send(request).timeout(const Duration(seconds: 20));
+        if (response.statusCode != 200) throw const ArtifactError('download');
+        if ((response.contentLength ?? 0) > maxMarkdownImageBytes) throw const ImageTooLarge();
+        bytes = await _bounded(response.stream).timeout(const Duration(seconds: 20));
+      } else {
+        throw const ArtifactError('unsupported');
+      }
+      if (!mounted) return;
+      if (bytes.length > maxMarkdownImageBytes) throw const ImageTooLarge();
+      if (bytes.isEmpty) throw const ArtifactError('empty');
+      setState(() => _bytes = bytes);
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = error);
+    } finally {
+      _client?.close();
+      _client = null;
+    }
+  }
+
+  Future<Uint8List> _bounded(Stream<List<int>> stream) async {
+    final result = await stream.fold(BytesBuilder(copy: false), (buffer, chunk) {
+      if (!mounted) throw const ArtifactError('cancelled');
+      if (buffer.length + chunk.length > maxMarkdownImageBytes) throw const ImageTooLarge();
+      return buffer..add(chunk);
+    });
+    return result.takeBytes();
+  }
+
+  @override
+  void dispose() {
+    _client?.close();
+    _client = null;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_error != null) return widget.failed(_error);
+    final bytes = _bytes;
+    if (bytes == null) return widget.placeholder();
+    // Reuse the exact web response for preview, saving and sharing. The
+    // public URL may return different content on a later request.
+    if (widget.provider is NetworkImage) widget.onLoaded(MemoryImage(bytes));
+    final hint = widget.hint;
+    final width = math.min(hint?.width ?? AppSpace.readingWidth, AppSpace.readingWidth);
+    final height = math.min(hint?.height ?? maxMarkdownImageHeight, maxMarkdownImageHeight);
+    final style = DshThemeStyle.of(context);
+    final radius = widget.emoji ? 0.0 : style.scaleRadius(AppShape.md);
+    final edge = widget.emoji ? 0 : Theme.of(context).colorScheme.outlineVariant.withValues(alpha: .6).toARGB32();
+    final card = widget.emoji || style.pack == null
+        ? null
+        : nativeCardTheme(context, modelRadius: BorderRadius.circular(radius));
+    final data = <String, Object>{
+      'bytes': bytes,
+      // The source cannot change within this keyed view.
+      'source': 1,
+      'maxWidth': width,
+      'maxHeight': height,
+      'name': widget.name,
+      'edge': edge,
+      'radius': radius,
+      if (card != null) 'cardStyle': card.style,
+    };
+    final old = _model;
+    if (old == null ||
+        !mapEquals(old['cardStyle'] as Map?, data['cardStyle'] as Map?) ||
+        data.entries.any((entry) => entry.key != 'cardStyle' && old[entry.key] != entry.value)) {
+      _model = {...data, 'revision': ++_revision};
+    }
+    final revision = _revision;
+    return NativePanelHost(
+      viewType: 'dsh/native/message_image',
+      model: _model!,
+      viewWidth: width,
+      initialHeight: hint == null ? math.min(width * .75, height) : height,
+      textGestures: true,
+      autoResize: true,
+      inlineRetry: true,
+      retryKey: const ValueKey('message-image-retry'),
+      onAction: (call) async {
+        if (!mounted || revision != _revision) return;
+        if (call.arguments case {'revision': final int current} when current == revision) {
+          switch (call.method) {
+            case 'open':
+              widget.onOpen();
+            case 'actions':
+              widget.onActions();
+            case 'error':
+              setState(() => _error = const ArtifactError('decode'));
+          }
+        }
+      },
+    );
+  }
+}

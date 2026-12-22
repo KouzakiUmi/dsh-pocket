@@ -1,23 +1,33 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/table_tint_state.dart';
 import 'package:dsh_app/ui/bots/bot_chat_kit.dart';
 import 'package:dsh_app/ui/chat/agent_chat_list.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
+import 'package:dsh_app/ui/chat/artifact_preview.dart' show ImageViewerPage;
 import 'package:dsh_app/ui/chat/dsh_ui/dsh_ui.dart';
 import 'package:dsh_app/ui/chat/render/markdown_body.dart';
 import 'package:dsh_app/ui/chat/render/markdown_image.dart';
 import 'package:dsh_app/ui/chat/render/markdown_math.dart';
+import 'package:dsh_app/ui/chat/widgets/message_menu.dart' show MenuImagePreview;
 import 'package:dsh_app/ui/chat/widgets/user_bubble.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/harness.dart';
 
+const _image = 'dsh/native/message_image';
+const _math = 'dsh/native/message_math';
 const _type = 'dsh/native/message_body';
 const _table = 'dsh/native/message_table';
 const _alert = 'dsh/native/message_alert';
@@ -404,7 +414,8 @@ $$x^2$$
 结尾''');
     expect(find.byType(MarkdownBody), findsNothing);
     expect(find.byType(MarkdownImage), findsOneWidget);
-    expect(find.byType(MathFormula), findsOneWidget);
+    expect(find.byType(MathFormula), findsNothing);
+    expect(channels[_math], hasLength(1));
     expect(find.byType(DshUiBlock), findsOneWidget);
     expect(channels[_code], isNull);
     expect(channels[_table], hasLength(1));
@@ -458,6 +469,153 @@ $$x^2$$
     expect(alerts.length, greaterThan(1));
     expect(alerts.where((e) => e['header'] == true), hasLength(1));
     expect(alerts.map((e) => e['text']).join(), label);
+  });
+
+  testWidgets('display math sends vector glyphs, rules and text, and reuses settled geometry', (tester) async {
+    usePhoneView(tester);
+    const tex = r'\frac{1}{\sqrt{x^2+1}}+\text{速度}';
+    const formula = r'$$' + tex + r'$$';
+    await rich(tester, formula, live: true);
+    final channel = channels[_math]!.single;
+    final first = models[channel]!;
+    expect(first['label'], tex);
+    expect(first['height'], greaterThan(20));
+    final ops = first['ops'] as List;
+    expect(ops.any((op) => op['kind'] == 'path' && op['points'] is Float32List), isTrue);
+    expect(ops.any((op) => op['kind'] == 'text' && op['text'].contains('速')), isTrue);
+    expect(find.byType(MathFormula), findsNothing);
+    await rich(tester, '$formula\n\n正文', live: true);
+    expect(identical(models[channel], first), isTrue);
+    expect(bodyWithText('正文')['live'], isTrue);
+  });
+
+  testWidgets('invalid math stays selectable and a platform failure retries without Flutter math', (tester) async {
+    usePhoneView(tester);
+    await rich(tester, r'$$\nosuchfunction{z}$$');
+    expect(channels[_math], isNull);
+    expect(bodies().single['text'], contains('nosuchfunction'));
+    fail = true;
+    await rich(tester, r'$$x^2$$');
+    expect(find.byType(MathFormula), findsNothing);
+    const key = ValueKey('message-math-retry');
+    expect(find.byKey(key), findsOneWidget);
+    fail = false;
+    await tester.tap(find.byKey(key));
+    await pumpFrames(tester);
+    expect(models[channels[_math]!.last]!['ops'], isNotEmpty);
+  });
+
+  testWidgets('data images send original bytes and a themed edge, ignoring stale decode errors', (tester) async {
+    usePhoneView(tester);
+    const pack = ThemePack(
+      id: 'photo',
+      name: 'Photo',
+      shapes: ThemeShapeSpec(cornerStyle: ThemeCornerStyle.bevel),
+    );
+    final image = '![120x80](data:image/png;base64,${base64Encode(tinyPng)})';
+    await rich(tester, image, pack: pack);
+    final channel = channels[_image]!.single;
+    final model = models[channel]!;
+    expect(model['bytes'], tinyPng);
+    expect(model['cardStyle']['shape'], 'bevel');
+    expect(model.toString(), isNot(contains('base64')));
+    expect(model['maxWidth'], 120);
+    expect(model['maxHeight'], 80);
+    expect(find.byType(Image), findsNothing);
+    await emit(tester, 'error', {'revision': 0}, channel: channel);
+    expect(find.byType(AndroidView), findsOneWidget);
+    await emit(tester, 'error', {'revision': model['revision']}, channel: channel);
+    await pumpFrames(tester);
+    expect(find.byType(AndroidView), findsNothing);
+    await tester.tap(find.textContaining('重试').first);
+    await pumpFrames(tester);
+    expect(channels[_image]!, hasLength(2));
+    expect(models[channels[_image]!.last]!['bytes'], tinyPng);
+  });
+
+  testWidgets('native image preview stays in its own reply gallery and rejects old taps', (tester) async {
+    usePhoneView(tester);
+    final data = 'data:image/png;base64,${base64Encode(tinyPng)}';
+    await rich(tester, '![一]($data)\n\n说明\n\n![二]($data)');
+    expect(channels[_image], hasLength(2));
+    final second = channels[_image]!.last;
+    final model = models[second]!;
+    await emit(tester, 'open', {'revision': 0}, channel: second);
+    expect(find.byType(ImageViewerPage), findsNothing);
+    await emit(tester, 'open', {'revision': model['revision']}, channel: second);
+    await pumpFrames(tester);
+    final page = tester.widget<ImageViewerPage>(find.byType(ImageViewerPage));
+    expect(page.images, hasLength(2));
+    expect(page.initial, 1);
+  });
+
+  testWidgets('an old session read cannot replace an Android preview or leak its path', (tester) async {
+    usePhoneView(tester);
+    final reader = _DelayedImages();
+    final cache = CachedImageReader(reader);
+    Future<void> show(String session) async {
+      await tester.pumpWidget(
+        testApp(
+          Scaffold(
+            body: MarkdownImageScope(
+              sessionId: session,
+              child: const MarkdownImage(url: '/private/images/report.png'),
+            ),
+          ),
+          overrides: [android, workspaceImageReaderProvider.overrideWithValue(cache)],
+        ),
+      );
+      await pumpFrames(tester);
+    }
+
+    await show('old-session');
+    await show('new-session');
+    expect(reader.pending.keys, containsAll(['old-session', 'new-session']));
+    reader.pending['new-session']!.complete(RasterImage(MemoryImage(tinyPng)));
+    await pumpFrames(tester);
+    final active = models[channels[_image]!.single]!;
+    expect(active['bytes'], tinyPng);
+    expect(active.toString(), isNot(contains('session')));
+    expect(active.toString(), isNot(contains('private')));
+    reader.pending['old-session']!.complete(RasterImage(MemoryImage(Uint8List.fromList([1, 2, 3]))));
+    await pumpFrames(tester);
+    expect(channels[_image], hasLength(1));
+    expect(models[channels[_image]!.single]!['bytes'], tinyPng);
+  });
+
+  testWidgets('a web image uses the displayed response in the long press menu, keeping URL and token out of Android', (
+    tester,
+  ) async {
+    usePhoneView(tester);
+    var reads = 0;
+    await tester.pumpWidget(
+      testApp(
+        const Scaffold(body: BotReplyText(text: '![插图](https://example.com/private.png?token=secret)')),
+        overrides: [
+          android,
+          markdownImageClientProvider.overrideWithValue(
+            () => MockClient((request) async {
+              reads++;
+              expect(request.headers.containsKey('cookie'), isFalse);
+              return http.Response.bytes(tinyPng, 200);
+            }),
+          ),
+        ],
+      ),
+    );
+    await pumpFrames(tester);
+    expect(reads, 1);
+    final channel = channels[_image]!.single;
+    final model = models[channel]!;
+    expect(model['bytes'], tinyPng);
+    expect(model.toString(), isNot(contains('private.png')));
+    expect(model.toString(), isNot(contains('secret')));
+    await emit(tester, 'actions', {'revision': model['revision']}, channel: channel);
+    await pumpFrames(tester);
+    final preview = tester.widget<MenuImagePreview>(find.byType(MenuImagePreview));
+    expect((preview.image as MemoryImage).bytes, tinyPng);
+    expect(reads, 1);
+    expect(find.byType(ImageViewerPage), findsNothing);
   });
 
   testWidgets('native replies apply and clear reading fonts and inline code colors in place', (tester) async {
@@ -678,7 +836,8 @@ $$x^2$$
     expect(channels[_type], isNull);
     expect(models[channels[_code]!.single]!['text'], 'final x = 1;');
     expect(find.byType(UserBubble), findsWidgets);
-    expect(find.byType(MarkdownBody), findsWidgets);
+    expect(channels[_math], hasLength(1));
+    expect(find.byType(MarkdownBody), findsNothing);
   });
 
   testWidgets('native render failure retries in place and non-Android keeps the Flutter bubble', (tester) async {
@@ -714,4 +873,10 @@ $$x^2$$
     expect(find.byType(UserBubble), findsOneWidget);
     expect(find.text('非 Android 原文', findRichText: true), findsOneWidget);
   });
+}
+
+class _DelayedImages implements WorkspaceImageReader {
+  final pending = <String, Completer<LoadedImage>>{};
+  @override
+  Future<LoadedImage> read(String sessionId, String path) => (pending[sessionId] = Completer<LoadedImage>()).future;
 }

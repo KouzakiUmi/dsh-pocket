@@ -541,9 +541,6 @@ class MarkdownBody extends StatefulWidget {
     child: MarkdownImage(url: image.url, width: image.width, height: image.height),
   );
 
-  static Widget replyFormula(MdBlockLatex block, TextStyle body) =>
-      MathFormula(tex: block.tex, style: body, display: true);
-
   static Widget _buildCode(BuildContext context, String name, String code, bool closed) {
     final language = _language(name);
     // A visual reply (dsh-ui): drawn as native cards. The cursor sentinel inside an open fence means it is still

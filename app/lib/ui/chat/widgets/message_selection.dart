@@ -30,6 +30,8 @@ import '../render/markdown_blocks.dart' show MarkdownReplyScope;
 import '../mention/mention_chip.dart' show ReferenceText;
 import '../mention/mention_syntax.dart';
 import '../render/markdown_body.dart';
+import '../render/markdown_image.dart' show MarkdownGalleryScope;
+import '../render/native_message_math.dart';
 import '../../theme/theme.dart';
 import '../secret_mask.dart';
 import 'message_menu.dart';

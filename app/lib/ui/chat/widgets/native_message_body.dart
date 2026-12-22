@@ -59,11 +59,24 @@ Widget? _replyBlocks(BuildContext context, MessageSelection message, List<MdNode
         blocks.add(MarkdownBody.replyFence(context, node, live: message.live));
         continue;
       case MdBlockLatex():
-        if (nodes.length == 1) return null;
-        blocks.add(MarkdownBody.replyFormula(node, body));
+        blocks.add(
+          NativeMessageMath(
+            tex: node.tex,
+            style: body,
+            onTap: message.onTap,
+            source: (context) {
+              final source = NativeMessageDocument(context)..out.write(node.tex);
+              final mono = AppType.mono(
+                size: (body.fontSize ?? 16) * .875,
+                color: DshColors.of(context).textTertiary,
+                height: 1.55,
+              );
+              return _nativeText(context, message, source, mono, live: false, multiple: true);
+            },
+          ),
+        );
         continue;
       case MdParagraph(children: [final MdImage image]):
-        if (nodes.length == 1) return null;
         blocks.add(MarkdownBody.replyImage(image, body));
         continue;
       case MdTable():
@@ -124,11 +137,13 @@ Widget? _replyBlocks(BuildContext context, MessageSelection message, List<MdNode
   // Keep the first view mounted when a streamed reply gains a second block.
   return MarkdownReplyScope(
     reply: theme.pack != null,
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: MarkdownBody.replyGap(context, body),
-      children: blocks,
+    child: MarkdownGalleryScope(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: MarkdownBody.replyGap(context, body),
+        children: blocks,
+      ),
     ),
   );
 }

@@ -34,6 +34,30 @@ class NativeActionPanelPlugin : FlutterPlugin {
             val page = NativeStepDetailPage(context, action)
             ActionView(page, page::render, page::dispose)
         }
+        binding.register("dsh/native/message_math", needsIcons = false) { context, action, _ ->
+            val math = NativeMessageMath(context, action)
+            ActionView(math, { data, font, _ -> math.render(data, font) }, math::dispose)
+        }
+        val imageType = "dsh/native/message_image"
+        binding.platformViewRegistry.registerViewFactory(imageType, object : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
+            override fun create(context: Context, viewId: Int, args: Any?) =
+                object : NativeQueuedPanelView(binding, "$imageType/$viewId") {
+                    private val image = NativeMessageImage(
+                        context,
+                        { method, data -> channel.invokeMethod(method, data) },
+                        { height -> channel.invokeMethod("height", height) },
+                    )
+
+                    override fun prepare(data: Map<*, *>) = image.prepare(data)
+
+                    override fun getView() = image
+
+                    override fun dispose() {
+                        super.dispose()
+                        image.dispose()
+                    }
+                }
+        })
         val tableGroups = NativeMessageTable.ScrollGroups()
         binding.register("dsh/native/message_table", needsIcons = false) { context, action, height ->
             val table = NativeMessageTable(context, action, height)

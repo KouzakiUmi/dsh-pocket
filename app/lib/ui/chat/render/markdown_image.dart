@@ -5,6 +5,7 @@
 
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/foundation.dart';
@@ -12,6 +13,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gpt_markdown/custom_widgets/svg_image.dart' show NetworkSvg, isSvgUrl, memorySvg;
+
+import 'package:http/http.dart' as http;
 
 import '../../../l10n/l10n.dart';
 import '../../../state/artifact_files.dart';
@@ -21,12 +24,17 @@ import '../../../state/emoji_state.dart';
 import '../../../state/image_snapshots.dart';
 import '../../../state/sessions_state.dart';
 import '../../../media/gallery.dart' show imageProviderBytes;
+import '../../common/native_action_panel.dart' show nativeActionsProvider;
+import '../../common/native_panel_host.dart';
+import '../../theme/native_card_theme.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../artifact_preview.dart';
 import '../media/media_paths.dart';
 import '../widgets/image_actions.dart';
 import '../widgets/image_gallery.dart' show ViewerImage;
+
+part 'native_message_image.dart';
 
 /// Largest workspace image a reply downloads from a remote Host just to show
 /// it inline (the Host's own image limit is 20 MiB).
@@ -479,6 +487,13 @@ class _MarkdownImageState extends ConsumerState<MarkdownImage> {
   void didUpdateWidget(MarkdownImage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.url != widget.url) {
+      // An engine, web and workspace source can occupy the same element.
+      // Retire any previous read before resolving the replacement.
+      _engineUrl = _sessionId = _path = null;
+      _turn = null;
+      _future = null;
+      _loaded = null;
+      _error = null;
       _source = imageSourceOf(widget.url);
       _resolve();
     }
@@ -582,6 +597,8 @@ class _MarkdownImageState extends ConsumerState<MarkdownImage> {
       } else if (source is WorkspaceImageSource && _sessionId != null && _path != null) {
         _workspaceReader.forget(_sessionId!, _path!);
         _load();
+      } else if (source is WorkspaceImageSource) {
+        _resolve();
       } else if (source is WebImageSource) {
         PaintingBinding.instance.imageCache.evict(NetworkImage(source.url));
         // The connection may have arrived since this image was first drawn.
@@ -663,6 +680,7 @@ class _MarkdownImageState extends ConsumerState<MarkdownImage> {
       if (_source is! WebImageSource && _source is! WorkspaceImageSource) return;
       setState(() {
         _engineUrl = null;
+        _attempt++;
         // A workspace path can stay the same across clients. Retire its read
         // before resolving it, including a completion still in flight.
         _future = null;
@@ -777,6 +795,32 @@ class _MarkdownImageState extends ConsumerState<MarkdownImage> {
     required Widget Function(Object? error) failed,
   }) {
     _galleryImage = provider;
+    if (ref.watch(nativeActionsProvider)) {
+      return _NativeMessageImage(
+        key: ValueKey((_sizeKey, provider, _attempt)),
+        provider: provider,
+        name: context.l10n.chatImage,
+        hint: _hint,
+        emoji: _emojiSide != null,
+        placeholder: placeholder,
+        failed: (error) {
+          _galleryImage = null;
+          _workspaceGallery = false;
+          if (error is ImageTooLarge && _path == null) {
+            return _ImageError(
+              name: imageDisplayName(widget.url),
+              message: imageErrorText(error),
+              action: context.l10n.chatImageTapToView,
+              onTap: () => _open(provider),
+            );
+          }
+          return failed(error);
+        },
+        onLoaded: (image) => _galleryImage = image,
+        onOpen: () => _open(_galleryImage),
+        onActions: () => _actions(_galleryImage ?? provider),
+      );
+    }
     // Emoji packs cap both axes at 512px but permit e.g. 512×1. Resizing that
     // to an em-sized fit box can round the short axis to zero. Keep its source
     // decode and fit it at paint time; the gallery also retains the original.
