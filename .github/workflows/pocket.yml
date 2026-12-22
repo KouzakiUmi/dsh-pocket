@@ -35,7 +35,7 @@ jobs:
       - name: Test the local bridge and Agent installer
         run: |
           node --test runtime/tests/agent-rooms.test.mjs runtime/tests/hive-redispatch.test.mjs runtime/tests/agent-peer-retry.test.mjs runtime/tests/agent-peer-messaging.test.mjs runtime/tests/pocket-acp-model.test.mjs \
-            runtime/tests/agent-peers.test.mjs runtime/tests/agent-host-acp-queue.test.mjs runtime/tests/agent-host-feed-compaction.test.mjs \
+            runtime/tests/agent-peers.test.mjs runtime/tests/agent-host-backends.test.mjs runtime/tests/agent-host-acp-queue.test.mjs runtime/tests/agent-host-feed-compaction.test.mjs \
             runtime/tests/pocket-dsh-model.test.mjs runtime/tests/pocket-agy-model.test.mjs runtime/tests/pocket-pi-compaction.test.mjs \
             runtime/tests/pocket-cli-recognition.test.mjs runtime/tests/pocket-credential-import.test.mjs \
             runtime/tests/bridge-session-companion-skip.test.mjs \

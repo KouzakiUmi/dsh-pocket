@@ -213,7 +213,19 @@ test('inventory marks an earlier page report stale until the current graph repor
   assert.equal(earlierPage.occupancy.stale, true);
 });
 
+// Pocket can run these tests inside a root release. Select each capability
+// profile explicitly and restore the enclosing runtime's choice afterwards.
+function setCompanionEnabled(t, enabled) {
+  const previous = process.env.DSH_ROOT_NO_COMPANION;
+  process.env.DSH_ROOT_NO_COMPANION = enabled ? '0' : '1';
+  t.after(() => {
+    if (previous === undefined) delete process.env.DSH_ROOT_NO_COMPANION;
+    else process.env.DSH_ROOT_NO_COMPANION = previous;
+  });
+}
+
 test('capabilities advertise implemented families independently of service availability', async t => {
+  setCompanionEnabled(t, true);
   const request = await fixture(t);
   const response = await request('/dsh-go/v1/capabilities');
   const version = JSON.parse(readFileSync(new URL('../bridge/dsh-go-bridge/package.json', import.meta.url))).version;
@@ -234,12 +246,7 @@ test('capabilities advertise implemented families independently of service avail
 });
 
 test('root release disables companion services, capabilities and routes', async t => {
-  const previous = process.env.DSH_ROOT_NO_COMPANION;
-  process.env.DSH_ROOT_NO_COMPANION = '1';
-  t.after(() => {
-    if (previous === undefined) delete process.env.DSH_ROOT_NO_COMPANION;
-    else process.env.DSH_ROOT_NO_COMPANION = previous;
-  });
+  setCompanionEnabled(t, false);
   const request = await fixture(t);
   const response = await request('/dsh-go/v1/capabilities');
   assert.equal(response.status, 200);
