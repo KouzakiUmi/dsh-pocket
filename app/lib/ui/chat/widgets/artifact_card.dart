@@ -15,7 +15,9 @@ import '../../../l10n/l10n.dart';
 import '../../../state/android_features.dart';
 import '../../../state/artifact_files.dart';
 import '../../../state/artifacts.dart';
+import '../../../state/connection_state.dart';
 import '../../common/app_sheet.dart';
+import '../../common/native_action_panel.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../session/workspace_files.dart' show formatBytes;
 import '../../settings/settings_widgets.dart' show SettingsTile;
@@ -129,6 +131,7 @@ class _ArtifactTileState extends ConsumerState<ArtifactTile> {
   String? _note;
   bool _failed = false;
   Timer? _clear;
+  Object? _operationOwner;
 
   Artifact get _artifact => widget.artifact;
 
@@ -154,8 +157,12 @@ class _ArtifactTileState extends ConsumerState<ArtifactTile> {
     }
   }
 
-  Future<void> _run(_Busy busy, Future<String?> Function(ArtifactFiles files) action) async {
-    if (_busy != null) return;
+  bool _sameHost(Object? owner) => mounted && identical(ref.read(activeConnectionProvider).value?.client, owner);
+
+  Future<void> _run(_Busy busy, Object? owner, Future<String?> Function(ArtifactFiles files) action) async {
+    if (_busy != null && _sameHost(_operationOwner)) return;
+    if (!_sameHost(owner)) return;
+    _operationOwner = owner;
     _clear?.cancel();
     setState(() {
       _busy = busy;
@@ -165,21 +172,24 @@ class _ArtifactTileState extends ConsumerState<ArtifactTile> {
     });
     try {
       final note = await action(ref.read(artifactFilesProvider));
-      if (!mounted) return;
+      if (!_sameHost(owner)) return;
       if (note == null) {
-        setState(() => _busy = null);
+        setState(() {
+          _busy = null;
+          _progress = null;
+        });
       } else {
         // Saved, after its progress ring: landed. Opening is just a hand-off.
         if (busy == _Busy.saving) Feel.finished();
         _report(note);
       }
     } catch (e) {
-      _report(artifactErrorText(e), failed: true);
+      if (_sameHost(owner)) _report(artifactErrorText(e), failed: true);
     }
   }
 
-  void _onProgress(double? progress) {
-    if (!mounted) return;
+  void _onProgress(double? progress, Object? owner) {
+    if (!_sameHost(owner)) return;
     setState(() {
       if (_busy != _Busy.saving) {
         _busy = _Busy.fetching;
@@ -188,14 +198,14 @@ class _ArtifactTileState extends ConsumerState<ArtifactTile> {
     });
   }
 
-  Future<void> _open({bool chooser = false}) => _run(_Busy.opening, (files) async {
-    await files.open(widget.sessionId, _artifact, chooser: chooser, onProgress: _onProgress);
+  Future<void> _open({bool chooser = false, Object? owner}) => _run(_Busy.opening, owner, (files) async {
+    await files.open(widget.sessionId, _artifact, chooser: chooser, onProgress: (p) => _onProgress(p, owner));
     return null;
   });
 
-  Future<void> _save() => _run(_Busy.saving, (files) async {
+  Future<void> _save({Object? owner}) => _run(_Busy.saving, owner, (files) async {
     try {
-      final where = await files.saveToDownloads(widget.sessionId, _artifact, onProgress: _onProgress);
+      final where = await files.saveToDownloads(widget.sessionId, _artifact, onProgress: (p) => _onProgress(p, owner));
       if (savedInChosenPlace(where)) return appL10n.harmonySaved;
       return where.startsWith('Download/')
           ? appL10n.chatSavedToDownloadsPath(where.substring('Download/'.length))
@@ -211,11 +221,12 @@ class _ArtifactTileState extends ConsumerState<ArtifactTile> {
     if (artifactPreviewable(_artifact, officeToPdf: files.canConvertOffice)) {
       unawaited(openPreview(context, ArtifactPreviewPage(sessionId: widget.sessionId, artifact: _artifact)));
     } else {
-      _open();
+      _open(owner: ref.read(activeConnectionProvider).value?.client);
     }
   }
 
   Future<void> _menu() async {
+    final owner = ref.read(activeConnectionProvider).value?.client;
     final files = ref.read(artifactFilesProvider);
     final action = await showArtifactMenu(
       context,
@@ -223,25 +234,29 @@ class _ArtifactTileState extends ConsumerState<ArtifactTile> {
       canFetch: files.canFetch,
       officeToPdf: files.canConvertOffice,
     );
-    if (!mounted || action == null) return;
+    // A menu opened on one Host must never act on the next Host's same path.
+    if (!mounted || !_sameHost(owner) || action == null) return;
     switch (action) {
       case ArtifactAction.preview:
         _tap();
       case ArtifactAction.open:
-        await _open();
+        await _open(owner: owner);
       case ArtifactAction.openWith:
-        await _open(chooser: true);
+        await _open(chooser: true, owner: owner);
       case ArtifactAction.share:
         await shareArtifact(context, sessionId: widget.sessionId, artifact: _artifact);
       case ArtifactAction.save:
-        await _save();
+        await _save(owner: owner);
       case ArtifactAction.copyPath:
-        if (mounted) await copyPath(context, _artifact.path);
+        if (_sameHost(owner)) await copyPath(context, _artifact.path);
     }
   }
 
   String get _subtitle {
     final artifact = _artifact;
+    final defaultDetail =
+        artifact.description ?? [artifact.typeLabel, if (artifact.bytes case final b?) formatBytes(b)].join(' · ');
+    if (!_sameHost(_operationOwner)) return defaultDetail;
     return switch (_busy) {
       _Busy.fetching =>
         _progress == null ? appL10n.chatDownloading : appL10n.chatDownloadingPercent((_progress! * 100).round()),
@@ -252,10 +267,7 @@ class _ArtifactTileState extends ConsumerState<ArtifactTile> {
             : wordsForIos
             ? appL10n.iosSavingToFiles
             : appL10n.chatSavingToDownloads,
-      null =>
-        _note ??
-            artifact.description ??
-            [artifact.typeLabel, if (artifact.bytes case final b?) formatBytes(b)].join(' · '),
+      null => _note ?? defaultDetail,
     };
   }
 
@@ -266,13 +278,17 @@ class _ArtifactTileState extends ConsumerState<ArtifactTile> {
     final colors = theme.colorScheme;
     final dsh = DshColors.of(context);
     final artifact = _artifact;
-    final busy = _busy != null;
+    // Host switches must rebuild the row even when this tile is embedded in
+    // an existing chat card rather than replaced by its parent.
+    ref.watch(activeConnectionProvider.select((connection) => connection.value?.client));
+    final hostCurrent = _sameHost(_operationOwner);
+    final busy = _busy != null && hostCurrent;
     final office = ref.watch(artifactFilesProvider.select((files) => files.canConvertOffice));
-    final noteColor = _failed
+    final noteColor = !hostCurrent || _note == null
+        ? dsh.textTertiary
+        : _failed
         ? dsh.danger
-        : _note != null
-        ? dsh.success
-        : dsh.textTertiary;
+        : dsh.success;
 
     return Semantics(
       button: true,
@@ -523,7 +539,9 @@ class _MenuHead extends StatelessWidget {
 }
 
 /// 一个产物的操作菜单。[canFetch] = false(连接读不了文件)时只能复制路径;
-/// [officeToPdf]:Host 能把 Office 文件转成 PDF 预览。
+/// [officeToPdf]:Host 能把 Office 文件转成 PDF 预览。Android uses the shared
+/// native action panel; its model follows the active Host and stale picks are
+/// ignored rather than falling back to Flutter controls.
 Future<ArtifactAction?> showArtifactMenu(
   BuildContext context, {
   required Artifact artifact,
@@ -531,11 +549,19 @@ Future<ArtifactAction?> showArtifactMenu(
   bool officeToPdf = false,
 }) {
   final l10n = context.l10n;
-  final harmony = ProviderScope.containerOf(context, listen: false).read(operatingSystemProvider) == 'ohos';
+  final container = ProviderScope.containerOf(context, listen: false);
+  final harmony = container.read(operatingSystemProvider) == 'ohos';
   // HarmonyOS has no /sdcard: a path that reads like one isn't in this phone's Downloads.
   // A turn snapshot can differ from the current file at its original path.
   final inDownloads = !harmony && !artifact.snapshotImage && artifact.inPhoneDownloads;
   Feel.tick();
+  if (container.read(nativeActionsProvider)) {
+    return showAppSheet<ArtifactAction>(
+      context,
+      isScrollControlled: true,
+      builder: (_) => _NativeArtifactMenu(artifact: artifact, canFetch: canFetch, officeToPdf: officeToPdf),
+    );
+  }
   return showAppSheet<ArtifactAction>(
     context,
     isScrollControlled: true,
@@ -612,4 +638,59 @@ Future<ArtifactAction?> showArtifactMenu(
       );
     },
   );
+}
+
+class _NativeArtifactMenu extends ConsumerWidget {
+  const _NativeArtifactMenu({required this.artifact, required this.canFetch, required this.officeToPdf});
+
+  final Artifact artifact;
+  final bool canFetch;
+  final bool officeToPdf;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final connection = ref.watch(activeConnectionProvider).value;
+    final files = ref.watch(artifactFilesProvider);
+    final harmony = ref.watch(operatingSystemProvider) == 'ohos';
+    final readable = canFetch && files.canFetch;
+    final converts = officeToPdf || files.canConvertOffice;
+    final inDownloads = !harmony && !artifact.snapshotImage && artifact.inPhoneDownloads;
+    final actions = [
+      if (readable && artifactPreviewable(artifact, officeToPdf: converts)) ArtifactAction.preview,
+      if (readable) ...[ArtifactAction.open, ArtifactAction.openWith, ArtifactAction.share],
+      if (readable && !inDownloads) ArtifactAction.save,
+      ArtifactAction.copyPath,
+    ];
+    final owner = connection?.client;
+
+    void pick(BuildContext sheet, ArtifactAction action) {
+      if (!identical(ref.read(activeConnectionProvider).value?.client, owner)) return;
+      Feel.tap();
+      Navigator.pop(sheet, action);
+    }
+
+    return NativeActionPanel(
+      // Keep the panel's revision counter across Host changes so a late pick
+      // from the previous model cannot act on the next Host.
+      title: artifact.name,
+      detail: [
+        ?artifact.description,
+        artifact.path,
+        if (inDownloads) l10n.chatAlreadyInDownloads,
+        if (!readable) l10n.chatArtifactCopyPathOnly,
+      ].join('\n'),
+      groups: [
+        PanelActionGroup([
+          for (final action in actions)
+            PanelAction(
+              action.labelOn(harmony: harmony),
+              () => pick(context, action),
+              icon: action.icon,
+              hint: action.hintOn(harmony: harmony),
+            ),
+        ]),
+      ],
+    );
+  }
 }
