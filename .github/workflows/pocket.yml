@@ -274,6 +274,7 @@ jobs:
             testHubIconTintDetailColorSemanticLabelSearchOverviewAndRebind testHubRowRtlLargeFontAndInvalidFields \
             testToggleActionChoiceAndRebindCallbackGuard testNumberAndTextPreserveDraftAcrossRebindAndRejectInvalidInputs \
             testTransparentPillGridEqualWidthOddSpanAndSelectionCallback testPerformanceModeAndEffectIndicators testPerformanceSearchRevealsRowOnlyOnce testDeveloperSwitchMirrorsInRtlAndRespectsAvailability testDiffActionsAndCodeWidthOnNarrowScreen testActionsModeReadOnlyAndToneColors testTracesModeCopySaveAndBusyPreservesScroll testStaleRevisionAndRecycledCallbacksBlocked \
+            testErrorRetryEmptyAndLoadingStates testRowCapAt200 testLargeFontNarrowScreenStacksTraceButtons testLogicGuardsAndParsing \
             testTalkBackSemanticsSingleFlightSaveAndRetryButton \
             testGraphemeFilterAllowsEmojiAndCombiningAndDoesNotTruncatePreexistingLongFile \
             testInvalidRenderThrowsWithoutMutatingPanel testSevenRadioRowsTalkBackCollectionAndSingleShotSelection \

@@ -264,7 +264,15 @@ class NativeComposerPaletteTest : InstrumentationTestCase() {
 
         assertEquals(308.0, heights.last(), 0.5)
         assertTrue(palette.listView.childCount < 20)
-        assertTrue(selectedIndex in palette.listView.firstVisiblePosition..palette.listView.lastVisiblePosition)
+        val list = palette.listView
+        assertTrue("Expected $selectedIndex in ${list.firstVisiblePosition}..${list.lastVisiblePosition}",
+            selectedIndex in list.firstVisiblePosition..list.lastVisiblePosition)
+
+        val moved = rows.mapIndexed { i, row -> row + ("selected" to (i == 1)) }
+        palette.render(payload(revision = 2, rows = moved), icons = Typeface.DEFAULT, font = Typeface.DEFAULT)
+        palette.layoutAt()
+        assertTrue("Expected 1 in ${list.firstVisiblePosition}..${list.lastVisiblePosition}",
+            1 in list.firstVisiblePosition..list.lastVisiblePosition)
     }
 
     fun testNoFocusStealingAndEllipsisOnNarrowLargeFont() = runTestOnUiThread {

@@ -205,6 +205,12 @@ public class NativeComposerPalette(
             if (current?.revision == pendingRev && pendingIdx in 0 until adapter.count) {
                 ensureVisible(pendingIdx)
                 if (listView.isLayoutRequested) {
+                    // setSelectionFromTop requests layout. With unchanged bounds
+                    // View.layout alone skips onLayout until the next measure.
+                    listView.measure(
+                        MeasureSpec.makeMeasureSpec(listView.width, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(listView.height, MeasureSpec.EXACTLY),
+                    )
                     listView.layout(listView.left, listView.top, listView.right, listView.bottom)
                 }
             }
@@ -241,7 +247,10 @@ public class NativeComposerPalette(
         reportContentHeight(if (width > 0) width else resources.displayMetrics.widthPixels)
 
         if (nextSelected >= 0 && (previous == null || prevSelected != nextSelected || previous.revision != next.revision)) {
-            scheduleScrollTo(next.revision, nextSelected)
+            // Wait for ListView to consume notifyDataSetChanged first. Its
+            // saved scroll position would otherwise override the new selection.
+            pendingScrollRevision = next.revision
+            pendingScrollIndex = nextSelected
         }
     }
 
@@ -256,17 +265,6 @@ public class NativeComposerPalette(
         lastReportedHeightDp = null
     }
 
-    private fun scheduleScrollTo(revision: Int, index: Int) {
-        if (listView.height > 0 && listView.width > 0) {
-            pendingScrollRevision = null
-            pendingScrollIndex = null
-            ensureVisible(index)
-        } else {
-            pendingScrollRevision = revision
-            pendingScrollIndex = index
-        }
-    }
-
     private fun ensureVisible(index: Int) {
         val count = adapter.count
         if (index !in 0 until count) return
@@ -278,14 +276,12 @@ public class NativeComposerPalette(
             val child = listView.getChildAt(index - first) ?: return
             if (child.top >= viewTopBound && child.bottom <= viewBottomBound) return
             if (child.top < viewTopBound) {
-                listView.setSelectionFromTop(index, viewTopBound)
+                listView.setSelectionFromTop(index, 0)
             } else {
-                listView.setSelectionFromTop(index, (viewBottomBound - child.height).coerceAtLeast(viewTopBound))
+                listView.setSelectionFromTop(index, (viewBottomBound - child.height - viewTopBound).coerceAtLeast(0))
             }
-        } else if (index < first) {
-            listView.setSelectionFromTop(index, viewTopBound)
         } else {
-            listView.setSelection(index)
+            listView.setSelectionFromTop(index, 0)
         }
     }
 

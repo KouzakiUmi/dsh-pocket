@@ -62,7 +62,8 @@ class NativeModelPickerViewTest : InstrumentationTestCase() {
         assertEquals(Color.WHITE, title.currentTextColor)
         assertEquals(View.GONE, card.getChildAt(1).visibility)
         val image = android.graphics.Bitmap.createBitmap(card.width, card.height, android.graphics.Bitmap.Config.ARGB_8888)
-        card.background.draw(android.graphics.Canvas(image))
+        // View.draw sets the background bounds on the first draw after layout.
+        card.draw(android.graphics.Canvas(image))
         assertEquals(0, Color.alpha(image.getPixel(0, 0)))
         // The top edge starts after the bevel cut, much earlier than a stadium arc.
         assertTrue(Color.alpha(image.getPixel((12 * context.resources.displayMetrics.density).roundToInt(), 0)) > 0)
