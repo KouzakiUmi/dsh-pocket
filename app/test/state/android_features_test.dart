@@ -228,10 +228,13 @@ void main() {
   });
 
   group('全部功能', () {
-    testWidgets('on Android: 手机操控 is a card', (tester) async {
+    testWidgets('on Android: 手机操控 is a native feature entry', (tester) async {
       await _pump(tester, const AllFeaturesPage(), android: true);
-      expect(find.text('手机操控'), findsOneWidget);
-      expect(find.text(_zh.catalogSystemActions), findsNothing);
+      final panel = tester.widget<NativePanelHost>(find.byType(NativePanelHost));
+      expect(panel.viewType, 'dsh/native/settings_page');
+      final rows = (panel.model['groups'] as List).expand((g) => (g['rows'] as List).cast<Map>());
+      expect(rows.singleWhere((r) => r['title'] == '手机操控')['enabled'], isTrue);
+      expect(rows.map((r) => r['title']), isNot(contains(_zh.catalogSystemActions)));
     });
 
     testWidgets('on HarmonyOS: 系统操作 in its place, the rest of its group stays', (tester) async {

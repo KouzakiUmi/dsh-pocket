@@ -51,9 +51,10 @@ Future<(DrawerHost, ProviderContainer)> _openArchive(
   WidgetTester tester, {
   _DeletionBackend? backend,
   bool archivedOnly = true,
-  bool android = false,
+  NativeActionHarness? native,
 }) async {
   SharedPreferences.setMockInitialValues({});
+  final android = native != null;
   final host = DrawerHost();
   host.seedSession('a1', '归档的旧对话', DateTime(2026, 10, 1));
   host.archived = ['a1'];
@@ -78,7 +79,11 @@ Future<(DrawerHost, ProviderContainer)> _openArchive(
   if (archivedOnly) {
     await tester.tap(find.byType(DrawerViewButton));
     await settle(tester);
-    await tester.tap(find.text('已归档'));
+    if (native != null) {
+      await native.pickOption('已归档');
+    } else {
+      await tester.tap(find.text('已归档'));
+    }
     await settle(tester);
   } else {
     await tester.tap(find.bySemanticsLabel('搜索对话'));
@@ -117,7 +122,7 @@ void main() {
       tester,
     ) async {
       final native = NativeActionHarness(tester);
-      final (host, container) = await _openArchive(tester, android: true);
+      final (host, container) = await _openArchive(tester, native: native);
       expect(native.search['archivedOnly'], isTrue);
       expect((native.search['rows'] as List).single['title'], '归档的旧对话');
       final reply = native.openArchived();
@@ -144,7 +149,7 @@ void main() {
   testWidgets('Android archived deletion needs a separate confirmation and reports the Host refusal', (tester) async {
     final native = NativeActionHarness(tester);
     final backend = _DeletionBackend()..failure = 'writer-held';
-    final (host, _) = await _openArchive(tester, android: true, backend: backend);
+    final (host, _) = await _openArchive(tester, native: native, backend: backend);
     final reply = native.openArchived();
     await settle(tester);
     expect(native.rows().last['enabled'], isTrue);
