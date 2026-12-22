@@ -68,13 +68,13 @@ class ChannelDraft extends ChangeNotifier {
     for (final field in _fields) {
       field.addListener(notifyListeners);
     }
-    _modelSource = modelSourceSignature();
+    _modelSource = _modelSourceSignature();
   }
 
   /// Exact source identity: editing an address, protocol, key or request header
   /// invalidates work started for the previous source even if it later returns
   /// to the same text.
-  String modelSourceSignature() => jsonEncode([
+  String _modelSourceSignature() => jsonEncode([
     [
       for (final endpoint in endpoints) [endpoint.protocol, endpoint.url.text],
     ],
@@ -85,10 +85,10 @@ class ChannelDraft extends ChangeNotifier {
 
   @override
   void notifyListeners() {
-    final source = modelSourceSignature();
+    final source = _modelSourceSignature();
     if (source != _modelSource) {
       _modelSource = source;
-      modelSourceRevision++;
+      _modelSourceRevision++;
     }
     super.notifyListeners();
   }
@@ -106,7 +106,8 @@ class ChannelDraft extends ChangeNotifier {
 
   /// Monotonic revision of everything that can change where models come from.
   /// The form retires listings, selections and probes when this changes.
-  int modelSourceRevision = 0;
+  int _modelSourceRevision = 0;
+  int get modelSourceRevision => _modelSourceRevision;
   final name = TextEditingController();
   final note = TextEditingController();
   final key = MaskedTextController();

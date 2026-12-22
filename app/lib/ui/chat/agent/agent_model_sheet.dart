@@ -30,13 +30,15 @@ import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/agent_backend_state.dart';
 import '../../../state/agent_settings_state.dart';
+import '../../../state/hosts_state.dart';
+import '../../../state/model_channels_state.dart';
 import '../../../state/pi_channel_models.dart';
 import '../../common/app_sheet.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../common/smooth_size.dart';
 import '../../remote/agent_settings_page.dart';
 import '../../remote/channels/agent_route_chip.dart';
-import '../../remote/channels/channel_bits.dart' show agentHasChannels;
+import '../../remote/channels/channel_bits.dart' show agentHasChannels, ChannelModelSummary;
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../composer.dart' show Composer;
@@ -156,13 +158,16 @@ Future<void> showAgentModelSheet(BuildContext context) => showAppSheet<void>(
   isScrollControlled: true,
   builder: (_) => Consumer(
     builder: (context, ref, _) {
-      return _ModelSheet(ref.watch(agentChatProvider.select(_owner)));
+      final owner = ref.watch(agentChatProvider.select(_owner));
+      final scope = ref.watch(agentModelScopeProvider((host: ref.watch(activeHostProvider), backend: owner.$1)));
+      return _ModelSheet(owner, scope);
     },
   ),
 );
 
 class _ModelSheet extends ConsumerStatefulWidget {
-  _ModelSheet(this.owner) : super(key: ValueKey(owner));
+  _ModelSheet(this.owner, this.scope) : super(key: ValueKey((owner, scope)));
+  final Object scope;
   final (String, int, String?) owner;
 
   @override
@@ -171,7 +176,12 @@ class _ModelSheet extends ConsumerStatefulWidget {
 
 class _ModelSheetState extends ConsumerState<_ModelSheet> {
   // A provider can change before the keyed sheet is rebuilt.
-  bool get _sameConversation => _owner(ref.read(agentChatProvider)) == widget.owner;
+  bool get _sameConversation =>
+      _owner(ref.read(agentChatProvider)) == widget.owner &&
+      identical(
+        widget.scope,
+        ref.read(agentModelScopeProvider((host: ref.read(activeHostProvider), backend: widget.owner.$1))),
+      );
 
   bool _busy = false;
   String? _failure;
@@ -186,7 +196,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
       unawaited(_resume(pending));
       return;
     }
-    if (view.started && view.backendId == 'acp:agy' && view.connected) {
+    if (view.started && (view.backendId == 'acp:agy' || view.capabilities.models.isEmpty) && view.connected) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _sameConversation) unawaited(_refresh());
       });
@@ -210,6 +220,21 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     if (!mounted || !_sameConversation || _busy) return;
     final view = ref.read(agentChatProvider);
     final controller = ref.read(agentChatProvider.notifier);
+    ref.invalidate(modelChannelsProvider);
+    if (!view.started && !view.asleep) {
+      setState(() {
+        _busy = true;
+        _failure = null;
+      });
+      try {
+        await ref.read(modelChannelsProvider.future);
+      } catch (_) {
+        if (mounted && _sameConversation) _failure = context.l10n.modelChannelsLoadFailed;
+      } finally {
+        if (mounted && _sameConversation) setState(() => _busy = false);
+      }
+      return;
+    }
     setState(() {
       _busy = true;
       _failure = null;
@@ -244,13 +269,9 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
   Future<void> _pickModel(String id) async {
     if (!mounted || !_sameConversation || _busy) return;
     final view = ref.read(agentChatProvider);
-    if (view.backendId == 'acp:pi') {
-      if (view.started) {
-        if (ref.read(piChannelModelsProvider)?.allows(id) == false) return;
-      } else if (!ref.read(piDefaultModelsProvider).any((m) => m.id == id)) {
-        return;
-      }
-    }
+    final options = ref.read(agentChatControlsProvider).view.capabilities.models;
+    if (!options.any((m) => m.id == id)) return;
+    if (view.backendId == 'acp:pi' && ref.read(piChannelModelsProvider)?.allows(id) == false) return;
     _close?.cancel();
     Feel.tick();
     setState(() {
@@ -328,6 +349,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
         (s) => agentHasChannels(s.value?.backends.where((b) => b.id == view.backendId).firstOrNull),
       ),
     );
+    final channel = ref.watch(singleAgentChannelProvider(view.backendId));
     final channelModels = view.backendId == 'acp:pi' ? ref.watch(piChannelModelsProvider) : null;
     final model = view.model;
     final unavailable = model != null && channelModels?.allows(model) == false;
@@ -338,6 +360,11 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
         ? [AgentOption(id: model, label: agentShortModel(model) ?? model)]
         : options;
     final saved = view.saved != null;
+    // A changed route does not add options to an already-running CLI.
+    final offered = {for (final m in options) m.id};
+    final missingConfigured =
+        view.started &&
+        ref.watch(configuredAgentModelsProvider(view.backendId)).any((candidate) => !offered.contains(candidate.id));
     final locked = _busy || view.opening || saved || (view.started && !view.connected);
     final efforts = unavailable ? const <AgentOption>[] : caps.efforts;
     final livePi = view.started && view.backendId == 'acp:pi';
@@ -361,9 +388,8 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
               ],
             ),
           ),
-        // Nothing to pick from: no session of this agent seen yet, or one
-        // that offers no choice.
-        if (saved || (view.started && (view.backendId.startsWith('acp:') || caps.models.isEmpty)))
+        // Blank chats refresh the channel list without launching a process.
+        if (saved || view.started || routes || channel != null)
           TextButton(
             key: const ValueKey('agent-session-model-refresh'),
             onPressed: _busy || view.opening || !view.connected ? null : _refresh,
@@ -371,6 +397,10 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
           ),
         if (_busy) const LinearProgressIndicator(),
         if (unavailable) Text(l10n.piConfigUnconfirmed),
+        if (channel != null &&
+            (missingConfigured || options.isEmpty || !const {'codex', 'acp:opencode'}.contains(view.backendId)))
+          Material(type: MaterialType.transparency, child: ChannelModelSummary(channel)),
+        if (missingConfigured && !_busy) Text(l10n.channelSavedRestartHint),
         if (_failure case final failure?)
           Padding(
             padding: const EdgeInsets.all(12),

@@ -14,6 +14,8 @@ import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agent_settings_state.dart';
 import '../../state/connection_state.dart';
+import '../../state/hosts_state.dart';
+import '../../state/model_channels_state.dart';
 import '../bots/bot_sheets.dart' show confirmDelete;
 import '../common/fade_in.dart';
 import '../common/list_page_row.dart';
@@ -52,7 +54,7 @@ class _AgentApiKeysPageState extends ConsumerState<AgentApiKeysPage> {
 
   /// Runs [change] on the Host, then reads the keys again; the row keeps its
   /// spinner until the list shows the outcome.
-  Future<bool> _run(String busy, Future<void> Function(AgentChannel channel) change) async {
+  Future<bool> _run(String busy, Future<void> Function(AgentChannel channel) change, {bool removing = false}) async {
     final connection = ref.read(activeConnectionProvider).value;
     if (connection == null || _busy != null) return false;
     setState(() => _busy = busy);
@@ -68,13 +70,27 @@ class _AgentApiKeysPageState extends ConsumerState<AgentApiKeysPage> {
     } finally {
       unawaited(channel.dispose());
     }
-    await _reload();
+    if (!mounted) return false;
+    if (!identical(connection.client, ref.read(activeConnectionProvider).value?.client)) {
+      setState(() => _busy = null);
+      return false;
+    }
+    await _reload(removed: removing ? busy : null);
     if (!mounted) return false;
     setState(() => _busy = null);
     return true;
   }
 
-  Future<void> _reload() async {
+  Future<void> _reload({String? removed}) async {
+    final host = ref.read(activeHostProvider);
+    final previous = ref.read(agentApiKeysProvider(_id)).value;
+    if (_endpoints || removed == null || previous?.active == removed) {
+      await ref
+          .read(agentHostDefaultsProvider((host: host, backend: _id)).notifier)
+          .resetModels(providers: _endpoints ? {if (removed != null) 'dsh-go-$removed'} : null);
+    }
+    if (!mounted || host != ref.read(activeHostProvider)) return;
+    ref.invalidate(modelChannelsProvider);
     ref.read(agentBackendsRefreshProvider.notifier).refresh();
     ref.invalidate(agentApiKeysProvider(_id));
     try {
@@ -106,17 +122,18 @@ class _AgentApiKeysPageState extends ConsumerState<AgentApiKeysPage> {
       body: l10n.agentApiKeyRemoveBody,
     );
     if (!sure || !mounted) return;
-    if (await _run(key.id, (channel) => channel.removeApiKey(_id, key.id))) Feel.thud();
+    if (await _run(key.id, (channel) => channel.removeApiKey(_id, key.id), removing: true)) Feel.thud();
   }
 
   /// Adds a key, or replaces [existing]'s; the saved one is what new chats use.
   Future<void> _edit(AgentApiKeys keys, [AgentApiKey? existing]) async {
+    final client = ref.read(activeConnectionProvider).value?.client;
     final saved = await Navigator.of(context).push(
       MaterialPageRoute<AgentApiKeys>(
         builder: (_) => AgentApiKeyFormPage(backend: _id, saved: keys, existing: existing),
       ),
     );
-    if (saved == null || !mounted) return;
+    if (saved == null || !mounted || !identical(client, ref.read(activeConnectionProvider).value?.client)) return;
     await _reload();
     if (!mounted) return;
     _say(_endpoints ? context.l10n.agentEndpointsNote : context.l10n.agentApiKeySwitched(saved.current?.name ?? ''));

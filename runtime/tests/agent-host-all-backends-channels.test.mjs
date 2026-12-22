@@ -639,6 +639,37 @@ test('Claude 6-slot model mapping, custom headers, stale row/token cleanup, data
   assert.equal(originalList.find(c => c.id === 'claude-slots').keyTail, KEY_A.slice(-4));
 });
 
+test('live Codex gateway models follow a switch and an edit without accepting retired options', async t => {
+  const f = fixture(t);
+  const save = (name, models, channelId) => f.run({
+    op: 'channel-save', name, channelId, endpoints: { responses: 'https://relay.example/v1' },
+    models, transport: 'gateway', key: KEY_A,
+  });
+  await save('First', ['old', 'shared']);
+  await save('Second', ['new', 'shared']);
+  const use = channelId => f.run({ op: 'channel-use', channelId, backend: 'codex', on: channelId !== null });
+  await use('first');
+  const key = await f.hub.start({ backendId: 'codex', target: { kind: 'create', cwd: f.root } });
+  const picks = [];
+  f.openedNative.at(-1).capabilities.models = {
+    current: () => ({ model: picks.at(-1) ?? 'old' }),
+    list: async () => [{ id: 'old', label: 'Old' }, { id: 'shared', label: 'Shared' }],
+    set: async ({ model }) => { picks.push(model); return { kind: 'switched' }; },
+  };
+  assert.equal((await use('second')).result.hotSwitched, true);
+  const models = async () => (await f.hub.capabilities(key)).models;
+  assert.deepEqual((await models()).options.map(m => m.id), ['new', 'shared']);
+  assert.equal((await models()).current, 'old', 'a route change is not a confirmed model pick');
+  assert.equal((await f.hub.setModel(key, 'old')).kind, 'refused');
+  assert.equal((await f.hub.setModel(key, 'new')).kind, 'switched');
+  assert.deepEqual(picks, ['new']);
+  assert.equal((await models()).current, 'new');
+  await save('Second', ['vendor/updated'], 'second');
+  assert.deepEqual((await models()).options.map(m => m.id), ['vendor/updated']);
+  await use(null);
+  assert.deepEqual((await models()).options.map(m => m.id), ['vendor/updated'], 'live gateway stays pinned');
+});
+
 test('hot-switch vs restartRequired vs restartLive, channel-use(null), channel-models(channelId), channel-test, and gateway-status', async t => {
   const f = fixture(t);
 

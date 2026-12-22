@@ -47,6 +47,8 @@ void main() {
     WidgetTester tester,
     String hostId, {
     required ModelChannels channels,
+    String backend = _backendId,
+    ModelChannels Function()? readChannels,
     Map<String, Object> initialPrefs = const {},
   }) async {
     usePhoneView(tester);
@@ -71,7 +73,7 @@ void main() {
     final client = server.client();
     addTearDown(client.close);
     final snapshot = AgentBackendsSnapshot(
-      backends: [AgentBackendInfo(id: _backendId, label: 'Pi', acp: true, installed: true)],
+      backends: [AgentBackendInfo(id: backend, label: backend, acp: backend.startsWith('acp:'), installed: true)],
       live: const [],
     );
     await tester.pumpWidget(
@@ -90,7 +92,7 @@ void main() {
         overrides: [
           operatingSystemProvider.overrideWithValue('ios'),
           activeHostProvider.overrideWith(() => _FixedHost(host)),
-          agentBackendChoiceProvider.overrideWith(() => _FixedChoice(_backendId)),
+          agentBackendChoiceProvider.overrideWith(() => _FixedChoice(backend)),
           agentTranscriptCacheProvider.overrideWithValue(AgentTranscriptCache(root: () async => tempDir)),
           activeConnectionProvider.overrideWithValue(
             AsyncData<HostConnection?>(
@@ -98,7 +100,7 @@ void main() {
             ),
           ),
           agentBackendsProvider.overrideWith((_) async => snapshot),
-          modelChannelsProvider.overrideWith((_) async => channels),
+          modelChannelsProvider.overrideWith((_) async => readChannels?.call() ?? channels),
         ],
       ),
     );
@@ -113,6 +115,253 @@ void main() {
     await tester.tap(find.byKey(_openKey));
     await pumpFrames(tester, 4);
   }
+
+  for (final (backend, prefix) in [('codex', ''), ('acp:opencode', 'dsh-go-new/'), ('acp:pi', 'deepseek/')]) {
+    testWidgets('an open $backend picker replaces the old catalog on provider change', (tester) async {
+      ModelChannels channel(String id, String model) => ModelChannels(
+        channels: [
+          ModelChannel(
+            id: id,
+            name: id,
+            models: [model],
+            uses: {backend},
+            piModelProvider: backend == 'acp:pi' ? 'deepseek' : null,
+          ),
+        ],
+      );
+      var active = channel('old', 'old-only');
+      final (:server, :container) = await mountNewChat(
+        tester,
+        'refresh',
+        backend: backend,
+        channels: active,
+        readChannels: () => active,
+      );
+      await openSheet(tester);
+      SessionModelPicker picker() => tester.widget<SessionModelPicker>(find.byType(SessionModelPicker));
+      expect(picker().models.single.id, endsWith('old-only'));
+      final stale = picker().onPick!;
+      active = channel('new', 'org/fresh');
+      container.invalidate(modelChannelsProvider);
+      await pumpFrames(tester, 4);
+      expect(picker().models.map((m) => m.id), ['${prefix}org/fresh']);
+      stale(
+        backend == 'codex'
+            ? 'old-only'
+            : backend == 'acp:pi'
+            ? 'deepseek/old-only'
+            : 'dsh-go-old/old-only',
+      );
+      await pumpFrames(tester);
+      expect(container.read(agentChatDefaultsProvider(backend)).model, isNull);
+      await tester.tap(find.byKey(ValueKey('${prefix}org/fresh')));
+      await pumpFrames(tester, 4);
+      final saved = await readAgentChatDefaults(const HostRef.ssh('refresh'), backend);
+      expect(saved.model, '${prefix}org/fresh');
+      expect(server.requests.where((r) => ['open', 'model', 'submit'].contains(r['op'])), isEmpty);
+    });
+  }
+
+  for (final backend in ['codex', 'acp:opencode']) {
+    for (final confirmed in [false, true]) {
+      testWidgets('$backend verifies the first provider pick before submitting (confirmed=$confirmed)', (tester) async {
+        final (:server, :container) = await mountNewChat(
+          tester,
+          'first-pick-$confirmed',
+          backend: backend,
+          channels: ModelChannels(
+            channels: [
+              ModelChannel(id: 'relay', name: 'Relay', models: const ['vendor/model'], uses: {backend}),
+            ],
+          ),
+        );
+        final wanted = backend == 'codex' ? 'vendor/model' : 'dsh-go-relay/vendor/model';
+        var current = 'old/model';
+        server.handlers['open'] = (req, socket) => socket.push({
+          'id': req['id'],
+          'ok': true,
+          'result': {
+            'key': '$backend/new',
+            'backendId': backend,
+            'sessionId': 'new',
+            'cwd': '/work',
+            'status': 'idle',
+            'capabilities': const {},
+            'events': const [],
+          },
+        });
+        server.handlers['capabilities'] = (req, socket) => socket.push({
+          'id': req['id'],
+          'ok': true,
+          'result': {
+            'models': {
+              'current': current,
+              'options': [
+                {'id': wanted, 'label': 'Model'},
+              ],
+            },
+          },
+        });
+        server.handlers['model'] = (req, socket) {
+          expect(req['model'], wanted);
+          if (confirmed) current = wanted;
+          socket.push({
+            'id': req['id'],
+            'ok': true,
+            'result': {'kind': 'switched'},
+          });
+        };
+        await openSheet(tester);
+        await tester.tap(find.byKey(ValueKey(wanted)));
+        await pumpFrames(tester, 3);
+        expect(await container.read(agentChatProvider.notifier).send('first message'), confirmed);
+        expect(
+          server.requests.map((r) => r['op']),
+          containsAllInOrder(['open', 'capabilities', 'model', 'capabilities']),
+        );
+        expect(server.requests.where((r) => r['op'] == 'submit'), hasLength(confirmed ? 1 : 0));
+        expect(container.read(agentChatProvider).model, current);
+      });
+    }
+  }
+
+  testWidgets('changing providers during first model confirmation returns the draft and clears pending', (
+    tester,
+  ) async {
+    const host = HostRef.ssh('delayed-pick');
+    final (:server, :container) = await mountNewChat(
+      tester,
+      host.id,
+      backend: 'codex',
+      channels: const ModelChannels(),
+    );
+    final defaults = container.read(agentHostDefaultsProvider((host: host, backend: 'codex')).notifier);
+    await defaults.pick(model: 'selected');
+    server.handlers['open'] = (req, socket) => socket.push({
+      'id': req['id'],
+      'ok': true,
+      'result': {
+        'key': 'codex/new',
+        'backendId': 'codex',
+        'sessionId': 'new',
+        'cwd': '/work',
+        'status': 'idle',
+        'capabilities': {
+          'models': {
+            'current': 'other',
+            'options': [
+              {'id': 'selected'},
+            ],
+          },
+        },
+        'events': const [],
+      },
+    });
+    final reply = Completer<void>();
+    var waiting = false;
+    server.handlers['model'] = (req, socket) {
+      waiting = true;
+      unawaited(
+        reply.future.then(
+          (_) => socket.push({
+            'id': req['id'],
+            'ok': true,
+            'result': {'kind': 'switched'},
+          }),
+        ),
+      );
+    };
+    // Keep the conversation observed as it is while the composer is on screen.
+    final subscription = container.listen(agentChatProvider, (_, _) {});
+    addTearDown(subscription.close);
+    final sent = container.read(agentChatProvider.notifier).send('keep this draft');
+    await pumpFrames(tester, 4);
+    expect(waiting, isTrue);
+    await defaults.resetModels();
+    await pumpFrames(tester);
+    reply.complete();
+    await pumpFrames(tester);
+    expect(await sent, isFalse);
+    expect(container.read(agentChatProvider).pending, isNull);
+    expect(container.read(agentChatProvider).error, isNotNull);
+    expect(server.requests.where((r) => r['op'] == 'submit'), isEmpty);
+  });
+
+  testWidgets('a real channel save removes obsolete defaults without clearing a different Pi login', (tester) async {
+    const original = ModelChannel(id: 'relay', name: 'Relay', models: ['same'], uses: {'acp:pi', 'codex'});
+    var active = const ModelChannels(channels: [original]);
+    final (:server, :container) = await mountNewChat(tester, 'edited', channels: active, readChannels: () => active);
+    const host = HostRef.ssh('edited');
+    final pi = container.read(agentHostDefaultsProvider((host: host, backend: 'acp:pi')).notifier);
+    final codex = container.read(agentHostDefaultsProvider((host: host, backend: 'codex')).notifier);
+    const caps = AgentSessionCapabilities(
+      models: [
+        AgentOption(id: 'other/same', label: 'Other'),
+        AgentOption(id: 'dsh-go-relay/same', label: 'Old'),
+      ],
+    );
+    await pi.learn(caps);
+    await pi.pick(model: 'other/same', effort: 'high');
+    await codex.learn(
+      const AgentSessionCapabilities(
+        models: [AgentOption(id: 'same', label: 'Old')],
+      ),
+    );
+    await codex.pick(model: 'same', mode: 'read-only', effort: 'high');
+    await openSheet(tester);
+    server.handlers['channel-save'] = (req, socket) {
+      active = const ModelChannels(
+        channels: [
+          ModelChannel(id: 'relay', name: 'Relay', models: ['fresh'], uses: {'acp:pi', 'codex'}),
+        ],
+      );
+      socket.push({
+        'id': req['id'],
+        'ok': true,
+        'result': {
+          'channel': {
+            'id': 'relay',
+            'name': 'Relay',
+            'models': ['fresh'],
+            'uses': ['acp:pi', 'codex'],
+          },
+        },
+      });
+    };
+    await container
+        .read(modelChannelActionsProvider)
+        .save(id: 'relay', name: 'Relay', endpoints: const {'openai': 'https://example.org'}, models: const ['fresh']);
+    await pumpFrames(tester, 4);
+    final picker = tester.widget<SessionModelPicker>(find.byType(SessionModelPicker));
+    expect(picker.models.map((m) => m.id), ['other/same', 'dsh-go-relay/fresh']);
+    expect(picker.current, 'other/same');
+    expect((await pi.forNewChat()).effort, 'high');
+    final changed = await codex.forNewChat();
+    expect((changed.model, changed.effort, changed.mode), (null, null, 'read-only'));
+    expect(changed.models, isEmpty);
+    await pi.pick(model: 'dsh-go-relay/fresh', effort: 'low');
+    server.handlers['channel-use'] = (req, socket) {
+      active = const ModelChannels();
+      socket.push({
+        'id': req['id'],
+        'ok': true,
+        'result': {
+          'channel': {
+            'id': 'relay',
+            'name': 'Relay',
+            'models': ['fresh'],
+            'uses': ['codex'],
+          },
+        },
+      });
+    };
+    await container.read(modelChannelActionsProvider).use('relay', 'acp:pi', on: false);
+    await pumpFrames(tester, 4);
+    final disabled = await pi.forNewChat();
+    expect((disabled.model, disabled.effort), (null, null));
+    expect(disabled.models.single.id, 'other/same');
+    expect(tester.widget<SessionModelPicker>(find.byType(SessionModelPicker)).models.single.id, 'other/same');
+  });
 
   testWidgets('a blank Pi chat lists enabled channel models and a pick only saves the default', (tester) async {
     final (:server, :container) = await mountNewChat(

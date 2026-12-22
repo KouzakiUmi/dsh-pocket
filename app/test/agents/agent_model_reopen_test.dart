@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/agent_backend_state.dart';
+import 'package:dsh_app/state/agent_settings_state.dart';
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/agent_transcript_cache.dart';
 import 'package:dsh_app/state/connection_state.dart';
@@ -396,6 +397,81 @@ void main() {
     expect(countOp('model'), 1);
     expect(container.read(agentChatProvider).model, 'm2');
   });
+
+  testWidgets('a provider change refreshes the same live chat and rejects the earlier late catalog', (tester) async {
+    const host = HostRef.ssh('provider-switch');
+    final (:server, :container) = await mountHarness(tester, host.id, 'running');
+    final defaults = container.read(agentHostDefaultsProvider((host: host, backend: _backendId)).notifier);
+    await defaults.pick(model: 'm1', mode: 'plan', effort: 'high');
+    final delayed = Completer<void>();
+    var calls = 0;
+    server.handlers['capabilities'] = (req, socket) {
+      if (++calls == 1) {
+        unawaited(delayed.future.then((_) => socket.push({'id': req['id'], 'ok': true, 'result': _caps('m1')})));
+      } else {
+        socket.push({
+          'id': req['id'],
+          'ok': true,
+          'result': _caps(
+            'new',
+            models: const [AgentOption(id: 'new', label: 'New provider')],
+          ),
+        });
+      }
+    };
+    await _openSheet(tester);
+    final read = container.read(agentChatProvider.notifier).refreshSessionModels();
+    await pumpFrames(tester);
+    expect(calls, 1);
+    await defaults.resetModels();
+    await pumpFrames(tester, 5);
+    expect(calls, 2);
+    delayed.complete();
+    await pumpFrames(tester);
+    expect(await read, isFalse);
+    expect(container.read(agentChatProvider).model, 'new');
+    final picker = tester.widget<SessionModelPicker>(find.byType(SessionModelPicker));
+    expect(picker.models.single.id, 'new');
+    final saved = await defaults.forNewChat();
+    expect(saved.model, isNull);
+    expect(saved.effort, isNull);
+    expect(saved.mode, 'plan');
+    expect(saved.models, isEmpty);
+    expect(server.requests.where((r) => r['op'] == 'open'), hasLength(1));
+  });
+
+  for (final backend in ['claude', 'acp:gemini', 'acp:qwen', 'acp:agy']) {
+    testWidgets('$backend shows channel names separately and refreshes only confirmed live options', (tester) async {
+      final (:server, :container) = await mountHarness(
+        tester,
+        'live-$backend',
+        'live',
+        backendId: backend,
+        label: backend,
+        channels: ModelChannels(
+          channels: [
+            ModelChannel(id: 'relay', name: 'Relay', models: const ['upstream-only'], uses: {backend}),
+          ],
+        ),
+      );
+      server.handlers['capabilities'] = (req, socket) => socket.push({
+        'id': req['id'],
+        'ok': true,
+        'result': _caps(
+          'fresh',
+          models: const [AgentOption(id: 'fresh', label: 'Fresh')],
+        ),
+      });
+      await _openSheet(tester);
+      await container
+          .read(agentHostDefaultsProvider((host: HostRef.ssh('live-$backend'), backend: backend)).notifier)
+          .resetModels();
+      await pumpFrames(tester, 4);
+      expect(tester.widget<SessionModelPicker>(find.byType(SessionModelPicker)).models.single.id, 'fresh');
+      expect(server.requests.where((r) => r['op'] == 'model'), isEmpty);
+      expect(find.text('upstream-only'), findsOneWidget);
+    });
+  }
 
   testWidgets('Pi sheet filters a stale live ACP catalog by exact channel and model', (tester) async {
     await mountHarness(

@@ -34,6 +34,7 @@ import '../../state/agent_channel_switch.dart';
 import '../../state/agent_settings_state.dart';
 import '../../state/android_features.dart';
 import '../../state/connection_state.dart';
+import '../../state/hosts_state.dart';
 import '../../state/model_channels_state.dart';
 import '../../state/terminal_state.dart' show hostTerminalsProvider;
 import '../common/app_dialog.dart';
@@ -220,6 +221,7 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
     if (connection == null) {
       _checking = false;
     } else {
+      _defaults = ref.read(agentHostDefaultsProvider((host: ref.read(activeHostProvider), backend: _id)).notifier);
       _channel = connection.client.openAgentChannel();
       unawaited(_check());
     }
@@ -296,6 +298,8 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
 
   /// Whether the Host's channels go to this agent (DSH's own adapter is not one).
   bool _hasChannels(ModelChannels? all) => all?.targets.any((target) => target.backend == _id) ?? false;
+
+  AgentHostDefaultsController? _defaults;
 
   void _changed() {
     ref.invalidate(agentApiKeysProvider(_id));
@@ -456,6 +460,7 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
           await switchAgentChannel(ref, backend: _id, current: channel);
         } else {
           await _channel!.useApiKey(_id, null);
+          await _defaults?.resetModels();
         }
       } on DshException catch (error) {
         if (!mounted) return;

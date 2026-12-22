@@ -8,7 +8,9 @@ import 'dart:async';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'agent_settings_state.dart';
 import 'connection_state.dart';
+import 'hosts_state.dart';
 import 'model_channel_presets.dart';
 import 'providers_state.dart';
 
@@ -66,7 +68,61 @@ class ModelChannelActions {
       return await run(channel);
     } finally {
       unawaited(channel.dispose());
-      if (changes) _ref.invalidate(modelChannelsProvider);
+      if (changes && _ref.mounted && identical(connection.client, _ref.read(activeConnectionProvider).value?.client)) {
+        _ref.invalidate(modelChannelsProvider);
+      }
+    }
+  }
+
+  Future<ModelChannel> _edit(String? id, Future<ModelChannel> Function(AgentChannel) change, {String? backend}) async {
+    final host = _ref.read(activeHostProvider);
+    final previous = id == null
+        ? null
+        : _ref.read(modelChannelsProvider).value?.channels.where((c) => c.id == id).firstOrNull;
+    final saved = await _ask(change);
+    if (id == null || !_ref.mounted) return saved;
+    final affected = backend == null ? {...?previous?.uses, ...saved.uses} : {backend};
+    await _refreshModels(host, affected, previous, saved);
+    return saved;
+  }
+
+  Future<void> _refreshModels(HostRef host, Set<String> backends, ModelChannel? before, ModelChannel? after) async {
+    for (final backend in backends) {
+      if (!_ref.mounted) return;
+      final defaults = _ref.read(agentHostDefaultsProvider((host: host, backend: backend)).notifier);
+      if (backend != 'acp:pi') {
+        final sameChannel =
+            before != null &&
+            after != null &&
+            before.id == after.id &&
+            before.uses.contains(backend) &&
+            after.uses.contains(backend);
+        final retained = <String>{
+          if (sameChannel && backend == 'codex') ...[?after.modelSlots['default'], ...after.models],
+          if (sameChannel && backend == 'acp:opencode')
+            for (final id in after.models) 'dsh-go-${after.id}/$id',
+        };
+        await defaults.resetModels(retained: retained);
+        continue;
+      }
+      String provider(ModelChannel c) => c.piModelProvider ?? 'dsh-go-${c.id}';
+      final ids = after == null || !after.uses.contains(backend)
+          ? const <String>[]
+          : after.models.isNotEmpty
+          ? after.models
+          : <String>[?after.modelSlots['default']];
+      await defaults.resetModels(
+        providers: {if (before != null) provider(before), if (after != null) provider(after)},
+        retained: {
+          if (after != null)
+            for (final id in ids) '${provider(after)}/$id',
+        },
+        offOnly: {
+          if (after != null && provider(after).startsWith('dsh-go-'))
+            for (final id in ids)
+              if (!after.piReasoningModels.contains(id)) '${provider(after)}/$id',
+        },
+      );
     }
   }
 
@@ -87,7 +143,8 @@ class ModelChannelActions {
     Map<String, String> extraEnv = const {},
     String transport = 'gateway',
     List<String> fallbackIds = const [],
-  }) => _ask(
+  }) => _edit(
+    id,
     (channel) => channel.saveModelChannel(
       id: id,
       name: name,
@@ -146,7 +203,7 @@ class ModelChannelActions {
   /// Hands [channelId] to [backend] or takes it back; for an agent that holds
   /// several at once (pi).
   Future<ModelChannel> use(String channelId, String backend, {required bool on}) =>
-      _ask((channel) => channel.useModelChannel(channelId, backend, on: on));
+      _edit(channelId, (channel) => channel.useModelChannel(channelId, backend, on: on), backend: backend);
 
   /// Switches [backend] to [channelId], or back to its official sign-in when
   /// null. A Host from before the switch takes the current channel back instead.
@@ -164,8 +221,11 @@ class ModelChannelActions {
   Future<AgentGatewayStatus> gatewayStatus() => _ask((channel) => channel.gatewayStatus(), changes: false);
 
   Future<void> remove(ModelChannel channel) async {
+    final host = _ref.read(activeHostProvider);
     if (channel.dsh != null) await _dropDshRoute(channel.dsh!);
+    if (!_ref.mounted || _ref.read(activeHostProvider) != host) throw const DshTransportException('host changed');
     await _ask((host) => host.removeModelChannel(channel.id));
+    await _refreshModels(host, channel.uses, channel, null);
   }
 
   /// Gives [channel] to DSH as a route of its own, with [key] (the engine

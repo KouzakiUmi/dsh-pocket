@@ -40,7 +40,7 @@ jobs:
             runtime/tests/pocket-cli-recognition.test.mjs runtime/tests/pocket-credential-import.test.mjs \
             runtime/tests/bridge-session-companion-skip.test.mjs \
             runtime/tests/bridge-http-errors.test.mjs runtime/tests/bridge-agent-remote.test.mjs \
-            runtime/tests/agent-host-channels.test.mjs runtime/tests/agent-host-gateway-server.test.mjs runtime/tests/agent-host-selective-detection.test.mjs \
+            runtime/tests/agent-host-channels.test.mjs runtime/tests/agent-host-all-backends-channels.test.mjs runtime/tests/agent-host-gateway-server.test.mjs runtime/tests/agent-host-selective-detection.test.mjs \
             runtime/tests/agent-host-install.test.mjs runtime/tests/agent-host-settings.test.mjs \
             runtime/tests/agent-permissions-hive.test.mjs runtime/tests/pocket-dsh-mode.test.mjs runtime/tests/pocket-proot-pid.test.mjs runtime/tests/boot-cache.test.mjs \
             runtime/tests/pocket-agent-uninstall.test.mjs runtime/tests/agent-peer-hub.test.mjs runtime/tests/agent-peer-pi-pending.test.mjs runtime/tests/pocket-codex-context.test.mjs
@@ -138,6 +138,8 @@ jobs:
             test/chat/send_controller_test.dart test/chat/stop_reconnect_test.dart
             test/chat/reply_lookup_snapshot_test.dart test/chat/session_quote_scope_test.dart
             test/chat/fork_operation_owner_test.dart test/chat/command_completion_owner_test.dart
+            test/agents/pi_channel_models_test.dart test/agents/pi_new_chat_models_test.dart test/agents/agent_model_reopen_test.dart
+            test/agents/agent_permissions_state_test.dart test/remote/agent_settings_default_model_test.dart test/remote/channel_models_refresh_test.dart
             test/chat/model_selection_scope_test.dart test/chat/session_creation_scope_test.dart
           )
           # The share panel and message menu suites also include untracked golden images.
@@ -156,7 +158,7 @@ jobs:
           run_session_tests default \
             test/terminal/terminal_login_link_test.dart test/agents/agent_setup_test.dart test/agents/dsh_credential_picker_test.dart \
             test/agents/agent_uninstall_test.dart test/agents/agent_disable_test.dart test/remote/pi_reasoning_test.dart \
-            test/agents/pi_channel_models_test.dart test/agents/pi_new_chat_models_test.dart test/chat/agent_item_filter_test.dart \
+            test/chat/agent_item_filter_test.dart \
             test/chat/chat_rows_cache_test.dart \
             test/chat/native_draft_replay_test.dart test/chat/native_draft_bridge_test.dart test/chat/native_live_draft_test.dart test/chat/live_draft_probe_test.dart \
             test/performance/native_performance_test.dart test/performance/performance_state_test.dart \
@@ -176,10 +178,10 @@ jobs:
             test/settings/native_notifications_test.dart test/settings/notification_settings_harmony_test.dart test/notify/live_resume_test.dart \
             test/settings/settings_hub_geometry_test.dart test/plugin_config/plugin_config_page_test.dart \
             test/l10n/language_switch_test.dart \
-            test/settings/native_card_theme_test.dart test/agents/agent_effort_picker_test.dart test/agents/session_model_picker_test.dart test/agents/agent_model_reopen_test.dart test/agents/android_session_probe_test.dart \
+            test/settings/native_card_theme_test.dart test/agents/agent_effort_picker_test.dart test/agents/session_model_picker_test.dart test/agents/android_session_probe_test.dart \
             test/agents/native_session_probe_test.dart test/agents/probe_session_server_test.dart \
             test/chat/native_dsh_model_sheet_test.dart \
-            test/remote/agent_settings_default_model_test.dart test/engine_settings/new_chat_defaults_test.dart \
+            test/engine_settings/new_chat_defaults_test.dart \
             test/themes/controls_theme_test.dart test/common/search_capsule_geometry_test.dart test/drawer/drawer_geometry_test.dart \
             test/themes/theme_seams_wiring_test.dart test/chat/peer_message_test.dart test/bots/bots_geometry_test.dart \
             test/hive/hive_theme_test.dart test/hive/room_theme_test.dart test/hive/hive_recipient_test.dart \
@@ -188,7 +190,7 @@ jobs:
             test/hive/native_hive_canvas_test.dart test/engine/native_log_view_test.dart \
             test/phone/native_phone_records_test.dart test/phone/phone_state_test.dart test/phone/phone_channel_test.dart \
             test/chat/native_output_page_test.dart test/chat/long_output_test.dart test/chat/agent_stream_rebuild_test.dart \
-            test/chat/agent_lock_resume_test.dart test/agents/agent_permissions_state_test.dart test/agents/codex_context_test.dart \
+            test/chat/agent_lock_resume_test.dart test/agents/codex_context_test.dart \
             test/engine/runtime_upgrade_error_test.dart test/state/root_restart_handoff_test.dart \
             test/runtime/runtime_logs_test.dart test/hive/hive_map_perf_test.dart \
             test/hive/hive_relay_keep_alive_test.dart test/hive/hive_permissions_test.dart test/hive/hive_permissions_ui_test.dart \

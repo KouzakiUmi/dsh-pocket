@@ -477,6 +477,8 @@ class AgentChatController extends Notifier<AgentChatView> {
   /// The open in charge of the screen: a later one makes the answer to an
   /// earlier one stale.
   var _generation = 0;
+  bool _catalogRetired = false;
+  Object get _modelScope => ref.read(agentModelScopeProvider((host: _host, backend: _backend)));
   var _conversation = 0;
   var _reattaching = false;
   Future<bool>? _attaching;
@@ -515,6 +517,13 @@ class AgentChatController extends Notifier<AgentChatView> {
     _blank();
     if (backend == null || connection == null) return _fresh();
 
+    ref.listen(agentModelScopeProvider((host: _host, backend: backend)), (_, _) {
+      if (!state.started) return;
+      // The process can keep its startup catalog until restarted. Read its
+      // actual capabilities, but do not teach them to the new provider.
+      _catalogRetired = true;
+      if (state.connected && !state.opening) unawaited(refreshSessionModels());
+    });
     final channel = connection.client.openAgentChannel();
     _channel = channel;
     _pushes = channel.pushes.listen(_onPush);
@@ -926,6 +935,7 @@ class AgentChatController extends Notifier<AgentChatView> {
   void _adopt(AgentAttachment attachment) {
     _flushPendingDeltas();
     final session = attachment.session;
+    if (state.session?.key != session.key) _catalogRetired = false;
     _turn = session.turn;
     // The log already on screen (kept from last time) changes nothing there,
     // and is in the cache as it is.
@@ -951,7 +961,9 @@ class AgentChatController extends Notifier<AgentChatView> {
     unawaited(_remember(_conversationOf(session)));
     _save();
     // The agent's settings page offers what its sessions offer.
-    unawaited(ref.read(agentChatDefaultsProvider(_backend).notifier).learn(attachment.capabilities));
+    if (!_catalogRetired) {
+      unawaited(ref.read(agentChatDefaultsProvider(_backend).notifier).learn(attachment.capabilities));
+    }
   }
 
   /// Whether [a] and [b] are one log: as long, and alike at both ends.
@@ -1011,14 +1023,20 @@ class AgentChatController extends Notifier<AgentChatView> {
 
   /// Opens a new session, set up as the agent's settings choose for new chats.
   Future<void> _create(AgentChannel channel, int generation) async {
+    final scope = _modelScope;
     final defaults = await ref.read(agentHostDefaultsProvider((host: _host, backend: _backend)).notifier).forNewChat();
     if (!ref.mounted || !identical(channel, _channel) || generation != _generation) throw const _Superseded();
+    if (!identical(scope, _modelScope)) throw DshProtocolException(appL10n.sessionModelMismatch);
     final attachment = await channel.create(_backend, cwd: _cwd(), lang: _lang, mode: defaults.mode);
     if (!ref.mounted || !identical(channel, _channel)) throw const _Superseded();
     if (generation != _generation) {
       // Nobody will ever talk to it: its process goes too.
       unawaited(channel.close(attachment.session.key).catchError((_) {}));
       throw const _Superseded();
+    }
+    if (!identical(scope, _modelScope)) {
+      unawaited(channel.close(attachment.session.key).catchError((_) {}));
+      throw DshProtocolException(appL10n.sessionModelMismatch);
     }
     _adopt(attachment);
     bool differs(List<AgentOption> options, String? current, String? pick) =>
@@ -1030,12 +1048,13 @@ class AgentChatController extends Notifier<AgentChatView> {
           state.session?.key != attachment.session.key) {
         throw const _Superseded();
       }
+      if (!identical(scope, _modelScope)) throw DshProtocolException(appL10n.sessionModelMismatch);
     }
 
     // Some ACP agents announce their model catalog just after session/new.
     // Re-read once before deciding whether the saved model is still offered.
     final wanted = defaults.model;
-    if (_backend.startsWith('acp:') &&
+    if ((_backend.startsWith('acp:') || _backend == 'codex') &&
         wanted != null &&
         wanted != state.model &&
         !state.capabilities.models.any((option) => option.id == wanted)) {
@@ -1057,14 +1076,17 @@ class AgentChatController extends Notifier<AgentChatView> {
         // After the model: its thinking levels are the ones that count.
         final now = state.capabilities;
         // A failed switch must not change the effort of the fallback model.
-        if (_backend == 'acp:pi' && wanted != null && now.model != wanted) return;
+        if (wanted != null && now.model != wanted) return;
         if (differs(now.efforts, now.effort, defaults.effort)) await setEffort(defaults.effort);
       }(),
       if (needMode) setMode(defaults.mode!),
     ]);
     checkSession();
-    // An unavailable default or refused write must not silently send the
-    // first prompt to a different Pi model. Keep the session for correction.
+    // Do not silently submit the first prompt to another model when a
+    // configured provider has not yet been picked up by the process.
+    if ((_backend == 'codex' || _backend == 'acp:opencode') && wanted != null && state.capabilities.model != wanted) {
+      throw DshProtocolException(appL10n.sessionModelMismatch);
+    }
     if (_backend == 'acp:pi' &&
         ((wanted != null && state.capabilities.model != wanted) ||
             (defaults.effort != null && state.capabilities.effort != defaults.effort))) {
@@ -1262,6 +1284,12 @@ class AgentChatController extends Notifier<AgentChatView> {
       return false;
     }
     final generation = _generation;
+    final scope = _modelScope;
+    void checkProvider() {
+      if (!ref.mounted || generation != _generation || !identical(channel, _channel)) throw const _Superseded();
+      if (!identical(scope, _modelScope)) throw DshProtocolException(appL10n.sessionModelMismatch);
+    }
+
     if (!await _reattach()) {
       if (ref.mounted && generation == _generation) state = _view(error: appL10n.agentBackendOffline);
       return false;
@@ -1278,16 +1306,20 @@ class AgentChatController extends Notifier<AgentChatView> {
     state = _view(opening: state.session == null, waking: state.saved != null);
     var submitted = false;
     try {
+      checkProvider();
       // An asleep conversation wakes first: the message goes into its own session.
       if (state.session == null) await _session(channel, generation);
       final switching = _modelRequest;
-      if (_backend == 'acp:pi' &&
+      if (const {'acp:pi', 'acp:opencode', 'codex'}.contains(_backend) &&
           switching != null &&
           switching.target.current() &&
           switching.action != _ModelAction.refresh) {
         final confirmed = await switching.result;
+        checkProvider();
         if (!switching.target.current()) throw const _Superseded();
-        if (!confirmed) throw DshProtocolException(appL10n.piConfigUnconfirmed);
+        if (!confirmed) {
+          throw DshProtocolException(_backend == 'acp:pi' ? appL10n.piConfigUnconfirmed : appL10n.sessionModelMismatch);
+        }
       }
       final key = state.session!.key;
       final shots = [
@@ -1315,6 +1347,7 @@ class AgentChatController extends Notifier<AgentChatView> {
       );
       AgentSubmitReceipt receipt;
       try {
+        checkProvider();
         submitted = true;
         receipt = await submit(key);
       } on DshRemoteException catch (error) {
@@ -1326,6 +1359,7 @@ class AgentChatController extends Notifier<AgentChatView> {
         _ended();
         state = _view(opening: true, waking: true);
         await _session(channel, generation);
+        checkProvider();
         submitted = true;
         receipt = await submit(state.session!.key);
       }
@@ -1525,7 +1559,11 @@ class AgentChatController extends Notifier<AgentChatView> {
       _requestModel(switchTo == null ? _ModelAction.refresh : _ModelAction.switchModel, switchTo, readBack: true);
 
   Future<void> setModel(String model) async {
-    await _requestModel(_ModelAction.switchModel, model, readBack: state.backendId.startsWith('acp:'));
+    await _requestModel(
+      _ModelAction.switchModel,
+      model,
+      readBack: state.backendId.startsWith('acp:') || state.backendId == 'codex',
+    );
   }
 
   Future<void> setEffort(String? effort) async {
@@ -1539,8 +1577,14 @@ class AgentChatController extends Notifier<AgentChatView> {
       if (action != pending.action || value != pending.value) return Future.value(false);
       return pending.result;
     }
-    final target = _configTarget;
-    if (target == null || (readBack && (state.opening || !state.connected))) return Future.value(false);
+    final session = _configTarget;
+    if (session == null || (readBack && (state.opening || !state.connected))) return Future.value(false);
+    final scope = _modelScope;
+    final target = (
+      channel: session.channel,
+      key: session.key,
+      current: () => session.current() && identical(scope, _modelScope),
+    );
     final result = action == _ModelAction.effort
         ? _updateEffort(target, value)
         : _updateModel(target, value, readBack: readBack);
@@ -1632,7 +1676,7 @@ class AgentChatController extends Notifier<AgentChatView> {
       _transcript.syntheticBypass = caps.syntheticBypass;
     }
     state = _view(capabilities: caps, stopping: state.stopping, error: error);
-    unawaited(ref.read(agentChatDefaultsProvider(_backend).notifier).learn(caps));
+    if (!_catalogRetired) unawaited(ref.read(agentChatDefaultsProvider(_backend).notifier).learn(caps));
   }
 
   Future<bool> _updateEffort(_ConfigTarget target, String? effort) async {

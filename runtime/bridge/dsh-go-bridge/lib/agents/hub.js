@@ -1167,6 +1167,17 @@ export class AgentHub {
     };
   }
 
+  // A live Codex process keeps the mapped models it saw at startup.
+  // Its gateway can change underneath it. Direct sessions stay untouched.
+  #gatewayModels(live) {
+    if (!live.viaGateway || live.backendId !== 'codex') return;
+    const route = this.#resolveGatewayRoute('codex', id => id);
+    if (!route) return;
+    const { models, modelSlots } = route.channel;
+    const ids = new Set([modelSlots?.default, ...models ?? []].filter(Boolean));
+    return ids.size ? ids : undefined;
+  }
+
   #piModelFilter(live) {
     if (live.backendId !== 'acp:pi' || typeof this.#vendor?.fileChannelTokens !== 'function') return undefined;
     return this.#getChannels(this.#vendor).piModelFilter();
@@ -1190,7 +1201,12 @@ export class AgentHub {
     }
     const live = this.#require(key), { capabilities } = live.session;
     const models = capabilities.models;
-    const options = models ? await models.list().catch(() => []) : [];
+    let options = models ? await models.list().catch(() => []) : [];
+    const mapped = models && this.#gatewayModels(live);
+    if (mapped) {
+      const existing = new Map(options.map(row => [row.id, row]));
+      options = [...mapped].map(id => existing.get(id) ?? { id, label: id });
+    }
     const allowed = models && this.#piModelFilter(live);
     let modes = null;
     if (capabilities.modes !== undefined) {
@@ -1479,7 +1495,10 @@ export class AgentHub {
       if (result !== undefined) return result;
       throw new AgentError('unsupported', 'this session cannot switch models');
     }
-    const allowed = this.#piModelFilter(this.#require(key));
+    const live = this.#require(key);
+    const mapped = this.#gatewayModels(live);
+    if (mapped && !mapped.has(model)) return { kind: 'refused', reason: 'Model is not enabled for this Codex channel' };
+    const allowed = this.#piModelFilter(live);
     if (allowed && !allowed(model)) return { kind: 'refused', reason: 'Model is not enabled for this Pi channel' };
     return this.#capability(key, 'models', 'cannot switch models').set({ model });
   }

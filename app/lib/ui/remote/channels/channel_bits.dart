@@ -113,3 +113,25 @@ String channelProbeLine(L10n l10n, ModelChannelTestResult result) {
     },
   ].join(' · ');
 }
+
+/// Upstream names can differ from the CLI's selectable aliases. Keep the
+/// upstream list readable without sending any of its names as a session ID.
+class ChannelModelSummary extends StatelessWidget {
+  const ChannelModelSummary(this.channel, {super.key});
+  final ModelChannel channel;
+
+  @override
+  Widget build(BuildContext context) {
+    final ids = <String>{?channel.modelSlots['default'], ...channel.models, ...channel.modelSlots.values};
+    if (ids.isEmpty) return const SizedBox.shrink();
+    final l10n = context.l10n;
+    return ExpansionTile(
+      key: const ValueKey('channel-configured-models'),
+      title: Text('${l10n.agentSettingsChannels} · ${channel.name} (${ids.length})'),
+      subtitle: Text(ids.take(3).join(' · '), maxLines: 2, overflow: TextOverflow.ellipsis),
+      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [SelectableText(ids.join('\n'))],
+    );
+  }
+}

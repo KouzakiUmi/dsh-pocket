@@ -39,6 +39,7 @@ void main() {
     required List<AgentOption> modelOptions,
     String? initialModel,
     ModelChannels? piChannels,
+    ModelChannels Function()? readChannels,
     String initialMode = 'plan',
     String initialEffort = 'high',
     String hostId = 'pc-defaults',
@@ -95,7 +96,7 @@ void main() {
           agentBackendsProvider.overrideWith(
             (ref) async => AgentBackendsSnapshot(backends: [selected], live: const []),
           ),
-          modelChannelsProvider.overrideWith((ref) async => piChannels),
+          modelChannelsProvider.overrideWith((ref) async => readChannels?.call() ?? piChannels),
           agentApiKeysProvider.overrideWith((ref, id) async => null),
           agentInventoryProvider.overrideWith((ref, id) async => null),
           agentBackendChoiceProvider.overrideWith(() => _FixedChoice(selected.id)),
@@ -127,6 +128,37 @@ void main() {
     addTearDown(() => bus.setMockMethodCallHandler(SystemChannels.platform_views, null));
     return () => channel;
   }
+
+  testWidgets('Android defaults replace a provider while open, even when the model name is reused', (tester) async {
+    final renders = <Map>[];
+    mockNativePicker(tester, renders);
+    ModelChannels source(String id) => ModelChannels(
+      channels: [
+        ModelChannel(id: id, name: id, models: const ['same'], uses: const {'acp:pi'}),
+      ],
+    );
+    var current = source('first');
+    final container = await openSettings(
+      tester,
+      os: 'android',
+      modelOptions: const [],
+      seedPrefs: false,
+      piChannels: current,
+      readChannels: () => current,
+    );
+    await tester.scrollUntilVisible(find.text('模型'), 200);
+    await tester.tap(find.text('模型'));
+    await pumpFrames(tester);
+    expect(renders.last['models'].single['id'], 'dsh-go-first/same');
+    current = source('second');
+    container.invalidate(modelChannelsProvider);
+    await pumpFrames(tester);
+    expect(renders.last['models'].single['id'], 'dsh-go-second/same');
+    final picker = tester.widget<SessionModelPicker>(find.byType(SessionModelPicker));
+    picker.onPick!('dsh-go-second/same');
+    await pumpFrames(tester);
+    expect(container.read(agentChatDefaultsProvider('acp:pi')).model, 'dsh-go-second/same');
+  });
 
   testWidgets('Pi settings drop an unchecked saved default from the cached catalog', (tester) async {
     await openSettings(

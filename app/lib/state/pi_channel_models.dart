@@ -43,12 +43,12 @@ final class PiChannelModels {
           for (final model in ids) model: PiEndpointModel(channel, model, reasoning.contains(model)),
         };
       } else {
-        _logins[provider] = ids.toSet();
+        _logins[provider] = (channel: channel, models: ids.toSet());
       }
     }
   }
 
-  final _logins = <String, Set<String>>{};
+  final _logins = <String, ({ModelChannel channel, Set<String> models})>{};
   final _endpoints = <String, Map<String, PiEndpointModel>>{};
 
   PiEndpointModel? endpointFor(String? id) {
@@ -78,6 +78,12 @@ final class PiChannelModels {
         options[id] ??= AgentOption(id: id, label: '$model (${channel.name})');
       }
     }
+    for (final MapEntry(key: provider, value: login) in _logins.entries) {
+      for (final model in login.models) {
+        final id = '$provider/$model';
+        options[id] ??= AgentOption(id: id, label: '$model (${login.channel.name})');
+      }
+    }
     return options.values.toList(growable: false);
   }
 
@@ -87,7 +93,7 @@ final class PiChannelModels {
     final provider = slash < 0 ? id : id.substring(0, slash);
     final enabled = _logins[provider];
     if (enabled == null) return true;
-    return slash >= 0 && enabled.contains(id.substring(slash + 1));
+    return slash >= 0 && enabled.models.contains(id.substring(slash + 1));
   }
 
   List<AgentOption> filter(List<AgentOption> models) =>

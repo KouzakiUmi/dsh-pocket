@@ -18,6 +18,7 @@ import '../l10n/l10n.dart';
 import 'agent_backend_state.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
+import 'model_channels_state.dart';
 import 'pi_channel_models.dart';
 
 /// [backend]'s saved API keys on the active Host; null without a connection,
@@ -201,9 +202,9 @@ Future<AgentChatDefaults> readAgentChatDefaults(HostRef host, String backend) as
     if (stored != null) {
       final defaults = AgentChatDefaults.fromJson(jsonDecode(stored));
       if (defaults.learned) return defaults;
-      // Pi can pick a configured channel before ACP has ever listed models.
+      // Channel-backed picks can precede the first live session.
       return AgentChatDefaults(
-        model: backend == 'acp:pi' ? defaults.model : null,
+        model: const {'acp:pi', 'acp:opencode', 'codex'}.contains(backend) ? defaults.model : null,
         effort: backend == 'acp:pi' && defaults.model?.startsWith('dsh-go-') == true ? defaults.effort : null,
         mode: defaults.mode,
         modes: agentKnownModes(backend),
@@ -215,6 +216,9 @@ Future<AgentChatDefaults> readAgentChatDefaults(HostRef host, String backend) as
 }
 
 typedef AgentHostBackend = ({HostRef host, String backend});
+
+/// Retire pending reads and picker callbacks on a successful provider change.
+final agentModelScopeProvider = Provider.family<Object, AgentHostBackend>((_, _) => Object());
 
 /// One agent's new-chat defaults on a specific Host.
 class AgentHostDefaultsController extends Notifier<AgentChatDefaults> {
@@ -251,6 +255,29 @@ class AgentHostDefaultsController extends Notifier<AgentChatDefaults> {
           commands: d.commands,
         );
       });
+
+  /// The old catalog cannot be reused on another route. Pi has several
+  /// simultaneous providers, so remove only the affected provider's rows.
+  Future<void> resetModels({Set<String>? providers, Set<String> retained = const {}, Set<String> offOnly = const {}}) {
+    ref.invalidate(agentModelScopeProvider(_arg));
+    return _update((d) {
+      bool affected(String id) => providers == null || providers.contains(id.split('/').first);
+      final dropPick = (providers == null || (d.model != null && affected(d.model!))) && !retained.contains(d.model);
+      final dropEffort = dropPick || (offOnly.contains(d.model) && d.effort != 'off');
+      return AgentChatDefaults(
+        loaded: true,
+        learned: d.learned,
+        model: dropPick ? null : d.model,
+        effort: dropEffort ? null : d.effort,
+        models: d.models.where((m) => !affected(m.id)).toList(),
+        efforts: dropEffort ? const [] : d.efforts,
+        mode: d.mode,
+        modes: d.modes,
+        commands: d.commands,
+        images: d.images,
+      );
+    });
+  }
 
   /// Keeps what an open session of this agent offers. A session that listed
   /// no commands (it may not have got to it yet) leaves the last list alone.
@@ -369,6 +396,42 @@ final piDefaultEffortsProvider = Provider.autoDispose<List<AgentOption>>((ref) {
   return ref.watch(piChannelModelsProvider)?.defaultEfforts(defaults.model, defaults.efforts) ?? defaults.efforts;
 });
 
+/// The channel reports upstream names. Only some adapters expose those
+/// names as selectable session IDs (Claude, for example, selects tiers).
+final singleAgentChannelProvider = Provider.autoDispose.family<ModelChannel?, String>((ref, backend) {
+  if (backend == 'acp:pi' || backend == 'acp:dsh' || backend.isEmpty) return null;
+  final channels = ref.watch(modelChannelsProvider).value;
+  if (channels == null) return null;
+  final active = channels.targets.where((target) => target.backend == backend).firstOrNull?.active;
+  return active == null ? channels.usedBy(backend) : channels.channels.where((c) => c.id == active).firstOrNull;
+});
+
+/// Only project IDs the Host writes to the agent's configuration. A live
+/// process must still advertise an option before we can switch to it.
+final configuredAgentModelsProvider = Provider.autoDispose.family<List<AgentOption>, String>((ref, backend) {
+  if (backend == 'acp:pi') return ref.watch(piChannelModelsProvider)?.forNewChat(const []) ?? const [];
+  if (backend != 'codex' && backend != 'acp:opencode') return const [];
+  final channel = ref.watch(singleAgentChannelProvider(backend));
+  if (channel == null) return const [];
+  final ids = {if (backend == 'codex' || channel.models.isEmpty) ?channel.modelSlots['default'], ...channel.models};
+  final prefix = backend == 'acp:opencode' ? 'dsh-go-${channel.id}/' : '';
+  return [
+    for (final id in ids)
+      if (id.trim().isNotEmpty) AgentOption(id: '$prefix$id', label: '$id (${channel.name})'),
+  ];
+});
+
+final agentDefaultModelsProvider = Provider.autoDispose.family<List<AgentOption>, String>((ref, backend) {
+  if (backend == 'acp:pi') return ref.watch(piDefaultModelsProvider);
+  final configured = ref.watch(configuredAgentModelsProvider(backend));
+  if (configured.isNotEmpty) return configured;
+  final learned = ref.watch(agentChatDefaultsProvider(backend).select((d) => d.models));
+  if (backend == 'acp:opencode' && ref.watch(modelChannelsProvider).value != null) {
+    return learned.where((m) => !m.id.startsWith('dsh-go-')).toList(growable: false);
+  }
+  return learned;
+});
+
 /// What the chat's model, thinking-depth and mode controls show and offer: the
 /// open session's own, or before one opens, what a new chat will start on (the
 /// new-chat defaults, among the choices the agent's last session offered).
@@ -381,11 +444,7 @@ final agentChatControlsProvider = Provider<({AgentChatView view, bool unknown})>
   if (view.started) return (view: view, unknown: false);
   final defaults = ref.watch(agentChatDefaultsProvider(view.backendId));
   final modes = defaults.modes.isNotEmpty ? defaults.modes : agentKnownModes(view.backendId);
-  final models = view.saved != null
-      ? view.capabilities.models
-      : view.backendId == 'acp:pi'
-      ? ref.watch(piDefaultModelsProvider)
-      : defaults.models;
+  final models = view.saved != null ? view.capabilities.models : ref.watch(agentDefaultModelsProvider(view.backendId));
   return (
     view: view.withCapabilities(
       AgentSessionCapabilities(

@@ -22,6 +22,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/model_channels_state.dart';
+import '../../../state/models_state.dart' show modelSelectionScopeProvider;
 import '../../common/capsule_chip.dart';
 import '../../providers/provider_form_page.dart' show showModelPicker;
 import '../../providers/provider_widgets.dart';
@@ -253,6 +254,7 @@ class _ChannelModelsSectionState extends ConsumerState<ChannelModelsSection> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(modelSelectionScopeProvider, (_, _) => setState(_retireSource));
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final colors = DshColors.of(context);

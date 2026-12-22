@@ -33,6 +33,7 @@ import '../../state/agent_install_state.dart';
 import '../../state/agent_known_state.dart' show acpDshBackendId;
 import '../../state/agent_live_state.dart';
 import '../../state/agent_settings_state.dart';
+import '../../state/hosts_state.dart';
 import '../../state/model_channels_state.dart';
 import '../../state/pi_channel_models.dart';
 import '../../state/models_state.dart' show modelSelectionScopeProvider;
@@ -64,7 +65,7 @@ import 'agent_inventory_pages.dart';
 import 'agent_providers_page.dart' show agentSignsInPerService;
 import 'agent_setup.dart';
 import 'agent_sign_in_page.dart';
-import 'channels/channel_bits.dart' show agentRouteLabel;
+import 'channels/channel_bits.dart' show agentRouteLabel, ChannelModelSummary;
 import 'channels/channel_ops.dart' show openChannelForm;
 import 'model_channels_page.dart';
 
@@ -459,8 +460,9 @@ class _NewChatDefaults extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final defaults = ref.watch(agentChatDefaultsProvider(backendId));
+    final channel = ref.watch(singleAgentChannelProvider(backendId));
     final scopeModels = backendId == 'acp:pi' ? ref.watch(piChannelModelsProvider) : null;
-    final models = backendId == 'acp:pi' ? ref.watch(piDefaultModelsProvider) : defaults.models;
+    final models = ref.watch(agentDefaultModelsProvider(backendId));
     final unavailable = defaults.model != null && scopeModels?.allows(defaults.model!) == false;
     final controller = ref.read(agentChatDefaultsProvider(backendId).notifier);
     // A previous thinking default must remain clearable even after the new
@@ -468,13 +470,15 @@ class _NewChatDefaults extends ConsumerWidget {
     final efforts = backendId == 'acp:pi' ? ref.watch(piDefaultEffortsProvider) : defaults.efforts;
     final endpoint = scopeModels?.endpointFor(defaults.model);
     final showEffort = efforts.isNotEmpty || (backendId == 'acp:pi' && defaults.effort != null);
-    if (!unavailable && defaults.learned && models.isEmpty && defaults.modes.isEmpty && !showEffort) {
+    if (channel == null && !unavailable && defaults.learned && models.isEmpty && defaults.modes.isEmpty && !showEffort) {
       return const SizedBox.shrink();
     }
 
     // A sheet can outlive the host or connection that supplied its choices.
     final androidPicker = usesAndroidModelPicker(ref);
     final scope = ref.watch(modelSelectionScopeProvider);
+    final catalog = agentModelScopeProvider((host: ref.watch(activeHostProvider), backend: backendId));
+    final revision = ref.watch(catalog);
     bool stillHere() => context.mounted && identical(scope, ref.read(modelSelectionScopeProvider));
 
     // The choice sheet: 「默认」 first ('' stands for it; null is a dismissed sheet).
@@ -524,11 +528,11 @@ class _NewChatDefaults extends ConsumerWidget {
     }
 
     Future<void> pickModel() async {
-      Future<void> applyModel(String? id) async {
-        if (!stillHere()) return;
+      Future<void> applyModel(String? id, String? shown, Object source) async {
+        if (!stillHere() || !identical(source, ref.read(catalog))) return;
         final latest = ref.read(agentChatDefaultsProvider(backendId));
-        final available = backendId == 'acp:pi' ? ref.read(piDefaultModelsProvider) : latest.models;
-        if (latest.model != defaults.model || (id != null && !available.any((m) => m.id == id))) return;
+        final available = ref.read(agentDefaultModelsProvider(backendId));
+        if (latest.model != shown || (id != null && !available.any((m) => m.id == id))) return;
         await controller.pick(model: id);
       }
 
@@ -538,56 +542,66 @@ class _NewChatDefaults extends ConsumerWidget {
           options: models,
           current: defaults.model,
           labelOf: (o) => o.label,
-          onPicked: applyModel,
+          onPicked: (id) => applyModel(id, defaults.model, revision),
         );
         return;
       }
-      final picked = await showAppSheet<String>(
+      final picked = await showAppSheet<({String? id, String? shown, Object source})>(
         context,
         isScrollControlled: true,
-        builder: (sheet) => Padding(
-          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
-          child: SafeArea(
-            top: false,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.only(bottom: 20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SheetTitleBar(l10n.agentControlModel),
-                  SheetGroup(
+        builder: (sheet) => Consumer(
+          builder: (_, ref, _) {
+            // A different host must not take ownership of an open picker.
+            final sameHost = identical(scope, ref.watch(modelSelectionScopeProvider));
+            final source = ref.watch(catalog);
+            final shown = sameHost ? ref.watch(agentChatDefaultsProvider(backendId)).model : defaults.model;
+            void choose(String? id) => Navigator.pop(sheet, (id: id, shown: shown, source: source));
+            return Padding(
+              padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
+              child: SafeArea(
+                top: false,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.only(bottom: 20),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      ListPageRow(
-                        key: const ValueKey('agent-default-model-clear'),
-                        title: l10n.commonDefault,
-                        subtitle: l10n.agentSettingsDefaultChoice(label),
-                        trailing: defaults.model == null ? const SelectedMark() : null,
-                        chevron: false,
-                        onTap: () => Navigator.pop(sheet, ''),
+                      SheetTitleBar(l10n.agentControlModel),
+                      SheetGroup(
+                        children: [
+                          ListPageRow(
+                            key: const ValueKey('agent-default-model-clear'),
+                            title: l10n.commonDefault,
+                            subtitle: l10n.agentSettingsDefaultChoice(label),
+                            trailing: shown == null ? const SelectedMark() : null,
+                            chevron: false,
+                            onTap: () => choose(null),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: SheetTitleBar.inset),
+                        child: SessionModelPicker(
+                          key: ValueKey(source),
+                          agentCards: true,
+                          models: sameHost ? ref.watch(agentDefaultModelsProvider(backendId)) : models,
+                          current: shown,
+                          keyPrefix: 'agent-default-model-',
+                          onPick: choose,
+                        ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: SheetTitleBar.inset),
-                    child: SessionModelPicker(
-                      agentCards: true,
-                      models: models,
-                      current: defaults.model,
-                      keyPrefix: 'agent-default-model-',
-                      onPick: (id) => Navigator.pop(sheet, id),
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ),
-          ),
+            );
+          },
         ),
       );
-      if (picked == null || picked == (defaults.model ?? '') || !context.mounted) return;
+      if (picked == null || picked.id == picked.shown || !context.mounted) return;
       Feel.tick();
-      await applyModel(picked.isEmpty ? null : picked);
+      await applyModel(picked.id, picked.shown, picked.source);
     }
 
     String valueOf(String? id, List<AgentOption> options, String Function(String id, String? label) name) =>
@@ -602,7 +616,8 @@ class _NewChatDefaults extends ConsumerWidget {
           ListPageCard(
             title: l10n.agentSettingsDefaults,
             children: [
-              if (!defaults.learned && models.isEmpty)
+              if (channel != null && models.isEmpty) ChannelModelSummary(channel),
+              if ((!defaults.learned || channel != null) && models.isEmpty)
                 ListPageRow(
                   icon: AppIcons.model,
                   iconColor: DshColors.of(context).textTertiary,
@@ -633,6 +648,7 @@ class _NewChatDefaults extends ConsumerWidget {
                     labelOf: (o) => effortLabel(o.id, o.label),
                     onPicked: (effort) async {
                       final latest = ref.read(agentChatDefaultsProvider(backendId));
+                      if (!identical(revision, ref.read(catalog))) return;
                       if (latest.model != defaults.model || latest.effort != defaults.effort) return;
                       final available = backendId == 'acp:pi' ? ref.read(piDefaultEffortsProvider) : latest.efforts;
                       if (effort != null && !available.any((option) => option.id == effort)) return;

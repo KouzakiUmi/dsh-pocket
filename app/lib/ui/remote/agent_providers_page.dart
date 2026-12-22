@@ -36,6 +36,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
+import '../../state/agent_settings_state.dart';
+import '../../state/hosts_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/model_channels_state.dart';
 import '../bots/bot_sheets.dart' show confirmDelete;
@@ -87,6 +89,9 @@ class AgentProvidersPage extends ConsumerStatefulWidget {
 
 class _AgentProvidersPageState extends ConsumerState<AgentProvidersPage> {
   AgentChannel? _channel;
+  late final AgentHostDefaultsController _defaults;
+  DshClient? _client;
+  bool get _current => mounted && identical(_client, ref.read(activeConnectionProvider).value?.client);
   AgentBackendAuthView? _view;
   var _checking = true;
   String? _checkError;
@@ -104,6 +109,8 @@ class _AgentProvidersPageState extends ConsumerState<AgentProvidersPage> {
     if (connection == null) {
       _checking = false;
     } else {
+      _client = connection.client;
+      _defaults = ref.read(agentHostDefaultsProvider((host: ref.read(activeHostProvider), backend: _id)).notifier);
       _channel = connection.client.openAgentChannel();
       unawaited(_check());
     }
@@ -149,7 +156,9 @@ class _AgentProvidersPageState extends ConsumerState<AgentProvidersPage> {
     );
     if (!mounted) return;
     await _check(quiet: true);
-    if (connected != true || !mounted) return;
+    if (connected != true || !_current) return;
+    await _defaults.resetModels(providers: {provider.id});
+    if (!_current) return;
     ref.read(agentBackendsRefreshProvider.notifier).refresh();
     ref.invalidate(modelChannelsProvider);
     if (widget.choose) _choose();
@@ -172,7 +181,9 @@ class _AgentProvidersPageState extends ConsumerState<AgentProvidersPage> {
     setState(() => _busy = provider.id);
     try {
       final view = await _channel!.logoutBackendProvider(_id, provider.id);
-      if (!mounted) return;
+      if (!_current) return;
+      await _defaults.resetModels(providers: {provider.id});
+      if (!_current) return;
       Feel.thud();
       setState(() => _view = view);
       ref.read(agentBackendsRefreshProvider.notifier).refresh();
@@ -186,7 +197,15 @@ class _AgentProvidersPageState extends ConsumerState<AgentProvidersPage> {
 
   /// The Host's shared channels reach pi as custom endpoints; an older Host has pi's own list.
   Future<void> _openEndpoints() async {
-    final shared = ref.read(modelChannelsProvider).value != null;
+    final bool shared;
+    try {
+      shared = await ref.read(modelChannelsProvider.future) != null;
+    } on Object {
+      // The shared page shows the host error and a retry action.
+      if (mounted && _current) await Navigator.of(context).push(ModelChannelsPage.route(_id));
+      return;
+    }
+    if (!mounted || !_current) return;
     await Navigator.of(context).push(shared ? ModelChannelsPage.route(_id) : AgentApiKeysPage.route(_id));
     if (mounted) ref.read(agentBackendsRefreshProvider.notifier).refresh();
   }
@@ -194,6 +213,7 @@ class _AgentProvidersPageState extends ConsumerState<AgentProvidersPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    ref.watch(modelChannelsProvider);
     final snapshot = ref.watch(agentBackendsProvider);
     final backend = snapshot.value?.backends.where((b) => b.id == _id).firstOrNull;
     final label = backend?.label ?? _id;
