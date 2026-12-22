@@ -4,11 +4,15 @@ package io.github.kouzakiumi.dsh_pocket.nativeui
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Rect
 import android.os.SystemClock
 import android.test.InstrumentationTestCase
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.FrameLayout
+import android.widget.ScrollView
 import junit.framework.Assert.assertEquals
 import junit.framework.Assert.assertTrue
 
@@ -27,7 +31,16 @@ internal fun InstrumentationTestCase.checkMessageTouch(
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     val activity = instrumentation.startActivitySync(intent)
     try {
-        instrumentation.runOnMainSync { activity.setContentView(root) }
+        lateinit var scroll: ScrollView
+        instrumentation.runOnMainSync {
+            val metrics = activity.resources.displayMetrics
+            val content = FrameLayout(activity).apply {
+                minimumHeight = 2 * metrics.heightPixels
+                addView(root, FrameLayout.LayoutParams.MATCH_PARENT, (160 * metrics.density).toInt())
+            }
+            scroll = ScrollView(activity).apply { addView(content) }
+            activity.setContentView(scroll)
+        }
         instrumentation.waitForIdleSync()
         fun gesture(
             end: Int,
@@ -89,7 +102,44 @@ internal fun InstrumentationTestCase.checkMessageTouch(
         runTestOnUiThread {
             assertTrue(target.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
         }
-        assertEquals(listOf(expected, third, fourth, fourth), calls)
+        val beforeScroll = listOf(expected, third, fourth, fourth)
+        assertEquals(beforeScroll, calls)
+
+        // Dispatch through the parent so Android itself cancels the child
+        // when the drag crosses the system's scrolling threshold.
+        runTestOnUiThread {
+            val bounds = Rect()
+            target.getDrawingRect(bounds)
+            scroll.offsetDescendantRectToMyCoords(target, bounds)
+            val actions = mutableListOf<Int>()
+            target.setOnTouchListener { _, event ->
+                actions.add(event.actionMasked)
+                false
+            }
+            val down = SystemClock.uptimeMillis()
+            val step = 3f * ViewConfiguration.get(activity).scaledTouchSlop
+            fun send(action: Int, distance: Float) {
+                val event = MotionEvent.obtain(
+                    down, SystemClock.uptimeMillis(), action,
+                    bounds.exactCenterX(), bounds.exactCenterY() - distance, 0,
+                )
+                try {
+                    assertTrue(scroll.dispatchTouchEvent(event))
+                } finally {
+                    event.recycle()
+                }
+            }
+            send(MotionEvent.ACTION_DOWN, 0f)
+            send(MotionEvent.ACTION_MOVE, step)
+            send(MotionEvent.ACTION_MOVE, step * 2)
+            send(MotionEvent.ACTION_UP, step * 2)
+            target.setOnTouchListener(null)
+            assertEquals(MotionEvent.ACTION_DOWN, actions.firstOrNull())
+            assertEquals(MotionEvent.ACTION_CANCEL, actions.lastOrNull())
+            assertTrue(scroll.scrollY > 0)
+        }
+        instrumentation.waitForIdleSync()
+        assertEquals("Scrolling must not trigger $method", beforeScroll, calls)
     } finally {
         instrumentation.runOnMainSync { activity.finish() }
     }

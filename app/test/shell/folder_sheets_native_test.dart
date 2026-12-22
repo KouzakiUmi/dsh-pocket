@@ -60,6 +60,11 @@ class _Panels {
   _Panel get last => all.last;
 
   Future<void> pick(WidgetTester tester, _Panel panel, int index, {int? revision, int group = 0}) async {
+    await send(panel, index, revision: revision, group: group);
+    await tester.pump();
+  }
+
+  Future<void> send(_Panel panel, int index, {int? revision, int group = 0}) async {
     final args = {'revision': revision ?? panel.model!['revision'], 'index': index};
     if (panel.type == 'dsh/native/action_panel') args['group'] = group;
     await messenger.handlePlatformMessage(
@@ -67,7 +72,6 @@ class _Panels {
       panel.channel.codec.encodeMethodCall(MethodCall('pick', args)),
       (_) {},
     );
-    await tester.pump();
   }
 }
 
@@ -153,10 +157,13 @@ void main() {
     expect(closed, isFalse);
     expect(panels.last.rows[1]['selected'], isTrue);
 
-    await panels.pick(tester, panel, 5, revision: panels.last.model!['revision'] as int);
+    // A second selection can arrive before the sheet's first closing frame.
+    await panels.send(panel, 5);
+    await panels.send(panel, 4);
     await tester.pumpAndSettle();
     expect(closed, isTrue);
     expect(result, DrawerViewAction.select);
+    expect(find.text('打开'), findsOneWidget);
   });
 
   testWidgets('移到文件夹: mark, count, current selection and inert picks', (tester) async {
@@ -201,9 +208,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(closed, isFalse);
 
-    await panels.pick(tester, panel, 2);
+    await panels.send(panel, 2);
+    await panels.send(panel, 2);
     await tester.pumpAndSettle();
     expect(closed, isTrue);
+    expect(find.text('打开'), findsOneWidget);
     expect(result, isA<PickFolder>().having((p) => p.folderId, 'folderId', 'emoji'));
   });
 

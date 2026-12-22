@@ -53,6 +53,11 @@ class _Panels {
   _Panel get last => all.last;
 
   Future<void> pick(WidgetTester tester, _Panel panel, int group, int index, {int? revision}) async {
+    await send(panel, group, index, revision: revision);
+    await tester.pump();
+  }
+
+  Future<void> send(_Panel panel, int group, int index, {int? revision}) async {
     await messenger.handlePlatformMessage(
       panel.channel.name,
       panel.channel.codec.encodeMethodCall(
@@ -60,7 +65,6 @@ class _Panels {
       ),
       (_) {},
     );
-    await tester.pump();
   }
 }
 
@@ -101,9 +105,10 @@ void main() {
     expect(backend.calls, isNot(contains('close:a')));
 
     // The picker's own pick creates the terminal with that shell.
-    await panels.pick(tester, picker, 0, 1);
+    await panels.send(picker, 0, 1);
+    await panels.send(picker, 0, 0);
     await settleTerminal(tester);
-    expect(backend.created.last['shellPath'], '/usr/bin/fish');
+    expect(backend.created.single['shellPath'], '/usr/bin/fish');
   });
 
   testWidgets('a menu returned to still answers; stale and out-of-range picks are inert', (tester) async {
@@ -149,6 +154,24 @@ void main() {
     await panels.pick(tester, showing, 1, 0);
     await settleTerminal(tester);
     expect(backend.calls, contains('close:a'));
+  });
+
+  testWidgets('a second native pick cannot dismiss the live terminal close confirmation', (tester) async {
+    final panels = _Panels(tester);
+    final backend = FakeTerminalBackend(terminals: [infoJson('a')]);
+    await pumpTerminalPage(tester, backend, overrides: [operatingSystemProvider.overrideWithValue('android')]);
+    await tester.longPress(find.byKey(const ValueKey('terminal-tab-a')));
+    await settleTerminal(tester);
+    final menu = panels.last;
+    await panels.send(menu, 2, 0);
+    await panels.send(menu, 2, 0);
+    await settleTerminal(tester);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(backend.calls, isNot(contains('close:a')));
+    await tester.tap(find.widgetWithText(FilledButton, zh.commonClose));
+    await settleTerminal(tester);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(backend.calls.where((call) => call == 'close:a'), hasLength(1));
   });
 
   testWidgets('another OS keeps the Flutter menus', (tester) async {

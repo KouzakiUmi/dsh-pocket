@@ -17,7 +17,7 @@
 - [Android 阅读器](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeChatReader.kt)清空无结果的搜索时，按消息身份和行内偏移恢复搜索前的位置。原消息已离开窗口时定位到邻近行的起点。有匹配时仍保留当前命中位置，原先贴底时继续跟随末尾。
 - Android 8 的聊天预览与分享图片共用 [EXIF 方向变换](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/media/ExifTransform.kt)，按转正后的宽高计算缩采样和显示比例。Android 9 及以上仍使用系统图片解码器。
 - 图片和代码块按钮共用[触摸处理](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/MessagePress.kt)。手指按住期间刷新内容，旧点击不能操作新内容。松手后按 Android 点击队列的顺序清理按压状态。TalkBack 和键盘激活直接使用当前内容，即使前一次触摸还在等待处理。
-- [双配置测试](../../.github/workflows/pocket.yml)覆盖补页、跳转、键盘变化和顶部边界。设备测试新增照片旋转与镜像、图片和代码复制按钮取消触摸、按下后刷新与无障碍点击。仍需在设备上执行，并按[同机验收步骤](native-session-in-app.md)检查长会话滚动表现。
+- [双配置测试](../../.github/workflows/pocket.yml)覆盖补页、跳转、键盘变化和顶部边界。[设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/MessageTouchActivity.kt)让 Android 滚动容器接管从图片和代码复制按钮开始的拖动，检查子控件收到取消事件且没有触发点击。另有照片旋转与镜像、按下后刷新与无障碍点击用例。设备测试待执行，Flutter 主列表与原生控件之间的手势交接仍需按[同机验收步骤](native-session-in-app.md)核对。
 
 **2.3.14 之后的聊天输入区改动（未发布）**
 
@@ -32,7 +32,7 @@
 - [Agent 聊天](../../app/lib/ui/chat/agent_chat_screen.dart)在切换会话或主机后丢弃旧菜单的点击、文件选择结果和报错。切回原会话也不会恢复已失效的选择。正常选取保留草稿文字。
 
 - [聊天输入区](../../app/lib/ui/chat/composer.dart)和蜂群使用[原生按键](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeComposerKey.kt)和[原生横条](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeComposerStrip.kt)。覆盖添加、发送、停止、语音开始与结束、取消、音量、全屏完成、待发文件、脱敏引用和发送方式。Android 只接收显示字段与最长边 160 像素的首帧缩略图。DSH 新旧对话和 Agent 长按空输入框均可粘贴，有文字时长按选字。按住麦克风说话，松手停止。输入法编辑、麦克风的松手判定、原始附件、会话身份和发送仍由原控制器管理。
-- [侧滑快捷入口](../../app/lib/ui/shell/quick_panel.dart)、[会话抽屉](../../app/lib/ui/shell/drawer/folder_sheets.dart)的排序、文件夹操作和移动菜单，以及[终端](../../app/lib/ui/terminal/terminal_page.dart)的标签菜单和 Shell 选择使用 Android 列表。文件夹编辑、拖动排序和终端文字输入仍沿用既有界面。
+- [侧滑快捷入口](../../app/lib/ui/shell/quick_panel.dart)、[会话抽屉](../../app/lib/ui/shell/drawer/folder_sheets.dart)的排序、文件夹操作和移动菜单，以及[终端](../../app/lib/ui/terminal/terminal_page.dart)的标签菜单和 Shell 选择使用 Android 列表。通道测试覆盖快捷入口创建超时后重试、抽屉菜单关闭时连续选择和终端关闭确认。文件夹编辑、拖动排序和终端文字输入仍沿用既有界面。
 
 **2.3.14 之后的功能与管理页面（未发布）**
 

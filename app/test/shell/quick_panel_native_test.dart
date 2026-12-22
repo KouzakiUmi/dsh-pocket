@@ -3,6 +3,8 @@
 //
 //   flutter test test/shell/quick_panel_native_test.dart
 
+import 'dart:async';
+
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/quick_panel_state.dart';
 import 'package:dsh_app/ui/shell/drawer/drawer_destination.dart';
@@ -30,6 +32,7 @@ class _Panels {
     messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
       if (call.method == 'resize') return call.arguments;
       if (call.method != 'create') return null;
+      if (!answer) return Completer<int>().future;
       final args = call.arguments as Map;
       expect(args['viewType'], 'dsh/native/action_panel');
       final channel = MethodChannel('dsh/native/action_panel/${args['id']}');
@@ -48,6 +51,7 @@ class _Panels {
 
   final TestDefaultBinaryMessenger messenger;
   final all = <_Panel>[];
+  bool answer = true;
   _Panel get last => all.last;
 
   Future<void> pick(WidgetTester tester, _Panel panel, int group, int index, {int? revision}) async {
@@ -130,5 +134,27 @@ void main() {
     expect(panels.all, isEmpty);
     expect(find.byType(AndroidView), findsNothing);
     expect(find.byKey(ValueKey('quick-panel-${QuickPanelPrefs.defaultItems.first.name}')), findsOneWidget);
+  });
+
+  testWidgets('a view that never arrives offers Retry only, and a pick opens once it renders', (tester) async {
+    final panels = _Panels(tester)..answer = false;
+    final opened = <DrawerDestination>[];
+    await _pump(tester, 'android', opened);
+
+    // The creation deadline passes with no view: Retry, and no Cancel, because
+    // the panel is not a route and a Cancel would pop the chat behind it.
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.byKey(const ValueKey('native-quick-panel-retry')), findsOneWidget);
+    expect(find.byType(TextButton), findsNothing);
+    expect(panels.all, isEmpty);
+    expect(opened, isEmpty);
+
+    panels.answer = true;
+    await tester.tap(find.byKey(const ValueKey('native-quick-panel-retry')));
+    await tester.pumpAndSettle();
+    expect(panels.all, hasLength(1));
+
+    await panels.pick(tester, panels.last, 0, 0);
+    expect(opened, [QuickPanelPrefs.defaultItems.first]);
   });
 }
