@@ -577,6 +577,103 @@ void main() {
     expect((task.live, task.output), (true, 'listening'));
   });
 
+  test('an unfinished Pi compaction closes on a failed turn and keeps its error', () {
+    final transcript = AgentTranscript()
+      ..reset([
+        turnStart(),
+        {'type': 'compaction.start', 'trigger': 'auto', 'time': 2},
+        {
+          'type': 'turn.end',
+          'turn': 1,
+          'time': 3,
+          'reason': {'kind': 'error', 'message': 'network down'},
+        },
+      ]);
+    expect(transcript.compacting, isNull);
+    expect(transcript.status, 'idle');
+    final compaction = transcript.compactions.single;
+    expect((compaction.done, compaction.ok, compaction.error), (true, false, 'network down'));
+  });
+
+  for (final kind in ['aborted', 'interrupted']) {
+    test('an unfinished compaction closes on a $kind turn', () {
+      final transcript = AgentTranscript()
+        ..reset([
+          turnStart(),
+          {'type': 'compaction.start', 'trigger': 'auto', 'time': 2},
+          {'type': 'turn.end', 'turn': 1, 'time': 3, 'reason': {'kind': kind}},
+        ]);
+      expect(transcript.compacting, isNull);
+      final compaction = transcript.compactions.single;
+      expect((compaction.done, compaction.ok, compaction.error), (true, false, kind));
+    });
+  }
+
+  test('an unfinished compaction closes when the session is disposed', () {
+    final transcript = AgentTranscript()
+      ..reset([
+        {'type': 'compaction.start', 'trigger': 'auto', 'time': 1},
+        {'type': 'session.status', 'status': 'disposed', 'time': 2},
+      ]);
+    expect(transcript.compacting, isNull);
+    expect(transcript.status, 'disposed');
+    final compaction = transcript.compactions.single;
+    expect((compaction.done, compaction.ok, compaction.error), (true, false, 'disposed'));
+
+    final withError = AgentTranscript()
+      ..reset([
+        {'type': 'compaction.start', 'trigger': 'auto', 'time': 1},
+        {'type': 'session.status', 'status': 'disposed', 'error': 'pipe closed', 'time': 2},
+      ]);
+    expect(withError.compactions.single.error, 'pipe closed');
+  });
+
+  test('a later failed turn does not overwrite an explicitly successful compaction', () {
+    final transcript = AgentTranscript()
+      ..reset([
+        turnStart(),
+        {'type': 'compaction.start', 'trigger': 'manual', 'time': 2},
+        {'type': 'compaction.end', 'ok': true, 'preTokens': 900, 'postTokens': 100, 'time': 3},
+        {
+          'type': 'turn.end',
+          'turn': 1,
+          'time': 4,
+          'reason': {'kind': 'error', 'message': 'late failure'},
+        },
+      ]);
+    expect(transcript.compacting, isNull);
+    final compaction = transcript.compactions.single;
+    expect((compaction.done, compaction.ok, compaction.error), (true, true, null));
+  });
+
+  test('a normal compaction spanning turns is not closed by a completed or unrelated failed turn', () {
+    for (final startedInTurn in [true, false]) {
+      final transcript = AgentTranscript()
+        ..reset([
+          if (startedInTurn) turnStart(1),
+          {'type': 'compaction.start', 'trigger': 'auto', 'time': 2},
+          turnEnd('completed', 1),
+        ]);
+      expect(transcript.compacting, isNotNull);
+      transcript.apply([
+        turnStart(2),
+        {
+          'type': 'turn.end',
+          'turn': 2,
+          'time': 4,
+          'reason': {'kind': 'error', 'message': 'unrelated'},
+        },
+      ]);
+      expect(transcript.compacting, isNotNull);
+      transcript.apply([
+        {'type': 'compaction.end', 'ok': true, 'time': 5},
+      ]);
+      expect(transcript.compacting, isNull);
+      final compaction = transcript.compactions.single;
+      expect((compaction.done, compaction.ok, compaction.error), (true, true, null));
+    }
+  });
+
   test('newer stable Codex hides only the validation list warning on replay and live delivery', () {
     final drift = {'type': 'notice', 'key': 'codex-drift', 'level': 'warning', 'text': 'version'};
     final transcript = AgentTranscript()
