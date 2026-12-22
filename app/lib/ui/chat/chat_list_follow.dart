@@ -15,11 +15,16 @@ part of 'chat_list.dart';
 /// Pinned to the bottom ([_pinned]), new content is followed in the layout it
 /// arrives in ([_FollowPhysics]), or glided to on the fluid tier; a finger on
 /// the list, or the list moving on its own, makes following wait.
-mixin _Following<T extends StatefulWidget> on State<T>, TickerProvider {
+mixin _Following<T extends ConsumerStatefulWidget> on ConsumerState<T>, TickerProvider {
   // The list's own.
-  _TopBoundedScrollController get _scroll;
-  GlobalKey get _centerKey;
-  double get _anchorPixels;
+  late final _scroll = _TopBoundedScrollController(_leadingBoundary, _anchorCorrection);
+  final _layout = _ChatListLayout();
+  final _historyKey = GlobalKey();
+  List<ChatRow> get _rows;
+  int get _split;
+  double get _bottomInset;
+  double _anchorPixels = 0;
+  double? _lastViewport;
 
   /// The header's height: what an inline editor is revealed below.
   double get _topInset;
@@ -262,6 +267,153 @@ mixin _Following<T extends StatefulWidget> on State<T>, TickerProvider {
     }
   }
 
+  // The centered viewport normally clamps its leading extent to zero. A
+  // short reverse segment can have a positive bound. Use the slivers' actual
+  // extents, including the optional history header, during viewport layout.
+  double? _leadingBoundary() {
+    final before = _layout.before.currentContext?.findRenderObject();
+    final header = _historyKey.currentContext?.findRenderObject();
+    if (before is! RenderSliver) return null;
+    final rows = before.geometry?.scrollExtent;
+    final history = header is RenderSliver ? header.geometry?.scrollExtent : 0.0;
+    if (rows == null || history == null) return null;
+    return _anchorPixels - rows - history - _topInset - AppSpace.sm;
+  }
+
+  /// Both lists use one coordinate system for gestures, late measurements,
+  /// keyboard changes and following the tail. Each keeps its own row delegate.
+  Widget _chatViewport({
+    required SliverList before,
+    required SliverList forward,
+    required Widget jump,
+    Widget? header,
+    Widget Function(Widget)? wrap,
+  }) {
+    final headroom = ref.watch(petHeadroomProvider);
+    ref.listen(petHeadroomProvider, (_, _) {
+      if (_pinned) _follow();
+    });
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final viewport = constraints.maxHeight;
+        if (_lastViewport != null && _lastViewport != viewport && _pinned) _follow();
+        final bottomPad = _bottomInset + AppSpace.sm + headroom;
+        final anchor = viewport <= 0 ? 1.0 : ((viewport - bottomPad) / viewport).clamp(0.0, 1.0);
+        final anchorPixels = viewport * anchor;
+        if (_lastViewport != null && !_pinned && _scroll.hasClients) {
+          // The composer can shrink when a turn ends. Keep history in place
+          // without ending a drag or fling with jumpTo.
+          final shift = anchorPixels - _anchorPixels;
+          if (shift != 0) _scroll.position.correctBy(shift);
+        }
+        _lastViewport = viewport;
+        _anchorPixels = anchorPixels;
+
+        final list = Listener(
+          onPointerDown: (_) {
+            _fingers++;
+            _userTookOver();
+            if (_gliding) {
+              _stopGlide();
+              _followWaiting = true;
+            }
+            _held = true;
+          },
+          onPointerUp: (_) => _onFingerUp(),
+          onPointerCancel: (_) => _onFingerUp(),
+          child: _watchList(
+            CustomScrollView(
+              controller: _scroll,
+              physics: _physics,
+              // Material's stretch can move a painted row even at clamped pixels.
+              scrollBehavior: ScrollConfiguration.of(context).copyWith(overscroll: false),
+              center: _layout.center,
+              anchor: anchor,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.manual,
+              slivers: [
+                SliverToBoxAdapter(child: SizedBox(height: _topInset + AppSpace.sm)),
+                if (header != null) SliverToBoxAdapter(key: _historyKey, child: header),
+                before,
+                forward,
+                SliverToBoxAdapter(child: SizedBox(height: bottomPad)),
+              ],
+            ),
+          ),
+        );
+        return Stack(
+          children: [
+            wrap?.call(list) ?? list,
+            Positioned(
+              right: math.max(0.0, (constraints.maxWidth - AppSpace.readingWidth) / 2) + AppSpace.floatInset,
+              bottom: _bottomInset + 12,
+              child: jump,
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _watchList(Widget child) => NotificationListener<NativePanelResizeNotification>(
+    onNotification: _onPanelResize,
+    child: NotificationListener<ScrollMetricsNotification>(
+      onNotification: _onMetrics,
+      child: NotificationListener<ScrollNotification>(onNotification: _onScroll, child: child),
+    ),
+  );
+
+  // Only the visible rows, and only until the next layout. A large native
+  // image can push the first row beyond the sliver cache in the first pass.
+  final _readingAnchors = <String, ({double top, double bottom})>{};
+
+  bool _onPanelResize(NativePanelResizeNotification notification) {
+    // Several panels can report heights before the same layout. Save only
+    // the old frame, and let an actual history prepend remap its keys.
+    if (!_pinned && _readingAnchors.isEmpty && _scroll.hasClients) {
+      _rememberAnchor(_rows, _split);
+      // A constrained panel might not cause the viewport to lay out.
+      if (_readingAnchors.isNotEmpty) _afterFrame(_readingAnchors.clear);
+    }
+    return true;
+  }
+
+  void _rememberAnchor(
+    List<ChatRow> rows,
+    int split, {
+    Map<String, int>? nextIndex,
+    Map<String, String> moved = const {},
+  }) {
+    _readingAnchors.clear();
+    if (!_scroll.hasClients || !_scroll.position.hasViewportDimension) return;
+    final bottom = _scroll.position.viewportDimension - _bottomInset;
+    final center = _anchorPixels - _scroll.position.pixels;
+    for (final row in _layout.bodies(rows, split, historyFirst: nextIndex == null)) {
+      final key = moved[row.key] ?? row.key;
+      if (nextIndex != null && !nextIndex.containsKey(key)) continue;
+      final height = row.body.size.height;
+      final start = row.forward ? row.offset : row.offset - height;
+      if (center + start + height <= _topInset || center + start >= bottom) continue;
+      // The split can move when a restored turn folds. Compare like edges
+      // on either side without reading child sizes during viewport layout.
+      _readingAnchors[key] = (top: start, bottom: start + height);
+      if (nextIndex != null) break;
+    }
+  }
+
+  double _anchorCorrection() {
+    if (_readingAnchors.isEmpty) return 0;
+    try {
+      if (_pinned) return 0;
+      for (final row in _layout.bodies(_rows, _split, historyFirst: true)) {
+        final anchor = _readingAnchors[row.key];
+        if (anchor != null) return row.offset - (row.forward ? anchor.top : anchor.bottom);
+      }
+      return 0;
+    } finally {
+      _readingAnchors.clear();
+    }
+  }
+
   bool _onMetrics(ScrollMetricsNotification n) {
     if (n.depth != 0) return false;
     _consumeScrollMetrics(n.metrics, _applyMetrics);
@@ -359,7 +511,7 @@ mixin _Following<T extends StatefulWidget> on State<T>, TickerProvider {
       ancestor = ancestor.parent;
     }
     if (ancestor == null || !_scroll.hasClients) return false;
-    final viewport = _centerKey.currentContext?.findRenderObject()?.parent;
+    final viewport = _layout.center.currentContext?.findRenderObject()?.parent;
     if (viewport is! RenderViewport || !viewport.hasSize) return false;
     final position = _scroll.position;
     // Do not interrupt a finger or the fling it started. A previous implicit

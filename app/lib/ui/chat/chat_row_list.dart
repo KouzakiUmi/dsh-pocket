@@ -75,17 +75,9 @@ class ChatRowList extends ConsumerStatefulWidget {
 }
 
 class _ChatRowListState extends ConsumerState<ChatRowList> with TickerProviderStateMixin, _Following<ChatRowList> {
-  @override
-  late final _scroll = _TopBoundedScrollController(_leadingBoundary, () => 0);
-  @override
-  final _centerKey = GlobalKey();
-  final _beforeKey = GlobalKey();
-  @override
-  double _anchorPixels = 0;
-  double? _lastViewport;
-
   /// [ChatRowList.rows] as last taken.
   List<ChatRow>? _taken;
+  @override
   List<ChatRow> _rows = const [];
   Map<String, int> _index = const {};
   List<TurnTrace> _turns = const [];
@@ -114,16 +106,10 @@ class _ChatRowListState extends ConsumerState<ChatRowList> with TickerProviderSt
   double get _topInset => widget.topInset;
 
   @override
-  ValueNotifier<double>? get _scrolledUnder => widget.scrolledUnder;
+  double get _bottomInset => widget.bottomInset;
 
-  /// See [ChatList]'s: the center's real leading edge for a short history.
-  double? _leadingBoundary() {
-    final before = _beforeKey.currentContext?.findRenderObject();
-    if (before is! RenderSliver) return null;
-    final rows = before.geometry?.scrollExtent;
-    if (rows == null) return null;
-    return _anchorPixels - rows - widget.topInset - AppSpace.sm;
-  }
+  @override
+  ValueNotifier<double>? get _scrolledUnder => widget.scrolledUnder;
 
   void _goToTop() => unawaited(_runToTop());
 
@@ -155,6 +141,7 @@ class _ChatRowListState extends ConsumerState<ChatRowList> with TickerProviderSt
     if (oldWidget.bottomInset != widget.bottomInset && _pinned) _follow();
   }
 
+  @override
   int get _split {
     final key = _splitKey;
     if (key == null) return 0;
@@ -331,91 +318,32 @@ class _ChatRowListState extends ConsumerState<ChatRowList> with TickerProviderSt
       );
     }
 
-    final headroom = ref.watch(petHeadroomProvider);
-    ref.listen(petHeadroomProvider, (_, _) {
-      if (_pinned) _follow();
-    });
     final rows = _rows;
     final split = _split;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final viewport = constraints.maxHeight;
-        if (_lastViewport != null && _lastViewport != viewport && _pinned) _follow();
-        // The last line stops clear of the composer, and of a pet standing on it.
-        final bottomPad = widget.bottomInset + AppSpace.sm + headroom;
-        final anchor = viewport <= 0 ? 1.0 : ((viewport - bottomPad) / viewport).clamp(0.0, 1.0);
-        final anchorPixels = viewport * anchor;
-        if (_lastViewport != null && !_pinned && _scroll.hasClients) {
-          // The composer can shrink when a turn ends: the same history stays in view.
-          final shift = anchorPixels - _anchorPixels;
-          if (shift != 0) _scroll.position.correctBy(shift);
-        }
-        _lastViewport = viewport;
-        _anchorPixels = anchorPixels;
-
-        return Stack(
-          children: [
-            Listener(
-              onPointerDown: (_) {
-                _fingers++;
-                // The list stops where it is, under the finger.
-                if (_gliding) {
-                  _stopGlide();
-                  _followWaiting = true;
-                }
-                _held = true;
-              },
-              onPointerUp: (_) => _onFingerUp(),
-              onPointerCancel: (_) => _onFingerUp(),
-              child: NotificationListener<ScrollMetricsNotification>(
-                onNotification: _onMetrics,
-                child: NotificationListener<ScrollNotification>(
-                  onNotification: _onScroll,
-                  child: CustomScrollView(
-                    controller: _scroll,
-                    physics: _physics,
-                    scrollBehavior: ScrollConfiguration.of(context).copyWith(overscroll: false),
-                    center: _centerKey,
-                    anchor: anchor,
-                    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.manual,
-                    slivers: [
-                      SliverToBoxAdapter(child: SizedBox(height: widget.topInset + AppSpace.sm)),
-                      SliverList(
-                        key: _beforeKey,
-                        delegate: SliverChildBuilderDelegate(
-                          (context, i) => frameAt(split - 1 - i),
-                          childCount: split,
-                          findChildIndexCallback: (key) {
-                            final i = key is ValueKey<String> ? _index[key.value] : null;
-                            return i == null || i >= split ? null : split - 1 - i;
-                          },
-                        ),
-                      ),
-                      SliverList(
-                        key: _centerKey,
-                        delegate: SliverChildBuilderDelegate(
-                          (context, i) => frameAt(split + i),
-                          childCount: rows.length - split,
-                          findChildIndexCallback: (key) {
-                            final i = key is ValueKey<String> ? _index[key.value] : null;
-                            return i == null || i < split ? null : i - split;
-                          },
-                        ),
-                      ),
-                      SliverToBoxAdapter(child: SizedBox(height: bottomPad)),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              right: math.max(0.0, (constraints.maxWidth - AppSpace.readingWidth) / 2) + AppSpace.floatInset,
-              bottom: widget.bottomInset + 12,
-              child: _jumpButtonFor(widget.waiting),
-            ),
-          ],
-        );
-      },
+    return _chatViewport(
+      jump: _jumpButtonFor(widget.waiting),
+      before: SliverList(
+        key: _layout.before,
+        delegate: SliverChildBuilderDelegate(
+          (context, i) => frameAt(split - 1 - i),
+          childCount: split,
+          findChildIndexCallback: (key) {
+            final i = key is ValueKey<String> ? _index[key.value] : null;
+            return i == null || i >= split ? null : split - 1 - i;
+          },
+        ),
+      ),
+      forward: SliverList(
+        key: _layout.center,
+        delegate: SliverChildBuilderDelegate(
+          (context, i) => frameAt(split + i),
+          childCount: rows.length - split,
+          findChildIndexCallback: (key) {
+            final i = key is ValueKey<String> ? _index[key.value] : null;
+            return i == null || i < split ? null : i - split;
+          },
+        ),
+      ),
     );
   }
 

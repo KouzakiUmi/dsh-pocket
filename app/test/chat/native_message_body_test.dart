@@ -7,6 +7,7 @@ import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/table_tint_state.dart';
 import 'package:dsh_app/ui/bots/bot_chat_kit.dart';
 import 'package:dsh_app/ui/chat/agent_chat_list.dart';
+import 'package:dsh_app/ui/chat/chat_list.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/artifact_preview.dart' show ImageViewerPage;
 import 'package:dsh_app/ui/chat/dsh_ui/dsh_ui.dart';
@@ -684,6 +685,92 @@ $$x^2$$
   });
 
   for (final agent in [false, true]) {
+    for (final running in [false, true]) {
+      testWidgets('late native heights keep visible text still (agent=$agent, running=$running)', (tester) async {
+        usePhoneView(tester);
+        final items = <ChatItem>[
+          for (var i = 1; i <= 42; i++)
+            UserChatItem(seq: i, time: DateTime(2026), text: 'message $i', images: const [], files: const []),
+        ];
+        // A running turn puts all these rows after the center. Completed
+        // history grows in the other direction, above the center.
+        final turns = [if (running) TurnTrace(turn: 1, startSeq: 0, start: DateTime(2026), spans: const [])];
+        final harness = ChatHarness(
+          session: 's1',
+          states: {'s1': ChatState(items: items, loading: false, turns: turns, running: running)},
+        );
+        await tester.pumpWidget(
+          testApp(
+            Scaffold(
+              body: agent
+                  ? AgentChatList(items: items, turns: turns, running: running)
+                  : const ChatList(sessionId: 's1', topInset: 0, bottomInset: 0),
+            ),
+            overrides: [...harness.overrides, android],
+          ),
+        );
+        await pumpFrames(tester);
+        final list = find.byType(CustomScrollView);
+        final position = tester.widget<CustomScrollView>(list).controller!.position;
+        Future<void> measure(int i, double height) async {
+          final channel = models.entries.lastWhere((e) => e.value['text'] == 'message $i').key;
+          await bus.handlePlatformMessage(
+            channel.name,
+            channel.codec.encodeMethodCall(MethodCall('height', height)),
+            (_) {},
+          );
+        }
+
+        Finder row(int i) => find.byKey(ValueKey('u$i'));
+        await measure(items.length, 88);
+        await pumpFrames(tester);
+        expect(position.extentAfter, closeTo(0, .5), reason: 'At the tail, keep following');
+
+        await tester.drag(list, const Offset(0, 480));
+        await pumpFrames(tester, 40);
+        expect(position.extentAfter, greaterThan(200));
+        final visible = [
+          for (var i = 1; i <= items.length; i++)
+            if (row(i).evaluate().isNotEmpty &&
+                tester.getTopLeft(row(i)).dy > 0 &&
+                tester.getBottomLeft(row(i)).dy < position.viewportDimension)
+              i,
+        ];
+        expect(visible.length, greaterThan(6));
+        final reading = row(visible[1]);
+        final top = tester.getTopLeft(reading).dy;
+        // A cached row above a forward viewport and a row below a history
+        // anchor can both move the text being read when they resize.
+        final target = running ? visible.first - 2 : visible[5];
+        final panel = find.descendant(
+          of: find.byKey(ValueKey('u$target'), skipOffstage: false),
+          matching: find.byType(AndroidView, skipOffstage: false),
+          skipOffstage: false,
+        );
+        for (final h in [112.0, 58.0, if (!running) 438.0, 54.0]) {
+          await measure(target, h);
+          await tester.pump();
+          expect(tester.getSize(panel).height, closeTo(h, .5));
+          expect(tester.getTopLeft(reading).dy, closeTo(top, .5), reason: 'First frame at height $h');
+          await pumpFrames(tester, 4);
+          expect(tester.getTopLeft(reading).dy, closeTo(top, .5));
+        }
+
+        final drag = await tester.startGesture(tester.getCenter(list));
+        await drag.moveBy(const Offset(0, 40));
+        await tester.pump();
+        final held = tester.getTopLeft(reading).dy;
+        await measure(target, 120);
+        await measure(running ? target - 1 : visible[4], 80);
+        await tester.pump();
+        expect(tester.getTopLeft(reading).dy, closeTo(held, .5));
+        await drag.moveBy(const Offset(0, 32));
+        await tester.pump();
+        expect(tester.getTopLeft(reading).dy, closeTo(held + 32, .5));
+        await drag.up();
+      });
+    }
+
     testWidgets('${agent ? "Agent" : "DSH"} list projects ordinary rich text and localized actions', (tester) async {
       usePhoneView(tester);
       final items = <ChatItem>[

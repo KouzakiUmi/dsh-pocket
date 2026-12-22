@@ -16,6 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../pets/pet_signals.dart' show petHeadroomProvider;
+import '../../platform/native_panel.dart' show NativePanelResizeNotification;
 import '../../plugins/native/native_surface.dart' show nativeTurnNoteProvider;
 import '../../state/agents_state.dart' show hostSessionsProvider, selectConversation;
 import '../../state/app_notes.dart';
@@ -179,31 +180,6 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
   /// A failed turn is being run again (see [_noticeAction]).
   bool _rerunning = false;
 
-  @override
-  late final _scroll = _TopBoundedScrollController(_leadingBoundary, _prependCorrection);
-  @override
-  final _layout = _ChatListLayout();
-  @override
-  GlobalKey get _centerKey => _layout.center;
-  final _historyKey = GlobalKey();
-  @override
-  double _anchorPixels = 0;
-
-  // A centered viewport clamps its leading extent to <= 0. With a short
-  // reverse segment that leaves empty space above the first row. Its actual
-  // leading boundary can be positive. Read geometry during content-dimension
-  // negotiation, after both sliver lists have been laid out; no frame callback
-  // or change to the stable center coordinate is needed.
-  double? _leadingBoundary() {
-    final before = _layout.before.currentContext?.findRenderObject();
-    final header = _historyKey.currentContext?.findRenderObject();
-    if (before is! RenderSliver || header is! RenderSliver) return null;
-    final rows = before.geometry?.scrollExtent;
-    final history = header.geometry?.scrollExtent;
-    if (rows == null || history == null) return null;
-    return _anchorPixels - rows - history - widget.topInset - AppSpace.sm;
-  }
-
   void _goToTop() {
     _openingVersion = null;
     unawaited(_runToTop());
@@ -218,7 +194,6 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
   String? _splitKey;
   bool _splitChosen = false;
   int? _oldestRowSeq;
-  ({String key, double top, double bottom})? _prependAnchor;
   String? _snapPaddingKey;
 
   // 行派生缓存:输入不变就不重算。
@@ -261,7 +236,6 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
   /// (whether a visual block was answered by a later reply).
   bool _draftSays = false;
 
-  double? _lastViewport;
   int _lastPendingCount = 0;
 
   /// The turn is running (queued bubbles can still be moved into it).
@@ -330,7 +304,10 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
   @override
   void didUpdateWidget(ChatList oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.sessionId != widget.sessionId) _reader?.close();
+    if (oldWidget.sessionId != widget.sessionId) {
+      _readingAnchors.clear();
+      _reader?.close();
+    }
     if (oldWidget.toTop != widget.toTop) {
       if (oldWidget.toTop?.onTap == _goToTop) oldWidget.toTop?.onTap = null;
       widget.toTop?.onTap = _goToTop;
@@ -372,6 +349,9 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
 
   @override
   double get _topInset => widget.topInset;
+
+  @override
+  double get _bottomInset => widget.bottomInset;
 
   @override
   ValueNotifier<double>? get _scrolledUnder => widget.scrolledUnder;
@@ -520,7 +500,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     if (!s.loading && _splitChosen && prepended) {
       // Restoring turn metadata can also change rows after a valid center.
       // Capture them using the previous split; keep that center if it survives.
-      if (!_pinned) _rememberPrependAnchor(previousRows, previousSplit, moved);
+      if (!_pinned) _rememberAnchor(previousRows, previousSplit, nextIndex: _index, moved: moved);
       for (final row in _rows.whereType<TurnFootnoteRow>()) {
         // This restored footnote is history, not a new row that should grow in.
         if (row.trace.startSeq < previousOldest) _fresh.remove(row.key);
@@ -872,32 +852,6 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     return moved;
   }
 
-  void _rememberPrependAnchor(List<ChatRow> previousRows, int previousSplit, Map<String, String> moved) {
-    for (final row in _layout.bodies(previousRows, previousSplit)) {
-      final key = moved[row.key] ?? row.key;
-      if (!_index.containsKey(key)) continue;
-      final viewport = RenderAbstractViewport.of(row.body);
-      final top = row.body.localToGlobal(Offset.zero, ancestor: viewport).dy;
-      if (top + row.body.size.height <= widget.topInset || top >= (_lastViewport ?? 0) - widget.bottomInset) continue;
-      // The split may move when a restored turn folds. Keep both edges in
-      // center coordinates so we can compare like edges after layout.
-      final height = row.body.size.height;
-      final start = row.forward ? row.offset : row.offset - height;
-      _prependAnchor = (key: key, top: start, bottom: start + height);
-      return;
-    }
-  }
-
-  double _prependCorrection() {
-    final anchor = _prependAnchor;
-    _prependAnchor = null;
-    if (anchor == null) return 0;
-    for (final row in _layout.bodies(_rows, _split)) {
-      if (row.key == anchor.key) return row.offset - (row.forward ? anchor.top : anchor.bottom);
-    }
-    return 0;
-  }
-
   // ---------------------------------------------------------------------------
 
   @override
@@ -970,11 +924,6 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
       _forgetBuiltRows();
     }
 
-    // Images in replies read this conversation's workspace.
-    final headroom = ref.watch(petHeadroomProvider);
-    ref.listen(petHeadroomProvider, (_, _) {
-      if (_pinned) _follow();
-    });
     // Back in the app to read a result (a finished phone task): the newest line.
     // A turn picked in this conversation's trajectory: found (loading older
     // pages if it must) on the next build, then landed on.
@@ -988,104 +937,32 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     });
     return MarkdownImageScope(
       sessionId: widget.sessionId,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final viewport = constraints.maxHeight;
-          if (_lastViewport != null && _lastViewport != viewport && _pinned) {
-            _follow();
-          }
-          // The chat page's pet stands over the composer: the last line
-          // stops clear of it (0 without a pet).
-          final bottomPad = widget.bottomInset + AppSpace.sm + headroom;
-          final anchor = viewport <= 0 ? 1.0 : ((viewport - bottomPad) / viewport).clamp(0.0, 1.0);
-          final anchorPixels = viewport * anchor;
-          if (_lastViewport != null && !_pinned && _scroll.hasClients) {
-            // The composer can shrink when a turn ends. Preserve the same
-            // visible history as its bottom-anchored viewport grows, without
-            // ending a drag or fling with jumpTo.
-            final shift = anchorPixels - _anchorPixels;
-            if (shift != 0) _scroll.position.correctBy(shift);
-          }
-          _lastViewport = viewport;
-          _anchorPixels = anchorPixels;
-
-          return Stack(
-            children: [
-              _veiled(
-                Listener(
-                  onPointerDown: (_) {
-                    _fingers++;
-                    _openingVersion = null;
-                    // The list stops where it is, under the finger.
-                    if (_gliding) {
-                      _stopGlide();
-                      _followWaiting = true;
-                    }
-                    _held = true;
-                  },
-                  onPointerUp: (_) => _onFingerUp(),
-                  onPointerCancel: (_) => _onFingerUp(),
-                  child: NotificationListener<ScrollMetricsNotification>(
-                    onNotification: _onMetrics,
-                    child: NotificationListener<ScrollNotification>(
-                      onNotification: _onScroll,
-                      child: CustomScrollView(
-                        controller: _scroll,
-                        physics: _physics,
-                        // Material's stretch indicator moves the painted first
-                        // row even while clamping physics holds its pixels.
-                        scrollBehavior: ScrollConfiguration.of(context).copyWith(overscroll: false),
-                        center: _centerKey,
-                        anchor: anchor,
-                        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.manual,
-                        slivers: [
-                          SliverToBoxAdapter(child: SizedBox(height: widget.topInset + AppSpace.sm)),
-                          SliverToBoxAdapter(
-                            key: _historyKey,
-                            child: _HistoryHeader(
-                              loading: s.loadingOlder || (s.loading && rows.isEmpty),
-                              hasMore: s.hasMoreHistory,
-                            ),
-                          ),
-                          _historySliver ??= SliverList(
-                            key: _layout.before,
-                            delegate: SliverChildBuilderDelegate(
-                              (context, i) => _buildRow(split - 1 - i),
-                              childCount: split,
-                              findChildIndexCallback: (key) {
-                                final i = key is ValueKey<String> ? _index[key.value] : null;
-                                return i == null || i >= split ? null : split - 1 - i;
-                              },
-                            ),
-                          ),
-                          SliverList(
-                            key: _centerKey,
-                            delegate: _ForwardRowDelegate(
-                              (context, i) => _buildRow(split + i, forward: (context: context, slot: i)),
-                              childCount: rows.length - split,
-                              findChildIndexCallback: (key) {
-                                final i = key is ValueKey<String> ? _index[key.value] : null;
-                                return i == null || i < split ? null : i - split;
-                              },
-                            ),
-                          ),
-                          SliverToBoxAdapter(child: SizedBox(height: bottomPad)),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              // 浮层与阅读列边缘、与输入条之间都是 12(和顶栏、输入条同一层);
-              // 手机上阅读列就是整屏宽。
-              Positioned(
-                right: math.max(0.0, (constraints.maxWidth - AppSpace.readingWidth) / 2) + AppSpace.floatInset,
-                bottom: widget.bottomInset + 12,
-                child: _jumpButton(s),
-              ),
-            ],
-          );
-        },
+      child: _chatViewport(
+        jump: _jumpButton(s),
+        wrap: _veiled,
+        header: _HistoryHeader(loading: s.loadingOlder || (s.loading && rows.isEmpty), hasMore: s.hasMoreHistory),
+        before: _historySliver ??= SliverList(
+          key: _layout.before,
+          delegate: SliverChildBuilderDelegate(
+            (context, i) => _buildRow(split - 1 - i),
+            childCount: split,
+            findChildIndexCallback: (key) {
+              final i = key is ValueKey<String> ? _index[key.value] : null;
+              return i == null || i >= split ? null : split - 1 - i;
+            },
+          ),
+        ),
+        forward: SliverList(
+          key: _layout.center,
+          delegate: _ForwardRowDelegate(
+            (context, i) => _buildRow(split + i, forward: (context: context, slot: i)),
+            childCount: rows.length - split,
+            findChildIndexCallback: (key) {
+              final i = key is ValueKey<String> ? _index[key.value] : null;
+              return i == null || i < split ? null : i - split;
+            },
+          ),
+        ),
       ),
     );
   }
@@ -2300,16 +2177,16 @@ class _FollowPhysics extends ScrollPhysics {
 /// If all content fits, the bounds coincide and dragging cannot move it away
 /// from the top.
 class _TopBoundedScrollController extends ScrollController {
-  _TopBoundedScrollController(this.leadingBoundary, this.prependCorrection);
+  _TopBoundedScrollController(this.leadingBoundary, this.anchorCorrection);
 
   final double? Function() leadingBoundary;
-  final double Function() prependCorrection;
+  final double Function() anchorCorrection;
 
   @override
   ScrollPosition createScrollPosition(ScrollPhysics physics, ScrollContext context, ScrollPosition? oldPosition) =>
       _TopBoundedScrollPosition(
         leadingBoundary: leadingBoundary,
-        prependCorrection: prependCorrection,
+        anchorCorrection: anchorCorrection,
         physics: physics,
         context: context,
         initialPixels: initialScrollOffset,
@@ -2322,7 +2199,7 @@ class _TopBoundedScrollController extends ScrollController {
 class _TopBoundedScrollPosition extends ScrollPositionWithSingleContext {
   _TopBoundedScrollPosition({
     required this.leadingBoundary,
-    required this.prependCorrection,
+    required this.anchorCorrection,
     required super.physics,
     required super.context,
     super.initialPixels,
@@ -2332,13 +2209,13 @@ class _TopBoundedScrollPosition extends ScrollPositionWithSingleContext {
   });
 
   final double? Function() leadingBoundary;
-  final double Function() prependCorrection;
+  final double Function() anchorCorrection;
 
   @override
   bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
     // The slivers now have actual geometry. Retry this layout at the same
     // readable row, without estimating heights or ending a drag/fling.
-    final correction = prependCorrection();
+    final correction = anchorCorrection();
     if (correction.abs() > precisionErrorTolerance) {
       correctBy(correction);
       return false;

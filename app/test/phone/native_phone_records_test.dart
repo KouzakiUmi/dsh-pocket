@@ -141,6 +141,7 @@ void main() {
     final channels = <MethodChannel>[];
     final renders = <Map<Object?, Object?>>[];
     final actions = <MethodCall>[];
+    final heights = <double>[];
     var failRender = true;
     messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
       if (call.method == 'resize') return call.arguments;
@@ -170,6 +171,7 @@ void main() {
           body: NativePanelHost(
             viewType: 'dsh/native/test_panel',
             initialHeight: 560,
+            onMeasuredHeight: heights.add,
             autoResize: true,
             retryKey: const ValueKey('test-retry'),
             model: const {'revision': 1},
@@ -204,6 +206,13 @@ void main() {
       find.ancestor(of: find.byType(AndroidView), matching: find.byType(SizedBox)).first,
     );
     expect(boxBefore.height, 560.0);
+    expect(heights, isEmpty);
+    await messenger.handlePlatformMessage(
+      channels.last.name,
+      channels.last.codec.encodeMethodCall(const MethodCall('height', 560.0)),
+      (_) {},
+    );
+    expect(heights, [560.0], reason: 'An exact estimate is still a measured size');
     expect(actions, isEmpty);
 
     await messenger.handlePlatformMessage(
@@ -221,6 +230,7 @@ void main() {
       find.ancestor(of: find.byType(AndroidView), matching: find.byType(SizedBox)).first,
     );
     expect(boxAfter.height, 720.0);
+    expect(heights, [560.0, 720.0]);
     expect(actions.single.method, 'retry');
   });
 

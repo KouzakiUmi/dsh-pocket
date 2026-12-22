@@ -8,6 +8,12 @@ import 'package:flutter/services.dart';
 
 import '../l10n/l10n.dart';
 
+/// Sent before a measured height changes the panel's layout. An enclosing
+/// reading list can still capture the geometry of the previous frame.
+class NativePanelResizeNotification extends Notification {
+  const NativePanelResizeNotification();
+}
+
 /// Reusable Android platform-view host for native panels (`performance`,
 /// `settings_page`, `phone_records`).
 ///
@@ -30,6 +36,7 @@ class NativePanel extends StatefulWidget {
     this.initialHeight,
     this.viewWidth,
     this.autoResize = false,
+    this.onMeasuredHeight,
     this.inlineRetry = false,
     this.eagerGestures = false,
     this.horizontalDrag = false,
@@ -58,6 +65,9 @@ class NativePanel extends StatefulWidget {
   /// Limit only the native view. A retry for a short message needs more room.
   final double? viewWidth;
   final bool autoResize;
+
+  /// Reports accepted native measurements, even if the estimate was exact.
+  final ValueChanged<double>? onMeasuredHeight;
 
   /// A single accessible retry control for fixed-height inline tools.
   final bool inlineRetry;
@@ -140,7 +150,11 @@ class _NativePanelState extends State<NativePanel> {
           final next = h.toDouble().clamp(minimum, 2400.0);
           _measured = true;
           final current = _height ?? 0;
-          if ((next - current).abs() >= 0.5) setState(() => _height = next);
+          if ((next - current).abs() >= 0.5) {
+            const NativePanelResizeNotification().dispatch(context);
+            setState(() => _height = next);
+          }
+          if (h > 0) widget.onMeasuredHeight?.call(next);
         }
         return null;
       }

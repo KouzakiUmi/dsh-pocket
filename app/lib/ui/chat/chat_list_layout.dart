@@ -6,10 +6,15 @@ class _ChatListLayout {
   final before = GlobalKey();
   final center = GlobalKey();
 
-  /// Prefer the first readable forward row as before. When the viewport
-  /// contains only history, scan that segment from the top of the screen.
-  Iterable<({int index, RenderBox child, double offset})> children(int count, int split) sync* {
-    for (final (key, forward) in [(center, true), (before, false)]) {
+  /// A prepend favors a surviving forward row. For a native resize, scan
+  /// from the top of the viewport even when both segments are visible.
+  Iterable<({int index, RenderBox child, double offset})> children(
+    int count,
+    int split, {
+    bool historyFirst = false,
+  }) sync* {
+    for (final forward in [!historyFirst, historyFirst]) {
+      final key = forward ? center : before;
       final sliver = key.currentContext?.findRenderObject();
       if (sliver is! RenderSliverMultiBoxAdaptor) continue;
       for (
@@ -32,8 +37,12 @@ class _ChatListLayout {
   /// Use the edge closest to the center, excluding the inter-message gap.
   /// For history this is the bottom, which needs no child size read during
   /// viewport layout. For forward rows skip the padding above the body.
-  Iterable<({String key, RenderBox body, double offset, bool forward})> bodies(List<ChatRow> rows, int split) sync* {
-    for (final row in children(rows.length, split)) {
+  Iterable<({String key, RenderBox body, double offset, bool forward})> bodies(
+    List<ChatRow> rows,
+    int split, {
+    bool historyFirst = false,
+  }) sync* {
+    for (final row in children(rows.length, split, historyFirst: historyFirst)) {
       RenderBox? box = row.child;
       while (box != null && box is! RenderPadding) {
         box = switch (box) {
