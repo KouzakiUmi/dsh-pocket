@@ -12,6 +12,7 @@ import '../../../state/session_deletion_state.dart';
 import '../../../state/sessions_state.dart';
 import '../../common/app_dialog.dart';
 import '../../common/native_action_panel.dart';
+import '../../theme/theme.dart';
 import '../sessions_drawer.dart' show sessionTitle;
 
 /// A disabled destructive control always explains why it cannot be used.
@@ -267,46 +268,51 @@ Future<void> deleteSessionsFlow(
   );
 }
 
-// This receipt belongs at the top: a bottom snackbar covers the composer
-// as soon as the person closes the drawer to continue chatting.
+// Drawer, sidebar and archive search share a single transient receipt. Keep it
+// out of Scaffold layout so neither the drawer nor the composer is displaced.
+final _receipts = Expando<OverlayEntry>();
+
 void _showDeletionReceipt(BuildContext context, int count) {
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  if (messenger == null) return;
-  messenger
-    ..clearMaterialBanners()
-    ..removeCurrentMaterialBanner();
-  var current = true;
-  late final ScaffoldFeatureController<MaterialBanner, MaterialBannerClosedReason> receipt;
+  final overlay = Overlay.of(context);
+  final text = context.l10n.shellChatsDeleted(count);
+  _receipts[overlay]
+    ?..remove()
+    ..dispose();
+  late final OverlayEntry entry;
   void close() {
-    if (current && messenger.mounted) receipt.close();
+    if (!identical(_receipts[overlay], entry)) return;
+    _receipts[overlay] = null;
+    entry
+      ..remove()
+      ..dispose();
   }
 
-  receipt = messenger.showMaterialBanner(
-    MaterialBanner(
-      content: _DeletionReceiptText(text: context.l10n.shellChatsDeleted(count), onTimeout: close),
-      actions: [TextButton(onPressed: close, child: Text(context.l10n.commonClose))],
-    ),
+  entry = OverlayEntry(
+    // Keep the expiry timer running if another route covers this one.
+    maintainState: true,
+    builder: (_) => _DeletionReceipt(text: text, close: close),
   );
-  unawaited(receipt.closed.then((_) => current = false));
+  _receipts[overlay] = entry;
+  overlay.insert(entry);
 }
 
-class _DeletionReceiptText extends StatefulWidget {
-  const _DeletionReceiptText({required this.text, required this.onTimeout});
+class _DeletionReceipt extends StatefulWidget {
+  const _DeletionReceipt({required this.text, required this.close});
 
   final String text;
-  final VoidCallback onTimeout;
+  final VoidCallback close;
 
   @override
-  State<_DeletionReceiptText> createState() => _DeletionReceiptTextState();
+  State<_DeletionReceipt> createState() => _DeletionReceiptState();
 }
 
-class _DeletionReceiptTextState extends State<_DeletionReceiptText> {
+class _DeletionReceiptState extends State<_DeletionReceipt> {
   late final Timer _timer;
 
   @override
   void initState() {
     super.initState();
-    _timer = Timer(const Duration(seconds: 4), widget.onTimeout);
+    _timer = Timer(const Duration(seconds: 4), widget.close);
   }
 
   @override
@@ -316,7 +322,43 @@ class _DeletionReceiptTextState extends State<_DeletionReceiptText> {
   }
 
   @override
-  Widget build(BuildContext context) => Text(widget.text);
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final chrome = DshSurfaces.maybeOf(context)?.chrome;
+    return Positioned(
+      top: 0,
+      left: 0,
+      right: 0,
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Material(
+                key: const ValueKey('session-delete-receipt'),
+                elevation: 4,
+                color: chrome?.fallbackFill ?? theme.colorScheme.surfaceContainerHigh,
+                shape: DshThemeStyle.of(context).cardShape(chrome?.hairline, chrome?.hairlineWidth),
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 16, end: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(child: Semantics(liveRegion: true, child: Text(widget.text))),
+                      const SizedBox(width: 8),
+                      TextButton(onPressed: widget.close, child: Text(context.l10n.commonClose)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 String sessionDeletionFailureText(BuildContext context, String code) => switch (code) {

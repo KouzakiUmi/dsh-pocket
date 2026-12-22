@@ -15,6 +15,7 @@ import 'package:dsh_app/ui/shell/drawer/selection_bars.dart';
 import 'package:dsh_app/ui/shell/drawer/session_deletion.dart';
 import 'package:dsh_app/ui/shell/drawer/session_tile.dart';
 import 'package:dsh_app/ui/shell/home_shell.dart';
+import 'package:dsh_app/ui/shell/session_search_page.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -151,6 +152,8 @@ void main() {
       ..supportReply = Completer<bool>()
       ..firstDeleteReply = Completer<void>();
     final fixture = await _start(tester, backend: backend, android: true);
+    final search = find.byType(SessionSearchBar);
+    final before = tester.getRect(search);
     await tester.longPress(_tile('A first'));
     await _settle(tester);
     final index = native.rows().length - 1;
@@ -180,6 +183,8 @@ void main() {
     expect(_tile('A first'), findsOneWidget);
     backend.firstDeleteReply!.complete();
     await _settle(tester);
+    expect(find.text('已永久删除 1 个对话'), findsOneWidget);
+    expect(tester.getRect(search), before);
     expect(_tile('A first'), findsNothing);
     expect(fixture.host.argsOf('workspace/archiveSession'), isEmpty);
   });
@@ -264,9 +269,12 @@ void main() {
     expect(find.text('已永久删除 1 个对话'), findsOneWidget);
     expect(tester.getRect(receiptCard).bottom, lessThan(tester.getRect(input).top));
     expect(tester.widget<EditableText>(input).focusNode.hasFocus, isTrue);
+    final beforeTimeout = tester.getRect(input);
     await tester.pump(const Duration(seconds: 4));
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.byType(MaterialBanner), findsNothing);
+    expect(receipt, findsNothing);
+    expect(tester.getRect(input), beforeTimeout);
+    expect(tester.widget<EditableText>(input).focusNode.hasFocus, isTrue);
     expect(tester.takeException(), isNull);
   });
 
@@ -275,9 +283,14 @@ void main() {
     await _singleConfirmation(tester);
     await tester.tap(_confirm);
     await _settle(tester);
-    await tester.tap(find.descendant(of: find.byType(MaterialBanner), matching: find.text('关闭')));
-    await _settle(tester);
+    final receipt = find.byKey(const ValueKey('session-delete-receipt'));
+    final search = find.byType(SessionSearchBar);
+    final before = tester.getRect(search);
     expect(find.byType(MaterialBanner), findsNothing);
+    await tester.tap(find.descendant(of: receipt, matching: find.text('关闭')));
+    await _settle(tester);
+    expect(receipt, findsNothing);
+    expect(tester.getRect(search), before);
     expect(find.byType(HomeShell), findsOneWidget);
     await tester.pump(const Duration(seconds: 4));
     expect(tester.takeException(), isNull);
@@ -289,7 +302,6 @@ void main() {
     await tester.tap(_confirm);
     await _settle(tester);
     final messenger = ScaffoldMessenger.of(tester.element(find.byType(HomeShell)));
-    messenger.removeCurrentMaterialBanner();
     messenger.showMaterialBanner(
       MaterialBanner(
         content: const Text('Another notice'),
