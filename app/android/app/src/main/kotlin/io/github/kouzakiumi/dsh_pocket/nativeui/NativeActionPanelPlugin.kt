@@ -34,6 +34,15 @@ class NativeActionPanelPlugin : FlutterPlugin {
             val page = NativeStepDetailPage(context, action)
             ActionView(page, page::render, page::dispose)
         }
+        val tableGroups = NativeMessageTable.ScrollGroups()
+        binding.register("dsh/native/message_table", needsIcons = false) { context, action, height ->
+            val table = NativeMessageTable(context, action, height)
+            ActionView(table, { data, font, _ -> table.render(data, font, tableGroups) }, table::dispose)
+        }
+        binding.register("dsh/native/message_alert") { context, action, height ->
+            val alert = NativeMessageAlert(context, action, height)
+            ActionView(alert, alert::render, alert::dispose)
+        }
         binding.register("dsh/native/message_code") { context, action, height ->
             val code = NativeMessageCode(context, action, height)
             ActionView(code, code::render, code::dispose)

@@ -28,7 +28,7 @@ Widget chatMessageBody(BuildContext context, MessageSelection message, {TextStyl
       final base = AppType.chatBody(context, color: theme.onAssistantBubble ?? Theme.of(context).colorScheme.onSurface);
       final body = theme.components.useReadingFontForReply ? theme.readingTextStyle(base) : base;
       final nodes = Plusparse.parse(MarkdownBody.inlineSource(raw, live: message.live)).children;
-      // A reply can contain dedicated Markdown (tables, media, alerts)
+      // A reply can contain dedicated Markdown (math, media, interactive cards)
       // and ordinary fences. Both paths share the same code block renderer.
       return ReplyCodeScope(
         render: (context, code) => _nativeCode(context, message, code),
@@ -38,6 +38,11 @@ Widget chatMessageBody(BuildContext context, MessageSelection message, {TextStyl
   );
 }
 
+bool _standaloneImage(MdNode node) => switch (node) {
+  MdParagraph(children: [MdImage()]) => true,
+  _ => false,
+};
+
 Widget? _replyBlocks(BuildContext context, MessageSelection message, List<MdNode> nodes, TextStyle body) {
   final theme = DshThemeStyle.of(context);
   final colors = Theme.of(context).colorScheme;
@@ -46,12 +51,25 @@ Widget? _replyBlocks(BuildContext context, MessageSelection message, List<MdNode
     final node = nodes[i++];
     final document = NativeMessageDocument(context);
     int? heading;
+    MarkdownAlertType? alertType;
     var decoration = 'none';
     var style = body;
     switch (node) {
-      case MdCodeBlock(:final language, :final code, :final closed):
-        if (MarkdownBody.isSpecialFence(language)) return null;
-        blocks.add(MarkdownBody.replyCode(language, code, closed: closed));
+      case MdCodeBlock():
+        blocks.add(MarkdownBody.replyFence(context, node, live: message.live));
+        continue;
+      case MdBlockLatex():
+        if (nodes.length == 1) return null;
+        blocks.add(MarkdownBody.replyFormula(node, body));
+        continue;
+      case MdParagraph(children: [final MdImage image]):
+        if (nodes.length == 1) return null;
+        blocks.add(MarkdownBody.replyImage(image, body));
+        continue;
+      case MdTable():
+        final table = _messageTable(context, message, node, body, live: message.live && i == nodes.length);
+        if (table == null) return null;
+        blocks.add(table);
         continue;
       case MdHeading(:final children, :final level):
         document.nodes(children);
@@ -63,10 +81,12 @@ Widget? _replyBlocks(BuildContext context, MessageSelection message, List<MdNode
           _ => 'none',
         };
       case MdBlockQuote(:final children, :final alert):
-        if (alert != null) return null;
-        document.nodes(children, separator: '\n\n');
-        style = body.copyWith(color: colors.onSurfaceVariant);
-        decoration = 'quote';
+        alertType = alert?.type;
+        document.nodes(alert?.children ?? children, separator: '\n\n');
+        if (alert == null) {
+          style = body.copyWith(color: colors.onSurfaceVariant);
+          decoration = 'quote';
+        }
       case MdHorizontalRule():
         blocks.add(Divider(height: 24, thickness: .5, color: theme.rule ?? colors.outlineVariant));
         continue;
@@ -76,13 +96,16 @@ Widget? _replyBlocks(BuildContext context, MessageSelection message, List<MdNode
         while (i < nodes.length &&
             nodes[i] is! MdCodeBlock &&
             nodes[i] is! MdHeading &&
+            nodes[i] is! MdTable &&
+            nodes[i] is! MdBlockLatex &&
+            !_standaloneImage(nodes[i]) &&
             nodes[i] is! MdBlockQuote &&
             nodes[i] is! MdHorizontalRule) {
           i++;
         }
         document.nodes(nodes.sublist(start, i), separator: '\n\n');
     }
-    if (!document.inline) return null;
+    if (!document.supportsInline || (document.out.isEmpty && alertType == null)) return null;
     blocks.add(
       _nativeText(
         context,
@@ -90,6 +113,7 @@ Widget? _replyBlocks(BuildContext context, MessageSelection message, List<MdNode
         document,
         style,
         heading: heading,
+        alert: alertType,
         decoration: decoration,
         multiple: blocks.isNotEmpty || i < nodes.length,
         live: message.live && i == nodes.length,
@@ -161,6 +185,7 @@ Widget _nativeText(
   required bool live,
   bool multiple = false,
   int? heading,
+  MarkdownAlertType? alert,
   String decoration = 'none',
   ReplyCode? code,
 }) {
@@ -182,12 +207,15 @@ Widget _nativeText(
       'rule': (decoration == 'marker' ? theme.rule ?? colors.primary : colors.outlineVariant).toARGB32(),
     },
     if (code != null) ..._codeFields(context, code),
+    if (alert != null) ..._alertFields(context, alert),
   };
   return LayoutBuilder(
     builder: (context, constraints) {
       final maxWidth = constraints.hasBoundedWidth ? constraints.maxWidth : MediaQuery.sizeOf(context).width;
       final inset = code != null
           ? 32.0
+          : alert != null
+          ? 26.0
           : decoration == 'marker'
           ? 11.0
           : decoration == 'quote'
@@ -215,37 +243,20 @@ Widget _nativeText(
             _InlineMessage(
               width: width,
               message: message,
-              text: text.substring(part.start, part.end),
-              spans: parts.length == 1
-                  ? document.spans
-                  : [
-                      for (final span in document.spans)
-                        if ((span['end'] as int) > part.start && (span['start'] as int) < part.end)
-                          {
-                            ...span,
-                            'start': math.max(0, (span['start'] as int) - part.start),
-                            'end': math.min(part.end, span['end'] as int) - part.start,
-                          },
-                    ],
-              links: [
-                for (final link in document.links)
-                  if (link.end > part.start && link.start < part.end)
-                    (
-                      start: math.max(0, link.start - part.start),
-                      end: math.min(part.end, link.end) - part.start,
-                      url: link.url,
-                    ),
-              ],
+              run: _messageRun(document, text, part),
               split: multiple || parts.length > 1,
               markdown: !prompt,
               live: live && part == parts.last,
               fields: fields,
               code: code,
+              alert: alert != null,
               first: part == parts.first,
               style: style,
               initialHeight:
                   part.height +
-                  (code == null
+                  (alert != null
+                      ? (part == parts.first ? 48 : 20)
+                      : code == null
                       ? 0
                       : part == parts.first
                       ? 60
@@ -256,6 +267,22 @@ Widget _nativeText(
       );
     },
   );
+}
+
+Map<String, Object> _alertFields(BuildContext context, MarkdownAlertType type) {
+  final alert = MarkdownBody.replyTheme(context).styleSheet.alert!.overrideFor(type)!;
+  final dark = Theme.of(context).brightness == Brightness.dark;
+  final theme = DshThemeStyle.of(context);
+  final card = theme.pack == null
+      ? null
+      : nativeCardTheme(context, modelRadius: BorderRadius.circular(theme.scaleRadius(AppShape.sm)));
+  return {
+    'title': alert.title!,
+    'icon': alert.icon!.codePoint,
+    'tone': alert.color!.toARGB32(),
+    'fill': (alert.backgroundColor ?? alert.color!.withValues(alpha: dark ? 0.12 : 0.08)).toARGB32(),
+    if (card != null) 'cardStyle': card.style,
+  };
 }
 
 Map<String, Object> _codeFields(BuildContext context, ReplyCode code) {
@@ -313,15 +340,68 @@ List<_MessagePart> _messageParts(TextPainter painter, String text, double limit)
   return parts;
 }
 
+// The wire format contains nested rows, spans and font descriptors.
+bool _sameField(Object? a, Object? b) {
+  if (a == b) return true;
+  if (a is List && b is List && a.length == b.length) {
+    for (var i = 0; i < a.length; i++) {
+      if (!_sameField(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (a is Map && b is Map && a.length == b.length) {
+    return a.entries.every((e) => b.containsKey(e.key) && _sameField(e.value, b[e.key]));
+  }
+  return false;
+}
+
+typedef _MessageRun = ({String text, List<Map<String, Object>> spans, List<MessageLink> links});
+
+extension on _MessageRun {
+  Map<String, Object> get model => {
+    'text': text,
+    'spans': spans,
+    if (links.isNotEmpty)
+      'links': [
+        for (final link in links) {'start': link.start, 'end': link.end},
+      ],
+  };
+}
+
+const _MessageRun _emptyRun = (text: '', spans: [], links: []);
+
+_MessageRun _messageRun(NativeMessageDocument document, String text, _MessagePart part) {
+  if (part.start == 0 && part.end == text.length) {
+    return (text: text, spans: document.spans, links: document.links);
+  }
+  return (
+    text: text.substring(part.start, part.end),
+    spans: [
+      for (final span in document.spans)
+        if ((span['end'] as int) > part.start && (span['start'] as int) < part.end)
+          {
+            ...span,
+            'start': math.max(0, (span['start'] as int) - part.start),
+            'end': math.min(part.end, span['end'] as int) - part.start,
+          },
+    ],
+    links: [
+      for (final link in document.links)
+        if (link.end > part.start && link.start < part.end)
+          (start: math.max(0, link.start - part.start), end: math.min(part.end, link.end) - part.start, url: link.url),
+    ],
+  );
+}
+
 class _InlineMessage extends ConsumerStatefulWidget {
   const _InlineMessage({
     required this.fields,
-    required this.code,
+    this.code,
+    this.alert = false,
+    this.cells,
     required this.first,
     required this.message,
-    required this.text,
-    required this.spans,
-    required this.links,
+    required this.run,
     required this.split,
     required this.markdown,
     required this.live,
@@ -333,11 +413,11 @@ class _InlineMessage extends ConsumerStatefulWidget {
 
   final Map<String, Object> fields;
   final ReplyCode? code;
+  final bool alert;
+  final List<List<_MessageRun>>? cells;
   final bool first;
   final MessageSelection message;
-  final String text;
-  final List<Map<String, Object>> spans;
-  final List<MessageLink> links;
+  final _MessageRun run;
   final bool split;
   final bool markdown;
   final bool live;
@@ -363,30 +443,22 @@ class _InlineMessageState extends ConsumerState<_InlineMessage> with AutomaticKe
   Map<String, Object> _renderModel(Map<String, Object> data) {
     final settled = widget.split && !widget.live && widget.message.live;
     final previous = _settled;
-    if (settled && previous != null && listEquals(_destinations, widget.links)) {
-      bool same(String key, Object value) {
-        final old = previous[key];
-        if (key == 'links') return true;
-        if (value is List<String>) return listEquals(old as List<String>?, value);
-        if (value is List<Map<String, Object>>) {
-          return old is List<Map<String, Object>> &&
-              old.length == value.length &&
-              value.asMap().entries.every((e) => mapEquals(old[e.key], e.value));
-        }
-        if (value is Map && old is Map) {
-          return mapEquals(old, value) ||
-              value['themeFont'] is Map &&
-                  old['themeFont'] is Map &&
-                  mapEquals(old['themeFont'] as Map, value['themeFont'] as Map);
-        }
-        return value == old;
-      }
-
-      if (previous.length == data.length + 1 && data.entries.every((e) => same(e.key, e.value))) return previous;
+    final destinations = widget.cells == null
+        ? widget.run.links
+        : [
+            for (final row in widget.cells!)
+              for (final cell in row) ...cell.links,
+          ];
+    if (settled &&
+        previous != null &&
+        listEquals(_destinations, destinations) &&
+        previous.length == data.length + 1 &&
+        data.entries.every((e) => _sameField(previous[e.key], e.value))) {
+      return previous;
     }
     data['revision'] = ++_revision;
     _settled = settled ? data : null;
-    _destinations = settled ? widget.links : null;
+    _destinations = settled ? destinations : null;
     return data;
   }
 
@@ -475,41 +547,62 @@ class _InlineMessageState extends ConsumerState<_InlineMessage> with AutomaticKe
       }
     }
     final code = widget.code;
+    final table = widget.cells;
+    final kind = table != null
+        ? 'table'
+        : widget.alert
+        ? 'alert'
+        : code != null
+        ? 'code'
+        : 'body';
     final model = _renderModel({
       ...widget.fields,
-      if (code != null) 'header': widget.first,
-      'text': widget.text,
-      'spans': widget.spans,
+      if (code != null || widget.alert) 'header': widget.first,
+      if (table == null) ...widget.run.model,
       'size': style.fontSize ?? 16.0,
       'lineHeight': style.height ?? 1.5,
       'letterSpacing': style.letterSpacing ?? 0.0,
       'fg': (style.color ?? colors.onSurface).toARGB32(),
       'accent': colors.primary.toARGB32(),
       if (widget.font.isNotEmpty) 'uiFont': widget.font,
-      if (widget.links.isNotEmpty)
-        'links': [
-          for (final link in widget.links) {'start': link.start, 'end': link.end},
-        ],
       'live': widget.live,
       'tap': message.onTap != null,
       'actions': [for (final action in actions) action.$1],
     });
     final revision = _revision;
     return NativePanelHost(
-      viewType: code == null ? 'dsh/native/message_body' : 'dsh/native/message_code',
-      horizontalDrag: code != null && !code.wrap,
+      key: ValueKey(kind),
+      viewType: 'dsh/native/message_$kind',
+      horizontalDrag: table != null || code != null && !code.wrap,
       autoResize: true,
       textGestures: true,
       initialHeight: widget.initialHeight,
       viewWidth: widget.width,
       inlineRetry: true,
       onFailure: () => _keepSelection(false),
-      retryKey: ValueKey(code == null ? 'message-body-retry' : 'message-code-retry'),
+      retryKey: ValueKey('message-$kind-retry'),
       model: model,
       onAction: (call) async {
         if (!mounted || revision != _revision) return;
         final args = call.arguments;
         if (args is! Map || args['revision'] is! int || args['revision'] != revision) return;
+        var links = widget.run.links;
+        var text = widget.run.text;
+        if (table != null) {
+          final row = args['row'];
+          final column = args['column'];
+          if (row is! int ||
+              row < 0 ||
+              row >= table.length ||
+              column is! int ||
+              column < 0 ||
+              column >= table[row].length) {
+            return;
+          }
+          final cell = table[row][column];
+          links = cell.links;
+          text = cell.text;
+        }
         switch (call.method) {
           case 'copy':
             if (widget.first) code?.copy();
@@ -523,14 +616,14 @@ class _InlineMessageState extends ConsumerState<_InlineMessage> with AutomaticKe
             if (args['y'] case final num y) unawaited(_scrollEdge(y.toDouble()));
           case 'link':
             final index = args['index'];
-            if (_selected || index is! int || index < 0 || index >= widget.links.length) return;
-            MarkdownBody.openLink(context, widget.links[index].url);
+            if (_selected || index is! int || index < 0 || index >= links.length) return;
+            MarkdownBody.openLink(context, links[index].url);
           case 'tap':
             if (!_selected) message.onTap?.call();
           case 'select':
             final index = args['index'];
             if (index is! int || index < 0 || index >= actions.length) return;
-            final selected = selectedMessageRange(widget.text, args);
+            final selected = selectedMessageRange(text, args);
             if (selected == null) return;
             _keepSelection(false);
             actions[index].$2(selected);

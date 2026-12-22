@@ -117,7 +117,7 @@ class MarkdownBody extends StatefulWidget {
   final Color? foreground;
 
   /// 表格单列最宽多少;更长的单元格在列内换行,而不是把整表拉得很长。
-  static const _maxColumnWidth = 260.0;
+  static const maxColumnWidth = 260.0;
 
   /// A reply this long, or one that streams, is drawn in blocks of about this
   /// many characters, one GptMarkdown each behind its own repaint boundary
@@ -156,14 +156,11 @@ class MarkdownBody extends StatefulWidget {
     );
   }
 
+  static GptMarkdownThemeData replyTheme(BuildContext context, {TableTint tint = TableTint.follow}) =>
+      _themeFor(Theme.of(context), false, context.l10n, tint, reply: DshThemeStyle.of(context).pack != null);
+
   static TextStyle replyHeading(BuildContext context, int level) {
-    final theme = _themeFor(
-      Theme.of(context),
-      false,
-      context.l10n,
-      TableTint.follow,
-      reply: DshThemeStyle.of(context).pack != null,
-    );
+    final theme = replyTheme(context);
     return [theme.h1, theme.h2, theme.h3, theme.h4, theme.h5, theme.h6][level - 1]!;
   }
 
@@ -257,7 +254,7 @@ class MarkdownBody extends StatefulWidget {
         ),
         hr: HrStyle(thickness: 0.5, color: colors.outlineVariant),
         // 表格:细线网格、方角、表头加粗;列宽随内容,但单列
-        // 不超过 [_maxColumnWidth](长文字在列内换行),整表放不下时横向滚动。
+        // 不超过 [maxColumnWidth](长文字在列内换行),整表放不下时横向滚动。
         // 方角:表头与隔行的底色是矩形填充,没有跟着圆角裁剪(gpt_markdown
         // 1.4.0),圆角会让四角露出方形色块;上游修好后可换回 AppShape.md。
         table: TableStyle(
@@ -269,7 +266,7 @@ class MarkdownBody extends StatefulWidget {
           headerBackground: tableFills.header,
           rowStripeColor: tableFills.stripe,
           cellPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          columnWidth: const _CappedIntrinsicColumnWidth(_maxColumnWidth),
+          columnWidth: const _CappedIntrinsicColumnWidth(maxColumnWidth),
           overflow: TableOverflow.scroll,
         ),
       ),
@@ -532,15 +529,20 @@ class MarkdownBody extends StatefulWidget {
 
   static String? _language(String name) => name.trim().isEmpty ? null : name.trim().split(_whitespaceRun).first;
 
-  // Special fences require their own preview, approval or streaming state.
-  static bool isSpecialFence(String name) {
-    final language = _language(name);
-    return language == 'action-card' ||
-        language == 'dsh-ui' ||
-        language == 'dsh-app' ||
-        language == pendingMathLanguage ||
-        const {'html', 'htm'}.contains(language?.toLowerCase());
+  // Use the same preview, approval and streaming paths when a fence is
+  // surrounded by native message views instead of a GptMarkdown.
+  static Widget replyFence(BuildContext context, MdCodeBlock fence, {required bool live}) {
+    final code = live && !fence.closed ? '${fence.code}$_cursorSentinel' : fence.code;
+    return _buildCode(context, fence.language, code, fence.closed);
   }
+
+  static Widget replyImage(MdImage image, TextStyle body) => MarkdownImageFont(
+    size: body.fontSize ?? 16,
+    child: MarkdownImage(url: image.url, width: image.width, height: image.height),
+  );
+
+  static Widget replyFormula(MdBlockLatex block, TextStyle body) =>
+      MathFormula(tex: block.tex, style: body, display: true);
 
   static Widget _buildCode(BuildContext context, String name, String code, bool closed) {
     final language = _language(name);
@@ -579,13 +581,9 @@ class MarkdownBody extends StatefulWidget {
         trailing: code.contains(_cursorSentinel) ? _cursorSpan(style) : null,
       );
     }
-    return replyCode(name, code, closed: closed);
-  }
-
-  static CodeBlock replyCode(String name, String code, {required bool closed}) {
     return CodeBlock(
       code: code.replaceAll(_cursorSentinel, ''),
-      language: _language(name) ?? scriptLanguage(code),
+      language: language ?? scriptLanguage(code),
       replyActions: true,
       closed: closed,
     );

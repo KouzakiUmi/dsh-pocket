@@ -5,7 +5,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show ValueListenable, listEquals, mapEquals;
+import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:flutter/gestures.dart' show kLongPressTimeout, kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -18,6 +18,7 @@ import '../../../desktop/ui/right_click.dart';
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../plugins/native/native_state.dart' show nativeMessageActionsProvider;
+import '../../../state/table_tint_state.dart';
 import '../../common/native_action_panel.dart' show nativeActionsProvider;
 import '../../common/native_panel_host.dart';
 import '../../plugins/native/native_taps.dart' show NativeComposerScope;
@@ -35,6 +36,7 @@ import 'message_menu.dart';
 import 'native_message_document.dart';
 
 part 'native_message_body.dart';
+part 'native_message_table.dart';
 
 /// A message's text, selectable where it is: a long-press selects the word
 /// under the finger, the handles drag the range. The toolbar over the

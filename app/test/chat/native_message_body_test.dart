@@ -1,9 +1,13 @@
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/chat_state.dart';
+import 'package:dsh_app/state/table_tint_state.dart';
 import 'package:dsh_app/ui/bots/bot_chat_kit.dart';
 import 'package:dsh_app/ui/chat/agent_chat_list.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
+import 'package:dsh_app/ui/chat/dsh_ui/dsh_ui.dart';
 import 'package:dsh_app/ui/chat/render/markdown_body.dart';
+import 'package:dsh_app/ui/chat/render/markdown_image.dart';
+import 'package:dsh_app/ui/chat/render/markdown_math.dart';
 import 'package:dsh_app/ui/chat/widgets/user_bubble.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -15,6 +19,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'support/harness.dart';
 
 const _type = 'dsh/native/message_body';
+const _table = 'dsh/native/message_table';
+const _alert = 'dsh/native/message_alert';
 const _code = 'dsh/native/message_code';
 
 void main() {
@@ -41,7 +47,7 @@ void main() {
       (channels[type] ??= []).add(channel);
       bus.setMockMethodCallHandler(channel, (call) async {
         expect(call.method, 'render');
-        if ((type == _type || type == _code) && fail) throw PlatformException(code: 'render_failed');
+        if (type.startsWith('dsh/native/message_') && fail) throw PlatformException(code: 'render_failed');
         models[channel] = call.arguments as Map;
         return null;
       });
@@ -264,9 +270,194 @@ void main() {
 
   testWidgets('alert quotes keep their priority and ordinary code in rich Markdown is still native', (tester) async {
     await rich(tester, '> [!WARNING]\n> Be careful\n\n```sh\necho ok\n```');
-    expect(find.byType(MarkdownBody), findsOneWidget);
+    expect(find.byType(MarkdownBody), findsNothing);
+    final warning = models[channels[_alert]!.single]!;
+    expect(warning['text'], 'Be careful');
+    expect(warning['title'], isNotEmpty);
+    expect(warning['header'], isTrue);
     expect(models[channels[_code]!.single]!['text'], 'echo ok');
     expect(channels[_type], isNull);
+  });
+
+  testWidgets('all alert kinds carry localized labels, pack shape and selectable content', (tester) async {
+    usePhoneView(tester);
+    const theme = ThemePack(
+      id: 'cut',
+      name: 'Cut',
+      shapes: ThemeShapeSpec(cornerStyle: ThemeCornerStyle.bevel),
+    );
+    final quotes = <String>[];
+    const kinds = ['NOTE', 'TIP', 'IMPORTANT', 'WARNING', 'CAUTION'];
+    await rich(
+      tester,
+      [for (final kind in kinds) '> [!$kind]\n> **内容** [说明](https://example.com/private)'].join('\n\n'),
+      pack: theme,
+      quote: quotes.add,
+    );
+    expect(find.byType(MarkdownBody), findsNothing);
+    final alerts = [for (final channel in channels[_alert]!) models[channel]!];
+    expect(alerts, hasLength(5));
+    expect(alerts.map((e) => e['title']).toSet(), hasLength(5));
+    for (final alert in alerts) {
+      expect(alert['text'], '内容 说明');
+      expect(alert['cardStyle']['shape'], 'bevel');
+      expect(alert['links'], [
+        {'start': 3, 'end': 5},
+      ]);
+      expect(alert.toString(), isNot(contains('private')));
+      expect(alert['fill'], isNot(0));
+    }
+    final first = alerts.first;
+    await emit(tester, 'select', {
+      'revision': first['revision'],
+      'index': action(first, '引用'),
+      'start': 0,
+      'end': 2,
+    }, channel: channels[_alert]!.first);
+    expect(quotes, ['内容']);
+  });
+
+  testWidgets('table respects tint, alignment and bounded width and routes selection by cell', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({TableTintController.key: 'fill'});
+    final quotes = <String>[];
+    await rich(
+      tester,
+      '前言\n\n|标题|对齐|数量|\n|:---|:---:|---:|\n|**甲**|[😀好](https://example.com/private)|3|\n|乙||${"长" * 36}|\n\n结尾',
+      quote: quotes.add,
+    );
+    expect(find.byType(MarkdownBody), findsNothing);
+    final channel = channels[_table]!.single;
+    final table = models[channel]!;
+    expect(table['aligns'], ['left', 'center', 'right']);
+    expect(table['widths'].last, 260.0);
+    expect(table.toString(), isNot(contains('private')));
+    final rows = table['rows'] as List;
+    expect(rows, hasLength(3));
+    expect(rows[0]['header'], isTrue);
+    expect(rows[0]['fill'], isNot(0));
+    expect(rows[1]['fill'], 0);
+    expect(rows[2]['fill'], isNot(0));
+    expect(rows[1]['cells'][0]['spans'].first['bold'], isTrue);
+    expect(rows[1]['cells'][1]['links'], [
+      {'start': 0, 'end': 3},
+    ]);
+    expect(rows[2]['cells'][1]['text'], '');
+    expect(bodies().map((m) => m['text']), ['前言', '结尾']);
+    Future<void> pick(int row, int col, int start, {int? revision}) => emit(tester, 'select', {
+      'revision': revision ?? table['revision'],
+      'index': action(table, '引用'),
+      'row': row,
+      'column': col,
+      'start': start,
+      'end': 3,
+    }, channel: channel);
+    await pick(1, 1, 1);
+    await pick(-1, 1, 0);
+    await pick(1, 3, 0);
+    await pick(1, 1, 0, revision: 0);
+    expect(quotes, isEmpty);
+    await pick(1, 1, 0);
+    expect(quotes, ['😀好']);
+  });
+
+  testWidgets('tall tables share column geometry, not groups, and keep all rows in order', (tester) async {
+    usePhoneView(tester);
+    SharedPreferences.setMockInitialValues({TableTintController.key: 'none'});
+    final rows = [for (var i = 0; i < 78; i++) '|第$i行|$i|'];
+    await rich(tester, '|标签|值|\n|---|---|\n${rows.join("\n")}\n\n中间\n\n|第二张|值|\n|---|---|\n|不同|1|');
+    final tables = [for (final channel in channels[_table]!) models[channel]!];
+    expect(tables.length, greaterThan(2));
+    final first = tables.first;
+    final labels = <String>[];
+    for (final model in tables.take(tables.length - 1)) {
+      expect(model['widths'], first['widths']);
+      expect(model['group'], first['group']);
+      for (final row in model['rows'] as List) {
+        expect(row['fill'], 0);
+        labels.add(row['cells'][0]['text'] as String);
+      }
+    }
+    expect(labels, ['标签', for (var i = 0; i < 78; i++) '第$i行']);
+    expect(tables.last['group'], isNot(first['group']));
+  });
+
+  testWidgets('standalone media, display math and interactive fences do not displace native blocks', (tester) async {
+    usePhoneView(tester);
+    await rich(tester, r'''开头
+
+![图](https://example.com/example.png)
+
+|甲|乙|
+|---|---|
+|1|2|
+
+$$x^2$$
+
+> [!NOTE]
+> 注解
+
+```dsh-ui
+{}
+```
+
+结尾''');
+    expect(find.byType(MarkdownBody), findsNothing);
+    expect(find.byType(MarkdownImage), findsOneWidget);
+    expect(find.byType(MathFormula), findsOneWidget);
+    expect(find.byType(DshUiBlock), findsOneWidget);
+    expect(channels[_code], isNull);
+    expect(channels[_table], hasLength(1));
+    expect(channels[_alert], hasLength(1));
+    expect(bodies().map((m) => m['text']), ['开头', '结尾']);
+  });
+
+  testWidgets('a failed table retries in place and completed rows stay put as the reply grows', (tester) async {
+    usePhoneView(tester);
+    const text = '|甲|乙|\n|---|---|\n|1|2|';
+    fail = true;
+    await rich(tester, text, live: true);
+    expect(find.byType(MarkdownBody), findsNothing);
+    const retry = ValueKey('message-table-retry');
+    expect(find.byKey(retry), findsOneWidget);
+    fail = false;
+    await tester.tap(find.byKey(retry));
+    await pumpFrames(tester);
+    expect(find.byKey(retry), findsNothing);
+    final channel = channels[_table]!.last;
+    expect(models[channel]!['live'], isTrue);
+    await rich(tester, '$text\n\n正文', live: true);
+    final closed = models[channel]!;
+    expect(closed['live'], isFalse);
+    await rich(tester, '$text\n\n正文继续', live: true);
+    expect(identical(models[channel], closed), isTrue);
+    expect(bodyWithText('正文继续')['live'], isTrue);
+  });
+
+  testWidgets('oversize linked cells and alerts preserve emoji boundaries across bands', (tester) async {
+    usePhoneView(tester);
+    final label = '🙂单元格' * 500;
+    await rich(tester, '|甲|乙|\n|---|---|\n|[**$label**](https://example.com/a)|同一行|\n\n> [!TIP]\n> $label');
+    final chunks = [for (final channel in channels[_table]!) models[channel]!];
+    expect(chunks.length, greaterThan(1));
+    final parts = [
+      for (final chunk in chunks)
+        for (final row in chunk['rows'] as List)
+          if (row['header'] == false) row['cells'][0] as Map,
+    ];
+    expect(parts.map((c) => c['text']).join(), label);
+    for (final cell in parts) {
+      final text = cell['text'] as String;
+      expect(text.runes, isNot(contains(0xfffd)));
+      expect(cell['links'], [
+        {'start': 0, 'end': text.length},
+      ]);
+      expect(cell['spans'].first['bold'], true);
+    }
+    final alerts = [for (final channel in channels[_alert]!) models[channel]!];
+    expect(alerts.length, greaterThan(1));
+    expect(alerts.where((e) => e['header'] == true), hasLength(1));
+    expect(alerts.map((e) => e['text']).join(), label);
   });
 
   testWidgets('native replies apply and clear reading fonts and inline code colors in place', (tester) async {

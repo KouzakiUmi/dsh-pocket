@@ -33,7 +33,7 @@ void main() {
       if (body) channels.add(channel);
       bus.setMockMethodCallHandler(channel, (call) async {
         expect(call.method, 'render');
-        if (body) models[channel] = call.arguments as Map;
+        models[channel] = call.arguments as Map;
         return null;
       });
       return args['id'];
@@ -121,6 +121,33 @@ void main() {
     expect(dangerous['links'], hasLength(1));
     await link(tester, dangerous, 0);
     expect(launches, hasLength(1));
+  });
+
+  testWidgets('Agent table links resolve by cell and reject stale or incomplete addresses', (tester) async {
+    await openReply(tester, '''
+|甲|乙|
+|---|---|
+|[相同](https://example.com/a)|[相同](https://example.com/b)|
+
+> [!TIP]
+> [相同](https://example.com/c)''');
+    final table = views.singleWhere((channel) => channel.name.startsWith('dsh/native/message_table/'));
+    final alert = views.singleWhere((channel) => channel.name.startsWith('dsh/native/message_alert/'));
+    final revision = models[table]!['revision'] as int;
+    final pick = {'revision': revision, 'row': 1, 'column': 1, 'index': 0};
+    await emit(tester, 'link', {'revision': revision, 'index': 0}, channel: table);
+    await emit(tester, 'link', {...pick, 'revision': revision - 1}, channel: table);
+    await emit(tester, 'link', {...pick, 'row': 0}, channel: table);
+    await emit(tester, 'link', {...pick, 'column': 2}, channel: table);
+    expect(launches, isEmpty);
+    await emit(tester, 'link', pick, channel: table);
+    await emit(tester, 'link', {...pick, 'column': 0}, channel: table);
+    await emit(tester, 'link', {'revision': models[alert]!['revision'], 'index': 0}, channel: alert);
+    expect(launches.map((e) => e.arguments['url']), [
+      'https://example.com/b',
+      'https://example.com/a',
+      'https://example.com/c',
+    ]);
   });
 
   testWidgets('long prose uses ordered native chunks and the last chunk quotes its own range', (tester) async {

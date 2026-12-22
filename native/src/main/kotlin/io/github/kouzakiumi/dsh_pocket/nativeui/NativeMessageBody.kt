@@ -41,6 +41,13 @@ internal data class NativeMessageLink(
     val end: Int,
 )
 
+/** Selectable text and its cell-relative or paragraph-relative ranges. */
+internal data class NativeMessageRun(
+    val text: String,
+    val spans: List<MessageSelectionSpan>,
+    val links: List<NativeMessageLink>,
+)
+
 /** Validated payload rendered by [NativeMessageBody]. */
 internal data class NativeMessageBodyModel(
     val revision: Int,
@@ -89,9 +96,7 @@ internal data class NativeMessageBodyModel(
             return out
         }
 
-        fun parse(value: Any?): NativeMessageBodyModel? {
-            val map = value as? Map<*, *> ?: return null
-            val revision = (map["revision"] as? Int)?.takeIf { it >= 1 } ?: return null
+        fun parseRun(map: Map<*, *>): NativeMessageRun? {
             val text = map["text"] as? String ?: return null
             val spans = when (val rawSpans = map["spans"]) {
                 null -> emptyList()
@@ -105,6 +110,13 @@ internal data class NativeMessageBodyModel(
                 else -> return null
             }
             val links = parseLinks(map["links"], text) ?: return null
+            return NativeMessageRun(text, spans, links)
+        }
+
+        fun parse(value: Any?): NativeMessageBodyModel? {
+            val map = value as? Map<*, *> ?: return null
+            val revision = (map["revision"] as? Int)?.takeIf { it >= 1 } ?: return null
+            val (text, spans, links) = parseRun(map) ?: return null
             val fg = parseColor(map["fg"]) ?: return null
             val accent = parseColor(map["accent"]) ?: return null
             val size = (map["size"] as? Number)?.toDouble()?.takeIf { it.isFinite() && it > 0.0 } ?: return null
@@ -161,7 +173,9 @@ internal data class NativeMessageBodyModel(
 class NativeMessageBody(
     context: Context,
     private val action: (String, Map<String, Any>) -> Unit,
-    private val height: (Double) -> Unit,
+    // A nested body is measured by its parent (e.g. a table row). Do not
+    // enqueue another measurement for every cell on every streamed update.
+    private val height: ((Double) -> Unit)? = null,
 ) : FrameLayout(context) {
 
     private var model: NativeMessageBodyModel? = null
@@ -602,13 +616,13 @@ class NativeMessageBody(
     }
 
     private fun scheduleHeightReport() {
-        if (disposed) return
+        if (height == null || disposed) return
         removeCallbacks(reportRunnable)
         post(reportRunnable)
     }
 
     private fun measureAndReportHeight(force: Boolean) {
-        if (disposed || model == null || width <= 0) return
+        if (height == null || disposed || model == null || width <= 0) return
         bodyText.measure(
             MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),

@@ -33,7 +33,8 @@ class NativeMessageDocument {
   // Interactive blocks, heading semantics, math and media have
   // dedicated renderers. Never flatten them inside the actual conversation.
   bool _inline = true;
-  bool get inline => _inline && out.isNotEmpty;
+  // Empty cells and title-only alerts are valid. A media-only cell is not.
+  bool get supportsInline => _inline;
 
   void markdown(String source) => nodes(Plusparse.parse(source).children, separator: '\n\n');
 

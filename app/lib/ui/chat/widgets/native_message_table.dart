@@ -1,0 +1,154 @@
+part of 'message_selection.dart';
+
+typedef _MessageRow = ({int index, double height, List<_MessageRun> cells});
+
+/// Measure the whole table once so all platform views use the same columns.
+/// Split exceptionally tall cells at line boundaries, never inside a span
+/// without also rebasing its selection and link offsets.
+Widget? _messageTable(
+  BuildContext context,
+  MessageSelection message,
+  MdTable table,
+  TextStyle style, {
+  required bool live,
+}) {
+  final rows = [table.header, ...table.rows];
+  final count = rows.fold(0, (n, row) => math.max(n, row.cells.length));
+  if (count == 0) return null;
+  final widths = List.filled(count, 24.0);
+  final aligns = [
+    for (var col = 0; col < count; col++)
+      if (col < table.aligns.length && table.aligns[col] != MdAlign.none) table.aligns[col].name else 'start',
+  ];
+  final scaler = MediaQuery.textScalerOf(context);
+  final direction = Directionality.of(context);
+  final limit = math.min(1300.0, 3000 / MediaQuery.devicePixelRatioOf(context));
+  final bands = <List<_MessageRow>>[];
+  var height = 0.0;
+  for (final (index, row) in rows.indexed) {
+    final slices = <List<_MessageRun>>[];
+    final heights = <double>[];
+    for (final (col, cell) in row.cells.indexed) {
+      final document = NativeMessageDocument(context)..nodes(cell.content);
+      if (!document.supportsInline) return null;
+      final text = document.out.toString();
+      final painter = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: index == 0 ? style.copyWith(fontWeight: FontWeight.w600) : style,
+        ),
+        textScaler: scaler,
+        textDirection: direction,
+      )..layout(maxWidth: MarkdownBody.maxColumnWidth - 24);
+      final width = (painter.maxIntrinsicWidth.ceilToDouble() + 24).clamp(24.0, MarkdownBody.maxColumnWidth);
+      widths[col] = math.max(widths[col], width);
+      final parts = _messageParts(painter, text, math.max(1.0, limit - 16));
+      painter.dispose();
+      for (final (n, part) in parts.indexed) {
+        if (n == slices.length) {
+          slices.add(List.filled(count, _emptyRun));
+          heights.add(0);
+        }
+        heights[n] = math.max(heights[n], part.height + 16);
+        slices[n][col] = _messageRun(document, text, part);
+      }
+    }
+    for (final (n, cells) in slices.indexed) {
+      if (bands.isEmpty || height + heights[n] > limit) {
+        bands.add([]);
+        height = 0;
+      }
+      bands.last.add((index: index, height: heights[n], cells: cells));
+      height += heights[n];
+    }
+  }
+  return _ReplyTable(message: message, style: style, live: live, widths: widths, aligns: aligns, bands: bands);
+}
+
+class _ReplyTable extends ConsumerStatefulWidget {
+  const _ReplyTable({
+    required this.message,
+    required this.style,
+    required this.live,
+    required this.widths,
+    required this.aligns,
+    required this.bands,
+  });
+
+  final MessageSelection message;
+  final TextStyle style;
+  final bool live;
+  final List<double> widths;
+  final List<String> aligns;
+  final List<List<_MessageRow>> bands;
+
+  @override
+  ConsumerState<_ReplyTable> createState() => _ReplyTableState();
+}
+
+class _ReplyTableState extends ConsumerState<_ReplyTable> {
+  // Local to one mounted table. Never use session or message identifiers.
+  static int _nextGroup = 0;
+  final _group = ++_nextGroup;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = DshThemeStyle.of(context);
+    final style = widget.style;
+    final role = theme.components.useReadingFontForReply ? theme.typography.readingFont : 'system';
+    final font = nativeFontFields(nativeThemeFont(theme, role: role), style.fontFamily);
+    final table = MarkdownBody.replyTheme(context, tint: ref.watch(tableTintProvider)).styleSheet.table!;
+    int fill(int index) {
+      if (index == 0) return table.headerBackground!.toARGB32();
+      return index.isEven ? table.rowStripeColor?.toARGB32() ?? 0 : 0;
+    }
+
+    // Android rounds each cell and grid line independently to whole pixels.
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    final rule = math.max(1, (ratio * .5).round());
+    final total =
+        (widget.widths.fold(0, (px, w) => px + (w * ratio).round()) + rule * (widget.widths.length + 1)) / ratio;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = math.min(
+          total,
+          constraints.hasBoundedWidth ? constraints.maxWidth : MediaQuery.sizeOf(context).width,
+        );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final band in widget.bands)
+              _InlineMessage(
+                width: width,
+                message: widget.message,
+                run: _emptyRun,
+                cells: [for (final row in band) row.cells],
+                fields: {
+                  'group': _group,
+                  'grid': table.borderColor!.toARGB32(),
+                  'widths': widget.widths,
+                  'aligns': widget.aligns,
+                  'rows': [
+                    for (final row in band)
+                      {
+                        'header': row.index == 0,
+                        'fill': fill(row.index),
+                        'cells': [for (final cell in row.cells) cell.model],
+                      },
+                  ],
+                },
+                first: band == widget.bands.first,
+                split: true,
+                markdown: true,
+                live: widget.live && band == widget.bands.last,
+                style: style,
+                font: font,
+                initialHeight: band.fold(0.0, (h, row) => h + row.height),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}

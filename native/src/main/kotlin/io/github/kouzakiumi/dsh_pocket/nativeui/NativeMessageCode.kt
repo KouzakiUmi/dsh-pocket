@@ -240,7 +240,7 @@ class NativeMessageCode(
             } else {
                 action(method, args)
             }
-        }) {}
+        })
     }
 
     fun render(
