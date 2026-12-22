@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:gpt_markdown/plusparse/plusparse.dart';
 
 import '../../../desktop/platform.dart';
 import '../../../desktop/ui/right_click.dart';
@@ -21,7 +22,10 @@ import '../../common/native_action_panel.dart' show nativeActionsProvider;
 import '../../common/native_panel_host.dart';
 import '../../plugins/native/native_taps.dart' show NativeComposerScope;
 import '../../speech/speech_ui.dart';
+import '../../theme/app_icons.dart';
 import '../../theme/native_card_theme.dart';
+import '../render/code_block.dart';
+import '../render/markdown_blocks.dart' show MarkdownReplyScope;
 import '../mention/mention_chip.dart' show ReferenceText;
 import '../mention/mention_syntax.dart';
 import '../render/markdown_body.dart';

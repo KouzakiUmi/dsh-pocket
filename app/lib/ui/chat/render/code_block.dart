@@ -312,7 +312,11 @@ List<String> codeChunks(String code) {
     final text = lines[line];
     final count = line - start;
     if (count >= 400 ||
-        (count >= 200 && comments == 0 && quote == null && lines[line - 1].trim().isEmpty && _topLevel.hasMatch(text))) {
+        (count >= 200 &&
+            comments == 0 &&
+            quote == null &&
+            lines[line - 1].trim().isEmpty &&
+            _topLevel.hasMatch(text))) {
       chunks.add(lines.sublist(start, line).join());
       start = line;
     }
@@ -358,6 +362,35 @@ List<String> codeChunks(String code) {
   return chunks;
 }
 
+/// Resolved code, colors and interactions shared by the two reply renderers.
+/// The highlighter, streaming throttle and copy state belong to CodeBlock.
+typedef ReplyCode = ({
+  String text,
+  String label,
+  TextStyle style,
+  TextSpan syntax,
+  Color fill,
+  Color headerFill,
+  Color border,
+  double borderWidth,
+  BorderRadius radius,
+  bool closed,
+  bool mermaid,
+  bool wrap,
+  bool copied,
+  VoidCallback copy,
+  VoidCallback toggleWrap,
+  VoidCallback? preview,
+});
+
+class ReplyCodeScope extends InheritedWidget {
+  const ReplyCodeScope({super.key, required this.render, required super.child});
+  final Widget Function(BuildContext, ReplyCode) render;
+
+  @override
+  bool updateShouldNotify(ReplyCodeScope oldWidget) => oldWidget.render != render;
+}
+
 /// 代码井:语言标签 + 复制键的标题条 + 横向滚动的高亮代码,可选行号。
 ///
 /// 所有等宽前景(语法色、行号)只铺在 [DshColors.codeWellBg] 上 —— 那是
@@ -372,6 +405,7 @@ class CodeBlock extends StatefulWidget {
     this.maxHeight,
     this.embedded = false,
     this.replyActions = false,
+    this.closed = false,
     this.dense = false,
     this.onPreview,
   });
@@ -388,6 +422,9 @@ class CodeBlock extends StatefulWidget {
   /// 回复正文里的代码:标题条多一个「自动换行」开关;Mermaid 图表多一个
   /// 「预览」。
   final bool replyActions;
+
+  /// The closing fence was received. Later reply tokens cannot extend it.
+  final bool closed;
 
   /// 工具详情里的代码:12 号字,上边贴着小标题,左右与小标题对齐。
   final bool dense;
@@ -421,19 +458,16 @@ class _CodeBlockState extends State<CodeBlock> {
   bool _wrap = false;
   _HeaderButton? _wrapButton;
 
+  void _toggleWrap() {
+    Feel.tap();
+    setState(() => _wrap = !_wrap);
+  }
+
   _HeaderButton _wrapControl(L10n l10n) {
     final hint = _wrap ? l10n.chatUnwrapLines : l10n.chatWrapLines;
     final button = _wrapButton;
     if (button != null && button.selected == _wrap && button.tooltip == hint) return button;
-    return _wrapButton = _HeaderButton(
-      icon: AppIcons.wrapLines,
-      tooltip: hint,
-      selected: _wrap,
-      onTap: () {
-        Feel.tap();
-        setState(() => _wrap = !_wrap);
-      },
-    );
+    return _wrapButton = _HeaderButton(icon: AppIcons.wrapLines, tooltip: hint, selected: _wrap, onTap: _toggleWrap);
   }
 
   /// While code streams in, it is highlighted again at most this often (the
@@ -546,6 +580,69 @@ class _CodeBlockState extends State<CodeBlock> {
       _shown = _span;
     }
 
+    final label = widget.language?.trim();
+    final codeRadius = themeStyle.pack == null ? AppShape.md : themeStyle.codeRadius;
+    final codeBorderRadius = themeStyle.pack == null
+        ? AppShape.radiusMd
+        : BorderRadius.all(Radius.circular(codeRadius));
+    final codeStyle = themeStyle.components.codeBlockStyle;
+    // In a reply that is itself a card, the block drops its own outline:
+    // one frame, not two. A frame-only block then needs the well's fill.
+    final framed =
+        themeStyle.pack != null &&
+        MarkdownReplyScope.of(context) &&
+        (themeStyle.components.assistantStyle == ThemeAssistantStyle.card ||
+            themeStyle.components.assistantStyle == ThemeAssistantStyle.quote ||
+            themeStyle.components.assistantStyle == ThemeAssistantStyle.glass);
+    final wellBg = hasWallpaper ? dsh.codeWellBg.withValues(alpha: 0.72) : dsh.codeWellBg;
+    final wellHeader = hasWallpaper ? dsh.codeWellHeader.withValues(alpha: 0.72) : dsh.codeWellHeader;
+    final wellBorder = hasWallpaper ? dsh.codeWellBorder.withValues(alpha: 0.55) : dsh.codeWellBorder;
+    final boxFill = switch (codeStyle) {
+      ThemeCodeBlockStyle.well => wellBg,
+      ThemeCodeBlockStyle.outlined when framed => wellBg,
+      ThemeCodeBlockStyle.outlined => colors.surface.withValues(alpha: 0.72),
+      ThemeCodeBlockStyle.card => surfaces.card.fallbackFill,
+    };
+    final headerFill = switch (codeStyle) {
+      _ when themeStyle.components.codeHeaderStyle == ThemeCodeHeaderStyle.plain => Colors.transparent,
+      ThemeCodeBlockStyle.well => wellHeader,
+      ThemeCodeBlockStyle.outlined => dsh.codeWellHeader.withValues(alpha: 0.45),
+      ThemeCodeBlockStyle.card => dsh.codeWellHeader.withValues(alpha: hasWallpaper ? 0.50 : 0.7),
+    };
+    final boxBorderColor = codeStyle == ThemeCodeBlockStyle.outlined ? colors.outlineVariant : wellBorder;
+    final boxBorderWidth = themeStyle.pack == null
+        ? 0.5
+        : (codeStyle == ThemeCodeBlockStyle.outlined
+              ? themeStyle.borderWidth.clamp(1.0, 2.0)
+              : themeStyle.borderWidth.clamp(0.5, 2.0));
+    final native = widget.replyActions && !widget.embedded && !widget.showLineNumbers && widget.maxHeight == null
+        ? context.dependOnInheritedWidgetOfExactType<ReplyCodeScope>()
+        : null;
+    if (native != null) {
+      return native.render(context, (
+        text: code,
+        label: _mermaid
+            ? l10n.chatMermaidChart
+            : label == null || label.isEmpty
+            ? 'text'
+            : label,
+        style: style,
+        syntax: diff ? _diffSpan(context, code) : _shown!,
+        fill: boxFill,
+        headerFill: headerFill,
+        border: boxBorderColor,
+        borderWidth: framed ? 0 : boxBorderWidth,
+        radius: codeBorderRadius,
+        closed: widget.closed,
+        mermaid: _mermaid,
+        wrap: _wrap,
+        copied: _copyButton.copied,
+        copy: _copy,
+        toggleWrap: _toggleWrap,
+        preview: _mermaid ? () => Navigator.of(context).push(MermaidPreviewPage.route(source: code)) : widget.onPreview,
+      ));
+    }
+
     Widget body;
     if (diff) {
       body = _DiffLines(code: code, style: style, wrap: _wrap);
@@ -601,41 +698,6 @@ class _CodeBlockState extends State<CodeBlock> {
 
     if (widget.embedded) return body;
 
-    final label = widget.language?.trim();
-    final codeRadius = themeStyle.pack == null ? AppShape.md : themeStyle.codeRadius;
-    final codeBorderRadius = themeStyle.pack == null
-        ? AppShape.radiusMd
-        : BorderRadius.all(Radius.circular(codeRadius));
-    final codeStyle = themeStyle.components.codeBlockStyle;
-    // In a reply that is itself a card, the block drops its own outline:
-    // one frame, not two. A frame-only block then needs the well's fill.
-    final framed =
-        themeStyle.pack != null &&
-        MarkdownReplyScope.of(context) &&
-        (themeStyle.components.assistantStyle == ThemeAssistantStyle.card ||
-            themeStyle.components.assistantStyle == ThemeAssistantStyle.quote ||
-            themeStyle.components.assistantStyle == ThemeAssistantStyle.glass);
-    final wellBg = hasWallpaper ? dsh.codeWellBg.withValues(alpha: 0.72) : dsh.codeWellBg;
-    final wellHeader = hasWallpaper ? dsh.codeWellHeader.withValues(alpha: 0.72) : dsh.codeWellHeader;
-    final wellBorder = hasWallpaper ? dsh.codeWellBorder.withValues(alpha: 0.55) : dsh.codeWellBorder;
-    final boxFill = switch (codeStyle) {
-      ThemeCodeBlockStyle.well => wellBg,
-      ThemeCodeBlockStyle.outlined when framed => wellBg,
-      ThemeCodeBlockStyle.outlined => colors.surface.withValues(alpha: 0.72),
-      ThemeCodeBlockStyle.card => surfaces.card.fallbackFill,
-    };
-    final headerFill = switch (codeStyle) {
-      _ when themeStyle.components.codeHeaderStyle == ThemeCodeHeaderStyle.plain => Colors.transparent,
-      ThemeCodeBlockStyle.well => wellHeader,
-      ThemeCodeBlockStyle.outlined => dsh.codeWellHeader.withValues(alpha: 0.45),
-      ThemeCodeBlockStyle.card => dsh.codeWellHeader.withValues(alpha: hasWallpaper ? 0.50 : 0.7),
-    };
-    final boxBorderColor = codeStyle == ThemeCodeBlockStyle.outlined ? colors.outlineVariant : wellBorder;
-    final boxBorderWidth = themeStyle.pack == null
-        ? 0.5
-        : (codeStyle == ThemeCodeBlockStyle.outlined
-              ? themeStyle.borderWidth.clamp(1.0, 2.0)
-              : themeStyle.borderWidth.clamp(0.5, 2.0));
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: DecoratedBox(
@@ -764,6 +826,40 @@ class _HeaderButton extends StatelessWidget {
   }
 }
 
+(Color?, Color) _diffColors(BuildContext context, DiffLineKind kind) {
+  final dsh = DshColors.of(context);
+  final colors = Theme.of(context).colorScheme;
+  final hasWallpaper = DshSurfaces.maybeOf(context)?.hasWallpaper ?? false;
+  return switch (kind) {
+    DiffLineKind.add => (hasWallpaper ? dsh.diffAddBg.withValues(alpha: 0.78) : dsh.diffAddBg, dsh.diffAddFg),
+    DiffLineKind.del => (hasWallpaper ? dsh.diffDelBg.withValues(alpha: 0.78) : dsh.diffDelBg, dsh.diffDelFg),
+    DiffLineKind.hunk => (
+      hasWallpaper ? dsh.codeWellHeader.withValues(alpha: 0.72) : dsh.codeWellHeader,
+      dsh.diffHunkFg,
+    ),
+    DiffLineKind.meta => (null, colors.onSurfaceVariant),
+    DiffLineKind.context => (null, dsh.codeWellFg),
+  };
+}
+
+TextSpan _diffSpan(BuildContext context, String code) {
+  final spans = <TextSpan>[];
+  var offset = 0;
+  for (final line in parseUnifiedDiff(code)) {
+    final (bg, fg) = _diffColors(context, line.kind);
+    final end = math.min(code.length, offset + line.text.length + 1);
+    spans.add(
+      TextSpan(
+        text: code.substring(offset, end),
+        style: TextStyle(color: fg, backgroundColor: bg),
+      ),
+    );
+    offset = end;
+  }
+  if (offset < code.length) spans.add(TextSpan(text: code.substring(offset)));
+  return TextSpan(children: spans);
+}
+
 /// ```diff 代码块:增删整行着色(与改动卡同一套 diff 色),hunk 头浅底;
 /// 不换行时横向滚动,行底色铺满最宽的一行。
 class _DiffLines extends StatelessWidget {
@@ -775,18 +871,9 @@ class _DiffLines extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dsh = DshColors.of(context);
-    final colors = Theme.of(context).colorScheme;
-    final hasWallpaper = DshSurfaces.maybeOf(context)?.hasWallpaper ?? false;
     final lines = parseUnifiedDiff(code);
     Widget row(String text, DiffLineKind kind) {
-      final (bg, fg) = switch (kind) {
-        DiffLineKind.add => (hasWallpaper ? dsh.diffAddBg.withValues(alpha: 0.78) : dsh.diffAddBg, dsh.diffAddFg),
-        DiffLineKind.del => (hasWallpaper ? dsh.diffDelBg.withValues(alpha: 0.78) : dsh.diffDelBg, dsh.diffDelFg),
-        DiffLineKind.hunk => (hasWallpaper ? dsh.codeWellHeader.withValues(alpha: 0.72) : dsh.codeWellHeader, dsh.diffHunkFg),
-        DiffLineKind.meta => (null, colors.onSurfaceVariant),
-        DiffLineKind.context => (null, dsh.codeWellFg),
-      };
+      final (bg, fg) = _diffColors(context, kind);
       return Container(
         color: bg,
         padding: const EdgeInsets.symmetric(horizontal: 16),

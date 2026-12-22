@@ -15,6 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'support/harness.dart';
 
 const _type = 'dsh/native/message_body';
+const _code = 'dsh/native/message_code';
 
 void main() {
   setUpAll(loadTestFonts);
@@ -23,9 +24,14 @@ void main() {
   final models = <MethodChannel, Map>{};
   final android = operatingSystemProvider.overrideWithValue('android');
   var fail = false;
+  final clipboard = <String>[];
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    bus.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') clipboard.add(call.arguments['text'] as String);
+      return null;
+    });
     bus.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
       if (call.method == 'resize') return call.arguments;
       if (call.method != 'create') return null;
@@ -35,7 +41,7 @@ void main() {
       (channels[type] ??= []).add(channel);
       bus.setMockMethodCallHandler(channel, (call) async {
         expect(call.method, 'render');
-        if (type == _type && fail) throw PlatformException(code: 'render_failed');
+        if ((type == _type || type == _code) && fail) throw PlatformException(code: 'render_failed');
         models[channel] = call.arguments as Map;
         return null;
       });
@@ -46,6 +52,8 @@ void main() {
       for (final channel in channels.values.expand((items) => items)) {
         bus.setMockMethodCallHandler(channel, null);
       }
+      bus.setMockMethodCallHandler(SystemChannels.platform, null);
+      clipboard.clear();
       channels.clear();
       models.clear();
       fail = false;
@@ -67,6 +75,199 @@ void main() {
     'select',
     {'revision': revision ?? model['revision'], 'index': action(model, label), 'start': start, 'end': end},
   );
+
+  Future<void> rich(
+    WidgetTester tester,
+    String text, {
+    ThemePack? pack,
+    ValueChanged<String>? quote,
+    bool live = false,
+  }) async {
+    await tester.pumpWidget(
+      testApp(
+        Theme(
+          data: buildLightTheme(themePack: pack),
+          child: Scaffold(
+            body: SingleChildScrollView(
+              child: BotReplyText(text: text, onQuote: quote, streaming: live),
+            ),
+          ),
+        ),
+        overrides: [android],
+      ),
+    );
+    await pumpFrames(tester);
+  }
+
+  testWidgets('Android renders themed heading, quote, ordinary paragraphs and a fence in reading order', (
+    tester,
+  ) async {
+    usePhoneView(tester);
+    const theme = ThemePack(
+      id: 'reply',
+      name: 'Reply',
+      palette: ThemePaletteSpec(light: ThemeColorOverrides(heading: 0xff145624, rule: 0xffaa2345)),
+      shapes: ThemeShapeSpec(cornerStyle: ThemeCornerStyle.bevel, codeRadius: 10),
+      components: ThemeComponentSpec(
+        headingStyle: ThemeHeadingStyle.marker,
+        codeHeaderStyle: ThemeCodeHeaderStyle.plain,
+      ),
+      typography: ThemeTypographySpec(headingScale: 1.2, headingWeight: 800, headingFont: 'serif', codeScale: 1.2),
+    );
+    final quotes = <String>[];
+    await rich(
+      tester,
+      '## 标题\n\n正文\n\n> 引用 [链接](https://example.com/private)\n\n```dart title="demo"\nfinal answer = 42;\n```\n\n结尾',
+      pack: theme,
+      quote: quotes.add,
+    );
+    expect(find.byType(MarkdownBody), findsNothing);
+    final header = bodyWithText('标题');
+    expect(header['heading'], 2);
+    expect(header['fg'], 0xff145624);
+    expect(header['rule'], 0xffaa2345);
+    expect(header['decoration'], 'marker');
+    expect(header['weight'], 800);
+    expect(header['uiFont'], {'family': 'serif'});
+    expect(header['size'], closeTo(21.6, .001));
+    expect(bodyWithText('正文').containsKey('heading'), isFalse);
+    final quoted = bodyWithText('引用 链接');
+    expect(quoted['decoration'], 'quote');
+    expect(quoted['links'], [
+      {'start': 3, 'end': 5},
+    ]);
+    expect(quoted.toString(), isNot(contains('example.com')));
+    expect(bodyWithText('结尾')['actions'], contains('选择文字'));
+    final channel = channels[_code]!.single;
+    final code = models[channel]!;
+    expect(code['label'], 'dart');
+    expect(code['text'], 'final answer = 42;');
+    expect(code['headerFill'], 0);
+    expect(code['cardStyle']['shape'], 'bevel');
+    expect(code['spans'], isNotEmpty);
+    expect(code['size'], closeTo(15.6, .001));
+    await emit(tester, 'select', {
+      'revision': code['revision'],
+      'index': action(code, '引用'),
+      'start': 6,
+      'end': 12,
+    }, channel: channel);
+    expect(quotes, ['answer']);
+  });
+
+  testWidgets('code wrap and copy keep the same channel and reject stale buttons', (tester) async {
+    await rich(tester, '```dart\nprint(1);\n```');
+    final channel = channels[_code]!.single;
+    final first = models[channel]!;
+    expect(first['wrap'], false);
+    await emit(tester, 'wrap', {'revision': first['revision']}, channel: channel);
+    await pumpFrames(tester);
+    final wrapped = models[channel]!;
+    expect(wrapped['wrap'], true);
+    expect(wrapped['wrapLabel'], isNot(first['wrapLabel']));
+    await emit(tester, 'copy', {'revision': first['revision']}, channel: channel);
+    expect(clipboard, isEmpty);
+    await emit(tester, 'copy', {'revision': wrapped['revision']}, channel: channel);
+    await pumpFrames(tester);
+    expect(clipboard, ['print(1);']);
+    expect(models[channel]!['copied'], true);
+    await tester.pump(const Duration(seconds: 2));
+    await pumpFrames(tester);
+    expect(models[channel]!['copied'], false);
+    expect(channels[_code], hasLength(1));
+  });
+
+  testWidgets('long code has one toolbar which copies the entire fence', (tester) async {
+    final source = List.generate(240, (i) => 'line $i').join('\n');
+    await rich(tester, '```text\n$source\n```');
+    final parts = channels[_code]!;
+    expect(parts.length, greaterThan(1));
+    expect(parts.where((c) => models[c]!['header'] == true), [parts.first]);
+    expect(parts.map((c) => models[c]!['text']).join('\n'), source);
+    await emit(tester, 'copy', {'revision': models[parts.last]!['revision']}, channel: parts.last);
+    expect(clipboard, isEmpty);
+    await emit(tester, 'copy', {'revision': models[parts.first]!['revision']}, channel: parts.first);
+    await tester.pump(const Duration(seconds: 2));
+    expect(clipboard, [source]);
+  });
+
+  testWidgets('diff spans and Mermaid preview stay distinct, code failures retry without substituting a text block', (
+    tester,
+  ) async {
+    fail = true;
+    await rich(tester, '```diff\n-old\n+new\n```');
+    expect(find.byKey(const ValueKey('message-code-retry')), findsOneWidget);
+    expect(find.byType(MarkdownBody), findsNothing);
+    fail = false;
+    await tester.tap(find.byKey(const ValueKey('message-code-retry')));
+    await pumpFrames(tester);
+    final diff = models[channels[_code]!.last]!;
+    final spans = (diff['spans'] as List).cast<Map>();
+    expect(spans[0]['bg'], isNotNull);
+    expect(spans[0]['bg'], isNot(spans[1]['bg']));
+    await rich(tester, '```mermaid\ngraph TD\nA-->B\n```');
+    final mermaid = models[channels[_code]!.last]!;
+    expect(mermaid['mermaid'], true);
+    expect(mermaid['previewLabel'], '预览');
+  });
+
+  testWidgets('appending code preserves the preceding paragraph and the completed fence', (tester) async {
+    await rich(tester, '开头', live: true);
+    final lead = channels[_type]!.single;
+    await rich(tester, '开头\n\n```dart\nfinal a = 1;', live: true);
+    final code = channels[_code]!.single;
+    expect(channels[_type]!.single, same(lead));
+    expect(models[code]!['text'], 'final a = 1;');
+    await rich(tester, '开头\n\n```dart\nfinal a = 1;\n```\n\n尾部', live: true);
+    expect(channels[_code]!.single, same(code));
+    expect(models[lead]!['text'], '开头');
+    final previous = models[code]!;
+    expect(previous['live'], false);
+    await rich(tester, '开头\n\n```dart\nfinal a = 1;\n```\n\n尾部继续', live: true);
+    expect(models[code], same(previous));
+    expect(models[channels[_type]!.last]!['text'], '尾部继续');
+  });
+
+  testWidgets('unwrapped code can claim horizontal drags but leaves vertical drags to the list', (tester) async {
+    usePhoneView(tester);
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(
+          body: SizedBox(
+            width: 280,
+            height: 180,
+            child: SingleChildScrollView(
+              controller: scroll,
+              child: Column(
+                children: [
+                  BotReplyText(text: '```text\n${"x" * 200}\n```'),
+                  const SizedBox(height: 800),
+                ],
+              ),
+            ),
+          ),
+        ),
+        overrides: [android],
+      ),
+    );
+    await pumpFrames(tester);
+    final view = find.byType(AndroidView);
+    await tester.drag(view, const Offset(-85, 0));
+    await tester.pumpAndSettle();
+    expect(scroll.offset, 0);
+    await tester.drag(view, const Offset(0, -80));
+    await tester.pumpAndSettle();
+    expect(scroll.offset, greaterThan(0));
+  });
+
+  testWidgets('alert quotes keep their priority and ordinary code in rich Markdown is still native', (tester) async {
+    await rich(tester, '> [!WARNING]\n> Be careful\n\n```sh\necho ok\n```');
+    expect(find.byType(MarkdownBody), findsOneWidget);
+    expect(models[channels[_code]!.single]!['text'], 'echo ok');
+    expect(channels[_type], isNull);
+  });
 
   testWidgets('native replies apply and clear reading fonts and inline code colors in place', (tester) async {
     const pack = ThemePack(
@@ -284,6 +485,7 @@ void main() {
     await tester.pumpWidget(testApp(const ChatScreen(), overrides: [...harness.overrides, android]));
     await pumpFrames(tester);
     expect(channels[_type], isNull);
+    expect(models[channels[_code]!.single]!['text'], 'final x = 1;');
     expect(find.byType(UserBubble), findsWidgets);
     expect(find.byType(MarkdownBody), findsWidgets);
   });

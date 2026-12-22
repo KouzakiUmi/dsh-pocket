@@ -34,6 +34,10 @@ class NativeActionPanelPlugin : FlutterPlugin {
             val page = NativeStepDetailPage(context, action)
             ActionView(page, page::render, page::dispose)
         }
+        binding.register("dsh/native/message_code") { context, action, height ->
+            val code = NativeMessageCode(context, action, height)
+            ActionView(code, code::render, code::dispose)
+        }
         binding.register("dsh/native/message_body", needsIcons = false) { context, action, height ->
             val body = NativeMessageBody(context, action, height)
             ActionView(body, { data, font, _ -> body.render(data, font) }, body::dispose)

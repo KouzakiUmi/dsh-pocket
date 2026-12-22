@@ -156,6 +156,19 @@ class MarkdownBody extends StatefulWidget {
     );
   }
 
+  static TextStyle replyHeading(BuildContext context, int level) {
+    final theme = _themeFor(
+      Theme.of(context),
+      false,
+      context.l10n,
+      TableTint.follow,
+      reply: DshThemeStyle.of(context).pack != null,
+    );
+    return [theme.h1, theme.h2, theme.h3, theme.h4, theme.h5, theme.h6][level - 1]!;
+  }
+
+  static double replyGap(BuildContext context, TextStyle style) => blockGap(context, GptMarkdownConfig(style: style));
+
   static GptMarkdownThemeData _buildTheme(
     ThemeData theme,
     L10n l10n, {
@@ -517,9 +530,20 @@ class MarkdownBody extends StatefulWidget {
     return _buildCode(context, name, code, closed);
   }
 
+  static String? _language(String name) => name.trim().isEmpty ? null : name.trim().split(_whitespaceRun).first;
+
+  // Special fences require their own preview, approval or streaming state.
+  static bool isSpecialFence(String name) {
+    final language = _language(name);
+    return language == 'action-card' ||
+        language == 'dsh-ui' ||
+        language == 'dsh-app' ||
+        language == pendingMathLanguage ||
+        const {'html', 'htm'}.contains(language?.toLowerCase());
+  }
+
   static Widget _buildCode(BuildContext context, String name, String code, bool closed) {
-    final info = name.trim();
-    final language = info.isEmpty ? null : info.split(_whitespaceRun).first;
+    final language = _language(name);
     // A visual reply (dsh-ui): drawn as native cards. The cursor sentinel inside an open fence means it is still
     // streaming; open without it means the reply was cut short.
     if (language == 'action-card' && closed) {
@@ -555,11 +579,15 @@ class MarkdownBody extends StatefulWidget {
         trailing: code.contains(_cursorSentinel) ? _cursorSpan(style) : null,
       );
     }
+    return replyCode(name, code, closed: closed);
+  }
+
+  static CodeBlock replyCode(String name, String code, {required bool closed}) {
     return CodeBlock(
       code: code.replaceAll(_cursorSentinel, ''),
-      // 围栏信息串可能带属性(```json title="…"),只取第一个 token。
-      language: language ?? scriptLanguage(code),
+      language: _language(name) ?? scriptLanguage(code),
       replyActions: true,
+      closed: closed,
     );
   }
 

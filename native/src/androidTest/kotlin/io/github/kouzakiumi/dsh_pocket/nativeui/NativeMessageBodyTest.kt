@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.os.Build
 import android.test.InstrumentationTestCase
 import android.text.Selection
 import android.text.Spannable
@@ -17,6 +18,7 @@ import android.view.Menu
 import android.view.MenuInflater
 import android.view.View
 import android.widget.PopupMenu
+import kotlin.math.roundToInt
 
 @Suppress("DEPRECATION")
 class NativeMessageBodyTest : InstrumentationTestCase() {
@@ -32,6 +34,10 @@ class NativeMessageBodyTest : InstrumentationTestCase() {
         tap: Boolean = false,
         actions: List<Any> = listOf("引用", "翻译"),
         links: List<Any?>? = null,
+        heading: Int? = null,
+        weight: Int? = null,
+        decoration: String? = null,
+        rule: Long? = null,
     ): Map<String, Any?> = mutableMapOf<String, Any?>(
         "revision" to revision,
         "text" to text,
@@ -46,7 +52,14 @@ class NativeMessageBodyTest : InstrumentationTestCase() {
         "actions" to actions,
     ).apply {
         if (links != null) this["links"] = links
+        if (heading != null) this["heading"] = heading
+        if (weight != null) this["weight"] = weight
+        if (decoration != null) this["decoration"] = decoration
+        if (rule != null) this["rule"] = rule
     }
+
+    private fun View.dp(value: Int): Int =
+        (value * resources.displayMetrics.density).roundToInt()
 
     private fun View.layoutAt(widthDp: Int = 360, heightDp: Int = 400) {
         val density = resources.displayMetrics.density
@@ -378,6 +391,74 @@ class NativeMessageBodyTest : InstrumentationTestCase() {
             payload(revision = 1, text = "abcdef", links = listOf(mapOf("start" to 3, "end" to 5), mapOf("start" to 0, "end" to 2))),
             // Splitting UTF-16 surrogate pair "😀" at [3, 5).
             payload(revision = 1, text = "Hi 😀 ok", links = listOf(mapOf("start" to 0, "end" to 4))),
+        )
+        for (bad in invalidPayloads) {
+            try {
+                view.render(bad)
+                fail("Expected IllegalArgumentException for $bad")
+            } catch (_: IllegalArgumentException) {
+                // Expected.
+            }
+        }
+        view.dispose()
+    }
+
+    fun testHeadingWeightDecorationSwitchRtlAndInvalidModels() = runTestOnUiThread {
+        val heights = mutableListOf<Double>()
+        val view = NativeMessageBody(lightContext(rtl = true), action = { _, _ -> }, height = { heights.add(it) })
+        view.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        val links = listOf(mapOf("start" to 4, "end" to 8))
+        view.render(
+            payload(
+                revision = 1,
+                text = "See docs",
+                heading = 2,
+                weight = 700,
+                decoration = "quote",
+                rule = 0xFF2563EBL,
+                links = links,
+            ),
+        )
+        view.layoutAt(widthDp = 360, heightDp = 200)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            assertTrue(view.bodyText.isAccessibilityHeading)
+            assertEquals(700, view.bodyText.typeface.weight)
+        }
+        assertEquals(view.bodyText.dp(15), view.bodyText.paddingStart)
+        assertTrue(heights.isNotEmpty())
+
+        val layout = view.bodyText.layout!!
+        val midY = view.bodyText.totalPaddingTop + (layout.getLineTop(0) + layout.getLineBottom(0)) / 2f
+        val midX = view.bodyText.totalPaddingLeft +
+            (layout.getPrimaryHorizontal(4) + layout.getPrimaryHorizontal(8)) / 2f
+        assertEquals(0, view.linkIndexAt(midX, midY))
+        val quoteBackground = view.bodyText.background
+
+        view.render(payload(revision = 2, text = "See docs", decoration = "marker", rule = 0xFF10B981L, links = links))
+        assertEquals(view.bodyText.dp(11), view.bodyText.paddingStart)
+        assertNotSame(quoteBackground, view.bodyText.background)
+        val baseBottom = view.bodyText.paddingBottom
+
+        view.render(payload(revision = 3, text = "See docs", decoration = "underline", rule = 0xFFDC2626L, links = links))
+        assertEquals(0, view.bodyText.paddingStart)
+        assertTrue(view.bodyText.paddingBottom >= baseBottom + view.bodyText.dp(4))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            assertFalse(view.bodyText.isAccessibilityHeading)
+        }
+
+        view.render(payload(revision = 4, text = "See docs", decoration = "none", links = links))
+        assertEquals(0, view.bodyText.paddingStart)
+        assertEquals(baseBottom, view.bodyText.paddingBottom)
+        assertEquals(Color.TRANSPARENT, (view.bodyText.background as ColorDrawable).color)
+
+        val invalidPayloads = listOf(
+            payload(heading = 0),
+            payload(heading = 7),
+            payload(weight = 99),
+            payload(weight = 901),
+            payload(decoration = "bad"),
+            payload(decoration = "quote"),
+            payload(decoration = "underline"),
         )
         for (bad in invalidPayloads) {
             try {

@@ -253,13 +253,15 @@ class _NativePanelState extends State<NativePanel> {
       onPlatformViewCreated: (id) => _created(attempt, id),
       gestureRecognizers: widget.eagerGestures
           ? const {Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new)}
+          : widget.textGestures
+          ? {
+              const Factory<TapGestureRecognizer>(TapGestureRecognizer.new),
+              const Factory<LongPressGestureRecognizer>(LongPressGestureRecognizer.new),
+              if (widget.horizontalDrag)
+                const Factory<HorizontalDragGestureRecognizer>(HorizontalDragGestureRecognizer.new),
+            }
           : widget.horizontalDrag
           ? const {Factory<HorizontalDragGestureRecognizer>(HorizontalDragGestureRecognizer.new)}
-          : widget.textGestures
-          ? const {
-              Factory<TapGestureRecognizer>(TapGestureRecognizer.new),
-              Factory<LongPressGestureRecognizer>(LongPressGestureRecognizer.new),
-            }
           : widget.longPress
           ? const {Factory<LongPressGestureRecognizer>(LongPressGestureRecognizer.new)}
           : const {},

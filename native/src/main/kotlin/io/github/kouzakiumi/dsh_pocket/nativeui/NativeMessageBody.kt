@@ -2,10 +2,16 @@ package io.github.kouzakiumi.dsh_pocket.nativeui
 
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PixelFormat
 import android.graphics.Region
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.os.Build
 import android.text.Editable
 import android.text.Selection
 import android.text.Spannable
@@ -49,6 +55,10 @@ internal data class NativeMessageBodyModel(
     val live: Boolean,
     val tap: Boolean,
     val actions: List<String>,
+    val heading: Int?,
+    val weight: Int?,
+    val decoration: String,
+    val rule: Int?,
 ) {
     companion object {
         private fun parseColor(raw: Any?): Int? = when (raw) {
@@ -108,6 +118,13 @@ internal data class NativeMessageBodyModel(
                 val label = (item as? String)?.takeIf { it.isNotBlank() } ?: return null
                 actions.add(label)
             }
+            val heading = (map["heading"] as? Int)?.takeIf { it in 1..6 }
+            if (map["heading"] != null && heading == null) return null
+            val weight = (map["weight"] as? Int)?.takeIf { it in 100..900 }
+            if (map["weight"] != null && weight == null) return null
+            val decoration = (map["decoration"] ?: "none") as? String ?: return null
+            if (decoration !in DECORATIONS) return null
+            val rule = if (decoration == "none") null else parseColor(map["rule"]) ?: return null
             return NativeMessageBodyModel(
                 revision = revision,
                 text = text,
@@ -121,8 +138,13 @@ internal data class NativeMessageBodyModel(
                 live = live,
                 tap = tap,
                 actions = actions,
+                heading = heading,
+                weight = weight,
+                decoration = decoration,
+                rule = rule,
             )
         }
+        private val DECORATIONS = setOf("none", "marker", "underline", "quote")
     }
 }
 
@@ -277,7 +299,11 @@ class NativeMessageBody(
         if (disposed) return
         val next = NativeMessageBodyModel.parse(data)
             ?: throw IllegalArgumentException("Invalid message body model")
-        if (rendered && next.revision < activeRevision) return
+        renderParsed(next, font)
+    }
+
+    internal fun renderParsed(next: NativeMessageBodyModel, font: Typeface) {
+        if (disposed || (rendered && next.revision < activeRevision)) return
 
         val prev = model
         val fontChanged = font != uiFont
@@ -288,7 +314,11 @@ class NativeMessageBody(
             fontChanged ||
             next.size != prev.size ||
             next.lineHeight != prev.lineHeight ||
-            next.letterSpacing != prev.letterSpacing
+            next.letterSpacing != prev.letterSpacing ||
+            next.heading != prev.heading ||
+            next.weight != prev.weight ||
+            next.decoration != prev.decoration ||
+            next.rule != prev.rule
 
         rendered = true
         activeRevision = next.revision
@@ -298,7 +328,10 @@ class NativeMessageBody(
         bodyText.setTextColor(next.fg)
         bodyText.highlightColor = withAlpha(next.accent, 0x44)
         if (styleChanged) {
-            bodyText.typeface = uiFont
+            bodyText.typeface = weightedTypeface(uiFont, next.weight)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                bodyText.isAccessibilityHeading = next.heading != null
+            }
             applyMetrics(next)
         }
 
@@ -612,8 +645,73 @@ class NativeMessageBody(
         bodyText.setLineSpacing(extra, 1f)
         // TextView does not add line spacing to its final line.
         val top = (extra / 2f).roundToInt()
-        bodyText.setPadding(0, top, 0, extra.roundToInt() - top)
+        val bottom = extra.roundToInt() - top
         bodyText.letterSpacing = (current.letterSpacing / current.size).toFloat()
+        applyDecoration(current, top, bottom)
+    }
+
+    private fun weightedTypeface(base: Typeface, weight: Int?): Typeface {
+        if (weight == null) return base
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            Typeface.create(base, weight, false)
+        } else {
+            Typeface.create(base, if (weight >= 600) Typeface.BOLD else Typeface.NORMAL)
+        }
+    }
+
+    private fun applyDecoration(current: NativeMessageBodyModel, top: Int, bottom: Int) {
+        val startInset = when (current.decoration) {
+            "marker" -> dp(11)
+            "quote" -> dp(15)
+            else -> 0
+        }
+        val bottomInset = if (current.decoration == "underline") dp(4) else 0
+        bodyText.setPaddingRelative(startInset, top, 0, bottom + bottomInset)
+        bodyText.background = if (current.decoration == "none") {
+            android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+        } else {
+            MessageDecorationDrawable(current.decoration, current.rule!!)
+        }
+    }
+
+    private inner class MessageDecorationDrawable(
+        private val decoration: String,
+        private val color: Int,
+    ) : Drawable() {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = this@MessageDecorationDrawable.color }
+
+        override fun draw(canvas: Canvas) {
+            val bounds = bounds
+            val density = resources.displayMetrics.density
+            when (decoration) {
+                "marker", "quote" -> {
+                    val width = density * 3f
+                    val rtl = bodyText.layoutDirection == View.LAYOUT_DIRECTION_RTL
+                    val left = if (rtl) bounds.right - width else bounds.left.toFloat()
+                    canvas.drawRect(left, bounds.top.toFloat(), left + width, bounds.bottom.toFloat(), paint)
+                }
+                "underline" -> {
+                    val thickness = density
+                    canvas.drawRect(
+                        bounds.left.toFloat(),
+                        bounds.bottom - thickness,
+                        bounds.right.toFloat(),
+                        bounds.bottom.toFloat(),
+                        paint,
+                    )
+                }
+            }
+        }
+
+        override fun setAlpha(alpha: Int) {
+            paint.alpha = alpha
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            paint.colorFilter = colorFilter
+        }
+
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -628,6 +726,8 @@ class NativeMessageBody(
         removeCallbacks(reportRunnable)
         super.onDetachedFromWindow()
     }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
 
     private fun withAlpha(color: Int, alpha: Int): Int =
         (color and 0x00FFFFFF) or (alpha.coerceIn(0, 255) shl 24)

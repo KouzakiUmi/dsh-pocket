@@ -12,91 +12,271 @@ Widget chatMessageBody(BuildContext context, MessageSelection message, {TextStyl
   return Consumer(
     builder: (context, ref, _) {
       if (!ref.watch(nativeActionsProvider)) return message;
-      final document = NativeMessageDocument(context);
       final raw = message.text;
-      final theme = DshThemeStyle.of(context);
       if (promptStyle != null) {
         if (message.child is! ReferenceText ||
             findSecrets(raw).isNotEmpty ||
             parseMessageMentions(raw, labels: MentionLabels.all).isNotEmpty) {
           return message;
         }
+        final document = NativeMessageDocument(context);
         document.out.write(raw);
-      } else {
-        if (MarkdownPatterns.maybeOf(context) != null) return message;
-        document.markdown(MarkdownBody.inlineSource(raw, live: message.live));
-        if (!document.inline) return message;
+        return _nativeText(context, message, document, promptStyle, prompt: true, live: message.live);
       }
-
-      final reading = promptStyle == null && theme.components.useReadingFontForReply;
-      final base =
-          promptStyle ??
-          AppType.chatBody(context, color: theme.onAssistantBubble ?? Theme.of(context).colorScheme.onSurface);
-      final style = reading ? theme.readingTextStyle(base) : base;
-      final text = document.out.toString();
-      final role = reading ? theme.typography.readingFont : 'system';
-      final font = nativeFontFields(nativeThemeFont(theme, role: role), style.fontFamily);
-      return LayoutBuilder(
-        builder: (context, constraints) {
-          final maxWidth = constraints.maxWidth;
-          if (!maxWidth.isFinite || maxWidth <= 0) return message;
-          // Give the row its approximate final footprint on the very first frame.
-          // The native layout reports the exact height after shaping its own font.
-          final painter = TextPainter(
-            text: TextSpan(text: text, style: style),
-            textDirection: Directionality.of(context),
-            textScaler: MediaQuery.textScalerOf(context),
-          )..layout(maxWidth: maxWidth);
-          final width = promptStyle == null
-              ? maxWidth
-              : math.min(maxWidth, painter.maxIntrinsicWidth.ceilToDouble() + 3);
-          // Leave room for differences in Android font metrics. Split after
-          // Markdown parsing so references and multiline emphasis survive.
-          final limit = math.min(1500.0, 3200 / MediaQuery.devicePixelRatioOf(context));
-          final parts = _messageParts(painter, text, limit);
-          painter.dispose();
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (final part in parts)
-                _InlineMessage(
-                  width: width,
-                  message: message,
-                  text: text.substring(part.start, part.end),
-                  spans: parts.length == 1
-                      ? document.spans
-                      : [
-                          for (final span in document.spans)
-                            if ((span['end'] as int) > part.start && (span['start'] as int) < part.end)
-                              {
-                                ...span,
-                                'start': math.max(0, (span['start'] as int) - part.start),
-                                'end': math.min(part.end, span['end'] as int) - part.start,
-                              },
-                        ],
-                  links: [
-                    for (final link in document.links)
-                      if (link.end > part.start && link.start < part.end)
-                        (
-                          start: math.max(0, link.start - part.start),
-                          end: math.min(part.end, link.end) - part.start,
-                          url: link.url,
-                        ),
-                  ],
-                  split: parts.length > 1,
-                  markdown: promptStyle == null,
-                  live: message.live && part == parts.last,
-                  style: style,
-                  initialHeight: part.height,
-                  font: font,
-                ),
-            ],
-          );
-        },
+      if (MarkdownPatterns.maybeOf(context) != null) return message;
+      final theme = DshThemeStyle.of(context);
+      final base = AppType.chatBody(context, color: theme.onAssistantBubble ?? Theme.of(context).colorScheme.onSurface);
+      final body = theme.components.useReadingFontForReply ? theme.readingTextStyle(base) : base;
+      final nodes = Plusparse.parse(MarkdownBody.inlineSource(raw, live: message.live)).children;
+      // A reply can contain dedicated Markdown (tables, media, alerts)
+      // and ordinary fences. Both paths share the same code block renderer.
+      return ReplyCodeScope(
+        render: (context, code) => _nativeCode(context, message, code),
+        child: _replyBlocks(context, message, nodes, body) ?? message,
       );
     },
   );
+}
+
+Widget? _replyBlocks(BuildContext context, MessageSelection message, List<MdNode> nodes, TextStyle body) {
+  final theme = DshThemeStyle.of(context);
+  final colors = Theme.of(context).colorScheme;
+  final blocks = <Widget>[];
+  for (var i = 0; i < nodes.length;) {
+    final node = nodes[i++];
+    final document = NativeMessageDocument(context);
+    int? heading;
+    var decoration = 'none';
+    var style = body;
+    switch (node) {
+      case MdCodeBlock(:final language, :final code, :final closed):
+        if (MarkdownBody.isSpecialFence(language)) return null;
+        blocks.add(MarkdownBody.replyCode(language, code, closed: closed));
+        continue;
+      case MdHeading(:final children, :final level):
+        document.nodes(children);
+        heading = level;
+        style = MarkdownBody.replyHeading(context, level);
+        decoration = switch (theme.components.headingStyle) {
+          ThemeHeadingStyle.marker => 'marker',
+          ThemeHeadingStyle.underline when level <= 2 => 'underline',
+          _ => 'none',
+        };
+      case MdBlockQuote(:final children, :final alert):
+        if (alert != null) return null;
+        document.nodes(children, separator: '\n\n');
+        style = body.copyWith(color: colors.onSurfaceVariant);
+        decoration = 'quote';
+      case MdHorizontalRule():
+        blocks.add(Divider(height: 24, thickness: .5, color: theme.rule ?? colors.outlineVariant));
+        continue;
+      default:
+        // Preserve in-place cross-paragraph selection for consecutive prose.
+        final start = i - 1;
+        while (i < nodes.length &&
+            nodes[i] is! MdCodeBlock &&
+            nodes[i] is! MdHeading &&
+            nodes[i] is! MdBlockQuote &&
+            nodes[i] is! MdHorizontalRule) {
+          i++;
+        }
+        document.nodes(nodes.sublist(start, i), separator: '\n\n');
+    }
+    if (!document.inline) return null;
+    blocks.add(
+      _nativeText(
+        context,
+        message,
+        document,
+        style,
+        heading: heading,
+        decoration: decoration,
+        multiple: blocks.isNotEmpty || i < nodes.length,
+        live: message.live && i == nodes.length,
+      ),
+    );
+  }
+  if (blocks.isEmpty) return null;
+  // Keep the first view mounted when a streamed reply gains a second block.
+  return MarkdownReplyScope(
+    reply: theme.pack != null,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: MarkdownBody.replyGap(context, body),
+      children: blocks,
+    ),
+  );
+}
+
+Widget _nativeCode(BuildContext context, MessageSelection message, ReplyCode code) {
+  final document = NativeMessageDocument(context);
+  document.out.write(code.text);
+  var offset = 0;
+  void visit(TextSpan span, TextStyle parent) {
+    final style = parent.merge(span.style);
+    final start = offset;
+    offset += span.text?.length ?? 0;
+    if (offset > start &&
+        (style.color != code.style.color ||
+            style.backgroundColor != null ||
+            (style.fontWeight?.value ?? 0) >= 600 ||
+            style.fontStyle == FontStyle.italic)) {
+      document.spans.add({
+        'start': start,
+        'end': offset,
+        'color': ?style.color?.toARGB32(),
+        'bg': ?style.backgroundColor?.toARGB32(),
+        if ((style.fontWeight?.value ?? 0) >= 600) 'bold': true,
+        if (style.fontStyle == FontStyle.italic) 'italic': true,
+      });
+    }
+    for (final child in span.children ?? const <InlineSpan>[]) {
+      if (child is TextSpan) visit(child, style);
+    }
+  }
+
+  visit(code.syntax, code.style);
+  if (offset != code.text.length) document.spans.clear();
+  return Padding(
+    padding: const EdgeInsets.symmetric(vertical: 8),
+    child: _nativeText(
+      context,
+      message,
+      document,
+      code.style,
+      code: code,
+      multiple: true,
+      live: message.live && !code.closed,
+    ),
+  );
+}
+
+Widget _nativeText(
+  BuildContext context,
+  MessageSelection message,
+  NativeMessageDocument document,
+  TextStyle style, {
+  bool prompt = false,
+  required bool live,
+  bool multiple = false,
+  int? heading,
+  String decoration = 'none',
+  ReplyCode? code,
+}) {
+  final theme = DshThemeStyle.of(context);
+  final text = document.out.toString();
+  final role = code != null
+      ? theme.typography.codeFont
+      : heading != null
+      ? theme.typography.headingFont
+      : !prompt && theme.components.useReadingFontForReply
+      ? theme.typography.readingFont
+      : 'system';
+  final font = nativeFontFields(nativeThemeFont(theme, role: role), style.fontFamily);
+  final colors = Theme.of(context).colorScheme;
+  final fields = <String, Object>{
+    if (heading != null) ...{'heading': heading, 'weight': style.fontWeight?.value ?? 600},
+    if (decoration != 'none') ...{
+      'decoration': decoration,
+      'rule': (decoration == 'marker' ? theme.rule ?? colors.primary : colors.outlineVariant).toARGB32(),
+    },
+    if (code != null) ..._codeFields(context, code),
+  };
+  return LayoutBuilder(
+    builder: (context, constraints) {
+      final maxWidth = constraints.hasBoundedWidth ? constraints.maxWidth : MediaQuery.sizeOf(context).width;
+      final inset = code != null
+          ? 32.0
+          : decoration == 'marker'
+          ? 11.0
+          : decoration == 'quote'
+          ? 15.0
+          : 0.0;
+      final wrapWidth = code != null && !code.wrap ? double.infinity : math.max(1.0, maxWidth - inset);
+      // Give the row its approximate final footprint on the very first frame.
+      // The native layout reports the exact height after shaping its own font.
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: style),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout(maxWidth: wrapWidth);
+      final width = !prompt ? maxWidth : math.min(maxWidth, painter.maxIntrinsicWidth.ceilToDouble() + 3);
+      // Leave room for differences in Android font metrics. Split after
+      // Markdown parsing so references and multiline emphasis survive.
+      final limit = math.min(1500.0, 3200 / MediaQuery.devicePixelRatioOf(context));
+      final parts = _messageParts(painter, text, limit);
+      painter.dispose();
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final part in parts)
+            _InlineMessage(
+              width: width,
+              message: message,
+              text: text.substring(part.start, part.end),
+              spans: parts.length == 1
+                  ? document.spans
+                  : [
+                      for (final span in document.spans)
+                        if ((span['end'] as int) > part.start && (span['start'] as int) < part.end)
+                          {
+                            ...span,
+                            'start': math.max(0, (span['start'] as int) - part.start),
+                            'end': math.min(part.end, span['end'] as int) - part.start,
+                          },
+                    ],
+              links: [
+                for (final link in document.links)
+                  if (link.end > part.start && link.start < part.end)
+                    (
+                      start: math.max(0, link.start - part.start),
+                      end: math.min(part.end, link.end) - part.start,
+                      url: link.url,
+                    ),
+              ],
+              split: multiple || parts.length > 1,
+              markdown: !prompt,
+              live: live && part == parts.last,
+              fields: fields,
+              code: code,
+              first: part == parts.first,
+              style: style,
+              initialHeight:
+                  part.height +
+                  (code == null
+                      ? 0
+                      : part == parts.first
+                      ? 60
+                      : 24),
+              font: font,
+            ),
+        ],
+      );
+    },
+  );
+}
+
+Map<String, Object> _codeFields(BuildContext context, ReplyCode code) {
+  final l10n = context.l10n;
+  final shape = nativeCardTheme(context, modelRadius: code.radius);
+  return {
+    'label': code.label,
+    'muted': Theme.of(context).colorScheme.onSurfaceVariant.toARGB32(),
+    'headerFill': code.headerFill.toARGB32(),
+    'card': code.fill.toARGB32(),
+    if (shape != null)
+      'cardStyle': {...shape.style, 'stroke': code.border.toARGB32(), 'width': code.borderWidth, 'rim': 0},
+    'wrap': code.wrap,
+    'copied': code.copied,
+    'copyLabel': code.copied ? l10n.commonCopied : l10n.chatCopyCode,
+    'copyIcon': (code.copied ? AppIcons.done : AppIcons.copy).codePoint,
+    'wrapLabel': code.wrap ? l10n.chatUnwrapLines : l10n.chatWrapLines,
+    'wrapIcon': AppIcons.wrapLines.codePoint,
+    if (code.preview != null) 'previewLabel': l10n.chatPreview,
+    'mermaid': code.mermaid,
+  };
 }
 
 typedef _MessagePart = ({int start, int end, double height});
@@ -135,6 +315,9 @@ List<_MessagePart> _messageParts(TextPainter painter, String text, double limit)
 
 class _InlineMessage extends ConsumerStatefulWidget {
   const _InlineMessage({
+    required this.fields,
+    required this.code,
+    required this.first,
     required this.message,
     required this.text,
     required this.spans,
@@ -148,6 +331,9 @@ class _InlineMessage extends ConsumerStatefulWidget {
     required this.font,
   });
 
+  final Map<String, Object> fields;
+  final ReplyCode? code;
+  final bool first;
   final MessageSelection message;
   final String text;
   final List<Map<String, Object>> spans;
@@ -288,7 +474,10 @@ class _InlineMessageState extends ConsumerState<_InlineMessage> with AutomaticKe
         ));
       }
     }
+    final code = widget.code;
     final model = _renderModel({
+      ...widget.fields,
+      if (code != null) 'header': widget.first,
       'text': widget.text,
       'spans': widget.spans,
       'size': style.fontSize ?? 16.0,
@@ -307,20 +496,27 @@ class _InlineMessageState extends ConsumerState<_InlineMessage> with AutomaticKe
     });
     final revision = _revision;
     return NativePanelHost(
-      viewType: 'dsh/native/message_body',
+      viewType: code == null ? 'dsh/native/message_body' : 'dsh/native/message_code',
+      horizontalDrag: code != null && !code.wrap,
       autoResize: true,
       textGestures: true,
       initialHeight: widget.initialHeight,
       viewWidth: widget.width,
       inlineRetry: true,
       onFailure: () => _keepSelection(false),
-      retryKey: const ValueKey('message-body-retry'),
+      retryKey: ValueKey(code == null ? 'message-body-retry' : 'message-code-retry'),
       model: model,
       onAction: (call) async {
         if (!mounted || revision != _revision) return;
         final args = call.arguments;
         if (args is! Map || args['revision'] is! int || args['revision'] != revision) return;
         switch (call.method) {
+          case 'copy':
+            if (widget.first) code?.copy();
+          case 'wrap':
+            if (widget.first && code != null && !code.mermaid) code.toggleWrap();
+          case 'preview':
+            if (widget.first) code?.preview?.call();
           case 'selection':
             if (args['active'] case final bool active) _keepSelection(active);
           case 'edge':
