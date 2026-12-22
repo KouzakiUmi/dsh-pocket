@@ -226,6 +226,58 @@ void main() {
     expect((choices.single as NativeToolChoice).action, same(replacement));
   });
 
+  testWidgets('Android tool revisions ignore equal replacements but reject changed effects', (tester) async {
+    await mount(tester);
+    final container = ProviderScope.containerOf(tester.element(find.byType(AndroidView)));
+    final pluginIndex = grid.model['builtinCount'] as int;
+    final originalRevision = grid.revision;
+
+    tools = [
+      for (final tool in _tools)
+        NativeAction(
+          package: tool.package,
+          surface: tool.surface,
+          id: tool.id,
+          label: tool.label,
+          icon: tool.icon,
+          effects: tool.effects,
+        ),
+    ];
+    container.invalidate(nativeComposerToolsProvider);
+    await pumpFrames(tester);
+    expect(grid.revision, originalRevision);
+    await emit(tester, {'revision': originalRevision, 'index': pluginIndex});
+    expect(choices, hasLength(1));
+    expect((choices.single as NativeToolChoice).action, tools[0]);
+    choices.clear();
+
+    await tester.tap(find.text('打开菜单'));
+    await pumpFrames(tester, 8);
+    final beforeChangedEffect = grid.revision;
+    tools = [
+      NativeAction(
+        package: _tools[0].package,
+        surface: NativeSurface.composerTools,
+        id: _tools[0].id,
+        label: _tools[0].label,
+        icon: _tools[0].icon,
+        effects: const [
+          {'type': 'insert', 'text': 'different effect'},
+        ],
+      ),
+      _tools[1],
+    ];
+    container.invalidate(nativeComposerToolsProvider);
+    await pumpFrames(tester);
+    expect(grid.revision, greaterThan(beforeChangedEffect));
+    await emit(tester, {'revision': beforeChangedEffect, 'index': pluginIndex});
+    expect(choices, isEmpty);
+    expect(find.byType(AndroidView), findsOneWidget);
+    await pick(tester, pluginIndex);
+    expect((choices.single as NativeToolChoice).action, same(tools[0]));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('retired channel cannot choose from a reopened plus menu', (tester) async {
     await mount(tester);
     final retired = grid.channels.last;
