@@ -40,6 +40,15 @@ extension GlassFinishPainters on GlassFinish {
         )
       : null;
 
+  // Paint only the finish when a shared backdrop is already softened.
+  Widget surface(Widget child) => CustomPaint(
+    foregroundPainter: edge,
+    child: DecoratedBox(
+      decoration: ShapeDecoration(shape: shape, color: liquid ? null : fill, gradient: wash),
+      child: child,
+    ),
+  );
+
   CustomPainter get edge => _GlassEdgePainter(
     shape: shape,
     hairline: style.hairline,
@@ -230,13 +239,7 @@ class GlassSurface extends StatelessWidget {
       );
     }
 
-    content = CustomPaint(
-      foregroundPainter: finish.edge,
-      child: DecoratedBox(
-        decoration: ShapeDecoration(shape: shape, color: finish.liquid ? null : finish.fill, gradient: finish.wash),
-        child: content,
-      ),
-    );
+    content = finish.surface(content);
 
     if (config != null) {
       final sampling = settled != 0;

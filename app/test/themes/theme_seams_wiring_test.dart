@@ -209,6 +209,23 @@ void main() {
     expect(outlined.shape, isNot(isA<StadiumBorder>()));
   });
 
+  testWidgets('wallpaper suggestions share the glass finish without per-card filters', (tester) async {
+    var taps = 0;
+    await _pump(
+      tester,
+      null,
+      Theme(
+        data: wallpaperThemeFor(_theme(null)),
+        child: SuggestionCard(suggestion: defaultSuggestions.first, onTap: () => taps++),
+      ),
+    );
+    final card = find.byType(SuggestionCard);
+    expect(_decorationOf<ShapeDecoration>(tester, card).gradient, isA<LinearGradient>());
+    expect(find.descendant(of: card, matching: find.byType(BackdropFilter)), findsNothing);
+    await tester.tap(card);
+    expect(taps, 1);
+  });
+
   test('tokens land on the surfaces, the semantic colours and the style', () {
     final theme = _theme(_pack);
     final surfaces = theme.extension<DshSurfaces>()!;
