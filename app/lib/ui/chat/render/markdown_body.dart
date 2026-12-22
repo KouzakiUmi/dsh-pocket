@@ -165,10 +165,7 @@ class MarkdownBody extends StatefulWidget {
   }) {
     final colors = theme.colorScheme;
     final dsh = theme.extension<DshColors>()!;
-    final dark = theme.brightness == Brightness.dark;
-    final surfaces = theme.extension<DshSurfaces>();
-    final wallpaperGuarded = surfaces?.wallpaperGuarded ?? false;
-    final wallpaperInlineCode = wallpaperGuarded && reply?.inlineCodeBg == null && reply?.inlineCodeFg == null;
+    final code = inlineCodeColors(theme, reply);
     final tableFills = tableTintColors(theme, tint);
     final shrink = secondary ? 0.9 : 1.0;
     final headingColor =
@@ -204,13 +201,9 @@ class MarkdownBody extends StatefulWidget {
         fontFamily: AppType.monoFamily,
         fontFamilyFallback: AppType.monoFallback,
         fontSizeFactor: 0.875,
-        color: reply?.inlineCodeFg ?? dsh.codeWellFg,
-        backgroundColor: wallpaperInlineCode
-            ? (dark ? Colors.white.withValues(alpha: 0.07) : colors.onSurface.withValues(alpha: 0.065))
-            : (reply?.inlineCodeBg ?? dsh.codeWellBg),
-        borderColor: wallpaperInlineCode
-            ? (dark ? Colors.white.withValues(alpha: 0.10) : colors.onSurface.withValues(alpha: 0.10))
-            : dsh.codeWellBorder,
+        color: code.fg,
+        backgroundColor: code.bg,
+        borderColor: code.border,
         borderWidth: 0.5,
         borderRadius: const Radius.circular(AppShape.xs),
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
@@ -624,6 +617,13 @@ class MarkdownBody extends StatefulWidget {
   static String prepareSource(String text, {bool streaming = false, bool repairBareViews = false}) {
     final source = _prepareMarkdown(text, repairBareViews: repairBareViews, streaming: streaming);
     return streaming ? repairStreamingMarkdown(source, cursor: _cursorSentinel) : source;
+  }
+
+  /// Text-only replies use the same preparation, without the widget cursor.
+  static String? inlineSource(String text, {required bool live}) {
+    if (text.length >= blockLength) return null;
+    final source = _prepareMarkdown(text, repairBareViews: true, streaming: live);
+    return live ? repairStreamingMarkdown(source) : source;
   }
 
   /// Characters a second when the model is slower than this; the reveal goes faster

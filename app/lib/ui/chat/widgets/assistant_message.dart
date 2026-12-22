@@ -253,20 +253,23 @@ class _AssistantMessageState extends State<AssistantMessage> {
         if (text.isNotEmpty)
           assistantMessageSurface(
             context,
-            MessageSelection(
-              text: text,
-              onQuote: widget.onQuote,
-              onMore: () => _menu(text),
-              onTap: widget.onTap,
-              live: streaming,
-              extraActions: (selected, clearSelection) => nativeSelectionToolbarItems(
-                context,
-                resolveMessageId: (ref, sessionId) =>
-                    ref.read(chatProvider(sessionId).notifier).replyMessageId(widget.item),
-                selected: selected,
-                clearSelection: clearSelection,
+            chatMessageBody(
+              context,
+              MessageSelection(
+                text: text,
+                onQuote: widget.onQuote,
+                onMore: () => _menu(text),
+                onTap: widget.onTap,
+                live: streaming,
+                extraActions: (selected, clearSelection) => nativeSelectionToolbarItems(
+                  context,
+                  resolveMessageId: (ref, sessionId) =>
+                      ref.read(chatProvider(sessionId).notifier).replyMessageId(widget.item),
+                  selected: selected,
+                  clearSelection: clearSelection,
+                ),
+                child: textAfterThinking ? _FirstTextIn(child: _markdown(text, streaming)) : _markdown(text, streaming),
               ),
-              child: textAfterThinking ? _FirstTextIn(child: _markdown(text, streaming)) : _markdown(text, streaming),
             ),
             showRole: true,
           ),

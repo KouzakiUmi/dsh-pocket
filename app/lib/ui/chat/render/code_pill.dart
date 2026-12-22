@@ -2,6 +2,22 @@ import 'package:flutter/material.dart';
 
 import '../../theme/theme.dart';
 
+/// Shared by rich Markdown and the Android selectable paragraph.
+({Color fg, Color bg, Color border}) inlineCodeColors(ThemeData theme, DshThemeStyle? reply) {
+  final dsh = theme.extension<DshColors>()!;
+  final dark = theme.brightness == Brightness.dark;
+  final guarded =
+      theme.extension<DshSurfaces>()?.wallpaperGuarded == true &&
+      reply?.inlineCodeBg == null &&
+      reply?.inlineCodeFg == null;
+  final base = dark ? Colors.white : theme.colorScheme.onSurface;
+  return (
+    fg: reply?.inlineCodeFg ?? dsh.codeWellFg,
+    bg: guarded ? base.withValues(alpha: dark ? 0.07 : 0.065) : reply?.inlineCodeBg ?? dsh.codeWellBg,
+    border: guarded ? base.withValues(alpha: 0.10) : dsh.codeWellBorder,
+  );
+}
+
 final _command = RegExp(
   r'^(?:[$>]\s+)?(?:git|adb|dsh|flutter|dart|npm|npx|pnpm|yarn|node|python[3]?|pip[3]?|cargo|go|docker|curl|wget|ssh|rg|grep|find|cd|ls|cat|echo|sudo|bash|sh|pwsh|powershell|gradle[w]?|make|cmake|apt|tar|chmod|cp|mv|rm|mkdir|kubectl|[.]/\S+)(?:\s|$)',
   caseSensitive: false,

@@ -48,6 +48,42 @@ internal data class MessageSelectionSpan(
     val scale: Double? = null,
 )
 
+internal fun messageSpannable(text: String, spans: List<MessageSelectionSpan>): CharSequence {
+    if (spans.isEmpty() || text.isEmpty()) return text
+    val out = SpannableString(text)
+    for (span in spans) {
+        if (span.start < 0 || span.end <= span.start || span.end > text.length) continue
+        if (span.color != null) {
+            out.setSpan(ForegroundColorSpan(span.color), span.start, span.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        if (span.bg != null) {
+            out.setSpan(BackgroundColorSpan(span.bg), span.start, span.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        val style = when {
+            span.bold && span.italic -> Typeface.BOLD_ITALIC
+            span.bold -> Typeface.BOLD
+            span.italic -> Typeface.ITALIC
+            else -> Typeface.NORMAL
+        }
+        if (style != Typeface.NORMAL) {
+            out.setSpan(StyleSpan(style), span.start, span.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        if (span.mono) {
+            out.setSpan(TypefaceSpan("monospace"), span.start, span.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        if (span.strike) {
+            out.setSpan(StrikethroughSpan(), span.start, span.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        if (span.underline) {
+            out.setSpan(UnderlineSpan(), span.start, span.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        if (span.scale != null) {
+            out.setSpan(RelativeSizeSpan(span.scale.toFloat()), span.start, span.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+    return out
+}
+
 /** Validated payload rendered by [NativeMessageSelection]. */
 internal data class MessageSelectionModel(
     val revision: Int,
@@ -101,7 +137,7 @@ internal data class MessageSelectionModel(
             return cp.takeIf { it > 0 && Character.isValidCodePoint(it) }
         }
 
-        private fun parseSpan(entry: Any?, textLength: Int): MessageSelectionSpan? {
+        internal fun parseSpan(entry: Any?, textLength: Int): MessageSelectionSpan? {
             val map = entry as? Map<*, *> ?: return null
             val start = map["start"] as? Int ?: return null
             val end = map["end"] as? Int ?: return null
@@ -372,7 +408,7 @@ class NativeMessageSelection(
         // Preserve active selection handles and scroll position when content is unchanged.
         if (lastContentKey != contentKey) {
             lastContentKey = contentKey
-            val styled = buildSpannable(next.text, next.spans)
+            val styled = messageSpannable(next.text, next.spans)
             bodyText.typeface = uiFont
             bodyText.setTextSize(TypedValue.COMPLEX_UNIT_SP, next.size.toFloat())
             bodyText.setText(styled, TextView.BufferType.SPANNABLE)
@@ -389,42 +425,6 @@ class NativeMessageSelection(
         model = null
         lastContentKey = null
         removeAllViews()
-    }
-
-    private fun buildSpannable(text: String, spans: List<MessageSelectionSpan>): CharSequence {
-        if (spans.isEmpty() || text.isEmpty()) return text
-        val out = SpannableString(text)
-        for (span in spans) {
-            if (span.start < 0 || span.end <= span.start || span.end > text.length) continue
-            if (span.color != null) {
-                out.setSpan(ForegroundColorSpan(span.color), span.start, span.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            if (span.bg != null) {
-                out.setSpan(BackgroundColorSpan(span.bg), span.start, span.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            val style = when {
-                span.bold && span.italic -> Typeface.BOLD_ITALIC
-                span.bold -> Typeface.BOLD
-                span.italic -> Typeface.ITALIC
-                else -> Typeface.NORMAL
-            }
-            if (style != Typeface.NORMAL) {
-                out.setSpan(StyleSpan(style), span.start, span.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            if (span.mono) {
-                out.setSpan(TypefaceSpan("monospace"), span.start, span.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            if (span.strike) {
-                out.setSpan(StrikethroughSpan(), span.start, span.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            if (span.underline) {
-                out.setSpan(UnderlineSpan(), span.start, span.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            if (span.scale != null) {
-                out.setSpan(RelativeSizeSpan(span.scale.toFloat()), span.start, span.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-        }
-        return out
     }
 
     private fun validQuoteSelectionRange(text: String): Pair<Int, Int>? {

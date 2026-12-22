@@ -10,15 +10,27 @@ import 'package:flutter/gestures.dart' show kLongPressTimeout, kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../desktop/platform.dart';
 import '../../../desktop/ui/right_click.dart';
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
+import '../../../plugins/native/native_state.dart' show nativeMessageActionsProvider;
+import '../../common/native_action_panel.dart' show nativeActionsProvider;
+import '../../common/native_panel_host.dart';
+import '../../plugins/native/native_taps.dart' show NativeComposerScope;
 import '../../speech/speech_ui.dart';
+import '../../theme/native_card_theme.dart';
+import '../mention/mention_chip.dart' show ReferenceText;
+import '../mention/mention_syntax.dart';
+import '../render/markdown_body.dart';
 import '../../theme/theme.dart';
 import '../secret_mask.dart';
 import 'message_menu.dart';
+import 'native_message_document.dart';
+
+part 'native_message_body.dart';
 
 /// A message's text, selectable where it is: a long-press selects the word
 /// under the finger, the handles drag the range. The toolbar over the
@@ -245,6 +257,25 @@ class _MessageSelectionState extends State<MessageSelection> with AutomaticKeepA
   }
 }
 
+/// Apply the same edge scroll limits to Android handles and Flutter regions.
+double? _selectionScrollTarget(ScrollableState scrollable, RenderBox viewport, Rect bounds, double y) {
+  final height = viewport.size.height;
+  final band = math.min(64.0, height / 3);
+  final over = y < band ? y - band : math.max(0.0, y - (height - band));
+  if (over == 0) return null;
+  // Stop at the selected message's edge, not at the end of the conversation.
+  final room = over < 0 ? -bounds.top : bounds.bottom - height;
+  final step = math.min(room, over.abs().clamp(4.0, 24.0));
+  if (step < 1) return null;
+  final position = scrollable.position;
+  if (!position.hasContentDimensions) return null;
+  final direction = scrollable.axisDirection == AxisDirection.up ? -over.sign : over.sign;
+  final target = (position.pixels + direction * step)
+      .clamp(position.minScrollExtent, position.maxScrollExtent)
+      .toDouble();
+  return target == position.pixels ? null : target;
+}
+
 /// Inline messages have the inverse of Flutter's usual selection/scroll
 /// nesting: the list owns the scroll position, each message its own selection.
 class _MessageEdgeSelection extends StaticSelectionContainerDelegate {
@@ -259,22 +290,10 @@ class _MessageEdgeSelection extends StaticSelectionContainerDelegate {
 
     final viewport = scrollable.context.findRenderObject()! as RenderBox;
     final y = viewport.globalToLocal(event.globalPosition).dy;
-    final height = viewport.size.height;
-    final band = math.min(64.0, height / 3);
-    final over = y < band ? y - band : math.max(0.0, y - (height - band));
-    if (over == 0) return result;
-
-    // Stop at the selected message's edge, not at the end of the conversation.
     final bounds = MatrixUtils.transformRect(getTransformTo(viewport), Offset.zero & containerSize);
-    final room = over < 0 ? -bounds.top : bounds.bottom - height;
-    final step = math.min(room, over.abs().clamp(4.0, 24.0));
-    if (step < 1) return result;
+    final target = _selectionScrollTarget(scrollable, viewport, bounds, y);
+    if (target == null) return result;
     final position = scrollable.position;
-    final direction = scrollable.axisDirection == AxisDirection.up ? -over.sign : over.sign;
-    final target = (position.pixels + direction * step)
-        .clamp(position.minScrollExtent, position.maxScrollExtent)
-        .toDouble();
-    if (target == position.pixels) return result;
 
     // The region retries a pending edge on the next frame while a handle is
     // moving. Its first update sets the status after dispatch, so request a

@@ -1,6 +1,7 @@
 import 'package:dsh_app/speech/read_aloud.dart';
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/chat_state.dart';
+import 'package:dsh_app/ui/bots/bot_chat_kit.dart';
 import 'package:dsh_app/ui/chat/agent_chat_list.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/widgets/message_actions.dart';
@@ -20,6 +21,8 @@ void main() {
   final bars = <MethodChannel, Map>{};
   final channels = <MethodChannel>[];
   final copied = <String>[];
+  final texts = <MethodChannel, List<String>>{};
+  final bodyVersions = <MethodChannel, int>{};
   final android = operatingSystemProvider.overrideWithValue('android');
   bool reject = false;
   setUp(() {
@@ -32,6 +35,18 @@ void main() {
       if (call.method == 'resize') return call.arguments;
       if (call.method != 'create') return null;
       final args = call.arguments as Map;
+      if (args['viewType'] == 'dsh/native/message_body') {
+        final channel = MethodChannel("dsh/native/message_body/${args['id']}");
+        final renders = texts[channel] = [];
+        bus.setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'render');
+          renders.add(call.arguments['text'] as String);
+          bodyVersions[channel] = call.arguments['revision'] as int;
+          return null;
+        });
+        addTearDown(() => bus.setMockMethodCallHandler(channel, null));
+        return args['id'];
+      }
       expect(args['viewType'], name);
       final channel = MethodChannel('$name/${args['id']}');
       channels.add(channel);
@@ -49,6 +64,8 @@ void main() {
       }
       channels.clear();
       bars.clear();
+      texts.clear();
+      bodyVersions.clear();
       copied.clear();
       reject = false;
     });
@@ -66,44 +83,132 @@ void main() {
   }
 
   for (final agent in [false, true]) {
-    testWidgets('real ${agent ? "Agent" : "DSH"} list copies from the current reply without sending body to Android', (
-      tester,
-    ) async {
-      usePhoneView(tester);
-      final items = [
-        UserChatItem(seq: 1, time: DateTime(2026), text: 'question', images: const [], files: const []),
-        AssistantChatItem(id: 'reply-identifier', seq: 2, time: DateTime(2026), text: 'answer **body**', reasoning: ''),
-      ];
-      final harness = ChatHarness(
-        session: 's1',
-        states: {'s1': ChatState(items: items, loading: false)},
-      );
+    testWidgets(
+      'real ${agent ? "Agent" : "DSH"} list copies from the current reply without sending text to the toolbar',
+      (tester) async {
+        usePhoneView(tester);
+        final items = [
+          UserChatItem(seq: 1, time: DateTime(2026), text: 'question', images: const [], files: const []),
+          AssistantChatItem(
+            id: 'reply-identifier',
+            seq: 2,
+            time: DateTime(2026),
+            text: 'answer **body**',
+            reasoning: '',
+          ),
+        ];
+        final harness = ChatHarness(
+          session: 's1',
+          states: {'s1': ChatState(items: items, loading: false)},
+        );
+        await tester.pumpWidget(
+          testApp(
+            agent
+                ? Scaffold(
+                    body: AgentChatList(items: items, turns: const [], running: false),
+                  )
+                : const ChatScreen(),
+            overrides: [...harness.overrides, android],
+          ),
+        );
+        await pumpFrames(tester);
+        expect(texts.values.map((t) => t.last), unorderedEquals(['question', 'answer body']));
+        expect(bars, hasLength(1));
+        final model = bars.values.single;
+        expect(model['rows'][0]['icon'], AppIcons.copy.codePoint);
+        expect(model.toString(), isNot(contains('answer')));
+        expect(model.toString(), isNot(contains('reply-identifier')));
+        expect(find.byKey(const ValueKey('reply-share')), findsNothing);
+        await pick(0);
+        await pumpFrames(tester, 2);
+        expect(copied, ['answer **body**']);
+        expect(bars.values.single['rows'][0]['active'], isTrue);
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        expect(bars.values.single['rows'][0]['active'], isFalse);
+      },
+    );
+  }
+
+  testWidgets('Bot reply keeps the same native document when the stream finishes', (tester) async {
+    Future<void> show(bool live) async {
       await tester.pumpWidget(
         testApp(
-          agent
-              ? Scaffold(
-                  body: AgentChatList(items: items, turns: const [], running: false),
-                )
-              : const ChatScreen(),
-          overrides: [...harness.overrides, android],
+          Scaffold(
+            body: BotReplyText(text: 'hello **there**', streaming: live),
+          ),
+          overrides: [android],
         ),
       );
       await pumpFrames(tester);
-      expect(bars, hasLength(1));
-      final model = bars.values.single;
-      expect(model['rows'][0]['icon'], AppIcons.copy.codePoint);
-      expect(model.toString(), isNot(contains('answer')));
-      expect(model.toString(), isNot(contains('reply-identifier')));
-      expect(find.byKey(const ValueKey('reply-share')), findsNothing);
-      await pick(0);
-      await pumpFrames(tester, 2);
-      expect(copied, ['answer **body**']);
-      expect(bars.values.single['rows'][0]['active'], isTrue);
-      await tester.pump(const Duration(seconds: 2));
+    }
+
+    await show(true);
+    final renders = texts.values.single;
+    expect(renders.last, 'hello there');
+    await show(false);
+    expect(texts.values.single, same(renders));
+    expect(renders.last, 'hello there');
+  });
+
+  testWidgets('Android selection scrolls near the edge of the viewport only inside the selected message', (
+    tester,
+  ) async {
+    usePhoneView(tester);
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(
+          body: SizedBox(
+            height: 200,
+            child: SingleChildScrollView(
+              controller: scroll,
+              child: Column(
+                children: [
+                  BotReplyText(text: List.filled(18, 'long message').join('\n\n')),
+                  const SizedBox(height: 800),
+                ],
+              ),
+            ),
+          ),
+        ),
+        overrides: [android],
+      ),
+    );
+    await pumpFrames(tester);
+    final channel = texts.keys.single;
+    final revision = bodyVersions[channel]!;
+    Future<void> send(String method, Map<String, Object> fields) async {
+      await bus.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(MethodCall(method, {'revision': revision, ...fields})),
+        (_) {},
+      );
       await tester.pump();
-      expect(bars.values.single['rows'][0]['active'], isFalse);
-    });
-  }
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    await send('edge', {'y': 193.0});
+    expect(scroll.offset, 0);
+    await send('selection', {'active': true});
+    await send('edge', {'y': 193.0, 'revision': revision - 1});
+    await send('edge', {'y': 1e9});
+    expect(scroll.offset, 0);
+    await send('edge', {'y': 193.0});
+    expect(scroll.offset, 24);
+    await send('edge', {'y': 25.0});
+    expect(scroll.offset, 0);
+    final height = tester.getSize(find.byType(AndroidView)).height;
+    expect(height, greaterThan(200));
+    scroll.jumpTo(height - 200);
+    await tester.pump();
+    await send('edge', {'y': height - 2});
+    expect(scroll.offset, closeTo(height - 200, 0.01));
+    await send('selection', {'active': false});
+    await send('edge', {'y': height - 190});
+    expect(scroll.offset, closeTo(height - 200, 0.01));
+  });
 
   testWidgets('streaming a new reply leaves the earlier native toolbar and its callbacks intact', (tester) async {
     usePhoneView(tester);
@@ -124,10 +229,15 @@ void main() {
     await tester.pumpWidget(testApp(const ChatScreen(), overrides: [...harness.overrides, android]));
     await pumpFrames(tester);
     final first = bars.values.single;
+    final earlier = texts.values.singleWhere((t) => t.last == 'finished');
+    final count = earlier.length;
+    final live = texts.values.singleWhere((t) => t.last == 'delta 0');
     for (var i = 1; i <= 10; i++) {
       harness.controllers['s1']!.emit(state(i));
       await tester.pump(const Duration(milliseconds: 30));
     }
+    expect(earlier, hasLength(count));
+    expect(live.last, 'delta 10');
     expect(channels, hasLength(1));
     expect(bars.values.single['revision'], first['revision']);
     await pick(0, revision: first['revision']);

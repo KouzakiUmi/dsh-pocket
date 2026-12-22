@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show Factory, mapEquals;
 import 'package:flutter/gestures.dart'
-    show EagerGestureRecognizer, HorizontalDragGestureRecognizer, LongPressGestureRecognizer;
+    show EagerGestureRecognizer, HorizontalDragGestureRecognizer, LongPressGestureRecognizer, TapGestureRecognizer;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -28,11 +28,13 @@ class NativePanel extends StatefulWidget {
     this.errorTitle,
     this.errorMessage,
     this.initialHeight,
+    this.viewWidth,
     this.autoResize = false,
     this.inlineRetry = false,
     this.eagerGestures = false,
     this.horizontalDrag = false,
     this.longPress = false,
+    this.textGestures = false,
     this.timeout = const Duration(seconds: 4),
     this.onRetry,
     this.onCancel,
@@ -52,6 +54,9 @@ class NativePanel extends StatefulWidget {
   final String? errorTitle;
   final String? errorMessage;
   final double? initialHeight;
+
+  /// Limit only the native view. A retry for a short message needs more room.
+  final double? viewWidth;
   final bool autoResize;
 
   /// A single accessible retry control for fixed-height inline tools.
@@ -61,6 +66,9 @@ class NativePanel extends StatefulWidget {
   /// Let a segmented control claim horizontal motion while the page scrolls vertically.
   final bool horizontalDrag;
   final bool longPress;
+
+  /// Inline text competes with enclosing tap targets but leaves drags to the list.
+  final bool textGestures;
   final Duration timeout;
   final VoidCallback? onRetry;
 
@@ -75,6 +83,7 @@ class _NativePanelState extends State<NativePanel> {
   MethodChannel? _channel;
   Timer? _creationTimer;
   double? _height;
+  bool _measured = false;
   int _attempt = 0;
   int _renderId = 0;
   int _lastSuccessfulRender = 0;
@@ -90,6 +99,7 @@ class _NativePanelState extends State<NativePanel> {
     _detach();
     final attempt = ++_attempt;
     _failed = false;
+    _measured = false;
     _height = widget.initialHeight;
     _creationTimer = Timer(widget.timeout, () {
       if (!mounted || _failed || attempt != _attempt) return;
@@ -126,14 +136,19 @@ class _NativePanelState extends State<NativePanel> {
       if (widget.autoResize && call.method == 'height') {
         if (call.arguments case final num h when h.isFinite) {
           // Compact inline lists can be shorter than the usual panel minimum.
-          final minimum = (widget.initialHeight ?? 160.0).clamp(0.0, 160.0);
+          final minimum = widget.textGestures ? 1.0 : (widget.initialHeight ?? 160.0).clamp(0.0, 160.0);
           final next = h.toDouble().clamp(minimum, 2400.0);
+          _measured = true;
           final current = _height ?? 0;
           if ((next - current).abs() >= 0.5) setState(() => _height = next);
         }
         return null;
       }
-      if (ModalRoute.of(context)?.isCurrent == false) return null;
+      // A native selection may end when navigation hides the row. Release
+      // its keep-alive even then, without dispatching actions off-route.
+      if (ModalRoute.of(context)?.isCurrent == false && !(widget.textGestures && call.method == 'selection')) {
+        return null;
+      }
       await widget.onAction(call);
       if (identical(channel, _channel) && widget.isReady?.call() == true) _creationTimer?.cancel();
       return null;
@@ -162,7 +177,9 @@ class _NativePanelState extends State<NativePanel> {
       _start();
       return;
     }
-    if (oldWidget.initialHeight != widget.initialHeight && _height == oldWidget.initialHeight) {
+    if ((!widget.textGestures || !_measured) &&
+        oldWidget.initialHeight != widget.initialHeight &&
+        _height == oldWidget.initialHeight) {
       _height = widget.initialHeight;
     }
     if (!_failed && !mapEquals(oldWidget.model, widget.model)) {
@@ -238,11 +255,18 @@ class _NativePanelState extends State<NativePanel> {
           ? const {Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new)}
           : widget.horizontalDrag
           ? const {Factory<HorizontalDragGestureRecognizer>(HorizontalDragGestureRecognizer.new)}
+          : widget.textGestures
+          ? const {
+              Factory<TapGestureRecognizer>(TapGestureRecognizer.new),
+              Factory<LongPressGestureRecognizer>(LongPressGestureRecognizer.new),
+            }
           : widget.longPress
           ? const {Factory<LongPressGestureRecognizer>(LongPressGestureRecognizer.new)}
           : const {},
     );
     final height = _height;
-    return height == null ? view : SizedBox(height: height, child: view);
+    return height == null && widget.viewWidth == null
+        ? view
+        : SizedBox(width: widget.viewWidth, height: height, child: view);
   }
 }

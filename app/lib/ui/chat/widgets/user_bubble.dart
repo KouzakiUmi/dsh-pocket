@@ -172,22 +172,26 @@ class UserBubble extends StatelessWidget {
                     horizontal: themeStyle.shapes.bubblePadH,
                     vertical: themeStyle.shapes.bubblePadV,
                   ),
-            child: MessageSelection(
-              text: _shown,
-              onQuote: onQuote,
-              onEdit: onEdit,
-              onMore: () => _menu(context),
-              onTap: onTap,
-              extraActions: item == null
-                  ? null
-                  : (selected, clearSelection) => nativeSelectionToolbarItems(
-                      context,
-                      resolveMessageId: (ref, sessionId) =>
-                          ref.read(chatProvider(sessionId).notifier).userMessageId(item!),
-                      selected: selected,
-                      clearSelection: clearSelection,
-                    ),
-              child: content,
+            child: chatMessageBody(
+              context,
+              MessageSelection(
+                text: _shown,
+                onQuote: onQuote,
+                onEdit: onEdit,
+                onMore: () => _menu(context),
+                onTap: onTap,
+                extraActions: item == null
+                    ? null
+                    : (selected, clearSelection) => nativeSelectionToolbarItems(
+                        context,
+                        resolveMessageId: (ref, sessionId) =>
+                            ref.read(chatProvider(sessionId).notifier).userMessageId(item!),
+                        selected: selected,
+                        clearSelection: clearSelection,
+                      ),
+                child: content,
+              ),
+              promptStyle: style,
             ),
           ),
         ),

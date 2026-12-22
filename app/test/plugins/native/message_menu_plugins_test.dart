@@ -4,6 +4,7 @@
 
 import 'dart:io';
 
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/ui/chat/widgets/assistant_message.dart';
@@ -12,6 +13,7 @@ import 'package:dsh_app/ui/common/app_sheet.dart';
 import 'package:dsh_app/ui/plugins/native/native_composer_bar.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -254,6 +256,74 @@ void main() {
       expect(find.text('记笔记'), findsNothing);
       expect(tester.widgetList<SheetGroup>(find.byType(SheetGroup)).map((g) => g.title), [null]);
     });
+  });
+
+  testWidgets('Android inline plugin action only receives the authorized visible selection', (tester) async {
+    usePhoneView(tester);
+    final bridge = FakeBridge(
+      contributions([
+        plugin(
+          'explainer',
+          title: '解释器',
+          wants: ['message'],
+          menu: [
+            {'id': 'explain', 'label': '解释'},
+          ],
+        ),
+      ]),
+    );
+    final bus = tester.binding.defaultBinaryMessenger;
+    late MethodChannel body;
+    late Map data;
+    bus.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+      if (call.method == 'resize') return call.arguments;
+      if (call.method != 'create') return null;
+      final args = call.arguments as Map;
+      expect(args['viewType'], 'dsh/native/message_body');
+      body = MethodChannel("dsh/native/message_body/${args['id']}");
+      final channel = body;
+      bus.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'render');
+        data = call.arguments as Map;
+        return null;
+      });
+      addTearDown(() => bus.setMockMethodCallHandler(channel, null));
+      return args['id'];
+    });
+    addTearDown(() => bus.setMockMethodCallHandler(SystemChannels.platform_views, null));
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(body: withComposer(FakeComposer(), const AssistantMessage(item: _reply))),
+        overrides: [
+          ...nativeOverrides(bridge),
+          operatingSystemProvider.overrideWithValue('android'),
+          chatProvider.overrideWith2(
+            (id) => _MessageIdChatController(id, const ChatState(loading: false))..replyIds[18] = 'm18',
+          ),
+        ],
+      ),
+    );
+    await pumpFrames(tester, 8);
+    final index = (data['actions'] as List).indexOf('解释');
+    expect(index, greaterThanOrEqualTo(0));
+    expect(data['text'], '这是回复正文。');
+    expect(data.toString(), isNot(contains('m18')));
+    final sent = bus.handlePlatformMessage(
+      body.name,
+      body.codec.encodeMethodCall(
+        MethodCall('select', {'revision': data['revision'], 'index': index, 'start': 2, 'end': 4}),
+      ),
+      (_) {},
+    );
+    await pumpFrames(tester);
+    expect(bridge.invocations, isEmpty);
+    await tester.tap(find.text('允许'));
+    await pumpFrames(tester);
+    await sent;
+    final call = bridge.invocations.single;
+    expect((call.pkg, call.id, call.surface), ('explainer', 'explain', 'message.actions'));
+    expect(call.scope, const DshGoScope(sessionId: 's1', messageId: 'm18'));
+    expect(call.message, '回复');
   });
 
   group('MessageSelection toolbar message.actions', () {

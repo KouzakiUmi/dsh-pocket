@@ -34,6 +34,10 @@ class NativeActionPanelPlugin : FlutterPlugin {
             val page = NativeStepDetailPage(context, action)
             ActionView(page, page::render, page::dispose)
         }
+        binding.register("dsh/native/message_body", needsIcons = false) { context, action, height ->
+            val body = NativeMessageBody(context, action, height)
+            ActionView(body, { data, font, _ -> body.render(data, font) }, body::dispose)
+        }
         binding.register("dsh/native/message_selection") { context, action, _ ->
             val panel = NativeMessageSelection(context, action)
             ActionView(panel, panel::render, panel::dispose)
@@ -50,6 +54,7 @@ class NativeActionPanelPlugin : FlutterPlugin {
 
     private fun FlutterPlugin.FlutterPluginBinding.register(
         name: String,
+        needsIcons: Boolean = true,
         build: (Context, (String, Map<String, Any>) -> Unit, (Double) -> Unit) -> ActionView,
     ) {
         platformViewRegistry.registerViewFactory(name, object : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
@@ -63,7 +68,7 @@ class NativeActionPanelPlugin : FlutterPlugin {
 
                     override fun prepare(data: Map<*, *>): () -> Unit {
                         val font = settingsTypeface(data)
-                        val icons = typeface("DshIcons")
+                        val icons = if (needsIcons) typeface("DshIcons") else Typeface.DEFAULT
                         return { panel.render(data, font, icons) }
                     }
 

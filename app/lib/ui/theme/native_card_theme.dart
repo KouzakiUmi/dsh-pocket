@@ -7,8 +7,8 @@ import 'theme_style.dart';
 
 typedef NativeThemeFont = ({String id, String file, int revision});
 
-NativeThemeFont? nativeThemeFont(DshThemeStyle style) {
-  final file = style.typography.uiFont;
+NativeThemeFont? nativeThemeFont(DshThemeStyle style, {String role = 'system'}) {
+  final file = role == 'system' ? style.typography.uiFont : role;
   if (style.folderPath == null || !style.loadedFonts.containsKey(file)) return null;
   return (id: style.pack!.id, file: file, revision: style.assetRevision);
 }
