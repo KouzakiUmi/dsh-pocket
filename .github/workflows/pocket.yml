@@ -172,7 +172,7 @@ jobs:
             test/terminal/terminal_login_link_test.dart test/agents/dsh_credential_picker_test.dart \
             test/agents/agent_uninstall_test.dart test/remote/pi_reasoning_test.dart \
             test/chat/agent_item_filter_test.dart \
-            test/chat/chat_rows_cache_test.dart \
+            test/chat/chat_rows_cache_test.dart test/chat/turn_settle_test.dart test/chat/process_geometry_test.dart \
             test/chat/native_draft_replay_test.dart test/chat/native_draft_bridge_test.dart test/chat/native_live_draft_test.dart test/chat/live_draft_probe_test.dart \
             test/performance/native_performance_test.dart test/performance/performance_state_test.dart \
             test/performance/performance_ui_test.dart test/performance/refresh_rate_test.dart \
