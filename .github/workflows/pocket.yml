@@ -149,7 +149,7 @@ jobs:
             test/agents/pi_channel_models_test.dart test/agents/pi_new_chat_models_test.dart test/agents/agent_model_reopen_test.dart
             test/agents/agent_permissions_state_test.dart test/agents/agent_permissions_ui_test.dart
             test/agents/native_agent_history_sheet_test.dart test/agents/native_agent_handoff_test.dart
-            test/agents/native_agent_usage_test.dart test/agents/native_agent_effort_test.dart test/agents/agent_channel_header_test.dart
+            test/agents/native_agent_usage_test.dart test/agents/native_agent_effort_test.dart test/agents/agent_effort_layout_test.dart test/agents/agent_channel_header_test.dart
             test/agents/native_agent_panes_test.dart test/agents/agent_lane_owner_test.dart test/agents/native_agent_tasks_test.dart
             test/session/native_progress_test.dart test/session/conversation_panel_test.dart
             test/chat/personal_model_footer_test.dart test/chat/personal_router_window_test.dart
@@ -275,6 +275,7 @@ jobs:
           # A platform runner that discovers zero tests can still exit successfully.
           for method in testComposerTrayPreviewScrollRemovalQuoteAndLevels testComposerTrayRejectsMalformedModelsAndStaleRevisions \
             testDrawerFiltersScrollSelectionAndRetiredClicks \
+            testEffortLevelsScrollHighlightLockAndStaleRevision \
             testComposerKeyAccessibleTapStalePressBusyAndDispose testPlusGridNarrowRtlLargeLabelsAndHeight testPlusGridGlobalIndexAndRetiredButtons testPlusGridDragWithinTileCancelsOnlyThatGesture \
             testRenderItemHintHeadingEmptyLoadingAndHeightCap testPickAndDrillEmitRevisionAndOriginalIndexIncludingHeadings testStaleRevisionClickAndDisposeGuard \
             testLongListReusesViewsCapsHeightAndScrollsToSelected testNoFocusStealingAndEllipsisOnNarrowLargeFont testInvalidPayloadThrowsWithoutEmittingHeightOrActions \
