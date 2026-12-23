@@ -32,6 +32,7 @@ class AgentSessionsState {
     this.loaded = false,
     this.refreshing = false,
     this.failed = false,
+    this.unsupported = false,
   });
 
   /// Newest first.
@@ -45,6 +46,9 @@ class AgentSessionsState {
 
   /// The last ask failed (what was in hand stays).
   final bool failed;
+
+  /// The backend does not offer session/list over ACP (`agent-backends/unsupported`).
+  final bool unsupported;
 }
 
 /// The saved sessions of the chat's agent on the active Host, in one folder
@@ -166,6 +170,16 @@ class AgentSessionsController extends Notifier<AgentSessionsState> {
       _askedAt[id] = DateTime.now();
       state = AgentSessionsState(sessions: sessions, loaded: true);
       unawaited(_keep(sessions));
+    } on DshRemoteException catch (error) {
+      _askedAt.remove(id);
+      if (!ref.mounted || id != _id) return;
+      final unsupported = error.code == 'agent-backends/unsupported';
+      state = AgentSessionsState(
+        sessions: state.sessions,
+        loaded: true,
+        unsupported: unsupported,
+        failed: !unsupported,
+      );
     } catch (_) {
       _askedAt.remove(id);
       if (!ref.mounted || id != _id) return;
@@ -326,7 +340,15 @@ class _AgentSessionDrawerListState extends ConsumerState<AgentSessionDrawerList>
         padding: const EdgeInsets.fromLTRB(10, 0, 10, 16),
         children: [
           DrawerEyebrow(l10n.agentBackendHistoryTitle(label ?? backend)),
-          if (rows.isEmpty && list.failed)
+          if (rows.isEmpty && list.unsupported)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+              child: Text(
+                l10n.agentBackendHistoryUnsupported,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
+              ),
+            )
+          else if (rows.isEmpty && list.failed)
             EmptyView(
               compact: true,
               icon: AppIcons.offline,
@@ -361,7 +383,7 @@ class _AgentSessionDrawerListState extends ConsumerState<AgentSessionDrawerList>
 
 /// [AgentSessionSummary]'s second line: when it last moved, and where it runs.
 String agentSessionDetail(AgentSessionSummary session, {bool folder = true, bool path = false}) => [
-  if (session.updatedAt != null) formatWhen(session.updatedAt!),
+  if (session.updatedAt != null && session.updatedAt!.millisecondsSinceEpoch > 0) formatWhen(session.updatedAt!),
   if (folder && session.cwd.isNotEmpty) ?(path ? session.cwd : folderLabel(session.cwd)),
 ].join(' · ');
 

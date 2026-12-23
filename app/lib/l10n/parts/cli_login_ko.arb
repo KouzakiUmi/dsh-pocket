@@ -2,5 +2,6 @@
   "agentCliConfigured": "CLI 설정됨",
   "agentStartLogin": "로그인 시작",
   "agentStartQwen": "Qwen Subscription 로그인",
-  "agentLoginLinkHint": "새 터미널에서 안내를 따르세요. 인증 링크를 열거나 복사할 수 있습니다."
+  "agentLoginLinkHint": "새 터미널에서 안내를 따르세요. 인증 링크를 열거나 복사할 수 있습니다.",
+  "agentHeadlessLoginTitle": "헤드리스 / 원격 로그인 명령(터미널에서 직접 실행)"
 }

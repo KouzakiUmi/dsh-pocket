@@ -661,4 +661,39 @@ void main() {
     await pumpFrames(tester);
     expect(container.read(agentChatDefaultsProvider('claude')).mode, 'bypassPermissions');
   });
+
+  for (final (backendId, modeId) in [
+    ('acp:devin', 'bypass'),
+    ('acp:perch', 'take_the_wheel'),
+    ('acp:devin', 'full_access'),
+  ]) {
+    testWidgets('$backendId $modeId triggers the full-access risk confirmation before switching', (tester) async {
+      final label = 'Vendor risky $modeId';
+      final initial = AgentChatView(
+        backendId: backendId,
+        session: AgentLiveSession(
+          key: '$backendId/s1',
+          backendId: backendId,
+          sessionId: 's1',
+          cwd: '/work',
+          status: 'idle',
+        ),
+        capabilities: AgentSessionCapabilities(
+          mode: 'default',
+          modes: [
+            const AgentOption(id: 'default', label: 'Default'),
+            AgentOption(id: modeId, label: label),
+          ],
+        ),
+      );
+      final controller = _ScriptedAgentChat(initial);
+      final views = await _openNativeModeSheet(tester, controller, openLabel: 'open-$modeId');
+      await views.actionPick(label);
+      expect(find.byType(RiskNoticeSheet), findsOneWidget);
+      expect(controller.setModeCalls, isEmpty);
+      await tester.tap(find.byKey(const ValueKey('risk-confirm')));
+      await pumpFrames(tester, 6);
+      expect(controller.setModeCalls, [modeId]);
+    });
+  }
 }

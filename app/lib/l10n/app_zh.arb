@@ -1455,6 +1455,7 @@
   "agentUninstallUnmanaged": "Pocket 无法确认此程序由它管理，请在安装处卸载。",
   "agentCodexExtendedContextTitle": "扩展上下文",
   "agentCodexExtendedContextHint": "这台主机默认请求 GPT-6.3 400K、其他 Codex 模型 500K。开启后统一请求 872K。新开或重新启动会话生效，实际容量由 CLI 和服务端决定。",
+  "agentBackendHistoryUnsupported": "此 CLI 未通过 ACP 提供历史会话列表，可在终端用其自带命令恢复会话。",
   "channelOfficial": "官方登录",
   "channelOfficialTitle": "官方登录（OAuth）",
   "channelOfficialHint": "用 Agent 自家的账号或订阅",
@@ -2101,6 +2102,9 @@
       }
     }
   },
+  "agentInventoryCliManaged": "由 CLI 自管，ACP 未上报",
+  "agentInventoryMcpClientOnly": "仅显示客户端传入的 MCP，状态不由 ACP 回报",
+  "agentInventoryMcpStatusUnreported": "状态未由 ACP 回报",
   "peersToolList": "看看有哪些 Agent",
   "peersToolSend": "发给别的 Agent",
   "peersToolWait": "等回复",
@@ -4907,6 +4911,7 @@
   "agentStartLogin": "启动登录",
   "agentStartQwen": "登录 Qwen Subscription",
   "agentLoginLinkHint": "在新终端启动。按 CLI 提示选择登录方式，出现授权链接后可以打开或复制。",
+  "agentHeadlessLoginTitle": "无头 / 远程登录命令（在终端手动运行）",
   "commonCancel": "取消",
   "commonRetry": "重试",
   "commonClose": "关闭",
@@ -16232,6 +16237,7 @@
   "sessionModelMismatch": "未能确认切换成功，请刷新后核对当前模型。",
   "sessionModelUnavailable": "无法读取该会话的模型，请检查连接和宿主支持。",
   "sessionModelScope": "仅更改此会话。正在生成的回复可能仍使用原模型。",
+  "agentEffortUnconfirmed": "未能确认思考深度已切换，请刷新后核对当前档位。",
   "setupAppearanceTitle": "选择外观",
   "setupAppearanceMessage": "随时可以在设置里更改",
   "setupLightMode": "轻量模式",

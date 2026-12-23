@@ -46,7 +46,7 @@ Map<String, Object?> _caps(
   String current, {
   List<AgentOption> models = _models,
   List<AgentOption> efforts = _efforts,
-  String effort = 'low',
+  String? effort = 'low',
 }) => {
   'models': {
     'current': current,
@@ -67,7 +67,7 @@ Map<String, Object?> _attachment(
   String backendId = _backendId,
   String model = 'm1',
   List<AgentOption> efforts = _efforts,
-  String effort = 'low',
+  String? effort = 'low',
 }) => {
   'key': '$backendId/$sessionId',
   'backendId': backendId,
@@ -138,8 +138,11 @@ void main() {
     String backendId = _backendId,
     String sessionId = 's1',
     List<AgentOption> efforts = _efforts,
+    bool applyEffort = true,
   }) async {
     usePhoneView(tester);
+    var currentEffort = 'low';
+    void reportEffort(String? value) => currentEffort = value;
     final host = HostRef.ssh('pc-native-effort');
     final tempDir = (await tester.runAsync(() => Directory.systemTemp.createTemp('native_effort_')))!;
     addTearDown(() => tester.runAsync(() => tempDir.delete(recursive: true)));
@@ -158,12 +161,14 @@ void main() {
     });
     server.handlers['detach'] = (req, socket) =>
         socket.push({'id': req['id'], 'ok': true, 'result': <String, Object?>{}});
-    server.handlers['effort'] = (req, socket) =>
-        socket.push({'id': req['id'], 'ok': true, 'result': <String, Object?>{}});
+    server.handlers['effort'] = (req, socket) {
+      if (applyEffort) currentEffort = req['effort'] as String?;
+      socket.push({'id': req['id'], 'ok': true, 'result': <String, Object?>{}});
+    };
     server.handlers['capabilities'] = (req, socket) => socket.push({
       'id': req['id'],
       'ok': true,
-      'result': _attachment(sessionId, backendId: backendId, efforts: efforts)['capabilities'],
+      'result': _attachment(sessionId, backendId: backendId, efforts: efforts, effort: currentEffort)['capabilities'],
     });
     final client = server.client();
     addTearDown(client.close);
@@ -207,7 +212,7 @@ void main() {
     await pumpFrames(tester, 4);
     expect(await container.read(agentChatProvider.notifier).send('hi'), isTrue);
     await pumpFrames(tester, 3);
-    return (server: server, container: container);
+    return (server: server, container: container, reportEffort: reportEffort);
   }
 
   Future<void> open(WidgetTester tester) async {
@@ -244,6 +249,7 @@ void main() {
     final channel = views.optionChannels.single;
     final render = views.options.last;
     await views.pick(channel, render, 4);
+    await pumpFrames(tester, 2);
     expect(server.requests.where((r) => r['op'] == 'effort').map((r) => r['effort']), ['xhigh']);
     expect(container.read(agentChatProvider).effort, 'xhigh');
     // The same native event before or after the write cannot queue another one.
@@ -326,14 +332,24 @@ void main() {
 
   testWidgets('reopening while a native effort write is pending keeps rows locked until its reply', (tester) async {
     final views = _NativeViews(tester)..install();
-    final (:server, :container) = await mount(tester);
+    final (:server, :container, :reportEffort) = await mount(tester);
     final reply = Completer<void>();
     server.handlers['effort'] = (req, socket) {
-      unawaited(reply.future.then((_) => socket.push({'id': req['id'], 'ok': true, 'result': <Object, Object?>{}})));
+      unawaited(
+        reply.future.then((_) {
+          reportEffort(req['effort'] as String?);
+          socket.push({'id': req['id'], 'ok': true, 'result': <Object, Object?>{}});
+        }),
+      );
     };
     await open(tester);
     await views.pick(views.optionChannels.single, views.options.last, 2);
     await tester.pump(const Duration(milliseconds: 500));
+    await pumpFrames(tester, 4);
+    // ACP readback keeps the sheet open and locked while the write is pending.
+    expect(find.byType(NativeOptionList), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    await tester.tap(find.descendant(of: find.byType(SheetTitleBar), matching: find.byIcon(Icons.close)));
     await pumpFrames(tester, 4);
     expect(find.byType(NativeOptionList), findsNothing);
     await open(tester);
@@ -348,7 +364,7 @@ void main() {
     expect(server.requests.where((r) => r['op'] == 'effort'), hasLength(1));
 
     reply.complete();
-    await pumpFrames(tester, 6);
+    await pumpFrames(tester, 12);
     expect(container.read(agentChatProvider).effort, 'high');
     expect(find.byType(LinearProgressIndicator), findsNothing);
     await views.pick(views.optionChannels.last, views.options.last, 2);
@@ -383,6 +399,19 @@ void main() {
     expect(find.byType(NativeOptionList), findsNothing);
     expect(find.byType(AgentEffortPicker), findsOneWidget);
     expect(find.text(appL10n.commonDefault), findsOneWidget);
+  });
+
+  testWidgets('ACP effort readback mismatch shows unconfirmed error and keeps the real level', (tester) async {
+    final views = _NativeViews(tester)..install();
+    final harness = await mount(tester, applyEffort: false);
+    await open(tester);
+    await views.pick(views.optionChannels.single, views.options.last, 2);
+    await pumpFrames(tester, 4);
+    expect(harness.server.requests.where((r) => r['op'] == 'capabilities'), isNotEmpty);
+    final view = harness.container.read(agentChatProvider);
+    expect(view.effort, 'low');
+    expect(view.error, appL10n.agentEffortUnconfirmed);
+    expect(find.text(appL10n.agentEffortUnconfirmed), findsOneWidget);
   });
 
   testWidgets('live Pi with one effort keeps its text and does not offer a default row', (tester) async {

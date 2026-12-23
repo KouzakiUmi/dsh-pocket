@@ -44,7 +44,7 @@ class _FixedHost extends ActiveHostController {
   HostRef build() => _host;
 }
 
-Map<String, Object?> _caps(String current, {List<AgentOption> models = _models}) => {
+Map<String, Object?> _caps(String current, {List<AgentOption> models = _models, String effort = 'low'}) => {
   'models': {
     'current': current,
     'options': [
@@ -52,7 +52,7 @@ Map<String, Object?> _caps(String current, {List<AgentOption> models = _models})
     ],
   },
   'effort': {
-    'current': 'low',
+    'current': effort,
     'levels': const [
       {'id': 'low', 'label': 'Low'},
       {'id': 'high', 'label': 'High'},
@@ -341,13 +341,21 @@ void main() {
     expect(_sheetCloseButton(), findsOneWidget);
   });
 
-  testWidgets('reopening after picking effort keeps busy state until the effort reply arrives', (tester) async {
+  testWidgets('reopening after picking effort keeps busy state until the effort reply and readback arrive', (
+    tester,
+  ) async {
     final (:server, :container) = await mountHarness(tester, 'pc-reopen-effort', 's3');
 
     var current = 'm1';
+    var depth = 'low';
     final effortReply = Completer<void>();
     server.handlers['effort'] = (req, s) {
-      unawaited(effortReply.future.then((_) => s.push({'id': req['id'], 'ok': true, 'result': <String, Object?>{}})));
+      unawaited(
+        effortReply.future.then((_) {
+          depth = req['effort'] as String? ?? 'low';
+          s.push({'id': req['id'], 'ok': true, 'result': <String, Object?>{}});
+        }),
+      );
     };
     server.handlers['model'] = (req, s) {
       current = req['model']! as String;
@@ -357,7 +365,8 @@ void main() {
         'result': {'kind': 'switched'},
       });
     };
-    server.handlers['capabilities'] = (req, s) => s.push({'id': req['id'], 'ok': true, 'result': _caps(current)});
+    server.handlers['capabilities'] = (req, s) =>
+        s.push({'id': req['id'], 'ok': true, 'result': _caps(current, effort: depth)});
 
     int countOp(String op) => server.requests.where((r) => r['op'] == op).length;
 
@@ -366,13 +375,17 @@ void main() {
     expect(container.read(agentChatProvider).effort, 'low');
 
     await tester.tap(find.text(appL10n.viewModelThinkingHigh));
-    await tester.pump(const Duration(milliseconds: 500));
-    await pumpFrames(tester, 4);
+    await pumpFrames(tester, 2);
 
-    // Sheet auto-closed while the effort request is still pending.
-    expect(find.byType(SheetTitleBar), findsNothing);
+    // ACP effort verifies via readback before closing; it stays busy meanwhile.
+    expect(find.byType(SheetTitleBar), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
     expect(countOp('effort'), 1);
 
+    // Closing and reopening mid-readback joins the still-pending request.
+    await tester.tap(_sheetCloseButton());
+    await pumpFrames(tester, 4);
+    expect(find.byType(SheetTitleBar), findsNothing);
     await _openSheet(tester);
     expect(find.byType(SheetTitleBar), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
@@ -385,9 +398,15 @@ void main() {
     expect(countOp('effort'), 1);
 
     effortReply.complete();
-    await tester.pump();
-    await pumpFrames(tester, 6);
+    await pumpFrames(tester, 12);
 
+    expect(container.read(agentChatProvider).effort, 'high');
+    expect(container.read(agentChatProvider).error, isNull);
+    if (find.byType(SheetTitleBar).evaluate().isNotEmpty) {
+      await tester.tap(_sheetCloseButton());
+      await pumpFrames(tester, 4);
+    }
+    await _openSheet(tester);
     expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(_sheetCloseButton(), findsOneWidget);
     expect(tester.widget<TextButton>(_refreshButton()).onPressed, isNotNull);

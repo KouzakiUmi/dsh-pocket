@@ -25,3 +25,12 @@ bool agentDetectionTimedOut(AgentBackendInfo backend) =>
 /// concatenate a server command, provider name, URL or user-supplied argument.
 String? agentLoginCommand(String id) =>
     id == 'acp:qwen' ? 'qwen --auth-type qwen-subscription' : terminalAgentSetup[id]?.login;
+
+/// Fixed device-flow / manual-token commands for remote or headless hosts.
+/// Shown as text only; nothing runs until the person acts in a terminal.
+String? agentHeadlessLoginCommand(String id) => switch (id) {
+  'acp:kiro' => 'kiro-cli login --use-device-flow',
+  'acp:devin' => 'devin auth login --force-manual-token-flow',
+  'acp:perch' => 'perch login',
+  _ => null,
+};

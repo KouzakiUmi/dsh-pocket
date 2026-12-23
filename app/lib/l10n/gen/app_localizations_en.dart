@@ -2455,6 +2455,10 @@ class L10nEn extends L10n {
       'This host requests 400K for GPT-6.3 and 500K for other Codex models by default. Turn on to request 872K for new or restarted sessions. Actual capacity depends on the CLI and service.';
 
   @override
+  String get agentBackendHistoryUnsupported =>
+      'This CLI doesn\'t provide a session list over ACP. Use its own CLI command in a terminal to resume a session.';
+
+  @override
   String get channelOfficial => 'Official sign-in';
 
   @override
@@ -3492,6 +3496,16 @@ class L10nEn extends L10n {
   String agentInstructionSaveFailed(String error) {
     return 'Couldn\'t save: $error';
   }
+
+  @override
+  String get agentInventoryCliManaged => 'Managed by the CLI; not reported over ACP';
+
+  @override
+  String get agentInventoryMcpClientOnly =>
+      'Only client-supplied MCP servers are shown; ACP does not report their status';
+
+  @override
+  String get agentInventoryMcpStatusUnreported => 'Status not reported by ACP';
 
   @override
   String get peersToolList => 'See who is here';
@@ -8112,6 +8126,9 @@ class L10nEn extends L10n {
   @override
   String get agentLoginLinkHint =>
       'A new terminal will open. Follow the CLI prompts, then open or copy the authorization link.';
+
+  @override
+  String get agentHeadlessLoginTitle => 'Headless / remote sign-in command (run manually in a terminal)';
 
   @override
   String get commonCancel => 'Cancel';
@@ -27939,6 +27956,10 @@ class L10nEn extends L10n {
 
   @override
   String get sessionModelScope => 'Only this session changes. A response in progress may still use the previous model.';
+
+  @override
+  String get agentEffortUnconfirmed =>
+      'Could not confirm the thinking level switch. Refresh to check the current level.';
 
   @override
   String get setupAppearanceTitle => 'Choose a look';

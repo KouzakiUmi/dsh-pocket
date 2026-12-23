@@ -237,5 +237,6 @@
   "agentUninstallFailed": "Could not uninstall the agent. Refresh and try again.",
   "agentUninstallUnmanaged": "Pocket cannot verify that it manages this program. Uninstall it where it was installed.",
   "agentCodexExtendedContextTitle": "Extended context",
-  "agentCodexExtendedContextHint": "This host requests 400K for GPT-6.3 and 500K for other Codex models by default. Turn on to request 872K for new or restarted sessions. Actual capacity depends on the CLI and service."
+  "agentCodexExtendedContextHint": "This host requests 400K for GPT-6.3 and 500K for other Codex models by default. Turn on to request 872K for new or restarted sessions. Actual capacity depends on the CLI and service.",
+  "agentBackendHistoryUnsupported": "This CLI doesn't provide a session list over ACP. Use its own CLI command in a terminal to resume a session."
 }

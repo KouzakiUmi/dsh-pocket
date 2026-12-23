@@ -2,5 +2,6 @@
   "agentCliConfigured": "CLI configurada",
   "agentStartLogin": "Iniciar sesión",
   "agentStartQwen": "Acceder a Qwen Subscription",
-  "agentLoginLinkHint": "Se abrirá otra terminal. Sigue las instrucciones y abre o copia el enlace de autorización."
+  "agentLoginLinkHint": "Se abrirá otra terminal. Sigue las instrucciones y abre o copia el enlace de autorización.",
+  "agentHeadlessLoginTitle": "Comando de acceso sin interfaz / remoto (ejecuta manualmente en terminal)"
 }

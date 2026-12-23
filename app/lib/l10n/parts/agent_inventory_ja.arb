@@ -26,5 +26,8 @@
   "agentInstructionNew": "まだ存在しません（保存すると作成されます）",
   "agentInstructionPlaceholder": "ビルド方法や規約など、エージェント向けの指示を記入",
   "agentInstructionLoadFailed": "このファイルを読み込めませんでした",
-  "agentInstructionSaveFailed": "保存できませんでした：{error}"
+  "agentInstructionSaveFailed": "保存できませんでした：{error}",
+  "agentInventoryCliManaged": "CLI が管理します（ACP では未報告）",
+  "agentInventoryMcpClientOnly": "クライアントが渡した MCP のみ表示します。状態は ACP から報告されません",
+  "agentInventoryMcpStatusUnreported": "状態は ACP から未報告"
 }

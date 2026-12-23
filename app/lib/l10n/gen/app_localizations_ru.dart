@@ -2541,6 +2541,10 @@ class L10nRu extends L10n {
       'По умолчанию хост запрашивает 400K для GPT-6.3 и 500K для других моделей Codex. Включите для запроса 872K в новых и перезапущенных сеансах. Доступный объём зависит от CLI и сервиса.';
 
   @override
+  String get agentBackendHistoryUnsupported =>
+      'Этот CLI не предоставляет список сессий через ACP. Используйте команду самого CLI в терминале для возобновления сессии.';
+
+  @override
   String get channelOfficial => 'Официальный вход';
 
   @override
@@ -3622,6 +3626,16 @@ class L10nRu extends L10n {
   String agentInstructionSaveFailed(String error) {
     return 'Не удалось сохранить: $error';
   }
+
+  @override
+  String get agentInventoryCliManaged => 'Управляется CLI; по ACP не передаётся';
+
+  @override
+  String get agentInventoryMcpClientOnly =>
+      'Показаны только MCP-серверы, переданные клиентом; ACP не сообщает их статус';
+
+  @override
+  String get agentInventoryMcpStatusUnreported => 'Статус не передан по ACP';
 
   @override
   String get peersToolList => 'Кто здесь есть';
@@ -8560,6 +8574,9 @@ class L10nRu extends L10n {
   @override
   String get agentLoginLinkHint =>
       'Следуйте инструкциям в новом терминале. Ссылку для входа можно открыть или скопировать.';
+
+  @override
+  String get agentHeadlessLoginTitle => 'Команда для входа без GUI / по SSH (запустите вручную в терминале)';
 
   @override
   String get commonCancel => 'Отмена';
@@ -29107,6 +29124,10 @@ class L10nRu extends L10n {
 
   @override
   String get sessionModelScope => 'Изменится только этот сеанс. Текущий ответ может использовать прежнюю модель.';
+
+  @override
+  String get agentEffortUnconfirmed =>
+      'Не удалось подтвердить смену уровня рассуждения. Обновите данные и проверьте текущий уровень.';
 
   @override
   String get setupAppearanceTitle => 'Выберите оформление';

@@ -175,6 +175,14 @@ class _AgentHistorySheetState extends ConsumerState<AgentHistorySheet> {
             'icon': AppIcons.retry.codePoint,
           }, pick: _picked ? null : _retry),
         ];
+      } else if (list.unsupported) {
+        nativeRows = [
+          NativeOptionRow({
+            'kind': 'empty',
+            'title': l10n.agentBackendHistoryUnsupported,
+            'icon': AppIcons.info.codePoint,
+          }),
+        ];
       } else {
         nativeRows = [
           NativeOptionRow({'kind': 'empty', 'title': l10n.agentBackendHistoryEmpty, 'icon': AppIcons.empty.codePoint}),
@@ -226,6 +234,15 @@ class _AgentHistorySheetState extends ConsumerState<AgentHistorySheet> {
           title: l10n.agentBackendHistoryFailed,
           actionLabel: l10n.commonRetry,
           onAction: _retry,
+        ),
+      );
+    } else if (list.unsupported) {
+      body = Padding(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
+        child: Text(
+          l10n.agentBackendHistoryUnsupported,
+          textAlign: TextAlign.center,
+          style: TextStyle(color: colors.textTertiary),
         ),
       );
     } else {

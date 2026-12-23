@@ -2370,6 +2370,9 @@ class L10nZh extends L10n {
       '这台主机默认请求 GPT-6.3 400K、其他 Codex 模型 500K。开启后统一请求 872K。新开或重新启动会话生效，实际容量由 CLI 和服务端决定。';
 
   @override
+  String get agentBackendHistoryUnsupported => '此 CLI 未通过 ACP 提供历史会话列表，可在终端用其自带命令恢复会话。';
+
+  @override
   String get channelOfficial => '官方登录';
 
   @override
@@ -3379,6 +3382,15 @@ class L10nZh extends L10n {
   String agentInstructionSaveFailed(String error) {
     return '没保存上：$error';
   }
+
+  @override
+  String get agentInventoryCliManaged => '由 CLI 自管，ACP 未上报';
+
+  @override
+  String get agentInventoryMcpClientOnly => '仅显示客户端传入的 MCP，状态不由 ACP 回报';
+
+  @override
+  String get agentInventoryMcpStatusUnreported => '状态未由 ACP 回报';
 
   @override
   String get peersToolList => '看看有哪些 Agent';
@@ -7728,6 +7740,9 @@ class L10nZh extends L10n {
 
   @override
   String get agentLoginLinkHint => '在新终端启动。按 CLI 提示选择登录方式，出现授权链接后可以打开或复制。';
+
+  @override
+  String get agentHeadlessLoginTitle => '无头 / 远程登录命令（在终端手动运行）';
 
   @override
   String get commonCancel => '取消';
@@ -26639,6 +26654,9 @@ class L10nZh extends L10n {
 
   @override
   String get sessionModelScope => '仅更改此会话。正在生成的回复可能仍使用原模型。';
+
+  @override
+  String get agentEffortUnconfirmed => '未能确认思考深度已切换，请刷新后核对当前档位。';
 
   @override
   String get setupAppearanceTitle => '选择外观';

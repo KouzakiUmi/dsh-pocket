@@ -135,8 +135,13 @@ class AgentBackendInfo {
   /// An API configuration or account found on the host, not a network validation.
   final bool cliConfigured;
 
-  bool get localCliReady => (id == 'acp:qwen' || id == 'acp:pi') && cliConfigured;
-  bool get signInMissing => auth == 'missing' && !localCliReady && apiKey == null && activeChannel == null;
+  bool get localCliReady =>
+      (id == 'acp:qwen' || id == 'acp:pi' || id == 'acp:perch' || id == 'acp:devin') && cliConfigured;
+
+  bool get _oauthAccountOk => (id == 'acp:perch' || id == 'acp:devin') && oauth == 'ok';
+
+  bool get signInMissing =>
+      auth == 'missing' && !localCliReady && !_oauthAccountOk && apiKey == null && activeChannel == null;
 }
 
 /// A session running on the Host.
@@ -303,7 +308,11 @@ class AgentSessionSummary {
       id: asString(map['id']) ?? '',
       title: asString(map['title']) ?? '',
       cwd: asString(map['cwd']) ?? '',
-      updatedAt: asEpochMs(map['updatedAt']),
+      // ACP summaries sometimes omit updatedAt or send 0; 0 is not 1970 here.
+      updatedAt: switch (asInt(map['updatedAt'])) {
+        final ms? when ms > 0 => DateTime.fromMillisecondsSinceEpoch(ms),
+        _ => null,
+      },
       model: asString(map['model']),
     );
   }

@@ -108,6 +108,10 @@ void main() {
     expect(agentModeIsBypass('bypassPermissions'), isTrue);
     expect(agentModeIsBypass('full-access'), isTrue);
     expect(agentModeIsBypass('danger-full-access'), isTrue);
+    expect(agentModeIsBypass('bypass'), isTrue);
+    expect(agentModeIsBypass('take_the_wheel'), isTrue);
+    expect(agentModeIsBypass('full_access'), isTrue);
+    expect(agentModeIsBypass('auto'), isFalse);
     expect(agentModeIsBypass('default'), isFalse);
     expect(agentModeIsBypass('acceptEdits'), isFalse);
     expect(agentModeIsBypass(null), isFalse);
@@ -124,7 +128,7 @@ void main() {
     );
   });
 
-  for (final name in ['agy', 'opencode', 'pi']) {
+  for (final name in ['agy', 'opencode', 'pi', 'devin']) {
     test('$name verifies model changes and recovers after a timeout in the same session', () async {
       final agent = 'acp:$name';
       final host = HostRef.ssh('pc-$name');
@@ -1049,5 +1053,264 @@ void main() {
     await current;
     expect(container.read(agentChatProvider).model, 'new');
     expect(controller.pendingModelRequest, isNull);
+  });
+
+  test('login-required code and sign-in phrases surface login guidance instead of raw errors', () async {
+    const agent = 'acp:devin';
+    final cases = [
+      ('login-required', 'vendor raw token failure 0x7788'),
+      ('failed', '要求先登录后才能继续'),
+      ('failed', 'Agent requires authentication before prompt'),
+      ('acp-refused', 'requires authentication now'),
+    ];
+    var index = 0;
+    for (final (code, rawMessage) in cases) {
+      final host = HostRef.ssh('pc-login-required-${index++}');
+      final cache = await _temporaryTranscriptCache('agent_login_required_');
+      SharedPreferences.setMockInitialValues({});
+      final server = FakeAgentServer();
+      server.handlers['open'] = (req, s) => s.push({
+        'id': req['id'],
+        'ok': false,
+        'error': {'code': code, 'message': rawMessage},
+      });
+      final client = server.client();
+      final container = ProviderContainer(
+        overrides: [
+          activeHostProvider.overrideWith(() => _FixedHost(host)),
+          agentBackendChoiceProvider.overrideWith(() => _FixedChoice(agent)),
+          agentTranscriptCacheProvider.overrideWithValue(cache),
+          agentBackendsProvider.overrideWith((ref) async => const AgentBackendsSnapshot(backends: [], live: [])),
+          activeConnectionProvider.overrideWithValue(
+            AsyncData<HostConnection?>(
+              HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: host.id),
+            ),
+          ),
+        ],
+      );
+      final sub = container.listen(agentChatProvider, (_, _) {});
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      final ok = await container.read(agentChatProvider.notifier).send('hello');
+      final view = container.read(agentChatProvider);
+      expect(ok, isFalse, reason: '$code / $rawMessage');
+      expect(view.error, appL10n.agentOpenSignIn(agent), reason: '$code / $rawMessage');
+      expect(view.error, isNot(contains(rawMessage)));
+      sub.close();
+      container.dispose();
+      await client.close();
+    }
+  });
+
+  test('resume login-required failure surfaces sign-in guidance on the saved conversation', () async {
+    const agent = 'acp:kiro';
+    const host = HostRef.ssh('pc-resume-login-required');
+    final cache = await _temporaryTranscriptCache('agent_resume_login_');
+    SharedPreferences.setMockInitialValues({
+      'agent_session.ssh.pc-resume-login-required.acp:kiro': jsonEncode({
+        'sessionId': 's-k',
+        'cwd': '/work',
+        'title': 'Old Kiro',
+      }),
+    });
+    cache.write('ssh.pc-resume-login-required', '$agent/s-k', [
+      {
+        'type': 'user.message',
+        'id': 'u1',
+        'seq': 1,
+        'time': 1,
+        'source': 'user',
+        'text': 'cached',
+        'blocks': <Object?>[],
+      },
+    ]);
+    final server = FakeAgentServer();
+    server.handlers['attach'] = (req, s) => s.push({
+      'id': req['id'],
+      'ok': false,
+      'error': {'code': 'not-live', 'message': 'closed'},
+    });
+    server.handlers['open'] = (req, s) => s.push({
+      'id': req['id'],
+      'ok': false,
+      'error': {'code': 'login-required', 'message': 'requires authentication'},
+    });
+    final client = server.client();
+    addTearDown(client.close);
+    final container = ProviderContainer(
+      overrides: [
+        activeHostProvider.overrideWith(() => _FixedHost(host)),
+        agentBackendChoiceProvider.overrideWith(() => _FixedChoice(agent)),
+        agentTranscriptCacheProvider.overrideWithValue(cache),
+        agentBackendsProvider.overrideWith((ref) async => const AgentBackendsSnapshot(backends: [], live: [])),
+        activeConnectionProvider.overrideWithValue(
+          AsyncData<HostConnection?>(
+            HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: host.id),
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    final sub = container.listen(agentChatProvider, (_, _) {});
+    addTearDown(sub.close);
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    final controller = container.read(agentChatProvider.notifier);
+    await controller.wake();
+    final view = container.read(agentChatProvider);
+    expect(view.error, appL10n.agentOpenSignIn(agent));
+    expect(view.error, isNot(contains('requires authentication')));
+    expect(view.asleep, isTrue);
+  });
+
+  test('a resume carrying only session.ready keeps already cached message history', () async {
+    const agent = 'acp:devin';
+    const host = HostRef.ssh('pc-empty-acp-resume');
+    final cache = await _temporaryTranscriptCache('agent_empty_resume_');
+    SharedPreferences.setMockInitialValues({
+      'agent_session.ssh.pc-empty-acp-resume.acp:devin': jsonEncode({
+        'sessionId': 's-keep',
+        'cwd': '/work',
+        'title': 'Kept history',
+      }),
+    });
+    cache.write('ssh.pc-empty-acp-resume', '$agent/s-keep', [
+      {'type': 'session.ready'},
+      {
+        'type': 'user.message',
+        'id': 'u1',
+        'seq': 1,
+        'time': 1,
+        'source': 'user',
+        'text': 'first cached',
+        'blocks': <Object?>[],
+      },
+      {
+        'type': 'user.message',
+        'id': 'u2',
+        'seq': 2,
+        'time': 2,
+        'source': 'user',
+        'text': 'second cached',
+        'blocks': <Object?>[],
+      },
+    ]);
+    final server = FakeAgentServer();
+    server.handlers['attach'] = (req, s) => s.push({
+      'id': req['id'],
+      'ok': false,
+      'error': {'code': 'not-live', 'message': 'closed'},
+    });
+    server.handlers['open'] = (req, s) => s.push({
+      'id': req['id'],
+      'ok': true,
+      'result': _attachment(
+        agent,
+        's-keep',
+        events: const [
+          {'type': 'session.ready'},
+        ],
+      ),
+    });
+    final client = server.client();
+    addTearDown(client.close);
+    final container = ProviderContainer(
+      overrides: [
+        activeHostProvider.overrideWith(() => _FixedHost(host)),
+        agentBackendChoiceProvider.overrideWith(() => _FixedChoice(agent)),
+        agentTranscriptCacheProvider.overrideWithValue(cache),
+        agentBackendsProvider.overrideWith((ref) async => const AgentBackendsSnapshot(backends: [], live: [])),
+        activeConnectionProvider.overrideWithValue(
+          AsyncData<HostConnection?>(
+            HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: host.id),
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    final sub = container.listen(agentChatProvider, (_, _) {});
+    addTearDown(sub.close);
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    final controller = container.read(agentChatProvider.notifier);
+    final before = container.read(agentChatProvider);
+    expect(before.asleep, isTrue);
+    expect(before.items, isNotEmpty);
+    await controller.wake();
+    final after = container.read(agentChatProvider);
+    expect(after.started, isTrue);
+    expect(after.session?.key, '$agent/s-keep');
+    expect(after.items, hasLength(before.items.length));
+    expect(identical(after.items.first, before.items.first), isTrue, reason: 'transcript must not be reset');
+  });
+
+  test('ACP effort switch trusts capabilities readback and allows retry (Devin)', () async {
+    const agent = 'acp:devin';
+    const hostId = 'devin-effort-readback';
+    const host = HostRef.ssh(hostId);
+    final cache = await _temporaryTranscriptCache('devin_effort_readback_');
+    SharedPreferences.setMockInitialValues({});
+
+    final server = FakeAgentServer();
+    var actualEffort = 'low';
+    var applyEffort = false;
+    server.handlers['open'] = (req, s) => s.push({
+      'id': req['id'],
+      'ok': true,
+      'result': _attachment(agent, 's-effort', effort: actualEffort),
+    });
+    server.handlers['submit'] = (req, s) => s.push({
+      'id': req['id'],
+      'ok': true,
+      'result': {'accepted': true},
+    });
+    server.handlers['capabilities'] = (req, s) => s.push({
+      'id': req['id'],
+      'ok': true,
+      'result': {
+        'effort': {
+          'current': actualEffort,
+          'levels': [
+            for (final id in ['low', 'medium', 'high']) {'id': id, 'label': id},
+          ],
+        },
+      },
+    });
+    server.handlers['effort'] = (req, s) {
+      if (applyEffort) actualEffort = req['effort']! as String;
+      s.push({'id': req['id'], 'ok': true, 'result': <String, Object?>{}});
+    };
+
+    final client = server.client();
+    addTearDown(client.close);
+    final container = ProviderContainer(
+      overrides: [
+        activeHostProvider.overrideWith(() => _FixedHost(host)),
+        agentBackendChoiceProvider.overrideWith(() => _FixedChoice(agent)),
+        agentTranscriptCacheProvider.overrideWithValue(cache),
+        activeConnectionProvider.overrideWithValue(
+          AsyncData<HostConnection?>(HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: hostId)),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    final sub = container.listen(agentChatProvider, (_, _) {});
+    addTearDown(sub.close);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    final controller = container.read(agentChatProvider.notifier);
+
+    expect(await controller.send('hi'), isTrue);
+    expect(container.read(agentChatProvider).effort, 'low');
+    final readsBefore = server.requests.where((r) => r['op'] == 'capabilities').length;
+
+    await controller.setEffort('high');
+    final stale = container.read(agentChatProvider);
+    expect(stale.effort, 'low');
+    expect(stale.error, appL10n.agentEffortUnconfirmed);
+    expect(server.requests.where((r) => r['op'] == 'capabilities').length, greaterThan(readsBefore));
+
+    applyEffort = true;
+    await controller.setEffort('high');
+    final confirmed = container.read(agentChatProvider);
+    expect(confirmed.effort, 'high');
+    expect(confirmed.error, isNull);
+    expect(server.requests.where((r) => r['op'] == 'effort').map((r) => r['effort']), ['high', 'high']);
   });
 }

@@ -93,12 +93,21 @@ List<SlashCommand> agentSlashCommands(L10n l10n, AgentChatView view, {required S
   ];
   final group = l10n.agentSlashGroupApp;
   final preferLocalized = !l10n.localeName.startsWith('en');
-  return [
+  final isAcp = view.backendId.startsWith('acp:');
+  final vendorNames = {for (final command in caps.commands) command.name};
+  // On ACP the App keeps its own model/mode panels; any other same-name Pocket
+  // row yields to the vendor's command so the vendor command never disappears.
+  final appOwn = [
     for (final name in own)
+      if (!isAcp || name == 'model' || name == mode || !vendorNames.contains(name)) name,
+  ];
+  return [
+    for (final name in appOwn)
       if (_faceOf(l10n, name) case final face?)
         SlashCommand(name: name, label: face.label, description: face.hint, kind: SlashCommandKind.app, group: group),
     for (final command in caps.commands)
-      if (!own.contains(command.name)) _agentRow(l10n, command, caps, group: agent, preferLocalized: preferLocalized),
+      if (isAcp ? command.name != 'model' && command.name != 'mode' : !own.contains(command.name))
+        _agentRow(l10n, command, caps, group: agent, preferLocalized: preferLocalized, hostOnly: isAcp),
   ];
 }
 
@@ -109,15 +118,18 @@ SlashCommand _agentRow(
   AgentSessionCapabilities caps, {
   required String group,
   required bool preferLocalized,
+  bool hostOnly = false,
 }) {
   final face = _faceOf(l10n, command.name);
   final native = command.description?.trim() ?? '';
   // Shown as a screen rather than sent: a sheet with nothing in it is not one.
-  final opens = switch (command.name) {
-    'cost' || 'usage' || 'agents' || 'mcp' => true,
-    'mode' || 'permissions' || 'approvals' => caps.modes.isNotEmpty,
-    _ => false,
-  };
+  final opens =
+      !hostOnly &&
+      (switch (command.name) {
+        'cost' || 'usage' || 'agents' || 'mcp' => true,
+        'mode' || 'permissions' || 'approvals' => caps.modes.isNotEmpty,
+        _ => false,
+      });
   final hint = command.argumentHint?.trim();
   return SlashCommand(
     name: command.name,

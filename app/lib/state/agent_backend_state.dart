@@ -944,14 +944,18 @@ class AgentChatController extends Notifier<AgentChatView> {
     _turn = session.turn;
     // The log already on screen (kept from last time) changes nothing there,
     // and is in the cache as it is.
-    if (_touched || _key != session.key || !_sameLog(_events, attachment.events)) {
+    final sameKey = _key == session.key || state.conversationKey == session.key || state.session?.key == session.key;
+    final keepEvents = sameKey && !_hasMessages(attachment.events) && _hasMessages(_events);
+    if (!keepEvents && (_touched || _key != session.key || !_sameLog(_events, attachment.events))) {
       _transcript.reset(attachment.events);
       _touched = false;
       _unsaved = true;
     }
-    _reconcileRunning(attachment.events);
-    _events = List.of(attachment.events);
-    _settledAt = _events.length;
+    _reconcileRunning(keepEvents ? _events : attachment.events);
+    if (!keepEvents) {
+      _events = List.of(attachment.events);
+      _settledAt = _events.length;
+    }
     _key = session.key;
     _again = null;
     _pendingMode = null;
@@ -980,6 +984,9 @@ class AgentChatController extends Notifier<AgentChatView> {
     }
     return jsonEncode(a.first) == jsonEncode(b.first);
   }
+
+  static bool _hasMessages(List<AgentEvent> events) =>
+      events.any((event) => event['type'] == 'user.message' || event['type'] == 'assistant.message');
 
   /// Hands the conversation's log to the cache, without the deltas its
   /// settled messages no longer need.
@@ -1752,7 +1759,7 @@ class AgentChatController extends Notifier<AgentChatView> {
     try {
       await target.channel.setEffort(target.key, effort);
       if (!target.current()) return false;
-      if (_backend == 'acp:pi' || _backend == 'acp:agy') {
+      if (_backend.startsWith('acp:')) {
         final model = state.capabilities.model;
         final caps = await target.channel.sessionCapabilities(target.key);
         if (!target.current()) return false;
@@ -1763,7 +1770,7 @@ class AgentChatController extends Notifier<AgentChatView> {
               ? null
               : _backend == 'acp:pi'
               ? appL10n.piConfigUnconfirmed
-              : appL10n.sessionModelMismatch,
+              : appL10n.agentEffortUnconfirmed,
         );
         return confirmed;
       }
@@ -1985,7 +1992,7 @@ final _saysGone = RegExp(
 );
 final _saysNotInstalled = RegExp(r'未安装|未找到|not installed|was not found|command not found|ENOENT', caseSensitive: false);
 final _saysSignIn = RegExp(
-  r'未登录|请先登录|not (logged|signed) in|log ?in required|sign in to|unauthori[sz]ed|authentication (failed|required)',
+  r'未登录|请先登录|要求先登录|需要先登录|not (logged|signed) in|log ?in required|sign in to|unauthori[sz]ed|requires authentication|authentication (failed|required)',
   caseSensitive: false,
 );
 
@@ -2012,6 +2019,7 @@ _Problem _problemOf(Object error) {
         if (_saysNotInstalled.hasMatch(message)) return _Problem.notInstalled;
         if (_saysSignIn.hasMatch(message)) return _Problem.signIn;
     }
+    if (_saysSignIn.hasMatch(error.message)) return _Problem.signIn;
     return _Problem.other;
   }
   if (error is TimeoutException || (error is DshTransportException && error.message.contains('timed out'))) {
