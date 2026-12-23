@@ -26,6 +26,7 @@ import '../../ui/common/fluid_bits.dart' show DrawnCheck;
 import '../../ui/common/status_dot.dart' show StatusTone;
 import '../../ui/remote/agent_settings_page.dart' show AgentSettingsPage, agentBackendStatus, installAgentWithNotice;
 import '../../ui/remote/agent_sign_in_page.dart' show AgentRowSpinner;
+import '../../ui/remote/agent_setup.dart' show agentAlwaysListed;
 import '../../ui/shell/brand_mark.dart';
 import '../../ui/theme/theme.dart';
 import '../dsh_presence.dart';
@@ -273,7 +274,7 @@ class _ScanState extends ConsumerState<_Scan> {
     final backends = [
       for (final backend in snapshot.value?.backends ?? const <AgentBackendInfo>[])
         if ((!hideAcpDsh || backend.id != acpDshBackendId) &&
-            (!backend.acp || backend.installed || backend.id == 'acp:agy'))
+            (!backend.acp || backend.installed || agentAlwaysListed(backend.id)))
           backend,
     ];
     final rows = <Widget Function(bool lit)>[

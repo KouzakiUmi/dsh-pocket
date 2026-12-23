@@ -94,10 +94,7 @@ import 'model_channels_page.dart';
 bool agentTakesKeys(String backend) => backend == 'claude' || backend == 'codex' || backend == 'acp:agy';
 
 String? _knownAccountAuth(AgentBackendInfo backend) {
-  if ((backend.id == 'acp:qwen' ||
-          backend.id == 'acp:pi' ||
-          backend.id == 'acp:opencode') &&
-      backend.oauth == 'ok') {
+  if ((backend.id == 'acp:qwen' || backend.id == 'acp:pi' || backend.id == 'acp:opencode') && backend.oauth == 'ok') {
     return 'ok';
   }
   if (backend.id == 'acp:agy' && (backend.oauth == 'ok' || backend.oauth == 'missing')) return backend.oauth;
@@ -703,7 +700,10 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
                   ],
                   Text(l10n.agentSignInTerminal, style: Theme.of(context).textTheme.titleSmall),
                   const SizedBox(height: 8),
-                  Text(_id == 'acp:opencode' ? l10n.agentProviderPickerHint : l10n.agentInteractiveAuthHint),
+                  if (_id == 'acp:opencode')
+                    Text(l10n.agentProviderPickerHint)
+                  else if (!agentSkipsAuthHint(_id))
+                    Text(l10n.agentInteractiveAuthHint),
                   const SizedBox(height: 14),
                   AgentCommandBox(command: setup.login),
                 ],
