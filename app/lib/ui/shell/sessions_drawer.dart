@@ -577,6 +577,13 @@ class DrawerSessionList extends ConsumerWidget {
     // fold into one row that opens the Bot pages.
     final botReady = ref.watch(dsBotProvider.select((s) => s.ready));
     final showBots = scope.bots.isNotEmpty || (workspace == null && botReady);
+    final botUnread = showBots ? ref.watch(dsBotInboxProvider.select((i) => i.total)) : 0;
+    void openBots() {
+      Navigator.of(context).push(BotsPage.route());
+      // Close once the page covers us, so "back" lands on the chat.
+      Future<void>.delayed(AppMotion.slow, onClose);
+    }
+
     if (scope.sessions.isEmpty && !showBots && ref.watch(drawerViewProvider).folders.isEmpty) {
       if (scope.readOnly) return _Centered(child: Text(readListStatusText(scope.status)));
       return workspace == null ? const _EmptyState() : const _WorkspaceEmptyState();
@@ -585,16 +592,21 @@ class DrawerSessionList extends ConsumerWidget {
       now: now,
       onNewChat: onClose,
       readOnly: scope.readOnly,
-      leading: showBots
-          ? DsBotDrawerRow(
+      nativeLeading: showBots
+          ? DrawerLeadingModel(
+              title: 'DS Bot',
+              semanticsLabel: [
+                'DS Bot',
+                if (scope.bots.any((s) => s.running)) l10n.shellCurrentlyRunning,
+                if (botUnread > 0) l10n.shellUnreadCount(botUnread),
+              ].join(l10n.shellSemanticsSeparator),
+              icon: AppIcons.bot,
               running: scope.bots.any((s) => s.running),
-              onTap: () {
-                Navigator.of(context).push(BotsPage.route());
-                // Close once the page covers us, so "back" lands on the chat.
-                Future<void>.delayed(AppMotion.slow, onClose);
-              },
+              unreadCount: botUnread,
             )
           : null,
+      onLeadingTap: openBots,
+      leading: showBots ? DsBotDrawerRow(running: scope.bots.any((s) => s.running), onTap: openBots) : null,
       onOpen: (id) {
         if (ref.read(readListIdentityProvider) != identity ||
             ref.read(drawerScopeProvider)?.sessions.any((s) => s.sessionId == id) != true) {
