@@ -151,9 +151,9 @@ class _FakeActions extends ModelChannelActions {
   @override
   Future<ModelChannelUseResult> switchChannel({required String backend, String? channelId, String? current}) async {
     switches.add((backend, channelId));
-    if (switchGate case final gate?) await gate.future;
     box.switched(backend, channelId);
     ref.invalidate(modelChannelsProvider);
+    if (switchGate case final gate?) await gate.future;
     return ModelChannelUseResult(state: box.state, hotSwitched: true);
   }
 
@@ -453,6 +453,84 @@ void main() {
         expect(actions.switches, [('claude', 'ds')], reason: change);
       }
     }
+  });
+
+  testWidgets('held switch completion after host or snapshot change never closes a newer surface or new busy run', (
+    tester,
+  ) async {
+    // 1a. External snapshot replacement while held: old completion must not close the sheet.
+    final snapBox = _Box(claudeActive: null);
+    final snapActions = _FakeActions(snapBox)..switchGate = Completer<void>();
+    final snapViews = await _pumpSheet(tester, snapBox, snapActions);
+    await snapViews.actionPick('DeepSeek');
+    await pumpFrames(tester, 4);
+    expect(snapActions.switches, hasLength(1));
+
+    // Switch would normally land on ds, but an external snapshot on official replaced it meanwhile.
+    final external = _Box(claudeActive: null).state;
+    snapBox.state = ModelChannels(channels: external.channels, targets: external.targets);
+    final scope = ProviderScope.containerOf(tester.element(find.byType(NativeActionPanel)));
+    scope.invalidate(modelChannelsProvider);
+    await pumpFrames(tester, 8);
+
+    snapActions.switchGate!.complete();
+    await pumpFrames(tester, 16);
+    expect(find.byType(NativeActionPanel), findsOneWidget);
+    expect(snapActions.switches, hasLength(1));
+
+    // 1b. Route change while held: completion must not pop a newer page placed on top.
+    final gateRoute = Completer<void>();
+    snapActions.switchGate = gateRoute;
+    await snapViews.actionPick('Second Route');
+    await pumpFrames(tester, 4);
+    expect(snapActions.switches, hasLength(2));
+
+    final sheetNavigator = Navigator.of(tester.element(find.byType(NativeActionPanel)));
+    unawaited(sheetNavigator.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('newer-page')))));
+    await pumpFrames(tester, 10);
+    gateRoute.complete();
+    await pumpFrames(tester, 16);
+    expect(find.text('newer-page'), findsOneWidget);
+    expect(snapActions.switches, hasLength(2));
+
+    Navigator.of(tester.element(find.text('newer-page'))).pop();
+    await pumpFrames(tester, 10);
+    expect(find.byType(NativeActionPanel), findsOneWidget);
+
+    // 2. Host change resets busy for a new run; old completion cannot clear new busy or close sheet.
+    await tester.pumpWidget(const SizedBox.shrink());
+    final host = _Host(HostRef.local);
+    final box = _Box(claudeActive: null);
+    final gate1 = Completer<void>();
+    final gate2 = Completer<void>();
+    final actions = _FakeActions(box)..switchGate = gate1;
+    final views = await _pumpSheet(tester, box, actions, host: host);
+
+    await views.actionPick('DeepSeek');
+    await pumpFrames(tester, 4);
+    expect(actions.switches, hasLength(1));
+
+    host.switchTo(const HostRef.ssh('other'));
+    await pumpFrames(tester, 8);
+    expect(tester.widget<NativeActionPanel>(find.byType(NativeActionPanel)).busy, isFalse);
+
+    actions.switchGate = gate2;
+    await views.actionPick('Second Route');
+    await pumpFrames(tester, 4);
+    expect(actions.switches, hasLength(2));
+    expect(tester.widget<NativeActionPanel>(find.byType(NativeActionPanel)).busy, isTrue);
+
+    // Old gate finishes: new busy switch is untouched and sheet stays open.
+    gate1.complete();
+    await pumpFrames(tester, 16);
+    expect(find.byType(NativeActionPanel), findsOneWidget);
+    expect(tester.widget<NativeActionPanel>(find.byType(NativeActionPanel)).busy, isTrue);
+
+    // Current-source run finishes normally and closes the sheet.
+    gate2.complete();
+    await pumpFrames(tester, 16);
+    expect(actions.switches, hasLength(2));
+    expect(find.byType(NativeActionPanel), findsNothing);
   });
 
   testWidgets('native channel menu ignores picks after its host changes and stays unpopped', (tester) async {

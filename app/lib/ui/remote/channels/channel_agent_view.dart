@@ -43,6 +43,7 @@ typedef _ChannelSource = ({
   String backend,
   bool compact,
   int epoch,
+  int lifetime,
 });
 
 class ChannelAgentView extends ConsumerStatefulWidget {
@@ -81,7 +82,9 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
   /// Retires native closures across host, connection or session hops, even if
   /// a transient change was coalesced back to the same value in one frame.
   int _epoch = 0;
+  int _lifetime = 0;
   bool? _routeCurrent;
+  Object? _busyToken;
 
   ModelChannelTarget get _target => widget.target;
   String get _backend => _target.backend;
@@ -89,8 +92,16 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
   /// The channel new chats run on, for an agent that runs on one.
   String? get _current => _target.many ? null : _target.active ?? widget.all.usedBy(_backend)?.id;
 
-  void _retireSource() {
-    if (mounted) setState(() => _epoch++);
+  void _retireSource({bool resetBusy = false}) {
+    if (!mounted) return;
+    setState(() {
+      _epoch++;
+      if (resetBusy) {
+        _lifetime++;
+        _busy = null;
+        _busyToken = null;
+      }
+    });
   }
 
   @override
@@ -109,6 +120,7 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
     backend: _backend,
     compact: widget.compact,
     epoch: _epoch,
+    lifetime: _lifetime,
   );
 
   bool _sourceMatches(_ChannelSource source) =>
@@ -123,9 +135,33 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
   bool _quickCurrent(_ChannelSource source) =>
       _sourceMatches(source) && source.epoch == _epoch && ModalRoute.isCurrentOf(context) != false;
 
+  /// After an awaited switch, the list legitimately refreshed to the route we
+  /// switched to. Never close a sheet whose host, connection, backend, route or
+  /// non-switch snapshot moved on in the meantime.
+  bool _completionCurrent(_ChannelSource source, String? channelId) {
+    if (!mounted ||
+        source.lifetime != _lifetime ||
+        ref.read(activeHostProvider) != source.host ||
+        !identical(ref.read(activeConnectionProvider).value?.client, source.client) ||
+        _backend != source.backend ||
+        widget.compact != source.compact ||
+        ModalRoute.isCurrentOf(context) == false) {
+      return false;
+    }
+    final current = ref.read(modelChannelsProvider).value;
+    if (current == null) return false;
+    if (identical(current, source.providerSnapshot)) return true;
+    final targets = current.targets.where((t) => t.backend == _backend);
+    if (targets.isEmpty || targets.first.many) return false;
+    final target = targets.first;
+    final active = target.active ?? current.usedBy(_backend)?.id;
+    return active == channelId;
+  }
+
   Future<void> _switch(ModelChannel? channel, [_ChannelSource? source]) async {
     if (_busy != null) return;
     if (source != null && !_quickCurrent(source)) return;
+    final token = _busyToken = Object();
     setState(() => _busy = channel?.id ?? '');
     var switched = false;
     try {
@@ -140,9 +176,14 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
       if (!mounted || !switched) return;
       await ref.read(modelChannelsProvider.future).catchError((_) => null);
     } finally {
-      if (mounted) setState(() => _busy = null);
+      if (mounted && identical(_busyToken, token)) {
+        _busyToken = null;
+        setState(() => _busy = null);
+      }
     }
-    if (switched && mounted) widget.onSwitched?.call();
+    if (!switched || !mounted) return;
+    if (source != null && !_completionCurrent(source, channel?.id)) return;
+    widget.onSwitched?.call();
   }
 
   /// Signs in on its own page; its state is read again on the way back.
@@ -157,6 +198,7 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
     if (source != null && !_quickCurrent(source)) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     final l10n = context.l10n;
+    final token = _busyToken = Object();
     setState(() => _busy = channel.id);
     try {
       await ref.read(modelChannelActionsProvider).use(channel.id, _backend, on: !channel.uses.contains(_backend));
@@ -166,7 +208,10 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
     } on DshException catch (error) {
       messenger?.showSnackBar(SnackBar(content: Text(l10n.agentApiKeySwitchFailed(error.message))));
     } finally {
-      if (mounted) setState(() => _busy = null);
+      if (mounted && identical(_busyToken, token)) {
+        _busyToken = null;
+        setState(() => _busy = null);
+      }
     }
   }
 
@@ -321,8 +366,8 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
     ref.watch(activeHostProvider);
     ref.watch(activeConnectionProvider.select((c) => c.value?.client));
     final providerSnapshot = ref.watch(modelChannelsProvider).value;
-    ref.listen(activeHostProvider, (_, _) => _retireSource());
-    ref.listen(activeConnectionProvider, (_, _) => _retireSource());
+    ref.listen(activeHostProvider, (_, _) => _retireSource(resetBusy: true));
+    ref.listen(activeConnectionProvider, (_, _) => _retireSource(resetBusy: true));
 
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
