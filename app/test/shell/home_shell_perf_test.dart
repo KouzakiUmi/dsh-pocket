@@ -4,6 +4,8 @@ import 'package:dsh_app/runtime/runtime_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/shell/home_shell.dart';
+import 'package:dsh_app/ui/shell/quick_panel.dart';
+import 'package:dsh_app/ui/shell/sessions_drawer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -144,6 +146,95 @@ void main() {
     }
     expect(chatBuilds, initialBuilds, reason: 'desktop window resize must not rebuild HomeShell or chatBuilder');
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('HomeShell prewarms drawer offscreen on touch and restores Offstage on release', (tester) async {
+    usePhoneSurface(tester);
+    var chatInits = 0, chatDisposes = 0;
+    VoidCallback? openDrawer;
+
+    await tester.pumpWidget(
+      goldenApp(
+        home: HomeShell(
+          chatBuilder: (open) {
+            openDrawer = open;
+            return _StatefulChatProbe(onInit: () => chatInits++, onDispose: () => chatDisposes++);
+          },
+        ),
+        brightness: Brightness.light,
+        overrides: [
+          localRuntimeProvider.overrideWith(
+            () => FakeRuntime(const LocalRuntimeState(loaded: true, status: runningStatus)),
+          ),
+          settingsProvider.overrideWith(() => FakeSettings(const AppSettings(loaded: true))),
+          sessionsProvider.overrideWith(() => FakeSessions(sampleSessions())),
+        ],
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    final drawerType = find.byType(SessionsDrawer);
+    final mountedDrawer = find.byType(SessionsDrawer, skipOffstage: false);
+    expect(drawerType, findsNothing, reason: 'idle closed drawer stays offstage and skipped by finders');
+    expect(mountedDrawer, findsOneWidget, reason: 'drawer state stays mounted (maintainState)');
+    bool tickerEnabled() => TickerMode.valuesOf(tester.element(mountedDrawer)).enabled;
+    final drawerState = tester.state(mountedDrawer);
+    expect(tickerEnabled(), isFalse);
+    expect(
+      find.ancestor(of: mountedDrawer, matching: find.byWidgetPredicate((w) => w is Offstage && w.offstage)),
+      findsWidgets,
+    );
+    // Closed full-screen scrim and panel must not leak semantics or pointer events.
+    expect(
+      find.ancestor(of: mountedDrawer, matching: find.byWidgetPredicate((w) => w is IgnorePointer && w.ignoring)),
+      findsWidgets,
+    );
+
+    // Finger touches the menu/left-edge zone: prewarm starts before progress > 0.
+    final gesture = await tester.startGesture(const Offset(30, 140));
+    await tester.pump();
+    expect(drawerType, findsOneWidget, reason: 'prewarm unhides Offstage ahead of drag progress');
+    final prewarmRect = tester.getRect(drawerType);
+    expect(prewarmRect.right, lessThanOrEqualTo(0), reason: 'prewarmed drawer stays fully outside the viewport');
+    expect(tickerEnabled(), isTrue, reason: 'drawer data/tickers warm before sliding in');
+    expect(
+      find.ancestor(of: mountedDrawer, matching: find.byWidgetPredicate((w) => w is IgnorePointer && w.ignoring)),
+      findsWidgets,
+      reason: 'prewarmed panel is not interactive',
+    );
+    expect(
+      find.ancestor(of: mountedDrawer, matching: find.byWidgetPredicate((w) => w is ExcludeSemantics && w.excluding)),
+      findsWidgets,
+      reason: 'prewarmed panel is excluded from semantics',
+    );
+
+    // Release without opening: returns to offstage, unticked, non-hit-test state.
+    await gesture.up();
+    await tester.pump();
+    await tester.pump();
+    expect(drawerType, findsNothing);
+    expect(tickerEnabled(), isFalse);
+    expect(tester.state(mountedDrawer), same(drawerState));
+
+    // Quick consecutive open/cancel and open/close cycles keep chat and drawer State identity.
+    for (var i = 0; i < 3; i++) {
+      openDrawer!();
+      await tester.pump(const Duration(milliseconds: 25));
+      await tester.drag(find.byType(HomeShell), const Offset(-220, 0), warnIfMissed: false);
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    await tester.pumpAndSettle();
+
+    expect(drawerType, findsNothing);
+    expect(tester.state(mountedDrawer), same(drawerState));
+    expect(chatInits, 1);
+    expect(chatDisposes, 0);
+    expect(tester.takeException(), isNull);
+    expect(openDrawer, isNotNull);
+    // Closed QuickPanel overlay follows the same Offstage contract.
+    expect(find.byType(QuickPanel), findsNothing);
+    expect(tickerEnabled(), isFalse);
   });
 }
 

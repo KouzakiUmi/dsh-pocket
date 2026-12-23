@@ -81,8 +81,9 @@ extension GlassFinishPainters on GlassFinish {
 ///   元素控制在 3 个以内(顶栏、输入条、弹层)。
 /// - 同屏多个**互不重叠**的模糊件(顶栏左圆钮 + 标题胶囊 + 右圆钮)放进同一个
 ///   `BackdropGroup`,并传 [grouped] = true,引擎只采一次背景。
-/// - 模糊用 `ImageFilterConfig.blur(bounded: true)`:采样不越出形状边界,
-///   边缘不会被外面的颜色"渗"进来(iOS 同款)。
+/// - 模糊用共享缓存的 `ui.ImageFilter.blur`(`tileMode: clamp`),外层按形状裁剪:
+///   相同 sigma/饱和度的玻璃共用同一个 filter 实例,让 `BackdropGroup` 合并背景
+///   采样/模糊 pass,避免每条胶囊各自按 bounds 新建 filter。
 /// - 降级:主题里 `DshSurfaces.blurEnabled == false`(设置"减少透明效果"/
 ///   低端机)或系统高对比度时,不创建 `BackdropFilter`,改用近乎不透明的
 ///   `fallbackFill` —— 观感是"磨砂纸",可读性不降。
@@ -288,13 +289,15 @@ class GlassSurface extends StatelessWidget {
     final cached = _filters[key];
     if (cached != null) return cached;
     if (_filters.length >= 32) _filters.clear();
-    // On desktop Skia, bounded per-pill blurs prevent BackdropGroup pass sharing
-    // and the saturation ColorFilter adds a second offscreen FBO pass per surface.
-    final blur = desktopSkia
-        ? ImageFilterConfig(
-            ui.ImageFilter.blur(sigmaX: effectiveSigma, sigmaY: effectiveSigma, tileMode: ui.TileMode.clamp),
-          )
-        : ImageFilterConfig.blur(sigmaX: effectiveSigma, sigmaY: effectiveSigma, bounded: true);
+    // One cached, unbounded filter per (sigma, saturation): BackdropFilter with
+    // `bounded: true` resolves a new filter with each widget's own bounds on
+    // every paint, so sibling pills in a BackdropGroup cannot share one blur
+    // pass on mobile either. The surface is already clipped to [shape], and
+    // tileMode.clamp keeps edges opaque instead of pulling in transparency.
+    // The saturation ColorFilter (pack presets only) adds an outer filter pass.
+    final blur = ImageFilterConfig(
+      ui.ImageFilter.blur(sigmaX: effectiveSigma, sigmaY: effectiveSigma, tileMode: ui.TileMode.clamp),
+    );
     final config = effectiveSaturation == 1
         ? blur
         : ImageFilterConfig.compose(

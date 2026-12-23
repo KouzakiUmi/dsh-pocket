@@ -21,7 +21,8 @@ import 'message_selection.dart';
 import 'quote_chip.dart';
 import 'theme_role_tag.dart';
 
-/// 用户消息:**右对齐的软气泡**,比页面深一档,像"按进去"的。
+/// 用户消息:**右对齐的软气泡**,默认主题为无逐条模糊的半透明玻璃雾面（见
+/// [userMessageSurface]），主题包按 `userBubbleStyle` 画各自材质。
 ///
 /// 禁配:气泡底上只用主文字 / 次级文字;三级文字(4.32)与主色(4.22)
 /// 不过 AA。

@@ -20,7 +20,7 @@ import 'theme_role_tag.dart';
     _ => surfaces.onUserBubble,
   };
   final Decoration bubbleDecoration = themeStyle.pack == null
-      ? ShapeDecoration(color: surfaces.userBubble, shape: AppShape.bubble)
+      ? _defaultUserGlass(surfaces, scheme, highContrast: MediaQuery.maybeHighContrastOf(context) ?? false)
       : switch (bubbleVariant) {
           ThemeUserBubbleStyle.soft => ShapeDecoration(color: surfaces.userBubble, shape: themeStyle.bubbleShape()),
           ThemeUserBubbleStyle.outlined => ShapeDecoration(
@@ -50,6 +50,32 @@ import 'theme_role_tag.dart';
           ),
         };
   return (textColor: textColor, decoration: bubbleDecoration);
+}
+
+/// Default-theme user bubble: a static frosted tint with a hairline edge, not a
+/// solid block and never a per-message [BackdropFilter] (bubbles scroll in long
+/// lists and wrap native text views). Uses the existing [ShapeDecoration] on the
+/// bubble, so a row costs one gradient fill and one border stroke, no extra
+/// layers or backdrop sampling. Falls back to an opaque tint when blur is off
+/// or high contrast is on; fill opacity is chosen so text and quote ink stay AA.
+ShapeDecoration _defaultUserGlass(DshSurfaces surfaces, ColorScheme scheme, {required bool highContrast}) {
+  final isDark = scheme.brightness == Brightness.dark;
+  final hairline = scheme.onSurface.withValues(alpha: isDark ? 0.11 : 0.08);
+  final shape = AppShape.outlined(hairline, radius: AppShape.lg, width: 0.8);
+  final base = surfaces.userBubble;
+  if (!surfaces.blurEnabled || highContrast) {
+    final opaque = Color.alphaBlend(base, surfaces.backdropTop.withValues(alpha: 1));
+    return ShapeDecoration(color: opaque, shape: shape);
+  }
+  final topAlpha = surfaces.hasWallpaper ? 0.86 : (isDark ? 0.58 : 0.56);
+  final bottomAlpha = surfaces.hasWallpaper ? 0.82 : (isDark ? 0.52 : 0.50);
+  final tint = isDark ? base : Color.alphaBlend(Colors.white.withValues(alpha: 0.16), base);
+  final top = tint.withValues(alpha: topAlpha);
+  final bottom = base.withValues(alpha: bottomAlpha);
+  return ShapeDecoration(
+    gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [top, bottom]),
+    shape: shape,
+  );
 }
 
 /// Room and peer messages already identify their speaker above the text.
