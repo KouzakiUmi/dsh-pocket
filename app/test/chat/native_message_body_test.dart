@@ -183,7 +183,7 @@ void main() {
     usePhoneView(tester);
     const linkText = '看到🙂';
     const boldText = '粗体🙂';
-    final expected =
+    const expected =
         '• Worktree: agent-effort-native（保留未退出）\n'
         '• dart analyze：无问题；git diff --check：通过。\n'
         '• 链接 $linkText 和 $boldText\n'
@@ -197,7 +197,7 @@ void main() {
       '  - 子项 `child`\n'
       '  - 换行<br>继续',
     );
-    final body = bodyWithText(expected);
+    final body = bodies().single;
     expect(body['text'], expected);
     expect(linkText.length, greaterThan(linkText.runes.length));
     expect(boldText.length, greaterThan(boldText.runes.length));

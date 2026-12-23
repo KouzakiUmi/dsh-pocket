@@ -49,36 +49,28 @@ class NativeMessageDocument {
     for (final (i, item) in items.indexed) {
       if (i > 0) out.writeln();
       out.write(start == null ? '• ' : '${item.number ?? start + i}. ');
-      final inline = <MdNode>[];
-      final nested = <MdNode>[];
-      for (final node in item.children) {
-        (_listInline(node) && nested.isEmpty ? inline : nested).add(node);
-      }
-      nodes(inline);
-      if (nested.isNotEmpty) {
-        if (inline.isNotEmpty) out.writeln();
-        nodes(nested, separator: '\n');
+      // A tight list item mixes inline runs and blocks at the same level.
+      // Only block boundaries introduce a newline; MdLineBreak writes its own.
+      var previousBlock = false;
+      for (final (index, node) in item.children.indexed) {
+        final block = switch (node) {
+          MdParagraph() ||
+          MdUnorderedList() ||
+          MdOrderedList() ||
+          MdHeading() ||
+          MdBlockQuote() ||
+          MdCodeBlock() ||
+          MdBlockLatex() ||
+          MdTable() ||
+          MdHorizontalRule() => true,
+          _ => false,
+        };
+        if (index > 0 && (block || previousBlock)) out.writeln();
+        _node(node);
+        previousBlock = block;
       }
     }
   }
-
-  bool _listInline(MdNode node) => switch (node) {
-    MdText() ||
-    MdFootnoteReference() ||
-    MdBold() ||
-    MdItalic() ||
-    MdStrike() ||
-    MdUnderline() ||
-    MdInlineCode() ||
-    MdInlineLatex() ||
-    MdLink() ||
-    MdImage() ||
-    MdSourceTag() ||
-    MdLineBreak() => true,
-    MdSuperscript() || MdSubscript() || MdHighlight() => true,
-    MdCustomBlock(:final HtmlElementData data) => !data.block,
-    _ => false,
-  };
 
   void _node(MdNode node) {
     final start = out.length;
