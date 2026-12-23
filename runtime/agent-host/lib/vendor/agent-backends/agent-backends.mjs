@@ -25712,7 +25712,8 @@ var AcpConnection = class {
         env: { ...process.env, ...launch.env },
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
-        windowsVerbatimArguments: verbatim
+        windowsVerbatimArguments: verbatim,
+        detached: process.platform !== "win32"
       });
     } catch (error) {
       queueMicrotask(() => this.finish({ code: null, signal: null, error: error instanceof Error ? error : new Error(String(error)) }));
@@ -25788,25 +25789,86 @@ var AcpConnection = class {
    * confirmation of exit. Concurrent callers share the same bounded wait.
    * A process that never spawned (no pid) has nothing to wait for. */
   close() {
-    if (this.processClosed || this.child?.pid === void 0) return Promise.resolve();
+    if (process.platform === "win32") {
+      if (this.processClosed || this.child?.pid === void 0) return Promise.resolve();
+      if (this.closing !== void 0) return this.closing;
+      const child = this.child;
+      this.closing = new Promise((resolve5, reject) => {
+        const onClose = () => {
+          clearTimeout(terminate);
+          clearTimeout(deadline);
+          resolve5();
+        };
+        const terminate = setTimeout(() => {
+          child.kill("SIGKILL");
+        }, 2e3);
+        const deadline = setTimeout(() => {
+          child.off("close", onClose);
+          reject(new AcpClosedError("agent process did not close after termination was requested"));
+        }, 4e3);
+        child.once("close", onClose);
+        child.stdin?.end();
+        child.kill();
+      });
+      return this.closing;
+    }
     if (this.closing !== void 0) return this.closing;
     const child = this.child;
-    this.closing = new Promise((resolve5, reject) => {
-      const onClose = () => {
-        clearTimeout(terminate);
+    if (child?.pid === void 0) return Promise.resolve();
+    const pid = child.pid;
+    this.closing = new Promise((resolve5) => {
+      let closed = this.processClosed;
+      let escalated = false;
+      let finished = false;
+      let killTimer, deadline;
+      const groupAlive = () => {
+        try {
+          process.kill(-pid, 0);
+          return true;
+        } catch (error) {
+          return error.code !== "ESRCH";
+        }
+      };
+      const signalGroup = (name) => {
+        try {
+          process.kill(-pid, name);
+        } catch (error) {
+          if (error.code !== "ESRCH") {
+            try { child.kill(name); } catch { /* Group already gone. */ }
+          }
+        }
+      };
+      const finish = (record) => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(killTimer);
         clearTimeout(deadline);
+        child.off("close", onClose);
+        if (record) {
+          try { this.handlers.stderr(record); } catch { /* Logging is best-effort. */ }
+        }
         resolve5();
       };
-      const terminate = setTimeout(() => {
-        child.kill("SIGKILL");
-      }, 2e3);
-      const deadline = setTimeout(() => {
-        child.off("close", onClose);
-        reject(new AcpClosedError("agent process did not close after termination was requested"));
-      }, 4e3);
+      const onClose = () => {
+        closed = true;
+        if (escalated || !groupAlive()) finish();
+      };
       child.once("close", onClose);
+      killTimer = setTimeout(() => {
+        escalated = true;
+        signalGroup("SIGKILL");
+        if (closed || !groupAlive()) finish();
+      }, 2e3);
+      deadline = setTimeout(() => {
+        if (!groupAlive()) return finish();
+        signalGroup("SIGKILL");
+        finish("agent process group did not close after SIGKILL");
+      }, 4e3);
+      killTimer.unref?.();
+      deadline.unref?.();
       child.stdin?.end();
-      child.kill();
+      signalGroup("SIGTERM");
+      if (closed && !groupAlive()) finish();
     });
     return this.closing;
   }
@@ -25925,7 +25987,7 @@ function sessionSummary(value, backendId) {
     title: title2 === "" ? { text: basename6(row.cwd) || row.sessionId, source: "fallback" } : { text: title2, source: "auto" },
     cwd: row.cwd,
     createdAt: 0,
-    updatedAt: Number.isFinite(updatedAt) ? updatedAt : 0,
+    ...Number.isFinite(updatedAt) ? { updatedAt } : {},
     bytes: void 0,
     // An uninspected transcript is not evidence of an empty conversation.
     hasPrompt: true,
@@ -25935,6 +25997,11 @@ function sessionSummary(value, backendId) {
     branch: void 0,
     childCount: 0
   };
+}
+function unsupportedAcpList(backendId) {
+  const error = new Error(`${backendId}: session/list is not supported`);
+  error.code = "unsupported";
+  return error;
 }
 function createAcpCatalog(backendId, getContext) {
   return {
@@ -25950,15 +26017,15 @@ function createAcpCatalog(backendId, getContext) {
         live2 = true;
         if (supportsAcpList(init)) borrowed = { connection, init };
       }
-      if (borrowed === void 0 && (live2 || discovery.init !== void 0 && !supportsAcpList(discovery.init))) return Promise.resolve([]);
+      if (borrowed === void 0 && (live2 || discovery.init !== void 0 && !supportsAcpList(discovery.init))) return Promise.reject(unsupportedAcpList(backendId));
       return withAcpAgent({ ...launch, env }, host, async (connection, init, signal) => {
         discovery.init = init;
-        if (!supportsAcpList(init)) return [];
+        if (!supportsAcpList(init)) throw unsupportedAcpList(backendId);
         const cwd = scope.allProjects === true ? void 0 : scope.cwd ?? host.cwd;
         const rows = /* @__PURE__ */ new Map();
         const cursors = /* @__PURE__ */ new Set();
         let cursor;
-        const snapshot = () => [...rows.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+        const snapshot = () => [...rows.values()].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
         const current = () => {
           signal.throwIfAborted();
           if (borrowed !== void 0 && (!connection.alive || discovery.connections?.get(connection)?.init !== init)) {
@@ -26448,7 +26515,8 @@ var AcpTranslator = class {
     const request = {
       requestId,
       toolName: title2,
-      callId: call.toolCallId,
+        callId: call.toolCallId,
+        callKind: call.kind ?? undefined,
       displayName: title2,
       ...call.rawInput !== void 0 && typeof call.rawInput === "object" && call.rawInput !== null ? { input: call.rawInput } : {},
       ...command === "" ? {} : { command },
@@ -26800,6 +26868,15 @@ var AcpConfig = class {
       }
     }
     await this.request("session/set_model", { modelId: id }, (result) => {
+      const reportedList = record4(result) ? [
+        result.currentModelId,
+        result.modelId,
+        record4(result.models) ? result.models.currentModelId : void 0
+      ].filter((value) => typeof value === "string" && value !== "") : [];
+      const mismatched = reportedList.find((value) => value !== id);
+      if (mismatched !== void 0) {
+        throw new Error(`session/set_model kept model ${mismatched} instead of ${id}`);
+      }
       if (this.agyModelCompat) {
         if (record4(result)) {
           if (result.switched === false || result.accepted === false || result.ok === false) {
@@ -26836,7 +26913,9 @@ var AcpConfig = class {
         return;
       }
       if (this.options !== void 0) return;
-      this.modelId = id;
+      // Without a server confirmation field, keep reporting the model the CLI
+      // last confirmed rather than the requested target.
+      if (reportedList.includes(id)) this.modelId = id;
       this.emit([{ type: "model.changed", model: id, source: "user" }]);
     });
   }
@@ -26926,7 +27005,7 @@ var AcpConfig = class {
 
 // ../../../../dshtui/wt-agent-backends/src/backends/acp/auth.ts
 import { randomUUID as randomUUID8 } from "node:crypto";
-var isAcpAuthRequired = (error) => error instanceof AcpRpcError && error.code === -32e3;
+var isAcpAuthRequired = (error) => (error instanceof AcpRpcError || typeof error === "object" && error !== null) && error.code === -32e3;
 function acpAuthMethods(advertised2) {
   const methods = /* @__PURE__ */ new Map();
   if (Array.isArray(advertised2)) {
@@ -27041,7 +27120,7 @@ function createAcpAuth(advertised2, context) {
   };
   const capability = {
     status: () => Promise.resolve({ lines: [text2(state === "required" ? "auth-required" : state === "completed" ? "auth-completed" : "auth-unknown"), ...external.length === 0 ? [] : [externalText()]] }),
-    ...methods.length === 0 ? {} : { login: () => login().then(() => void 0) },
+    ...supported.length === 0 ? {} : { login: () => login().then(() => void 0) },
     ...context.logout === void 0 ? {} : { logout() {
       if (disposed) return Promise.reject(new Error(text2("auth-closed")));
       if (logoutPromise !== void 0) return logoutPromise;
@@ -27583,7 +27662,11 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
     }
   } catch (error) {
     await connection.close();
-    if (isAcpAuthRequired(error)) throw new Error(acpText(host.locale(), agy ? "agy-open-required" : "auth-open-required"));
+    if (isAcpAuthRequired(error) || error?.code === "login-required") {
+      const failure = new Error(acpText(host.locale(), agy ? "agy-open-required" : "auth-open-required"));
+      failure.code = "login-required";
+      throw failure;
+    }
     if (agy && error instanceof Error) throw new Error(agyAuthStderr(initialLaunch, error.message));
     throw error;
   }
@@ -27673,7 +27756,8 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
     native: {},
     // Startup confirms which servers were supplied, not whether they connected.
     inventory: () => Promise.resolve({
-      mcpServers: mcpServers.map((server) => ({ name: server.name, status: "pending", scope: null })),
+      // ACP does not report MCP connection states; "pending" implied connecting.
+      mcpServers: mcpServers.map((server) => ({ name: server.name, status: "unknown", scope: null })),
       skills: [],
       subagents: [],
       instructionFiles: []

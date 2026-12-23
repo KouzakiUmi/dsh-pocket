@@ -35,6 +35,94 @@ function makeHome(t) {
 }
 
 for (const { name, oauth } of mirrors) {
+  test(`${name}: Perch, Devin and Kiro local credential probes do not leak or invent OAuth`, t => {
+    const { root, home } = makeHome(t);
+    const env = { HOME: home, USERPROFILE: home };
+
+    assert.deepEqual(oauth.detectOAuth('acp:perch', { home, env }), { status: 'missing' });
+    assert.equal(oauth.detectCliConfig('acp:perch', { home, env }), false);
+    assert.deepEqual(oauth.detectOAuth('acp:perch', { home, env, platform: 'darwin' }).status, 'unknown');
+
+    const perchFile = join(home, '.perch', 'cli-auth-session.json');
+    const perchToken = 'synthetic-perch-access-secret-123';
+    writeJson(perchFile, { accessToken: perchToken });
+    const perchOk = oauth.detectOAuth('acp:perch', { home, env });
+    assert.deepEqual(perchOk, { status: 'ok', detail: 'oauth-file' });
+    assert.equal(oauth.detectCliConfig('acp:perch', { home, env }), true);
+    assert.equal(JSON.stringify(perchOk).includes(perchToken), false);
+    assert.equal(oauth.detectOAuth('acp:perch', { home, env, platform: 'darwin' }).status, 'unknown');
+
+    for (const bad of [{}, { accessToken: '' }, { accessToken: '   ' }, { accessToken: 42 }, [], 'text']) {
+      writeJson(perchFile, bad);
+      assert.equal(oauth.detectOAuth('acp:perch', { home, env }).status, 'missing', JSON.stringify(bad));
+      assert.equal(oauth.detectCliConfig('acp:perch', { home, env }), false);
+    }
+    writeFileSync(perchFile, '{not json');
+    assert.equal(oauth.detectOAuth('acp:perch', { home, env }).status, 'missing');
+    writeFileSync(perchFile, JSON.stringify({ accessToken: 'x'.repeat(64 * 1024 + 1) }));
+    assert.equal(oauth.detectOAuth('acp:perch', { home, env }).status, 'missing');
+
+    // PERCH_CLI_AUTH_DIR (including ~) relocates the directory.
+    const customPerch = join(root, 'perch-custom');
+    writeJson(join(customPerch, 'cli-auth-session.json'), { accessToken: perchToken });
+    assert.equal(oauth.detectOAuth('acp:perch', { home, env: { ...env, PERCH_CLI_AUTH_DIR: customPerch } }).status, 'ok');
+    rmSync(customPerch, { recursive: true, force: true });
+    mkdirSync(join(home, 'rel-perch'), { recursive: true });
+    writeJson(join(home, 'rel-perch', 'cli-auth-session.json'), { accessToken: perchToken });
+    assert.equal(oauth.detectOAuth('acp:perch', { home, env: { ...env, PERCH_CLI_AUTH_DIR: '~/rel-perch' } }).status, 'ok');
+    // A bad override never falls back to a different home's credentials.
+    assert.equal(oauth.detectOAuth('acp:perch', { home, env: { ...env, PERCH_CLI_AUTH_DIR: join(root, 'absent') } }).status, 'missing');
+
+    assert.deepEqual(oauth.detectOAuth('acp:devin', { home, env }), { status: 'missing' });
+    assert.equal(oauth.detectCliConfig('acp:devin', { home, env }), false);
+    const devinFile = join(home, '.local', 'share', 'devin', 'credentials.toml');
+    const devinKey = 'synthetic-windsurf-key-secret-456';
+    mkdirSync(dirname(devinFile), { recursive: true });
+    writeFileSync(devinFile, `api_server_url = "https://example.invalid"\nwindsurf_api_key = "${devinKey}"\n`);
+    assert.deepEqual(oauth.detectOAuth('acp:devin', { home, env }), { status: 'ok', detail: 'credentials-file' });
+    assert.equal(oauth.detectCliConfig('acp:devin', { home, env }), true);
+    assert.equal(JSON.stringify(oauth.detectOAuth('acp:devin', { home, env })).includes(devinKey), false);
+
+    for (const bad of [
+      '',
+      'windsurf_api_key = ""\n',
+      'windsurf_api_key = "   "\n',
+      "# windsurf_api_key = 'commented-out-secret'\n",
+      'other_windsurf_api_key = "wrong-name"\n',
+      'windsurf_api_key =\n',
+      `{"windsurf_api_key":"${devinKey}"}`,
+    ]) {
+      writeFileSync(devinFile, bad);
+      assert.equal(oauth.detectOAuth('acp:devin', { home, env }).status, 'missing', bad);
+      assert.equal(oauth.detectCliConfig('acp:devin', { home, env }), false);
+    }
+    // Single-quoted TOML strings work; oversized files are refused before parse.
+    writeFileSync(devinFile, `windsurf_api_key = '${devinKey}'\n`);
+    assert.equal(oauth.detectOAuth('acp:devin', { home, env }).status, 'ok');
+    writeFileSync(devinFile, `# ${'x'.repeat(64 * 1024)}\nwindsurf_api_key = "${devinKey}"\n`);
+    assert.equal(oauth.detectOAuth('acp:devin', { home, env }).status, 'missing');
+
+    // XDG_DATA_HOME relocates credentials.toml.
+    const xdg = join(root, 'xdg-data');
+    mkdirSync(dirname(join(xdg, 'devin', 'credentials.toml')), { recursive: true });
+    writeFileSync(join(xdg, 'devin', 'credentials.toml'), `windsurf_api_key = "${devinKey}"\n`);
+    assert.equal(oauth.detectOAuth('acp:devin', { home, env: { ...env, XDG_DATA_HOME: xdg } }).status, 'ok');
+    assert.equal(oauth.detectOAuth('acp:devin', { home, env: { ...env, XDG_DATA_HOME: join(root, 'xdg-empty') } }).status, 'missing');
+
+    // WINDSURF_API_KEY configures the CLI but never counts as account OAuth.
+    rmSync(devinFile, { force: true });
+    const envKey = { ...env, WINDSURF_API_KEY: 'synthetic-env-windsurf-secret' };
+    const devinEnvOauth = oauth.detectOAuth('acp:devin', { home, env: envKey });
+    assert.equal(devinEnvOauth.status, 'missing');
+    assert.equal(JSON.stringify(devinEnvOauth).includes('synthetic-env-windsurf-secret'), false);
+    assert.equal(oauth.detectCliConfig('acp:devin', { home, env: envKey }), true);
+
+    // Kiro stays unknown even when other credential files exist.
+    writeJson(perchFile, { accessToken: perchToken });
+    assert.deepEqual(oauth.detectOAuth('acp:kiro', { home, env }), { status: 'unknown' });
+    assert.equal(oauth.detectCliConfig('acp:kiro', { home, env }), false);
+  });
+
   test(`${name}: Qwen official OAuth/subscription is distinct from Token Plan/API config`, t => {
     const { root, home } = makeHome(t);
     const env = { HOME: home, USERPROFILE: home };
@@ -238,15 +326,29 @@ function makeExecutable(dir, name) {
 
 for (const { name, Hub, installed } of mirrors) {
   test(`${name}: one terminal ACP executable is enough to enable DSH peers before opening the hub`, t => {
-    const { root } = makeHome(t);
+    const { root, home } = makeHome(t);
     const original = process.env.PATH;
-    t.after(() => { process.env.PATH = original; });
+    const savedHome = process.env.HOME, savedProfile = process.env.USERPROFILE;
+    t.after(() => {
+      process.env.PATH = original;
+      if (savedHome === undefined) delete process.env.HOME; else process.env.HOME = savedHome;
+      if (savedProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = savedProfile;
+    });
+    // Isolate HOME: hostCommand also checks ~/.local/bin.
+    process.env.HOME = home;
+    process.env.USERPROFILE = home;
     for (const command of ['kiro-cli', 'perch', 'devin']) {
       const bin = join(root, command);
       process.env.PATH = bin;
       assert.equal(installed(root), false);
       makeExecutable(bin, process.platform === 'win32' ? `${command}.exe` : command);
       assert.equal(installed(root), true, command);
+      // ~/.local/bin is also found when PATH alone lacks the command.
+      rmSync(join(bin, process.platform === 'win32' ? `${command}.exe` : command), { force: true });
+      assert.equal(installed(root), false);
+      makeExecutable(join(home, '.local', 'bin'), process.platform === 'win32' ? `${command}.exe` : command);
+      assert.equal(installed(root), true, `${command} in ~/.local/bin`);
+      rmSync(join(home, '.local', 'bin'), { recursive: true, force: true });
     }
   });
 
@@ -257,7 +359,7 @@ for (const { name, Hub, installed } of mirrors) {
     const qwenDir = join(home, '.qwen');
     const dataRoot = join(root, 'agents');
     const names = ['HOME', 'USERPROFILE', 'PI_CODING_AGENT_DIR', 'QWEN_HOME', 'DSH_HOME', 'PATH',
-      'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'XDG_DATA_HOME'];
+      'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'XDG_DATA_HOME', 'WINDSURF_API_KEY', 'PERCH_CLI_AUTH_DIR'];
     const saved = Object.fromEntries(names.map(key => [key, process.env[key]]));
     t.after(() => {
       for (const [key, value] of Object.entries(saved)) {
@@ -275,6 +377,7 @@ for (const { name, Hub, installed } of mirrors) {
       CLAUDE_CONFIG_DIR: join(root, 'claude'),
       CODEX_HOME: join(root, 'codex'),
       XDG_DATA_HOME: join(root, 'xdg'),
+      WINDSURF_API_KEY: '',
     });
     const backend = id => ({
       id,
@@ -288,6 +391,7 @@ for (const { name, Hub, installed } of mirrors) {
       ACP_PRESETS: [
         { key: 'pi', label: 'Pi', command: 'pi-acp', args: [], hint: 'Install Pi and its ACP adapter.' },
         { key: 'qwen', label: 'Qwen Code', command: 'qwen', args: ['--experimental-acp'], hint: 'Install Qwen Code.' },
+        { key: 'devin', label: 'Devin', command: 'devin', args: ['acp'], hint: 'Install Devin.' },
       ],
       createAcpBackend: spec => backend(`acp:${spec.key}`),
     };
@@ -318,6 +422,14 @@ for (const { name, Hub, installed } of mirrors) {
     assert.equal(pi.oauth, 'missing');
     assert.equal(pi.auth, 'missing', 'API key must not become official Pi account auth');
     assert.equal(pi.cliConfigured, true);
+    assert.equal(rowOf(rows, 'acp:devin').oauth, 'missing');
+    assert.equal(rowOf(rows, 'acp:devin').cliConfigured, undefined);
+    process.env.WINDSURF_API_KEY = 'synthetic-devin-hub-env-key';
+    rows = await hub.list({ refresh: true });
+    assert.equal(rowOf(rows, 'acp:devin').oauth, 'missing');
+    assert.equal(rowOf(rows, 'acp:devin').cliConfigured, true);
+    assert.equal(JSON.stringify(rows).includes('synthetic-devin-hub-env-key'), false);
+    process.env.WINDSURF_API_KEY = '';
     assert.equal(qwen.installed, false, 'missing qwen binary is not installed');
     assert.equal(pi.installed, false, 'missing pi/pi-acp binaries are not installed');
     const listedText = JSON.stringify(rows);

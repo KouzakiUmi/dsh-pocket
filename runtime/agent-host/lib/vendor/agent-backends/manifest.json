@@ -6,14 +6,15 @@
     "pocket-agy-model",
     "pocket-acp-timeout",
     "pocket-remove-gemini-cli",
-    "pocket-pi-compaction"
+    "pocket-pi-compaction",
+    "pocket-terminal-acp"
   ],
   "version": "0.21.2",
   "commit": "ede33a9878c0a011468fdf54b2f699169f7e8ecf",
   "files": {
     "agent-backends.mjs": {
-      "bytes": 1181554,
-      "sha256": "6df185c514a48ccbed655c4706b079d7073003de14af25f135ca457bc962cbd9"
+      "bytes": 1184646,
+      "sha256": "0ab47da4296fc8e5e3c113081542382d21cecddc293b962bba1c0664c925ad35"
     }
   }
 }
