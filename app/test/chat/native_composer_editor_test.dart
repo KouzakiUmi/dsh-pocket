@@ -528,7 +528,13 @@ void main() {
       expect(views.editorModel['expands'], false);
       expect(views.editorModel['hint'], '自定义提示');
 
-      // Escape in fullscreen triggers _hardwareKey's exit callback.
+      // Commit the IME composition (composing Esc is left to the IME); Escape in fullscreen then exits.
+      await views.emitEditorEdit('全屏草稿', selectionBase: 4, selectionExtent: 4);
+      await views.emitEditorFocus(true);
+      await pumpFrames(tester, 3);
+      expect(input.value.composing.isValid, isFalse);
+      expect(focus.hasFocus, isTrue);
+
       var exits = 0;
       await pumpComposer(
         tester,
