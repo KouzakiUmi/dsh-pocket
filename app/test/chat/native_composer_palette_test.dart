@@ -138,22 +138,18 @@ void main() {
     return harness;
   }
 
-  TextEditingController input(WidgetTester tester) => tester
-      .widget<TextField>(find.descendant(of: find.byType(Composer), matching: find.byType(TextField)))
-      .controller!;
+  TextEditingController input(WidgetTester tester) => tester.widget<Composer>(find.byType(Composer).first).controller;
 
   Future<void> enter(WidgetTester tester, String text, {int? caret}) async {
-    final field = find.descendant(of: find.byType(Composer), matching: find.byType(TextField));
-    await tester.enterText(field, text);
-    if (caret != null) input(tester).selection = TextSelection.collapsed(offset: caret);
+    await composer.enterEditorText(tester, text, caret: caret);
     await pumpFrames(tester, 3);
   }
 
   TextEditingController mentionDraft(WidgetTester tester) =>
-      tester.widget<TextField>(find.byType(TextField)).controller!;
+      tester.widget<Composer>(find.byType(Composer).first).controller;
 
   Future<void> typeMention(WidgetTester tester, String text) async {
-    await tester.enterText(find.byType(TextField), text);
+    await composer.enterEditorText(tester, text);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     await tester.pump();

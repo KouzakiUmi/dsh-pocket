@@ -26,6 +26,7 @@ import '../settings/voice_settings_page.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'fullscreen_draft.dart';
+import 'native_composer_editor.dart';
 import 'native_composer_key.dart';
 import 'voice/voice_controller.dart';
 import 'voice/voice_widgets.dart';
@@ -631,45 +632,61 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
                 child: VoicePressTarget(
                   onStart: holdTarget && !fullscreen ? () => _startVoice(hold: true) : null,
                   onEnd: (interrupted) => voice?.releaseHold(interrupted: interrupted),
-                  child: TextField(
-                    groupId: widget.groupId,
-                    controller: widget.controller,
-                    onChanged: widget.onEditAnswer == null ? null : (_) => widget.onEditAnswer!(),
-                    focusNode: widget.focusNode,
-                    contentInsertionConfiguration: switch (widget.onContentInserted) {
-                      final onInserted? => ContentInsertionConfiguration(
-                        onContentInserted: onInserted,
-                        allowedMimeTypes: const ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
-                      ),
-                      null => null,
-                    },
-                    readOnly: !widget.sendAllowed || dictating || phase == VoicePhase.starting,
-                    expands: fullscreen,
-                    minLines: fullscreen ? null : 1,
-                    maxLines: fullscreen ? null : widget.maxLines,
-                    textAlignVertical: fullscreen ? TextAlignVertical.top : null,
-                    keyboardType: TextInputType.multiline,
-                    textInputAction: TextInputAction.newline,
-                    textCapitalization: TextCapitalization.sentences,
-                    style: textStyle,
-                    cursorColor: theme.colorScheme.primary,
-                    decoration: InputDecoration(
-                      hintText: fullscreen ? l10n.chatComposerHint : hint,
-                      hintMaxLines: 1,
-                      hintStyle: theme.textTheme.bodyLarge?.copyWith(
-                        fontSize: _fontSize,
-                        color: dsh.textTertiary,
-                        height: 1.45,
-                      ),
-                      filled: false,
-                      isDense: true,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      disabledBorder: InputBorder.none,
-                      contentPadding: EdgeInsets.symmetric(vertical: textPad),
-                    ),
-                  ),
+                  child: usesNativeComposer(context)
+                      ? NativeComposerEditor(
+                          controller: widget.controller,
+                          focusNode: widget.focusNode,
+                          hint: fullscreen ? l10n.chatComposerHint : hint,
+                          readOnly: !widget.sendAllowed || dictating || phase == VoicePhase.starting,
+                          expands: fullscreen,
+                          maxLines: widget.maxLines,
+                          onEdit: widget.onEditAnswer == null ? null : (_) => widget.onEditAnswer!(),
+                          onContentInserted: widget.onContentInserted,
+                          fontSize: _fontSize,
+                          lineHeight: _lineHeight,
+                          textColor: textStyle?.color ?? theme.colorScheme.onSurface,
+                          hintColor: dsh.textTertiary,
+                          cursorColor: theme.colorScheme.primary,
+                        )
+                      : TextField(
+                          groupId: widget.groupId,
+                          controller: widget.controller,
+                          onChanged: widget.onEditAnswer == null ? null : (_) => widget.onEditAnswer!(),
+                          focusNode: widget.focusNode,
+                          contentInsertionConfiguration: switch (widget.onContentInserted) {
+                            final onInserted? => ContentInsertionConfiguration(
+                              onContentInserted: onInserted,
+                              allowedMimeTypes: const ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
+                            ),
+                            null => null,
+                          },
+                          readOnly: !widget.sendAllowed || dictating || phase == VoicePhase.starting,
+                          expands: fullscreen,
+                          minLines: fullscreen ? null : 1,
+                          maxLines: fullscreen ? null : widget.maxLines,
+                          textAlignVertical: fullscreen ? TextAlignVertical.top : null,
+                          keyboardType: TextInputType.multiline,
+                          textInputAction: TextInputAction.newline,
+                          textCapitalization: TextCapitalization.sentences,
+                          style: textStyle,
+                          cursorColor: theme.colorScheme.primary,
+                          decoration: InputDecoration(
+                            hintText: fullscreen ? l10n.chatComposerHint : hint,
+                            hintMaxLines: 1,
+                            hintStyle: theme.textTheme.bodyLarge?.copyWith(
+                              fontSize: _fontSize,
+                              color: dsh.textTertiary,
+                              height: 1.45,
+                            ),
+                            filled: false,
+                            isDense: true,
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            disabledBorder: InputBorder.none,
+                            contentPadding: EdgeInsets.symmetric(vertical: textPad),
+                          ),
+                        ),
                 ),
               ),
             );

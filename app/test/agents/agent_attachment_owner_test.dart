@@ -8,6 +8,7 @@ import 'package:dsh_app/state/model_channels_state.dart';
 import 'package:dsh_app/state/voice_state.dart';
 import 'package:dsh_app/ui/chat/agent_chat_screen.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
+import 'package:dsh_app/ui/chat/native_composer_editor.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -123,18 +124,18 @@ void main() {
   testWidgets('handoff writes only the destination new-chat draft, never the source composer', (tester) async {
     final rig = _Rig();
     await rig.pump(tester);
-    final field = find.byType(TextField);
-    await tester.enterText(field, 'unsent original');
+    final controller = tester.widget<Composer>(find.byType(Composer).first).controller;
+    await rig.grid.composer.enterEditorText(tester, 'unsent original');
     rig.container.read(draftStoreProvider.notifier).save('agent:local.local:codex:new', 'target notes', const []);
     final ref = tester.element(find.byType(AgentChatScreen)) as WidgetRef;
     await continueInAgent(ref, 'codex', 'handoff preview');
     await pumpFrames(tester);
-    expect(tester.widget<TextField>(field).controller!.text, 'unsent original');
+    expect(controller.text, 'unsent original');
     rig.agent.fresh('codex');
     await pumpFrames(tester);
-    expect(tester.widget<TextField>(field).controller!.text, 'target notes\n\nhandoff preview');
+    expect(tester.widget<Composer>(find.byType(Composer).first).controller.text, 'target notes\n\nhandoff preview');
     await rig.session(tester, 'A');
-    expect(tester.widget<TextField>(field).controller!.text, 'unsent original');
+    expect(tester.widget<Composer>(find.byType(Composer).first).controller.text, 'unsent original');
   });
 
   testWidgets('handoff cannot clear the target or write after a conversation round trip', (tester) async {
@@ -168,16 +169,17 @@ void main() {
         if (call.method == 'Clipboard.getData') return {'text': 'agent draft'};
         return null;
       });
-      final field = find.byType(TextField);
+      final field = find.byType(NativeComposerEditor);
       if (focused) {
         await tester.tap(field);
+        await rig.grid.composer.emitEditorFocus(true);
         await pumpFrames(tester);
       }
-      expect(composer.focusNode!.hasFocus, focused);
+      expect(tester.widget<Composer>(find.byType(Composer).first).focusNode!.hasFocus, focused);
       await tester.longPress(field);
       await pumpFrames(tester);
       expect(bridge.calls, isEmpty);
-      await tester.tap(find.text(MaterialLocalizations.of(tester.element(field)).pasteButtonLabel));
+      await rig.grid.composer.pasteEditorClipboard(tester);
       await pumpFrames(tester);
       expect(composer.controller.text, 'agent draft');
     });
@@ -224,13 +226,13 @@ void main() {
   testWidgets('a file picked for the current agent draft is added normally', (tester) async {
     final rig = _Rig();
     await rig.pump(tester);
-    await tester.enterText(find.byType(TextField), 'keep this draft');
+    await rig.grid.composer.enterEditorText(tester, 'keep this draft');
     await rig.choose(tester);
     await rig.finish(tester);
 
     expect(rig.grid.composer.model('draft')['items'].single['label'], 'selected.txt');
     expect(rig.attachments.single.name, 'selected.txt');
-    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'keep this draft');
+    expect(tester.widget<Composer>(find.byType(Composer).first).controller.text, 'keep this draft');
     expect(tester.takeException(), isNull);
   });
 }
