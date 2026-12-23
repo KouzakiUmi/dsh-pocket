@@ -144,7 +144,7 @@ class _NativeViews {
 void main() {
   setUpAll(loadTestFonts);
 
-  Future<({FakeAgentServer server, ProviderContainer container})> mount(
+  Future<({FakeAgentServer server, ProviderContainer container, void Function(String?) reportEffort})> mount(
     WidgetTester tester, {
     String os = 'android',
     String backendId = _backendId,
@@ -153,7 +153,7 @@ void main() {
     bool applyEffort = true,
   }) async {
     usePhoneView(tester);
-    var currentEffort = 'low';
+    String? currentEffort = 'low';
     void reportEffort(String? value) => currentEffort = value;
     final host = HostRef.ssh('pc-native-effort');
     final tempDir = (await tester.runAsync(() => Directory.systemTemp.createTemp('native_effort_')))!;
