@@ -82,7 +82,7 @@
 | 2 | 写操作与权限网关 | 仍在 Dart/Flutter。`chat_state.dart:1540,1960,2657,2878,2920` 仍负责 `watchHostRequests`、send、cancel、审批和提问 | 原生通道无写端点；命令所有权、幂等请求、审批策略、自动批准、通知按钮回写、旧 Host 回调隔离仍在 Dart | `chat_host_approval_test.dart`、`auto_approve_test.dart`、`chat_lifecycle_test.dart`、`session_sync_*`；必须证明发送/取消/审批/提问恰好一次、先关旧读源再切换、断线重连不重复、旧 Host 迟到回复不生效 |
 | 3 | 外部 Agent 与蜂群 | 部分原生。`NativeModelPicker.kt`、`NativeHiveCanvas.kt` 已提供局部原生 UI | `agent_backend_state.dart` 的 attach/resume/close/模型切换/权限模式、`hive_state.dart` 的 `HiveWatch/HiveModel/RoomLog`、房间与成员状态、ACP 队列和运行时桥仍在 Dart；`AgentChatScreen`、`ui/hive/*` 仍是 Flutter | `app/test/agents/*`、`app/test/hive/*`、`runtime/tests/pocket-{agy,dsh}-model.test.mjs`；核对模型切换读回、单成员 stop 与 room stop、跨主机身份、休眠唤醒、迟到回调、审批/提问和长列表 |
 | 4 | 系统服务状态机 | 部分原生。`DshFlutterEngine.kt` 已注册 Runtime、Notify、Update、Files、Media、Voice、Phone、Companion、Pet、Shortcuts、Usage 等 Kotlin 插件 | 服务生命周期、偏好、重试、缓存、权限结果、后台调度和 UI 状态仍由 `connection_state.dart`、`notify_state.dart`、`update_state.dart`、`terminal_state.dart`、`companion_state.dart` 等编排 | `app/test/update/*`、`app/test/notify/*`、`app/test/engine/*`、`app/test/files/*`、`app/test/phone/*`、`app/test/media/*`；真机核对进程死亡/强停、冷启、后台服务、通知恰一次、安装摘要/签名、文件授权与取消 |
-| 5 | 功能 UI 与交互 | 部分原生。普通消息正文、标题、普通引用、围栏代码、表格、提示框、Markdown 位图、块级公式、长文分段、链接及原位选字、单步详情、消息选文、回合脚注、本轮轨迹与会话详情的步骤列表、回复操作栏、文件改动卡、消息与会话操作菜单、删除确认、会话搜索和归档浏览、设置首页、设置搜索、界面、个性化、系统权限、通知、诊断、后台运行、隐私与分享、会话权限、图像与视频、语音设置、引擎参数首页和多项引擎表单已迁移到原生界面，以及原生阅读、搜索、输入区候选列表和加号菜单网格、模型选择器、蜂群底图、文件改动、长输出、日志、性能、引擎设置、使用统计、个人偏好编辑器、语言选择、对话字号、字体选择、快捷入口编辑、精简模式开关、启动模式、首页选择、表格底色和手机记录 | 主导航、会话列表、输入法编辑、主题预览、渠道、文件管理、终端正文、插件、工坊、酒馆、伙伴、宠物、远程配对、更新安装等仍含 Flutter 界面；`app/lib/ui` 与 `app/lib/state` 是主要残留 | `app/test/chat/*`、`app/test/shell/*`、`app/test/settings/*`、`app/test/hive/*`、`app/test/engine/*`；320dp、动态字号、TalkBack、键盘、旋转、手势、返回栈和长列表验收 |
+| 5 | 功能 UI 与交互 | 部分原生。普通消息正文、标题、普通引用、围栏代码、表格、提示框、Markdown 位图、块级公式、长文分段、链接及原位选字、单步详情、消息选文、回合脚注、本轮轨迹与会话详情的步骤列表、回复操作栏、文件改动卡、消息与会话操作菜单、删除确认、会话搜索和归档浏览、设置首页、设置搜索、界面、个性化、系统权限、通知、诊断、后台运行、隐私与分享、会话权限、图像与视频、语音设置、引擎参数首页和多项引擎表单已迁移到原生界面，以及原生阅读、搜索、输入区候选列表和加号菜单网格、模型选择器、蜂群底图、文件改动、长输出、日志、性能、引擎设置、使用统计、个人偏好编辑器、语言选择、对话字号、字体选择、快捷入口编辑、精简模式开关、启动模式、首页选择、表格底色和手机记录。会话抽屉整体已改为单一原生列表，聊天输入编辑器已改为原生多行编辑，模型渠道总览与快捷切换/操作面板已原生，子代理目录与加号面板已按原生行/网格排版并支持首帧占位 | 主导航、主题预览、渠道表单与登录、文件管理、终端正文、插件、工坊、酒馆、伙伴、宠物、远程配对、更新安装等仍含 Flutter 界面；`app/lib/ui` 与 `app/lib/state` 是主要残留 | `app/test/chat/*`、`app/test/shell/*`、`app/test/settings/*`、`app/test/hive/*`、`app/test/engine/*`、`app/test/drawer/native_drawer_list_test.dart`、`app/test/chat/native_composer_editor_test.dart`、`app/test/remote/native_model_channels_test.dart`、`app/test/remote/native_channel_actions_test.dart`、`app/test/common/native_panel_placeholder_test.dart`、`native/.../NativeSessionListTest.kt`、`native/.../NativeComposerEditorTest.kt`；320dp、动态字号、TalkBack、键盘、旋转、手势、返回栈和长列表验收；本批新增用例待 CI 实跑，横滑/IME/弹层观感待真机核对 |
 | 6 | 根导航与生产入口切换 | 仍在 Dart/Flutter。`main.dart`、`app.dart`、`RootGate`、`HomeShell` 是真实生产入口 | 需要用 Kotlin 根导航/生命周期替换 Flutter `MaterialApp` 主导航，处理 onboarding、deep link、设置、启动页、返回栈、进程恢复；这是最后切换点 | `app/test/shell/*`、`app/test/launch/*`、`app/integration_test/*`；冷启/热启、前后台、进程死亡、深链、返回栈、无 Flutter 主流程依赖 |
 
 1→2→3 是会话主权迁移顺序。4 可与 1 之后的工作并行。5 中的数据展示页面可先用现有控制器和原生视图交付。涉及会话写入、权限或系统服务的能力，仍按 1–4 的契约逐项验收。6 在主要页面和服务可由原生承载后切换，保留现有入口直至验收完成。
@@ -190,6 +190,31 @@
 
 - Android 的[快捷渠道切换](../../app/lib/ui/remote/channels/agent_channel_sheet.dart)与[渠道更多操作](../../app/lib/ui/remote/channels/channel_rows.dart)改用现有原生操作面板：官方登录、适用渠道、添加与「管理与新增渠道」，以及编辑、测速、删除。切换、登录与删除仍由原有 Dart 流程执行；非 compact 页面和非 Android 布局保留。
 - 面板按主机、连接、渠道快照、路由与操作令牌校验，切换请求进行中换主机或换快照后的旧完成回调不再关闭新弹层或清掉新的忙碌状态。[回归](../../app/test/remote/native_channel_actions_test.dart)已接入 CI 并待实跑；弹层高度、字体放大和大字号观感待真机核对。
+
+### 开发主线：会话抽屉列表
+
+- Android 的[会话抽屉列表](../../app/lib/ui/shell/drawer/native_drawer_list.dart)整体改为一个原生 `ListView`（`dsh/native/session_list`），承载 DS Bot 前导行、置顶、日期分组、文件夹标题与折叠、成员、筛选结果与空态；不再是每行一个平台视图，也不嵌套第二个滚动列表。分组、排序、筛选、多选、文件夹和所有业务动作仍由 Dart 管理；非 Android 保留原 `ListView.builder` 与任意 `leading` 组件。
+- 跨端只传显示字段与不透明整数行标识，会话 ID 和文件夹 ID 不出 Dart。回调按 `viewEpoch`、`revision`、事件序号、行下标与行标识五重校验，并用当前 `SessionSummary` 实例比对，主机或连接变化、同 ID 替换、筛选移动和隐藏路由的旧点击都不能操作新数据。只读态在 Dart 与原生两侧都禁长按。
+- 原生侧按 6 种行类型复用视图、稳定 ID、恢复滚动到顶部仅在筛选或换代时发生，并复用现有触摸处理拒绝「按下后模型已换」的点击；TalkBack 提供 Button 类名、选中/勾选/展开状态。[Dart 回归](../../app/test/drawer/native_drawer_list_test.dart)与[设备回归](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSessionListTest.kt)已接入 CI 并待实跑；真机仍需核对横推关闭与纵向滚动的方向判定、返回手势、大字号行高和断网重连后的滚动位置。
+
+### 开发主线：聊天输入编辑器
+
+- Android 的[聊天输入编辑器](../../app/lib/ui/chat/native_composer_editor.dart)（`dsh/native/composer_editor`）替换原 Flutter `TextField`，普通与全屏、DSH 与外部 Agent、新旧对话统一走原生实现，不再保留 Android 旧输入框回退；非 Android 的 `TextField` 配置逐字保留。原生加载失败在原位提供明确重试。
+- `TextEditingController` 仍是草稿真相源。模型带单调 `viewEpoch`、`revision`、仅非回显编辑才推进的 `externalRevision` 与 `ackInputSeq`：纯回显不改文字、光标或组合区，避免输入被打断；原生 `edit` 快照（文本、选区、组合区、递增序号）按代次与序号去重，控制器被外部规范化时回推一次修正。切会话/控制器、重试和销毁后的旧回调一律拒绝。
+- 焦点双向桥接保留既有硬件键链路（Ctrl/⌘+Enter 发送、双击 Esc 停止、全屏 Esc 退出、组合输入期间不发送）；只读与听写期间拒绝 IME 写入与粘贴/剪切但保留复制和选字；`commitContent` 按 PNG/JPEG/GIF/WebP 白名单校验、申请并释放 URI 读权限、有界读取后走原 `onContentInserted`。全屏复用同一编辑器 State、平台视图与输入连接。
+- [Dart 回归](../../app/test/chat/native_composer_editor_test.dart)与[设备回归](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeComposerEditorTest.kt)已接入 CI 并待实跑；真机待验收 Gboard/搜狗组合上屏、长按系统粘贴、输入法图片插入、实体键盘行为、杀进程恢复与重试后的草稿同步。
+
+### 开发主线：默认主题材质与侧栏首帧
+
+- 默认主题的玻璃模糊改用按参数缓存的直接 `ui.ImageFilter`，使同一 `BackdropGroup` 内的顶栏胶囊共享一次背景采样/模糊 pass；此前每枚胶囊各自解析带自身边界的配置，是默认主题明显比 `paper`、`outlined` 主题包卡顿的主因。自定义主题包的饱和度合成与各包参数保持不变，减少透明效果、系统高对比度和关闭模糊时仍完全不创建 `BackdropFilter`。
+- 默认[用户气泡](../../app/lib/ui/chat/widgets/message_surface.dart)不再是实心色块：改为竖向半透明渐变加 0.8 发丝边的静态材质，复用原有 `DecoratedBox`，每条消息零背景采样、零额外合成层、无逐条 painter；关闭模糊或高对比度时退化为不透明 AA 底色。文字与引文在六套预设强调色、浅深两色下按渐变端点核算对比度不低于 4.5，主题包的 `userBubbleStyle` 分支未改。
+- [首页侧栏](../../app/lib/ui/shell/home_shell.dart)在手指按到左缘或菜单键区域时，先在完全离屏位置预热抽屉/快捷面板，让原生筛选条与列表提前合成，松手未打开即恢复隐藏、暂停 ticker 与语义；同时把关闭态的全屏遮罩显式排除出语义树，避免残留可点击的不可见关闭按钮。相关回归见 `sliding_glass_test.dart`、`theme_seams_wiring_test.dart` 与已接入 CI 的 `home_shell_perf_test.dart`，真机帧耗时与首帧观感仍待同机测量。
+
+### 开发主线：原生弹层首帧占位与目录排版
+
+- [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)的 Android 行不再被 `workbuddy / kimi-k3.2-flash` 这类长路径挤成多行：标题与详情各按实测宽度收敛到单行，详情优先保留短模型名（`compactSubagentModelName`），完整未截断标题与 `provider / model` 保留在语义标签和详情页；非 Android 副标题同样改为最多两行并显示短模型。层级、状态、时长、下级数量与打开行为不变。
+- [加号面板](../../app/lib/ui/chat/widgets/plus_panel.dart)与原生 [网格](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativePlusGrid.kt)共用同一列数规则（最多 4 列，窄屏或大字号降到 3/2 列），内置入口不再硬挤一行，插件区与之对齐；实测宽度导致列数变化时原生只重建一次网格，避免测量循环。
+- [NativePanel](../../app/lib/platform/native_panel.dart)新增可选 `placeholder`：首次 `render` 成功前以同尺寸静态覆盖层遮住平台视图，成功后原位移除且不重建视图、不跳高，失败或超时撤除并走原有重试；默认不传时其他面板行为不变。回归见 `native_panel_placeholder_test.dart`、`native_plus_grid_test.dart`、`NativePlusGridTest.kt`，`lineage_test.dart` 与 `plus_panel_test.dart` 的过期 golden 暂按名字排除，待桌面刷新基线。
 
 ### 迁移时落实的界面待办（尚未实施）
 
