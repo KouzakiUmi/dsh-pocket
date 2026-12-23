@@ -19504,7 +19504,7 @@ class L10nEs extends L10n {
 
   @override
   String get nativeSessionHint =>
-      'Solo para chats principales locales. Los envíos y aprobaciones mantienen la ruta actual. Cierra por completo y vuelve a abrir la app para aplicar.';
+      'Solo para chats principales del motor local. Desactívala para usar el modo de compatibilidad. Los envíos y las aprobaciones no cambian. Reinicia la aplicación para aplicar el cambio.';
 
   @override
   String get nativeRemoteSessionTitle => 'Lectura nativa remota (experimental)';

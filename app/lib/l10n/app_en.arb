@@ -5636,7 +5636,7 @@
   "nativeReaderEmpty": "No matching messages",
   "nativeReaderUnavailable": "Could not open the chat reader",
   "nativeSessionTitle": "Native local reads (experimental)",
-  "nativeSessionHint": "Local main chats only. Sending and approvals keep the existing path. Force-close and relaunch the app to apply.",
+  "nativeSessionHint": "Applies only to main chats on this device’s local engine. Turn off to use compatibility mode. Sending and approvals stay the same. Restart the app to apply.",
   "nativeRemoteSessionTitle": "Native remote reads (experimental)",
   "nativeRemoteSessionHint": "SSH and paired computers with DSH only. Force-close and relaunch the app to apply. Relays continue using Dart.",
   "nativeSessionEnabled": "Native reads allowed for this launch",

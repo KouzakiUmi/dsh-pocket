@@ -18416,7 +18416,7 @@ class L10nZh extends L10n {
   String get nativeSessionTitle => '本机原生读取（实验性）';
 
   @override
-  String get nativeSessionHint => '仅影响本机引擎的主聊天。发送和审批方式不变。完全退出并重新启动应用后生效。';
+  String get nativeSessionHint => '仅用于本机引擎的主聊天。关闭后使用兼容模式。发送和审批方式不变。完全退出并重启应用后生效。';
 
   @override
   String get nativeRemoteSessionTitle => '远程原生读取（实验性）';

@@ -5636,7 +5636,7 @@
   "nativeReaderEmpty": "一致するメッセージがありません",
   "nativeReaderUnavailable": "会話リーダーを開けませんでした",
   "nativeSessionTitle": "ローカルネイティブ読み取り（実験的）",
-  "nativeSessionHint": "ローカルのメインチャットのみ対象です。送信と承認は既存経路のままとなり、アプリを完全終了して再起動すると反映されます。",
+  "nativeSessionHint": "ローカルエンジンのメインチャットのみが対象です。オフにすると互換モードに戻ります。送信や承認の方法は変わりません。アプリを完全に終了して再起動すると反映されます。",
   "nativeRemoteSessionTitle": "リモートネイティブ読み取り（実験的）",
   "nativeRemoteSessionHint": "SSH および DSH 搭載のペアリング済み PC のみ対象です。アプリを完全終了して再起動すると反映されます。リレーは引き続き Dart を使用します。",
   "nativeSessionEnabled": "今回の起動ではネイティブ読み取りを許可しています",

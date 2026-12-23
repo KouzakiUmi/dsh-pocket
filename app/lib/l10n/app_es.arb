@@ -5636,7 +5636,7 @@
   "nativeReaderEmpty": "No hay mensajes que coincidan",
   "nativeReaderUnavailable": "No se pudo abrir el lector de chat",
   "nativeSessionTitle": "Lectura nativa local (experimental)",
-  "nativeSessionHint": "Solo para chats principales locales. Los envíos y aprobaciones mantienen la ruta actual. Cierra por completo y vuelve a abrir la app para aplicar.",
+  "nativeSessionHint": "Solo para chats principales del motor local. Desactívala para usar el modo de compatibilidad. Los envíos y las aprobaciones no cambian. Reinicia la aplicación para aplicar el cambio.",
   "nativeRemoteSessionTitle": "Lectura nativa remota (experimental)",
   "nativeRemoteSessionHint": "Solo para SSH y ordenadores emparejados con DSH. Cierra por completo y vuelve a abrir la app para aplicar. Los relés siguen usando Dart.",
   "nativeSessionEnabled": "Lectura nativa permitida en este inicio",

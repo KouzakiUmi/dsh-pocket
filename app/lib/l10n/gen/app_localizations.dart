@@ -33944,7 +33944,7 @@ abstract class L10n {
   /// No description provided for @nativeSessionHint.
   ///
   /// In zh, this message translates to:
-  /// **'仅影响本机引擎的主聊天。发送和审批方式不变。完全退出并重新启动应用后生效。'**
+  /// **'仅用于本机引擎的主聊天。关闭后使用兼容模式。发送和审批方式不变。完全退出并重启应用后生效。'**
   String get nativeSessionHint;
 
   /// No description provided for @nativeRemoteSessionTitle.

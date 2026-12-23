@@ -18466,7 +18466,7 @@ class L10nJa extends L10n {
   String get nativeSessionTitle => 'ローカルネイティブ読み取り（実験的）';
 
   @override
-  String get nativeSessionHint => 'ローカルのメインチャットのみ対象です。送信と承認は既存経路のままとなり、アプリを完全終了して再起動すると反映されます。';
+  String get nativeSessionHint => 'ローカルエンジンのメインチャットのみが対象です。オフにすると互換モードに戻ります。送信や承認の方法は変わりません。アプリを完全に終了して再起動すると反映されます。';
 
   @override
   String get nativeRemoteSessionTitle => 'リモートネイティブ読み取り（実験的）';

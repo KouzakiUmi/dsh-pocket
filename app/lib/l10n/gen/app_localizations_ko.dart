@@ -18495,7 +18495,8 @@ class L10nKo extends L10n {
   String get nativeSessionTitle => '로컬 네이티브 읽기(실험적)';
 
   @override
-  String get nativeSessionHint => '로컬 기본 채팅에만 적용됩니다. 전송과 승인은 기존 경로를 유지하며, 앱을 완전히 종료했다가 다시 시작하면 반영됩니다.';
+  String get nativeSessionHint =>
+      '로컬 엔진의 기본 채팅에만 적용됩니다. 끄면 호환 모드로 돌아갑니다. 전송 및 승인 방식은 그대로 유지됩니다. 앱을 완전히 종료한 후 다시 시작하면 적용됩니다.';
 
   @override
   String get nativeRemoteSessionTitle => '원격 네이티브 읽기(실험적)';

@@ -11184,7 +11184,7 @@
   "nativeReaderEmpty": "没有匹配的消息",
   "nativeReaderUnavailable": "暂时无法打开会话阅读",
   "nativeSessionTitle": "本机原生读取（实验性）",
-  "nativeSessionHint": "仅影响本机引擎的主聊天。发送和审批方式不变。完全退出并重新启动应用后生效。",
+  "nativeSessionHint": "仅用于本机引擎的主聊天。关闭后使用兼容模式。发送和审批方式不变。完全退出并重启应用后生效。",
   "nativeRemoteSessionTitle": "远程原生读取（实验性）",
   "nativeRemoteSessionHint": "仅 SSH 和已配对且有 DSH 的电脑。完整重启应用后生效。中继仍用 Dart。",
   "nativeSessionEnabled": "本次启动已允许原生读取",
