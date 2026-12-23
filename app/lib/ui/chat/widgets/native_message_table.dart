@@ -96,7 +96,7 @@ class _ReplyTableState extends ConsumerState<_ReplyTable> {
     final theme = DshThemeStyle.of(context);
     final style = widget.style;
     final role = theme.components.useReadingFontForReply ? theme.typography.readingFont : 'system';
-    final font = nativeFontFields(nativeThemeFont(theme, role: role), style.fontFamily);
+    final font = nativeUiFontFields(theme, role: role, family: style.fontFamily);
     final table = MarkdownBody.replyTheme(context, tint: ref.watch(tableTintProvider)).styleSheet.table!;
     int fill(int index) {
       if (index == 0) return table.headerBackground!.toARGB32();

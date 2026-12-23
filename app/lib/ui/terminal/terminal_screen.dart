@@ -221,11 +221,7 @@ class TerminalScreenState extends ConsumerState<TerminalScreen> with FieldPaste<
       firstLine = (offset / cellHeight).floor();
       lastLine = ((offset + render.size.height) / cellHeight).floor();
     }
-    final lines = extractVisibleTerminalLines(
-      _terminal,
-      firstVisibleLine: firstLine,
-      lastVisibleLine: lastLine,
-    );
+    final lines = extractVisibleTerminalLines(_terminal, firstVisibleLine: firstLine, lastVisibleLine: lastLine);
     final detected = detectTerminalLoginLink(lines);
     if (_loginLink.value != detected) {
       _loginLink.value = detected;
@@ -512,8 +508,9 @@ class TerminalScreenState extends ConsumerState<TerminalScreen> with FieldPaste<
     final blocked = _blocked();
     final android = ref.watch(operatingSystemProvider) == 'android';
     final bottom = _bottom();
-    final family = AppType.monoFamily;
-    final fallback = AppType.monoFallback;
+    final themeStyle = DshThemeStyle.of(context);
+    final family = themeStyle.resolvedMonoFamily;
+    final fallback = themeStyle.resolvedMonoFallback;
 
     Widget screen = TerminalView(
       _terminal,

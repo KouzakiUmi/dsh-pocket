@@ -15757,6 +15757,9 @@ class L10nZh extends L10n {
   String get hubSettingsFontSystemMono => '系统等宽';
 
   @override
+  String get hubSettingsFontFollowTheme => '跟随主题';
+
+  @override
   String get hubPermissionPhone => '手机';
 
   @override

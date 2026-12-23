@@ -100,6 +100,7 @@ void _expectModel(
   required String kind,
   required String selectedId,
   required List<Map<String, String>> options,
+  required Map<String, Object> followThemeFont,
 }) {
   final context = tester.element(find.byType(FontPickers));
   final colors = Theme.of(context).colorScheme;
@@ -108,6 +109,7 @@ void _expectModel(
     'kind': kind,
     'selectedId': selectedId,
     'options': options,
+    'followThemeFont': followThemeFont,
     'sample': 'Ag 永 01',
     'fg': colors.onSurface.toARGB32(),
     'muted': colors.onSurfaceVariant.toARGB32(),
@@ -135,11 +137,13 @@ void main() {
       native.renders.single,
       epoch: 1,
       kind: 'ui',
-      selectedId: 'system',
+      selectedId: 'followTheme',
       options: [
+        {'id': 'followTheme', 'label': l10n.hubSettingsFontFollowTheme},
         {'id': 'system', 'label': l10n.commonFollowSystem},
         {'id': 'sourceHan', 'label': l10n.hubSettingsFontSourceHan},
       ],
+      followThemeFont: const {},
     );
 
     // NativePanelHost owns height updates without a Flutter list fallback.
@@ -177,7 +181,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(AndroidView), findsNothing);
     expect(container.read(settingsProvider).uiFont, UiFontChoice.sourceHan);
-    expect(container.read(settingsProvider).monoFont, MonoFontChoice.jetBrains);
+    expect(container.read(settingsProvider).monoFont, MonoFontChoice.followTheme);
     expect(prefs.getString('ui_font'), 'sourceHan');
     expect(prefs.containsKey('mono_font'), isFalse);
 
@@ -187,12 +191,14 @@ void main() {
       native.renders.last,
       epoch: 1,
       kind: 'mono',
-      selectedId: 'jetBrains',
+      selectedId: 'followTheme',
       options: [
+        {'id': 'followTheme', 'label': l10n.hubSettingsFontFollowTheme},
         {'id': 'jetBrains', 'label': l10n.hubSettingsFontJetBrains},
         {'id': 'maple', 'label': l10n.hubSettingsFontMaple},
         {'id': 'system', 'label': l10n.hubSettingsFontSystemMono},
       ],
+      followThemeFont: const {'family': 'JetBrainsMono'},
     );
     await native.select(tester, 1, 'ui', 'system');
     expect(container.read(settingsProvider).uiFont, UiFontChoice.sourceHan);
@@ -202,6 +208,14 @@ void main() {
     expect(container.read(settingsProvider).monoFont, MonoFontChoice.maple);
     expect(prefs.getString('mono_font'), 'maple');
     expect(prefs.getString('ui_font'), 'sourceHan');
+
+    // Returning to followTheme is persisted explicitly and preselected next time.
+    await _open(tester, 'mono');
+    expect(native.renders.last['selectedId'], 'maple');
+    await native.select(tester, 1, 'mono', 'followTheme');
+    await tester.pumpAndSettle();
+    expect(container.read(settingsProvider).monoFont, MonoFontChoice.followTheme);
+    expect(prefs.getString('mono_font'), 'followTheme');
   });
 
   testWidgets('render failure retries with a fresh epoch and ignores retired or stale selections', (tester) async {
@@ -284,7 +298,7 @@ void main() {
     await native.select(tester, 1, 'mono', 'system');
     await tester.pumpAndSettle();
     expect(find.text('覆盖页面'), findsOneWidget);
-    expect(container.read(settingsProvider).monoFont, MonoFontChoice.jetBrains);
+    expect(container.read(settingsProvider).monoFont, MonoFontChoice.followTheme);
     expect(prefs.containsKey('mono_font'), isFalse);
 
     navigator.pop();

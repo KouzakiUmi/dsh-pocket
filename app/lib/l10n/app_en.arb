@@ -4795,6 +4795,7 @@
   "hubSettingsFontMaple": "Maple Mono NF CN",
   "hubSettingsFontJetBrains": "JetBrains Mono",
   "hubSettingsFontSystemMono": "System monospace",
+  "hubSettingsFontFollowTheme": "Follow theme",
   "hubPermissionPhone": "Phone",
   "hubPermissionPhoneConfirm": "Phone control confirmation",
   "hubHardwareEnterSends": "Send with hardware Enter",

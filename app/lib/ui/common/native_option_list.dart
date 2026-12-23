@@ -69,7 +69,7 @@ class _NativeOptionListState extends State<NativeOptionList> {
           'accent': colors.primary.toARGB32(),
           'enterIcon': AppIcons.selected.codePoint,
           'drillIcon': AppIcons.disclosure.codePoint,
-          ...nativeFontFields(nativeThemeFont(DshThemeStyle.of(context)), theme.textTheme.bodyMedium?.fontFamily),
+          ...nativeUiFontFields(DshThemeStyle.of(context), family: theme.textTheme.bodyMedium?.fontFamily),
           'rows': _fields,
         },
       ),

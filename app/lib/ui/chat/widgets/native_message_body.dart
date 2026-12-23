@@ -206,14 +206,14 @@ Widget _nativeText(
 }) {
   final theme = DshThemeStyle.of(context);
   final text = document.out.toString();
-  final role = code != null
-      ? theme.typography.codeFont
-      : heading != null
+  final role = heading != null
       ? theme.typography.headingFont
       : !prompt && theme.components.useReadingFontForReply
       ? theme.typography.readingFont
       : 'system';
-  final font = nativeFontFields(nativeThemeFont(theme, role: role), style.fontFamily);
+  final font = code != null
+      ? nativeMonoFontFields(theme)
+      : nativeUiFontFields(theme, role: role, family: style.fontFamily);
   final colors = Theme.of(context).colorScheme;
   final fields = <String, Object>{
     if (heading != null) ...{'heading': heading, 'weight': style.fontWeight?.value ?? 600},

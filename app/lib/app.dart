@@ -63,8 +63,8 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
   bool? _instantPages;
   bool? _fluid;
   ThemePack? _themePack;
-  UiFontChoice _uiFont = UiFontChoice.system;
-  MonoFontChoice _monoFont = MonoFontChoice.jetBrains;
+  UiFontChoice _uiFont = UiFontChoice.followTheme;
+  MonoFontChoice _monoFont = MonoFontChoice.followTheme;
   Map<String, String> _loadedFonts = const {};
   ThemeData? _light;
   ThemeData? _dark;

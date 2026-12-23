@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
+import '../../state/settings_state.dart';
 import 'glass.dart';
 import 'semantic_colors.dart';
 import 'surfaces.dart';
 import 'theme_style.dart';
+import 'typography.dart';
 
 typedef NativeThemeFont = ({String id, String file, int revision});
 
@@ -17,9 +19,36 @@ Map<String, Object> nativeFontFields(NativeThemeFont? font, String? family) => {
   if (font != null)
     'themeFont': {'id': font.id, 'file': font.file, 'revision': font.revision}
   else if (family != null &&
-      const {'NotoSansSC', 'serif', 'monospace', 'JetBrainsMono', 'MapleMonoNF'}.contains(family))
+      const {'system', 'NotoSansSC', 'serif', 'monospace', 'JetBrainsMono', 'MapleMonoNF'}.contains(family))
     'family': family,
 };
+
+/// Effective UI font fields for a native view: the pack role under followTheme,
+/// or the user's explicit choice without any pack `themeFont` asset.
+Map<String, Object> nativeUiFontFields(DshThemeStyle style, {String role = 'system', String? family}) {
+  if (AppType.uiFont != UiFontChoice.followTheme) {
+    return nativeFontFields(null, AppType.sansFamily ?? 'system');
+  }
+  return nativeFontFields(nativeThemeFont(style, role: role), family);
+}
+
+/// Effective monospace fields for a native code/command view. Always uses
+/// AppType.monoFamily under an explicit mono choice; in followTheme it resolves
+/// the pack's codeFont asset/family.
+Map<String, Object> nativeMonoFontFields(DshThemeStyle style) {
+  if (AppType.monoFont != MonoFontChoice.followTheme) {
+    return nativeFontFields(null, AppType.monoFamily);
+  }
+  return nativeFontFields(nativeThemeFont(style, role: style.typography.codeFont), style.resolvedMonoFamily);
+}
+
+/// Pack-only UI font fields used to preview the followTheme option in pickers.
+Map<String, Object> nativeUiPreviewFields(DshThemeStyle style) =>
+    nativeFontFields(nativeThemeFont(style), style.packUiPreviewFamily);
+
+/// Pack-only mono font fields used to preview the followTheme option in pickers.
+Map<String, Object> nativeMonoPreviewFields(DshThemeStyle style) =>
+    nativeFontFields(nativeThemeFont(style, role: style.typography.codeFont), style.packMonoPreviewFamily);
 
 /// Geometry and paint resolved by the same surface as SheetGroup. A native
 /// view can draw the fill and edges over the Flutter backdrop, without
@@ -77,9 +106,9 @@ Map<String, int>? nativeSwitchStyle(BuildContext context) {
 
 // Keep UI text separate from the font being previewed by the size editor.
 Map<String, Object> nativeSettingsFont(BuildContext context) {
-  final font = nativeFontFields(
-    nativeThemeFont(DshThemeStyle.of(context)),
-    Theme.of(context).textTheme.bodyMedium?.fontFamily,
+  final font = nativeUiFontFields(
+    DshThemeStyle.of(context),
+    family: Theme.of(context).textTheme.bodyMedium?.fontFamily,
   );
   return {if (font.isNotEmpty) 'uiFont': font};
 }

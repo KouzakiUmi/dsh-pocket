@@ -227,7 +227,7 @@ class ThemeModePicker extends ConsumerWidget {
 
 /// Light and dark themes of [accent] and optional [pack], built once per pair.
 (ThemeData, ThemeData) _themesFor(AppAccent accent, [ThemePack? pack]) {
-  final key = (accent, pack, AppType.sansFamily, AppType.monoFamily);
+  final key = (accent, pack, AppType.uiFont, AppType.monoFont);
   final hit = _themeCache[key];
   if (hit != null) return hit;
   if (_themeCache.length > 6) _themeCache.clear();
@@ -237,7 +237,7 @@ class ThemeModePicker extends ConsumerWidget {
   );
 }
 
-final _themeCache = <(AppAccent, ThemePack?, String?, String), (ThemeData, ThemeData)>{};
+final _themeCache = <(AppAccent, ThemePack?, UiFontChoice, MonoFontChoice), (ThemeData, ThemeData)>{};
 
 class _ModeTile extends StatelessWidget {
   const _ModeTile({

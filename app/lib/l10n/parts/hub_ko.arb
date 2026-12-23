@@ -287,5 +287,6 @@
   "hubSettingsFontSourceHan": "Source Han Sans · Noto Sans SC",
   "hubSettingsFontMaple": "Maple Mono NF CN",
   "hubSettingsFontJetBrains": "JetBrains Mono",
-  "hubSettingsFontSystemMono": "시스템 고정폭 글꼴"
+  "hubSettingsFontSystemMono": "시스템 고정폭 글꼴",
+  "hubSettingsFontFollowTheme": "테마 따라가기"
 }

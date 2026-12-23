@@ -36,9 +36,15 @@ private class FontPickerView(
     )
 
     override fun prepare(data: Map<*, *>): () -> Unit {
+        val followPreview = data["followThemeFont"] as? Map<*, *>
         val loaded = when (data["kind"]) {
-            "ui" -> mapOf("ui/system" to typeface("system"), "ui/sourceHan" to typeface("NotoSansSC"))
+            "ui" -> mapOf(
+                "ui/followTheme" to (followPreview?.let(::uiTypeface) ?: Typeface.DEFAULT),
+                "ui/system" to typeface("system"),
+                "ui/sourceHan" to typeface("NotoSansSC"),
+            )
             "mono" -> mapOf(
+                "mono/followTheme" to (followPreview?.let(::uiTypeface) ?: typeface("JetBrainsMono")),
                 "mono/jetBrains" to typeface("JetBrainsMono"),
                 "mono/maple" to typeface("MapleMonoNF"),
                 "mono/system" to typeface("monospace"),

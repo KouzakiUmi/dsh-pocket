@@ -38,10 +38,10 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     FlutterSecureStorage.setMockInitialValues({});
-    AppType.configureFonts(UiFontChoice.system, MonoFontChoice.jetBrains);
+    AppType.configureFonts(UiFontChoice.followTheme, MonoFontChoice.followTheme);
   });
 
-  tearDown(() => AppType.configureFonts(UiFontChoice.system, MonoFontChoice.jetBrains));
+  tearDown(() => AppType.configureFonts(UiFontChoice.followTheme, MonoFontChoice.followTheme));
 
   test('selected families drive the interface theme and monospace styles', () {
     AppType.configureFonts(UiFontChoice.sourceHan, MonoFontChoice.maple);
@@ -56,13 +56,28 @@ void main() {
     expect(AppType.mono().fontFamily, 'monospace');
   });
 
-  test('theme packs keep explicit system mono while the default role follows the code font', () {
+  test('followTheme keeps pack code roles while explicit mono choices override them', () {
     final base = ThemePack.builtInById('terminal-noir')!;
-    final explicitSystem = base.copyWith(typography: base.typography.copyWith(codeFont: 'monospace'));
-    final followCode = base.copyWith(typography: base.typography.copyWith(codeFont: 'JetBrainsMono'));
-    AppType.configureFonts(UiFontChoice.system, MonoFontChoice.maple);
-    expect(DshThemeStyle(pack: explicitSystem).codeTextStyle(const TextStyle()).fontFamily, 'monospace');
-    expect(DshThemeStyle(pack: followCode).codeTextStyle(const TextStyle()).fontFamily, 'MapleMonoNF');
+    final monoRole = base.copyWith(typography: base.typography.copyWith(codeFont: 'monospace'));
+    final defaultRole = base.copyWith(typography: base.typography.copyWith(codeFont: 'JetBrainsMono'));
+    final customRole = base.copyWith(typography: base.typography.copyWith(codeFont: 'CustomMono.ttf'));
+    const loaded = {'CustomMono.ttf': 'PackCustomMono'};
+
+    AppType.configureFonts(UiFontChoice.followTheme, MonoFontChoice.followTheme);
+    expect(DshThemeStyle(pack: monoRole).codeTextStyle(const TextStyle()).fontFamily, 'monospace');
+    expect(DshThemeStyle(pack: defaultRole).codeTextStyle(const TextStyle()).fontFamily, 'JetBrainsMono');
+    expect(
+      DshThemeStyle(pack: customRole, loadedFonts: loaded).codeTextStyle(const TextStyle()).fontFamily,
+      'PackCustomMono',
+    );
+
+    AppType.configureFonts(UiFontChoice.followTheme, MonoFontChoice.maple);
+    expect(DshThemeStyle(pack: monoRole).codeTextStyle(const TextStyle()).fontFamily, 'MapleMonoNF');
+    expect(DshThemeStyle(pack: defaultRole).codeTextStyle(const TextStyle()).fontFamily, 'MapleMonoNF');
+    expect(
+      DshThemeStyle(pack: customRole, loadedFonts: loaded).codeTextStyle(const TextStyle()).fontFamily,
+      'MapleMonoNF',
+    );
   });
 
   test('companion and share theme caches include the selected font families', () {
@@ -96,7 +111,7 @@ void main() {
 
     await tester.tap(find.byKey(SpotKey(Spots.uiFont.id)));
     await tester.pumpAndSettle();
-    expect(find.text('Ag 永 01'), findsNWidgets(2));
+    expect(find.text('Ag 永 01'), findsNWidgets(3));
     await tester.tap(_sheetOption('思源黑体 · Noto Sans SC'));
     await tester.pumpAndSettle();
     expect(container.read(settingsProvider).uiFont, UiFontChoice.sourceHan);
@@ -104,19 +119,26 @@ void main() {
 
     await tester.tap(find.byKey(SpotKey(Spots.monoFont.id)));
     await tester.pumpAndSettle();
-    expect(find.text('Ag 永 01'), findsNWidgets(3));
+    expect(find.text('Ag 永 01'), findsNWidgets(4));
     await tester.tap(_sheetOption('Maple Mono NF CN'));
     await tester.pumpAndSettle();
     expect(container.read(settingsProvider).monoFont, MonoFontChoice.maple);
     expect(prefs.getString('mono_font'), 'maple');
+
+    await tester.tap(find.byKey(SpotKey(Spots.uiFont.id)));
+    await tester.pumpAndSettle();
+    await tester.tap(_sheetOption('跟随主题'));
+    await tester.pumpAndSettle();
+    expect(container.read(settingsProvider).uiFont, UiFontChoice.followTheme);
+    expect(prefs.getString('ui_font'), 'followTheme');
   });
 
   testWidgets('malformed saved font names fall back without rewriting preferences', (tester) async {
     SharedPreferences.setMockInitialValues({'ui_font': 'missing', 'mono_font': 'missing'});
     final container = await _pump(tester);
     final prefs = await SharedPreferences.getInstance();
-    expect(container.read(settingsProvider).uiFont, UiFontChoice.system);
-    expect(container.read(settingsProvider).monoFont, MonoFontChoice.jetBrains);
+    expect(container.read(settingsProvider).uiFont, UiFontChoice.followTheme);
+    expect(container.read(settingsProvider).monoFont, MonoFontChoice.followTheme);
     expect(prefs.getString('ui_font'), 'missing');
     expect(prefs.getString('mono_font'), 'missing');
   });
@@ -126,8 +148,8 @@ void main() {
       SharedPreferences.setMockInitialValues({'ui_font': value, 'mono_font': value});
       final container = await _pump(tester);
       final prefs = await SharedPreferences.getInstance();
-      expect(container.read(settingsProvider).uiFont, UiFontChoice.system);
-      expect(container.read(settingsProvider).monoFont, MonoFontChoice.jetBrains);
+      expect(container.read(settingsProvider).uiFont, UiFontChoice.followTheme);
+      expect(container.read(settingsProvider).monoFont, MonoFontChoice.followTheme);
       expect(prefs.get('ui_font'), value);
       expect(prefs.get('mono_font'), value);
     });

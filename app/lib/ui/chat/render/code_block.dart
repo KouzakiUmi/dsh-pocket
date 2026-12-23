@@ -525,7 +525,7 @@ class _CodeBlockState extends State<CodeBlock> {
     final themeStyle = DshThemeStyle.of(context);
     final syntax = themeStyle.syntax;
     final baseStyle = widget.dense ? AppType.monoSmall(color: dsh.codeWellFg) : AppType.mono(color: dsh.codeWellFg);
-    final style = themeStyle.pack == null ? baseStyle : themeStyle.codeTextStyle(baseStyle);
+    final style = themeStyle.codeTextStyle(baseStyle);
 
     final diff = !widget.showLineNumbers && normalizedLanguage(widget.language) == 'diff';
     final previous = _cachedCode;

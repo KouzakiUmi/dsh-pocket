@@ -4795,6 +4795,7 @@
   "hubSettingsFontMaple": "Maple Mono NF CN",
   "hubSettingsFontJetBrains": "JetBrains Mono",
   "hubSettingsFontSystemMono": "Системный моноширинный",
+  "hubSettingsFontFollowTheme": "По теме",
   "hubPermissionPhone": "Телефон",
   "hubPermissionPhoneConfirm": "Подтверждение управления телефоном",
   "hubHardwareEnterSends": "Отправлять по Enter с внешней клавиатуры",

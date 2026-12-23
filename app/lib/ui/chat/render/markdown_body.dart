@@ -190,7 +190,7 @@ class MarkdownBody extends StatefulWidget {
         leadingDistribution: TextLeadingDistribution.even,
       );
       // A heading does not inherit the body's font, so the pack's is set here.
-      return reply == null ? style : reply.headingTextStyle(reply.applyFontRole(style, reply.typography.uiFont));
+      return reply == null ? style : reply.headingTextStyle(reply.applyUiFontRole(style));
     }
 
     return GptMarkdownThemeData(
@@ -208,8 +208,8 @@ class MarkdownBody extends StatefulWidget {
       linkHoverColor: linkColor,
       autoAddDividerLineAfterH1: false,
       inlineCode: InlineCodeStyle(
-        fontFamily: AppType.monoFamily,
-        fontFamilyFallback: AppType.monoFallback,
+        fontFamily: reply?.resolvedMonoFamily ?? AppType.monoFamily,
+        fontFamilyFallback: reply?.resolvedMonoFallback ?? AppType.monoFallback,
         fontSizeFactor: 0.875,
         color: code.fg,
         backgroundColor: code.bg,

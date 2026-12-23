@@ -36,8 +36,8 @@ internal data class NativeFontPickerModel(
     val divider: Int,
 ) {
     companion object {
-        private val UI_IDS = listOf("system", "sourceHan")
-        private val MONO_IDS = listOf("jetBrains", "maple", "system")
+        private val UI_IDS = listOf("followTheme", "system", "sourceHan")
+        private val MONO_IDS = listOf("followTheme", "jetBrains", "maple", "system")
         private const val MAX_TEXT_LENGTH = 256
 
         private fun expectedIds(kind: String): List<String>? = when (kind) {

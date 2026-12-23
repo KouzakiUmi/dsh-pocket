@@ -448,7 +448,8 @@ class FileDiffPane extends StatelessWidget {
     final hasOld = lines.any((l) => l.oldNo != null);
     final hasNew = lines.any((l) => l.newNo != null);
     final maxNo = lines.fold(0, (m, l) => math.max(m, math.max(l.oldNo ?? 0, l.newNo ?? 0)));
-    final style = AppType.mono(size: 12, height: 1.6, color: dsh.codeWellFg);
+    final style = DshThemeStyle.of(context)
+        .codeTextStyle(AppType.mono(size: 12, height: 1.6, color: dsh.codeWellFg), scale: false);
     final numberStyle = AppType.mono(size: 11, height: 1.6 * 12 / 11, color: dsh.lineNumberFg);
     final charWidth = _charWidth(context, style);
     final numberWidth = '$maxNo'.length * charWidth * 11 / 12 + 10;
