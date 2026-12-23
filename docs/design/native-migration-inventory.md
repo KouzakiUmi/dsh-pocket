@@ -186,6 +186,19 @@
 - Android 的[全部渠道](../../app/lib/ui/remote/model_channels_page.dart)使用原生设置整页展示渠道、添加入口、Agent 路由、DSH 和网关。编辑、新增、登录、渠道切换与网关详情仍调用原有 Dart 流程；点进已安装 Agent 后保留现有专属页面，非 Android 保留原 Flutter 总览。
 - 原生操作绑定主机、连接和当前渠道快照，旧代次点击与旧闭包均不能操作替换后的数据。[原生回归](../../app/test/remote/native_model_channels_test.dart)覆盖显示、编辑、新增、Agent、网关、加载、离线、重试和过期操作，已接入 CI 并待实跑；原生返回栈与网关弹层交接待真机核对。
 
+### 开发主线：渠道快捷操作
+
+- Android 的[快捷渠道切换](../../app/lib/ui/remote/channels/agent_channel_sheet.dart)与[渠道更多操作](../../app/lib/ui/remote/channels/channel_rows.dart)改用现有原生操作面板：官方登录、适用渠道、添加与「管理与新增渠道」，以及编辑、测速、删除。切换、登录与删除仍由原有 Dart 流程执行；非 compact 页面和非 Android 布局保留。
+- 面板按主机、连接、渠道快照、路由与操作令牌校验，切换请求进行中换主机或换快照后的旧完成回调不再关闭新弹层或清掉新的忙碌状态。[回归](../../app/test/remote/native_channel_actions_test.dart)已接入 CI 并待实跑；弹层高度、字体放大和大字号观感待真机核对。
+
+### 迁移时落实的界面待办（尚未实施）
+
+以下三项按用户最新意见先记录，等对应界面迁到 Android 原生时一并落实，不在现有 Flutter 界面上重复改动：
+
+- **顶栏「新对话」键**：现有 [ChatHeader](../../app/lib/ui/chat/chat_header.dart) 的 `chat-new-chat` 键与右滑菜单中的新建入口重复，迁移时直接移除顶栏键及其宽度、几何测试断言；右滑菜单与输入区侧的入口不受影响。
+- **「会话界面语音通话」开关**：顶栏 `chat-call` 键此前没有任何开关。迁移时新增独立的界面偏好，默认关闭，仅控制聊天与 Agent 顶栏的语音通话入口；语音输入、按住说话、听写和语音通话设置页内的各项不受该开关影响。桌面宽窗与其他平台保留现有入口，迁移不得顺带改变。
+- **「允许给子代理发消息」开关**：现为 [chat_screen.dart](../../app/lib/ui/chat/chat_screen.dart) 输入区上方整行 `SwitchListTile`，视觉突兀。迁移时改并入输入区上方已有的权限/状态胶囊条，保持原有 `subagentSendGrantProvider` 语义、恰好一次写入与只读态隐藏；窄屏、大字号和键盘弹出时仍可达。
+
 ### 待迁移范围
 
 - **UI**：`RootGate/HomeShell`、会话抽屉、聊天输入区、设置/渠道、文件/终端/插件、工坊/酒馆、伙伴/宠物、远程/配对、更新与诊断。逐组迁移，不按文件数量估算进度。
