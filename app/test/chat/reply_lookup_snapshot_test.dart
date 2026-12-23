@@ -18,6 +18,8 @@ class _Peer {
   final FakeDsh host;
   final DshClient client;
   int? cut;
+  bool interrupted = false;
+  bool omitPrompt = false;
 
   Map<String, Object?> event(String type, int seq, Map<String, Object?> data) => {
     'type': 'event',
@@ -29,17 +31,19 @@ class _Peer {
     value['cursor'] = 5;
     value['records'] = [
       syncEvent('turn/start', 0, 1),
-      event('user/message', 1, {
-        'id': 'user-$label',
-        'role': 'user',
-        'content': [
-          {'type': 'text', 'text': 'question-$label'},
-        ],
-        'source': {'kind': 'user', 'rpcId': 'prompt-$label'},
-      }),
+      if (!omitPrompt)
+        event('user/message', 1, {
+          'id': 'user-$label',
+          'role': 'user',
+          'content': [
+            {'type': 'text', 'text': 'question-$label'},
+          ],
+          'source': {'kind': 'user', 'rpcId': 'prompt-$label'},
+        }),
       event('assistant/message', 2, {
         'turn': 1,
         'step': 1,
+        'interrupted': interrupted,
         'message': {
           'id': 'reply-$label',
           'role': 'assistant',
@@ -100,6 +104,7 @@ class _Pair {
   final ProviderContainer container;
   ChatController get chat => container.read(chatProvider('S').notifier);
   ChatState get state => container.read(chatProvider('S'));
+  UserChatItem get prompt => state.items.whereType<UserChatItem>().single;
   AssistantChatItem get reply => state.items.whereType<AssistantChatItem>().single;
 
   static Override connection(_Peer peer) => activeConnectionProvider.overrideWithValue(
@@ -123,7 +128,18 @@ class _Pair {
 
   void warm() {
     expect(chat.branchPointAfter(reply), 3);
+    expect(chat.userMessageId(prompt), 'user-A');
     expect(chat.replyMessageId(reply), 'reply-A');
+    expect(chat.actionCardMessageId(reply.seq!), 'reply-A');
+    expect(chat.events.first.seq, 0);
+    expect(chat.events.last.seq, 5);
+  }
+
+  Future<void> replaceA() async {
+    a.label = 'A2';
+    a.cut = 4;
+    expect(await chat.resync(), isTrue);
+    await ready(a);
     expect(chat.events.first.seq, 0);
     expect(chat.events.last.seq, 5);
   }
@@ -163,6 +179,49 @@ void main() {
       p.warm();
       expect(await p.chat.resync(), isTrue);
       p.warm();
+    }),
+  );
+
+  test(
+    'same-host equal-range replacement refreshes every message lookup',
+    () => scenario((p) async {
+      p.warm();
+      await p.replaceA();
+      expect(p.chat.userMessageId(p.prompt), 'user-A2');
+      expect(p.chat.replyMessageId(p.reply), 'reply-A2');
+      expect(p.chat.actionCardMessageId(p.reply.seq!), 'reply-A2');
+      expect(p.chat.branchPointAfter(p.reply), 4);
+    }),
+  );
+
+  test(
+    'an interrupted replacement reply has no action-card target',
+    () => scenario((p) async {
+      p.warm();
+      p.a.interrupted = true;
+      await p.replaceA();
+      expect(p.chat.replyMessageId(p.reply), 'reply-A2');
+      expect(p.chat.actionCardMessageId(p.reply.seq!), isNull);
+    }),
+  );
+
+  test(
+    'a missing sequence does not borrow the next assistant event',
+    () => scenario((p) async {
+      p.warm();
+      final missingPrompt = p.prompt;
+      p.b.omitPrompt = true;
+      await p.selectB();
+      const missingReply = AssistantChatItem(id: 'a1', seq: 1, text: 'missing', reasoning: '');
+      expect(p.chat.userMessageId(missingPrompt), isNull);
+      expect(p.chat.replyMessageId(missingReply), isNull);
+      expect(p.chat.actionCardMessageId(1), isNull);
+      expect(p.chat.branchPointAfter(missingReply), isNull);
+      // The immediate neighbour is a valid assistant at seq 2. It must not
+      // make the absent seq 1 inherit either its ID or its finished-turn cut.
+      expect(p.chat.replyMessageId(p.reply), 'reply-B');
+      expect(p.chat.actionCardMessageId(p.reply.seq!), 'reply-B');
+      expect(p.chat.branchPointAfter(p.reply), 4);
     }),
   );
 
