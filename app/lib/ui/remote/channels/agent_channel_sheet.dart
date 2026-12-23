@@ -21,6 +21,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/model_channels_state.dart';
 import '../../common/app_sheet.dart';
+import '../../common/native_action_panel.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../features/feature_widgets.dart';
 import '../../theme/app_icons.dart';
@@ -52,6 +53,21 @@ class _AgentChannelSheet extends ConsumerWidget {
       final navigator = Navigator.of(context);
       navigator.pop();
       unawaited(navigator.push(ModelChannelsPage.route(backendId)));
+    }
+
+    if (ref.watch(nativeActionsProvider)) {
+      final all = async.value;
+      if (all != null && target != null) {
+        return ChannelAgentView(
+          all: all,
+          target: target,
+          compact: true,
+          onManage: manage,
+          onSwitched: () {
+            if (context.mounted) Navigator.of(context).maybePop();
+          },
+        );
+      }
     }
 
     return SafeArea(
