@@ -21,7 +21,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../chat/support/harness.dart';
 import 'fake_agent_server.dart';
-import 'mock_session_model_picker.dart';
 
 const _backendId = 'acp:opencode';
 const _models = [
@@ -131,6 +130,42 @@ Future<void> _openSheet(WidgetTester tester) async {
 
 Finder _sheetCloseButton() => find.descendant(of: find.byType(SheetTitleBar), matching: find.byIcon(Icons.close));
 Finder _refreshButton() => find.byKey(const ValueKey('agent-session-model-refresh'));
+
+/// The Android model sheet shows both the model cards (`session_models`) and the
+/// horizontal depth strip (`composer_strip`, agent_model_sheet.dart). Keep their
+/// channels and render snapshots separate so `renders` only tracks models.
+MethodChannel Function() _mockPiModelSheetViews(WidgetTester tester, List<Map> renders, List<Map> stripRenders) {
+  late MethodChannel modelChannel;
+  var nextViewId = 700;
+  final bus = tester.binding.defaultBinaryMessenger;
+  bus.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+    if (call.method == 'resize') return call.arguments;
+    if (call.method != 'create') return null;
+    final args = call.arguments as Map;
+    final type = args['viewType'];
+    if (type == 'dsh/native/composer_strip') {
+      final stripChannel = MethodChannel('dsh/native/composer_strip/${args['id']}');
+      addTearDown(() => bus.setMockMethodCallHandler(stripChannel, null));
+      bus.setMockMethodCallHandler(stripChannel, (render) async {
+        expect(render.method, 'render');
+        stripRenders.add(Map<String, Object?>.from(render.arguments as Map));
+        return null;
+      });
+      return nextViewId++;
+    }
+    expect(type, 'dsh/native/session_models');
+    final created = modelChannel = MethodChannel('dsh/native/session_models/${args['id']}');
+    addTearDown(() => bus.setMockMethodCallHandler(created, null));
+    bus.setMockMethodCallHandler(created, (render) async {
+      expect(render.method, 'render');
+      renders.add(Map<String, Object?>.from(render.arguments as Map));
+      return null;
+    });
+    return nextViewId++;
+  });
+  addTearDown(() => bus.setMockMethodCallHandler(SystemChannels.platform_views, null));
+  return () => modelChannel;
+}
 
 void main() {
   setUpAll(loadTestFonts);
@@ -521,7 +556,8 @@ void main() {
   testWidgets('Pi native long list search, pick, reopen and stale callback guard', (tester) async {
     final catalog = [for (var i = 0; i < 12; i++) AgentOption(id: 'pi/model-$i', label: 'Pi Model $i')];
     final renders = <Map>[];
-    final getChannel = mockSessionModelPicker(tester, renders);
+    final stripRenders = <Map>[];
+    final getChannel = _mockPiModelSheetViews(tester, renders, stripRenders);
     final bus = tester.binding.defaultBinaryMessenger;
 
     Future<void> sendPick(int rev, String id) async {
@@ -560,6 +596,8 @@ void main() {
     expect(renders.last['columns'], 1);
     expect(renders.last['current'], 'pi/model-0');
     expect(renders.last['enabled'], isTrue);
+    expect(stripRenders.last['mode'], 'levels');
+    expect(stripRenders.last['enabled'], isTrue);
 
     await tester.enterText(find.byType(TextField), 'model-1');
     await pumpFrames(tester, 3);

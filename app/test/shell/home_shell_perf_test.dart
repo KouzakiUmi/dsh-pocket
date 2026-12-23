@@ -83,10 +83,7 @@ void main() {
           data: MediaQueryData(size: const Size(390, 844), disableAnimations: disabled),
           child: goldenApp(
             home: HomeShell(
-              chatBuilder: (_) => _StatefulChatProbe(
-                onInit: () => inits++,
-                onDispose: () => disposes++,
-              ),
+              chatBuilder: (_) => _StatefulChatProbe(onInit: () => inits++, onDispose: () => disposes++),
             ),
             brightness: Brightness.light,
             overrides: [
@@ -180,16 +177,41 @@ void main() {
     expect(mountedDrawer, findsOneWidget, reason: 'drawer state stays mounted (maintainState)');
     bool tickerEnabled() => TickerMode.valuesOf(tester.element(mountedDrawer)).enabled;
     final drawerState = tester.state(mountedDrawer);
+    bool hitsDrawer(Offset point) {
+      final drawerRenders = <RenderObject>{};
+      void collect(Element element) {
+        final render = element.renderObject;
+        if (render != null) drawerRenders.add(render);
+        element.visitChildElements(collect);
+      }
+
+      collect(tester.element(mountedDrawer));
+      return tester.hitTestOnBinding(point).path.any((entry) => drawerRenders.contains(entry.target));
+    }
+
     expect(tickerEnabled(), isFalse);
     expect(
       find.ancestor(of: mountedDrawer, matching: find.byWidgetPredicate((w) => w is Offstage && w.offstage)),
       findsWidgets,
     );
     // Closed full-screen scrim and panel must not leak semantics or pointer events.
+    // Visibility(maintainState: true) wraps the panel's IgnorePointer in Offstage,
+    // so opt out of the predicate finder's default skipOffstage to see them.
     expect(
-      find.ancestor(of: mountedDrawer, matching: find.byWidgetPredicate((w) => w is IgnorePointer && w.ignoring)),
+      find.ancestor(
+        of: mountedDrawer,
+        matching: find.byWidgetPredicate((w) => w is IgnorePointer && w.ignoring, skipOffstage: false),
+      ),
       findsWidgets,
     );
+    expect(
+      find.ancestor(
+        of: mountedDrawer,
+        matching: find.byWidgetPredicate((w) => w is ExcludeSemantics && w.excluding, skipOffstage: false),
+      ),
+      findsWidgets,
+    );
+    expect(hitsDrawer(const Offset(10, 400)), isFalse, reason: 'closed offstage drawer receives no hit');
 
     // Finger touches the menu/left-edge zone: prewarm starts before progress > 0.
     final gesture = await tester.startGesture(const Offset(30, 140));
@@ -208,6 +230,7 @@ void main() {
       findsWidgets,
       reason: 'prewarmed panel is excluded from semantics',
     );
+    expect(hitsDrawer(const Offset(10, 400)), isFalse, reason: 'prewarmed offscreen drawer still receives no hit');
 
     // Release without opening: returns to offstage, unticked, non-hit-test state.
     await gesture.up();

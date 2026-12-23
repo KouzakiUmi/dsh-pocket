@@ -314,7 +314,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     }
     final live = view.started;
     final verify = live && view.backendId.startsWith('acp:');
-    if (view.backendId == 'acp:pi' && effort == null) return;
+    if (live && view.backendId == 'acp:pi' && effort == null) return;
     setState(() {
       _failure = null;
       _effort = (effort,);
