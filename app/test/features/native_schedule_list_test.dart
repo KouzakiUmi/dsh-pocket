@@ -67,6 +67,7 @@ class _Panels {
   late Map model;
   List<Map> rows(String group) =>
       ((model['groups'] as List).firstWhere((g) => g['id'] == group)['rows'] as List).cast<Map>();
+  List<String> ids(String group) => [for (final row in rows(group)) row['id'] as String];
   Map rowData(String id) =>
       [for (final g in model['groups']) ...(g['rows'] as List).cast<Map>()].singleWhere((r) => r['id'] == id);
   Future<void> row(WidgetTester tester, String id, {Object value = true, int? epoch}) async {
@@ -145,6 +146,41 @@ void main() {
     await panels.row(tester, 'task-1');
     expect(find.byType(ScheduleDetailPage), findsOneWidget);
     expect(panels.model['title'], '周报草稿');
+  });
+
+  testWidgets('a query narrows the tasks, shows no results, and clears again', (tester) async {
+    final panels = await _pump(tester, connection: AsyncData(fakeHost(_client())));
+    expect(panels.ids('tasks'), ['task-0', 'task-1', 'task-2']);
+
+    // The row keeps its unfiltered position: a tap during a search cannot be
+    // read as the new first result.
+    await panels.row(tester, 'filter-query', value: '周报');
+    expect(panels.ids('tasks'), ['task-1']);
+
+    await panels.row(tester, 'filter-query', value: '没有这个任务');
+    expect(panels.ids('tasks'), ['no-results']);
+    expect(panels.rows('tasks').single['title'], zh.featuresSchedulesNoMatch);
+
+    // Clearing the query brings every task back.
+    await panels.row(tester, 'filter-query', value: '');
+    expect(panels.ids('tasks'), ['task-0', 'task-1', 'task-2']);
+  });
+
+  testWidgets('a filter radio switches what the same page shows', (tester) async {
+    final panels = await _pump(tester, connection: AsyncData(fakeHost(_client())));
+    expect(panels.ids('filters'), ['all', 'active', 'ended']);
+
+    await panels.row(tester, 'ended');
+    expect(panels.rowData('ended')['value'], true);
+    expect(panels.ids('tasks'), ['task-2']);
+
+    await panels.row(tester, 'active');
+    expect(panels.rowData('active')['value'], true);
+    expect(panels.ids('tasks'), ['task-0', 'task-1']);
+
+    await panels.row(tester, 'all');
+    expect(panels.rowData('all')['value'], true);
+    expect(panels.ids('tasks'), ['task-0', 'task-1', 'task-2']);
   });
 
   testWidgets('loading, empty, failed and offline states preserve retry eligibility', (tester) async {
