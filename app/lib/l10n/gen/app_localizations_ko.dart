@@ -37975,6 +37975,9 @@ class L10nKo extends L10n {
   String get workshopSignInNetwork => 'GitHub에 연결할 수 없어요. 네트워크를 확인한 뒤 다시 시도해 주세요.';
 
   @override
+  String get workshopSignInRejected => 'GitHub에서 이 앱의 권한 요청을 거부했습니다. 앱 권한을 확인하거나 잠시 후 다시 시도해 주세요.';
+
+  @override
   String get workshopSignInUnconfigured => '이 워크숍은 아직 GitHub 로그인을 지원하지 않아요.';
 
   @override

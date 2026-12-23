@@ -40,7 +40,7 @@ Codex 可直接在「管理 Agent」中安装。Pocket 会先通过 npm 安装�
 
 ## 用同一个账号连接 Git 和 gh
 
-在「设置 → GitHub · 本机 Git 和 gh」完成设备授权。首次升级后请在这里重新绑定一次，旧版工坊和拉取请求账号保持独立。普通引擎启动后，终端和本机智能体可以直接使用 `gh`，以及 `github.com`、`gist.github.com` 的 HTTPS Git 操作。无需在终端再次登录。SSH、提交作者信息和其他主机保持原配置。
+在「设置 → GitHub · 本机 Git 和 gh」完成设备授权。本机工具使用 DSH Pocket 自己的 GitHub OAuth 应用，不再读取上游工坊的客户端标识。升级后旧的本机工具绑定会被清除，需要在这里重新授权；旧版工坊和拉取请求账号保持独立。普通引擎启动后，终端和本机智能体可以直接使用 `gh`，以及 `github.com`、`gist.github.com` 的 HTTPS Git 操作。无需在终端再次登录。SSH、提交作者信息和其他主机保持原配置。
 
 授权范围为 `repo`、`read:org` 和 `workflow`。本机任务将有权读写你能访问的私有仓库和工作流，只在信任这些任务时绑定。应用通过 Android 安全存储保存授权，按调用提供给工具，不把令牌写入 rootfs 的 Git 或 gh 配置。显式设置的 `GH_TOKEN`、`GITHUB_TOKEN` 优先。自定义的 gh 程序和已有的系统 Git 配置会保留，可能需要自行接入。
 

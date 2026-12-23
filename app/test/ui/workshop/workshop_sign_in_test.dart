@@ -88,7 +88,7 @@ void main() {
     expect(account.cancels, 1);
   });
 
-  testWidgets('a failed attempt says why; only a deployment without GitHub sign-in offers no retry', (tester) async {
+  testWidgets('a failed attempt says why; unconfigured and rejected apps offer no retry', (tester) async {
     await open(tester);
     account.show(const WorkshopAccountState(phase: WorkshopAccountPhase.signedOut, error: WorkshopAccountError.expired));
     await settle(tester);
@@ -99,6 +99,11 @@ void main() {
     account.show(const WorkshopAccountState(phase: WorkshopAccountPhase.signedOut, error: WorkshopAccountError.unconfigured));
     await settle(tester);
     expect(find.text('这个工坊还没开通 GitHub 登录。'), findsOneWidget);
+    expect(find.text('重新获取验证码'), findsNothing);
+
+    account.show(const WorkshopAccountState(phase: WorkshopAccountPhase.signedOut, error: WorkshopAccountError.rejected));
+    await settle(tester);
+    expect(find.text('GitHub 拒绝了此应用的授权请求。请检查应用授权，或稍后重试。'), findsOneWidget);
     expect(find.text('重新获取验证码'), findsNothing);
   });
 }

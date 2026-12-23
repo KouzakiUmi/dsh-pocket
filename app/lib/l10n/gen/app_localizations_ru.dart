@@ -41641,6 +41641,10 @@ class L10nRu extends L10n {
   String get workshopSignInNetwork => 'Не удалось связаться с GitHub. Проверьте сеть и попробуйте снова.';
 
   @override
+  String get workshopSignInRejected =>
+      'GitHub отклонил запрос на авторизацию этого приложения. Проверьте разрешения приложения или повторите попытку позже.';
+
+  @override
   String get workshopSignInUnconfigured => 'В этой Мастерской вход через GitHub ещё не настроен.';
 
   @override

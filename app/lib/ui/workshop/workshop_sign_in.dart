@@ -137,13 +137,14 @@ class _SignInSheetState extends ConsumerState<_SignInSheet> {
             WorkshopAccountError.expired => l10n.workshopSignInExpired,
             WorkshopAccountError.denied => l10n.workshopSignInDenied,
             WorkshopAccountError.network => l10n.workshopSignInNetwork,
+            WorkshopAccountError.rejected => l10n.workshopSignInRejected,
             WorkshopAccountError.unconfigured => l10n.workshopSignInUnconfigured,
           },
           textAlign: TextAlign.center,
           style: theme.textTheme.bodyMedium?.copyWith(color: colors.danger),
         ),
         // A deployment without a GitHub app won't have one on a second try.
-        if (error != WorkshopAccountError.unconfigured) ...[
+        if (error != WorkshopAccountError.unconfigured && error != WorkshopAccountError.rejected) ...[
           const SizedBox(height: 16),
           FilledButton(
             style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),

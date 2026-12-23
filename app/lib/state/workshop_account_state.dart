@@ -27,7 +27,7 @@ import 'workshop_dependencies.dart';
 enum WorkshopAccountPhase { restoring, signedOut, awaitingCode, signedIn }
 
 /// Why the last sign-in attempt ended without an account.
-enum WorkshopAccountError { expired, denied, network, unconfigured }
+enum WorkshopAccountError { expired, denied, network, rejected, unconfigured }
 
 /// Compared by identity: a new sign-in is a new account session even for the
 /// same GitHub user, so nothing captured for the old token carries over.
@@ -82,10 +82,19 @@ final workshopAccountWaitProvider = Provider<Future<void> Function(Duration)>(
 );
 
 class WorkshopAccountController extends Notifier<WorkshopAccountState> {
-  WorkshopAccountController({this.storageKey = workshopAccountKey, this.scope = ''});
+  WorkshopAccountController({
+    this.storageKey = workshopAccountKey,
+    this.scope = '',
+    this.clientId,
+    this.legacyStorageKeys = const [],
+  });
 
   /// Where the account is kept, and the OAuth scopes it is asked for.
   final String storageKey, scope;
+  /// A dedicated OAuth app avoids reading the Workshop deployment's marker.
+  final String? clientId;
+  /// Old bindings are removed on restore so a stale token is never mirrored.
+  final List<String> legacyStorageKeys;
 
   /// Bumped by every start, cancel and sign-out, so a poll that is still
   /// running for an earlier attempt can tell it no longer applies.
@@ -118,6 +127,14 @@ class WorkshopAccountController extends Notifier<WorkshopAccountState> {
   Future<void> _restore(SecretStore store, int attempt) async {
     var next = _signedOut;
     try {
+      for (final key in legacyStorageKeys) {
+        if (key == storageKey) continue;
+        try {
+          await store.delete(key);
+        } on Object {
+          // The old key is ignored below even when storage cannot delete it.
+        }
+      }
       final saved = jsonDecode(await store.read(storageKey) ?? 'null');
       if (saved case {'token': final String token, 'id': final int id, 'login': final String login}
           when RegExp(r'^[A-Za-z0-9_]{1,255}$').hasMatch(token) && id > 0) {
@@ -140,10 +157,15 @@ class WorkshopAccountController extends Notifier<WorkshopAccountState> {
     final wait = ref.read(workshopAccountWaitProvider);
     final store = _store;
     try {
-      final client = await ref.read(workshopClientProvider.future);
-      final clientId = (await client.capabilities()).account.clientId;
+      final String? clientId;
+      if (this.clientId != null) {
+        clientId = this.clientId;
+      } else {
+        final client = await ref.read(workshopClientProvider.future);
+        clientId = (await client.capabilities()).account.clientId;
+      }
       if (!_live(attempt)) return;
-      if (clientId == null) workshopInvalid('workshop_account_unconfigured');
+      if (clientId == null || clientId.isEmpty) workshopInvalid('workshop_account_unconfigured');
       final code = await github.requestCode(clientId, scope: scope);
       if (!_live(attempt)) return;
       state = WorkshopAccountState(phase: WorkshopAccountPhase.awaitingCode, userCode: code.userCode,
@@ -195,9 +217,13 @@ class WorkshopAccountController extends Notifier<WorkshopAccountState> {
     } on Object catch (error) {
       if (!_live(attempt)) return;
       final code = error is WorkshopException ? error.code : null;
+      final rejected = code == 'workshop_account_forbidden' ||
+          code == 'workshop_account_auth_invalid' ||
+          (error is WorkshopException && error.status == 403);
       state = WorkshopAccountState(phase: WorkshopAccountPhase.signedOut,
         error: code == 'workshop_account_unconfigured' || code == 'workshop_unconfigured'
-            ? WorkshopAccountError.unconfigured : WorkshopAccountError.network);
+            ? WorkshopAccountError.unconfigured
+            : rejected ? WorkshopAccountError.rejected : WorkshopAccountError.network);
     }
   }
 

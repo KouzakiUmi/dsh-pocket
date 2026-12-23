@@ -180,8 +180,10 @@ class GitHubDeviceFlow {
       final response = await _web.request('POST', githubWebOrigin.resolve(path), headers: {
         'accept': 'application/json', 'content-type': 'application/x-www-form-urlencoded',
       }, body: utf8.encode(Uri(queryParameters: fields).query));
-      if (response.status != 200 && response.status != 400) {
+      final status = response.status;
+      if (status != 200 && status != 400) {
         await response.discard();
+        if (status == 403) workshopInvalid('workshop_account_forbidden');
         workshopInvalid('workshop_account_unavailable');
       }
       return workshopMap(await workshopResponseJson(response, maxBytes: 64 * 1024));

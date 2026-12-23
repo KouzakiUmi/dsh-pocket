@@ -124,6 +124,7 @@
   "workshopSignInExpired": "Срок действия кода истёк.",
   "workshopSignInDenied": "Вы отменили авторизацию в GitHub.",
   "workshopSignInNetwork": "Не удалось связаться с GitHub. Проверьте сеть и попробуйте снова.",
+  "workshopSignInRejected": "GitHub отклонил запрос на авторизацию этого приложения. Проверьте разрешения приложения или повторите попытку позже.",
   "workshopSignInUnconfigured": "В этой Мастерской вход через GitHub ещё не настроен.",
   "workshopSignInAgain": "Получить новый код",
   "workshopAccountLine": "Аккаунт GitHub: {login}",

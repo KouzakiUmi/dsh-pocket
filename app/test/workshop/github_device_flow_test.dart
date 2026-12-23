@@ -56,6 +56,11 @@ void main() {
     await expectLater(flow.requestCode('Iv1.test'), workshopError('workshop_account_unconfigured'));
   });
 
+  test('a 403 response reads as rejected instead of unavailable', () async {
+    http.route = (method, url, headers, body) => workshopJsonResponse({'message': 'Forbidden'}, status: 403);
+    await expectLater(flow.requestCode('Iv1.test'), workshopError('workshop_account_forbidden'));
+  });
+
   test('a redirect is not an answer', () async {
     http.route = (method, url, headers, body) => UpdateHttpResponse(status: 302,
       headers: const {'location': 'https://elsewhere.example/'}, body: const Stream.empty());

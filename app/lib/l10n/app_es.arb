@@ -11434,6 +11434,7 @@
   "workshopSignInExpired": "El código caducó.",
   "workshopSignInDenied": "Cancelaste la autorización en GitHub.",
   "workshopSignInNetwork": "No se pudo conectar con GitHub. Revisa tu conexión e inténtalo de nuevo.",
+  "workshopSignInRejected": "GitHub rechazó la solicitud de autorización de esta aplicación. Revisa la autorización de la aplicación o inténtalo más tarde.",
   "workshopSignInUnconfigured": "Este Taller aún no ha configurado el inicio de sesión con GitHub.",
   "workshopSignInAgain": "Obtener otro código",
   "workshopAccountLine": "Cuenta de GitHub {login}",

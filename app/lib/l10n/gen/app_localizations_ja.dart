@@ -37917,6 +37917,9 @@ class L10nJa extends L10n {
   String get workshopSignInNetwork => 'GitHubに接続できません。ネットワークを確認して再試行してください。';
 
   @override
+  String get workshopSignInRejected => 'GitHub がこのアプリの認可リクエストを拒否しました。アプリの認可を確認するか、しばらくしてから再試行してください。';
+
+  @override
   String get workshopSignInUnconfigured => 'このワークショップではまだGitHubログインが設定されていません。';
 
   @override

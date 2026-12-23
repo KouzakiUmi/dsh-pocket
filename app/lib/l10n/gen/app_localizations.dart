@@ -68737,6 +68737,12 @@ abstract class L10n {
   /// **'连不上 GitHub，检查网络后再试。'**
   String get workshopSignInNetwork;
 
+  /// No description provided for @workshopSignInRejected.
+  ///
+  /// In zh, this message translates to:
+  /// **'GitHub 拒绝了此应用的授权请求。请检查应用授权，或稍后重试。'**
+  String get workshopSignInRejected;
+
   /// No description provided for @workshopSignInUnconfigured.
   ///
   /// In zh, this message translates to:

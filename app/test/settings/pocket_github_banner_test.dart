@@ -45,12 +45,43 @@ void main() {
     final account = scope.read(pocketGitAccountProvider.notifier);
     expect(account.scope, 'repo read:org workflow');
     expect(account.storageKey, pocketGitAccountKey);
+    expect(account.clientId, pocketGitClientId);
     await account.ready;
     expect(await scope.read(pocketGitBridgeProvider.future), isTrue);
     expect(calls, ['local']);
     await account.signOut();
     expect(await scope.read(pocketGitBridgeProvider.future), isTrue);
     expect(calls, ['local', 'clear']);
+    expect(store.values.keys, unorderedEquals([workshopAccountKey, pullRequestAccountKey]));
+    expect(store.values.values.every((value) => value == other), isTrue);
+  });
+
+  test('the dedicated Pocket account ignores and clears the legacy upstream binding', () async {
+    final old = jsonEncode({'token': 'fixture_old', 'login': 'old-user', 'id': 7});
+    final other = jsonEncode({'token': 'fixture_other', 'login': 'unrelated', 'id': 8});
+    final store = MemorySecretStore({
+      pocketGitLegacyAccountKey: old,
+      workshopAccountKey: other,
+      pullRequestAccountKey: other,
+    });
+    final calls = <Object?>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'setAccount') return false;
+      calls.add(call.arguments);
+      return true;
+    });
+    final scope = ProviderContainer(overrides: [workshopAccountStoreProvider.overrideWithValue(store)]);
+    addTearDown(scope.dispose);
+    final sub = scope.listen(pocketGitBridgeProvider, (_, _) {}, fireImmediately: true);
+    addTearDown(sub.close);
+    final account = scope.read(pocketGitAccountProvider.notifier);
+    expect(account.clientId, pocketGitClientId);
+    expect(account.legacyStorageKeys, contains(pocketGitLegacyAccountKey));
+    await account.ready;
+    expect(scope.read(pocketGitAccountProvider).phase, WorkshopAccountPhase.signedOut);
+    expect(await scope.read(pocketGitBridgeProvider.future), isTrue);
+    expect(calls, [null]);
+    expect(store.values.containsKey(pocketGitLegacyAccountKey), isFalse);
     expect(store.values.keys, unorderedEquals([workshopAccountKey, pullRequestAccountKey]));
     expect(store.values.values.every((value) => value == other), isTrue);
   });

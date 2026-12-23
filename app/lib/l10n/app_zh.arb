@@ -23994,6 +23994,7 @@
   "workshopSignInExpired": "验证码过期了。",
   "workshopSignInDenied": "你在 GitHub 上取消了授权。",
   "workshopSignInNetwork": "连不上 GitHub，检查网络后再试。",
+  "workshopSignInRejected": "GitHub 拒绝了此应用的授权请求。请检查应用授权，或稍后重试。",
   "workshopSignInUnconfigured": "这个工坊还没开通 GitHub 登录。",
   "workshopSignInAgain": "重新获取验证码",
   "workshopAccountLine": "GitHub 账号 {login}",

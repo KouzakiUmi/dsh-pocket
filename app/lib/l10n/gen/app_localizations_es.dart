@@ -40328,6 +40328,10 @@ class L10nEs extends L10n {
   String get workshopSignInNetwork => 'No se pudo conectar con GitHub. Revisa tu conexión e inténtalo de nuevo.';
 
   @override
+  String get workshopSignInRejected =>
+      'GitHub rechazó la solicitud de autorización de esta aplicación. Revisa la autorización de la aplicación o inténtalo más tarde.';
+
+  @override
   String get workshopSignInUnconfigured => 'Este Taller aún no ha configurado el inicio de sesión con GitHub.';
 
   @override

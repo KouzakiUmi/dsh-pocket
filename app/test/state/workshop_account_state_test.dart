@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dsh_app/remote/secret_store.dart';
+import 'package:dsh_app/update/update_http.dart';
 import 'package:dsh_app/state/workshop_account_state.dart';
 import 'package:dsh_app/state/workshop_dependencies.dart';
 import 'package:dsh_app/workshop/workshop_models.dart';
@@ -15,10 +16,25 @@ import 'workshop_auth_test_support.dart' show AuthClient;
 /// The real controller over an in-memory store, a scripted GitHub and a
 /// pause between polls that the test releases (or skips).
 class _World {
-  _World({Map<String, String>? stored, String? clientId = 'Iv1.test', this.manualWait = false, MemorySecretStore? store})
+  _World({
+    Map<String, String>? stored,
+    String? clientId = 'Iv1.test',
+    this.manualWait = false,
+    MemorySecretStore? store,
+    this.explicitClientId,
+    this.storageKey,
+    this.legacyStorageKeys = const [],
+  })
     : store = store ?? MemorySecretStore(stored) {
     client.value = WorkshopCapabilities.fromJson(workshopCaps(clientId: clientId));
     container = ProviderContainer(overrides: [
+      if (explicitClientId != null || storageKey != null || legacyStorageKeys.isNotEmpty)
+        workshopAccountProvider.overrideWith(() => WorkshopAccountController(
+          storageKey: storageKey ?? workshopAccountKey,
+          clientId: explicitClientId,
+          legacyStorageKeys: legacyStorageKeys,
+          scope: 'repo read:org workflow',
+        )),
       workshopAccountStoreProvider.overrideWithValue(this.store),
       workshopHttpFactoryProvider.overrideWithValue((_) => http),
       workshopClientProvider.overrideWith((ref) async => client),
@@ -33,6 +49,9 @@ class _World {
   final MemorySecretStore store;
   final client = AuthClient();
   final bool manualWait;
+  final String? explicitClientId;
+  final String? storageKey;
+  final List<String> legacyStorageKeys;
   final waits = <Duration>[];
   Completer<void>? release;
   late final ProviderContainer container;
@@ -41,6 +60,7 @@ class _World {
   late final http = FakeWorkshopHttp((method, url, headers, body) {
     final next = answers[url.path]!.removeAt(0);
     if (next is Exception) throw next;
+    if (next is UpdateHttpResponse) return next;
     return workshopJsonResponse(next);
   });
 
@@ -123,6 +143,29 @@ void main() {
     world.answers['/login/device/code'] = [const SocketException('offline')];
     await world.controller.startSignIn();
     expect((world.state.phase, world.state.error), (WorkshopAccountPhase.signedOut, WorkshopAccountError.network));
+  });
+
+  test('a GitHub rejection reads as rejected, not network', () async {
+    final world = _World();
+    addTearDown(world.container.dispose);
+    await world.restored();
+    world.answers['/login/device/code'] = [workshopJsonResponse({'message': 'Forbidden'}, status: 403)];
+    await world.controller.startSignIn();
+    expect((world.state.phase, world.state.error), (WorkshopAccountPhase.signedOut, WorkshopAccountError.rejected));
+  });
+
+  test('an explicit client id skips Workshop capabilities and uses that app', () async {
+    final world = _World(explicitClientId: 'Ov23liKO5tYIbbbUrH1G');
+    addTearDown(world.container.dispose);
+    await world.restored();
+    world.answers['/login/device/code'] = [_code()];
+    world.answers['/login/oauth/access_token'] = [{'access_token': 'gho_new_token', 'token_type': 'bearer'}];
+    world.answers['/user'] = [{'id': 42, 'login': 'octo'}];
+    await world.controller.startSignIn();
+    expect(world.client.capabilityReads, 0);
+    expect(world.state.phase, WorkshopAccountPhase.signedIn);
+    final body = Uri.splitQueryString(utf8.decode(world.http.requests.first.body!));
+    expect(body['client_id'], 'Ov23liKO5tYIbbbUrH1G');
   });
 
   test('cancelling stops the poll; a later approval is never collected', () async {

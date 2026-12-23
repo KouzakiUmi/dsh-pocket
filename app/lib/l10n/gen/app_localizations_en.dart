@@ -39658,6 +39658,10 @@ class L10nEn extends L10n {
   String get workshopSignInNetwork => 'Can\'t reach GitHub. Check the connection and try again.';
 
   @override
+  String get workshopSignInRejected =>
+      'GitHub rejected this app\'s authorization request. Check the app authorization or try again later.';
+
+  @override
   String get workshopSignInUnconfigured => 'This Workshop hasn\'t set up GitHub sign-in yet.';
 
   @override

@@ -4,9 +4,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'workshop_account_state.dart';
 
 /// Reuse GitHub's device flow, never a Workshop or pull request credential.
-const pocketGitAccountKey = 'github.pocket.tools.account.v1';
+const pocketGitClientId = String.fromEnvironment(
+  'POCKET_GITHUB_CLIENT_ID',
+  defaultValue: 'Ov23liKO5tYIbbbUrH1G',
+);
+const pocketGitAccountKey = 'github.pocket.tools.account.v2';
+const pocketGitLegacyAccountKey = 'github.pocket.tools.account.v1';
 final pocketGitAccountProvider = NotifierProvider<WorkshopAccountController, WorkshopAccountState>(
-  () => WorkshopAccountController(storageKey: pocketGitAccountKey, scope: 'repo read:org workflow'),
+  () => WorkshopAccountController(
+    storageKey: pocketGitAccountKey,
+    scope: 'repo read:org workflow',
+    clientId: pocketGitClientId,
+    legacyStorageKeys: const [pocketGitLegacyAccountKey],
+  ),
 );
 
 const _channel = MethodChannel('dsh/pocket_github');

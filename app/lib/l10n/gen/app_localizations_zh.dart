@@ -37800,6 +37800,9 @@ class L10nZh extends L10n {
   String get workshopSignInNetwork => '连不上 GitHub，检查网络后再试。';
 
   @override
+  String get workshopSignInRejected => 'GitHub 拒绝了此应用的授权请求。请检查应用授权，或稍后重试。';
+
+  @override
   String get workshopSignInUnconfigured => '这个工坊还没开通 GitHub 登录。';
 
   @override

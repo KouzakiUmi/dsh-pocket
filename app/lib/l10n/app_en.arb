@@ -11434,6 +11434,7 @@
   "workshopSignInExpired": "The code expired.",
   "workshopSignInDenied": "You cancelled the authorization on GitHub.",
   "workshopSignInNetwork": "Can't reach GitHub. Check the connection and try again.",
+  "workshopSignInRejected": "GitHub rejected this app's authorization request. Check the app authorization or try again later.",
   "workshopSignInUnconfigured": "This Workshop hasn't set up GitHub sign-in yet.",
   "workshopSignInAgain": "Get a new code",
   "workshopAccountLine": "GitHub account {login}",
