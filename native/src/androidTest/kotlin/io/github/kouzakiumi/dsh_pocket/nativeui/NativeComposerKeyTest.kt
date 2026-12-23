@@ -121,6 +121,15 @@ class NativeComposerKeyTest : InstrumentationTestCase() {
             assertEquals("reply", row.getChildAt(1).contentDescription)
             val clear = row.getChildAt(2)
             clear.performClick()
+            val notice = model + mapOf(
+                "revision" to 3,
+                "mode" to "readonly",
+                "items" to listOf(mapOf("label" to "只读对话", "icon" to 67)),
+            )
+            tray.prepare(notice, Typeface.DEFAULT, Typeface.DEFAULT).invoke()
+            val noticeRow = (tray.getChildAt(0) as ViewGroup).getChildAt(0) as ViewGroup
+            assertEquals(1, noticeRow.childCount)
+            assertEquals("只读对话", noticeRow.contentDescription)
             tray.dispose()
             clear.performClick()
             assertEquals(listOf("pick", "remove", "remove"), calls.map { it.first })

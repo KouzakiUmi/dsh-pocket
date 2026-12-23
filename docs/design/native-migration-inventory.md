@@ -172,6 +172,10 @@
 - Android 的[会话状态筛选](../../app/lib/ui/shell/drawer/drawer_filter_bar.dart)复用[原生横向条](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeComposerStrip.kt)，显示全部、运行中、待确认、未读。只传当前范围的显示文案、无障碍说明、选中位置和样式，不传主机或会话 ID。切换主机后旧点击无效；缓存列表隐藏实时计数，并在当前项标明读取状态。失败时原位重试。桌面和其他移动平台仍用原控件。
 - 筛选逻辑、工作区范围和抽屉列表仍由 Dart 管理。[双态回归](../../app/test/drawer/native_drawer_filters_test.dart)和[Android 设备回归](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeComposerKeyTest.kt)待 CI 验证；窄屏横滑与抽屉关闭手势的交接待真机核对。
 
+### 开发主线：聊天只读提示条
+
+- 聊天输入区的[只读提示条](../../app/lib/ui/chat/widgets/read_only_bar.dart)在 Android 复用原生横向条，只传锁定图标和提示文案；外层继续使用主题玻璃，非 Android 保留原 Flutter 排版。
+
 ### 待迁移范围
 
 - **UI**：`RootGate/HomeShell`、会话抽屉、聊天输入区、设置/渠道、文件/终端/插件、工坊/酒馆、伙伴/宠物、远程/配对、更新与诊断。逐组迁移，不按文件数量估算进度。

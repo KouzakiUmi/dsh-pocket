@@ -49,9 +49,10 @@ class NativeComposerStrip(
     fun prepare(data: Map<*, *>, font: Typeface, icons: Typeface): () -> Unit {
         val version = data["revision"] as Int
         val mode = data["mode"] as String
-        require(version > 0 && mode in setOf("quote", "draft", "hive", "modes", "filters"))
+        require(version > 0 && mode in setOf("quote", "draft", "hive", "modes", "filters", "readonly"))
         val items = data["items"] as List<*>
         require(mode != "quote" || items.size == 1)
+        require(mode != "readonly" || items.size == 1)
         if (mode == "filters") {
             val selected = data["selected"]
             require(items.size == 4 && selected is Int && selected in items.indices)
@@ -71,7 +72,7 @@ class NativeComposerStrip(
         return render@{
             if (disposed || version < revision) return@render
             revision = version
-            val fixed = mode == "quote"
+            val fixed = mode == "quote" || mode == "readonly"
             val host = if (fixed) row else scroll
             if (host.parent !== this) {
                 removeAllViews()
@@ -80,13 +81,14 @@ class NativeComposerStrip(
                 addView(host, LayoutParams(MATCH_PARENT, MATCH_PARENT))
             }
             row.removeAllViews()
-            row.background = if (fixed) pill.control(row, data.color("fill")) else null
+            row.background = if (mode == "quote") pill.control(row, data.color("fill")) else null
             val style = Style(data, font, icons)
             tiles.forEachIndexed { index, (item, bitmap) ->
                 val tile = when (mode) {
                     "quote" -> style.quote(item, version)
                     "modes" -> style.option(item, index, version)
                     "filters" -> style.filter(item, index, version)
+                    "readonly" -> style.readonly(item)
                     else -> style.attachment(item, bitmap, index, version)
                 }
                 row.addView(tile, LinearLayout.LayoutParams(if (fixed) MATCH_PARENT else WRAP_CONTENT, MATCH_PARENT).apply {
@@ -145,6 +147,22 @@ class NativeComposerStrip(
             }
             addView(label, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
             addView(remove(item, version, 0, true), LinearLayout.LayoutParams(dp(36), MATCH_PARENT))
+        }
+
+        fun readonly(item: Map<*, *>) = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            isBaselineAligned = false
+            contentDescription = item["label"] as String
+            setPadding(dp(18), 0, dp(18), 0)
+            addView(glyph(item["icon"], muted, 16f), LinearLayout.LayoutParams(dp(16), dp(16)).apply {
+                marginEnd = dp(8)
+            })
+            addView(text(item["label"] as String, muted).apply {
+                maxLines = 2
+                setSingleLine(false)
+                gravity = Gravity.CENTER
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         }
 
         fun filter(item: Map<*, *>, index: Int, version: Int): View {
