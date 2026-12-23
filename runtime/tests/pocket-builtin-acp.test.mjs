@@ -167,6 +167,47 @@ async function replay(source, scenario, fixtureRoot) {
       assert.ok(snapshot.events.some(event => event.type === 'model.changed' && event.model === `${engine.command}/two`));
       assert.ok(snapshot.events.some(event => event.type === 'mode.changed' && event.modeId === 'edit'));
       snapshot.detach();
+      // Wait for actual streamed output before stopping. A cancelled turn must
+      // not poison the next message or require restarting the CLI.
+      for (const text of ['stop here', '继续']) {
+        const streamed = Promise.withResolvers();
+        const asked = Promise.withResolvers();
+        const ended = Promise.withResolvers();
+        const events = [];
+        const view = hub.attach(key, message => {
+          if (message.op !== 'events') return;
+          events.push(...message.events);
+          for (const event of message.events) {
+            if (event.type === 'assistant.delta') streamed.resolve(message);
+            if (event.type === 'permission.request') asked.resolve(event.request);
+            if (event.type === 'turn.end') ended.resolve(event.reason.kind);
+          }
+        });
+        try {
+          const input = { text, clientMessageId: `${engine.key}-${text}` };
+          assert.equal((await hub.submit(key, input)).accepted, true);
+          if (text === 'stop here') {
+            const { instanceId, activeTurn } = await streamed.promise;
+            const receipt = await hub.cancel(key, 'user', { instanceId, turnToken: activeTurn.turnToken });
+            assert.equal(receipt.outcome, 'confirmed');
+            assert.equal(await ended.promise, 'interrupted');
+          } else {
+            const request = await Promise.race([asked.promise, ended.promise]);
+            assert.equal(request.callId, 'fixture-edit', 'a tool decision must be requested before completion');
+            assert.deepEqual(request.options.map(o => o.kind), ['allow-once', 'reject']);
+            hub.respondPermission(key, request.requestId, { kind: 'reject' });
+            assert.equal(await ended.promise, 'completed');
+            assert.ok(events.some(e => e.type === 'permission.settled' && e.requestId === request.requestId && e.outcome === 'rejected'));
+            const replies = events.filter(e => e.type === 'assistant.message');
+            assert.deepEqual(replies.map(e => e.blocks), [[{ type: 'text', text: `${engine.command}: ${text}` }]]);
+          }
+        } finally {
+          view.detach();
+        }
+      }
+      const turns = log().filter(e => e.method === 'session/prompt' || e.method === 'session/cancel');
+      assert.deepEqual(turns.map(e => e.method), ['session/prompt', 'session/cancel', 'session/prompt']);
+      assert.ok(turns.every(e => e.command === engine.command && e.params.sessionId === 'local-session'));
     } else if (scenario === 'custom') {
       const customs = await hub.customAgents();
       assert.deepEqual(customs.map(row => [row.id, row.label]), engines.map(engine => [`acp:custom-legacy-${engine.key}`, engine.label]));
@@ -240,8 +281,17 @@ if (argv.length === 1 && argv[0] === '--version') {
 }
 if (argv[0] !== 'acp' || (!command.startsWith('legacy-') && argv.length !== 1)) process.exit(64);
 const send = (id, result) => console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));
+const chunk = text => console.log(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: {
+  sessionId: 'local-session', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } },
+} }));
+let pending, reply;
 createInterface({ input: process.stdin }).on('line', line => {
-  const { id, method, params } = JSON.parse(line);
+  const { id, method, params, result } = JSON.parse(line);
+  if (id === 'approval' && !method) {
+    if (result?.outcome?.outcome !== 'selected' || result.outcome.optionId !== 'deny-once') process.exit(65);
+    chunk(reply);
+    return send(pending, { stopReason: 'end_turn' });
+  }
   record({ method, params });
   if (method === 'initialize') return send(id, { protocolVersion: 1, agentCapabilities: {} });
   if (method === 'session/new') return send(id, {
@@ -256,6 +306,18 @@ createInterface({ input: process.stdin }).on('line', line => {
     },
   });
   if (method === 'session/set_model' || method === 'session/set_mode') return send(id, {});
+  if (method === 'session/prompt') {
+    pending = id;
+    reply = params.prompt[0].text;
+    chunk(command + ': ');
+    if (reply === 'stop here') return;
+    return console.log(JSON.stringify({ jsonrpc: '2.0', id: 'approval', method: 'session/request_permission', params: {
+      sessionId: 'local-session', toolCall: { toolCallId: 'fixture-edit', title: 'Fixture edit' },
+      options: [{ optionId: 'yes-once', kind: 'allow_once', name: 'Allow' },
+                { optionId: 'deny-once', kind: 'reject_once', name: 'Reject' }],
+    } }));
+  }
+  if (method === 'session/cancel') return send(pending, { stopReason: 'cancelled' });
   if (id !== undefined) console.log(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32601, message: method } }));
 });
 `;
