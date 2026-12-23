@@ -220,6 +220,9 @@ class AgentTranscript {
   final _userIds = <String>{};
   final _claimed = <String>{};
   final _noticeKeys = <String, String>{};
+  // Turns the person stopped on purpose. The host says `interrupted` for a lost
+  // connection too, so only a turn with no cancel request behind it is a restart.
+  final _stoppedTurns = <int>{};
   final _turns = <int, _Turn>{};
   final _lanes = <String, AgentLane>{};
   final _laneByAgent = <String, String>{};
@@ -268,7 +271,10 @@ class AgentTranscript {
   List<ChatItem> get items {
     if (_itemsView == null) {
       if (_itemsBase == null) {
-        assert(() { debugAgentTranscriptItemSnapshotBuilds++; return true; }());
+        assert(() {
+          debugAgentTranscriptItemSnapshotBuilds++;
+          return true;
+        }());
         _itemsBase = [for (final key in _order) _items[key]!];
         _itemsPositions = {for (var i = 0; i < _order.length; i++) _order[i]: i};
         _itemsPatches = <int, ChatItem>{};
@@ -282,7 +288,10 @@ class AgentTranscript {
   List<TurnTrace> get turns {
     final cached = _turnsView;
     if (cached != null) return cached;
-    assert(() { debugAgentTranscriptTurnsBuilds++; return true; }());
+    assert(() {
+      debugAgentTranscriptTurnsBuilds++;
+      return true;
+    }());
     return _turnsView = List<TurnTrace>.unmodifiable([for (final turn in _turns.values) turn.trace()]);
   }
 
@@ -377,6 +386,7 @@ class AgentTranscript {
     _userIds.clear();
     _claimed.clear();
     _noticeKeys.clear();
+    _stoppedTurns.clear();
     _turns.clear();
     _lanes.clear();
     _laneByAgent.clear();
@@ -449,7 +459,13 @@ class AgentTranscript {
           end++;
         }
         if (end == start + 1) return (event: first, next: start + 1);
-        return (event: {...first, 'delta': {...delta, 'text': buffer.toString()}}, next: end);
+        return (
+          event: {
+            ...first,
+            'delta': {...delta, 'text': buffer.toString()},
+          },
+          next: end,
+        );
       }
     } else if (type == 'tool.output' || type == 'task.output') {
       final key = type == 'tool.output' ? 'callId' : 'taskId';
@@ -616,6 +632,11 @@ class AgentTranscript {
         _turns[number] = _Turn(number, ++_cursor, _time(event));
         _invalidateTurns();
         if (status != 'requires-action') status = 'running';
+      case 'turn.cancel.request':
+        // Any stop the client asked for, `user` or queue-dropping `interrupt`: only a
+        // turn nobody stopped may blame the engine.
+        final stopped = asInt(event['turn']);
+        if (stopped != null) _stoppedTurns.add(stopped);
       case 'turn.end':
         _turnEnd(event);
       case 'user.message':
@@ -886,6 +907,10 @@ class AgentTranscript {
     } else {
       _finishInterruptedCompaction(_failureText(reason, kind), turn: endingTurn);
     }
+    // A stop the person asked for is not a restart: the notice and the trace both say
+    // `aborted`, so a lost connection stays the only case blaming the engine.
+    final requested = endingTurn != null && _stoppedTurns.remove(endingTurn);
+    final stopped = kind == 'aborted' || (kind == 'interrupted' && requested);
     final cost = asMap(event['cost']);
     final amount = asNum(cost?['amount']);
     if (amount != null) this.cost = (amount: amount.toDouble(), currency: asString(cost!['currency']) ?? 'USD');
@@ -897,14 +922,14 @@ class AgentTranscript {
       case 'error':
         _notice('error', asString(reason['message']) ?? '');
       case 'interrupted' || 'aborted':
-        _notice('interrupted', '');
+        _notice(stopped ? 'aborted' : 'interrupted', '');
       case 'blocked':
         _notice('blocked', asString(reason['detail']) ?? '');
       case 'other':
         final label = asString(reason['label']) ?? '';
         _notice(label.contains('max') ? 'max-tokens' : 'error', label);
     }
-    turn?.close(++_cursor, _time(event), TurnEndReason(kind == 'aborted' ? 'interrupted' : kind, raw: reason));
+    turn?.close(++_cursor, _time(event), TurnEndReason(stopped ? 'aborted' : kind, raw: reason));
     if (turn != null) _invalidateTurns();
   }
 
@@ -1005,7 +1030,10 @@ class AgentTranscript {
         reasoning: kind == 'reasoning' ? item.reasoning + text : null,
       ),
     );
-    assert(() { debugAgentTranscriptTextWrites++; return true; }());
+    assert(() {
+      debugAgentTranscriptTextWrites++;
+      return true;
+    }());
   }
 
   void _assistantMessage(JsonMap event) {
@@ -1469,7 +1497,10 @@ class AgentTranscript {
     // object can only decode once its closing brace has arrived.
     final Map<String, Object?> args;
     if (argsJson.trimRight().endsWith('}')) {
-      assert(() { debugAgentTranscriptJsonDecodes++; return true; }());
+      assert(() {
+        debugAgentTranscriptJsonDecodes++;
+        return true;
+      }());
       args = asMapOrEmpty(tryDecodeJson(argsJson));
     } else {
       args = const <String, Object?>{};

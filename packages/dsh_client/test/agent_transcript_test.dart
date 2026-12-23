@@ -135,7 +135,10 @@ void main() {
     expect((transcript.items.last as AssistantChatItem).reasoning, 'thinking');
     final end = [answer('b', 6), turnEnd('completed')];
     transcript.apply(end);
-    for (final view in [transcript, AgentTranscript()..reset([...first, ...second, steer, ...end])]) {
+    for (final view in [
+      transcript,
+      AgentTranscript()..reset([...first, ...second, steer, ...end]),
+    ]) {
       expect(view.items, [
         isA<UserChatItem>().having((row) => row.text, 'first prompt', 'first'),
         isA<AssistantChatItem>().having((row) => row.text, 'first reply', 'reply a'),
@@ -631,7 +634,12 @@ void main() {
         ..reset([
           turnStart(),
           {'type': 'compaction.start', 'trigger': 'auto', 'time': 2},
-          {'type': 'turn.end', 'turn': 1, 'time': 3, 'reason': {'kind': kind}},
+          {
+            'type': 'turn.end',
+            'turn': 1,
+            'time': 3,
+            'reason': {'kind': kind},
+          },
         ]);
       expect(transcript.compacting, isNull);
       final compaction = transcript.compactions.single;
@@ -728,21 +736,30 @@ void main() {
   });
 
   test('a Codex stall is actionable once per live notice, not after progress or replay', () {
-    const warning = {
-      'type': 'notice', 'level': 'warning', 'key': 'codex-model-stalled', 'text': '模型长时间无响应，可按 Esc 中断',
-    };
+    const warning = {'type': 'notice', 'level': 'warning', 'key': 'codex-model-stalled', 'text': '模型长时间无响应，可按 Esc 中断'};
     final transcript = AgentTranscript()..reset([turnStart(), warning]);
     final old = only<NoticeChatItem>(transcript);
     expect(old.text, '模型长时间无响应');
     expect(transcript.isStallNotice(old), isTrue);
-    transcript.apply([{...warning, 'text': 'Still waiting; press Esc to interrupt'}]);
+    transcript.apply([
+      {...warning, 'text': 'Still waiting; press Esc to interrupt'},
+    ]);
     expect(transcript.isStallNotice(old), isFalse);
     expect(only<NoticeChatItem>(transcript).text, 'Still waiting');
-    transcript.apply([{'type': 'assistant.delta', 'attemptId': 'a', 'index': 0, 'delta': {'kind': 'text', 'text': 'ok'}}]);
+    transcript.apply([
+      {
+        'type': 'assistant.delta',
+        'attemptId': 'a',
+        'index': 0,
+        'delta': {'kind': 'text', 'text': 'ok'},
+      },
+    ]);
     expect(transcript.items.whereType<NoticeChatItem>(), isEmpty);
     transcript.reset([turnStart(), warning, turnEnd('completed'), turnStart()]);
     expect(transcript.items.whereType<NoticeChatItem>(), isEmpty);
-    transcript.apply([{...warning, 'key': 'unrelated'}]);
+    transcript.apply([
+      {...warning, 'key': 'unrelated'},
+    ]);
     expect(transcript.isStallNotice(only<NoticeChatItem>(transcript)), isFalse);
   });
 
@@ -760,6 +777,43 @@ void main() {
     final notices = transcript.items.whereType<NoticeChatItem>().toList();
     expect(notices.map((n) => (n.kind, n.text)), [('warning', 'retry 2'), ('interrupted', '')]);
     expect(transcript.items.map((i) => i.key).toSet(), hasLength(transcript.items.length));
+  });
+
+  test('a stop the person asked for says stopped, not that the engine restarted', () {
+    final transcript = AgentTranscript()
+      ..reset([
+        turnStart(),
+        {'type': 'assistant.attempt.start', 'attemptId': 'a1', 'turn': 1, 'step': 1, 'time': 2},
+        {'type': 'turn.cancel.request', 'cancelId': 'c1', 'cause': 'user', 'turn': 1, 'time': 3},
+        turnEnd('interrupted'),
+      ]);
+    expect(only<NoticeChatItem>(transcript).kind, 'aborted');
+    expect(transcript.turns.single.endReason?.kind, 'aborted');
+    expect(transcript.turns.single.endReason?.isAborted, isTrue);
+  });
+
+  test('an interrupted turn nobody stopped still blames the engine', () {
+    final transcript = AgentTranscript()..reset([turnStart(), turnEnd('interrupted')]);
+    expect(only<NoticeChatItem>(transcript).kind, 'interrupted');
+    expect(transcript.turns.single.endReason?.kind, 'interrupted');
+
+    // A stop of another turn cannot vouch for this one, and a settled turn's
+    // cancel is not kept around for the next one either.
+    final other = AgentTranscript()
+      ..reset([
+        turnStart(1),
+        {'type': 'turn.cancel.request', 'cancelId': 'c1', 'cause': 'user', 'turn': 1, 'time': 2},
+        turnEnd('completed', 1),
+        turnStart(2),
+        turnEnd('interrupted', 2),
+      ]);
+    expect(other.turns.last.endReason?.kind, 'interrupted');
+  });
+
+  test('an aborted reason stays stopped even with no cancel event in history', () {
+    final transcript = AgentTranscript()..reset([turnStart(), turnEnd('aborted')]);
+    expect(only<NoticeChatItem>(transcript).kind, 'aborted');
+    expect(transcript.turns.single.endReason?.kind, 'aborted');
   });
 
   test('permission options read label with fallback to name and expose allowAlwaysLabel', () {
@@ -910,11 +964,7 @@ void main() {
     expect(debugAgentTranscriptTextWrites - boundaryWrites, 2, reason: 'the steer breaks the run');
     expect(only<AssistantChatItem>(transcript).text, 'Hello! more after');
 
-    transcript.apply([
-      delta('text', 'x'),
-      delta('text', 'y'),
-      turnEnd('interrupted'),
-    ]);
+    transcript.apply([delta('text', 'x'), delta('text', 'y'), turnEnd('interrupted')]);
     draft = only<AssistantChatItem>(transcript);
     expect((draft.streaming, draft.interrupted, draft.text), (false, true, 'Hello! more afterxy'));
     expect(transcript.items.whereType<NoticeChatItem>().single.kind, 'interrupted');
