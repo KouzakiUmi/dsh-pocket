@@ -741,7 +741,9 @@ void main() {
         expect(find.byKey(const ValueKey('overview-plan')), opens ? findsOneWidget : findsNothing);
         await tester.tap(find.byKey(const ValueKey('overview-model')), warnIfMissed: false);
         await tester.pumpAndSettle();
-        expect(find.text('管理模型'), opens ? findsOneWidget : findsNothing);
+        // Test the actual picker, not the retired provider-management shortcut.
+        expect(find.byType(ModelSearchField), opens ? findsOneWidget : findsNothing);
+        expect(find.text('V41 Flash'), opens ? findsOneWidget : findsNothing);
       });
     }
 

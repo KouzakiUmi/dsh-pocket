@@ -51,6 +51,7 @@ import '../chat/agent/agent_lane_page.dart';
 import '../chat/agent/agent_mark.dart';
 import '../chat/agent/agent_mode_sheet.dart';
 import '../chat/agent/agent_model_sheet.dart';
+import '../chat/agent/agent_sheet_owner.dart';
 import '../chat/agent/agent_usage_sheet.dart';
 import '../chat/chat_header.dart' show ChatHeader;
 import '../chat/dock/goal_bar.dart' show goalHeadline;
@@ -59,10 +60,12 @@ import '../chat/run_info.dart' show formatClock, formatSpan, speedFigure, traces
 import '../chat/turn_summary.dart' show FileChange, sessionChangesOf;
 import '../chat/usage_sheet.dart' show formatPercent, formatTokens;
 import '../chat/widgets/live_clock.dart';
+import '../chat/widgets/message_menu.dart' show showSelectTextSheet;
+import '../chat/widgets/native_message_document.dart';
 import '../common/fade_in.dart';
 import '../features/feature_format.dart' show formatWhen;
 import '../common/list_page_row.dart';
-import '../common/native_action_panel.dart' show nativeActionsProvider;
+import '../common/native_action_panel.dart';
 import '../common/page_hero.dart' show HeroStat;
 import '../common/sheet_title_bar.dart';
 import '../common/side_insets.dart';
@@ -164,6 +167,13 @@ class AgentConversationPanel extends ConsumerWidget {
         ? const <DrawerDestination>[]
         : ref.watch(quickPanelProvider.select((p) => p.items));
     final body = switch (pane) {
+      progress || subagents when ref.watch(nativeActionsProvider) => _NativeDetailPane(
+        key: ValueKey((view.backendId, view.conversation, view.conversationKey, pane)),
+        pane: pane,
+        transcript: transcript,
+        todos: todos,
+        plans: plans,
+      ),
       progress => _ProgressPane(goal: goal, todos: todos, plans: plans),
       subagents => _SubagentsPane(transcript: transcript),
       usage when ref.watch(nativeActionsProvider) => AgentUsageBody(inset: 16, onCompacting: toChat),
@@ -880,6 +890,151 @@ class _Subagents extends StatelessWidget {
 
 const _paneListPadding = EdgeInsets.only(top: 4, bottom: 16);
 
+/// One vertical scroll owner per tab. Plan source, lane IDs and navigation
+/// stay in Dart; full plans reuse the selectable native Markdown reader.
+class _NativeDetailPane extends ConsumerStatefulWidget {
+  const _NativeDetailPane({
+    required super.key,
+    required this.pane,
+    required this.transcript,
+    required this.todos,
+    required this.plans,
+  });
+
+  final String pane;
+  final AgentTranscript transcript;
+  final List<TodoItem> todos;
+  final List<AgentPlan> plans;
+
+  @override
+  ConsumerState<_NativeDetailPane> createState() => _NativeDetailPaneState();
+}
+
+class _NativeDetailPaneState extends ConsumerState<_NativeDetailPane> {
+  final _shown = <AgentPlan, bool>{};
+  final _previews = <AgentPlan, String>{};
+  int _visit = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _previews.clear();
+  }
+
+  String _preview(AgentPlan plan) => _previews.putIfAbsent(plan, () {
+    final document = NativeMessageDocument(context)..markdown(plan.text);
+    final text = document.out.toString().trim();
+    final prefix = text.characters.take(360).toString();
+    return prefix.length < text.length ? '$prefix…' : prefix;
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final owner = agentSheetOwner(container);
+    final visit = _visit;
+    final pane = widget.pane;
+    final transcript = widget.transcript;
+    listenForAgentSheetChanges(
+      ref,
+      () => setState(() {
+        _visit++;
+        _shown.clear();
+        _previews.clear();
+      }),
+    );
+    bool current() =>
+        mounted &&
+        visit == _visit &&
+        ref.read(agentPaneProvider) == pane &&
+        owner == agentSheetOwner(container) &&
+        identical(ref.read(agentChatProvider).transcript, transcript);
+
+    final scope = <Object>[owner, visit, transcript];
+    final groups = <PanelActionGroup>[];
+    if (pane == AgentConversationPanel.progress) {
+      final goal = transcript.goal;
+      groups.addAll(
+        nativeProgressGroups(
+          context,
+          todos: widget.todos,
+          objective: goal?.objective,
+          phase: goal?.phase,
+          blockedReason: goal == null ? null : _blockedReason(goal),
+          meta: goal == null ? null : _goalMeta(l, goal),
+        ),
+      );
+      final plans = widget.plans;
+      final active = plans.toSet();
+      _shown.removeWhere((plan, _) => !active.contains(plan));
+      _previews.removeWhere((plan, _) => !active.contains(plan));
+      for (final plan in plans) {
+        scope.add(plan);
+        final latest = identical(plan, plans.first);
+        final shown = _shown[plan] ?? latest;
+        final title = _planTitle(plan);
+        bool valid() => current() && transcript.plans.contains(plan);
+        groups.add(
+          PanelActionGroup([
+            PanelAction(
+              title.isEmpty ? l.agentPlansTitle : title,
+              () {
+                if (!valid()) return;
+                Feel.tick();
+                setState(() => _shown[plan] = !shown);
+              },
+              icon: shown ? AppIcons.collapse : AppIcons.expand,
+              hint: [
+                if (plan.open) l.agentPlanOpen,
+                if (plan.time case final at?) formatWhen(at),
+                shown ? l.commonCollapse : l.shellExpand,
+              ].join(' · '),
+            ),
+            if (shown)
+              PanelAction(
+                l.agentPlanReviewExpand,
+                () {
+                  if (valid()) unawaited(showSelectTextSheet(context, plan.text, markdown: true));
+                },
+                hint: _preview(plan),
+                icon: AppIcons.planMode,
+              ),
+          ], title: latest ? l.agentPlansTitle : null),
+        );
+      }
+    } else {
+      final rows = _laneRows(transcript);
+      final names = _laneNames(transcript);
+      final actions = <PanelAction>[];
+      for (final (:lane, :indent) in rows) {
+        final id = lane.agentId;
+        scope.add((lane, id));
+        final look = _laneLook(l, lane);
+        actions.add(
+          PanelAction(
+            '${'↳ ' * indent}${look.title}',
+            () {
+              if (!current() || id != lane.agentId) return;
+              AgentLanePage.open(context, lane.callId, expected: lane);
+            },
+            icon: AppIcons.subagents,
+            hint: [look.state, ?lane.kind, ...look.facts].join(' · '),
+            danger: look.tone == StatusTone.error,
+          ),
+        );
+      }
+      groups.add(PanelActionGroup(actions, title: l.botsSubagentCount(rows.length)));
+      groups.add(
+        PanelActionGroup([
+          for (final relay in transcript.relays.reversed) _relayInfo(l, relay, names),
+        ], title: l.agentRelaysTitle),
+      );
+    }
+    return NativeActionPanel(scope: scope, groups: groups, repeatable: true, canCancel: false);
+  }
+}
+
 class _ProgressPane extends StatelessWidget {
   const _ProgressPane({required this.goal, required this.todos, required this.plans});
 
@@ -915,6 +1070,29 @@ class _ProgressPane extends StatelessWidget {
   }
 }
 
+List<({AgentLane lane, int indent})> _laneRows(AgentTranscript transcript) {
+  // Newest roots first; children stay next to their parent in dispatch order.
+  final families = <List<({AgentLane lane, int indent})>>[];
+  for (final row in transcript.laneTree) {
+    row.indent == 0 ? families.add([row]) : families.last.add(row);
+  }
+  return [for (final family in families.reversed) ...family];
+}
+
+Map<String, String> _laneNames(AgentTranscript transcript) => {
+  for (final lane in transcript.lanes.values) ?lane.agentId: lane.kind ?? goalHeadline(lane.description),
+};
+
+PanelAction _relayInfo(L10n l, AgentRelay relay, Map<String, String> names) {
+  String who(String? id) => id == null ? l.agentRelayMain : names[id] ?? id;
+  final direction = '${who(relay.from)} → ${who(relay.to)}';
+  final hasText = relay.text.trim().isNotEmpty;
+  return PanelAction.info(
+    hasText ? relay.text : direction,
+    hint: [if (hasText) direction, ?_relayState(l, relay.state)].join(' · '),
+  );
+}
+
 class _SubagentsPane extends StatelessWidget {
   const _SubagentsPane({required this.transcript});
 
@@ -923,18 +1101,9 @@ class _SubagentsPane extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    // Each subagent under the one that sent it out; the newest of the main
-    // agent's first.
-    final families = <List<({AgentLane lane, int indent})>>[];
-    for (final row in transcript.laneTree) {
-      row.indent == 0 ? families.add([row]) : families.last.add(row);
-    }
-    final rows = [for (final family in families.reversed) ...family];
+    final rows = _laneRows(transcript);
     final relays = transcript.relays.reversed.toList();
-    final names = {
-      for (final lane in transcript.lanes.values) ?lane.agentId: lane.kind ?? goalHeadline(lane.description),
-    };
-    String who(String? id) => id == null ? l10n.agentRelayMain : names[id] ?? id;
+    final names = _laneNames(transcript);
     return ListView(
       padding: _paneListPadding,
       children: [
@@ -953,15 +1122,12 @@ class _SubagentsPane extends StatelessWidget {
           ListPageCard(
             title: l10n.agentRelaysTitle,
             children: [
-              for (final relay in relays)
+              for (final row in relays.map((relay) => _relayInfo(l10n, relay, names)))
                 ListPageRow(
                   icon: AppIcons.steer,
-                  title: relay.text.isEmpty ? '${who(relay.from)} → ${who(relay.to)}' : relay.text,
+                  title: row.label,
                   titleMaxLines: 3,
-                  subtitle: [
-                    if (relay.text.isNotEmpty) '${who(relay.from)} → ${who(relay.to)}',
-                    ?_relayState(l10n, relay.state),
-                  ].join(' · '),
+                  subtitle: row.hint,
                   chevron: false,
                 ),
             ],
@@ -973,6 +1139,8 @@ class _SubagentsPane extends StatelessWidget {
 }
 
 String? _relayState(L10n l10n, String state) => switch (state) {
+  'sending' => l10n.chatSending,
+  'failed' => l10n.commonFailed,
   'issued' || 'queued' => l10n.agentRelaySent,
   'delivered' => l10n.agentRelayDelivered,
   'held' => l10n.agentRelayHeld,
@@ -980,6 +1148,8 @@ String? _relayState(L10n l10n, String state) => switch (state) {
   'expired' => l10n.agentRelayExpired,
   _ => null,
 };
+
+String _planTitle(AgentPlan plan) => goalHeadline(plan.text.replaceFirst(RegExp(r'^\s*#+\s*'), ''));
 
 /// A plan the agent put up for approval: when, whether it still waits, and
 /// its text (the latest one open, older ones folded).
@@ -1006,7 +1176,7 @@ class _PlanCardState extends State<_PlanCard> {
       children: [
         ListPageRow(
           icon: AppIcons.planMode,
-          title: goalHeadline(plan.text.replaceFirst(RegExp(r'^\s*#+\s*'), '')),
+          title: _planTitle(plan),
           subtitle: [if (plan.open) l10n.agentPlanOpen, if (plan.time case final at?) formatWhen(at)].join(' · '),
           chevron: false,
           trailing: Icon(_shown ? AppIcons.collapse : AppIcons.expand, size: 18),
@@ -1029,40 +1199,42 @@ class _PlanCardState extends State<_PlanCard> {
   }
 }
 
+({String title, StatusTone tone, String state, List<String> facts}) _laneLook(L10n l10n, AgentLane lane) {
+  final running = lane.status == 'running';
+  final (tone, state) = switch (lane.status) {
+    'running' => (StatusTone.busy, l10n.agentLaneRunning),
+    'completed' => (StatusTone.ok, l10n.agentLaneDone),
+    'failed' => (StatusTone.error, l10n.agentLaneFailed),
+    'cancelled' => (StatusTone.idle, l10n.agentLaneCancelled),
+    _ => (StatusTone.idle, l10n.agentLaneUnknown),
+  };
+  final facts = [
+    if (running && (lane.lastTool?.isNotEmpty ?? false)) lane.lastTool!,
+    ?lane.model,
+    if (lane.toolUses case final uses?) l10n.agentLaneTools(uses),
+    if (lane.durationMs case final ms?) formatSpan(Duration(milliseconds: ms)),
+  ];
+  final title = goalHeadline(lane.description);
+  return (title: title.isEmpty ? l10n.agentLaneTitle : title, tone: tone, state: state, facts: facts);
+}
+
 /// A subagent: what it was asked, how it is doing, what it has used; it opens
 /// its own conversation.
 class _LaneRow extends StatelessWidget {
   const _LaneRow({required this.lane, this.indent = 0});
 
   final AgentLane lane;
-
-  /// How deep under the subagent that sent it out.
   final int indent;
 
   @override
   Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final running = lane.status == 'running';
-    final (tone, state) = switch (lane.status) {
-      'running' => (StatusTone.busy, l10n.agentLaneRunning),
-      'completed' => (StatusTone.ok, l10n.agentLaneDone),
-      'failed' => (StatusTone.error, l10n.agentLaneFailed),
-      'cancelled' => (StatusTone.idle, l10n.agentLaneCancelled),
-      _ => (StatusTone.idle, l10n.agentLaneUnknown),
-    };
-    final facts = [
-      if (running && (lane.lastTool?.isNotEmpty ?? false)) lane.lastTool!,
-      ?lane.model,
-      if (lane.toolUses case final uses?) l10n.agentLaneTools(uses),
-      if (lane.durationMs case final ms?) formatSpan(Duration(milliseconds: ms)),
-    ];
-    final title = goalHeadline(lane.description);
+    final (:title, :tone, :state, :facts) = _laneLook(context.l10n, lane);
     final style = Theme.of(context).textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary);
     return Padding(
       padding: EdgeInsets.only(left: 20.0 * indent.clamp(0, 3)),
       child: AgentRow(
         name: lane.kind ?? title,
-        title: title.isEmpty ? l10n.agentLaneTitle : title,
+        title: title,
         subtitle: Text(
           facts.isEmpty ? lane.kind ?? state : facts.join(' · '),
           maxLines: 1,
@@ -1071,7 +1243,7 @@ class _LaneRow extends StatelessWidget {
         ),
         tone: tone,
         stateLabel: state,
-        onTap: () => Navigator.of(context).push(AgentLanePage.route(lane.callId)),
+        onTap: () => AgentLanePage.open(context, lane.callId, expected: lane),
       ),
     );
   }

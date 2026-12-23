@@ -78,7 +78,12 @@ class NativeActionPanel extends StatefulWidget {
     this.busy = false,
     this.repeatable = false,
     this.canCancel = true,
+    this.scope,
   });
+
+  /// Opt into reusing an unchanged presentation across streamed updates. Include
+  /// every target identity, even for rows with identical labels. Never sent to Android.
+  final Object? scope;
   final String? title, detail, preview;
   final List<PanelActionGroup> groups;
   final bool busy;
@@ -92,12 +97,42 @@ class NativeActionPanel extends StatefulWidget {
 class _NativeActionPanelState extends State<NativeActionPanel> {
   int _revision = 0;
   bool _picked = false;
+  Object? _scope;
+  Map<String, Object>? _model;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final revision = ++_revision;
     final groups = widget.groups.where((group) => group.rows.isNotEmpty).toList();
+    final fields = <String, Object>{
+      'fg': colors.onSurface.toARGB32(),
+      'muted': colors.onSurfaceVariant.toARGB32(),
+      'accent': colors.primary.toARGB32(),
+      'danger': colors.error.toARGB32(),
+      'divider': colors.outlineVariant.toARGB32(),
+      ...nativeCardFields(context, colors.surfaceContainerLow),
+      'title': ?widget.title,
+      'detail': ?widget.detail,
+      'preview': ?widget.preview,
+      'busy': widget.busy,
+      'groups': [
+        for (final group in groups)
+          {
+            'title': ?group.title,
+            'rows': [for (final row in group.rows) row.model],
+          },
+      ],
+    };
+    final previous = _model;
+    if (widget.scope == null ||
+        !sameNativeField(widget.scope, _scope) ||
+        previous == null ||
+        previous.length != fields.length + 1 ||
+        !fields.entries.every((e) => sameNativeField(previous[e.key], e.value))) {
+      _scope = widget.scope;
+      _model = fields..['revision'] = ++_revision;
+    }
+    final revision = _revision;
     return NativePanelHost(
       viewType: 'dsh/native/action_panel',
       initialHeight: widget.busy ? 88 : 160,
@@ -105,28 +140,11 @@ class _NativeActionPanelState extends State<NativeActionPanel> {
       eagerGestures: true,
       retryKey: const ValueKey('native-action-retry'),
       onCancel: widget.busy || !widget.canCancel ? null : () => Navigator.of(context).maybePop(),
-      model: {
-        'revision': revision,
-        'fg': colors.onSurface.toARGB32(),
-        'muted': colors.onSurfaceVariant.toARGB32(),
-        'accent': colors.primary.toARGB32(),
-        'danger': colors.error.toARGB32(),
-        'divider': colors.outlineVariant.toARGB32(),
-        ...nativeCardFields(context, colors.surfaceContainerLow),
-        'title': ?widget.title,
-        'detail': ?widget.detail,
-        'preview': ?widget.preview,
-        'busy': widget.busy,
-        'groups': [
-          for (final group in groups)
-            {
-              'title': ?group.title,
-              'rows': [for (final row in group.rows) row.model],
-            },
-        ],
-      },
+      model: _model!,
       onAction: (call) async {
-        if (!mounted || _picked || widget.busy || ModalRoute.isCurrentOf(context) == false) return;
+        if (!mounted || revision != _revision || _picked || widget.busy || ModalRoute.isCurrentOf(context) == false) {
+          return;
+        }
         if (call.method != 'pick' && call.method != 'longPress') return;
         if (call.arguments case {'revision': int version, 'group': int group, 'index': int index}) {
           if (version != revision || group < 0 || group >= groups.length) return;

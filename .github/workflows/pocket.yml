@@ -145,6 +145,8 @@ jobs:
             test/agents/agent_permissions_state_test.dart test/agents/agent_permissions_ui_test.dart
             test/agents/native_agent_history_sheet_test.dart test/agents/native_agent_handoff_test.dart
             test/agents/native_agent_usage_test.dart test/agents/native_agent_effort_test.dart test/agents/agent_channel_header_test.dart
+            test/agents/native_agent_panes_test.dart test/agents/agent_lane_owner_test.dart
+            test/session/native_progress_test.dart test/session/conversation_panel_test.dart
             test/chat/personal_model_footer_test.dart test/chat/personal_router_window_test.dart
             test/remote/agent_settings_default_model_test.dart test/remote/channel_models_refresh_test.dart
             test/remote/native_agent_inventory_test.dart test/remote/agent_instruction_owner_test.dart
