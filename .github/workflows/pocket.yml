@@ -335,7 +335,7 @@ jobs:
             testExternalRenderEpochRevisionGuardsAndProcessRestoreResync testReadOnlyBlocksImeHardwareAndPasteButKeepsSelection \
             testContentInsertionMimeFilteringBytesPermissionAndInputConnection testContentInsertionGrantFailureEmptyAndReadOnlyRejected \
             testDynamicFontHintMaxLinesExpandsAndInvalidModels testFocusBridgeAndDisposeStopsAllCallbacks \
-testGroupsLeadingFoldersMarkersAndAccessibility testRecyclingResetsFlagsAndStableIds \
+            testGroupsLeadingFoldersMarkersAndAccessibility testRecyclingResetsFlagsAndStableIds \
             testClickLongPressStaleRevisionPressEpochAndDisposeGuards testTouchTapLongPressVerticalScrollAndHorizontalParentCoexist \
             testInvalidModelsDoNotMutateRenderedList; do
             grep -rq --include='*.xml' "$method" build/outputs/androidTest-results/connected
