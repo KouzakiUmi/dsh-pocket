@@ -14,8 +14,12 @@ import 'package:dsh_app/state/agent_backend_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/model_channels_state.dart';
+import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/chat/agent/agent_lane_page.dart';
+import 'package:dsh_app/ui/chat/agent_chat_list.dart';
+import 'package:dsh_app/ui/chat/agent_chat_screen.dart';
 import 'package:dsh_app/ui/chat/widgets/assistant_message.dart';
+import 'package:dsh_app/ui/providers/provider_widgets.dart' show FormSmallButton;
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -42,10 +46,10 @@ class _Host extends ActiveHostController {
 
 /// The lane page's chat: what it shows, and what it asks the Host for.
 class _Chat extends AgentChatController {
-  _Chat({this.transcript, this.session = _sessionA, this.connected = true, this.subagents = true});
+  _Chat({this.transcript, this.connected = true, this.subagents = true});
 
   AgentTranscript? transcript;
-  AgentLiveSession? session;
+  AgentLiveSession? session = _sessionA;
   ({String sessionId, String cwd, String title})? saved;
   bool connected;
   bool subagents;
@@ -195,7 +199,35 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
   final zh = lookupL10n(AppLocale.zhCN);
 
-  Finder notice() => find.text(zh.engineSecretTargetChanged);
+  Finder notice() => find.text(zh.botsFullTextChanged);
+
+  testWidgets('chat keeps its opener across pushes, but not across conversations', (tester) async {
+    usePhoneView(tester);
+    mockClipboard(tester);
+    final chat = _Chat(transcript: _talk(laneText: 'first'));
+    final harness = ChatHarness(
+      extra: [
+        agentChatProvider.overrideWith(() => chat),
+        agentBackendsProvider.overrideWith((ref) async => null),
+        modelChannelsProvider.overrideWith((ref) async => null),
+      ],
+    );
+    await tester.pumpWidget(testApp(const AgentChatScreen(), overrides: harness.overrides));
+    await pumpFrames(tester);
+    addTearDown(() async => tester.pumpWidget(const SizedBox.shrink()));
+    AgentChatList list() => tester.widget<AgentChatList>(find.byType(AgentChatList));
+    final first = list().onOpenSubagent!;
+    chat.update();
+    await pumpFrames(tester);
+    expect(list().onOpenSubagent, same(first));
+    chat.switchTo(transcript: _talk(laneText: 'second'));
+    expect(first(_callId), isFalse);
+    await pumpFrames(tester);
+    expect(list().onOpenSubagent!(_callId), isTrue);
+    await pumpFrames(tester);
+    expect(find.byType(AgentLanePage), findsOneWidget);
+    expect(notice(), findsNothing);
+  });
 
   testWidgets('a lane reads its saved conversation in order and pages older on request', (tester) async {
     final rig = _Rig(tester, transcript: _talk());
@@ -265,14 +297,46 @@ void main() {
     await pumpFrames(tester);
     expect(rig.chat.stopped, ['agent-a']);
 
-    final other = _Rig(tester, transcript: _talk(laneText: 'working'));
-    await other.open();
-    other.chat.switchTo(transcript: _talk(laneText: 'other conversation subagent'));
+    final stop = tester.widget<FormSmallButton>(find.byType(FormSmallButton)).onPressed!;
+    rig.chat.switchTo(transcript: _talk(laneText: 'other conversation subagent'));
+    stop();
     await pumpFrames(tester);
     expect(find.text(zh.commonStop), findsNothing);
     expect(find.text('other conversation subagent'), findsNothing);
-    expect(other.chat.stopped, isEmpty);
+    expect(rig.chat.stopped, ['agent-a']);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a reconnect retires the original history request without blocking the new one', (tester) async {
+    final rig = _Rig(tester, transcript: _talk());
+    await rig.open();
+    final old = rig.chat.answers.single;
+    rig.chat.update(connected: false);
+    rig.chat.update(connected: true);
+    await pumpFrames(tester);
+    expect(rig.chat.answers, hasLength(2));
+    rig.chat.answers.last.complete(_page(['current']));
+    old.complete(_page(['stale']));
+    await pumpFrames(tester);
+    expect(rig.replies, ['current']);
+  });
+
+  testWidgets('old stop cannot act after completion, reconnect or same-id lane replacement', (tester) async {
+    final talk = _talk(laneText: 'working');
+    final rig = _Rig(tester, transcript: talk);
+    await rig.open();
+    final stop = tester.widget<FormSmallButton>(find.byType(FormSmallButton)).onPressed!;
+    talk.lanes[_callId]!.status = 'completed';
+    stop();
+    talk.lanes[_callId]!.status = 'running';
+    rig.chat.update(connected: false);
+    rig.chat.update(connected: true);
+    stop();
+    await pumpFrames(tester);
+    final current = tester.widget<FormSmallButton>(find.byType(FormSmallButton)).onPressed!;
+    rig.chat.update(transcript: _talk(laneText: 'replaced'));
+    current();
+    expect(rig.chat.stopped, isEmpty);
   });
 
   testWidgets('no stop while the Host is away', (tester) async {

@@ -29,7 +29,6 @@ import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/agent_backend_state.dart';
 import '../../../state/connection_state.dart';
-import '../../../state/hosts_state.dart';
 import '../../common/app_dialog.dart';
 import '../../common/app_sheet.dart';
 import '../../common/expand_reveal.dart';
@@ -86,26 +85,9 @@ String agentContextCategory(L10n l10n, String name) {
   return deferred ? l10n.agentContextDeferred(label) : label;
 }
 
-Object _usageOwner(ProviderContainer container) {
-  final view = container.read(agentChatProvider);
-  final connection = container.read(activeConnectionProvider).value;
-  final mux = connection?.client.mux;
-  return (
-    container.read(activeHostProvider),
-    connection,
-    mux?.generation,
-    mux?.lastReadyGenerationNumber,
-    view.backendId,
-    view.conversation,
-    view.conversationKey,
-    view.started,
-    view.connected,
-  );
-}
-
 Future<void> showAgentUsageSheet(BuildContext context) {
   final container = ProviderScope.containerOf(context, listen: false);
-  final owner = _usageOwner(container);
+  final owner = agentSheetOwner(container);
   return showAppSheet<void>(
     context,
     isScrollControlled: true,
@@ -162,7 +144,7 @@ class _AgentUsageBodyState extends ConsumerState<AgentUsageBody> {
   EdgeInsets get _margin => EdgeInsets.symmetric(horizontal: widget.inset);
 
   late final _container = ProviderScope.containerOf(context, listen: false);
-  late Object _owner = widget.sheetOwner ?? _usageOwner(_container);
+  late Object _owner = widget.sheetOwner ?? agentSheetOwner(_container);
   int _visit = 0;
   int _request = 0;
   bool _expanded = false;
@@ -172,7 +154,7 @@ class _AgentUsageBodyState extends ConsumerState<AgentUsageBody> {
       mounted &&
       (widget.sheetOwner == null || _visit == 0) &&
       _container.read(activeConnectionProvider).asData?.value != null &&
-      _owner == _usageOwner(_container);
+      _owner == agentSheetOwner(_container);
 
   void _changed() {
     setState(() {
@@ -185,7 +167,7 @@ class _AgentUsageBodyState extends ConsumerState<AgentUsageBody> {
     final visit = _visit;
     scheduleMicrotask(() {
       if (!mounted || visit != _visit) return;
-      setState(() => _owner = _usageOwner(_container));
+      setState(() => _owner = agentSheetOwner(_container));
       unawaited(_readUsage());
     });
   }

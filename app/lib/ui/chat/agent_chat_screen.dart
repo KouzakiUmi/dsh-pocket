@@ -137,6 +137,14 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
   /// getting its session back; another session, a new chat or another agent
   /// is a new one ([AgentChatView.conversation]).
   var _conversation = 0;
+  // A fresh callback invalidates every cached chat row. Replace only when
+  // ownership changes, and reject callbacks retained by an outgoing list.
+  bool Function(String)? _laneOpener;
+
+  bool Function(String) _bindLaneOpener() {
+    bool open(String id) => mounted && _laneOpener == open && AgentLanePage.open(context, id);
+    return open;
+  }
 
   /// The reply streaming in, as its pieces feel (声音与触感).
   final _texture = StreamTexture();
@@ -265,6 +273,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
 
   void _onConversation((String, String?, int)? previous, (String, String?, int) next) {
     if (previous == null) return;
+    _laneOpener = null;
     _attachmentPick = null;
     final key = _keyOf(next.$1, next.$2);
     final sameChat = previous.$1 == next.$1 && previous.$3 == next.$3;
@@ -731,12 +740,6 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     unawaited(_controller.send('/${command.name}'));
   }
 
-  bool _openLane(String callId) {
-    if (ref.read(agentChatProvider).transcript.lanes[callId] == null) return false;
-    unawaited(Navigator.of(context).push(AgentLanePage.route(callId)));
-    return true;
-  }
-
   /// The strip and a turn's footnote: where the turn's steps are (DSH's open
   /// the turn's trajectory).
   void _openProgress() => openAgentDetail(context, pane: AgentConversationPanel.progress);
@@ -781,6 +784,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     final view = ref.watch(agentChatProvider);
     ref.listen(agentChatProvider.select((v) => (v.backendId, v.conversationKey, v.conversation)), _onConversation);
     ref.listen(activeHostProvider, (_, _) {
+      _laneOpener = null;
       _attachmentPick = null;
       final view = ref.read(agentChatProvider);
       _switchDraft(_keyOf(view.backendId, view.conversationKey));
@@ -937,7 +941,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
                           onAllowForSession: controller.allowForSession,
                           onAnswer: controller.answer,
                           onDismissQuestion: controller.dismissQuestion,
-                          onOpenSubagent: _openLane,
+                          onOpenSubagent: _laneOpener ??= _bindLaneOpener(),
                           onQuote: _quote,
                           onSecondLook: ref.watch(secondLookProvider(view.backendId)).isEmpty
                               ? null

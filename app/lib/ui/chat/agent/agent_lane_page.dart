@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/agent_backend_state.dart';
+import '../../../state/connection_state.dart';
 import '../../../state/hosts_state.dart';
 import '../../common/status_chip.dart';
 import '../../providers/provider_widgets.dart' show FormSmallButton;
@@ -19,11 +20,24 @@ import 'agent_sheet_owner.dart';
 /// A subagent's own conversation (Claude's Agent tool, Codex's collab
 /// agents): what it was asked, what it ran and said, how it ended.
 class AgentLanePage extends ConsumerStatefulWidget {
-  const AgentLanePage({super.key, required this.callId});
+  const AgentLanePage({super.key, required this.callId, this.origin});
 
   final String callId;
+  final (Object, AgentLane)? origin;
 
-  static Route<void> route(String callId) => MaterialPageRoute<void>(builder: (_) => AgentLanePage(callId: callId));
+  static Route<void> route(String callId, {(Object, AgentLane)? origin}) => MaterialPageRoute<void>(
+    builder: (_) => AgentLanePage(callId: callId, origin: origin),
+  );
+
+  /// Capture the destination before push: the route builder runs on a later frame.
+  static bool open(BuildContext context, String callId, {AgentLane? expected}) {
+    if (!context.mounted || ModalRoute.isCurrentOf(context) == false) return false;
+    final container = ProviderScope.containerOf(context, listen: false);
+    final lane = container.read(agentChatProvider).transcript.lanes[callId];
+    if (lane == null || (expected != null && !identical(expected, lane))) return false;
+    unawaited(Navigator.of(context).push(route(callId, origin: (agentSheetOwner(container), lane))));
+    return true;
+  }
 
   @override
   ConsumerState<AgentLanePage> createState() => _AgentLanePageState();
@@ -36,13 +50,13 @@ class _AgentLanePageState extends ConsumerState<AgentLanePage> {
   AgentSubagentPage? _page;
   AgentTranscript? _saved;
   var _loading = false;
+  int _visit = 0;
+  late final _container = ProviderScope.containerOf(context, listen: false);
 
   /// The conversation this page was opened on. Another one taking the screen
   /// may hold a lane under the same [callId]: it is not this page's.
-  late final HostRef _host;
-  late final String _backendId;
-  late final int _conversation;
-  String? _conversationId;
+  late final (HostRef, String, int) _conversation;
+  String? _key;
 
   /// The subagent whose lane this page reads, and the lane itself: read anew
   /// under the same call id with another subagent, it is not shown what was
@@ -60,44 +74,55 @@ class _AgentLanePageState extends ConsumerState<AgentLanePage> {
   void initState() {
     super.initState();
     final view = ref.read(agentChatProvider);
-    _host = ref.read(activeHostProvider);
-    _backendId = view.backendId;
-    _conversation = view.conversation;
-    _conversationId = view.sessionId;
-    final lane = view.transcript.lanes[callId];
-    _agentId = lane?.agentId;
-    _lane = lane;
-    if (lane != null && lane.transcript.items.isEmpty) {
-      _wanted = true;
-      unawaited(_load());
+    _conversation = (ref.read(activeHostProvider), view.backendId, view.conversation);
+    _key = view.conversationKey;
+    if (widget.origin case (final owner, final lane)) {
+      _ownerLost = owner != agentSheetOwner(_container) || !identical(view.transcript.lanes[callId], lane);
+      if (_ownerLost) return;
     }
+    _syncLane();
   }
 
   /// Whether the screen still shows the conversation this page was opened on.
   /// Once it does not, it stays so: a switch away and back loads the
   /// conversation anew, and what this page asked for belongs to the first visit.
   bool _owner() {
-    if (_ownerLost) return false;
+    if (!mounted || _ownerLost) return false;
     final view = ref.read(agentChatProvider);
     // A conversation not known at opening (nothing was shown yet) is the first
     // one to arrive; the page is not locked while nothing is loaded.
     final own =
-        ref.read(activeHostProvider) == _host &&
-        view.backendId == _backendId &&
-        view.conversation == _conversation &&
-        (_conversationId ??= view.sessionId) == view.sessionId;
+        (ref.read(activeHostProvider), view.backendId, view.conversation) == _conversation &&
+        (_key ??= view.conversationKey) == view.conversationKey;
     if (!own) _ownerLost = true;
     return own;
   }
 
-  /// A host, connection or conversation change: show what is still this
-  /// page's, and ask for what could not be asked while the Host was away.
-  /// Losing and finding the Host again, or its session ending, keeps the
-  /// conversation: the page goes on with it.
+  // Retire the request, not the page, when the same conversation reconnects.
   void _changed() {
     if (!mounted) return;
-    if (_owner() && _wanted) unawaited(_load());
-    setState(() {});
+    setState(() {
+      _visit++;
+      _loading = false;
+    });
+    if (_owner()) _syncLane();
+  }
+
+  void _syncLane() {
+    final lane = ref.read(agentChatProvider).transcript.lanes[callId];
+    // Replaying the same subagent creates a new object. A live lane can
+    // instead acquire its final agent ID in place. Both keep saved pages.
+    if (!identical(lane, _lane) && (_lane == null || lane == null || _agentId != lane.agentId)) {
+      _visit++;
+      _loading = false;
+      _page = null;
+      _saved = null;
+      _events.clear();
+      _wanted = lane != null && lane.transcript.items.isEmpty;
+    }
+    _lane = lane;
+    _agentId = lane?.agentId;
+    if (_wanted && lane != null && lane.transcript.items.isEmpty) unawaited(_load());
   }
 
   Future<void> _load() async {
@@ -105,15 +130,24 @@ class _AgentLanePageState extends ConsumerState<AgentLanePage> {
     final view = ref.read(agentChatProvider);
     final lane = view.transcript.lanes[callId];
     final agentId = lane?.agentId;
-    if (agentId == null || _loading || !view.connected) return;
+    if (agentId == null ||
+        _loading ||
+        !view.connected ||
+        !view.started ||
+        !view.capabilities.subagentHistory ||
+        ref.read(activeConnectionProvider).asData?.value == null) {
+      return;
+    }
+    final visit = _visit;
+    final owner = agentSheetOwner(_container);
     _loading = true;
     final page = await ref.read(agentChatProvider.notifier).subagentHistory(agentId, before: _page);
-    if (!mounted) return;
+    if (!mounted || visit != _visit) return;
     _loading = false;
     // The Host answered late: only the conversation and the subagent that
     // asked may show it. A lane re-keyed where it is (its call id becoming
     // the subagent's own id) is still the one that asked.
-    if (page == null || !_owner()) return;
+    if (page == null || !_owner() || owner != agentSheetOwner(_container)) return;
     final now = ref.read(agentChatProvider).transcript.lanes[callId];
     if (!identical(now, lane) && now?.agentId != agentId) return;
     _wanted = false;
@@ -125,22 +159,21 @@ class _AgentLanePageState extends ConsumerState<AgentLanePage> {
     });
   }
 
-  /// Stops the subagent this page shows, in the conversation it was opened on.
-  void _stop(String agentId) {
-    if (!_owner()) return;
-    final view = ref.read(agentChatProvider);
-    if (!view.connected || !view.capabilities.subagents) return;
-    if (view.transcript.lanes[callId]?.agentId != agentId) return;
-    Feel.tick();
-    unawaited(ref.read(agentChatProvider.notifier).stopSubagent(agentId));
-  }
-
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
     listenForAgentSheetChanges(ref, _changed);
+    ref.listen(
+      agentChatProvider.select((view) {
+        final lane = view.transcript.lanes[callId];
+        return (lane, lane?.agentId, view.capabilities.subagentHistory);
+      }),
+      (_, _) {
+        if (_owner()) _syncLane();
+      },
+    );
     if (!_owner()) {
       return AppPage(
         title: l10n.agentLaneTitle,
@@ -149,7 +182,7 @@ class _AgentLanePageState extends ConsumerState<AgentLanePage> {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
               child: Text(
-                l10n.engineSecretTargetChanged,
+                l10n.botsFullTextChanged,
                 textAlign: TextAlign.center,
                 style: TextStyle(color: colors.textTertiary),
               ),
@@ -159,22 +192,12 @@ class _AgentLanePageState extends ConsumerState<AgentLanePage> {
       );
     }
     // Every push rebuilds the lane from the live transcript.
-    ref.watch(agentChatProvider.select((v) => v.revision));
-    final view = ref.read(agentChatProvider);
+    final view = ref.watch(agentChatProvider);
     final lane = view.transcript.lanes[callId];
-    if (lane?.agentId case final String id when id != _agentId) {
-      if (_agentId != null && !identical(lane, _lane)) {
-        _page = null;
-        _saved = null;
-        _events.clear();
-      }
-      _agentId = id;
-    }
-    _lane = lane;
     final tool = view.items.whereType<ToolChatItem>().where((t) => t.callId == callId).firstOrNull;
     final prompt = tool == null ? null : ToolView.of(tool).arg('prompt');
     final running = lane?.status == 'running';
-    final connected = view.connected;
+    final connected = view.connected && ref.watch(activeConnectionProvider).asData?.value != null;
     final (tone, state) = switch (lane?.status) {
       'running' => (StatusTone.busy, l10n.agentLaneRunning),
       'completed' => (StatusTone.ok, l10n.agentLaneDone),
@@ -191,12 +214,17 @@ class _AgentLanePageState extends ConsumerState<AgentLanePage> {
     final items = lane?.transcript.items ?? const <ChatItem>[];
     final saved = _saved;
     final agentId = lane?.agentId;
-    final canStop = running && agentId != null && connected && view.capabilities.subagents;
-    bool openLane(String id) {
-      if (view.transcript.lanes[id] == null || !_owner()) return false;
-      Navigator.of(context).push(AgentLanePage.route(id));
-      return true;
-    }
+    final visit = _visit;
+    final owner = agentSheetOwner(_container);
+    final canStop = running && agentId != null && connected && view.started && view.capabilities.subagents;
+    bool current() =>
+        _owner() &&
+        visit == _visit &&
+        owner == agentSheetOwner(_container) &&
+        ModalRoute.isCurrentOf(context) != false &&
+        identical(ref.read(agentChatProvider).transcript.lanes[callId], lane) &&
+        lane?.agentId == agentId;
+    bool openLane(String id) => current() && AgentLanePage.open(context, id);
 
     return AppPage(
       title: lane?.description.isNotEmpty == true ? lane!.description : l10n.agentLaneTitle,
@@ -228,7 +256,14 @@ class _AgentLanePageState extends ConsumerState<AgentLanePage> {
                       FormSmallButton(
                         label: l10n.commonStop,
                         onPressed: () {
-                          _stop(agentId);
+                          if (!current() ||
+                              lane?.status != 'running' ||
+                              !ref.read(agentChatProvider).capabilities.subagents ||
+                              ref.read(activeConnectionProvider).asData?.value == null) {
+                            return;
+                          }
+                          Feel.tick();
+                          unawaited(ref.read(agentChatProvider.notifier).stopSubagent(agentId));
                         },
                       ),
                   ],
@@ -245,9 +280,14 @@ class _AgentLanePageState extends ConsumerState<AgentLanePage> {
                   const SizedBox(height: 8),
                   Text(lane!.summary!, style: theme.textTheme.bodyMedium),
                 ],
-                if (_page?.hasOlder ?? false)
+                if (connected && view.started && view.capabilities.subagentHistory && (_page?.hasOlder ?? false))
                   Center(
-                    child: FormSmallButton(label: l10n.agentLaneEarlier, onPressed: () => unawaited(_load())),
+                    child: FormSmallButton(
+                      label: l10n.agentLaneEarlier,
+                      onPressed: () {
+                        if (current()) unawaited(_load());
+                      },
+                    ),
                   ),
               ],
             ),
