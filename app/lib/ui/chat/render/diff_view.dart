@@ -123,13 +123,16 @@ class DiffView extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final hasWallpaper = DshSurfaces.maybeOf(context)?.hasWallpaper ?? false;
     final parsed = lines ?? parseUnifiedDiff(diffText!);
-    final style = AppType.mono(size: 12, height: 1.5);
+    final style = DshThemeStyle.of(context).codeTextStyle(AppType.mono(size: 12, height: 1.5));
 
     Widget row(DiffLine line) {
       final (bg, fg) = switch (line.kind) {
         DiffLineKind.add => (hasWallpaper ? dsh.diffAddBg.withValues(alpha: 0.78) : dsh.diffAddBg, dsh.diffAddFg),
         DiffLineKind.del => (hasWallpaper ? dsh.diffDelBg.withValues(alpha: 0.78) : dsh.diffDelBg, dsh.diffDelFg),
-        DiffLineKind.hunk => (hasWallpaper ? dsh.codeWellHeader.withValues(alpha: 0.72) : dsh.codeWellHeader, dsh.diffHunkFg),
+        DiffLineKind.hunk => (
+          hasWallpaper ? dsh.codeWellHeader.withValues(alpha: 0.72) : dsh.codeWellHeader,
+          dsh.diffHunkFg,
+        ),
         DiffLineKind.meta => (null, colors.onSurfaceVariant),
         DiffLineKind.context => (null, dsh.codeWellFg),
       };

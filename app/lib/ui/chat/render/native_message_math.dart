@@ -34,7 +34,7 @@ class _NativeMessageMathState extends State<NativeMessageMath> {
   _Drawing? _drawing;
   int _revision = 0;
   Map<String, Object>? _model;
-  (NativeThemeFont?, String?)? _font;
+  String? _font;
 
   @override
   Widget build(BuildContext context) {
@@ -51,17 +51,18 @@ class _NativeMessageMathState extends State<NativeMessageMath> {
     if (drawing == null) return widget.source(context);
     final theme = DshThemeStyle.of(context);
     final role = theme.components.useReadingFontForReply ? theme.typography.readingFont : 'system';
-    final font = (nativeThemeFont(theme, role: role), widget.style.fontFamily);
+    final fontFields = nativeUiFontFields(theme, role: role, family: widget.style.fontFamily);
+    final fontKey = fontFields.toString();
     final tap = widget.onTap != null;
-    if (_model == null || _model!['tap'] != tap || _font != font) {
-      _font = font;
+    if (_model == null || _model!['tap'] != tap || _font != fontKey) {
+      _font = fontKey;
       _model = {
         'revision': ++_revision,
         'label': widget.tex,
         'width': drawing.width,
         'height': drawing.height,
         'ops': drawing.ops,
-        'uiFont': nativeFontFields(font.$1, font.$2),
+        'uiFont': fontFields,
         'tap': tap,
       };
     }

@@ -9859,6 +9859,7 @@
   "hubSettingsFontMaple": "Maple Mono NF CN",
   "hubSettingsFontJetBrains": "JetBrains Mono",
   "hubSettingsFontSystemMono": "系统等宽",
+  "hubSettingsFontFollowTheme": "跟随主题",
   "hubPermissionPhone": "手机",
   "hubPermissionPhoneConfirm": "手机操控确认",
   "hubHardwareEnterSends": "外接键盘按 Enter 发送",

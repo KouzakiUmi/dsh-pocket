@@ -4790,6 +4790,7 @@
   "hubSettingsFontMaple": "Maple Mono NF CN",
   "hubSettingsFontJetBrains": "JetBrains Mono",
   "hubSettingsFontSystemMono": "Monoespaciada del sistema",
+  "hubSettingsFontFollowTheme": "Según tema",
   "hubPermissionPhone": "Teléfono",
   "hubPermissionPhoneConfirm": "Confirmación de Control del teléfono",
   "hubHardwareEnterSends": "Enviar con Enter en teclado físico",

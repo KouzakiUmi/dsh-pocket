@@ -149,6 +149,32 @@ void main() {
     expect(native.renders.single['themeFont'], 'Body.ttf');
   });
 
+  testWidgets('explicit system UI font overrides a serif pack preview while followTheme keeps it', (tester) async {
+    final native = _NativeEditor(tester.binding.defaultBinaryMessenger);
+    addTearDown(native.dispose);
+    final pack = ThemePack.builtInById('paper')!;
+    final serifPack = pack.copyWith(typography: const ThemeTypographySpec(uiFont: 'serif'));
+    AppType.configureFonts(UiFontChoice.followTheme, MonoFontChoice.followTheme);
+    await _pump(tester, theme: buildLightTheme(themePack: serifPack));
+    await _open(tester);
+    expect(native.renders.single['previewFamily'], 'serif');
+    await native.emit(tester, 'cancel', _action(1));
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(const SizedBox());
+    native.renders.clear();
+    AppType.configureFonts(UiFontChoice.system, MonoFontChoice.followTheme);
+    addTearDown(() => AppType.configureFonts(UiFontChoice.followTheme, MonoFontChoice.followTheme));
+    await _pump(
+      tester,
+      initialPreferences: const {'ui_font': 'system'},
+      theme: buildLightTheme(themePack: serifPack),
+    );
+    await _open(tester);
+    expect(native.renders.single['previewFamily'], 'system');
+    expect(native.renders.single['uiFont'], {'family': 'system'});
+  });
+
   testWidgets('Android real entry sends the complete codec-safe model and Save independently commits', (tester) async {
     final native = _NativeEditor(tester.binding.defaultBinaryMessenger);
     addTearDown(native.dispose);

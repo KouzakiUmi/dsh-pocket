@@ -4,11 +4,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/android_features.dart';
+import '../../state/settings_state.dart' show UiFontChoice;
 import '../common/native_panel_host.dart';
 import '../theme/app_icons.dart';
 import '../theme/native_card_theme.dart';
 import '../theme/semantic_colors.dart';
 import '../theme/theme_style.dart';
+import '../theme/typography.dart';
 import 'composer_popover.dart';
 
 bool usesAndroidPalette(WidgetRef ref) => !kIsWeb && ref.watch(operatingSystemProvider) == 'android';
@@ -94,7 +96,8 @@ class _NativeComposerPaletteState extends State<NativeComposerPalette> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final style = DshThemeStyle.of(context);
-    final font = nativeThemeFont(style);
+    final explicitUi = AppType.uiFont != UiFontChoice.followTheme;
+    final font = explicitUi ? null : nativeThemeFont(style);
     // The selection is inset from the sheet, with no second stroke or rim.
     // Preserve map identity across streamed updates, just like the font below.
     final corners = style.pack == null ? null : (style.shapes.cornerStyle, style.composerRadius);
@@ -107,7 +110,7 @@ class _NativeComposerPaletteState extends State<NativeComposerPalette> {
         if (card != null) _highlight = {...card.style, 'stroke': 0, 'rim': 0, 'width': 0.0};
       }
     }
-    final family = theme.textTheme.bodyMedium?.fontFamily;
+    final family = explicitUi ? (AppType.sansFamily ?? 'system') : theme.textTheme.bodyMedium?.fontFamily;
     // NativePanel compares the model shallowly. Keep the nested font map
     // stable so an unrelated streaming update doesn't rebind the whole list.
     if (font != _themeFont || family != _family) {

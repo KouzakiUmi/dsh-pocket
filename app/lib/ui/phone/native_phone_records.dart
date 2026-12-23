@@ -50,7 +50,7 @@ Map<String, Object> nativePhoneRecordsModel({
     'cardStyle': ?card?.style,
     'accent': colors.primary.toARGB32(),
     if (card != null) 'onAccent': colors.onPrimary.toARGB32(),
-    ...nativeFontFields(nativeThemeFont(style), theme.textTheme.bodyMedium?.fontFamily),
+    ...nativeUiFontFields(style, family: theme.textTheme.bodyMedium?.fontFamily),
     'busy': busy,
     'rows': cappedRows,
   };

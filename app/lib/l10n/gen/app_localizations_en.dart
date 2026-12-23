@@ -16485,6 +16485,9 @@ class L10nEn extends L10n {
   String get hubSettingsFontSystemMono => 'System monospace';
 
   @override
+  String get hubSettingsFontFollowTheme => 'Follow theme';
+
+  @override
   String get hubPermissionPhone => 'Phone';
 
   @override

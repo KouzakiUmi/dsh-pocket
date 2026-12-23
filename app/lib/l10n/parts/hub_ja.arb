@@ -287,5 +287,6 @@
   "hubSettingsFontSourceHan": "Source Han Sans · Noto Sans SC",
   "hubSettingsFontMaple": "Maple Mono NF CN",
   "hubSettingsFontJetBrains": "JetBrains Mono",
-  "hubSettingsFontSystemMono": "システム等幅フォント"
+  "hubSettingsFontSystemMono": "システム等幅フォント",
+  "hubSettingsFontFollowTheme": "テーマに合わせる"
 }

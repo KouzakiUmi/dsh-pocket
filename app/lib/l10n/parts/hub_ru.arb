@@ -287,5 +287,6 @@
   "hubSettingsFontSourceHan": "Source Han Sans · Noto Sans SC",
   "hubSettingsFontMaple": "Maple Mono NF CN",
   "hubSettingsFontJetBrains": "JetBrains Mono",
-  "hubSettingsFontSystemMono": "Системный моноширинный"
+  "hubSettingsFontSystemMono": "Системный моноширинный",
+  "hubSettingsFontFollowTheme": "По теме"
 }

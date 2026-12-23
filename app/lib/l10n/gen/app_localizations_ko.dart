@@ -15802,6 +15802,9 @@ class L10nKo extends L10n {
   String get hubSettingsFontSystemMono => '시스템 고정폭 글꼴';
 
   @override
+  String get hubSettingsFontFollowTheme => '테마 따라가기';
+
+  @override
   String get hubPermissionPhone => '휴대폰';
 
   @override

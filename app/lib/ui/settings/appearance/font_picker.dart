@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../theme/native_card_theme.dart';
+import '../../theme/theme_style.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/android_features.dart';
 import '../../../state/settings_state.dart';
@@ -22,11 +23,13 @@ typedef _FontOption<T> = (T, String, String);
 String get _systemUiFamily => defaultTargetPlatform == TargetPlatform.iOS ? '.SF UI Text' : 'Roboto';
 
 String uiFontLabel(L10n l10n, UiFontChoice font) => switch (font) {
+  UiFontChoice.followTheme => l10n.hubSettingsFontFollowTheme,
   UiFontChoice.system => l10n.commonFollowSystem,
   UiFontChoice.sourceHan => l10n.hubSettingsFontSourceHan,
 };
 
 String monoFontLabel(L10n l10n, MonoFontChoice font) => switch (font) {
+  MonoFontChoice.followTheme => l10n.hubSettingsFontFollowTheme,
   MonoFontChoice.jetBrains => l10n.hubSettingsFontJetBrains,
   MonoFontChoice.maple => l10n.hubSettingsFontMaple,
   MonoFontChoice.system => l10n.hubSettingsFontSystemMono,
@@ -41,6 +44,7 @@ class FontPickers extends ConsumerWidget {
     final l10n = context.l10n;
     final uiFont = ref.watch(settingsProvider.select((s) => s.uiFont));
     final monoFont = ref.watch(settingsProvider.select((s) => s.monoFont));
+    final themeStyle = DshThemeStyle.of(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -58,6 +62,11 @@ class FontPickers extends ConsumerWidget {
               builder: (sheet) => _FontSheet<UiFontChoice>(
                 title: l10n.hubSettingsUiFont,
                 options: [
+                  (
+                    UiFontChoice.followTheme,
+                    l10n.hubSettingsFontFollowTheme,
+                    themeStyle.packUiPreviewFamily ?? _systemUiFamily,
+                  ),
                   (UiFontChoice.system, l10n.commonFollowSystem, _systemUiFamily),
                   (UiFontChoice.sourceHan, l10n.hubSettingsFontSourceHan, 'NotoSansSC'),
                 ],
@@ -81,6 +90,7 @@ class FontPickers extends ConsumerWidget {
               builder: (sheet) => _FontSheet<MonoFontChoice>(
                 title: l10n.hubSettingsMonoFont,
                 options: [
+                  (MonoFontChoice.followTheme, l10n.hubSettingsFontFollowTheme, themeStyle.packMonoPreviewFamily),
                   (MonoFontChoice.jetBrains, l10n.hubSettingsFontJetBrains, 'JetBrainsMono'),
                   (MonoFontChoice.maple, l10n.hubSettingsFontMaple, 'MapleMonoNF'),
                   (MonoFontChoice.system, l10n.hubSettingsFontSystemMono, 'monospace'),
@@ -206,6 +216,9 @@ class _NativeFontOptionsState<T extends Enum> extends State<_NativeFontOptions<T
         'options': [
           for (final (value, label, _) in widget.options) {'id': value.name, 'label': label},
         ],
+        'followThemeFont': _kind == 'ui'
+            ? nativeUiPreviewFields(DshThemeStyle.of(context))
+            : nativeMonoPreviewFields(DshThemeStyle.of(context)),
         'fg': colors.onSurface.toARGB32(),
         'muted': colors.onSurfaceVariant.toARGB32(),
         ...nativeCardFields(context, colors.surfaceContainerLowest),

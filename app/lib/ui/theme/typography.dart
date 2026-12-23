@@ -37,8 +37,8 @@ import '../../state/settings_state.dart';
 /// `MaterialApp` 里声明 `supportedLocales: [Locale('zh', 'CN'), ...]` 并接入
 /// `GlobalMaterialLocalizations`,否则在非中文系统语言下会取到日文字形。
 abstract final class AppType {
-  static UiFontChoice _uiFont = UiFontChoice.system;
-  static MonoFontChoice _monoFont = MonoFontChoice.jetBrains;
+  static UiFontChoice _uiFont = UiFontChoice.followTheme;
+  static MonoFontChoice _monoFont = MonoFontChoice.followTheme;
 
   /// Called once per app build, before any ThemeData is resolved.
   static void configureFonts(UiFontChoice ui, MonoFontChoice mono) {
@@ -46,18 +46,55 @@ abstract final class AppType {
     _monoFont = mono;
   }
 
+  static UiFontChoice get uiFont => _uiFont;
+  static MonoFontChoice get monoFont => _monoFont;
+
   /// 无衬线族。`null` = 系统默认(Android:Roboto + 系统中文字体)。
+  /// `followTheme` 本身不指定族(由主题包角色决定,见 DshThemeStyle)。
   static String? get sansFamily => switch (_uiFont) {
-    UiFontChoice.system => null,
+    UiFontChoice.followTheme || UiFontChoice.system => null,
     UiFontChoice.sourceHan => 'NotoSansSC',
   };
 
-  /// 打包的等宽族名(pubspec `fonts:` 里的 family)。
+  /// 打包的等宽族名(pubspec `fonts:` 里的 family)。`followTheme` 的基础默认
+  /// 为 JetBrainsMono;主题包 codeFont 角色由 DshThemeStyle.resolvedMonoFamily 解析。
   static String get monoFamily => switch (_monoFont) {
-    MonoFontChoice.jetBrains => 'JetBrainsMono',
+    MonoFontChoice.followTheme || MonoFontChoice.jetBrains => 'JetBrainsMono',
     MonoFontChoice.maple => 'MapleMonoNF',
     MonoFontChoice.system => 'monospace',
   };
+
+  /// Applies the user's explicit interface family to [base], stripping any pack
+  /// fontFamily / fontFamilyFallback so theme serif/mono/custom assets cannot leak
+  /// back in. Under `followTheme` [base] is returned unchanged.
+  static TextStyle applyUiFamily(TextStyle base) {
+    if (_uiFont == UiFontChoice.followTheme) return base;
+    return TextStyle(
+      inherit: base.inherit,
+      color: base.color,
+      backgroundColor: base.backgroundColor,
+      fontSize: base.fontSize,
+      fontWeight: base.fontWeight,
+      fontStyle: base.fontStyle,
+      letterSpacing: base.letterSpacing,
+      wordSpacing: base.wordSpacing,
+      textBaseline: base.textBaseline,
+      height: base.height,
+      leadingDistribution: base.leadingDistribution,
+      locale: base.locale,
+      foreground: base.foreground,
+      background: base.background,
+      shadows: base.shadows,
+      fontFeatures: base.fontFeatures,
+      fontVariations: base.fontVariations,
+      decoration: base.decoration,
+      decorationColor: base.decorationColor,
+      decorationStyle: base.decorationStyle,
+      decorationThickness: base.decorationThickness,
+      debugLabel: base.debugLabel,
+      fontFamily: sansFamily,
+    );
+  }
 
   /// Source operators remain separate glyphs (<=, !=, ->), not programming
   /// ligatures. This changes shaping only, never the text copied or selected.

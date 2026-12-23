@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/settings_state.dart';
 import '../../themes/theme_pack.dart';
 import 'accent.dart';
 import 'highlight_theme.dart';
@@ -255,9 +256,43 @@ class DshThemeStyle extends ThemeExtension<DshThemeStyle> {
     return base;
   }
 
+  /// The pack's UI font role for previews (ignores the user's current choice).
+  String? get packUiPreviewFamily => applyFontRole(const TextStyle(), typography.uiFont).fontFamily;
+
+  /// The pack's codeFont role resolved for followTheme previews (ignores user choice).
+  String get packMonoPreviewFamily {
+    final role = typography.codeFont;
+    if (role == 'monospace' || role == 'mono') return 'monospace';
+    return loadedFonts[role] ?? 'JetBrainsMono';
+  }
+
+  /// Effective monospace family after applying the user's code font priority.
+  String get resolvedMonoFamily {
+    if (AppType.monoFont != MonoFontChoice.followTheme) return AppType.monoFamily;
+    final role = typography.codeFont;
+    if (role == 'JetBrainsMono') return AppType.monoFamily;
+    if (role == 'monospace' || role == 'mono') return 'monospace';
+    return loadedFonts[role] ?? AppType.monoFamily;
+  }
+
+  /// Effective monospace fallback chain matching [resolvedMonoFamily].
+  List<String> get resolvedMonoFallback {
+    if (AppType.monoFont == MonoFontChoice.followTheme && loadedFonts.containsKey(typography.codeFont)) {
+      return [AppType.monoFamily, ...AppType.monoFallback];
+    }
+    return AppType.monoFallback;
+  }
+
+  /// UI role application: theme role under followTheme, user family otherwise.
+  TextStyle applyUiFontRole(TextStyle base, [String? role]) => AppType.uiFont == UiFontChoice.followTheme
+      ? applyFontRole(base, role ?? typography.uiFont)
+      : AppType.applyUiFamily(base);
+
   TextStyle readingTextStyle(TextStyle base) {
     final spec = typography;
-    final withFont = applyFontRole(base, spec.readingFont);
+    final withFont = AppType.uiFont == UiFontChoice.followTheme
+        ? applyFontRole(base, spec.readingFont)
+        : AppType.applyUiFamily(base);
     final baseSize = withFont.fontSize ?? 16.0;
     return withFont.copyWith(
       fontSize: baseSize * spec.readingScale,
@@ -279,37 +314,28 @@ class DshThemeStyle extends ThemeExtension<DshThemeStyle> {
 
   TextStyle headingTextStyle(TextStyle base) {
     final spec = typography;
-    final withFont = applyFontRole(base, spec.headingFont);
+    final withFont = AppType.uiFont == UiFontChoice.followTheme
+        ? applyFontRole(base, spec.headingFont)
+        : AppType.applyUiFamily(base);
     final baseSize = withFont.fontSize ?? 28.0;
     return _headingTraits(withFont.copyWith(fontSize: baseSize * spec.headingScale));
   }
 
   /// The chat header's title in the role the pack picked for it.
   TextStyle headerTitleTextStyle(TextStyle base) => switch (components.headerTitleFont) {
-    ThemeHeaderTitleFont.ui => base,
-    ThemeHeaderTitleFont.heading => applyFontRole(base, typography.headingFont),
-    ThemeHeaderTitleFont.code => codeTextStyle(applyFontRole(base, 'mono'), scale: false),
+    ThemeHeaderTitleFont.ui => AppType.applyUiFamily(base),
+    ThemeHeaderTitleFont.heading => applyUiFontRole(base, typography.headingFont),
+    ThemeHeaderTitleFont.code => codeTextStyle(base, scale: false),
   };
 
   TextStyle codeTextStyle(TextStyle input, {bool scale = true}) {
     final codeScale = typography.codeScale;
     final base = scale && codeScale != 1.0 ? input.copyWith(fontSize: (input.fontSize ?? 13.0) * codeScale) : input;
-    final role = typography.codeFont;
-    if (role == 'JetBrainsMono') {
-      return base.copyWith(
-        fontFamily: AppType.monoFamily,
-        fontFeatures: AppType.monoFeatures,
-        fontFamilyFallback: AppType.monoFallback,
-      );
-    }
-    if (role == 'monospace' || role == 'mono') {
-      return base.copyWith(fontFamily: 'monospace', fontFamilyFallback: AppType.monoFallback);
-    }
-    final customFamily = loadedFonts[role];
-    if (customFamily != null) {
-      return base.copyWith(fontFamily: customFamily, fontFamilyFallback: [AppType.monoFamily, ...AppType.monoFallback]);
-    }
-    return base;
+    return base.copyWith(
+      fontFamily: resolvedMonoFamily,
+      fontFeatures: AppType.monoFeatures,
+      fontFamilyFallback: resolvedMonoFallback,
+    );
   }
 
   @override
@@ -723,9 +749,13 @@ TextTheme applyThemePackTypography(TextTheme base, ThemePack? pack, Map<String, 
   final style = DshThemeStyle(pack: pack, loadedFonts: loadedFonts);
   final uiRole = pack.typography.uiFont;
   final headingRole = pack.typography.headingFont;
-  TextStyle? mapUi(TextStyle? s) => s == null ? null : style.applyFontRole(s, uiRole);
-  TextStyle? mapHeading(TextStyle? s) =>
-      s == null ? null : style._headingTraits(style.applyFontRole(mapUi(s)!, headingRole));
+  TextStyle? mapUi(TextStyle? s) => s == null ? null : style.applyUiFontRole(s, uiRole);
+  TextStyle? mapHeading(TextStyle? s) {
+    if (s == null) return null;
+    final withUi = mapUi(s)!;
+    final withFont = AppType.uiFont == UiFontChoice.followTheme ? style.applyFontRole(withUi, headingRole) : withUi;
+    return style._headingTraits(withFont);
+  }
 
   return base.copyWith(
     displayLarge: mapHeading(base.displayLarge),

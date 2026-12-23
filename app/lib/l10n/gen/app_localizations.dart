@@ -28865,6 +28865,12 @@ abstract class L10n {
   /// **'系统等宽'**
   String get hubSettingsFontSystemMono;
 
+  /// No description provided for @hubSettingsFontFollowTheme.
+  ///
+  /// In zh, this message translates to:
+  /// **'跟随主题'**
+  String get hubSettingsFontFollowTheme;
+
   /// No description provided for @hubPermissionPhone.
   ///
   /// In zh, this message translates to:

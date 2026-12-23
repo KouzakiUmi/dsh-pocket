@@ -98,8 +98,7 @@ class _NativeProcessRowState extends State<NativeProcessRow> {
     }
     final fields = <String, Object?>{
       ...font,
-      if (widget.mono || widget.kind == 'command')
-        'monoFont': nativeFontFields(nativeThemeFont(style, role: style.typography.codeFont), AppType.monoFamily),
+      if (widget.mono || widget.kind == 'command') 'monoFont': nativeMonoFontFields(style),
       'cardStyle': ?nativeCardTheme(context, modelRadius: BorderRadius.circular(AppShape.sm))?.style,
       'kind': widget.kind,
       'label': widget.label,

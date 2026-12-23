@@ -1,4 +1,5 @@
 import 'package:dsh_app/l10n/l10n.dart';
+import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/theme/native_card_theme.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:flutter/material.dart';
@@ -49,5 +50,43 @@ void main() {
       expect(switches['onTrack'], theme.colorScheme.primary.toARGB32());
       expect(switches['check'], isNotNull);
     }
+  });
+
+  testWidgets('native font fields follow user font priority over pack roles', (tester) async {
+    const serifPack = ThemePack(
+      id: 'user-serif',
+      name: 'Serif',
+      typography: ThemeTypographySpec(uiFont: 'serif', codeFont: 'monospace'),
+    );
+    Future<BuildContext> contextFor(UiFontChoice ui, MonoFontChoice mono) async {
+      AppType.configureFonts(ui, mono);
+      final theme = buildLightTheme(themePack: serifPack);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) {
+                return const SizedBox(key: ValueKey('probe'));
+              },
+            ),
+          ),
+        ),
+      );
+      return tester.element(find.byKey(const ValueKey('probe')));
+    }
+
+    addTearDown(() => AppType.configureFonts(UiFontChoice.followTheme, MonoFontChoice.followTheme));
+
+    final follow = await contextFor(UiFontChoice.followTheme, MonoFontChoice.followTheme);
+    expect(nativeCardFields(follow, Colors.white)['uiFont'], {'family': 'serif'});
+    expect(nativeMonoFontFields(DshThemeStyle.of(follow)), {'family': 'monospace'});
+
+    final explicit = await contextFor(UiFontChoice.system, MonoFontChoice.maple);
+    expect(nativeCardFields(explicit, Colors.white)['uiFont'], {'family': 'system'});
+    expect(nativeSettingsFont(explicit), {
+      'uiFont': {'family': 'system'},
+    });
+    expect(nativeMonoFontFields(DshThemeStyle.of(explicit)), {'family': 'MapleMonoNF'});
   });
 }

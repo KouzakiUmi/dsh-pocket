@@ -15774,6 +15774,9 @@ class L10nJa extends L10n {
   String get hubSettingsFontSystemMono => 'システム等幅フォント';
 
   @override
+  String get hubSettingsFontFollowTheme => 'テーマに合わせる';
+
+  @override
   String get hubPermissionPhone => 'スマホ';
 
   @override

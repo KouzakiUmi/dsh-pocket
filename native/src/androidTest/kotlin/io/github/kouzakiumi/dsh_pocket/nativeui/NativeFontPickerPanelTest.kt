@@ -14,11 +14,13 @@ import android.widget.TextView
 @Suppress("DEPRECATION")
 class NativeFontPickerPanelTest : InstrumentationTestCase() {
     private val uiOptions = listOf(
+        mapOf("id" to "followTheme", "label" to "跟随主题"),
         mapOf("id" to "system", "label" to "跟随系统"),
         mapOf("id" to "sourceHan", "label" to "思源黑体"),
     )
 
     private val monoOptions = listOf(
+        mapOf("id" to "followTheme", "label" to "跟随主题"),
         mapOf("id" to "jetBrains", "label" to "JetBrains Mono"),
         mapOf("id" to "maple", "label" to "Maple Mono NF"),
         mapOf("id" to "system", "label" to "系统等宽"),
@@ -27,7 +29,7 @@ class NativeFontPickerPanelTest : InstrumentationTestCase() {
     private fun model(
         viewEpoch: Int = 1,
         kind: String = "ui",
-        selectedId: String = "system",
+        selectedId: String = "followTheme",
         options: List<Map<String, Any?>> = if (kind == "ui") uiOptions else monoOptions,
         sample: String = "Ag 永 01",
     ): Map<String, Any?> = mapOf(
@@ -61,11 +63,17 @@ class NativeFontPickerPanelTest : InstrumentationTestCase() {
         val face = NativeBundledFont.load(instrumentation.context.assets, NativeBundledFont.NOTO_SANS_SC) {
             it.substringAfterLast('/')
         }
+        val themeFace = Typeface.SERIF
         val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
         val panel = NativeFontPickerPanel(context, action = { _, _ -> }, onHeightChanged = {},
-            typefaceFor = { _, id -> if (id == "sourceHan") face else Typeface.DEFAULT })
-        panel.render(model(options = listOf(uiOptions.first(), uiOptions.last() + ("label" to "思源黑体 · Noto Sans SC"))))
+            typefaceFor = { _, id -> if (id == "sourceHan") face else if (id == "followTheme") themeFace else Typeface.DEFAULT })
+        panel.render(model(options = uiOptions.map {
+            if (it["id"] == "sourceHan") it + ("label" to "思源黑体 · Noto Sans SC") else it
+        }))
         panel.layoutAt(320)
+        val followRow = panel.findViewWithTag<LinearLayout>("followTheme")!!
+        assertSame(themeFace, rowTextViews(followRow).second.typeface)
+        assertTrue(followRow.createAccessibilityNodeInfo().isChecked)
         val row = panel.findViewWithTag<LinearLayout>("sourceHan")!!
         val (label, sample) = rowTextViews(row)
         assertSame(face, sample.typeface)
@@ -81,6 +89,7 @@ class NativeFontPickerPanelTest : InstrumentationTestCase() {
         val actions = mutableListOf<Pair<String, Map<String, Any>>>()
         val heights = mutableListOf<Double>()
         val faces = mapOf(
+            ("mono" to "followTheme") to Typeface.SERIF,
             ("mono" to "jetBrains") to Typeface.MONOSPACE,
             ("mono" to "maple") to Typeface.SERIF,
             ("mono" to "system") to Typeface.SANS_SERIF,
@@ -139,6 +148,14 @@ class NativeFontPickerPanelTest : InstrumentationTestCase() {
         panel.render(model(viewEpoch = 3, kind = "mono", selectedId = "jetBrains"))
         assertTrue(sysRow.isEnabled)
         assertSame(jbRow, panel.findViewWithTag<LinearLayout>("jetBrains"))
+        panel.findViewWithTag<LinearLayout>("followTheme")!!.performClick()
+        assertEquals(
+            listOf(
+                "select" to mapOf("viewEpoch" to 2, "kind" to "mono", "id" to "jetBrains"),
+                "select" to mapOf("viewEpoch" to 3, "kind" to "mono", "id" to "followTheme"),
+            ),
+            actions,
+        )
         panel.dispose()
     }
 
@@ -247,6 +264,7 @@ class NativeFontPickerPanelTest : InstrumentationTestCase() {
                 kind = "mono",
                 selectedId = "maple",
                 options = listOf(
+                    mapOf("id" to "followTheme", "label" to "跟随主题等宽"),
                     mapOf("id" to "jetBrains", "label" to "JetBrains Mono 编程等宽字体"),
                     mapOf("id" to "maple", "label" to "Maple Mono NF 中文等宽预览"),
                     mapOf("id" to "system", "label" to "系统默认等宽字体"),

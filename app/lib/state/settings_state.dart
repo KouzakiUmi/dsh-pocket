@@ -12,9 +12,9 @@ import 'preference_write_queue.dart';
 import 'provider_keys.dart';
 import 'read_list_epoch.dart';
 
-enum UiFontChoice { system, sourceHan }
+enum UiFontChoice { followTheme, system, sourceHan }
 
-enum MonoFontChoice { jetBrains, maple, system }
+enum MonoFontChoice { followTheme, jetBrains, maple, system }
 
 /// User settings: the DeepSeek API key (and custom-provider keys, see
 /// [ProviderKeyVault]) live in the Android Keystore-backed secure storage;
@@ -23,8 +23,8 @@ class AppSettings {
   const AppSettings({
     this.apiKey = '',
     this.themeMode = ThemeMode.system,
-    this.uiFont = UiFontChoice.system,
-    this.monoFont = MonoFontChoice.jetBrains,
+    this.uiFont = UiFontChoice.followTheme,
+    this.monoFont = MonoFontChoice.followTheme,
     this.autoStartLocal = true,
     this.autoStartLocalExplicit = true,
     this.autoApproveCommands = false,
@@ -48,10 +48,12 @@ class AppSettings {
   final String apiKey;
   final ThemeMode themeMode;
 
-  /// Font used by native interface text; null family means the system sans.
+  /// Font used by interface text; `followTheme` leaves the family to the theme pack,
+  /// while explicit choices override the pack's family roles.
   final UiFontChoice uiFont;
 
-  /// Font used by code, terminal output and other monospace text.
+  /// Font used by code, terminal output and other monospace text; `followTheme`
+  /// uses the theme pack's `codeFont` role.
   final MonoFontChoice monoFont;
 
   /// Start the local DSH automatically when the app opens.
@@ -288,8 +290,8 @@ class SettingsController extends Notifier<AppSettings> {
         (m) => m.name == prefs?.getString(_themeKey),
         orElse: () => ThemeMode.system,
       ),
-      uiFont: UiFontChoice.values.firstWhere((f) => f.name == uiFont, orElse: () => UiFontChoice.system),
-      monoFont: MonoFontChoice.values.firstWhere((f) => f.name == monoFont, orElse: () => MonoFontChoice.jetBrains),
+      uiFont: UiFontChoice.values.firstWhere((f) => f.name == uiFont, orElse: () => UiFontChoice.followTheme),
+      monoFont: MonoFontChoice.values.firstWhere((f) => f.name == monoFont, orElse: () => MonoFontChoice.followTheme),
       autoStartLocal: prefs?.getBool(_autoStartKey) ?? ref.read(performanceDefaultsProvider).autoStartLocal,
       autoStartLocalExplicit: explicitAutoStart,
       autoApproveCommands: prefs?.getBool(_autoApproveKey) ?? false,

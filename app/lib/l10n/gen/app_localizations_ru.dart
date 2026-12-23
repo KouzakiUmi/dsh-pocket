@@ -17223,6 +17223,9 @@ class L10nRu extends L10n {
   String get hubSettingsFontSystemMono => 'Системный моноширинный';
 
   @override
+  String get hubSettingsFontFollowTheme => 'По теме';
+
+  @override
   String get hubPermissionPhone => 'Телефон';
 
   @override

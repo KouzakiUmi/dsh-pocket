@@ -10,10 +10,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart' show WidgetRef;
 
 import '../../l10n/l10n.dart';
 import '../../state/android_features.dart' show operatingSystemProvider;
+import '../../state/settings_state.dart' show UiFontChoice;
 import '../theme/app_icons.dart';
 import '../theme/native_card_theme.dart';
 import '../theme/semantic_colors.dart';
 import '../theme/theme_style.dart';
+import '../theme/typography.dart';
 
 /// All Android catalogs use the same native view, regardless of their length.
 bool usesAndroidModelPicker(WidgetRef ref) => !kIsWeb && ref.watch(operatingSystemProvider) == 'android';
@@ -128,7 +130,7 @@ class NativeModelList extends StatelessWidget {
         colors: theme.colorScheme,
         card: nativeCardTheme(context, modelRadius: layout == ModelCardLayout.hive ? null : style.groupRadius),
         metrics: modelCardMetrics(context),
-        themeFont: nativeThemeFont(style),
+        themeFont: AppType.uiFont == UiFontChoice.followTheme ? nativeThemeFont(style) : null,
         muted: theme.extension<DshColors>()?.textTertiary ?? theme.colorScheme.onSurfaceVariant,
       ),
     );

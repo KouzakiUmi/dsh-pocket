@@ -4790,6 +4790,7 @@
   "hubSettingsFontMaple": "Maple Mono NF CN",
   "hubSettingsFontJetBrains": "JetBrains Mono",
   "hubSettingsFontSystemMono": "システム等幅フォント",
+  "hubSettingsFontFollowTheme": "テーマに合わせる",
   "hubPermissionPhone": "スマホ",
   "hubPermissionPhoneConfirm": "スマホ操作の確認",
   "hubHardwareEnterSends": "外付けキーボードの Enter で送信",
