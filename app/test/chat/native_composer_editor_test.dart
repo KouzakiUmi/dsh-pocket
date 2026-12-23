@@ -254,15 +254,23 @@ void main() {
 
       // Echo render from controller notification with identical value: externalRevision stays put.
       final echoRev = views.editorModel['revision'];
+      final echoExternalRev = views.editorModel['externalRevision'];
       input.notifyListeners();
       await pumpFrames(tester, 3);
       expect(views.editorModel['revision'], echoRev);
+      expect(views.editorModel['externalRevision'], echoExternalRev);
       expect(revBeforeNative, isNot(echoRev));
 
       // Stale / duplicate inputSeq callbacks cannot overwrite newer draft.
       await views.emitEditorEdit('过期内容', inputSeq: 1, viewEpoch: views.editorModel['viewEpoch'] as int);
       await pumpFrames(tester, 3);
       expect(input.text, '拼音pinyin');
+
+      // A real external edit after the echo still advances externalRevision and revision.
+      input.value = const TextEditingValue(text: '外部再改', selection: TextSelection.collapsed(offset: 4));
+      await pumpFrames(tester, 3);
+      expect(views.editorModel['externalRevision'], greaterThan(echoExternalRev as int));
+      expect(views.editorModel['revision'], greaterThan(echoRev as int));
     });
 
     testWidgets('controller identity or epoch change retires old draft callbacks', (tester) async {
@@ -433,6 +441,48 @@ void main() {
       final field = tester.widget<TextField>(find.byType(TextField));
       expect(field.contentInsertionConfiguration, isNotNull);
       expect(field.contentInsertionConfiguration!.allowedMimeTypes, nativeComposerContentMimeTypes);
+    });
+
+    testWidgets('Android wrapping draft lifts above the keys without dry layout', (tester) async {
+      usePhoneView(tester);
+      input.text = '短草稿';
+      final narrow = ValueNotifier(false);
+      addTearDown(narrow.dispose);
+      await tester.pumpWidget(
+        testApp(
+          Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: ValueListenableBuilder<bool>(
+                valueListenable: narrow,
+                builder: (context, isNarrow, _) => Composer(
+                  controller: input,
+                  focusNode: focus,
+                  connected: true,
+                  running: false,
+                  onSend: () {},
+                  onStop: () {},
+                  leading: const SizedBox(key: Key('lead'), width: 36, height: 36),
+                  accessory: isNarrow ? const SizedBox(key: Key('ring'), width: 64, height: 36) : null,
+                  footer: const SizedBox(width: 100, height: 36),
+                ),
+              ),
+            ),
+          ),
+          overrides: [operatingSystemProvider.overrideWithValue('android')],
+        ),
+      );
+      await tester.pumpAndSettle();
+      final editorFinder = find.byType(NativeComposerEditor);
+      final leadFinder = find.byKey(const Key('lead'));
+      expect(tester.getRect(editorFinder).left, greaterThan(tester.getRect(leadFinder).right));
+
+      input.text = '这是一段足够长的中文草稿用来在单排空间被上下文环压缩之后自动折行并抬到按键所在行的上方';
+      narrow.value = true;
+      await tester.pumpAndSettle();
+
+      expect(tester.getRect(editorFinder).bottom, lessThanOrEqualTo(tester.getRect(leadFinder).top + 0.5));
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('fullscreen reparent keeps one editor State, channel, focus and composing', (tester) async {
