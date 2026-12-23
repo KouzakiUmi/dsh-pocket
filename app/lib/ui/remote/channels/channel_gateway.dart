@@ -24,6 +24,12 @@ import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../agent_sign_in_page.dart' show AgentRowSpinner;
 
+/// Whether [GatewayStatusCard] has anything to say (the native row uses it too).
+bool gatewayStatusVisible(ModelChannels all) {
+  final gateway = all.gateway;
+  return gateway != null && (gateway.running || all.channels.any((channel) => channel.transport == 'gateway'));
+}
+
 /// The gateway's row; nothing while it is off and no channel goes through it.
 class GatewayStatusCard extends StatelessWidget {
   const GatewayStatusCard({super.key, required this.all});
@@ -33,10 +39,7 @@ class GatewayStatusCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final gateway = all.gateway;
-    if (gateway == null) return const SizedBox.shrink();
-    if (!gateway.running && !all.channels.any((channel) => channel.transport == 'gateway')) {
-      return const SizedBox.shrink();
-    }
+    if (gateway == null || !gatewayStatusVisible(all)) return const SizedBox.shrink();
     final l10n = context.l10n;
     final labels = {for (final target in all.targets) target.backend: target.label};
     return Padding(

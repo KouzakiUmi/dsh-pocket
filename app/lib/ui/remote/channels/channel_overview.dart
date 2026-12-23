@@ -64,7 +64,7 @@ class ChannelOverview extends ConsumerWidget {
                     ChannelTag(channelTransportLabel(l10n, channel.transport)),
                     if (channel.endpoints.length > 1) ChannelTag(l10n.channelProtocolCount(channel.endpoints.length)),
                   ]),
-                  subtitle: _about(l10n, channel),
+                  subtitle: channelAbout(all, l10n, channel),
                   subtitleMaxLines: 2,
                   chevron: true,
                   onTap: () => unawaited(openChannelForm(context, ref, all, channel: channel)),
@@ -91,8 +91,8 @@ class ChannelOverview extends ConsumerWidget {
                 key: ValueKey('channel-target-${target.backend}'),
                 leading: AgentMark(id: target.backend, label: target.label),
                 title: target.label,
-                subtitle: _route(l10n, target),
-                trailing: ProviderDot(_tone(l10n, target)),
+                subtitle: channelRoute(all, l10n, target),
+                trailing: ProviderDot(channelRouteTone(all, l10n, target)),
                 chevron: true,
                 // One not on the Host yet: how to get it, on its own page.
                 onTap: target.installed
@@ -113,40 +113,42 @@ class ChannelOverview extends ConsumerWidget {
       ],
     );
   }
+}
 
-  /// A channel's summary and who runs on it.
-  String _about(L10n l10n, ModelChannel channel) {
-    final users = [
-      for (final target in all.targets)
-        if (channel.uses.contains(target.backend)) target.label,
-      if (channel.dsh != null) 'DSH',
-    ];
-    return [channelSummary(channel), users.isEmpty ? l10n.modelChannelsUnused : users.join('、')].join(' · ');
+/// A channel's summary and who runs on it. Shared with the native overview.
+String channelAbout(ModelChannels all, L10n l10n, ModelChannel channel) {
+  final users = [
+    for (final target in all.targets)
+      if (channel.uses.contains(target.backend)) target.label,
+    if (channel.dsh != null) 'DSH',
+  ];
+  return [channelSummary(channel), users.isEmpty ? l10n.modelChannelsUnused : users.join('、')].join(' · ');
+}
+
+ModelChannel? _active(ModelChannels all, ModelChannelTarget target) =>
+    all.channels.where((channel) => channel.id == target.active).firstOrNull ?? all.usedBy(target.backend);
+
+/// What new chats with [target] run on, in a few words.
+String channelRoute(ModelChannels all, L10n l10n, ModelChannelTarget target) {
+  if (!target.installed) return l10n.agentBackendNotInstalled;
+  if (target.many) {
+    final used = all.channels.where((channel) => channel.uses.contains(target.backend)).length;
+    return [
+      if (target.oauth == 'ok') l10n.channelOfficial,
+      if (used > 0) l10n.modelChannelsCount(used),
+      if (target.oauth != 'ok' && used == 0) l10n.agentSignInMissing,
+    ].join(' · ');
   }
-
-  ModelChannel? _active(ModelChannelTarget target) =>
-      all.channels.where((channel) => channel.id == target.active).firstOrNull ?? all.usedBy(target.backend);
-
-  /// What new chats with [target] run on, in a few words.
-  String _route(L10n l10n, ModelChannelTarget target) {
-    if (!target.installed) return l10n.agentBackendNotInstalled;
-    if (target.many) {
-      final used = all.channels.where((channel) => channel.uses.contains(target.backend)).length;
-      return [
-        if (target.oauth == 'ok') l10n.channelOfficial,
-        if (used > 0) l10n.modelChannelsCount(used),
-        if (target.oauth != 'ok' && used == 0) l10n.agentSignInMissing,
-      ].join(' · ');
-    }
-    if (_active(target) case final channel?) {
-      return '${channel.name} · ${channelTransportLabel(l10n, channel.transport)}';
-    }
-    return '${l10n.channelOfficial} · ${channelOauthState(l10n, target.oauth).$2}';
+  if (_active(all, target) case final channel?) {
+    return '${channel.name} · ${channelTransportLabel(l10n, channel.transport)}';
   }
+  return '${l10n.channelOfficial} · ${channelOauthState(l10n, target.oauth).$2}';
+}
 
-  StatusTone _tone(L10n l10n, ModelChannelTarget target) {
-    if (!target.installed) return StatusTone.idle;
-    if (_active(target) != null || all.channels.any((c) => c.uses.contains(target.backend))) return StatusTone.ok;
-    return channelOauthState(l10n, target.oauth).$1;
+StatusTone channelRouteTone(ModelChannels all, L10n l10n, ModelChannelTarget target) {
+  if (!target.installed) return StatusTone.idle;
+  if (_active(all, target) != null || all.channels.any((c) => c.uses.contains(target.backend))) {
+    return StatusTone.ok;
   }
+  return channelOauthState(l10n, target.oauth).$1;
 }
