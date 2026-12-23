@@ -249,7 +249,7 @@ Widget _nativeText(
       // box wraps a couple of trailing characters onto a line of their own.
       final shrink = prompt ? painter.maxIntrinsicWidth : double.infinity;
       final allowance = math.max(12.0, (style.fontSize ?? 16.0) * 1.2);
-      final width = !prompt ? maxWidth : math.min(maxWidth, math.ceil(shrink + allowance));
+      final width = !prompt ? maxWidth : math.min(maxWidth, (shrink + allowance).ceilToDouble());
       // Leave room for differences in Android font metrics. Split after
       // Markdown parsing so references and multiline emphasis survive.
       final limit = math.min(1500.0, 3200 / MediaQuery.devicePixelRatioOf(context));
