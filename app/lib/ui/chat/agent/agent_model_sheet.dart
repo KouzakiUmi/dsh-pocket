@@ -34,6 +34,8 @@ import '../../../state/hosts_state.dart';
 import '../../../state/model_channels_state.dart';
 import '../../../state/pi_channel_models.dart';
 import '../../common/app_sheet.dart';
+import '../../common/native_action_panel.dart' show nativeActionsProvider;
+import '../../common/native_option_list.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../common/smooth_size.dart';
 import '../../remote/agent_settings_page.dart';
@@ -298,15 +300,19 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
   }
 
   Future<void> _pickEffort(String? effort) async {
-    if (!mounted || !_sameConversation || _busy) return;
+    if (!mounted || !_sameConversation || _busy || _effort != null) return;
     final view = ref.read(agentChatProvider);
+    if (view.effort == effort) return;
+    final current = ref.read(agentChatControlsProvider).view;
+    if (effort != null && !current.capabilities.efforts.any((e) => e.id == effort)) return;
+    final model = current.model;
+    if (view.backendId == 'acp:pi' && model != null && ref.read(piChannelModelsProvider)?.allows(model) == false) {
+      return;
+    }
     final live = view.started;
     final verify = live && view.backendId == 'acp:pi';
     if (view.backendId == 'acp:pi') {
-      final current = ref.read(agentChatControlsProvider).view;
-      final model = current.model;
-      if (model != null && ref.read(piChannelModelsProvider)?.allows(model) == false) return;
-      if (effort != null && !current.capabilities.efforts.any((e) => e.id == effort)) return;
+      if (!live && effort == null) return;
     }
     setState(() {
       _failure = null;
@@ -376,6 +382,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     final efforts = unavailable ? const <AgentOption>[] : caps.efforts;
     final livePi = view.started && view.backendId == 'acp:pi';
     final effort = _effort == null ? view.effort : _effort!.$1;
+    final native = ref.watch(nativeActionsProvider);
     const inset = SheetTitleBar.inset;
 
     return SessionModelSheet(
@@ -470,6 +477,14 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
                         ? l10n.piThinkingOffOnly
                         : effortLabel(efforts.single.id, efforts.single.label),
                   )
+                : native
+                ? _nativeEfforts(
+                    l10n: l10n,
+                    efforts: efforts,
+                    selected: efforts.any((e) => e.id == effort) ? effort : null,
+                    includeDefault: !livePi,
+                    locked: locked,
+                  )
                 : AgentEffortPicker(
                     height: 40,
                     efforts: efforts,
@@ -500,6 +515,41 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
             ),
           ),
         ),
+      ],
+    );
+  }
+
+  Widget _nativeEfforts({
+    required L10n l10n,
+    required List<AgentOption> efforts,
+    required String? selected,
+    required bool includeDefault,
+    required bool locked,
+  }) {
+    final choices = disambiguateEffortChoices([
+      if (includeDefault) (value: null, label: l10n.commonDefault),
+      for (final option in efforts) (value: option.id, label: effortLabel(option.id, option.label)),
+    ]);
+    final view = ref.read(agentChatProvider);
+    return NativeOptionList(
+      id: 'agent-effort',
+      // A native row is addressed by revision and position. Scope the same
+      // labels to this owner and catalog even if a switch later restores them.
+      scope: (
+        widget.owner,
+        widget.scope,
+        view.model,
+        selected,
+        includeDefault,
+        [for (final option in efforts) option.id],
+      ),
+      rows: [
+        for (final choice in choices)
+          NativeOptionRow({
+            'kind': 'item',
+            'title': choice.label,
+            'selected': choice.value == selected,
+          }, pick: locked || choice.value == selected ? null : () => unawaited(_pickEffort(choice.value))),
       ],
     );
   }
