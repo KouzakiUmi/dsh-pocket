@@ -187,15 +187,6 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     ref.listenManual(draftStoreProvider.select((s) => s.loaded), (_, loaded) {
       if (loaded && _input.text.isEmpty) setState(() => _showDraft(ref.read(draftStoreProvider).drafts[_draftKey]));
     });
-    _takeDraft(ref.read(agentDraftProvider));
-  }
-
-  /// A handoff's first message: into the composer, for the user to send.
-  void _takeDraft(String? text) {
-    if (text == null) return;
-    _input.text = text;
-    _focus.requestFocus();
-    Future.microtask(() => ref.read(agentDraftProvider.notifier).put(null));
   }
 
   /// A suggestion goes into the composer, as on DSH's new chat.
@@ -249,10 +240,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
   // 草稿
 
   /// [backend]'s conversation [session] on the active Host (null: its new chat).
-  String _keyOf(String backend, String? session) {
-    final host = ref.read(activeHostProvider);
-    return 'agent:${host.kind.name}.${host.id}:$backend:${session ?? 'new'}';
-  }
+  String _keyOf(String backend, String? session) => agentDraftKey(ref.read(activeHostProvider), backend, session);
 
   void _saveDraft() => _draftStore.save(_draftKey, _input.text, _drafts);
 
@@ -791,7 +779,6 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final view = ref.watch(agentChatProvider);
-    ref.listen(agentDraftProvider, (_, text) => _takeDraft(text));
     ref.listen(agentChatProvider.select((v) => (v.backendId, v.conversationKey, v.conversation)), _onConversation);
     ref.listen(activeHostProvider, (_, _) {
       _attachmentPick = null;

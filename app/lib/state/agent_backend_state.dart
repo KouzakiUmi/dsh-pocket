@@ -16,6 +16,7 @@ import 'agent_transcript_cache.dart';
 import 'attachments.dart' show DraftAttachment, withUploadedFiles;
 import 'chat_state.dart' show PendingPrompt, SendMode;
 import 'connection_state.dart';
+import 'draft_store.dart';
 import 'hosts_state.dart';
 import 'sessions_state.dart';
 import 'workspaces_state.dart';
@@ -2045,28 +2046,48 @@ Future<List<AgentInputImage>> fitAgentImages(List<DraftAttachment> images, Agent
 
 final agentChatProvider = NotifierProvider<AgentChatController, AgentChatView>(AgentChatController.new);
 
-/// Text waiting for the agent composer (a handoff); the chat screen takes it once.
-class AgentDraft extends Notifier<String?> {
-  @override
-  String? build() => null;
-
-  void put(String? text) => state = text;
-}
-
-final agentDraftProvider = NotifierProvider<AgentDraft, String?>(AgentDraft.new);
+String agentDraftKey(HostRef host, String backend, String? session) =>
+    'agent:${host.kind.name}.${host.id}:$backend:${session ?? 'new'}';
 
 /// Opens [backend] on a fresh chat with [text] in the composer; nothing is
 /// sent until the user sends it.
 Future<void> continueInAgent(WidgetRef ref, String backend, String text) async {
   final host = ref.read(activeHostProvider);
-  final disabled = await ref.read(disabledAgentBackendsProvider.future);
-  if (!ref.context.mounted || ref.read(activeHostProvider) != host || disabled.contains(backend)) return;
+  final source = ref.read(agentChatProvider);
+  final connection = ref.read(activeConnectionProvider).value;
+  final generation = connection?.client.mux.generation;
+  final ready = connection?.client.mux.lastReadyGenerationNumber;
+  if (backend == source.backendId || backend == 'acp:gemini') return;
+  if ((await ref.read(disabledAgentBackendsProvider.future)).contains(backend)) return;
+  SharedPreferences? prefs;
+  try {
+    prefs = await SharedPreferences.getInstance();
+  } catch (_) {}
+  if (!ref.context.mounted ||
+      ModalRoute.isCurrentOf(ref.context) == false ||
+      ref.read(activeHostProvider) != host ||
+      !identical(ref.read(activeConnectionProvider).value, connection) ||
+      !identical(connection?.client.mux.generation, generation) ||
+      connection?.client.mux.lastReadyGenerationNumber != ready) {
+    return;
+  }
+  final now = ref.read(agentChatProvider);
+  if (now.backendId != source.backendId ||
+      now.conversation != source.conversation ||
+      now.conversationKey != source.conversationKey ||
+      !now.connected ||
+      ref.read(disabledAgentBackendsProvider).asData?.value.contains(backend) != false) {
+    return;
+  }
+
+  // The outgoing composer is still listening. Write directly to the destination
+  // before selecting it, so no listener can consume the handoff in the old chat.
   final name = AgentChatController._keyPref(host, backend);
   AgentChatController._recalled[name] = null;
-  try {
-    (await SharedPreferences.getInstance()).remove(name);
-  } catch (_) {}
-  if (!ref.context.mounted || ref.read(activeHostProvider) != host) return;
-  ref.read(agentDraftProvider.notifier).put(text);
+  unawaited(prefs?.remove(name).catchError((Object _) => false));
+  final key = agentDraftKey(host, backend, null);
+  final previous = ref.read(draftStoreProvider).drafts[key];
+  final draft = previous == null || previous.text.isEmpty ? text : '${previous.text}\n\n$text';
+  ref.read(draftStoreProvider.notifier).save(key, draft, previous?.attachments ?? const []);
   await ref.read(agentBackendChoiceProvider.notifier).select(backend);
 }

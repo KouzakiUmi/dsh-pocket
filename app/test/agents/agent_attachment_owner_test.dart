@@ -4,6 +4,7 @@ import 'package:dsh_app/state/agent_backend_state.dart';
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/attachments.dart';
 import 'package:dsh_app/state/draft_store.dart';
+import 'package:dsh_app/state/model_channels_state.dart';
 import 'package:dsh_app/state/voice_state.dart';
 import 'package:dsh_app/ui/chat/agent_chat_screen.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
@@ -30,6 +31,8 @@ class _Agent extends AgentChatController {
     _conversation++;
     state = _view();
   }
+
+  void fresh(String backend) => state = AgentChatView(backendId: backend, conversation: ++_conversation);
 
   AgentChatView _view() => AgentChatView(
     backendId: 'claude',
@@ -70,6 +73,7 @@ class _Rig {
         operatingSystemProvider.overrideWithValue('android'),
         if (bridge != null) voiceBridgeProvider.overrideWithValue(bridge),
         agentBackendsProvider.overrideWith((ref) async => null),
+        modelChannelsProvider.overrideWith((ref) async => null),
         agentChatProvider.overrideWith(() => agent),
       ],
     );
@@ -115,6 +119,40 @@ class _Rig {
 
 void main() {
   setUpAll(loadTestFonts);
+
+  testWidgets('handoff writes only the destination new-chat draft, never the source composer', (tester) async {
+    final rig = _Rig();
+    await rig.pump(tester);
+    final field = find.byType(TextField);
+    await tester.enterText(field, 'unsent original');
+    rig.container.read(draftStoreProvider.notifier).save('agent:local.local:codex:new', 'target notes', const []);
+    final ref = tester.element(find.byType(AgentChatScreen)) as WidgetRef;
+    await continueInAgent(ref, 'codex', 'handoff preview');
+    await pumpFrames(tester);
+    expect(tester.widget<TextField>(field).controller!.text, 'unsent original');
+    rig.agent.fresh('codex');
+    await pumpFrames(tester);
+    expect(tester.widget<TextField>(field).controller!.text, 'target notes\n\nhandoff preview');
+    await rig.session(tester, 'A');
+    expect(tester.widget<TextField>(field).controller!.text, 'unsent original');
+  });
+
+  testWidgets('handoff cannot clear the target or write after a conversation round trip', (tester) async {
+    final rig = _Rig();
+    await rig.pump(tester);
+    final prefs = await SharedPreferences.getInstance();
+    const key = 'agent_session.local.local.codex';
+    await prefs.setString(key, 'codex/keep');
+    final ref = tester.element(find.byType(AgentChatScreen)) as WidgetRef;
+    final pending = continueInAgent(ref, 'codex', 'stale preview');
+    rig.agent.open('B');
+    rig.agent.open('A');
+    await pending;
+    await pumpFrames(tester);
+    expect(prefs.getString(key), 'codex/keep');
+    expect(rig.container.read(agentBackendChoiceProvider), isNot('codex'));
+    expect(rig.container.read(draftStoreProvider).drafts, isEmpty);
+  });
 
   for (final focused in [false, true]) {
     testWidgets('Android Agent keeps paste available with voice enabled (focused: $focused)', (tester) async {
