@@ -15,6 +15,14 @@ class NativeChatFeed(val token: Int, initial: NativeChatPayload) {
     // this count. Appending one token need not revisit every historical row.
     private var chars = initial.rows.sumOf { it.text.length }
 
+    /** Search results retain the same row objects as the full window.
+     * A recycled or replaced view must never select a different equal row. */
+    fun quoteSelection(row: NativeChatRow): Map<String, Int>? {
+        val index = rows.indexOfFirst { it === row }
+        if (index < 0) return null
+        return mapOf("revision" to revision, "quoteIndex" to index)
+    }
+
     fun update(patch: Map<*, *>): Boolean {
         if (patch["token"] != token || patch["revision"] != revision + 1) return false
         val replaceLast = "dropAndReplace" in patch

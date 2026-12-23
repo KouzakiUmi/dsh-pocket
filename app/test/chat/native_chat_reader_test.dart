@@ -98,10 +98,10 @@ void main() {
     await tester.pumpAndSettle();
   });
   const channel = MethodChannel('io.github.kouzakiumi.dsh_pocket/native_chat_reader');
-  Future<void> closeFromAndroid(WidgetTester tester, int token, String? quote) =>
+  Future<void> closeFromAndroid(WidgetTester tester, int token, Map<String, Object?> args) =>
       tester.binding.defaultBinaryMessenger.handlePlatformMessage(
         channel.name,
-        channel.codec.encodeMethodCall(MethodCall('closed', {'token': token, 'quote': quote})),
+        channel.codec.encodeMethodCall(MethodCall('closed', {'token': token, ...args})),
         null,
       );
 
@@ -425,10 +425,10 @@ void main() {
     final current = open();
     await tester.pump();
     old.close();
-    await closeFromAndroid(tester, tokens.first, 'visible');
+    await closeFromAndroid(tester, tokens.first, {'quote': 'visible'});
     expect(closed, 1);
     expect(quotes, isEmpty);
-    await closeFromAndroid(tester, tokens.last, 'visible');
+    await closeFromAndroid(tester, tokens.last, {'quote': 'visible'});
     expect(closed, 2);
     expect(quotes, ['visible']);
     current.close();
@@ -437,8 +437,129 @@ void main() {
     expect(closed, 3);
     open();
     await tester.pump();
-    await closeFromAndroid(tester, tokens.last, 'unknown');
+    await closeFromAndroid(tester, tokens.last, {'quote': 'unknown'});
     expect(quotes, ['visible']);
     expect(closed, 4);
+  });
+
+  // Every closed event retires the dialog, including rejected selections.
+  // Replay each tap with a fresh window and independently controlled acknowledgement.
+  for (final (name, patches, pending, revision, index, expected) in [
+    ('initial redacted row', 0, false, 0, 1, 'old'),
+    ('old text before acknowledgement', 1, true, 0, 1, 'old'),
+    ('new text before acknowledgement', 1, true, 1, 1, 'new'),
+    ('old revision expires on acknowledgement', 1, false, 0, 1, null),
+    ('new text after acknowledgement', 1, false, 1, 1, 'new'),
+    ('two revisions back during prepend', 2, true, 0, 1, null),
+    ('previous window before prepend acknowledgement', 2, true, 1, 1, 'new'),
+    ('new window before prepend acknowledgement', 2, true, 2, 1, 'before'),
+    ('previous window expires after prepend', 2, false, 1, 1, null),
+    ('shifted row after prepend', 2, false, 2, 2, 'new'),
+  ]) {
+    testWidgets('indexed reader quote: $name', (tester) async {
+      const secret = 'sk-4c1f0e7b9a2d4e6f8a1b3c5d7e9fa3f9';
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final ack = Completer<bool>();
+      final updates = <Map>[];
+      final quotes = <String>[];
+      var closed = 0;
+      late Map opened;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'open') opened = call.arguments as Map;
+        if (call.method == 'update') {
+          updates.add(call.arguments as Map);
+          if (pending && updates.length == patches) return ack.future;
+        }
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Text('chat'))));
+      final before = sent('before', seq: 2);
+      final link = NativeChatLink.open(
+        tester.element(find.text('chat')),
+        [before, sent('old token: $secret', seq: 3)],
+        scope: 1,
+        isCurrent: () => true,
+        onClosed: () => closed++,
+        onQuote: quotes.add,
+        running: true,
+      )!;
+      addTearDown(link.close);
+      await tester.pump();
+      expect(opened['quoteByIndex'], isTrue);
+      expect(opened.toString(), isNot(contains(secret)));
+      final displayed = <String, String>{'before': 'before', 'old': opened['rows'][1]['text'] as String};
+      final revised = [before, sent('new token: $secret', seq: 3)];
+      for (var i = 1; i <= patches; i++) {
+        link.update(i == 1 ? revised : [sent('earlier'), ...revised], scope: 1, running: true, needsInput: false);
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(updates, hasLength(i));
+        expect(updates.last['revision'], i);
+        expect(updates.last.toString(), isNot(contains(secret)));
+        if (i == 1) displayed['new'] = (updates.single['rows'] as List).single['text'] as String;
+      }
+      expect(displayed['old'], contains('•'));
+      if (patches > 0) expect(displayed['new'], startsWith('new token: '));
+      await closeFromAndroid(tester, opened['token'] as int, {'revision': revision, 'quoteIndex': index});
+      expect(closed, 1);
+      expect(quotes, [if (expected != null) displayed[expected]]);
+      if (pending) {
+        ack.complete(true);
+        await tester.pump();
+        expect(closed, 1);
+      }
+    });
+  }
+
+  testWidgets('rejects malformed or out-of-window indexed quotes even when quote text is present', (tester) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    late int token;
+    final quotes = <String>[];
+    var closed = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'open') token = (call.arguments as Map)['token'] as int;
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Text('chat'))));
+    Future<void> open() async {
+      NativeChatLink.open(
+        tester.element(find.text('chat')),
+        [sent('visible')],
+        scope: 1,
+        isCurrent: () => true,
+        onClosed: () => closed++,
+        onQuote: quotes.add,
+        running: true,
+      );
+      await tester.pump();
+    }
+
+    final invalid = <Map<String, Object?>>[
+      {},
+      {'quoteIndex': 0},
+      {'revision': 0},
+      for (final bad in ['0', 0.0, null, -1, 1]) ...[
+        {'revision': bad, 'quoteIndex': 0},
+        {'revision': 0, 'quoteIndex': bad},
+      ],
+      {'revision': 0, 'quoteIndex': 0, 'quote': 'visible'},
+      {'revision': 0, 'quoteIndex': 0, 'quote': null},
+      {'revision': 1, 'quoteIndex': 0, 'quote': 'visible'},
+    ];
+    for (final (i, args) in invalid.indexed) {
+      await open();
+      await closeFromAndroid(tester, token, args);
+      expect(closed, i + 1, reason: 'did not close for $args');
+      expect(quotes, isEmpty, reason: 'accepted $args');
+    }
+    await open();
+    await closeFromAndroid(tester, token + 1, {'revision': 0, 'quoteIndex': 0});
+    await closeFromAndroid(tester, token, {'token': token.toDouble(), 'revision': 0, 'quoteIndex': 0});
+    expect(closed, invalid.length);
+    expect(quotes, isEmpty);
+    await closeFromAndroid(tester, token, {'quote': 'visible'});
+    expect(quotes, ['visible']);
+    expect(closed, invalid.length + 1);
   });
 }
