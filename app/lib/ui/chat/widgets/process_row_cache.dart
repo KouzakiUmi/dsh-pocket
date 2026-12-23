@@ -183,7 +183,7 @@ class _RenderSnapshot extends RenderProxyBox {
   bool _scheduled = false;
 
   bool get _nearViewport {
-    final viewport = RenderAbstractViewport.maybeOf(this);
+    final RenderObject? viewport = RenderAbstractViewport.maybeOf(this);
     if (viewport is! RenderBox || !viewport.hasSize) return true;
     final top = localToGlobal(Offset.zero, ancestor: viewport).dy;
     return top >= -size.height * 2 && top <= viewport.size.height + size.height;
