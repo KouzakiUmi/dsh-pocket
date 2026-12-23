@@ -26,7 +26,19 @@ beforeProject { project ->
     if (project.rootDir.canonicalFile == android) {
         project.buildscript.repositories.maven { url = central }
         if (project == project.rootProject) {
-            project.allprojects { p -> p.repositories.maven { url = central } }
+            project.allprojects { p ->
+                // Central can answer 429 before Gradle reaches JitPack.
+                // Only prioritize JitPack for these app and WebRTC modules.
+                p.repositories.maven {
+                    url = "https://jitpack.io"
+                    content {
+                        includeModule("com.github.MuntashirAkon", "libadb-android")
+                        includeModule("com.github.MuntashirAkon.spake2-java", "spake2-android")
+                        includeModule("com.github.davidliu", "audioswitch")
+                    }
+                }
+                p.repositories.maven { url = central }
+            }
         }
     }
 }
