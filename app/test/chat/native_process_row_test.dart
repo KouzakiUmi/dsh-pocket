@@ -18,6 +18,72 @@ import 'support/sample_chat.dart';
 void main() {
   setUpAll(loadTestFonts);
 
+  testWidgets('a native shell row keeps its view on completion and while pinned over long output', (t) async {
+    SharedPreferences.setMockInitialValues({});
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    final bus = t.binding.defaultBinaryMessenger;
+    var creates = 0;
+    bus.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+      if (call.method == 'resize') return call.arguments;
+      if (call.method != 'create') return null;
+      final args = call.arguments as Map;
+      expect(args['viewType'], 'dsh/native/process_row');
+      creates++;
+      final channel = MethodChannel("dsh/native/process_row/${args['id']}");
+      bus.setMockMethodCallHandler(channel, (_) async => null);
+      addTearDown(() => bus.setMockMethodCallHandler(channel, null));
+      return args['id'];
+    });
+    addTearDown(() => bus.setMockMethodCallHandler(SystemChannels.platform_views, null));
+    Future<void> show(ToolStatus status) async {
+      await t.pumpWidget(
+        testApp(
+          Scaffold(
+            body: SizedBox(
+              height: 180,
+              child: SingleChildScrollView(
+                controller: controller,
+                child: ToolRow(
+                  item: tool(
+                    'same',
+                    'bash',
+                    {'command': 'pwd'},
+                    status: status,
+                    result: status == ToolStatus.running ? '' : 'output\n' * 45,
+                  ),
+                  onRespond: (_, _) async {},
+                ),
+              ),
+            ),
+          ),
+          brightness: Brightness.dark,
+          overrides: [operatingSystemProvider.overrideWithValue('android')],
+        ),
+      );
+      await pumpFrames(t);
+    }
+
+    NativePanelHost host() => t.widget<NativePanelHost>(find.byType(NativePanelHost));
+    await show(ToolStatus.running);
+    final before = host();
+    expect(before.model['busy'], isTrue);
+    await show(ToolStatus.succeeded);
+    final done = host();
+    expect(done.model['busy'], isFalse);
+    expect(done.model['iconFill'], before.model['iconFill']);
+    expect(done.model['expanded'], isFalse);
+    expect(find.byType(ToolDetail), findsNothing);
+    await done.onAction(MethodCall('tap', {'revision': done.model['revision']}));
+    await pumpFrames(t, 12);
+    controller.jumpTo(60);
+    await t.pump();
+    expect(t.getTopLeft(find.byType(AndroidView)).dy, 0);
+    expect(creates, 1);
+    expect(host().model['expanded'], isTrue);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('Android process rows share the native host and ignore stale actions', (t) async {
     SharedPreferences.setMockInitialValues({});
     final bus = t.binding.defaultBinaryMessenger;

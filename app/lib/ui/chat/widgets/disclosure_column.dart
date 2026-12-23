@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
 
 /// Pins only the first child, within the expanded row. No overlay, duplicate
 /// semantics, extra scroll area, or rebuild of the streamed body on scroll.
@@ -11,15 +11,11 @@ class DisclosureColumn extends MultiChildRenderObjectWidget {
       expanded ? Scrollable.maybeOf(context, axis: Axis.vertical)?.position : null;
 
   @override
-  RenderObject createRenderObject(BuildContext context) => _DisclosureRender()
-    ..position = _position(context)
-    ..background = Theme.of(context).colorScheme.surface;
+  RenderObject createRenderObject(BuildContext context) => _DisclosureRender()..position = _position(context);
 
   @override
   void updateRenderObject(BuildContext context, covariant RenderFlex renderObject) {
-    (renderObject as _DisclosureRender)
-      ..position = _position(context)
-      ..background = Theme.of(context).colorScheme.surface;
+    (renderObject as _DisclosureRender).position = _position(context);
   }
 }
 
@@ -29,12 +25,12 @@ class _DisclosureRender extends RenderFlex {
 
   ScrollPosition? _position;
   double _dy = 0;
-  Color _background = Colors.transparent;
+  final _bodyClip = LayerHandle<ClipRectLayer>();
 
-  set background(Color value) {
-    if (_background == value) return;
-    _background = value;
-    markNeedsPaint();
+  @override
+  void dispose() {
+    _bodyClip.layer = null;
+    super.dispose();
   }
 
   set position(ScrollPosition? value) {
@@ -67,15 +63,31 @@ class _DisclosureRender extends RenderFlex {
       if (top.isFinite) _dy = (-top).clamp(0.0, size.height - header.size.height);
     }
     if (_dy == 0) {
+      _bodyClip.layer = null;
       super.paint(context, offset);
       return;
     }
-    for (var child = childAfter(header); child != null; child = childAfter(child)) {
+    // A result can push its own header against the viewport. Exclude the
+    // scrolled output, not the wallpaper behind the transparent header.
+    final bodyTop = _dy + header.size.height;
+    if (bodyTop < size.height) {
+      _bodyClip.layer = context.pushClipRect(
+        needsCompositing,
+        offset,
+        Rect.fromLTRB(0, bodyTop, size.width, size.height),
+        _paintBody,
+        oldLayer: _bodyClip.layer,
+      );
+    } else {
+      _bodyClip.layer = null;
+    }
+    context.paintChild(header, offset.translate(0, _dy));
+  }
+
+  void _paintBody(PaintingContext context, Offset offset) {
+    for (var child = childAfter(firstChild!); child != null; child = childAfter(child)) {
       context.paintChild(child, offset + (child.parentData! as FlexParentData).offset);
     }
-    final pinned = offset.translate(0, _dy);
-    context.canvas.drawRect(pinned & header.size, Paint()..color = _background);
-    context.paintChild(header, pinned);
   }
 
   @override
