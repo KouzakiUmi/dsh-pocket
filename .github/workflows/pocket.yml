@@ -140,7 +140,8 @@ jobs:
             test/chat/fork_operation_owner_test.dart test/chat/command_completion_owner_test.dart
             test/agents/agent_setup_test.dart test/agents/agent_disable_test.dart test/agents/agent_stop_button_test.dart
             test/agents/pi_channel_models_test.dart test/agents/pi_new_chat_models_test.dart test/agents/agent_model_reopen_test.dart
-            test/agents/agent_permissions_state_test.dart test/remote/agent_settings_default_model_test.dart test/remote/channel_models_refresh_test.dart
+            test/agents/agent_permissions_state_test.dart test/agents/agent_permissions_ui_test.dart
+            test/remote/agent_settings_default_model_test.dart test/remote/channel_models_refresh_test.dart
             test/remote/native_agent_inventory_test.dart test/remote/agent_instruction_owner_test.dart
             test/remote/native_agent_custom_test.dart test/remote/native_agent_keys_test.dart
             test/chat/model_selection_scope_test.dart test/chat/session_creation_scope_test.dart

@@ -26,9 +26,11 @@ import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/agent_backend_state.dart';
 import '../../../state/agent_settings_state.dart';
+import '../../../state/hosts_state.dart';
 import '../../common/app_sheet.dart';
 import '../../common/fluid_bits.dart';
 import '../../common/list_page_row.dart';
+import '../../common/native_action_panel.dart';
 import '../../common/risk_notice.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../common/smooth_size.dart';
@@ -320,11 +322,24 @@ class AgentModeStripChip extends StatelessWidget {
   }
 }
 
-Future<void> showAgentModeSheet(BuildContext context) =>
-    showAppSheet<void>(context, isScrollControlled: true, builder: (_) => const _ModeSheet());
+// A mode pick writes to a different destination on a fresh, asleep or live chat.
+// Pin that destination before the first frame, including the conversation visit.
+final _modeTarget = Provider.autoDispose((ref) {
+  final host = ref.watch(activeHostProvider);
+  final chat = ref.watch(
+    agentChatProvider.select((v) => (v.backendId, v.conversation, v.conversationKey, v.started, v.connected)),
+  );
+  return (host, chat);
+});
+
+Future<void> showAgentModeSheet(BuildContext context) {
+  final target = ProviderScope.containerOf(context, listen: false).read(_modeTarget);
+  return showAppSheet<void>(context, isScrollControlled: true, builder: (_) => _ModeSheet(target));
+}
 
 class _ModeSheet extends ConsumerStatefulWidget {
-  const _ModeSheet();
+  const _ModeSheet(this.target);
+  final (HostRef, (String, int, String?, bool, bool)) target;
 
   @override
   ConsumerState<_ModeSheet> createState() => _ModeSheetState();
@@ -337,41 +352,56 @@ class _ModeSheetState extends ConsumerState<_ModeSheet> {
   /// Inline error from the last live `setMode` attempt.
   String? _error;
 
-  bool _savingDefault = false;
+  bool _busy = false;
+  int _attempt = 0;
 
-  Future<void> _pick(String mode, String? current) async {
-    if (_picked != null) return;
-    if (mode == current) {
+  bool get _ownsSheet => mounted && ModalRoute.isCurrentOf(context) != false && ref.read(_modeTarget) == widget.target;
+
+  String? _current(AgentChatView view) =>
+      view.mode ??
+      (!view.started && view.saved != null ? null : agentSafeDefaultMode(view.backendId, view.capabilities.modes));
+
+  Future<void> _pick(String mode, String? current, {bool asDefault = false}) async {
+    if (_busy || !_ownsSheet) return;
+    if (!asDefault && mode == current) {
       Navigator.of(context).pop();
       return;
     }
-    if (agentModeIsBypass(mode) && !await confirmRisk(context, RiskNotices.fullAccess)) return;
-    if (!mounted) return;
-    Feel.tick();
-    setState(() {
-      _picked = mode;
-      _error = null;
-    });
-    final error = await pickAgentMode(ref, mode);
-    if (!mounted) return;
-    if (error != null && error.trim().isNotEmpty) {
+    _busy = true;
+    try {
+      if (agentModeIsBypass(mode) && !await confirmRisk(context, RiskNotices.fullAccess)) return;
+      if (!_ownsSheet) return;
+      final view = ref.read(agentChatControlsProvider).view;
+      if (_current(view) != current || (!asDefault && !view.capabilities.modes.any((o) => o.id == mode))) return;
+      Feel.tick();
       setState(() {
-        _picked = null;
-        _error = error.trim();
+        if (!asDefault) _picked = mode;
+        _error = null;
       });
-      return;
+      if (asDefault) {
+        await ref.read(agentChatDefaultsProvider(view.backendId).notifier).pick(mode: mode);
+        return;
+      }
+      final error = (await pickAgentMode(ref, mode))?.trim();
+      if (!mounted || !_ownsSheet) return;
+      if (error == null || error.isEmpty) {
+        Navigator.of(context).pop();
+      } else {
+        _error = error;
+      }
+    } catch (_) {
+      if (mounted && _ownsSheet) _error = context.l10n.commonSaveFailed;
+    } finally {
+      // NativeActionPanel accepts one pick. Re-arm it on cancel, failure or
+      // saving a default, but never replay a late pick from the previous view.
+      if (mounted && ModalRoute.isActiveOf(context) != false) {
+        setState(() {
+          _busy = false;
+          _picked = null;
+          _attempt++;
+        });
+      }
     }
-    Navigator.of(context).pop();
-  }
-
-  Future<void> _saveAsDefault(String backendId, String mode) async {
-    if (_savingDefault || _picked != null) return;
-    if (agentModeIsBypass(mode) && !await confirmRisk(context, RiskNotices.fullAccess)) return;
-    if (!mounted) return;
-    Feel.tick();
-    setState(() => _savingDefault = true);
-    await ref.read(agentChatDefaultsProvider(backendId).notifier).pick(mode: mode);
-    if (mounted) setState(() => _savingDefault = false);
   }
 
   @override
@@ -379,11 +409,20 @@ class _ModeSheetState extends ConsumerState<_ModeSheet> {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
+    final native = ref.watch(nativeActionsProvider);
+    if (ref.watch(_modeTarget) != widget.target) {
+      return SafeArea(
+        top: false,
+        child: native
+            ? NativeActionPanel(title: l10n.agentControlMode, detail: l10n.engineSecretTargetChanged)
+            : SheetTitleBar(l10n.engineSecretTargetChanged),
+      );
+    }
     // Before a session: what new chats start on (or an asleep chat's own mode).
     final view = ref.watch(agentChatControlsProvider).view;
     final modes = view.capabilities.modes;
     final asleep = !view.started && view.saved != null;
-    final current = _picked ?? view.mode ?? (asleep ? null : agentSafeDefaultMode(view.backendId, modes));
+    final current = _picked ?? _current(view);
     final agent =
         ref.watch(
           agentBackendsProvider.select(
@@ -397,8 +436,49 @@ class _ModeSheetState extends ConsumerState<_ModeSheet> {
       final id? => modes.where((o) => o.id == id).firstOrNull?.label ?? id,
       null => l10n.agentSettingsDefaultChoice(agent),
     };
-    final canDefault =
-        (view.started || asleep) && current != null && current != defaults.mode && _picked == null && !_savingDefault;
+    final canDefault = (view.started || asleep) && current != null && current != defaults.mode && !_busy;
+
+    if (native) {
+      return SafeArea(
+        top: false,
+        child: NativeActionPanel(
+          key: ValueKey(_attempt),
+          title: l10n.agentControlMode,
+          busy: _busy,
+          detail: [
+            ?_error,
+            if (asleep) l10n.agentControlModeAsleepHint,
+            if (view.syntheticBypass) l10n.agentControlModeSyntheticNote,
+            l10n.nearbyNewChatDefault(startsOn),
+          ].join('\n'),
+          groups: [
+            PanelActionGroup([
+              for (final option in modes)
+                PanelAction(
+                  option.label,
+                  () => unawaited(_pick(option.id, current)),
+                  hint: agentModeSubtitle(l10n, view.backendId, option),
+                  selected: option.id == current,
+                  danger: agentModeIsBypass(option.id),
+                  icon: option.id == current
+                      ? AppIcons.selected
+                      : agentModeIsBypass(option.id)
+                      ? AppIcons.permissionRisky
+                      : null,
+                ),
+            ]),
+            if (canDefault)
+              PanelActionGroup([
+                PanelAction(
+                  l10n.nearbySetAsDefault,
+                  () => unawaited(_pick(current, current, asDefault: true)),
+                  danger: agentModeIsBypass(current),
+                ),
+              ]),
+          ],
+        ),
+      );
+    }
 
     Widget busyGlyph() => AppMotion.fluid(context)
         ? QuietArc(size: 18, color: theme.colorScheme.primary)
@@ -461,7 +541,7 @@ class _ModeSheetState extends ConsumerState<_ModeSheet> {
                       title: option.label,
                       subtitle: agentModeSubtitle(l10n, view.backendId, option),
                       subtitleMaxLines: 2,
-                      onTap: _picked == null ? () => unawaited(_pick(option.id, current)) : null,
+                      onTap: !_busy ? () => unawaited(_pick(option.id, current)) : null,
                       trailing: _picked == option.id
                           ? busyGlyph()
                           : option.id == current
@@ -493,7 +573,7 @@ class _ModeSheetState extends ConsumerState<_ModeSheet> {
               Center(
                 child: TextButton(
                   key: const ValueKey('agent-mode-set-default'),
-                  onPressed: () => unawaited(_saveAsDefault(view.backendId, current)),
+                  onPressed: () => unawaited(_pick(current, current, asDefault: true)),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [

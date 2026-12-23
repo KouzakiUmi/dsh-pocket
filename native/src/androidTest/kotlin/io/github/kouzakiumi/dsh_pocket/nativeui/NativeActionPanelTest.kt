@@ -104,7 +104,7 @@ class NativeActionPanelTest : InstrumentationTestCase() {
             mapOf(
                 "title" to "操作",
                 "rows" to listOf(
-                    row("重命名", hint = "修改标题", icon = iconCp, enabled = true, danger = false) + ("longPress" to true),
+                    row("重命名", hint = "修改标题", icon = iconCp) + mapOf("longPress" to true, "selected" to true),
                     row("导出", hint = "暂不可用", enabled = false, danger = false),
                 ),
             ),
@@ -144,6 +144,8 @@ class NativeActionPanelTest : InstrumentationTestCase() {
         assertEquals(0xFFDC2626.toInt(), panel.findViewWithTag<TextView>("row-icon:1:0").currentTextColor)
 
         val disabledRow = panel.findViewWithTag<View>("row:0:1")
+        assertTrue(panel.findViewWithTag<View>("row:0:0").isSelected)
+        assertFalse(disabledRow.isSelected)
         assertFalse(disabledRow.isEnabled)
         disabledRow.performClick()
         assertTrue(calls.isEmpty())

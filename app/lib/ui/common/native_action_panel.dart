@@ -16,6 +16,7 @@ class PanelAction {
     this.onLongPress,
     this.hint,
     this.danger = false,
+    this.selected = false,
     this.key,
     this.working = false,
   });
@@ -26,6 +27,7 @@ class PanelAction {
   final IconData? icon;
   final String? hint;
   final bool danger;
+  final bool selected;
   final Key? key;
   final bool working;
 
@@ -35,6 +37,7 @@ class PanelAction {
     'icon': ?icon?.codePoint,
     'enabled': onTap != null && !working,
     'danger': danger,
+    if (selected) 'selected': true,
     if (onLongPress != null) 'longPress': true,
   };
 }

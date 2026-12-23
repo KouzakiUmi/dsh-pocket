@@ -31,6 +31,7 @@ internal data class NativeActionRow(
     val enabled: Boolean,
     val danger: Boolean,
     val longPress: Boolean = false,
+    val selected: Boolean = false,
 )
 
 /** One rounded card group of rows inside [NativeActionPanel]. */
@@ -93,6 +94,7 @@ internal data class NativeActionPanelModel(
                 icon = icon,
                 enabled = enabled,
                 longPress = map["longPress"] == true,
+                selected = map["selected"] == true,
                 danger = danger,
             )
         }
@@ -428,6 +430,7 @@ class NativeActionPanel(
             minimumHeight = dp(52)
             setPaddingRelative(dp(16), dp(12), dp(16), dp(12))
             isEnabled = row.enabled
+            isSelected = row.selected
             isClickable = row.enabled
             isFocusable = row.enabled
             alpha = if (row.enabled) 1f else 0.45f
