@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.nativeui
 import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
+import android.os.Build
 import android.os.SystemClock
 import android.test.InstrumentationTestCase
 import android.view.ContextThemeWrapper
@@ -164,7 +165,12 @@ class NativeSessionListTest : InstrumentationTestCase() {
         assertEquals("2", openFolder.findViewWithTag<TextView>("row-count").text.toString())
         assertEquals(0f, openFolder.findViewWithTag<View>("row-chevron").rotation, 0.001f)
         val folderInfo = openFolder.createAccessibilityNodeInfo()
-        assertTrue(folderInfo.isExpanded)
+        val folderActionIds = folderInfo.actionList.map { it.id }
+        assertTrue(AccessibilityNodeInfo.ACTION_COLLAPSE in folderActionIds)
+        assertFalse(AccessibilityNodeInfo.ACTION_EXPAND in folderActionIds)
+        if (Build.VERSION.SDK_INT >= 36) {
+            assertEquals(AccessibilityNodeInfo.EXPANDED_STATE_FULL, folderInfo.expandedState)
+        }
         assertEquals("android.widget.Button", folderInfo.className)
 
         val pinnedChild = findRowWithTitle(list, "PinnedChild")!!
@@ -195,6 +201,13 @@ class NativeSessionListTest : InstrumentationTestCase() {
         assertEquals(View.GONE, closedFolder.findViewWithTag<View>("row-count").visibility)
         assertFalse(closedFolder.isLongClickable)
         assertFalse(closedFolder.performLongClick())
+        val closedFolderInfo = closedFolder.createAccessibilityNodeInfo()
+        val closedFolderActionIds = closedFolderInfo.actionList.map { it.id }
+        assertTrue(AccessibilityNodeInfo.ACTION_EXPAND in closedFolderActionIds)
+        assertFalse(AccessibilityNodeInfo.ACTION_COLLAPSE in closedFolderActionIds)
+        if (Build.VERSION.SDK_INT >= 36) {
+            assertEquals(AccessibilityNodeInfo.EXPANDED_STATE_COLLAPSED, closedFolderInfo.expandedState)
+        }
         val emptyRow = findRowWithTitle(list, "没有运行中的对话")!!
         assertEquals(View.VISIBLE, emptyRow.findViewWithTag<View>("row-icon").visibility)
         assertFalse(emptyRow.isClickable)
