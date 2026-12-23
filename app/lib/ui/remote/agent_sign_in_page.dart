@@ -94,7 +94,12 @@ import 'model_channels_page.dart';
 bool agentTakesKeys(String backend) => backend == 'claude' || backend == 'codex' || backend == 'acp:agy';
 
 String? _knownAccountAuth(AgentBackendInfo backend) {
-  if ((backend.id == 'acp:qwen' || backend.id == 'acp:pi' || backend.id == 'acp:opencode') && backend.oauth == 'ok') {
+  if ((backend.id == 'acp:qwen' ||
+          backend.id == 'acp:pi' ||
+          backend.id == 'acp:opencode' ||
+          backend.id == 'acp:perch' ||
+          backend.id == 'acp:devin') &&
+      backend.oauth == 'ok') {
     return 'ok';
   }
   if (backend.id == 'acp:agy' && (backend.oauth == 'ok' || backend.oauth == 'missing')) return backend.oauth;
@@ -677,6 +682,9 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
     // Let the person open their CLI without starting a chat or changing keys.
     final setup = view?.canLogin != true ? terminalAgentSetup[_id] : null;
     if (setup != null) {
+      final isLocal = ref.watch(activeConnectionProvider).value?.isLocal == true;
+      final headless = agentHeadlessLoginCommand(_id) ?? setup.login;
+      final shownCommand = isLocal ? setup.login : headless;
       return [
         ListPageCard(
           title: l10n.agentSignInMethods,
@@ -707,7 +715,13 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
                   else
                     Text(l10n.agentSignInTerminalRun),
                   const SizedBox(height: 14),
-                  AgentCommandBox(command: setup.login),
+                  AgentCommandBox(command: shownCommand),
+                  if (isLocal && headless != setup.login) ...[
+                    const SizedBox(height: 14),
+                    Text(l10n.agentHeadlessLoginTitle, style: Theme.of(context).textTheme.bodySmall),
+                    const SizedBox(height: 4),
+                    SelectableText(headless, style: AppType.monoSmall()),
+                  ],
                 ],
               ),
             ),

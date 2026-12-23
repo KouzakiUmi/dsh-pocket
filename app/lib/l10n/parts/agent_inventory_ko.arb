@@ -26,5 +26,8 @@
   "agentInstructionNew": "아직 없어요. 저장하면 새로 만들어져요",
   "agentInstructionPlaceholder": "빌드 방법이나 프로젝트 규칙 등 에이전트에게 전달할 안내를 작성하세요",
   "agentInstructionLoadFailed": "이 파일을 읽지 못했어요",
-  "agentInstructionSaveFailed": "저장하지 못했어요: {error}"
+  "agentInstructionSaveFailed": "저장하지 못했어요: {error}",
+  "agentInventoryCliManaged": "CLI에서 관리하며 ACP로 보고되지 않음",
+  "agentInventoryMcpClientOnly": "클라이언트가 전달한 MCP만 표시되며, 상태는 ACP가 보고하지 않습니다",
+  "agentInventoryMcpStatusUnreported": "상태가 ACP로 보고되지 않음"
 }

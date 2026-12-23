@@ -26,5 +26,8 @@
   "agentInstructionNew": "Файла ещё нет — будет создан при сохранении",
   "agentInstructionPlaceholder": "Заметки для агента: как собирать проект, соглашения и правила",
   "agentInstructionLoadFailed": "Не удалось прочитать этот файл",
-  "agentInstructionSaveFailed": "Не удалось сохранить: {error}"
+  "agentInstructionSaveFailed": "Не удалось сохранить: {error}",
+  "agentInventoryCliManaged": "Управляется CLI; по ACP не передаётся",
+  "agentInventoryMcpClientOnly": "Показаны только MCP-серверы, переданные клиентом; ACP не сообщает их статус",
+  "agentInventoryMcpStatusUnreported": "Статус не передан по ACP"
 }

@@ -2370,6 +2370,9 @@ class L10nJa extends L10n {
       'このホストでは通常、GPT-6.3 に 400K、他の Codex モデルに 500K を要求します。オンにすると新規・再起動したセッションに 872K を要求します。実際の上限は CLI とサービスによって異なります。';
 
   @override
+  String get agentBackendHistoryUnsupported => 'この CLI は ACP 経由で履歴一覧を提供していません。ターミナルで CLI 独自の再開コマンドを使用してください。';
+
+  @override
   String get channelOfficial => '公式ログイン';
 
   @override
@@ -3379,6 +3382,15 @@ class L10nJa extends L10n {
   String agentInstructionSaveFailed(String error) {
     return '保存できませんでした：$error';
   }
+
+  @override
+  String get agentInventoryCliManaged => 'CLI が管理します（ACP では未報告）';
+
+  @override
+  String get agentInventoryMcpClientOnly => 'クライアントが渡した MCP のみ表示します。状態は ACP から報告されません';
+
+  @override
+  String get agentInventoryMcpStatusUnreported => '状態は ACP から未報告';
 
   @override
   String get peersToolList => '参加エージェントを確認';
@@ -7739,6 +7751,9 @@ class L10nJa extends L10n {
 
   @override
   String get agentLoginLinkHint => '新しい端末で案内に従ってください。認証リンクを開くかコピーできます。';
+
+  @override
+  String get agentHeadlessLoginTitle => 'ヘッドレス / リモートログインコマンド（ターミナルで手動実行）';
 
   @override
   String get commonCancel => 'キャンセル';
@@ -26730,6 +26745,9 @@ class L10nJa extends L10n {
 
   @override
   String get sessionModelScope => '変更はこのセッションのみです。生成中の返信には以前のモデルが使われる場合があります。';
+
+  @override
+  String get agentEffortUnconfirmed => '思考レベルの切り替えを確認できません。更新して現在のレベルを確認してください。';
 
   @override
   String get setupAppearanceTitle => '外観を選択';

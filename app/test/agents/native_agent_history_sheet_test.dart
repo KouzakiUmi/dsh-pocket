@@ -98,6 +98,15 @@ class _Sessions extends AgentSessionsController {
   void replace(AgentSessionsState next) => state = next;
 }
 
+class _UnsupportedSessionsClient extends DshClient {
+  _UnsupportedSessionsClient() : super(DshConnection(Uri.parse('http://127.0.0.1:9')));
+
+  @override
+  Future<List<AgentSessionSummary>> agentBackendSessions(String backend, {String? cwd, String lang = 'zh'}) async {
+    throw const DshRemoteException('agent-backends/unsupported', 'ACP session/list is not advertised');
+  }
+}
+
 class _PaletteViews {
   _PaletteViews(this.tester) {
     messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
@@ -427,5 +436,67 @@ void main() {
       initial: const AgentSessionsState(loaded: false, refreshing: true),
     );
     expect(find.byType(AgentSessionSkeleton), findsOneWidget);
+  });
+
+  test('agent-backends/unsupported maps to unsupported session state rather than failed or empty', () async {
+    final client = _UnsupportedSessionsClient();
+    addTearDown(client.close);
+    final container = ProviderContainer(
+      overrides: [
+        activeHostProvider.overrideWith(() => _Host(HostRef.ssh('pc-history-unsupported'))),
+        activeAgentBackendProvider.overrideWith((ref) => 'acp:kiro'),
+        activeConnectionProvider.overrideWithValue(
+          AsyncData<HostConnection?>(
+            HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: 'pc-history-unsupported'),
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    final sub = container.listen(agentSessionsProvider(null), (_, _) {});
+    addTearDown(sub.close);
+    await container.read(agentSessionsProvider(null).notifier).refresh();
+    final state = container.read(agentSessionsProvider(null));
+    expect(state.unsupported, isTrue);
+    expect(state.failed, isFalse);
+    expect(state.loaded, isTrue);
+    expect(state.sessions, isEmpty);
+  });
+
+  test('session summary without updatedAt or with 0 never renders 1970', () {
+    for (final raw in [null, 0]) {
+      final summary = AgentSessionSummary.fromJson({
+        'id': 's1',
+        'title': 'Untimed',
+        'cwd': '/work/project',
+        if (raw != null) 'updatedAt': raw,
+      });
+      expect(summary.updatedAt, isNull);
+      final detail = agentSessionDetail(summary, path: true);
+      expect(detail, isNot(contains('1970')));
+      expect(detail, contains('/work/project'));
+    }
+    final dated = AgentSessionSummary.fromJson({
+      'id': 's2',
+      'cwd': '/work',
+      'updatedAt': DateTime(2026, 12, 24, 10).millisecondsSinceEpoch,
+    });
+    expect(dated.updatedAt, isNotNull);
+    expect(agentSessionDetail(dated), contains(':'));
+  });
+
+  testWidgets('unsupported session list shows dedicated explanation on native and Flutter sheets', (tester) async {
+    const state = AgentSessionsState(loaded: true, unsupported: true);
+    final native = await _openSheet(tester, currentSession: null, snapshot: null, initial: state);
+    expect(native.views.rows, hasLength(1));
+    expect(native.views.rows.single['kind'], 'empty');
+    expect(native.views.rows.single['title'], zh.agentBackendHistoryUnsupported);
+    expect(native.views.rows.single['title'], isNot(zh.agentBackendHistoryEmpty));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _openSheet(tester, os: 'ios', currentSession: null, initial: state);
+    expect(find.text(zh.agentBackendHistoryUnsupported), findsOneWidget);
+    expect(find.text(zh.agentBackendHistoryEmpty), findsNothing);
+    expect(find.text(zh.agentBackendHistoryFailed), findsNothing);
   });
 }

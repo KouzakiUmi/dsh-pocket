@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/agent_backend_state.dart';
 import 'package:dsh_app/state/agent_live_state.dart';
 import 'package:dsh_app/state/agent_settings_state.dart';
@@ -92,6 +93,9 @@ void main() {
     String id, {
     String label = 'Example',
     String? hint,
+    String? auth,
+    String? oauth,
+    bool cliConfigured = false,
     bool installed = false,
     bool isLocal = true,
     FutureOr<Map<String, Object?>> Function(Map)? answer,
@@ -120,7 +124,9 @@ void main() {
                   'label': label,
                   'installed': installed || refreshes > 0,
                   'hint': hint,
-                  'auth': id == 'codex' ? 'missing' : 'unknown',
+                  'auth': auth ?? (id == 'codex' ? 'missing' : 'unknown'),
+                  if (oauth != null) 'oauth': oauth,
+                  'cliConfigured': cliConfigured,
                   'loginInSession': true,
                 },
               ],
@@ -276,10 +282,20 @@ void main() {
     });
   }
 
-  for (final (id, install, login) in [
-    ('acp:kiro', 'curl -fsSL https://cli.kiro.dev/install | bash', 'kiro-cli login'),
-    ('acp:perch', 'npm i -g perchai-cli', 'perch login'),
-    ('acp:devin', 'curl -fsSL https://cli.devin.ai/install.sh | bash', 'devin auth login'),
+  for (final (id, install, login, headless) in [
+    (
+      'acp:kiro',
+      'curl -fsSL https://cli.kiro.dev/install | bash',
+      'kiro-cli login',
+      'kiro-cli login --use-device-flow',
+    ),
+    ('acp:perch', 'npm i -g perchai-cli', 'perch login', 'perch login'),
+    (
+      'acp:devin',
+      'curl -fsSL https://cli.devin.ai/install.sh | bash',
+      'devin auth login',
+      'devin auth login --force-manual-token-flow',
+    ),
   ]) {
     testWidgets('$id: listed uninstalled like agy, fixed install guidance, nothing runs by itself', (tester) async {
       await open(tester, const AgentsPage(), id);
@@ -299,6 +315,10 @@ void main() {
       expect(find.byType(AgentSignInPage), findsOneWidget);
       expect(find.textContaining('/auth'), findsNothing);
       expect(tester.widget<AgentCommandBox>(find.byType(AgentCommandBox)).command, login);
+      expect(agentHeadlessLoginCommand(id), headless);
+      if (headless != login) {
+        expect(find.byWidgetPredicate((w) => w is SelectableText && w.data == headless), findsOneWidget);
+      }
       expect(terminal.attaches, isEmpty);
       await tester.tap(find.byKey(const ValueKey('agent-start-login')));
       await pumpFrames(tester, 10);
@@ -310,8 +330,74 @@ void main() {
       await tester.tap(find.text('登录'));
       await pumpFrames(tester);
       expect(find.byKey(const ValueKey('agent-start-login')), findsNothing);
-      expect(tester.widget<AgentCommandBox>(find.byType(AgentCommandBox)).command, login);
+      expect(tester.widget<AgentCommandBox>(find.byType(AgentCommandBox)).command, headless);
       expect(terminal.attaches, isEmpty);
+      expect(terminal.created, isEmpty);
+      await tester.tap(find.byIcon(AppIcons.copy));
+      await tester.pump();
+      expect(copied, headless);
+      expect(terminal.attaches, isEmpty);
+    });
+  }
+
+  test('perch and devin oauth ok count as signed in; kiro oauth is not faked ok', () {
+    for (final id in ['acp:perch', 'acp:devin']) {
+      final ok = AgentBackendInfo(
+        id: id,
+        label: id,
+        acp: true,
+        installed: true,
+        auth: 'missing',
+        oauth: 'ok',
+        cliConfigured: true,
+      );
+      expect(ok.localCliReady, isTrue);
+      expect(ok.signInMissing, isFalse);
+      expect(offerAgentSignIn(ok), isFalse);
+      expect(agentSignInSummary(appL10n, ok).text, appL10n.agentSignInAccount);
+      expect(agentBackendStatus(appL10n, ok).$2, appL10n.agentBackendReady);
+
+      final configured = AgentBackendInfo(
+        id: id,
+        label: id,
+        acp: true,
+        installed: true,
+        auth: 'unknown',
+        cliConfigured: true,
+      );
+      expect(configured.localCliReady, isTrue);
+      expect(offerAgentSignIn(configured), isFalse);
+      expect(agentSignInSummary(appL10n, configured).text, appL10n.agentCliConfigured);
+    }
+
+    final kiro = AgentBackendInfo(
+      id: 'acp:kiro',
+      label: 'Kiro',
+      acp: true,
+      installed: true,
+      auth: 'unknown',
+      oauth: 'ok',
+      cliConfigured: true,
+    );
+    expect(kiro.localCliReady, isFalse);
+    expect(agentSignInSummary(appL10n, kiro).text, appL10n.agentAuthUnverified);
+    expect(offerAgentSignIn(kiro), isTrue);
+    expect(agentHeadlessLoginCommand('acp:custom-kiro'), isNull);
+  });
+
+  for (final id in ['acp:perch', 'acp:devin']) {
+    testWidgets('$id with oauth ok shows signed-in account summary, not terminal confirmation', (tester) async {
+      await open(
+        tester,
+        AgentSignInPage(backendId: id),
+        id,
+        installed: true,
+        auth: 'missing',
+        oauth: 'ok',
+        cliConfigured: true,
+      );
+      expect(find.text(appL10n.agentAuthUnverified), findsNothing);
+      expect(find.text(appL10n.agentSignInAccount), findsWidgets);
     });
   }
 

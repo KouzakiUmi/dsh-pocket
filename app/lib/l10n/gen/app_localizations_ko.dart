@@ -2370,6 +2370,9 @@ class L10nKo extends L10n {
       '이 호스트는 기본적으로 GPT-6.3에 400K, 다른 Codex 모델에 500K를 요청합니다. 켜면 새 세션이나 다시 시작한 세션에 872K를 요청합니다. 실제 한도는 CLI와 서비스에 따라 달라집니다.';
 
   @override
+  String get agentBackendHistoryUnsupported => '이 CLI는 ACP를 통해 세션 목록을 제공하지 않습니다. 터미널에서 CLI 자체 명령으로 세션을 다시 여세요.';
+
+  @override
   String get channelOfficial => '공식 로그인';
 
   @override
@@ -3379,6 +3382,15 @@ class L10nKo extends L10n {
   String agentInstructionSaveFailed(String error) {
     return '저장하지 못했어요: $error';
   }
+
+  @override
+  String get agentInventoryCliManaged => 'CLI에서 관리하며 ACP로 보고되지 않음';
+
+  @override
+  String get agentInventoryMcpClientOnly => '클라이언트가 전달한 MCP만 표시되며, 상태는 ACP가 보고하지 않습니다';
+
+  @override
+  String get agentInventoryMcpStatusUnreported => '상태가 ACP로 보고되지 않음';
 
   @override
   String get peersToolList => '참여 중인 에이전트 확인';
@@ -7757,6 +7769,9 @@ class L10nKo extends L10n {
 
   @override
   String get agentLoginLinkHint => '새 터미널에서 안내를 따르세요. 인증 링크를 열거나 복사할 수 있습니다.';
+
+  @override
+  String get agentHeadlessLoginTitle => '헤드리스 / 원격 로그인 명령(터미널에서 직접 실행)';
 
   @override
   String get commonCancel => '취소';
@@ -26779,6 +26794,9 @@ class L10nKo extends L10n {
 
   @override
   String get sessionModelScope => '이 세션에만 적용됩니다. 생성 중인 답변은 이전 모델을 사용할 수 있습니다.';
+
+  @override
+  String get agentEffortUnconfirmed => '사고 수준 전환을 확인하지 못했습니다. 새로고침해 현재 수준을 확인하세요.';
 
   @override
   String get setupAppearanceTitle => '화면 스타일 선택';

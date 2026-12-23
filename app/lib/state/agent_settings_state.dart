@@ -151,7 +151,12 @@ class AgentChatDefaults {
 
 /// Whether [mode] skips tool permission prompts.
 bool agentModeIsBypass(String? mode) =>
-    mode == 'bypassPermissions' || mode == 'full-access' || mode == 'danger-full-access';
+    mode == 'bypassPermissions' ||
+    mode == 'full-access' ||
+    mode == 'danger-full-access' ||
+    mode == 'bypass' ||
+    mode == 'take_the_wheel' ||
+    mode == 'full_access';
 
 /// The bypass permission mode id for [backendId], preferring any advertised
 /// bypass option in [modes].

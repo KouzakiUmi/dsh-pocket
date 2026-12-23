@@ -30,20 +30,24 @@ const _list = AgentInventory(
 );
 
 class _Chat extends AgentChatController {
+  _Chat({this.backendId = 'codex'});
+
+  final String backendId;
   final calls = <String>[];
   int reads = 0;
   Object? failure;
+  AgentInventory? result;
   Completer<AgentInventory>? pending;
   bool canToggle = true;
   int visit = 0;
   @override
   AgentChatView build() => AgentChatView(
-    backendId: 'codex',
+    backendId: backendId,
     conversation: visit,
-    session: const AgentLiveSession(
-      key: 'codex/secret',
+    session: AgentLiveSession(
+      key: '$backendId/secret',
       sessionId: 'secret',
-      backendId: 'codex',
+      backendId: backendId,
       cwd: '/work',
       status: 'idle',
     ),
@@ -64,7 +68,7 @@ class _Chat extends AgentChatController {
   Future<AgentInventory?> inventory() async {
     reads++;
     if (failure case final error?) throw error;
-    return pending?.future ?? Future.value(_list);
+    return pending?.future ?? Future.value(result ?? _list);
   }
 
   @override
@@ -83,16 +87,20 @@ void main() {
   Future<ProviderContainer> open(
     WidgetTester tester,
     AgentInventoryPart part, {
+    String backendId = 'codex',
+    AgentInventory? result,
     Object? failure,
     bool failView = false,
     String os = 'android',
   }) async {
     views = NativePageViews(tester)..failSettings = failView;
-    chat = _Chat()..failure = failure;
+    chat = _Chat(backendId: backendId)
+      ..failure = failure
+      ..result = result;
     usePhoneView(tester);
     await tester.pumpWidget(
       testApp(
-        AgentInventoryPage(backendId: 'codex', part: part),
+        AgentInventoryPage(backendId: backendId, part: part),
         overrides: [
           operatingSystemProvider.overrideWithValue(os),
           activeConnectionProvider.overrideWithValue(AsyncData(fakeConnection)),
@@ -191,5 +199,73 @@ void main() {
     await open(tester, AgentInventoryPart.mcp, os: 'ios');
     expect(find.byType(AndroidView), findsNothing);
     expect(find.text('alpha'), findsOneWidget);
+  });
+
+  const acpMcp = AgentInventory(mcpServers: [(name: 'injected', status: 'unknown', toolCount: null, scope: null)]);
+
+  testWidgets('generic ACP MCP shows unreported status and client-only note instead of pending or actions', (
+    tester,
+  ) async {
+    await open(tester, AgentInventoryPart.mcp, backendId: 'acp:devin', result: acpMcp);
+    final row = views.settingsRows.firstWhere((r) => r['title'] == 'injected');
+    expect(row['detail'], contains(zh.agentInventoryMcpStatusUnreported));
+    expect(row['detail'], isNot(contains(zh.agentMcpPending)));
+    expect(views.settings.toString(), contains(zh.agentInventoryMcpClientOnly));
+    expect(views.action, isNull);
+  });
+
+  testWidgets('generic ACP MCP on Flutter pages maps legacy pending to unreported status', (tester) async {
+    await open(
+      tester,
+      AgentInventoryPart.mcp,
+      backendId: 'acp:perch',
+      os: 'ios',
+      result: const AgentInventory(mcpServers: [(name: 'legacy', status: 'pending', toolCount: null, scope: null)]),
+    );
+    expect(find.byType(AndroidView), findsNothing);
+    expect(find.text(zh.agentInventoryMcpClientOnly), findsWidgets);
+    expect(find.text(zh.agentInventoryMcpStatusUnreported), findsOneWidget);
+    expect(find.text(zh.agentMcpPending), findsNothing);
+  });
+
+  for (final part in [AgentInventoryPart.skills, AgentInventoryPart.instructions]) {
+    testWidgets('generic ACP ${part.name} says CLI-managed instead of fake none', (tester) async {
+      await open(tester, part, backendId: 'acp:devin', result: const AgentInventory());
+      expect(views.settingsRows.single['title'], zh.agentInventoryCliManaged);
+      expect(views.settingsRows.single['title'], isNot(zh.agentInventoryNoSkills));
+      expect(views.settingsRows.single['title'], isNot(zh.agentInventoryNoInstructions));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await open(tester, part, backendId: 'acp:devin', os: 'ios', result: const AgentInventory());
+      expect(find.text(zh.agentInventoryCliManaged), findsWidgets);
+      expect(find.text(zh.agentInventoryNoSkills), findsNothing);
+      expect(find.text(zh.agentInventoryNoInstructions), findsNothing);
+    });
+  }
+
+  testWidgets('generic ACP card omits fake 0/None counts while native agent cards keep theirs', (tester) async {
+    Future<void> pumpCard(String id) async {
+      await tester.pumpWidget(
+        testApp(
+          Scaffold(body: AgentInventoryCard(backendId: id)),
+          overrides: [
+            agentBackendsProvider.overrideWith((ref) async => null),
+            agentChatProvider.overrideWith(_Chat.new),
+            agentInventoryProvider.overrideWith((ref, id) async => const AgentInventory()),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await pumpCard('acp:kiro');
+    expect(find.text(zh.agentInventoryCliManaged), findsNWidgets(2));
+    expect(find.text(zh.agentInventoryMcpClientOnly), findsOneWidget);
+    expect(find.text(zh.agentInventoryNone), findsNothing);
+    expect(find.text('0'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await pumpCard('codex');
+    expect(find.text(zh.agentInventoryNone), findsNWidgets(3));
   });
 }

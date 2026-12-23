@@ -2487,6 +2487,10 @@ class L10nEs extends L10n {
       'Este host solicita 400K para GPT-6.3 y 500K para otros modelos de Codex. Activa esta opción para solicitar 872K en sesiones nuevas o reiniciadas. El límite depende de la CLI y del servicio.';
 
   @override
+  String get agentBackendHistoryUnsupported =>
+      'Esta CLI no ofrece la lista de sesiones por ACP. Usa el comando propio de la CLI en una terminal para reanudar una sesión.';
+
+  @override
   String get channelOfficial => 'Acceso oficial';
 
   @override
@@ -3538,6 +3542,16 @@ class L10nEs extends L10n {
   String agentInstructionSaveFailed(String error) {
     return 'No se pudo guardar: $error';
   }
+
+  @override
+  String get agentInventoryCliManaged => 'Lo gestiona la CLI; no se informa por ACP';
+
+  @override
+  String get agentInventoryMcpClientOnly =>
+      'Solo se muestran los MCP pasados por el cliente; ACP no informa de su estado';
+
+  @override
+  String get agentInventoryMcpStatusUnreported => 'Estado no informado por ACP';
 
   @override
   String get peersToolList => 'Ver quién está aquí';
@@ -8215,6 +8229,9 @@ class L10nEs extends L10n {
   @override
   String get agentLoginLinkHint =>
       'Se abrirá otra terminal. Sigue las instrucciones y abre o copia el enlace de autorización.';
+
+  @override
+  String get agentHeadlessLoginTitle => 'Comando de acceso sin interfaz / remoto (ejecuta manualmente en terminal)';
 
   @override
   String get commonCancel => 'Cancelar';
@@ -28302,6 +28319,10 @@ class L10nEs extends L10n {
   @override
   String get sessionModelScope =>
       'Solo cambia esta sesión. Las respuestas en curso podrían seguir usando el modelo anterior.';
+
+  @override
+  String get agentEffortUnconfirmed =>
+      'No se pudo confirmar el cambio del nivel de razonamiento. Actualiza para comprobar el nivel actual.';
 
   @override
   String get setupAppearanceTitle => 'Elige la apariencia';

@@ -26,5 +26,8 @@
   "agentInstructionNew": "Aún no existe; se creará al guardar",
   "agentInstructionPlaceholder": "Notas para el agente, como pasos de compilación y convenciones",
   "agentInstructionLoadFailed": "No se pudo leer este archivo",
-  "agentInstructionSaveFailed": "No se pudo guardar: {error}"
+  "agentInstructionSaveFailed": "No se pudo guardar: {error}",
+  "agentInventoryCliManaged": "Lo gestiona la CLI; no se informa por ACP",
+  "agentInventoryMcpClientOnly": "Solo se muestran los MCP pasados por el cliente; ACP no informa de su estado",
+  "agentInventoryMcpStatusUnreported": "Estado no informado por ACP"
 }

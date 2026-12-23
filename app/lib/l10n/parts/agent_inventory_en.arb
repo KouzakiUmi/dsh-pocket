@@ -26,5 +26,8 @@
   "agentInstructionNew": "Not there yet; saving creates it",
   "agentInstructionPlaceholder": "Notes for the agent, like how to build and the conventions",
   "agentInstructionLoadFailed": "Couldn't read this file",
-  "agentInstructionSaveFailed": "Couldn't save: {error}"
+  "agentInstructionSaveFailed": "Couldn't save: {error}",
+  "agentInventoryCliManaged": "Managed by the CLI; not reported over ACP",
+  "agentInventoryMcpClientOnly": "Only client-supplied MCP servers are shown; ACP does not report their status",
+  "agentInventoryMcpStatusUnreported": "Status not reported by ACP"
 }

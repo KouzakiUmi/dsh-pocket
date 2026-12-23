@@ -5,5 +5,6 @@
   "sessionModelUnknown": "Modelo actual sin confirmar",
   "sessionModelMismatch": "No se pudo confirmar el cambio. Actualiza el modelo actual.",
   "sessionModelUnavailable": "No se pueden leer los modelos. Revisa la conexión y el soporte del servidor.",
-  "sessionModelScope": "Solo cambia esta sesión. Las respuestas en curso podrían seguir usando el modelo anterior."
+  "sessionModelScope": "Solo cambia esta sesión. Las respuestas en curso podrían seguir usando el modelo anterior.",
+  "agentEffortUnconfirmed": "No se pudo confirmar el cambio del nivel de razonamiento. Actualiza para comprobar el nivel actual."
 }

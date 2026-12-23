@@ -311,8 +311,8 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
       return;
     }
     final live = view.started;
-    final verify = live && view.backendId == 'acp:pi';
-    if (verify && effort == null) return;
+    final verify = live && view.backendId.startsWith('acp:');
+    if (view.backendId == 'acp:pi' && effort == null) return;
     setState(() {
       _failure = null;
       _effort = (effort,);
@@ -331,7 +331,9 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
         if (now.error == null && now.effort == effort) {
           closeAfterPick();
         } else {
-          _failure = now.error ?? context.l10n.piConfigUnconfirmed;
+          _failure =
+              now.error ??
+              (view.backendId == 'acp:pi' ? context.l10n.piConfigUnconfirmed : context.l10n.agentEffortUnconfirmed);
         }
       }
     } finally {

@@ -54,5 +54,8 @@
         "type": "String"
       }
     }
-  }
+  },
+  "agentInventoryCliManaged": "由 CLI 自管，ACP 未上报",
+  "agentInventoryMcpClientOnly": "仅显示客户端传入的 MCP，状态不由 ACP 回报",
+  "agentInventoryMcpStatusUnreported": "状态未由 ACP 回报"
 }

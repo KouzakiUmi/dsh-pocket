@@ -130,5 +130,6 @@
   "agentUninstallFailed": "No se pudo desinstalar el agente. Actualiza e inténtalo de nuevo.",
   "agentUninstallUnmanaged": "Pocket no puede verificar que gestione el programa. Desinstálalo donde lo instalaste.",
   "agentCodexExtendedContextTitle": "Contexto ampliado",
-  "agentCodexExtendedContextHint": "Este host solicita 400K para GPT-6.3 y 500K para otros modelos de Codex. Activa esta opción para solicitar 872K en sesiones nuevas o reiniciadas. El límite depende de la CLI y del servicio."
+  "agentCodexExtendedContextHint": "Este host solicita 400K para GPT-6.3 y 500K para otros modelos de Codex. Activa esta opción para solicitar 872K en sesiones nuevas o reiniciadas. El límite depende de la CLI y del servicio.",
+  "agentBackendHistoryUnsupported": "Esta CLI no ofrece la lista de sesiones por ACP. Usa el comando propio de la CLI en una terminal para reanudar una sesión."
 }

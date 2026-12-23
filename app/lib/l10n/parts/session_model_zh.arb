@@ -5,5 +5,6 @@
   "sessionModelUnknown": "尚未确认当前模型",
   "sessionModelMismatch": "未能确认切换成功，请刷新后核对当前模型。",
   "sessionModelUnavailable": "无法读取该会话的模型，请检查连接和宿主支持。",
-  "sessionModelScope": "仅更改此会话。正在生成的回复可能仍使用原模型。"
+  "sessionModelScope": "仅更改此会话。正在生成的回复可能仍使用原模型。",
+  "agentEffortUnconfirmed": "未能确认思考深度已切换，请刷新后核对当前档位。"
 }

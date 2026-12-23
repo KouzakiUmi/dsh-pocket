@@ -69,6 +69,7 @@ class AgentInventoryCard extends ConsumerWidget {
           : quiet(l10n.agentInventoryFailed, onTap: () => ref.invalidate(agentInventoryProvider(backendId)));
     }
     if (!async.isLoading && inventory == null) return quiet(l10n.agentInventoryLater);
+    final genericAcp = backendId.startsWith('acp:');
     String? count(int? n) => switch (n) {
       null => null,
       0 => l10n.agentInventoryNone,
@@ -80,19 +81,25 @@ class AgentInventoryCard extends ConsumerWidget {
       ListPageRow(
         icon: AppIcons.pluginInventory,
         title: l10n.agentInventoryMcp,
-        value: count(inventory?.mcpServers.length),
+        subtitle: genericAcp ? l10n.agentInventoryMcpClientOnly : null,
+        subtitleMaxLines: 2,
+        value: genericAcp ? null : count(inventory?.mcpServers.length),
         onTap: () => open(AgentInventoryPart.mcp),
       ),
       ListPageRow(
         icon: AppIcons.skill,
         title: l10n.agentInventorySkills,
-        value: count(inventory == null ? null : inventory.skills.length + inventory.subagents.length),
+        subtitle: genericAcp ? l10n.agentInventoryCliManaged : null,
+        value: genericAcp
+            ? null
+            : count(inventory == null ? null : inventory.skills.length + inventory.subagents.length),
         onTap: () => open(AgentInventoryPart.skills),
       ),
       ListPageRow(
         icon: AppIcons.instructions,
         title: l10n.agentInventoryInstructions,
-        value: count(inventory?.instructionFiles.where((f) => f.exists).length),
+        subtitle: genericAcp ? l10n.agentInventoryCliManaged : null,
+        value: genericAcp ? null : count(inventory?.instructionFiles.where((f) => f.exists).length),
         onTap: () => open(AgentInventoryPart.instructions),
       ),
     ]);
@@ -155,6 +162,7 @@ class AgentInventoryPage extends ConsumerWidget {
       AgentInventoryPart.skills => l10n.agentInventoryNoSkills,
       AgentInventoryPart.instructions => l10n.agentInventoryNoInstructions,
     };
+    final genericAcp = backendId.startsWith('acp:');
     bool canManage(String status) => caps.toggle || (caps.reconnect && status != 'disabled');
 
     Widget nativePage() {
@@ -185,8 +193,16 @@ class AgentInventoryPage extends ConsumerWidget {
                       'server-$index',
                       server.name,
                       AppIcons.pluginInventory,
-                      canManage(server.status) ? () => showServer(server.name, server.status == 'disabled') : null,
-                      detail: _serverDetail(l10n, server.status, server.toolCount, server.scope),
+                      !genericAcp && canManage(server.status)
+                          ? () => showServer(server.name, server.status == 'disabled')
+                          : null,
+                      detail: _serverDetail(
+                        l10n,
+                        server.status,
+                        server.toolCount,
+                        server.scope,
+                        acpManaged: genericAcp,
+                      ),
                     ),
                 ]),
               );
@@ -231,12 +247,17 @@ class AgentInventoryPage extends ConsumerWidget {
             ? l10n.stateLoading
             : inventory == null
             ? l10n.agentInventoryLater
+            : genericAcp
+            ? (part == AgentInventoryPart.mcp ? l10n.agentInventoryMcpClientOnly : l10n.agentInventoryCliManaged)
             : empty;
         groups.add(data.group('state', '', [data.info('status', status, '')]));
       }
+      final note = genericAcp
+          ? (part == AgentInventoryPart.mcp ? l10n.agentInventoryMcpClientOnly : l10n.agentInventoryCliManaged)
+          : null;
       return NativeSettingsPage(
         title: title,
-        subtitle: hasEntries ? l10n.agentInventoryNote(agent) : null,
+        subtitle: note ?? (hasEntries ? l10n.agentInventoryNote(agent) : null),
         data: data,
         groups: groups,
         scope: (backendId, part, owner, inventory, caps, async.isLoading, async.error),
@@ -270,13 +291,16 @@ class AgentInventoryPage extends ConsumerWidget {
       ];
     } else {
       final rows = switch (part) {
-        AgentInventoryPart.mcp => _mcp(context, inventory.mcpServers, showServer, canManage),
+        AgentInventoryPart.mcp => _mcp(context, inventory.mcpServers, showServer, canManage, genericAcp: genericAcp),
         AgentInventoryPart.skills => _skills(context, inventory.skills, inventory.subagents),
         AgentInventoryPart.instructions => _instructions(context, inventory.instructionFiles, openFile),
       };
+      final note = genericAcp
+          ? (part == AgentInventoryPart.mcp ? l10n.agentInventoryMcpClientOnly : l10n.agentInventoryCliManaged)
+          : null;
       children = rows.isEmpty
-          ? [FeatureMessage(icon: AppIcons.pluginInventory, title: empty)]
-          : [...rows, FeatureNote(l10n.agentInventoryNote(agent))];
+          ? [FeatureMessage(icon: AppIcons.pluginInventory, title: note ?? empty)]
+          : [...rows, if (note != null) FeatureNote(note) else FeatureNote(l10n.agentInventoryNote(agent))];
     }
     return AppPage.list(title: title, children: children);
   }
@@ -362,8 +386,9 @@ class AgentInventoryPage extends ConsumerWidget {
     BuildContext context,
     List<({String name, String status, int? toolCount, String? scope})> servers,
     void Function(String, bool) showServer,
-    bool Function(String) canManage,
-  ) {
+    bool Function(String) canManage, {
+    bool genericAcp = false,
+  }) {
     final l10n = context.l10n;
     if (servers.isEmpty) return const [];
     return [
@@ -373,13 +398,15 @@ class AgentInventoryPage extends ConsumerWidget {
             ListPageRow(
               icon: AppIcons.pluginInventory,
               title: server.name,
-              subtitle: _serverDetail(l10n, server.status, server.toolCount, server.scope),
-              onTap: canManage(server.status) ? () => showServer(server.name, server.status == 'disabled') : null,
+              subtitle: _serverDetail(l10n, server.status, server.toolCount, server.scope, acpManaged: genericAcp),
+              onTap: !genericAcp && canManage(server.status)
+                  ? () => showServer(server.name, server.status == 'disabled')
+                  : null,
               trailing: ProviderDot(switch (server.status) {
                 'connected' => StatusTone.ok,
                 'failed' => StatusTone.error,
                 'needs-auth' => StatusTone.warn,
-                'disabled' => StatusTone.idle,
+                'disabled' || 'unknown' => StatusTone.idle,
                 _ => StatusTone.busy,
               }),
             ),
@@ -442,12 +469,14 @@ String? _scope(L10n l10n, String? scope) => switch (scope) {
   _ => null,
 };
 
-String _serverDetail(L10n l10n, String status, int? toolCount, String? scope) => [
+String _serverDetail(L10n l10n, String status, int? toolCount, String? scope, {bool acpManaged = false}) => [
   switch (status) {
     'connected' => l10n.agentMcpConnected,
     'failed' => l10n.agentMcpFailed,
     'needs-auth' => l10n.agentMcpNeedsAuth,
     'disabled' => l10n.agentMcpDisabled,
+    'unknown' => l10n.agentInventoryMcpStatusUnreported,
+    _ when acpManaged => l10n.agentInventoryMcpStatusUnreported,
     _ => l10n.agentMcpPending,
   },
   if (toolCount != null) l10n.agentMcpTools(toolCount),

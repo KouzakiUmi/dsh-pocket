@@ -2,5 +2,6 @@
   "agentCliConfigured": "CLI 已配置",
   "agentStartLogin": "启动登录",
   "agentStartQwen": "登录 Qwen Subscription",
-  "agentLoginLinkHint": "在新终端启动。按 CLI 提示选择登录方式，出现授权链接后可以打开或复制。"
+  "agentLoginLinkHint": "在新终端启动。按 CLI 提示选择登录方式，出现授权链接后可以打开或复制。",
+  "agentHeadlessLoginTitle": "无头 / 远程登录命令（在终端手动运行）"
 }
