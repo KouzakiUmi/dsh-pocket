@@ -244,7 +244,12 @@ Widget _nativeText(
         textDirection: Directionality.of(context),
         textScaler: MediaQuery.textScalerOf(context),
       )..layout(maxWidth: wrapWidth);
-      final width = !prompt ? maxWidth : math.min(maxWidth, painter.maxIntrinsicWidth.ceilToDouble() + 3);
+      // Shrink-wrap only with room for the device's own font metrics: Android
+      // shapes the same text wider than this painter measured it, and a tight
+      // box wraps a couple of trailing characters onto a line of their own.
+      final shrink = prompt ? painter.maxIntrinsicWidth : double.infinity;
+      final allowance = math.max(12.0, (style.fontSize ?? 16.0) * 1.2);
+      final width = !prompt ? maxWidth : math.min(maxWidth, math.ceil(shrink + allowance));
       // Leave room for differences in Android font metrics. Split after
       // Markdown parsing so references and multiline emphasis survive.
       final limit = math.min(1500.0, 3200 / MediaQuery.devicePixelRatioOf(context));

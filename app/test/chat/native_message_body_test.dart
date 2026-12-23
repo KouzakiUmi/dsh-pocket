@@ -1043,6 +1043,50 @@ $$x^2$$
     expect(edits, 1);
   });
 
+  // 待 CI 验证: Android shapes this text wider than the Dart painter measures
+  // it; a box sized to the measurement alone wrapped a few trailing glyphs.
+  testWidgets('prompt bodies shrink-wrap with font-metric slack instead of wrapping early', (tester) async {
+    usePhoneView(tester);
+    const short = '迁移工作优先，bug顺手修。';
+    await tester.pumpWidget(
+      testApp(
+        const Scaffold(body: UserBubble(text: short)),
+        overrides: [android],
+      ),
+    );
+    await pumpFrames(tester);
+    final shortFinder = find.byWidgetPredicate((w) => w is NativePanelHost && w.model['text'] == short);
+    final shortHost = tester.widget<NativePanelHost>(shortFinder);
+    final shortContext = tester.element(shortFinder);
+    final shortPainter = TextPainter(
+      text: TextSpan(text: short, style: AppType.chatBody(shortContext)),
+      textDirection: Directionality.of(shortContext),
+      textScaler: MediaQuery.textScalerOf(shortContext),
+    )..layout();
+    final measuredShort = shortPainter.maxIntrinsicWidth;
+    shortPainter.dispose();
+    expect(shortHost.viewWidth, isNotNull);
+    expect(shortHost.viewWidth!, greaterThanOrEqualTo(measuredShort + 12));
+    expect(shortHost.viewWidth!, lessThan(tester.getSize(find.byType(UserBubble)).width));
+
+    const long = '这些改动如果还在原来的 flutter 上，那就先记录，迁移的时候注意就行，等对应界面迁到原生时一并落实。';
+    await tester.pumpWidget(
+      testApp(
+        const Scaffold(body: UserBubble(text: long)),
+        overrides: [android],
+      ),
+    );
+    await pumpFrames(tester);
+    final longHost = tester.widget<NativePanelHost>(
+      find.byWidgetPredicate((w) => w is NativePanelHost && w.model['text'] == long),
+    );
+    final bubble = tester.getSize(
+      find.descendant(of: find.byType(UserBubble), matching: find.byType(DecoratedBox)).first,
+    );
+    expect(longHost.viewWidth, closeTo(bubble.width - 32, 0.5), reason: 'a wide prompt fills the bubble, never less');
+    expect(measuredShort, greaterThan(0));
+  });
+
   testWidgets('streaming keeps one native channel and expires callbacks from the old revision', (tester) async {
     usePhoneView(tester);
     final quotes = <String>[];
