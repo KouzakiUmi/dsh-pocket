@@ -544,10 +544,7 @@ void main() {
     expect(AppMotion.progressiveBlur(context), isFalse);
     expect(AppMotion.textShimmer(context), isFalse);
     expect(AppMotion.dynamicToolbar(context), isFalse);
-    expect(
-      Theme.of(context).pageTransitionsTheme.builders[TargetPlatform.android]!.transitionDuration,
-      AppMotion.push,
-    );
+    expect(Theme.of(context).pageTransitionsTheme.builders[TargetPlatform.android]!.transitionDuration, AppMotion.push);
 
     var changeRan = false;
     unawaited(

@@ -244,8 +244,7 @@ void main() {
         home: Scaffold(
           body: Center(
             child: Builder(
-              builder: (context) =>
-                  glassSelectionControls.buildHandle(context, TextSelectionHandleType.collapsed, 18),
+              builder: (context) => glassSelectionControls.buildHandle(context, TextSelectionHandleType.collapsed, 18),
             ),
           ),
         ),
