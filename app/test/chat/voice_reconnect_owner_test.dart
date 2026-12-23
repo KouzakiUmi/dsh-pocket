@@ -10,6 +10,7 @@ import 'package:dsh_app/state/voice_settings.dart';
 import 'package:dsh_app/state/voice_state.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
+import 'package:dsh_app/ui/chat/native_composer_editor.dart';
 import 'package:dsh_app/ui/chat/native_composer_key.dart';
 import 'package:dsh_app/ui/chat/voice/voice_bridge.dart';
 import 'package:dsh_app/ui/chat/voice/voice_controller.dart';
@@ -75,12 +76,13 @@ class _Bridge extends FakeVoiceBridge {
 }
 
 class _Scene {
-  _Scene(this.backend, this.link, this.bridge, this.container, this.published);
+  _Scene(this.backend, this.link, this.bridge, this.container, this.published, {this.views});
   final _Relay backend;
   final RelayHostLink link;
   final _Bridge bridge;
   final ProviderContainer container;
   final List<DshClient> published;
+  final ComposerViews? views;
 
   DshClient get client => container.read(activeConnectionProvider).requireValue!.client;
   Composer composer(WidgetTester tester) => tester.widget<Composer>(find.byType(Composer));
@@ -95,7 +97,7 @@ class _Scene {
     SharedPreferences.setMockInitialValues({VoiceSettingsController.preferenceKey: mode.name});
     usePhoneView(tester);
     mockClipboard(tester);
-    if (android) ComposerViews().install();
+    final views = android ? (ComposerViews()..install()) : null;
     final backend = _Relay();
     final link = RelayHostLink(backend: backend, hostId: _host.id, resolveHost: () async => sampleRelayHosts.first);
     final bridge = _Bridge();
@@ -125,7 +127,7 @@ class _Scene {
     final container = ProviderScope.containerOf(tester.element(find.byType(ChatScreen)));
     await container.read(remoteConnectionProvider(_host).future);
     await pumpFrames(tester);
-    final scene = _Scene(backend, link, bridge, container, published);
+    final scene = _Scene(backend, link, bridge, container, published, views: views);
     await scene.voice(tester).refresh();
     return scene;
   }
@@ -172,23 +174,38 @@ void main() {
             if (call.method == 'Clipboard.getData') return {'text': 'first draft'};
             return null;
           });
-          final field = find.byType(TextField);
+          final field = android ? find.byType(NativeComposerEditor) : find.byType(TextField);
           expect(android ? mic : find.byIcon(AppIcons.voice), findsOneWidget);
           if (focused) {
             await tester.tap(field);
+            if (android) {
+              await scene.views!.emitEditorFocus(true);
+              await tester.pump();
+            }
             await pumpFrames(tester);
           }
           expect(scene.composer(tester).focusNode!.hasFocus, focused);
           await tester.longPress(field);
           await pumpFrames(tester);
           expect(scene.bridge.calls, isEmpty);
-          final paste = MaterialLocalizations.of(tester.element(field)).pasteButtonLabel;
-          await tester.tap(find.text(paste));
-          await pumpFrames(tester);
-          expect(scene.composer(tester).controller.text, 'first draft');
-          expect(scene.container.read(currentSessionProvider), session);
-          await tester.longPressAt(tester.getTopLeft(find.byType(EditableText)) + const Offset(8, 10));
-          await pumpFrames(tester);
+          if (android) {
+            // Android native EditText owns paste and selection; drive its channel
+            // result here and assert the clipboard text still lands in the draft.
+            await scene.views!.pasteEditorClipboard(tester);
+            await pumpFrames(tester);
+            expect(scene.composer(tester).controller.text, 'first draft');
+            expect(scene.container.read(currentSessionProvider), session);
+            await scene.views!.emitEditorEdit('first draft', selectionBase: 0, selectionExtent: 5);
+            await pumpFrames(tester);
+          } else {
+            final paste = MaterialLocalizations.of(tester.element(field)).pasteButtonLabel;
+            await tester.tap(find.text(paste));
+            await pumpFrames(tester);
+            expect(scene.composer(tester).controller.text, 'first draft');
+            expect(scene.container.read(currentSessionProvider), session);
+            await tester.longPressAt(tester.getTopLeft(find.byType(EditableText)) + const Offset(8, 10));
+            await pumpFrames(tester);
+          }
           final draft = scene.composer(tester).controller;
           expect(draft.selection.textInside(draft.text), 'first');
           expect(scene.bridge.calls, isEmpty);

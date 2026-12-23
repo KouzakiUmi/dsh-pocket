@@ -2,6 +2,7 @@ import 'package:dsh_app/state/agent_backend_state.dart';
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/attachments.dart';
 import 'package:dsh_app/ui/chat/agent_chat_screen.dart';
+import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -96,8 +97,7 @@ void main() {
       ),
     );
     await pumpFrames(tester);
-    final field = find.byType(TextField);
-    final draft = tester.widget<TextField>(field).controller!;
+    final draft = tester.widget<Composer>(find.byType(Composer).first).controller;
 
     Future<void> pick(String command, {bool twice = false}) async {
       final rows = model['rows'] as List;
@@ -109,7 +109,7 @@ void main() {
       await pumpFrames(tester);
     }
 
-    await tester.enterText(field, '/run 不能丢失');
+    await composer.enterEditorText(tester, '/run 不能丢失');
     draft.selection = const TextSelection.collapsed(offset: 4);
     await pumpFrames(tester);
     expect(model.toString(), isNot(contains('不能丢失')));
@@ -121,7 +121,7 @@ void main() {
     expect(draft.selection.extentOffset, '/run-test '.length);
     expect(agent.sent, isEmpty);
 
-    await tester.enterText(field, '/check');
+    await composer.enterEditorText(tester, '/check');
     await pumpFrames(tester);
     await pick('/check-file');
     expect(draft.text, '/check-file ');
@@ -129,7 +129,7 @@ void main() {
     await pick('/check-file');
     expect(agent.sent, isEmpty);
 
-    await tester.enterText(field, '/run');
+    await composer.enterEditorText(tester, '/run');
     await pumpFrames(tester);
     await pick('/run-test', twice: true);
     expect(agent.sent, ['/run-test']);

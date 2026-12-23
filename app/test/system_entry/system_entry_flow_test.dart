@@ -17,6 +17,7 @@ import 'package:dsh_app/state/ui_mode_state.dart';
 import 'package:dsh_app/state/voice_state.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
+import 'package:dsh_app/ui/chat/native_composer_editor.dart';
 import 'package:dsh_app/ui/chat/widgets/attachments.dart';
 import 'package:dsh_app/ui/common/discard_guard.dart';
 import 'package:dsh_app/ui/phone/phone_skills_page.dart';
@@ -30,6 +31,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../chat/support/composer_fakes.dart';
+import '../chat/support/composer_views.dart';
 import '../chat/support/harness.dart';
 import '../phone/support.dart' show FakePhoneNative;
 
@@ -92,9 +94,12 @@ late _Native _shares;
 late _Native _entries;
 late FakeVoiceBridge _voice;
 
+ComposerViews? _editorViews;
+
 Future<ProviderContainer> _pump(WidgetTester tester, ChatHarness harness, {String os = 'android'}) async {
   usePhoneView(tester);
   mockClipboard(tester);
+  _editorViews = ComposerViews(permissive: true)..install();
   await tester.pumpWidget(
     testApp(
       const _Shell(),
@@ -119,15 +124,18 @@ Future<void> _settle(WidgetTester tester, bool Function() done) async {
   expect(done(), isTrue);
 }
 
-String _composerText(WidgetTester tester) => tester
-    .widget<TextField>(find.descendant(of: find.byType(Composer), matching: find.byType(TextField)))
-    .controller!
-    .text;
+String _composerText(WidgetTester tester) => tester.widget<Composer>(find.byType(Composer).first).controller.text;
 
-bool _composerFocused(WidgetTester tester) => tester
-    .widget<TextField>(find.descendant(of: find.byType(Composer), matching: find.byType(TextField)))
-    .focusNode!
-    .hasFocus;
+bool _composerFocused(WidgetTester tester) =>
+    tester.widget<Composer>(find.byType(Composer).first).focusNode?.hasFocus ?? false;
+
+Future<void> _enterComposerText(WidgetTester tester, String text) async {
+  if (find.byType(NativeComposerEditor).evaluate().isNotEmpty) {
+    await _editorViews!.enterEditorText(tester, text);
+    return;
+  }
+  await tester.enterText(find.descendant(of: find.byType(Composer).first, matching: find.byType(TextField)), text);
+}
 
 List<String> _tray(WidgetTester tester) {
   final tray = find.byType(ComposerTray);
@@ -169,16 +177,24 @@ void main() {
     final native = FakePhoneNative();
     for (final (id, name, task) in [(older, 'phone-reading-list', 41), (newer, 'phone-save-book', 42)]) {
       native.drafts[id] = {
-        'id': id, 'name': name, 'display': name, 'kind': 'new', 'description': 'Open a book',
-        'whenToUse': 'When reading', 'apps': ['example.books'], 'body': 'Read a book',
-        'sections': {for (final key in ['entry', 'steps', 'pitfalls', 'success', 'handoff']) key: 'Read a book'},
-        'createdAt': task, 'from': {'sessionId': session, 'taskId': task},
+        'id': id,
+        'name': name,
+        'display': name,
+        'kind': 'new',
+        'description': 'Open a book',
+        'whenToUse': 'When reading',
+        'apps': ['example.books'],
+        'body': 'Read a book',
+        'sections': {
+          for (final key in ['entry', 'steps', 'pitfalls', 'success', 'handoff']) key: 'Read a book',
+        },
+        'createdAt': task,
+        'from': {'sessionId': session, 'taskId': task},
       };
     }
     native.install();
     natives(tester);
-    Future<void> open([String? id]) =>
-        _entries.push({'kind': 'chat', 'sessionId': session, 'draftId': ?id});
+    Future<void> open([String? id]) => _entries.push({'kind': 'chat', 'sessionId': session, 'draftId': ?id});
     await open(older); // Held by the native entry until the chat is ready.
     final scope = await _pump(tester, ChatHarness(states: {session: const ChatState(loading: false)}));
     final card = find.byType(PhoneSkillDraftCard);
@@ -188,7 +204,10 @@ void main() {
     expect(tester.widget<PhoneSkillDraftCard>(card).draft.id, older);
 
     await open(newer);
-    await _settle(tester, () => card.evaluate().length == 1 && tester.widget<PhoneSkillDraftCard>(card).draft.id == newer);
+    await _settle(
+      tester,
+      () => card.evaluate().length == 1 && tester.widget<PhoneSkillDraftCard>(card).draft.id == newer,
+    );
     expect(native.callsOf('skills.accept'), isEmpty);
     expect(native.callsOf('skills.discard'), isEmpty);
     await _unmount(tester);
@@ -475,8 +494,7 @@ void main() {
   testWidgets('a share joins what the new chat already holds and says what did not fit', (tester) async {
     natives(tester);
     final container = await _pump(tester, ChatHarness());
-    final field = find.descendant(of: find.byType(Composer), matching: find.byType(TextField));
-    await tester.enterText(field, '先写好的');
+    await _enterComposerText(tester, '先写好的');
     await tester.pump();
 
     await _shares.push({
@@ -653,8 +671,7 @@ void main() {
     final image = cached('screenshot.png', tinyPng);
     final harness = ChatHarness(session: 's1', states: {'s1': const ChatState(loading: false, running: true)});
     final container = await _pump(tester, harness);
-    final field = find.descendant(of: find.byType(Composer), matching: find.byType(TextField));
-    await tester.enterText(field, 'old chat draft');
+    await _enterComposerText(tester, 'old chat draft');
     container.read(draftStoreProvider.notifier).save('new', 'existing question', const []);
 
     await _entries.push({'kind': 'screenshot', 'path': image.path});
@@ -670,7 +687,7 @@ void main() {
     expect(harness.controllers.values.every((c) => c.sent.isEmpty), isTrue);
     expect(image.existsSync(), isFalse);
 
-    await tester.enterText(field, 'what does this mean?');
+    await _enterComposerText(tester, 'what does this mean?');
     await tester.pump();
     expect(_tray(tester), ['screenshot.png']);
     expect(harness.controllers.values.every((c) => c.sent.isEmpty), isTrue);
