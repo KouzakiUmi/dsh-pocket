@@ -10,6 +10,7 @@ import '../../../l10n/l10n.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../chat_rows.dart';
+import 'native_process_row.dart';
 import 'stream_row.dart';
 import 'tool_images.dart';
 
@@ -172,37 +173,52 @@ class _TurnProcessState extends State<TurnProcess> with SingleTickerProviderStat
     final open = _open;
     final stripImages = open ? const <ToolImageRef>[] : collectToolImageRefs(_toolsInRows(rows));
 
-    final header = StreamRowFrame(
-      onTap: _toggle,
-      child: Row(
-        children: [
-          Expanded(
-            child: Semantics(
-              button: true,
-              expanded: open,
-              label: label,
-              excludeSemantics: true,
-              onTap: _toggle,
-              child: Row(
-                children: [
-                  StreamLead(child: Icon(AppIcons.completed, size: 18, color: DshColors.of(context).textTertiary)),
-                  const SizedBox(width: StreamRow.gap),
-                  Expanded(
-                    child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: StreamRow.label(context)),
+    final header = nativeProcessRows(context)
+        ? NativeProcessRow(
+            kind: 'turn',
+            label: label,
+            expanded: open,
+            chevron: AppIcons.expand,
+            icon: AppIcons.completed,
+            iconColor: DshColors.of(context).textTertiary,
+            onTap: _toggle,
+            trailing: stripImages.isEmpty ? null : ToolImageStrip(images: stripImages),
+          )
+        : StreamRowFrame(
+            onTap: _toggle,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Semantics(
+                    button: true,
+                    expanded: open,
+                    label: label,
+                    excludeSemantics: true,
+                    onTap: _toggle,
+                    child: Row(
+                      children: [
+                        StreamLead(
+                          child: Icon(AppIcons.completed, size: 18, color: DshColors.of(context).textTertiary),
+                        ),
+                        const SizedBox(width: StreamRow.gap),
+                        Expanded(
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: StreamRow.label(context),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ],
-              ),
+                ),
+                if (stripImages.isNotEmpty) ...[const SizedBox(width: 8), ToolImageStrip(images: stripImages)],
+                const SizedBox(width: 4),
+                ExcludeSemantics(child: StreamChevron(open: open)),
+              ],
             ),
-          ),
-          if (stripImages.isNotEmpty) ...[
-            const SizedBox(width: 8),
-            ToolImageStrip(images: stripImages),
-          ],
-          const SizedBox(width: 4),
-          ExcludeSemantics(child: StreamChevron(open: open)),
-        ],
-      ),
-    );
+          );
 
     Widget body() => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
