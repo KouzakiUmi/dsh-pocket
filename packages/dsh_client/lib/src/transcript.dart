@@ -259,6 +259,9 @@ class ChatTranscript {
 
   Iterable<SessionLogEvent> get events => _eventsView;
 
+  /// The durable event at exactly [seq], or null for a gap or an unloaded page.
+  SessionLogEvent? eventAt(int seq) => _log[seq];
+
   /// Loaded events at or after [seq], in sequence order.
   Iterable<SessionLogEvent> eventsFrom(int seq) => _traceEventsAfter(seq - 1);
 
@@ -628,7 +631,7 @@ final class SessionLogView extends IterableBase<SessionLogEvent> {
   Iterable<SessionLogEvent> eventsFrom(int seq) => _transcript.eventsFrom(seq);
 
   /// Durable event at exactly [seq], or null when not loaded.
-  SessionLogEvent? eventAt(int seq) => _transcript._log[seq];
+  SessionLogEvent? eventAt(int seq) => _transcript.eventAt(seq);
 
   @override
   Iterator<SessionLogEvent> get iterator => _transcript._log.values.iterator;

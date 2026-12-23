@@ -42,6 +42,25 @@ class _RpcCarrier extends DshCarrier {
   List<String> get endpoints => [for (final (endpoint, _) in calls) endpoint];
 }
 
+// Observe content reads without relying on wall-clock timings.
+class _ObservedReply extends Message {
+  _ObservedReply()
+    : super(
+        id: 'observed',
+        role: MessageRole.assistant,
+        parts: const [TextPart('answer')],
+        source: const MessageSource('assistant', {}),
+      );
+
+  int reads = 0;
+
+  @override
+  List<Part> get parts {
+    reads++;
+    return super.parts;
+  }
+}
+
 /// One `SessionWireEvent`.
 SessionLogEvent _event(int seq, String type, [Map<String, Object?> data = const {}]) =>
     SessionLogEvent.fromJson({'seq': seq, 'time': 1760000000000 + seq, 'type': type, 'data': data});
@@ -55,10 +74,11 @@ SessionLogEvent _prompt(int seq, String text) => _event(seq, 'user/message', {
   'source': {'kind': 'user', 'rpcId': 'r$seq'},
 });
 
-SessionLogEvent _reply(int seq, String text, {int turn = 1, bool toolCall = false}) =>
+SessionLogEvent _reply(int seq, String text, {int turn = 1, bool toolCall = false, bool interrupted = false}) =>
     _event(seq, 'assistant/message', {
       'turn': turn,
       'step': 1,
+      if (interrupted) 'interrupted': true,
       'message': {
         'id': 'm$seq',
         'role': 'assistant',
@@ -157,6 +177,283 @@ void main() {
       expect(forkPointAfterReply([_reply(1, '', toolCall: true), _turnEnd(2, 'completed')], 1), isNull);
       expect(forkPointAfterReply(_twoTurns(), 8), isNull);
       expect(forkPointAfterReply(_twoTurns(), 99), isNull);
+    });
+
+    void checkCuts(ChatTranscript transcript, Map<int, int?> expected) {
+      final plain = transcript.events.toList();
+      for (final entry in expected.entries) {
+        final seq = entry.key;
+        expect(forkPointAfterReply(plain, seq), entry.value, reason: 'list at $seq');
+        expect(forkPointAfterReply(transcript.events, seq), entry.value, reason: 'log at $seq');
+      }
+    }
+
+    test('strict appends do not reread a pending or settled reply', () {
+      final transcript = ChatTranscript();
+      final message = _ObservedReply();
+      transcript.apply(AssistantMessageEvent(1, DateTime.utc(2026), const {}, turn: 1, step: 1, message: message));
+      expect(forkPointAfterReply(transcript.events, 1), isNull);
+      final initialReads = message.reads;
+      expect(initialReads, greaterThan(0));
+      for (var seq = 2; seq <= 64; seq++) {
+        transcript.apply(seq == 32 ? _turnEnd(seq, 'completed') : _event(seq, 'session/title'));
+        expect(forkPointAfterReply(transcript.events, 1), seq < 32 ? null : 32);
+      }
+      expect(message.reads, initialReads);
+      transcript.apply(_event(31, 'tool/result'));
+      expect(forkPointAfterReply(transcript.events, 1), isNull);
+    });
+
+    test('an unfinished reply advances across appends without disturbing settled turns', () {
+      final transcript = ChatTranscript();
+      checkCuts(transcript, {11: null});
+      transcript.apply(_reply(11, 'first'));
+      checkCuts(transcript, {11: null});
+      transcript.apply(_event(12, 'step/end'));
+      checkCuts(transcript, {11: null, 12: null});
+      transcript.apply(_turnEnd(13, 'completed'));
+      checkCuts(transcript, {11: 13});
+      transcript.apply(_reply(21, 'second', turn: 2));
+      checkCuts(transcript, {11: 13, 21: null});
+      transcript.apply(_reply(22, 'partial', turn: 2, interrupted: true));
+      checkCuts(transcript, {22: null, 21: null, 11: 13});
+      transcript.apply(_turnEnd(23, 'aborted', turn: 2));
+      checkCuts(transcript, {21: null, 22: 23, 11: 13});
+    });
+
+    test('replacing events inside unchanged bounds invalidates both positive and negative cuts', () {
+      final transcript = ChatTranscript();
+      _twoTurns().forEach(transcript.apply);
+      checkCuts(transcript, {11: 13, 20: 22});
+      for (final blocker in ['tool/call', 'tool/result', 'llm/retry', 'assistant/message']) {
+        transcript.apply(_event(12, blocker));
+        checkCuts(transcript, {11: null, 20: 22});
+        transcript.apply(_event(12, 'step/end'));
+        checkCuts(transcript, {11: 13});
+      }
+      transcript.apply(_reply(11, ' \n\t\uFEFF\u0085 ', interrupted: true));
+      checkCuts(transcript, {11: null});
+      transcript.apply(_reply(11, 'restored'));
+      checkCuts(transcript, {11: 13});
+      transcript.apply(_turnEnd(13, 'error'));
+      checkCuts(transcript, {11: null});
+    });
+
+    test('a prepended reply can close at a loaded end and an equal-range resync can revoke it', () {
+      final transcript = ChatTranscript();
+      final events = _twoTurns();
+      events.where((event) => event.seq >= 13).forEach(transcript.apply);
+      checkCuts(transcript, {11: null, 20: 22});
+      transcript.prependHistory(HistoryPage(events.where((event) => event.seq < 13).toList(), false));
+      checkCuts(transcript, {11: 13, 20: 22});
+      final snapshot = SessionSnapshotEvent.fromJson('s', {'cursor': 22}, isResync: true);
+      transcript.apply(
+        snapshot.withEvents([
+          for (final event in events)
+            if (event.seq == 12) _event(12, 'tool/result') else event,
+        ]),
+      );
+      checkCuts(transcript, {11: null, 20: 22});
+      transcript.apply(snapshot.withEvents(events));
+      checkCuts(transcript, {11: 13, 20: 22});
+    });
+
+    test('transcript.events matches plain list step by step across mutations, prepend and resync', () {
+      SessionLogEvent reply(
+        int seq,
+        String text, {
+        int turn = 1,
+        int step = 1,
+        bool interrupted = false,
+      }) => _event(seq, 'assistant/message', {
+        'turn': turn,
+        'step': step,
+        'interrupted': interrupted,
+        'message': {
+          'id': 'm$seq',
+          'role': 'assistant',
+          'content': [
+            {'type': 'text', 'text': text},
+          ],
+          'source': {'kind': 'assistant'},
+        },
+      });
+
+      SessionLogEvent toolResult(int seq, {int turn = 1, String callId = 'c1'}) => _event(seq, 'tool/result', {
+        'turn': turn,
+        'step': 1,
+        'message': {
+          'id': 'r$seq',
+          'role': 'tool',
+          'toolCallId': callId,
+          'content': [
+            {'type': 'text', 'text': 'ok'},
+          ],
+        },
+      });
+
+      SessionSnapshotEvent snapshot(
+        List<SessionLogEvent> events, {
+        required int cursor,
+        bool hasMore = false,
+        bool isResync = false,
+      }) => SessionSnapshotEvent(
+        sessionId: 's',
+        header: SessionHeader.fromJson({'id': 's', 'version': 4, 'createdAt': 1000}),
+        cursor: cursor,
+        events: events,
+        hasMore: hasMore,
+        projections: SessionProjections.empty,
+        assistantRevision: 0,
+        isResync: isResync,
+      );
+
+      void checkParity(ChatTranscript transcript, List<int> seqs, Map<int, int?> expected, String stage) {
+        final plain = transcript.events.toList();
+        expect(transcript.events, isA<SessionLogView>(), reason: stage);
+        for (final seq in seqs) {
+          final fromTranscript = forkPointAfterReply(transcript.events, seq);
+          final fromList = forkPointAfterReply(plain, seq);
+          expect(fromTranscript, fromList, reason: '$stage at seq $seq');
+          if (expected.containsKey(seq)) {
+            expect(fromTranscript, expected[seq], reason: '$stage expected at seq $seq');
+          }
+        }
+      }
+
+      // 1. Incomplete -> completed, whitespace-only text, and interrupted reply with text.
+      final transcript = ChatTranscript();
+      const probed = [1, 2, 3, 4, 5, 10, 11, 12, 13, 14, 15, 20, 21, 22, 99];
+      checkParity(transcript, probed, {1: null, 2: null, 99: null}, 'empty');
+
+      transcript.apply(_prompt(10, 'q1'));
+      transcript.apply(reply(11, 'answer'));
+      transcript.apply(_event(12, 'step/end', {'turn': 1, 'step': 1}));
+      checkParity(transcript, probed, {10: null, 11: null, 12: null}, 'incomplete reply');
+
+      transcript.apply(_turnEnd(13, 'completed'));
+      checkParity(transcript, probed, {11: 13}, 'completed reply');
+
+      // Same-seq replacement: visible reply -> whitespace-only -> interrupted with text -> interrupted blank.
+      transcript.apply(reply(11, ' \n\t\uFEFF\u0085 '));
+      checkParity(transcript, probed, {11: null}, 'replaced with whitespace-only reply');
+
+      transcript.apply(reply(11, 'partial', interrupted: true));
+      transcript.apply(_turnEnd(13, 'aborted'));
+      checkParity(transcript, probed, {11: 13}, 'replaced with interrupted reply with text');
+
+      transcript.apply(reply(11, ' \uFEFF ', interrupted: true));
+      checkParity(transcript, probed, {11: null}, 'replaced with interrupted blank reply');
+
+      transcript.apply(reply(11, 'restored', interrupted: true));
+      transcript.apply(_turnEnd(13, 'error'));
+      checkParity(transcript, probed, {11: null}, 'turn/end replaced with error');
+
+      transcript.apply(_turnEnd(13, 'completed'));
+      checkParity(transcript, probed, {11: 13}, 'turn/end restored to completed');
+
+      // 2. Blocking events: tool/call, tool/result, llm/retry, and same-seq swap back to bookkeeping.
+      transcript.apply(_event(12, 'tool/call', {'turn': 1}));
+      checkParity(transcript, probed, {11: null}, 'blocked by tool/call');
+
+      transcript.apply(toolResult(12));
+      checkParity(transcript, probed, {11: null}, 'blocked by tool/result');
+
+      transcript.apply(_event(12, 'llm/retry', {'turn': 1, 'retry': 1}));
+      checkParity(transcript, probed, {11: null}, 'blocked by llm/retry');
+
+      transcript.apply(_event(12, 'session/title', {'title': 'ok'}));
+      checkParity(transcript, probed, {11: 13}, 'blocker replaced by session/title');
+
+      // 3. Same-seq replacement of a reply by a non-reply event and back.
+      transcript.apply(_event(11, 'session/title', {'title': 'not a reply'}));
+      checkParity(transcript, probed, {11: null}, 'reply replaced by title');
+
+      transcript.apply(reply(11, 'back'));
+      checkParity(transcript, probed, {11: 13}, 'title replaced back by reply');
+
+      // 4. Prepend older history page across a turn/end already in the tail snapshot.
+      final paged = ChatTranscript();
+      paged.apply(
+        snapshot(
+          [_turnEnd(13, 'completed'), _prompt(20, 'q2'), reply(21, 'second', turn: 2), _turnEnd(22, 'completed', turn: 2)],
+          cursor: 22,
+          hasMore: true,
+        ),
+      );
+      checkParity(paged, probed, {11: null, 21: 22}, 'tail snapshot before prepend');
+
+      paged.prependHistory(
+        HistoryPage(
+          [
+            _prompt(10, 'q1'),
+            reply(11, 'first'),
+            _event(12, 'step/end', {'turn': 1, 'step': 1}),
+          ],
+          false,
+        ),
+      );
+      checkParity(paged, probed, {11: 13, 21: 22}, 'after prepend across turn/end');
+
+      // 5. Same-range resync snapshot replacing events inside the loaded seq range.
+      final identical = snapshot(paged.events.toList(), cursor: 22, isResync: true);
+      paged.apply(identical);
+      checkParity(paged, probed, {11: 13, 21: 22}, 'after identical same-range resync');
+
+      paged.apply(
+        snapshot(
+          [
+            _prompt(10, 'q1'),
+            reply(11, 'first'),
+            toolResult(12),
+            _turnEnd(13, 'completed'),
+            _prompt(20, 'q2'),
+            reply(21, 'second partial', turn: 2, interrupted: true),
+            _turnEnd(22, 'aborted', turn: 2),
+          ],
+          cursor: 22,
+          isResync: true,
+        ),
+      );
+      checkParity(paged, probed, {11: null, 21: 22}, 'after same-range resync introducing tool/result blocker');
+
+      paged.apply(
+        snapshot(
+          [
+            _prompt(10, 'q1'),
+            reply(11, ' \t\n '),
+            _event(12, 'llm/retry', {'turn': 1, 'retry': 1}),
+            _turnEnd(13, 'completed'),
+            _prompt(20, 'q2'),
+            reply(21, 'second final', turn: 2),
+            _turnEnd(22, 'completed', turn: 2),
+          ],
+          cursor: 22,
+          isResync: true,
+        ),
+      );
+      checkParity(paged, probed, {11: null, 21: 22}, 'after same-range resync with blank reply and retry');
+
+      paged.apply(
+        snapshot(
+          [
+            _prompt(10, 'q1'),
+            reply(11, 'first again'),
+            _event(12, 'step/end', {'turn': 1, 'step': 1}),
+            _turnEnd(13, 'completed'),
+            _prompt(20, 'q2'),
+            reply(21, 'second final', turn: 2),
+            _turnEnd(22, 'completed', turn: 2),
+          ],
+          cursor: 22,
+          isResync: true,
+        ),
+      );
+      checkParity(paged, probed, {11: 13, 21: 22}, 'after same-range resync restoring both replies');
+
+      // 6. Another reply after seq 11 blocks the earlier reply.
+      paged.apply(reply(12, 'second step', step: 2));
+      checkParity(paged, probed, {11: null, 12: 13, 21: 22}, 'later assistant/message blocks seq 11');
     });
   });
 

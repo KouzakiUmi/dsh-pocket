@@ -669,8 +669,8 @@ class ChatController extends Notifier<ChatState> {
 
   /// The Host keys action-card proposals by durable assistant message id, not the row key.
   String? actionCardMessageId(int seq) {
-    final event = _transcript.eventsFrom(seq).firstOrNull;
-    return event is AssistantMessageEvent && event.seq == seq && !event.interrupted ? event.message.id : null;
+    final event = _transcript.eventAt(seq);
+    return event is AssistantMessageEvent && !event.interrupted ? event.message.id : null;
   }
 
   bool get isSubagentRecipient =>
@@ -988,7 +988,6 @@ class ChatController extends Notifier<ChatState> {
         _followEpoch = null;
         _followSnapshot = null;
         _snapshotGeneration = null;
-        _lookupKey = null;
         _commands.reset();
         _model = null;
         _skew = null;
@@ -1477,8 +1476,6 @@ class ChatController extends Notifier<ChatState> {
       if (event is TurnEndedEvent && state.stopping) _endStopping();
       _trackApprovals(event);
       if (event is SessionSnapshotEvent) {
-        // A replacement transcript may have the same sequence bounds.
-        _lookupKey = null;
         _snapshotGeneration = client.mux.generation;
         _followSnapshot = event;
         _synchronized = true;
@@ -3189,62 +3186,27 @@ class ChatController extends Notifier<ChatState> {
   /// The banner for a failed action, with its raw error folded under it.
   void _showError(ChatError failure) => state = state.copyWith(error: failure.text, errorDetail: failure.detail);
 
-  /// Per-message lookups over the loaded log, valid until it changes.
-  (int?, int?)? _lookupKey;
-  final Map<int, int?> _branchPoints = {};
-  final Map<int, String?> _replyIds = {};
-  final Map<int, String?> _userIds = {};
-
-  void _checkLookups() {
-    final key = (_transcript.oldestSeq, _transcript.newestSeq);
-    if (key == _lookupKey) return;
-    _lookupKey = key;
-    _branchPoints.clear();
-    _replyIds.clear();
-    _userIds.clear();
-  }
-
   /// Where "从这里分叉" cuts for [item]: the `turn/end` of the turn it
   /// closes; null when it is not the last thing of a finished turn (the
   /// official web client's rule).
   int? branchPointAfter(AssistantChatItem item) {
     final seq = item.seq;
     if (seq == null || item.streaming) return null;
-    _checkLookups();
-    return _branchPoints.putIfAbsent(seq, () => forkPointAfterReply(_transcript.eventsFrom(seq), seq));
+    return forkPointAfterReply(_transcript.events, seq);
   }
 
   /// DSH `message.id` of the durable reply [item] (the feedback target).
   String? replyMessageId(AssistantChatItem item) {
     final seq = item.seq;
     if (seq == null || item.streaming) return null;
-    _checkLookups();
-    return _replyIds.putIfAbsent(seq, () {
-      for (final event in _transcript.eventsFrom(seq)) {
-        if (event.seq == seq) {
-          final id = event is AssistantMessageEvent ? event.message.id : '';
-          return id.isEmpty ? null : id;
-        }
-        if (event.seq > seq) break;
-      }
-      return null;
-    });
+    final event = _transcript.eventAt(seq);
+    return event is AssistantMessageEvent && event.message.id.isNotEmpty ? event.message.id : null;
   }
 
   /// DSH `message.id` of the durable user prompt [item].
   String? userMessageId(UserChatItem item) {
-    final seq = item.seq;
-    _checkLookups();
-    return _userIds.putIfAbsent(seq, () {
-      for (final event in _transcript.eventsFrom(seq)) {
-        if (event.seq == seq) {
-          final id = event is UserMessageEvent ? event.message.id : '';
-          return id.isEmpty ? null : id;
-        }
-        if (event.seq > seq) break;
-      }
-      return null;
-    });
+    final event = _transcript.eventAt(item.seq);
+    return event is UserMessageEvent && event.message.id.isNotEmpty ? event.message.id : null;
   }
 
   /// "从这里分叉": a new conversation with everything through [item]'s turn.

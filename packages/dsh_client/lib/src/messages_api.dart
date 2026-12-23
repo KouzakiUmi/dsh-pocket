@@ -270,24 +270,80 @@ String bumpedForkTitle(String title) {
 ///
 /// [events] must be in seq order (`ChatTranscript.events`).
 int? forkPointAfterReply(Iterable<SessionLogEvent> events, int replySeq) {
-  var found = false;
-  for (final event in events) {
-    if (!found) {
-      if (event.seq < replySeq) continue;
-      if (event.seq > replySeq || event is! AssistantMessageEvent || event.message.text.trim().isEmpty) return null;
-      found = true;
-      continue;
+  if (events is SessionLogView) {
+    var index = _replyForks[events];
+    if (index == null || index.epoch != events.epoch) {
+      _replyForks[events] = index = _ReplyForks(events.epoch);
     }
+    return index.find(events, replySeq);
+  }
+
+  final it = events.iterator;
+  while (it.moveNext()) {
+    final event = it.current;
+    if (event.seq < replySeq) continue;
+    if (event.seq != replySeq || event is! AssistantMessageEvent || !_hasReplyText(event)) return null;
+    return _scanAfterReply(it).cut;
+  }
+  return null;
+}
+
+// Each log owns its answers. Prepending, replacing a sequence or accepting a
+// snapshot changes the epoch even if the first and last sequences are unchanged.
+final _replyForks = Expando<_ReplyForks>('replyForks');
+
+class _ReplyForks {
+  _ReplyForks(this.epoch);
+  final int epoch;
+  final _decided = <int, int?>{};
+  // Only the last assistant message can still be waiting for its turn/end.
+  ({int reply, int through})? _pending;
+
+  int? find(SessionLogView log, int seq) {
+    if (_decided.containsKey(seq)) return _decided[seq];
+    var after = seq;
+    final pending = _pending;
+    if (pending != null && pending.reply == seq) {
+      after = pending.through;
+      if (after == log.newestSeq) return null;
+    } else {
+      final event = log.eventAt(seq);
+      if (event is! AssistantMessageEvent) return null;
+      if (!_hasReplyText(event)) {
+        _decided[seq] = null;
+        return null;
+      }
+    }
+    final result = _scanAfterReply(log.eventsAfter(after).iterator);
+    if (result.pending) {
+      _pending = (reply: seq, through: log.newestSeq!);
+    } else {
+      if (pending?.reply == seq) _pending = null;
+      _decided[seq] = result.cut;
+    }
+    return result.cut;
+  }
+}
+
+// Test the original text blocks without joining a potentially long reply.
+bool _hasReplyText(AssistantMessageEvent event) =>
+    event.message.parts.any((part) => part is TextPart && part.text.trim().isNotEmpty);
+
+// A blocker or turn end settles the answer permanently across strict appends.
+// Reaching the loaded tail only suspends the scan.
+({int? cut, bool pending}) _scanAfterReply(Iterator<SessionLogEvent> it) {
+  while (it.moveNext()) {
+    final event = it.current;
     switch (event) {
       case TurnEndedEvent(:final reason):
-        return reason.isError ? null : event.seq;
+        return (cut: reason.isError ? null : event.seq, pending: false);
       case AssistantMessageEvent() || ToolCallEvent() || ToolResultEvent() || LlmRetryEvent():
-        return null;
+        return (cut: null, pending: false);
       default:
         break;
     }
   }
-  return null;
+  return (cut: null, pending: true);
 }
 
 /// Where "edit this prompt and resend" cuts: the last event before the
