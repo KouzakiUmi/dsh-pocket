@@ -49,7 +49,7 @@ class NativeComposerStrip(
     fun prepare(data: Map<*, *>, font: Typeface, icons: Typeface): () -> Unit {
         val version = data["revision"] as Int
         val mode = data["mode"] as String
-        require(version > 0 && mode in setOf("quote", "draft", "hive", "modes", "filters", "readonly"))
+        require(version > 0 && mode in setOf("quote", "draft", "hive", "modes", "filters", "readonly", "levels"))
         val items = data["items"] as List<*>
         require(mode != "quote" || items.size == 1)
         require(mode != "readonly" || items.size == 1)
@@ -57,6 +57,13 @@ class NativeComposerStrip(
             val selected = data["selected"]
             require(items.size == 4 && selected is Int && selected in items.indices)
             require(items.all { it is Map<*, *> && it["label"] is String && it["hint"] is String && "preview" !in it })
+        }
+        if (mode == "levels") {
+            val selected = data["selected"]
+            require(items.isNotEmpty() && selected is Int && selected >= -1 && selected < items.size)
+            require(data["enabled"] is Boolean)
+            require(data["selectedFill"] is Number && data["selectedFg"] is Number && data["selectedStroke"] is Number)
+            require(items.all { it is Map<*, *> && it["label"] is String && "preview" !in it })
         }
         val tiles = items.map {
             val item = it as Map<*, *>
@@ -88,6 +95,7 @@ class NativeComposerStrip(
                     "quote" -> style.quote(item, version)
                     "modes" -> style.option(item, index, version)
                     "filters" -> style.filter(item, index, version)
+                    "levels" -> style.level(item, index, version)
                     "readonly" -> style.readonly(item)
                     else -> style.attachment(item, bitmap, index, version)
                 }
@@ -181,6 +189,33 @@ class NativeComposerStrip(
                     shape.control(this, fill), shape.control(this, Color.WHITE))
                 addView(text(item["label"] as String, ink), LayoutParams(WRAP_CONTENT, MATCH_PARENT))
                 setOnClickListener { emit("pick", version, index) }
+            }
+        }
+
+        fun level(item: Map<*, *>, index: Int, version: Int): View {
+            val selected = index == data["selected"]
+            val enabled = data["enabled"] == true
+            val shape = NativeCardStyle.from(data) ?: pill
+            val fill = if (selected) data.color("selectedFill") else data.color("fill")
+            val ink = if (selected) data.color("selectedFg") else fg
+            return object : FrameLayout(context) {
+                override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
+            }.apply {
+                isSelected = selected
+                isEnabled = enabled
+                alpha = if (enabled) 1f else 0.5f
+                contentDescription = item["label"] as String
+                tooltipText = item["hint"] as? String
+                isFocusable = true
+                setPaddingRelative(dp(14), 0, dp(14), 0)
+                background = RippleDrawable(ColorStateList.valueOf(0x22000000),
+                    shape.control(this, fill, if (selected) data.color("selectedStroke") else Color.TRANSPARENT, 1.5f),
+                    shape.control(this, Color.WHITE))
+                addView(text(item["label"] as String, ink).apply {
+                    typeface = Typeface.create(font, if (selected) Typeface.BOLD else Typeface.NORMAL)
+                    gravity = Gravity.CENTER
+                }, LayoutParams(WRAP_CONTENT, MATCH_PARENT))
+                if (enabled) setOnClickListener { emit("pick", version, index) }
             }
         }
 

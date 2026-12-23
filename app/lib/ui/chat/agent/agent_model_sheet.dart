@@ -24,6 +24,7 @@ import 'dart:async';
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodCall;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../feel/feel.dart';
@@ -35,13 +36,14 @@ import '../../../state/model_channels_state.dart';
 import '../../../state/pi_channel_models.dart';
 import '../../common/app_sheet.dart';
 import '../../common/native_action_panel.dart' show nativeActionsProvider;
-import '../../common/native_option_list.dart';
+import '../../common/native_panel_host.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../common/smooth_size.dart';
 import '../../remote/agent_settings_page.dart';
 import '../../remote/channels/agent_route_chip.dart';
 import '../../remote/channels/channel_bits.dart' show agentHasChannels, ChannelModelSummary;
 import '../../theme/app_icons.dart';
+import '../../theme/native_card_theme.dart';
 import '../../theme/theme.dart';
 import '../composer.dart' show Composer;
 import '../model_sheet.dart' show ComposerFootPill, effortLabel, pickerControlHeight;
@@ -541,20 +543,104 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
       if (includeDefault) (value: null, label: l10n.commonDefault),
       for (final option in efforts) (value: option.id, label: effortLabel(option.id, option.label)),
     ]);
-    final ids = [for (final option in efforts) '${option.id.length}:${option.id}'].join(',');
-    return NativeOptionList(
-      id: 'agent-effort',
-      // A native row is addressed by revision and position. Scope the same
-      // labels to this owner and catalog even if a switch later restores them.
-      scope: (widget.owner, widget.scope, model, selected, includeDefault, locked, ids),
-      rows: [
-        for (final choice in choices)
-          NativeOptionRow({
-            'kind': 'item',
-            'title': choice.label,
-            'selected': choice.value == selected,
-          }, pick: locked || choice.value == selected ? null : () => unawaited(_pickEffort(choice.value, model))),
+    return _NativeEffortStrip(
+      scope: (widget.owner, widget.scope, model, selected, includeDefault, locked),
+      choices: choices,
+      selected: selected,
+      locked: locked,
+      onPick: (value) => unawaited(_pickEffort(value, model)),
+    );
+  }
+}
+
+/// Android thinking depth: one horizontally scrolling row of native pills on
+/// `dsh/native/composer_strip` (`levels`), instead of a vertical option list.
+/// Revisions bump on any label, selection, lock or scope change so a retired
+/// native view or an older model can never pick the current effort.
+class _NativeEffortStrip extends StatefulWidget {
+  const _NativeEffortStrip({
+    required this.scope,
+    required this.choices,
+    required this.selected,
+    required this.locked,
+    required this.onPick,
+  });
+
+  final Object scope;
+  final List<EffortChoice> choices;
+  final String? selected;
+  final bool locked;
+  final ValueChanged<String?> onPick;
+
+  @override
+  State<_NativeEffortStrip> createState() => _NativeEffortStripState();
+}
+
+class _NativeEffortStripState extends State<_NativeEffortStrip> {
+  static const _rowKey = ValueKey('agent-effort-native-strip');
+  int _revision = 0;
+  int _lastEvent = 0;
+  Object? _scope;
+  Map<String, Object> _fields = const {};
+
+  Future<void> _handle(MethodCall call) async {
+    if (!mounted || call.method != 'pick' || widget.locked || ModalRoute.isCurrentOf(context) == false) return;
+    if (call.arguments case {'revision': int revision, 'index': int index, 'event': int event}) {
+      if (revision != _revision || event <= _lastEvent || index < 0 || index >= widget.choices.length) return;
+      _lastEvent = event;
+      final choice = widget.choices[index];
+      if (choice.value == widget.selected) return;
+      widget.onPick(choice.value);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.choices.isEmpty) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final size = MediaQuery.textScalerOf(context).scale(13);
+    final height = (size * 1.4 + 12).clamp(40.0, double.infinity).toDouble();
+    final skin = DshThemeStyle.of(context);
+    final card = skin.pack == null ? null : nativeCardTheme(context, modelRadius: skin.scaledBorderRadius(height / 2));
+    final selectedIndex = widget.choices.indexWhere((choice) => choice.value == widget.selected);
+    final fields = <String, Object>{
+      'mode': 'levels',
+      'fg': colors.onSurface.toARGB32(),
+      'muted': colors.onSurfaceVariant.toARGB32(),
+      'fill': (dark ? Colors.white.withValues(alpha: .07) : colors.onSurface.withValues(alpha: .06)).toARGB32(),
+      'surface': colors.surface.toARGB32(),
+      'selectedFill': colors.primary.withValues(alpha: dark ? .22 : .14).toARGB32(),
+      'selectedFg': colors.onSurface.toARGB32(),
+      'selectedStroke': colors.primary.toARGB32(),
+      'size': size,
+      ...nativeSettingsFont(context),
+      'cardStyle': ?card?.style,
+      'enabled': !widget.locked,
+      'selected': selectedIndex,
+      'items': [
+        for (final choice in widget.choices) {'label': choice.label, 'hint': choice.label},
       ],
+    };
+    if (_scope != widget.scope || !sameNativeField(_fields, fields)) {
+      _scope = widget.scope;
+      _fields = fields;
+      _revision++;
+    }
+    return SizedBox(
+      key: _rowKey,
+      height: height,
+      width: double.infinity,
+      child: NativePanelHost(
+        viewType: 'dsh/native/composer_strip',
+        horizontalDrag: true,
+        retryKey: const ValueKey('native-agent-effort-retry'),
+        errorKey: const ValueKey('native-agent-effort-error'),
+        onRetry: () => _lastEvent = 0,
+        onAction: _handle,
+        model: {..._fields, 'revision': _revision},
+      ),
     );
   }
 }

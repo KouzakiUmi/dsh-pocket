@@ -84,7 +84,10 @@ class _NativeViews {
   final options = <Map>[];
   final optionChannels = <MethodChannel>[];
   final modelChannels = <MethodChannel>[];
+  final stripModels = <Map>[];
+  final stripChannels = <MethodChannel>[];
   var failOptions = false;
+  var _event = 0;
 
   void install() {
     var nextId = 41;
@@ -94,18 +97,22 @@ class _NativeViews {
       if (call.method != 'create') return null;
       final args = call.arguments as Map;
       final type = args['viewType'] as String;
-      expect(type, anyOf('dsh/native/composer_palette', 'dsh/native/session_models'));
+      expect(type, anyOf('dsh/native/composer_palette', 'dsh/native/session_models', 'dsh/native/composer_strip'));
       final channel = MethodChannel('$type/${args['id']}');
       if (type == 'dsh/native/composer_palette') {
         optionChannels.add(channel);
+      } else if (type == 'dsh/native/composer_strip') {
+        stripChannels.add(channel);
       } else {
         modelChannels.add(channel);
       }
       bus.setMockMethodCallHandler(channel, (call) async {
         expect(call.method, 'render');
-        if (type == 'dsh/native/composer_palette') {
-          options.add(call.arguments as Map);
+        if (type == 'dsh/native/composer_strip') {
+          stripModels.add(call.arguments as Map);
           if (failOptions) throw PlatformException(code: 'test_failure');
+        } else if (type == 'dsh/native/composer_palette') {
+          options.add(call.arguments as Map);
         }
         return null;
       });
@@ -116,13 +123,18 @@ class _NativeViews {
       for (final channel in [...optionChannels, ...modelChannels]) {
         bus.setMockMethodCallHandler(channel, null);
       }
+      for (final channel in stripChannels) {
+        bus.setMockMethodCallHandler(channel, null);
+      }
     });
   }
 
-  Future<void> pick(MethodChannel channel, Map render, int index) async {
+  Future<void> pick(MethodChannel channel, Map render, int index, {int? event}) async {
     await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
       channel.name,
-      channel.codec.encodeMethodCall(MethodCall('pick', {'revision': render['revision'], 'index': index})),
+      channel.codec.encodeMethodCall(
+        MethodCall('pick', {'revision': render['revision'], 'index': index, 'event': event ?? ++_event}),
+      ),
       (_) {},
     );
     await tester.pump();
@@ -220,11 +232,13 @@ void main() {
     await pumpFrames(tester, 4);
   }
 
-  List<String> titles(_NativeViews views) => [
-    for (final row in (views.options.last['rows'] as List).cast<Map>()) row['title'] as String,
+  const stripKey = ValueKey('agent-effort-native-strip');
+
+  List<String> labels(_NativeViews views) => [
+    for (final item in (views.stripModels.last['items'] as List).cast<Map>()) item['label'] as String,
   ];
 
-  testWidgets('Android uses native rows, disambiguates labels, emits raw ids and ignores duplicate picks', (
+  testWidgets('Android uses a horizontal native strip, disambiguates labels, emits raw ids and ignores duplicates', (
     tester,
   ) async {
     final views = _NativeViews(tester)..install();
@@ -239,33 +253,39 @@ void main() {
       ],
     );
     await open(tester);
-    expect(find.byType(NativeOptionList), findsOneWidget);
+    expect(find.byType(NativeOptionList), findsNothing);
+    expect(find.byKey(stripKey), findsOneWidget);
     expect(find.byType(AgentEffortPicker), findsNothing);
-    expect(titles(views), ['默认', '低', '不思考 (off)', '不思考 (none)', '超高 (xhigh)', '超高 (ultra)']);
-    final rows = (views.options.last['rows'] as List).cast<Map>();
-    expect(rows[1]['selected'], isTrue);
-    expect(rows[0]['selected'], isFalse);
+    final render = views.stripModels.last;
+    expect(render['mode'], 'levels');
+    expect(render['enabled'], isTrue);
+    final stripSize = tester.getSize(find.byKey(stripKey));
+    expect(stripSize.height, 40);
+    expect(stripSize.width, greaterThan(200));
+    expect(find.descendant(of: find.byKey(stripKey), matching: find.byType(Wrap)), findsNothing);
+    expect(labels(views), ['默认', '低', '不思考 (off)', '不思考 (none)', '超高 (xhigh)', '超高 (ultra)']);
+    expect(render['selected'], 1);
 
-    final channel = views.optionChannels.single;
-    final render = views.options.last;
-    await views.pick(channel, render, 4);
+    final channel = views.stripChannels.single;
+    await views.pick(channel, render, 4, event: 10);
     await pumpFrames(tester, 2);
     expect(server.requests.where((r) => r['op'] == 'effort').map((r) => r['effort']), ['xhigh']);
     expect(container.read(agentChatProvider).effort, 'xhigh');
-    // The same native event before or after the write cannot queue another one.
-    await views.pick(channel, render, 4);
+    // A duplicate event or retired revision before or after the write cannot queue another one.
+    await views.pick(channel, render, 4, event: 10);
+    await views.pick(channel, render, 4, event: 11);
     await tester.pump(const Duration(milliseconds: 500));
     await pumpFrames(tester, 4);
     expect(server.requests.where((r) => r['op'] == 'effort'), hasLength(1));
-    expect(find.byType(NativeOptionList), findsNothing);
+    expect(find.byKey(stripKey), findsNothing);
   });
 
   testWidgets('an old native revision cannot pick an effort removed by a capabilities refresh', (tester) async {
     final views = _NativeViews(tester)..install();
     final (:server, :container) = await mount(tester);
     await open(tester);
-    final oldChannel = views.optionChannels.single;
-    final oldRender = views.options.last;
+    final oldChannel = views.stripChannels.single;
+    final oldRender = views.stripModels.last;
     server.handlers['capabilities'] = (req, socket) => socket.push({
       'id': req['id'],
       'ok': true,
@@ -276,10 +296,10 @@ void main() {
     });
     expect(await container.read(agentChatProvider.notifier).refreshSessionModels(), isTrue);
     await pumpFrames(tester, 4);
-    expect(titles(views), ['默认', '最高']);
-    expect(views.options.last['revision'], isNot(oldRender['revision']));
+    expect(labels(views), ['默认', '最高']);
+    expect(views.stripModels.last['revision'], isNot(oldRender['revision']));
     await views.pick(oldChannel, oldRender, 2);
-    await views.pick(views.optionChannels.single, oldRender, 2);
+    await views.pick(views.stripChannels.single, oldRender, 2);
     expect(server.requests.where((r) => r['op'] == 'effort'), isEmpty);
   });
 
@@ -287,13 +307,13 @@ void main() {
     final views = _NativeViews(tester)..install();
     final (:server, :container) = await mount(tester);
     await open(tester);
-    final oldChannel = views.optionChannels.single;
-    final oldRender = views.options.last;
+    final oldChannel = views.stripChannels.single;
+    final oldRender = views.stripModels.last;
     server.handlers['capabilities'] = (req, socket) =>
         socket.push({'id': req['id'], 'ok': true, 'result': _caps('m2')});
     expect(await container.read(agentChatProvider.notifier).refreshSessionModels(), isTrue);
     await pumpFrames(tester, 4);
-    final modelRender = views.options.last;
+    final modelRender = views.stripModels.last;
     expect(modelRender['revision'], isNot(oldRender['revision']));
     await views.pick(oldChannel, oldRender, 2);
     expect(server.requests.where((r) => r['op'] == 'effort'), isEmpty);
@@ -301,7 +321,7 @@ void main() {
     (container.read(activeHostProvider.notifier) as _FixedHost).change(HostRef.ssh('other-host'));
     await pumpFrames(tester, 4);
     // A replaced platform view starts its own revision counter at one.
-    expect(views.optionChannels.last != oldChannel || find.byType(NativeOptionList).evaluate().isEmpty, isTrue);
+    expect(views.stripChannels.last != oldChannel || find.byKey(stripKey).evaluate().isEmpty, isTrue);
     await views.pick(oldChannel, modelRender, 2);
     expect(server.requests.where((r) => r['op'] == 'effort'), isEmpty);
   });
@@ -310,11 +330,11 @@ void main() {
     final views = _NativeViews(tester)..install();
     final (:server, :container) = await mount(tester);
     await open(tester);
-    final oldChannel = views.optionChannels.single;
-    final oldRender = views.options.last;
+    final oldChannel = views.stripChannels.single;
+    final oldRender = views.stripModels.last;
     await tester.tap(find.descendant(of: find.byType(SheetTitleBar), matching: find.byIcon(Icons.close)));
     await pumpFrames(tester, 4);
-    expect(find.byType(NativeOptionList), findsNothing);
+    expect(find.byKey(stripKey), findsNothing);
 
     server.handlers['open'] = (req, socket) => socket.push({'id': req['id'], 'ok': true, 'result': _attachment('s2')});
     final chat = container.read(agentChatProvider.notifier);
@@ -323,10 +343,10 @@ void main() {
     await pumpFrames(tester, 4);
     await open(tester);
     expect(container.read(agentChatProvider).sessionId, 's2');
-    expect(views.optionChannels, hasLength(2));
+    expect(views.stripChannels, hasLength(2));
     await views.pick(oldChannel, oldRender, 2);
     expect(server.requests.where((r) => r['op'] == 'effort'), isEmpty);
-    await views.pick(views.optionChannels.last, views.options.last, 2);
+    await views.pick(views.stripChannels.last, views.stripModels.last, 2);
     expect(server.requests.where((r) => r['op'] == 'effort').map((r) => r['effort']), ['high']);
   });
 
@@ -343,41 +363,62 @@ void main() {
       );
     };
     await open(tester);
-    await views.pick(views.optionChannels.single, views.options.last, 2);
+    await views.pick(views.stripChannels.single, views.stripModels.last, 2);
     await tester.pump(const Duration(milliseconds: 500));
     await pumpFrames(tester, 4);
     // ACP readback keeps the sheet open and locked while the write is pending.
-    expect(find.byType(NativeOptionList), findsOneWidget);
+    expect(find.byKey(stripKey), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
     await tester.tap(find.descendant(of: find.byType(SheetTitleBar), matching: find.byIcon(Icons.close)));
     await pumpFrames(tester, 4);
-    expect(find.byType(NativeOptionList), findsNothing);
+    expect(find.byKey(stripKey), findsNothing);
     await open(tester);
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
-    expect(find.byType(NativeOptionList), findsOneWidget);
-    final busy = views.options.last;
-    expect(
-      tester.widget<NativeOptionList>(find.byType(NativeOptionList)).rows.every((row) => row.pick == null),
-      isTrue,
-    );
-    await views.pick(views.optionChannels.last, busy, 1);
+    expect(find.byKey(stripKey), findsOneWidget);
+    final busy = views.stripModels.last;
+    expect(busy['enabled'], isFalse);
+    // A fresh event and current revision still cannot pick while locked.
+    await views.pick(views.stripChannels.last, busy, 1);
     expect(server.requests.where((r) => r['op'] == 'effort'), hasLength(1));
 
     reply.complete();
     await pumpFrames(tester, 12);
     expect(container.read(agentChatProvider).effort, 'high');
     expect(find.byType(LinearProgressIndicator), findsNothing);
-    await views.pick(views.optionChannels.last, views.options.last, 2);
+    await views.pick(views.stripChannels.last, views.stripModels.last, 2);
     expect(server.requests.where((r) => r['op'] == 'effort'), hasLength(1));
   });
 
-  testWidgets('native failure exposes retry without falling back to Flutter and retry preserves rows', (tester) async {
+  testWidgets('native failure exposes retry without falling back to Flutter and retry preserves options', (
+    tester,
+  ) async {
     final views = _NativeViews(tester)..install();
     final harness = await mount(tester);
     final server = harness.server;
-    views.failOptions = true;
+    final container = harness.container;
     await open(tester);
-    expect(find.byType(NativeOptionList), findsOneWidget);
+    // Advance the native event watermark with a harmless tap on the already-selected level (index 1).
+    await views.pick(views.stripChannels.single, views.stripModels.last, 1, event: 9);
+    expect(server.requests.where((r) => r['op'] == 'effort'), isEmpty);
+
+    // A later render fails on the live strip channel and surfaces the explicit retry instead of Flutter.
+    views.failOptions = true;
+    server.handlers['capabilities'] = (req, socket) => socket.push({
+      'id': req['id'],
+      'ok': true,
+      'result': _caps(
+        'm1',
+        efforts: const [
+          AgentOption(id: 'low', label: 'Low'),
+          AgentOption(id: 'high', label: 'High'),
+          AgentOption(id: 'max', label: 'Max'),
+        ],
+      ),
+    });
+    expect(await container.read(agentChatProvider.notifier).refreshSessionModels(), isTrue);
+    await pumpFrames(tester, 4);
+    expect(find.byType(NativeOptionList), findsNothing);
+    expect(find.byKey(stripKey), findsOneWidget);
     expect(find.byType(AgentEffortPicker), findsNothing);
     expect(find.byKey(const ValueKey('native-agent-effort-retry')), findsOneWidget);
     expect(find.text(appL10n.commonFailedTryAgain), findsOneWidget);
@@ -385,10 +426,11 @@ void main() {
     views.failOptions = false;
     await tester.tap(find.byKey(const ValueKey('native-agent-effort-retry')));
     await pumpFrames(tester, 4);
-    expect(views.optionChannels, hasLength(2));
+    expect(views.stripChannels, hasLength(2));
     expect(find.byKey(const ValueKey('native-agent-effort-retry')), findsNothing);
-    expect(titles(views), ['默认', '低', '高']);
-    await views.pick(views.optionChannels.last, views.options.last, 2);
+    expect(labels(views), ['默认', '低', '高', '最高']);
+    // The rebuilt native view restarts its event sequence at 1; retry must reset the Dart watermark.
+    await views.pick(views.stripChannels.last, views.stripModels.last, 2, event: 1);
     expect(server.requests.where((r) => r['op'] == 'effort').map((r) => r['effort']), ['high']);
   });
 
@@ -405,7 +447,7 @@ void main() {
     final views = _NativeViews(tester)..install();
     final harness = await mount(tester, applyEffort: false);
     await open(tester);
-    await views.pick(views.optionChannels.single, views.options.last, 2);
+    await views.pick(views.stripChannels.single, views.stripModels.last, 2);
     await pumpFrames(tester, 4);
     expect(harness.server.requests.where((r) => r['op'] == 'capabilities'), isNotEmpty);
     final view = harness.container.read(agentChatProvider);
@@ -424,7 +466,28 @@ void main() {
     await open(tester);
     expect(find.text(appL10n.piThinkingOffOnly), findsOneWidget);
     expect(find.byType(NativeOptionList), findsNothing);
+    expect(find.byKey(stripKey), findsNothing);
     expect(find.byType(AgentEffortPicker), findsNothing);
-    expect(views.options, isEmpty);
+    expect(views.stripModels, isEmpty);
+  });
+
+  testWidgets('live Pi strip omits default and maps index 0 to an option id rather than null', (tester) async {
+    final views = _NativeViews(tester)..install();
+    final harness = await mount(
+      tester,
+      backendId: 'acp:pi',
+      efforts: const [
+        AgentOption(id: 'off', label: 'Off'),
+        AgentOption(id: 'high', label: 'High'),
+      ],
+    );
+    await open(tester);
+    expect(labels(views), ['不思考', '高']);
+    expect(views.stripModels.last['selected'], -1);
+    await views.pick(views.stripChannels.single, views.stripModels.last, 0);
+    await pumpFrames(tester, 8);
+    final picked = harness.server.requests.where((r) => r['op'] == 'effort').map((r) => r['effort']).toList();
+    expect(picked, ['off']);
+    expect(harness.container.read(agentChatProvider).effort, 'off');
   });
 }
