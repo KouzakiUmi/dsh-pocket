@@ -232,6 +232,18 @@ class _TurnProcessState extends State<TurnProcess> with SingleTickerProviderStat
           ),
       ],
     );
+    // Keep the header's wrapper chain identical when settling hands back to the
+    // steady tree: moving it out of SizeTransition would dispose and recreate
+    // its native platform view right as the collapse finishes.
+    final summaryFactor = _settling ? _summaryFactor : const AlwaysStoppedAnimation<double>(1);
+    final headerSlot = SizeTransition(
+      sizeFactor: summaryFactor,
+      alignment: AlignmentDirectional.topCenter,
+      child: FadeTransition(
+        opacity: summaryFactor,
+        child: IgnorePointer(ignoring: _settling, child: header),
+      ),
+    );
     if (_settling) {
       // Keep the running rows' width and spacing until they disappear. Adding
       // the expanded thread's indent/padding would change their height at t=0.
@@ -240,14 +252,7 @@ class _TurnProcessState extends State<TurnProcess> with SingleTickerProviderStat
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          SizeTransition(
-            sizeFactor: _summaryFactor,
-            alignment: AlignmentDirectional.topCenter,
-            child: FadeTransition(
-              opacity: _summaryFactor,
-              child: IgnorePointer(child: header),
-            ),
-          ),
+          headerSlot,
           SizeTransition(
             sizeFactor: _factor,
             alignment: AlignmentDirectional.topCenter,
@@ -263,7 +268,7 @@ class _TurnProcessState extends State<TurnProcess> with SingleTickerProviderStat
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        header,
+        headerSlot,
         if (_reveal.status != AnimationStatus.dismissed)
           SizeTransition(
             sizeFactor: _factor,

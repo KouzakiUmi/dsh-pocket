@@ -2,6 +2,7 @@ import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/ui/chat/chat_rows.dart';
 import 'package:dsh_app/ui/chat/widgets/command_row.dart';
+import 'package:dsh_app/ui/chat/widgets/native_process_row.dart';
 import 'package:dsh_app/ui/chat/widgets/notice_row.dart';
 import 'package:dsh_app/ui/chat/widgets/tool_row.dart';
 import 'package:dsh_app/ui/chat/widgets/turn_process.dart';
@@ -174,5 +175,231 @@ void main() {
     await t.pumpWidget(const SizedBox());
     await fire(after, 'action');
     expect(attempts, 1);
+  });
+
+  // 待 CI 验证（手机宿主只做轻量检查，不运行 flutter test）。
+  testWidgets('command busy→done keeps native views; duplicate completion sends no re-render', (t) async {
+    SharedPreferences.setMockInitialValues({});
+    final bus = t.binding.defaultBinaryMessenger;
+    var creates = 0;
+    final renders = <String, int>{};
+    final channels = <MethodChannel>[];
+    bus.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+      if (call.method == 'resize') return call.arguments;
+      if (call.method != 'create') return null;
+      final args = call.arguments as Map;
+      expect(args['viewType'], 'dsh/native/process_row');
+      creates++;
+      final channel = MethodChannel('dsh/native/process_row/${args['id']}');
+      channels.add(channel);
+      bus.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'render') {
+          final kind = (call.arguments as Map)['kind'] as String;
+          renders[kind] = (renders[kind] ?? 0) + 1;
+        }
+        return null;
+      });
+      return args['id'];
+    });
+    addTearDown(() {
+      bus.setMockMethodCallHandler(SystemChannels.platform_views, null);
+      for (final channel in channels) {
+        bus.setMockMethodCallHandler(channel, null);
+      }
+    });
+
+    Future<void> show({required bool done}) async {
+      await t.pumpWidget(
+        testApp(
+          Scaffold(
+            body: Column(
+              children: [
+                CommandRow(
+                  notice: CommandNotice(
+                    id: 'cmd-1',
+                    name: 'probe',
+                    seq: 5,
+                    done: done,
+                    success: true,
+                    text: done ? 'probe finished' : null,
+                  ),
+                ),
+                ToolRow(
+                  item: tool(
+                    'adjacent-tool',
+                    'bash',
+                    {'command': 'ls'},
+                    status: done ? ToolStatus.succeeded : ToolStatus.running,
+                    result: done ? 'file.txt' : '',
+                  ),
+                  onRespond: (_, _) async {},
+                ),
+              ],
+            ),
+          ),
+          overrides: [operatingSystemProvider.overrideWithValue('android')],
+        ),
+      );
+      await pumpFrames(t, 5);
+    }
+
+    NativePanelHost host(String kind) =>
+        t.widgetList<NativePanelHost>(find.byType(NativePanelHost)).singleWhere((h) => h.model['kind'] == kind);
+
+    await show(done: false);
+    expect(creates, 2);
+    expect(host('command').model['busy'], isTrue);
+
+    await show(done: true);
+    final doneCommandModel = host('command').model;
+    final doneCommandRenders = renders['command'];
+    final doneToolRenders = renders['tool'];
+    expect(doneCommandModel['busy'], isFalse);
+    expect(doneCommandModel['result'], 'probe finished');
+    expect(doneCommandRenders, greaterThan(1));
+    expect(creates, 2, reason: 'completion updates existing native views instead of recreating them');
+
+    // Duplicate command/done or reconnect snapshot rebuilds fresh notice/tool objects with equal values.
+    await show(done: true);
+    await show(done: true);
+    expect(identical(host('command').model, doneCommandModel), isTrue);
+    expect(host('command').model['revision'], doneCommandModel['revision']);
+    expect(renders['command'], doneCommandRenders);
+    expect(renders['tool'], doneToolRenders);
+    expect(creates, 2);
+  });
+
+  // 待 CI 验证。
+  testWidgets('a live ToolGroup keeps surviving adjacent tool State when a batch grows and a tool completes', (
+    t,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final bus = t.binding.defaultBinaryMessenger;
+    bus.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+      if (call.method == 'resize') return call.arguments;
+      if (call.method != 'create') return null;
+      final args = call.arguments as Map;
+      final channel = MethodChannel('dsh/native/process_row/${args['id']}');
+      bus.setMockMethodCallHandler(channel, (_) async => null);
+      addTearDown(() => bus.setMockMethodCallHandler(channel, null));
+      return args['id'];
+    });
+    addTearDown(() => bus.setMockMethodCallHandler(SystemChannels.platform_views, null));
+
+    Future<void> show(List<ToolChatItem> tools) async {
+      await t.pumpWidget(
+        testApp(
+          Scaffold(
+            body: ToolGroup(tools: tools, live: true, onRespond: (_, _) async {}),
+          ),
+          overrides: [operatingSystemProvider.overrideWithValue('android')],
+        ),
+      );
+    }
+
+    final t1 = tool('c1', 'bash', {'command': 'one'}, status: ToolStatus.running);
+    await show([
+      t1,
+      tool('c2', 'bash', {'command': 'two'}, result: '2'),
+      tool('c3', 'read', {'file_path': 'a'}, result: '3'),
+    ]);
+    await pumpFrames(t, 4);
+    Finder rowOf(String callId) => find.byWidgetPredicate((w) => w is ToolRow && w.item.callId == callId);
+    final firstState = t.state(rowOf('c1'));
+
+    // A second command starts while the first is still visible in the live strip.
+    await show([
+      t1,
+      tool('c2', 'bash', {'command': 'two'}, result: '2'),
+      tool('c3', 'read', {'file_path': 'a'}, result: '3'),
+      tool('c4', 'bash', {'command': 'four'}, status: ToolStatus.running),
+    ]);
+    await t.pump();
+    expect(rowOf('c1'), findsOneWidget, reason: 'no crossfade duplicate of a still-visible tool row');
+    expect(t.state(rowOf('c1')), same(firstState));
+    await pumpFrames(t, 6);
+    expect(t.state(rowOf('c1')), same(firstState));
+
+    // Completion of the kept command also updates its header in place.
+    await show([
+      tool('c1', 'bash', {'command': 'one'}, result: 'one output'),
+      tool('c2', 'bash', {'command': 'two'}, result: '2'),
+      tool('c3', 'read', {'file_path': 'a'}, result: '3'),
+      tool('c4', 'bash', {'command': 'four'}, status: ToolStatus.running),
+    ]);
+    await pumpFrames(t, 6);
+    expect(t.state(rowOf('c1')), same(firstState));
+  });
+
+  // 待 CI 验证。
+  testWidgets('a settling TurnProcess keeps one summary platform view and live click through handoff', (t) async {
+    SharedPreferences.setMockInitialValues({});
+    final bus = t.binding.defaultBinaryMessenger;
+    var creates = 0;
+    bus.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+      if (call.method == 'resize') return call.arguments;
+      if (call.method != 'create') return null;
+      final args = call.arguments as Map;
+      creates++;
+      final channel = MethodChannel('dsh/native/process_row/${args['id']}');
+      bus.setMockMethodCallHandler(channel, (_) async => null);
+      addTearDown(() => bus.setMockMethodCallHandler(channel, null));
+      return args['id'];
+    });
+    addTearDown(() => bus.setMockMethodCallHandler(SystemChannels.platform_views, null));
+
+    final trace = TurnTrace(
+      turn: 1,
+      startSeq: 1,
+      start: DateTime(2026),
+      endSeq: 9,
+      end: DateTime(2026),
+      endReason: const TurnEndReason('completed'),
+      spans: const [],
+    );
+    final row = TurnProcessRow(
+      trace,
+      [
+        ToolCallRow(tool('c1', 'bash', {'command': 'echo 1'}, result: '1')),
+        ToolCallRow(tool('c2', 'bash', {'command': 'echo 2'}, result: '2')),
+      ],
+      toolCalls: 2,
+      messages: 0,
+    );
+    await t.pumpWidget(
+      testApp(
+        Scaffold(
+          body: TurnProcess(
+            row: row,
+            settle: true,
+            buildRow: (child) => switch (child) {
+              ToolCallRow(:final item) => ToolRow(item: item, onRespond: (_, _) async {}),
+              _ => const SizedBox.shrink(),
+            },
+            gapBefore: (_, _) => 0,
+          ),
+        ),
+        overrides: [operatingSystemProvider.overrideWithValue('android')],
+      ),
+    );
+    await pumpFrames(t, 2);
+    Finder summaryHost() => find.byWidgetPredicate((w) => w is NativePanelHost && w.model['kind'] == 'turn');
+    final elementBefore = t.element(summaryHost());
+    final createsBefore = creates;
+
+    // Let the reverse settle animation and its completion callback finish.
+    await pumpFrames(t, 8);
+    expect(summaryHost(), findsOneWidget);
+    expect(t.element(summaryHost()), same(elementBefore));
+    expect(creates, createsBefore, reason: 'handoff must not recreate the summary AndroidView');
+
+    final host = t.widget<NativePanelHost>(summaryHost());
+    expect(host.model['expanded'], isFalse);
+    expect(find.byWidgetPredicate((w) => w is NativeProcessRow && w.kind == 'turn'), findsOneWidget);
+    await host.onAction(MethodCall('tap', {'revision': host.model['revision']}));
+    await pumpFrames(t, 4);
+    expect(t.widget<NativePanelHost>(summaryHost()).model['expanded'], isTrue);
+    expect(t.element(summaryHost()), same(elementBefore));
+    await t.pumpWidget(const SizedBox.shrink());
   });
 }

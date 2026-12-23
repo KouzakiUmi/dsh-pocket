@@ -986,16 +986,13 @@ class _ToolGroupState extends State<ToolGroup> {
             duration: AppMotion.of(context, AppMotion.collapse),
             curve: AppMotion.collapseCurve,
             alignment: Alignment.topCenter,
-            child: AnimatedSwitcher(
-              duration: AppMotion.of(context, AppMotion.quick),
-              layoutBuilder: (current, previous) =>
-                  Stack(alignment: Alignment.topCenter, children: [...previous, ?current]),
-              child: Column(
-                key: ValueKey(_liveKeys.join('|')),
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [for (final tool in shown) _row(tool)],
-              ),
+            // An unkeyed list keeps surviving tools' State (and platform views):
+            // keying by _liveKeys crossfaded duplicate ToolRows for still-active
+            // calls and remounted the survivors when a new batch started.
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [for (final tool in shown) _row(tool)],
             ),
           ),
         ),

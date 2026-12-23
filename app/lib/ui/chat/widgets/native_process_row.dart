@@ -79,6 +79,8 @@ class NativeProcessRow extends StatefulWidget {
 
 class _NativeProcessRowState extends State<NativeProcessRow> {
   int _revision = 0;
+  Map<String, Object?>? _fields;
+  Map<String, Object?>? _model;
 
   @override
   Widget build(BuildContext context) {
@@ -86,7 +88,6 @@ class _NativeProcessRowState extends State<NativeProcessRow> {
     final dsh = DshColors.of(context);
     final style = DshThemeStyle.of(context);
     final font = nativeSettingsFont(context);
-    final version = ++_revision;
     final counts = widget.counts;
     final spans = <int>[];
     var offset = 0;
@@ -95,6 +96,48 @@ class _NativeProcessRowState extends State<NativeProcessRow> {
       if (span.style?.color case final color?) spans.addAll([offset, end, color.toARGB32()]);
       offset = end;
     }
+    final fields = <String, Object?>{
+      ...font,
+      if (widget.mono || widget.kind == 'command')
+        'monoFont': nativeFontFields(nativeThemeFont(style, role: style.typography.codeFont), AppType.monoFamily),
+      'cardStyle': ?nativeCardTheme(context, modelRadius: BorderRadius.circular(AppShape.sm))?.style,
+      'kind': widget.kind,
+      'label': widget.label,
+      'icon': widget.icon.codePoint,
+      'iconColor': widget.iconColor.toARGB32(),
+      'iconFill': widget.iconFill.toARGB32(),
+      'fg': (widget.fg ?? theme.colorScheme.onSurfaceVariant).toARGB32(),
+      'muted': (widget.muted ?? dsh.textTertiary).toARGB32(),
+      'accent': theme.colorScheme.primary.toARGB32(),
+      'danger': dsh.danger.toARGB32(),
+      'success': dsh.success.toARGB32(),
+      'semantics': widget.semantics ?? widget.label,
+      'externalIcon': widget.leading != null,
+      'tappable': widget.onTap != null,
+      'expanded': ?widget.expanded,
+      if (widget.expanded case final open?) 'state': open ? context.l10n.commonCollapse : context.l10n.shellExpand,
+      'chevron': ?widget.chevron?.codePoint,
+      'summary': ?widget.summary,
+      'mono': widget.mono,
+      if (spans.isNotEmpty) 'highlights': spans,
+      'busy': widget.busy,
+      'status': ?widget.status,
+      'statusIcon': ?widget.statusIcon?.codePoint,
+      'statusColor': ?widget.statusColor?.toARGB32(),
+      if (counts != null) ...{'added': counts.added, 'removed': counts.removed},
+      'result': ?widget.result,
+      'actionLabel': ?widget.action?.label,
+    };
+    // A row rebuild (a neighbor finishing, a duplicate completion or a resync)
+    // that changes nothing the native view shows must keep the same revision and
+    // model map: otherwise NativePanel re-renders Android and discards in-flight taps.
+    if (!sameNativeField(_fields, fields)) {
+      _fields = fields;
+      _revision++;
+    }
+    final version = _revision;
+    final next = <String, Object?>{'revision': version, ...fields};
+    if (!sameNativeField(_model, next)) _model = next;
     final row = Bleed(
       horizontal: StreamRow.bleed,
       child: NativePanelHost(
@@ -104,39 +147,7 @@ class _NativeProcessRowState extends State<NativeProcessRow> {
         textGestures: true,
         inlineRetry: true,
         retryKey: const ValueKey('process-row-retry'),
-        model: {
-          ...font,
-          if (widget.mono || widget.kind == 'command')
-            'monoFont': nativeFontFields(nativeThemeFont(style, role: style.typography.codeFont), AppType.monoFamily),
-          'cardStyle': ?nativeCardTheme(context, modelRadius: BorderRadius.circular(AppShape.sm))?.style,
-          'revision': version,
-          'kind': widget.kind,
-          'label': widget.label,
-          'icon': widget.icon.codePoint,
-          'iconColor': widget.iconColor.toARGB32(),
-          'iconFill': widget.iconFill.toARGB32(),
-          'fg': (widget.fg ?? theme.colorScheme.onSurfaceVariant).toARGB32(),
-          'muted': (widget.muted ?? dsh.textTertiary).toARGB32(),
-          'accent': theme.colorScheme.primary.toARGB32(),
-          'danger': dsh.danger.toARGB32(),
-          'success': dsh.success.toARGB32(),
-          'semantics': widget.semantics ?? widget.label,
-          'externalIcon': widget.leading != null,
-          'tappable': widget.onTap != null,
-          'expanded': ?widget.expanded,
-          if (widget.expanded case final open?) 'state': open ? context.l10n.commonCollapse : context.l10n.shellExpand,
-          'chevron': ?widget.chevron?.codePoint,
-          'summary': ?widget.summary,
-          'mono': widget.mono,
-          if (spans.isNotEmpty) 'highlights': spans,
-          'busy': widget.busy,
-          'status': ?widget.status,
-          'statusIcon': ?widget.statusIcon?.codePoint,
-          'statusColor': ?widget.statusColor?.toARGB32(),
-          if (counts != null) ...{'added': counts.added, 'removed': counts.removed},
-          'result': ?widget.result,
-          'actionLabel': ?widget.action?.label,
-        },
+        model: _model!,
         onAction: (call) async {
           if (!mounted || version != _revision) return;
           if (call.arguments case {'revision': int revision} when revision == version) {
