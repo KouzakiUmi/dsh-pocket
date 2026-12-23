@@ -1,5 +1,13 @@
 # 外部 CLI 的 ACP 接入
 
+## 内置引擎（2.3.15 之后，未发布）
+
+新宿主直接提供 Kiro CLI（`acp:kiro`）、Perch（`acp:perch`）和 Devin（`acp:devin`）。在目标主机安装 CLI，分别用 `kiro-cli login`、`perch login` 或 [`devin auth login`](https://docs.devin.ai/cli/reference/commands) 登录，再到「切换主机 → Agent 引擎」重新检测。安装状态不代表登录状态。模型、思考档位、权限和历史恢复以实际会话返回的能力为准，不能套用 Codex 或 Antigravity 的渠道或默认模型。
+
+原有自定义条目不会自动改名、移除或合并。旧对话仍从原条目进入；内置引擎有独立的设置和蜂群身份。连接旧宿主时可继续使用下方预设。两种入口启动同一套 CLI 时仍可能共享 CLI 自己的账号和历史。
+
+## 自定义 Agent
+
 在目标主机先安装 CLI 并完成登录。进入「自定义 Agent → 添加 Agent」，选择预设可预填名称和命令。确认添加后，宿主才会保存并探测。命令按可执行文件和参数传给子进程，使用标准输入输出通信。手机连接电脑时，CLI、登录信息和工作目录都在电脑上。
 
 | 预设 | 启动命令 | 核查依据 |

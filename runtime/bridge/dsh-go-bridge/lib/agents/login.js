@@ -15,6 +15,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { bundledClaude } from './claude-sdk.js';
 import { AgentError } from './errors.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
+import { TERMINAL_ACP } from './terminal-acp.js';
 
 const DEVICE_URL = 'https://auth.openai.com/codex/device';
 const LOGIN_TIMEOUT_MS = 15 * 60_000; // how long Codex 0.177.4's device code lives
@@ -115,6 +116,12 @@ function commandOf(backend, bundledClaude) {
 
 /** Whether an agent other than DSH is on this host, from what is on disk. */
 export function anyAgentInstalled(dataRoot) {
+  for (const { command, label } of TERMINAL_ACP) {
+    try {
+      hostCommand(command, label, command === 'perch' ? ['node_modules', 'perchai-cli', 'bin', 'perch'] : undefined);
+      return true;
+    } catch { /* Not on this host. */ }
+  }
   return ['codex', 'acp:agy', 'claude'].some(backend => {
     try { return Boolean(commandOf(backend, () => bundledClaude(dataRoot))); } catch { return false; }
   });

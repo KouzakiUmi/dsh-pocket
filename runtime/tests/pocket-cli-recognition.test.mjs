@@ -9,11 +9,13 @@ import { test } from 'node:test';
 const mirrors = [
   {
     name: 'agent-host',
+    installed: (await import('../agent-host/lib/agents/login.js')).anyAgentInstalled,
     oauth: await import('../agent-host/lib/agents/oauth-detect.js'),
     Hub: (await import('../agent-host/lib/agents/hub.js')).AgentHub,
   },
   {
     name: 'bridge',
+    installed: (await import('../bridge/dsh-go-bridge/lib/agents/login.js')).anyAgentInstalled,
     oauth: await import('../bridge/dsh-go-bridge/lib/agents/oauth-detect.js'),
     Hub: (await import('../bridge/dsh-go-bridge/lib/agents/hub.js')).AgentHub,
   },
@@ -234,7 +236,20 @@ function makeExecutable(dir, name) {
   return file;
 }
 
-for (const { name, Hub } of mirrors) {
+for (const { name, Hub, installed } of mirrors) {
+  test(`${name}: one terminal ACP executable is enough to enable DSH peers before opening the hub`, t => {
+    const { root } = makeHome(t);
+    const original = process.env.PATH;
+    t.after(() => { process.env.PATH = original; });
+    for (const command of ['kiro-cli', 'perch', 'devin']) {
+      const bin = join(root, command);
+      process.env.PATH = bin;
+      assert.equal(installed(root), false);
+      makeExecutable(bin, process.platform === 'win32' ? `${command}.exe` : command);
+      assert.equal(installed(root), true, command);
+    }
+  });
+
   test(`${name}: list exposes cliConfigured without faking OAuth/auth and checks new ACP installs`, async t => {
     const { root, home } = makeHome(t);
     const bin = join(root, 'bin');

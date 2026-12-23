@@ -90,7 +90,7 @@ String peerBackendFromSeat(String seatId) {
   final base = seatId.replaceFirst(RegExp(r'-\d+$'), '');
   return switch (base) {
     'dsh' || 'claude' || 'codex' => base,
-    'agy' || 'gemini' || 'qwen' || 'opencode' || 'pi' => 'acp:$base',
+    'agy' || 'gemini' || 'qwen' || 'opencode' || 'pi' || 'kiro' || 'perch' || 'devin' => 'acp:$base',
     _ => base,
   };
 }

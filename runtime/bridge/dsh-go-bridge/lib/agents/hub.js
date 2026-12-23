@@ -46,6 +46,7 @@ import { AgentError } from './errors.js';
 import { createHandoff } from './handoff.js';
 import { decodeImages, imageLimits, StagedImages } from './image-input.js';
 import { AgentLogin } from './login.js';
+import { loadBundledBackends } from './terminal-acp.js';
 import { Neighbours } from './neighbours.js';
 import { PeerServer } from './peer-server.js';
 import { PeerAvailability, PeerDefaults } from './peer-defaults.js';
@@ -62,7 +63,6 @@ import { Node } from '../hive/node.js';
 
 export { AgentError };
 
-const VENDOR = new URL('../vendor/agent-backends/agent-backends.mjs', import.meta.url);
 // What hosts tell each other is about sessions that end with this run.
 const NO_JOURNAL = { push() {}, flat: () => [] };
 // Feeds this host may relay for another node: hive presence, agent-to-agent talk, rooms, and
@@ -269,7 +269,7 @@ export class AgentHub {
     this.#idleMs = idleMs ?? (this.#phone ? 10 : 30) * 60_000;
     this.#settings = new SessionSettings(dataRoot, { idleMinutes: this.#idleMs / 60_000, maxLive: this.#maxLive, codexExtendedContext: false });
     this.#sessionModes = new SessionModes(dataRoot);
-    this.#load = load ?? (() => import(VENDOR.href));
+    this.#load = load ?? loadBundledBackends;
     this.#gatewayFactory = gatewayFactory ?? (() => import('./gateway.js'));
     this.#mcpServers = mcpServers;
     if (peers) {

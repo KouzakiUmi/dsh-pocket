@@ -159,6 +159,15 @@ UserChatItem _userItem(int seq, String? requestId, String text) => UserChatItem(
 );
 
 void main() {
+  test('built-in terminal agents keep their identity on remote seats and direct messages', () {
+    for (final (id, label) in [('kiro', 'Kiro CLI'), ('perch', 'Perch'), ('devin', 'Devin')]) {
+      expect(peerBackendOf('room/r1/$id-2@pc'), 'acp:$id');
+      expect(peerName('room/r1/$id-2@pc'), label);
+      expect(peerName('acp:$id/s1'), label);
+      expect(peerBackendOf('acp:custom-$id/s1'), 'acp:custom-$id');
+    }
+  });
+
   testWidgets('peer ask resolves room member name/icon, strips framing, and folds room news', (tester) async {
     final hive = _sampleHive();
     final delivery = parsePeerDelivery(
