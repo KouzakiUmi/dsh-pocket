@@ -421,9 +421,12 @@ void main() {
     expect(find.byKey(stripKey), findsOneWidget);
     expect(find.byType(AgentEffortPicker), findsNothing);
     expect(find.byKey(const ValueKey('native-agent-effort-retry')), findsOneWidget);
-    expect(find.text(appL10n.commonFailedTryAgain), findsOneWidget);
+    expect(find.byKey(const ValueKey('native-agent-effort-error')), findsOneWidget);
+    expect(find.text(appL10n.commonRetry), findsOneWidget);
 
     views.failOptions = false;
+    await tester.ensureVisible(find.byKey(const ValueKey('native-agent-effort-retry')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('native-agent-effort-retry')));
     await pumpFrames(tester, 4);
     expect(views.stripChannels, hasLength(2));
