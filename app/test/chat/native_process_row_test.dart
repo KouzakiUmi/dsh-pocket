@@ -142,6 +142,31 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  testWidgets('disposing a chat cancels the snapshot deadline even when Android never replies', (t) async {
+    SharedPreferences.setMockInitialValues({});
+    final bus = t.binding.defaultBinaryMessenger;
+    final stalled = Completer<Uint8List>();
+    var draws = 0;
+    bus.setMockMethodCallHandler(snapshots, (call) {
+      draws++;
+      return stalled.future;
+    });
+    addTearDown(() => bus.setMockMethodCallHandler(snapshots, null));
+    await t.pumpWidget(
+      testApp(
+        const Scaffold(
+          body: ProcessRowCache(
+            child: NativeProcessRow(kind: 'tool', label: 'pwd', icon: Icons.code, iconColor: Colors.white),
+          ),
+        ),
+      ),
+    );
+    expect(draws, 1);
+    await t.pumpWidget(const SizedBox.shrink());
+    // The binding checks for pending timers at test end, without advancing four seconds.
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('live command shows text before the first Android frame and retires its spinner on completion', (
     t,
   ) async {

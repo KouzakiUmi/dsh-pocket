@@ -27,6 +27,7 @@ class _ProcessRowCacheState extends State<ProcessRowCache> with WidgetsBindingOb
   final _images = <_RowKey, ui.Image>{};
   final _waiting = <_RowKey, Set<_RenderSnapshot>>{};
   final _drawing = <_RowKey>{};
+  final _pending = <Completer<Uint8List?>, Timer>{};
   int _bytes = 0;
 
   @override
@@ -52,6 +53,11 @@ class _ProcessRowCacheState extends State<ProcessRowCache> with WidgetsBindingOb
     WidgetsBinding.instance.removeObserver(this);
     didHaveMemoryPressure();
     _waiting.clear();
+    _pending.forEach((request, deadline) {
+      deadline.cancel();
+      if (!request.isCompleted) request.complete();
+    });
+    _pending.clear();
     super.dispose();
   }
 
@@ -80,11 +86,33 @@ class _ProcessRowCacheState extends State<ProcessRowCache> with WidgetsBindingOb
     }
   }
 
+  // A platform message can outlive its entire viewport. Complete the local
+  // wait on disposal so its deadline is cancelled even if Android never replies.
+  Future<Uint8List?> _pixels(_RowKey key) async {
+    final request = Completer<Uint8List?>();
+    final deadline = _pending[request] = Timer(const Duration(seconds: 4), () {
+      if (!request.isCompleted) request.complete();
+    });
+    void finish(Uint8List? bytes) {
+      if (!request.isCompleted) request.complete(bytes);
+    }
+
+    try {
+      unawaited(
+        _channel.invokeMethod<Uint8List>('draw', key.data).then<void>(finish, onError: (Object _) => finish(null)),
+      );
+      return await request.future;
+    } finally {
+      deadline.cancel();
+      _pending.remove(request);
+    }
+  }
+
   Future<void> _draw(_RowKey key) async {
     ui.Image? image;
     try {
       final width = key.data['widthPx'] as int;
-      final bytes = await _channel.invokeMethod<Uint8List>('draw', key.data).timeout(const Duration(seconds: 4));
+      final bytes = await _pixels(key);
       if (!mounted || !_waiting.containsKey(key)) return;
       if (bytes == null || bytes.isEmpty || bytes.length > 4194304 || bytes.length % (width * 4) != 0) {
         throw const FormatException('Invalid process row pixels');
