@@ -964,9 +964,10 @@ class _ToolGroupState extends State<ToolGroup> {
             ),
           );
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
+    // Keep the group header reachable while the expanded tools scroll: the
+    // collapse control must not disappear above the viewport on long output.
+    return DisclosureColumn(
+      expanded: _expanded,
       children: [
         header,
         ExpandReveal(

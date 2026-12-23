@@ -10,6 +10,7 @@ import '../../../l10n/l10n.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../chat_rows.dart';
+import 'disclosure_column.dart';
 import 'native_process_row.dart';
 import 'stream_row.dart';
 import 'tool_images.dart';
@@ -248,9 +249,10 @@ class _TurnProcessState extends State<TurnProcess> with SingleTickerProviderStat
       // Keep the running rows' width and spacing until they disappear. Adding
       // the expanded thread's indent/padding would change their height at t=0.
       // The emerging summary becomes interactive when this brief handoff ends.
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
+      // The summary header stays pinned while the expanded process scrolls, so
+      // collapsing never requires scrolling back to the top of a long turn.
+      return DisclosureColumn(
+        expanded: open,
         children: [
           headerSlot,
           SizeTransition(
@@ -264,9 +266,8 @@ class _TurnProcessState extends State<TurnProcess> with SingleTickerProviderStat
         ],
       );
     }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
+    return DisclosureColumn(
+      expanded: open,
       children: [
         headerSlot,
         if (_reveal.status != AnimationStatus.dismissed)

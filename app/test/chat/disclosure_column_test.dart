@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:dsh_app/ui/chat/widgets/disclosure_column.dart';
 import 'package:dsh_app/ui/chat/widgets/stream_row.dart';
 import 'package:dsh_app/ui/chat/widgets/tool_row.dart';
+import 'package:dsh_app/ui/chat/widgets/turn_process.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -146,5 +147,93 @@ void main() {
     controller.jumpTo(0);
     await tester.pump();
     expect((await _pixel(tester, key, 10, 32))?.toARGB32(), Colors.red.toARGB32());
+  });
+
+  // 待 CI 验证: long expanded turns keep their collapse control on screen.
+  testWidgets('an expanded TurnProcess keeps its summary header pinned for re-collapse', (tester) async {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    final trace = TurnTrace(
+      turn: 1,
+      startSeq: 1,
+      start: DateTime(2026),
+      endSeq: 9,
+      end: DateTime(2026),
+      endReason: const TurnEndReason('completed'),
+      spans: const [],
+    );
+    final row = TurnProcessRow(
+      trace,
+      [
+        ToolCallRow(tool('c1', 'bash', {'command': 'echo hi'}, result: 'out\n' * 60)),
+      ],
+      toolCalls: 1,
+      messages: 0,
+    );
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(
+          body: SizedBox(
+            height: 220,
+            child: SingleChildScrollView(
+              controller: controller,
+              child: TurnProcess(
+                row: row,
+                buildRow: (child) => switch (child) {
+                  ToolCallRow(:final item) => ToolRow(item: item, onRespond: (_, _) async {}),
+                  _ => const SizedBox.shrink(),
+                },
+                gapBefore: (_, _) => 0,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await pumpFrames(tester);
+    await tester.tap(find.byType(StreamRowFrame).first);
+    await tester.pump(const Duration(seconds: 1));
+    expect(controller.position.maxScrollExtent, greaterThan(40));
+    controller.jumpTo(60);
+    await tester.pump();
+    expect(tester.getTopLeft(find.byType(StreamRowFrame).first).dy, 0);
+    await tester.tap(find.byType(StreamRowFrame).first);
+    await tester.pumpAndSettle();
+    expect(find.byType(ToolRow), findsNothing);
+  });
+
+  testWidgets('an expanded ToolGroup keeps its header pinned for re-collapse', (tester) async {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(
+          body: SizedBox(
+            height: 220,
+            child: SingleChildScrollView(
+              controller: controller,
+              child: ToolGroup(
+                tools: [
+                  tool('a', 'bash', {'command': 'one'}, result: 'one\n' * 30),
+                  tool('b', 'read', {'file_path': 'a'}, result: 'two\n' * 30),
+                  tool('c', 'bash', {'command': 'three'}, result: 'three\n' * 30),
+                ],
+                onRespond: (_, _) async {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await pumpFrames(tester);
+    await tester.tap(find.byType(StreamRowFrame).first);
+    await tester.pump(const Duration(seconds: 1));
+    expect(controller.position.maxScrollExtent, greaterThan(40));
+    controller.jumpTo(60);
+    await tester.pump();
+    expect(tester.getTopLeft(find.byType(StreamRowFrame).first).dy, 0);
+    await tester.tap(find.byType(StreamRowFrame).first);
+    await tester.pumpAndSettle();
+    expect(find.byType(ToolRow), findsNothing);
   });
 }
