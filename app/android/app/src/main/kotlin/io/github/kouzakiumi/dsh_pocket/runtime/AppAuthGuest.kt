@@ -21,21 +21,20 @@ import java.nio.file.LinkOption
 object AppAuthGuest {
     const val GUEST_DIR = "/opt/dsh-app/auth"
     const val PATCH = "$GUEST_DIR/auth.patch.yml"
-    const val ENTRY = "$GUEST_DIR/index.mjs"
+    private const val WINDOWS = "windows.mjs"
+    private const val FULL = "index.mjs"
 
     /** Where Flutter packs `app/assets/engine/auth/` inside the APK's assets. */
     private const val ASSET_DIR = "flutter_assets/assets/engine/auth"
-    private val MODULES = listOf("index.mjs", "bridge.mjs", "personal-context.mjs", "owned-stop.mjs")
+    internal fun modules(windowsOnly: Boolean) = listOf(WINDOWS, "personal-context.mjs", "owned-stop.mjs") +
+        if (windowsOnly) emptyList() else listOf(FULL, "bridge.mjs")
 
     private const val WEB_PATCH_ARG = "--patch /etc/dsh-app/dsh-web.patch.yml"
     private const val DSH_WEB = "/usr/local/bin/dsh web"
 
-    val PATCH_YAML = """# dsh-app: subscription sign-in (ChatGPT, Claude). The DSH App rewrites this directory at every
-# engine start and passes this file with --patch on normal launches (never in safe mode). Edits do
-# not survive.
-- insert:
+    internal fun patchYaml(windowsOnly: Boolean) = """- insert:
     - id: dsh-app-auth
-      name: $ENTRY
+      name: $GUEST_DIR/${if (windowsOnly) WINDOWS else FULL}
 """
 
     /** The launch shell command with the overlay right after the app's own one; null when [arg] is not the `dsh web` launch. */
@@ -53,17 +52,17 @@ object AppAuthGuest {
      * Copies the bridge modules, then writes the overlay; files already up to date are left alone.
      * False when anything could not be written, so this launch leaves it out; cleanup is best effort.
      */
-    fun writeFiles(context: Context, rootfs: File): Boolean {
+    fun writeFiles(context: Context, rootfs: File, windowsOnly: Boolean): Boolean {
         val patch = file(rootfs)
         return try {
             val dir = File(rootfs, GUEST_DIR.removePrefix("/"))
             if (Files.isSymbolicLink(dir.toPath()) || (dir.exists() && !dir.isDirectory)) dir.delete()
             if (!dir.isDirectory && !dir.mkdirs()) throw IOException("could not create ${dir.path}")
-            for (name in MODULES) {
+            for (name in modules(windowsOnly)) {
                 val bytes = context.assets.open("$ASSET_DIR/$name").use { it.readBytes() }
                 writeIfChanged(File(dir, name), bytes)
             }
-            writeIfChanged(patch, PATCH_YAML.toByteArray())
+            writeIfChanged(patch, patchYaml(windowsOnly).toByteArray())
             true
         } catch (_: Exception) {
             patch.delete()

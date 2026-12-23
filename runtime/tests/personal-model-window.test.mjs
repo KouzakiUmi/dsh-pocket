@@ -32,6 +32,36 @@ test('kxyAI mixed routes change both exact keys by CAS; no change to unrelated r
     async mutate(ns,ops,expected){assert.equal(ns,'dsh-kxyai-provider');assert.equal(expected,revision++);assert.deepEqual(ops.map(x=>x.path),[['modelContextTiers',m],['modelContextTiers','codex/'+m]]);for(const op of ops)map[op.path[1]]=op.value;}}});
   const first=(await inspectWindow(ctx,'kxyai',m)).view;assert.equal(first.scope,'paired-routes');assert.equal((await changeWindow(ctx,'kxyai',m,first.revision,'extended')).tokens,500000);assert.equal(map.untouched,'standard');await assert.rejects(changeWindow(ctx,'kxyai',m,first.revision,'maximum'))
 })
+test('separate OpenAI Codex exposes Astra tiers and writes only its own route', async () => {
+  const provider = 'kxyai-codex', model = 'gpt-6.3-astra', key = `codex/${model}`
+  const saved = { [model]: 'standard' }
+  let revision = 1
+  const size = () => saved[key] === 'extended' ? 500000 : 272000
+  const services = {
+    llm: { resolveModelInfo: () => ({ provider, id: model, context: { contextWindow: size() } }) },
+    kxyai: { invoke(request) {
+      assert.deepEqual(request, { op: 'usageRoute', provider, modelId: model, sessionId: '' })
+      return { modelId: model, contextWindow: size(), contextDefaults: { [key]: 272000 }, enableGateway: false }
+    } },
+    settings: {
+      writable: true,
+      describe: () => [{ ns: 'dsh-kxyai-provider', revision, value: { modelContextTiers: saved } }],
+      mutate(ns, ops, expected) {
+        assert.equal(ns, 'dsh-kxyai-provider')
+        assert.equal(expected, revision++)
+        assert.deepEqual(ops, [{ op: 'set', path: ['modelContextTiers', key], value: 'extended' }])
+        saved[key] = 'extended'
+      },
+    },
+  }
+  const ctx = { get: name => services[name] }
+  const { view } = await inspectWindow(ctx, provider, model)
+  assert.deepEqual([...new Set(view.choices.map(c => c.tokens))], [272000, 500000, 872000])
+  assert.equal((await changeWindow(ctx, provider, model, view.revision, 'extended')).tokens, 500000)
+  await assert.rejects(changeWindow(ctx, provider, model, view.revision, 'maximum'))
+  assert.equal(saved[model], 'standard')
+})
+
 test('incomplete or contradictory provider reply degrades to read-only, without public account data',async()=>{
   const ctx=fixture('kxyai-codex',()=>128000,{kxyai:{async invoke(){throw Error('private-placeholder')}},settings:{writable:true,describe(){return []}}});const {view,write}=await inspectWindow(ctx,'kxyai-codex',m);assert.equal(view.tokens,128000);assert.equal(write,undefined);assert.doesNotMatch(JSON.stringify(view),/private-placeholder/)
 })

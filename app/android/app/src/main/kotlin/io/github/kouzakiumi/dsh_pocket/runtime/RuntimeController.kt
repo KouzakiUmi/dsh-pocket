@@ -892,10 +892,10 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         val phone = PhoneControl.get(app).prepareLaunch(installer.rootfs, safe) { log(it, "system") }
         val searchOverlay = !safe && SessionSearchGuest.writeFiles(installer.rootfs)
         if (!safe && !searchOverlay) log("[dsh-app] message search overlay not written; searching matches titles only", "system")
-        // Root release keeps the shared chat stack only; no ChatGPT/Codex auth bridge.
-        val allowAuthOverlay = !safe && !io.github.kouzakiumi.dsh_pocket.BuildConfig.ROOT_RELEASE
-        val authOverlay = allowAuthOverlay && AppAuthGuest.writeFiles(app, installer.rootfs)
-        if (allowAuthOverlay && !authOverlay) log("[dsh-app] subscription sign-in overlay not written; ChatGPT / Claude sign-in is unavailable", "system")
+        // The release still needs model windows, but must not mount subscription sign-in.
+        val windowsOnly = io.github.kouzakiumi.dsh_pocket.BuildConfig.ROOT_RELEASE
+        val authOverlay = !safe && AppAuthGuest.writeFiles(app, installer.rootfs, windowsOnly)
+        if (!safe && !authOverlay) log("[dsh-app] model window overlay not written", "system")
         val speechOverlay = !safe && SpeechGuest.writeFiles(installer.rootfs)
         if (!safe && !speechOverlay) log("[dsh-app] voice input overlay not written; the voice model keeps DSH's defaults", "system")
         if (pendingPhoneStorage && !storage) log("[dsh-app] phone storage requested but permission not granted", "system")
@@ -918,11 +918,12 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         }
         // Only the installed native endpoint may advertise SIWC for this launch.
         env.remove(SiwcStoreBridge.ENV)
-        val launchStore = if (enableSiwc && authOverlay && AppAuthGuest.writeSiwcFiles(app, installer.rootfs)) {
+        val mountSiwc = !windowsOnly && enableSiwc && authOverlay
+        val launchStore = if (mountSiwc && AppAuthGuest.writeSiwcFiles(app, installer.rootfs)) {
             try { SiwcStoreBridge.start(app) } catch (_: Exception) { null }
         } else null
         if (launchStore != null) env[SiwcStoreBridge.ENV] = launchStore.endpoint
-        else if (enableSiwc && authOverlay) log("[dsh-app] OpenAI SIWC secure storage not mounted", "system")
+        else if (mountSiwc) log("[dsh-app] OpenAI SIWC secure storage not mounted", "system")
         return PreparedLaunch(env, storage, phone, searchOverlay, authOverlay, speechOverlay, launchStore)
     }
 

@@ -28,50 +28,14 @@
 //   not resolve; the host's own copy of the protocol package is loaded from the
 //   running DSH install instead (same file, same module instance).
 
-import { createRequire } from 'node:module'
-import { pathToFileURL } from 'node:url'
-
 import { AuthBridge } from './bridge.mjs'
-import { changeWindow, inspectWindow } from './personal-context.mjs'
-import { attachOwnedStop, OWNER_ENV } from './owned-stop.mjs'
-
-// Only the exact Root launch sets this. Remove it before any subsequently spawned tools can inherit it.
-// Keep the connection for the Node process lifetime, independent of plugin HMR/disposal.
-if (process.env[OWNER_ENV]) {
-  const address = process.env[OWNER_ENV]
-  delete process.env[OWNER_ENV]
-  attachOwnedStop(address)
-}
-
-/** Where the dsh-app rootfs installs DSH (the `dsh` shim runs this file). */
-const GUEST_DSH_BIN = '/opt/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js'
-
-/** Imports a package from the running DSH install. */
-async function hostImport(specifier) {
-  const anchors = [process.argv[1], GUEST_DSH_BIN].filter((anchor) => typeof anchor === 'string' && anchor.length > 0)
-  const failures = []
-  for (const anchor of anchors) {
-    try {
-      return await import(pathToFileURL(createRequire(anchor).resolve(specifier)).href)
-    } catch (error) {
-      failures.push(`${anchor}: ${error?.code ?? error?.message ?? error}`)
-    }
-  }
-  try {
-    return await import(specifier)
-  } catch (error) {
-    failures.push(`bare: ${error?.code ?? error?.message ?? error}`)
-  }
-  throw new Error(`dsh-app auth: cannot load ${specifier} from the DSH install (${failures.join('; ')})`)
-}
-
-const { TypertRemoteService, Remote, RemoteError } = await hostImport('@deepseek-ai/dsh-typert-protocol')
+import ModelWindows, { Remote, RemoteError } from './windows.mjs'
 
 /** The Remote methods, by implementation name (= wire method name). */
-const REMOTE_METHODS = ['list', 'usage', 'begin', 'poll', 'answer', 'cancel', 'signOut', 'modelWindow', 'selectModelWindow']
+const REMOTE_METHODS = ['list', 'usage', 'begin', 'poll', 'answer', 'cancel', 'signOut']
 const markRemoteMethods = []
 
-export default class AppAuth extends TypertRemoteService {
+export default class AppAuth extends ModelWindows {
   // credentials: grants are read and deleted here. authorization: the flows
   // llm-pi-ai registers. settings is optional and looked up per call.
   static inject = ['credentials', 'authorization']
@@ -79,8 +43,7 @@ export default class AppAuth extends TypertRemoteService {
 
   /** @param ctx - plugin context. */
   constructor(ctx) {
-    super(ctx, 'appAuth')
-    this.windowOwner = ctx
+    super(ctx)
     for (const mark of markRemoteMethods) mark.call(this)
     this.bridge = new AuthBridge({ get: (name) => ctx.get(name), RemoteError, siwc: () => this.#siwc })
     ctx.effect(() => () => this.bridge.dispose(), 'appAuth: sign-in attempts')
@@ -146,16 +109,6 @@ export default class AppAuth extends TypertRemoteService {
 
   signOut(provider) {
     return this.bridge.signOut(provider)
-  }
-
-  async modelWindow(provider, model) {
-    try { return (await inspectWindow(this.windowOwner, provider, model)).view }
-    catch { throw new RemoteError('app-model/unavailable', 'Model window unavailable', {}) }
-  }
-
-  async selectModelWindow(provider, model, revision, choice) {
-    try { return await changeWindow(this.windowOwner, provider, model, revision, choice) }
-    catch { throw new RemoteError('app-model/unconfirmed', 'Model window could not be confirmed; read again', {}) }
   }
 }
 

@@ -44,7 +44,9 @@ const home = join(WORK, 'home')
 const dshHome = join(WORK, 'dsh')
 const guest = join(WORK, 'guest') // stands in for /opt/dsh-app/auth
 for (const dir of [home, dshHome, guest, join(WORK, 'tmp')]) mkdirSync(dir, { recursive: true, mode: 0o700 })
-for (const name of ['index.mjs', 'bridge.mjs']) copyFileSync(join(BRIDGE, name), join(guest, name))
+for (const name of ['index.mjs', 'bridge.mjs', 'windows.mjs', 'personal-context.mjs', 'owned-stop.mjs']) {
+  copyFileSync(join(BRIDGE, name), join(guest, name))
+}
 const overlay = join(guest, 'auth.patch.yml')
 writeFileSync(overlay, `- insert:\n    - id: dsh-app-auth\n      name: ${join(guest, 'index.mjs')}\n`)
 
