@@ -13,10 +13,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/agent_backend_state.dart';
+import '../../../state/connection_state.dart';
 import '../../common/app_dialog.dart';
 import '../../common/app_sheet.dart';
 import '../../common/expand_reveal.dart';
-import '../../common/native_action_panel.dart' show nativeActionsProvider;
+import '../../common/native_action_panel.dart' show NativeActionPanel, nativeActionsProvider;
 import '../../common/overscroll_forwarder.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../common/smooth_size.dart';
@@ -36,6 +37,7 @@ import '../render/ansi_text.dart' show AnsiText;
 import '../run_info.dart' show formatClock, formatSpan;
 import '../usage_sheet.dart' show formatPercent, formatTokens;
 import '../widgets/live_clock.dart';
+import 'agent_sheet_owner.dart';
 import 'agent_tasks_panel.dart';
 import 'agent_usage_sheet.dart';
 
@@ -353,8 +355,14 @@ class _TasksStrip extends StatelessWidget {
         ? l10n.agentControlTasksRunning(live.length)
         : l10n.agentControlTasksEnded(tasks.length);
     final detail = agentTaskName(live.firstOrNull ?? tasks.last);
-    void open() =>
-        unawaited(showAppSheet<void>(context, isScrollControlled: true, builder: (_) => const _TasksSheet()));
+    void open() {
+      final container = ProviderScope.containerOf(context, listen: false);
+      final transcript = container.read(agentChatProvider).transcript;
+      if (!tasks.any(transcript.ownsTask)) return;
+      final owner = agentSheetOwner(container);
+      unawaited(showAppSheet<void>(context, isScrollControlled: true, builder: (_) => _TasksSheet(owner)));
+    }
+
     return Semantics(
       button: true,
       label: '$title${l10n.viewListSeparator}$detail',
@@ -616,12 +624,91 @@ class _QueuedRow extends StatelessWidget {
 /// Running tasks first, then the ended ones, latest first. Android shows
 /// them as native rows ([AgentTasksPanel]); a native render that fails offers
 /// retry there instead of falling back to these cards.
-class _TasksSheet extends ConsumerWidget {
-  const _TasksSheet();
+class _TasksSheet extends ConsumerStatefulWidget {
+  const _TasksSheet(this.owner);
+  final Object owner;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    if (ref.watch(nativeActionsProvider)) {
+  ConsumerState<_TasksSheet> createState() => _TasksSheetState();
+}
+
+class _TasksSheetState extends ConsumerState<_TasksSheet> {
+  late final _container = ProviderScope.containerOf(context, listen: false);
+  bool _retired = false;
+  bool _confirming = false;
+  AgentTask? _stopping;
+
+  bool get _current => mounted && !_retired && widget.owner == agentSheetOwner(_container);
+  bool get _online {
+    final view = ref.read(agentChatProvider);
+    return view.started && view.connected && ref.read(activeConnectionProvider).asData?.value != null;
+  }
+
+  bool _owns(AgentTask task) => _current && task.background && ref.read(agentChatProvider).transcript.ownsTask(task);
+
+  Future<void> _stop(AgentTask task) async {
+    bool eligible() =>
+        _owns(task) &&
+        _online &&
+        task.live &&
+        ref.read(agentChatProvider).capabilities.tasks &&
+        ModalRoute.isCurrentOf(context) != false;
+    if (_confirming || _stopping != null || !eligible()) return;
+    _confirming = true;
+    final l10n = context.l10n;
+    final name = agentTaskName(task);
+    try {
+      final ok = await showAppDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(l10n.featuresJobStopTitle),
+          content: Text(name, maxLines: 4, overflow: TextOverflow.ellipsis),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(l10n.commonCancel)),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: DshColors.of(dialog).danger,
+                foregroundColor: DshColors.of(dialog).onDanger,
+              ),
+              onPressed: () => Navigator.pop(dialog, true),
+              child: Text(l10n.commonStop),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !eligible() || name != agentTaskName(task)) return;
+      Feel.tick();
+      setState(() => _stopping = task);
+      await ref.read(agentChatProvider.notifier).stopTask(task.id);
+    } finally {
+      _confirming = false;
+      if (mounted && _stopping != null) setState(() => _stopping = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final native = ref.watch(nativeActionsProvider);
+    listenForAgentSheetChanges(ref, () {
+      if (!_retired) setState(() => _retired = true);
+    });
+    if (!_current) {
+      final message = context.l10n.botsFullTextChanged;
+      return native
+          ? NativeActionPanel(detail: message)
+          : SafeArea(
+              child: Padding(padding: const EdgeInsets.all(24), child: Text(message)),
+            );
+    }
+    // Never scan or hash task output for an unrelated assistant delta.
+    final (transcript, _, controls) = ref.watch(
+      agentChatProvider.select((v) => (v.transcript, v.transcript.tasksRevision, v.capabilities.tasks)),
+    );
+    final tasks = transcript.tasks.where((task) => task.background).toList();
+    final ordered = [...tasks.where((t) => t.live), ...tasks.where((t) => !t.live).toList().reversed];
+    final online = _online;
+    final stop = online && controls ? _stop : null;
+    if (native) {
       return SafeArea(
         top: false,
         child: Column(
@@ -629,17 +716,13 @@ class _TasksSheet extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             SheetTitleBar(context.l10n.agentControlTasks),
-            Flexible(child: AgentTasksPanel()),
+            Flexible(
+              child: AgentTasksPanel(tasks: ordered, current: _owns, online: online, stop: stop, stopping: _stopping),
+            ),
           ],
         ),
       );
     }
-    final view = ref.watch(agentChatProvider);
-    final tasks = [
-      for (final task in view.transcript.tasks)
-        if (task.background) task,
-    ];
-    final ordered = [...tasks.where((t) => t.live), ...tasks.where((t) => !t.live).toList().reversed];
     return SafeArea(
       top: false,
       child: SingleChildScrollView(
@@ -651,7 +734,7 @@ class _TasksSheet extends ConsumerWidget {
             SheetTitleBar(context.l10n.agentControlTasks),
             for (final (index, task) in ordered.indexed) ...[
               if (index > 0) const SizedBox(height: 12),
-              _TaskCard(key: ValueKey(task.id), task: task, canStop: view.capabilities.tasks),
+              _TaskCard(key: ValueKey(task), task: task, online: online, stop: stop, stopping: task == _stopping),
             ],
           ],
         ),
@@ -663,10 +746,11 @@ class _TasksSheet extends ConsumerWidget {
 /// One task: its state, name and time, a 「停止」 while it runs, and the end
 /// of its output.
 class _TaskCard extends ConsumerStatefulWidget {
-  const _TaskCard({super.key, required this.task, required this.canStop});
+  const _TaskCard({super.key, required this.task, required this.online, required this.stop, required this.stopping});
 
   final AgentTask task;
-  final bool canStop;
+  final bool online, stopping;
+  final void Function(AgentTask)? stop;
 
   @override
   ConsumerState<_TaskCard> createState() => _TaskCardState();
@@ -675,39 +759,13 @@ class _TaskCard extends ConsumerStatefulWidget {
 class _TaskCardState extends ConsumerState<_TaskCard> {
   /// The Host's copy of the output, asked for when none was streamed here.
   Future<String?>? _fetched;
-  var _stopping = false;
 
   @override
   void initState() {
     super.initState();
-    if (widget.task.output.isEmpty) _fetched = ref.read(agentChatProvider.notifier).taskOutput(widget.task.id);
-  }
-
-  Future<void> _stop() async {
-    final l10n = context.l10n;
-    final ok = await showAppDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: Text(l10n.featuresJobStopTitle),
-        content: Text(agentTaskName(widget.task), maxLines: 4, overflow: TextOverflow.ellipsis),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(l10n.commonCancel)),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: DshColors.of(dialog).danger,
-              foregroundColor: DshColors.of(dialog).onDanger,
-            ),
-            onPressed: () => Navigator.pop(dialog, true),
-            child: Text(l10n.commonStop),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
-    Feel.tick();
-    setState(() => _stopping = true);
-    await ref.read(agentChatProvider.notifier).stopTask(widget.task.id);
-    if (mounted) setState(() => _stopping = false);
+    if (widget.online && widget.task.output.isEmpty) {
+      _fetched = ref.read(agentChatProvider.notifier).taskOutput(widget.task.id);
+    }
   }
 
   @override
@@ -779,8 +837,11 @@ class _TaskCardState extends ConsumerState<_TaskCard> {
                       ],
                     ),
                   ),
-                  if (task.live && widget.canStop)
-                    TextButton(onPressed: _stopping ? null : () => unawaited(_stop()), child: Text(l10n.commonStop)),
+                  if (task.live && widget.stop != null)
+                    TextButton(
+                      onPressed: widget.stopping ? null : () => widget.stop!(task),
+                      child: Text(l10n.commonStop),
+                    ),
                 ],
               ),
               if (task.error?.trim() case final error? when error.isNotEmpty) ...[

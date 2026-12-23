@@ -11,6 +11,7 @@ import 'dart:async';
 
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/agent_backend_state.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/ui/chat/agent/agent_docks.dart';
@@ -18,6 +19,7 @@ import 'package:dsh_app/ui/chat/widgets/live_clock.dart' show runClock;
 import 'package:dsh_app/ui/common/native_action_panel.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -157,8 +159,10 @@ void main() {
         ),
         overrides: [
           activeHostProvider.overrideWith(() => host),
+          _connectionProvider.overrideWith(() => connection),
           activeConnectionProvider.overrideWith((ref) => ref.watch(_connectionProvider)),
           agentChatProvider.overrideWith(() => chat),
+          operatingSystemProvider.overrideWithValue(native ? 'android' : 'ios'),
           nativeActionsProvider.overrideWithValue(native),
         ],
       ),
@@ -172,8 +176,7 @@ void main() {
 
   /// The real entry: a tap on the dock's task strip.
   Future<void> openSheet(WidgetTester tester) async {
-    final strip = find.text('${l.agentControlTasksRunning(1)} · 开发服务器');
-    await tester.tap(strip.evaluate().isNotEmpty ? strip : find.byKey(const ValueKey('agent-tasks')));
+    await tester.tap(find.byKey(const ValueKey('agent-tasks')));
     await pumpFrames(tester);
   }
 
@@ -246,6 +249,72 @@ void main() {
     expect(chat.stops, ['t-run']);
   });
 
+  testWidgets('only the terminal tail goes to the panel; the reader gets the original', (tester) async {
+    await open(tester);
+    const channel = MethodChannel('io.github.kouzakiumi.dsh_pocket/native_output');
+    Map? original;
+    views.messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'open') original = call.arguments as Map;
+      return true;
+    });
+    addTearDown(() => views.messenger.setMockMethodCallHandler(channel, null));
+    final output = '${'line\n' * 22}old\r\x1B[31mnew\x1B[0m\nignore🙂${'x' * 399}';
+    chat.script.apply([
+      {'type': 'task.output', 'taskId': 't-run', 'text': output},
+    ]);
+    chat.emit();
+    await openSheet(tester);
+    final preview = labels(0)[labels(0).length - 2];
+    expect(preview.split('\n'), hasLength(20));
+    expect(preview, endsWith('new\n…🙂${'x' * 399}'));
+    expect(preview, isNot(contains('ready')));
+    await views.actionPick(l.featuresJobOutput);
+    await pumpFrames(tester);
+    expect(original?['text'], 'ready in 312 ms\n$output');
+    expect(original?['ansi'], isTrue);
+  });
+
+  testWidgets('streaming wins against a pending read and chat tokens do not repaint tasks', (tester) async {
+    await open(tester);
+    final answer = chat.pendingOutputs['t-done'] = Completer<String?>();
+    await openSheet(tester);
+    chat.script.apply([
+      {'type': 'task.output', 'taskId': 't-done', 'text': 'from stream'},
+    ]);
+    chat.emit();
+    await pumpFrames(tester);
+    expect(labels(2), contains('from stream'));
+    final model = views.action;
+    answer.complete('obsolete');
+    chat.script.apply([
+      {'type': 'context.usage', 'used': 20, 'max': 100},
+    ]);
+    chat.emit();
+    await pumpFrames(tester);
+    expect(views.action, same(model));
+    expect(chat.outputAsks.where((id) => id == 't-done'), hasLength(1));
+  });
+
+  testWidgets('an offline sheet shows cached output without controls or network requests', (tester) async {
+    await open(tester);
+    chat.emit(online: false);
+    await pumpFrames(tester);
+    await openSheet(tester);
+    expect(views.action.toString(), contains('ready in 312 ms'));
+    expect(views.action.toString(), contains(l.agentBackendOffline));
+    expect(views.action.toString(), isNot(contains(l.commonStop)));
+    expect(chat.outputAsks, isEmpty);
+  });
+
+  testWidgets('a switch before the first sheet frame cannot expose or query another session', (tester) async {
+    await open(tester);
+    await tester.tap(find.byKey(const ValueKey('agent-tasks')));
+    chat.emit(visit: 2);
+    await pumpFrames(tester);
+    expect(views.action?['detail'], l.botsFullTextChanged);
+    expect(chat.outputAsks, isEmpty);
+  });
+
   testWidgets('a pick from a retired revision is ignored', (tester) async {
     await open(tester);
     await openSheet(tester);
@@ -270,6 +339,7 @@ void main() {
     'another conversation',
     'task ended meanwhile',
     'another task reused the id',
+    'identical replay',
     'stop no longer allowed',
   ]) {
     testWidgets('a stop confirmation is fenced after $change', (tester) async {
@@ -289,7 +359,10 @@ void main() {
           chat.script.apply([_end('t-run')]);
           chat.emit();
         case 'another task reused the id':
-          chat.script.apply([_start('t-run', description: '另一个任务', command: 'rm -rf build', ago: 5)]);
+          chat.script.apply([_start('t-run', description: '另一个任务', command: 'npm run lint', ago: 5)]);
+          chat.emit();
+        case 'identical replay':
+          chat.script.reset(_events());
           chat.emit();
         default:
           chat.emit(canStop: false);
@@ -335,9 +408,11 @@ void main() {
     }
     expect(views.action!['revision'], before);
 
+    runClock = () => _now.add(const Duration(seconds: 35));
     await tester.pump(const Duration(seconds: 30));
     await pumpFrames(tester);
     expect(views.action!['revision'], isNot(before));
+    expect(groups()[0][0]['hint'], contains('1:17'));
   });
 
   testWidgets('a failed native render offers retry without a Flutter fallback', (tester) async {
@@ -366,5 +441,18 @@ void main() {
     await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text(l.commonStop)));
     await pumpFrames(tester);
     expect(chat.stops, ['t-run']);
+  });
+
+  testWidgets('a Flutter stop dialog cannot follow a replayed task either', (tester) async {
+    await open(tester, native: false);
+    await openSheet(tester);
+    await tester.tap(find.text(l.commonStop));
+    await pumpFrames(tester);
+    chat.script.reset(_events());
+    chat.emit();
+    await pumpFrames(tester);
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text(l.commonStop)));
+    await pumpFrames(tester);
+    expect(chat.stops, isEmpty);
   });
 }
