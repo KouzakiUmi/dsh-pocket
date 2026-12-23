@@ -154,7 +154,9 @@ void main() {
     final fixture = await _start(tester, backend: backend, android: true);
     final search = find.byType(SessionSearchBar);
     final before = tester.getRect(search);
-    await tester.longPress(_tile('A first'));
+    final listIndex = native.listIndexOfTitle('A first');
+    expect(listIndex, greaterThanOrEqualTo(0));
+    await native.longPressList(listIndex);
     await _settle(tester);
     final index = native.rows().length - 1;
     final revision = native.panel['revision'] as int;
@@ -180,12 +182,12 @@ void main() {
     expect(native.panel['busy'], isTrue);
     expect(native.panel['groups'], isEmpty);
     expect(backend.calls.map((call) => call.id), ['s1']);
-    expect(_tile('A first'), findsOneWidget);
+    expect(native.listIndexOfTitle('A first'), greaterThanOrEqualTo(0));
     backend.firstDeleteReply!.complete();
     await _settle(tester);
     expect(find.text('已永久删除 1 个对话'), findsOneWidget);
     expect(tester.getRect(search), before);
-    expect(_tile('A first'), findsNothing);
+    expect(native.listIndexOfTitle('A first'), -1);
     expect(fixture.host.argsOf('workspace/archiveSession'), isEmpty);
   });
 

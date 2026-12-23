@@ -165,7 +165,13 @@ void main() {
       final native = android ? NativeActionHarness(tester) : null;
       final harness = await _pumpDrawer(tester, bridge, activeSession: 's1', android: android);
 
-      await tester.longPress(find.widgetWithText(SessionTile, '后台对话'));
+      if (native != null) {
+        final index = native.listIndexOfTitle('后台对话');
+        expect(index, greaterThanOrEqualTo(0));
+        await native.longPressList(index);
+      } else {
+        await tester.longPress(find.widgetWithText(SessionTile, '后台对话'));
+      }
       await tester.pumpAndSettle();
       if (native != null) {
         expect(native.panel['groups'][1]['title'], '工具箱');
