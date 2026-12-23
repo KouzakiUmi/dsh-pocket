@@ -891,8 +891,7 @@ void main() {
   });
 
   test('the build flag selects exactly one main follow for the local engine', () async {
-    // This registration always runs. A flag-on run checks the complementary
-    // branch because a compile-time environment flag cannot be toggled in-process.
+    // Exercise the unoverridden provider with both build defaults.
     await scenario((h) async {
       final enabled = NativeSessionBridge.enabled;
       await h.ready(native: enabled);
@@ -906,6 +905,56 @@ void main() {
         expect(h.client.primarySnapshots, 1);
       }
     });
+  });
+
+  for (final saved in <bool?>[null, false, true]) {
+    test('local cold start selects one reader with saved preference $saved', () async {
+      SharedPreferences.setMockInitialValues({'nativeSession.enabled': ?saved});
+      final local = await loadNativeSessionEnabled();
+      final remote = await loadNativeRemoteSessionEnabled();
+      expect(local, saved ?? const bool.fromEnvironment('DSH_NATIVE_SESSION'));
+      expect(remote, isFalse);
+      await scenario(
+        (h) async {
+          expect(h.container.read(nativeSessionEnabledProvider), local);
+          expect(h.container.read(nativeRemoteSessionEnabledProvider), isFalse);
+          await h.ready(native: local);
+          await h.settle();
+          if (!local) {
+            _expectDartOnly(h, nativeChannel);
+            return;
+          }
+          expect(nativeChannel.openCalls, hasLength(1));
+          expect(nativeChannel.syncCalls.single.arguments['baseline'], isTrue);
+          expect(nativeChannel.hasActiveRegistration, isTrue);
+          expect(h.primaryFollows, isEmpty);
+          expect(h.state.usingNativeSession, isTrue);
+          _expectNoDualTransport(h);
+        },
+        nativeEnabled: local,
+        remoteEnabled: remote,
+      );
+    });
+  }
+
+  test('an SSH cold start does not inherit the local build default', () async {
+    SharedPreferences.setMockInitialValues({'nativeSession.enabled': true});
+    await scenario(
+      (h) async {
+        expect(h.container.read(nativeSessionEnabledProvider), isTrue);
+        expect(h.container.read(nativeRemoteSessionEnabledProvider), isFalse);
+        await h.ready(native: false);
+        await h.settle();
+        _expectDartOnly(h, nativeChannel);
+      },
+      activeHost: HostRef.ssh('ssh-a'),
+      connectionKind: HostKind.ssh,
+      isLocal: false,
+      hostId: 'ssh-a',
+      hostHeader: '127.0.0.1:2222',
+      nativeEnabled: await loadNativeSessionEnabled(),
+      remoteEnabled: await loadNativeRemoteSessionEnabled(),
+    );
   });
 
   group('user native read switch', () {
@@ -3348,6 +3397,79 @@ void main() {
         expect((assistant.seq, assistant.text), (1, 'durable answer'));
         _expectNoDualTransport(h);
       });
+    });
+
+    test('an unfinished native reply gains its fork point only after turn/end', () async {
+      await scenario(
+        (h) async {
+          final reply = h.state.items.whereType<AssistantChatItem>().single;
+          expect((reply.seq, reply.streaming), (1, false));
+          expect(h.state.running, isTrue);
+          expect(h.chat.branchPointAfter(reply), isNull);
+          expect(nativeChannel.callsNamed('history'), isEmpty);
+          expect(_rpcCount(h, 'session/page'), 0);
+          expect(_rpcCount(h, 'session/fork'), 0);
+
+          nativeChannel.syncResult = _incrementalSync(events: [_turnEnd()], draftItems: []);
+          await nativeChannel.publish(cursor: 2);
+          await waitSync(
+            () => nativeChannel.syncCalls.length == 2 && h.chat.events.last.seq == 2,
+            'native turn end',
+          );
+          await h.settle();
+          expect(h.state.running, isFalse);
+          expect(h.chat.branchPointAfter(reply), 2);
+          expect(nativeChannel.callsNamed('history'), isEmpty);
+          expect(_rpcCount(h, 'session/page'), 0);
+          expect(_rpcCount(h, 'session/fork'), 0);
+
+          h.host.handlers['session/projections'] = (_) => {
+            'ok': true,
+            'value': {
+              'asOfSeq': 0,
+              'values': {
+                'inbox': {'next-turn': <Object?>[], 'next-step': <Object?>[]},
+              },
+            },
+          };
+          final forks = <Map<String, Object?>>[];
+          h.host.handlers['session/fork'] = (args) {
+            forks.add(Map<String, Object?>.from(args['request'] as Map));
+            return {
+              'ok': true,
+              'value': {'sessionId': 'fork-S'},
+            };
+          };
+
+          final outcome = await h.chat.branchAfter(reply);
+
+          expect(outcome?.sessionId, 'fork-S');
+          expect(forks, hasLength(1));
+          expect(forks.single['sessionId'], 'S');
+          expect(forks.single['atSeq'], 2);
+          expect(_rpcCount(h, 'session/fork'), 1);
+          expect(nativeChannel.callsNamed('history'), isEmpty);
+          expect(_rpcCount(h, 'session/page'), 0);
+          expect(h.state.error, isNull);
+          expect(h.state.usingNativeSession, isTrue);
+          expect(h.state.controlReady, isTrue);
+          expect(h.primaryFollows, isEmpty);
+          expect(h.client.primarySnapshots, 0);
+          expect(nativeChannel.openCalls, hasLength(1));
+          expect(nativeChannel.closeCalls, isEmpty);
+          expect(nativeChannel.hasActiveRegistration, isTrue);
+          expect(NativeSessionFallbackCircuit.open, isFalse);
+          _expectNoDualTransport(h);
+        },
+        initialSync: _baselineSync(
+          cursor: 1,
+          records: [
+            _turnStart(),
+            {'type': 'event', 'event': _assistantMessage()},
+          ],
+        ),
+        nativeEnabled: true,
+      );
     });
 
     test('native stopped REFUSED closes native before one Dart primary fallback', () async {
