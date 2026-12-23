@@ -5,6 +5,8 @@
 //
 //   flutter test test/agents/native_agent_history_sheet_test.dart
 
+import 'dart:async';
+
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/agent_backend_state.dart';
 import 'package:dsh_app/state/android_features.dart';
@@ -98,13 +100,35 @@ class _Sessions extends AgentSessionsController {
   void replace(AgentSessionsState next) => state = next;
 }
 
-class _UnsupportedSessionsClient extends DshClient {
-  _UnsupportedSessionsClient() : super(DshConnection(Uri.parse('http://127.0.0.1:9')));
+// `agentBackendSessions` lives on `extension AgentBackendsApi on DshClient`, so a
+// subclass override never runs; serve the wire reply through a fake carrier.
+class _UnsupportedSessionsCarrier extends DshCarrier {
+  final requests = <Map<String, Object?>>[];
 
   @override
-  Future<List<AgentSessionSummary>> agentBackendSessions(String backend, {String? cwd, String lang = 'zh'}) async {
-    throw const DshRemoteException('agent-backends/unsupported', 'ACP session/list is not advertised');
+  String get kind => 'test';
+
+  @override
+  DshTracer? get tracer => null;
+
+  @override
+  Future<RpcResult> call(String endpoint, Map<String, Object?> args, {Duration? timeout}) async {
+    final request = args['request'] as Map<String, Object?>?;
+    if (endpoint == agentBackendsCallEndpoint && request?['op'] == 'sessions') {
+      requests.add(Map<String, Object?>.from(request!));
+      return const RpcOk({
+        'ok': false,
+        'error': {'code': 'unsupported', 'message': 'ACP session/list is not advertised'},
+      });
+    }
+    return const RpcOk({'ok': true, 'result': <String, Object?>{}});
   }
+
+  @override
+  Future<DshMuxLink> openLink(MuxOptions options) => Completer<DshMuxLink>().future;
+
+  @override
+  Future<void> close() async {}
 }
 
 class _PaletteViews {
@@ -439,7 +463,8 @@ void main() {
   });
 
   test('agent-backends/unsupported maps to unsupported session state rather than failed or empty', () async {
-    final client = _UnsupportedSessionsClient();
+    final carrier = _UnsupportedSessionsCarrier();
+    final client = DshClient.withCarrier(carrier);
     addTearDown(client.close);
     final container = ProviderContainer(
       overrides: [
@@ -456,6 +481,8 @@ void main() {
     final sub = container.listen(agentSessionsProvider(null), (_, _) {});
     addTearDown(sub.close);
     await container.read(agentSessionsProvider(null).notifier).refresh();
+    expect(carrier.requests, hasLength(1));
+    expect(carrier.requests.single['backend'], 'acp:kiro');
     final state = container.read(agentSessionsProvider(null));
     expect(state.unsupported, isTrue);
     expect(state.failed, isFalse);

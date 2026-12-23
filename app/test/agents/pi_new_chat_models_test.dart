@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dsh_app/l10n/l10n.dart' show appL10n;
 import 'package:dsh_app/state/agent_backend_state.dart';
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/agent_settings_state.dart';
@@ -9,6 +10,7 @@ import 'package:dsh_app/state/agent_transcript_cache.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/model_channels_state.dart';
+import 'package:dsh_app/ui/chat/agent/agent_effort_picker.dart';
 import 'package:dsh_app/ui/chat/agent/agent_model_sheet.dart';
 import 'package:dsh_app/ui/chat/session_model_picker.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -651,7 +653,68 @@ void main() {
     await pumpFrames(tester, 10);
     final cleared = await readAgentChatDefaults(const HostRef.ssh(host), _backendId);
     expect((cleared.model, cleared.effort), ('dsh-go-ant/flash', null));
+    expect(container.read(agentChatDefaultsProvider(_backendId)).effort, isNull);
     expect(server.requests.where((r) => ['open', 'model', 'effort', 'submit'].contains(r['op'])), isEmpty);
+  });
+
+  testWidgets('live Pi omits the default depth and only switches via confirmed effort ids', (tester) async {
+    const host = 'pi-live-no-default';
+    final (:server, :container) = await mountNewChat(
+      tester,
+      host,
+      channels: const ModelChannels(
+        channels: [
+          ModelChannel(id: 'ant', name: 'Ant', models: ['flash'], piReasoningModels: ['flash'], uses: {'acp:pi'}),
+        ],
+      ),
+    );
+    var currentEffort = 'max';
+    Map<String, Object?> liveCaps() => {
+      'models': {
+        'current': 'dsh-go-ant/flash',
+        'options': [
+          {'id': 'dsh-go-ant/flash', 'label': 'Flash'},
+        ],
+      },
+      'effort': {
+        'current': currentEffort,
+        'levels': [
+          for (final id in ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']) {'id': id, 'label': id},
+        ],
+      },
+    };
+    server.handlers['open'] = (req, s) => s.push({
+      'id': req['id'],
+      'ok': true,
+      'result': {
+        'key': 'acp:pi/live',
+        'backendId': 'acp:pi',
+        'sessionId': 'live',
+        'cwd': '/work',
+        'status': 'idle',
+        'capabilities': liveCaps(),
+        'events': const <Object?>[],
+      },
+    });
+    server.handlers['capabilities'] = (req, s) => s.push({'id': req['id'], 'ok': true, 'result': liveCaps()});
+    server.handlers['effort'] = (req, s) {
+      currentEffort = req['effort'] as String;
+      s.push({'id': req['id'], 'ok': true, 'result': <String, Object?>{}});
+    };
+    expect(await container.read(agentChatProvider.notifier).send('hi'), isTrue);
+    await pumpFrames(tester, 3);
+    expect(container.read(agentChatProvider).started, isTrue);
+
+    await openSheet(tester);
+    final picker = tester.widget<AgentEffortPicker>(find.byType(AgentEffortPicker));
+    expect(picker.includeDefault, isFalse);
+    expect(find.text('默认'), findsNothing);
+
+    await tester.tap(find.text(appL10n.viewModelThinkingHigh));
+    await pumpFrames(tester, 12);
+    expect(server.requests.where((r) => r['op'] == 'effort').map((r) => r['effort']), ['high']);
+    expect(container.read(agentChatProvider).effort, 'high');
+    expect(currentEffort, 'high');
   });
 
   testWidgets('a queued effort cannot leak into a Pi endpoint without thinking', (tester) async {
