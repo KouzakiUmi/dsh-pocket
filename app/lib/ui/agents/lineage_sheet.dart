@@ -18,82 +18,6 @@ import '../common/feature_tile.dart';
 import '../common/sheet_title_bar.dart';
 import 'agent_widgets.dart';
 
-/// Horizontal space outside a native lineage row's text column (16 list inset +
-/// 16*2 row padding + 12 text margin + 24 chevron + slack).
-const double kLineageNativeTextInset = 92;
-
-double _lineWidth(String text, double fontSize, TextScaler textScaler, TextDirection textDirection) {
-  final painter = TextPainter(
-    text: TextSpan(
-      text: text,
-      style: TextStyle(fontSize: fontSize),
-    ),
-    textDirection: textDirection,
-    textScaler: textScaler,
-    maxLines: 1,
-  )..layout();
-  final width = painter.width;
-  painter.dispose();
-  return width;
-}
-
-/// Fits a native row string on a single line (the default settings row allows
-/// multi-line titles/details). Full facts travel in `semanticLabel` instead.
-String fitLineageNativeLine(
-  String text, {
-  required double maxWidth,
-  required double fontSize,
-  required TextScaler textScaler,
-  required TextDirection textDirection,
-}) {
-  if (_lineWidth(text, fontSize, textScaler, textDirection) <= maxWidth) return text;
-  final chars = text.characters.toList();
-  var lo = 1, hi = chars.length, best = 0;
-  while (lo <= hi) {
-    final mid = (lo + hi) >> 1;
-    if (_lineWidth('${chars.take(mid).join()}…', fontSize, textScaler, textDirection) <= maxWidth) {
-      best = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  return best == 0 ? chars.first : '${chars.take(best).join()}…';
-}
-
-/// One-line compact detail: status · mode · time · child count, then the short
-/// model name. Reserves room for the model first so narrow rows never eat the
-/// model name off the end of the line.
-String fitLineageNativeDetail({
-  required List<String> meta,
-  required String? model,
-  required double maxWidth,
-  required double fontSize,
-  required TextScaler textScaler,
-  required TextDirection textDirection,
-}) {
-  String fit(String value, double budget) => fitLineageNativeLine(
-    value,
-    maxWidth: budget.clamp(1.0, maxWidth),
-    fontSize: fontSize,
-    textScaler: textScaler,
-    textDirection: textDirection,
-  );
-  final metaText = meta.join(' · ');
-  if (model == null || model.isEmpty) return fit(metaText, maxWidth);
-  const sep = ' · ';
-  final full = '$metaText$sep$model';
-  if (_lineWidth(full, fontSize, textScaler, textDirection) <= maxWidth) return full;
-  final modelBudget = _lineWidth(model, fontSize, textScaler, textDirection).clamp(maxWidth * 0.3, maxWidth * 0.6);
-  final fittedModel = fit(model, modelBudget);
-  final metaBudget =
-      (maxWidth -
-              _lineWidth(fittedModel, fontSize, textScaler, textDirection) -
-              _lineWidth(sep, fontSize, textScaler, textDirection))
-          .clamp(24.0, maxWidth);
-  return '${fit(metaText, metaBudget)}$sep$fittedModel';
-}
-
 /// The lineage under [sessionId] as a sheet; a row opens that conversation.
 Future<void> showLineageSheet(BuildContext context, {required String sessionId}) {
   // Fresh activity for the rows (the list hints refresh on status events).
@@ -128,9 +52,6 @@ class LineageSheet extends ConsumerWidget {
         builder: (context, _) {
           final data = NativeSettingsData(l10n);
           final rows = <NativeRow>[];
-          final scaler = MediaQuery.textScalerOf(context);
-          final direction = Directionality.of(context);
-          final maxTextWidth = (MediaQuery.sizeOf(context).width - kLineageNativeTextInset).clamp(64.0, 2000.0);
           void add(SubagentNode node, int depth) {
             final timing = node.timing;
             final start = timing?.activeSince;
@@ -149,13 +70,7 @@ class LineageSheet extends ConsumerWidget {
             final shortModel = model == null ? null : compactSubagentModelName(model.model, provider: model.provider);
             final row = data.link(
               'child-${rows.length}',
-              fitLineageNativeLine(
-                '$titlePrefix$cleanLabel',
-                maxWidth: maxTextWidth,
-                fontSize: 15,
-                textScaler: scaler,
-                textDirection: direction,
-              ),
+              '$titlePrefix$cleanLabel',
               node.openable
                   ? () {
                       if (owner != ref.read(activeHostProvider) ||
@@ -166,15 +81,10 @@ class LineageSheet extends ConsumerWidget {
                       Navigator.of(context).pop();
                     }
                   : null,
-              detail: fitLineageNativeDetail(
-                meta: meta,
-                model: shortModel,
-                maxWidth: maxTextWidth,
-                fontSize: 13,
-                textScaler: scaler,
-                textDirection: direction,
-              ),
+              detail: [...meta, ?shortModel].join(' · '),
             );
+            // Android knows the actual row width, typeface and accessibility scale.
+            row['style'] = 'lineage';
             // Accessibility keeps the complete untruncated label and provider/model.
             row['semanticLabel'] = [
               '$titlePrefix$cleanLabel',

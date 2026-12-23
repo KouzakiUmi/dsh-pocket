@@ -68,6 +68,28 @@ class _AgentChannelSheet extends ConsumerWidget {
           },
         );
       }
+      // Keep loading, failure and missing-target states on the same Android
+      // surface. A retry must not fall through to the non-Android sheet.
+      return SafeArea(
+        top: false,
+        child: NativeActionPanel(
+          title: l10n.channelSheetTitle,
+          repeatable: true,
+          groups: [
+            PanelActionGroup([
+              if (async.hasError)
+                PanelAction(
+                  l10n.commonRetry,
+                  () => ref.invalidate(modelChannelsProvider),
+                  hint: l10n.modelChannelsLoadFailed,
+                )
+              else
+                PanelAction.info(async.isLoading ? l10n.stateLoading : l10n.modelChannelsUnsupported),
+              PanelAction(l10n.channelManage, manage, icon: AppIcons.settings),
+            ]),
+          ],
+        ),
+      );
     }
 
     return SafeArea(

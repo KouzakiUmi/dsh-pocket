@@ -15,7 +15,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -32,6 +32,8 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '24'
+      - name: Check test group exit policy
+        run: bash tooling/test_pocket_ci_suites.sh > /dev/null
       - name: Test the local bridge and Agent installer
         run: |
           node --test runtime/tests/agent-rooms.test.mjs runtime/tests/hive-redispatch.test.mjs runtime/tests/agent-peer-retry.test.mjs runtime/tests/agent-peer-messaging.test.mjs runtime/tests/pocket-acp-model.test.mjs \
@@ -78,24 +80,27 @@ jobs:
           GUARDIAN_TEST_ZIP=assets/guardian/dsh-pocket-guardian.zip python3 -I ../guardian/test_cleanup.py
           flutter pub get --enforce-lockfile
           python3 -I tool/l10n_merge.py
-          export DSH_DRAFT_CLASSPATH="$(cat ../native/build/draft-bridge.classpath)"
+          DSH_DRAFT_CLASSPATH=$(<../native/build/draft-bridge.classpath)
           test -n "$DSH_DRAFT_CLASSPATH"
+          export DSH_DRAFT_CLASSPATH
           export DSH_TEST_FONT_DIR="$RUNNER_TEMP/regression-test-fonts"
           mkdir -p "$DSH_TEST_FONT_DIR"
           for weight in Light Regular Bold; do
             cp assets/fonts/NotoSansSC-VF.ttf "$DSH_TEST_FONT_DIR/NotoSansCJK-$weight.ttc"
           done
           python3 ../tooling/test_pocket_delta_release.py
-          flutter test --no-pub --concurrency=2 -r expanded --dart-define=DSH_ROOT_RELEASE=true test/update/public_apk_release_test.dart test/update/rate_limit_ui_test.dart \
+          # Keep setup fail-fast, but report all independent Flutter failures in one run.
+          source ../tooling/pocket-ci-suites.sh
+          run_suite release-settings flutter test --no-pub --concurrency=2 -r expanded --dart-define=DSH_ROOT_RELEASE=true test/update/public_apk_release_test.dart test/update/rate_limit_ui_test.dart \
             test/settings/native_privacy_page_test.dart test/settings/native_diagnostics_page_test.dart \
             test/settings/native_settings_page_test.dart test/settings/native_settings_hub_test.dart test/settings/native_notifications_test.dart test/modes/native_slim_mode_test.dart test/settings/native_table_tint_test.dart
-          flutter test --no-pub --concurrency=2 -r expanded --dart-define=DSH_ROOT_RELEASE=true \
+          run_suite release-modes flutter test --no-pub --concurrency=2 -r expanded --dart-define=DSH_ROOT_RELEASE=true \
             test/settings/native_ui_mode_test.dart test/drawer/root_web_switch_test.dart test/state/ui_mode_state_test.dart test/modes/native_startup_mode_test.dart \
             test/chat/personal_model_footer_test.dart test/chat/personal_router_window_test.dart
-          flutter test --no-pub --concurrency=2 -r expanded --dart-define=DSH_ROOT_RELEASE=true test/modes/slim_mode_test.dart test/personal_work_test.dart \
+          run_suite release-surfaces flutter test --no-pub --concurrency=2 -r expanded --dart-define=DSH_ROOT_RELEASE=true test/modes/slim_mode_test.dart test/personal_work_test.dart \
             test/settings/quick_panel_settings_test.dart test/settings/search/settings_search_test.dart test/web/web_mode_test.dart \
             --name 'rapid changes|Pocket optional surfaces|work only from first frame|Android interface settings|Android search|ModeHome'
-          flutter test --no-pub --concurrency=2 -r expanded test/update/checker_test.dart test/update/update_delta_test.dart \
+          run_suite update flutter test --no-pub --concurrency=2 -r expanded test/update/checker_test.dart test/update/update_delta_test.dart \
             test/update/update_http_lifecycle_test.dart test/update/update_http_redirect_timeout_test.dart
           # Use the same session contracts with and without native reads.
           session_tests=(
@@ -118,17 +123,14 @@ jobs:
             test/chat/message_actions_test.dart test/chat/fork_guard_test.dart test/chat/stream_geometry_test.dart test/chat/chat_semantics_test.dart
             test/share/share_content_test.dart
             test/state/run_pulse_test.dart test/state/run_pulse_background_test.dart test/state/run_pulse_sampling_test.dart
-            test/remote/ssh_link_test.dart test/remote/ssh_forward_deadline_test.dart test/remote/ssh_cancellation_test.dart
-            test/remote/ssh_recovery_ownership_test.dart test/remote/hosts_state_test.dart test/remote/gateway_road_test.dart
+            test/remote/ssh_recovery_ownership_test.dart test/remote/hosts_state_test.dart
             test/desktop/computer_link_test.dart test/desktop/paired_computer_test.dart
             test/state/native_session_settings_test.dart test/state/native_session_stats_test.dart test/state/native_session_provider_test.dart
             test/settings/native_session_section_test.dart test/settings/native_diagnostics_page_test.dart test/chat/native_activity_strip_test.dart
-            test/settings/voice_settings_test.dart test/settings/native_voice_settings_test.dart test/settings/about_page_test.dart
-            test/features/native_feature_pages_test.dart test/features/native_schedule_detail_test.dart test/features/native_schedule_list_test.dart
             test/chat/activation_discovery_test.dart test/chat/chat_host_approval_test.dart
             test/chat/session_sync_draft_test.dart test/chat/session_sync_network_test.dart
             test/chat/session_sync_screen_test.dart test/chat/stream_rebuild_guard_test.dart
-            test/agents/agent_attachment_owner_test.dart test/agents/native_team_test.dart test/workspace/native_workspace_ui_test.dart
+            test/agents/agent_attachment_owner_test.dart test/workspace/native_workspace_ui_test.dart
             test/chat/voice_reconnect_owner_test.dart test/session/native_session_artifacts_test.dart
             test/chat/native_composer_key_test.dart test/chat/native_composer_strip_test.dart
             test/chat/native_composer_editor_test.dart
@@ -145,33 +147,42 @@ jobs:
             test/chat/send_controller_test.dart test/chat/stop_reconnect_test.dart
             test/chat/reply_lookup_snapshot_test.dart test/chat/session_quote_scope_test.dart
             test/chat/fork_operation_owner_test.dart test/chat/command_completion_owner_test.dart
-            test/agents/agent_setup_test.dart test/agents/agent_disable_test.dart test/agents/agent_stop_button_test.dart
-            test/agents/pi_channel_models_test.dart test/agents/pi_new_chat_models_test.dart test/agents/agent_model_reopen_test.dart
-            test/agents/agent_permissions_state_test.dart test/agents/agent_permissions_ui_test.dart
-            test/agents/native_agent_history_sheet_test.dart test/agents/native_agent_handoff_test.dart
-            test/agents/native_agent_usage_test.dart test/agents/native_agent_effort_test.dart test/agents/agent_effort_layout_test.dart test/agents/agent_channel_header_test.dart
+            test/agents/agent_setup_test.dart test/agents/agent_stop_button_test.dart
+            test/agents/agent_permissions_ui_test.dart
+            test/agents/native_agent_usage_test.dart test/agents/agent_channel_header_test.dart
             test/agents/native_agent_panes_test.dart test/agents/agent_lane_owner_test.dart test/agents/native_agent_tasks_test.dart
             test/session/native_progress_test.dart test/session/conversation_panel_test.dart
             test/chat/personal_model_footer_test.dart test/chat/personal_router_window_test.dart
+            test/chat/model_selection_scope_test.dart test/chat/session_creation_scope_test.dart
+          )
+          # Independent UI, Agent state and transport tests don't read the main chat flag.
+          single_mode_tests=(
+            test/remote/ssh_link_test.dart test/remote/ssh_forward_deadline_test.dart test/remote/ssh_cancellation_test.dart test/remote/gateway_road_test.dart
+            test/settings/voice_settings_test.dart test/settings/native_voice_settings_test.dart test/settings/about_page_test.dart
+            test/features/native_feature_pages_test.dart test/features/native_schedule_detail_test.dart test/features/native_schedule_list_test.dart
+            test/agents/agent_disable_test.dart test/agents/native_team_test.dart test/agents/agent_permissions_state_test.dart
+            test/agents/pi_channel_models_test.dart test/agents/pi_new_chat_models_test.dart test/agents/agent_model_reopen_test.dart
+            test/agents/native_agent_history_sheet_test.dart test/agents/native_agent_handoff_test.dart
+            test/agents/native_agent_effort_test.dart test/agents/agent_effort_layout_test.dart
             test/remote/agent_settings_default_model_test.dart test/remote/channel_models_refresh_test.dart
             test/remote/native_agent_inventory_test.dart test/remote/agent_instruction_owner_test.dart
             test/remote/native_agent_custom_test.dart test/remote/native_agent_keys_test.dart
-            test/chat/model_selection_scope_test.dart test/chat/session_creation_scope_test.dart
           )
           # The share panel and message menu suites also include untracked golden images.
           run_session_tests() {
+            local label=$1
             local -a mode=()
             if [[ "$1" == native ]]; then mode+=(--dart-define=DSH_NATIVE_SESSION=true); fi
             shift
-            flutter test --no-pub --concurrency=2 -r expanded "${mode[@]}" "${session_tests[@]}" "$@"
-            flutter test --no-pub -r expanded "${mode[@]}" test/chat/message_menu_test.dart \
+            run_suite "sessions-$label" flutter test --no-pub --concurrency=2 -r expanded "${mode[@]}" "${session_tests[@]}" "$@"
+            run_suite "message-menu-$label" flutter test --no-pub -r expanded "${mode[@]}" test/chat/message_menu_test.dart \
               --name '^(?!.*golden:)'
-            flutter test --no-pub -r expanded "${mode[@]}" test/companion/companion_agent_visit_test.dart \
+            run_suite "companion-$label" flutter test --no-pub -r expanded "${mode[@]}" test/companion/companion_agent_visit_test.dart \
               --name 'full room keeps both|full room reconciles|screen replay reads older|a replacement follow rechecks|cancelling an older screen'
-            flutter test --no-pub -r expanded "${mode[@]}" test/share/share_panel_test.dart \
+            run_suite "share-$label" flutter test --no-pub -r expanded "${mode[@]}" test/share/share_panel_test.dart \
               --name '\[(share-history-key|share-new-selection|link-undo)\]|whole export remains usable'
           }
-          run_session_tests default \
+          run_session_tests default "${single_mode_tests[@]}" \
             test/terminal/terminal_login_link_test.dart test/agents/dsh_credential_picker_test.dart \
             test/agents/agent_uninstall_test.dart test/remote/pi_reasoning_test.dart \
             test/chat/agent_item_filter_test.dart \
@@ -211,25 +222,26 @@ jobs:
             test/hive/hive_relay_keep_alive_test.dart test/hive/hive_permissions_test.dart test/hive/hive_permissions_ui_test.dart \
             test/hive/hive_model_test.dart test/hive/hive_idle_refresh_test.dart test/hive/hive_private_chat_test.dart test/hive/hive_timeline_test.dart
           run_session_tests native
-          flutter test --no-pub --concurrency=2 -r expanded test/settings/pocket_github_banner_test.dart \
+          run_suite workshop flutter test --no-pub --concurrency=2 -r expanded test/settings/pocket_github_banner_test.dart \
             test/state/workshop_account_state_test.dart test/ui/workshop/workshop_sign_in_test.dart \
             test/workshop/github_device_flow_test.dart
           # The project does not track reference images for this suite.
-          flutter test --no-pub -r expanded test/chat/composer_mention_picker_test.dart --name '^(?!.*golden:).*'
-          flutter test --no-pub -r expanded test/chat/model_sheet_test.dart --name '^(?!.*goldens).*'
-          flutter test --no-pub -r expanded test/remote/model_channels_ui_test.dart test/remote/native_model_channels_test.dart \
+          run_suite mentions flutter test --no-pub -r expanded test/chat/composer_mention_picker_test.dart --name '^(?!.*golden:).*'
+          run_suite model-sheet flutter test --no-pub -r expanded test/chat/model_sheet_test.dart --name '^(?!.*goldens).*'
+          run_suite channels flutter test --no-pub -r expanded test/remote/model_channels_ui_test.dart test/remote/native_model_channels_test.dart \
             test/remote/native_channel_actions_test.dart
-          # Goldens for the catalog and ＋ panel are tracked; refresh them on a desktop before dropping this filter.
-          flutter test --no-pub -r expanded test/agents/lineage_test.dart test/chat/plus_panel_test.dart --name '^(?!.*golden)'
+          # Catalog and ＋ panel image baselines are not tracked in Git.
+          run_suite catalog-plus flutter test --no-pub -r expanded test/agents/lineage_test.dart test/chat/plus_panel_test.dart --name '^(?!.*golden)'
           # The welcome and upgrade notice image baselines are also untracked.
-          flutter test --no-pub --concurrency=2 -r expanded test/usage/usage_ui_test.dart test/usage/usage_upgrade_notice_test.dart \
+          run_suite usage flutter test --no-pub --concurrency=2 -r expanded test/usage/usage_ui_test.dart test/usage/usage_upgrade_notice_test.dart \
             --name '^(?!.*(welcome, in English|the toast [(])).*'
           # Reply preference image baselines are untracked too; run every functional case.
-          flutter test --no-pub --concurrency=2 -r expanded test/share_code/reply_prefs_test.dart test/settings/reply_prefs_entry_test.dart \
+          run_suite reply-prefs flutter test --no-pub --concurrency=2 -r expanded test/share_code/reply_prefs_test.dart test/settings/reply_prefs_entry_test.dart \
             --name '^(?!.*reply_prefs_(empty|filled) [(]).*'
+          finish_suites
 
   settings-ui:
-    if: startsWith(github.ref, 'refs/heads/ci/pocket-')
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/ci/pocket-')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -301,9 +313,11 @@ jobs:
             testStaleRevisionDisposedAndInvalidModels testRtlLargeFontNarrowScreenAndAccessibility \
             testProcessRowVariantsAndInvalidPayloads testProcessRowThemeSelectionAndRevision testOnlySelectedDshCardsRepaint \
             testUsageMeterIsReadableButNeverAnAction testRenderGroupsPickPayloadIconsCardStyleAndHeight testBusyHidesRowsBlocksStaleAndDisposedClicks testRtlLargeFontAccessibilityAndInvalidModels \
+            testChannelSelectionAndMoreMenuCoordinates \
             testNormalAutofocusComposingSpansClearAndMaxLength testLateRenderPreservesLocalInputAndBlocksStaleCallbacks \
             testArchivedOnlyNoAutofocusGroupingHighlightAndOriginalIndex testNoticeLoadingFooterRetryThemeAndInvalidModel testRtlNarrowScreenAndLargeFontStacksFooter \
             testFilterKeepsCursorAcrossResultsAndRetiresWithPage testUsageNoticeAndToggleRemainAccessibleOnNarrowSettingsPage testObserveRowVisibleCallbackDeduplicationScrollReturnAndMissingRow testInfoRowReadOnlyMonoLongTextAndRebind \
+            testLineageMeasuredLinesSemanticsAndReuse testChannelToggleWaitsForHostAndRejectsBusyPicks \
             testPermissionRadioWaitsForConfirmedSelection testMultilinePersonaRequiresExplicitSaveAndPreservesNewlines \
             testDshUsesMeasuredRowsAndThemeShapeAtLargeScale testThemeSwitchUsesPackTrackThumbAndCheck testAgentCardDescriptionAndCheckResetOnPillReuse \
             testTransparentFillPreservesCenterAndTopRimFadesDownward testBevelUsesFullRadiusWithoutHalvingAndSetsValidOutline \
@@ -486,7 +500,7 @@ jobs:
 
   sign:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'KouzakiUmi/dsh-pocket'
-    needs: [verify, build]
+    needs: [verify, settings-ui, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

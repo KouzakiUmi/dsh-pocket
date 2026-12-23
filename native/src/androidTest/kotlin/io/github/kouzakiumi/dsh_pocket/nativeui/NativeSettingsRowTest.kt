@@ -57,6 +57,60 @@ class NativeSettingsRowTest : InstrumentationTestCase() {
         row.dispose()
     }
 
+    fun testLineageMeasuredLinesSemanticsAndReuse() = runTestOnUiThread {
+        val base = instrumentation.targetContext
+        for (scale in listOf(1f, 1.6f)) {
+            val config = Configuration(base.resources.configuration).apply { fontScale = scale }
+            val context = ContextThemeWrapper(base.createConfigurationContext(config), android.R.style.Theme_Material_Light)
+            val row = NativeSettingsRow(context)
+            val title = "↳ " + "很长的子任务标题".repeat(8)
+            val detail = "运行中 · 可继续 · 47 秒 · 3 个子代理 · kimi-k3.2-flash"
+            val full = "$title · $detail · workbuddy / kimi-k3.2-flash"
+            val data = mapOf("id" to "child-1", "kind" to "action", "title" to title, "detail" to detail,
+                "enabled" to true, "semanticLabel" to full)
+            fun layoutRow() {
+                val width = (288 * context.resources.displayMetrics.density).toInt()
+                row.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                row.layout(0, 0, width, row.measuredHeight)
+            }
+            row.bind(data + ("style" to "lineage"), theme) { _, _ -> }
+            layoutRow()
+            assertEquals(1, row.titleView.lineCount)
+            assertEquals(1, row.detailView.lineCount)
+            assertEquals(TextUtils.TruncateAt.MIDDLE, row.detailView.ellipsize)
+            assertEquals(full, row.headerRow.contentDescription.toString())
+            row.bind(data, theme) { _, _ -> }
+            layoutRow()
+            assertTrue(row.titleView.lineCount > 1)
+            assertNull(row.detailView.ellipsize)
+            row.dispose()
+        }
+    }
+
+    fun testChannelToggleWaitsForHostAndRejectsBusyPicks() = runTestOnUiThread {
+        val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
+        val row = NativeSettingsRow(context)
+        val events = mutableListOf<Pair<String, Any>>()
+        fun bind(checked: Boolean, enabled: Boolean) {
+            row.bind(mapOf("id" to "channel-row-ds", "kind" to "toggle", "title" to "DeepSeek",
+                "enabled" to enabled, "value" to checked, "awaitConfirmation" to true), theme) { id, value ->
+                events.add(id to value)
+            }
+        }
+        bind(false, true)
+        row.headerRow.performClick()
+        assertFalse(row.headerRow.createAccessibilityNodeInfo().isChecked)
+        bind(false, false)
+        row.headerRow.performClick()
+        bind(true, true)
+        row.headerRow.performClick()
+        assertTrue(row.headerRow.createAccessibilityNodeInfo().isChecked)
+        row.dispose()
+        row.headerRow.performClick()
+        assertEquals(listOf("channel-row-ds" to true, "channel-row-ds" to false), events)
+    }
+
     fun testPermissionRadioWaitsForConfirmedSelection() = runTestOnUiThread {
         val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
         val row = NativeSettingsRow(context)

@@ -2,7 +2,7 @@
 // 「全部渠道」 (every channel the Host keeps, what each agent runs on, the
 // gateway) or one agent (its official sign-in first, then the channels that
 // fit it). Opened for one agent, it starts on that agent. On Android the
-// overview is a native settings page; one agent's choice stays Flutter.
+// overview and each agent's choices use the native settings viewport.
 //
 // ```
 //   Claude Code 的模型渠道
@@ -66,7 +66,15 @@ class _ModelChannelsPageState extends ConsumerState<ModelChannelsPage> {
     final client = ref.watch(activeConnectionProvider.select((c) => c.value?.client));
     final connected = client != null;
     final target = async.value?.targets.where((t) => t.backend == _backend).firstOrNull;
-    if (ref.watch(operatingSystemProvider) == 'android' && _backend == null) {
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      if (target != null) {
+        return ChannelAgentView(
+          key: ValueKey(target.backend),
+          all: async.value!,
+          target: target,
+          onPickBackend: (backend) => setState(() => _backend = backend),
+        );
+      }
       return _nativeOverview(l10n, host: host, client: client, async: async);
     }
     return AppPage.list(
@@ -106,8 +114,7 @@ class _ModelChannelsPageState extends ConsumerState<ModelChannelsPage> {
     );
   }
 
-  /// Android 「全部渠道」 on the native settings viewport; editing a channel,
-  /// an agent's own route choice and DSH's providers still open Flutter pages.
+  /// Android overview, including loading, missing agent and retry states.
   Widget _nativeOverview(
     L10n l10n, {
     required HostRef host,
@@ -128,6 +135,13 @@ class _ModelChannelsPageState extends ConsumerState<ModelChannelsPage> {
     final groups = <NativeRow>[];
     if (all == null && client == null) {
       groups.add(data.group('state', '', [nativeOfflineRow(ref, data)]));
+    } else if (all != null && _backend != null) {
+      groups.add(data.group('state', '', [
+        data.info('unsupported', l10n.modelChannelsUnsupported, ''),
+        data.link('channel-all', l10n.channelAllView, () {
+          if (sameHostAndClient()) setState(() => _backend = null);
+        }),
+      ]));
     } else if (all != null) {
       groups.add(
         data.group('keys', l10n.modelChannelsKeys, [
@@ -199,7 +213,7 @@ class _ModelChannelsPageState extends ConsumerState<ModelChannelsPage> {
       subtitle: l10n.modelChannelsSubtitle,
       data: data,
       groups: groups,
-      scope: (host, client, all, async.hasError, async.isLoading),
+      scope: (host, client, all, _backend, async.hasError, async.isLoading),
     );
   }
 }

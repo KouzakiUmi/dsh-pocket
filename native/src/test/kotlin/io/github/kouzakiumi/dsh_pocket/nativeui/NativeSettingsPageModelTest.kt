@@ -17,6 +17,15 @@ class NativeSettingsPageModelTest {
         "groups" to listOf(mapOf("id" to "slim_mode", "panel" to mapOf("loaded" to false)), group),
     )
 
+    @Test fun channelSelectionRequiresAnExplicitBooleanAndKeepsOrdinaryTogglesOptimistic() {
+        val row = mapOf("id" to "channel-row-pi", "kind" to "toggle", "title" to "Pi", "enabled" to true, "value" to false)
+        assertFalse(checkNotNull(NativeSettingsRowModel.parse(row)).awaitConfirmation)
+        val confirmed = row + ("awaitConfirmation" to true)
+        assertTrue(checkNotNull(NativeSettingsRowModel.parse(confirmed)).awaitConfirmation)
+        assertNull(NativeSettingsRowModel.parse(confirmed + ("kind" to "radio")))
+        assertNull(NativeSettingsRowModel.parse(row + ("awaitConfirmation" to 1)))
+    }
+
     @Test fun embeddedPanelsAndHostFieldsShareOnePage() {
         val parsed = checkNotNull(NativeSettingsPageModel.parse(page))
         assertEquals(-1, parsed.bg)

@@ -27,6 +27,7 @@ import '../../common/fade_in.dart';
 import '../../common/list_page_row.dart';
 import '../../common/native_action_panel.dart';
 import '../../features/feature_widgets.dart';
+import '../../features/native_feature_page.dart' show FeatureRows, NativeRow, NativeSettingsData, NativeSettingsPage;
 import '../../theme/app_icons.dart';
 import '../agent_sign_in_page.dart';
 import '../model_channels_page.dart';
@@ -54,6 +55,7 @@ class ChannelAgentView extends ConsumerStatefulWidget {
     this.compact = false,
     this.onSwitched,
     this.onManage,
+    this.onPickBackend,
   });
 
   final ModelChannels all;
@@ -67,6 +69,9 @@ class ChannelAgentView extends ConsumerStatefulWidget {
 
   /// The quick sheet's manage-and-add entry in the native compact panel.
   final VoidCallback? onManage;
+
+  /// Full-page navigation only. Null selection returns to all channels.
+  final ValueChanged<String?>? onPickBackend;
 
   @override
   ConsumerState<ChannelAgentView> createState() => _ChannelAgentViewState();
@@ -92,12 +97,22 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
   /// The channel new chats run on, for an agent that runs on one.
   String? get _current => _target.many ? null : _target.active ?? widget.all.usedBy(_backend)?.id;
 
+  @override
+  void didUpdateWidget(ChannelAgentView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.all, widget.all)) {
+      _epoch++;
+      _probes.clear();
+    }
+  }
+
   void _retireSource({bool resetBusy = false}) {
     if (!mounted) return;
     setState(() {
       _epoch++;
       if (resetBusy) {
         _lifetime++;
+        _probes.clear();
         _busy = null;
         _busyToken = null;
       }
@@ -125,6 +140,7 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
 
   bool _sourceMatches(_ChannelSource source) =>
       mounted &&
+      source.lifetime == _lifetime &&
       ref.read(activeHostProvider) == source.host &&
       identical(ref.read(activeConnectionProvider).value?.client, source.client) &&
       identical(ref.read(modelChannelsProvider).value, source.providerSnapshot) &&
@@ -173,7 +189,7 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
         channel: channel,
         current: _current,
       );
-      if (!mounted || !switched) return;
+      if (!mounted || !switched || !identical(_busyToken, token)) return;
       await ref.read(modelChannelsProvider.future).catchError((_) => null);
     } finally {
       if (mounted && identical(_busyToken, token)) {
@@ -202,10 +218,12 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
     setState(() => _busy = channel.id);
     try {
       await ref.read(modelChannelActionsProvider).use(channel.id, _backend, on: !channel.uses.contains(_backend));
+      if (!mounted || !identical(_busyToken, token)) return;
       Feel.tick();
       ref.read(agentBackendsRefreshProvider.notifier).refresh();
       await ref.read(modelChannelsProvider.future).catchError((_) => null);
     } on DshException catch (error) {
+      if (!mounted || !identical(_busyToken, token)) return;
       messenger?.showSnackBar(SnackBar(content: Text(l10n.agentApiKeySwitchFailed(error.message))));
     } finally {
       if (mounted && identical(_busyToken, token)) {
@@ -230,9 +248,14 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
       case ChannelAction.test:
         setState(() => _probes[channel.id] = context.l10n.channelProbing);
         final line = await probeChannel(context, ref, channel);
-        if (mounted) setState(() => _probes[channel.id] = line);
+        if (mounted && (source == null || _sourceMatches(source))) setState(() => _probes[channel.id] = line);
       case ChannelAction.remove:
-        await removeChannelWithConfirm(context, ref, channel);
+        await removeChannelWithConfirm(
+          context,
+          ref,
+          channel,
+          current: source == null ? null : () => _sourceMatches(source),
+        );
       case null:
         break;
     }
@@ -247,7 +270,7 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
     unawaited(Navigator.of(context).push(ModelChannelsPage.route(_backend)));
   }
 
-  Widget _nativeCompact(BuildContext context, {required ModelChannels? providerSnapshot}) {
+  Widget _native(BuildContext context, {required ModelChannels? providerSnapshot}) {
     final l10n = context.l10n;
     final all = widget.all;
     final target = _target;
@@ -280,6 +303,113 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
         ? signIn()
         : null;
 
+    final officialHint = [
+      channelOauthSource(l10n, target.oauthDetail) ?? l10n.channelOfficialHint,
+      officialWord,
+      if (officialSelected) l10n.channelInUse,
+    ].join(' · ');
+    String hint(ModelChannel channel) => [
+      channelTransportLabel(l10n, channel.transport),
+      if (channelTranslatesFor(target, channel)) l10n.channelTranslated,
+      _probes[channel.id] ?? channelSummary(channel),
+    ].join(' · ');
+    void add() {
+      if (_busy != null || !_quickCurrent(source)) return;
+      unawaited(openChannelForm(context, ref, all, forBackend: _backend));
+    }
+
+    if (!widget.compact) {
+      final data = NativeSettingsData(l10n);
+      final agents = [for (final t in all.targets) if (t.installed || t.backend == _backend) t];
+      final selected = agents.indexWhere((t) => t.backend == _backend) + 1;
+      bool ready() => _busy == null && _quickCurrent(source);
+      if (idle) {
+        data.actions['channel-view-picker'] = (index) {
+          if (index is! int || index < 0 || index > agents.length || index == selected || !ready()) return;
+          widget.onPickBackend?.call(index == 0 ? null : agents[index - 1].backend);
+        };
+      }
+      NativeRow route(ModelChannel channel) {
+        final id = 'channel-row-${channel.id}';
+        final checked = target.many ? channel.uses.contains(_backend) : current == channel.id;
+        final enabled = idle && (target.many || !checked);
+        if (enabled) {
+          data.actions[id] = (next) {
+            if (next is! bool || next == checked || !ready()) return;
+            unawaited(target.many ? _toggle(channel, source) : _switch(channel, source));
+          };
+        }
+        return {
+          'id': id,
+          'title': channel.name,
+          'detail': _busy == channel.id ? l10n.commonInProgress : hint(channel),
+          'kind': target.many ? 'toggle' : 'radio',
+          if (target.many) 'awaitConfirmation': true,
+          'enabled': enabled,
+          'value': checked,
+        };
+      }
+
+      return NativeSettingsPage(
+        title: l10n.modelChannelsOf(target.label),
+        subtitle: target.many ? l10n.modelChannelsManyHint : l10n.channelAgentSubtitle,
+        data: data,
+        scope: (source, _busyToken),
+        groups: [
+          data.group('view', '', [
+            {
+              'id': 'channel-view-picker',
+              'kind': 'choice',
+              'enabled': idle,
+              'title': l10n.modelChannelsTitle,
+              'options': [l10n.channelAllView, for (final agent in agents) agent.label],
+              'value': selected,
+              'cancelLabel': l10n.commonCancel,
+            },
+          ]),
+          data.group('official', l10n.channelOfficialGroup, [
+            if (target.many)
+              data.entry('channel-official', l10n.channelOfficialTitle, AppIcons.bot, officialTap, detail: officialHint)
+            else ...[
+              {
+                ...data.link(
+                  'channel-official',
+                  l10n.channelOfficialTitle,
+                  officialSelected ? null : officialTap,
+                  detail: _busy == '' ? l10n.commonInProgress : officialHint,
+                ),
+                'kind': 'radio',
+                'value': officialSelected,
+              },
+              if (target.oauth == 'missing') data.link('channel-login', l10n.commonSignIn, idle ? signIn() : null),
+            ],
+          ]),
+          data.group('channels', l10n.channelCustomGroup, [
+            for (final channel in fitting) ...[
+              route(channel),
+              data.entry(
+                'channel-more-${channel.id}',
+                '${l10n.channelActions} · ${channel.name}',
+                AppIcons.more,
+                idle
+                    ? () {
+                        if (ready()) unawaited(_more(channel));
+                      }
+                    : null,
+              ),
+            ],
+            data.entry(
+              'channel-add',
+              l10n.modelChannelsAdd,
+              AppIcons.add,
+              idle ? add : null,
+              detail: fitting.isEmpty ? l10n.channelAddForAgent(target.label) : null,
+            ),
+          ], footer: target.many ? l10n.modelChannelsManyHint : l10n.channelAgentNote),
+        ],
+      );
+    }
+
     return SafeArea(
       top: false,
       child: NativeActionPanel(
@@ -301,11 +431,7 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
               l10n.channelOfficialTitle,
               officialTap,
               icon: AppIcons.bot,
-              hint: [
-                channelOauthSource(l10n, target.oauthDetail) ?? l10n.channelOfficialHint,
-                officialWord,
-                if (officialSelected) l10n.channelInUse,
-              ].join(' · '),
+              hint: officialHint,
               selected: officialSelected,
               working: _busy == '',
             ),
@@ -330,22 +456,13 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
                 icon: (_target.many ? channel.uses.contains(_backend) : current == channel.id)
                     ? AppIcons.selected
                     : null,
-                hint: [
-                  channelTransportLabel(l10n, channel.transport),
-                  if (channelTranslatesFor(target, channel)) l10n.channelTranslated,
-                  _probes[channel.id] ?? channelSummary(channel),
-                ].join(' · '),
+                hint: hint(channel),
                 selected: target.many ? channel.uses.contains(_backend) : current == channel.id,
                 working: _busy == channel.id,
               ),
             PanelAction(
               l10n.modelChannelsAdd,
-              idle
-                  ? () {
-                      if (_busy != null || !_quickCurrent(source)) return;
-                      unawaited(openChannelForm(context, ref, all, forBackend: _backend));
-                    }
-                  : null,
+              idle ? add : null,
               icon: AppIcons.add,
               hint: fitting.isEmpty ? l10n.channelAddForAgent(target.label) : null,
             ),
@@ -369,9 +486,10 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
     ref.listen(activeHostProvider, (_, _) => _retireSource(resetBusy: true));
     ref.listen(activeConnectionProvider, (_, _) => _retireSource(resetBusy: true));
 
+    final all = widget.all;
+    if (ref.watch(nativeActionsProvider)) return _native(context, providerSnapshot: providerSnapshot ?? all);
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
-    final all = widget.all;
     final fitting = [
       for (final channel in all.channels)
         if (channel.fits.contains(_backend)) channel,
@@ -379,9 +497,6 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
     final current = _current;
     final idle = _busy == null;
     final compact = widget.compact;
-    if (compact && ref.watch(nativeActionsProvider)) {
-      return _nativeCompact(context, providerSnapshot: providerSnapshot ?? all);
-    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

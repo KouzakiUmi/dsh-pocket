@@ -74,6 +74,11 @@ Future<ChatHarness> _openPanel(
   SessionModes modes = const SessionModes(preset: 'workspace-write'),
   List<Override> more = const [],
 }) async {
+  // Reset the Navigator too: the previous modal must not cover the next opener.
+  await tester.pumpWidget(const SizedBox.shrink());
+  // A sheet lives on the Navigator overlay, outside the home page's MediaQuery.
+  addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  tester.platformDispatcher.textScaleFactorTestValue = scale;
   tester.view.devicePixelRatio = 2;
   tester.view.physicalSize = Size(width * 2, 844 * 2);
   tester.view.padding = const FakeViewPadding(top: 48, bottom: 32);
@@ -82,19 +87,14 @@ Future<ChatHarness> _openPanel(
   final harness = ChatHarness(newChatCatalogs: true, session: session);
   await tester.pumpWidget(
     testApp(
-      MediaQuery.withClampedTextScaling(
-        minScaleFactor: scale,
-        maxScaleFactor: scale,
-        child: Builder(
-          builder: (context) => Scaffold(
-            backgroundColor: Colors.transparent,
-            body: AppBackdrop(
-              child: Center(
-                child: TextButton(
-                  onPressed: () =>
-                      showPlusPanel(context, files: files, generate: generate, call: call, sessionId: session),
-                  child: const Text('打开'),
-                ),
+      Builder(
+        builder: (context) => Scaffold(
+          backgroundColor: Colors.transparent,
+          body: AppBackdrop(
+            child: Center(
+              child: TextButton(
+                onPressed: () => showPlusPanel(context, files: files, generate: generate, call: call, sessionId: session),
+                child: const Text('打开'),
               ),
             ),
           ),
@@ -141,10 +141,12 @@ void main() {
               expect(tiles[i].left, moreOrLessEquals(tiles[col].left, epsilon: 0.01));
               expect(tiles[i].top, moreOrLessEquals(firstInRow.top, epsilon: 0.01));
             }
-            // Full rows span from side inset to side inset; wrapped rows step down by gap.
-            final firstRowCount = columns < count ? columns : count;
-            final fullRowLast = tiles[firstRowCount - 1];
-            expect(width - fullRowLast.right, moreOrLessEquals(PlusPanelMetrics.side, epsilon: 0.01));
+            // A partial row reserves the unused columns instead of stretching its tiles.
+            final pitch = (width - 2 * PlusPanelMetrics.side + PlusPanelMetrics.gap) / columns;
+            for (var i = 0; i < tiles.length; i++) {
+              expect(tiles[i].left, closeTo(PlusPanelMetrics.side + (i % columns) * pitch, 0.01));
+              expect(tiles[i].width, closeTo(pitch - PlusPanelMetrics.gap, 0.01));
+            }
             for (var r = 1; r * columns < tiles.length; r++) {
               final above = tiles[(r - 1) * columns];
               final here = tiles[r * columns];

@@ -27,6 +27,14 @@ beforeProject { project ->
         project.buildscript.repositories.maven { url = central }
         if (project == project.rootProject) {
             project.allprojects { p ->
+                // The Flutter plugin registers its own engine repository later.
+                // A 429 from Central on e.g. io.flutter:arm64_v8a_release stops
+                // resolution before Gradle reaches that repository.
+                p.repositories.withType(org.gradle.api.artifacts.repositories.MavenArtifactRepository).configureEach { repo ->
+                    if (repo.url?.host in ["repo.maven.apache.org", "maven-central.storage-download.googleapis.com"]) {
+                        repo.content { excludeGroup("io.flutter") }
+                    }
+                }
                 // Central can answer 429 before Gradle reaches JitPack.
                 // Only prioritize JitPack for these app and WebRTC modules.
                 p.repositories.maven {

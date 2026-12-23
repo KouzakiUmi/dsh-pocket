@@ -8,6 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/agent_backend_state.dart';
+import '../../../state/connection_state.dart';
+import '../../../state/hosts_state.dart';
 import '../../../state/model_channels_state.dart';
 import '../../bots/bot_sheets.dart' show confirmDelete;
 import '../model_channel_page.dart';
@@ -43,21 +45,35 @@ Future<String> probeChannel(BuildContext context, WidgetRef ref, ModelChannel ch
 }
 
 /// Removes [channel] once the person says so; true when it went.
-Future<bool> removeChannelWithConfirm(BuildContext context, WidgetRef ref, ModelChannel channel) async {
+Future<bool> removeChannelWithConfirm(
+  BuildContext context,
+  WidgetRef ref,
+  ModelChannel channel, {
+  bool Function()? current,
+}) async {
   final l10n = context.l10n;
   final messenger = ScaffoldMessenger.maybeOf(context);
+  final host = ref.read(activeHostProvider);
+  final client = ref.read(activeConnectionProvider).value?.client;
+  bool here() =>
+      context.mounted &&
+      ref.read(activeHostProvider) == host &&
+      identical(ref.read(activeConnectionProvider).value?.client, client) &&
+      ModalRoute.isCurrentOf(context) != false;
   final sure = await confirmDelete(
     context,
     title: l10n.agentApiKeyRemoveTitle(channel.name),
     body: l10n.modelChannelRemoveBody,
   );
-  if (!sure) return false;
+  if (!sure || !here() || !(current?.call() ?? true)) return false;
   try {
     await ref.read(modelChannelActionsProvider).remove(channel);
+    if (!here()) return false;
     ref.read(agentBackendsRefreshProvider.notifier).refresh();
     Feel.thud();
     return true;
   } on Object catch (error) {
+    if (!here()) return false;
     messenger?.showSnackBar(
       SnackBar(content: Text(l10n.agentApiKeySaveFailed(error is DshException ? error.message : '$error'))),
     );

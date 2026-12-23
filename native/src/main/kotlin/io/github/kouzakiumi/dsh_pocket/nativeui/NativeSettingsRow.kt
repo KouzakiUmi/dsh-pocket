@@ -78,6 +78,7 @@ internal data class NativeSettingsRowModel(
     val detail: String,
     val enabled: Boolean,
     val toggleValue: Boolean = false,
+    val awaitConfirmation: Boolean = false,
     val options: List<String> = emptyList(),
     val choiceIndex: Int = -1,
     val stringValue: String = "",
@@ -115,7 +116,7 @@ internal data class NativeSettingsRowModel(
 
     companion object {
         private val VALID_KINDS = setOf("toggle", "radio", "action", "choice", "number", "text", "info")
-        private val VALID_STYLES = setOf("search", "overview")
+        private val VALID_STYLES = setOf("search", "overview", "lineage")
         private val INTEGER_PATTERN = Regex("^[+-]?\\d+$")
         private val DECIMAL_PATTERN = Regex("^[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[eE][+-]?\\d+)?$")
 
@@ -129,6 +130,11 @@ internal data class NativeSettingsRowModel(
             val id = (map["id"] as? String)?.takeIf { it.isNotBlank() } ?: return null
             val title = (map["title"] as? String)?.takeIf { it.isNotBlank() } ?: return null
             val kind = (map["kind"] as? String)?.takeIf { it in VALID_KINDS } ?: return null
+            val awaitConfirmation = when (val raw = map["awaitConfirmation"]) {
+                null -> false
+                is Boolean -> if (kind == "toggle") raw else return null
+                else -> return null
+            }
             val spot = (map["spot"] as? String)?.ifBlank { null }
             val detail = (map["detail"] as? String).orEmpty()
             val enabled = when (val rawEnabled = map["enabled"]) {
@@ -179,6 +185,7 @@ internal data class NativeSettingsRowModel(
                         detail = detail,
                         enabled = enabled,
                         toggleValue = value,
+                        awaitConfirmation = awaitConfirmation,
                     )
                 }
                 "action" -> NativeSettingsRowModel(
@@ -555,6 +562,11 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
         val textLp = textColumn.layoutParams as LayoutParams
         val badgeLp = iconBadge.layoutParams as LayoutParams
         detailView.typeface = if (isInfo && current.mono) Typeface.MONOSPACE else uiFont ?: baseDetailTypeface
+        // Keep the state at the start and the model at the end. Let TextView
+        // reflow from the original strings on resize, not a pre-truncated copy.
+        val lineage = current.style == "lineage"
+        detailView.maxLines = if (lineage) 1 else Int.MAX_VALUE
+        detailView.ellipsize = if (lineage) TextUtils.TruncateAt.MIDDLE else null
 
         when (current.style) {
             "search" -> {
@@ -642,8 +654,8 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
                 titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                 titleView.typeface = uiFont ?: baseTitleTypeface
                 titleView.setTextColor(t.fg)
-                titleView.maxLines = Int.MAX_VALUE
-                titleView.ellipsize = null
+                titleView.maxLines = if (lineage) 1 else Int.MAX_VALUE
+                titleView.ellipsize = if (lineage) TextUtils.TruncateAt.END else null
                 detailView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 detailView.setTextColor(current.detailColor ?: t.muted)
                 textLp.marginEnd = if (isInfo) 0 else dp(12)
@@ -692,6 +704,11 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
                             // Only the next authoritative render selects a radio.
                             if (latest.kind == "radio") {
                                 if (!latest.toggleValue) currentAction?.invoke(latest.id, true)
+                                return@OnClickListener
+                            }
+                            // Host-owned choices must not show success before a response.
+                            if (latest.awaitConfirmation) {
+                                currentAction?.invoke(latest.id, !latest.toggleValue)
                                 return@OnClickListener
                             }
                             val changed = latest.copy(toggleValue = !latest.toggleValue)

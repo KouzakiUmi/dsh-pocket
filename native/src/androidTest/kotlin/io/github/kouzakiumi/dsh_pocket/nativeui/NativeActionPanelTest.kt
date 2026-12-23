@@ -194,6 +194,43 @@ class NativeActionPanelTest : InstrumentationTestCase() {
         panel.dispose()
     }
 
+    fun testChannelSelectionAndMoreMenuCoordinates() = runTestOnUiThread {
+        val calls = mutableListOf<Pair<String, Map<String, Any>>>()
+        val panel = NativeActionPanel(lightContext(), { method, args -> calls.add(method to args) }, {})
+        fun routes(revision: Int, selected: Boolean) {
+            val official = row("Official", enabled = false) + ("selected" to true)
+            val route = row("DeepSeek") + ("selected" to selected)
+            panel.render(basePayload(revision, groups = listOf(
+                mapOf("rows" to listOf(official)), mapOf("rows" to listOf(route)),
+            )))
+            panel.layoutAt(320)
+        }
+        routes(1, false)
+        val official = panel.findViewWithTag<View>("row:0:0")
+        assertTrue(official.isSelected)
+        assertFalse(official.isEnabled)
+        official.performClick()
+        panel.findViewWithTag<View>("row:1:0").performClick()
+        routes(2, true)
+        val selected = panel.findViewWithTag<View>("row:1:0")
+        assertTrue(selected.isSelected)
+        selected.performClick()
+        routes(3, false)
+        assertFalse(panel.findViewWithTag<View>("row:1:0").isSelected)
+        val menu = listOf(row("Edit"), row("Probe", hint = "Latency"), row("Remove", danger = true))
+        panel.render(basePayload(4, groups = listOf(mapOf("rows" to menu))))
+        panel.layoutAt(320)
+        panel.findViewWithTag<View>("row:0:1").performClick()
+        panel.findViewWithTag<View>("row:0:2").performClick()
+        assertEquals(listOf(
+            "pick" to mapOf("revision" to 1, "group" to 1, "index" to 0),
+            "pick" to mapOf("revision" to 2, "group" to 1, "index" to 0),
+            "pick" to mapOf("revision" to 4, "group" to 0, "index" to 1),
+            "pick" to mapOf("revision" to 4, "group" to 0, "index" to 2),
+        ), calls)
+        panel.dispose()
+    }
+
     fun testBusyHidesRowsBlocksStaleAndDisposedClicks() = runTestOnUiThread {
         val calls = mutableListOf<Pair<String, Map<String, Any>>>()
         val panel = NativeActionPanel(
@@ -238,6 +275,9 @@ class NativeActionPanelTest : InstrumentationTestCase() {
         assertNotNull(panel.findViewWithTag<View>("row:0:0"))
 
         val liveRow = panel.findViewWithTag<View>("row:0:0")!!
+        liveRow.performClick()
+        assertEquals("pick" to mapOf("revision" to 3, "group" to 0, "index" to 0), calls.single())
+        calls.clear()
         panel.dispose()
         panel.render(basePayload(revision = 4, groups = groups))
         liveRow.performClick()

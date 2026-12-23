@@ -183,13 +183,18 @@
 
 ### 开发主线：模型渠道总览
 
-- Android 的[全部渠道](../../app/lib/ui/remote/model_channels_page.dart)使用原生设置整页展示渠道、添加入口、Agent 路由、DSH 和网关。编辑、新增、登录、渠道切换与网关详情仍调用原有 Dart 流程；点进已安装 Agent 后保留现有专属页面，非 Android 保留原 Flutter 总览。
+- Android 的[全部渠道](../../app/lib/ui/remote/model_channels_page.dart)使用原生设置整页展示渠道、添加入口、Agent 路由、DSH 和网关。已安装 Agent 的[渠道页](../../app/lib/ui/remote/channels/channel_agent_view.dart)也复用原生设置列表，顶部切换 Agent 或返回总览；单选和 Pi 多选均等待主机回读。编辑、新增、登录、渠道切换与网关详情仍调用原有 Dart 流程；非 Android 保留原 Flutter 界面。
 - 原生操作绑定主机、连接和当前渠道快照，旧代次点击与旧闭包均不能操作替换后的数据。[原生回归](../../app/test/remote/native_model_channels_test.dart)覆盖显示、编辑、新增、Agent、网关、加载、离线、重试和过期操作，已接入 CI 并待实跑；原生返回栈与网关弹层交接待真机核对。
 
 ### 开发主线：渠道快捷操作
 
-- Android 的[快捷渠道切换](../../app/lib/ui/remote/channels/agent_channel_sheet.dart)与[渠道更多操作](../../app/lib/ui/remote/channels/channel_rows.dart)改用现有原生操作面板：官方登录、适用渠道、添加与「管理与新增渠道」，以及编辑、测速、删除。切换、登录与删除仍由原有 Dart 流程执行；非 compact 页面和非 Android 布局保留。
+- Android 的[快捷渠道切换](../../app/lib/ui/remote/channels/agent_channel_sheet.dart)与[渠道更多操作](../../app/lib/ui/remote/channels/channel_rows.dart)改用现有原生操作面板：官方登录、适用渠道、添加与「管理与新增渠道」，以及编辑、测速、删除。切换、登录与删除仍由原有 Dart 流程执行；删除确认后复核原主机、连接与渠道页快照。
 - 面板按主机、连接、渠道快照、路由与操作令牌校验，切换请求进行中换主机或换快照后的旧完成回调不再关闭新弹层或清掉新的忙碌状态。[回归](../../app/test/remote/native_channel_actions_test.dart)已接入 CI 并待实跑；弹层高度、字体放大和大字号观感待真机核对。
+
+### 原生界面验证分工
+
+- [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
+- [工作流](../../.github/workflows/pocket.yml)在主线签名前要求原生设备测试通过。主聊天读取、连接资格和诊断默认值仍按双配置验证，独立功能页、外部 Agent 状态和纯链路测试按默认配置跑一次。Flutter 保留实际通道、Dart 业务和非 Android 布局回归。
 
 ### 开发主线：会话抽屉列表
 

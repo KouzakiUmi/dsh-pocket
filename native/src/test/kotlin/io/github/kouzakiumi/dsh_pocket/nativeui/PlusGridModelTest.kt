@@ -11,6 +11,16 @@ class PlusGridModelTest {
         "labelSize" to 14.0, "tiles" to listOf(tile),
     )
 
+    @Test fun gridUsesAvailableWidthAndScaledLabelSizeNotTheNumberOfTiles() {
+        assertEquals(4, plusGridColumns(288f, 14f))
+        assertEquals(3, plusGridColumns(288f, 18.2f))
+        assertEquals(4, plusGridColumns(358f, 18.2f))
+        assertEquals(3, plusGridColumns(339f, 17.5f))
+        assertEquals(4, plusGridColumns(340f, 17.5f))
+        assertEquals(2, plusGridColumns(358f, 24f))
+        assertEquals(1, plusGridColumns(80f, 14f))
+    }
+
     @Test fun preservesOrderAndColorBitsAtToolLimit() {
         val tiles = List(13) { tile + ("label" to "tool-$it") }
         val grid = requireNotNull(PlusGridModel.parse(data + mapOf("builtinCount" to 5, "tiles" to tiles)))

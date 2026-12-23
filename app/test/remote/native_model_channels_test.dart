@@ -239,15 +239,21 @@ void main() {
   testWidgets('current viewEpoch opens in-page agent view, edit/add forms and the gateway sheet', (tester) async {
     final views = await _pump(tester);
 
-    // Installed agent switches in place to its Flutter ChannelAgentView.
+    // Installed agents stay in the native viewport, including the picker.
     await views.settingsTap('channel-target-claude');
     await pumpFrames(tester, 10);
     expect(find.byType(ChannelAgentView), findsOneWidget);
-    expect(find.byKey(const ValueKey('channel-official')), findsOneWidget);
-    expect(find.byType(NativeSettingsPage), findsNothing);
+    expect(find.byType(NativeSettingsPage), findsOneWidget);
+    expect(views.settingsRow('channel-official')['kind'], 'radio');
+    expect(views.settingsRow('channel-view-picker')['options'], [zh.channelAllView, 'Claude Code', 'Codex']);
+    expect(views.settingsRow('channel-view-picker')['value'], 1);
+    await views.settingsTap('channel-view-picker', value: 2);
+    await pumpFrames(tester);
+    expect(views.settingsRow('channel-view-picker')['value'], 2);
+    expect(views.settingsRow('channel-login')['enabled'], isTrue);
+    expect(views.settingsRow('channel-row-relay')['title'], 'My Relay');
 
-    // The capsule's 「全部渠道」 returns to the native overview.
-    await tester.tap(find.text(zh.channelAllView));
+    await views.settingsTap('channel-view-picker', value: 0);
     await pumpFrames(tester);
     expect(find.byType(NativeSettingsPage), findsOneWidget);
 

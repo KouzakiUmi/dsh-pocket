@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/agent_channel_switch.dart';
+import '../../../state/connection_state.dart';
 import '../../../state/hosts_state.dart';
 import '../../common/app_dialog.dart';
 import '../agent_live_card.dart' show confirmEndAgentSessions;
@@ -22,10 +23,17 @@ Future<bool> switchChannelWithNotice(
 }) async {
   final l10n = context.l10n;
   final messenger = ScaffoldMessenger.maybeOf(context);
-  void say(String text) => messenger?.showSnackBar(SnackBar(content: Text(text)));
   final name = channel?.name ?? l10n.channelOfficial;
   final host = ref.read(activeHostProvider);
-  bool here() => context.mounted && ref.read(activeHostProvider) == host && ModalRoute.of(context)?.isCurrent != false;
+  final client = ref.read(activeConnectionProvider).value?.client;
+  bool here() =>
+      context.mounted &&
+      ref.read(activeHostProvider) == host &&
+      identical(ref.read(activeConnectionProvider).value?.client, client) &&
+      ModalRoute.of(context)?.isCurrent != false;
+  void say(String text) {
+    if (here()) messenger?.showSnackBar(SnackBar(content: Text(text)));
+  }
   final ModelChannelUseResult result;
   var restart = false;
   List<AgentLiveSession> live;
@@ -71,6 +79,7 @@ Future<bool> switchChannelWithNotice(
     say(l10n.agentApiKeySwitchFailed(error.message));
     return false;
   }
+  if (!here()) return false;
   Feel.finished();
   if (result.hotSwitched) {
     say(l10n.channelSwitchedHot(name));

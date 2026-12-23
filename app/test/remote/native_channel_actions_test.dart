@@ -209,6 +209,7 @@ Future<NativePageViews> _pumpPage(
   _FakeActions Function(Ref ref) createActions, {
   String os = 'android',
   String backend = 'claude',
+  _Host? host,
 }) async {
   await tester.pumpWidget(const SizedBox.shrink());
   usePhoneView(tester);
@@ -219,7 +220,7 @@ Future<NativePageViews> _pumpPage(
   await tester.pumpWidget(
     testApp(
       ModelChannelsPage(backendId: backend),
-      overrides: _overrides(box, createActions, os: os),
+      overrides: _overrides(box, createActions, os: os, host: host),
     ),
   );
   await pumpFrames(tester, 10);
@@ -270,6 +271,19 @@ void main() {
   setUpAll(loadTestFonts);
   setUp(() => SharedPreferences.setMockInitialValues({}));
   final zh = lookupL10n(AppLocale.zhCN);
+
+  testWidgets('missing Android target keeps the native sheet and a way back to the channel list', (tester) async {
+    final box = _Box();
+    final views = await _pumpSheet(tester, box, (ref) => _FakeActions(box, ref), backend: 'removed');
+    expect(views.actionRows().first['label'], zh.modelChannelsUnsupported);
+    expect(views.actionRows().first['info'], isTrue);
+    await views.actionPick(zh.channelManage);
+    await pumpFrames(tester, 12);
+    expect(views.settingsRow('unsupported')['title'], zh.modelChannelsUnsupported);
+    await views.settingsTap('channel-all');
+    await pumpFrames(tester, 8);
+    expect(views.settingsRow('channel-all-ds')['title'], 'DeepSeek');
+  });
 
   testWidgets('Android quick panel exposes selected, hints, add/manage and busy disables rows once', (tester) async {
     final box = _Box(claudeActive: null);
@@ -370,16 +384,51 @@ void main() {
     expect(piActions.uses.last, ('k2', 'acp:pi', true));
   });
 
-  testWidgets('non-compact Android page keeps Flutter rows and opens native edit/test/remove menu', (tester) async {
+  testWidgets('Android page routes confirmed radio and Pi picks without closing the page', (tester) async {
+    final box = _Box(claudeActive: null);
+    late final _FakeActions actions;
+    final views = await _pumpPage(tester, box, (ref) => actions = _FakeActions(box, ref));
+    expect(views.settingsRow('channel-official')['value'], isTrue);
+    expect(views.settingsRows.any((row) => row['id'] == 'channel-row-codex-only'), isFalse);
+    final oldEpoch = views.settings!['viewEpoch'] as int;
+    await views.settingsTap('channel-row-ds', value: false);
+    expect(actions.switches, isEmpty);
+    await views.settingsTap('channel-row-ds');
+    await pumpFrames(tester, 12);
+    expect(actions.switches, [('claude', 'ds')]);
+    expect(views.settingsRow('channel-row-ds')['value'], isTrue);
+    await views.settingsTap('channel-official', epoch: oldEpoch);
+    expect(actions.switches, hasLength(1));
+    await views.settingsTap('channel-view-picker', value: 3);
+    await pumpFrames(tester, 8);
+    final pi = views.settingsRow('channel-row-ds');
+    expect(pi['kind'], 'toggle');
+    expect(pi['awaitConfirmation'], isTrue);
+    actions.useGate = Completer<void>();
+    await views.settingsTap('channel-row-ds');
+    await pumpFrames(tester, 4);
+    expect(views.settingsRow('channel-row-ds')['value'], isFalse);
+    expect(views.settingsRow('channel-more-k2')['enabled'], isFalse);
+    await views.settingsTap('channel-row-k2');
+    actions.useGate!.complete();
+    await pumpFrames(tester, 10);
+    expect(views.settingsRow('channel-row-ds')['value'], isTrue);
+    await views.settingsTap('channel-row-ds', value: false);
+    await pumpFrames(tester, 10);
+    expect(actions.uses, [('ds', 'acp:pi', true), ('ds', 'acp:pi', false)]);
+    expect(views.settingsRow('channel-row-ds')['value'], isFalse);
+  });
+
+  testWidgets('Android settings rows open the native edit/test/remove menu', (tester) async {
     final box = _Box();
     late final _FakeActions actions;
     final views = await _pumpPage(tester, box, (ref) => actions = _FakeActions(box, ref));
 
-    expect(find.byKey(const ValueKey('channel-official')), findsOneWidget);
-    expect(find.byKey(const ValueKey('channel-more-ds')), findsOneWidget);
+    expect(find.byKey(const ValueKey('channel-official')), findsNothing);
+    expect(views.settingsRow('channel-more-ds')['enabled'], isTrue);
 
     // Probe through native menu, then reopen menu again (menu is not latched).
-    await tester.tap(find.byKey(const ValueKey('channel-more-ds')));
+    await views.settingsTap('channel-more-ds');
     await pumpFrames(tester, 10);
     expect(views.action!['title'], 'DeepSeek');
     var rows = views.actionRows();
@@ -390,10 +439,10 @@ void main() {
     await views.actionPick(zh.channelProbe);
     await pumpFrames(tester, 12);
     expect(actions.probes, ['ds']);
-    expect(find.textContaining('128 ms'), findsOneWidget);
+    expect(views.settingsRow('channel-row-ds')['detail'], contains('128 ms'));
 
     // Remove asks for confirmation; cancel keeps the channel, confirm removes.
-    await tester.tap(find.byKey(const ValueKey('channel-more-ds')));
+    await views.settingsTap('channel-more-ds');
     await pumpFrames(tester, 10);
     await views.actionPick(zh.modelChannelRemove);
     await pumpFrames(tester, 10);
@@ -402,17 +451,17 @@ void main() {
     await pumpFrames(tester, 10);
     expect(actions.removed, isEmpty);
 
-    await tester.tap(find.byKey(const ValueKey('channel-more-ds')));
+    await views.settingsTap('channel-more-ds');
     await pumpFrames(tester, 10);
     await views.actionPick(zh.modelChannelRemove);
     await pumpFrames(tester, 10);
     await tester.tap(find.widgetWithText(FilledButton, zh.commonDelete));
     await pumpFrames(tester, 12);
     expect(actions.removed, ['ds']);
-    expect(find.byKey(const ValueKey('channel-more-ds')), findsNothing);
+    expect(views.settingsRows.any((r) => r['id'] == 'channel-more-ds'), isFalse);
 
     // Edit opens the existing channel's form (add a fresh row first via k2).
-    await tester.tap(find.byKey(const ValueKey('channel-more-k2')));
+    await views.settingsTap('channel-more-k2');
     await pumpFrames(tester, 10);
     await views.actionPick(zh.channelEdit);
     await pumpFrames(tester, 12);
@@ -563,23 +612,29 @@ void main() {
     expect(find.byType(NativeActionPanel), findsNothing);
   });
 
+  testWidgets('a delete confirmation cannot remove the same channel ID on a replacement host', (tester) async {
+    final box = _Box();
+    late final _FakeActions actions;
+    final host = _Host(HostRef.local);
+    final views = await _pumpPage(tester, box, (ref) => actions = _FakeActions(box, ref), host: host);
+    await views.settingsTap('channel-more-ds');
+    await pumpFrames(tester, 10);
+    await views.actionPick(zh.modelChannelRemove);
+    await pumpFrames(tester, 10);
+    host.switchTo(const HostRef.ssh('other'));
+    await pumpFrames(tester, 8);
+    await tester.tap(find.widgetWithText(FilledButton, zh.commonDelete));
+    await pumpFrames(tester, 12);
+    expect(actions.removed, isEmpty);
+    expect(views.settingsRow('channel-row-ds')['title'], 'DeepSeek');
+  });
+
   testWidgets('native channel menu ignores picks after its host changes and stays unpopped', (tester) async {
     final box = _Box();
     late final _FakeActions actions;
     final host = _Host(HostRef.local);
-    await tester.pumpWidget(const SizedBox.shrink());
-    usePhoneView(tester);
-    final views = NativePageViews(tester);
-    await tester.pumpWidget(
-      testApp(
-        const ModelChannelsPage(backendId: 'claude'),
-        overrides: _overrides(box, (ref) => actions = _FakeActions(box, ref), host: host),
-      ),
-    );
-    await pumpFrames(tester, 10);
-    ProviderScope.containerOf(tester.element(find.byType(ModelChannelsPage))).read(modelChannelActionsProvider);
-
-    await tester.tap(find.byKey(const ValueKey('channel-more-ds')));
+    final views = await _pumpPage(tester, box, (ref) => actions = _FakeActions(box, ref), host: host);
+    await views.settingsTap('channel-more-ds');
     await pumpFrames(tester, 10);
     final menuChannel = views.actionChannel!;
     final menuRevision = views.action!['revision'] as int;

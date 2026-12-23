@@ -10,7 +10,6 @@ import 'dart:async';
 import 'package:dsh_app/state/agents_state.dart';
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/chat_state.dart';
-import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/workspace_state.dart';
 import 'package:dsh_app/ui/agents/agent_widgets.dart';
@@ -101,27 +100,8 @@ void main() {
   tearDown(() => runClock = DateTime.now);
 
   group('native compact rows', () {
-    bool fitsOneLine(String text, double fontSize, double maxWidth, TextScaler scaler) {
-      final p = TextPainter(
-        text: TextSpan(
-          text: text,
-          style: TextStyle(fontSize: fontSize),
-        ),
-        textDirection: TextDirection.ltr,
-        textScaler: scaler,
-        maxLines: 1,
-      )..layout(maxWidth: maxWidth);
-      final ok = !p.didExceedMaxLines && p.height < fontSize * scaler.scale(1.8);
-      p.dispose();
-      return ok;
-    }
-
-    Future<Map> openNative(WidgetTester tester, {required double width, double scale = 1}) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = Size(width, 900);
-      addTearDown(tester.view.reset);
-      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      tester.platformDispatcher.textScaleFactorTestValue = scale;
+    testWidgets('sends full labels, compact model names, semantics and openable flags to Android', (tester) async {
+      usePhoneView(tester);
       late Map model;
       mockNativeSettingsView((_, m) => model = m);
       const longLabel = '这是一个极长的子代理任务标题包含多行\n换行与混合模型路径用来验证窄屏与大字号仍然只有一行标题';
@@ -197,7 +177,6 @@ void main() {
           overrides: [
             ...harness.overrides,
             operatingSystemProvider.overrideWithValue('android'),
-            activeConnectionProvider.overrideWithValue(AsyncData(fakeConnection)),
             ...agentsOverrides(sessions),
           ],
         ),
@@ -207,53 +186,25 @@ void main() {
         Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => const LineageSheet(sessionId: parentId))),
       );
       await pumpFrames(tester, 8);
-      return model;
-    }
-
-    List<Map> nativeRows(Map model) => [
-      for (final group in model['groups'] as List) ...((group as Map)['rows'] as List).cast<Map>(),
-    ];
-
-    testWidgets('320dp: one-line title and compact detail, short model and full semantic route', (tester) async {
-      final rows = nativeRows(await openNative(tester, width: 320));
+      final rows = [for (final group in model['groups'] as List) ...((group as Map)['rows'] as List).cast<Map>()];
       expect(rows, hasLength(3));
       final c1 = rows[0], c3 = rows[1], ext = rows[2];
+      expect(c1['kind'], 'action');
+      expect(c1['enabled'], isTrue);
       expect(c1['detail'], contains('kimi-k3.2-flash'));
       expect(c1['detail'], isNot(contains('workbuddy')));
-      expect(c3['title'], startsWith('↳ '));
+      expect(c3['title'], '↳ ${longLabel.replaceAll('\n', ' ')}');
+      expect(c3['detail'], endsWith('gpt-5.2-codex'));
       expect(c3['detail'], isNot(contains('custom-gw / vendor')));
       expect(ext['enabled'], isFalse);
       for (final row in rows) {
+        expect(row['style'], 'lineage');
         expect(row['title'], isNot(contains('\n')));
-        expect(fitsOneLine(row['title'] as String, 15, 320 - kLineageNativeTextInset, TextScaler.noScaling), isTrue);
-        expect(fitsOneLine(row['detail'] as String, 13, 320 - kLineageNativeTextInset, TextScaler.noScaling), isTrue);
         expect(row['semanticLabel'], isNotEmpty);
       }
       expect(c1['semanticLabel'], contains('模型：workbuddy / kimi-k3.2-flash'));
       expect(c3['semanticLabel'], contains('模型：custom-gw / vendor/gpt-5.2-codex'));
       expect(c3['semanticLabel'], contains('这是一个极长的子代理任务标题包含多行 换行与混合模型路径'));
-    });
-
-    testWidgets('large text scale on 320dp keeps native rows one-line and full model semantics', (tester) async {
-      final rows = nativeRows(await openNative(tester, width: 320, scale: 1.6));
-      for (final row in rows) {
-        expect(
-          fitsOneLine(row['title'] as String, 15, 320 - kLineageNativeTextInset, const TextScaler.linear(1.6)),
-          isTrue,
-        );
-        expect(
-          fitsOneLine(row['detail'] as String, 13, 320 - kLineageNativeTextInset, const TextScaler.linear(1.6)),
-          isTrue,
-        );
-      }
-      expect(rows.first['semanticLabel'], contains('模型：workbuddy / kimi-k3.2-flash'));
-    });
-
-    testWidgets('mixed models show compact names and preserve openable flags', (tester) async {
-      final rows = nativeRows(await openNative(tester, width: 390));
-      expect(rows.first['kind'], 'action');
-      expect(rows.first['enabled'], isTrue);
-      expect(rows.last['enabled'], isFalse);
     });
   });
 
