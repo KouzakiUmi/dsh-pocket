@@ -15,9 +15,12 @@ import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/chat/agent_chat_screen.dart';
+import 'package:dsh_app/ui/chat/widgets/notice_row.dart';
+import 'package:dsh_app/ui/common/native_action_panel.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:dsh_client/src/hive/node.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -123,10 +126,12 @@ class _FakeFeedHost {
 
   void appendHostState({Map<String, Object?>? turn}) {
     activeTurn = turn;
-    node.feed('s/$key').append(
-      {'type': 'host.state', 'instanceId': instanceId, 'activeTurn': turn, 'cost': null},
-      {'k': 'host.state', 'x': 'host.state'},
-    );
+    node
+        .feed('s/$key')
+        .append(
+          {'type': 'host.state', 'instanceId': instanceId, 'activeTurn': turn, 'cost': null},
+          {'k': 'host.state', 'x': 'host.state'},
+        );
   }
 
   DshClient client() => DshClient(_FakeConn(this));
@@ -137,8 +142,7 @@ class _FakeConn extends DshConnection {
   final _FakeFeedHost server;
 
   @override
-  Future<WebSocket> connectWebSocket(String path, {Duration? timeout}) async =>
-      server.lastSocket = _FeedSocket(server);
+  Future<WebSocket> connectWebSocket(String path, {Duration? timeout}) async => server.lastSocket = _FeedSocket(server);
 }
 
 class _FixedHost extends ActiveHostController {
@@ -199,10 +203,7 @@ void main() {
       },
     ]);
 
-    expect(
-      settled.where((e) => e['type'] == 'assistant.delta').map((e) => e['attemptId']).toList(),
-      ['a2'],
-    );
+    expect(settled.where((e) => e['type'] == 'assistant.delta').map((e) => e['attemptId']).toList(), ['a2']);
   });
 
   test('mid-turn trimmed attach and feed reset stay running, cancel with target, and settle on turn.end', () async {
@@ -233,7 +234,9 @@ void main() {
         agentBackendChoiceProvider.overrideWith(() => _FixedChoice('claude')),
         agentTranscriptCacheProvider.overrideWithValue(cache),
         activeConnectionProvider.overrideWithValue(
-          AsyncData<HostConnection?>(HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: 'pc-trim')),
+          AsyncData<HostConnection?>(
+            HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: 'pc-trim'),
+          ),
         ),
       ],
     );
@@ -243,9 +246,9 @@ void main() {
     addTearDown(sub.close);
     await Future<void>.delayed(const Duration(milliseconds: 30));
 
-    await container.read(agentChatProvider.notifier).resume(
-      const AgentSessionSummary(id: 's-trim', cwd: '/work', title: 'Trimmed'),
-    );
+    await container
+        .read(agentChatProvider.notifier)
+        .resume(const AgentSessionSummary(id: 's-trim', cwd: '/work', title: 'Trimmed'));
     await Future<void>.delayed(const Duration(milliseconds: 40));
 
     expect(container.read(agentChatProvider).running, isTrue);
@@ -299,7 +302,9 @@ void main() {
         agentBackendChoiceProvider.overrideWith(() => _FixedChoice('claude')),
         agentTranscriptCacheProvider.overrideWithValue(cache),
         activeConnectionProvider.overrideWithValue(
-          AsyncData<HostConnection?>(HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: 'pc-ooo')),
+          AsyncData<HostConnection?>(
+            HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: 'pc-ooo'),
+          ),
         ),
       ],
     );
@@ -309,9 +314,9 @@ void main() {
     addTearDown(sub.close);
     await Future<void>.delayed(const Duration(milliseconds: 30));
 
-    await container.read(agentChatProvider.notifier).resume(
-      const AgentSessionSummary(id: 's-ooo', cwd: '/work', title: 'Out of order'),
-    );
+    await container
+        .read(agentChatProvider.notifier)
+        .resume(const AgentSessionSummary(id: 's-ooo', cwd: '/work', title: 'Out of order'));
     await Future<void>.delayed(const Duration(milliseconds: 30));
     // Explicit trailing session.status: idle stays idle (no false running on e.g. systemError).
     expect(container.read(agentChatProvider).running, isFalse);
@@ -376,7 +381,9 @@ void main() {
         agentBackendChoiceProvider.overrideWith(() => _FixedChoice('claude')),
         agentTranscriptCacheProvider.overrideWithValue(cache),
         activeConnectionProvider.overrideWithValue(
-          AsyncData<HostConnection?>(HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: 'pc-disp')),
+          AsyncData<HostConnection?>(
+            HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: 'pc-disp'),
+          ),
         ),
       ],
     );
@@ -419,81 +426,143 @@ void main() {
     expect(container.read(agentChatProvider).transcript.compacting, isNull);
   });
 
-  testWidgets('AgentChatScreen shows 运行中 and Stop button during streaming after trimmed attach and cancels on tap', (
-    tester,
-  ) async {
-    usePhoneView(tester);
-    const hostRef = HostRef.ssh('pc-ui');
-    SharedPreferences.setMockInitialValues({
-      'agent_session.ssh.pc-ui.claude': jsonEncode({'sessionId': 's-ui', 'cwd': '/work', 'title': 'Claude UI'}),
-    });
+  for (final source in ['composer', 'notice', 'native']) {
+    final stalled = source != 'composer';
+    testWidgets(
+      stalled
+          ? 'a stalled model offers touch cancellation only for this turn: $source'
+          : 'AgentChatScreen shows 运行中 and Stop button during streaming after trimmed attach and cancels on tap',
+      (tester) async {
+        usePhoneView(tester);
+        const hostRef = HostRef.ssh('pc-ui');
+        SharedPreferences.setMockInitialValues({
+          'agent_session.ssh.pc-ui.claude': jsonEncode({'sessionId': 's-ui', 'cwd': '/work', 'title': 'Claude UI'}),
+        });
 
-    final host = _FakeFeedHost(sessionId: 's-ui', instanceId: 'inst-ui')..status = 'running';
-    // Trimmed mid-turn feed (no turn.start), actively streaming reasoning + tool call.
-    host.appendEvent({'type': 'assistant.attempt.start', 'attemptId': 'a1', 'turn': 1, 'step': 2, 'time': 2});
-    host.appendEvent({
-      'type': 'assistant.delta',
-      'attemptId': 'a1',
-      'index': 0,
-      'time': 3,
-      'delta': {'kind': 'reasoning', 'text': 'analyzing files'},
-    });
-    host.appendHostState(turn: {'turn': 1, 'turnToken': 19});
+        final host = _FakeFeedHost(sessionId: 's-ui', instanceId: 'inst-ui')..status = 'running';
+        // Trimmed mid-turn feed (no turn.start), actively streaming reasoning + tool call.
+        host.appendEvent({'type': 'assistant.attempt.start', 'attemptId': 'a1', 'turn': 1, 'step': 2, 'time': 2});
+        host.appendEvent({
+          'type': 'assistant.delta',
+          'attemptId': 'a1',
+          'index': 0,
+          'time': 3,
+          'delta': {'kind': 'reasoning', 'text': 'analyzing files'},
+        });
+        host.appendHostState(turn: {'turn': 1, 'turnToken': 19});
 
-    final client = host.client();
-    final cache = _memoryCache();
+        final client = host.client();
+        final cache = _memoryCache();
+        final bus = tester.binding.defaultBinaryMessenger;
+        late MethodChannel noticeChannel;
+        late Map noticeModel;
+        if (source == 'native') {
+          bus.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+            if (call.method == 'resize') return call.arguments;
+            if (call.method != 'create') return null;
+            final args = call.arguments as Map;
+            final channel = MethodChannel("${args['viewType']}/${args['id']}");
+            bus.setMockMethodCallHandler(channel, (render) async {
+              if (args['viewType'] == 'dsh/native/process_row' && render.arguments['kind'] == 'notice') {
+                noticeChannel = channel;
+                noticeModel = render.arguments as Map;
+              }
+              return null;
+            });
+            return args['id'];
+          });
+        }
 
-    await tester.pumpWidget(
-      testApp(
-        overrides: [
-          activeHostProvider.overrideWith(() => _FixedHost(hostRef)),
-          agentBackendChoiceProvider.overrideWith(() => _FixedChoice('claude')),
-          agentTranscriptCacheProvider.overrideWithValue(cache),
-          localConnectionProvider.overrideWith(NoLocalEngine.new),
-          sessionsProvider.overrideWith(() => FakeSessions()),
-          engineSettingsProvider.overrideWith(_NoEngineSettings.new),
-          agentBackendsProvider.overrideWith((ref) async => null),
-          settingsProvider.overrideWith(() => TestSettings()),
-          activeConnectionProvider.overrideWithValue(
-            AsyncData<HostConnection?>(HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: 'pc-ui')),
+        await tester.pumpWidget(
+          testApp(
+            overrides: [
+              nativeActionsProvider.overrideWithValue(source == 'native'),
+              activeHostProvider.overrideWith(() => _FixedHost(hostRef)),
+              agentBackendChoiceProvider.overrideWith(() => _FixedChoice('claude')),
+              agentTranscriptCacheProvider.overrideWithValue(cache),
+              localConnectionProvider.overrideWith(NoLocalEngine.new),
+              sessionsProvider.overrideWith(() => FakeSessions()),
+              engineSettingsProvider.overrideWith(_NoEngineSettings.new),
+              agentBackendsProvider.overrideWith((ref) async => null),
+              settingsProvider.overrideWith(() => TestSettings()),
+              activeConnectionProvider.overrideWithValue(
+                AsyncData<HostConnection?>(
+                  HostConnection(client: client, isLocal: false, kind: HostKind.ssh, hostId: 'pc-ui'),
+                ),
+              ),
+            ],
+            const AgentChatScreen(),
           ),
-        ],
-        const AgentChatScreen(),
-      ),
+        );
+        await pumpFrames(tester);
+        await tester.pump(const Duration(milliseconds: 100));
+        await pumpFrames(tester);
+
+        expect(find.text('运行中'), findsOneWidget);
+        expect(find.byIcon(AppIcons.stopGenerating), findsOneWidget);
+
+        VoidCallback? stale;
+        if (stalled) {
+          host.appendEvent({
+            'type': 'notice',
+            'level': 'warning',
+            'key': 'codex-model-stalled',
+            'text': '模型长时间无响应，可按 Esc 中断',
+          });
+          await pumpFrames(tester, 10);
+          expect(find.textContaining('Esc'), findsNothing);
+          final notice = find.byType(NoticeRow);
+          stale = tester.widget<NoticeRow>(notice).action!.onPressed;
+          if (source == 'native') {
+            expect(noticeModel['label'], '模型长时间无响应');
+            expect(noticeModel['actionLabel'], '停止生成');
+            final action = MethodCall('action', {'revision': noticeModel['revision']});
+            await bus.handlePlatformMessage(noticeChannel.name, noticeChannel.codec.encodeMethodCall(action), (_) {});
+          } else {
+            expect(find.text('模型长时间无响应'), findsOneWidget);
+            await tester.tap(find.descendant(of: notice, matching: find.text('停止生成')));
+          }
+          stale();
+        } else {
+          await tester.tap(find.byIcon(AppIcons.stopGenerating));
+        }
+        await pumpFrames(tester);
+        expect(host.cancelTargets, [
+          {'instanceId': 'inst-ui', 'turnToken': 19},
+        ]);
+
+        host.status = 'idle';
+        host.appendEvent({
+          'type': 'turn.end',
+          'turn': 1,
+          'time': 20,
+          'reason': {'kind': 'interrupted'},
+        });
+        host.appendHostState(turn: null);
+        await pumpFrames(tester);
+        await tester.pump(const Duration(milliseconds: 100));
+        await pumpFrames(tester);
+
+        expect(find.text('运行中'), findsNothing);
+        expect(find.byIcon(AppIcons.stopGenerating), findsNothing);
+        expect(find.byIcon(AppIcons.send), findsOneWidget);
+        if (stale != null) {
+          expect(find.text('模型长时间无响应'), findsNothing);
+          host.appendEvent({'type': 'turn.start', 'turn': 2, 'time': 21});
+          host.appendHostState(turn: {'turn': 2, 'turnToken': 20});
+          await pumpFrames(tester);
+          expect(find.byIcon(AppIcons.stopGenerating), findsOneWidget);
+          stale();
+          await pumpFrames(tester);
+          expect(host.cancelTargets, hasLength(1));
+        }
+
+        // Unmount and drain timers inside FakeAsync so teardown never waits across zones.
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 3));
+        await cache.flush();
+        await client.close();
+      },
     );
-    await pumpFrames(tester);
-    await tester.pump(const Duration(milliseconds: 100));
-    await pumpFrames(tester);
-
-    expect(find.text('运行中'), findsOneWidget);
-    expect(find.byIcon(AppIcons.stopGenerating), findsOneWidget);
-
-    await tester.tap(find.byIcon(AppIcons.stopGenerating));
-    await pumpFrames(tester);
-    expect(host.cancelTargets, [
-      {'instanceId': 'inst-ui', 'turnToken': 19},
-    ]);
-
-    host.status = 'idle';
-    host.appendEvent({
-      'type': 'turn.end',
-      'turn': 1,
-      'time': 20,
-      'reason': {'kind': 'interrupted'},
-    });
-    host.appendHostState(turn: null);
-    await pumpFrames(tester);
-    await tester.pump(const Duration(milliseconds: 100));
-    await pumpFrames(tester);
-
-    expect(find.text('运行中'), findsNothing);
-    expect(find.byIcon(AppIcons.stopGenerating), findsNothing);
-    expect(find.byIcon(AppIcons.send), findsOneWidget);
-
-    // Unmount and drain timers inside FakeAsync so teardown never waits across zones.
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(const Duration(seconds: 3));
-    await cache.flush();
-    await client.close();
-  });
+  }
 }

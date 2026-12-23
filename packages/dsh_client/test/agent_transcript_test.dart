@@ -697,6 +697,25 @@ void main() {
     }
   });
 
+  test('a Codex stall is actionable once per live notice, not after progress or replay', () {
+    const warning = {
+      'type': 'notice', 'level': 'warning', 'key': 'codex-model-stalled', 'text': '模型长时间无响应，可按 Esc 中断',
+    };
+    final transcript = AgentTranscript()..reset([turnStart(), warning]);
+    final old = only<NoticeChatItem>(transcript);
+    expect(old.text, '模型长时间无响应');
+    expect(transcript.isStallNotice(old), isTrue);
+    transcript.apply([{...warning, 'text': 'Still waiting; press Esc to interrupt'}]);
+    expect(transcript.isStallNotice(old), isFalse);
+    expect(only<NoticeChatItem>(transcript).text, 'Still waiting');
+    transcript.apply([{'type': 'assistant.delta', 'attemptId': 'a', 'index': 0, 'delta': {'kind': 'text', 'text': 'ok'}}]);
+    expect(transcript.items.whereType<NoticeChatItem>(), isEmpty);
+    transcript.reset([turnStart(), warning, turnEnd('completed'), turnStart()]);
+    expect(transcript.items.whereType<NoticeChatItem>(), isEmpty);
+    transcript.apply([{...warning, 'key': 'unrelated'}]);
+    expect(transcript.isStallNotice(only<NoticeChatItem>(transcript)), isFalse);
+  });
+
   test('a cancelled turn closes the draft and leaves one notice; keyed notices replace', () {
     final transcript = AgentTranscript()
       ..reset([

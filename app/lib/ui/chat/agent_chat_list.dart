@@ -432,6 +432,17 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
       final PeerTalkRow row => PeerTalk(row: row, self: ref.read(agentChatProvider).session?.backendId ?? ''),
       // The list draws the fold itself, with this for the rows inside.
       TurnProcessRow() => const SizedBox.shrink(),
+      NoticeRowData(:final item) when !widget.readOnly && item.kind == 'codex-model-stalled' => Consumer(
+        builder: (context, ref, _) {
+          // ChatRowList retains the row while the cancel request is in flight.
+          ref.watch(agentChatProvider);
+          final stop = ref.read(agentChatProvider.notifier).stallStop(item);
+          return NoticeRow(
+            item: item,
+            action: stop == null ? null : (label: context.l10n.chatStopGenerating, onPressed: stop),
+          );
+        },
+      ),
       NoticeRowData(:final item) => NoticeRow(item: item),
       ChangeCardRow(:final files) => ChangeCard(files: files),
       ArtifactCardRow() => const SizedBox.shrink(),

@@ -521,6 +521,20 @@ class AgentTranscript {
     _turnsView = null;
   }
 
+  // This is a transient prompt, not a historical error. Retire it when the
+  // model makes progress or the turn changes, including during feed replay.
+  static const _stallKey = 'codex-model-stalled';
+  bool isStallNotice(NoticeChatItem item) => identical(_items[_noticeKeys[_stallKey]], item) && item.kind == _stallKey;
+
+  void _clearStall() {
+    final row = _noticeKeys[_stallKey];
+    if (row == null) return;
+    if (_items[row] case NoticeChatItem(kind: _stallKey)) {
+      _noticeKeys.remove(_stallKey);
+      _remove(row);
+    }
+  }
+
   void _notice(String kind, String text, {String? key}) {
     final existing = key == null ? null : _noticeKeys[key];
     if (existing != null && _items[existing] is NoticeChatItem) {
@@ -538,6 +552,14 @@ class AgentTranscript {
   // ── events ────────────────────────────────────────────────────────────────
 
   void _apply(JsonMap event) {
+    if (_noticeKeys.containsKey(_stallKey)) {
+      switch (event['type']) {
+        case 'turn.start' || 'turn.end' || 'assistant.delta' || 'assistant.message' || 'tool.call':
+          _clearStall();
+        case 'session.status' when event['status'] == 'idle' || event['status'] == 'disposed':
+          _clearStall();
+      }
+    }
     switch (asString(event['type'])) {
       case 'session.ready':
         model = asString(event['model']) ?? model;
@@ -778,6 +800,12 @@ class AgentTranscript {
             // The backend reports its validation list separately from
             // actual incompatibilities. Keep that detail in diagnostics.
             if (key == 'codex-drift' && _newerCodexRelease(backendVersion)) return;
+            if (key == _stallKey) {
+              // Do not ask a phone user to press Esc. Preserve the host's
+              // description, not its terminal-specific keyboard instruction.
+              _notice(_stallKey, text.replaceFirst(RegExp(r'，可按 Esc 中断$|; press Esc to interrupt$'), ''), key: key);
+              return;
+            }
             _notice('warning', text, key: key);
           case 'info':
             _notice('info', text, key: key);

@@ -1491,6 +1491,17 @@ class AgentChatController extends Notifier<AgentChatView> {
     return true;
   }
 
+  /// The prompt may outlive its turn in a cached row or an Android callback.
+  VoidCallback? stallStop(NoticeChatItem item) {
+    final target = _configTarget;
+    final turn = _turn;
+    bool available() => state.connected && state.running && !state.stopping && _transcript.isStallNotice(item);
+    if (target == null || !available()) return null;
+    return () {
+      if (target.current() && turn == _turn && available()) unawaited(stop());
+    };
+  }
+
   Future<void> stop() async {
     final key = state.session?.key;
     if (key == null) return;
@@ -1925,10 +1936,12 @@ class AgentChatController extends Notifier<AgentChatView> {
   }
 
   Future<void> _guard(Future<void> Function() action, {bool quiet = false}) async {
+    final target = _configTarget;
     try {
       await action();
     } catch (error) {
-      if (!ref.mounted) return;
+      // A late failure belongs to the issuing visit, not a newly attached chat.
+      if (target == null || !target.current()) return;
       // Asked of a session the Host has closed meanwhile.
       if (_notLive(error)) _ended();
       if (!quiet) state = _view(error: _describe(error));

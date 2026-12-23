@@ -885,7 +885,7 @@ void main() {
     expect(server.requests.where((r) => r['op'] == 'effort').map((r) => r['effort']), ['high', 'high']);
   });
 
-  test('late mode and effort replies from a previous session do not affect a new session', () async {
+  test('late mode, compact and effort replies from a previous session do not affect a new session', () async {
     var openCount = 0;
     final (:server, :container, :controller) = await openClaudeConfigHarness(
       'pc-cross-session',
@@ -902,12 +902,24 @@ void main() {
     final effortReply = Completer<void>();
     final modeSent = Completer<void>();
     final modeReply = Completer<void>();
+    final compactSent = Completer<void>();
+    final compactReply = Completer<void>();
+    server.handlers['compact'] = (req, s) {
+      compactSent.complete();
+      unawaited(
+        compactReply.future.then(
+          (_) => s.push({
+            'id': req['id'],
+            'ok': false,
+            'error': {'code': 'not-live', 'message': 'old session closed'},
+          }),
+        ),
+      );
+    };
     server.handlers['detach'] = (req, s) => s.push({'id': req['id'], 'ok': true, 'result': <String, Object?>{}});
     server.handlers['effort'] = (req, s) {
       if (!effortSent.isCompleted) effortSent.complete();
-      unawaited(
-        effortReply.future.then((_) => s.push({'id': req['id'], 'ok': true, 'result': <String, Object?>{}})),
-      );
+      unawaited(effortReply.future.then((_) => s.push({'id': req['id'], 'ok': true, 'result': <String, Object?>{}})));
     };
     server.handlers['mode'] = (req, s) {
       if (!modeSent.isCompleted) modeSent.complete();
@@ -927,7 +939,8 @@ void main() {
 
     final oldEffort = controller.setEffort('high');
     final oldMode = controller.setMode('plan');
-    await Future.wait([effortSent.future, modeSent.future]);
+    final oldCompact = controller.compact();
+    await Future.wait([effortSent.future, modeSent.future, compactSent.future]);
 
     await controller.newChat();
     expect(await controller.send('hi second'), isTrue);
@@ -940,6 +953,8 @@ void main() {
     modeReply.complete();
     await oldMode;
     expect(afterEffort, 'medium');
+    compactReply.complete();
+    await oldCompact;
 
     final view = container.read(agentChatProvider);
     expect((view.started, view.asleep, view.session?.key), (true, false, 'claude/s-second'));
