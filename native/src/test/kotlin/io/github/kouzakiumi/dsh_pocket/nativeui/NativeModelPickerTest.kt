@@ -182,6 +182,9 @@ class NativeModelPickerTest {
         val data = payload() + mapOf("columns" to 2, "dshRowHeights" to intArrayOf(66))
         val initial = ModelPickerLogic.parse(data)
         assertEquals(listOf(66), initial.dshRowHeights)
+        val current = initial.models.first().id
+        assertEquals(initial.revision to current, ModelPickerLogic.pickTarget(false, initial, 0, initial.revision, current))
+        assertNull(ModelPickerLogic.pickTarget(false, initial, 0, initial.revision - 1, current))
         val filtered = ModelPickerLogic.parse(mapOf(
             "revision" to 2, "baseRevision" to 1, "visible" to intArrayOf(1),
             "columns" to 1, "dshRowHeights" to intArrayOf(48),

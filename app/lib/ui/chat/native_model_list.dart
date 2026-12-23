@@ -334,7 +334,8 @@ class _ModelViewportState extends State<_ModelViewport> {
       final onPick = picker.onPick;
       if (onPick == null) return;
       final choice = args['id'];
-      if (choice is String && choice.trim().isNotEmpty && choice != picker.current && _isVisible(choice)) {
+      if (choice == picker.current && picker.layout != ModelCardLayout.dsh) return;
+      if (choice is String && choice.trim().isNotEmpty && _isVisible(choice)) {
         onPick(choice);
       }
     });

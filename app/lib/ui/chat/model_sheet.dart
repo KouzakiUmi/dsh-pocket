@@ -567,12 +567,17 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     setState(() => _searchQuery = '');
   }
 
-  void _pickModel(ModelInfo model) {
+  void _pickModel(ModelInfo model, {bool native = false}) {
     final view = ref.read(modelListViewProvider);
     if (!_active || view.readOnly) return;
     final available = findModel(view.value, ModelSelection(provider: model.provider, model: model.id));
     if (available == null || !identical(available, model)) return;
     _close?.cancel();
+    final same = _selection?.provider == model.provider && _selection?.model == model.id;
+    if (native && same) {
+      if (!widget.confirmSelection && ModalRoute.of(context)?.isCurrent == true) Navigator.of(context).pop();
+      return;
+    }
     final keep = _selection?.reasoningEffort;
     final supported = model.efforts.any((e) => e.id == keep);
     final next = ModelSelection(
@@ -584,7 +589,9 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
       _selection = next;
       _channel = model.provider;
     });
-    if (!widget.confirmSelection) widget.onSelected(next);
+    if (widget.confirmSelection) return;
+    widget.onSelected(next);
+    if (native && mounted && _active && ModalRoute.of(context)?.isCurrent == true) Navigator.of(context).pop();
   }
 
   void _pickEffort(String effort) {
@@ -704,7 +711,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
               // Keep the same live footer mounted, but do not start actions from a stale list.
               if (picking && active && (!view.readOnly || view.authoritative && catalogAsync.isLoading))
                 PersonalModelFooter(
-                  key: ValueKey((_scope, widget.sessionId, _selection?.provider, _selection?.model)),
+                  key: ValueKey((_scope, widget.sessionId)),
                   sessionId: widget.sessionId,
                   model: findModel(catalog, _selection),
                   scope: _scope,
@@ -821,8 +828,8 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
 
   Widget _modelList(ProviderGroup group, ModelInfo? selected, bool readOnly, String query) {
     final useNative = usesAndroidModelPicker(ref);
-    // A new catalog owns a new platform view, even when providers use
-    // identical model IDs. Only filter the prepared labels while typing.
+    // Keep the platform view within one host and channel. A refreshed
+    // catalog updates the revision without tearing down the Android surface.
     if (!identical(_nativeGroup, group) || _searchNative != useNative) {
       _nativeGroup = group;
       _searchNative = useNative;
@@ -852,7 +859,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
       final visible = _search.visible(query);
       if (visible.isEmpty) return const _EmptySearch();
       return NativeModelList(
-        key: ObjectKey(group),
+        key: ValueKey((_scope, group.id)),
         models: options,
         visible: visible,
         current: selected?.provider == group.id ? selected?.id : null,
@@ -861,7 +868,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
             : (id) {
                 if (!mounted || _channelExpanded || !identical(group, _nativeGroup)) return;
                 final model = models.where((m) => m.id == id).firstOrNull;
-                if (model != null) _pickModel(model);
+                if (model != null) _pickModel(model, native: true);
               },
       );
     }
@@ -948,7 +955,7 @@ double pickerControlHeight(BuildContext context) => math.max(40, MediaQuery.text
 
 Color _pickerControlFill(BuildContext context) {
   if (DshThemeStyle.of(context).pack != null) {
-    return const GlassSurface(tier: GlassTier.chrome, stadium: true).resolveFinish(context).fill;
+    return const GlassSurface(tier: GlassTier.card).resolveFinish(context).fill;
   }
   final theme = Theme.of(context);
   return theme.brightness == Brightness.dark
@@ -984,7 +991,11 @@ class _ChannelPillButton extends StatelessWidget {
             duration: quick,
             curve: AppMotion.std,
             padding: const EdgeInsetsDirectional.only(start: 12, end: 10),
-            decoration: ShapeDecoration(color: _pickerControlFill(context), shape: const StadiumBorder()),
+            key: const ValueKey('model-channel-control'),
+            decoration: ShapeDecoration(
+              color: _pickerControlFill(context),
+              shape: DshThemeStyle.of(context).pillShape(pickerControlHeight(context)),
+            ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -1197,39 +1208,47 @@ class ModelSearchField extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final height = pickerControlHeight(context);
-    final border = OutlineInputBorder(
-      borderRadius: DshThemeStyle.of(context).scaledBorderRadius(AppShape.md),
-      borderSide: BorderSide.none,
+    final skin = DshThemeStyle.of(context);
+    final themed = skin.pack != null;
+    final border = OutlineInputBorder(borderRadius: skin.scaledBorderRadius(AppShape.md), borderSide: BorderSide.none);
+    final field = TextField(
+      controller: controller,
+      onChanged: onChanged,
+      style: theme.textTheme.bodyMedium,
+      textAlignVertical: TextAlignVertical.center,
+      decoration: InputDecoration(
+        isCollapsed: true,
+        contentPadding: EdgeInsetsDirectional.only(end: query.isEmpty ? 12 : 0),
+        filled: !themed,
+        fillColor: themed ? null : _pickerControlFill(context),
+        border: themed ? InputBorder.none : border,
+        enabledBorder: themed ? InputBorder.none : border,
+        focusedBorder: themed
+            ? InputBorder.none
+            : border.copyWith(borderSide: BorderSide(color: colors.primary, width: 1.5)),
+        prefixIconConstraints: BoxConstraints.tightFor(width: 40, height: height),
+        suffixIconConstraints: const BoxConstraints(minWidth: 36),
+        prefixIcon: Icon(AppIcons.search, size: 16, color: colors.onSurfaceVariant),
+        suffixIcon: query.isEmpty
+            ? null
+            : IconButton(
+                tooltip: context.l10n.commonClear,
+                onPressed: onClear,
+                icon: Icon(AppIcons.close, size: 16, color: colors.onSurfaceVariant),
+              ),
+        hintText: appL10n.engineProviderSearchModels,
+        hintStyle: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
+      ),
     );
     return SizedBox(
       height: height,
-      child: TextField(
-        controller: controller,
-        onChanged: onChanged,
-        style: theme.textTheme.bodyMedium,
-        textAlignVertical: TextAlignVertical.center,
-        decoration: InputDecoration(
-          isCollapsed: true,
-          contentPadding: EdgeInsetsDirectional.only(end: query.isEmpty ? 12 : 0),
-          filled: true,
-          fillColor: _pickerControlFill(context),
-          border: border,
-          enabledBorder: border,
-          focusedBorder: border.copyWith(borderSide: BorderSide(color: colors.primary, width: 1.5)),
-          prefixIconConstraints: BoxConstraints.tightFor(width: 40, height: height),
-          suffixIconConstraints: const BoxConstraints(minWidth: 36),
-          prefixIcon: Icon(AppIcons.search, size: 16, color: colors.onSurfaceVariant),
-          suffixIcon: query.isEmpty
-              ? null
-              : IconButton(
-                  tooltip: context.l10n.commonClear,
-                  onPressed: onClear,
-                  icon: Icon(AppIcons.close, size: 16, color: colors.onSurfaceVariant),
-                ),
-          hintText: appL10n.engineProviderSearchModels,
-          hintStyle: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
-        ),
-      ),
+      child: themed
+          ? DecoratedBox(
+              key: const ValueKey('model-search-control'),
+              decoration: ShapeDecoration(color: _pickerControlFill(context), shape: skin.pillShape(height)),
+              child: field,
+            )
+          : field,
     );
   }
 }

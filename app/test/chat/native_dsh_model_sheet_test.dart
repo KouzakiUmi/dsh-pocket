@@ -71,6 +71,7 @@ void main() {
     ModelSelection? current,
     bool plain = false,
     String os = 'android',
+    ThemePack? pack,
   }) async {
     usePhoneView(tester);
     final resolvedGroups =
@@ -84,16 +85,19 @@ void main() {
     final harness = ChatHarness(catalog: catalog);
     await tester.pumpWidget(
       testApp(
-        Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => showModelSheet(
-                context,
-                current: catalog.defaultSelection,
-                onSelected: picks.add,
-                confirmSelection: confirm,
+        Theme(
+          data: pack == null ? testTheme(Brightness.light) : buildDarkTheme(themePack: pack),
+          child: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => showModelSheet(
+                  context,
+                  current: catalog.defaultSelection,
+                  onSelected: picks.add,
+                  confirmSelection: confirm,
+                ),
+                child: const Text('open'),
               ),
-              child: const Text('open'),
             ),
           ),
         ),
@@ -174,7 +178,32 @@ void main() {
     expect(prefix, hasLength(11));
   });
 
-  testWidgets('a native model callback cancels effort dismissal without a Flutter pointer event', (tester) async {
+  testWidgets('terminal noir uses the model card surface and cut corners on search and provider', (tester) async {
+    await open(tester, pack: ThemePack.terminalNoir);
+    final search = tester.widget<DecoratedBox>(find.byKey(const ValueKey('model-search-control')));
+    final provider = tester.widget<AnimatedContainer>(find.byKey(const ValueKey('model-channel-control')));
+    for (final decoration in [search.decoration, provider.decoration]) {
+      final surface = decoration as ShapeDecoration;
+      expect(surface.shape, isA<BeveledRectangleBorder>());
+      expect(surface.color!.toARGB32(), (renders.last['colors'] as Map)['surface']);
+    }
+    expect(tester.widget<TextField>(find.byType(TextField)).decoration!.filled, isFalse);
+    await tester.enterText(find.byType(TextField), 'context');
+    await pumpFrames(tester);
+    await pick(tester, 'shared-7');
+    expect(picks.single.model, 'shared-7');
+    expect(find.byType(NativeModelList), findsNothing);
+  });
+
+  testWidgets('reselecting the active Android model dismisses without another write', (tester) async {
+    await open(tester, count: 2);
+    await pick(tester, 'shared-0');
+    expect(picks, isEmpty);
+    expect(find.byType(NativeModelList), findsNothing);
+    expect(find.text('open'), findsOneWidget);
+  });
+
+  testWidgets('a native model pick dismisses once even with a pending effort timer', (tester) async {
     await open(tester, count: 2);
     await tester.tap(find.text(appL10n.viewModelThinkingLow));
     await tester.pump();
@@ -182,8 +211,8 @@ void main() {
     await pick(tester, 'shared-1');
     expect(picks.last.model, 'shared-1');
     expect(picks.last.reasoningEffort, 'low');
-    expect(find.byType(NativeModelList), findsOneWidget);
-    expect(renders.last['current'], 'shared-1');
+    expect(find.byType(NativeModelList), findsNothing);
+    expect(find.text('open'), findsOneWidget);
   });
 
   testWidgets('DSH search keeps one native list and preserves effort while rejecting stale and hidden picks', (

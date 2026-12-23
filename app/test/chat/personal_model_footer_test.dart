@@ -243,9 +243,9 @@ void main() {
     final w = _Wire()..showChoices = true;
     await _open(t, w);
     expect(_chip(t, '272K').selected, isTrue);
-    await t.tap(find.text('272K'));
+    await t.tap(find.widgetWithText(ChoiceChip, '272K'));
     await pumpFrames(t, 3);
-    await t.tap(find.text('272K'));
+    await t.tap(find.widgetWithText(ChoiceChip, '272K'));
     await pumpFrames(t, 3);
     expect(w.windowWrites.single['choice'], 'default');
     expect(w.windowReads, 1);

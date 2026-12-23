@@ -45,7 +45,8 @@ class NativeModelPickerViewTest : InstrumentationTestCase() {
 
     fun testDshUsesMeasuredRowsAndThemeShapeAtLargeScale() = runTestOnUiThread {
         val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
-        val picker = NativeModelPicker(context) { _, _ -> }
+        val picks = mutableListOf<Pair<Int, String>>()
+        val picker = NativeModelPicker(context) { rev, id -> picks.add(rev to id) }
         val style = mapOf("shape" to "bevel", "radius" to 8, "stroke" to Color.CYAN, "width" to 1, "rim" to 0)
         val models = (1..3).map { mapOf("id" to "m$it", "label" to "M$it") }
         picker.render(mapOf(
@@ -56,6 +57,8 @@ class NativeModelPickerViewTest : InstrumentationTestCase() {
         assertEquals(2, picker.listView.adapter.count)
         val row = picker.listView.getChildAt(0) as LinearLayout
         val card = row.getChildAt(0) as LinearLayout
+        card.performClick()
+        assertEquals(listOf(1 to "m1"), picks)
         assertEquals((85 * context.resources.displayMetrics.density).roundToInt(), row.height)
         val title = (card.getChildAt(0) as LinearLayout).getChildAt(0) as TextView
         assertLabelAlignment(title, start = true)

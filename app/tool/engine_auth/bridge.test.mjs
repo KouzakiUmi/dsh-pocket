@@ -610,6 +610,9 @@ test('index.mjs loads the host protocol package and exposes SRC-compatible Remot
     process.argv[1] = argv1
   }
   assert.deepEqual(AppAuth.inject, ['credentials', 'authorization'])
+  const { default: Windows } = await import('../../assets/engine/auth/windows.mjs')
+  assert.deepEqual(Windows.inject, ['llm'])
+  assert.deepEqual(Object.getOwnPropertyNames(Windows.prototype), ['constructor', 'modelWindow', 'selectModelWindow'])
   // The Gateway's source-mode reading of a method's parameter list (dsh-api-gateway `methodParameterNames`).
   const wireNames = (method) => {
     const source = Function.prototype.toString.call(AppAuth.prototype[method])
@@ -620,4 +623,6 @@ test('index.mjs loads the host protocol package and exposes SRC-compatible Remot
     Object.fromEntries(['list', 'usage', 'begin', 'poll', 'answer', 'cancel', 'signOut'].map((m) => [m, wireNames(m)])),
     { list: [], usage: ['provider'], begin: ['provider', 'newAccount'], poll: ['attemptId'], answer: ['attemptId', 'value'], cancel: ['attemptId'], signOut: ['provider'] },
   )
+  assert.deepEqual(wireNames('modelWindow'), ['provider', 'model'])
+  assert.deepEqual(wireNames('selectModelWindow'), ['provider', 'model', 'revision', 'choice'])
 })
