@@ -137,9 +137,9 @@ class _Host extends ActiveHostController {
 }
 
 class _FakeActions extends ModelChannelActions {
-  _FakeActions(this.box);
+  _FakeActions(this.box, this.ref) : super(ref);
 
-  late Ref ref;
+  final Ref ref;
   final _Box box;
   final switches = <(String, String?)>[];
   final uses = <(String, String, bool)>[];
@@ -188,12 +188,17 @@ class _FakeActions extends ModelChannelActions {
   }
 }
 
-List<Override> _overrides(_Box box, _FakeActions actions, {String os = 'android', _Host? host}) => [
+List<Override> _overrides(
+  _Box box,
+  _FakeActions Function(Ref ref) createActions, {
+  String os = 'android',
+  _Host? host,
+}) => [
   operatingSystemProvider.overrideWithValue(os),
   activeHostProvider.overrideWith(() => host ?? _Host(HostRef.local)),
   activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(fakeConnection)),
   modelChannelsProvider.overrideWith((ref) async => box.state),
-  modelChannelActionsProvider.overrideWith((ref) => actions..ref = ref),
+  modelChannelActionsProvider.overrideWith((ref) => createActions(ref)),
   agentLiveProvider.overrideWith((ref) async => const <AgentLiveSession>[]),
   agentBackendsProvider.overrideWith((ref) async => const AgentBackendsSnapshot(backends: [], live: [])),
 ];
@@ -201,7 +206,7 @@ List<Override> _overrides(_Box box, _FakeActions actions, {String os = 'android'
 Future<NativePageViews> _pumpPage(
   WidgetTester tester,
   _Box box,
-  _FakeActions actions, {
+  _FakeActions Function(Ref ref) createActions, {
   String os = 'android',
   String backend = 'claude',
 }) async {
@@ -211,17 +216,18 @@ Future<NativePageViews> _pumpPage(
   await tester.pumpWidget(
     testApp(
       ModelChannelsPage(backendId: backend),
-      overrides: _overrides(box, actions, os: os),
+      overrides: _overrides(box, createActions, os: os),
     ),
   );
   await pumpFrames(tester, 10);
+  ProviderScope.containerOf(tester.element(find.byType(ModelChannelsPage))).read(modelChannelActionsProvider);
   return views;
 }
 
 Future<NativePageViews> _pumpSheet(
   WidgetTester tester,
   _Box box,
-  _FakeActions actions, {
+  _FakeActions Function(Ref ref) createActions, {
   String os = 'android',
   String backend = 'claude',
   _Host? host,
@@ -238,12 +244,13 @@ Future<NativePageViews> _pumpSheet(
           ),
         ),
       ),
-      overrides: _overrides(box, actions, os: os, host: host),
+      overrides: _overrides(box, createActions, os: os, host: host),
     ),
   );
   await pumpFrames(tester);
   await tester.tap(find.text('open'));
   await pumpFrames(tester, 12);
+  ProviderScope.containerOf(tester.element(find.text('open'))).read(modelChannelActionsProvider);
   return views;
 }
 
@@ -257,8 +264,12 @@ void main() {
 
   testWidgets('Android quick panel exposes selected, hints, add/manage and busy disables rows once', (tester) async {
     final box = _Box(claudeActive: null);
-    final actions = _FakeActions(box)..switchGate = Completer<void>();
-    final views = await _pumpSheet(tester, box, actions);
+    late final _FakeActions actions;
+    final views = await _pumpSheet(
+      tester,
+      box,
+      (ref) => actions = _FakeActions(box, ref)..switchGate = Completer<void>(),
+    );
 
     expect(views.action, isNotNull);
     expect(find.byType(NativeActionPanel), findsOneWidget);
@@ -312,8 +323,8 @@ void main() {
 
   testWidgets('Android quick panel switches back to official and Pi toggles stay multi-select', (tester) async {
     final box = _Box(claudeActive: 'ds');
-    final actions = _FakeActions(box);
-    final views = await _pumpSheet(tester, box, actions);
+    late final _FakeActions actions;
+    final views = await _pumpSheet(tester, box, (ref) => actions = _FakeActions(box, ref));
 
     var panel = tester.widget<NativeActionPanel>(find.byType(NativeActionPanel));
     expect(_row(panel, zh.channelOfficialTitle)['selected'], isFalse);
@@ -329,8 +340,8 @@ void main() {
     // Pi: two toggles in a row reuse the same repeatable panel and keep it open.
     await tester.pumpWidget(const SizedBox.shrink());
     final piBox = _Box();
-    final piActions = _FakeActions(piBox);
-    final piViews = await _pumpSheet(tester, piBox, piActions, backend: 'acp:pi');
+    late final _FakeActions piActions;
+    final piViews = await _pumpSheet(tester, piBox, (ref) => piActions = _FakeActions(piBox, ref), backend: 'acp:pi');
 
     await piViews.actionPick('DeepSeek');
     await pumpFrames(tester, 10);
@@ -351,8 +362,8 @@ void main() {
 
   testWidgets('non-compact Android page keeps Flutter rows and opens native edit/test/remove menu', (tester) async {
     final box = _Box();
-    final actions = _FakeActions(box);
-    final views = await _pumpPage(tester, box, actions);
+    late final _FakeActions actions;
+    final views = await _pumpPage(tester, box, (ref) => actions = _FakeActions(box, ref));
 
     expect(find.byKey(const ValueKey('channel-official')), findsOneWidget);
     expect(find.byKey(const ValueKey('channel-more-ds')), findsOneWidget);
@@ -404,9 +415,9 @@ void main() {
   ) async {
     for (final change in ['host', 'snapshot', 'cover', 'close']) {
       final box = _Box();
-      final actions = _FakeActions(box);
+      late final _FakeActions actions;
       final host = _Host(HostRef.local);
-      final views = await _pumpSheet(tester, box, actions, host: host);
+      final views = await _pumpSheet(tester, box, (ref) => actions = _FakeActions(box, ref), host: host);
       final oldChannel = views.actionChannel!;
       final oldRevision = views.action!['revision'] as int;
       final panel = tester.widget<NativeActionPanel>(find.byType(NativeActionPanel));
@@ -460,8 +471,12 @@ void main() {
   ) async {
     // 1a. External snapshot replacement while held: old completion must not close the sheet.
     final snapBox = _Box(claudeActive: null);
-    final snapActions = _FakeActions(snapBox)..switchGate = Completer<void>();
-    final snapViews = await _pumpSheet(tester, snapBox, snapActions);
+    late final _FakeActions snapActions;
+    final snapViews = await _pumpSheet(
+      tester,
+      snapBox,
+      (ref) => snapActions = _FakeActions(snapBox, ref)..switchGate = Completer<void>(),
+    );
     await snapViews.actionPick('DeepSeek');
     await pumpFrames(tester, 4);
     expect(snapActions.switches, hasLength(1));
@@ -503,8 +518,13 @@ void main() {
     final box = _Box(claudeActive: null);
     final gate1 = Completer<void>();
     final gate2 = Completer<void>();
-    final actions = _FakeActions(box)..switchGate = gate1;
-    final views = await _pumpSheet(tester, box, actions, host: host);
+    late final _FakeActions actions;
+    final views = await _pumpSheet(
+      tester,
+      box,
+      (ref) => actions = _FakeActions(box, ref)..switchGate = gate1,
+      host: host,
+    );
 
     await views.actionPick('DeepSeek');
     await pumpFrames(tester, 4);
@@ -535,7 +555,7 @@ void main() {
 
   testWidgets('native channel menu ignores picks after its host changes and stays unpopped', (tester) async {
     final box = _Box();
-    final actions = _FakeActions(box);
+    late final _FakeActions actions;
     final host = _Host(HostRef.local);
     await tester.pumpWidget(const SizedBox.shrink());
     usePhoneView(tester);
@@ -543,10 +563,11 @@ void main() {
     await tester.pumpWidget(
       testApp(
         const ModelChannelsPage(backendId: 'claude'),
-        overrides: _overrides(box, actions, host: host),
+        overrides: _overrides(box, (ref) => actions = _FakeActions(box, ref), host: host),
       ),
     );
     await pumpFrames(tester, 10);
+    ProviderScope.containerOf(tester.element(find.byType(ModelChannelsPage))).read(modelChannelActionsProvider);
 
     await tester.tap(find.byKey(const ValueKey('channel-more-ds')));
     await pumpFrames(tester, 10);
@@ -568,8 +589,8 @@ void main() {
 
   testWidgets('non-Android keeps Flutter quick sheet and Flutter channel actions menu', (tester) async {
     final box = _Box();
-    final actions = _FakeActions(box);
-    final views = await _pumpPage(tester, box, actions, os: 'ios');
+    late final _FakeActions actions;
+    final views = await _pumpPage(tester, box, (ref) => actions = _FakeActions(box, ref), os: 'ios');
     expect(views.settings, isNull);
     await tester.tap(find.byKey(const ValueKey('channel-more-ds')));
     await pumpFrames(tester, 10);
@@ -581,7 +602,8 @@ void main() {
     await pumpFrames(tester, 10);
 
     await tester.pumpWidget(const SizedBox.shrink());
-    final sheetViews = await _pumpSheet(tester, box, actions, os: 'ios');
+    late final _FakeActions sheetActions;
+    final sheetViews = await _pumpSheet(tester, box, (ref) => sheetActions = _FakeActions(box, ref), os: 'ios');
     expect(sheetViews.action, isNull);
     expect(find.byType(NativeActionPanel), findsNothing);
     expect(find.byKey(const ValueKey('channel-official')), findsOneWidget);
@@ -589,7 +611,7 @@ void main() {
     expect(find.byKey(const ValueKey('channel-sheet-manage')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('channel-row-ds')));
     await pumpFrames(tester, 16);
-    expect(actions.switches, [('claude', 'ds')]);
+    expect(sheetActions.switches, [('claude', 'ds')]);
     expect(find.byKey(const ValueKey('channel-sheet-manage')), findsNothing);
   });
 }
