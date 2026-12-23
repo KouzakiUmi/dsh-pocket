@@ -451,7 +451,10 @@ export function createAgentCommands(hub, {
 }
 
 export function agentFailure(error) {
-  return { code: error instanceof AgentError ? error.code : 'failed', message: String(error?.message ?? error) };
+  const code = error instanceof AgentError ||
+    (typeof error?.code === 'string' && /^[a-z][a-z0-9-]*$/.test(error.code))
+    ? error.code : 'failed';
+  return { code, message: String(error?.message ?? error) };
 }
 
 export async function runAgentCommand(commands, message) {

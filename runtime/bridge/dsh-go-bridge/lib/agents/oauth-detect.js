@@ -2,7 +2,7 @@
 // Inspects only each CLI's own local credential store without spawning
 // processes or letting an active third-party channel mask sign-in state.
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -39,11 +39,12 @@ const finiteNumber = value => typeof value === 'number' && Number.isFinite(value
 function readJsonQuiet(file, { jsonc = false, maxBytes } = {}) {
   let source;
   try {
+    if (maxBytes !== undefined && statSync(file).size > maxBytes) return undefined;
     source = readFileSync(file, 'utf8');
   } catch {
     return undefined;
   }
-  if (maxBytes !== undefined && source.length > maxBytes) return undefined;
+  if (maxBytes !== undefined && Buffer.byteLength(source) > maxBytes) return undefined;
   const text = jsonc
     ? source.replace(/^\uFEFF/, '')
       .replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*/g, match => (match[0] === '"' ? match : ''))
@@ -57,8 +58,40 @@ function readJsonQuiet(file, { jsonc = false, maxBytes } = {}) {
   }
 }
 
-function readTextQuiet(file) {
-  try { return readFileSync(file, 'utf8'); } catch { return undefined; }
+function readTextQuiet(file, maxBytes) {
+  try {
+    if (maxBytes !== undefined && statSync(file).size > maxBytes) return undefined;
+    const source = readFileSync(file, 'utf8');
+    if (maxBytes !== undefined && Buffer.byteLength(source) > maxBytes) return undefined;
+    return source;
+  } catch { return undefined; }
+}
+
+const TERMINAL_CREDENTIAL_MAX_BYTES = 64 * 1024;
+
+function detectPerch(env, home, platform) {
+  if (platform === 'darwin') return { status: 'unknown', detail: 'keychain' };
+  const dir = expandTilde(env.PERCH_CLI_AUTH_DIR?.trim(), home) || join(home, '.perch');
+  const session = readJsonQuiet(join(dir, 'cli-auth-session.json'), { maxBytes: TERMINAL_CREDENTIAL_MAX_BYTES });
+  if (isRecord(session) && nonEmpty(session.accessToken)) return { status: 'ok', detail: 'oauth-file' };
+  return { status: 'missing' };
+}
+
+function devinKeyFromToml(text) {
+  if (text === undefined) return false;
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^\s*windsurf_api_key\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s#]+))/u.exec(line);
+    if (match && nonEmpty(match[1] ?? match[2] ?? match[3])) return true;
+  }
+  return false;
+}
+
+function detectDevin(env, home) {
+  const dataHome = expandTilde(env.XDG_DATA_HOME?.trim(), home) || join(home, '.local', 'share');
+  if (devinKeyFromToml(readTextQuiet(join(dataHome, 'devin', 'credentials.toml'), TERMINAL_CREDENTIAL_MAX_BYTES))) {
+    return { status: 'ok', detail: 'credentials-file' };
+  }
+  return { status: 'missing' };
 }
 
 function detectClaude(env, home, platform) {
@@ -366,6 +399,8 @@ export function detectOAuth(backendId, { env = process.env, home, platform = pro
     case 'acp:pi': return detectPi(env, resolvedHome, dataDir);
     case 'acp:qwen': return detectQwen(env, resolvedHome);
     case 'acp:opencode': return detectOpenCode(env, resolvedHome, platform);
+    case 'acp:perch': return detectPerch(env, resolvedHome, platform);
+    case 'acp:devin': return detectDevin(env, resolvedHome);
     default: return { status: 'unknown' };
   }
 }
@@ -380,6 +415,8 @@ export function detectCliConfig(backendId, { env = process.env, home, platform =
   switch (backendId) {
     case 'acp:qwen': return qwenCliConfigured(env, resolvedHome);
     case 'acp:pi': return detectPiState(env, resolvedHome, dataDir).configured;
+    case 'acp:devin':
+      return nonEmpty(env.WINDSURF_API_KEY) || detectDevin(env, resolvedHome).status === 'ok';
     default: return detectOAuth(backendId, { env, home: resolvedHome, platform, dataDir }).status === 'ok';
   }
 }

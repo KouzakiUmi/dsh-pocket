@@ -46,7 +46,7 @@ import { AgentError } from './errors.js';
 import { createHandoff } from './handoff.js';
 import { decodeImages, imageLimits, StagedImages } from './image-input.js';
 import { AgentLogin } from './login.js';
-import { loadBundledBackends } from './terminal-acp.js';
+import { loadBundledBackends, TERMINAL_ACP } from './terminal-acp.js';
 import { Neighbours } from './neighbours.js';
 import { PeerServer } from './peer-server.js';
 import { PeerAvailability, PeerDefaults } from './peer-defaults.js';
@@ -105,6 +105,17 @@ const peerMessagesOf = events => events.flatMap(event => {
 const logOf = live => [...live.feed.entries.values()].map(([, event]) => event).filter(event => !event.type.startsWith('host.'));
 const FOLLOW_GRACE_MS = 15_000; // from a session's view to its reader
 const IMAGE_EVENTS = new Set(['user.message', 'assistant.message', 'tool.result']);
+const TERMINAL_ACP_KEYS = new Set(TERMINAL_ACP.map(spec => spec.key));
+const isTerminalAcpId = id => id.startsWith('acp:') && TERMINAL_ACP_KEYS.has(id.slice(4));
+
+/** Append ~/.local/bin without touching process.env (npm/pip user installs). */
+function withLocalBin(pathValue = process.env.PATH) {
+  const localBin = join(homedir(), '.local', 'bin');
+  const entries = String(pathValue ?? '').split(delimiter).filter(Boolean);
+  if (!entries.includes(localBin)) entries.push(localBin);
+  return entries.join(delimiter);
+}
+
 // Capabilities the App only needs to know exist.
 const FLAGS = ['permissions', 'questions', 'compact', 'init', 'context', 'tasks', 'account', 'fork', 'rewind', 'goals', 'subagents', 'rename'];
 // Optional methods of a capability, each its own flag: a session may have one without the other.
@@ -149,7 +160,7 @@ function agyCatalog(output) {
 const DSH_AGENT = { key: 'dsh', label: 'DSH', command: 'dsh', args: ['--profile', 'acp'], versionArgs: ['--version'], hint: 'Install DSH: npm i -g @deepseek-ai/dsh' };
 
 /** First executable matching `command` on PATH, without spawning the CLI. */
-function commandPathOnPath(command) {
+function commandPathOnPath(command, pathValue = process.env.PATH) {
   const candidates = [];
   if (isAbsolute(command) || command.includes('/') || command.includes('\\')) {
     candidates.push(command);
@@ -157,7 +168,7 @@ function commandPathOnPath(command) {
     const names = process.platform === 'win32'
       ? (/\.(?:exe|cmd|bat)$/i.test(command) ? [command] : [`${command}.exe`, `${command}.cmd`, `${command}.bat`, command])
       : [command];
-    for (const dir of (process.env.PATH ?? '').split(delimiter).filter(Boolean)) {
+    for (const dir of (pathValue ?? '').split(delimiter).filter(Boolean)) {
       for (const name of names) candidates.push(join(dir, name));
     }
   }
@@ -171,8 +182,8 @@ function commandPathOnPath(command) {
   return undefined;
 }
 
-function commandExistsOnPath(command) {
-  return commandPathOnPath(command) !== undefined;
+function commandExistsOnPath(command, pathValue = process.env.PATH) {
+  return commandPathOnPath(command, pathValue) !== undefined;
 }
 
 /** Inside the chroot, a host rootfs path is the guest's matching absolute path. */
@@ -368,6 +379,11 @@ export class AgentHub {
         },
       });
     }
+    if (TERMINAL_ACP_KEYS.has(spec.key)) {
+      return attachPresetAcpChannel(spec, {
+        resolveEnv: () => ({ PATH: withLocalBin(process.env.PATH) }),
+      });
+    }
     return spec;
   }
 
@@ -461,7 +477,7 @@ export class AgentHub {
       });
       const oauth = oauthInfo.status;
       const cliConfigured = oauth === 'ok' ||
-        ((backend.id === 'acp:qwen' || backend.id === 'acp:pi') &&
+        ((backend.id === 'acp:qwen' || backend.id === 'acp:pi' || backend.id === 'acp:devin') &&
           detectCliConfig(backend.id, { dataDir: this.#dataDir(backend.id) }));
       return {
         id: backend.id,
@@ -605,7 +621,7 @@ export class AgentHub {
       return command ? commandExistsOnPath(command) : this.#login.installed(id);
     }
     const command = this.#specs.get(id)?.command;
-    return command ? commandExistsOnPath(command) : false;
+    return command ? commandExistsOnPath(command, isTerminalAcpId(id) ? withLocalBin() : process.env.PATH) : false;
   }
 
   /** Pi 1.10's ACP adapter needs both the pi CLI and pi-acp; Qwen 0.30 keeps qwen as the ACP binary. */
@@ -633,7 +649,7 @@ export class AgentHub {
       cachedStatus: id === 'acp:agy' ? this.#agyOauthStatus : undefined,
     });
     const cliConfigured = oauth.status === 'ok' ||
-      ((id === 'acp:qwen' || id === 'acp:pi') && detectCliConfig(id, { dataDir: this.#dataDir(id) }));
+      ((id === 'acp:qwen' || id === 'acp:pi' || id === 'acp:devin') && detectCliConfig(id, { dataDir: this.#dataDir(id) }));
     return {
       backend: id,
       label: backend.descriptor.label,
@@ -993,7 +1009,7 @@ export class AgentHub {
         title: row.title?.text ?? '',
         cwd: row.cwd,
         createdAt: row.createdAt,
-        updatedAt: row.updatedAt,
+        ...(row.updatedAt === undefined ? {} : { updatedAt: row.updatedAt }),
         model: row.model,
       }));
       if (current() && sequence > entry.committed) {
@@ -1263,11 +1279,11 @@ export class AgentHub {
     let modes = null;
     if (capabilities.modes !== undefined) {
       const options = [...capabilities.modes.list()];
-      if (capabilities.permissions !== undefined && !options.some(option => isBypassMode(option.id))) {
+      if (live.backendId !== 'acp:perch' && capabilities.permissions !== undefined && !options.some(option => isBypassMode(option.id))) {
         options.push(SYNTHETIC_BYPASS_OPTION);
       }
       modes = { current: live.desiredMode ?? capabilities.modes.current(), options };
-    } else if (capabilities.permissions !== undefined) {
+    } else if (live.backendId !== 'acp:perch' && capabilities.permissions !== undefined) {
       modes = { current: live.desiredMode ?? 'default', options: [DEFAULT_MODE_OPTION, SYNTHETIC_BYPASS_OPTION] };
     }
     return {

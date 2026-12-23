@@ -9,6 +9,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
@@ -82,7 +83,9 @@ function stopOnAbort(child, signal, timeoutMs) {
 /** A CLI's executable; npm's Windows shim runs through its JS entry, never a shell. */
 function hostCommand(name, label, shimEntry) {
   const names = process.platform === 'win32' ? [`${name}.exe`, ...(shimEntry ? [`${name}.cmd`] : [])] : [name];
-  for (const directory of (process.env.PATH ?? '').split(delimiter).filter(Boolean)) {
+  const localBin = join(homedir(), '.local', 'bin');
+  const directories = [...(process.env.PATH ?? '').split(delimiter).filter(Boolean), localBin];
+  for (const directory of [...new Set(directories)]) {
     for (const file of names.map(each => join(directory, each))) {
       try {
         if (!statSync(file).isFile()) continue;

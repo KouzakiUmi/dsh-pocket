@@ -17,6 +17,7 @@ export const isBypassMode = mode => typeof mode === 'string' && BYPASS_MODES.has
 export function isAutoApprovablePermission(request) {
   if (!request || typeof request.requestId !== 'string' || !request.requestId) return false;
   if (request.kind === 'plan' || request.kind === 'question') return false;
+  if (request.callKind === 'think' || request.callKind === 'other') return false;
   if (INTERACTIVE_TOOLS.has(request.toolName) || INTERACTIVE_TOOLS.has(request.displayName)) return false;
   return true;
 }
