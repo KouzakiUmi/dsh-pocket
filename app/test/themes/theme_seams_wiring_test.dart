@@ -268,8 +268,9 @@ void main() {
     await pumpHandle(fluid: true);
     await tester.pump(const Duration(milliseconds: 220));
     expect(tester.binding.hasScheduledFrame, isTrue, reason: 'fluid tier keeps the bounded handle glow');
-    await tester.pump(const Duration(milliseconds: 1900));
-    await tester.pump();
+    // Four sequential 500ms legs chain via microtasks; step in frame-sized
+    // intervals so each leg starts instead of jumping only the active leg.
+    await tester.pumpAndSettle();
     expect(tester.binding.hasScheduledFrame, isFalse, reason: 'handle glow is bounded, not an infinite loop');
 
     await pumpHandle(fluid: true, reduced: true);

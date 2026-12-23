@@ -407,6 +407,8 @@ class AgentInventoryPage extends ConsumerWidget {
                 'failed' => StatusTone.error,
                 'needs-auth' => StatusTone.warn,
                 'disabled' || 'unknown' => StatusTone.idle,
+                // Generic ACP reports unknown/unmapped (legacy pending) statuses as unreported, not busy.
+                _ when genericAcp => StatusTone.idle,
                 _ => StatusTone.busy,
               }),
             ),
