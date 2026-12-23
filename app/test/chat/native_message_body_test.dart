@@ -179,6 +179,43 @@ void main() {
     expect(quotes, ['answer']);
   });
 
+  testWidgets('list items keep inline runs, nested rows, explicit breaks and UTF16 ranges', (tester) async {
+    usePhoneView(tester);
+    const linkText = '看到🙂';
+    const boldText = '粗体🙂';
+    final expected =
+        '• Worktree: agent-effort-native（保留未退出）\n'
+        '• dart analyze：无问题；git diff --check：通过。\n'
+        '• 链接 $linkText 和 $boldText\n'
+        '• 子项 child\n'
+        '• 换行\n继续';
+    await rich(
+      tester,
+      '- Worktree: `agent-effort-native`（保留未退出）\n'
+      '- `dart analyze`：无问题；`git diff --check`：通过。\n'
+      '- 链接 [$linkText](https://example.com/private) 和 **$boldText**\n'
+      '  - 子项 `child`\n'
+      '  - 换行<br>继续',
+    );
+    final body = bodyWithText(expected);
+    expect(body['text'], expected);
+    expect(linkText.length, greaterThan(linkText.runes.length));
+    expect(boldText.length, greaterThan(boldText.runes.length));
+
+    final spans = (body['spans'] as List).cast<Map>();
+    final mono = [
+      for (final span in spans.where((span) => span['mono'] == true))
+        expected.substring(span['start'] as int, span['end'] as int),
+    ];
+    expect(mono, ['agent-effort-native', 'dart analyze', 'git diff --check', 'child']);
+    final bold = spans.singleWhere((span) => span['bold'] == true);
+    expect(expected.substring(bold['start'] as int, bold['end'] as int), boldText);
+    final linkStart = expected.indexOf(linkText);
+    expect(body['links'], [
+      {'start': linkStart, 'end': linkStart + linkText.length},
+    ]);
+  });
+
   testWidgets('code wrap and copy keep the same channel and reject stale buttons', (tester) async {
     await rich(tester, '```dart\nprint(1);\n```');
     final channel = channels[_code]!.single;
