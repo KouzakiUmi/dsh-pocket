@@ -635,6 +635,7 @@ class _NativeEffortStripState extends State<_NativeEffortStrip> {
       child: NativePanelHost(
         viewType: 'dsh/native/composer_strip',
         horizontalDrag: true,
+        inlineRetry: true,
         retryKey: const ValueKey('native-agent-effort-retry'),
         errorKey: const ValueKey('native-agent-effort-error'),
         onRetry: () => _lastEvent = 0,

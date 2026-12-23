@@ -193,11 +193,15 @@ void main() {
     );
     await pumpFrames(tester);
     await tester.tap(find.byType(StreamRowFrame).first);
+    await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     // Expanding the turn only reveals collapsed ToolRows; open the tool output
     // so the body is taller than the 220px viewport and actually scrolls.
+    await tester.ensureVisible(find.byType(StreamRowFrame).at(1));
+    await tester.pumpAndSettle();
     await tester.tap(find.byType(StreamRowFrame).at(1));
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    await tester.pumpAndSettle();
     expect(controller.position.maxScrollExtent, greaterThan(40));
     controller.jumpTo(60);
     await tester.pump();
@@ -233,11 +237,15 @@ void main() {
     );
     await pumpFrames(tester);
     await tester.tap(find.byType(StreamRowFrame).first);
+    await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     // Group headers expand to collapsed ToolRows by default; expand one result
     // so the group overflows the 220px viewport before testing the pinned header.
+    await tester.ensureVisible(find.byType(StreamRowFrame).at(1));
+    await tester.pumpAndSettle();
     await tester.tap(find.byType(StreamRowFrame).at(1));
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    await tester.pumpAndSettle();
     expect(controller.position.maxScrollExtent, greaterThan(40));
     controller.jumpTo(60);
     await tester.pump();
