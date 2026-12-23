@@ -16,6 +16,7 @@ import '../../../state/agent_backend_state.dart';
 import '../../common/app_dialog.dart';
 import '../../common/app_sheet.dart';
 import '../../common/expand_reveal.dart';
+import '../../common/native_action_panel.dart' show nativeActionsProvider;
 import '../../common/overscroll_forwarder.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../common/smooth_size.dart';
@@ -35,13 +36,8 @@ import '../render/ansi_text.dart' show AnsiText;
 import '../run_info.dart' show formatClock, formatSpan;
 import '../usage_sheet.dart' show formatPercent, formatTokens;
 import '../widgets/live_clock.dart';
+import 'agent_tasks_panel.dart';
 import 'agent_usage_sheet.dart';
-
-/// A task's name: the first line of its description, else its command.
-String _taskName(AgentTask task) {
-  final description = goalHeadline(task.description);
-  return description.isNotEmpty ? description : task.command ?? task.kind;
-}
 
 /// The strips above an external agent's composer, top to bottom, as DSH's
 /// deck ([DockStack]: folded into the front card's row or spread, swiped):
@@ -356,7 +352,7 @@ class _TasksStrip extends StatelessWidget {
     final title = live.isNotEmpty
         ? l10n.agentControlTasksRunning(live.length)
         : l10n.agentControlTasksEnded(tasks.length);
-    final detail = _taskName(live.firstOrNull ?? tasks.last);
+    final detail = agentTaskName(live.firstOrNull ?? tasks.last);
     void open() =>
         unawaited(showAppSheet<void>(context, isScrollControlled: true, builder: (_) => const _TasksSheet()));
     return Semantics(
@@ -617,12 +613,27 @@ class _QueuedRow extends StatelessWidget {
 ///   ╰──────────────────────────────────────╯
 /// ```
 ///
-/// Running tasks first, then the ended ones, latest first.
+/// Running tasks first, then the ended ones, latest first. Android shows
+/// them as native rows ([AgentTasksPanel]); a native render that fails offers
+/// retry there instead of falling back to these cards.
 class _TasksSheet extends ConsumerWidget {
   const _TasksSheet();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(nativeActionsProvider)) {
+      return SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SheetTitleBar(context.l10n.agentControlTasks),
+            Flexible(child: AgentTasksPanel()),
+          ],
+        ),
+      );
+    }
     final view = ref.watch(agentChatProvider);
     final tasks = [
       for (final task in view.transcript.tasks)
@@ -678,7 +689,7 @@ class _TaskCardState extends ConsumerState<_TaskCard> {
       context: context,
       builder: (dialog) => AlertDialog(
         title: Text(l10n.featuresJobStopTitle),
-        content: Text(_taskName(widget.task), maxLines: 4, overflow: TextOverflow.ellipsis),
+        content: Text(agentTaskName(widget.task), maxLines: 4, overflow: TextOverflow.ellipsis),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(l10n.commonCancel)),
           FilledButton(
@@ -705,7 +716,7 @@ class _TaskCardState extends ConsumerState<_TaskCard> {
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
     final task = widget.task;
-    final name = _taskName(task);
+    final name = agentTaskName(task);
     final named = goalHeadline(task.description).isNotEmpty;
     final small = theme.textTheme.bodySmall!;
     final (tone, status) = switch (task.status) {
