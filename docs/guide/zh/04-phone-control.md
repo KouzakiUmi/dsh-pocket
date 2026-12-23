@@ -12,7 +12,7 @@ iPhone 使用本机开发者连接（默认路线为 CoreDevice），不使用 A
 准备步骤：
 
 1. 开启系统开发者模式并保持 iPhone 解锁；确认本机开发者 VPN（本项目称 LocalDevVPN）已显示**已连接**。
-2. 在本机连接里导入 Remote Pairing 配对文件（旧版已有文件可迁移并选择记住或仅本次使用）；没有文件时需先用电脑通过 USB 生成，普通 USB 信任或 Apple ID 不可替代，见[配对文件说明](https://github.com/ccch1mneyyy/dsh-Go/blob/main/tooling/ios/phone-control/PAIRING-WINDOWS.md)。
+2. 在本机连接里导入 Remote Pairing 配对文件（旧版已有文件可迁移并选择记住或仅本次使用）；没有文件时需先用电脑通过 USB 生成，普通 USB 信任或 Apple ID 不可替代。上游仓库已删除，配对文件的生成步骤以 App 内「本机连接」的引导为准。
 3. 打开开发者连接并点检查（保存凭据不等于连上）。若**正在处理…**一直不结束，先点**取消**并检查 LocalDevVPN，不要重复检查或反复下载镜像；仅在确实缺镜像时点准备。
 4. 宠物画中画默认关闭且非前置条件，需要额外后台辅助时再选宠物开启；手机任务离屏时会主动申请系统持续运行，后台时长由 iOS 决定。
 

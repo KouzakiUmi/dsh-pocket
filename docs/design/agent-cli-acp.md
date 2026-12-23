@@ -54,12 +54,12 @@
 
 ## 2026-12-23 上游对照
 
-核对了 [DSH Go 2.3.0](https://github.com/ccch1mneyyy/dsh-Go/commit/6887ed0eb319a85e6316b33834aa3fe3e88939b0) 和 [DSH TUI 的 CLI 发现改动](https://github.com/ccch1mneyyy/dsh-TUI/commit/aa9eb25a0c876f755fbd9c9db95c33fd04b0fae3)。以下区分本次已接入的改动和仍待评估的功能。
+核对了 DSH Go 2.3.0（提交 6887ed0e）和 DSH TUI 的 CLI 发现改动（提交 aa9eb25a）。上游 DSH Go 仓库已被删除，以下只保留提交号作历史对照，不代表仍与上游同步；当前按独立项目维护。
 
 | 上游变更 | Pocket 当前处理 |
 | --- | --- |
-| [长会话的运行状态与停止按钮](https://github.com/ccch1mneyyy/dsh-Go/commit/8529e7e50be3531d96fa4514d3ec6f2867156651) | 已适配。主回合状态在裁剪后保留，子任务结束不会让主回合丢失停止目标 |
-| [跨主机投递确认与顺序](https://github.com/ccch1mneyyy/dsh-Go/commit/77e63ba86aace810860b0326ae175c14d09f6029) | 现有网络续做保留原任务。上游跨主机回执协商涉及两端协议，尚未合入 |
-| [同一后端多个席位和逐席位配置](https://github.com/ccch1mneyyy/dsh-Go/commit/c33f6cf18e9a1504cdfcc9c1665a1cd41f7211cf) | 尚未合入。独立席位需要单独保存模型、档位、工作区和任务归属 |
-| [WebDSH 与 DSH Desktop](https://github.com/ccch1mneyyy/dsh-Go/commit/1476978dae1708bf97ce7c4e4b461b11deaa5e94) | 两者有各自的原生会话和路由，尚未作为 Pocket 新入口接入 |
-| [动态 ACP 目录与终端接管](https://github.com/ccch1mneyyy/dsh-TUI/commit/b7f8878c091f3b205f3b4f9f9dc523ffc2e271e8) | 本次沿用用户确认的命令预设。未引入远程目录自动安装、后台批量探测或新的模型渠道 |
+| 长会话的运行状态与停止按钮（DSH Go 8529e7e5） | 已适配。主回合状态在裁剪后保留，子任务结束不会让主回合丢失停止目标 |
+| 跨主机投递确认与顺序（DSH Go 77e63ba8） | 现有网络续做保留原任务。上游跨主机回执协商涉及两端协议，尚未合入 |
+| 同一后端多个席位和逐席位配置（DSH Go c33f6cf1） | 尚未合入。独立席位需要单独保存模型、档位、工作区和任务归属 |
+| WebDSH 与 DSH Desktop（DSH Go 1476978d） | 两者有各自的原生会话和路由，尚未作为 Pocket 新入口接入 |
+| 动态 ACP 目录与终端接管（DSH TUI b7f8878c） | 本次沿用用户确认的命令预设。未引入远程目录自动安装、后台批量探测或新的模型渠道 |

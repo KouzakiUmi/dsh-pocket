@@ -2,13 +2,13 @@
 
 [简体中文](README.md) · [Download the Android arm64 APK](https://github.com/KouzakiUmi/dsh-pocket/releases/latest)
 
-DSH Pocket is an independent Android adaptation of [DSH Go 2.1.0 and subsequent updates](https://github.com/ccch1mneyyy/dsh-Go/tree/08231b70d121ae2431bc8c9469536c4da81412df) by ccch1mneyyy and contributors. KouzakiUmi modified the client, runtime, branding, and release channel on 2026-12-18. The project uses [AGPL-3.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md).
+DSH Pocket is an independent Android project maintained by KouzakiUmi. It began as an unofficial modification of DSH Go 2.1.0 and subsequent updates by ccch1mneyyy and contributors. The upstream DSH Go repository has since been deleted; this project is now fully independent and no longer tracks upstream changes. Builds, signing and the update channel are maintained here. The project uses [AGPL-3.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md).
 
 ## Development
 
 Starting with 2.3.0, `main` ships Kotlin components in [native/](native/) alongside Flutter. Android renders engine controls, logs, the hive background, long output and live conversation text. Flutter handles navigation, connections, sending and approvals. The package ID, signing certificate and update channel remain unchanged.
 
-The [Flutter reference branch](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter) tracks applicable upstream changes without publishing. The [2.2.1 baseline](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter-2.2.1) records the state before the switch.
+The [Flutter reference branch](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter) is kept only for historical behavior comparison and no longer tracks upstream changes. The [2.2.1 baseline](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter-2.2.1) records the state before the switch.
 
 ## Running Pocket
 

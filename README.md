@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-DSH Pocket 是面向日常工作的非官方 Android arm64 修改版，由 KouzakiUmi 维护。基于 [DSH Go 2.1.0 及后续更新](https://github.com/ccch1mneyyy/dsh-Go/tree/08231b70d121ae2431bc8c9469536c4da81412df)，使用 Core 0.3.0-rc.4 和 Node.js 26.15.0。感谢原作者 [ccch1mneyyy](https://github.com/ccch1mneyyy) 和上游贡献者。上游官网为 [go.chimneys.ai](https://go.chimneys.ai)。
+DSH Pocket 是 KouzakiUmi 维护的独立 Android 项目，面向日常工作，使用 Core 0.3.0-rc.4 和 Node.js 26.15.0。项目源自对 DSH Go 2.1.0 及后续更新的非官方修改；上游 DSH Go 仓库已被删除，本项目自该时点起与上游完全脱节、独立维护，不再同步上游更新。感谢原作者 ccch1mneyyy 和上游贡献者。构建、签名与更新渠道均由本仓库自行维护。
 
 [下载最新版 APK](https://github.com/KouzakiUmi/dsh-pocket/releases/latest) · [查看源码](https://github.com/KouzakiUmi/dsh-pocket) · [第三方声明](THIRD_PARTY_NOTICES.md) · [AGPL-3.0](LICENSE)
 
@@ -10,7 +10,7 @@ DSH Pocket 是面向日常工作的非官方 Android arm64 修改版，由 Kouza
 
 从 2.3.0 起，`main` 使用 Android Kotlin 原生组件与 Flutter 协作的架构。原生组件位于 [native/](native/)，负责引擎启动参数、引擎控制、增量日志、蜂巢底图、长输出和会话阅读。Flutter 仍负责导航、会话连接、发送、审批等功能。已安装的正式版可通过原更新渠道覆盖升级。
 
-[原架构参考分支](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter) 继续同步上游适用的变更，仅供对照。切换前的版本保留在 [2.2.1 固定基线](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter-2.2.1)。只有 `main` 发布正式更新。
+[原架构参考分支](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter) 仅保留作历史行为对照，不再同步上游变更。切换前的版本保留在 [2.2.1 固定基线](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter-2.2.1)。只有 `main` 发布正式更新。
 
 ## 使用与更新
 

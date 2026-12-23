@@ -1,6 +1,6 @@
 # 第三方声明（Third-Party Notices）
 
-DSH Pocket 是 [DSH Go 2.1.0 及后续更新](https://github.com/ccch1mneyyy/dsh-Go/tree/08231b70d121ae2431bc8c9469536c4da81412df) 的非官方 Android Root 改版。上游作者为 ccch1mneyyy 及贡献者。KouzakiUmi 于 2026-12-18 修改了 Root 启动、会话恢复、Flutter 界面、任务图标、桥接组件及更新通道。[对应源码和构建说明](https://github.com/KouzakiUmi/dsh-pocket)按 [AGPL-3.0](LICENSE) 提供。安装包的「开源许可」页附有完整许可文本。
+DSH Pocket 是 KouzakiUmi 维护的独立项目，源自对 DSH Go 2.1.0 及后续更新的非官方 Android Root 修改。上游作者为 ccch1mneyyy 及贡献者。KouzakiUmi 于 2026-12-18 修改了 Root 启动、会话恢复、Flutter 界面、任务图标、桥接组件及更新通道。[对应源码和构建说明](https://github.com/KouzakiUmi/dsh-pocket)按 [AGPL-3.0](LICENSE) 提供。安装包的「开源许可」页附有完整许可文本。上游 DSH Go 仓库已被删除，本项目此后与上游完全脱节、独立维护；本文件中的上游名称与提交仅用于记录代码出处和许可义务，不表示仍与其同步。
 
 本文件集中列出 DSH Pocket 复制或改写进源码的第三方代码与素材，以及随 App 一起分发的字体、原生库和 Linux 运行时组件。源文件头用 `SPDX-FileCopyrightText` / `SPDX-License-Identifier` 标记版权与许可，并指向本文件；各项目的派生关系见各条目。
 

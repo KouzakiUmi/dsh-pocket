@@ -142,7 +142,8 @@ DSH Pocket is an unofficial Root edition of DSH Go 2.1.0 by ccch1mneyyy and cont
 Modified by KouzakiUmi on 2026-12-18 under the GNU Affero General Public License v3.0.
 Changes include Root launch, session recovery, the Flutter interface and APK updates.
 Source code and build instructions are available at https://github.com/KouzakiUmi/dsh-pocket
-Upstream source is available at https://github.com/ccch1mneyyy/dsh-Go/tree/08231b70d121ae2431bc8c9469536c4da81412df
+The upstream DSH Go repository (base commit 08231b70) has since been deleted; this
+project is maintained independently and no longer tracks upstream changes.
 ''';
 
 const _nodeMit =
