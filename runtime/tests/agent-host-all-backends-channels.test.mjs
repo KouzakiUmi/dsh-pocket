@@ -790,8 +790,10 @@ test('P1-1 regression: after hub restart, list({refresh:true}) never leaks real 
   assert.equal(opencodeAfterList.provider['dsh-go-anthropic-gw'].npm, '@ai-sdk/openai-compatible');
   assert.equal(hub2.gatewayStatus().running, false, 'list() alone does not start gateway');
 
-  // Calling sessions() on an ACP backend with a gateway channel starts and syncs the gateway before catalog spawn.
-  await hub2.sessions('acp:opencode');
+  // Calling sessions() on an ACP backend with a gateway channel starts and syncs the gateway before catalog
+  // spawn. The fake ACP advertises no sessionCapabilities.list, so the catalog itself now reports the
+  // contract's own code instead of posing as an empty history; the gateway work above still has to hold.
+  await assert.rejects(hub2.sessions('acp:opencode'), (error) => error.code === 'unsupported');
   assert.equal(hub2.gatewayStatus().running, true);
   assert.equal(hub2.gatewayStatus().port, 55111);
   const opencodeSynced = JSON.parse(readFileSync(opencodeFile, 'utf8'));
