@@ -484,9 +484,28 @@ class NativeSessionList(
                         info.isCheckable = true
                         info.isChecked = boundSelected
                     }
-                    if (boundKind == "folder" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-                        info.isExpanded = boundOpen
+                    if (boundKind == "folder") {
+                        info.addAction(
+                            if (boundOpen) AccessibilityNodeInfo.ACTION_COLLAPSE
+                            else AccessibilityNodeInfo.ACTION_EXPAND,
+                        )
+                        if (Build.VERSION.SDK_INT >= 36) {
+                            info.setExpandedState(
+                                if (boundOpen) AccessibilityNodeInfo.EXPANDED_STATE_FULL
+                                else AccessibilityNodeInfo.EXPANDED_STATE_COLLAPSED,
+                            )
+                        }
                     }
+                }
+
+                override fun performAccessibilityAction(view: View, action: Int, arguments: Bundle?): Boolean {
+                    if (boundKind == "folder" &&
+                        (action == AccessibilityNodeInfo.ACTION_EXPAND && !boundOpen ||
+                            action == AccessibilityNodeInfo.ACTION_COLLAPSE && boundOpen)
+                    ) {
+                        return view.performClick()
+                    }
+                    return super.performAccessibilityAction(view, action, arguments)
                 }
             }
         }
