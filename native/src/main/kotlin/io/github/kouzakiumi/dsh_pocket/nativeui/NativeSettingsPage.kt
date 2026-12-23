@@ -217,6 +217,7 @@ internal class SettingsTopBar(context: Context) : LinearLayout(context) {
         setPaddingRelative(dp(8), dp(4), dp(16), dp(4))
         addView(backButton, LayoutParams(dp(48), dp(48)))
         titleView = TextView(context).apply {
+            includeFontPadding = false
             textSize = 20f
             setTypeface(typeface, Typeface.BOLD)
             setLineSpacing(dp(1).toFloat(), 1.12f)
@@ -322,6 +323,7 @@ class NativeSettingsPage @JvmOverloads constructor(
         addView(topBar, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         subtitleView.apply {
+            includeFontPadding = false
             setPaddingRelative(dp(16), 0, dp(16), dp(8))
             textSize = 14f
             visibility = GONE
@@ -597,6 +599,7 @@ class NativeSettingsPage @JvmOverloads constructor(
             tag = groupId
         }
         val header = TextView(context).apply {
+            includeFontPadding = false
             textSize = 14f
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.START
@@ -615,6 +618,7 @@ class NativeSettingsPage @JvmOverloads constructor(
             clipToOutline = true
         }
         val footer = TextView(context).apply {
+            includeFontPadding = false
             textSize = 13f
             setLineSpacing(dp(1).toFloat(), 1.08f)
             gravity = Gravity.START

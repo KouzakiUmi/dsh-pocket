@@ -24,6 +24,39 @@ class NativeSettingsRowTest : InstrumentationTestCase() {
         "divider" to Color.LTGRAY,
     )
 
+    fun testNotoSettingsBaselinesAndRowReuse() = runTestOnUiThread {
+        val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
+        val row = NativeSettingsRow(context)
+        val density = context.resources.displayMetrics.density
+        val face = NativeBundledFont.load(instrumentation.context.assets, NativeBundledFont.NOTO_SANS_SC) {
+            it.substringAfterLast('/')
+        }
+        fun bind(title: String, detail: String, font: Typeface?) {
+            row.bind(mapOf("id" to "theme", "kind" to "action", "enabled" to true, "title" to title, "detail" to detail),
+                theme, null, font) { _, _ -> }
+            row.measure(View.MeasureSpec.makeMeasureSpec((320 * density).toInt(), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            row.layout(0, 0, row.measuredWidth, row.measuredHeight)
+        }
+        bind("主题", "极夜终端 · 跟随系统", face)
+        val title = row.titleView
+        val detail = row.detailView
+        assertSame(face, title.typeface)
+        assertFalse(title.includeFontPadding)
+        assertFalse(detail.includeFontPadding)
+        val distance = detail.top + detail.baseline - title.top - title.baseline
+        assertTrue(distance > 0 && distance <= 1.65f * title.textSize)
+        val twoLines = row.height
+        assertTrue(twoLines >= 64 * density - 1)
+        bind("主题", "这是会换行的中文说明。".repeat(12), face)
+        assertTrue(row.height > twoLines)
+        bind("Google One", "", null)
+        assertEquals(View.GONE, detail.visibility)
+        assertNotSame(face, title.typeface)
+        assertTrue(row.height >= 52 * density - 1 && row.height < twoLines)
+        row.dispose()
+    }
+
     fun testPermissionRadioWaitsForConfirmedSelection() = runTestOnUiThread {
         val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
         val row = NativeSettingsRow(context)

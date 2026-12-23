@@ -100,15 +100,7 @@ internal abstract class NativeFontPanelView(
         "monospace" -> Typeface.MONOSPACE
         "serif" -> Typeface.SERIF
         else -> bundled.getOrPut(family) {
-            val file = when (family) {
-                "DshIcons" -> "DshIcons.ttf"
-                "NotoSansSC" -> "NotoSansSC-VF.ttf"
-                "JetBrainsMono" -> "JetBrainsMono-Regular.ttf"
-                "MapleMonoNF" -> "MapleMono-NF-CN-Regular.ttf"
-                else -> error("Unknown font family")
-            }
-            val path = flutterAssets.getAssetFilePathByName("assets/fonts/$file")
-            checkNotNull(Typeface.Builder(assets, path).build())
+            NativeBundledFont.load(assets, family) { flutterAssets.getAssetFilePathByName(it) }
         }
     }
 }

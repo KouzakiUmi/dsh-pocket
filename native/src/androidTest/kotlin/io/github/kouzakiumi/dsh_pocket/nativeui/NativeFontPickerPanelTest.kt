@@ -57,6 +57,26 @@ class NativeFontPickerPanelTest : InstrumentationTestCase() {
         return column.getChildAt(0) as TextView to column.getChildAt(1) as TextView
     }
 
+    fun testNotoPreviewUsesCompactBaselines() = runTestOnUiThread {
+        val face = NativeBundledFont.load(instrumentation.context.assets, NativeBundledFont.NOTO_SANS_SC) {
+            it.substringAfterLast('/')
+        }
+        val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
+        val panel = NativeFontPickerPanel(context, action = { _, _ -> }, onHeightChanged = {},
+            typefaceFor = { _, id -> if (id == "sourceHan") face else Typeface.DEFAULT })
+        panel.render(model(options = listOf(uiOptions.first(), uiOptions.last() + ("label" to "思源黑体 · Noto Sans SC"))))
+        panel.layoutAt(320)
+        val row = panel.findViewWithTag<LinearLayout>("sourceHan")!!
+        val (label, sample) = rowTextViews(row)
+        assertSame(face, sample.typeface)
+        assertFalse(label.includeFontPadding)
+        assertFalse(sample.includeFontPadding)
+        val lastBaseline = label.top + label.baseline + (label.lineCount - 1) * label.lineHeight
+        val distance = sample.top + sample.baseline - lastBaseline
+        assertTrue(distance > 0 && distance <= 1.65f * label.textSize)
+        panel.dispose()
+    }
+
     fun testFontPreviewRadioSemanticsSingleShotAndStaleEpochIsolation() = runTestOnUiThread {
         val actions = mutableListOf<Pair<String, Map<String, Any>>>()
         val heights = mutableListOf<Double>()

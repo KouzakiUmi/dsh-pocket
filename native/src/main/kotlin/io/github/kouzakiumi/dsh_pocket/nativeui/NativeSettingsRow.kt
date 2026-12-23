@@ -404,12 +404,15 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
             orientation = VERTICAL
         }
         titleView = TextView(context).apply {
+            // Stack typographic lines, not the font's full glyph bounds twice.
+            includeFontPadding = false
             textSize = 15f
             setLineSpacing(dp(1).toFloat(), 1.12f)
             gravity = Gravity.START
         }
         baseTitleTypeface = titleView.typeface ?: Typeface.DEFAULT
         detailView = TextView(context).apply {
+            includeFontPadding = false
             textSize = 13f
             setLineSpacing(dp(1).toFloat(), 1.08f)
             gravity = Gravity.START
@@ -430,6 +433,7 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
             gravity = Gravity.CENTER_VERTICAL
         }
         valueView = TextView(context).apply {
+            includeFontPadding = false
             textSize = 14f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -576,7 +580,7 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
                     iconBadge.visibility = View.GONE
                 }
                 titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                titleView.typeface = Typeface.create(uiFont ?: baseTitleTypeface, Typeface.NORMAL)
+                titleView.typeface = uiFont ?: baseTitleTypeface
                 titleView.setTextColor(t.muted)
                 titleView.maxLines = 1
                 titleView.ellipsize = TextUtils.TruncateAt.END
@@ -618,8 +622,8 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
             }
             else -> {
                 headerRow.background = null
-                headerRow.minimumHeight = dp(52)
-                headerRow.setPaddingRelative(dp(16), dp(12), dp(16), dp(12))
+                headerRow.minimumHeight = dp(if (current.detail.isEmpty()) 52 else 64)
+                headerRow.setPaddingRelative(dp(16), dp(6), dp(16), dp(6))
                 if (hasIcon) {
                     val accent = current.tint ?: t.accent
                     badgeLp.width = dp(30)
@@ -636,7 +640,7 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
                     iconBadge.visibility = View.GONE
                 }
                 titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                titleView.typeface = Typeface.create(uiFont ?: baseTitleTypeface, Typeface.NORMAL)
+                titleView.typeface = uiFont ?: baseTitleTypeface
                 titleView.setTextColor(t.fg)
                 titleView.maxLines = Int.MAX_VALUE
                 titleView.ellipsize = null

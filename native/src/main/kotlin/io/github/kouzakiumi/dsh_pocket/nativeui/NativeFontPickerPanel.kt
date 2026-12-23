@@ -227,8 +227,8 @@ class NativeFontPickerPanel(
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = dp(56)
-                setPaddingRelative(dp(16), dp(12), dp(14), dp(12))
+                minimumHeight = dp(64)
+                setPaddingRelative(dp(16), dp(8), dp(14), dp(8))
                 tag = option.id
                 isFocusable = true
             }
@@ -236,11 +236,13 @@ class NativeFontPickerPanel(
                 orientation = LinearLayout.VERTICAL
             }
             val label = TextView(context).apply {
+                includeFontPadding = false
                 textSize = 16f
                 setLineSpacing(dp(1).toFloat(), 1.12f)
                 gravity = Gravity.START
             }
             val sample = TextView(context).apply {
+                includeFontPadding = false
                 textSize = 14f
                 setLineSpacing(dp(1).toFloat(), 1.12f)
                 gravity = Gravity.START
