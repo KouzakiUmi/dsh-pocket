@@ -282,9 +282,27 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
     if (rest == null || rest <= 0 || widget.maxLines <= 1) return false;
     final box = _fieldKey.currentContext?.findRenderObject();
     if (box is! RenderBox || !box.attached) return false;
-    final line = MediaQuery.textScalerOf(context).scale(_fontSize) * _lineHeight;
+    final scaledFontSize = MediaQuery.textScalerOf(context).scale(_fontSize);
+    final line = scaledFontSize * _lineHeight;
     final textPad = math.max(4.0, (_keySize - line) / 2);
     final singleLine = line + 2 * textPad;
+    if (usesNativeComposer(context)) {
+      // NativeComposerEditor roots at a LayoutBuilder, which rejects dry layout.
+      // Measure with the same TextPainter metrics as its own height calculation.
+      final text = widget.controller.text;
+      final painter = TextPainter(
+        text: TextSpan(
+          text: text.isEmpty ? (widget.placeholder ?? context.l10n.chatComposerHint) : text,
+          style: TextStyle(fontSize: scaledFontSize, height: _lineHeight),
+        ),
+        textDirection: Directionality.of(context),
+        textScaler: TextScaler.noScaling,
+        maxLines: widget.maxLines < 1 ? 1 : widget.maxLines,
+      )..layout(maxWidth: rest);
+      final height = painter.height + 2 * textPad;
+      painter.dispose();
+      return height > singleLine + line * 0.5;
+    }
     final height = box.getDryLayout(BoxConstraints.tightFor(width: rest)).height;
     return height > singleLine + line * 0.5;
   }

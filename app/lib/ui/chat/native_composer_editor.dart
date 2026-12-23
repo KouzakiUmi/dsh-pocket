@@ -184,6 +184,7 @@ class NativeComposerEditorState extends State<NativeComposerEditor> {
   int _focusRequest = 0;
   bool _applyingNative = false;
   bool _applyingFocus = false;
+  late TextEditingValue _lastModelValue;
   Map<String, Object>? _payload;
 
   List<String> get _allowedMimeTypes => widget.onContentInserted == null ? const [] : nativeComposerContentMimeTypes;
@@ -192,6 +193,7 @@ class NativeComposerEditorState extends State<NativeComposerEditor> {
   void initState() {
     super.initState();
     _controller = widget.controller;
+    _lastModelValue = _controller.value;
     _ownedFocusNode = widget.focusNode == null ? FocusNode() : null;
     _focusNode = widget.focusNode ?? _ownedFocusNode!;
     _controller.addListener(_onControllerChanged);
@@ -205,6 +207,7 @@ class NativeComposerEditorState extends State<NativeComposerEditor> {
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_onControllerChanged);
       _controller = widget.controller;
+      _lastModelValue = _controller.value;
       _controller.addListener(_onControllerChanged);
       _viewEpoch = _nextEpoch++;
       _lastAckedInputSeq = 0;
@@ -229,7 +232,7 @@ class NativeComposerEditorState extends State<NativeComposerEditor> {
   }
 
   void _onControllerChanged() {
-    if (!mounted || _applyingNative) return;
+    if (!mounted || _applyingNative || _controller.value == _lastModelValue) return;
     _externalRevision++;
     setState(() {});
   }
@@ -257,6 +260,7 @@ class NativeComposerEditorState extends State<NativeComposerEditor> {
         _applyingNative = false;
       }
       final after = _controller.value;
+      _lastModelValue = after;
       if (after != parsed.value) {
         // An external listener normalized the edit; push that correction back.
         _externalRevision++;
@@ -305,6 +309,7 @@ class NativeComposerEditorState extends State<NativeComposerEditor> {
   }
 
   Map<String, Object> _model(BuildContext context, double scaledFontSize, double verticalPadding) {
+    _lastModelValue = _controller.value;
     final payload = nativeComposerEditorModel(
       viewEpoch: _viewEpoch,
       revision: 0,
