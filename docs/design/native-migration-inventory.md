@@ -216,6 +216,13 @@
 - [加号面板](../../app/lib/ui/chat/widgets/plus_panel.dart)与原生 [网格](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativePlusGrid.kt)共用同一列数规则（最多 4 列，窄屏或大字号降到 3/2 列），内置入口不再硬挤一行，插件区与之对齐；实测宽度导致列数变化时原生只重建一次网格，避免测量循环。
 - [NativePanel](../../app/lib/platform/native_panel.dart)新增可选 `placeholder`：首次 `render` 成功前以同尺寸静态覆盖层遮住平台视图，成功后原位移除且不重建视图、不跳高，失败或超时撤除并走原有重试；默认不传时其他面板行为不变。回归见 `native_panel_placeholder_test.dart`、`native_plus_grid_test.dart`、`NativePlusGridTest.kt`，`lineage_test.dart` 与 `plus_panel_test.dart` 的过期 golden 暂按名字排除，待桌面刷新基线。
 
+### 开发主线：内置 ACP CLI 与字体优先级
+
+- Kiro CLI、Perch、Devin 不再只是预设壳子。`~/.local/bin` 下的官方安装位置会被检测并启动（仅这三个后端在求值时补 PATH，不改全局 `process.env`）；Perch 与 Devin 的本地凭据文件只做限 64 KiB 的非空探测，不判断过期也不回传 token，Kiro 不伪造登录态。无头/远程登录分别展示 `kiro-cli login --use-device-flow` 与 `devin auth login --force-manual-token-flow`，均不自动执行；未登录错误归 `agent-backends/login-required` 并落到登录引导。
+- 权限与历史按真实能力处理：Perch 不再追加合成 bypass，计划审批（`think`）与提问（`other`）不再被自动批准；Devin `bypass`、Perch `take_the_wheel`/`full_access` 走风险确认。厂商自带 `status`/`usage`/`mcp`/`agents` 等斜杠命令不再被 Pocket 空面板替换；不支持 `session/list` 的后端显示专属说明而非「暂无历史」，缺 `updatedAt` 不再显示 1970，空 `session/resume` 回放不再清空已缓存会话。legacy `session/set_model` 只在服务端确认后才更新读回，档位切换在所有 ACP 后端读回核对，不一致报未确认。进程组按 SIGTERM→SIGKILL 回收。inventory 不再显示假 0 和永久 pending，改为 CLI 自管与状态未由 ACP 回报。
+- 回归：`runtime/tests/pocket-builtin-acp.test.mjs`、`runtime/tests/pocket-cli-recognition.test.mjs` 已在既有 CI 步骤中，新增 home-bin、原生 Perch mode、误批准、登录码、历史 unsupported、模型读回、进程组与临时 HOME 隔离用例；Dart 侧 8 个已入 `session_tests` 的文件覆盖上述行为。真实厂商账号、OAuth 流程、各 CLI 的 authMethods 与真实 Perch mode 列表仍需真机/厂商验收，不得据 fixture 声称已通过。
+- 字体选择新增「跟随主题」默认档（`followTheme`）：未存过偏好或值不可识别时生效，不静默迁移旧选择；显式选择系统无衬线、思源黑体或各等宽字体时，主题包的 uiFont/readingFont/headingFont/codeFont 家族角色不再覆盖用户选择，但 `headingWeight`、`headingScale`、`readingScale`、`codeScale` 等排版度量继续生效。Flutter 正文/标题/代码/diff/终端与 Android 原生消息、设置行、字体选择器使用同一出口，`NativeFontPickerPlugin` 同步支持 `followTheme` 的主题字体预览。回归 `app/test/settings/font_priority_test.dart` 已接入 CI，其余字体用例仍在既有清单。
+
 ### 迁移时落实的界面待办（尚未实施）
 
 以下三项按用户最新意见先记录，等对应界面迁到 Android 原生时一并落实，不在现有 Flutter 界面上重复改动：
