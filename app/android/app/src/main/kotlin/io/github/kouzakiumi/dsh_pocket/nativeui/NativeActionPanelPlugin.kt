@@ -38,6 +38,10 @@ class NativeActionPanelPlugin : FlutterPlugin {
             val panel = NativeActionPanel(context, action, height)
             ActionView(panel, panel::render, panel::dispose)
         }
+        binding.register("dsh/native/session_list") { context, action, _ ->
+            val list = NativeSessionList(context, action)
+            ActionView(list, { data, font, icons -> list.render(data, font, icons) }, list::dispose)
+        }
         binding.register("dsh/native/change_card") { context, action, height ->
             val card = NativeChangeCard(context, action, height)
             ActionView(card, card::render, card::dispose)
