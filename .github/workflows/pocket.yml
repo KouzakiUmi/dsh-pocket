@@ -214,7 +214,7 @@ jobs:
           # The project does not track reference images for this suite.
           flutter test --no-pub -r expanded test/chat/composer_mention_picker_test.dart --name '^(?!.*golden:).*'
           flutter test --no-pub -r expanded test/chat/model_sheet_test.dart --name '^(?!.*goldens).*'
-          flutter test --no-pub -r expanded test/remote/model_channels_ui_test.dart
+          flutter test --no-pub -r expanded test/remote/model_channels_ui_test.dart test/remote/native_model_channels_test.dart
           # The welcome and upgrade notice image baselines are also untracked.
           flutter test --no-pub --concurrency=2 -r expanded test/usage/usage_ui_test.dart test/usage/usage_upgrade_notice_test.dart \
             --name '^(?!.*(welcome, in English|the toast [(])).*'
