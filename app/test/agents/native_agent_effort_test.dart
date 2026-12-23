@@ -242,7 +242,7 @@ void main() {
     tester,
   ) async {
     final views = _NativeViews(tester)..install();
-    final (:server, :container) = await mount(
+    final (:server, :container, reportEffort: _) = await mount(
       tester,
       efforts: const [
         AgentOption(id: 'low', label: 'Low'),
@@ -282,7 +282,7 @@ void main() {
 
   testWidgets('an old native revision cannot pick an effort removed by a capabilities refresh', (tester) async {
     final views = _NativeViews(tester)..install();
-    final (:server, :container) = await mount(tester);
+    final (:server, :container, reportEffort: _) = await mount(tester);
     await open(tester);
     final oldChannel = views.stripChannels.single;
     final oldRender = views.stripModels.last;
@@ -305,7 +305,7 @@ void main() {
 
   testWidgets('model and host scope changes retire earlier native row revisions', (tester) async {
     final views = _NativeViews(tester)..install();
-    final (:server, :container) = await mount(tester);
+    final (:server, :container, reportEffort: _) = await mount(tester);
     await open(tester);
     final oldChannel = views.stripChannels.single;
     final oldRender = views.stripModels.last;
@@ -328,7 +328,7 @@ void main() {
 
   testWidgets('a retired session channel cannot select the next session effort', (tester) async {
     final views = _NativeViews(tester)..install();
-    final (:server, :container) = await mount(tester);
+    final (:server, :container, reportEffort: _) = await mount(tester);
     await open(tester);
     final oldChannel = views.stripChannels.single;
     final oldRender = views.stripModels.last;
