@@ -43,6 +43,40 @@ class NativeModelPickerViewTest : InstrumentationTestCase() {
         layout(0, 0, measuredWidth, measuredHeight)
     }
 
+    fun testOnlySelectedDshCardsRepaint() = runTestOnUiThread {
+        val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
+        val picks = mutableListOf<Pair<Int, String>>()
+        val picker = NativeModelPicker(context) { rev, id -> picks.add(rev to id) }
+        val models = (1..4).map { mapOf("id" to "m$it", "label" to "M$it") }
+        val data = mapOf("models" to models, "colors" to colors, "columns" to 2,
+            "dshRowHeights" to intArrayOf(60, 60))
+        picker.render(data + mapOf("revision" to 1, "current" to "m1"))
+        picker.layoutAt(360, 160)
+        fun card(row: Int, child: Int) = (picker.listView.getChildAt(row) as LinearLayout).getChildAt(child)
+        val first = card(0, 0).background
+        val second = card(0, 2).background
+        val third = card(1, 0)
+        val unchanged = third.background
+        picker.render(data + mapOf("revision" to 2, "current" to "m2"))
+        picker.layoutAt(360, 160)
+        assertNotSame(first, card(0, 0).background)
+        assertNotSame(second, card(0, 2).background)
+        assertSame(third, card(1, 0))
+        assertSame(unchanged, third.background)
+        third.performClick()
+        assertEquals(listOf(2 to "m3"), picks)
+        val refresh = data + mapOf("current" to "m2", "revision" to 3, "enabled" to false)
+        picker.render(refresh)
+        third.performClick()
+        assertEquals(1, picks.size)
+        assertEquals(1f, picker.listView.alpha, 0f)
+        picker.render(data + mapOf("revision" to 4, "current" to "m2"))
+        assertSame(unchanged, third.background)
+        third.performClick()
+        assertEquals(4 to "m3", picks.last())
+        picker.dispose()
+    }
+
     fun testDshUsesMeasuredRowsAndThemeShapeAtLargeScale() = runTestOnUiThread {
         val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
         val picks = mutableListOf<Pair<Int, String>>()
