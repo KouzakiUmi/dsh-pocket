@@ -21,7 +21,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.roundToInt
 
-/** One scrolling surface per attachment tray or send menu, one fixed surface for a quote. */
+/** One scrolling surface per tray, send menu or drawer filter bar; quotes use a fixed surface. */
 class NativeComposerStrip(
     context: Context,
     private val action: (String, Map<String, Any>) -> Unit,
@@ -49,9 +49,14 @@ class NativeComposerStrip(
     fun prepare(data: Map<*, *>, font: Typeface, icons: Typeface): () -> Unit {
         val version = data["revision"] as Int
         val mode = data["mode"] as String
-        require(version > 0 && mode in setOf("quote", "draft", "hive", "modes"))
+        require(version > 0 && mode in setOf("quote", "draft", "hive", "modes", "filters"))
         val items = data["items"] as List<*>
         require(mode != "quote" || items.size == 1)
+        if (mode == "filters") {
+            val selected = data["selected"]
+            require(items.size == 4 && selected is Int && selected in items.indices)
+            require(items.all { it is Map<*, *> && it["label"] is String && it["hint"] is String && "preview" !in it })
+        }
         val tiles = items.map {
             val item = it as Map<*, *>
             val preview = (item["preview"] as? ByteArray)?.let { bytes ->
@@ -81,6 +86,7 @@ class NativeComposerStrip(
                 val tile = when (mode) {
                     "quote" -> style.quote(item, version)
                     "modes" -> style.option(item, index, version)
+                    "filters" -> style.filter(item, index, version)
                     else -> style.attachment(item, bitmap, index, version)
                 }
                 row.addView(tile, LinearLayout.LayoutParams(if (fixed) MATCH_PARENT else WRAP_CONTENT, MATCH_PARENT).apply {
@@ -139,6 +145,25 @@ class NativeComposerStrip(
             }
             addView(label, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
             addView(remove(item, version, 0, true), LinearLayout.LayoutParams(dp(36), MATCH_PARENT))
+        }
+
+        fun filter(item: Map<*, *>, index: Int, version: Int): View {
+            val selected = index == data["selected"]
+            val shape = NativeCardStyle.from(data) ?: pill
+            val fill = if (selected) fg else data.color("fill")
+            val ink = if (selected) data.color("surface") else muted
+            return object : FrameLayout(context) {
+                override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
+            }.apply {
+                isSelected = selected
+                contentDescription = item["hint"] as String
+                isFocusable = true
+                setPaddingRelative(dp(12), 0, dp(12), 0)
+                background = RippleDrawable(ColorStateList.valueOf(0x22000000),
+                    shape.control(this, fill), shape.control(this, Color.WHITE))
+                addView(text(item["label"] as String, ink), LayoutParams(WRAP_CONTENT, MATCH_PARENT))
+                setOnClickListener { emit("pick", version, index) }
+            }
         }
 
         fun option(item: Map<*, *>, index: Int, version: Int): View {

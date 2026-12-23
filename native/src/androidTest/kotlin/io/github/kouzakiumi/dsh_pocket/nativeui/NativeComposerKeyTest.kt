@@ -134,6 +134,51 @@ class NativeComposerKeyTest : InstrumentationTestCase() {
         }
     }
 
+    fun testDrawerFiltersScrollSelectionAndRetiredClicks() = runTestOnUiThread {
+        val calls = mutableListOf<Pair<String, Map<String, Any>>>()
+        val context = instrumentation.targetContext
+        val strip = NativeComposerStrip(context) { method, args -> calls.add(method to args) }
+        val labels = listOf("全部", "运行中", "待确认 1", "未读 2")
+        val model = mapOf(
+            "mode" to "filters", "revision" to 1, "selected" to 0, "size" to 22.0,
+            "fg" to -1, "muted" to -1, "surface" to 0xff111111L, "fill" to 0x11000000,
+            "items" to labels.map { mapOf("label" to it, "hint" to "筛选：$it") },
+        )
+        for (selected in listOf(-1, labels.size)) {
+            try {
+                strip.prepare(model + ("selected" to selected), Typeface.DEFAULT, Typeface.DEFAULT)
+                fail("Out-of-range filter accepted")
+            } catch (_: IllegalArgumentException) {
+            }
+        }
+        strip.prepare(model, Typeface.DEFAULT, Typeface.DEFAULT).invoke()
+        val width = (120 * context.resources.displayMetrics.density).toInt()
+        val exact = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
+        strip.measure(exact, exact)
+        strip.layout(0, 0, width, width)
+        val scroll = strip.getChildAt(0) as HorizontalScrollView
+        val row = scroll.getChildAt(0) as ViewGroup
+        assertEquals(4, row.childCount)
+        assertTrue(row.getChildAt(0).isSelected)
+        scroll.scrollTo(width, 0)
+        assertTrue(scroll.scrollX > 0)
+        val old = row.getChildAt(3)
+        assertFalse(old.isSelected)
+        assertEquals("筛选：未读 2", old.contentDescription)
+        assertEquals("android.widget.Button", old.accessibilityClassName)
+        assertTrue(old.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+        assertEquals("pick", calls.single().first)
+        assertEquals(mapOf("index" to 3, "revision" to 1, "event" to 1), calls.single().second)
+        strip.prepare(model + mapOf("revision" to 2, "selected" to 3), Typeface.DEFAULT, Typeface.DEFAULT).invoke()
+        assertFalse(row.getChildAt(0).isSelected)
+        assertTrue(row.getChildAt(3).isSelected)
+        old.performClick()
+        val current = row.getChildAt(1)
+        strip.dispose()
+        current.performClick()
+        assertEquals(1, calls.size)
+    }
+
     fun testComposerTrayRejectsMalformedModelsAndStaleRevisions() {
         val calls = mutableListOf<Pair<String, Map<String, Any>>>()
         fun png(width: Int, height: Int) = ByteArrayOutputStream().apply {

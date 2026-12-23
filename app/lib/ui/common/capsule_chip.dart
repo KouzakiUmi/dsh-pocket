@@ -25,6 +25,17 @@ class CapsuleChoiceChip extends StatelessWidget {
   /// A small mark before the label, for a capsule of another kind in the row.
   final IconData? icon;
 
+  /// The Android drawer renders these same capsules over its glass surface.
+  static Color idleFill(BuildContext context) {
+    if (DshThemeStyle.of(context).pack != null) {
+      return const GlassSurface(tier: GlassTier.pill).resolveFinish(context).fill;
+    }
+    final theme = Theme.of(context);
+    return theme.brightness == Brightness.dark
+        ? Colors.white.withValues(alpha: 0.07)
+        : theme.colorScheme.onSurface.withValues(alpha: 0.05);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -48,11 +59,7 @@ class CapsuleChoiceChip extends StatelessWidget {
           visualDensity: VisualDensity.compact,
           materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
           padding: const EdgeInsets.symmetric(horizontal: 6),
-          backgroundColor: skin.pack != null
-              ? const GlassSurface(tier: GlassTier.pill).resolveFinish(context).fill
-              : dark
-              ? Colors.white.withValues(alpha: 0.07)
-              : scheme.onSurface.withValues(alpha: 0.05),
+          backgroundColor: idleFill(context),
           selectedColor: scheme.onSurface,
           labelStyle: theme.textTheme.labelLarge?.copyWith(
             fontSize: 13,

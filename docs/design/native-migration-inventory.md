@@ -167,6 +167,11 @@
 - 界面设置的[表格底色](../../app/lib/ui/settings/table_tint_section.dart)在 Android 使用 [NativeTableTintPanel](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeTableTintPanel.kt) 显示三档单选预览。缩略图与聊天正文共用[主题配色](../../app/lib/ui/theme/table_tint.dart)，沿用本机偏好 `chat.table_tint`。与首页选择共用 [Android 单选行和高度测量](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRadioList.kt)，与首页选择和精简模式共用[原生列表接线](../../app/lib/ui/settings/native_settings_list.dart)，分别校验操作顺序，路由恢复或重试后丢弃旧消息。其他平台保留 Flutter 控件。
 - 手机记录、性能、语音设置、设置整页、个人偏好编辑器、语言选择、对话字号、字体选择、快捷入口编辑、精简模式开关、启动模式、首页选择、表格底色和引擎设置共用 [NativePanelHost](../../app/lib/ui/common/native_panel_host.dart)。创建或渲染超过 4 秒时显示重试，旧视图不能再提交操作。若同一视图已成功渲染更新的数据，先前请求的超时或失败不再打断操作。
 
+### 开发主线：会话抽屉筛选条
+
+- Android 的[会话状态筛选](../../app/lib/ui/shell/drawer/drawer_filter_bar.dart)复用[原生横向条](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeComposerStrip.kt)，显示全部、运行中、待确认、未读。只传当前范围的显示文案、无障碍说明、选中位置和样式，不传主机或会话 ID。切换主机后旧点击无效；缓存列表隐藏实时计数，并在当前项标明读取状态。失败时原位重试。桌面和其他移动平台仍用原控件。
+- 筛选逻辑、工作区范围和抽屉列表仍由 Dart 管理。[双态回归](../../app/test/drawer/native_drawer_filters_test.dart)和[Android 设备回归](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeComposerKeyTest.kt)待 CI 验证；窄屏横滑与抽屉关闭手势的交接待真机核对。
+
 ### 待迁移范围
 
 - **UI**：`RootGate/HomeShell`、会话抽屉、聊天输入区、设置/渠道、文件/终端/插件、工坊/酒馆、伙伴/宠物、远程/配对、更新与诊断。逐组迁移，不按文件数量估算进度。
