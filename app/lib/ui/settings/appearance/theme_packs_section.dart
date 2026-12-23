@@ -67,7 +67,9 @@ class _ThemePacksSectionState extends ConsumerState<ThemePacksSection> {
   bool _busy = false;
 
   Future<void> _selectPack(String? id) async {
-    await ThemeRevealHost.run(context, () => ref.read(appearanceProvider.notifier).selectThemePack(id));
+    // A pack changes surfaces and typography, not light/dark. Capturing a
+    // full-screen reveal image here only adds a frame hitch to every switch.
+    await ref.read(appearanceProvider.notifier).selectThemePack(id);
   }
 
   Future<void> _importZip() async {

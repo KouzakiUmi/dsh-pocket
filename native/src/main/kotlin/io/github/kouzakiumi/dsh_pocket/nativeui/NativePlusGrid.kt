@@ -29,6 +29,7 @@ internal data class PlusGridModel(
     val labelColor: Int,
     val labelSize: Float,
     val tiles: List<PlusTile>,
+    val cardStyle: NativeCardStyle?,
 ) {
     companion object {
         private fun color(value: Any?) = when (value) {
@@ -53,7 +54,7 @@ internal data class PlusGridModel(
                 if (icon !in 1..Character.MAX_CODE_POINT || icon in 0xd800..0xdfff) return null
                 PlusTile(label, icon, color(tile["fill"]) ?: return null, color(tile["fg"]) ?: return null)
             }
-            return PlusGridModel(revision, count, labelColor, size, tiles)
+            return PlusGridModel(revision, count, labelColor, size, tiles, NativeCardStyle.from(data))
         }
     }
 }
@@ -103,6 +104,7 @@ class NativePlusGrid(
 
     private fun tile(model: PlusGridModel, index: Int, font: Typeface, icons: Typeface): View {
         val item = model.tiles[index]
+        val square = model.cardStyle ?: this.square
         val cell = object : LinearLayout(context) {
             private var downY = 0f
             private var dragging = false

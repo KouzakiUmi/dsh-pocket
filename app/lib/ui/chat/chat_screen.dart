@@ -202,6 +202,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   }
 
   final _toTop = defaultTargetPlatform == TargetPlatform.iOS ? StatusBarTop() : null;
+  final _sheetKey = GlobalKey();
+  BuildContext get _sheetContext => _sheetKey.currentContext ?? context;
 
   void Function()? _endInteraction;
   bool _routeCurrent = true;
@@ -1163,7 +1165,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       setState(() => _sendToolbar = intent);
       return;
     }
-    final mode = await showSendModeSheet(context, onDictate: _dictateFor(intent));
+    final mode = await showSendModeSheet(_sheetContext, onDictate: _dictateFor(intent));
     if (mode == null || !_matchesSendIntent(intent)) {
       return;
     }
@@ -1242,7 +1244,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       final sessionId = ref.read(currentSessionProvider);
       final usage = sessionId == null ? null : ref.read(sessionUsageProvider(sessionId));
       final choice = await showPlusPanel(
-        context,
+        _sheetContext,
         files: canStageFiles(ref.read(activeConnectionProvider).value, ref.read(activeHostProvider)),
         sessionId: sessionId,
         contextUse: (fraction: usage?.contextFraction, used: usage?.contextTokens, window: usage?.contextWindow),
@@ -1354,7 +1356,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   /// of an unknown version, 「生成模式不可用」 (chat goes on as usual).
   void _enterGenerate({GenerateKind? kind, bool edit = false}) {
     if (ref.read(mediaPluginProvider) != MediaPluginState.ready) {
-      unawaited(showMediaInstallSheet(context));
+      unawaited(showMediaInstallSheet(_sheetContext));
       return;
     }
     final catalog = ref.read(mediaCatalogProvider);
@@ -1363,7 +1365,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       return;
     }
     if (!catalog.usable) {
-      unawaited(showMediaUnavailableSheet(context));
+      unawaited(showMediaUnavailableSheet(_sheetContext));
       return;
     }
     if (!catalog.configured) {
@@ -1426,7 +1428,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final key = _draftKey;
     unawaited(
       showGenerateSheet(
-        context,
+        _sheetContext,
         params: params,
         onChanged: (next) {
           if (ref.read(generateModeProvider).byKey[key] != null) {
@@ -1522,7 +1524,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final view = ref.read(drawerViewProvider);
     final selected = ref.read(pendingSessionFolderProvider);
     final pick = await showMoveToFolderSheet(
-      context,
+      _sheetContext,
       folders: view.folders,
       counts: {for (final f in view.folders) f.id: f.sessionIds.length},
       currentFolder: selected,
@@ -1636,7 +1638,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
 
   void _openUsage(String sessionId, ModelSelection? model) {
     final turns = ref.read(chatProvider(sessionId)).turns;
-    showUsageSheet(context, sessionId: sessionId, model: model, speed: speedFigure(tracesTokensPerSecond(turns)));
+    showUsageSheet(_sheetContext, sessionId: sessionId, model: model, speed: speedFigure(tracesTokensPerSecond(turns)));
   }
 
   /// The header's 语音通话 key: a call with the conversation on screen.
@@ -1717,7 +1719,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final sessionId = ref.read(currentSessionProvider);
     final selection = sessionId == null ? ref.read(pendingModelProvider) : ref.read(chatProvider(sessionId)).model;
     return showModelSheet(
-      context,
+      _sheetContext,
       current: selection ?? ref.read(currentModelCatalogProvider)?.defaultSelection,
       onSelected: _modelTarget(),
       sessionId: sessionId,
@@ -2088,6 +2090,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       value: dshSystemOverlay(Theme.of(context).brightness),
       child: backdrop(
         Scaffold(
+          key: _sheetKey,
           backgroundColor: Colors.transparent,
           resizeToAvoidBottomInset: true,
           // The pet stands over the page on the capsules above the
@@ -2142,7 +2145,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                       ? context.l10n.viewEmptyHostDefaultDirectory
                                       : null,
                                   onWorkspace: () => showWorkspaceSheet(
-                                    context,
+                                    _sheetContext,
                                     onManage: () =>
                                         Navigator.of(context)
                                             .push(MaterialPageRoute<void>(builder: (_) => const WorkspacesPage())),
@@ -2645,7 +2648,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         pill = PermissionPill(
           preset: risky,
           compact: capsule != null,
-          onTap: () => unawaited(showPermissionSheet(context, sessionId)),
+          onTap: () => unawaited(showPermissionSheet(_sheetContext, sessionId)),
         );
       }
     }
@@ -2674,7 +2677,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     return StripRiskChip.permission(
       context,
       preset: risky,
-      onTap: () => unawaited(showPermissionSheet(context, sessionId)),
+      onTap: () => unawaited(showPermissionSheet(_sheetContext, sessionId)),
     );
   }
 
@@ -2689,7 +2692,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   void _openRunningTrajectory(String sessionId) {
     final turn = ref.read(chatProvider(sessionId)).runningTurn?.turn;
     if (turn == null) return;
-    showTrajectorySheet(context, sessionId: sessionId, turn: turn);
+    showTrajectorySheet(_sheetContext, sessionId: sessionId, turn: turn);
   }
 
   static HeaderStatus _localOfflineStatus({required bool starting, required bool connecting, String? idleLabel}) {

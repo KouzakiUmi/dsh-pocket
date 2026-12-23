@@ -241,6 +241,7 @@ class _PlusGridState extends ConsumerState<_PlusGrid> {
     final pluginRows = (tiles.length - count + _perRow - 1) ~/ _perRow;
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
+    final card = nativeCardTheme(context, modelRadius: BorderRadius.circular(AppShape.lg));
     final labelStyle = theme.textTheme.labelLarge;
     // Only a change to what an index does invalidates an in-flight pick.
     // Presentation changes still reach Android with the same action revision.
@@ -263,6 +264,7 @@ class _PlusGridState extends ConsumerState<_PlusGrid> {
       'labelColor': (labelStyle?.color ?? theme.colorScheme.onSurface).toARGB32(),
       'labelSize': MediaQuery.textScalerOf(context).scale(labelStyle?.fontSize ?? 14),
       ...nativeSettingsFont(context),
+      'cardStyle': ?card?.style,
       'tiles': [
         for (final (_, icon, label, tint) in tiles)
           {
@@ -355,8 +357,10 @@ class PlusTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
+    final style = DshThemeStyle.of(context);
     final bg = colors.identity[tint % colors.identity.length];
     final fg = colors.onIdentity[tint % colors.onIdentity.length];
+    final shape = style.pack == null ? Squircle.border(AppShape.lg) : style.shapeFor(BorderRadius.circular(AppShape.lg));
     return Semantics(
       button: true,
       label: label,
@@ -373,7 +377,7 @@ class PlusTile extends StatelessWidget {
               Container(
                 width: PlusPanelMetrics.square,
                 height: PlusPanelMetrics.square,
-                decoration: ShapeDecoration(color: bg, shape: Squircle.border(AppShape.lg)),
+                decoration: ShapeDecoration(color: bg, shape: shape),
                 child: Icon(icon, size: 26, color: fg),
               ),
               const SizedBox(height: 8),
