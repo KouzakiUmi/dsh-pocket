@@ -72,13 +72,19 @@ class NativeActionHarness {
   Future<void> listAction(String method, int index, {int? revision, int? key, int? event}) {
     final rows = listRows();
     final row = index >= 0 && index < rows.length ? rows[index] : null;
-    return _pick(listChannel, {
-      'viewEpoch': list['viewEpoch'],
-      'revision': revision ?? list['revision'],
-      'event': event ?? ++_listEvent,
-      'index': index,
-      'key': key ?? row?['key'],
-    });
+    return messenger.handlePlatformMessage(
+      listChannel.name,
+      listChannel.codec.encodeMethodCall(
+        MethodCall(method, {
+          'viewEpoch': list['viewEpoch'],
+          'revision': revision ?? list['revision'],
+          'event': event ?? ++_listEvent,
+          'index': index,
+          'key': key ?? row?['key'],
+        }),
+      ),
+      (_) {},
+    );
   }
 
   Future<void> longPressList(int index, {int? revision, int? key, int? event}) =>
