@@ -67,6 +67,7 @@ Future<ChatHarness> _openPanel(
   double width = 390,
   double scale = 1,
   bool generate = false,
+  bool call = false,
   bool files = true,
   String? session = 's1',
   Brightness brightness = Brightness.light,
@@ -90,7 +91,8 @@ Future<ChatHarness> _openPanel(
             body: AppBackdrop(
               child: Center(
                 child: TextButton(
-                  onPressed: () => showPlusPanel(context, files: files, generate: generate, sessionId: session),
+                  onPressed: () =>
+                      showPlusPanel(context, files: files, generate: generate, call: call, sessionId: session),
                   child: const Text('打开'),
                 ),
               ),
@@ -123,37 +125,67 @@ void main() {
     for (final width in [320.0, 390.0]) {
       for (final generate in [false, true]) {
         for (final scale in [1.0, 1.3]) {
-          testWidgets('${generate ? 4 : 3} tiles at ${width.round()} (×$scale): equal, 8 apart, 16 in; card lined up', (
+          testWidgets('${generate ? 4 : 3} tiles at ${width.round()} (×$scale): aligned grid, 16 in; card lined up', (
             tester,
           ) async {
             await _openPanel(tester, width: width, generate: generate, scale: scale);
             final tiles = _tiles(tester);
-            expect(tiles, hasLength(generate ? 4 : 3));
+            final count = generate ? 4 : 3;
+            final columns = PlusPanelMetrics.columnsFor(width - 2 * PlusPanelMetrics.side, 14 * scale);
+            expect(tiles, hasLength(count));
             expect(tiles.first.left, moreOrLessEquals(PlusPanelMetrics.side, epsilon: 0.01));
-            expect(width - tiles.last.right, moreOrLessEquals(PlusPanelMetrics.side, epsilon: 0.01));
-            for (var i = 1; i < tiles.length; i++) {
+            for (var i = 0; i < tiles.length; i++) {
+              final col = i % columns;
+              final firstInRow = tiles[(i ~/ columns) * columns];
               expect(tiles[i].width, moreOrLessEquals(tiles.first.width, epsilon: 0.01));
-              expect(tiles[i].left - tiles[i - 1].right, moreOrLessEquals(PlusPanelMetrics.gap, epsilon: 0.01));
-              expect(tiles[i].top, tiles.first.top);
+              expect(tiles[i].left, moreOrLessEquals(tiles[col].left, epsilon: 0.01));
+              expect(tiles[i].top, moreOrLessEquals(firstInRow.top, epsilon: 0.01));
             }
-            if (width == 320 && generate) expect(tiles.first.width, moreOrLessEquals(66, epsilon: 0.01));
-            // The coloured squares sit centred in their tiles: mirrored.
-            final squares = [
-              for (final e in find.byType(PlusTile).evaluate())
-                tester.getRect(find.descendant(of: find.byWidget(e.widget), matching: find.byType(Container)).first),
-            ];
-            expect(
-              squares.first.left - tiles.first.left,
-              moreOrLessEquals(tiles.last.right - squares.last.right, epsilon: 0.01),
-            );
+            // Full rows span from side inset to side inset; wrapped rows step down by gap.
+            final firstRowCount = columns < count ? columns : count;
+            final fullRowLast = tiles[firstRowCount - 1];
+            expect(width - fullRowLast.right, moreOrLessEquals(PlusPanelMetrics.side, epsilon: 0.01));
+            for (var r = 1; r * columns < tiles.length; r++) {
+              final above = tiles[(r - 1) * columns];
+              final here = tiles[r * columns];
+              expect(here.top - above.bottom, moreOrLessEquals(PlusPanelMetrics.gap, epsilon: 0.5));
+            }
+            if (width == 320 && generate && scale == 1.0) {
+              expect(tiles.first.width, moreOrLessEquals(66, epsilon: 0.01));
+            }
+            // The coloured squares sit centred in their tiles.
+            for (var i = 0; i < tiles.length; i++) {
+              final tileFinder = find.byType(PlusTile).at(i);
+              final square = tester.getRect(find.descendant(of: tileFinder, matching: find.byType(Container)).first);
+              expect(square.left - tiles[i].left, moreOrLessEquals(tiles[i].right - square.right, epsilon: 0.01));
+            }
             final card = _card(tester);
             expect(card.left, moreOrLessEquals(tiles.first.left, epsilon: 0.01));
-            expect(card.right, moreOrLessEquals(tiles.last.right, epsilon: 0.01));
+            expect(card.right, moreOrLessEquals(width - PlusPanelMetrics.side, epsilon: 0.01));
             expect(tester.takeException(), isNull);
           });
         }
       }
     }
+
+    testWidgets('5 builtin tiles never squeeze into one row: wrap on 4 columns, fewer at large scale', (tester) async {
+      await _openPanel(tester, width: 390, generate: true, call: true);
+      var tiles = _tiles(tester);
+      expect(tiles, hasLength(5));
+      expect(tiles.first.top, tiles[3].top);
+      expect(tiles[4].top, greaterThan(tiles[3].bottom));
+      expect(tiles[4].left, moreOrLessEquals(tiles.first.left, epsilon: 0.01));
+      expect(tiles[4].width, moreOrLessEquals(tiles.first.width, epsilon: 0.01));
+
+      await _openPanel(tester, width: 320, generate: true, call: true, scale: 1.3);
+      tiles = _tiles(tester);
+      expect(tiles, hasLength(5));
+      final columns = PlusPanelMetrics.columnsFor(320 - 2 * PlusPanelMetrics.side, 14 * 1.3);
+      expect(columns, 3);
+      expect(tiles[2].top, tiles.first.top);
+      expect(tiles[3].top, greaterThan(tiles[2].bottom));
+      expect(tester.takeException(), isNull);
+    });
 
     testWidgets('a new chat has tiles only', (tester) async {
       await _openPanel(tester, session: null);
@@ -349,7 +381,11 @@ void main() {
 
     testWidgets('自动允许中 wins while this client allows everything', (tester) async {
       usePhoneView(tester);
-      final harness = ChatHarness(newChatCatalogs: true, session: 's1', states: {'s1': const ChatState(loading: false, autoApprove: true)});
+      final harness = ChatHarness(
+        newChatCatalogs: true,
+        session: 's1',
+        states: {'s1': const ChatState(loading: false, autoApprove: true)},
+      );
       await tester.pumpWidget(
         testApp(
           const ChatScreen(),

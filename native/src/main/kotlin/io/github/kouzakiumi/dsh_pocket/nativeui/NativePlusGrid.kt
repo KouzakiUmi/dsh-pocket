@@ -19,7 +19,20 @@ import android.widget.Space
 import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
+
+/** Shared with PlusPanelMetrics.columnsFor in plus_panel.dart (logical dp units). */
+internal fun plusGridColumns(availableWidthDp: Float, labelSize: Float): Int {
+    if (availableWidthDp <= 0f) return 4
+    val byWidth = floor((availableWidthDp + 8f) / 64f).toInt()
+    val textMax = when {
+        labelSize >= 24f -> 2
+        labelSize >= 17.5f && availableWidthDp < 340f -> 3
+        else -> 4
+    }
+    return byWidth.coerceIn(1, textMax)
+}
 
 internal data class PlusTile(val label: String, val icon: Int, val fill: Int, val fg: Int)
 
@@ -70,6 +83,11 @@ class NativePlusGrid(
     private var revision = 0
     private var disposed = false
     private var lastHeight = 0
+    private var currentModel: PlusGridModel? = null
+    private var font: Typeface = Typeface.DEFAULT
+    private var icons: Typeface = Typeface.DEFAULT
+    private var builtColumns = 0
+    private var lastWidthDp = 0f
 
     init {
         orientation = VERTICAL
@@ -81,24 +99,42 @@ class NativePlusGrid(
         // A theme or text scale change keeps the same actions.
         if (model.revision < revision) return
         revision = model.revision
+        currentModel = model
+        this.font = font
+        this.icons = icons
+        val widthDp = if (width > 0) width / resources.displayMetrics.density else lastWidthDp
+        if (widthDp > 0f) lastWidthDp = widthDp
+        val estimate = lastWidthDp.takeIf { it > 0f }
+            ?: (resources.displayMetrics.widthPixels / resources.displayMetrics.density - 32f)
+        rebuild(plusGridColumns(estimate, model.labelSize), force = true)
+    }
+
+    private fun rebuild(columns: Int, force: Boolean = false) {
+        val model = currentModel ?: return
+        if (disposed || (!force && columns == builtColumns)) return
+        builtColumns = columns
         removeAllViews()
-        fun row(start: Int, columns: Int, gap: Int) {
+        fun row(start: Int, end: Int, gap: Int) {
             val row = LinearLayout(context).apply {
                 orientation = HORIZONTAL
                 isBaselineAligned = false
             }
             repeat(columns) { column ->
                 val index = start + column
-                val cell = if (index < model.tiles.size) tile(model, index, font, icons) else Space(context)
+                // Keep incomplete builtin rows aligned to the grid's columns
+                // without pulling plugin tools ahead of their own section.
+                val cell = if (index < end) tile(model, index, font, icons) else Space(context)
                 row.addView(cell, LayoutParams(0, WRAP_CONTENT, 1f).apply {
                     if (column > 0) marginStart = dp(8)
                 })
             }
             addView(row, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(gap) })
         }
-        row(0, model.builtinCount, 0)
-        for (start in model.builtinCount until model.tiles.size step 4) {
-            row(start, 4, if (start == model.builtinCount) 16 else 8)
+        for (start in 0 until model.builtinCount step columns) {
+            row(start, model.builtinCount, if (start == 0) 0 else 8)
+        }
+        for (start in model.builtinCount until model.tiles.size step columns) {
+            row(start, model.tiles.size, if (start == model.builtinCount) 16 else 8)
         }
     }
 
@@ -181,6 +217,13 @@ class NativePlusGrid(
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val mode = MeasureSpec.getMode(widthMeasureSpec)
+        val widthPx = MeasureSpec.getSize(widthMeasureSpec)
+        if (mode != MeasureSpec.UNSPECIFIED && widthPx > 0) {
+            val widthDp = widthPx / resources.displayMetrics.density
+            lastWidthDp = widthDp
+            currentModel?.let { rebuild(plusGridColumns(widthDp, it.labelSize)) }
+        }
         // The platform view initially gets an exact estimate. Measure all rows
         // independently so the host can grow or shrink with the tool list.
         super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))

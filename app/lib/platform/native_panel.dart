@@ -45,6 +45,7 @@ class NativePanel extends StatefulWidget {
     this.timeout = const Duration(seconds: 4),
     this.onRetry,
     this.onCancel,
+    this.placeholder,
   });
 
   final String viewType;
@@ -85,6 +86,14 @@ class NativePanel extends StatefulWidget {
   /// Sheets can keep Cancel reachable alongside Retry even above a tall keyboard.
   final VoidCallback? onCancel;
 
+  /// Optional lightweight static cover shown over the platform view (at the
+  /// panel's current size, starting from [initialHeight]) until the current
+  /// attempt's first render succeeds. It overlays the AndroidView rather than
+  /// replacing it, so removing it neither recreates the platform view nor
+  /// changes its height. Never reappears on later model renders; failure or
+  /// timeout removes it through the normal failure/retry path.
+  final Widget? placeholder;
+
   @override
   State<NativePanel> createState() => _NativePanelState();
 }
@@ -98,6 +107,7 @@ class _NativePanelState extends State<NativePanel> {
   int _renderId = 0;
   int _lastSuccessfulRender = 0;
   bool _failed = false;
+  bool _placeholderVisible = false;
 
   @override
   void initState() {
@@ -110,6 +120,7 @@ class _NativePanelState extends State<NativePanel> {
     final attempt = ++_attempt;
     _failed = false;
     _measured = false;
+    _placeholderVisible = widget.placeholder != null;
     _height = widget.initialHeight;
     _creationTimer = Timer(widget.timeout, () {
       if (!mounted || _failed || attempt != _attempt) return;
@@ -128,7 +139,10 @@ class _NativePanelState extends State<NativePanel> {
     if (!mounted || _failed) return;
     _detach();
     if (widget.inlineRetry) const NativePanelResizeNotification().dispatch(context);
-    setState(() => _failed = true);
+    setState(() {
+      _placeholderVisible = false;
+      _failed = true;
+    });
     widget.onFailure?.call();
   }
 
@@ -178,6 +192,9 @@ class _NativePanelState extends State<NativePanel> {
     try {
       await channel.invokeMethod<void>('render', widget.model).timeout(widget.timeout);
       if (id > _lastSuccessfulRender) _lastSuccessfulRender = id;
+      if (mounted && !_failed && attempt == _attempt && identical(channel, _channel) && _placeholderVisible) {
+        setState(() => _placeholderVisible = false);
+      }
     } on Object {
       // Each render sends a complete model. Only a confirmed newer render
       // supersedes this failure, so a stalled stream still times out.
@@ -283,8 +300,19 @@ class _NativePanelState extends State<NativePanel> {
           : const {},
     );
     final height = _height;
-    return height == null && widget.viewWidth == null
+    // Keep AndroidView's ancestor chain and sibling position fixed when a
+    // placeholder is configured so removing the cover never detaches the view.
+    final Widget child = widget.placeholder == null
         ? view
-        : SizedBox(width: widget.viewWidth, height: height, child: view);
+        : Stack(
+            fit: height == null && widget.viewWidth == null ? StackFit.loose : StackFit.expand,
+            children: [
+              view,
+              if (_placeholderVisible) Positioned.fill(child: widget.placeholder!),
+            ],
+          );
+    return height == null && widget.viewWidth == null
+        ? child
+        : SizedBox(width: widget.viewWidth, height: height, child: child);
   }
 }

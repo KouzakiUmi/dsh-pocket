@@ -96,6 +96,30 @@ abstract final class PlusPanelMetrics {
 
   /// The tile's coloured square.
   static const square = 60.0;
+
+  /// Column count for both native and Flutter grids: at most 4, fewer when
+  /// narrow width or larger labels would squeeze the tiles. Mirrors
+  /// `plusGridColumns` in NativePlusGrid.kt.
+  static int columnsFor(double availableWidth, double labelSize) {
+    final byWidth = ((availableWidth + gap) / (56 + gap)).floor();
+    final textMax = labelSize >= 24 ? 2 : (labelSize >= 17.5 && availableWidth < 340 ? 3 : 4);
+    return byWidth.clamp(1, textMax);
+  }
+
+  /// First-paint height estimate; native measurement refines it via autoResize.
+  static double estimatedHeight({
+    required int builtinCount,
+    required int tileCount,
+    required int columns,
+    required double labelSize,
+  }) {
+    final rowHeight = 20 + square + 8 + labelSize * 1.4;
+    final builtinRows = (builtinCount + columns - 1) ~/ columns;
+    final pluginRows = (tileCount - builtinCount + columns - 1) ~/ columns;
+    var height = builtinRows * rowHeight + (builtinRows - 1) * gap;
+    if (pluginRows > 0) height += 16 + pluginRows * rowHeight + (pluginRows - 1) * gap;
+    return height;
+  }
 }
 
 /// How much of the conversation's context window is used.
@@ -220,7 +244,6 @@ class _PlusGrid extends ConsumerStatefulWidget {
 }
 
 class _PlusGridState extends ConsumerState<_PlusGrid> {
-  static const _perRow = 4;
   int _revision = 0;
   List<Object> _actions = const [];
   Map<String, Object> _model = const {};
@@ -233,12 +256,18 @@ class _PlusGridState extends ConsumerState<_PlusGrid> {
       ...widget.builtins,
       for (final tool in tools) (NativeToolChoice(tool), tool.icon ?? AppIcons.plugin, tool.label, 1),
     ];
-    return ref.watch(nativeActionsProvider) ? _nativeGrid(tiles) : _flutterGrid(tiles);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final labelStyle = Theme.of(context).textTheme.labelLarge;
+        final labelSize = MediaQuery.textScalerOf(context).scale(labelStyle?.fontSize ?? 14);
+        final columns = PlusPanelMetrics.columnsFor(constraints.maxWidth, labelSize);
+        return ref.watch(nativeActionsProvider) ? _nativeGrid(tiles, columns, labelSize) : _flutterGrid(tiles, columns);
+      },
+    );
   }
 
-  Widget _nativeGrid(List<_Tile> tiles) {
+  Widget _nativeGrid(List<_Tile> tiles, int columns, double labelSize) {
     final count = widget.builtins.length;
-    final pluginRows = (tiles.length - count + _perRow - 1) ~/ _perRow;
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
     final card = nativeCardTheme(context, modelRadius: BorderRadius.circular(AppShape.lg));
@@ -262,7 +291,7 @@ class _PlusGridState extends ConsumerState<_PlusGrid> {
       'revision': revision,
       'builtinCount': count,
       'labelColor': (labelStyle?.color ?? theme.colorScheme.onSurface).toARGB32(),
-      'labelSize': MediaQuery.textScalerOf(context).scale(labelStyle?.fontSize ?? 14),
+      'labelSize': labelSize,
       ...nativeSettingsFont(context),
       'cardStyle': ?card?.style,
       'tiles': [
@@ -278,7 +307,18 @@ class _PlusGridState extends ConsumerState<_PlusGrid> {
     if (!sameNativeField(_model, model)) _model = model;
     return NativePanelHost(
       viewType: 'dsh/native/plus_grid',
-      initialHeight: 108 + 116.0 * pluginRows,
+      initialHeight: PlusPanelMetrics.estimatedHeight(
+        builtinCount: count,
+        tileCount: tiles.length,
+        columns: columns,
+        labelSize: labelSize,
+      ),
+      placeholder: _PlusGridPlaceholder(
+        key: const ValueKey('plus-grid-placeholder'),
+        tiles: tiles,
+        builtinCount: count,
+        columns: columns,
+      ),
       autoResize: true,
       retryKey: const ValueKey('native-plus-grid-retry'),
       onCancel: () => Navigator.of(context).maybePop(),
@@ -300,7 +340,7 @@ class _PlusGridState extends ConsumerState<_PlusGrid> {
     );
   }
 
-  Widget _flutterGrid(List<_Tile> tiles) {
+  Widget _flutterGrid(List<_Tile> tiles, int columns) {
     final count = widget.builtins.length;
 
     Widget tile(_Tile item) {
@@ -314,11 +354,24 @@ class _PlusGridState extends ConsumerState<_PlusGrid> {
       );
     }
 
+    Widget rowOf(List<_Tile?> rowTiles) => Row(
+      spacing: PlusPanelMetrics.gap,
+      children: [for (final item in rowTiles) Expanded(child: item == null ? const SizedBox.shrink() : tile(item))],
+    );
+
+    List<_Tile?> padded(List<_Tile> items) => [
+      ...items,
+      for (var i = items.length; i < ((items.length + columns - 1) ~/ columns) * columns; i++) null,
+    ];
+
     return Column(
       children: [
-        Row(
+        Column(
           spacing: PlusPanelMetrics.gap,
-          children: [for (final item in widget.builtins) Expanded(child: tile(item))],
+          children: [
+            for (var start = 0; start < widget.builtins.length; start += columns)
+              rowOf(padded(widget.builtins.sublist(start, (start + columns).clamp(0, widget.builtins.length)))),
+          ],
         ),
         if (tiles.length > count)
           Padding(
@@ -327,18 +380,90 @@ class _PlusGridState extends ConsumerState<_PlusGrid> {
             child: Column(
               spacing: PlusPanelMetrics.gap,
               children: [
-                for (var start = count; start < tiles.length; start += _perRow)
-                  Row(
-                    spacing: PlusPanelMetrics.gap,
-                    children: [
-                      for (var i = start; i < start + _perRow; i++)
-                        Expanded(child: i < tiles.length ? tile(tiles[i]) : const SizedBox.shrink()),
-                    ],
-                  ),
+                for (var start = count; start < tiles.length; start += columns)
+                  rowOf(padded(tiles.sublist(start, (start + columns).clamp(0, tiles.length)))),
               ],
             ),
           ),
       ],
+    );
+  }
+}
+
+/// Static first-frame cover matching the grid's tile geometry. Plain colors
+/// and text only (no filters or animations), removed as soon as the first
+/// native render succeeds.
+class _PlusGridPlaceholder extends StatelessWidget {
+  const _PlusGridPlaceholder({super.key, required this.tiles, required this.builtinCount, required this.columns});
+
+  final List<_Tile> tiles;
+  final int builtinCount;
+  final int columns;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DshColors.of(context);
+    final labelStyle = Theme.of(context).textTheme.labelLarge;
+
+    List<Widget> groupRows(int start, int end, double topGap) {
+      final rows = <Widget>[];
+      for (var rowStart = start; rowStart < end; rowStart += columns) {
+        if (rows.isNotEmpty) rows.add(const SizedBox(height: PlusPanelMetrics.gap));
+        final rowItems = <Widget>[];
+        for (var i = rowStart; i < rowStart + columns; i++) {
+          if (i > rowStart) rowItems.add(const SizedBox(width: PlusPanelMetrics.gap));
+          rowItems.add(
+            Expanded(
+              child: i < end
+                  ? Builder(
+                      builder: (context) {
+                        final (_, icon, label, tint) = tiles[i];
+                        final bg = colors.identity[tint % colors.identity.length];
+                        final fg = colors.onIdentity[tint % colors.onIdentity.length];
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              LayoutBuilder(
+                                builder: (context, constraints) {
+                                  final side = constraints.maxWidth < PlusPanelMetrics.square
+                                      ? constraints.maxWidth
+                                      : PlusPanelMetrics.square;
+                                  return Container(
+                                    width: side,
+                                    height: side,
+                                    decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(18)),
+                                    child: Icon(icon, size: side * 26 / 60, color: fg),
+                                  );
+                                },
+                              ),
+                              const SizedBox(height: 8),
+                              Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: labelStyle),
+                            ],
+                          ),
+                        );
+                      },
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          );
+        }
+        rows.add(Row(crossAxisAlignment: CrossAxisAlignment.start, children: rowItems));
+      }
+      return [if (rows.isNotEmpty) SizedBox(height: topGap), ...rows];
+    }
+
+    return IgnorePointer(
+      child: ExcludeSemantics(
+        child: SingleChildScrollView(
+          physics: const NeverScrollableScrollPhysics(),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [...groupRows(0, builtinCount, 0), ...groupRows(builtinCount, tiles.length, 16)],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -360,7 +485,9 @@ class PlusTile extends StatelessWidget {
     final style = DshThemeStyle.of(context);
     final bg = colors.identity[tint % colors.identity.length];
     final fg = colors.onIdentity[tint % colors.onIdentity.length];
-    final shape = style.pack == null ? Squircle.border(AppShape.lg) : style.shapeFor(BorderRadius.circular(AppShape.lg));
+    final shape = style.pack == null
+        ? Squircle.border(AppShape.lg)
+        : style.shapeFor(BorderRadius.circular(AppShape.lg));
     return Semantics(
       button: true,
       label: label,
@@ -374,11 +501,18 @@ class PlusTile extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                width: PlusPanelMetrics.square,
-                height: PlusPanelMetrics.square,
-                decoration: ShapeDecoration(color: bg, shape: shape),
-                child: Icon(icon, size: 26, color: fg),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final side = constraints.maxWidth < PlusPanelMetrics.square
+                      ? constraints.maxWidth
+                      : PlusPanelMetrics.square;
+                  return Container(
+                    width: side,
+                    height: side,
+                    decoration: ShapeDecoration(color: bg, shape: shape),
+                    child: Icon(icon, size: side * 26 / 60, color: fg),
+                  );
+                },
               ),
               const SizedBox(height: 8),
               Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelLarge),

@@ -18,11 +18,11 @@ import kotlin.math.roundToInt
 
 @Suppress("DEPRECATION")
 class NativePlusGridTest : InstrumentationTestCase() {
-    private fun data(revision: Int, tools: Int) = mapOf(
+    private fun data(revision: Int, tools: Int, labelSize: Double = 14.0) = mapOf(
         "revision" to revision,
         "builtinCount" to 5,
         "labelColor" to 0xff010203L,
-        "labelSize" to 28.0,
+        "labelSize" to labelSize,
         "tiles" to List(5 + tools) {
             mapOf("label" to "Long label $it", "icon" to 0xe012, "fill" to 0xffbbccddL, "fg" to -1)
         },
@@ -44,16 +44,21 @@ class NativePlusGridTest : InstrumentationTestCase() {
             }
         }
         val heights = mutableListOf<Double>()
-        val grid = NativePlusGrid(context, { _, _ -> fail() }, { heights.add(it) })
+        val picks = mutableListOf<Any?>()
+        val grid = NativePlusGrid(context, { _, args -> picks.add(args["index"]) }, { heights.add(it) })
         grid.layoutDirection = View.LAYOUT_DIRECTION_RTL
         grid.render(data(1, 5), Typeface.SERIF, Typeface.MONOSPACE)
         grid.layoutNarrow()
-        assertEquals(3, grid.childCount)
-        assertTrue(heights.single() > 300)
+        // 288dp inner width at 14sp -> 4 columns: 5 builtins wrap into 2 rows,
+        // 5 plugin tools into 2 rows below them.
+        assertEquals(4, grid.childCount)
+        val fourRowHeight = heights.single()
+        assertTrue(fourRowHeight > 200)
         val first = grid.getChildAt(0) as LinearLayout
+        assertEquals(4, first.childCount)
         val cell = first.getChildAt(0) as LinearLayout
-        assertTrue(cell.left > first.getChildAt(4).left)
-        assertTrue(abs(cell.width - first.getChildAt(4).width) <= 1)
+        assertTrue(cell.left > first.getChildAt(3).left)
+        assertTrue(abs(cell.width - first.getChildAt(3).width) <= 1)
         assertEquals(Button::class.java.name, cell.accessibilityClassName)
         assertEquals("Long label 0", cell.contentDescription)
         val icon = cell.getChildAt(0) as TextView
@@ -64,13 +69,39 @@ class NativePlusGridTest : InstrumentationTestCase() {
         assertEquals(1, label.lineCount)
         assertEquals(0xff010203.toInt(), label.currentTextColor)
         assertEquals(Typeface.SERIF, label.typeface)
-        val last = grid.getChildAt(2) as LinearLayout
-        assertEquals(4, last.childCount)
-        assertFalse(last.getChildAt(1).isClickable)
-        grid.render(data(2, 0), Typeface.DEFAULT, Typeface.DEFAULT)
+
+        // Second builtin row: 1 real tile aligned to column 0 + 3 inert fillers.
+        val builtinRest = grid.getChildAt(1) as LinearLayout
+        assertEquals(4, builtinRest.childCount)
+        assertTrue(builtinRest.getChildAt(0).isClickable)
+        assertEquals("Long label 4", (builtinRest.getChildAt(0) as LinearLayout).contentDescription)
+        assertFalse(builtinRest.getChildAt(1).isClickable)
+        // First plugin row starts with global index 5 on the next row.
+        val pluginRow = grid.getChildAt(2) as LinearLayout
+        assertEquals("Long label 5", (pluginRow.getChildAt(0) as LinearLayout).contentDescription)
+        assertEquals(4, (grid.getChildAt(3) as LinearLayout).childCount)
+        assertFalse((grid.getChildAt(3) as LinearLayout).getChildAt(1).isClickable)
+
+        // Large labels (>= 24 logical px) drop to 2 columns and more rows.
+        grid.render(data(2, 5, labelSize = 28.0), Typeface.SERIF, Typeface.MONOSPACE)
         grid.layoutNarrow()
-        assertEquals(1, grid.childCount)
-        assertTrue(heights.last() < heights.first())
+        assertEquals(6, grid.childCount)
+        assertEquals(2, (grid.getChildAt(0) as LinearLayout).childCount)
+        assertTrue(heights.last() > fourRowHeight)
+
+        // Measured width change reflows without a fresh render call: at 18.2sp
+        // 288dp gives 3 columns (5 builtins + 4 tools -> 2 + 2 rows), while
+        // 358dp gives 4 columns (2 + 1 = 3 rows).
+        grid.render(data(3, 4, labelSize = 18.2), Typeface.DEFAULT, Typeface.DEFAULT)
+        grid.layoutNarrow()
+        assertEquals(4, grid.childCount)
+        val density = context.resources.displayMetrics.density
+        grid.measure(
+            View.MeasureSpec.makeMeasureSpec((358 * density).roundToInt(), View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        assertEquals(3, grid.childCount)
+        assertTrue(picks.isEmpty())
         grid.dispose()
     }
 
@@ -127,12 +158,13 @@ class NativePlusGridTest : InstrumentationTestCase() {
         val calls = mutableListOf<Pair<String, Map<String, Any>>>()
         val grid = NativePlusGrid(instrumentation.targetContext, { method, args -> calls.add(method to args) }, {})
         grid.render(data(1, 5), Typeface.DEFAULT, Typeface.DEFAULT)
-        val old = (grid.getChildAt(2) as LinearLayout).getChildAt(0)
+        // 4 columns: rows 0-1 are builtins, rows 2-3 are plugins (index 9 starts row 3).
+        val old = (grid.getChildAt(3) as LinearLayout).getChildAt(0)
         old.performClick()
         grid.render(data(2, 1), Typeface.DEFAULT, Typeface.DEFAULT)
         old.performClick()
         grid.render(data(1, 5), Typeface.DEFAULT, Typeface.DEFAULT)
-        val current = (grid.getChildAt(1) as LinearLayout).getChildAt(0)
+        val current = (grid.getChildAt(2) as LinearLayout).getChildAt(0)
         current.performClick()
         grid.dispose()
         current.performClick()

@@ -104,7 +104,21 @@ class _LetterAvatar extends StatelessWidget {
   }
 }
 
-/// 一行的副标题:模式 · 用时 · 下级,以及子代理实际使用的 provider/model。
+/// 行内显示的短模型名：去掉与 provider 重复的前缀或冗长的命名空间路径，
+/// 保留模型 id 主体（如 `kimi-k3.2-flash`、`gpt-5.2-codex`）。
+/// 完整 `provider / model` 始终放在 [AgentRow.semanticsDetails] 里供读屏使用。
+String compactSubagentModelName(String model, {String? provider}) {
+  var name = model.trim();
+  final p = provider?.trim() ?? '';
+  if (p.isNotEmpty && name.toLowerCase().startsWith('${p.toLowerCase()}/')) {
+    name = name.substring(p.length + 1);
+  }
+  final slash = name.lastIndexOf('/');
+  if (slash >= 0 && slash < name.length - 1) name = name.substring(slash + 1);
+  return name.isEmpty ? model : name;
+}
+
+/// 一行的副标题:模式 · 用时 · 下级,以及子代理的短模型名（各占一行，最多两行）。
 /// 运行中的用时每秒走。
 class _NodeSubtitle extends StatelessWidget {
   const _NodeSubtitle({required this.node, this.current = false});
@@ -145,7 +159,7 @@ class _NodeSubtitle extends StatelessWidget {
       children: [
         primary,
         const SizedBox(height: 2),
-        text(l10n.viewModelLabel('${model.provider} / ${model.model}'), maxLines: null),
+        text(l10n.viewModelLabel(compactSubagentModelName(model.model, provider: model.provider))),
       ],
     );
   }
@@ -288,7 +302,7 @@ class SubagentRow extends StatelessWidget {
       tone: agentTone(node.state),
       stateLabel: node.state.label,
       depth: depth,
-      subtitleMaxLines: null,
+      subtitleMaxLines: 2,
       semanticsDetails: model == null ? null : l10n.viewModelLabel('${model.provider} / ${model.model}'),
       onTap: tappable ? () => onOpen!(node) : null,
     );

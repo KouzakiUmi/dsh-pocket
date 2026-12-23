@@ -40,5 +40,6 @@ class NativePanelHost extends NativePanel {
     super.timeout,
     super.onRetry,
     super.onCancel,
+    super.placeholder,
   }) : super(errorIcon: AppIcons.offline);
 }

@@ -8,7 +8,9 @@
 import 'dart:async';
 
 import 'package:dsh_app/state/agents_state.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/chat_state.dart';
+import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/workspace_state.dart';
 import 'package:dsh_app/ui/agents/agent_widgets.dart';
@@ -31,6 +33,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../chat/support/harness.dart';
 import '../chat/support/sample_chat.dart';
+import '../support/native_settings_view.dart';
 import 'support.dart';
 
 ChatState _parentChat() => ChatState(
@@ -97,8 +100,165 @@ void main() {
   setUp(() => runClock = () => agentsNow);
   tearDown(() => runClock = DateTime.now);
 
+  group('native compact rows', () {
+    bool fitsOneLine(String text, double fontSize, double maxWidth, TextScaler scaler) {
+      final p = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: TextStyle(fontSize: fontSize),
+        ),
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout(maxWidth: maxWidth);
+      final ok = !p.didExceedMaxLines && p.height < fontSize * scaler.scale(1.8);
+      p.dispose();
+      return ok;
+    }
+
+    Future<Map> openNative(WidgetTester tester, {required double width, double scale = 1}) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 900);
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      late Map model;
+      mockNativeSettingsView((_, m) => model = m);
+      const longLabel = '这是一个极长的子代理任务标题包含多行\n换行与混合模型路径用来验证窄屏与大字号仍然只有一行标题';
+      final sessions = <String, SessionSummary>{
+        parentId: SessionSummary(
+          sessionId: parentId,
+          updatedAt: agentsNow,
+          running: false,
+          blank: false,
+          agentAvailable: true,
+          projections: SessionProjections(1, {
+            'subagentCatalog': [
+              {'id': 'c1', 'mode': 'continuable', 'label': '审查鉴权与边界条件'},
+              {'id': 'c2', 'mode': 'external', 'label': '外部任务'},
+            ],
+          }),
+        ),
+        'c1': SessionSummary(
+          sessionId: 'c1',
+          updatedAt: agentsNow,
+          running: false,
+          blank: false,
+          agentAvailable: true,
+          parentSessionId: parentId,
+          origin: 'subagent',
+          projections: SessionProjections(1, {
+            'subagent': {'mode': 'continuable', 'label': '审查鉴权与边界条件'},
+            'subagentTiming': {'settledMs': 83000, 'lastTurnCompleted': true},
+            'modelSelection': {
+              'lastUsed': {'provider': 'workbuddy', 'model': 'kimi-k3.2-flash'},
+            },
+            'subagentCatalog': [
+              {'id': 'c3', 'mode': 'one-shot', 'label': longLabel},
+            ],
+          }),
+        ),
+        'c3': SessionSummary(
+          sessionId: 'c3',
+          updatedAt: agentsNow,
+          running: true,
+          blank: false,
+          agentAvailable: true,
+          parentSessionId: 'c1',
+          origin: 'subagent',
+          projections: SessionProjections(1, {
+            'subagent': {'mode': 'one-shot', 'label': longLabel},
+            'subagentTiming': {
+              'settledMs': 0,
+              'active': {'since': agentsNow.subtract(const Duration(seconds: 47)).millisecondsSinceEpoch},
+            },
+            'modelSelection': {
+              'next': {'provider': 'custom-gw', 'model': 'vendor/gpt-5.2-codex'},
+            },
+          }),
+        ),
+        'c2': SessionSummary(
+          sessionId: 'c2',
+          updatedAt: agentsNow,
+          running: false,
+          blank: false,
+          agentAvailable: false,
+          parentSessionId: parentId,
+          origin: 'subagent',
+          projections: SessionProjections(1, {
+            'subagent': {'mode': 'external', 'label': '外部任务'},
+          }),
+        ),
+      };
+      final harness = ChatHarness(session: parentId);
+      await tester.pumpWidget(
+        testApp(
+          const Scaffold(body: Text('home')),
+          overrides: [
+            ...harness.overrides,
+            operatingSystemProvider.overrideWithValue('android'),
+            activeConnectionProvider.overrideWithValue(AsyncData(fakeConnection)),
+            ...agentsOverrides(sessions),
+          ],
+        ),
+      );
+      final context = tester.element(find.text('home'));
+      unawaited(
+        Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => const LineageSheet(sessionId: parentId))),
+      );
+      await pumpFrames(tester, 8);
+      return model;
+    }
+
+    List<Map> nativeRows(Map model) => [
+      for (final group in model['groups'] as List) ...((group as Map)['rows'] as List).cast<Map>(),
+    ];
+
+    testWidgets('320dp: one-line title and compact detail, short model and full semantic route', (tester) async {
+      final rows = nativeRows(await openNative(tester, width: 320));
+      expect(rows, hasLength(3));
+      final c1 = rows[0], c3 = rows[1], ext = rows[2];
+      expect(c1['detail'], contains('kimi-k3.2-flash'));
+      expect(c1['detail'], isNot(contains('workbuddy')));
+      expect(c3['title'], startsWith('↳ '));
+      expect(c3['detail'], isNot(contains('custom-gw / vendor')));
+      expect(ext['enabled'], isFalse);
+      for (final row in rows) {
+        expect(row['title'], isNot(contains('\n')));
+        expect(fitsOneLine(row['title'] as String, 15, 320 - kLineageNativeTextInset, TextScaler.noScaling), isTrue);
+        expect(fitsOneLine(row['detail'] as String, 13, 320 - kLineageNativeTextInset, TextScaler.noScaling), isTrue);
+        expect(row['semanticLabel'], isNotEmpty);
+      }
+      expect(c1['semanticLabel'], contains('模型：workbuddy / kimi-k3.2-flash'));
+      expect(c3['semanticLabel'], contains('模型：custom-gw / vendor/gpt-5.2-codex'));
+      expect(c3['semanticLabel'], contains('这是一个极长的子代理任务标题包含多行 换行与混合模型路径'));
+    });
+
+    testWidgets('large text scale on 320dp keeps native rows one-line and full model semantics', (tester) async {
+      final rows = nativeRows(await openNative(tester, width: 320, scale: 1.6));
+      for (final row in rows) {
+        expect(
+          fitsOneLine(row['title'] as String, 15, 320 - kLineageNativeTextInset, const TextScaler.linear(1.6)),
+          isTrue,
+        );
+        expect(
+          fitsOneLine(row['detail'] as String, 13, 320 - kLineageNativeTextInset, const TextScaler.linear(1.6)),
+          isTrue,
+        );
+      }
+      expect(rows.first['semanticLabel'], contains('模型：workbuddy / kimi-k3.2-flash'));
+    });
+
+    testWidgets('mixed models show compact names and preserve openable flags', (tester) async {
+      final rows = nativeRows(await openNative(tester, width: 390));
+      expect(rows.first['kind'], 'action');
+      expect(rows.first['enabled'], isTrue);
+      expect(rows.last['enabled'], isFalse);
+    });
+  });
+
   group('details tab', () {
-    testWidgets('the tree: states, nesting, the dispatch log under it', (tester) async {
+    testWidgets('the tree: states, nesting, short models with full model semantics', (tester) async {
       await _pumpTab(tester);
       expect(find.text('3 个子代理'), findsOneWidget);
       expect(find.text('审查改动'), findsWidgets);
@@ -107,11 +267,12 @@ void main() {
       expect(find.text('运行中'), findsOneWidget);
       expect(find.text('出错'), findsOneWidget);
       expect(find.text('派活记录'), findsOneWidget);
-      expect(find.text('模型：deepseek-official / deepseek-v4-pro'), findsOneWidget);
-      expect(find.text('模型：openai / gpt-5.2-codex'), findsOneWidget);
+      expect(find.text('模型：deepseek-v4-pro'), findsOneWidget);
+      expect(find.text('模型：gpt-5.2-codex'), findsOneWidget);
+      expect(find.text('模型：deepseek-official / deepseek-v4-pro'), findsNothing);
       expect(find.bySemanticsLabel('审查改动，已完成 · 模型：deepseek-official / deepseek-v4-pro'), findsOneWidget);
-      final longRoute = tester.widget<Text>(find.text('模型：deepseek-official / deepseek-v4-pro'));
-      expect(longRoute.maxLines, isNull);
+      final longRoute = tester.widget<Text>(find.text('模型：deepseek-v4-pro'));
+      expect(longRoute.maxLines, 1);
       // The running child's time ticks from its open turn.
       expect(find.textContaining('47 秒'), findsOneWidget);
       // The nested child sits one indent further in.
@@ -124,33 +285,60 @@ void main() {
       expect(nested.left - top.left, closeTo(SubagentRow.indent, 0.01));
     });
 
-    testWidgets('a long model route wraps without truncation on a narrow indented row', (tester) async {
-      usePhoneView(tester);
-      const provider = 'very-long-provider-name-that-forces-the-route-to-wrap';
-      const model = 'very-long-model-name-that-must-stay-readable';
-      final node = SubagentNode(
-        id: 'long-route',
-        parentId: parentId,
-        label: '长路由',
-        mode: SubagentMode.continuable,
-        state: AgentRunState.completed,
-        model: const ModelSelection(provider: provider, model: model),
-      );
-      await tester.pumpWidget(
-        testApp(
-          Scaffold(
-            body: Align(
-              alignment: Alignment.topLeft,
-              child: SizedBox(width: 260, child: SubagentRow(node: node, depth: 2)),
-            ),
-          ),
-        ),
-      );
-      await pumpFrames(tester, 4);
-      final route = find.text('模型：$provider / $model');
-      expect(tester.widget<Text>(route).maxLines, isNull);
-      expect(tester.renderObject<RenderParagraph>(route).didExceedMaxLines, isFalse);
-      expect(tester.takeException(), isNull);
+    testWidgets('long model route and long title stay one-line each on narrow rows; full route in semantics', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      try {
+        const provider = 'very-long-provider-name-that-would-wrap';
+        const model = 'vendor/very-long-model-name-that-must-not-push-three-lines';
+        const label = '超长任务标题包含中英文和数字12345用来验证窄屏与大字号下最多只有一行标题';
+        final node = SubagentNode(
+          id: 'long-route',
+          parentId: parentId,
+          label: label,
+          mode: SubagentMode.continuable,
+          state: AgentRunState.completed,
+          model: const ModelSelection(provider: provider, model: model),
+        );
+        final shortModel = compactSubagentModelName(model, provider: provider);
+        expect(shortModel, 'very-long-model-name-that-must-not-push-three-lines');
+        for (final width in [320.0, 260.0]) {
+          for (final scale in [1.0, 1.6]) {
+            await tester.pumpWidget(
+              testApp(
+                MediaQuery.withClampedTextScaling(
+                  minScaleFactor: scale,
+                  maxScaleFactor: scale,
+                  child: Scaffold(
+                    body: Align(
+                      alignment: Alignment.topLeft,
+                      child: SizedBox(
+                        width: width,
+                        child: SubagentRow(node: node, depth: 2),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+            await pumpFrames(tester, 4);
+            final route = find.text('模型：$shortModel');
+            expect(tester.widget<Text>(route).maxLines, 1);
+            expect(tester.widget<Text>(route).overflow, TextOverflow.ellipsis);
+            final titleFinder = find.text(label);
+            expect(tester.widget<Text>(titleFinder).maxLines, 1);
+            expect(tester.renderObject<RenderParagraph>(titleFinder).size.height, lessThan(30 * scale));
+            expect(tester.takeException(), isNull);
+            expect(
+              find.bySemanticsLabel(RegExp('模型：${RegExp.escape(provider)} / ${RegExp.escape(model)}')),
+              findsWidgets,
+            );
+          }
+        }
+      } finally {
+        handle.dispose();
+      }
     });
 
     testWidgets('a row opens that conversation, routed through its parent', (tester) async {
@@ -205,8 +393,8 @@ void main() {
       await pumpFrames(tester, 8);
       expect(find.byType(LineageSheet), findsOneWidget);
       expect(find.text('3 个子代理'), findsOneWidget);
-      expect(find.text('模型：deepseek-official / deepseek-v4-pro'), findsOneWidget);
-      expect(find.text('模型：openai / gpt-5.2-codex'), findsOneWidget);
+      expect(find.text('模型：deepseek-v4-pro'), findsOneWidget);
+      expect(find.text('模型：gpt-5.2-codex'), findsOneWidget);
       await tester.tap(find.widgetWithText(SubagentRow, '审查改动'));
       await pumpFrames(tester, 8);
       expect(find.byType(LineageSheet), findsNothing);

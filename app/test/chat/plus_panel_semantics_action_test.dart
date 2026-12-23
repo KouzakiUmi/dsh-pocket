@@ -1,5 +1,8 @@
 import 'dart:ui' as ui;
 
+import 'package:dsh_app/plugins/native/native_model.dart';
+import 'package:dsh_app/plugins/native/native_state.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/ui/chat/widgets/plus_panel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -70,5 +73,55 @@ void main() {
     } finally {
       handle.dispose();
     }
+  });
+
+  testWidgets('non-Android 5 builtins wrap on 4 aligned columns and plugin tiles keep aligned rows and taps', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    const tool = NativeAction(package: 'pkg.tool', surface: NativeSurface.composerTools, id: 't1', label: '插件工具');
+    PlusChoice? picked;
+    await tester.pumpWidget(
+      testApp(
+        Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async => picked = await showPlusPanel(context, generate: true, call: true),
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+        overrides: [
+          operatingSystemProvider.overrideWithValue('linux'),
+          nativeComposerToolsProvider.overrideWith((ref) => const [tool]),
+        ],
+      ),
+    );
+    await tester.tap(find.text('打开'));
+    await pumpFrames(tester);
+    expect(find.byType(PlusTile), findsNWidgets(6));
+
+    final rects = [for (var i = 0; i < 6; i++) tester.getRect(find.byType(PlusTile).at(i))];
+    // Row 0: 4 builtins; row 1: 1 builtin aligned to col 0; plugins keep their
+    // own block below (top 16) on the same column widths.
+    for (var i = 1; i < 4; i++) {
+      expect(rects[i].top, closeTo(rects[0].top, 0.01));
+      expect(rects[i].width, closeTo(rects[0].width, 0.01));
+    }
+    expect(rects[4].left, closeTo(rects[0].left, 0.01));
+    expect(rects[4].top, greaterThan(rects[0].bottom));
+    final plugin = find.widgetWithText(PlusTile, '插件工具');
+    expect(plugin, findsOneWidget);
+    final pluginRect = tester.getRect(plugin);
+    expect(pluginRect.left, closeTo(rects[0].left, 0.01));
+    expect(pluginRect.width, closeTo(rects[0].width, 0.01));
+    expect(pluginRect.top, greaterThan(rects[4].bottom + 8));
+    expect(find.byKey(const ValueKey('plus-plugin-tools')), findsOneWidget);
+    await tester.tap(plugin);
+    await pumpFrames(tester);
+    expect(picked, isA<NativeToolChoice>().having((v) => v.action, 'action', tool));
+    expect(tester.takeException(), isNull);
   });
 }

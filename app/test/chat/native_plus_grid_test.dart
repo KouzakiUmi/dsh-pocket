@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/plugins/native/native_model.dart';
 import 'package:dsh_app/plugins/native/native_state.dart';
@@ -51,6 +53,7 @@ void main() {
     bool files = true,
     bool generate = false,
     bool call = false,
+    bool expectNative = true,
   }) async {
     usePhoneView(tester);
     final harness = ChatHarness(session: null);
@@ -76,7 +79,7 @@ void main() {
     );
     await tester.tap(find.text('打开菜单'));
     await pumpFrames(tester, 8);
-    expect(find.byType(AndroidView), findsOneWidget);
+    if (expectNative) expect(find.byType(AndroidView), findsOneWidget);
     expect(find.byType(PlusTile), findsNothing);
   }
 
@@ -357,5 +360,110 @@ void main() {
     expect(choices.length, 2);
     expect((choices.last as AttachChoice).source, AttachSource.camera);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('plus grid placeholder covers until first render ack, never recreates view, and picks work after lift', (
+    tester,
+  ) async {
+    usePhoneView(tester);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    Completer<void>? gate = Completer<void>();
+    var creates = 0;
+    late MethodChannel channel;
+    Map? lastModel;
+    final openedChannels = <MethodChannel>[];
+    messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+      if (call.method == 'resize') return call.arguments;
+      if (call.method != 'create') return null;
+      creates++;
+      final id = (call.arguments as Map)['id'];
+      channel = MethodChannel('dsh/native/plus_grid/$id');
+      openedChannels.add(channel);
+      messenger.setMockMethodCallHandler(channel, (request) async {
+        if (request.method == 'render') {
+          lastModel = request.arguments as Map;
+          final pending = gate;
+          if (pending != null) await pending.future;
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      return id;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+      for (final c in openedChannels) {
+        messenger.setMockMethodCallHandler(c, null);
+      }
+    });
+
+    PlusChoice? picked;
+    final harness = ChatHarness(session: null);
+    await tester.pumpWidget(
+      testApp(
+        Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async => picked = await showPlusPanel(context, generate: true, call: true),
+              child: const Text('打开菜单'),
+            ),
+          ),
+        ),
+        overrides: [...harness.overrides, operatingSystemProvider.overrideWithValue('android')],
+      ),
+    );
+    await tester.tap(find.text('打开菜单'));
+    await pumpFrames(tester, 8);
+
+    const coverKey = ValueKey('plus-grid-placeholder');
+    expect(find.byKey(coverKey), findsOneWidget);
+    expect(find.byType(AndroidView), findsOneWidget);
+    final viewState = tester.state(find.byType(AndroidView));
+    final estimatedHeight = tester.getSize(find.byType(AndroidView)).height;
+
+    await messenger.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(const MethodCall('height', 216.0)),
+      (_) {},
+    );
+    await pumpFrames(tester, 2);
+    expect(tester.getSize(find.byType(AndroidView)).height, 216.0);
+    expect(find.byKey(coverKey), findsOneWidget);
+
+    gate!.complete();
+    gate = null;
+    await pumpFrames(tester, 4);
+    expect(find.byKey(coverKey), findsNothing);
+    expect(tester.state(find.byType(AndroidView)), same(viewState));
+    expect(tester.getSize(find.byType(AndroidView)).height, 216.0);
+    expect(estimatedHeight, greaterThan(200));
+    expect(creates, 1);
+
+    await messenger.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(MethodCall('pick', {'revision': lastModel!['revision'], 'index': 4})),
+      (_) {},
+    );
+    await pumpFrames(tester, 8);
+    expect(picked, isA<CallChoice>());
+    expect(find.byType(AndroidView), findsNothing);
+  });
+
+  testWidgets('plus grid failure removes placeholder and retry replaces failed attempt', (tester) async {
+    grid.failRender = true;
+    await mount(tester, expectNative: false);
+    const coverKey = ValueKey('plus-grid-placeholder');
+    expect(find.byKey(coverKey), findsNothing);
+    expect(find.byKey(const ValueKey('native-plus-grid-retry')), findsOneWidget);
+    expect(find.byType(AndroidView), findsNothing);
+
+    grid.failRender = false;
+    await tester.tap(find.byKey(const ValueKey('native-plus-grid-retry')));
+    await pumpFrames(tester, 8);
+    expect(find.byKey(coverKey), findsNothing);
+    expect(find.byType(AndroidView), findsOneWidget);
+    expect(grid.channels, hasLength(2));
+    await pick(tester, 0);
+    expect(choices.single, isA<AttachChoice>());
   });
 }
