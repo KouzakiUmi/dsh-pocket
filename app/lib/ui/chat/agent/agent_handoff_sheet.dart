@@ -9,7 +9,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/agent_backend_state.dart';
+import '../../../state/connection_state.dart';
+import '../../../state/hosts_state.dart';
 import '../../common/app_sheet.dart';
+import '../../common/native_action_panel.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../settings/settings_widgets.dart' show SettingsTile;
 import 'agent_mark.dart';
@@ -52,6 +55,8 @@ String agentHandoffText(L10n l10n, AgentHandoff handoff, String source) {
   return lines.join('\n');
 }
 
+typedef _HandoffScope = ({HostRef host, HostConnection? connection, String backend, int conversation});
+
 class _HandoffSheet extends ConsumerStatefulWidget {
   const _HandoffSheet();
 
@@ -62,30 +67,148 @@ class _HandoffSheet extends ConsumerStatefulWidget {
 class _HandoffSheetState extends ConsumerState<_HandoffSheet> {
   AgentBackendInfo? _target;
   Future<String>? _text;
+  String? _source;
+  bool _starting = false;
+  bool _reading = false;
+  bool _startFailed = false;
+  bool _invalid = false;
+  int _selection = 0;
+  _HandoffScope? _destination;
+  late final _HandoffScope _owner;
 
-  void _pick(AgentBackendInfo target, String source) {
-    Feel.tick();
-    final l10n = context.l10n;
+  @override
+  void initState() {
+    super.initState();
+    _owner = _scope;
+  }
+
+  _HandoffScope get _scope {
+    final chat = ref.read(agentChatProvider);
+    return (
+      host: ref.read(activeHostProvider),
+      connection: ref.read(activeConnectionProvider).value,
+      backend: chat.backendId,
+      conversation: chat.conversation,
+    );
+  }
+
+  bool get _sameHost =>
+      ref.read(activeHostProvider) == _owner.host && ref.read(activeConnectionProvider).value == _owner.connection;
+
+  bool get _sameSource => _scope == _owner;
+
+  bool get _active => mounted && !_invalid && _sameSource && ModalRoute.isCurrentOf(context) != false;
+
+  void _sourceChanged() {
+    if (_sameSource || _invalid) return;
+    // The one source change caused by our own successful continuation is
+    // expected. Any other change retires this sheet, including switching away
+    // and back before a delayed native callback arrives.
+    if (_starting &&
+        _sameHost &&
+        ref.read(agentBackendChoiceProvider) == _target?.id &&
+        _scope.backend == _target?.id) {
+      _destination ??= _scope;
+      if (_scope == _destination) return;
+    }
+    setState(() => _invalid = true);
+  }
+
+  bool _eligible(String id) {
+    final disabled = ref.read(disabledAgentBackendsProvider);
+    if (disabled.isLoading || disabled.hasError || disabled.value?.contains(id) != false) return false;
+    final inventory = ref.read(agentBackendsProvider);
+    if (inventory.isLoading || inventory.hasError) return false;
+    return inventory.value?.backends.any(
+          (b) => b.id == id && b.id != _owner.backend && b.installed && !b.stale && b.installVersion == null,
+        ) ==
+        true;
+  }
+
+  void _back(int selection) {
+    if (!_active || _starting || selection != _selection) return;
     setState(() {
-      _target = target;
-      _text = ref.read(agentChatProvider.notifier).handoff().then((h) => agentHandoffText(l10n, h, source));
+      _selection++;
+      _target = null;
+      _source = null;
+      _text = null;
+      _reading = false;
+      _startFailed = false;
     });
   }
 
-  Future<void> _start(String text) async {
+  void _pick(AgentBackendInfo target, String source, int selection) {
+    if (!_active || _starting || _target != null || selection != _selection || !_eligible(target.id)) return;
     Feel.tick();
+    setState(() {
+      _target = target;
+      _source = source;
+    });
+    _preview(target, source, selection);
+  }
+
+  void _preview(AgentBackendInfo target, String source, int selection) {
+    if (!_active || _starting || _reading || selection != _selection || _target != target) return;
+    final l10n = context.l10n;
+    setState(() {
+      _startFailed = false;
+      _reading = true;
+      _text = Future.sync(() => ref.read(agentChatProvider.notifier).handoff())
+          .then((h) => agentHandoffText(l10n, h, source))
+          .whenComplete(() {
+            if (mounted && selection == _selection && _target == target) _reading = false;
+          });
+      // A synchronous Host failure can arrive before FutureBuilder subscribes
+      // next frame. Keep it available to the preview without an unhandled error.
+      _text!.ignore();
+    });
+  }
+
+  Future<void> _start(AgentBackendInfo target, String text, int selection) async {
+    if (!_active || _starting || selection != _selection || _target != target) return;
+    if (!_eligible(target.id)) {
+      setState(() => _startFailed = true);
+      return;
+    }
+    Feel.tick();
+    final route = ModalRoute.of(context);
     final navigator = Navigator.of(context);
-    await continueInAgent(ref, _target!.id, text);
-    if (navigator.mounted) navigator.pop();
+    setState(() {
+      _starting = true;
+      _startFailed = false;
+    });
+    try {
+      await continueInAgent(ref, target.id, text);
+      // Selecting a backend replaces the source chat. Close only this sheet,
+      // and only if continuation actually selected the requested destination.
+      if (mounted &&
+          !_invalid &&
+          _sameHost &&
+          ref.read(agentBackendChoiceProvider) == target.id &&
+          route?.isCurrent == true) {
+        navigator.pop();
+      } else if (mounted) {
+        setState(() => _startFailed = true);
+      }
+    } catch (_) {
+      if (mounted) setState(() => _startFailed = true);
+    } finally {
+      if (mounted) setState(() => _starting = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(activeHostProvider, (_, _) => _sourceChanged());
+    ref.listen(activeConnectionProvider.select((v) => v.value), (_, _) => _sourceChanged());
+    ref.listen(agentChatProvider.select((v) => (v.backendId, v.conversation)), (_, _) => _sourceChanged());
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final current = ref.watch(agentChatProvider.select((v) => v.backendId));
-    final backends = ref.watch(agentBackendsProvider).value?.backends ?? const <AgentBackendInfo>[];
-    final disabled = ref.watch(disabledAgentBackendsProvider).value ?? const <String>{};
+    final inventory = ref.watch(agentBackendsProvider);
+    final available = ref.watch(disabledAgentBackendsProvider);
+    final backends = inventory.value?.backends ?? const <AgentBackendInfo>[];
+    final disabled = available.value ?? const <String>{};
     final source = backends.where((b) => b.id == current).firstOrNull?.label ?? current;
     final targets = [
       for (final b in backends)
@@ -93,6 +216,24 @@ class _HandoffSheetState extends ConsumerState<_HandoffSheet> {
     ];
     final hint = theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant);
     final target = _target;
+    final selection = _selection;
+    final native = ref.watch(nativeActionsProvider);
+    final loading = available.isLoading || inventory.isLoading;
+    final failed = available.hasError || inventory.hasError;
+
+    if (_invalid) {
+      return SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SheetTitleBar(l10n.agentHandoffTitle),
+            Text(l10n.agentHandoffFailed, style: hint),
+            TextButton(onPressed: () => Navigator.of(context).maybePop(), child: Text(l10n.commonCancel)),
+          ],
+        ),
+      );
+    }
 
     return SafeArea(
       top: false,
@@ -104,41 +245,80 @@ class _HandoffSheetState extends ConsumerState<_HandoffSheet> {
           children: [
             SheetTitleBar(target == null ? l10n.agentHandoffTitle : l10n.agentHandoffTo(target.label)),
             if (target == null) ...[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset + 4, 0, SheetTitleBar.inset + 4, 12),
-                child: Text(targets.isEmpty ? l10n.agentHandoffNone : l10n.agentHandoffIntro, style: hint),
-              ),
-              if (targets.isNotEmpty)
-                SheetGroup(
-                  margin: const EdgeInsets.symmetric(horizontal: SheetTitleBar.inset),
-                  children: [
-                    for (final b in targets)
-                      SettingsTile(
-                        leading: AgentMark(id: b.id, label: b.label),
-                        title: b.label,
-                        subtitle: b.signInMissing ? l10n.agentBackendNeedsLogin : b.version,
-                        onTap: () => _pick(b, source),
-                      ),
+              if (native && !failed)
+                NativeActionPanel(
+                  key: ValueKey((
+                    selection,
+                    loading,
+                    Object.hashAll(targets.map((b) => (b.id, b.label, b.version, b.signInMissing))),
+                  )),
+                  detail: loading
+                      ? null
+                      : targets.isEmpty
+                      ? l10n.agentHandoffNone
+                      : l10n.agentHandoffIntro,
+                  busy: loading,
+                  groups: [
+                    PanelActionGroup([
+                      for (final b in targets)
+                        PanelAction(
+                          b.label,
+                          () => _pick(b, source, selection),
+                          hint: b.signInMissing ? l10n.agentBackendNeedsLogin : b.version,
+                        ),
+                    ]),
                   ],
+                )
+              else ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset + 4, 0, SheetTitleBar.inset + 4, 12),
+                  child: Text(
+                    failed
+                        ? l10n.agentHandoffFailed
+                        : targets.isEmpty
+                        ? l10n.agentHandoffNone
+                        : l10n.agentHandoffIntro,
+                    style: hint,
+                  ),
                 ),
+                if (failed)
+                  TextButton(
+                    onPressed: () {
+                      ref.invalidate(agentBackendsProvider);
+                      ref.invalidate(disabledAgentBackendsProvider);
+                    },
+                    child: Text(l10n.commonRetry),
+                  )
+                else if (!native && targets.isNotEmpty)
+                  SheetGroup(
+                    margin: const EdgeInsets.symmetric(horizontal: SheetTitleBar.inset),
+                    children: [
+                      for (final b in targets)
+                        SettingsTile(
+                          leading: AgentMark(id: b.id, label: b.label),
+                          title: b.label,
+                          subtitle: b.signInMissing ? l10n.agentBackendNeedsLogin : b.version,
+                          onTap: () => _pick(b, source, selection),
+                        ),
+                    ],
+                  ),
+              ],
             ] else
               FutureBuilder<String>(
+                key: ObjectKey(_text),
                 future: _text,
                 builder: (context, snapshot) {
-                  if (snapshot.hasError) {
-                    return Padding(
-                      padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset + 4, 0, SheetTitleBar.inset + 4, 8),
-                      child: Text(l10n.agentHandoffFailed, style: hint),
-                    );
-                  }
-                  final text = snapshot.data;
+                  final text = snapshot.hasError ? null : snapshot.data;
                   return Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Padding(
                         padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset + 4, 0, SheetTitleBar.inset + 4, 10),
-                        child: Text(l10n.agentHandoffPreview, style: hint),
+                        child: Text(
+                          snapshot.hasError || _startFailed ? l10n.agentHandoffFailed : l10n.agentHandoffPreview,
+                          style: hint,
+                        ),
                       ),
                       Container(
                         margin: const EdgeInsets.symmetric(horizontal: SheetTitleBar.inset),
@@ -147,7 +327,12 @@ class _HandoffSheetState extends ConsumerState<_HandoffSheet> {
                           color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.6),
                           borderRadius: BorderRadius.circular(14),
                         ),
-                        child: text == null
+                        child: snapshot.hasError
+                            ? TextButton(
+                                onPressed: () => _preview(target, _source!, selection),
+                                child: Text(l10n.commonRetry),
+                              )
+                            : text == null
                             ? const SizedBox(
                                 height: 96,
                                 child: Center(child: CircularProgressIndicator.adaptive(strokeWidth: 2)),
@@ -163,12 +348,14 @@ class _HandoffSheetState extends ConsumerState<_HandoffSheet> {
                           mainAxisAlignment: MainAxisAlignment.end,
                           children: [
                             TextButton(
-                              onPressed: () => setState(() => _target = null),
+                              onPressed: _starting ? null : () => _back(selection),
                               child: Text(l10n.agentHandoffBack),
                             ),
                             const SizedBox(width: 8),
                             FilledButton(
-                              onPressed: text == null ? null : () => unawaited(_start(text)),
+                              onPressed: text == null || _starting
+                                  ? null
+                                  : () => unawaited(_start(target, text, selection)),
                               child: Text(l10n.agentHandoffStart(target.label)),
                             ),
                           ],
