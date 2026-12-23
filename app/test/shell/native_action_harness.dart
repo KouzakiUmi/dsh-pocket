@@ -13,6 +13,7 @@ class NativeActionHarness {
         type,
         anyOf(
           'dsh/native/action_panel',
+          'dsh/native/session_list',
           'dsh/native/session_search',
           'dsh/native/composer_palette',
           'dsh/native/composer_strip',
@@ -31,6 +32,9 @@ class NativeActionHarness {
         } else if (type == 'dsh/native/session_search') {
           search = render.arguments as Map;
           searchChannel = channel;
+        } else if (type == 'dsh/native/session_list') {
+          list = render.arguments as Map;
+          listChannel = channel;
         }
         return null;
       });
@@ -42,9 +46,15 @@ class NativeActionHarness {
 
   final TestDefaultBinaryMessenger messenger;
   bool failRender = false;
-  late Map panel, search, palette;
-  late MethodChannel panelChannel, searchChannel, paletteChannel;
+  late Map panel, search, palette, list;
+  late MethodChannel panelChannel, searchChannel, paletteChannel, listChannel;
+  int _listEvent = 0;
   List<Map> rows([int group = 0]) => (panel['groups'][group]['rows'] as List).cast<Map>();
+  List<Map> listRows() => (list['rows'] as List).cast<Map>();
+
+  /// Display index of a session row in the native drawer list, or -1.
+  int listIndexOfTitle(String title) =>
+      listRows().indexWhere((row) => row['kind'] == 'session' && row['title'] == title);
 
   Future<void> _pick(MethodChannel channel, Map args) =>
       messenger.handlePlatformMessage(channel.name, channel.codec.encodeMethodCall(MethodCall('pick', args)), (_) {});
@@ -57,6 +67,25 @@ class NativeActionHarness {
 
   Future<void> pick(int index, {int group = 0, int? revision}) =>
       _pick(panelChannel, {'revision': revision ?? panel['revision'], 'group': group, 'index': index});
+
+  /// Sends a native drawer list `tap`/`longPress` with matching watermarks and row key.
+  Future<void> listAction(String method, int index, {int? revision, int? key, int? event}) {
+    final rows = listRows();
+    final row = index >= 0 && index < rows.length ? rows[index] : null;
+    return _pick(listChannel, {
+      'viewEpoch': list['viewEpoch'],
+      'revision': revision ?? list['revision'],
+      'event': event ?? ++_listEvent,
+      'index': index,
+      'key': key ?? row?['key'],
+    });
+  }
+
+  Future<void> longPressList(int index, {int? revision, int? key, int? event}) =>
+      listAction('longPress', index, revision: revision, key: key, event: event);
+
+  Future<void> tapList(int index, {int? revision, int? key, int? event}) =>
+      listAction('tap', index, revision: revision, key: key, event: event);
 
   Future<void> pickOption(String title) {
     final rows = (palette['rows'] as List).cast<Map>();
