@@ -500,7 +500,13 @@ void main() {
       expect(focus.hasFocus, isTrue);
       final composingBefore = input.value.composing;
 
-      await pumpComposer(tester, fullscreen: true, maxLines: 4, onFullscreenChanged: (v) => fullscreenValue = v);
+      await pumpComposer(
+        tester,
+        fullscreen: true,
+        maxLines: 4,
+        placeholder: '自定义提示',
+        onFullscreenChanged: (v) => fullscreenValue = v,
+      );
       expect(find.byType(NativeComposerEditor), findsOneWidget);
       expect(tester.state<NativeComposerEditorState>(find.byType(NativeComposerEditor)), same(editorState));
       expect(views.editorChannels, hasLength(channelCount));
@@ -510,7 +516,13 @@ void main() {
       expect(input.value.composing, composingBefore);
       expect(focus.hasFocus, isTrue);
 
-      await pumpComposer(tester, fullscreen: false, maxLines: 4, onFullscreenChanged: (v) => fullscreenValue = v);
+      await pumpComposer(
+        tester,
+        fullscreen: false,
+        maxLines: 4,
+        placeholder: '自定义提示',
+        onFullscreenChanged: (v) => fullscreenValue = v,
+      );
       expect(tester.state<NativeComposerEditorState>(find.byType(NativeComposerEditor)), same(editorState));
       expect(views.editorChannels, hasLength(channelCount));
       expect(views.editorModel['expands'], false);
@@ -522,6 +534,7 @@ void main() {
         tester,
         fullscreen: true,
         maxLines: 4,
+        placeholder: '自定义提示',
         onFullscreenChanged: (v) {
           exits++;
           fullscreenValue = v;
@@ -541,7 +554,7 @@ void main() {
         hardwareEnterSends: true,
         onSend: () => sends++,
         onKeyEvent: (node, event) {
-          if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+          if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.arrowDown) {
             customKeys++;
             return KeyEventResult.handled;
           }
