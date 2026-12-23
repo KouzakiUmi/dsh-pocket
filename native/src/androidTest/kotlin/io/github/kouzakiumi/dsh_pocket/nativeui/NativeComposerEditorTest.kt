@@ -221,12 +221,14 @@ class NativeComposerEditorTest : InstrumentationTestCase() {
                         revision = 1,
                         externalRevision = 1,
                         text = "恢复后的草稿",
-                        selectionBase = 4,
-                        selectionExtent = 4,
+                        // Dart draft restore collapses selection to text.length (end of draft).
+                        selectionBase = "恢复后的草稿".length,
+                        selectionExtent = "恢复后的草稿".length,
                     ),
                 )
                 assertEquals("恢复后的草稿", restored.editText.text.toString())
-                assertEquals(4, restored.editText.selectionStart)
+                assertEquals(6, restored.editText.selectionStart)
+                assertEquals(6, restored.editText.selectionEnd)
                 val ic = restored.editText.onCreateInputConnection(EditorInfo())!!
                 ic.commitText("!", 1)
                 val edit = restoredCalls.filter { it.first == "edit" }.last().second
