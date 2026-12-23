@@ -264,7 +264,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildLightTheme(),
-        home: const Scaffold(
+        home: Scaffold(
           body: Center(
             child: BackdropGroup(
               child: Row(

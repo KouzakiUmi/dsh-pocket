@@ -117,11 +117,13 @@ Future<void> _open(WidgetTester tester) async {
 Map<String, Object?> _action(int viewEpoch, [String? draft]) => {'viewEpoch': viewEpoch, 'draft': ?draft};
 
 void main() {
+  setUp(() => AppType.configureFonts(UiFontChoice.followTheme, MonoFontChoice.followTheme));
+  tearDown(() => AppType.configureFonts(UiFontChoice.followTheme, MonoFontChoice.followTheme));
+
   testWidgets('size preview follows the selected interface font independently of the code font', (tester) async {
     final native = _NativeEditor(tester.binding.defaultBinaryMessenger);
     addTearDown(native.dispose);
     AppType.configureFonts(UiFontChoice.sourceHan, MonoFontChoice.maple);
-    addTearDown(() => AppType.configureFonts(UiFontChoice.system, MonoFontChoice.jetBrains));
     await _pump(tester, initialPreferences: const {'ui_font': 'sourceHan', 'mono_font': 'maple'});
     await _open(tester);
     expect(native.renders.single['previewFamily'], 'NotoSansSC');
@@ -141,6 +143,7 @@ void main() {
       id: 'user-preview',
       typography: base.typography.copyWith(uiFont: 'Body.ttf'),
     );
+    AppType.configureFonts(UiFontChoice.followTheme, MonoFontChoice.followTheme);
     final theme = buildLightTheme(themePack: pack, loadedFonts: const {'Body.ttf': 'dsh-theme-user-preview-Body.ttf'});
     await _pump(tester, theme: theme);
     await _open(tester);
