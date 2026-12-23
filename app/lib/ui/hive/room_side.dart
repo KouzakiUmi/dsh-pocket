@@ -37,10 +37,19 @@ import 'room_made.dart';
 
 /// [child] with [side] a pull to the left away. Without [side] it is [child] alone.
 class RoomSideSheet extends StatefulWidget {
-  const RoomSideSheet({super.key, required this.child, required this.side, this.keepOut});
+  const RoomSideSheet({super.key, required this.child, required this.side, this.keepOut})
+    : panelBuilder = null,
+      panelWidth = null;
+
+  /// The member chat's panel draws its own glass and only subscribes while open.
+  const RoomSideSheet.member({super.key, required this.child, required this.panelBuilder, required this.panelWidth})
+    : side = null,
+      keepOut = null;
 
   final Widget child;
   final Widget? side;
+  final Widget Function(Animation<double> motion, VoidCallback close)? panelBuilder;
+  final double? panelWidth;
 
   /// A widget the pull never starts on: its own gestures run on raw pointers (the dial's slide to the left),
   /// which no arena can tell from this pull.
@@ -65,7 +74,13 @@ class RoomSideSheetState extends State<RoomSideSheet> with SingleTickerProviderS
     if ((_side.value > 0) != _shown) setState(() => _shown = _side.value > 0);
   }
 
-  double get _width => (MediaQuery.sizeOf(context).width * 0.86).clamp(280.0, 380.0);
+  double get _width => widget.panelWidth ?? (MediaQuery.sizeOf(context).width * 0.86).clamp(280.0, 380.0);
+
+  @override
+  void didUpdateWidget(RoomSideSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.side == null && widget.panelBuilder == null && _shown) _side.value = 0;
+  }
 
   void open() {
     FocusManager.instance.primaryFocus?.unfocus();
@@ -91,7 +106,9 @@ class RoomSideSheetState extends State<RoomSideSheet> with SingleTickerProviderS
   @override
   Widget build(BuildContext context) {
     final side = widget.side;
-    if (side == null) return widget.child;
+    final enabled = side != null || widget.panelBuilder != null;
+    // Keep the chat mounted when the swipe preference changes.
+    if (!enabled && widget.panelWidth == null) return widget.child;
     final theme = Theme.of(context), settings = MediaQuery.maybeGestureSettingsOf(context);
     final style = DshThemeStyle.of(context), surfaces = DshSurfaces.of(context);
     const radius = BorderRadiusDirectional.horizontal(start: Radius.circular(AppShape.xl));
@@ -107,22 +124,25 @@ class RoomSideSheetState extends State<RoomSideSheet> with SingleTickerProviderS
         if (!popped) close();
       },
       child: RawGestureDetector(
-        gestures: {
-          _SideDrag: GestureRecognizerFactoryWithHandlers<_SideDrag>(
-            () => _SideDrag(
-              keepOut: widget.keepOut,
-              isOpen: () => _side.value > 0,
-              onStart: () {
-                _side.stop();
-                FocusManager.instance.primaryFocus?.unfocus();
+        behavior: HitTestBehavior.translucent,
+        gestures: !enabled
+            ? const {}
+            : {
+                _SideDrag: GestureRecognizerFactoryWithHandlers<_SideDrag>(
+                  () => _SideDrag(
+                    keepOut: widget.keepOut,
+                    isOpen: () => _side.value > 0,
+                    onStart: () {
+                      _side.stop();
+                      FocusManager.instance.primaryFocus?.unfocus();
+                    },
+                    onDelta: (dx) => _side.value = (_side.value - dx / _width).clamp(0.0, 1.0),
+                    onEnd: (velocity) => _let(-velocity / _width),
+                    debugOwner: this,
+                  ),
+                  (recognizer) => recognizer.gestureSettings = settings,
+                ),
               },
-              onDelta: (dx) => _side.value = (_side.value - dx / _width).clamp(0.0, 1.0),
-              onEnd: (velocity) => _let(-velocity / _width),
-              debugOwner: this,
-            ),
-            (recognizer) => recognizer.gestureSettings = settings,
-          ),
-        },
         child: Stack(
           children: [
             widget.child,
@@ -149,32 +169,36 @@ class RoomSideSheetState extends State<RoomSideSheet> with SingleTickerProviderS
                 width: _width,
                 child: SlideTransition(
                   position: Tween(begin: const Offset(1, 0), end: Offset.zero).animate(_side),
-                  child: DecoratedBox(
-                    // A soft shade on the page it lies over, not an edge.
-                    decoration: ShapeDecoration(
-                      shape: shape,
-                      shadows: style.pack == null
-                          ? [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: theme.brightness == Brightness.dark ? 0.4 : 0.14),
-                                blurRadius: 36,
-                                offset: const Offset(-6, 0),
-                              ),
-                            ]
-                          : surfaces.card.shadows,
-                    ),
-                    child: Material(
-                      color: style.pack == null
-                          ? Color.alphaBlend(
-                              theme.colorScheme.onSurface.withValues(alpha: 0.02),
-                              theme.colorScheme.surface,
-                            )
-                          : surfaces.sheet.fallbackFill,
-                      shape: shape,
-                      clipBehavior: Clip.antiAlias,
-                      child: side,
-                    ),
-                  ),
+                  child:
+                      widget.panelBuilder?.call(_side, close) ??
+                      DecoratedBox(
+                        // A soft shade on the page it lies over, not an edge.
+                        decoration: ShapeDecoration(
+                          shape: shape,
+                          shadows: style.pack == null
+                              ? [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(
+                                      alpha: theme.brightness == Brightness.dark ? 0.4 : 0.14,
+                                    ),
+                                    blurRadius: 36,
+                                    offset: const Offset(-6, 0),
+                                  ),
+                                ]
+                              : surfaces.card.shadows,
+                        ),
+                        child: Material(
+                          color: style.pack == null
+                              ? Color.alphaBlend(
+                                  theme.colorScheme.onSurface.withValues(alpha: 0.02),
+                                  theme.colorScheme.surface,
+                                )
+                              : surfaces.sheet.fallbackFill,
+                          shape: shape,
+                          clipBehavior: Clip.antiAlias,
+                          child: side,
+                        ),
+                      ),
                 ),
               ),
             ],

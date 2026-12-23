@@ -11,18 +11,22 @@ import '../../desktop/platform.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/hive_state.dart';
+import '../../state/quick_panel_state.dart';
 import '../../state/sessions_state.dart';
 import '../../state/settings_state.dart';
 import '../agents/header_agents.dart' show HeaderBack;
 import '../chat/agent_chat_screen.dart';
 import '../chat/chat_screen.dart';
 import '../common/smooth_size.dart';
+import '../shell/drawer/open_destination.dart';
+import '../shell/quick_panel.dart';
 import '../wallpaper/wallpaper_backdrop.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'hive_map.dart' show HiveTint;
 import 'hive_page.dart';
 import 'room_page.dart';
+import 'room_side.dart' show RoomSideSheet;
 
 /// Marks a conversation opened from the hive or a room: its way back is one step.
 class HiveOver extends InheritedWidget {
@@ -41,9 +45,26 @@ Route<void> hiveConversationRoute(String from) => MaterialPageRoute<void>(
     child: Consumer(
       builder: (context, ref, _) {
         final HeaderBack back = (label: from, onTap: () => unawaited(Navigator.of(context).maybePop()));
-        return ref.watch(activeAgentBackendProvider) == null
-            ? ChatScreen(back: back)
-            : WallpaperBackdrop(child: AgentChatScreen(back: back));
+        final agent = ref.watch(activeAgentBackendProvider) != null;
+        final session = agent ? null : ref.watch(currentSessionProvider);
+        final conversation = agent || session != null;
+        final enabled = ref.watch(quickPanelProvider.select((p) => p.canOpen(conversation: conversation)));
+        return RoomSideSheet.member(
+          panelWidth: QuickPanel.widthFor(context, conversation: conversation),
+          panelBuilder: !enabled
+              ? null
+              : (motion, close) => QuickPanel(
+                  motion: motion,
+                  agent: agent,
+                  sessionId: session,
+                  onClose: close,
+                  onOpen: (destination) {
+                    close();
+                    openDrawerDestination(context, ref, destination);
+                  },
+                ),
+          child: agent ? WallpaperBackdrop(child: AgentChatScreen(back: back)) : ChatScreen(back: back),
+        );
       },
     ),
   ),

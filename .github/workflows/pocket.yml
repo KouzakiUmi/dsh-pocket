@@ -111,6 +111,7 @@ jobs:
             test/chat/native_diff_test.dart test/chat/native_reply_actions_test.dart
             test/chat/native_image_placeholder_test.dart test/chat/chat_scroll_notification_phase_test.dart
             test/chat/native_message_body_test.dart test/chat/native_message_links_test.dart test/hive/hive_foreground_test.dart
+            test/hive/hive_page_test.dart test/shell/quick_panel_test.dart test/chat/agent_stream_rebuild_test.dart
             test/chat/native_process_row_test.dart test/chat/disclosure_column_test.dart test/chat/native_dsh_model_sheet_test.dart
             test/chat/native_trajectory_test.dart test/chat/native_step_detail_test.dart test/chat/run_info_test.dart test/chat/trajectory_header_geometry_test.dart
             test/chat/message_actions_test.dart test/chat/fork_guard_test.dart test/chat/stream_geometry_test.dart test/chat/chat_semantics_test.dart
@@ -179,7 +180,7 @@ jobs:
             test/settings/font_settings_test.dart test/settings/native_font_picker_test.dart test/state/settings_write_order_test.dart \
             test/state/ui_mode_state_test.dart test/settings/native_ui_mode_test.dart test/drawer/root_web_switch_test.dart \
             test/state/table_tint_test.dart test/settings/native_table_tint_test.dart \
-            test/settings/quick_panel_settings_test.dart test/settings/native_quick_panel_items_test.dart test/shell/quick_panel_test.dart \
+            test/settings/quick_panel_settings_test.dart test/settings/native_quick_panel_items_test.dart \
             test/modes/mode_switch_test.dart test/modes/native_startup_mode_test.dart test/settings/native_settings_page_test.dart test/settings/native_settings_hub_test.dart \
             test/modes/slim_mode_test.dart test/modes/native_slim_mode_test.dart test/settings/search/settings_search_test.dart test/state/android_features_test.dart \
             test/pets/overlay/pet_voice_dialog_test.dart test/pets/overlay/pet_actions_test.dart test/pets/pet_import_test.dart \
@@ -195,11 +196,11 @@ jobs:
             test/themes/controls_theme_test.dart test/common/search_capsule_geometry_test.dart test/drawer/drawer_geometry_test.dart \
             test/themes/theme_seams_wiring_test.dart test/theme/sliding_glass_test.dart test/chat/peer_message_test.dart test/bots/bots_geometry_test.dart \
             test/hive/hive_theme_test.dart test/hive/room_theme_test.dart test/hive/hive_recipient_test.dart \
-            test/hive/hive_page_test.dart test/chat/dock/dock_stack_test.dart test/chat/dock/dock_geometry_test.dart \
+            test/chat/dock/dock_stack_test.dart test/chat/dock/dock_geometry_test.dart \
             test/hive/hive_model_entry_test.dart test/hive/hive_session_model_test.dart \
             test/hive/native_hive_canvas_test.dart test/engine/native_log_view_test.dart \
             test/phone/native_phone_records_test.dart test/phone/phone_state_test.dart test/phone/phone_channel_test.dart \
-            test/chat/native_output_page_test.dart test/chat/long_output_test.dart test/chat/agent_stream_rebuild_test.dart \
+            test/chat/native_output_page_test.dart test/chat/long_output_test.dart \
             test/chat/agent_lock_resume_test.dart test/agents/codex_context_test.dart \
             test/engine/runtime_upgrade_error_test.dart test/state/root_restart_handoff_test.dart \
             test/runtime/runtime_logs_test.dart test/hive/hive_map_perf_test.dart \

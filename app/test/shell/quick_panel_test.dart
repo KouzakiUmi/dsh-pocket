@@ -15,6 +15,8 @@ import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/render/code_block.dart';
 import 'package:dsh_app/ui/engine/engine_screen.dart';
 import 'package:dsh_app/ui/features/all_features_page.dart';
+import 'package:dsh_app/ui/hive/hive_key.dart';
+import 'package:dsh_app/ui/session/conversation_panel.dart';
 import 'package:dsh_app/ui/plugins/plugins_screen.dart';
 import 'package:dsh_app/ui/remote/remote_screen.dart';
 import 'package:dsh_app/ui/session/session_detail_page.dart';
@@ -128,6 +130,72 @@ void main() {
     freezeClocks();
   });
   tearDown(thawClocks);
+
+  group('Hive member conversation', () {
+    Future<void> member(WidgetTester tester, {String? reply}) async {
+      await _pump(tester, reply: reply);
+      Navigator.of(tester.element(find.byType(ChatScreen))).push(hiveConversationRoute('room'));
+      await pumpFrames(tester, 8);
+      expect(find.byType(HiveOver), findsOneWidget);
+    }
+
+    testWidgets('swipe opens current session, back closes menu before returning to the room', (tester) async {
+      await member(tester);
+      final chat = tester.state(find.byType(ChatScreen));
+      await _swipe(tester, _chatMiddle, const Offset(0, -6));
+      expect(_panel, findsNothing);
+      await _swipeOpen(tester);
+      expect(_panel, findsOneWidget);
+      expect(tester.widget<QuickPanel>(_panel).sessionId, 's1');
+      expect(find.byType(ConversationPanel), findsOneWidget);
+      await _back(tester);
+      expect(_panel, findsNothing);
+      expect(tester.state(find.byType(ChatScreen)), same(chat));
+      await _swipeOpen(tester);
+      await _swipe(tester, _chatMiddle, const Offset(6, 0));
+      expect(_panel, findsNothing);
+      await _back(tester);
+      expect(find.byType(HiveOver), findsNothing);
+    });
+
+    testWidgets('a shortcut opens above the member, not above the underlying home chat', (tester) async {
+      await member(tester);
+      await _swipeOpen(tester);
+      await tester.tap(_row(DrawerDestination.settings));
+      await pumpFrames(tester, 8);
+      expect(find.byType(SettingsScreen), findsOneWidget);
+      await _back(tester);
+      expect(_panel, findsNothing);
+      expect(find.byType(HiveOver), findsOneWidget);
+    });
+
+    testWidgets('swipe respects the preference without replacing member chat', (tester) async {
+      SharedPreferences.setMockInitialValues({QuickPanelController.swipeKey: false});
+      await member(tester);
+      final chat = tester.state(find.byType(ChatScreen));
+      await _swipeOpen(tester);
+      expect(_panel, findsNothing);
+      final prefs = _container(tester).read(quickPanelProvider.notifier);
+      await prefs.setItems([]);
+      await prefs.setSwipe(true);
+      await pumpFrames(tester);
+      await _swipeOpen(tester);
+      expect(_panel, findsOneWidget);
+      await prefs.setSwipe(false);
+      await pumpFrames(tester);
+      expect(_panel, findsNothing);
+      expect(tester.state(find.byType(ChatScreen)), same(chat));
+    });
+
+    testWidgets('a wide code block keeps its own left swipe', (tester) async {
+      await member(tester, reply: _code);
+      final code = find.byType(CodeBlock).first;
+      final scroll = _scrollInside(tester, code);
+      await _swipe(tester, tester.getCenter(code), const Offset(-6, 0));
+      expect(scroll.pixels, greaterThan(0));
+      expect(_panel, findsNothing);
+    });
+  });
 
   group('the swipe', () {
     testWidgets('left opens it, following the finger; the same finger pushes it back', (tester) async {

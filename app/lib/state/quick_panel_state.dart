@@ -21,7 +21,9 @@ class QuickPanelPrefs {
   final List<DrawerDestination> items;
 
   /// There is a panel to pull: the swipe is on and it would list something.
-  bool get available => swipe && items.isNotEmpty;
+  bool get available => canOpen(conversation: false);
+
+  bool canOpen({required bool conversation}) => swipe && (conversation || items.isNotEmpty);
 
   QuickPanelPrefs copyWith({bool? swipe, List<DrawerDestination>? items}) =>
       QuickPanelPrefs(swipe: swipe ?? this.swipe, items: items ?? this.items);

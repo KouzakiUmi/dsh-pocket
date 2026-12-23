@@ -3,6 +3,8 @@
 // opens them the way the drawer does; what each page requires stays with the
 // page. Which ones and in what order: 设置 › 界面 (quick_panel_items_sheet.dart).
 
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show MethodCall;
@@ -75,6 +77,12 @@ class QuickPanel extends ConsumerWidget {
 
   /// With a conversation, as wide as what it shows wants: its panes are the page's tabs.
   static const conversationWidth = 360.0;
+
+  /// Leave a strip of chat to tap, including when a cutout is on the right.
+  static double widthFor(BuildContext context, {required bool conversation}) => math.min(
+    (conversation ? conversationWidth : width) + MediaQuery.paddingOf(context).right,
+    MediaQuery.sizeOf(context).width - 56,
+  );
 
   static const _radius = BorderRadius.only(
     topLeft: Radius.circular(AppShape.xl),

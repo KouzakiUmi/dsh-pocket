@@ -415,4 +415,266 @@ void main() {
     expect(identical(transcript.turns, turns), isTrue);
     expect(transcript.items.whereType<AssistantChatItem>().last.text, 'start${List.generate(20, (i) => '$i').join()}');
   });
+
+  testWidgets('real transcript with empty historical replies streams new text and keeps old snapshots stable', (
+    tester,
+  ) async {
+    usePhoneView(tester);
+    final transcript = AgentTranscript()
+      ..reset([
+        {'type': 'turn.start', 'turn': 1, 'origin': 'user', 'time': 10},
+        {'type': 'user.message', 'id': 'u1', 'seq': 1, 'time': 11, 'text': 'First question'},
+        {
+          'type': 'assistant.message',
+          'attemptId': 'a1-empty',
+          'seq': 2,
+          'time': 12,
+          'canonical': true,
+          'blocks': const <Object?>[],
+        },
+        {
+          'type': 'assistant.message',
+          'attemptId': 'a1-text',
+          'seq': 3,
+          'time': 13,
+          'canonical': true,
+          'blocks': [
+            {'type': 'text', 'text': 'History answer 1'},
+          ],
+        },
+        {
+          'type': 'turn.end',
+          'turn': 1,
+          'time': 14,
+          'reason': {'kind': 'completed'},
+        },
+        {'type': 'turn.start', 'turn': 2, 'origin': 'user', 'time': 20},
+        {'type': 'user.message', 'id': 'u2', 'seq': 4, 'time': 21, 'text': 'Second question'},
+        {
+          'type': 'assistant.message',
+          'attemptId': 'a2-empty',
+          'seq': 5,
+          'time': 22,
+          'canonical': true,
+          'blocks': [
+            {'type': 'text', 'text': '   '},
+          ],
+        },
+        {'type': 'assistant.attempt.start', 'attemptId': 'live-a', 'turn': 2, 'step': 1, 'time': 23},
+      ]);
+    transcript.apply([
+      {
+        'type': 'assistant.delta',
+        'attemptId': 'live-a',
+        'delta': {'kind': 'text', 'text': 'Stream:'},
+      },
+    ]);
+    final revision = ValueNotifier(0);
+    addTearDown(revision.dispose);
+
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(
+          body: ValueListenableBuilder<int>(
+            valueListenable: revision,
+            builder: (_, _, _) => AgentChatList(
+              transcript: transcript,
+              items: transcript.items,
+              turns: transcript.turns,
+              running: transcript.running,
+            ),
+          ),
+        ),
+        overrides: [settingsProvider.overrideWith(() => TestSettings())],
+      ),
+    );
+    await pumpFrames(tester, 4);
+
+    final oldItems = transcript.items;
+    final oldTurns = transcript.turns;
+    final durableIndex = oldItems.indexWhere((item) => item is AssistantChatItem && item.text == 'History answer 1');
+    expect(durableIndex, greaterThanOrEqualTo(0));
+    final oldDurable = oldItems[durableIndex];
+    final oldLive = oldItems.whereType<AssistantChatItem>().last;
+    expect(oldLive.text, 'Stream:');
+    expect(
+      find.byWidgetPredicate((w) => w is AssistantMessage && w.item.text.trim().isEmpty),
+      findsNothing,
+      reason: 'empty historical replies must be filtered out',
+    );
+
+    for (var i = 1; i <= 5; i++) {
+      transcript.apply([
+        {
+          'type': 'assistant.delta',
+          'attemptId': 'live-a',
+          'delta': {'kind': 'text', 'text': '$i'},
+        },
+      ]);
+      revision.value++;
+      await tester.pump(const Duration(milliseconds: 32));
+    }
+
+    expect(tester.takeException(), isNull);
+    expect(
+      find.byWidgetPredicate((w) => w is AssistantMessage && w.item.streaming && w.item.text == 'Stream:12345'),
+      findsOneWidget,
+    );
+    expect(
+      find.byWidgetPredicate((w) => w is AssistantMessage && w.item.text.trim().isEmpty),
+      findsNothing,
+    );
+    expect(oldItems.whereType<AssistantChatItem>().last.text, 'Stream:', reason: 'previous items snapshot stays intact');
+    expect(identical(transcript.items[durableIndex], oldDurable), isTrue);
+    expect(identical(transcript.turns, oldTurns), isTrue);
+  });
+
+  testWidgets('switching transcript in AgentChatList does not leak previous history', (tester) async {
+    usePhoneView(tester);
+    final transcriptA = AgentTranscript()
+      ..reset([
+        {'type': 'turn.start', 'turn': 1, 'origin': 'user', 'time': 10},
+        {'type': 'user.message', 'id': 'ua', 'seq': 1, 'time': 11, 'text': 'Alpha prompt'},
+        {
+          'type': 'assistant.message',
+          'attemptId': 'aa-hist',
+          'seq': 2,
+          'time': 12,
+          'canonical': true,
+          'blocks': [
+            {'type': 'text', 'text': 'Alpha history'},
+          ],
+        },
+        {
+          'type': 'turn.end',
+          'turn': 1,
+          'time': 13,
+          'reason': {'kind': 'completed'},
+        },
+        {'type': 'turn.start', 'turn': 2, 'origin': 'user', 'time': 20},
+        {'type': 'assistant.attempt.start', 'attemptId': 'aa-live', 'turn': 2, 'step': 1, 'time': 21},
+      ]);
+    transcriptA.apply([
+      {
+        'type': 'assistant.delta',
+        'attemptId': 'aa-live',
+        'delta': {'kind': 'text', 'text': 'Alpha live'},
+      },
+    ]);
+
+    final transcriptB = AgentTranscript()
+      ..reset([
+        {'type': 'turn.start', 'turn': 1, 'origin': 'user', 'time': 30},
+        {'type': 'user.message', 'id': 'ub', 'seq': 1, 'time': 31, 'text': 'Beta prompt'},
+        {
+          'type': 'assistant.message',
+          'attemptId': 'ab-empty',
+          'seq': 2,
+          'time': 32,
+          'canonical': true,
+          'blocks': const <Object?>[],
+        },
+        {
+          'type': 'assistant.message',
+          'attemptId': 'ab-hist',
+          'seq': 3,
+          'time': 33,
+          'canonical': true,
+          'blocks': [
+            {'type': 'text', 'text': 'Beta history'},
+          ],
+        },
+        {
+          'type': 'turn.end',
+          'turn': 1,
+          'time': 34,
+          'reason': {'kind': 'completed'},
+        },
+        {'type': 'turn.start', 'turn': 2, 'origin': 'user', 'time': 40},
+        {'type': 'assistant.attempt.start', 'attemptId': 'ab-live', 'turn': 2, 'step': 1, 'time': 41},
+      ]);
+    transcriptB.apply([
+      {
+        'type': 'assistant.delta',
+        'attemptId': 'ab-live',
+        'delta': {'kind': 'text', 'text': 'Beta live'},
+      },
+    ]);
+
+    final active = ValueNotifier<(AgentTranscript, int)>((transcriptA, 0));
+    addTearDown(active.dispose);
+    final snapshotA = transcriptA.items;
+
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(
+          body: ValueListenableBuilder<(AgentTranscript, int)>(
+            valueListenable: active,
+            builder: (_, state, _) {
+              final transcript = state.$1;
+              return AgentChatList(
+                transcript: transcript,
+                items: transcript.items,
+                turns: transcript.turns,
+                running: transcript.running,
+              );
+            },
+          ),
+        ),
+        overrides: [settingsProvider.overrideWith(() => TestSettings())],
+      ),
+    );
+    await pumpFrames(tester, 4);
+
+    expect(
+      find.byWidgetPredicate((w) => w is AssistantMessage && w.item.text == 'Alpha history'),
+      findsOneWidget,
+    );
+    expect(
+      find.byWidgetPredicate((w) => w is AssistantMessage && w.item.text == 'Alpha live'),
+      findsOneWidget,
+    );
+
+    active.value = (transcriptB, 1);
+    await pumpFrames(tester, 4);
+
+    expect(tester.takeException(), isNull);
+    expect(
+      find.byWidgetPredicate((w) => w is AssistantMessage && w.item.text == 'Alpha history'),
+      findsNothing,
+    );
+    expect(
+      find.byWidgetPredicate((w) => w is AssistantMessage && w.item.text == 'Alpha live'),
+      findsNothing,
+    );
+    expect(
+      find.byWidgetPredicate((w) => w is AssistantMessage && w.item.text == 'Beta history'),
+      findsOneWidget,
+    );
+    expect(
+      find.byWidgetPredicate((w) => w is AssistantMessage && w.item.text == 'Beta live'),
+      findsOneWidget,
+    );
+    expect(
+      find.byWidgetPredicate((w) => w is AssistantMessage && w.item.text.trim().isEmpty),
+      findsNothing,
+    );
+
+    transcriptB.apply([
+      {
+        'type': 'assistant.delta',
+        'attemptId': 'ab-live',
+        'delta': {'kind': 'text', 'text': ' updated'},
+      },
+    ]);
+    active.value = (transcriptB, 2);
+    await tester.pump(const Duration(milliseconds: 32));
+
+    expect(tester.takeException(), isNull);
+    expect(
+      find.byWidgetPredicate((w) => w is AssistantMessage && w.item.streaming && w.item.text == 'Beta live updated'),
+      findsOneWidget,
+    );
+    expect(identical(transcriptA.items, snapshotA), isTrue);
+  });
 }

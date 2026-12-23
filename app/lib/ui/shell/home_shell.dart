@@ -31,35 +31,29 @@ import '../chat/agent_chat_screen.dart';
 import '../chat/chat_screen.dart';
 import '../chat/composer_toast.dart' show composerToastGap;
 import '../companion/social/social_invite_host.dart';
-import '../engine/engine_screen.dart';
 import '../engine/reset_outcome.dart';
-import '../features/all_features_page.dart';
 import '../forum/forum_link_host.dart';
 import '../notify/background_net_host.dart';
 import '../notify/background_pause_host.dart';
 import '../notify/chat_alert_host.dart';
 import '../notify/voice_model_host.dart';
-import '../plugins/plugins_screen.dart';
 import '../pets/pet_settings_page.dart';
 import '../phone/phone_stop_watcher.dart';
 import '../phone/system_actions_host.dart';
 import '../remote/host_switcher.dart' show showHostSheet;
-import '../remote/remote_screen.dart';
 import '../safe_mode/safe_mode_notice_listener.dart';
 import '../session/agent_conversation_panel.dart' show AgentDetailPanel;
 import '../session/session_detail_page.dart';
-import '../settings/search/settings_search_page.dart';
-import '../settings/settings_screen.dart';
 import '../share_code/share_code_host.dart';
 import '../tavern/tavern_intake.dart';
 import '../star/star_prompt_host.dart';
 import '../theme/theme.dart';
 import '../update/update_launch_check.dart';
 import '../wallpaper/wallpaper_backdrop.dart';
-import '../web/dsh_web_launcher.dart';
 import 'adaptive/adaptive_layout.dart';
 import 'adaptive/adaptive_rail.dart';
 import 'adaptive/adaptive_scaffold.dart';
+import 'drawer/open_destination.dart';
 import 'drawer_drag.dart';
 import 'quick_panel.dart';
 import 'session_search_page.dart' show showSessionSearch;
@@ -150,12 +144,9 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
 
   /// [QuickPanel.width], plus what it covers on a phone on its side. An external
   /// agent's chat always has a conversation for it to show.
-  double _quickPanelWidth(BuildContext context) => math.min(
-    (ref.read(currentSessionProvider) == null && ref.read(activeAgentBackendProvider) == null
-            ? QuickPanel.width
-            : QuickPanel.conversationWidth) +
-        MediaQuery.paddingOf(context).right,
-    MediaQuery.sizeOf(context).width - 56,
+  double _quickPanelWidth(BuildContext context) => QuickPanel.widthFor(
+    context,
+    conversation: ref.read(currentSessionProvider) != null || ref.read(activeAgentBackendProvider) != null,
   );
 
   void _slideOpen(AnimationController side) {
@@ -245,21 +236,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
   }
 
   void _openDestination(DrawerDestination destination) {
-    final page = switch (destination) {
-      // The active host's DSH Web, as every other 网页版 entry opens it.
-      DrawerDestination.web => null,
-      DrawerDestination.remote => const RemoteScreen(),
-      DrawerDestination.plugins => const PluginsScreen(),
-      DrawerDestination.engine => const EngineScreen(),
-      DrawerDestination.settings => const SettingsScreen(),
-      DrawerDestination.settingsSearch => const SettingsSearchPage(),
-      DrawerDestination.features => const AllFeaturesPage(),
-    };
-    if (page == null) {
-      openDshWeb(context, ref);
-    } else {
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
-    }
+    openDrawerDestination(context, ref, destination);
     // Close once the new page covers us, so "back" lands on the chat.
     Future<void>.delayed(AppMotion.slow, () {
       if (!mounted) return;
@@ -421,7 +398,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
     // With a conversation open the panel has that to show, whatever shortcuts it lists.
     final quickPanelOn =
         !sidebar &&
-        ref.watch(quickPanelProvider.select((p) => p.available || (p.swipe && (sessionId != null || external))));
+        ref.watch(quickPanelProvider.select((p) => p.canOpen(conversation: sessionId != null || external)));
     if (!quickPanelOn && _quickPanel.value > 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _quickPanel.value = 0;

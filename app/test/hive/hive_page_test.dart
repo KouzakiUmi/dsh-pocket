@@ -2,7 +2,8 @@
 import 'dart:convert';
 
 import 'package:dsh_app/desktop/platform.dart';
-import 'package:dsh_app/state/agent_backend_state.dart' show agentNewChatCwdProvider;
+import 'package:dsh_app/state/agent_backend_state.dart'
+    show activeAgentBackendProvider, agentBackendChoiceProvider, agentNewChatCwdProvider;
 import 'package:dsh_app/state/attachments.dart';
 import 'package:dsh_app/state/hive_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
@@ -15,6 +16,8 @@ import 'package:dsh_app/ui/hive/room_page.dart';
 import 'package:dsh_app/ui/hive/hive_recipient.dart';
 import 'package:dsh_app/ui/hive/room_dock.dart';
 import 'package:dsh_app/ui/hive/room_side.dart';
+import 'package:dsh_app/ui/session/agent_conversation_panel.dart';
+import 'package:dsh_app/ui/shell/quick_panel.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -214,6 +217,8 @@ void main() {
         builder: (context) =>
             TextButton(onPressed: () => Navigator.of(context).push(HivePage.route()), child: const Text('chat')),
       ),
+      // The fixture has no live Host. Make the backend selected by openHiveSession available.
+      more: [activeAgentBackendProvider.overrideWith((ref) => ref.watch(agentBackendChoiceProvider))],
     );
     await tester.tap(find.text('chat'));
     await run(tester, 600);
@@ -226,6 +231,14 @@ void main() {
     // Its conversation lies over the hive, which is still there under it.
     expect(find.byType(HiveOver), findsOneWidget);
     expect(find.byType(HivePage, skipOffstage: false), findsOneWidget);
+    await tester.dragFrom(const Offset(302, 420), const Offset(-245, 0));
+    await run(tester, 800);
+    expect(find.byType(QuickPanel), findsOneWidget);
+    expect(find.byType(AgentConversationPanel), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await run(tester, 800);
+    expect(find.byType(QuickPanel), findsNothing);
+    expect(find.byType(HiveOver), findsOneWidget);
     await tester.tap(find.text('蜂巢').last);
     await run(tester, 900);
     expect(find.byType(HiveOver), findsNothing);
