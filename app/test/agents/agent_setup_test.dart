@@ -275,6 +275,54 @@ void main() {
     });
   }
 
+  for (final (id, install, login) in [
+    ('acp:kiro', 'curl -fsSL https://cli.kiro.dev/install | bash', 'kiro-cli login'),
+    ('acp:perch', 'npm i -g perchai-cli', 'perch login'),
+    ('acp:devin', 'curl -fsSL https://cli.devin.ai/install.sh | bash', 'devin auth login'),
+  ]) {
+    testWidgets('$id: listed uninstalled like agy, fixed install guidance, nothing runs by itself', (tester) async {
+      await open(tester, const AgentsPage(), id);
+      expect(find.text('Example'), findsOneWidget);
+      await tester.tap(find.text('Example'));
+      await pumpFrames(tester);
+      expect(find.byType(AgentSettingsPage), findsOneWidget);
+      expect(tester.widget<AgentCommandBox>(find.byType(AgentCommandBox)).command, install);
+      expect(terminal.attaches, isEmpty);
+      expect(terminal.created, isEmpty);
+    });
+
+    testWidgets('$id: sign-in shows its own command, no Qwen /auth hint, starts only by local tap', (tester) async {
+      await open(tester, const AgentsPage(), id, installed: true);
+      await tester.tap(find.text('登录'));
+      await pumpFrames(tester);
+      expect(find.byType(AgentSignInPage), findsOneWidget);
+      expect(find.textContaining('/auth'), findsNothing);
+      expect(tester.widget<AgentCommandBox>(find.byType(AgentCommandBox)).command, login);
+      expect(terminal.attaches, isEmpty);
+      await tester.tap(find.byKey(const ValueKey('agent-start-login')));
+      await pumpFrames(tester, 10);
+      expect(terminal.attaches.single.written, '$login\r');
+    });
+
+    testWidgets('$id: a remote host only shows the manual command', (tester) async {
+      await open(tester, const AgentsPage(), id, installed: true, isLocal: false);
+      await tester.tap(find.text('登录'));
+      await pumpFrames(tester);
+      expect(find.byKey(const ValueKey('agent-start-login')), findsNothing);
+      expect(tester.widget<AgentCommandBox>(find.byType(AgentCommandBox)).command, login);
+      expect(terminal.attaches, isEmpty);
+    });
+  }
+
+  testWidgets('a custom agent with the same name is not taken for a bundled engine', (tester) async {
+    const id = 'acp:custom-kiro';
+    await open(tester, const AgentsPage(), id);
+    expect(find.text('Example'), findsNothing);
+    expect(terminalAgentSetup.containsKey(id), isFalse);
+    expect(agentLoginCommand(id), isNull);
+    expect(agentAlwaysListed(id), isFalse);
+  });
+
   testWidgets('Qwen subscription starts only by explicit local action in a new terminal', (tester) async {
     await open(tester, const AgentsPage(), 'acp:qwen', installed: true);
     await tester.tap(find.text('登录'));

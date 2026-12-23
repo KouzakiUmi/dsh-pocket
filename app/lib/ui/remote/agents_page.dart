@@ -118,7 +118,7 @@ class AgentsPage extends ConsumerWidget {
     final main = [
       for (final b in visibleBackends)
         if (!b.acp ||
-            b.id == 'acp:agy' ||
+            agentAlwaysListed(b.id) ||
             b.installed ||
             b.id == choice ||
             (agentDetectionTimedOut(b) && terminalAgentSetup.containsKey(b.id)))

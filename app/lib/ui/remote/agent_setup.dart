@@ -6,7 +6,20 @@ import 'package:dsh_client/dsh_client.dart';
 const terminalAgentSetup = {
   'acp:opencode': (install: 'npm i -g opencode-ai', login: 'opencode auth login'),
   'acp:qwen': (install: 'npm i -g @qwen-code/qwen-code', login: 'qwen'),
+  'acp:kiro': (install: 'curl -fsSL https://cli.kiro.dev/install | bash', login: 'kiro-cli login'),
+  'acp:perch': (install: 'npm i -g perchai-cli', login: 'perch login'),
+  'acp:devin': (install: 'curl -fsSL https://cli.devin.ai/install.sh | bash', login: 'devin auth login'),
 };
+
+// Like agy, these are listed whenever the Host returns them (an older Host
+// does not, and a custom agent with the same name has another ID), even
+// before they are installed, so the row can explain how to get them.
+const _alwaysListed = {'acp:agy', 'acp:kiro', 'acp:perch', 'acp:devin'};
+bool agentAlwaysListed(String id) => _alwaysListed.contains(id);
+
+// Their sign-in commands are not Qwen's: the terminal hint about `/auth`
+// does not apply to them.
+bool agentSkipsAuthHint(String id) => id == 'acp:kiro' || id == 'acp:perch' || id == 'acp:devin';
 
 // The current Host also advertises an installer on a timed-out probe.
 bool agentDetectionTimedOut(AgentBackendInfo backend) =>
@@ -17,5 +30,8 @@ bool agentDetectionTimedOut(AgentBackendInfo backend) =>
 String? agentLoginCommand(String id) => switch (id) {
   'acp:qwen' => 'qwen --auth-type qwen-subscription',
   'acp:opencode' => 'opencode auth login',
+  'acp:kiro' => 'kiro-cli login',
+  'acp:perch' => 'perch login',
+  'acp:devin' => 'devin auth login',
   _ => null,
 };

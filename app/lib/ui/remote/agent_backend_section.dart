@@ -107,7 +107,7 @@ class AgentBackendSection extends ConsumerWidget {
         if (!disabled.contains(b.id) &&
             (!showNativeDsh || b.id != acpDshBackendId) &&
             (!b.acp ||
-                b.id == 'acp:agy' ||
+                agentAlwaysListed(b.id) ||
                 b.installed ||
                 b.id == choice ||
                 (agentDetectionTimedOut(b) && terminalAgentSetup.containsKey(b.id))))
