@@ -259,4 +259,33 @@ void main() {
     expect(_settled(tester), 1);
     expect(tester.binding.hasScheduledFrame, isFalse);
   });
+
+  testWidgets('grouped chrome pills share one filterConfig and ui.ImageFilter instance', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildLightTheme(),
+        home: const Scaffold(
+          body: Center(
+            child: BackdropGroup(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(width: 80, height: 44, child: GlassSurface(tier: GlassTier.chrome, grouped: true)),
+                  SizedBox(width: 160, height: 44, child: GlassSurface(tier: GlassTier.chrome, grouped: true)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final renders = tester.renderObjectList<RenderBackdropFilter>(find.byType(BackdropFilter)).toList();
+    expect(renders, hasLength(2));
+    expect(renders.first.backdropKey, isNotNull);
+    expect(identical(renders.first.backdropKey, renders.last.backdropKey), isTrue);
+    expect(identical(renders.first.filterConfig, renders.last.filterConfig), isTrue);
+    expect(renders.first.filterConfig.filter, isNotNull, reason: 'direct shared blur filter, not per-bounds config');
+    expect(identical(renders.first.filterConfig.filter, renders.last.filterConfig.filter), isTrue);
+  });
 }

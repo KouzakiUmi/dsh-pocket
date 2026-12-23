@@ -1,8 +1,6 @@
 // One smoke check per kind of theme-pack field that reaches the screen:
 // tokens, shapes, typography, and each chat component that reads them.
 
-import 'dart:ui' as ui;
-
 import 'package:dsh_app/desktop/platform.dart';
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/ui/bots/bot_chat_kit.dart';
@@ -18,6 +16,7 @@ import 'package:dsh_app/ui/chat/render/markdown_blocks.dart';
 import 'package:dsh_app/ui/chat/render/markdown_body.dart';
 import 'package:dsh_app/ui/chat/widgets/assistant_message.dart';
 import 'package:dsh_app/ui/chat/widgets/attachments.dart';
+import 'package:dsh_app/ui/chat/widgets/message_surface.dart';
 import 'package:dsh_app/ui/chat/widgets/quote_chip.dart';
 import 'package:dsh_app/ui/chat/widgets/user_bubble.dart';
 import 'package:dsh_app/ui/chat/widgets/whale_tail.dart';
@@ -199,11 +198,13 @@ void main() {
       expect(clear.wash, isNotNull, reason: 'default glass keeps its frosted sheen');
       expect(clear.style.saturation, 1.0);
       expect(clear.fill.a, inExclusiveRange(0.5, 0.8));
-      // A single bounded blur config, not a blur composed with a saturation matrix.
-      expect(
-        clear.filter,
-        const ImageFilterConfig.blur(sigmaX: 14, sigmaY: 14, tileMode: ui.TileMode.clamp, bounded: true),
-      );
+      // A single shared direct blur filter, not a per-position bounded config
+      // or a blur composed with a saturation matrix.
+      expect(clear.filter, isNotNull);
+      expect(clear.filter!.filter, isNotNull);
+      expect(clear.filter!.debugShortDescription, isNot(contains(' -> ')));
+      final clearAgain = await finish(theme);
+      expect(identical(clearAgain.filter, clear.filter), isTrue, reason: 'same blur shares one filter instance');
       final solid = await finish(theme, contrast: true);
       expect(solid.wash, isNull);
       expect(solid.filter, isNull);
@@ -378,11 +379,109 @@ void main() {
     expect(label.right, bubble.right);
   });
 
-  testWidgets('without a pack the bubble has no label and its old shape', (tester) async {
+  testWidgets('without a pack the bubble is static non-solid glass with AA ink and no blur filter', (tester) async {
+    double contrast(Color a, Color b) {
+      final la = a.computeLuminance(), lb = b.computeLuminance();
+      return ((la > lb ? la : lb) + 0.05) / ((la > lb ? lb : la) + 0.05);
+    }
+
+    for (final accent in AppAccent.presets) {
+      for (final brightness in Brightness.values) {
+        final theme = brightness == Brightness.dark
+            ? buildDarkTheme(accent: accent)
+            : buildLightTheme(accent: accent);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: withTestFonts(theme),
+            locale: const Locale('zh', 'CN'),
+            supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: const Scaffold(body: Center(child: SizedBox(width: 320, child: UserBubble(text: '你好')))),
+          ),
+        );
+        await tester.pump();
+
+        final ctx = tester.element(find.byType(UserBubble));
+        final surfaces = DshSurfaces.of(ctx);
+        final (:textColor, :decoration) = userMessageSurface(ctx);
+        expect(textColor, surfaces.onUserBubble);
+        expect(decoration, isA<ShapeDecoration>());
+        final shapeDec = decoration as ShapeDecoration;
+        expect(shapeDec.gradient, isA<LinearGradient>(), reason: '${accent.id} $brightness must not be a solid block');
+        expect(shapeDec.color, isNull);
+        final gradient = shapeDec.gradient! as LinearGradient;
+        final hairline = (shapeDec.shape as SquircleBorder).side.color.a;
+        expect(hairline, greaterThan(0), reason: 'glass bubble keeps its hairline edge');
+        final quoteInk = theme.colorScheme.onSurfaceVariant;
+        for (final stop in gradient.colors) {
+          for (final pageBg in [surfaces.backdropTop, surfaces.backdropBottom]) {
+            final effective = Color.alphaBlend(stop, pageBg);
+            expect(contrast(textColor, effective), greaterThanOrEqualTo(4.5), reason: accent.id);
+            expect(contrast(quoteInk, effective), greaterThanOrEqualTo(4.5), reason: 'quote AA');
+          }
+        }
+        expect(find.descendant(of: find.byType(UserBubble), matching: find.byType(BackdropFilter)), findsNothing);
+        // Original default bubble padding, selection and tap wrappers unchanged.
+        expect(
+          find.descendant(
+            of: find.byType(UserBubble),
+            matching: find.byWidgetPredicate(
+              (w) => w is Padding && w.padding == const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            ),
+          ),
+          findsOneWidget,
+        );
+      }
+    }
+
+    // Reduced transparency and high contrast flatten to an opaque AA fill.
+    await tester.pumpWidget(
+      MaterialApp(theme: buildDarkTheme(glassBlur: false), home: const Scaffold(body: UserBubble(text: '你好'))),
+    );
+    final reducedCtx = tester.element(find.byType(UserBubble));
+    final reducedDec = userMessageSurface(reducedCtx).decoration as ShapeDecoration;
+    expect(reducedDec.gradient, isNull);
+    expect(reducedDec.color!.a, 1.0);
+    expect(contrast(userMessageSurface(reducedCtx).textColor, reducedDec.color!), greaterThanOrEqualTo(4.5));
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(highContrast: true),
+        child: MaterialApp(
+          theme: buildLightTheme(),
+          home: Builder(
+            builder: (context) {
+              final shapeDec = userMessageSurface(context).decoration as ShapeDecoration;
+              expect(shapeDec.color!.a, 1.0);
+              expect(shapeDec.gradient, isNull);
+              return const UserBubble(text: '你好');
+            },
+          ),
+        ),
+      ),
+    );
+
+    // Custom pack userBubble token and bubble style stay untouched.
+    const customPack = ThemePack(
+      id: 'custom-soft-bubble',
+      name: 'Custom soft bubble',
+      palette: ThemePaletteSpec(light: ThemeColorOverrides(userBubble: 0xFF123456)),
+      components: ThemeComponentSpec(userBubbleStyle: ThemeUserBubbleStyle.soft),
+    );
+    final packTheme = buildLightTheme(
+      themePack: customPack,
+      accent: AppAccent.fromThemePack(customPack),
+    );
+    await tester.pumpWidget(MaterialApp(theme: packTheme, home: const Scaffold(body: UserBubble(text: '你好'))));
+    final packCtx = tester.element(find.byType(UserBubble));
+    final packSurfaces = DshSurfaces.of(packCtx);
+    final customDec = userMessageSurface(packCtx).decoration as ShapeDecoration;
+    expect(customDec.color, packSurfaces.userBubble);
+
     await _pump(tester, null, const UserBubble(text: '你好'));
     final decoration = _decorationOf<ShapeDecoration>(tester, find.byType(UserBubble));
-    expect(decoration.shape, AppShape.bubble);
+    expect(decoration.gradient, isNotNull);
     expect(find.descendant(of: find.byType(UserBubble), matching: find.byType(Row)), findsNothing);
+    expect(find.descendant(of: find.byType(UserBubble), matching: find.byType(BackdropFilter)), findsNothing);
   });
 
   testWidgets('assistant quote: full-width tinted card, rule token, label', (tester) async {

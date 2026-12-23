@@ -106,6 +106,14 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
   /// The same for [_quickPanel].
   final _quickPanelOpen = ValueNotifier<bool>(false);
 
+  /// Pointer-driven prewarm before a panel's progress leaves 0: lets the panel
+  /// and any native child composite while still fully outside the viewport,
+  /// instead of unhiding Offstage on the first onscreen drag frame. Released as
+  /// soon as the pointer lifts with the panel still closed.
+  final _drawerPrewarm = ValueNotifier<bool>(false);
+  final _quickPrewarm = ValueNotifier<bool>(false);
+  final _prewarmSides = <int, bool>{};
+
   late final _openSignals = Listenable.merge([_drawerOpen, _quickPanelOpen]);
 
   /// The pulled-over drawer's identity bar height: its notices stand above it.
@@ -131,6 +139,8 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
     _quickPanel.dispose();
     _drawerOpen.dispose();
     _quickPanelOpen.dispose();
+    _drawerPrewarm.dispose();
+    _quickPrewarm.dispose();
     _identityBar.dispose();
     super.dispose();
   }
@@ -159,7 +169,37 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
     side.animateBack(0, curve: AppMotion.glide, duration: AppMotion.of(context, AppMotion.standard));
   }
 
-  void _openDrawer() => _slideOpen(_drawer);
+  void _openDrawer() {
+    _drawerPrewarm.value = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _prewarmSides.isEmpty) _drawerPrewarm.value = false;
+    });
+    _slideOpen(_drawer);
+  }
+
+  void _prewarmOnPointerDown(PointerDownEvent event, {required bool quickPanelOn}) {
+    final x = event.localPosition.dx;
+    if (_drawer.value == 0 && x <= 64) {
+      // Left edge strip covers both edge swipes and the menu key.
+      _prewarmSides[event.pointer] = true;
+      _drawerPrewarm.value = true;
+    } else if (quickPanelOn && _quickPanel.value == 0 && x >= MediaQuery.sizeOf(context).width - 32) {
+      _prewarmSides[event.pointer] = false;
+      _quickPrewarm.value = true;
+    }
+  }
+
+  void _releasePrewarmPointer(int pointer) {
+    if (_prewarmSides.remove(pointer) == null || _prewarmSides.isNotEmpty) return;
+    // Wait one frame so a menu tap's animateTo has already moved progress past 0
+    // before releasing Offstage; Visibility never flips back mid-start.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _prewarmSides.isNotEmpty) return;
+      if (_drawer.value == 0) _drawerPrewarm.value = false;
+      if (_quickPanel.value == 0) _quickPrewarm.value = false;
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
 
   void _closeDrawer() => _slideClosed(_drawer);
 
@@ -452,14 +492,22 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                             layout: layout,
                             // Stored choices arriving at launch snap into place.
                             animate: prefs.loaded,
-                            body: RawGestureDetector(
-                              // translucent: join the hit chain without swallowing taps
-                              // meant for the chat; wraps the whole chat column so empty
-                              // areas still drag. Not 对话详情 beside it: its tabs swipe.
-                              // No drawer to pull while the sidebar shows.
+                            body: Listener(
+                              // Pure observation (no recognizers): never enters the
+                              // gesture arena or steals touches from chat controls.
                               behavior: HitTestBehavior.translucent,
-                              gestures: {if (!sidebar) ..._drawerGestures, if (quickPanelOn) ..._quickPanelGestures},
-                              child: chat,
+                              onPointerDown: (e) => _prewarmOnPointerDown(e, quickPanelOn: quickPanelOn),
+                              onPointerUp: (e) => _releasePrewarmPointer(e.pointer),
+                              onPointerCancel: (e) => _releasePrewarmPointer(e.pointer),
+                              child: RawGestureDetector(
+                                // translucent: join the hit chain without swallowing taps
+                                // meant for the chat; wraps the whole chat column so empty
+                                // areas still drag. Not 对话详情 beside it: its tabs swipe.
+                                // No drawer to pull while the sidebar shows.
+                                behavior: HitTestBehavior.translucent,
+                                gestures: {if (!sidebar) ..._drawerGestures, if (quickPanelOn) ..._quickPanelGestures},
+                                child: chat,
+                              ),
                             ),
                             sidebar: SessionsDrawer(
                               key: const ValueKey('persistent-sidebar'),
@@ -494,6 +542,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                           gestures: _drawerGestures,
                           child: _DrawerOverlay(
                             animation: _drawer,
+                            prewarm: _drawerPrewarm,
                             width: width,
                             drawer: SessionsDrawer(
                               onClose: _closeDrawer,
@@ -511,6 +560,7 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                           gestures: quickPanelOn ? _quickPanelGestures : const {},
                           child: _DrawerOverlay(
                             animation: _quickPanel,
+                            prewarm: _quickPrewarm,
                             width: _quickPanelWidth(context),
                             fromRight: true,
                             drawer: ValueListenableBuilder<bool>(
@@ -627,6 +677,7 @@ class _SideParallax extends StatelessWidget {
 class _DrawerOverlay extends StatelessWidget {
   const _DrawerOverlay({
     required this.animation,
+    this.prewarm,
     required this.width,
     required this.drawer,
     required this.onClose,
@@ -634,6 +685,7 @@ class _DrawerOverlay extends StatelessWidget {
   });
 
   final Animation<double> animation;
+  final ValueListenable<bool>? prewarm;
   final double width;
   final Widget drawer;
   final VoidCallback onClose;
@@ -643,19 +695,25 @@ class _DrawerOverlay extends StatelessWidget {
   Widget build(BuildContext context) {
     final scrim = DshSurfaces.of(context).scrim;
     return AnimatedBuilder(
-      animation: animation,
+      animation: prewarm == null ? animation : Listenable.merge([animation, prewarm]),
       child: RepaintBoundary(child: drawer),
       builder: (context, drawer) {
         final progress = animation.value;
+        final shown = progress > 0 || (prewarm?.value ?? false);
         return Stack(
           fit: StackFit.expand,
           children: [
             Positioned.fill(
-              child: IgnorePointer(
-                ignoring: progress == 0,
-                child: GestureDetector(
-                  onTap: onClose,
-                  child: ColoredBox(color: scrim.withValues(alpha: scrim.a * progress)),
+              // IgnorePointer alone keeps the GestureDetector's onTap in the
+              // semantics tree: exclude the closed full-screen scrim explicitly.
+              child: ExcludeSemantics(
+                excluding: progress == 0,
+                child: IgnorePointer(
+                  ignoring: progress == 0,
+                  child: GestureDetector(
+                    onTap: onClose,
+                    child: ColoredBox(color: scrim.withValues(alpha: scrim.a * progress)),
+                  ),
                 ),
               ),
             ),
@@ -668,11 +726,17 @@ class _DrawerOverlay extends StatelessWidget {
               bottom: 0,
               width: width,
               child: Visibility(
-                visible: progress > 0,
+                visible: shown,
                 maintainState: true,
-                child: Transform.translate(
-                  offset: Offset((progress - 1) * (width + 24) * (fromRight ? -1 : 1), 0),
-                  child: drawer!,
+                child: IgnorePointer(
+                  ignoring: progress == 0,
+                  child: ExcludeSemantics(
+                    excluding: progress == 0,
+                    child: Transform.translate(
+                      offset: Offset((progress - 1) * (width + 24) * (fromRight ? -1 : 1), 0),
+                      child: drawer!,
+                    ),
+                  ),
                 ),
               ),
             ),
