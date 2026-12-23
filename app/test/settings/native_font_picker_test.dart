@@ -229,7 +229,9 @@ void main() {
     expect(find.byKey(_retryKey), findsOneWidget);
 
     await native.select(tester, 1, 'ui', 'sourceHan', channel: native.channels.first);
-    expect(container.read(settingsProvider).uiFont, UiFontChoice.system);
+    // Detached failed view cannot change the untouched default (followTheme).
+    expect(container.read(settingsProvider).uiFont, UiFontChoice.followTheme);
+    expect((await SharedPreferences.getInstance()).containsKey('ui_font'), isFalse);
     expect(find.byKey(_retryKey), findsOneWidget);
 
     native.failRender = false;
@@ -240,7 +242,8 @@ void main() {
     expect(native.renders.last['kind'], 'ui');
     await native.select(tester, 1, 'ui', 'sourceHan');
     expect(find.byType(AndroidView), findsOneWidget);
-    expect(container.read(settingsProvider).uiFont, UiFontChoice.system);
+    expect(container.read(settingsProvider).uiFont, UiFontChoice.followTheme);
+    expect((await SharedPreferences.getInstance()).containsKey('ui_font'), isFalse);
 
     await native.select(tester, 2, 'ui', 'sourceHan');
     await tester.pumpAndSettle();

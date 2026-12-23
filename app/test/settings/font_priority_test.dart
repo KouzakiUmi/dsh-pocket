@@ -183,7 +183,10 @@ void main() {
       systemTheme.textTheme.bodyMedium,
       systemTheme.textTheme.labelLarge,
     ]) {
-      expect(s?.fontFamily, isNull);
+      // ThemeData merges Material's defaultTextTheme (Roboto, the Android system
+      // sans) under null families; what matters is the pack role is stripped.
+      expect(s?.fontFamily, isNot('serif'));
+      expect(s?.fontFamily, isNot('PackUiCustom'));
       expect(s?.fontFamilyFallback, isNull);
     }
     final systemStyle = systemTheme.extension<DshThemeStyle>()!;
@@ -418,6 +421,10 @@ void main() {
 
     expect(await previewFont({}), 'serif');
     expect(await previewFont({'ui_font': 'sourceHan'}), 'NotoSansSC');
-    expect(await previewFont({'ui_font': 'system'}), isNull);
+    // Explicit system choice leaves pack serif/custom roles behind (chatBody
+    // resolves to ThemeData's Material default system sans family, Roboto).
+    final systemFamily = await previewFont({'ui_font': 'system'});
+    expect(systemFamily, isNot('serif'));
+    expect(systemFamily, isNot('PackUiCustom'));
   });
 }

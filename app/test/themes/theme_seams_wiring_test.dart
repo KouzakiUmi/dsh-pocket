@@ -160,7 +160,7 @@ void main() {
 
   testWidgets('liquid finish respects contrast, blur preference and outlined wallpaper chrome', (tester) async {
     debugDesktop = false;
-    addTearDown(() => debugDesktop = null);
+    addTearDown(() => debugDesktop = false);
     Future<GlassFinish> finish(ThemeData theme, {bool contrast = false, GlassStyle? style}) async {
       late GlassFinish result;
       await tester.pumpWidget(
@@ -235,32 +235,42 @@ void main() {
   });
 
   testWidgets('selection handle stays still by default and pulses only on the fluid tier', (tester) async {
-    Future<void> pumpHandle({required bool fluid, bool reduced = false}) => tester.pumpWidget(
-      MaterialApp(
-        theme: buildLightTheme(),
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(disableAnimations: reduced),
-          child: AppMotionScope(fluid: fluid, child: child!),
-        ),
-        home: Scaffold(
-          body: Center(
-            child: Builder(
-              builder: (context) => glassSelectionControls.buildHandle(context, TextSelectionHandleType.collapsed, 18),
+    Future<void> pumpHandle({required bool fluid, bool reduced = false}) async {
+      // Fresh handle per configuration: no ticker or implicit theme transition
+      // carried over from the previous pump.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildLightTheme(),
+          themeAnimationStyle: AnimationStyle.noAnimation,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: reduced),
+            child: AppMotionScope(fluid: fluid, child: child!),
+          ),
+          home: Scaffold(
+            body: Center(
+              child: Builder(
+                builder: (context) =>
+                    glassSelectionControls.buildHandle(context, TextSelectionHandleType.collapsed, 18),
+              ),
             ),
           ),
         ),
-      ),
-    );
+      );
+    }
 
     await pumpHandle(fluid: false);
-    await tester.pump(const Duration(milliseconds: 200)); // entrance scale finished
+    await tester.pump(const Duration(milliseconds: 220)); // entrance scale finished
     expect(tester.binding.hasScheduledFrame, isFalse);
     await tester.pump(const Duration(seconds: 2));
     expect(tester.binding.hasScheduledFrame, isFalse);
 
     await pumpHandle(fluid: true);
-    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 220));
     expect(tester.binding.hasScheduledFrame, isTrue, reason: 'fluid tier keeps the bounded handle glow');
+    await tester.pump(const Duration(milliseconds: 1900));
+    await tester.pump();
+    expect(tester.binding.hasScheduledFrame, isFalse, reason: 'handle glow is bounded, not an infinite loop');
 
     await pumpHandle(fluid: true, reduced: true);
     await tester.pump(const Duration(milliseconds: 200));
@@ -387,16 +397,19 @@ void main() {
 
     for (final accent in AppAccent.presets) {
       for (final brightness in Brightness.values) {
-        final theme = brightness == Brightness.dark
-            ? buildDarkTheme(accent: accent)
-            : buildLightTheme(accent: accent);
+        final theme = brightness == Brightness.dark ? buildDarkTheme(accent: accent) : buildLightTheme(accent: accent);
         await tester.pumpWidget(
           MaterialApp(
             theme: withTestFonts(theme),
+            themeAnimationStyle: AnimationStyle.noAnimation,
             locale: const Locale('zh', 'CN'),
             supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
             localizationsDelegates: GlobalMaterialLocalizations.delegates,
-            home: const Scaffold(body: Center(child: SizedBox(width: 320, child: UserBubble(text: '你好')))),
+            home: const Scaffold(
+              body: Center(
+                child: SizedBox(width: 320, child: UserBubble(text: '你好')),
+              ),
+            ),
           ),
         );
         await tester.pump();
@@ -412,7 +425,7 @@ void main() {
         final gradient = shapeDec.gradient! as LinearGradient;
         final hairline = (shapeDec.shape as SquircleBorder).side.color.a;
         expect(hairline, greaterThan(0), reason: 'glass bubble keeps its hairline edge');
-        final quoteInk = theme.colorScheme.onSurfaceVariant;
+        final quoteInk = Theme.of(ctx).colorScheme.onSurfaceVariant;
         for (final stop in gradient.colors) {
           for (final pageBg in [surfaces.backdropTop, surfaces.backdropBottom]) {
             final effective = Color.alphaBlend(stop, pageBg);
@@ -436,7 +449,11 @@ void main() {
 
     // Reduced transparency and high contrast flatten to an opaque AA fill.
     await tester.pumpWidget(
-      MaterialApp(theme: buildDarkTheme(glassBlur: false), home: const Scaffold(body: UserBubble(text: '你好'))),
+      MaterialApp(
+        theme: buildDarkTheme(glassBlur: false),
+        themeAnimationStyle: AnimationStyle.noAnimation,
+        home: const Scaffold(body: UserBubble(text: '你好')),
+      ),
     );
     final reducedCtx = tester.element(find.byType(UserBubble));
     final reducedDec = userMessageSurface(reducedCtx).decoration as ShapeDecoration;
@@ -448,6 +465,7 @@ void main() {
         data: const MediaQueryData(highContrast: true),
         child: MaterialApp(
           theme: buildLightTheme(),
+          themeAnimationStyle: AnimationStyle.noAnimation,
           home: Builder(
             builder: (context) {
               final shapeDec = userMessageSurface(context).decoration as ShapeDecoration;
@@ -467,11 +485,14 @@ void main() {
       palette: ThemePaletteSpec(light: ThemeColorOverrides(userBubble: 0xFF123456)),
       components: ThemeComponentSpec(userBubbleStyle: ThemeUserBubbleStyle.soft),
     );
-    final packTheme = buildLightTheme(
-      themePack: customPack,
-      accent: AppAccent.fromThemePack(customPack),
+    final packTheme = buildLightTheme(themePack: customPack, accent: AppAccent.fromThemePack(customPack));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: packTheme,
+        themeAnimationStyle: AnimationStyle.noAnimation,
+        home: const Scaffold(body: UserBubble(text: '你好')),
+      ),
     );
-    await tester.pumpWidget(MaterialApp(theme: packTheme, home: const Scaffold(body: UserBubble(text: '你好'))));
     final packCtx = tester.element(find.byType(UserBubble));
     final packSurfaces = DshSurfaces.of(packCtx);
     final customDec = userMessageSurface(packCtx).decoration as ShapeDecoration;
