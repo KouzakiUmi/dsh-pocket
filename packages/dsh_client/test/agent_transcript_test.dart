@@ -577,6 +577,36 @@ void main() {
     expect((task.live, task.output), (true, 'listening'));
   });
 
+  test('a new background task with a recycled id does not inherit previous output or errors', () {
+    final transcript = AgentTranscript()
+      ..reset([
+        {'type': 'task.start', 'taskId': 'x', 'time': 1},
+        {'type': 'task.output', 'taskId': 'x', 'text': 'old'},
+        {
+          'type': 'task.update',
+          'taskId': 'x',
+          'patch': {'error': 'old error'},
+        },
+        {'type': 'task.end', 'taskId': 'x', 'summary': 'done', 'time': 2},
+      ]);
+    final original = transcript.tasks.single;
+    final revision = transcript.tasksRevision;
+    transcript.apply([
+      {'type': 'context.capacity', 'contextWindow': 4000},
+    ]);
+    expect(transcript.tasksRevision, revision);
+    expect(transcript.ownsTask(original), isTrue);
+    transcript.apply([
+      {'type': 'task.start', 'taskId': 'x', 'time': 3},
+    ]);
+    final next = transcript.tasks.single;
+    expect(next, isNot(same(original)));
+    expect(transcript.ownsTask(original), isFalse);
+    expect(transcript.tasksRevision, greaterThan(revision));
+    expect((next.output, next.error, next.progress, next.ended), ('', null, null, null));
+    expect(next.live, isTrue);
+  });
+
   test('an unfinished Pi compaction closes on a failed turn and keeps its error', () {
     final transcript = AgentTranscript()
       ..reset([

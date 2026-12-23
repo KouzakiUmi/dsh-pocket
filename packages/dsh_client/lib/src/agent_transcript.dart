@@ -291,6 +291,11 @@ class AgentTranscript {
   List<UserQuestionRequest> get questions =>
       _questionsView ??= _questions.isEmpty ? const [] : List<UserQuestionRequest>.unmodifiable(_questions.values);
   Map<String, AgentLane> get lanes => _lanes;
+  // Monotonic across resets: identical replayed labels may own new actions.
+  int _tasksRevision = 0;
+  int get tasksRevision => _tasksRevision;
+  bool ownsTask(AgentTask task) => !task.hidden && identical(_tasks[task.id], task);
+
   List<AgentTask> get tasks => [
     for (final task in _tasks.values)
       if (!task.hidden) task,
@@ -376,6 +381,7 @@ class AgentTranscript {
     _lanes.clear();
     _laneByAgent.clear();
     _tasks.clear();
+    _tasksRevision++;
     _relays.clear();
     _plans.clear();
     _compactions.clear();
@@ -708,7 +714,12 @@ class AgentTranscript {
         }
       case 'task.start':
         final id = asString(event['taskId']) ?? '';
-        _tasks.putIfAbsent(id, () => AgentTask(id))
+        if (id.isEmpty) return;
+        _tasksRevision++;
+        // One start, one incarnation. A reused terminal id must not inherit
+        // the previous command's output, error, finish time or pending stop.
+        _tasks.remove(id);
+        _tasks[id] = AgentTask(id)
           ..kind = asString(event['kind']) ?? 'shell'
           ..description = asString(event['description']) ?? ''
           ..command = asString(event['command'])
@@ -717,6 +728,7 @@ class AgentTranscript {
           ..started = _time(event)
           ..status = 'running';
       case 'task.update':
+        _tasksRevision++;
         final task = _tasks[asString(event['taskId'])];
         final patch = asMapOrEmpty(event['patch']);
         if (task != null) {
@@ -727,9 +739,11 @@ class AgentTranscript {
           task.background = asBool(patch['background']) ?? task.background;
         }
       case 'task.output':
+        _tasksRevision++;
         final task = _tasks[asString(event['taskId'])];
         if (task != null) task.output = _tail(task.output + (asString(event['text']) ?? ''), 65536);
       case 'task.end':
+        _tasksRevision++;
         final task = _tasks[asString(event['taskId'])];
         if (task != null) {
           task.status = asString(event['status']) ?? 'completed';
@@ -737,6 +751,7 @@ class AgentTranscript {
           task.ended = _time(event);
         }
       case 'tasks.snapshot':
+        _tasksRevision++;
         final live = asStringList(event['taskIds']).toSet();
         for (final task in _tasks.values) {
           if (!live.contains(task.id) && task.live) task.status = 'completed';
