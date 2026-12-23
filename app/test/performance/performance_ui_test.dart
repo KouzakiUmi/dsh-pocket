@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:dsh_app/app.dart';
+import 'package:dsh_app/desktop/platform.dart';
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/performance/performance_state.dart';
 import 'package:dsh_app/pets/pet_pack.dart';
@@ -14,6 +15,8 @@ import 'package:dsh_app/state/locale_state.dart';
 import 'package:dsh_app/state/ui_mode_state.dart';
 import 'package:dsh_app/ui/common/app_sheet.dart';
 import 'package:dsh_app/ui/common/display_image.dart';
+import 'package:dsh_app/ui/common/progressive_blur.dart';
+import 'package:dsh_app/ui/common/text_shimmer.dart';
 import 'package:dsh_app/ui/onboarding/runtime_choice.dart';
 import 'package:dsh_app/runtime/local_footprint.dart';
 import 'package:dsh_app/runtime/runtime_state.dart';
@@ -325,20 +328,29 @@ void main() {
   group('fluid motion', () {
     bool scoped(WidgetTester tester) => tester.widget<AppMotionScope>(find.byType(AppMotionScope)).fluid;
 
-    testWidgets('reaches the whole app, and the switch turns it off', (tester) async {
+    testWidgets('starts off in auto, and the switch turns it on and back off', (tester) async {
       window(tester);
       final c = await mount(tester, const PerformancePage());
       await tester.pumpAndSettle();
-      expect(scoped(tester), isTrue);
-      expect(FrameClock.instance.enabled, isTrue);
+      expect(scoped(tester), isFalse);
+      expect(FrameClock.instance.enabled, isFalse);
+      expect(
+        Theme.of(tester.element(find.byKey(const ValueKey('performance-fluid')))).splashFactory,
+        isNot(AppInkGlow.splashFactory),
+      );
       final fluid = find.byKey(const ValueKey('performance-fluid'));
       await tester.ensureVisible(fluid);
+      await tester.tap(fluid);
+      await tester.pumpAndSettle();
+      expect(c.read(performancePrefsProvider).fluid, isTrue);
+      expect(scoped(tester), isTrue);
+      expect(FrameClock.instance.enabled, isTrue);
+      expect(Theme.of(tester.element(fluid)).splashFactory, AppInkGlow.splashFactory);
       await tester.tap(fluid);
       await tester.pumpAndSettle();
       expect(c.read(performancePrefsProvider).fluid, isFalse);
       expect(scoped(tester), isFalse);
       expect(FrameClock.instance.enabled, isFalse);
-      expect(Theme.of(tester.element(fluid)).splashFactory, isNot(AppInkGlow.splashFactory));
     });
 
     testWidgets('with animations off in the system there is no switch to offer', (tester) async {
@@ -384,27 +396,28 @@ void main() {
       await tester.tap(reset);
       await tester.pumpAndSettle();
       expect(c.read(performancePrefsProvider).fluid, isNull);
-      expect(scoped(tester), isTrue);
+      expect(scoped(tester), isFalse);
     });
   });
 
   group('motion details', () {
     AppMotionScope scope(WidgetTester tester) => tester.widget<AppMotionScope>(find.byType(AppMotionScope));
 
-    testWidgets('folds by default, expands 4 switches, updates AppMotionScope, and resets', (tester) async {
+    testWidgets('defaults off in auto, expands 4 switches, updates AppMotionScope, and resets', (tester) async {
       window(tester);
       final c = await mount(tester, const PerformancePage());
       await tester.pumpAndSettle();
 
-      expect(scope(tester).progressiveBlur, isTrue);
-      expect(scope(tester).textShimmer, isTrue);
+      expect(scope(tester).fluid, isFalse);
+      expect(scope(tester).progressiveBlur, isFalse);
+      expect(scope(tester).textShimmer, isFalse);
       expect(scope(tester).textScramble, isFalse);
-      expect(scope(tester).dynamicToolbar, isTrue);
+      expect(scope(tester).dynamicToolbar, isFalse);
 
       final details = find.byKey(const ValueKey('performance-motion-details'));
       await tester.ensureVisible(details);
       await tester.pumpAndSettle();
-      expect(find.descendant(of: details, matching: find.text('3/4')), findsOneWidget);
+      expect(find.descendant(of: details, matching: find.text('0/4')), findsOneWidget);
       expect(find.byKey(const ValueKey('performance-text-scramble')), findsNothing);
 
       // Expand and toggle text scramble on.
@@ -418,15 +431,19 @@ void main() {
 
       expect(c.read(performancePrefsProvider).textScramble, isTrue);
       expect(scope(tester).textScramble, isTrue);
-      expect(find.descendant(of: details, matching: find.text('4/4')), findsOneWidget);
+      expect(find.descendant(of: details, matching: find.text('1/4')), findsOneWidget);
 
-      // Turning blur off also disables progressiveBlur.
+      // Explicitly opting into progressive blur in auto works; blur off still gates it.
+      await c.read(performancePrefsProvider.notifier).setProgressiveBlur(true);
+      await tester.pumpAndSettle();
+      expect(scope(tester).progressiveBlur, isTrue);
+      expect(find.descendant(of: details, matching: find.text('2/4')), findsOneWidget);
       final blur = find.byKey(const ValueKey('performance-blur'));
       await tester.ensureVisible(blur);
       await tester.tap(blur);
       await tester.pumpAndSettle();
       expect(scope(tester).progressiveBlur, isFalse);
-      expect(find.descendant(of: details, matching: find.text('3/4')), findsOneWidget);
+      expect(find.descendant(of: details, matching: find.text('1/4')), findsOneWidget);
 
       // Reset returns to profile defaults.
       final reset = find.byKey(const ValueKey('performance-reset-effects'));
@@ -434,9 +451,9 @@ void main() {
       await tester.tap(reset);
       await tester.pumpAndSettle();
       expect(c.read(performancePrefsProvider).hasEffectOverrides, isFalse);
-      expect(scope(tester).progressiveBlur, isTrue);
+      expect(scope(tester).progressiveBlur, isFalse);
       expect(scope(tester).textScramble, isFalse);
-      expect(find.descendant(of: details, matching: find.text('3/4')), findsOneWidget);
+      expect(find.descendant(of: details, matching: find.text('0/4')), findsOneWidget);
     });
 
     testWidgets('system disableAnimations hides motion details and clears all 4 scope flags', (tester) async {
@@ -509,6 +526,86 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('performance-text-scramble')), findsOneWidget);
     });
+  });
+
+  testWidgets('auto default skips fluid reveal tier while explicit full restores it', (tester) async {
+    window(tester);
+    final c = await mount(
+      tester,
+      Builder(builder: (_) => const SizedBox(key: ValueKey('policy-context'))),
+      tier: DeviceTier.high,
+    );
+    await tester.pumpAndSettle();
+    final context = tester.element(find.byKey(const ValueKey('policy-context')));
+    expect(DshThemeStyle.of(context).pack, isNull);
+    expect(DshSurfaces.of(context).blurEnabled, isTrue);
+    expect(AppMotion.reduced(context), isFalse);
+    expect(AppMotion.fluid(context), isFalse);
+    expect(AppMotion.progressiveBlur(context), isFalse);
+    expect(AppMotion.textShimmer(context), isFalse);
+    expect(AppMotion.dynamicToolbar(context), isFalse);
+    expect(Theme.of(context).pageTransitionsTheme.builders[TargetPlatform.android]!.transitionDuration, AppMotion.push);
+
+    var changeRan = false;
+    unawaited(
+      ThemeRevealHost.run(context, () async {
+        changeRan = true;
+      }),
+    );
+    expect(changeRan, isTrue, reason: 'auto default skips the full-screen theme reveal capture');
+    expect(ThemeRevealHost.active, isFalse);
+
+    await c.read(performancePrefsProvider.notifier).setMode(PerformanceMode.full);
+    await tester.pumpAndSettle();
+    final fullContext = tester.element(find.byKey(const ValueKey('policy-context')));
+    expect(AppMotion.fluid(fullContext), isTrue);
+    expect(AppMotion.progressiveBlur(fullContext), isTrue);
+    expect(AppMotion.textShimmer(fullContext), isTrue);
+    expect(AppMotion.dynamicToolbar(fullContext), isTrue);
+    expect(
+      Theme.of(fullContext).pageTransitionsTheme.builders[TargetPlatform.android]!.transitionDuration,
+      AppMotion.pushFluid,
+    );
+  });
+
+  testWidgets('default auto omits progressive blur and shimmer until opted in', (tester) async {
+    debugDesktop = false;
+    addTearDown(() => debugDesktop = null);
+    window(tester);
+    final c = await mount(
+      tester,
+      const Center(
+        child: SizedBox(
+          width: 240,
+          height: 120,
+          child: Stack(
+            children: [
+              ProgressiveBlur(direction: AxisDirection.up, height: 40, maxSigma: 8),
+              Align(alignment: Alignment.bottomLeft, child: TextShimmer('思考中', active: true)),
+            ],
+          ),
+        ),
+      ),
+      tier: DeviceTier.high,
+    );
+    await tester.pumpAndSettle();
+
+    final blurFilters = find.descendant(of: find.byType(ProgressiveBlur), matching: find.byType(BackdropFilter));
+    final shimmerMask = find.descendant(of: find.byType(TextShimmer), matching: find.byType(ShaderMask));
+    expect(find.byType(ProgressiveBlur), findsOneWidget);
+    expect(blurFilters, findsNothing);
+    expect(shimmerMask, findsNothing);
+
+    final prefs = c.read(performancePrefsProvider.notifier);
+    await prefs.setProgressiveBlur(true);
+    await prefs.setTextShimmer(true);
+    await tester.pump();
+    expect(blurFilters, findsNWidgets(ProgressiveBlur.maxFallbackLayers));
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(shimmerMask, findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
   });
 
   testWidgets('a low device recommends remote but keeps a deliberate local selection', (tester) async {

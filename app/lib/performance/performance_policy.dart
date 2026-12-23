@@ -158,15 +158,20 @@ class PerformanceDefaults {
         };
     final blur = prefs.blur ?? !light;
     final reduceMotion = !(prefs.animations ?? !light);
+    // Auto keeps core glass blur and standard animations, but extra motion layers
+    // (fluid morph/parallax/reveal, progressive edge blur, shimmer and dynamic
+    // toolbars) default on only in explicit Full mode. Per-effect prefs still win,
+    // and lightweight/thermal default-off behaviour is unchanged.
+    final extrasDefault = prefs.mode == PerformanceMode.full && !light;
     return PerformanceDefaults(
       lightweight: light,
       blur: blur,
       reduceMotion: reduceMotion,
-      fluidMotion: !reduceMotion && (prefs.fluid ?? !light),
-      progressiveBlur: blur && !reduceMotion && (prefs.progressiveBlur ?? !light),
-      textShimmer: !reduceMotion && (prefs.textShimmer ?? !light),
+      fluidMotion: !reduceMotion && (prefs.fluid ?? extrasDefault),
+      progressiveBlur: blur && !reduceMotion && (prefs.progressiveBlur ?? extrasDefault),
+      textShimmer: !reduceMotion && (prefs.textShimmer ?? extrasDefault),
       textScramble: !reduceMotion && (prefs.textScramble ?? false),
-      dynamicToolbar: !reduceMotion && (prefs.dynamicToolbar ?? !light),
+      dynamicToolbar: !reduceMotion && (prefs.dynamicToolbar ?? extrasDefault),
       petEnabled: !light,
       autoStartLocal: !light,
       recommendRemote: light || snapshot.tier == DeviceTier.low,
@@ -177,19 +182,19 @@ class PerformanceDefaults {
   final bool blur;
   final bool reduceMotion;
 
-  /// 灵动档:动效没关,且用户选了或当前档位默认开(低端机、发热时默认关)。
+  /// 灵动档:动效没关,且用户显式选了或 Full 档默认开(自动档与轻量/发热档默认关)。
   final bool fluidMotion;
 
-  /// 渐进边缘模糊:模糊与动效都未关时按档位或覆盖生效。
+  /// 渐进边缘模糊:模糊与动效都未关时按 Full 默认或单项覆盖生效(自动档默认关)。
   final bool progressiveBlur;
 
-  /// 思考与执行状态文字扫光。
+  /// 思考与执行状态文字扫光(自动档默认关,Full 档或单项覆盖开启)。
   final bool textShimmer;
 
   /// 标题与状态切换字符解码出场(默认关闭,保留原效果)。
   final bool textScramble;
 
-  /// 弹出与展开工具栏弹簧过渡。
+  /// 弹出与展开工具栏弹簧过渡(自动档默认关,Full 档或单项覆盖开启)。
   final bool dynamicToolbar;
   final bool petEnabled;
   final bool autoStartLocal;

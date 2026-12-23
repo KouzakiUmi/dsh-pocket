@@ -30,17 +30,42 @@ void main() {
         final full = tier != DeviceTier.low;
         expect(policy.blur, full);
         expect(policy.reduceMotion, !full);
-        expect(policy.fluidMotion, full);
-        expect(policy.progressiveBlur, full);
-        expect(policy.textShimmer, full);
+        // Auto keeps core blur and standard animations, but extra effects default off.
+        expect(policy.fluidMotion, isFalse);
+        expect(policy.progressiveBlur, isFalse);
+        expect(policy.textShimmer, isFalse);
         expect(policy.textScramble, isFalse);
-        expect(policy.dynamicToolbar, full);
+        expect(policy.dynamicToolbar, isFalse);
         expect(policy.petEnabled, full);
         expect(policy.autoStartLocal, full);
         expect(policy.recommendRemote, !full);
         expect(policy.keepEngineInBackground, isFalse);
       });
     }
+
+    test('auto extra effects turn on by explicit choice and default on in full mode', () {
+      final optedIn = PerformanceDefaults.resolve(
+        snapshot(DeviceTier.high),
+        const PerformancePrefs(fluid: true, progressiveBlur: true, textShimmer: true, dynamicToolbar: true),
+      );
+      expect(optedIn.lightweight, isFalse);
+      expect(optedIn.fluidMotion, isTrue);
+      expect(optedIn.progressiveBlur, isTrue);
+      expect(optedIn.textShimmer, isTrue);
+      expect(optedIn.dynamicToolbar, isTrue);
+
+      final full = PerformanceDefaults.resolve(
+        snapshot(DeviceTier.medium),
+        const PerformancePrefs(mode: PerformanceMode.full),
+      );
+      expect(full.blur, isTrue);
+      expect(full.reduceMotion, isFalse);
+      expect(full.fluidMotion, isTrue);
+      expect(full.progressiveBlur, isTrue);
+      expect(full.textShimmer, isTrue);
+      expect(full.dynamicToolbar, isTrue);
+      expect(full.textScramble, isFalse);
+    });
 
     test('full and light choices override the device default', () {
       final full = PerformanceDefaults.resolve(
@@ -49,6 +74,10 @@ void main() {
       );
       expect(full.blur, isTrue);
       expect(full.reduceMotion, isFalse);
+      expect(full.fluidMotion, isTrue);
+      expect(full.progressiveBlur, isTrue);
+      expect(full.textShimmer, isTrue);
+      expect(full.dynamicToolbar, isTrue);
       final light = PerformanceDefaults.resolve(
         snapshot(DeviceTier.high),
         const PerformancePrefs(mode: PerformanceMode.light),
@@ -292,18 +321,23 @@ void main() {
       await container.read(performanceProvider.notifier).ready;
       PerformanceDefaults defaults() => container.read(performanceDefaultsProvider);
 
-      // High tier enables progressiveBlur, textShimmer, dynamicToolbar, and keeps textScramble off.
-      expect(defaults().progressiveBlur, isTrue);
-      expect(defaults().textShimmer, isTrue);
+      // Auto high tier keeps motion detail extras off by default; explicit choices enable them.
+      expect(defaults().progressiveBlur, isFalse);
+      expect(defaults().textShimmer, isFalse);
       expect(defaults().textScramble, isFalse);
-      expect(defaults().dynamicToolbar, isTrue);
+      expect(defaults().dynamicToolbar, isFalse);
 
       // Turning blur off gates progressiveBlur even if explicitly enabled.
       await prefs.setProgressiveBlur(true);
+      expect(defaults().progressiveBlur, isTrue);
       await prefs.setBlur(false);
       expect(defaults().progressiveBlur, isFalse);
       await prefs.setBlur(true);
       expect(defaults().progressiveBlur, isTrue);
+      await prefs.setTextShimmer(true);
+      await prefs.setDynamicToolbar(true);
+      expect(defaults().textShimmer, isTrue);
+      expect(defaults().dynamicToolbar, isTrue);
 
       // Explicit overrides persist and appear in diagnostics.
       await prefs.setTextShimmer(false);
@@ -339,7 +373,10 @@ void main() {
       expect(store.containsKey(PerformancePrefsController.textShimmerKey), isFalse);
       expect(store.containsKey(PerformancePrefsController.textScrambleKey), isFalse);
       expect(store.containsKey(PerformancePrefsController.dynamicToolbarKey), isFalse);
-      expect(defaults().progressiveBlur, isTrue);
+      // Reset returns to auto defaults: extra effects stay off on a high device.
+      expect(defaults().progressiveBlur, isFalse);
+      expect(defaults().textShimmer, isFalse);
+      expect(defaults().dynamicToolbar, isFalse);
       expect(defaults().textScramble, isFalse);
     });
   });

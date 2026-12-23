@@ -72,7 +72,7 @@ class ProgressiveBlur extends StatelessWidget {
   static final ValueNotifier<ui.FragmentProgram?> _shaderProgram = ValueNotifier<ui.FragmentProgram?>(null);
   static bool _shaderRequested = false;
 
-  /// 启动阶段预热片段着色器，避免首次滚动才加载时短暂回退到多层 [BackdropFilter]。
+  /// 预热片段着色器；活跃条带首次构建时也会懒加载，未开启渐进模糊时无需在背景页提前加载。
   static void warmUp() => _ensureShaderLoaded();
 
   static void _ensureShaderLoaded() {

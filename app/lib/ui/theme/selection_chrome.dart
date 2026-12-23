@@ -56,16 +56,28 @@ class _GlassHandle extends StatefulWidget {
 }
 
 class _GlassHandleState extends State<_GlassHandle> with SingleTickerProviderStateMixin {
-  /// 入场后轻呼吸两下，停在一点常亮的辉光上。只呼吸有限次：无限循环会让
-  /// 任何 pumpAndSettle 永远等不到静止。
+  /// 灵动档入场后轻呼吸两下，停在静止帧。默认标准档不跑这段柔光动画，
+  /// 省掉手柄出现后 2 秒内多层 MaskFilter 的持续重绘；时长有限也让
+  /// pumpAndSettle 能正常结束。
   late final _breath = AnimationController(vsync: this, duration: _pulseStep, value: 0.3);
 
   static const _pulseStep = Duration(milliseconds: 500);
 
+  bool _breathing = false;
+
   @override
-  void initState() {
-    super.initState();
-    unawaited(_pulse());
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final next = AppMotion.fluid(context) && !AppMotion.reduced(context);
+    if (next == _breathing) return;
+    _breathing = next;
+    if (next) {
+      _breath.value = 0.3;
+      unawaited(_pulse());
+    } else {
+      _breath.stop();
+      if (_breath.value != 0.3) _breath.value = 0.3;
+    }
   }
 
   Future<void> _pulse() async {
@@ -89,10 +101,11 @@ class _GlassHandleState extends State<_GlassHandle> with SingleTickerProviderSta
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final color = TextSelectionTheme.of(context).selectionHandleColor ?? scheme.primary;
+    final glow = AppMotion.fluid(context) && !AppMotion.reduced(context);
     return TweenAnimationBuilder<double>(
       // 和工具栏的淡入同一个节拍:先小一号,再弹到位。
       tween: Tween(begin: 0.72, end: 1),
-      duration: const Duration(milliseconds: 160),
+      duration: AppMotion.reduced(context) ? Duration.zero : const Duration(milliseconds: 160),
       curve: Curves.easeOutBack,
       builder: (context, scale, child) => Transform.scale(scale: scale, child: child),
       child: SizedBox.square(
@@ -101,7 +114,12 @@ class _GlassHandleState extends State<_GlassHandle> with SingleTickerProviderSta
           behavior: HitTestBehavior.translucent,
           onTap: widget.onTap,
           child: CustomPaint(
-            painter: _GlassHandlePainter(color, dark: scheme.brightness == Brightness.dark, breath: _breath),
+            painter: _GlassHandlePainter(
+              color,
+              dark: scheme.brightness == Brightness.dark,
+              breath: _breath,
+              glow: glow,
+            ),
           ),
         ),
       ),
@@ -110,11 +128,13 @@ class _GlassHandleState extends State<_GlassHandle> with SingleTickerProviderSta
 }
 
 class _GlassHandlePainter extends CustomPainter {
-  _GlassHandlePainter(this.color, {required this.dark, required this.breath}) : super(repaint: breath);
+  _GlassHandlePainter(this.color, {required this.dark, required this.breath, required this.glow})
+    : super(repaint: glow ? breath : null);
 
   final Color color;
   final bool dark;
   final Animation<double> breath;
+  final bool glow;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -123,14 +143,16 @@ class _GlassHandlePainter extends CustomPainter {
       ..addOval(Rect.fromCircle(center: Offset(radius, radius), radius: radius))
       ..addRect(Rect.fromLTWH(0, 0, radius, radius));
 
-    // 呼吸辉光：压在形状外面一圈同色柔光，随动画变亮变宽。
-    final glow = breath.value;
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = color.withValues(alpha: (dark ? 0.20 : 0.15) * glow)
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, 3 + 3 * glow),
-    );
+    if (glow) {
+      // 呼吸辉光：压在形状外面一圈同色柔光，随动画变亮变宽。
+      final glowValue = breath.value;
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = color.withValues(alpha: (dark ? 0.20 : 0.15) * glowValue)
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, 3 + 3 * glowValue),
+      );
+    }
 
     // 柔影:玻璃是浮在字上的,不是贴上去的。
     canvas.drawPath(
@@ -174,7 +196,8 @@ class _GlassHandlePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_GlassHandlePainter oldDelegate) => oldDelegate.color != color || oldDelegate.dark != dark;
+  bool shouldRepaint(_GlassHandlePainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.dark != dark || oldDelegate.glow != glow;
 }
 
 /// 选中文字后的操作条：内容还是框架的 [TextSelectionToolbarTextButton]，
