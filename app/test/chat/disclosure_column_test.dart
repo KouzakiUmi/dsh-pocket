@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import 'package:dsh_app/ui/chat/chat_rows.dart';
 import 'package:dsh_app/ui/chat/widgets/disclosure_column.dart';
 import 'package:dsh_app/ui/chat/widgets/stream_row.dart';
 import 'package:dsh_app/ui/chat/widgets/tool_row.dart';

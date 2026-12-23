@@ -59,7 +59,8 @@ class ComposerViews {
       final args = call.arguments as Map;
       if (create(args)) return args['id'];
       if (permissive) return args['id'];
-      fail('Unexpected composer platform view: ${args['viewType']}');
+      // `fail` is a bool field here, so the test runner's fail() is shadowed.
+      throw TestFailure('Unexpected composer platform view: ${args['viewType']}');
     });
     addTearDown(() => _bus.setMockMethodCallHandler(SystemChannels.platform_views, null));
   }
