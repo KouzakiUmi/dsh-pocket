@@ -40,7 +40,8 @@ class SessionWhitelistTest {
         val ALLOWED_CANCEL_KEYS = setOf("type", "streamId")
         val ALLOWED_FOLLOW_REQUEST_KEYS = setOf("address", "assistantStream", "maxMessages", "turnWindow")
         val ALLOWED_PAGE_TOP_KEYS = setOf("type", "rpcId", "method", "payload")
-        val ALLOWED_PAGE_REQUEST_KEYS = setOf("address", "throughSeq", "beforeSeq", "maxMessages", "turnWindow")
+        val UNWINDOWED_PAGE_KEYS = setOf("address", "throughSeq", "beforeSeq", "maxMessages")
+        val ALLOWED_PAGE_REQUEST_KEYS = UNWINDOWED_PAGE_KEYS + "turnWindow"
 
         const val WS_PATH = "/api/remote.mux"
         const val PAGE_PATH = "/api/session/page"
@@ -154,9 +155,9 @@ class SessionWhitelistTest {
                     window.opt("minMessages") != minimum || window.opt("minTurns") != 2) {
                     return "unexpected page turn window"
                 }
+            } else if (request.keySet() != UNWINDOWED_PAGE_KEYS) {
+                return "unexpected unwindowed page keys"
             }
-            val unexpected = request.keySet() - ALLOWED_PAGE_REQUEST_KEYS
-            if (unexpected.isNotEmpty()) return "unexpected page request keys: $unexpected"
             return null
         }
     }
@@ -257,6 +258,11 @@ class SessionWhitelistTest {
         assertEquals(12, scan.getInt("throughSeq"))
         assertEquals(500, scan.getInt("maxMessages"))
         assertTrue(!scan.has("turnWindow"))
+        for (key in WireAllowlist.UNWINDOWED_PAGE_KEYS) {
+            val removed = scan.remove(key)
+            assertNotNull("missing $key", WireAllowlist.validateHttpRequest("POST", "/api/session/page", receipts.toString()))
+            scan.put(key, removed)
+        }
 
         val older = SessionWire.older("rpc-2", address(), before = 10, through = 12)
         assertNull(WireAllowlist.validateHttpRequest("POST", "/api/session/page", older.toString()))
