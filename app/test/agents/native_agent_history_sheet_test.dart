@@ -328,7 +328,6 @@ void main() {
     final hostChannel = hostCase.views.channel!;
     final hostRev = hostCase.views.model!['revision'] as int;
     hostCase.host.switchTo(const HostRef.ssh('other'));
-    await pumpFrames(tester);
     hostCase.host.switchTo(HostRef.local);
     await pumpFrames(tester);
     expect(hostCase.views.model!['revision'] as int, isNot(hostRev));

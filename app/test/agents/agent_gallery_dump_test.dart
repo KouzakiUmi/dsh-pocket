@@ -1017,7 +1017,9 @@ class _FixedChoice extends AgentBackendChoiceController {
   String? build() => choice;
 
   @override
-  Future<void> select(String? backendId) async => state = backendId;
+  Future<void> select(String? backendId, {bool Function()? beforeSelect}) async {
+    if (beforeSelect?.call() != false) state = backendId;
+  }
 }
 
 /// New-chat defaults as kept on the phone: Claude and agy have had a session

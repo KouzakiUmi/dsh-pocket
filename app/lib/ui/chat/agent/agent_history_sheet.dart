@@ -22,6 +22,7 @@ import '../../settings/settings_widgets.dart' show SettingsTile;
 import '../../shell/drawer/agent_session_list.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
+import 'agent_sheet_owner.dart';
 
 // Select only ownership changes, not streaming text or running indicators.
 final _historyOwner = Provider.autoDispose((ref) {
@@ -126,9 +127,12 @@ class _AgentHistorySheetState extends ConsumerState<AgentHistorySheet> {
     final l10n = context.l10n;
     final colors = DshColors.of(context);
     final native = ref.watch(nativeActionsProvider);
-    ref.listen(_historyOwner, (_, _) {
+    void retire() {
       if (!_ownerLost) setState(() => _ownerLost = true);
-    });
+    }
+
+    listenForAgentSheetChanges(ref, retire);
+    ref.listen(activeAgentBackendProvider, (_, _) => retire());
     final sameOwner = !_ownerLost && widget.ownsHistory();
     final list = ref.watch(agentSessionsProvider(null));
     final rows = ref.watch(agentSessionRowsProvider(null));

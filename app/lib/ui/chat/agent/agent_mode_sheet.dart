@@ -37,6 +37,7 @@ import '../../common/smooth_size.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../widgets/permission_pill.dart' show StripRiskChip;
+import 'agent_sheet_owner.dart';
 
 /// The modes that skip approvals: DSH's 「完全权限」 tone, asked before.
 bool agentModeRisky(String mode) => agentModeIsBypass(mode);
@@ -353,9 +354,11 @@ class _ModeSheetState extends ConsumerState<_ModeSheet> {
   String? _error;
 
   bool _busy = false;
+  bool _retired = false;
   int _attempt = 0;
 
-  bool get _ownsSheet => mounted && ModalRoute.isCurrentOf(context) != false && ref.read(_modeTarget) == widget.target;
+  bool get _ownsSheet =>
+      mounted && !_retired && ModalRoute.isCurrentOf(context) != false && ref.read(_modeTarget) == widget.target;
 
   String? _current(AgentChatView view) =>
       view.mode ??
@@ -410,7 +413,10 @@ class _ModeSheetState extends ConsumerState<_ModeSheet> {
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
     final native = ref.watch(nativeActionsProvider);
-    if (ref.watch(_modeTarget) != widget.target) {
+    listenForAgentSheetChanges(ref, () {
+      if (!_retired) setState(() => _retired = true);
+    });
+    if (_retired || ref.watch(_modeTarget) != widget.target) {
       return SafeArea(
         top: false,
         child: native

@@ -55,6 +55,9 @@ class _FixedHost extends ActiveHostController {
   final HostRef _host;
   @override
   HostRef build() => _host;
+
+  @override
+  void select(HostRef host) => state = host;
 }
 
 class _FixedChoice extends AgentBackendChoiceController {
@@ -157,6 +160,7 @@ Future<NativePageViews> _openNativeModeSheet(
       overrides: [
         nativeActionsProvider.overrideWithValue(true),
         activeHostProvider.overrideWith(() => _FixedHost(HostRef.local)),
+        activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(fakeConnection)),
         agentBackendsProvider.overrideWith((ref) async => null),
         agentChatProvider.overrideWith(() => controller),
         riskNoticeStoreProvider.overrideWithValue(_TestRiskStore()),
@@ -173,6 +177,10 @@ Future<NativePageViews> _openNativeModeSheet(
   await pumpFrames(tester);
   await tester.tap(find.text(openLabel));
   await pumpFrames(tester);
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
   return views;
 }
 
@@ -516,6 +524,21 @@ void main() {
     expect(views.actionRows(), isEmpty);
     final container = ProviderScope.containerOf(tester.element(find.text('open-risky')));
     expect(container.read(agentChatDefaultsProvider('claude')).mode, isNull);
+  });
+
+  testWidgets('a same-frame host round trip retires a pending full-access confirmation', (tester) async {
+    final controller = _ScriptedAgentChat(_liveView('claude'));
+    final views = await _openNativeModeSheet(tester, controller, openLabel: 'host-risky');
+    final container = ProviderScope.containerOf(tester.element(find.text('host-risky')));
+    final risky = agentKnownModes('claude').singleWhere((mode) => mode.id == 'bypassPermissions');
+    await views.actionPick(risky.label);
+    final host = container.read(activeHostProvider.notifier);
+    host.select(const HostRef.ssh('other'));
+    host.select(HostRef.local);
+    await tester.tap(find.byKey(const ValueKey('risk-confirm')));
+    await pumpFrames(tester);
+    expect(controller.setModeCalls, isEmpty);
+    expect(views.actionRows(), isEmpty);
   });
 
   testWidgets('Android native mode sheet retries a risky default after cancel until confirmed', (tester) async {

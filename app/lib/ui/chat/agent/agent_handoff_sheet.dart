@@ -16,9 +16,12 @@ import '../../common/native_action_panel.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../settings/settings_widgets.dart' show SettingsTile;
 import 'agent_mark.dart';
+import 'agent_sheet_owner.dart';
 
-Future<void> showAgentHandoffSheet(BuildContext context) =>
-    showAppSheet<void>(context, isScrollControlled: true, builder: (_) => const _HandoffSheet());
+Future<void> showAgentHandoffSheet(BuildContext context) {
+  final owner = ProviderScope.containerOf(context, listen: false).read(_handoffScope);
+  return showAppSheet<void>(context, isScrollControlled: true, builder: (_) => _HandoffSheet(owner));
+}
 
 /// The first message for the next agent: what was asked, done, left and run.
 String agentHandoffText(L10n l10n, AgentHandoff handoff, String source) {
@@ -55,10 +58,30 @@ String agentHandoffText(L10n l10n, AgentHandoff handoff, String source) {
   return lines.join('\n');
 }
 
-typedef _HandoffScope = ({HostRef host, HostConnection? connection, String backend, int conversation});
+typedef _HandoffScope = ({
+  HostRef host,
+  HostConnection? connection,
+  String backend,
+  int conversation,
+  String? session,
+  bool connected,
+});
+
+final _handoffScope = Provider.autoDispose<_HandoffScope>((ref) {
+  final chat = ref.watch(agentChatProvider.select((v) => (v.backendId, v.conversation, v.session?.key, v.connected)));
+  return (
+    host: ref.watch(activeHostProvider),
+    connection: ref.watch(activeConnectionProvider.select((v) => v.value)),
+    backend: chat.$1,
+    conversation: chat.$2,
+    session: chat.$3,
+    connected: chat.$4,
+  );
+});
 
 class _HandoffSheet extends ConsumerStatefulWidget {
-  const _HandoffSheet();
+  const _HandoffSheet(this.owner);
+  final _HandoffScope owner;
 
   @override
   ConsumerState<_HandoffSheet> createState() => _HandoffSheetState();
@@ -74,22 +97,13 @@ class _HandoffSheetState extends ConsumerState<_HandoffSheet> {
   bool _invalid = false;
   int _selection = 0;
   _HandoffScope? _destination;
-  late final _HandoffScope _owner;
+  _HandoffScope get _owner => widget.owner;
+  _HandoffScope get _scope => ref.read(_handoffScope);
 
   @override
   void initState() {
     super.initState();
-    _owner = _scope;
-  }
-
-  _HandoffScope get _scope {
-    final chat = ref.read(agentChatProvider);
-    return (
-      host: ref.read(activeHostProvider),
-      connection: ref.read(activeConnectionProvider).value,
-      backend: chat.backendId,
-      conversation: chat.conversation,
-    );
+    _invalid = !_sameSource;
   }
 
   bool get _sameHost =>
@@ -100,7 +114,7 @@ class _HandoffSheetState extends ConsumerState<_HandoffSheet> {
   bool get _active => mounted && !_invalid && _sameSource && ModalRoute.isCurrentOf(context) != false;
 
   void _sourceChanged() {
-    if (_sameSource || _invalid) return;
+    if (_invalid) return;
     // The one source change caused by our own successful continuation is
     // expected. Any other change retires this sheet, including switching away
     // and back before a delayed native callback arrives.
@@ -178,7 +192,7 @@ class _HandoffSheetState extends ConsumerState<_HandoffSheet> {
       _startFailed = false;
     });
     try {
-      await continueInAgent(ref, target.id, text);
+      await continueInAgent(ref, target.id, text, stillCurrent: () => _active && _eligible(target.id));
       // Selecting a backend replaces the source chat. Close only this sheet,
       // and only if continuation actually selected the requested destination.
       if (mounted &&
@@ -199,9 +213,7 @@ class _HandoffSheetState extends ConsumerState<_HandoffSheet> {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(activeHostProvider, (_, _) => _sourceChanged());
-    ref.listen(activeConnectionProvider.select((v) => v.value), (_, _) => _sourceChanged());
-    ref.listen(agentChatProvider.select((v) => (v.backendId, v.conversation)), (_, _) => _sourceChanged());
+    listenForAgentSheetChanges(ref, _sourceChanged);
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final current = ref.watch(agentChatProvider.select((v) => v.backendId));
@@ -246,28 +258,30 @@ class _HandoffSheetState extends ConsumerState<_HandoffSheet> {
             SheetTitleBar(target == null ? l10n.agentHandoffTitle : l10n.agentHandoffTo(target.label)),
             if (target == null) ...[
               if (native && !failed)
-                NativeActionPanel(
-                  key: ValueKey((
-                    selection,
-                    loading,
-                    Object.hashAll(targets.map((b) => (b.id, b.label, b.version, b.signInMissing))),
-                  )),
-                  detail: loading
-                      ? null
-                      : targets.isEmpty
-                      ? l10n.agentHandoffNone
-                      : l10n.agentHandoffIntro,
-                  busy: loading,
-                  groups: [
-                    PanelActionGroup([
-                      for (final b in targets)
-                        PanelAction(
-                          b.label,
-                          () => _pick(b, source, selection),
-                          hint: b.signInMissing ? l10n.agentBackendNeedsLogin : b.version,
-                        ),
-                    ]),
-                  ],
+                Flexible(
+                  child: NativeActionPanel(
+                    key: ValueKey((
+                      selection,
+                      loading,
+                      Object.hashAll(targets.map((b) => (b.id, b.label, b.version, b.signInMissing))),
+                    )),
+                    detail: loading
+                        ? null
+                        : targets.isEmpty
+                        ? l10n.agentHandoffNone
+                        : l10n.agentHandoffIntro,
+                    busy: loading,
+                    groups: [
+                      PanelActionGroup([
+                        for (final b in targets)
+                          PanelAction(
+                            b.label,
+                            () => _pick(b, source, selection),
+                            hint: b.signInMissing ? l10n.agentBackendNeedsLogin : b.version,
+                          ),
+                      ]),
+                    ],
+                  ),
                 )
               else ...[
                 Padding(

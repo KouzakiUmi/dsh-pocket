@@ -154,7 +154,9 @@ class AgentBackendChoiceController extends Notifier<String?> {
     } catch (_) {}
   }
 
-  Future<void> select(String? backendId) async {
+  /// [beforeSelect] can veto a stale handoff. Run it only once, after all
+  /// eligibility checks and immediately before listeners switch composers.
+  Future<void> select(String? backendId, {bool Function()? beforeSelect}) async {
     if (backendId == 'acp:gemini') return;
     final key = _key;
     final selection = ++_selection;
@@ -165,6 +167,7 @@ class AgentBackendChoiceController extends Notifier<String?> {
           : disabledState.value ?? const <String>{};
       if (!ref.mounted || _key != key || _selection != selection || disabled.contains(backendId)) return;
     }
+    if (beforeSelect?.call() == false) return;
     state = backendId;
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -2051,7 +2054,7 @@ String agentDraftKey(HostRef host, String backend, String? session) =>
 
 /// Opens [backend] on a fresh chat with [text] in the composer; nothing is
 /// sent until the user sends it.
-Future<void> continueInAgent(WidgetRef ref, String backend, String text) async {
+Future<void> continueInAgent(WidgetRef ref, String backend, String text, {bool Function()? stillCurrent}) async {
   final host = ref.read(activeHostProvider);
   final source = ref.read(agentChatProvider);
   final connection = ref.read(activeConnectionProvider).value;
@@ -2063,31 +2066,36 @@ Future<void> continueInAgent(WidgetRef ref, String backend, String text) async {
   try {
     prefs = await SharedPreferences.getInstance();
   } catch (_) {}
-  if (!ref.context.mounted ||
-      ModalRoute.isCurrentOf(ref.context) == false ||
-      ref.read(activeHostProvider) != host ||
-      !identical(ref.read(activeConnectionProvider).value, connection) ||
-      !identical(connection?.client.mux.generation, generation) ||
-      connection?.client.mux.lastReadyGenerationNumber != ready) {
-    return;
-  }
-  final now = ref.read(agentChatProvider);
-  if (now.backendId != source.backendId ||
-      now.conversation != source.conversation ||
-      now.conversationKey != source.conversationKey ||
-      !now.connected ||
-      ref.read(disabledAgentBackendsProvider).asData?.value.contains(backend) != false) {
-    return;
+  bool prepare() {
+    if (!ref.context.mounted ||
+        ModalRoute.isCurrentOf(ref.context) == false ||
+        ref.read(activeHostProvider) != host ||
+        !identical(ref.read(activeConnectionProvider).value, connection) ||
+        !identical(connection?.client.mux.generation, generation) ||
+        connection?.client.mux.lastReadyGenerationNumber != ready ||
+        stillCurrent?.call() == false) {
+      return false;
+    }
+    final now = ref.read(agentChatProvider);
+    if (now.backendId != source.backendId ||
+        now.conversation != source.conversation ||
+        now.conversationKey != source.conversationKey ||
+        !now.connected ||
+        ref.read(disabledAgentBackendsProvider).asData?.value.contains(backend) != false) {
+      return false;
+    }
+
+    // The outgoing composer is still listening. Only touch the destination.
+    final name = AgentChatController._keyPref(host, backend);
+    AgentChatController._recalled[name] = null;
+    unawaited(prefs?.remove(name).catchError((Object _) => false));
+    final key = agentDraftKey(host, backend, null);
+    final previous = ref.read(draftStoreProvider).drafts[key];
+    final draft = previous == null || previous.text.isEmpty ? text : '${previous.text}\n\n$text';
+    ref.read(draftStoreProvider.notifier).save(key, draft, previous?.attachments ?? const []);
+    return true;
   }
 
-  // The outgoing composer is still listening. Write directly to the destination
-  // before selecting it, so no listener can consume the handoff in the old chat.
-  final name = AgentChatController._keyPref(host, backend);
-  AgentChatController._recalled[name] = null;
-  unawaited(prefs?.remove(name).catchError((Object _) => false));
-  final key = agentDraftKey(host, backend, null);
-  final previous = ref.read(draftStoreProvider).drafts[key];
-  final draft = previous == null || previous.text.isEmpty ? text : '${previous.text}\n\n$text';
-  ref.read(draftStoreProvider.notifier).save(key, draft, previous?.attachments ?? const []);
-  await ref.read(agentBackendChoiceProvider.notifier).select(backend);
+  if (!ref.context.mounted || ref.read(activeHostProvider) != host) return;
+  await ref.read(agentBackendChoiceProvider.notifier).select(backend, beforeSelect: prepare);
 }

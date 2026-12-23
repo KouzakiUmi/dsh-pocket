@@ -46,6 +46,7 @@
 
 - [权限模式](../../app/lib/ui/chat/agent/agent_mode_sheet.dart)在 Android 使用原生操作面板。当前选项可由读屏识别，启用完全访问或将其设为默认仍需风险确认。保留休眠会话的待生效设置、失败重试和非 Android 界面。主机、会话或生效范围变化后，旧确认不能修改新对话。
 - [历史会话](../../app/lib/ui/chat/agent/agent_history_sheet.dart)在 Android 复用原生列表，先显示缓存，再刷新运行标记、当前会话和工作目录。同名会话替换后旧点击失效，原生视图加载失败可在原处重试。
+- [换个 Agent 接着做](../../app/lib/ui/chat/agent/agent_handoff_sheet.dart)在 Android 使用原生目标列表，交接正文只在原预览页显示。确认后，摘要追加到目标引擎的新对话草稿，不覆盖来源草稿，不自动发送。取消、切换会话或目标已停用时，不再写入或切换引擎。
 - [内置引擎](agent-cli-acp.md)新增 Kiro CLI、Perch 和 Devin。仅在目标主机提供对应后端时显示；保留同名自定义入口和原有历史。安装与登录沿用各自 CLI，蜂群按独立引擎身份区分。
 - [扩展与指令](../../app/lib/ui/remote/agent_inventory_pages.dart)下的 MCP 服务器、技能与子代理、指令文件三个列表及 MCP 操作菜单在 Android 使用原生视图。从聊天和 Agent 设置进入时共用当前会话清单。重新连接、切换会话或更换主机后，旧列表和菜单失效。指令正文仍由现有编辑器处理，原会话失效后禁用保存。迟到的保存结果不能关闭其他页面。
 - [自定义 Agent](../../app/lib/ui/remote/agent_custom_page.dart) 列表和复制、移除菜单已接入原生视图。原生命令列表只显示名称，命令行和参数留在 Dart。添加表单保留现有预设，删除仍需确认。

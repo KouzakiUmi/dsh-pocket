@@ -49,10 +49,11 @@ class _Choice extends AgentBackendChoiceController {
   String? build() => 'claude';
 
   @override
-  Future<void> select(String? backendId) async {
+  Future<void> select(String? backendId, {bool Function()? beforeSelect}) async {
     calls++;
     await pending?.future;
     if (fail) throw StateError('switch failed');
+    if (beforeSelect?.call() == false) return;
     state = backendId;
   }
 }
@@ -231,6 +232,18 @@ void main() {
     expect(find.text(l10n.agentHandoffTo('pi')), findsNothing);
   });
 
+  testWidgets('a tall native target list scrolls inside the available sheet height', (tester) async {
+    await open(tester);
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(const MethodCall('height', 1800)),
+      (_) {},
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(find.byType(AndroidView)).height, lessThan(844));
+  });
+
   testWidgets('back cancels a pending preview, late results stay retired, and a failed preview can retry', (
     tester,
   ) async {
@@ -331,6 +344,8 @@ void main() {
     choice.pending!.complete();
     await tester.pumpAndSettle();
     expect(find.text('other page'), findsOneWidget);
+    expect(draft(), isNull);
+    expect(container.read(agentBackendChoiceProvider), 'claude');
     Navigator.of(tester.element(find.text('other page'))).pop();
     await tester.pumpAndSettle();
     expect(find.text(l10n.agentHandoffTo('codex')), findsOneWidget);
@@ -348,6 +363,8 @@ void main() {
     choice.pending!.complete();
     await tester.pumpAndSettle();
     expect(find.text('open handoff'), findsOneWidget);
+    expect(draft(), isNull);
+    expect(container.read(agentBackendChoiceProvider), 'claude');
     expect(tester.takeException(), isNull);
   });
 
@@ -361,6 +378,7 @@ void main() {
     await tester.tap(find.text(l10n.agentHandoffStart('codex')));
     await tester.pumpAndSettle();
     expect(choice.calls, 1);
+    expect(draft(), isNull);
     expect(find.text(l10n.agentHandoffFailed), findsOneWidget);
     expect(find.byType(SelectableText), findsOneWidget);
     final disabled = container.read(disabledAgentBackendsProvider.notifier) as _Disabled;
@@ -374,6 +392,7 @@ void main() {
     await tester.tap(find.text(l10n.agentHandoffStart('codex')));
     await tester.pumpAndSettle();
     expect(choice.calls, 2);
+    expect(_privateText.allMatches(draft()!), hasLength(1));
     expect(find.text(l10n.agentHandoffTo('codex')), findsNothing);
   });
 
