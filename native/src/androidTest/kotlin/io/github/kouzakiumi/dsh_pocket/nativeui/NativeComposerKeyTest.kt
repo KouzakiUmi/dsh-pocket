@@ -133,4 +133,70 @@ class NativeComposerKeyTest : InstrumentationTestCase() {
             assertEquals("recording", levels.contentDescription)
         }
     }
+
+    fun testComposerTrayRejectsMalformedModelsAndStaleRevisions() {
+        val calls = mutableListOf<Pair<String, Map<String, Any>>>()
+        fun png(width: Int, height: Int) = ByteArrayOutputStream().apply {
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, this)
+        }.toByteArray()
+        fun item(preview: ByteArray = png(4, 3), label: String = "photo") = mapOf(
+            "label" to label, "remove" to "remove", "image" to true, "open" to true, "preview" to preview,
+        )
+        fun model(revision: Int = 1, mode: String = "draft", items: List<Map<String, Any>> = listOf(item())) = mapOf(
+            "revision" to revision, "mode" to mode, "fg" to -1, "muted" to -1, "close" to 65,
+            "size" to 14.0, "fill" to -1, "surface" to 0, "items" to items,
+        )
+        runTestOnUiThread {
+            val tray = NativeComposerStrip(instrumentation.targetContext) { method, data -> calls.add(method to data) }
+            for (invalid in listOf(
+                model(revision = 0),
+                model(mode = "bogus"),
+                model(mode = "quote", items = listOf(item(), item())),
+                model(items = listOf(item(ByteArray(256 * 1024 + 1)))),
+                model(items = listOf(item(png(161, 1)))),
+            )) {
+                try {
+                    tray.prepare(invalid, Typeface.DEFAULT, Typeface.DEFAULT)
+                    fail()
+                } catch (_: IllegalArgumentException) {
+                }
+            }
+            // The text size is validated when the prepared render runs.
+            for (size in listOf(0.0, -1.0, Double.NaN)) {
+                try {
+                    tray.prepare(model() + ("size" to size), Typeface.DEFAULT, Typeface.DEFAULT).invoke()
+                    fail()
+                } catch (_: IllegalArgumentException) {
+                }
+            }
+            assertTrue(calls.isEmpty())
+            fun row() = (tray.getChildAt(0) as HorizontalScrollView).getChildAt(0) as ViewGroup
+            fun content(index: Int) = (row().getChildAt(index) as ViewGroup).getChildAt(0) as ViewGroup
+            tray.prepare(model(), Typeface.DEFAULT, Typeface.DEFAULT).invoke()
+            content(0).performClick()
+            assertEquals(mapOf("index" to 0, "revision" to 1, "event" to 1), calls.last().second)
+            // A newer revision retires the old tiles; a stale model cannot replace them.
+            val stale = content(0)
+            tray.prepare(model(revision = 2, items = listOf(item(), item())), Typeface.DEFAULT, Typeface.DEFAULT).invoke()
+            stale.performClick()
+            assertEquals(1, calls.size)
+            assertEquals(2, row().childCount)
+            tray.prepare(model(revision = 1, items = listOf(item(label = "stale"), item(label = "stale"))),
+                Typeface.DEFAULT, Typeface.DEFAULT).invoke()
+            assertEquals(2, row().childCount)
+            assertEquals("photo", content(0).contentDescription)
+            content(1).performClick()
+            assertEquals(mapOf("index" to 1, "revision" to 2, "event" to 2), calls.last().second)
+            // A duplicate of the current revision replaces the row without stacking tiles.
+            tray.prepare(model(revision = 2, items = listOf(item(), item())), Typeface.DEFAULT, Typeface.DEFAULT).invoke()
+            assertEquals(2, row().childCount)
+            content(0).performClick()
+            assertEquals(mapOf("index" to 0, "revision" to 2, "event" to 3), calls.last().second)
+            assertEquals(listOf("pick", "pick", "pick"), calls.map { it.first })
+            val last = content(0)
+            tray.dispose()
+            last.performClick()
+            assertEquals(3, calls.size)
+        }
+    }
 }
