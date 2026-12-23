@@ -20,18 +20,40 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/agent_backend_state.dart';
+import '../../../state/connection_state.dart';
+import '../../../state/hosts_state.dart';
 import '../../../state/model_channels_state.dart';
 import '../../common/fade_in.dart';
 import '../../common/list_page_row.dart';
+import '../../common/native_action_panel.dart';
 import '../../features/feature_widgets.dart';
 import '../../theme/app_icons.dart';
 import '../agent_sign_in_page.dart';
+import '../model_channels_page.dart';
+import 'channel_bits.dart';
 import 'channel_ops.dart';
 import 'channel_rows.dart';
 import 'channel_switch_flow.dart';
 
+typedef _ChannelSource = ({
+  Object? host,
+  Object? client,
+  ModelChannels? providerSnapshot,
+  ModelChannels all,
+  String backend,
+  bool compact,
+  int epoch,
+});
+
 class ChannelAgentView extends ConsumerStatefulWidget {
-  const ChannelAgentView({super.key, required this.all, required this.target, this.compact = false, this.onSwitched});
+  const ChannelAgentView({
+    super.key,
+    required this.all,
+    required this.target,
+    this.compact = false,
+    this.onSwitched,
+    this.onManage,
+  });
 
   final ModelChannels all;
   final ModelChannelTarget target;
@@ -41,6 +63,9 @@ class ChannelAgentView extends ConsumerStatefulWidget {
 
   /// After a switch went through.
   final VoidCallback? onSwitched;
+
+  /// The quick sheet's manage-and-add entry in the native compact panel.
+  final VoidCallback? onManage;
 
   @override
   ConsumerState<ChannelAgentView> createState() => _ChannelAgentViewState();
@@ -53,14 +78,54 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
   /// Each tested channel's last line (「测速中…」 while it runs).
   final _probes = <String, String>{};
 
+  /// Retires native closures across host, connection or session hops, even if
+  /// a transient change was coalesced back to the same value in one frame.
+  int _epoch = 0;
+  bool? _routeCurrent;
+
   ModelChannelTarget get _target => widget.target;
   String get _backend => _target.backend;
 
   /// The channel new chats run on, for an agent that runs on one.
   String? get _current => _target.many ? null : _target.active ?? widget.all.usedBy(_backend)?.id;
 
-  Future<void> _switch(ModelChannel? channel) async {
+  void _retireSource() {
+    if (mounted) setState(() => _epoch++);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final current = ModalRoute.of(context)?.isCurrent ?? true;
+    if (_routeCurrent != null && current != _routeCurrent) _epoch++;
+    _routeCurrent = current;
+  }
+
+  _ChannelSource _captureSource(ModelChannels? providerSnapshot) => (
+    host: ref.read(activeHostProvider),
+    client: ref.read(activeConnectionProvider).value?.client,
+    providerSnapshot: providerSnapshot,
+    all: widget.all,
+    backend: _backend,
+    compact: widget.compact,
+    epoch: _epoch,
+  );
+
+  bool _sourceMatches(_ChannelSource source) =>
+      mounted &&
+      ref.read(activeHostProvider) == source.host &&
+      identical(ref.read(activeConnectionProvider).value?.client, source.client) &&
+      identical(ref.read(modelChannelsProvider).value, source.providerSnapshot) &&
+      identical(widget.all, source.all) &&
+      _backend == source.backend &&
+      widget.compact == source.compact;
+
+  bool _quickCurrent(_ChannelSource source) =>
+      _sourceMatches(source) && source.epoch == _epoch && ModalRoute.isCurrentOf(context) != false;
+
+  Future<void> _switch(ModelChannel? channel, [_ChannelSource? source]) async {
     if (_busy != null) return;
+    if (source != null && !_quickCurrent(source)) return;
     setState(() => _busy = channel?.id ?? '');
     var switched = false;
     try {
@@ -87,8 +152,9 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
   }
 
   /// pi holds several: each one is handed over or taken back on its own.
-  Future<void> _toggle(ModelChannel channel) async {
+  Future<void> _toggle(ModelChannel channel, [_ChannelSource? source]) async {
     if (_busy != null) return;
+    if (source != null && !_quickCurrent(source)) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     final l10n = context.l10n;
     setState(() => _busy = channel.id);
@@ -105,8 +171,14 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
   }
 
   Future<void> _more(ModelChannel channel) async {
-    final action = await showChannelActions(context, channel);
+    final source = ref.read(nativeActionsProvider) ? _captureSource(ref.read(modelChannelsProvider).value) : null;
+    final action = await showChannelActions(
+      context,
+      channel,
+      current: source == null ? null : () => _sourceMatches(source),
+    );
     if (!mounted) return;
+    if (source != null && (!_sourceMatches(source) || ModalRoute.isCurrentOf(context) == false)) return;
     switch (action) {
       case ChannelAction.edit:
         await openChannelForm(context, ref, widget.all, channel: channel);
@@ -121,8 +193,137 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
     }
   }
 
+  void _manage() {
+    final onManage = widget.onManage;
+    if (onManage != null) {
+      onManage();
+      return;
+    }
+    unawaited(Navigator.of(context).push(ModelChannelsPage.route(_backend)));
+  }
+
+  Widget _nativeCompact(BuildContext context, {required ModelChannels? providerSnapshot}) {
+    final l10n = context.l10n;
+    final all = widget.all;
+    final target = _target;
+    final fitting = [
+      for (final channel in all.channels)
+        if (channel.fits.contains(_backend)) channel,
+    ];
+    final current = _current;
+    final idle = _busy == null;
+    final source = _captureSource(providerSnapshot);
+    final officialSelected = !target.many && current == null;
+    final (_, officialWord) = channelOauthState(l10n, target.oauth);
+
+    VoidCallback signIn() => () {
+      if (_busy != null || !_quickCurrent(source)) return;
+      unawaited(_signIn());
+    };
+    VoidCallback switchOfficial() => () {
+      if (_busy != null || !_quickCurrent(source)) return;
+      unawaited(_switch(null, source));
+    };
+
+    final officialTap = !idle
+        ? null
+        : target.many
+        ? signIn()
+        : !officialSelected
+        ? switchOfficial()
+        : target.oauth == 'missing'
+        ? signIn()
+        : null;
+
+    return SafeArea(
+      top: false,
+      child: NativeActionPanel(
+        title: l10n.channelSheetTitleOf(target.label),
+        scope: (
+          source.host,
+          source.client,
+          source.providerSnapshot,
+          source.all,
+          source.backend,
+          source.compact,
+          source.epoch,
+        ),
+        repeatable: true,
+        busy: !idle,
+        groups: [
+          PanelActionGroup([
+            PanelAction(
+              l10n.channelOfficialTitle,
+              officialTap,
+              icon: AppIcons.bot,
+              hint: [
+                channelOauthSource(l10n, target.oauthDetail) ?? l10n.channelOfficialHint,
+                officialWord,
+                if (officialSelected) l10n.channelInUse,
+              ].join(' · '),
+              selected: officialSelected,
+              working: _busy == '',
+            ),
+          ]),
+          PanelActionGroup([
+            for (final channel in fitting)
+              PanelAction(
+                channel.name,
+                !idle
+                    ? null
+                    : target.many
+                    ? () {
+                        if (_busy != null || !_quickCurrent(source)) return;
+                        unawaited(_toggle(channel, source));
+                      }
+                    : current == channel.id
+                    ? null
+                    : () {
+                        if (_busy != null || !_quickCurrent(source)) return;
+                        unawaited(_switch(channel, source));
+                      },
+                icon: (_target.many ? channel.uses.contains(_backend) : current == channel.id)
+                    ? AppIcons.selected
+                    : null,
+                hint: [
+                  channelTransportLabel(l10n, channel.transport),
+                  if (channelTranslatesFor(target, channel)) l10n.channelTranslated,
+                  _probes[channel.id] ?? channelSummary(channel),
+                ].join(' · '),
+                selected: target.many ? channel.uses.contains(_backend) : current == channel.id,
+                working: _busy == channel.id,
+              ),
+            PanelAction(
+              l10n.modelChannelsAdd,
+              idle
+                  ? () {
+                      if (_busy != null || !_quickCurrent(source)) return;
+                      unawaited(openChannelForm(context, ref, all, forBackend: _backend));
+                    }
+                  : null,
+              icon: AppIcons.add,
+              hint: fitting.isEmpty ? l10n.channelAddForAgent(target.label) : null,
+            ),
+          ], title: fitting.isEmpty ? null : l10n.channelCustomGroup),
+          PanelActionGroup([
+            PanelAction(l10n.channelManage, () {
+              if (!_quickCurrent(source)) return;
+              _manage();
+            }, icon: AppIcons.settings),
+          ]),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    ref.watch(activeHostProvider);
+    ref.watch(activeConnectionProvider.select((c) => c.value?.client));
+    final providerSnapshot = ref.watch(modelChannelsProvider).value;
+    ref.listen(activeHostProvider, (_, _) => _retireSource());
+    ref.listen(activeConnectionProvider, (_, _) => _retireSource());
+
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final all = widget.all;
@@ -133,6 +334,9 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
     final current = _current;
     final idle = _busy == null;
     final compact = widget.compact;
+    if (compact && ref.watch(nativeActionsProvider)) {
+      return _nativeCompact(context, providerSnapshot: providerSnapshot ?? all);
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
