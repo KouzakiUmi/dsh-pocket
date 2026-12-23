@@ -182,6 +182,8 @@ class AgentLiveSession {
     this.startedAt,
     this.lastActive,
     this.clients,
+    this.viaGateway,
+    this.activeChannel,
   });
 
   factory AgentLiveSession.fromJson(Object? json) {
@@ -199,6 +201,8 @@ class AgentLiveSession {
       startedAt: _instant(map['startedAt']),
       lastActive: _instant(map['lastActive']),
       clients: asInt(map['clients']),
+      viaGateway: asBool(map['viaGateway']),
+      activeChannel: map['activeChannel'] == null ? null : AgentActiveChannelSummary.fromJson(map['activeChannel']),
     );
   }
 
@@ -212,6 +216,11 @@ class AgentLiveSession {
   final DateTime? startedAt;
   final DateTime? lastActive;
   final int? clients;
+
+  /// Null on hosts without per-session routing. A known route with no
+  /// channel is an official login, even if the new-chat default differs.
+  final bool? viaGateway;
+  final AgentActiveChannelSummary? activeChannel;
 
   /// The turn running when this was read.
   final AgentTurnTarget? turn;
@@ -244,6 +253,12 @@ class AgentBackendsSnapshot {
 
   final List<AgentBackendInfo> backends;
   final List<AgentLiveSession> live;
+
+  AgentActiveChannelSummary? channelFor(String backend, String? sessionKey) {
+    final session = live.where((s) => s.key == sessionKey && s.backendId == backend).firstOrNull;
+    if (session?.viaGateway != null) return session!.activeChannel;
+    return backends.where((b) => b.id == backend).firstOrNull?.activeChannel;
+  }
 }
 
 /// How long the Host keeps an idle session nobody watches before ending it

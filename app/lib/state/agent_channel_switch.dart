@@ -48,16 +48,20 @@ Future<List<AgentLiveSession>> agentLiveSessionsOf(WidgetRef ref, String backend
 /// screen starts again at once, its history and folder kept. Null when they
 /// ended, else the first failure in a line.
 Future<String?> restartAgentSessions(WidgetRef ref, List<AgentLiveSession> sessions) async {
+  final host = ref.read(activeHostProvider);
   final onScreen = ref.read(agentChatProvider).session?.key;
   final failure = await endAgentSessions(ref, [for (final session in sessions) session.key]);
-  if (failure != null) return failure;
-  if (onScreen != null && sessions.any((session) => session.key == onScreen)) await _wakeOnceAsleep(ref, onScreen);
+  if (failure != null || !ref.context.mounted || ref.read(activeHostProvider) != host) return failure;
+  if (onScreen != null && sessions.any((session) => session.key == onScreen)) {
+    await _wakeOnceAsleep(ref, onScreen, host);
+  }
+  if (ref.context.mounted && ref.read(activeHostProvider) == host) ref.invalidate(agentBackendsProvider);
   return null;
 }
 
 /// The Host says a session ended with a push of its own: the chat is asleep
 /// only once that has arrived, and only then can it be woken.
-Future<void> _wakeOnceAsleep(WidgetRef ref, String key) async {
+Future<void> _wakeOnceAsleep(WidgetRef ref, String key, HostRef host) async {
   final asleep = Completer<void>();
   final watch = ref.listenManual(agentChatProvider.select((view) => view.asleep && view.conversationKey == key), (
     _,
@@ -73,5 +77,7 @@ Future<void> _wakeOnceAsleep(WidgetRef ref, String key) async {
   } finally {
     watch.close();
   }
-  await ref.read(agentChatProvider.notifier).wake();
+  if (ref.context.mounted && ref.read(activeHostProvider) == host && ref.read(agentChatProvider).conversationKey == key) {
+    await ref.read(agentChatProvider.notifier).wake();
+  }
 }

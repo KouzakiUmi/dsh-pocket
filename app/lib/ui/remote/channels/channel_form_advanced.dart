@@ -264,7 +264,25 @@ class _PiReasoningBlockState extends State<_PiReasoningBlock> {
             for (final id in models)
               if (id.toLowerCase().contains(_query)) id,
           ];
-    final rows = visible.length.clamp(1, _maxVisibleRows);
+    Widget option(int index) {
+      final id = visible[index];
+      final checked = widget.draft.piReasoningModels.contains(id);
+      return CheckboxListTile(
+        key: ValueKey('channel-pi-reasoning-$id'),
+        dense: true,
+        controlAffinity: ListTileControlAffinity.leading,
+        contentPadding: EdgeInsets.zero,
+        value: checked,
+        title: Text(id, maxLines: 1, overflow: TextOverflow.ellipsis, style: mono),
+        onChanged: widget.enabled
+            ? (on) => widget.draft.edit(
+                () => on == true ? widget.draft.piReasoningModels.add(id) : widget.draft.piReasoningModels.remove(id),
+              )
+            : null,
+      );
+    }
+
+    final rowHeight = (MediaQuery.textScalerOf(context).scale(13) * 1.3 + 20).clamp(_rowHeight, double.infinity);
 
     return FormFieldBlock(
       key: const ValueKey('channel-pi-reasoning'),
@@ -295,32 +313,20 @@ class _PiReasoningBlockState extends State<_PiReasoningBlock> {
                     ),
                     onChanged: (value) => setState(() => _query = value.trim().toLowerCase()),
                   ),
-                if (visible.isNotEmpty)
+                // Short lists belong to the outer form. A nested ListView
+                // would inherit the screen's safe insets above the first row.
+                if (visible.length <= _maxVisibleRows)
+                  for (var i = 0; i < visible.length; i++) option(i)
+                else
                   SizedBox(
-                    height: rows * _rowHeight,
+                    height: _maxVisibleRows * rowHeight,
                     child: ListView.builder(
+                      key: ValueKey(_query),
                       primary: false,
+                      padding: EdgeInsets.zero,
                       itemCount: visible.length,
-                      itemExtent: _rowHeight,
-                      itemBuilder: (context, index) {
-                        final id = visible[index];
-                        final checked = widget.draft.piReasoningModels.contains(id);
-                        return CheckboxListTile(
-                          key: ValueKey('channel-pi-reasoning-$id'),
-                          dense: true,
-                          controlAffinity: ListTileControlAffinity.leading,
-                          contentPadding: EdgeInsets.zero,
-                          value: checked,
-                          title: Text(id, maxLines: 1, overflow: TextOverflow.ellipsis, style: mono),
-                          onChanged: widget.enabled
-                              ? (on) => widget.draft.edit(
-                                  () => on == true
-                                      ? widget.draft.piReasoningModels.add(id)
-                                      : widget.draft.piReasoningModels.remove(id),
-                                )
-                              : null,
-                        );
-                      },
+                      itemExtent: rowHeight,
+                      itemBuilder: (_, index) => option(index),
                     ),
                   ),
               ],

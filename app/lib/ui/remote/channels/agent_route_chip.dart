@@ -16,9 +16,10 @@ import 'agent_channel_sheet.dart';
 import 'channel_bits.dart';
 
 class AgentRouteChip extends ConsumerWidget {
-  const AgentRouteChip({super.key, required this.backendId, this.height = 26});
+  const AgentRouteChip({super.key, required this.backendId, this.sessionKey, this.height = 26});
 
   final String backendId;
+  final String? sessionKey;
   final double height;
 
   @override
@@ -28,9 +29,8 @@ class AgentRouteChip extends ConsumerWidget {
     final scheme = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
     final colors = DshColors.of(context);
-    final active = ref.watch(
-      agentBackendsProvider.select((s) => s.value?.backends.where((b) => b.id == backendId).firstOrNull?.activeChannel),
-    );
+    final shape = DshThemeStyle.of(context).pillShape(height);
+    final active = ref.watch(agentBackendsProvider.select((s) => s.value?.channelFor(backendId, sessionKey)));
     final label = agentRouteLabel(l10n, active);
     final ink = active == null ? colors.textTertiary : scheme.onSurfaceVariant;
     void open() => unawaited(showAgentChannelSheet(context, ref, backendId));
@@ -43,7 +43,7 @@ class AgentRouteChip extends ConsumerWidget {
         behavior: HitTestBehavior.translucent,
         child: Material(
           type: MaterialType.transparency,
-          shape: const StadiumBorder(),
+          shape: shape,
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             key: ValueKey('agent-route-$backendId'),
@@ -52,7 +52,7 @@ class AgentRouteChip extends ConsumerWidget {
               height: height,
               padding: const EdgeInsets.only(left: 9, right: 6),
               decoration: ShapeDecoration(
-                shape: const StadiumBorder(),
+                shape: shape,
                 color: active == null
                     ? scheme.onSurface.withValues(alpha: dark ? 0.06 : 0.04)
                     : scheme.primary.withValues(alpha: dark ? 0.14 : 0.08),

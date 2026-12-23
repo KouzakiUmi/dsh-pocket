@@ -32,6 +32,9 @@ internal data class NativeActionRow(
     val danger: Boolean,
     val longPress: Boolean = false,
     val selected: Boolean = false,
+    val info: Boolean = false,
+    val fraction: Double? = null,
+    val meterColor: Int? = null,
 )
 
 /** One rounded card group of rows inside [NativeActionPanel]. */
@@ -88,6 +91,12 @@ internal data class NativeActionPanelModel(
             if (!iconValid) return null
             val enabled = map["enabled"] as? Boolean ?: return null
             val danger = map["danger"] as? Boolean ?: return null
+            val info = map["info"] == true
+            if (info && enabled) return null
+            val fraction = map["fraction"]?.let {
+                if (!info) return null
+                (it as? Number)?.toDouble()?.takeIf { value -> value in 0.0..1.0 } ?: return null
+            }
             return NativeActionRow(
                 label = label,
                 hint = hint,
@@ -95,6 +104,9 @@ internal data class NativeActionPanelModel(
                 enabled = enabled,
                 longPress = map["longPress"] == true,
                 selected = map["selected"] == true,
+                info = info,
+                fraction = fraction,
+                meterColor = parseColor(map, "meterColor"),
                 danger = danger,
             )
         }
@@ -429,16 +441,16 @@ class NativeActionPanel(
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(52)
             setPaddingRelative(dp(16), dp(12), dp(16), dp(12))
-            isEnabled = row.enabled
+            isEnabled = row.enabled || row.info
             isSelected = row.selected
             isClickable = row.enabled
             isFocusable = row.enabled
-            alpha = if (row.enabled) 1f else 0.45f
+            alpha = if (row.enabled || row.info) 1f else 0.45f
             contentDescription = listOfNotNull(row.label, row.hint).joinToString(", ")
             accessibilityDelegate = object : AccessibilityDelegate() {
                 override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
                     super.onInitializeAccessibilityNodeInfo(host, info)
-                    info.className = Button::class.java.name
+                    info.className = if (row.info) TextView::class.java.name else Button::class.java.name
                     info.isEnabled = host.isEnabled
                 }
             }
@@ -475,6 +487,7 @@ class NativeActionPanel(
             orientation = LinearLayout.VERTICAL
         }
         val labelView = TextView(context).apply {
+            includeFontPadding = false
             tag = "row-label:$groupIndex:$rowIndex"
             text = row.label
             textSize = 15f
@@ -489,6 +502,7 @@ class NativeActionPanel(
 
         if (!row.hint.isNullOrBlank()) {
             val hintView = TextView(context).apply {
+                includeFontPadding = false
                 tag = "row-hint:$groupIndex:$rowIndex"
                 text = row.hint
                 textSize = 12.5f
@@ -503,6 +517,17 @@ class NativeActionPanel(
             textColumn.addView(hintView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
 
+        row.fraction?.let { fraction ->
+            val meter = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+                tag = "row-meter:$groupIndex:$rowIndex"
+                isIndeterminate = false
+                max = 10000
+                progress = (fraction * max).roundToInt()
+                progressTintList = ColorStateList.valueOf(row.meterColor ?: current.accent)
+                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            textColumn.addView(meter, LinearLayout.LayoutParams(MATCH_PARENT, dp(8)).apply { topMargin = dp(6) })
+        }
         view.addView(textColumn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         return view
     }

@@ -845,9 +845,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     final liveTasks = view.transcript.tasks.where((t) => t.background && t.live).length;
     // A channel in place of the official sign-in is worth knowing at a glance.
     final channel = ref.watch(
-      agentBackendsProvider.select(
-        (s) => s.value?.backends.where((b) => b.id == view.backendId).firstOrNull?.activeChannel?.name,
-      ),
+      agentBackendsProvider.select((s) => s.value?.channelFor(view.backendId, view.session?.key)?.name),
     );
     final headerDetails = [
       if (!host.isLocal) hostLabel(host.kind, ref.watch(hostNameProvider(host))),

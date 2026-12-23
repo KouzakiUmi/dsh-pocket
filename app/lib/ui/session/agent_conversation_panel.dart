@@ -62,6 +62,7 @@ import '../chat/widgets/live_clock.dart';
 import '../common/fade_in.dart';
 import '../features/feature_format.dart' show formatWhen;
 import '../common/list_page_row.dart';
+import '../common/native_action_panel.dart' show nativeActionsProvider;
 import '../common/page_hero.dart' show HeroStat;
 import '../common/sheet_title_bar.dart';
 import '../common/side_insets.dart';
@@ -165,6 +166,7 @@ class AgentConversationPanel extends ConsumerWidget {
     final body = switch (pane) {
       progress => _ProgressPane(goal: goal, todos: todos, plans: plans),
       subagents => _SubagentsPane(transcript: transcript),
+      usage when ref.watch(nativeActionsProvider) => AgentUsageBody(inset: 16, onCompacting: toChat),
       usage => ListView(
         padding: _paneListPadding,
         children: [AgentUsageBody(inset: 16, onCompacting: toChat)],
@@ -661,9 +663,8 @@ class _Basics extends ConsumerWidget {
       if (window.utilization > (limit?.utilization ?? -1)) limit = window;
     }
     final cost = transcript.cost;
-    final backendInfo = ref.watch(
-      agentBackendsProvider.select((s) => s.value?.backends.where((b) => b.id == view.backendId).firstOrNull),
-    );
+    final snapshot = ref.watch(agentBackendsProvider).value;
+    final backendInfo = snapshot?.backends.where((b) => b.id == view.backendId).firstOrNull;
     VoidCallback sheet(Future<void> Function(BuildContext context) show) =>
         () => unawaited(show(context));
     return LayoutBuilder(
@@ -705,7 +706,7 @@ class _Basics extends ConsumerWidget {
                 key: const ValueKey('agent-overview-channel'),
                 icon: AppIcons.apiKey,
                 title: l10n.channelCurrent,
-                value: agentRouteLabel(l10n, backendInfo!.activeChannel),
+                value: agentRouteLabel(l10n, snapshot?.channelFor(view.backendId, view.session?.key)),
                 onTap: () => unawaited(showAgentChannelSheet(context, ref, view.backendId)),
               ),
             if (modelName != null)

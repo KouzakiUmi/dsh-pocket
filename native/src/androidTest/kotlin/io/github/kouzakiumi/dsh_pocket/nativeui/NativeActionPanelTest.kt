@@ -9,6 +9,7 @@ import android.test.InstrumentationTestCase
 import android.view.ContextThemeWrapper
 import android.view.View
 import android.widget.Button
+import android.widget.ProgressBar
 import android.widget.TextView
 
 @Suppress("DEPRECATION")
@@ -81,6 +82,25 @@ class NativeActionPanelTest : InstrumentationTestCase() {
                 }
             }
         }
+    }
+
+    fun testUsageMeterIsReadableButNeverAnAction() = runTestOnUiThread {
+        val panel = NativeActionPanel(lightContext(1.6f, 320), { _, _ -> fail("info row dispatched") }, {})
+        val info = row("34%", "68K / 200K", enabled = false) + mapOf("info" to true, "meterColor" to 0xFF009988L)
+        fun model(value: Double) = basePayload(groups = listOf(mapOf("rows" to listOf(info + ("fraction" to value)))))
+        assertNull(NativeActionPanelModel.parse(model(Double.NaN)))
+        assertNull(NativeActionPanelModel.parse(model(1.1)))
+        panel.render(model(0.34))
+        panel.layoutAt(320)
+        val item = panel.findViewWithTag<View>("row:0:0")
+        assertFalse(item.performClick())
+        assertTrue(item.isEnabled)
+        assertEquals(TextView::class.java.name, item.createAccessibilityNodeInfo().className)
+        assertEquals("34%, 68K / 200K", item.contentDescription)
+        val bar = panel.findViewWithTag<ProgressBar>("row-meter:0:0")
+        assertEquals(3400, bar.progress)
+        assertEquals(0xFF009988.toInt(), bar.progressTintList?.defaultColor)
+        panel.dispose()
     }
 
     fun testRenderGroupsPickPayloadIconsCardStyleAndHeight() = runTestOnUiThread {

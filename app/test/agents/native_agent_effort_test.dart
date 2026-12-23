@@ -230,7 +230,7 @@ void main() {
         AgentOption(id: 'off', label: 'Off'),
         AgentOption(id: 'none', label: 'None'),
         AgentOption(id: 'xhigh', label: 'Extra'),
-        AgentOption(id: 'ultra', label: 'Extra'),
+        AgentOption(id: 'ultra', label: '超高'),
       ],
     );
     await open(tester);
@@ -254,9 +254,7 @@ void main() {
     expect(find.byType(NativeOptionList), findsNothing);
   });
 
-  testWidgets('an old native revision cannot pick an effort removed by a capabilities refresh', (
-    tester,
-  ) async {
+  testWidgets('an old native revision cannot pick an effort removed by a capabilities refresh', (tester) async {
     final views = _NativeViews(tester)..install();
     final (:server, :container) = await mount(tester);
     await open(tester);
@@ -296,7 +294,8 @@ void main() {
 
     (container.read(activeHostProvider.notifier) as _FixedHost).change(HostRef.ssh('other-host'));
     await pumpFrames(tester, 4);
-    expect(views.options.last['revision'], isNot(modelRender['revision']));
+    // A replaced platform view starts its own revision counter at one.
+    expect(views.optionChannels.last != oldChannel || find.byType(NativeOptionList).evaluate().isEmpty, isTrue);
     await views.pick(oldChannel, modelRender, 2);
     expect(server.requests.where((r) => r['op'] == 'effort'), isEmpty);
   });
@@ -311,11 +310,10 @@ void main() {
     await pumpFrames(tester, 4);
     expect(find.byType(NativeOptionList), findsNothing);
 
-    server.handlers['open'] = (req, socket) =>
-        socket.push({'id': req['id'], 'ok': true, 'result': _attachment('s2')});
-    await container
-        .read(agentChatProvider.notifier)
-        .resume(const AgentSessionSummary(id: 's2', title: 'Next', cwd: '/work'));
+    server.handlers['open'] = (req, socket) => socket.push({'id': req['id'], 'ok': true, 'result': _attachment('s2')});
+    final chat = container.read(agentChatProvider.notifier);
+    await chat.newChat();
+    expect(await chat.send('next'), isTrue);
     await pumpFrames(tester, 4);
     await open(tester);
     expect(container.read(agentChatProvider).sessionId, 's2');
@@ -326,16 +324,12 @@ void main() {
     expect(server.requests.where((r) => r['op'] == 'effort').map((r) => r['effort']), ['high']);
   });
 
-  testWidgets('reopening while a native effort write is pending keeps rows locked until its reply', (
-    tester,
-  ) async {
+  testWidgets('reopening while a native effort write is pending keeps rows locked until its reply', (tester) async {
     final views = _NativeViews(tester)..install();
     final (:server, :container) = await mount(tester);
     final reply = Completer<void>();
     server.handlers['effort'] = (req, socket) {
-      unawaited(
-        reply.future.then((_) => socket.push({'id': req['id'], 'ok': true, 'result': <Object, Object?>{}})),
-      );
+      unawaited(reply.future.then((_) => socket.push({'id': req['id'], 'ok': true, 'result': <Object, Object?>{}})));
     };
     await open(tester);
     await views.pick(views.optionChannels.single, views.options.last, 2);
@@ -361,9 +355,7 @@ void main() {
     expect(server.requests.where((r) => r['op'] == 'effort'), hasLength(1));
   });
 
-  testWidgets('native failure exposes retry without falling back to Flutter and retry preserves rows', (
-    tester,
-  ) async {
+  testWidgets('native failure exposes retry without falling back to Flutter and retry preserves rows', (tester) async {
     final views = _NativeViews(tester)..install();
     final harness = await mount(tester);
     final server = harness.server;

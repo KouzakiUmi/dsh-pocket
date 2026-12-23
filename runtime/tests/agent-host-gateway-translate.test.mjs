@@ -114,6 +114,13 @@ test('Responses -> OpenAI Chat / Anthropic / Gemini request mapping covers tools
     legacyMaxTokens: true,
   }).body;
   assert.equal(chatWithReasoning.reasoning_effort, 'high');
+  for (const effort of ['xhigh', 'max']) {
+    const request = { ...responsesReq, reasoning: { effort } };
+    const chat = translateRequest('responses', 'openai', request, { model: 'm', passReasoningEffort: true }).body;
+    assert.equal(chat.reasoning_effort, effort);
+    const budget = translateRequest('responses', 'anthropic', request, { model: 'm' }).body.thinking.budget_tokens;
+    assert.equal(budget, 16384, 'budget-only translation must not fall back to medium');
+  }
   assert.equal(chatWithReasoning.stream_options, undefined);
   assert.equal(chatWithReasoning.max_tokens, 1024);
 

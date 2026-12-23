@@ -28,9 +28,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/agent_backend_state.dart';
+import '../../../state/connection_state.dart';
+import '../../../state/hosts_state.dart';
 import '../../common/app_dialog.dart';
 import '../../common/app_sheet.dart';
 import '../../common/expand_reveal.dart';
+import '../../common/native_action_panel.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../common/smooth_size.dart';
 import '../../features/feature_format.dart' show formatWhen;
@@ -39,6 +42,7 @@ import '../../settings/settings_widgets.dart' show InfoRow, SettingsTile;
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../usage_sheet.dart' show UsageBar, UsageFigure, contextTone, formatPercent, formatTokens;
+import 'agent_sheet_owner.dart';
 
 /// A rate-limit window's name: 「5 小时」「7 天 · Opus」; unknown ones as sent.
 String agentRateWindowLabel(L10n l10n, String name) => switch (name) {
@@ -82,29 +86,67 @@ String agentContextCategory(L10n l10n, String name) {
   return deferred ? l10n.agentContextDeferred(label) : label;
 }
 
-Future<void> showAgentUsageSheet(BuildContext context) => showAppSheet<void>(
-  context,
-  isScrollControlled: true,
-  builder: (sheet) => SafeArea(
-    top: false,
-    child: SingleChildScrollView(
-      padding: const EdgeInsets.only(bottom: 20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SheetTitleBar(sheet.l10n.activityUsage),
-          AgentUsageBody(inset: SheetTitleBar.inset, onCompacting: () => Navigator.of(sheet).pop()),
-        ],
-      ),
-    ),
-  ),
-);
+Object _usageOwner(ProviderContainer container) {
+  final view = container.read(agentChatProvider);
+  final connection = container.read(activeConnectionProvider).value;
+  final mux = connection?.client.mux;
+  return (
+    container.read(activeHostProvider),
+    connection,
+    mux?.generation,
+    mux?.lastReadyGenerationNumber,
+    view.backendId,
+    view.conversation,
+    view.conversationKey,
+    view.started,
+    view.connected,
+  );
+}
+
+Future<void> showAgentUsageSheet(BuildContext context) {
+  final container = ProviderScope.containerOf(context, listen: false);
+  final owner = _usageOwner(container);
+  return showAppSheet<void>(
+    context,
+    isScrollControlled: true,
+    builder: (sheet) {
+      final body = AgentUsageBody(
+        inset: SheetTitleBar.inset,
+        sheetOwner: owner,
+        onCompacting: () => Navigator.of(sheet).pop(),
+      );
+      final title = SheetTitleBar(sheet.l10n.activityUsage);
+      return SafeArea(
+        top: false,
+        child: container.read(nativeActionsProvider)
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  title,
+                  Flexible(child: body),
+                ],
+              )
+            : SingleChildScrollView(
+                padding: const EdgeInsets.only(bottom: 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [title, body],
+                ),
+              ),
+      );
+    },
+  );
+}
 
 /// 上下文, 用量限制 and what the session has cost: the usage sheet's body, and
 /// 用量 in the conversation's detail.
 class AgentUsageBody extends ConsumerStatefulWidget {
-  const AgentUsageBody({super.key, required this.inset, this.onCompacting});
+  const AgentUsageBody({super.key, required this.inset, this.onCompacting, this.sheetOwner});
+
+  /// A modal is pinned to the opening visit. The embedded pane follows navigation.
+  final Object? sheetOwner;
 
   /// The cards' side inset.
   final double inset;
@@ -119,7 +161,34 @@ class AgentUsageBody extends ConsumerStatefulWidget {
 class _AgentUsageBodyState extends ConsumerState<AgentUsageBody> {
   EdgeInsets get _margin => EdgeInsets.symmetric(horizontal: widget.inset);
 
-  late final AgentChatController _controller = ref.read(agentChatProvider.notifier);
+  late final _container = ProviderScope.containerOf(context, listen: false);
+  late Object _owner = widget.sheetOwner ?? _usageOwner(_container);
+  int _visit = 0;
+  int _request = 0;
+  bool _expanded = false;
+  bool _confirming = false;
+
+  bool get _current =>
+      mounted &&
+      (widget.sheetOwner == null || _visit == 0) &&
+      _container.read(activeConnectionProvider).asData?.value != null &&
+      _owner == _usageOwner(_container);
+
+  void _changed() {
+    setState(() {
+      _visit++;
+      _request++;
+      _usage = null;
+      _expanded = false;
+    });
+    if (widget.sheetOwner != null) return;
+    final visit = _visit;
+    scheduleMicrotask(() {
+      if (!mounted || visit != _visit) return;
+      setState(() => _owner = _usageOwner(_container));
+      unawaited(_readUsage());
+    });
+  }
 
   /// What fills the context, read as the sheet opens and again as a turn ends:
   /// the figure above it moves with every response, the parts with this.
@@ -132,41 +201,95 @@ class _AgentUsageBodyState extends ConsumerState<AgentUsageBody> {
   }
 
   Future<void> _readUsage() async {
-    final usage = await _controller.contextUsage();
-    if (mounted && usage != null) setState(() => _usage = usage);
+    if (!_current) return;
+    final view = ref.read(agentChatProvider);
+    if (!view.started || !view.connected || !view.capabilities.context) return;
+    final request = ++_request;
+    final usage = await ref.read(agentChatProvider.notifier).contextUsage();
+    if (_current && request == _request && usage != null) setState(() => _usage = usage);
   }
 
-  Future<void> _compact() async {
+  bool _canCompact(AgentChatView view) =>
+      view.started &&
+      view.connected &&
+      !view.opening &&
+      view.capabilities.compact &&
+      view.transcript.compacting == null;
+
+  Future<void> _compact(int visit) async {
+    bool eligible() =>
+        _current &&
+        visit == _visit &&
+        ModalRoute.isCurrentOf(context) != false &&
+        _canCompact(ref.read(agentChatProvider));
+    if (_confirming || !eligible()) return;
+    _confirming = true;
     final l10n = context.l10n;
-    final ok = await showAppDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: Text(l10n.agentControlCompactTitle),
-        content: Text(l10n.agentControlCompactBody),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(l10n.commonCancel)),
-          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.agentControlCompactConfirm)),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
-    Feel.tick();
-    widget.onCompacting?.call();
-    unawaited(_controller.compact());
+    try {
+      final ok = await showAppDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(l10n.agentControlCompactTitle),
+          content: Text(l10n.agentControlCompactBody),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(l10n.commonCancel)),
+            FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.agentControlCompactConfirm)),
+          ],
+        ),
+      );
+      if (ok != true || !eligible()) return;
+      Feel.tick();
+      final action = ref.read(agentChatProvider.notifier).compact();
+      widget.onCompacting?.call();
+      await action;
+    } finally {
+      _confirming = false;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    ref.listen(agentChatProvider.select((v) => (v.session?.key, v.running, v.transcript.compacting != null, v.model)), (
-      _,
-      now,
-    ) {
-      if (!now.$2 && !now.$3) unawaited(_readUsage());
-    });
-    final view = ref.watch(agentChatProvider);
+    listenForAgentSheetChanges(ref, _changed);
+    ref.listen(
+      agentChatProvider.select((v) => (v.running, v.transcript.compacting != null, v.model, v.capabilities.context)),
+      (previous, now) {
+        if (previous?.$3 != now.$3 || previous?.$4 != now.$4) {
+          _request++;
+          setState(() {
+            _expanded = false;
+            _usage = null;
+          });
+        }
+        if (!now.$1 && !now.$2) unawaited(_readUsage());
+      },
+    );
+    final native = ref.watch(nativeActionsProvider);
+    if (!_current) {
+      return native
+          ? NativeActionPanel(detail: l10n.engineSecretTargetChanged, canCancel: widget.sheetOwner != null)
+          : Text(l10n.engineSecretTargetChanged, textAlign: TextAlign.center);
+    }
+    // Don't rebuild the native list for each streamed token.
+    ref.watch(
+      agentChatProvider.select(
+        (v) => (
+          v.transcript.contextUsed,
+          v.transcript.contextMax,
+          v.transcript.rateLimits,
+          v.transcript.cost,
+          v.transcript.compacting != null,
+          v.capabilities.compact,
+          v.opening,
+        ),
+      ),
+    );
+    final view = ref.read(agentChatProvider);
     final transcript = view.transcript;
     final compacting = transcript.compacting != null;
+    final visit = _visit;
+    final compact = _canCompact(view) ? () => unawaited(_compact(visit)) : null;
+    if (native) return _native(view, compact);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -188,7 +311,7 @@ class _AgentUsageBodyState extends ConsumerState<AgentUsageBody> {
                 title: l10n.agentControlCompact,
                 subtitle: compacting ? l10n.agentControlCompacting : l10n.agentControlCompactHint,
                 chevron: false,
-                onTap: compacting ? null : () => unawaited(_compact()),
+                onTap: compact,
               ),
           ],
         ),
@@ -208,6 +331,89 @@ class _AgentUsageBodyState extends ConsumerState<AgentUsageBody> {
           ),
         ],
       ],
+    );
+  }
+
+  Widget _native(AgentChatView view, VoidCallback? compact) {
+    final l = context.l10n;
+    final transcript = view.transcript;
+    final used = transcript.contextUsed ?? _usage?.used;
+    final max = transcript.contextMax ?? _usage?.max;
+    final rows = <PanelAction>[];
+    final groups = <PanelActionGroup>[PanelActionGroup(rows, title: l.activityUsageContext)];
+    if (used == null || max == null || max <= 0) {
+      rows.add(PanelAction.info(l.activityUsageWaiting));
+    } else {
+      final fraction = (used / max).clamp(0.0, 1.0);
+      rows.add(
+        PanelAction.info(
+          formatPercent(fraction),
+          hint: '${formatTokens(used)} / ${formatTokens(max)}',
+          meter: (fraction, contextTone(context, fraction)),
+        ),
+      );
+      if (_usage case final usage?) {
+        PanelAction figure(String label, int tokens) =>
+            PanelAction.info('${label.trim().isEmpty ? '—' : label} · ${formatTokens(tokens)}');
+        for (final part in usage.categories) {
+          if (part.tokens > 0) rows.add(figure(agentContextCategory(l, part.name), part.tokens));
+        }
+        final details = _detailGroups(l, usage);
+        if (details.isNotEmpty) {
+          final expand = !_expanded;
+          rows.add(
+            PanelAction(expand ? l.agentContextDetail : l.commonCollapse, () {
+              if (!_current || _expanded == expand || !identical(usage, _usage)) return;
+              Feel.tick();
+              setState(() => _expanded = expand);
+            }),
+          );
+          if (_expanded) {
+            for (final (title, entries) in details) {
+              groups.add(
+                PanelActionGroup([
+                  for (final (label, tokens) in _detailRows(l, entries)) figure(label, tokens),
+                ], title: title),
+              );
+            }
+          }
+        }
+      }
+    }
+    if (view.capabilities.compact) {
+      rows.add(
+        PanelAction(
+          l.agentControlCompact,
+          compact,
+          icon: AppIcons.compact,
+          hint: transcript.compacting != null ? l.agentControlCompacting : l.agentControlCompactHint,
+        ),
+      );
+    }
+    if (transcript.rateLimits.isNotEmpty) {
+      final limits = <PanelAction>[];
+      for (final window in transcript.rateLimits) {
+        final value = window.utilization.clamp(0.0, 1.0);
+        final color = value >= 0.8 ? DshColors.of(context).warning : Theme.of(context).colorScheme.primary;
+        final name = agentRateWindowLabel(l, window.name);
+        limits.add(
+          PanelAction.info(
+            name.trim().isEmpty ? l.agentControlLimits : name,
+            hint: _limitDetail(l, window),
+            meter: (value, color),
+          ),
+        );
+      }
+      groups.add(PanelActionGroup(limits, title: l.agentControlLimits));
+    }
+    if (transcript.cost case final cost?) {
+      groups.add(PanelActionGroup([PanelAction.info(l.agentControlCost, hint: agentMoney(cost))]));
+    }
+    return NativeActionPanel(
+      key: ValueKey(_visit),
+      groups: groups,
+      repeatable: true,
+      canCancel: widget.sheetOwner != null,
     );
   }
 }
@@ -326,10 +532,25 @@ class _ContextDetail extends StatefulWidget {
   State<_ContextDetail> createState() => _ContextDetailState();
 }
 
-class _ContextDetailState extends State<_ContextDetail> {
-  /// Rows a group shows; the rest are summed up in one.
-  static const _shown = 12;
+List<(String, List<(String, int)>)> _detailGroups(L10n l10n, AgentContextUsage usage) => [
+  (l10n.agentContextMemoryFiles, [for (final f in usage.files) (_shortPath(f.path), f.tokens)]),
+  (l10n.agentContextSkills, [for (final s in usage.skills) (s.name, s.tokens)]),
+  (
+    l10n.agentContextTools,
+    [for (final t in usage.tools) (t.server == null ? t.name : '${t.server} · ${t.name}', t.tokens)],
+  ),
+  (l10n.agentContextSystemPrompt, [for (final s in usage.sections) (s.name, s.tokens)]),
+].where((group) => group.$2.isNotEmpty).toList();
 
+Iterable<(String, int)> _detailRows(L10n l, List<(String, int)> rows) sync* {
+  const shown = 12;
+  final sorted = [...rows]..sort((a, b) => b.$2.compareTo(a.$2));
+  yield* sorted.take(shown);
+  final rest = sorted.skip(shown);
+  if (rest.isNotEmpty) yield (l.agentContextMore(rest.length), rest.fold<int>(0, (sum, each) => sum + each.$2));
+}
+
+class _ContextDetailState extends State<_ContextDetail> {
   var _open = false;
 
   @override
@@ -338,16 +559,7 @@ class _ContextDetailState extends State<_ContextDetail> {
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
     final small = theme.textTheme.bodySmall!;
-    final usage = widget.usage;
-    final groups = [
-      (l10n.agentContextMemoryFiles, [for (final f in usage.files) (_shortPath(f.path), f.tokens)]),
-      (l10n.agentContextSkills, [for (final s in usage.skills) (s.name, s.tokens)]),
-      (
-        l10n.agentContextTools,
-        [for (final t in usage.tools) (t.server == null ? t.name : '${t.server} · ${t.name}', t.tokens)],
-      ),
-      (l10n.agentContextSystemPrompt, [for (final s in usage.sections) (s.name, s.tokens)]),
-    ].where((group) => group.$2.isNotEmpty).toList();
+    final groups = _detailGroups(l10n, widget.usage);
     if (groups.isEmpty) return const SizedBox.shrink();
     Widget row(String name, int tokens) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
@@ -366,14 +578,6 @@ class _ContextDetailState extends State<_ContextDetail> {
         ],
       ),
     );
-    List<Widget> rowsOf(List<(String, int)> rows) {
-      final sorted = [...rows]..sort((a, b) => b.$2.compareTo(a.$2));
-      final rest = sorted.skip(_shown);
-      return [
-        for (final (label, tokens) in sorted.take(_shown)) row(label, tokens),
-        if (rest.isNotEmpty) row(l10n.agentContextMore(rest.length), rest.fold(0, (sum, each) => sum + each.$2)),
-      ];
-    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -404,7 +608,7 @@ class _ContextDetailState extends State<_ContextDetail> {
                   padding: const EdgeInsets.only(top: 8, bottom: 2),
                   child: Text(name, style: theme.textTheme.labelMedium?.copyWith(color: dsh.textTertiary)),
                 ),
-                ...rowsOf(rows),
+                for (final (label, tokens) in _detailRows(l10n, rows)) row(label, tokens),
               ],
             ],
           ),
@@ -413,6 +617,11 @@ class _ContextDetailState extends State<_ContextDetail> {
     );
   }
 }
+
+String _limitDetail(L10n l, AgentRateWindow window) => [
+  formatPercent(window.utilization.clamp(0.0, 1.0)),
+  if (window.resetsAt case final at?) l.agentControlLimitResets(formatWhen(at)),
+].join(' · ');
 
 /// 「5 小时            86% · 重置于 今天 18:00」 over a thin bar; from 80% on
 /// the bar and the figure turn the warning tone.
@@ -428,10 +637,7 @@ class _LimitRow extends StatelessWidget {
     final dsh = DshColors.of(context);
     final used = window.utilization.clamp(0.0, 1.0);
     final high = used >= 0.8;
-    final detail = [
-      formatPercent(used),
-      if (window.resetsAt case final at?) l10n.agentControlLimitResets(formatWhen(at)),
-    ].join(' · ');
+    final detail = _limitDetail(l10n, window);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
       child: Column(

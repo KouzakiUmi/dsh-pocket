@@ -119,7 +119,8 @@ void main() {
     const old = [AgentOption(id: 'max', label: 'Max')];
     final endpoint = scope.endpointFor('dsh-go-ant/org/flash')!;
     expect(endpoint.model, 'org/flash');
-    expect(endpoint.compatibleEffort('max'), isNull);
+    expect(endpoint.compatibleEffort('max'), 'max');
+    expect(endpoint.compatibleEffort('unsupported'), isNull);
     expect(endpoint.compatibleEffort('high'), 'high');
     expect(scope.defaultEfforts('dsh-go-ant/org/flash', old).map((e) => e.id), [
       'off',
@@ -127,6 +128,8 @@ void main() {
       'low',
       'medium',
       'high',
+      'xhigh',
+      'max',
     ]);
     expect(scope.defaultEfforts('dsh-go-other/org/flash', old).single.id, 'off');
     expect(scope.defaultEfforts('other/org/flash', old), same(old));

@@ -70,7 +70,8 @@ function effortToBudget(effort) {
     case 'minimal':
     case 'low': return 2048;
     case 'high':
-    case 'xhigh': return 16384;
+    case 'xhigh':
+    case 'max': return 16384;
     default: return 8192;
   }
 }

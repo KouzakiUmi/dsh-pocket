@@ -299,11 +299,12 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     }
   }
 
-  Future<void> _pickEffort(String? effort) async {
+  Future<void> _pickEffort(String? effort, String? shownModel) async {
     if (!mounted || !_sameConversation || _busy || _effort != null) return;
     final view = ref.read(agentChatProvider);
-    if (view.effort == effort) return;
     final current = ref.read(agentChatControlsProvider).view;
+    if (current.model != shownModel || current.effort == effort || current.opening || current.saved != null) return;
+    if (view.started && !view.connected) return;
     if (effort != null && !current.capabilities.efforts.any((e) => e.id == effort)) return;
     final model = current.model;
     if (view.backendId == 'acp:pi' && model != null && ref.read(piChannelModelsProvider)?.allows(model) == false) {
@@ -311,9 +312,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     }
     final live = view.started;
     final verify = live && view.backendId == 'acp:pi';
-    if (view.backendId == 'acp:pi') {
-      if (!live && effort == null) return;
-    }
+    if (verify && effort == null) return;
     setState(() {
       _failure = null;
       _effort = (effort,);
@@ -398,7 +397,9 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
                   l10n.channelCurrent,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
                 ),
-                Flexible(child: AgentRouteChip(backendId: view.backendId, height: 28)),
+                Flexible(
+                  child: AgentRouteChip(backendId: view.backendId, sessionKey: view.session?.key, height: 28),
+                ),
               ],
             ),
           ),
@@ -454,7 +455,13 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
             padding: const EdgeInsets.symmetric(horizontal: inset),
             child: SessionModelPicker(
               agentCards: true,
-              channel: routes ? AgentRouteChip(backendId: view.backendId, height: pickerControlHeight(context)) : null,
+              channel: routes
+                  ? AgentRouteChip(
+                      backendId: view.backendId,
+                      sessionKey: view.session?.key,
+                      height: pickerControlHeight(context),
+                    )
+                  : null,
               key: ValueKey((view.backendId, view.conversation, view.conversationKey)),
               models: models,
               current: unavailable ? null : model,
@@ -480,6 +487,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
                 : native
                 ? _nativeEfforts(
                     l10n: l10n,
+                    model: model,
                     efforts: efforts,
                     selected: efforts.any((e) => e.id == effort) ? effort : null,
                     includeDefault: !livePi,
@@ -491,7 +499,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
                     includeDefault: !livePi,
                     defaultLabel: l10n.commonDefault,
                     selected: efforts.any((e) => e.id == effort) ? effort : null,
-                    onChanged: locked ? null : (next) => unawaited(_pickEffort(next)),
+                    onChanged: locked ? null : (next) => unawaited(_pickEffort(next, model)),
                   ),
           ),
           if (!livePi && channelModels?.offOnly(model) == true)
@@ -521,6 +529,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
 
   Widget _nativeEfforts({
     required L10n l10n,
+    required String? model,
     required List<AgentOption> efforts,
     required String? selected,
     required bool includeDefault,
@@ -530,26 +539,19 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
       if (includeDefault) (value: null, label: l10n.commonDefault),
       for (final option in efforts) (value: option.id, label: effortLabel(option.id, option.label)),
     ]);
-    final view = ref.read(agentChatProvider);
+    final ids = [for (final option in efforts) '${option.id.length}:${option.id}'].join(',');
     return NativeOptionList(
       id: 'agent-effort',
       // A native row is addressed by revision and position. Scope the same
       // labels to this owner and catalog even if a switch later restores them.
-      scope: (
-        widget.owner,
-        widget.scope,
-        view.model,
-        selected,
-        includeDefault,
-        [for (final option in efforts) option.id],
-      ),
+      scope: (widget.owner, widget.scope, model, selected, includeDefault, locked, ids),
       rows: [
         for (final choice in choices)
           NativeOptionRow({
             'kind': 'item',
             'title': choice.label,
             'selected': choice.value == selected,
-          }, pick: locked || choice.value == selected ? null : () => unawaited(_pickEffort(choice.value))),
+          }, pick: locked || choice.value == selected ? null : () => unawaited(_pickEffort(choice.value, model))),
       ],
     );
   }

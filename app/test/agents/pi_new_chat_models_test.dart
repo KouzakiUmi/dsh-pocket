@@ -638,11 +638,19 @@ void main() {
       'low',
       'medium',
       'high',
+      'xhigh',
+      'max',
     ]);
-    await tester.tap(find.text('高'));
+    expect(find.text('超高'), findsOneWidget);
+    await tester.tap(find.text('最高'));
     await pumpFrames(tester, 10);
     final saved = await readAgentChatDefaults(const HostRef.ssh(host), _backendId);
-    expect((saved.model, saved.effort, saved.learned), ('dsh-go-ant/flash', 'high', false));
+    expect((saved.model, saved.effort, saved.learned), ('dsh-go-ant/flash', 'max', false));
+    await openSheet(tester);
+    await tester.tap(find.text('默认'));
+    await pumpFrames(tester, 10);
+    final cleared = await readAgentChatDefaults(const HostRef.ssh(host), _backendId);
+    expect((cleared.model, cleared.effort), ('dsh-go-ant/flash', null));
     expect(server.requests.where((r) => ['open', 'model', 'effort', 'submit'].contains(r['op'])), isEmpty);
   });
 

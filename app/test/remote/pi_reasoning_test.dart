@@ -11,12 +11,7 @@ Widget _host(ChannelDraft draft) => testApp(
     body: SingleChildScrollView(
       child: ListenableBuilder(
         listenable: draft,
-        builder: (_, _) => ChannelAdvancedSection(
-          draft: draft,
-          enabled: true,
-          others: const [],
-          initiallyOpen: true,
-        ),
+        builder: (_, _) => ChannelAdvancedSection(draft: draft, enabled: true, others: const [], initiallyOpen: true),
       ),
     ),
   ),
@@ -74,8 +69,7 @@ void main() {
     expect(find.byKey(const ValueKey('channel-pi-reasoning')), findsOneWidget);
     expect(find.byKey(const ValueKey('channel-pi-reasoning-search')), findsNothing);
 
-    bool valueOf(String id) =>
-        tester.widget<CheckboxListTile>(find.byKey(ValueKey('channel-pi-reasoning-$id'))).value!;
+    bool valueOf(String id) => tester.widget<CheckboxListTile>(find.byKey(ValueKey('channel-pi-reasoning-$id'))).value!;
 
     expect(valueOf('alpha'), isFalse);
     expect(valueOf('beta'), isTrue);
@@ -91,6 +85,32 @@ void main() {
     await pumpFrames(tester, 2);
     expect(valueOf('alpha'), isFalse);
     expect(valueOf('beta'), isFalse);
+    expect(draft.piReasoningModelList, isEmpty);
+  });
+
+  testWidgets('one checked Pi model is visible without scrolling inside the field', (tester) async {
+    usePhoneView(tester);
+    tester.view.padding = const FakeViewPadding(top: 112, bottom: 60);
+    final draft = ChannelDraft(
+      const ModelChannel(
+        id: 'one',
+        name: 'One',
+        endpoints: {'openai': 'https://example.com/v1'},
+        models: ['gpt-6.1-sol'],
+        piReasoningModels: ['gpt-6.1-sol'],
+      ),
+    );
+    addTearDown(draft.dispose);
+    await tester.pumpWidget(_host(draft));
+    await pumpFrames(tester);
+    final field = find.byKey(const ValueKey('channel-pi-reasoning'));
+    await tester.ensureVisible(field);
+    await tester.pump();
+    final target = find.byKey(const ValueKey('channel-pi-reasoning-gpt-6.1-sol'));
+    expect(find.descendant(of: field, matching: find.byType(ListView)), findsNothing);
+    expect(target.hitTestable(), findsOneWidget);
+    await tester.tap(target);
+    await tester.pump();
     expect(draft.piReasoningModelList, isEmpty);
   });
 

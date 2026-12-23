@@ -535,7 +535,7 @@ void main() {
     int countOp(String op) => server.requests.where((r) => r['op'] == op).length;
 
     await _openSheet(tester);
-    expect(find.byType(AndroidView), findsOneWidget);
+    expect(find.descendant(of: find.byType(SessionModelPicker), matching: find.byType(AndroidView)), findsOneWidget);
     expect(renders.last['models'], hasLength(12));
     expect(renders.last['agentCards'], isTrue);
     expect(renders.last['columns'], 1);
@@ -568,7 +568,7 @@ void main() {
     expect(find.byType(SheetTitleBar), findsNothing);
 
     await _openSheet(tester);
-    expect(find.byType(AndroidView), findsOneWidget);
+    expect(find.descendant(of: find.byType(SessionModelPicker), matching: find.byType(AndroidView)), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
     expect(renders.last['enabled'], isFalse);
     expect(_sheetCloseButton(), findsOneWidget);

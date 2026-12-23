@@ -19,7 +19,20 @@ class PanelAction {
     this.selected = false,
     this.key,
     this.working = false,
-  });
+  }) : info = false,
+       meter = null;
+
+  /// Read-only content, not a disabled button. A meter always has a spoken
+  /// equivalent in the label or hint.
+  const PanelAction.info(this.label, {this.hint, this.meter})
+    : info = true,
+      onTap = null,
+      onLongPress = null,
+      icon = null,
+      danger = false,
+      selected = false,
+      key = null,
+      working = false;
 
   final String label;
   final VoidCallback? onTap;
@@ -30,6 +43,8 @@ class PanelAction {
   final bool selected;
   final Key? key;
   final bool working;
+  final bool info;
+  final (double, Color)? meter;
 
   Map<String, Object> get model => {
     'label': label,
@@ -37,6 +52,9 @@ class PanelAction {
     'icon': ?icon?.codePoint,
     'enabled': onTap != null && !working,
     'danger': danger,
+    if (info) 'info': true,
+    'fraction': ?meter?.$1,
+    'meterColor': ?meter?.$2.toARGB32(),
     if (selected) 'selected': true,
     if (onLongPress != null) 'longPress': true,
   };
@@ -48,7 +66,7 @@ class PanelActionGroup {
   final String? title;
 }
 
-/// One-shot menu inside a sheet or dialog. Only visible text, icons and
+/// One-shot menu by default. Only visible text, styling and
 /// coordinates cross the channel. All operations stay with the owning route.
 class NativeActionPanel extends StatefulWidget {
   const NativeActionPanel({
@@ -58,10 +76,14 @@ class NativeActionPanel extends StatefulWidget {
     this.preview,
     this.groups = const [],
     this.busy = false,
+    this.repeatable = false,
+    this.canCancel = true,
   });
   final String? title, detail, preview;
   final List<PanelActionGroup> groups;
   final bool busy;
+  final bool repeatable;
+  final bool canCancel;
 
   @override
   State<NativeActionPanel> createState() => _NativeActionPanelState();
@@ -82,7 +104,7 @@ class _NativeActionPanelState extends State<NativeActionPanel> {
       autoResize: true,
       eagerGestures: true,
       retryKey: const ValueKey('native-action-retry'),
-      onCancel: widget.busy ? null : () => Navigator.of(context).maybePop(),
+      onCancel: widget.busy || !widget.canCancel ? null : () => Navigator.of(context).maybePop(),
       model: {
         'revision': revision,
         'fg': colors.onSurface.toARGB32(),
@@ -116,7 +138,7 @@ class _NativeActionPanelState extends State<NativeActionPanel> {
             rows[index].onLongPress?.call();
             return;
           }
-          _picked = true;
+          _picked = !widget.repeatable;
           tap();
         }
       },

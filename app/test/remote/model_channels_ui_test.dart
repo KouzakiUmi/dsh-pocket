@@ -321,11 +321,12 @@ void main() {
       );
       await tester.tap(find.byKey(const ValueKey('channel-official')));
       await _settle(tester);
-      expect(host.switches, [('claude', null)]);
+      expect(host.switches, isEmpty);
       expect(find.text('正在进行的会话还走旧的路'), findsOneWidget);
       expect(find.text('立即重启当前会话'), findsOneWidget);
       await tester.tap(find.text('仅新对话生效'));
       await _settle(tester);
+      expect(host.switches, [('claude', null)]);
       expect(find.text('已切到 官方登录，新对话生效'), findsOneWidget);
     });
 
@@ -543,6 +544,72 @@ void main() {
       expect(host.saves, isEmpty);
       expect(find.text('至少要一个模型：拉取或手动添加'), findsOneWidget);
     });
+  });
+
+  test('the active session and new chats can have different channels', () {
+    final snapshot = AgentBackendsSnapshot.fromJson({
+      'backends': [
+        {
+          'id': 'claude',
+          'activeChannel': {'id': 'new', 'name': 'Current default'},
+        },
+      ],
+      'live': [
+        {
+          'backendId': 'claude',
+          'key': 'claude/old',
+          'viaGateway': true,
+          'activeChannel': {'id': 'old', 'name': 'Old'},
+        },
+        {'backendId': 'claude', 'key': 'claude/official', 'viaGateway': false, 'activeChannel': null},
+      ],
+    });
+    expect(snapshot.channelFor('claude', 'claude/old')?.id, 'old');
+    expect(snapshot.channelFor('claude', 'claude/official'), isNull);
+    expect(snapshot.channelFor('claude', null)?.id, 'new');
+  });
+
+  testWidgets('dismissing either restart dialog leaves the quick sheet and current route intact', (tester) async {
+    final host = _Host()
+      ..state = _state(claudeOn: 'ds')
+      ..hot = false
+      ..restart = true;
+    await _pump(
+      tester,
+      Consumer(
+        builder: (context, ref, _) => Scaffold(
+          body: Center(
+            child: TextButton(
+              onPressed: () => showAgentChannelSheet(context, ref, 'claude'),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+      _overrides(
+        host,
+        live: const [
+          AgentLiveSession(key: 'claude/c1', backendId: 'claude', sessionId: 'c1', cwd: '/work', status: 'running'),
+        ],
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await _settle(tester);
+    for (final confirm in [false, true]) {
+      await tester.tap(find.byKey(const ValueKey('channel-official')));
+      await _settle(tester);
+      if (confirm) {
+        await tester.tap(find.text('立即重启当前会话'));
+        await _settle(tester);
+      }
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tapAt(const Offset(6, 40));
+      await _settle(tester);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Claude Code 走哪条路'), findsOneWidget);
+      expect(host.switches, isEmpty);
+      expect(host.state.targets.first.active, 'ds');
+    }
   });
 
   testWidgets('the quick sheet switches and closes', (tester) async {

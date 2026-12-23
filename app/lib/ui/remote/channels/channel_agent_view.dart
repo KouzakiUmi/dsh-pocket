@@ -72,6 +72,7 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
         channel: channel,
         current: _current,
       );
+      if (!mounted || !switched) return;
       await ref.read(modelChannelsProvider.future).catchError((_) => null);
     } finally {
       if (mounted) setState(() => _busy = null);

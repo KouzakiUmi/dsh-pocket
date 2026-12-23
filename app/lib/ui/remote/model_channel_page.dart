@@ -360,7 +360,7 @@ class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldP
         _channel = await actions.use(channel.id, backend, on: on);
       } else {
         final current = target?.active ?? widget.all.usedBy(backend)?.id;
-        await switchChannelWithNotice(
+        final switched = await switchChannelWithNotice(
           context,
           ref,
           backend: backend,
@@ -368,6 +368,7 @@ class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldP
           channel: on ? channel : null,
           current: on ? current : channel.id,
         );
+        if (!mounted || !switched) return;
         final all = await ref.read(modelChannelsProvider.future).catchError((_) => null);
         _channel = all?.channels.where((c) => c.id == channel.id).firstOrNull ?? _channel;
       }

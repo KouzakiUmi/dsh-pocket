@@ -400,6 +400,9 @@ function piView() {
   return { backend: 'acp:pi', active: null, keys: piRows().map(({ models, ...row }) => tailed({ ...row, model: models.join(', ') })) };
 }
 
+// Pi only advertises the two extended levels when a mapping is present.
+export const piExtendedLevels = Object.freeze({ xhigh: 'xhigh', max: 'max' });
+
 /** Adds or replaces the hub-owned provider `dsh-go-<id>`. */
 export function putPiEndpoint({ id, name, key, url, api, models, piReasoningModels }) {
   if (typeof key !== 'string' || !key) throw new AgentError('missing-key', 'the channel API key is missing on this host');
@@ -408,7 +411,7 @@ export function putPiEndpoint({ id, name, key, url, api, models, piReasoningMode
   const reasoning = new Set(piReasoningModels);
   data.providers = { ...data.providers, [PI_OWNED + id]: {
     name, baseUrl: url.replace(/\/$/, ''), api, apiKey: piKey(key),
-    models: models.map(id => reasoning.has(id) ? { id, reasoning: true } : { id }),
+    models: models.map(id => reasoning.has(id) ? { id, reasoning: true, thinkingLevelMap: piExtendedLevels } : { id }),
   } };
   writeJson(file, data);
   return piView();
