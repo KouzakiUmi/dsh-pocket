@@ -223,6 +223,14 @@
 - 回归：`runtime/tests/pocket-builtin-acp.test.mjs`、`runtime/tests/pocket-cli-recognition.test.mjs` 已在既有 CI 步骤中，新增 home-bin、原生 Perch mode、误批准、登录码、历史 unsupported、模型读回、进程组与临时 HOME 隔离用例；Dart 侧 8 个已入 `session_tests` 的文件覆盖上述行为。真实厂商账号、OAuth 流程、各 CLI 的 authMethods 与真实 Perch mode 列表仍需真机/厂商验收，不得据 fixture 声称已通过。
 - 字体选择新增「跟随主题」默认档（`followTheme`）：未存过偏好或值不可识别时生效，不静默迁移旧选择；显式选择系统无衬线、思源黑体或各等宽字体时，主题包的 uiFont/readingFont/headingFont/codeFont 家族角色不再覆盖用户选择，但 `headingWeight`、`headingScale`、`readingScale`、`codeScale` 等排版度量继续生效。Flutter 正文/标题/代码/diff/终端与 Android 原生消息、设置行、字体选择器使用同一出口，`NativeFontPickerPlugin` 同步支持 `followTheme` 的主题字体预览。回归 `app/test/settings/font_priority_test.dart` 已接入 CI，其余字体用例仍在既有清单。
 
+### 开发主线：折叠吸顶、思考深度横向条与回合结束口径
+
+- 长代码块之外的 [回合过程](../../app/lib/ui/chat/widgets/turn_process.dart) 与 [工具组](../../app/lib/ui/chat/widgets/tool_group.dart) 改用既有 [DisclosureColumn](../../app/lib/ui/chat/widgets/disclosure_column.dart)：展开滚动时收起按钮吸顶跟随，动画交接沿用思考块同一包装链，收起不再要求先翻回顶部。回归在既有 `app/test/chat/disclosure_column_test.dart`，随 CI 运行。
+- Agent「选择模型」弹层的思考深度不再是竖排 `NativeOptionList`：Android 走 [NativeComposerStrip](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeComposerStrip.kt) 新增的 `levels` 模式（一行胶囊、可横向滚动、选中高亮描边，无 `BackdropFilter`、无持续动画），与 DSH 的 `SegmentedPill` 同口径；`quote/draft/hive/modes/filters/readonly` 既有契约未动。非 Android 仍用 `AgentEffortPicker`（横向分段或换行胶囊）。`_pickEffort` 的会话/主机归属校验、Pi 不允许选默认档、读回不一致提示、revision 与 event 双水位、重试后水位清零全部保留。回归 `app/test/agents/native_agent_effort_test.dart`、`app/test/agents/agent_effort_layout_test.dart`、`NativeComposerKeyTest.testEffortLevelsScrollHighlightLockAndStaleRevision` 已接入 CI 清单。
+- 外部 Agent 手动点「停止生成」不再提示「引擎重启过，本轮已中断」。折叠层按 hub 广播的 `turn.cancel.request` 区分：有人停止过的回合与后端自报 `aborted` 一律记为 `aborted`（界面「已停止」、通知 `AlertKind.stopped`），只有没人停止过的 `interrupted` 才归因引擎重启；会话切换或重放时上一回合的取消记录不会串到下一回合。回归见 `packages/dsh_client/test/agent_transcript_test.dart`（已在 CI 清单）。
+- 会话抽屉文件夹行的读屏状态改用 API 19 起可用的 `ACTION_EXPAND`/`ACTION_COLLAPSE` 动作并接管该动作触发切换；API 36 的 `setExpandedState` 只在版本守卫后附加，CI 的 API 30 模拟器不会命中高版本分支。设备断言改为校验 `actionList` 成员，不再引用不存在的布尔属性。TalkBack 实际播报待真机验收。
+- 项目独立化：上游 DSH Go 仓库已删除，README（中英）、`THIRD_PARTY_NOTICES.md`、`AGENTS.md`、设计文档与使用指南统一改为独立维护口径，失效的上游 compare/commit 链接改为提交号历史表述，`runtime/agent-host` 与 `runtime/media/dsh-media` 的包元数据指向本仓库；App 内开源许可页同步。`go.chimneys.ai` 系列是在线服务地址，不属于上游仓库依赖，保持不变。
+
 ### 迁移时落实的界面待办（尚未实施）
 
 以下三项按用户最新意见先记录，等对应界面迁到 Android 原生时一并落实，不在现有 Flutter 界面上重复改动：
