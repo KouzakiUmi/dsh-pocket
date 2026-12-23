@@ -30,6 +30,10 @@ class NativeActionPanelPlugin : FlutterPlugin {
             val grid = NativePlusGrid(context, action, height)
             ActionView(grid, grid::render, grid::dispose)
         }
+        binding.register("dsh/native/process_row") { context, action, height ->
+            val row = NativeProcessRow(context, action, height)
+            ActionView(row, row::render, row::dispose)
+        }
         binding.register("dsh/native/action_panel") { context, action, height ->
             val panel = NativeActionPanel(context, action, height)
             ActionView(panel, panel::render, panel::dispose)
@@ -131,6 +135,10 @@ class NativeActionPanelPlugin : FlutterPlugin {
                     override fun prepare(data: Map<*, *>): () -> Unit {
                         val font = settingsTypeface(data)
                         val icons = if (needsIcons) typeface("DshIcons") else Typeface.DEFAULT
+                        (panel.view as? NativeProcessRow)?.let { row ->
+                            val mono = (data["monoFont"] as? Map<*, *>)?.let(::uiTypeface) ?: Typeface.MONOSPACE
+                            return { row.render(data, font, icons, mono) }
+                        }
                         return { panel.render(data, font, icons) }
                     }
 
