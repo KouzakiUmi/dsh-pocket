@@ -9,6 +9,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dsh_app/desktop/platform.dart';
+import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/agent_backend_state.dart';
 import 'package:dsh_app/state/agent_settings_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
@@ -23,6 +24,8 @@ import 'package:dsh_app/ui/chat/agent_chat_list.dart';
 import 'package:dsh_app/ui/chat/agent_chat_screen.dart';
 import 'package:dsh_app/ui/chat/tool_view.dart';
 import 'package:dsh_app/ui/chat/widgets/approval_card.dart';
+import 'package:dsh_app/ui/common/native_action_panel.dart';
+import 'package:dsh_app/ui/common/risk_notice.dart';
 import 'package:dsh_app/ui/remote/agent_settings_page.dart';
 import 'package:dsh_app/ui/session/agent_conversation_panel.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -32,6 +35,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../chat/support/harness.dart';
+import '../support/native_page_views.dart';
 
 class _TestRiskStore implements RiskNoticeStore {
   @override
@@ -145,8 +149,43 @@ AgentChatView _liveView(
   ),
 );
 
+Future<NativePageViews> _openNativeModeSheet(
+  WidgetTester tester,
+  _ScriptedAgentChat controller, {
+  required String openLabel,
+}) async {
+  final views = NativePageViews(tester);
+  usePhoneView(tester);
+  await tester.pumpWidget(
+    testApp(
+      overrides: [
+        nativeActionsProvider.overrideWithValue(true),
+        activeHostProvider.overrideWith(() => _FixedHost(HostRef.local)),
+        agentBackendsProvider.overrideWith((ref) async => null),
+        agentChatProvider.overrideWith(() => controller),
+        riskNoticeStoreProvider.overrideWithValue(_TestRiskStore()),
+      ],
+      Builder(
+        builder: (context) => Scaffold(
+          body: Center(
+            child: FilledButton(
+              onPressed: () => unawaited(showAgentModeSheet(context)),
+              child: Text(openLabel),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await pumpFrames(tester);
+  await tester.tap(find.text(openLabel));
+  await pumpFrames(tester);
+  return views;
+}
+
 void main() {
   setUpAll(loadTestFonts);
+  final zh = lookupL10n(AppLocale.zhCN);
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -446,6 +485,58 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('risk-confirm')));
     await pumpFrames(tester);
     final container = ProviderScope.containerOf(tester.element(find.text('open-asleep')));
+    expect(container.read(agentChatDefaultsProvider('claude')).mode, 'bypassPermissions');
+  });
+
+  testWidgets('Android native mode sheet keeps a failed pick retryable and closes after retry success', (tester) async {
+    const openLabel = 'open-native-mode';
+    final controller = _ScriptedAgentChat(
+      _liveView('claude'),
+      setModeError: 'agent refused mode switch',
+    );
+    final views = await _openNativeModeSheet(tester, controller, openLabel: openLabel);
+
+    expect(views.action, isNotNull);
+    final modes = agentKnownModes('claude');
+    expect(views.actionRows().map((row) => row['label']), containsAll([for (final option in modes) option.label]));
+    final plan = modes.singleWhere((option) => option.id == 'plan');
+
+    await views.actionPick(plan.label);
+    expect(controller.setModeCalls, ['plan']);
+    expect(views.action?['detail'], contains('agent refused mode switch'));
+    expect(find.byKey(const ValueKey('agent-mode-error')), findsNothing);
+
+    controller.setModeError = null;
+    await views.actionPick(plan.label);
+    expect(controller.setModeCalls, ['plan', 'plan']);
+    expect(find.byType(AndroidView), findsNothing);
+  });
+
+  testWidgets('Android native mode sheet retries a risky default after cancel until confirmed', (tester) async {
+    const openLabel = 'open-native-default';
+    SharedPreferences.setMockInitialValues({
+      'agent_defaults.local.local.claude': jsonEncode({'mode': 'default'}),
+    });
+    final controller = _ScriptedAgentChat(_liveView('claude', mode: 'bypassPermissions'));
+    final views = await _openNativeModeSheet(tester, controller, openLabel: openLabel);
+    final container = ProviderScope.containerOf(tester.element(find.text(openLabel)));
+
+    expect(container.read(agentChatDefaultsProvider('claude')).mode, 'default');
+    expect(views.actionRows().map((row) => row['label']), contains(zh.nearbySetAsDefault));
+
+    await views.actionPick(zh.nearbySetAsDefault);
+    expect(find.byType(RiskNoticeSheet), findsOneWidget);
+    expect(container.read(agentChatDefaultsProvider('claude')).mode, 'default');
+
+    await tester.tap(find.descendant(of: find.byType(RiskNoticeSheet), matching: find.byTooltip(zh.commonClose)));
+    await pumpFrames(tester);
+    expect(find.byType(RiskNoticeSheet), findsNothing);
+    expect(container.read(agentChatDefaultsProvider('claude')).mode, 'default');
+
+    await views.actionPick(zh.nearbySetAsDefault);
+    expect(find.byType(RiskNoticeSheet), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('risk-confirm')));
+    await pumpFrames(tester);
     expect(container.read(agentChatDefaultsProvider('claude')).mode, 'bypassPermissions');
   });
 
