@@ -10,6 +10,7 @@ import android.text.InputType
 import android.text.Selection
 import android.text.SpanWatcher
 import android.text.Spannable
+import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextWatcher
 import android.text.method.ScrollingMovementMethod
@@ -291,7 +292,17 @@ class NativeComposerEditor(
     private var isEnsuringWatcher = false
     private var contentMimeTypes: List<String> = emptyList()
     private var lastCursorDrawableColor: Int? = null
-    private val composingSpanMarker = Any()
+    // BaseInputConnection.getComposingSpanStart/End only recognize its internal
+    // COMPOSING span token. Obtain that token via the public setComposingSpans API
+    // so externally applied composing regions are visible to the IME and to
+    // currentSnapshot(), instead of setting an invisible marker with the flag alone.
+    private val composingSpanToken: Any = run {
+        val probe = SpannableString(" ")
+        BaseInputConnection.setComposingSpans(probe)
+        probe.getSpans(0, probe.length, Any::class.java).first { span ->
+            (probe.getSpanFlags(span) and Spanned.SPAN_COMPOSING) != 0
+        }
+    }
 
     private data class Snapshot(
         val text: String,
@@ -437,10 +448,9 @@ class NativeComposerEditor(
                     val curCompEnd = BaseInputConnection.getComposingSpanEnd(editable)
                     if (textChanged || curCompStart != compStart || curCompEnd != compEnd) {
                         BaseInputConnection.removeComposingSpans(editable)
-                        editable.removeSpan(composingSpanMarker)
                         if (compStart >= 0 && compEnd > compStart) {
                             editable.setSpan(
-                                composingSpanMarker,
+                                composingSpanToken,
                                 compStart,
                                 compEnd,
                                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE or Spanned.SPAN_COMPOSING,

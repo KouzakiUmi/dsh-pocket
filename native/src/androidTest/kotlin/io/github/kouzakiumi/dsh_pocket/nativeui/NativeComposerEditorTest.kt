@@ -100,8 +100,14 @@ class NativeComposerEditorTest : InstrumentationTestCase() {
             assertEquals(1, afterFirst.last().second["composingEnd"])
 
             ic.setComposingText("ni", 1)
-            ic.commitText("好\n世界", 1)
+            val afterComposing = calls.filter { it.first == "edit" }.last().second
+            assertEquals("ni", afterComposing["text"])
+            assertEquals(0, afterComposing["composingStart"])
+            assertEquals(2, afterComposing["composingEnd"])
+            // InputConnection.commitText replaces an active composing region by contract.
+            // Finish composing first so "ni" stays in the draft before committing multiline text.
             ic.finishComposingText()
+            ic.commitText("好\n世界", 1)
             val edits = calls.filter { it.first == "edit" }
             val seqs = edits.map { it.second["inputSeq"] as Int }
             assertEquals(seqs.sorted(), seqs)
@@ -253,9 +259,12 @@ class NativeComposerEditorTest : InstrumentationTestCase() {
             assertEquals("锁定草稿", editor.editText.text.toString())
 
             editor.render(baseModel(revision = 2, readOnly = false, text = "锁定草稿"))
+            assertEquals("unlock render is an echo and must keep the read-only selection", 1, editor.editText.selectionStart)
+            assertEquals(3, editor.editText.selectionEnd)
             val ic = editor.editText.onCreateInputConnection(EditorInfo())
             assertNotNull(ic)
-            ic!!.commitText("解锁", 1)
+            ic!!.setSelection("锁定草稿".length, "锁定草稿".length)
+            ic.commitText("解锁", 1)
             assertEquals("锁定草稿解锁", editor.editText.text.toString())
         } finally {
             editor.dispose()
@@ -367,9 +376,11 @@ class NativeComposerEditorTest : InstrumentationTestCase() {
             assertEquals(15f * density, editor.editText.textSize, 0.5f)
             assertEquals(7f.scaledPx(context).roundToInt(), editor.editText.paddingTop)
 
+            // Non-echo text change advances externalRevision; revision alone must not overwrite native text.
             editor.render(
                 baseModel(
                     revision = 2,
+                    externalRevision = 2,
                     text = "多行\n第二行",
                     hint = "放大提示",
                     maxLines = 2,
