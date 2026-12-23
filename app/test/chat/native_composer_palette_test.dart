@@ -6,7 +6,8 @@ import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/state/voice_state.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
-import 'package:dsh_app/ui/chat/mention/mention_chip.dart';
+import 'package:dsh_app/ui/chat/mention/mention_syntax.dart';
+import 'package:dsh_app/ui/chat/mention/mention_text_controller.dart';
 import 'package:dsh_app/ui/chat/native_composer_palette.dart';
 import 'package:dsh_app/ui/chat/slash_palette.dart';
 import 'package:dsh_app/ui/chat/voice/voice_bridge.dart';
@@ -244,7 +245,12 @@ void main() {
     await emit(tester, 'pick', {'revision': revision(), 'index': rowIndex('main.dart')});
     await pumpFrames(tester, 3);
     expect(mentionDraft(tester).text, '看看 @lib/main.dart ');
-    expect(find.byType(MentionChip), findsOneWidget);
+    // Native Android editor renders text natively without Flutter WidgetSpans;
+    // assert the controller still holds the picked mention as one atomic chip token.
+    final tokens = (mentionDraft(tester) as MentionTextController).tokens;
+    expect(tokens, hasLength(1));
+    expect(tokens.single.kind, MentionKind.file);
+    expect(tokens.single.label, 'main.dart');
     expect(setup.harness.controllers['main']!.sent, isEmpty);
 
     final draft = mentionDraft(tester);
@@ -275,7 +281,10 @@ void main() {
     await emit(tester, 'pick', {'revision': revision(), 'index': rowIndex('ui/')});
     await pumpFrames(tester, 3);
     expect(mentionDraft(tester).text, '@lib/ui/ ');
-    expect(find.byType(MentionChip), findsOneWidget);
+    final tokens = (mentionDraft(tester) as MentionTextController).tokens;
+    expect(tokens, hasLength(1));
+    expect(tokens.single.kind, MentionKind.folder);
+    expect(tokens.single.label, 'ui/');
   });
 
   testWidgets('failed native view retries with a new revision and detaches the old channel', (tester) async {
