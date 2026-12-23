@@ -923,7 +923,9 @@ class _NativeDetailPaneState extends ConsumerState<_NativeDetailPane> {
 
   String _preview(AgentPlan plan) => _previews.putIfAbsent(plan, () {
     final document = NativeMessageDocument(context)..markdown(plan.text);
-    final text = document.out.toString().trim();
+    final rendered = document.out.toString().trim();
+    final title = _planTitle(plan);
+    final text = rendered.startsWith('$title\n') ? rendered.substring(title.length).trimLeft() : rendered;
     final prefix = text.characters.take(360).toString();
     return prefix.length < text.length ? '$prefix…' : prefix;
   });
@@ -973,7 +975,9 @@ class _NativeDetailPaneState extends ConsumerState<_NativeDetailPane> {
         scope.add(plan);
         final latest = identical(plan, plans.first);
         final shown = _shown[plan] ?? latest;
-        final title = _planTitle(plan);
+        final heading = _planTitle(plan);
+        final prefix = heading.characters.take(80).toString();
+        final title = prefix.length < heading.length ? '$prefix…' : prefix;
         bool valid() => current() && transcript.plans.contains(plan);
         groups.add(
           PanelActionGroup([
@@ -1084,7 +1088,12 @@ Map<String, String> _laneNames(AgentTranscript transcript) => {
 };
 
 PanelAction _relayInfo(L10n l, AgentRelay relay, Map<String, String> names) {
-  String who(String? id) => id == null ? l.agentRelayMain : names[id] ?? id;
+  String who(String? id) {
+    if (id == null) return l.agentRelayMain;
+    final name = names[id]?.trim() ?? '';
+    return name.isEmpty ? l.agentLaneTitle : name;
+  }
+
   final direction = '${who(relay.from)} → ${who(relay.to)}';
   final hasText = relay.text.trim().isNotEmpty;
   return PanelAction.info(

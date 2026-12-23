@@ -148,7 +148,9 @@ class _AgentLanePageState extends ConsumerState<AgentLanePage> {
     // asked may show it. A lane re-keyed where it is (its call id becoming
     // the subagent's own id) is still the one that asked.
     if (page == null || !_owner() || owner != agentSheetOwner(_container)) return;
-    final now = ref.read(agentChatProvider).transcript.lanes[callId];
+    final latest = ref.read(agentChatProvider);
+    if (!latest.capabilities.subagentHistory) return;
+    final now = latest.transcript.lanes[callId];
     if (!identical(now, lane) && now?.agentId != agentId) return;
     _wanted = false;
     if (page.events.isEmpty) return;
@@ -170,7 +172,11 @@ class _AgentLanePageState extends ConsumerState<AgentLanePage> {
         final lane = view.transcript.lanes[callId];
         return (lane, lane?.agentId, view.capabilities.subagentHistory);
       }),
-      (_, _) {
+      (before, after) {
+        if (before?.$3 == true && !after.$3) {
+          _visit++;
+          _loading = false;
+        }
         if (_owner()) _syncLane();
       },
     );

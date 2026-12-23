@@ -53,6 +53,7 @@ class _Chat extends AgentChatController {
   ({String sessionId, String cwd, String title})? saved;
   bool connected;
   bool subagents;
+  bool history = true;
   int visit = 0;
   int revision = 0;
 
@@ -66,7 +67,7 @@ class _Chat extends AgentChatController {
     revision: ++revision,
     session: session,
     saved: saved,
-    capabilities: AgentSessionCapabilities(subagents: subagents, subagentHistory: true),
+    capabilities: AgentSessionCapabilities(subagents: subagents, subagentHistory: history),
     connected: connected,
     conversation: visit,
   );
@@ -319,6 +320,24 @@ void main() {
     old.complete(_page(['stale']));
     await pumpFrames(tester);
     expect(rig.replies, ['current']);
+  });
+
+  testWidgets('revoking history retires a read even if restored before the next frame', (tester) async {
+    final rig = _Rig(tester, transcript: _talk());
+    await rig.open();
+    final old = rig.chat.answers.single;
+    rig.chat
+      ..history = false
+      ..update();
+    rig.chat
+      ..history = true
+      ..update();
+    await pumpFrames(tester);
+    expect(rig.chat.answers, hasLength(2));
+    old.complete(_page(['retired']));
+    rig.chat.answers.last.complete(_page(['restored']));
+    await pumpFrames(tester);
+    expect(rig.replies, ['restored']);
   });
 
   testWidgets('old stop cannot act after completion, reconnect or same-id lane replacement', (tester) async {

@@ -46,6 +46,7 @@
 
 - [主聊天进度](../../app/lib/ui/session/session_detail_page.dart)与 [Agent 进度](../../app/lib/ui/session/agent_conversation_panel.dart)在 Android 共用原生目标、受阻原因、待办状态和完成比例。主聊天保留轮次和计划模式，只有主机没有提供待办时才读取日志。Agent 显示预算和用时，默认预览最新计划，点「展开全部计划」可在原生阅读器中选字和复制。这里不提交计划审批。
 - [Agent 子代理列表](../../app/lib/ui/session/agent_conversation_panel.dart)按派出关系展示层级、状态、工具统计与往来消息。点行进入[子代理详情](../../app/lib/ui/chat/agent/agent_lane_page.dart)，聊天、概览和嵌套入口共用导航校验。断线重连后丢弃旧历史请求，切主机或会话后旧页面不能停止新任务。列表在目标和可见内容都没变时不重复刷新原生视图。概览外壳和详情页的历史分页仍由 Flutter 管理。
+- [Agent 后台任务](../../app/lib/ui/chat/agent/agent_tasks_panel.dart)从输入框上方原有任务条打开，Android 列表显示运行状态、时长、命令、错误、进度与最近 20 行输出。点「任务输出」在原生阅读器打开当前可用的输出。已有流式输出时不再请求副本。停止前确认，任务重建或重连后旧确认失效。入口任务条与确认框仍由 Flutter 管理，主聊天的后台任务页不在此次迁移范围内。
 - [用量和上下文](../../app/lib/ui/chat/agent/agent_usage_sheet.dart)的弹层和会话详情页共用 Android 原生操作面板。用量、限额和费用只读；压缩需再次确认，切换主机或对话后旧确认失效，旧请求失败也不能使新会话休眠。
 - [思考深度](../../app/lib/ui/chat/agent/agent_model_sheet.dart)使用原生选项行。新对话可以清除默认档，运行中的 Pi 只接受当前会话提供的档位并核对回读。渠道切换前询问是否重启受影响的会话；支持会话路由的主机按实际渠道显示，不把新对话默认值当成已运行会话的渠道。
 - [聊天过程行](../../app/lib/ui/chat/widgets/native_process_row.dart)覆盖工具、工具组、回合摘要、通知和命令结果。Codex 长时间无响应时，提示行提供「停止生成」按钮，不再要求手机按 Esc。仅在当前会话、当前轮次仍可中断时发出原有停止请求。恢复输出后移除提示，历史回放不提供该操作。

@@ -210,6 +210,24 @@ void main() {
     expect(full?['spans'], isNotEmpty);
   });
 
+  testWidgets('a single long heading cannot bypass the native preview limit', (tester) async {
+    await open(tester, AgentConversationPanel.progress, [_plan('private', '# ${'🙂' * 420}全文末尾')]);
+    expect(views.actionRows().first['label'], '${'🙂' * 80}…');
+    expect(views.action.toString(), isNot(contains('全文末尾')));
+  });
+
+  testWidgets('an unknown relay endpoint does not expose an internal id', (tester) async {
+    await open(tester, AgentConversationPanel.subagents, [
+      _lane('something', '检查'),
+      {
+        'type': 'agent.message',
+        'message': {'messageId': 'test', 'from': 'private-missing', 'text': '问候'},
+      },
+    ]);
+    expect(views.actionRows().last['hint'], contains(l.agentLaneTitle));
+    expect(views.action.toString(), isNot(contains('private-missing')));
+  });
+
   testWidgets('newest families stay together, relay rows are read-only and a child opens its own conversation', (
     tester,
   ) async {
