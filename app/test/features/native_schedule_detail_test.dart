@@ -10,6 +10,7 @@ import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/features_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
+import 'package:dsh_app/ui/features/schedule_editor/schedule_editor_page.dart';
 import 'package:dsh_app/ui/features/schedules_page.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -149,6 +150,43 @@ void main() {
 
     final failed = await _pump(tester, history: (_) async => throw StateError('boom'));
     expect(failed.last.row('history-retry'), isNotNull);
+  });
+
+  testWidgets('the history retry row re-reads the runs', (tester) async {
+    var reads = 0;
+    final panels = await _pump(
+      tester,
+      history: (_) async {
+        reads++;
+        if (reads == 1) throw StateError('boom');
+        // The second read is still running: the page shows its loading row.
+        return Completer<ScheduleHistory>().future;
+      },
+    );
+
+    final panel = panels.last;
+    expect(panel.row('history-retry'), isNotNull);
+    expect(reads, 1);
+
+    await panels.row(tester, panel, 'history-retry');
+    await pumpFrames(tester, 6);
+    expect(reads, 2);
+    expect(panels.last.ids, contains('history-loading'));
+  });
+
+  testWidgets('the edit row opens the editor for this task', (tester) async {
+    final panels = await _pump(tester);
+    final panel = panels.last;
+    expect(panel.row('edit')!['enabled'], isTrue);
+
+    await panels.row(tester, panel, 'edit');
+    await tester.pumpAndSettle();
+    expect(find.byType(ScheduleEditorPage), findsOneWidget);
+    // This task's editor, not the new-task one, on the page's own clock.
+    final editor = tester.widget<ScheduleEditorPage>(find.byType(ScheduleEditorPage));
+    expect(editor.task?.id, 'target');
+    expect(editor.task?.title, '日报提醒');
+    expect(editor.now, _now);
   });
 
   testWidgets('delete still asks first, and a row of a retired view does nothing', (tester) async {
