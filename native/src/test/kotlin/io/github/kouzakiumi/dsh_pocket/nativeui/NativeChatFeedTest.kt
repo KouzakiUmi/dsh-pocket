@@ -198,4 +198,108 @@ class NativeChatFeedTest {
         assertEquals(240000, feed.rows.sumOf { it.text.length })
         assertFalse(feed.update(patch(4, 0, 0, row("x"))))
     }
+
+    @Test fun quoteIndexUsesTheFullWindowAfterFilteringAndPrepending() {
+        assertTrue(feed.update(patch(1, 1, 0, row("hit"), row("skip"), row("hit"))))
+        val search = NativeChatSearch("hit")
+        val before = feed.rows
+        val hits = search.rebuild(before)
+        assertEquals(mapOf("revision" to 1, "quoteIndex" to 3), feed.quoteSelection(hits.last()))
+        assertTrue(feed.update(patch(2, 0, 0, row("older"))))
+        val shown = search.update(before, feed.rows, hits, feed.changedFrom)
+        assertSame(hits.last(), shown.last())
+        assertEquals(mapOf("revision" to 2, "quoteIndex" to 4), feed.quoteSelection(shown.last()))
+    }
+
+    @Test fun quoteSelectionUsesInitialRevisionAndExactRowIdentity() {
+        val initial = feed.quoteSelection(first)
+        assertEquals(mapOf("revision" to 0, "quoteIndex" to 0), initial)
+        assertEquals(setOf("revision", "quoteIndex"), initial?.keys)
+
+        val duplicate = first.copy()
+        assertEquals(first, duplicate)
+        assertNotSame(first, duplicate)
+        assertNull(feed.quoteSelection(duplicate))
+        assertNull(feed.quoteSelection(NativeChatRow(false, "Agent", "Other")))
+    }
+
+    @Test fun quoteSelectionTracksSameTextDuplicatesAcrossPrependReplaceAndDelete() {
+        assertTrue(feed.update(patch(1, 0, 1, row("same"), row("same"), row("same"))))
+        val r0 = feed.rows[0]
+        val r1 = feed.rows[1]
+        val r2 = feed.rows[2]
+        assertEquals(r0, r1)
+        assertNotSame(r0, r1)
+        assertNotSame(r1, r2)
+        assertEquals(mapOf("revision" to 1, "quoteIndex" to 0), feed.quoteSelection(r0))
+        assertEquals(mapOf("revision" to 1, "quoteIndex" to 1), feed.quoteSelection(r1))
+        assertEquals(mapOf("revision" to 1, "quoteIndex" to 2), feed.quoteSelection(r2))
+        assertNull(feed.quoteSelection(r1.copy()))
+
+        // Prepend shifts all existing rows by 1 and bumps revision.
+        assertTrue(feed.update(patch(2, 0, 0, row("prepended"))))
+        val prepended = feed.rows[0]
+        assertEquals(mapOf("revision" to 2, "quoteIndex" to 0), feed.quoteSelection(prepended))
+        assertEquals(mapOf("revision" to 2, "quoteIndex" to 1), feed.quoteSelection(r0))
+        assertEquals(mapOf("revision" to 2, "quoteIndex" to 2), feed.quoteSelection(r1))
+        assertEquals(mapOf("revision" to 2, "quoteIndex" to 3), feed.quoteSelection(r2))
+
+        // Replace middle duplicate with equal text: old instance is invalidated, new instance owns index 2.
+        assertTrue(feed.update(patch(3, 2, 1, row("same"))))
+        val replacement = feed.rows[2]
+        assertEquals(r1, replacement)
+        assertNotSame(r1, replacement)
+        assertNull(feed.quoteSelection(r1))
+        assertEquals(mapOf("revision" to 3, "quoteIndex" to 1), feed.quoteSelection(r0))
+        assertEquals(mapOf("revision" to 3, "quoteIndex" to 2), feed.quoteSelection(replacement))
+        assertEquals(mapOf("revision" to 3, "quoteIndex" to 3), feed.quoteSelection(r2))
+
+        // Delete prepended row: deleted instance is invalidated, remaining indices shift down by 1.
+        assertTrue(feed.update(patch(4, 0, 1)))
+        assertNull(feed.quoteSelection(prepended))
+        assertEquals(mapOf("revision" to 4, "quoteIndex" to 0), feed.quoteSelection(r0))
+        assertEquals(mapOf("revision" to 4, "quoteIndex" to 1), feed.quoteSelection(replacement))
+        assertEquals(mapOf("revision" to 4, "quoteIndex" to 2), feed.quoteSelection(r2))
+    }
+
+    @Test fun quoteSelectionSupportsUnanchoredDraftAndKeepsRevisionAfterRejectedPatches() {
+        assertTrue(feed.update(patch(1, 1, 0, row("draft"))))
+        val draft = feed.rows[1]
+        assertNull(draft.anchorId)
+        assertEquals(mapOf("revision" to 1, "quoteIndex" to 0), feed.quoteSelection(first))
+        assertEquals(mapOf("revision" to 1, "quoteIndex" to 1), feed.quoteSelection(draft))
+
+        // Rejected patches must not advance revision or change quote targets.
+        for (invalid in listOf(
+            patch(2, 0, 1, false),
+            patch(1, 0, 0, row("stale")),
+            patch(2, 0, 0, row("wrong-token")) + ("token" to 99),
+            mapOf("token" to 7, "revision" to 2, "start" to 1, "subtitle" to "Live", "append" to "x".repeat(16000)),
+        )) {
+            assertFalse(feed.update(invalid))
+            assertEquals(mapOf("revision" to 1, "quoteIndex" to 0), feed.quoteSelection(first))
+            assertEquals(mapOf("revision" to 1, "quoteIndex" to 1), feed.quoteSelection(draft))
+        }
+
+        // Suffix append replaces the draft instance while keeping anchorId null.
+        assertTrue(feed.update(mapOf("token" to 7, "revision" to 2, "start" to 1, "subtitle" to "Live", "append" to " more")))
+        val updatedDraft = feed.rows[1]
+        assertNull(updatedDraft.anchorId)
+        assertNull(feed.quoteSelection(draft))
+        assertEquals(mapOf("revision" to 2, "quoteIndex" to 0), feed.quoteSelection(first))
+        assertEquals(mapOf("revision" to 2, "quoteIndex" to 1), feed.quoteSelection(updatedDraft))
+
+        // No-op splice still advances revision on existing rows.
+        assertTrue(feed.update(patch(3, 0, 0)))
+        assertEquals(mapOf("revision" to 3, "quoteIndex" to 0), feed.quoteSelection(first))
+        assertEquals(mapOf("revision" to 3, "quoteIndex" to 1), feed.quoteSelection(updatedDraft))
+
+        // Front drop invalidates dropped row and shifts retained rows.
+        assertTrue(feed.update(mapOf("token" to 7, "revision" to 4, "subtitle" to "slide", "drop" to 1,
+            "rows" to listOf(row("tail")))))
+        val tail = feed.rows[1]
+        assertNull(feed.quoteSelection(first))
+        assertEquals(mapOf("revision" to 4, "quoteIndex" to 0), feed.quoteSelection(updatedDraft))
+        assertEquals(mapOf("revision" to 4, "quoteIndex" to 1), feed.quoteSelection(tail))
+    }
 }

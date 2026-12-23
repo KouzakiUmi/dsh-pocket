@@ -39,12 +39,12 @@ class NativeChatPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallH
         close()
     }
 
-    private fun close(quote: String? = null) {
+    private fun close(selection: Map<String, Any> = emptyMap()) {
         val previous = active ?: return
         active = null
         previous.reader.setOnDismissListener(null)
         runCatching { previous.reader.dismiss() }
-        methods?.invokeMethod("closed", mapOf("token" to previous.feed.token, "quote" to quote))
+        methods?.invokeMethod("closed", mapOf("token" to previous.feed.token) + selection)
     }
 
     private fun open(args: Map<*, *>, token: Int): Boolean {
@@ -52,8 +52,11 @@ class NativeChatPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallH
         if (host.isFinishing || host.isDestroyed) return false
         val payload = NativeChatPayload.parse(args) ?: return false
         val feed = NativeChatFeed(token, payload)
+        val quoteByIndex = args["quoteByIndex"] == true
         fun quote(row: NativeChatRow) {
-            if (active?.feed === feed && feed.rows.any { it === row }) close(row.text)
+            if (active?.feed !== feed) return
+            val selection = feed.quoteSelection(row) ?: return
+            close(if (quoteByIndex) selection else mapOf("quote" to row.text))
         }
         close()
         val reader = NativeChatReader(host, payload, if ("quote" in payload.labels) ::quote else null)

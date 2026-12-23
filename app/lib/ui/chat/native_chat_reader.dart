@@ -96,6 +96,7 @@ class NativeChatLink with WidgetsBindingObserver {
     unawaited(
       link._show(context, {
         'token': link._token,
+        if (onQuote != null) 'quoteByIndex': true,
         'rows': link._sent,
         'labels': {
           'title': l.nativeReaderTitle,
@@ -164,18 +165,35 @@ class NativeChatLink with WidgetsBindingObserver {
     _schedule();
   }
 
+  String? _selectedText(Map<Object?, Object?> args) {
+    if (args.containsKey('quoteIndex') || args.containsKey('revision')) {
+      final index = args['quoteIndex'];
+      final revision = args['revision'];
+      if (index is! int || index < 0 || revision is! int || revision < 0 || args.containsKey('quote')) {
+        return null;
+      }
+      // A tap can reach Dart before the only outstanding patch is acknowledged.
+      // Resolve against the exact redacted window Android displayed at the tap.
+      if (revision != _revision && revision != _revision - 1) return null;
+      final rows = revision == _revision ? _sent : _previous;
+      if (rows == null || index >= rows.length) return null;
+      return rows[index]['text'] as String;
+    }
+
+    // Older plugins echo the displayed text without a revision.
+    final quote = args['quote'];
+    if (quote is! String) return null;
+    return _sent.any((r) => r['text'] == quote) || (_previous?.any((r) => r['text'] == quote) ?? false) ? quote : null;
+  }
+
   Future<void> _onMessage(MethodCall call) async {
     final args = call.arguments;
-    if (!_visible || call.method != 'closed' || args is! Map || args['token'] != _token) return;
-    final quote = args['quote'];
-    final acceptQuote =
-        !_paused &&
-        onQuote != null &&
-        quote is String &&
-        (_sent.any((r) => r['text'] == quote) || (_previous?.any((r) => r['text'] == quote) ?? false)) &&
-        isCurrent();
+    if (!_visible || call.method != 'closed' || args is! Map) return;
+    if (args['token'] is! int || args['token'] != _token) return;
+    final quote = !_paused && onQuote != null ? _selectedText(args) : null;
+    final accept = quote != null && isCurrent();
     _detach();
-    if (acceptQuote) onQuote!(quote);
+    if (accept) onQuote!(quote);
   }
 
   void update(List<ChatRow> source, {required Object scope, required bool running, required bool needsInput}) {
