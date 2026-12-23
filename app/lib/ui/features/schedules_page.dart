@@ -612,6 +612,7 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
             ListPageCard(
               title: l10n.featuresScheduleHistory,
               children: switch (history) {
+                _ when history.isLoading => [const QuietSpinner(padding: EdgeInsets.symmetric(vertical: 18))],
                 AsyncData(:final value) when value.runs.isEmpty => [
                   ListPageRow(
                     icon: AppIcons.history,
@@ -723,6 +724,9 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
           data.link('run-now', l10n.featuresScheduleRunNow, when(!_busy, () => unawaited(_runNow()))),
         ]),
         data.group('history', l10n.featuresScheduleHistory, switch (history) {
+          _ when history.isLoading => [
+            data.link('history-loading', l10n.featuresScheduleHistory, null, detail: '…'),
+          ],
           AsyncData(:final value) when value.runs.isEmpty => [
             data.link(
               'history-empty',

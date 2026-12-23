@@ -9,7 +9,15 @@ class NativeActionHarness {
       if (call.method != 'create') return null;
       final args = call.arguments as Map;
       final type = args['viewType'];
-      expect(type, anyOf('dsh/native/action_panel', 'dsh/native/session_search', 'dsh/native/composer_palette'));
+      expect(
+        type,
+        anyOf(
+          'dsh/native/action_panel',
+          'dsh/native/session_search',
+          'dsh/native/composer_palette',
+          'dsh/native/composer_strip',
+        ),
+      );
       final channel = MethodChannel('$type/${args['id']}');
       messenger.setMockMethodCallHandler(channel, (render) async {
         expect(render.method, 'render');
@@ -20,7 +28,7 @@ class NativeActionHarness {
         } else if (type == 'dsh/native/composer_palette') {
           palette = render.arguments as Map;
           paletteChannel = channel;
-        } else {
+        } else if (type == 'dsh/native/session_search') {
           search = render.arguments as Map;
           searchChannel = channel;
         }
