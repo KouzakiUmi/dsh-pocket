@@ -188,6 +188,82 @@ class NativeComposerKeyTest : InstrumentationTestCase() {
         assertEquals(1, calls.size)
     }
 
+    fun testEffortLevelsScrollHighlightLockAndStaleRevision() = runTestOnUiThread {
+        val calls = mutableListOf<Pair<String, Map<String, Any>>>()
+        val context = instrumentation.targetContext
+        val strip = NativeComposerStrip(context) { method, args -> calls.add(method to args) }
+        val labels = listOf("默认", "低", "超高 (xhigh)", "超高 (ultra)", "最高", "persistent")
+        val model = mapOf(
+            "mode" to "levels", "revision" to 1, "selected" to 2, "enabled" to true,
+            "size" to 13.0, "fg" to -1, "muted" to -1, "surface" to -1, "fill" to 0x11000000,
+            "selectedFill" to 0x33000000, "selectedFg" to -1, "selectedStroke" to -65536,
+            "items" to labels.map { mapOf("label" to it, "hint" to it) },
+        )
+        for (invalid in listOf(
+            model + ("revision" to 0),
+            model + ("selected" to -2),
+            model + ("selected" to labels.size),
+            model + ("enabled" to "yes"),
+            model + ("items" to emptyList<Map<String, Any>>()),
+            model + ("items" to listOf(mapOf("label" to 1), mapOf("label" to "x"))),
+        )) {
+            try {
+                strip.prepare(invalid, Typeface.DEFAULT, Typeface.DEFAULT)
+                fail("Invalid levels model accepted: $invalid")
+            } catch (_: IllegalArgumentException) {
+            }
+        }
+        strip.prepare(model, Typeface.DEFAULT, Typeface.DEFAULT).invoke()
+        val density = context.resources.displayMetrics.density
+        val width = (140 * density).toInt()
+        val height = (40 * density).toInt()
+        val exactW = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
+        val exactH = View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+        strip.measure(exactW, exactH)
+        strip.layout(0, 0, width, height)
+        val scroll = strip.getChildAt(0) as HorizontalScrollView
+        val row = scroll.getChildAt(0) as ViewGroup
+        assertEquals(labels.size, row.childCount)
+        val selectedTile = row.getChildAt(2)
+        assertTrue(selectedTile.isSelected)
+        assertFalse(row.getChildAt(0).isSelected)
+        assertEquals("超高 (xhigh)", selectedTile.contentDescription)
+        assertEquals("android.widget.Button", selectedTile.accessibilityClassName)
+        for (i in 0 until row.childCount) {
+            assertEquals(row.getChildAt(0).top, row.getChildAt(i).top)
+            assertEquals(row.getChildAt(0).bottom, row.getChildAt(i).bottom)
+        }
+        scroll.scrollTo((600 * density).toInt(), 0)
+        assertTrue(scroll.scrollX > 0)
+
+        assertTrue(selectedTile.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+        assertEquals(1, calls.size)
+        assertEquals("pick", calls.last().first)
+        assertEquals(mapOf("index" to 2, "revision" to 1, "event" to 1), calls.last().second)
+
+        // A newer revision retires the old pills; a stale model cannot replace them.
+        val retired = selectedTile
+        strip.prepare(model + mapOf("revision" to 2, "selected" to 3), Typeface.DEFAULT, Typeface.DEFAULT).invoke()
+        retired.performClick()
+        assertEquals(1, calls.size)
+        strip.prepare(model + mapOf("revision" to 1, "selected" to 0), Typeface.DEFAULT, Typeface.DEFAULT).invoke()
+        assertTrue(row.getChildAt(3).isSelected)
+        assertFalse(row.getChildAt(0).isSelected)
+
+        // Locked selector keeps the highlight visible but never emits clicks.
+        strip.prepare(model + mapOf("revision" to 3, "enabled" to false), Typeface.DEFAULT, Typeface.DEFAULT).invoke()
+        val lockedTile = row.getChildAt(3)
+        assertTrue(lockedTile.isSelected)
+        assertFalse(lockedTile.isEnabled)
+        lockedTile.performClick()
+        lockedTile.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null)
+        assertEquals(1, calls.size)
+
+        strip.dispose()
+        row.getChildAt(0).performClick()
+        assertEquals(1, calls.size)
+    }
+
     fun testComposerTrayRejectsMalformedModelsAndStaleRevisions() {
         val calls = mutableListOf<Pair<String, Map<String, Any>>>()
         fun png(width: Int, height: Int) = ByteArrayOutputStream().apply {
