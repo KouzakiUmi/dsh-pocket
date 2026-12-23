@@ -130,7 +130,6 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
   @override
   void initState() {
     super.initState();
-    ProgressiveBlur.warmUp();
     PaintingBinding.instance.systemFonts.addListener(_fontsChanged);
   }
 
