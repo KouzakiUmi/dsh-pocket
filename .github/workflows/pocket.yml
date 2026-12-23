@@ -616,7 +616,17 @@ jobs:
               --target "$GITHUB_SHA" --title "Pocket $VERSION+$NUMBER update $KIND" \
               --notes "Optional in-app update assets. For manual installation, use the stable APK release." \
               --draft --prerelease --latest=false
-            release_json=$(find_sidecar)
+            # GitHub can acknowledge a draft before the authenticated list
+            # includes it. Retry only the lookup, never the create operation.
+            for delay in 0 2 4 8 16; do
+              sleep "$delay"
+              release_json=$(find_sidecar)
+              if [[ "$release_json" != null ]]; then break; fi
+            done
+            if [[ "$release_json" == null ]]; then
+              echo "::error::Created draft $sidecar_tag is still missing from the release list."
+              exit 1
+            fi
           fi
           release_id=$(jq -er '.id | select(type == "number" and . > 0)' <<< "$release_json")
           [[ "$(jq -r '.tag_name' <<< "$release_json")" == "$sidecar_tag" ]]
