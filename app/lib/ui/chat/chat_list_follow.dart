@@ -342,7 +342,7 @@ mixin _Following<T extends ConsumerStatefulWidget> on ConsumerState<T>, TickerPr
         );
         return Stack(
           children: [
-            wrap?.call(list) ?? list,
+            ProcessRowCache(child: wrap?.call(list) ?? list),
             Positioned(
               right: math.max(0.0, (constraints.maxWidth - AppSpace.readingWidth) / 2) + AppSpace.floatInset,
               bottom: _bottomInset + 12,

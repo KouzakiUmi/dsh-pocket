@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:typed_data';
+
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/ui/chat/chat_rows.dart';
@@ -18,6 +21,186 @@ import 'support/sample_chat.dart';
 
 void main() {
   setUpAll(loadTestFonts);
+
+  const snapshots = MethodChannel('dsh/native/process_snapshot');
+
+  testWidgets('completed tool survives sliver eviction without creating another Android view or drawing again', (
+    t,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final bus = t.binding.defaultBinaryMessenger;
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    final draws = <String>[];
+    bus.setMockMethodCallHandler(snapshots, (call) async {
+      final data = call.arguments as Map;
+      draws.add(data['summary'] as String);
+      final height = (36 * (data['density'] as double)).round();
+      return Uint8List((data['widthPx'] as int) * height * 4);
+    });
+    addTearDown(() => bus.setMockMethodCallHandler(snapshots, null));
+
+    Future<void> show(String command) => t.pumpWidget(
+      testApp(
+        Scaffold(
+          body: ProcessRowCache(
+            child: SizedBox(
+              height: 120,
+              child: ListView.builder(
+                controller: controller,
+                itemCount: 30,
+                itemBuilder: (_, index) => index != 0
+                    ? const SizedBox(height: 60)
+                    : ToolRow(
+                        item: tool('cmd', 'bash', {'command': command}, result: 'ok'),
+                        onRespond: (_, _) async {},
+                      ),
+              ),
+            ),
+          ),
+        ),
+        overrides: [operatingSystemProvider.overrideWithValue('android')],
+      ),
+    );
+
+    await show('pwd');
+    expect(find.textContaining('pwd', findRichText: true), findsWidgets);
+    expect(find.byType(AndroidView), findsNothing);
+    expect(draws, ['pwd']);
+    // Wait for the real raw image codec and its native height report.
+    for (var i = 0; i < 30 && t.getSize(find.byType(NativeProcessRow)).height < 35; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await t.pump();
+    }
+    expect(t.getSize(find.byType(NativeProcessRow)).height, closeTo(36, 0.5));
+    controller.jumpTo(900);
+    await t.pump();
+    expect(find.byType(NativeProcessRow, skipOffstage: false), findsNothing);
+    controller.jumpTo(0);
+    await t.pump();
+    expect(t.getSize(find.byType(NativeProcessRow)).height, closeTo(36, 0.5));
+    expect(draws, ['pwd']);
+    controller.jumpTo(900);
+    await t.pump();
+    await bus.handlePlatformMessage(
+      SystemChannels.system.name,
+      SystemChannels.system.codec.encodeMessage({'type': 'memoryPressure'}),
+      (_) {},
+    );
+    controller.jumpTo(0);
+    await t.pump();
+    expect(draws, ['pwd', 'pwd'], reason: 'memory pressure releases cached pixels');
+    await show('whoami');
+    expect(draws, ['pwd', 'pwd', 'whoami']);
+    await t.tap(find.byType(NativeProcessRow));
+    await t.pump();
+    expect(t.widget<NativeProcessRow>(find.byType(NativeProcessRow)).expanded, isTrue);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('draws coalesce, bound pending work, cancel evicted rows and offer retry on failure', (t) async {
+    SharedPreferences.setMockInitialValues({});
+    final bus = t.binding.defaultBinaryMessenger;
+    final pending = <Completer<Uint8List>>[];
+    final draws = <String>[];
+    bus.setMockMethodCallHandler(snapshots, (call) async {
+      draws.add(call.arguments['label'] as String);
+      final request = Completer<Uint8List>();
+      pending.add(request);
+      return request.future;
+    });
+    addTearDown(() => bus.setMockMethodCallHandler(snapshots, null));
+    Future<void> show(List<String> labels) => t.pumpWidget(
+      testApp(
+        Scaffold(
+          body: ProcessRowCache(
+            child: Column(
+              children: [
+                for (final label in labels)
+                  NativeProcessRow(kind: 'tool', label: label, icon: Icons.code, iconColor: Colors.white),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await show(['one', 'one', 'two', 'gone']);
+    expect(draws, ['one', 'two']);
+    await show(['one', 'one', 'two']);
+    pending.first.complete(Uint8List(0));
+    await pumpFrames(t, 2);
+    const retry = ValueKey('process-row-retry');
+    expect(find.byKey(retry), findsNWidgets(2));
+    await t.tap(find.byKey(retry).first);
+    await pumpFrames(t, 2);
+    expect(draws, ['one', 'two', 'one']);
+    await t.pumpWidget(const SizedBox.shrink());
+    for (final request in pending.skip(1)) {
+      request.complete(Uint8List(0));
+    }
+    await t.pump();
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('live command shows text before the first Android frame and retires its spinner on completion', (
+    t,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final bus = t.binding.defaultBinaryMessenger;
+    final firstRender = Completer<void>();
+    final snapshot = Completer<Uint8List>();
+    var draws = 0;
+    var creates = 0;
+    bus.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+      if (call.method == 'resize') return call.arguments;
+      if (call.method != 'create') return null;
+      creates++;
+      final id = call.arguments['id'];
+      final channel = MethodChannel('dsh/native/process_row/$id');
+      bus.setMockMethodCallHandler(channel, (_) async => firstRender.future);
+      addTearDown(() => bus.setMockMethodCallHandler(channel, null));
+      return id;
+    });
+    bus.setMockMethodCallHandler(snapshots, (call) async {
+      draws++;
+      expect(call.arguments['busy'], isFalse);
+      return snapshot.future;
+    });
+    addTearDown(() {
+      bus.setMockMethodCallHandler(SystemChannels.platform_views, null);
+      bus.setMockMethodCallHandler(snapshots, null);
+    });
+
+    Future<void> show(bool busy) => t.pumpWidget(
+      testApp(
+        Scaffold(
+          body: ProcessRowCache(
+            child: ToolRow(
+              item: tool('live', 'bash', {'command': 'pwd'}, status: busy ? ToolStatus.running : ToolStatus.succeeded),
+              onRespond: (_, _) async {},
+            ),
+          ),
+        ),
+        overrides: [operatingSystemProvider.overrideWithValue('android')],
+      ),
+    );
+
+    await show(true);
+    await pumpFrames(t, 2);
+    expect(find.textContaining('pwd', findRichText: true), findsWidgets);
+    expect(creates, 1);
+    expect(draws, 0);
+    await show(false);
+    firstRender.complete();
+    await t.pump();
+    expect(find.byType(AndroidView), findsNothing);
+    expect(draws, 1);
+    expect(find.textContaining('pwd', findRichText: true), findsWidgets);
+    await t.pumpWidget(const SizedBox.shrink());
+    snapshot.complete(Uint8List(0));
+    await t.pump();
+    expect(t.takeException(), isNull);
+  });
 
   testWidgets('a native shell row keeps its view on completion and while pinned over long output', (t) async {
     SharedPreferences.setMockInitialValues({});

@@ -66,6 +66,7 @@ import 'widgets/change_card.dart';
 import 'widgets/command_row.dart';
 import 'widgets/action_card.dart';
 import 'widgets/message_stamp.dart';
+import 'widgets/native_process_row.dart' show ProcessRowCache;
 import 'widgets/notice_row.dart';
 import 'widgets/peer_message.dart';
 import 'widgets/question_card.dart';

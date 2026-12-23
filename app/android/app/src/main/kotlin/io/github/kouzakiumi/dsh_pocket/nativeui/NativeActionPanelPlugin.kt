@@ -17,7 +17,10 @@ private class ActionView(
 
 /** Menus and inline chat actions use the same icon font and view-local channel. */
 class NativeActionPanelPlugin : FlutterPlugin {
+    private var snapshots: ProcessRowSnapshots? = null
+
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        snapshots = ProcessRowSnapshots(binding)
         binding.register("dsh/native/composer_key") { context, action, _ ->
             val key = NativeComposerKey(context, action)
             ActionView(key, { data, _, icons -> key.render(data, icons) }, key::dispose)
@@ -156,7 +159,10 @@ class NativeActionPanelPlugin : FlutterPlugin {
         })
     }
 
-    override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) = Unit
+    override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        snapshots?.dispose()
+        snapshots = null
+    }
 }
 
 /** Keep a reply and its footnote in one platform view when they share a line. */

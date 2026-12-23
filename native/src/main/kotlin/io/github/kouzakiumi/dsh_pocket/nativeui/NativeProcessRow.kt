@@ -2,6 +2,8 @@ package io.github.kouzakiumi.dsh_pocket.nativeui
 
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.RippleDrawable
@@ -22,6 +24,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -50,7 +53,10 @@ class NativeProcessRow(
     private val status = text(12f)
     private val mark = text(16f)
     private val arrow = text(16f)
-    private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleSmall)
+    private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleSmall).apply {
+        // Android can draw the view before the first model arrives.
+        visibility = GONE
+    }
     private val button = text(13f)
     private val result = text(13f)
     private var revision = 0
@@ -252,9 +258,45 @@ class NativeProcessRow(
         }
     }
 
+    private var scratch: Bitmap? = null
+
+    /** A dedicated, detached instance draws compact headers only. Flutter owns the hit target. */
+    fun snapshot(data: Map<*, *>, font: Typeface, icons: Typeface, mono: Typeface): ByteArray {
+        check(!disposed && !isAttachedToWindow)
+        require((data["kind"] as? String) in listOf("tool", "turn", "group", "command"))
+        require(data["busy"] == false && data["result"] == null && data["actionLabel"] == null)
+        require(data["revision"] == 1 && revision <= 1)
+        val width = data["widthPx"] as Int
+        require(width in 1..8192)
+        layoutDirection = if (data["rtl"] == true) LAYOUT_DIRECTION_RTL else LAYOUT_DIRECTION_LTR
+        render(data, font, icons, mono)
+        measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        val height = measuredHeight
+        require(height > 0 && width.toLong() * height <= 1024 * 1024)
+        layout(0, 0, width, height)
+        val bitmap = scratch?.takeIf { it.width == width && it.height == height } ?: run {
+            scratch?.recycle()
+            scratch = null
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { scratch = it }
+        }
+        // Reusing the canvas storage must never leave the previous command under a shorter one.
+        bitmap.eraseColor(Color.TRANSPARENT)
+        draw(Canvas(bitmap))
+        check(bitmap.rowBytes == width * 4)
+        return ByteArray(bitmap.byteCount).also { bitmap.copyPixelsToBuffer(ByteBuffer.wrap(it)) }
+    }
+
     fun dispose() {
         disposed = true
-        main.setOnClickListener(null)
-        button.setOnClickListener(null)
+        scratch?.recycle()
+        scratch = null
+        progress.visibility = GONE
+        for (target in listOf(main, button)) {
+            target.setOnClickListener(null)
+            target.setOnTouchListener(null)
+            target.isClickable = false
+            target.isFocusable = false
+        }
     }
 }

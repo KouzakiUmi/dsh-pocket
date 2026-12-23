@@ -64,6 +64,14 @@ internal abstract class NativeFontPanelView(
     binding: FlutterPlugin.FlutterPluginBinding,
     channelName: String,
 ) : NativeQueuedPanelView(binding, channelName) {
+    private val fonts = NativePanelFonts(context, binding)
+    protected fun settingsTypeface(data: Map<*, *>) = fonts.settingsTypeface(data)
+    protected fun uiTypeface(colors: Map<*, *>) = fonts.uiTypeface(colors)
+    protected fun typeface(family: String) = fonts.typeface(family)
+}
+
+/** Owned by a single serial channel queue. */
+internal class NativePanelFonts(context: Context, binding: FlutterPlugin.FlutterPluginBinding) {
     private val assets = context.assets
     private val flutterAssets = binding.flutterAssets
     private val bundled = mutableMapOf<String, Typeface>()
@@ -71,12 +79,12 @@ internal abstract class NativeFontPanelView(
     private val themes = File(context.filesDir, "themes")
     private var lastFont: Pair<Triple<String, String, Long>, Typeface>? = null
 
-    protected fun settingsTypeface(data: Map<*, *>): Typeface =
+    fun settingsTypeface(data: Map<*, *>): Typeface =
         (data["uiFont"] as? Map<*, *>)?.let(::uiTypeface) ?: Typeface.DEFAULT
 
     // Only the active pack's validated local filename is sent by Flutter.
     // Resolve it on the serial channel queue, never in ListView.getView.
-    protected fun uiTypeface(colors: Map<*, *>): Typeface {
+    fun uiTypeface(colors: Map<*, *>): Typeface {
         val custom = colors["themeFont"] as? Map<*, *>
             ?: return typeface(colors["family"] as? String ?: "system")
         val id = custom["id"] as String
@@ -95,7 +103,7 @@ internal abstract class NativeFontPanelView(
         return face
     }
 
-    protected fun typeface(family: String): Typeface = when (family) {
+    fun typeface(family: String): Typeface = when (family) {
         "system" -> Typeface.DEFAULT
         "monospace" -> Typeface.MONOSPACE
         "serif" -> Typeface.SERIF

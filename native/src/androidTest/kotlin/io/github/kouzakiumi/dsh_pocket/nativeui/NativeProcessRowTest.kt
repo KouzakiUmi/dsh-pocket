@@ -17,6 +17,41 @@ class NativeProcessRowTest : InstrumentationTestCase() {
         "summary" to "echo", "mono" to true, "highlights" to listOf(0, 4, Color.RED),
     )
 
+    fun testSpinnerRequiresBusyModelAndStopsOnDispose() = runTestOnUiThread {
+        val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
+        val row = NativeProcessRow(context, { _, _ -> }, {})
+        val main = (row.getChildAt(0) as LinearLayout).getChildAt(0) as LinearLayout
+        val progress = main.getChildAt(4)
+        assertEquals(View.GONE, progress.visibility)
+        row.render(data + ("busy" to true))
+        assertEquals("Run · echo", (main.getChildAt(1) as TextView).text.toString())
+        assertEquals(View.VISIBLE, progress.visibility)
+        row.render(data + mapOf("revision" to 2, "busy" to false))
+        assertEquals(View.GONE, progress.visibility)
+        row.render(data + mapOf("revision" to 3, "busy" to true))
+        row.dispose()
+        assertEquals(View.GONE, progress.visibility)
+        assertFalse(main.isClickable)
+    }
+
+    fun testDetachedSnapshotReusesRowAndRejectsLiveContent() = runTestOnUiThread {
+        val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
+        val row = NativeProcessRow(context, { _, _ -> fail("snapshot dispatched an action") }, {})
+        val model = data + mapOf("busy" to false, "widthPx" to 640)
+        fun draw(values: Map<*, *>) = row.snapshot(values, Typeface.DEFAULT, Typeface.DEFAULT, Typeface.MONOSPACE)
+        val first = draw(model)
+        assertEquals(640 * row.height * 4, first.size)
+        assertTrue(first.any { it != 0.toByte() })
+        val second = draw(model + mapOf("kind" to "group", "label" to "Other", "rtl" to true))
+        assertFalse(first.contentEquals(second))
+        assertTrue(first.contentEquals(draw(model)))
+        for (bad in listOf("busy" to true, "result" to "output", "actionLabel" to "retry",
+                "widthPx" to 0, "widthPx" to 8193, "kind" to "notice")) {
+            assertTrue(runCatching { draw(model + bad) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        row.dispose()
+    }
+
     fun testProcessRowVariantsAndInvalidPayloads() = runTestOnUiThread {
         val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
         val row = NativeProcessRow(context, { _, _ -> }, {})
