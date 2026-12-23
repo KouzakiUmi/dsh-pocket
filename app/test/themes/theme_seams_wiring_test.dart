@@ -1,6 +1,9 @@
 // One smoke check per kind of theme-pack field that reaches the screen:
 // tokens, shapes, typography, and each chat component that reads them.
 
+import 'dart:ui' as ui;
+
+import 'package:dsh_app/desktop/platform.dart';
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/ui/bots/bot_chat_kit.dart';
 import 'package:dsh_app/ui/chat/chat_header.dart';
@@ -157,6 +160,8 @@ void main() {
   });
 
   testWidgets('liquid finish respects contrast, blur preference and outlined wallpaper chrome', (tester) async {
+    debugDesktop = false;
+    addTearDown(() => debugDesktop = null);
     Future<GlassFinish> finish(ThemeData theme, {bool contrast = false, GlassStyle? style}) async {
       late GlassFinish result;
       await tester.pumpWidget(
@@ -187,10 +192,18 @@ void main() {
 
     for (final mode in Brightness.values) {
       final theme = _theme(null, mode);
+      final surfaces = theme.extension<DshSurfaces>()!;
+      expect((surfaces.chrome.blurSigma, surfaces.sheet.blurSigma), (14, 18));
+      expect((surfaces.chrome.saturation, surfaces.sheet.saturation), (1.0, 1.0));
       final clear = await finish(theme);
-      expect(clear.wash, isNotNull);
-      expect(clear.style.saturation, greaterThan(1.2));
-      expect(clear.fill.a, lessThan(0.6));
+      expect(clear.wash, isNotNull, reason: 'default glass keeps its frosted sheen');
+      expect(clear.style.saturation, 1.0);
+      expect(clear.fill.a, inExclusiveRange(0.5, 0.8));
+      // A single bounded blur config, not a blur composed with a saturation matrix.
+      expect(
+        clear.filter,
+        const ImageFilterConfig.blur(sigmaX: 14, sigmaY: 14, tileMode: ui.TileMode.clamp, bounded: true),
+      );
       final solid = await finish(theme, contrast: true);
       expect(solid.wash, isNull);
       expect(solid.filter, isNull);
@@ -207,6 +220,53 @@ void main() {
     expect(outlined.wash, isNull);
     expect(outlined.fill.a, greaterThan(0.65));
     expect(outlined.shape, isNot(isA<StadiumBorder>()));
+
+    // Custom pack surface tuning (blur sigma and saturation) is left intact.
+    const pack = ThemePack(
+      id: 'custom-glass-blur',
+      name: 'Custom glass blur',
+      surfaces: ThemeSurfaceSpec(preset: ThemeSurfacePreset.glass, chromeBlur: 22),
+    );
+    final custom = await finish(_theme(pack));
+    expect(custom.style.blurSigma, 22);
+    expect(custom.style.saturation, greaterThan(1.0));
+    expect(custom.filter!.debugShortDescription, contains(' -> '));
+  });
+
+  testWidgets('selection handle stays still by default and pulses only on the fluid tier', (tester) async {
+    Future<void> pumpHandle({required bool fluid, bool reduced = false}) => tester.pumpWidget(
+      MaterialApp(
+        theme: buildLightTheme(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: reduced),
+          child: AppMotionScope(fluid: fluid, child: child!),
+        ),
+        home: Scaffold(
+          body: Center(
+            child: Builder(
+              builder: (context) =>
+                  glassSelectionControls.buildHandle(context, TextSelectionHandleType.collapsed, 18),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await pumpHandle(fluid: false);
+    await tester.pump(const Duration(milliseconds: 200)); // entrance scale finished
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    await tester.pump(const Duration(seconds: 2));
+    expect(tester.binding.hasScheduledFrame, isFalse);
+
+    await pumpHandle(fluid: true);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tester.binding.hasScheduledFrame, isTrue, reason: 'fluid tier keeps the bounded handle glow');
+
+    await pumpHandle(fluid: true, reduced: true);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('wallpaper suggestions share the glass finish without per-card filters', (tester) async {

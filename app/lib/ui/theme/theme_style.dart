@@ -424,18 +424,21 @@ DshSurfaces applyThemePackSurfaces(
   final isDark = brightness == Brightness.dark;
   if (pack == null) {
     if (!blurEnabled) return base;
-    // Share the same tint with components that paint a cropped surface or
-    // read the chrome colour directly. Pack presets keep their own material.
-    GlassStyle liquid(GlassStyle style, double opacity) => style.copyWith(
+    // Keep the default frosted glass and its liquid edge, without the extra
+    // saturation matrix pass or wide blur kernel on every header/sheet/composer
+    // filter. Slightly higher fill opacity keeps scrolling text legible behind
+    // the lighter blur. Pack presets keep their own material below.
+    GlassStyle liquid(GlassStyle style, double opacity, double blurSigma) => style.copyWith(
       fill: (isDark ? const Color(0xFF101B2B) : Colors.white).withValues(alpha: opacity),
-      saturation: 1.55,
+      blurSigma: blurSigma,
+      saturation: 1.0,
       hairline: Colors.white.withValues(alpha: isDark ? 0.17 : 0.38),
       rim: Colors.white.withValues(alpha: isDark ? 0.48 : 0.83),
       hairlineWidth: 0.85,
     );
     return base.copyWith(
-      chrome: liquid(base.chrome, isDark ? 0.52 : 0.46),
-      sheet: liquid(base.sheet, isDark ? 0.71 : 0.68),
+      chrome: liquid(base.chrome, isDark ? 0.62 : 0.58, 14),
+      sheet: liquid(base.sheet, isDark ? 0.78 : 0.76, 18),
     );
   }
   final n = NeutralTones.forAccent(base.accent);

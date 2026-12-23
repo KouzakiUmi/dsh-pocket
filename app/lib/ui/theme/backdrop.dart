@@ -62,12 +62,6 @@ class _AppBackdropState extends State<AppBackdrop> {
   _PackShown? _shown;
 
   @override
-  void initState() {
-    super.initState();
-    ProgressiveBlur.warmUp();
-  }
-
-  @override
   void dispose() {
     _shown?.dispose();
     super.dispose();
