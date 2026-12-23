@@ -128,7 +128,7 @@ class NativeComposerKeyTest : InstrumentationTestCase() {
             )
             tray.prepare(notice, Typeface.DEFAULT, Typeface.DEFAULT).invoke()
             val noticeRow = (tray.getChildAt(0) as ViewGroup).getChildAt(0) as ViewGroup
-            assertEquals(1, noticeRow.childCount)
+            assertEquals(2, noticeRow.childCount)
             assertEquals("只读对话", noticeRow.contentDescription)
             tray.dispose()
             clear.performClick()
@@ -251,16 +251,20 @@ class NativeComposerKeyTest : InstrumentationTestCase() {
         assertFalse(row.getChildAt(0).isSelected)
 
         // Locked selector keeps the highlight visible but never emits clicks.
-        strip.prepare(model + mapOf("revision" to 3, "enabled" to false), Typeface.DEFAULT, Typeface.DEFAULT).invoke()
+        strip.prepare(model + mapOf("revision" to 3, "selected" to 3, "enabled" to false),
+            Typeface.DEFAULT, Typeface.DEFAULT).invoke()
         val lockedTile = row.getChildAt(3)
         assertTrue(lockedTile.isSelected)
+        assertFalse(row.getChildAt(2).isSelected)
         assertFalse(lockedTile.isEnabled)
         lockedTile.performClick()
         lockedTile.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null)
         assertEquals(1, calls.size)
 
+        val lastTile = row.getChildAt(0)
         strip.dispose()
-        row.getChildAt(0).performClick()
+        lastTile.performClick()
+        lockedTile.performClick()
         assertEquals(1, calls.size)
     }
 
