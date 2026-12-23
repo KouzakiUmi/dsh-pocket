@@ -113,8 +113,7 @@ class AgentsPage extends ConsumerWidget {
       for (final b in backends)
         if (!showNativeDsh || b.id != acpDshBackendId) b,
     ];
-    // The host sheet's split: the native adapters and agy first, other ACP
-    // agents with them once installed.
+    // Match the host sheet: featured engines first, other ACP agents once installed.
     final main = [
       for (final b in visibleBackends)
         if (!b.acp ||

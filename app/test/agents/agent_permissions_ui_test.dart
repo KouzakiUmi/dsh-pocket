@@ -129,11 +129,7 @@ ApprovalRequest _extApproval(
   },
 );
 
-AgentChatView _liveView(
-  String backendId, {
-  String mode = 'default',
-  bool syntheticBypass = false,
-}) => AgentChatView(
+AgentChatView _liveView(String backendId, {String mode = 'default', bool syntheticBypass = false}) => AgentChatView(
   backendId: backendId,
   session: AgentLiveSession(
     key: '$backendId/s1',
@@ -168,10 +164,7 @@ Future<NativePageViews> _openNativeModeSheet(
       Builder(
         builder: (context) => Scaffold(
           body: Center(
-            child: FilledButton(
-              onPressed: () => unawaited(showAgentModeSheet(context)),
-              child: Text(openLabel),
-            ),
+            child: FilledButton(onPressed: () => unawaited(showAgentModeSheet(context)), child: Text(openLabel)),
           ),
         ),
       ),
@@ -205,11 +198,7 @@ void main() {
       testApp(
         overrides: [riskNoticeStoreProvider.overrideWithValue(_TestRiskStore())],
         Scaffold(
-          body: ApprovalCard(
-            request: dshReq,
-            onRespond: (_, _) async {},
-            onAllowAll: (_) async => nativeAllowAll++,
-          ),
+          body: ApprovalCard(request: dshReq, onRespond: (_, _) async {}, onAllowAll: (_) async => nativeAllowAll++),
         ),
       ),
     );
@@ -295,7 +284,12 @@ void main() {
   testWidgets('ToolGroupRow gates onAllowAlways per request on offersAllowAlways', (tester) async {
     usePhoneView(tester);
     final reqNoAlways = _extApproval('p1', callId: 'c1', allowAlways: false);
-    final reqWithAlways = _extApproval('p3', callId: 'c3', allowAlways: true, allowAlwaysLabel: 'Always allow npm test');
+    final reqWithAlways = _extApproval(
+      'p3',
+      callId: 'c3',
+      allowAlways: true,
+      allowAlwaysLabel: 'Always allow npm test',
+    );
     final items = <ChatItem>[
       ToolChatItem(
         callId: 'c1',
@@ -410,10 +404,7 @@ void main() {
         Builder(
           builder: (context) => Scaffold(
             body: Center(
-              child: FilledButton(
-                onPressed: () => unawaited(showAgentModeSheet(context)),
-                child: const Text('open'),
-              ),
+              child: FilledButton(onPressed: () => unawaited(showAgentModeSheet(context)), child: const Text('open')),
             ),
           ),
         ),
@@ -490,15 +481,13 @@ void main() {
 
   testWidgets('Android native mode sheet keeps a failed pick retryable and closes after retry success', (tester) async {
     const openLabel = 'open-native-mode';
-    final controller = _ScriptedAgentChat(
-      _liveView('claude'),
-      setModeError: 'agent refused mode switch',
-    );
+    final controller = _ScriptedAgentChat(_liveView('claude'), setModeError: 'agent refused mode switch');
     final views = await _openNativeModeSheet(tester, controller, openLabel: openLabel);
 
     expect(views.action, isNotNull);
     final modes = agentKnownModes('claude');
     expect(views.actionRows().map((row) => row['label']), containsAll([for (final option in modes) option.label]));
+    expect(views.actionRows().singleWhere((row) => row['selected'] == true)['label'], modes.first.label);
     final plan = modes.singleWhere((option) => option.id == 'plan');
 
     await views.actionPick(plan.label);
@@ -510,6 +499,23 @@ void main() {
     await views.actionPick(plan.label);
     expect(controller.setModeCalls, ['plan', 'plan']);
     expect(find.byType(AndroidView), findsNothing);
+  });
+
+  testWidgets('Android discards a full-access confirmation after changing conversations', (tester) async {
+    final controller = _ScriptedAgentChat(_liveView('claude'));
+    final views = await _openNativeModeSheet(tester, controller, openLabel: 'open-risky');
+    final risky = agentKnownModes('claude').singleWhere((mode) => mode.id == 'bypassPermissions');
+    await views.actionPick(risky.label);
+    expect(find.byType(RiskNoticeSheet), findsOneWidget);
+    controller.emit(AgentChatView(backendId: 'claude', conversation: 2));
+    await pumpFrames(tester);
+    await tester.tap(find.byKey(const ValueKey('risk-confirm')));
+    await pumpFrames(tester);
+    expect(controller.setModeCalls, isEmpty);
+    expect(controller.pendingModeCalls, isEmpty);
+    expect(views.actionRows(), isEmpty);
+    final container = ProviderScope.containerOf(tester.element(find.text('open-risky')));
+    expect(container.read(agentChatDefaultsProvider('claude')).mode, isNull);
   });
 
   testWidgets('Android native mode sheet retries a risky default after cancel until confirmed', (tester) async {

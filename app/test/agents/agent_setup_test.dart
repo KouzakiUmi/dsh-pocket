@@ -90,6 +90,7 @@ void main() {
     WidgetTester tester,
     Widget page,
     String id, {
+    String label = 'Example',
     String? hint,
     bool installed = false,
     bool isLocal = true,
@@ -116,7 +117,7 @@ void main() {
                 {
                   'id': id,
                   'kind': id.startsWith('acp:') ? 'acp' : 'native',
-                  'label': 'Example',
+                  'label': label,
                   'installed': installed || refreshes > 0,
                   'hint': hint,
                   'auth': id == 'codex' ? 'missing' : 'unknown',
@@ -316,8 +317,13 @@ void main() {
 
   testWidgets('a custom agent with the same name is not taken for a bundled engine', (tester) async {
     const id = 'acp:custom-kiro';
-    await open(tester, const AgentsPage(), id);
-    expect(find.text('Example'), findsNothing);
+    await open(tester, const AgentsPage(), id, label: 'Kiro CLI');
+    // It still belongs in More, but must never inherit the built-in shell actions.
+    await tester.tap(find.text('Kiro CLI'));
+    await pumpFrames(tester);
+    expect(find.byType(AgentSettingsPage), findsOneWidget);
+    expect(find.byType(AgentCommandBox), findsNothing);
+    expect(terminal.attaches, isEmpty);
     expect(terminalAgentSetup.containsKey(id), isFalse);
     expect(agentLoginCommand(id), isNull);
     expect(agentAlwaysListed(id), isFalse);

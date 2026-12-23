@@ -100,7 +100,7 @@ class AgentBackendSection extends ConsumerWidget {
     );
     final acpDshInstalled = backends.any((b) => b.id == acpDshBackendId && b.installed);
     final showNativeDsh = hasNativeDsh || !acpDshInstalled;
-    // Native adapters and agy always show (they explain how to get them);
+    // Featured engines always show (they explain how to get them);
     // other ACP agents only once installed, the rest fold under 「更多」.
     final shown = [
       for (final b in backends)

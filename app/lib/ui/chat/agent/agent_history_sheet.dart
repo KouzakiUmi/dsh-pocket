@@ -23,54 +23,17 @@ import '../../shell/drawer/agent_session_list.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 
-typedef _HistoryChatOwner = ({String backendId, int conversation, String? conversationKey});
-
-typedef _HistoryTarget = ({
-  HostRef host,
-  HostConnection? connection,
-  Object? generation,
-  String backend,
-  String chatBackend,
-  int conversation,
-  String? conversationKey,
-});
-
-_HistoryTarget? _historyTarget({
-  required HostRef host,
-  required HostConnection? connection,
-  required String? backend,
-  required _HistoryChatOwner chat,
-}) {
+// Select only ownership changes, not streaming text or running indicators.
+final _historyOwner = Provider.autoDispose((ref) {
+  final backend = ref.watch(activeAgentBackendProvider);
   if (backend == null) return null;
   return (
-    host: host,
-    connection: connection,
-    generation: connection?.client.mux.generation,
+    host: ref.watch(activeHostProvider),
+    connection: ref.watch(activeConnectionProvider.select((c) => c.value)),
     backend: backend,
-    chatBackend: chat.backendId,
-    conversation: chat.conversation,
-    conversationKey: chat.conversationKey,
+    chat: ref.watch(agentChatProvider.select((v) => (v.backendId, v.conversation, v.conversationKey))),
   );
-}
-
-_HistoryTarget? _readContainerTarget(ProviderContainer container) {
-  final chat = container.read(agentChatProvider);
-  return _historyTarget(
-    host: container.read(activeHostProvider),
-    connection: container.read(activeConnectionProvider).value,
-    backend: container.read(activeAgentBackendProvider),
-    chat: (backendId: chat.backendId, conversation: chat.conversation, conversationKey: chat.conversationKey),
-  );
-}
-
-bool _sameHistoryTarget(_HistoryTarget a, _HistoryTarget b) =>
-    a.host == b.host &&
-    identical(a.connection, b.connection) &&
-    identical(a.generation, b.generation) &&
-    a.backend == b.backend &&
-    a.chatBackend == b.chatBackend &&
-    a.conversation == b.conversation &&
-    a.conversationKey == b.conversationKey;
+});
 
 NativeOptionRow _nativeSessionRow({
   required L10n l10n,
@@ -96,22 +59,21 @@ NativeOptionRow _nativeSessionRow({
 /// session is picked and the sheet has closed.
 Future<void> showAgentHistorySheet(BuildContext context, {required String label, VoidCallback? onPicked}) async {
   final container = ProviderScope.containerOf(context, listen: false);
-  final initial = _readContainerTarget(container);
+  final initial = container.read(_historyOwner);
   if (initial == null) return;
-  var picked = false;
+  final mux = initial.connection?.client.mux;
+  final generation = mux?.generation;
+  final ready = mux?.lastReadyGenerationNumber;
   await showAppSheet<void>(
     context,
     isScrollControlled: true,
     builder: (sheet) => AgentHistorySheet(
       label: label,
+      ownsHistory: () =>
+          container.read(_historyOwner) == initial &&
+          identical(mux?.generation, generation) &&
+          mux?.lastReadyGenerationNumber == ready,
       onPick: (summary) {
-        if (picked) return;
-        final current = _readContainerTarget(container);
-        if (current == null || !_sameHistoryTarget(initial, current)) {
-          if (sheet.mounted) unawaited(Navigator.of(sheet).maybePop());
-          return;
-        }
-        picked = true;
         Navigator.of(sheet).pop();
         unawaited(container.read(agentChatProvider.notifier).resume(summary));
         onPicked?.call();
@@ -121,65 +83,41 @@ Future<void> showAgentHistorySheet(BuildContext context, {required String label,
 }
 
 class AgentHistorySheet extends ConsumerStatefulWidget {
-  const AgentHistorySheet({super.key, required this.label, required this.onPick});
+  const AgentHistorySheet({super.key, required this.label, required this.onPick, required this.ownsHistory});
 
   final String label;
   final ValueChanged<AgentSessionSummary> onPick;
+  final bool Function() ownsHistory;
 
   @override
   ConsumerState<AgentHistorySheet> createState() => _AgentHistorySheetState();
 }
 
 class _AgentHistorySheetState extends ConsumerState<AgentHistorySheet> {
-  late final _HistoryTarget? _initialTarget;
   bool _ownerLost = false;
   bool _picked = false;
 
-  _HistoryTarget? _readTarget() {
-    final chat = ref.read(agentChatProvider);
-    return _historyTarget(
-      host: ref.read(activeHostProvider),
-      connection: ref.read(activeConnectionProvider).value,
-      backend: ref.read(activeAgentBackendProvider),
-      chat: (backendId: chat.backendId, conversation: chat.conversation, conversationKey: chat.conversationKey),
-    );
-  }
-
-  bool _checkLiveTarget() {
-    final initial = _initialTarget;
-    if (_ownerLost || initial == null) return false;
-    final current = _readTarget();
-    if (current != null && _sameHistoryTarget(initial, current)) return true;
-    _ownerLost = true;
-    return false;
-  }
-
-  void _retireIfChanged(Object? _, Object? _) {
-    if (_ownerLost) return;
-    _checkLiveTarget();
-  }
+  bool get _canAct =>
+      mounted && !_picked && !_ownerLost && ModalRoute.isCurrentOf(context) != false && widget.ownsHistory();
 
   void _pick(AgentSessionSummary summary) {
-    if (!mounted || _picked || ModalRoute.of(context)?.isCurrent == false) return;
-    if (!_checkLiveTarget()) return;
+    if (!_canAct) return;
+    if (!ref.read(agentSessionRowsProvider(null)).any((row) => row.session.id == summary.id)) return;
     _picked = true;
     widget.onPick(summary);
   }
 
   void _retry() {
-    if (!mounted || _picked || ModalRoute.of(context)?.isCurrent == false) return;
-    if (!_checkLiveTarget()) return;
+    if (!_canAct) return;
     unawaited(ref.read(agentSessionsProvider(null).notifier).refresh());
   }
 
   @override
   void initState() {
     super.initState();
-    _initialTarget = _readTarget();
     // What is kept shows at once; the Host's list comes in behind it.
-    final sessions = ref.read(agentSessionsProvider(null).notifier);
     scheduleMicrotask(() {
-      if (mounted && _checkLiveTarget()) sessions.refreshIfStale();
+      if (_canAct) ref.read(agentSessionsProvider(null).notifier).refreshIfStale();
     });
   }
 
@@ -188,29 +126,10 @@ class _AgentHistorySheetState extends ConsumerState<AgentHistorySheet> {
     final l10n = context.l10n;
     final colors = DshColors.of(context);
     final native = ref.watch(nativeActionsProvider);
-    final host = ref.watch(activeHostProvider);
-    final connection = ref.watch(activeConnectionProvider.select((c) => c.value));
-    final backend = ref.watch(activeAgentBackendProvider);
-    final chat = ref.watch(
-      agentChatProvider.select(
-        (v) => (backendId: v.backendId, conversation: v.conversation, conversationKey: v.conversationKey),
-      ),
-    );
-    ref.listen(activeHostProvider, _retireIfChanged);
-    ref.listen(activeConnectionProvider.select((c) => c.value), _retireIfChanged);
-    ref.listen(activeAgentBackendProvider, _retireIfChanged);
-    ref.listen(
-      agentChatProvider.select(
-        (v) => (backendId: v.backendId, conversation: v.conversation, conversationKey: v.conversationKey),
-      ),
-      _retireIfChanged,
-    );
-    final initial = _initialTarget;
-    final target = _historyTarget(host: host, connection: connection, backend: backend, chat: chat);
-    if (!_ownerLost && (initial == null || target == null || !_sameHistoryTarget(initial, target))) {
-      _ownerLost = true;
-    }
-    final sameOwner = !_ownerLost;
+    ref.listen(_historyOwner, (_, _) {
+      if (!_ownerLost) setState(() => _ownerLost = true);
+    });
+    final sameOwner = !_ownerLost && widget.ownsHistory();
     final list = ref.watch(agentSessionsProvider(null));
     final rows = ref.watch(agentSessionRowsProvider(null));
     final Widget body;
@@ -218,7 +137,11 @@ class _AgentHistorySheetState extends ConsumerState<AgentHistorySheet> {
       final List<NativeOptionRow> nativeRows;
       if (!sameOwner) {
         nativeRows = [
-          NativeOptionRow({'kind': 'empty', 'title': l10n.agentBackendHistoryEmpty, 'icon': AppIcons.empty.codePoint}),
+          NativeOptionRow({
+            'kind': 'empty',
+            'title': l10n.engineSecretTargetChanged,
+            'icon': AppIcons.offline.codePoint,
+          }),
         ];
       } else if (rows.isNotEmpty) {
         final busyColor = StatusDot.colorFor(context, StatusTone.busy).toARGB32();
@@ -256,14 +179,14 @@ class _AgentHistorySheetState extends ConsumerState<AgentHistorySheet> {
       final rowIds = sameOwner ? [for (final row in rows) '${row.session.id.length}:${row.session.id}'].join(',') : '';
       body = NativeOptionList(
         id: 'agent-history',
-        scope: (_initialTarget, target, sameOwner, list.loaded, list.failed, rowIds),
+        scope: (sameOwner, list.loaded, list.failed, rowIds),
         rows: nativeRows,
       );
     } else if (!sameOwner) {
       body = Padding(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
         child: Text(
-          l10n.agentBackendHistoryEmpty,
+          l10n.engineSecretTargetChanged,
           textAlign: TextAlign.center,
           style: TextStyle(color: colors.textTertiary),
         ),

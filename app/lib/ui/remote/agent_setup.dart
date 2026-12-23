@@ -17,21 +17,11 @@ const terminalAgentSetup = {
 const _alwaysListed = {'acp:agy', 'acp:kiro', 'acp:perch', 'acp:devin'};
 bool agentAlwaysListed(String id) => _alwaysListed.contains(id);
 
-// Their sign-in commands are not Qwen's: the terminal hint about `/auth`
-// does not apply to them.
-bool agentSkipsAuthHint(String id) => id == 'acp:kiro' || id == 'acp:perch' || id == 'acp:devin';
-
 // The current Host also advertises an installer on a timed-out probe.
 bool agentDetectionTimedOut(AgentBackendInfo backend) =>
     !backend.installed && backend.hint?.trim() == 'detection timed out';
 
 /// Only these fixed local actions may be submitted to a new shell. Never
 /// concatenate a server command, provider name, URL or user-supplied argument.
-String? agentLoginCommand(String id) => switch (id) {
-  'acp:qwen' => 'qwen --auth-type qwen-subscription',
-  'acp:opencode' => 'opencode auth login',
-  'acp:kiro' => 'kiro-cli login',
-  'acp:perch' => 'perch login',
-  'acp:devin' => 'devin auth login',
-  _ => null,
-};
+String? agentLoginCommand(String id) =>
+    id == 'acp:qwen' ? 'qwen --auth-type qwen-subscription' : terminalAgentSetup[id]?.login;

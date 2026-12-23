@@ -702,8 +702,10 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
                   const SizedBox(height: 8),
                   if (_id == 'acp:opencode')
                     Text(l10n.agentProviderPickerHint)
-                  else if (!agentSkipsAuthHint(_id))
-                    Text(l10n.agentInteractiveAuthHint),
+                  else if (_id == 'acp:qwen')
+                    Text(l10n.agentInteractiveAuthHint)
+                  else
+                    Text(l10n.agentSignInTerminalRun),
                   const SizedBox(height: 14),
                   AgentCommandBox(command: setup.login),
                 ],
