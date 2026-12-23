@@ -86,6 +86,9 @@ void main() {
       ),
     );
     expect(packTintA.plate, const Color(0xFF1A2B24));
+    expect(packTintA.cell, packTintA.plate);
+    final surfaces = buildDarkTheme(themePack: packA).extension<DshSurfaces>()!;
+    expect(packTintA.solid, Color.alphaBlend(surfaces.chrome.fill, surfaces.backdropTop.withValues(alpha: 1)));
     expect(packTintA.rim, const Color(0xFF55BB88));
     expect(packTintA.honey, isNot(const Color(0xFFF0B548)));
     expect(packTintA.ghost, isNot(const Color(0xFFBECDFF)));

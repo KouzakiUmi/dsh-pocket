@@ -80,8 +80,9 @@ class _RisingState extends State<_Rising> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: _rise,
-    builder: (context, child) =>
-        ClipRect(child: Align(alignment: Alignment.topCenter, heightFactor: _rise.value, child: child)),
+    builder: (context, child) => ClipRect(
+      child: Align(alignment: Alignment.topCenter, heightFactor: _rise.value, child: child),
+    ),
     child: const _Card('rising'),
   );
 }
@@ -129,7 +130,10 @@ void main() {
     await pumpFrames(tester);
     expect(taps, 0);
     expect(_deckHeight(tester), 3 * _bar);
-    expect(tester.getRect(find.byKey(const ValueKey('goal'))).top - tester.getRect(find.byKey(const ValueKey('todo'))).top, _bar);
+    expect(
+      tester.getRect(find.byKey(const ValueKey('goal'))).top - tester.getRect(find.byKey(const ValueKey('todo'))).top,
+      _bar,
+    );
     // The fold button beside the top card: no row of its own.
     final fold = tester.getRect(find.byKey(const ValueKey('dock-fold')));
     final top = tester.getRect(find.byKey(const ValueKey('todo')));
@@ -179,6 +183,19 @@ void main() {
       expect(filters(index), isEmpty);
       final face = faces.at(index);
       final width = tester.getSize(face).width;
+      // The clipped rear card must paint the same liquid wash as the front
+      // card. A shader paint's color is not the color of its gradient stops.
+      final finish = const GlassSurface(tier: GlassTier.chrome).resolveFinish(tester.element(face));
+      expect(finish.wash!.colors[1], theme.fill);
+      expect(
+        face,
+        paints..something(
+          (method, args) =>
+              method == #drawPath &&
+              (args[1] as Paint).style == PaintingStyle.fill &&
+              (args[1] as Paint).shader != null,
+        ),
+      );
       expect(
         face,
         paints
@@ -187,7 +204,6 @@ void main() {
           ..path(
             includes: [const Offset(22, 4), Offset(width / 2, 4), Offset(width - 22, 4)],
             excludes: [Offset.zero, Offset(width / 2, 12)],
-            color: theme.fill,
             style: PaintingStyle.fill,
           )
           ..path(color: theme.hairline, style: PaintingStyle.stroke)
@@ -328,8 +344,13 @@ void main() {
       testApp(
         ValueListenableBuilder<bool>(
           valueListenable: blur,
-          builder: (context, enabled, child) => Theme(data: buildDarkTheme(glassBlur: enabled), child: child!),
-          child: Center(child: BackdropGroup(child: const DockStack(cards: [_glassCard, _glassCard]))),
+          builder: (context, enabled, child) => Theme(
+            data: buildDarkTheme(glassBlur: enabled),
+            child: child!,
+          ),
+          child: Center(
+            child: BackdropGroup(child: const DockStack(cards: [_glassCard, _glassCard])),
+          ),
         ),
         overrides: [operatingSystemProvider.overrideWithValue('android')],
       ),

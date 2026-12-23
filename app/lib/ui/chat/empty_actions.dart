@@ -332,8 +332,13 @@ class SuggestionCard extends StatelessWidget {
       BorderRadius.all(Radius.circular(themeStyle.shapes.cardRadius ?? themeStyle.scaleRadius(step))),
       BorderSide(color: color, width: width),
     );
+    // Reuse the chrome tint and rim over the already softened wallpaper.
+    // Four independent backdrop filters would sample the same picture.
+    final glass = themeStyle.pack == null && !isDesktop && DshSurfaces.of(context).hasWallpaper
+        ? const GlassSurface(tier: GlassTier.chrome, borderRadius: AppShape.radiusLg).resolveFinish(context)
+        : null;
     final ShapeBorder shape = themeStyle.pack == null
-        ? AppShape.outlined(quietCardRim(theme), radius: AppShape.lg, width: 0.5)
+        ? glass?.shape ?? AppShape.outlined(quietCardRim(theme), radius: AppShape.lg, width: 0.5)
         : switch (cardVariant) {
             ThemeSuggestionCardStyle.glass => themed(
               quietCardRim(theme),
@@ -384,68 +389,66 @@ class SuggestionCard extends StatelessWidget {
         onTap: tap,
       );
     }
+    final material = Material(
+      color: glass == null ? cardFill : Colors.transparent,
+      shape: shape,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: tap,
+        customBorder: shape,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: SuggestionCardMetrics.padH,
+            vertical: SuggestionCardMetrics.padV,
+          ),
+          child: Row(
+            children: [
+              DecoratedBox(
+                decoration: ShapeDecoration(
+                  color: badgeFill,
+                  shape: const SquircleBorder(borderRadius: AppShape.radiusSm),
+                ),
+                child: SizedBox.square(
+                  dimension: SuggestionCardMetrics.badge,
+                  child: Icon(suggestion.icon, size: SuggestionCardMetrics.glyph, color: iconColor),
+                ),
+              ),
+              const SizedBox(width: SuggestionCardMetrics.badgeGap),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      suggestion.label,
+                      maxLines: showDetail && detail != null ? 1 : 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.onSurface),
+                    ),
+                    if (showDetail && detail != null) ...[
+                      const SizedBox(height: 1),
+                      Text(
+                        detail,
+                        maxLines: detailMaxLines,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
     return Semantics(
       button: true,
       enabled: tap != null,
       label: detail == null ? suggestion.label : '${suggestion.label}, $detail',
       onTap: tap,
       excludeSemantics: true,
-      child: Pressable(
-        enabled: tap != null,
-        child: Material(
-          color: cardFill,
-          shape: shape,
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: tap,
-            customBorder: shape,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: SuggestionCardMetrics.padH,
-                vertical: SuggestionCardMetrics.padV,
-              ),
-              child: Row(
-                children: [
-                  DecoratedBox(
-                    decoration: ShapeDecoration(
-                      color: badgeFill,
-                      shape: const SquircleBorder(borderRadius: AppShape.radiusSm),
-                    ),
-                    child: SizedBox.square(
-                      dimension: SuggestionCardMetrics.badge,
-                      child: Icon(suggestion.icon, size: SuggestionCardMetrics.glyph, color: iconColor),
-                    ),
-                  ),
-                  const SizedBox(width: SuggestionCardMetrics.badgeGap),
-                  Expanded(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          suggestion.label,
-                          maxLines: showDetail && detail != null ? 1 : 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.onSurface),
-                        ),
-                        if (showDetail && detail != null) ...[
-                          const SizedBox(height: 1),
-                          Text(
-                            detail,
-                            maxLines: detailMaxLines,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+      child: Pressable(enabled: tap != null, child: glass?.surface(material) ?? material),
     );
   }
 }

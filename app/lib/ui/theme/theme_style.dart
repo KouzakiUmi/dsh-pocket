@@ -421,8 +421,23 @@ DshSurfaces applyThemePackSurfaces(
   Brightness brightness, {
   required bool blurEnabled,
 }) {
-  if (pack == null) return base;
   final isDark = brightness == Brightness.dark;
+  if (pack == null) {
+    if (!blurEnabled) return base;
+    // Share the same tint with components that paint a cropped surface or
+    // read the chrome colour directly. Pack presets keep their own material.
+    GlassStyle liquid(GlassStyle style, double opacity) => style.copyWith(
+      fill: (isDark ? const Color(0xFF101B2B) : Colors.white).withValues(alpha: opacity),
+      saturation: 1.55,
+      hairline: Colors.white.withValues(alpha: isDark ? 0.17 : 0.38),
+      rim: Colors.white.withValues(alpha: isDark ? 0.48 : 0.83),
+      hairlineWidth: 0.85,
+    );
+    return base.copyWith(
+      chrome: liquid(base.chrome, isDark ? 0.52 : 0.46),
+      sheet: liquid(base.sheet, isDark ? 0.71 : 0.68),
+    );
+  }
   final n = NeutralTones.forAccent(base.accent);
   final o = isDark ? pack.palette.dark : pack.palette.light;
   final s = pack.surfaces;
@@ -616,7 +631,13 @@ DshSurfaces applyThemePackSurfaces(
     var next = style;
     if (blur != null) next = next.copyWith(blurSigma: blur);
     if (fillOpacity != null) {
-      next = next.copyWith(fill: next.fill.withValues(alpha: fillOpacity.clamp(0.0, 1.0)));
+      // Dark glass starts as a faint white highlight. Applying a pack's
+      // opacity directly to white turns a dark card almost white. Resolve
+      // the actual tinted surface first, then apply the requested opacity.
+      final page = top.withValues(alpha: 1);
+      final tint = isDark && s.preset == ThemeSurfacePreset.glass ? Color.alphaBlend(style.fill, page) : style.fill;
+      final fill = tint.withValues(alpha: fillOpacity.clamp(0.0, 1.0));
+      next = next.copyWith(fill: fill, fallbackFill: Color.alphaBlend(fill, page));
     }
     if (s.hairlineWidth != null) {
       next = next.copyWith(hairlineWidth: s.hairlineWidth);

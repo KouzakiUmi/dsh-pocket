@@ -41,7 +41,7 @@ class HiveTint {
           : (Color.lerp(scheme.onSurfaceVariant, scheme.primary, 0.18) ?? scheme.onSurfaceVariant),
       cell = surfaces == null
           ? (dark ? const Color(0xF53E465E) : const Color(0xF7FFFFFF))
-          : scheme.surfaceContainerHigh.withValues(alpha: dark ? 0.96 : 0.97),
+          : Color.alphaBlend(surfaces.card.fill, surfaces.chrome.fallbackFill),
       plate = surfaces == null ? Colors.white.withValues(alpha: dark ? 0.055 : 0.5) : surfaces.card.fill,
       rim = surfaces == null ? (dark ? const Color(0x1FFFFFFF) : const Color(0x295064A0)) : surfaces.card.hairline,
       shadow = surfaces == null
@@ -49,7 +49,7 @@ class HiveTint {
           : scheme.shadow.withValues(alpha: dark ? 0.35 : 0.16),
       solid = surfaces == null
           ? (dark ? const Color(0xFF262A36) : const Color(0xFFFBFCFF))
-          : scheme.surfaceContainerLow;
+          : Color.alphaBlend(surfaces.chrome.fill, surfaces.backdropTop.withValues(alpha: 1));
 
   factory HiveTint.of(BuildContext context) {
     final theme = Theme.of(context);
