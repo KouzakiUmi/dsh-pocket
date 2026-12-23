@@ -1,6 +1,6 @@
 # 原生会话迁移验收清单
 
-## 当前覆盖范围（2026-12-21）
+## 当前覆盖范围（2026-12-22）
 
 | 版本或阶段 | 已接入 | 尚未覆盖 |
 | --- | --- | --- |
@@ -10,6 +10,7 @@
 | [2.3.9 正式版](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.9%2B12210409)（S4，`fc3491db`） | 独立开启 SSH 和已配对电脑的 DSH 主聊天读取。支持向上翻页、静默切换、重连、转发端点更换和活动条流速。原生助手行可附带时间、用量及已播报标记 | 两个开关默认关闭。中继、子代理、仅有 Agent 的电脑不启用。持久时间线、控制请求、审批和提问仍由 Dart 处理。真机实测待补 |
 | [2.3.10 正式版](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.10%2B12210731)（`9f14ac5e`） | 主聊天复用原生消息分组。编辑重发和伙伴回执查询复用当前原生连接。阅读器在补页后保留窗口内的同文定位 | 主列表渲染和写操作仍由 Flutter 与 Dart 负责。两个原生读取开关仍默认关闭 |
 | [2.3.11 正式版](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.11%2B12211136)（`a568cfd9`） | 原生草稿合并复用消息和工具索引，统一空白回复的可见性与最终答案标记 | 原生读取仍默认关闭，完整时间线仍由 Dart 维护 |
+| [2.3.14 正式版](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.14%2B12221658)（`06734819`） | 原生正文控件独立于原生读取开关。默认读取与启用原生读取两种配置均覆盖蜂群房间和成员会话的前台恢复 | 主列表布局与滚动仍由 Flutter 负责。原生读取默认关闭，发送、审批、宿主请求仍由 Dart 处理。同机性能和后台恢复待真机对照 |
 
 [自动检查](../../.github/workflows/pocket.yml) 在两种编译默认值下运行同一组会话测试，覆盖[偏好保存](../../app/test/state/native_session_settings_test.dart)、[诊断统计](../../app/test/state/native_session_stats_test.dart)、[切换与回退](../../app/test/chat/native_chat_wiring_test.dart)。
 
