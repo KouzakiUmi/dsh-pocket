@@ -297,18 +297,27 @@ internal class NativeCheckView(context: Context) : View(context) {
 }
 
 /** Row root that binds a touch to the model revision shown on DOWN. */
-private class DrawerPressRowLayout(context: Context) : LinearLayout(context) {
+private class DrawerPressRowLayout(
+    context: Context,
+    private val isRetired: () -> Boolean,
+) : LinearLayout(context) {
     val press = MessagePress { runnable -> post(runnable) }
     var modelRevision: Int = 0
 
     override fun onTouchEvent(event: MotionEvent): Boolean =
-        press.handle(event.actionMasked, modelRevision) { super.onTouchEvent(event) }
+        !isRetired() && press.handle(event.actionMasked, modelRevision) { super.onTouchEvent(event) }
+
+    override fun performClick(): Boolean = !isRetired() && super.performClick()
+
+    // View.performLongClick falls back to showContextMenu(), which NPEs once
+    // removeAllViews() has cleared mParent; retired rows must never enter it.
+    override fun performLongClick(): Boolean = !isRetired() && super.performLongClick()
 
     override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean =
-        press.nonTouch { super.performAccessibilityAction(action, arguments) }
+        !isRetired() && press.nonTouch { super.performAccessibilityAction(action, arguments) }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
-        press.nonTouch { super.onKeyUp(keyCode, event) }
+        !isRetired() && press.nonTouch { super.onKeyUp(keyCode, event) }
 }
 
 /**
@@ -385,6 +394,10 @@ class NativeSessionList(
             val child = listView.getChildAt(i)
             child.setOnClickListener(null)
             child.setOnLongClickListener(null)
+            // Both null-listener setters set clickable/longClickable to true on
+            // AOSP, so restore inert flags explicitly after clearing listeners.
+            child.isClickable = false
+            child.isLongClickable = false
         }
         listView.adapter = null
         removeAllViews()
@@ -563,7 +576,7 @@ class NativeSessionList(
         val chevron: TextView,
     ) : BaseRowHolder(root)
 
-    private fun createSessionRoot(): DrawerPressRowLayout = DrawerPressRowLayout(context).apply {
+    private fun createSessionRoot(): DrawerPressRowLayout = DrawerPressRowLayout(context, { disposed }).apply {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         layoutParams = AbsListView.LayoutParams(MATCH_PARENT, dp(44))

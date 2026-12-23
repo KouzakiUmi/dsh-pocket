@@ -355,8 +355,10 @@ class NativeSessionListTest : InstrumentationTestCase() {
         val retired = list.getChildAt(0)
         view.dispose()
         view.render(baseModel(viewEpoch = 3, revision = 1, rows = rows1))
-        retired.performClick()
-        retired.performLongClick()
+        assertFalse(retired.isClickable)
+        assertFalse(retired.isLongClickable)
+        assertFalse(retired.performClick())
+        assertFalse(retired.performLongClick())
         assertTrue(calls.isEmpty())
     }
 
@@ -465,7 +467,15 @@ class NativeSessionListTest : InstrumentationTestCase() {
 
             // 4) Horizontal drag on row cancels native press and goes to horizontal parent.
             runTestOnUiThread {
-                list.setSelection(0)
+                // setSelection only requests layout; settle Touch 0 at position 0
+                // before taking its point, so DOWN lands on a visible row target
+                // (otherwise mFirstTouchTarget is null and MOVE skips onIntercept).
+                list.setSelectionFromTop(0, 0)
+                list.measure(
+                    View.MeasureSpec.makeMeasureSpec(list.width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(list.height, View.MeasureSpec.EXACTLY),
+                )
+                list.layout(list.left, list.top, list.right, list.bottom)
                 val (x, y) = rowPoint()
                 val startAt = SystemClock.uptimeMillis()
                 fun send(action: Int, dx: Float) {
