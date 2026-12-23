@@ -192,7 +192,8 @@ class NativeSessionListTest : InstrumentationTestCase() {
         assertTrue(checkInfo.isChecked)
         assertTrue(pendingRun.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
         assertEquals("tap", calls.last().first)
-        assertEquals(5, calls.last().second["index"])
+        assertEquals(4, calls.last().second["index"])
+        assertEquals(5, calls.last().second["key"])
 
         val plainUnread = findRowWithTitle(list, "PlainUnread")!!
         assertEquals(View.VISIBLE, plainUnread.findViewWithTag<View>("row-unread").visibility)
@@ -318,7 +319,7 @@ class NativeSessionListTest : InstrumentationTestCase() {
         }
         assertTrue(calls.isEmpty())
         view.layoutAt()
-        list.getChildAt(0).performClick()
+        assertTrue(list.getChildAt(0).performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
         assertEquals(4, calls.single().second["revision"])
         assertEquals(22, calls.single().second["key"])
 
@@ -336,7 +337,12 @@ class NativeSessionListTest : InstrumentationTestCase() {
         assertFalse(readOnlyRow.isLongClickable)
         assertFalse(readOnlyRow.performLongClick())
         assertTrue(calls.isEmpty())
-        assertTrue(readOnlyRow.performClick())
+        // canLongPress=false blocks long-press only; readOnly sessions still emit tap.
+        // Use the a11y entry point (MessagePress.nonTouch): inside runTestOnUiThread the
+        // View.post queue never drains, so recycled holders can still hold a touch
+        // release in MessagePress that a raw View.performClick() would consume.
+        assertTrue(readOnlyRow.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+        assertEquals("tap", calls.last().first)
         assertEquals(2, calls.last().second["viewEpoch"])
 
         // Lower valid epoch is ignored even when its revision is higher.
