@@ -176,7 +176,9 @@ class NativeSessionListTest : InstrumentationTestCase() {
         val pinnedChild = findRowWithTitle(list, "PinnedChild")!!
         assertEquals(View.VISIBLE, pinnedChild.findViewWithTag<View>("row-pin").visibility)
         assertEquals(View.GONE, pinnedChild.findViewWithTag<View>("row-check-slot").visibility)
-        assertTrue(pinnedChild.isSelected)
+        // ListView owns direct-child View.isSelected during setupChild(); the row's
+        // highlight state is rendered into its background and a11y node instead.
+        assertTrue(pinnedChild.createAccessibilityNodeInfo().isSelected)
 
         val pendingRun = findRowWithTitle(list, "PendingRun")!!
         assertEquals("待回答", pendingRun.findViewWithTag<TextView>("row-pending").text.toString())
@@ -236,13 +238,19 @@ class NativeSessionListTest : InstrumentationTestCase() {
         val list = view.listView
         val initialChildCount = list.childCount
         assertTrue("Expected viewport to recycle rows, childCount=$initialChildCount", initialChildCount in 1..30)
-        val oldChildren = (0 until list.childCount).map { list.getChildAt(it) }
 
-        list.setSelection(60)
+        list.setSelectionFromTop(60, 0)
+        view.layoutAt(360, 400)
+        val scrolledChildren = (0 until list.childCount).map { list.getChildAt(it) }
+        assertTrue(list.firstVisiblePosition >= 50)
+
+        // A non-overlapping jump leaves the old views in mActiveViews until after the
+        // new range has already been filled, so none of them can be reused in that
+        // pass. Step by less than a viewport to exercise real overlapping reuse.
+        list.setSelectionFromTop(list.firstVisiblePosition + 2, 0)
         view.layoutAt(360, 400)
         val newChildren = (0 until list.childCount).map { list.getChildAt(it) }
-        assertTrue(newChildren.any { candidate -> oldChildren.any { it === candidate } })
-        assertTrue(list.firstVisiblePosition >= 50)
+        assertTrue(newChildren.any { candidate -> scrolledChildren.any { it === candidate } })
         for (i in 0 until list.childCount) {
             val child = list.getChildAt(i)
             val position = list.firstVisiblePosition + i
@@ -314,11 +322,12 @@ class NativeSessionListTest : InstrumentationTestCase() {
         assertEquals(4, calls.single().second["revision"])
         assertEquals(22, calls.single().second["key"])
 
-        // Lower revision and lower epoch are ignored.
+        // Lower revision within the active epoch is ignored (active epoch 1 is the
+        // minimum valid epoch, so a valid lower epoch is checked after epoch 2 loads).
         calls.clear()
-        view.render(baseModel(viewEpoch = 1, revision = 99, rows = listOf(session(99, "Wrong"))))
-        view.render(baseModel(viewEpoch = 0, revision = 100, rows = listOf(session(99, "Wrong"))))
+        view.render(baseModel(viewEpoch = 1, revision = 3, rows = listOf(session(99, "Wrong"))))
         assertEquals("Beta", list.getChildAt(0).findViewWithTag<TextView>("row-title").text.toString())
+        assertTrue(calls.isEmpty())
 
         // Higher epoch accepted and long-press disabled on readOnly row.
         view.render(baseModel(viewEpoch = 2, revision = 5, rows = listOf(session(33, "ReadOnlyRow", canLongPress = false))))
@@ -329,6 +338,12 @@ class NativeSessionListTest : InstrumentationTestCase() {
         assertTrue(calls.isEmpty())
         assertTrue(readOnlyRow.performClick())
         assertEquals(2, calls.last().second["viewEpoch"])
+
+        // Lower valid epoch is ignored even when its revision is higher.
+        calls.clear()
+        view.render(baseModel(viewEpoch = 1, revision = 100, rows = listOf(session(99, "Wrong"))))
+        assertEquals("ReadOnlyRow", list.getChildAt(0).findViewWithTag<TextView>("row-title").text.toString())
+        assertTrue(calls.isEmpty())
 
         calls.clear()
         val retired = list.getChildAt(0)
