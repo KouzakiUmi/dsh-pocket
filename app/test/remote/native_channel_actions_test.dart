@@ -213,6 +213,9 @@ Future<NativePageViews> _pumpPage(
   await tester.pumpWidget(const SizedBox.shrink());
   usePhoneView(tester);
   final views = NativePageViews(tester);
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   await tester.pumpWidget(
     testApp(
       ModelChannelsPage(backendId: backend),
@@ -235,6 +238,9 @@ Future<NativePageViews> _pumpSheet(
   await tester.pumpWidget(const SizedBox.shrink());
   usePhoneView(tester);
   final views = NativePageViews(tester);
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   await tester.pumpWidget(
     testApp(
       Consumer(
@@ -254,8 +260,11 @@ Future<NativePageViews> _pumpSheet(
   return views;
 }
 
-Map<String, Object?> _row(NativeActionPanel panel, String label) =>
-    panel.groups.expand((g) => g.rows).firstWhere((r) => r.label == label).model;
+// PanelAction.model omits 'selected' unless true; keep the flag readable as a bool.
+Map<String, Object?> _row(NativeActionPanel panel, String label) {
+  final row = panel.groups.expand((g) => g.rows).firstWhere((r) => r.label == label);
+  return {...row.model, 'selected': row.selected};
+}
 
 void main() {
   setUpAll(loadTestFonts);
@@ -279,7 +288,8 @@ void main() {
     var panel = tester.widget<NativeActionPanel>(find.byType(NativeActionPanel));
     final official = _row(panel, zh.channelOfficialTitle);
     expect(official['selected'], isTrue);
-    expect(official['enabled'], isTrue);
+    // Already-selected official route is not re-switched.
+    expect(official['enabled'], isFalse);
     expect('${official['hint']}', contains(zh.channelOauthSignedIn));
 
     final ds = _row(panel, 'DeepSeek');
@@ -414,7 +424,7 @@ void main() {
     tester,
   ) async {
     for (final change in ['host', 'snapshot', 'cover', 'close']) {
-      final box = _Box();
+      final box = _Box(claudeActive: null);
       late final _FakeActions actions;
       final host = _Host(HostRef.local);
       final views = await _pumpSheet(tester, box, (ref) => actions = _FakeActions(box, ref), host: host);
@@ -588,7 +598,7 @@ void main() {
   });
 
   testWidgets('non-Android keeps Flutter quick sheet and Flutter channel actions menu', (tester) async {
-    final box = _Box();
+    final box = _Box(claudeActive: null);
     late final _FakeActions actions;
     final views = await _pumpPage(tester, box, (ref) => actions = _FakeActions(box, ref), os: 'ios');
     expect(views.settings, isNull);
