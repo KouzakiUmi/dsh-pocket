@@ -133,6 +133,7 @@ jobs:
             test/chat/native_composer_key_test.dart test/chat/native_composer_strip_test.dart
             test/chat/native_composer_editor_test.dart
             test/drawer/native_drawer_filters_test.dart test/drawer/native_drawer_list_test.dart
+            test/common/native_panel_placeholder_test.dart
             test/chat/send_menu_owner_test.dart test/chat/send_modes_test.dart
             test/shell/quick_panel_native_test.dart test/terminal/terminal_actions_native_test.dart test/shell/folder_sheets_native_test.dart
             test/chat/native_plus_grid_test.dart test/chat/plus_panel_semantics_action_test.dart test/chat/attachment_owner_test.dart
@@ -218,6 +219,8 @@ jobs:
           flutter test --no-pub -r expanded test/chat/model_sheet_test.dart --name '^(?!.*goldens).*'
           flutter test --no-pub -r expanded test/remote/model_channels_ui_test.dart test/remote/native_model_channels_test.dart \
             test/remote/native_channel_actions_test.dart
+          # Goldens for the catalog and ＋ panel are tracked; refresh them on a desktop before dropping this filter.
+          flutter test --no-pub -r expanded test/agents/lineage_test.dart test/chat/plus_panel_test.dart --name '^(?!.*golden)'
           # The welcome and upgrade notice image baselines are also untracked.
           flutter test --no-pub --concurrency=2 -r expanded test/usage/usage_ui_test.dart test/usage/usage_upgrade_notice_test.dart \
             --name '^(?!.*(welcome, in English|the toast [(])).*'
