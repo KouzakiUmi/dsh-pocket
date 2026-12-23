@@ -21,6 +21,24 @@ import 'support/composer_fakes.dart';
 import 'support/composer_views.dart';
 import 'support/harness.dart';
 
+/// Real decoding lives outside the fake clock; let it land, then rebuild.
+Future<void> decodePreviews(WidgetTester tester) async {
+  await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+  await pumpFrames(tester);
+}
+
+/// A solid 4×3 PNG, generated so two drafts can carry different pixels.
+Future<Uint8List> solidPng(WidgetTester tester, int color) async => (await tester.runAsync(() async {
+  final recorder = ui.PictureRecorder();
+  ui.Canvas(recorder).drawColor(Color(color), ui.BlendMode.src);
+  final picture = recorder.endRecording();
+  final image = await picture.toImage(4, 3);
+  final bytes = (await image.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
+  image.dispose();
+  picture.dispose();
+  return bytes;
+}))!;
+
 void main() {
   late ComposerViews views;
   setUp(() => views = ComposerViews()..install());
@@ -70,6 +88,80 @@ void main() {
     await views.pick('draft', index: 0, method: 'remove', event: 5);
     await views.pick('draft', index: 0, method: 'remove', event: 5);
     expect(removed, [second]);
+  });
+
+  testWidgets('a failed strip channel shows retry and resends the image preview on a fresh channel', (tester) async {
+    final bytes = await solidPng(tester, 0xff336699);
+    final preview = (await tester.runAsync(() => composerPreview(bytes)))!;
+    final image = DraftAttachment(name: 'cat.png', bytes: bytes, mediaType: 'image/png');
+    final removed = <DraftAttachment>[];
+    views.fail = true;
+    await show(tester, ComposerTray(items: [image], onRemove: removed.add));
+    await decodePreviews(tester);
+    expect(find.byKey(const ValueKey('native-draft-retry')), findsOneWidget);
+    expect(views.models, isEmpty);
+    views.fail = false;
+    await tester.tap(find.byKey(const ValueKey('native-draft-retry')));
+    await decodePreviews(tester);
+    expect(find.byKey(const ValueKey('native-draft-retry')), findsNothing);
+    final model = views.model('draft');
+    expect(model['revision'], greaterThan(0));
+    final item = (model['items'] as List).single as Map;
+    expect(item['image'], isTrue);
+    expect(item['preview'], orderedEquals(preview));
+    await views.pick('draft', index: 0, method: 'remove', event: 1);
+    expect(removed, [image]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('retry after a failed update resends every preview on the bumped revision and resets events', (tester) async {
+    final bytesA = await solidPng(tester, 0xffcc3344);
+    final bytesB = await solidPng(tester, 0xff228855);
+    final previewA = (await tester.runAsync(() => composerPreview(bytesA)))!;
+    final previewB = (await tester.runAsync(() => composerPreview(bytesB)))!;
+    final file = DraftAttachment(name: 'report.pdf', bytes: Uint8List.fromList([1, 2, 3, 4]));
+    final first = DraftAttachment(name: 'a.png', bytes: bytesA, mediaType: 'image/png');
+    final added = DraftAttachment(name: 'b.png', bytes: bytesB, mediaType: 'image/png');
+    final removed = <DraftAttachment>[];
+    Widget tray(List<DraftAttachment> items) => ComposerTray(items: items, onRemove: removed.add);
+    await show(tester, tray([file, first]));
+    await decodePreviews(tester);
+    final before = views.model('draft')['revision'] as int;
+    final old = views.channel('draft');
+    expect(((views.model('draft')['items'] as List)[1] as Map)['preview'], orderedEquals(previewA));
+    await views.pick('draft', index: 0, method: 'remove', event: 9);
+    expect(removed, [file]);
+    views.fail = true;
+    await show(tester, tray([file, first, added]));
+    expect(find.byKey(const ValueKey('native-draft-retry')), findsOneWidget);
+    views.fail = false;
+    await tester.tap(find.byKey(const ValueKey('native-draft-retry')));
+    await decodePreviews(tester);
+    final fresh = views.channel('draft');
+    expect(fresh, isNot(same(old)));
+    final model = views.model('draft');
+    expect(model['revision'], greaterThan(before));
+    final items = (model['items'] as List).cast<Map>();
+    expect(items, hasLength(3));
+    expect(items[0].containsKey('preview'), isFalse);
+    expect(items[1]['preview'], orderedEquals(previewA));
+    expect(items[2]['preview'], orderedEquals(previewB));
+    // The retired channel cannot act, and the retry reset the event sequence.
+    await views.pick('draft', target: old, method: 'remove', event: 10);
+    expect(removed, [file]);
+    await views.pick('draft', index: 2, method: 'remove', event: 1);
+    expect(removed, [file, added]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('unsupported label widgets stay native without a badge instead of falling back', (tester) async {
+    final file = DraftAttachment(name: 'notes.txt', bytes: Uint8List.fromList([65]));
+    await show(tester, ComposerTray(items: [file], onRemove: (_) {}, labels: const [Text('other')]));
+    final item = views.model('draft')['items'].single as Map;
+    expect(item.containsKey('badge'), isFalse);
+    expect(find.byType(AndroidView), findsOneWidget);
+    expect(find.text('notes.txt'), findsNothing);
+    expect(find.byKey(const ValueKey('native-draft-retry')), findsNothing);
   });
 
   testWidgets('quote is masked before render and an outgoing tray cannot clear its replacement', (tester) async {
