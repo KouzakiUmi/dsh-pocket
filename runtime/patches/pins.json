@@ -3,8 +3,8 @@
     "android/zzz-root-direct.diff": {
       "0.3.0-rc.1": {
         "node_modules/@deepseek-ai/dsh-fs-local/lib/index.js": {
-          "after": "330646d8e9affca1c14d7b48311c3fe8d3c3120e2de20bcc7f03c13e240f882d",
-          "before": "ca69cb7d27df59fc6fec32c4f296289a6d8cdde0c95a5671b8fb3b57fa591a59"
+          "after": "4267d72a1aded4509be1a31fda68b29b6ca20e241feecb7b2cad5a90a62094d1",
+          "before": "8adc80978e285eed8daf23de056e0f28ce88ce29218bd6b30a7691d487273baa"
         },
         "node_modules/@deepseek-ai/dsh-host-directory-picker-browse/lib/index.js": {
           "after": "24fda7e1f5bfcd5a70447f9044d021cf2d73069747627313a827ab7bc808313b",
@@ -37,8 +37,8 @@
       },
       "0.3.0-rc.2": {
         "node_modules/@deepseek-ai/dsh-fs-local/lib/index.js": {
-          "after": "330646d8e9affca1c14d7b48311c3fe8d3c3120e2de20bcc7f03c13e240f882d",
-          "before": "ca69cb7d27df59fc6fec32c4f296289a6d8cdde0c95a5671b8fb3b57fa591a59"
+          "after": "4267d72a1aded4509be1a31fda68b29b6ca20e241feecb7b2cad5a90a62094d1",
+          "before": "8adc80978e285eed8daf23de056e0f28ce88ce29218bd6b30a7691d487273baa"
         },
         "node_modules/@deepseek-ai/dsh-host-directory-picker-browse/lib/index.js": {
           "after": "24fda7e1f5bfcd5a70447f9044d021cf2d73069747627313a827ab7bc808313b",
@@ -71,8 +71,8 @@
       },
       "0.3.0-rc.3": {
         "node_modules/@deepseek-ai/dsh-fs-local/lib/index.js": {
-          "after": "330646d8e9affca1c14d7b48311c3fe8d3c3120e2de20bcc7f03c13e240f882d",
-          "before": "ca69cb7d27df59fc6fec32c4f296289a6d8cdde0c95a5671b8fb3b57fa591a59"
+          "after": "4267d72a1aded4509be1a31fda68b29b6ca20e241feecb7b2cad5a90a62094d1",
+          "before": "8adc80978e285eed8daf23de056e0f28ce88ce29218bd6b30a7691d487273baa"
         },
         "node_modules/@deepseek-ai/dsh-host-directory-picker-browse/lib/index.js": {
           "after": "24fda7e1f5bfcd5a70447f9044d021cf2d73069747627313a827ab7bc808313b",
@@ -105,8 +105,8 @@
       },
       "0.3.0-rc.4": {
         "node_modules/@deepseek-ai/dsh-fs-local/lib/index.js": {
-          "after": "330646d8e9affca1c14d7b48311c3fe8d3c3120e2de20bcc7f03c13e240f882d",
-          "before": "ca69cb7d27df59fc6fec32c4f296289a6d8cdde0c95a5671b8fb3b57fa591a59"
+          "after": "4267d72a1aded4509be1a31fda68b29b6ca20e241feecb7b2cad5a90a62094d1",
+          "before": "8adc80978e285eed8daf23de056e0f28ce88ce29218bd6b30a7691d487273baa"
         },
         "node_modules/@deepseek-ai/dsh-host-directory-picker-browse/lib/index.js": {
           "after": "24fda7e1f5bfcd5a70447f9044d021cf2d73069747627313a827ab7bc808313b",

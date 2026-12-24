@@ -133,7 +133,7 @@ class NativeStartupModePanelTest : InstrumentationTestCase() {
         val scaledConfig = Configuration(base.resources.configuration).apply { fontScale = 2.0f }
         val scaledContext = object : ContextThemeWrapper(
             base.createConfigurationContext(scaledConfig),
-            android.R.style.Theme_Light_NoActionBar,
+            android.R.style.Theme_Material_Light_NoActionBar,
         ) {
             override fun getApplicationInfo() = ApplicationInfo(super.getApplicationInfo()).apply {
                 flags = flags or ApplicationInfo.FLAG_SUPPORTS_RTL
