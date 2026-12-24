@@ -141,6 +141,15 @@ class NativeMessageTableTest : InstrumentationTestCase() {
             listOf("link" to mapOf("revision" to 2, "index" to 0, "row" to 1, "column" to 2)),
             calls,
         )
+
+        // Revision-only table refreshes keep cell spans and forward the new revision.
+        calls.clear()
+        table.render(payload(revision = 3, tap = true, rows = rows), Typeface.SERIF)
+        linkSpan.onClick(table.rowHolders[1].cells[2].body.bodyText)
+        assertEquals(
+            listOf("link" to mapOf("revision" to 3, "index" to 0, "row" to 1, "column" to 2)),
+            calls,
+        )
         table.dispose()
     }
 

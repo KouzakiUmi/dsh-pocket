@@ -6,6 +6,7 @@ import android.view.View
 import android.widget.LinearLayout
 import kotlin.math.roundToInt
 import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.StandardMessageCodec
 import io.flutter.plugin.platform.PlatformViewFactory
 
@@ -18,9 +19,13 @@ private class ActionView(
 /** Menus and inline chat actions use the same icon font and view-local channel. */
 class NativeActionPanelPlugin : FlutterPlugin {
     private var snapshots: ProcessRowSnapshots? = null
+    private lateinit var fonts: NativePanelFonts
+    private lateinit var taskQueue: BinaryMessenger.TaskQueue
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
-        snapshots = ProcessRowSnapshots(binding)
+        fonts = NativePanelFonts(binding.applicationContext, binding)
+        taskQueue = binding.binaryMessenger.makeBackgroundTaskQueue()
+        snapshots = ProcessRowSnapshots(binding, fonts, taskQueue)
         binding.register("dsh/native/chat_header") { context, action, _ ->
             val header = NativeChatHeader(context, action)
             ActionView(header, header::render, header::dispose)
@@ -72,7 +77,7 @@ class NativeActionPanelPlugin : FlutterPlugin {
         val stripType = "dsh/native/composer_strip"
         binding.platformViewRegistry.registerViewFactory(stripType, object : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
             override fun create(context: Context, viewId: Int, args: Any?) =
-                object : NativeFontPanelView(context, binding, "$stripType/$viewId") {
+                object : NativeFontPanelView(context, binding, "$stripType/$viewId", fonts, taskQueue) {
                     private val strip = NativeComposerStrip(context) { method, data -> channel.invokeMethod(method, data) }
                     override fun prepare(data: Map<*, *>) = strip.prepare(data, settingsTypeface(data), typeface("DshIcons"))
                     override fun getView() = strip
@@ -85,7 +90,7 @@ class NativeActionPanelPlugin : FlutterPlugin {
         val imageType = "dsh/native/message_image"
         binding.platformViewRegistry.registerViewFactory(imageType, object : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
             override fun create(context: Context, viewId: Int, args: Any?) =
-                object : NativeQueuedPanelView(binding, "$imageType/$viewId") {
+                object : NativeQueuedPanelView(binding, "$imageType/$viewId", fonts, taskQueue) {
                     private val image = NativeMessageImage(
                         context,
                         { method, data -> channel.invokeMethod(method, data) },
@@ -140,7 +145,7 @@ class NativeActionPanelPlugin : FlutterPlugin {
     ) {
         platformViewRegistry.registerViewFactory(name, object : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
             override fun create(context: Context, viewId: Int, args: Any?) =
-                object : NativeFontPanelView(context, this@register, "$name/$viewId") {
+                object : NativeFontPanelView(context, this@register, "$name/$viewId", fonts, taskQueue) {
                     private val panel = build(
                         context,
                         { method, data -> channel.invokeMethod(method, data) },

@@ -33,6 +33,13 @@ internal data class NativeMessageTableModel(
 ) {
     val revision get() = body.revision
 
+    fun hasSameContent(other: NativeMessageTableModel): Boolean =
+        body.hasSameContent(other.body) &&
+            grid == other.grid &&
+            widths == other.widths &&
+            aligns == other.aligns &&
+            rows == other.rows
+
     fun cellBodyModel(rowIndex: Int, colIndex: Int): NativeMessageBodyModel {
         val row = rows[rowIndex]
         val cell = row.cells[colIndex]
@@ -194,15 +201,25 @@ class NativeMessageTable(
         if (rendered && next.revision < activeRevision) return
 
         val id = data["group"] as? Int
-        if (groupId != id || group !== groups) {
+        val groupChanged = groupId != id || group !== groups
+        if (groupChanged) {
             groupId?.let { group?.leave(it, scroll) }
             group = groups
             groupId = id
             if (id != null) groups?.join(id, scroll)
         }
         val fontChanged = font != uiFont
-        val unchanged = rendered && next == model && !fontChanged
-        if (unchanged) return
+        val previous = model
+        if (rendered && previous != null && next.hasSameContent(previous) && !fontChanged && !groupChanged) {
+            activeRevision = next.revision
+            model = next
+            for (r in next.rows.indices) {
+                for (c in next.widths.indices) {
+                    rowHolders[r].cells[c].body.renderParsed(next.cellBodyModel(r, c), uiFont)
+                }
+            }
+            return
+        }
 
         rendered = true
         activeRevision = next.revision

@@ -63,8 +63,14 @@ internal class EvidenceStore(private val directory: File) {
             "StateError", "ArgumentError", "RangeError", "TypeError", "FormatException", "TimeoutException",
             "PlatformException", "MissingPluginException", "FlutterError", "AssertionError", "SocketException",
             "HttpException", "FileSystemException", "UnsupportedError", "OtherError",
+            "OutOfMemoryError", "StackOverflowError", "IllegalStateException",
+            "NullPointerException", "IndexOutOfBoundsException",
         )
-        private val location = Regex("package:(?:dsh_app|flutter)/[A-Za-z0-9_/.-]{1,120}\\.dart:[0-9]{1,7}:[0-9]{1,7}")
+        private val location = Regex(
+            "(?:package:(?:dsh_app|flutter)/[A-Za-z0-9_/.-]{1,120}\\.dart:[0-9]{1,7}:[0-9]{1,7}|" +
+                "(?:io\\.github\\.kouzakiumi\\.dsh_pocket|io\\.flutter)\\.[A-Za-z0-9_.\$]+" +
+                "\\([A-Za-z0-9_.-]{1,120}\\.(?:kt|java):[0-9]{1,7}\\))",
+        )
 
         fun sanitize(kind: String, fields: Map<*, *>, at: Long): Map<String, Any?>? {
             if (at < 0) return null

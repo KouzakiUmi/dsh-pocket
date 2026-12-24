@@ -25,6 +25,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.plugin.common.MethodChannel
 import io.github.kouzakiumi.dsh_pocket.companion.CompanionAssistant
+import io.github.kouzakiumi.dsh_pocket.diagnostics.CrashEvidence
 import io.github.kouzakiumi.dsh_pocket.launch.LaunchScreen
 import io.github.kouzakiumi.dsh_pocket.launch.LaunchThemeSync
 import io.github.kouzakiumi.dsh_pocket.phone.PhoneControl
@@ -62,6 +63,7 @@ class MainActivity : FlutterActivity() {
         packageManager.getActivityInfo(ComponentName(this, MainActivity::class.java), PackageManager.GET_META_DATA).metaData
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        CrashEvidence.install(this)
         // 「打开 App 时自动启动」: DSH boots while Flutter starts, not after its first frame.
         LaunchStart.onActivityCreate(this)
         // 启动画面: the first activity of a cold start hands the system's launch window to Dart's.

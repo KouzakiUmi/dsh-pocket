@@ -67,6 +67,23 @@ internal data class NativeMessageBodyModel(
     val decoration: String,
     val rule: Int?,
 ) {
+    fun hasSameContent(other: NativeMessageBodyModel): Boolean =
+        text == other.text &&
+            spans == other.spans &&
+            links == other.links &&
+            fg == other.fg &&
+            accent == other.accent &&
+            size == other.size &&
+            lineHeight == other.lineHeight &&
+            letterSpacing == other.letterSpacing &&
+            live == other.live &&
+            tap == other.tap &&
+            actions == other.actions &&
+            heading == other.heading &&
+            weight == other.weight &&
+            decoration == other.decoration &&
+            rule == other.rule
+
     companion object {
         private fun parseColor(raw: Any?): Int? = when (raw) {
             is Int -> raw
@@ -321,8 +338,11 @@ class NativeMessageBody(
 
         val prev = model
         val fontChanged = font != uiFont
-        val unchanged = rendered && next == prev && !fontChanged
-        if (unchanged) return
+        if (rendered && prev != null && next.hasSameContent(prev) && !fontChanged) {
+            activeRevision = next.revision
+            model = next
+            return
+        }
 
         val styleChanged = prev == null ||
             fontChanged ||
@@ -350,7 +370,7 @@ class NativeMessageBody(
         }
 
         val textOrSpansChanged = prev == null || next.text != prev.text || next.spans != prev.spans
-        val linksChanged = prev == null || next.links != prev.links || (next.revision != prev.revision && next.links.isNotEmpty())
+        val linksChanged = prev == null || next.links != prev.links
         if (textOrSpansChanged || fontChanged) {
             applyStyledText(prev, next, styleChanged)
         } else if (linksChanged) {
@@ -467,7 +487,7 @@ class NativeMessageBody(
     private fun applyLinkSpans(target: Editable, current: NativeMessageBodyModel) {
         current.links.forEachIndexed { index, link ->
             if (link.start >= 0 && link.end > link.start && link.end <= target.length) {
-                val span = LinkSpan(current.revision, index)
+                val span = LinkSpan(index)
                 target.setSpan(span, link.start, link.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 appliedLinkSpans.add(span)
             }
@@ -517,19 +537,19 @@ class NativeMessageBody(
         return -1
     }
 
-    private fun dispatchLink(boundRevision: Int, index: Int) {
+    private fun dispatchLink(boundRevision: Int, index: Int, span: LinkSpan? = null) {
         val current = model ?: return
+        if (span != null && span !in appliedLinkSpans) return
         if (disposed || activeRevision != boundRevision || current.revision != boundRevision) return
         if (isSelectionActive() || index !in current.links.indices) return
-        action("link", mapOf("revision" to boundRevision, "index" to index))
+        action("link", mapOf("revision" to activeRevision, "index" to index))
     }
 
     private inner class LinkSpan(
-        private val boundRevision: Int,
         private val index: Int,
     ) : ClickableSpan() {
         override fun onClick(widget: View) {
-            dispatchLink(boundRevision, index)
+            dispatchLink(activeRevision, index, this)
         }
 
         override fun updateDrawState(ds: TextPaint) {

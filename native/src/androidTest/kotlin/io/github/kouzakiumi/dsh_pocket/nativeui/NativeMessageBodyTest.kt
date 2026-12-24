@@ -361,16 +361,13 @@ class NativeMessageBodyTest : InstrumentationTestCase() {
         refreshedSpans[2].onClick(view.bodyText)
         assertEquals(listOf("link" to mapOf("revision" to 2, "index" to 2)), calls)
 
-        // Revision-only bump refreshes active LinkSpans and rejects previous revision span.
+        // Revision-only bump keeps the same LinkSpan usable and reports the current revision.
         calls.clear()
         val rev2Span = refreshedSpans[2]
         view.render(payload(revision = 3, text = nextText, live = true, links = nextLinks))
         rev2Span.onClick(view.bodyText)
-        assertTrue(calls.isEmpty())
-        val rev3Spans = (view.bodyText.text as Spanned).getSpans(0, nextText.length, ClickableSpan::class.java)
-            .sortedBy { (view.bodyText.text as Spanned).getSpanStart(it) }
-        rev3Spans[2].onClick(view.bodyText)
         assertEquals(listOf("link" to mapOf("revision" to 3, "index" to 2)), calls)
+        val rev3Spans = refreshedSpans
 
         // Disposed view blocks link clicks.
         calls.clear()

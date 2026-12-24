@@ -239,6 +239,34 @@ class NativeMessageCodeTest : InstrumentationTestCase() {
         assertTrue(calls.isEmpty())
     }
 
+    fun testRevisionOnlyRefreshKeepsDrawableAndUsesCurrentActionRevision() = runTestOnUiThread {
+        val calls = mutableListOf<Pair<String, Map<String, Any>>>()
+        val heights = mutableListOf<Double>()
+        val view = NativeMessageCode(
+            lightContext(),
+            action = { method, args -> calls.add(method to args) },
+            height = { heights.add(it) },
+        )
+        view.render(payload(revision = 1, tap = true))
+        view.layoutAt()
+        val background = view.background
+        val heightCount = heights.size
+
+        view.render(payload(revision = 2, tap = true))
+        assertSame(background, view.background)
+        assertEquals(heightCount, heights.size)
+        view.findViewWithTag<View>("code-copy").performClick()
+        view.body.bodyText.performClick()
+        assertEquals(
+            listOf(
+                "copy" to mapOf("revision" to 2),
+                "tap" to mapOf("revision" to 2),
+            ),
+            calls,
+        )
+        view.dispose()
+    }
+
     fun testRtlNarrowScreenLargeFontAndAccessibility() = runTestOnUiThread {
         val view = NativeMessageCode(
             lightContext(fontScale = 2.0f, widthDp = 280, rtl = true),

@@ -58,6 +58,30 @@ void main() {
     expect(log.snapshot(), hasLength(2));
   });
 
+  test('native crash categories and bounded Kotlin locations survive evidence mapping', () {
+    final facts = diagnosticEvidenceFacts({
+      'appErrors': [
+        {
+          'at': 1,
+          'source': 'platform',
+          'errorType': 'OutOfMemoryError',
+          'message': 'PRIVATE_CHAT',
+          'stack': 'io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPanelView(NativeFontPanelView.kt:42)\n'
+              'io.flutter.embedding.engine.dart.DartMessenger(DartMessenger.java:880)\n'
+              'android.os.Handler.handleCallback(Handler.java:942)',
+        },
+      ],
+    });
+    final row = (facts['appErrors'] as List).single as Map<String, Object?>;
+    expect(row['errorType'], 'OutOfMemoryError');
+    expect(
+      row['stack'],
+      'io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPanelView(NativeFontPanelView.kt:42)\n'
+      'io.flutter.embedding.engine.dart.DartMessenger(DartMessenger.java:880)',
+    );
+    expect(jsonEncode(facts), isNot(contains('PRIVATE_CHAT')));
+  });
+
   test('error notifications coalesce and listener errors cannot recursively wake the collector', () async {
     final log = AppErrorLog(diagnostics: _EvidenceChannel());
     var calls = 0;
