@@ -416,6 +416,12 @@
 - 原生页承载摘要、多行输入弹层（autofocus、3–8 行、multiline、原 hint）、测试、busy、错误、warnings、无替换与输出；空输出用替换次数标题满足 Kotlin info.title 非空约束。行 id 为稳定角色，不携带 script id/正文。
 - generation/revision/overlay/ticketSerial 与 route/script/id/raw/host/active/live 连接/client/tavern 快照共同校验；异步结果与弹层返回复核 mounted、route、代次、script/raw、ticket/overlay/busy，旧结果不覆盖新测试、不 pop 新路由。新增 [native_tavern_regex_test_test.dart](../../app/test/tavern/native_tavern_regex_test_test.dart) 15 用例，编辑页试一下断言改原生入口，已加入 `tavern` 套件，全部待 CI 与真机验证。
 
+### 开发主线：酒馆草稿历史（未发布）
+
+- Android 的[酒馆草稿历史页](../../app/lib/ui/tavern/tavern_draft_history_page.dart)（`TavernDraftHistoryPage`）在 Android 进入[原生历史页](../../app/lib/ui/tavern/native_tavern_draft_history_page.dart)，非 Android 保留原 Flutter 页；公开构造与 `route(source)` 不变。Dart 保留 `_versions` future、加载/空态/错误重试、`_operation/_busy`、恢复确认、`tavernNewId` operationId、`restoreAuthoringRevision(physicalResourceId, revision, expectedAuthorityRevision, operationId)` 参数与顺序、receipt 三种结果、authority_conflict/其他错误、notice、`tavernCharacterDetailProvider` invalidate 与 `_versions=_read()` 刷新。
+- 原生页承载标题/副标题、版本 revision/current/time、恢复操作、busy/notice/error；恢复确认暂留 Flutter AlertDialog。行 id 为稳定位置，不携带 physicalResourceId/domainId。
+- ticket 覆盖 generation/source/physicalResourceId/route/host/active/live 连接/client/tavern/revision/overlay/busy/future/version/current；source/路由/主机/连接变化退休旧闭包，overlay 单调 token + open 状态防止旧确认 finally 污染新 overlay，迟到结果不 notice、不 invalidate、不 pop 新路由。新增 [native_tavern_draft_history_test.dart](../../app/test/tavern/native_tavern_draft_history_test.dart) 16 用例，已加入 `tavern` 套件，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
