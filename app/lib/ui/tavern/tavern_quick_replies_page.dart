@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../tavern/tavern_quick_replies.dart';
 import '../common/app_dialog.dart';
 import '../features/feature_kit.dart';
@@ -15,6 +16,7 @@ import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'native_tavern_quick_replies_page.dart';
 
 class TavernQuickRepliesPage extends ConsumerWidget {
   const TavernQuickRepliesPage({super.key});
@@ -23,11 +25,25 @@ class TavernQuickRepliesPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      return const NativeTavernQuickRepliesPage();
+    }
+    return const _FlutterTavernQuickRepliesPage();
+  }
+}
+
+/// The complete original page, private so non-Android has no second public
+/// entry point and Android cannot accidentally fall back to it.
+class _FlutterTavernQuickRepliesPage extends ConsumerWidget {
+  const _FlutterTavernQuickRepliesPage();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final replies = ref.watch(tavernQuickRepliesProvider);
     final store = ref.read(tavernQuickRepliesProvider.notifier);
     Future<void> add() async {
-      final text = await _editReply(context, '');
+      final text = await showTavernQuickReplyEditor(context, '');
       if (text != null) await store.add(text);
     }
 
@@ -60,7 +76,7 @@ class TavernQuickRepliesPage extends ConsumerWidget {
                     },
                   ),
                   onTap: () async {
-                    final text = await _editReply(context, reply);
+                    final text = await showTavernQuickReplyEditor(context, reply);
                     if (text != null) await store.replaceAt(i, text);
                   },
                 ),
@@ -80,10 +96,17 @@ class TavernQuickRepliesPage extends ConsumerWidget {
 }
 
 /// The line as written, or null when cancelled or left blank.
-Future<String?> _editReply(BuildContext context, String initial) async {
+/// Shared by the native list and the private non-Android page so both retain
+/// the exact original dialog, field ownership, labels and blank-line rule.
+Future<String?> showTavernQuickReplyEditor(
+  BuildContext context,
+  String initial, {
+  void Function(ModalRoute<Object?>)? onRouteChanged,
+}) async {
   final text = await showAppDialog<String>(
     context: context,
     builder: (_) => _ReplyDialog(initial: initial),
+    onRouteChanged: onRouteChanged == null ? null : (route, _) => onRouteChanged(route),
   );
   return text == null || text.trim().isEmpty ? null : text;
 }
