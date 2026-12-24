@@ -270,7 +270,9 @@ jobs:
           run_suite preset-editor flutter test --no-pub -r expanded test/features/preset_editor_test.dart \
             test/features/preset_composition_test.dart --name '^(?!.*goldens).*'
           run_suite tavern flutter test --no-pub --concurrency=2 -r expanded \
+            test/tavern/tavern_presets_test.dart test/tavern/tavern_library_report_test.dart \
             test/tavern/tavern_preset_page_test.dart test/tavern/tavern_settings_regroup_test.dart \
+            test/tavern/native_tavern_presets_test.dart \
             test/tavern/native_tavern_preset_test.dart test/tavern/native_tavern_lorebook_test.dart \
             test/tavern/tavern_lorebook_test.dart test/tavern/tavern_lorebook_test_page_test.dart \
             test/tavern/tavern_library_book_test.dart test/tavern/tavern_narrow_test.dart

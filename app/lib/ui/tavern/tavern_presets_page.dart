@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../tavern/tavern_provider.dart';
 import '../bots/bot_format.dart' show shortTime;
 import '../common/app_sheet.dart';
@@ -21,6 +22,7 @@ import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'native_tavern_presets_page.dart';
 import 'tavern_chat_files.dart';
 import 'tavern_preset_page.dart';
 import 'tavern_report_page.dart';
@@ -222,6 +224,19 @@ class TavernPresetsPage extends ConsumerWidget {
   const TavernPresetsPage({super.key});
 
   static Route<void> route() => MaterialPageRoute<void>(builder: (_) => const TavernPresetsPage());
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      return const NativeTavernPresetsPage();
+    }
+    return const _FlutterTavernPresetsPage();
+  }
+}
+
+/// The original list, kept intact for platforms without the native viewport.
+class _FlutterTavernPresetsPage extends ConsumerWidget {
+  const _FlutterTavernPresetsPage();
 
   Future<void> _setDefault(WidgetRef ref, String? id) async {
     await ref.read(tavernProvider).setDefaultPreset(id);

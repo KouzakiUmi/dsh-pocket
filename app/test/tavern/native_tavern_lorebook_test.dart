@@ -156,6 +156,7 @@ Future<_Pumped> _pump(
   await tester.pumpWidget(
     goldenApp(
       home: pushRoute ? _Opener(page: page) : page,
+      brightness: Brightness.light,
       overrides: [
         operatingSystemProvider.overrideWithValue(os),
         activeHostProvider.overrideWith(() => host),
