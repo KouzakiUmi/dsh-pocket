@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart' show sha256;
-import 'package:dsh_app/companion/social/social_identity.dart' show socialIdentityKey;
 import 'package:dsh_app/remote/secret_store.dart';
 import 'package:dsh_app/state/market_stats.dart';
 import 'package:dsh_app/state/plugins_state.dart';
@@ -24,9 +23,6 @@ const _sampleStatsJson = '''
   "plugins": {
     "@dsh-go/media": { "d": 1280, "l": 312, "t": 95, "r": { "useful": 120, "adapted": 88 } },
     "dsh-approval-gate": { "d": 420, "l": 90, "t": 110, "r": { "stable": 40 } }
-  },
-  "workshop": {
-    "pet/deepy-whale": { "d": 540, "l": 189, "t": 62, "r": { "cute": 90, "polished": 41 }, "is": 42 }
   }
 }
 ''';
@@ -35,13 +31,11 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   group('MarketVoterIdentity & request signing', () {
-    test('uses dedicated market.voter.identity.v1 slot without touching companion.social.identity.v1', () async {
-      const sentinelSocial = '{"ed25519":"sentinel","x25519":"sentinel"}';
-      final store = MemorySecretStore({socialIdentityKey: sentinelSocial});
+    test('uses the dedicated market.voter.identity.v1 slot', () async {
+      final store = MemorySecretStore();
 
       final first = await MarketVoterIdentity.load(store);
       expect(store.values[marketVoterIdentityKey], isNotNull);
-      expect(store.values[socialIdentityKey], sentinelSocial);
       expect(decodeMarketBase64(first.publicKey, 32), hasLength(32));
 
       final reloaded = await MarketVoterIdentity.load(store);
@@ -64,8 +58,7 @@ void main() {
 
       expect(headers['X-Market-Key'], identity.publicKey);
       expect(headers['X-Market-Time'], '$unixSeconds');
-      final expectedPayload =
-          'dsh.market.req.v1\nPUT\n/api/market/v1/like\n$unixSeconds\n${sha256.convert(body)}';
+      final expectedPayload = 'dsh.market.req.v1\nPUT\n/api/market/v1/like\n$unixSeconds\n${sha256.convert(body)}';
       expect(
         await MarketVoterIdentity.verify(
           utf8.encode(expectedPayload),
@@ -76,11 +69,7 @@ void main() {
       );
 
       // Empty body (GET /api/market/v1/me) uses SHA-256 of empty bytes.
-      final getHeaders = await identity.signRequest(
-        method: 'GET',
-        path: '/api/market/v1/me',
-        unixSeconds: unixSeconds,
-      );
+      final getHeaders = await identity.signRequest(method: 'GET', path: '/api/market/v1/me', unixSeconds: unixSeconds);
       const emptySha = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
       expect(
         await MarketVoterIdentity.verify(
@@ -94,7 +83,7 @@ void main() {
   });
 
   group('fetchMarketStats snapshot parsing & caching', () {
-    test('parses schema 1 plugins + workshop stats, caches for 10m, revalidates with 304, and falls back offline', () async {
+    test('parses schema 1 plugin stats, caches for 10m, revalidates with 304, and falls back offline', () async {
       var clock = DateTime.utc(2026, 12, 10, 8, 0);
       final requests = <String>[];
       var failPrimary = false;
@@ -118,13 +107,6 @@ void main() {
       expect(media?.likes, 312);
       expect(media?.recentScore, 95);
       expect(media?.reactions, {'useful': 120, 'adapted': 88});
-      final whale = first.workshopStats('pet', 'deepy-whale');
-      expect(whale?.downloads, 540);
-      expect(whale?.likes, 189);
-      expect(whale?.recentScore, 62);
-      expect(whale?.reactions, {'cute': 90, 'polished': 41});
-      expect(whale?.authorIslandNo, 42);
-
       // Within 10-minute freshness window: zero network requests.
       requests.clear();
       clock = clock.add(const Duration(minutes: 9, seconds: 59));
@@ -136,7 +118,7 @@ void main() {
       clock = clock.add(const Duration(seconds: 2));
       final revalidated = await fetchMarketStats(get: fetcher, now: () => clock);
       expect(requests, ['https://dl.chimneys.ai/market/stats.json "stats-v1"']);
-      expect(revalidated.workshopStats('pet', 'deepy-whale')?.authorIslandNo, 42);
+      expect(revalidated.pluginStats('@dsh-go/media')?.downloads, 1280);
 
       // Primary fails on explicit refresh -> falls back to go.chimneys.ai without stale primary ETag.
       requests.clear();
@@ -157,9 +139,7 @@ void main() {
     });
 
     test('silently degrades to empty snapshot when offline with no cache or invalid schema', () async {
-      final emptyOffline = await fetchMarketStats(
-        get: (_, {etag}) async => throw const SocketException('unreachable'),
-      );
+      final emptyOffline = await fetchMarketStats(get: (_, {etag}) async => throw const SocketException('unreachable'));
       expect(emptyOffline.isEmpty, isTrue);
 
       final emptySchema = await fetchMarketStats(
@@ -170,85 +150,88 @@ void main() {
   });
 
   group('MarketEngagementController optimistic writes, rollback, 429 & opt-out', () {
-    test('toggleLike optimistically increments, calibrates with server, persists, and rolls back on failure/429', () async {
-      final store = MemorySecretStore();
-      final pending = Completer<http.Response>();
-      var callCount = 0;
-      http.Request? captured;
+    test(
+      'toggleLike optimistically increments, calibrates with server, persists, and rolls back on failure/429',
+      () async {
+        final store = MemorySecretStore();
+        final pending = Completer<http.Response>();
+        var callCount = 0;
+        http.Request? captured;
 
-      final mockHttp = MockClient((request) async {
-        callCount++;
-        captured = request;
-        if (callCount == 1) return pending.future;
-        if (callCount == 2) return http.Response('{"error":"rate_limited"}', 429);
-        return http.Response('{"error":"boom"}', 500);
-      });
+        final mockHttp = MockClient((request) async {
+          callCount++;
+          captured = request;
+          if (callCount == 1) return pending.future;
+          if (callCount == 2) return http.Response('{"error":"rate_limited"}', 429);
+          return http.Response('{"error":"boom"}', 500);
+        });
 
-      final snapshot = MarketStatsSnapshot.parseText(_sampleStatsJson);
-      final container = ProviderContainer(
-        overrides: [
-          marketStatsProvider.overrideWithValue(AsyncData(snapshot)),
-          marketVoterIdentityStoreProvider.overrideWithValue(store),
-          marketApiHttpClientProvider.overrideWithValue(mockHttp),
-          marketStatsClockProvider.overrideWithValue(() => DateTime.utc(2026, 12, 10, 8, 5)),
-        ],
-      );
-      addTearDown(container.dispose);
+        final snapshot = MarketStatsSnapshot.parseText(_sampleStatsJson);
+        final container = ProviderContainer(
+          overrides: [
+            marketStatsProvider.overrideWithValue(AsyncData(snapshot)),
+            marketVoterIdentityStoreProvider.overrideWithValue(store),
+            marketApiHttpClientProvider.overrideWithValue(mockHttp),
+            marketStatsClockProvider.overrideWithValue(() => DateTime.utc(2026, 12, 10, 8, 5)),
+          ],
+        );
+        addTearDown(container.dispose);
 
-      const target = 'plugin:@dsh-go/media';
-      final notifier = container.read(marketEngagementProvider.notifier);
-      await notifier.ensureLoaded();
+        const target = 'plugin:@dsh-go/media';
+        final notifier = container.read(marketEngagementProvider.notifier);
+        await notifier.ensureLoaded();
 
-      // Start like -> optimistic state updates immediately before HTTP responds.
-      final future = notifier.toggleLike(target);
-      await pumpEventQueue();
-      expect(container.read(marketEngagementProvider).isLiked(target), isTrue);
-      expect(container.read(marketEngagementProvider).isLikePending(target), isTrue);
-      expect(container.read(marketItemStatsProvider(target)).likes, 313);
+        // Start like -> optimistic state updates immediately before HTTP responds.
+        final future = notifier.toggleLike(target);
+        await pumpEventQueue();
+        expect(container.read(marketEngagementProvider).isLiked(target), isTrue);
+        expect(container.read(marketEngagementProvider).isLikePending(target), isTrue);
+        expect(container.read(marketItemStatsProvider(target)).likes, 313);
 
-      // Server returns calibrated count (315).
-      pending.complete(
-        http.Response(jsonEncode({'target': target, 'liked': true, 'downloads': 1290, 'likes': 315}), 200),
-      );
-      await future;
+        // Server returns calibrated count (315).
+        pending.complete(
+          http.Response(jsonEncode({'target': target, 'liked': true, 'downloads': 1290, 'likes': 315}), 200),
+        );
+        await future;
 
-      expect(captured?.method, 'PUT');
-      expect(captured?.url.path, '/api/market/v1/like');
-      expect(captured?.headers['X-Market-Key'], isNotEmpty);
-      expect(captured?.headers['X-Market-Time'], isNotEmpty);
-      expect(captured?.headers['X-Market-Sig'], isNotEmpty);
-      expect(container.read(marketEngagementProvider).isLiked(target), isTrue);
-      expect(container.read(marketItemStatsProvider(target)).likes, 315);
-      expect(container.read(marketItemStatsProvider(target)).downloads, 1290);
+        expect(captured?.method, 'PUT');
+        expect(captured?.url.path, '/api/market/v1/like');
+        expect(captured?.headers['X-Market-Key'], isNotEmpty);
+        expect(captured?.headers['X-Market-Time'], isNotEmpty);
+        expect(captured?.headers['X-Market-Sig'], isNotEmpty);
+        expect(container.read(marketEngagementProvider).isLiked(target), isTrue);
+        expect(container.read(marketItemStatsProvider(target)).likes, 315);
+        expect(container.read(marketItemStatsProvider(target)).downloads, 1290);
 
-      // Persisted across restart.
-      final second = ProviderContainer(
-        overrides: [
-          marketStatsProvider.overrideWithValue(AsyncData(snapshot)),
-          marketVoterIdentityStoreProvider.overrideWithValue(store),
-          marketApiHttpClientProvider.overrideWithValue(mockHttp),
-        ],
-      );
-      addTearDown(second.dispose);
-      await second.read(marketEngagementProvider.notifier).ensureLoaded();
-      expect(second.read(marketEngagementProvider).isLiked(target), isTrue);
+        // Persisted across restart.
+        final second = ProviderContainer(
+          overrides: [
+            marketStatsProvider.overrideWithValue(AsyncData(snapshot)),
+            marketVoterIdentityStoreProvider.overrideWithValue(store),
+            marketApiHttpClientProvider.overrideWithValue(mockHttp),
+          ],
+        );
+        addTearDown(second.dispose);
+        await second.read(marketEngagementProvider.notifier).ensureLoaded();
+        expect(second.read(marketEngagementProvider).isLiked(target), isTrue);
 
-      // 429 rate-limit rolls back optimistic unlike cleanly.
-      await expectLater(
-        () => notifier.toggleLike(target),
-        throwsA(isA<MarketApiException>().having((e) => e.isRateLimited, 'isRateLimited', isTrue)),
-      );
-      expect(container.read(marketEngagementProvider).isLiked(target), isTrue);
-      expect(container.read(marketItemStatsProvider(target)).likes, 315);
+        // 429 rate-limit rolls back optimistic unlike cleanly.
+        await expectLater(
+          () => notifier.toggleLike(target),
+          throwsA(isA<MarketApiException>().having((e) => e.isRateLimited, 'isRateLimited', isTrue)),
+        );
+        expect(container.read(marketEngagementProvider).isLiked(target), isTrue);
+        expect(container.read(marketItemStatsProvider(target)).likes, 315);
 
-      // 500 server error also rolls back cleanly.
-      await expectLater(
-        () => notifier.toggleLike(target),
-        throwsA(isA<MarketApiException>().having((e) => e.kind, 'kind', MarketApiErrorKind.server)),
-      );
-      expect(container.read(marketEngagementProvider).isLiked(target), isTrue);
-      expect(container.read(marketItemStatsProvider(target)).likes, 315);
-    });
+        // 500 server error also rolls back cleanly.
+        await expectLater(
+          () => notifier.toggleLike(target),
+          throwsA(isA<MarketApiException>().having((e) => e.kind, 'kind', MarketApiErrorKind.server)),
+        );
+        expect(container.read(marketEngagementProvider).isLiked(target), isTrue);
+        expect(container.read(marketItemStatsProvider(target)).likes, 315);
+      },
+    );
 
     test('setReactions enforces whitelist + max 2 tags, calibrates on success, and rolls back on failure', () async {
       final store = MemorySecretStore();
@@ -363,7 +346,7 @@ void main() {
         expect(request.url.path, '/api/market/v1/me');
         return http.Response(
           jsonEncode({
-            'likes': ['plugin:@dsh-go/media', 'workshop:pet/deepy-whale'],
+            'likes': ['plugin:@dsh-go/media'],
             'reactions': {
               'plugin:@dsh-go/media': ['useful', 'adapted', 'extra-ignored'],
             },
@@ -383,7 +366,6 @@ void main() {
       expect(await container.read(marketEngagementProvider.notifier).syncMyEngagement(), isTrue);
       final state = container.read(marketEngagementProvider);
       expect(state.isLiked('plugin:@dsh-go/media'), isTrue);
-      expect(state.isLiked('workshop:pet/deepy-whale'), isTrue);
       expect(state.reactionsFor('plugin:@dsh-go/media'), ['useful', 'adapted']);
 
       offline = true;
@@ -398,11 +380,7 @@ void main() {
         stats: const ItemEngagementStats(downloads: 100, likes: 10, recentScore: 50),
         date: DateTime.utc(2026, 5, 1),
       ),
-      (
-        id: 'beta',
-        stats: const ItemEngagementStats(downloads: 300, likes: 20, recentScore: 50),
-        date: null,
-      ),
+      (id: 'beta', stats: const ItemEngagementStats(downloads: 300, likes: 20, recentScore: 50), date: null),
       (
         id: 'gamma',
         stats: const ItemEngagementStats(downloads: 50, likes: 80, recentScore: 120),
@@ -420,12 +398,8 @@ void main() {
       ),
     ];
 
-    List<String> ids(MarketSort sort) => sortByEngagement(
-      items,
-      sort,
-      statsOf: (x) => x.stats,
-      dateOf: (x) => x.date,
-    ).map((x) => x.id).toList();
+    List<String> ids(MarketSort sort) =>
+        sortByEngagement(items, sort, statsOf: (x) => x.stats, dateOf: (x) => x.date).map((x) => x.id).toList();
 
     test('defaultOrder keeps original order', () {
       expect(ids(MarketSort.defaultOrder), ['alpha', 'beta', 'gamma', 'delta', 'epsilon']);
@@ -481,31 +455,35 @@ void main() {
         return http.Response('{}', 200);
       });
 
-      final container = ProviderContainer(
-        overrides: pluginOverrides(fakeHost(client), marketApiHttp: mockHttp),
-      );
+      final container = ProviderContainer(overrides: pluginOverrides(fakeHost(client), marketApiHttp: mockHttp));
       addTearDown(container.dispose);
 
       // Fresh install -> reported.
-      final freshJob = await container.read(pluginInstallsProvider.notifier).install(
-        const PluginInstallRequest(name: 'novel-writer', spec: 'novel-writer@1.0.2'),
-      );
+      final freshJob = await container
+          .read(pluginInstallsProvider.notifier)
+          .install(const PluginInstallRequest(name: 'novel-writer', spec: 'novel-writer@1.0.2'));
       expect(freshJob.phase, PluginInstallPhase.succeeded);
       await pumpEventQueue();
       expect(reported, ['plugin:novel-writer']);
 
       // Upgrade (replaceInstalled: true) -> NOT reported.
-      final upgradeJob = await container.read(pluginInstallsProvider.notifier).install(
-        const PluginInstallRequest(name: 'dsh-approval-gate', spec: 'dsh-approval-gate@0.4.0', replaceInstalled: true),
-      );
+      final upgradeJob = await container
+          .read(pluginInstallsProvider.notifier)
+          .install(
+            const PluginInstallRequest(
+              name: 'dsh-approval-gate',
+              spec: 'dsh-approval-gate@0.4.0',
+              replaceInstalled: true,
+            ),
+          );
       expect(upgradeJob.phase, PluginInstallPhase.succeeded);
       await pumpEventQueue();
       expect(reported, ['plugin:novel-writer']);
 
       // Local tarball (localArchive: true) -> NOT reported.
-      final localJob = await container.read(pluginInstallsProvider.notifier).install(
-        const PluginInstallRequest(name: 'local-only-pkg', spec: '/tmp/local.tgz', localArchive: true),
-      );
+      final localJob = await container
+          .read(pluginInstallsProvider.notifier)
+          .install(const PluginInstallRequest(name: 'local-only-pkg', spec: '/tmp/local.tgz', localArchive: true));
       expect(localJob.phase, PluginInstallPhase.succeeded);
       await pumpEventQueue();
       expect(reported, ['plugin:novel-writer']);

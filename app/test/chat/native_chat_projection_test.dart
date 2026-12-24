@@ -173,56 +173,31 @@ void main() {
     expect(projection.debugCacheMisses, 3);
   });
 
-  test('companion, images, external-agent and peer metadata invalidate the right rows', () {
+  test('images and external-agent metadata invalidate the right rows', () {
     const userWithFile = 'hello\n\nAttached file: /private/video';
     final user = sent(userWithFile, seq: 1);
-    final companionReply = reply('[表情:开心]Hi [动作:挥手]', id: 'a1', seq: 2);
+    final normalReply = reply('Hi', id: 'a1', seq: 2);
     var shown = <String>{'generated/cat.png'};
     final imageReply = reply('before\n![](generated/cat.png)\nafter', id: 'a2', seq: 3);
     final projection = NativeChatProjection();
 
     final plain = projection.project(
-      [user, companionReply, imageReply],
+      [user, normalReply, imageReply],
       you: 'You',
       assistant: 'DSH',
       shownImages: () => shown,
     );
     expect(
       plain.rows,
-      nativeChatSnapshot(
-        [user, companionReply, imageReply],
-        you: 'You',
-        assistant: 'DSH',
-        shownImages: () => shown,
-      ).rows,
+      nativeChatSnapshot([user, normalReply, imageReply], you: 'You', assistant: 'DSH', shownImages: () => shown).rows,
     );
     expect(plain.rows.last['text'], 'before\n\nafter');
 
-    final companionOn = projection.project(
-      [user, companionReply, imageReply],
-      you: 'You',
-      assistant: 'DSH',
-      companion: true,
-      shownImages: () => shown,
-    );
-    expect(
-      companionOn.rows,
-      nativeChatSnapshot(
-        [user, companionReply, imageReply],
-        you: 'You',
-        assistant: 'DSH',
-        companion: true,
-        shownImages: () => shown,
-      ).rows,
-    );
-    expect(companionOn.rows[1]['text'], 'Hi');
-
     final externalOn = projection.project(
-      [user, companionReply, imageReply],
+      [user, normalReply, imageReply],
       you: 'You',
       assistant: 'DSH',
       externalAgent: true,
-      companion: true,
       shownImages: () => shown,
     );
     expect(externalOn.rows.first['text'], 'hello');
@@ -230,22 +205,20 @@ void main() {
 
     shown = <String>{};
     final imagesRestored = projection.project(
-      [user, companionReply, imageReply],
+      [user, normalReply, imageReply],
       you: 'You',
       assistant: 'DSH',
       externalAgent: true,
-      companion: true,
       shownImages: () => shown,
     );
     expect(imagesRestored.rows.last['text'], contains('![](generated/cat.png)'));
     expect(
       imagesRestored.rows,
       nativeChatSnapshot(
-        [user, companionReply, imageReply],
+        [user, normalReply, imageReply],
         you: 'You',
         assistant: 'DSH',
         externalAgent: true,
-        companion: true,
         shownImages: () => shown,
       ).rows,
     );

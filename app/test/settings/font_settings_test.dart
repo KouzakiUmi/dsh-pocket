@@ -1,8 +1,6 @@
-import 'package:dsh_app/companion/companion_appearance.dart';
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/common/app_sheet.dart';
-import 'package:dsh_app/ui/companion/companion_backdrop.dart';
 import 'package:dsh_app/ui/settings/appearance/font_picker.dart';
 import 'package:dsh_app/ui/settings/settings_widgets.dart';
 import 'package:dsh_app/ui/share/share_card.dart';
@@ -80,28 +78,12 @@ void main() {
     );
   });
 
-  test('companion and share theme caches include the selected font families', () {
-    const appearance = CompanionAppearance();
+  test('share theme cache includes the selected font families', () {
     AppType.configureFonts(UiFontChoice.system, MonoFontChoice.jetBrains);
-    companionRoomTheme(
-      appearance: appearance,
-      appAccent: AppAccent.mist,
-      platformBrightness: Brightness.light,
-      blur: true,
-      fluid: false,
-    );
     ShareCard.themeFor(ShareTemplate.light);
 
     AppType.configureFonts(UiFontChoice.sourceHan, MonoFontChoice.maple);
-    final room = companionRoomTheme(
-      appearance: appearance,
-      appAccent: AppAccent.mist,
-      platformBrightness: Brightness.light,
-      blur: true,
-      fluid: false,
-    );
     final share = ShareCard.themeFor(ShareTemplate.light);
-    expect(room.textTheme.bodyLarge?.fontFamily, 'NotoSansSC');
     expect(share.textTheme.bodyLarge?.fontFamily, 'NotoSansSC');
   });
 
