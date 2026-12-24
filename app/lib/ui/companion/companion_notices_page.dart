@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../companion/companion_notice_channel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
 import '../common/overview_card.dart' show OverviewChevron;
@@ -16,34 +17,26 @@ import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'companion_notices_layout.dart';
+import 'native_companion_notices_page.dart';
 
-/// Kinds of apps people most often want her to watch: messages, SMS,
-/// calendar, mail, parcels. They lead the list but are never preselected.
-const _recommended = [
-  'com.tencent.mm',
-  'com.tencent.mobileqq',
-  'com.tencent.tim',
-  'com.google.android.apps.messaging',
-  'com.android.mms',
-  'com.samsung.android.messaging',
-  'com.google.android.calendar',
-  'com.android.calendar',
-  'com.google.android.gm',
-  'com.tencent.androidqqmail',
-  'com.netease.mail',
-  'com.microsoft.office.outlook',
-  'com.cainiao.wireless',
-  'com.sf.activity',
-];
-
-class CompanionNoticesPage extends ConsumerStatefulWidget {
+class CompanionNoticesPage extends ConsumerWidget {
   const CompanionNoticesPage({super.key});
 
   @override
-  ConsumerState<CompanionNoticesPage> createState() => _CompanionNoticesPageState();
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
+      ? const NativeCompanionNoticesPage()
+      : const _FlutterCompanionNoticesPage();
 }
 
-class _CompanionNoticesPageState extends ConsumerState<CompanionNoticesPage> {
+class _FlutterCompanionNoticesPage extends ConsumerStatefulWidget {
+  const _FlutterCompanionNoticesPage();
+
+  @override
+  ConsumerState<_FlutterCompanionNoticesPage> createState() => _FlutterCompanionNoticesPageState();
+}
+
+class _FlutterCompanionNoticesPageState extends ConsumerState<_FlutterCompanionNoticesPage> {
   late final CompanionNotices _notices = ref.read(companionNoticesProvider);
   late final AppLifecycleListener _lifecycle;
   StreamSubscription<int>? _signals;
@@ -156,28 +149,6 @@ class _CompanionNoticesPageState extends ConsumerState<CompanionNoticesPage> {
     );
   }
 
-  /// Recent apps, recommended kinds first, then the busiest; apps she still
-  /// reads but that have been quiet for seven days stay at the end, so they
-  /// can be turned off.
-  List<CompanionNoticeApp> _ordered(CompanionNoticeStatus status) {
-    int rank(String pkg) {
-      final i = _recommended.indexOf(pkg);
-      return i < 0 ? _recommended.length : i;
-    }
-
-    final recent = [..._apps]
-      ..sort((a, b) {
-        final byKind = rank(a.pkg).compareTo(rank(b.pkg));
-        return byKind != 0 ? byKind : b.count.compareTo(a.count);
-      });
-    final listed = {for (final app in recent) app.pkg};
-    return [
-      ...recent,
-      for (final MapEntry(key: pkg, value: level) in status.levels.entries)
-        if (level != CompanionNoticeLevel.off && !listed.contains(pkg)) (pkg: pkg, name: pkg, count: 0, icon: null),
-    ];
-  }
-
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
@@ -196,7 +167,7 @@ class _CompanionNoticesPageState extends ConsumerState<CompanionNoticesPage> {
       );
     }
     final needsGrant = status.enabled && !status.granted;
-    final apps = _ordered(status);
+    final apps = orderedCompanionNoticeApps(status, _apps);
     final levels = {for (final (level, title, _) in _levels(l10n)) level: title};
     return AppPage.list(
       title: l10n.companionNotices,

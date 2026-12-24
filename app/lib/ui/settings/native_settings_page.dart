@@ -109,6 +109,7 @@ class NativeSettingsPage extends StatefulWidget {
     this.targetRow,
     this.observeRow,
     this.onRowVisible,
+    this.onCancel,
   }) : assert((observeRow == null) == (onRowVisible == null));
   final String title;
   final NativeSettingsData data;
@@ -121,6 +122,7 @@ class NativeSettingsPage extends StatefulWidget {
   final String? targetRow;
   final String? observeRow;
   final VoidCallback? onRowVisible;
+  final VoidCallback? onCancel;
 
   @override
   State<NativeSettingsPage> createState() => _NativeSettingsPageState();
@@ -208,6 +210,7 @@ class _NativeSettingsPageState extends State<NativeSettingsPage> {
           retryKey: const ValueKey('native-settings-page-retry'),
           errorMessage: l.commonFailedTryAgain,
           onRetry: () => setState(_reset),
+          onCancel: widget.onCancel,
           onAction: _handle,
           model: {
             'viewEpoch': _epoch,
