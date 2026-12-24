@@ -422,6 +422,11 @@
 - 原生页承载标题/副标题、版本 revision/current/time、恢复操作、busy/notice/error；恢复确认暂留 Flutter AlertDialog。行 id 为稳定位置，不携带 physicalResourceId/domainId。
 - ticket 覆盖 generation/source/physicalResourceId/route/host/active/live 连接/client/tavern/revision/overlay/busy/future/version/current；source/路由/主机/连接变化退休旧闭包，overlay 单调 token + open 状态防止旧确认 finally 污染新 overlay，迟到结果不 notice、不 invalidate、不 pop 新路由。新增 [native_tavern_draft_history_test.dart](../../app/test/tavern/native_tavern_draft_history_test.dart) 16 用例，已加入 `tavern` 套件，全部待 CI 与真机验证。
 
+### 开发主线：酒馆运行记录（未发布）
+
+- Android 的[酒馆运行记录页](../../app/lib/ui/tavern/tavern_runs_page.dart)（`TavernRunsPage`）在 Android 进入[原生运行记录页](../../app/lib/ui/tavern/native_tavern_runs_page.dart)，非 Android 保留原 Flutter 页；公开构造、`route(chatId)` 与 `limit=100` 不变。Dart 保留 `readAgentRuns(chatId,limit)`、family label/icon/line、danger、raw JSON 与 Flutter sheet。
+- 原生页承载标题、加载/空态/错误重试、运行摘要与 raw 记录操作；行 id 为稳定位置，不携带 run id/nodeId。route ticket 覆盖 generation/chatId/route/host/active/live 连接/client/tavern，row ticket 另捕获 revision、列表快照、位置、run 实例/id/nodeId；read serial、sheet overlay token 与自身返回 skip 标志拒绝迟到结果，卸载后忽略回调。新增 [native_tavern_runs_test.dart](../../app/test/tavern/native_tavern_runs_test.dart) 12 用例，已加入 `tavern` 套件，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
