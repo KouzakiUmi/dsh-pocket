@@ -266,9 +266,9 @@ class _NativeTavernRegexEditPageState extends ConsumerState<NativeTavernRegexEdi
       if (!mounted || !navigator.mounted || !route.isActive) return;
       navigator.popUntil((candidate) {
         if (candidate == route) return true;
-        if (remaining.remove(candidate)) return false;
-        // Never remove a replacement route pushed above an old dialog/editor.
-        return true;
+        // Pop only this page's retired dialogs/editors. A replacement route
+        // above them is not ours to remove.
+        return !remaining.remove(candidate);
       });
     });
   }
@@ -787,6 +787,10 @@ class _NativeTavernRegexEditPageState extends ConsumerState<NativeTavernRegexEdi
             _placement.contains(places[i].$1),
             editable ? (selected) => _setPlacement(ticket, places[i].$1, selected) : null,
           ),
+      ]),
+    );
+    groups.add(
+      data.group('tavern-regex-edit-phase-group', l10n.tavernRegexPhase, [
         for (final (phase, id, label) in [
           (_Phase.write, 'tavern-regex-edit-phase-write', l10n.tavernRegexPhaseWrite),
           (_Phase.display, 'tavern-regex-edit-phase-display', l10n.tavernRegexPhaseDisplay),
@@ -823,13 +827,17 @@ class _NativeTavernRegexEditPageState extends ConsumerState<NativeTavernRegexEdi
     );
 
     groups.add(
-      data.group('tavern-regex-edit-options', '', [
+      data.group('tavern-regex-edit-substitute-group', l10n.tavernRegexSubstitute, [
         for (final (substitute, id, label) in [
           (0, 'tavern-regex-edit-substitute-none', l10n.tavernRegexSubstituteNone),
           (1, 'tavern-regex-edit-substitute-raw', l10n.tavernRegexSubstituteRaw),
           (2, 'tavern-regex-edit-substitute-escaped', l10n.tavernRegexSubstituteEscaped),
         ])
           _radio(data, ticket, id, label, _substitute == substitute, () => _setSubstitute(ticket, substitute)),
+      ]),
+    );
+    groups.add(
+      data.group('tavern-regex-edit-options', '', [
         data.switchRow(
           'tavern-regex-edit-run-on-edit',
           l10n.tavernRegexRunOnEdit,
