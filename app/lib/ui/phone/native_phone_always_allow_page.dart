@@ -220,7 +220,9 @@ class _NativePhoneAlwaysAllowPageState extends ConsumerState<NativePhoneAlwaysAl
                 _busy
                     ? null
                     : () {
-                        if (current()) unawaited(_add(generation, host, connection));
+                        if (_actionable(generation, host, connection, policies)) {
+                          unawaited(_add(generation, host, connection));
+                        }
                       },
               ),
               'icon': AppIcons.add.codePoint,

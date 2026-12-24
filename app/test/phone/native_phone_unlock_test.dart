@@ -174,16 +174,16 @@ void main() {
     }
 
     final noPolicies = FakePhoneNative()..onGetPolicies = () async => null;
-    await _pump(tester, native: noPolicies);
+    final unavailable = await _pump(tester, native: noPolicies);
     for (final unlock in PhoneUnlock.values) {
-      final row = views.settingsRow('unlock-${unlock.name}');
+      final row = unavailable.settingsRow('unlock-${unlock.name}');
       expect(row['value'], isFalse);
       expect(row['enabled'], isFalse);
       expect(row['awaitConfirmation'], isTrue);
     }
-    expect(views.settingsRow('unlock-banks')['enabled'], isTrue);
-    expect(views.settingsGroups.last['footer'], zh.phoneUnlockFootnote);
-    await views.settingsTap('unlock-banks');
+    expect(unavailable.settingsRow('unlock-banks')['enabled'], isTrue);
+    expect(unavailable.settingsGroups.last['footer'], zh.phoneUnlockFootnote);
+    await unavailable.settingsTap('unlock-banks');
     await _settle(tester, 10);
     expect(find.byType(PhoneAppRulesPage), findsOneWidget);
   });
@@ -192,7 +192,7 @@ void main() {
     final native = FakePhoneNative();
     final views = await _pump(tester, native: native);
 
-    await views.settingsTap('unlock-secretFields', value: true);
+    unawaited(views.settingsTap('unlock-secretFields', value: true));
     await _settle(tester);
     expect(find.byType(PhoneUnlockConfirmPage), findsOneWidget);
     expect(find.byType(HoldToConfirmButton), findsOneWidget);
@@ -205,8 +205,9 @@ void main() {
     expect(_writes(native), isEmpty);
     expect(views.settingsRow('unlock-secretFields')['value'], isFalse);
 
-    await views.settingsTap('unlock-secretFields', value: true);
+    unawaited(views.settingsTap('unlock-secretFields', value: true));
     await _settle(tester);
+    expect(find.byType(PhoneUnlockConfirmPage), findsOneWidget);
     await _hold(tester, const Duration(milliseconds: 1600));
     expect(_writes(native), [
       {'secretFields': true},
@@ -222,8 +223,9 @@ void main() {
     final native = FakePhoneNative()..accept = false;
     final views = await _pump(tester, native: native);
 
-    await views.settingsTap('unlock-ownApp', value: true);
+    unawaited(views.settingsTap('unlock-ownApp', value: true));
     await _settle(tester);
+    expect(find.byType(PhoneUnlockConfirmPage), findsOneWidget);
     await _hold(tester, const Duration(milliseconds: 1600));
     expect(_writes(native), [
       {'ownApp': true},
@@ -231,6 +233,8 @@ void main() {
     expect(find.byType(PhoneUnlockConfirmPage), findsOneWidget);
     expect(find.text(zh.phoneConfirmSaveFailed), findsOneWidget);
     expect(views.settingsRow('unlock-ownApp')['value'], isFalse);
+    Navigator.of(tester.element(find.byType(PhoneUnlockConfirmPage))).pop();
+    await _settle(tester, 10);
   });
 
   testWidgets('disabling writes immediately and shows the off notice', (tester) async {
@@ -238,7 +242,6 @@ void main() {
     final views = await _pump(tester, native: native);
 
     await views.settingsTap('unlock-systemPages', value: false);
-    await _settle(tester, 10);
     expect(find.byType(PhoneUnlockConfirmPage), findsNothing);
     expect(_writes(native), [
       {'systemPages': false},
@@ -252,7 +255,6 @@ void main() {
     final views = await _pump(tester, native: native);
 
     await views.settingsTap('unlock-ownApp', value: false);
-    await _settle(tester);
     expect(_writes(native), [
       {'ownApp': false},
     ]);
@@ -277,7 +279,6 @@ void main() {
     final busyActions = tester.widget<NativeSettingsPage>(find.byType(NativeSettingsPage)).data.actions;
 
     await views.settingsTap('unlock-systemPages', value: true);
-    await _settle(tester);
     expect(find.byType(PhoneUnlockConfirmPage), findsNothing);
     expect(find.text(zh.phoneUnlockBusy), findsOneWidget);
     expect(_writes(native), isEmpty);
@@ -308,7 +309,7 @@ void main() {
     final views = await _pump(tester, native: native);
     final captured = tester.widget<NativeSettingsPage>(find.byType(NativeSettingsPage)).data.actions;
 
-    await views.settingsTap('unlock-systemPages', value: false);
+    final pending = views.settingsTap('unlock-systemPages', value: false);
     await _settle(tester, 4);
     expect(_writes(native), hasLength(1));
     for (final unlock in PhoneUnlock.values) {
@@ -324,6 +325,7 @@ void main() {
     expect(find.byType(PhoneAppRulesPage), findsNothing);
 
     gate.complete();
+    await pending;
     await _settle(tester, 10);
     for (final unlock in PhoneUnlock.values) {
       expect(views.settingsRow('unlock-${unlock.name}')['enabled'], isTrue);
@@ -399,7 +401,7 @@ void main() {
     final native = FakePhoneNative();
     final views = await _pump(tester, native: native, host: host);
 
-    await views.settingsTap('unlock-secretFields', value: true);
+    unawaited(views.settingsTap('unlock-secretFields', value: true));
     await _settle(tester);
     host.switchTo(const HostRef.ssh('other'));
     await _settle(tester);
@@ -410,7 +412,7 @@ void main() {
 
     host.switchTo(HostRef.local);
     await _settle(tester, 10);
-    await views.settingsTap('unlock-secretFields', value: true);
+    unawaited(views.settingsTap('unlock-secretFields', value: true));
     await _settle(tester);
     native.policies = _policies(unlocks: {PhoneUnlock.systemPages});
     await _container(tester).read(phoneProvider.notifier).refreshPolicies();

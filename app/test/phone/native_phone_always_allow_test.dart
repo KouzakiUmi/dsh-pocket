@@ -110,7 +110,7 @@ Map<String, Object?> _policies({
 };
 
 Map<String, Object?> _lastWrite(FakePhoneNative native) =>
-    native.callsOf('setPolicies').last.arguments as Map<String, Object?>;
+    (native.callsOf('setPolicies').last.arguments as Map).cast<String, Object?>();
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -177,17 +177,17 @@ void main() {
 
     final noPolicies = FakePhoneNative();
     noPolicies.onGetPolicies = () async => null;
-    await _pump(tester, native: noPolicies);
-    expect(views.settingsRow('always-allow-row')['enabled'], isFalse);
-    expect(views.settingsRow('always-allow-row')['value'], isFalse);
-    expect(views.settingsRows.map((r) => r['id']), ['always-allow-row']);
+    final unavailable = await _pump(tester, native: noPolicies);
+    expect(unavailable.settingsRow('always-allow-row')['enabled'], isFalse);
+    expect(unavailable.settingsRow('always-allow-row')['value'], isFalse);
+    expect(unavailable.settingsRows.map((r) => r['id']), ['always-allow-row']);
   });
 
   testWidgets('turning on confirms in the Flutter risk dialog; cancel skips write and confirm writes', (tester) async {
     final native = FakePhoneNative();
     final views = await _pump(tester, native: native);
 
-    await views.settingsTap('always-allow-row', value: true);
+    unawaited(views.settingsTap('always-allow-row', value: true));
     await _settle(tester);
     expect(find.text(zh.phoneAlwaysAllowWarning), findsOneWidget);
     expect(native.callsOf('setPolicies'), isEmpty);
@@ -197,7 +197,7 @@ void main() {
     expect(native.callsOf('setPolicies'), isEmpty);
     expect(views.settingsRow('always-allow-row')['value'], isFalse);
 
-    await views.settingsTap('always-allow-row', value: true);
+    unawaited(views.settingsTap('always-allow-row', value: true));
     await _settle(tester);
     expect(find.text(zh.phoneAlwaysAllowWarning), findsOneWidget);
     await tester.tap(find.text(zh.phoneAlwaysAllowConfirm));
@@ -277,7 +277,7 @@ void main() {
     final views = await _pump(tester, native: native);
     final captured = tester.widget<NativeSettingsPage>(find.byType(NativeSettingsPage)).data.actions;
 
-    await views.settingsTap('always-allow-row', value: false);
+    final pending = views.settingsTap('always-allow-row', value: false);
     await _settle(tester, 4);
     expect(native.callsOf('setPolicies'), hasLength(1));
     expect(views.settingsRow('always-allow-row')['enabled'], isFalse);
@@ -293,6 +293,7 @@ void main() {
     expect(native.callsOf('setPolicies'), hasLength(1));
 
     writeGate.complete();
+    await pending;
     await _settle(tester, 10);
     expect(views.settingsRow('always-allow-row')['enabled'], isTrue);
     expect(views.settingsRow('always-allow-add')['enabled'], isTrue);
@@ -304,7 +305,6 @@ void main() {
     final views = await _pump(tester, native: native);
 
     await views.settingsTap('always-allow-row', value: false);
-    await _settle(tester, 2);
     expect(native.callsOf('setPolicies'), hasLength(1));
     expect(views.settingsRow('always-allow-row')['value'], isTrue);
     expect(find.text(zh.phoneAlwaysAllowSaveFailed), findsOneWidget);
