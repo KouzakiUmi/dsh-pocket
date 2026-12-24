@@ -16,6 +16,7 @@ import 'package:dsh_app/state/read_list_identity.dart';
 import 'package:dsh_app/state/subscriptions_state.dart';
 import 'package:dsh_app/ui/providers/model_context_page.dart';
 import 'package:dsh_app/ui/providers/native_provider_detail_page.dart';
+import 'package:dsh_app/ui/providers/native_provider_model_page.dart';
 import 'package:dsh_app/ui/providers/native_subscription_page.dart';
 import 'package:dsh_app/ui/providers/provider_detail_page.dart';
 import 'package:dsh_app/ui/providers/provider_form_page.dart';
@@ -448,7 +449,9 @@ void main() {
       expect(backend.callNames.where((call) => call != 'read'), ['remove', 'clearKey']);
     });
 
-    testWidgets('edit and model rows open the original Flutter pages and return without writes', (tester) async {
+    testWidgets('edit opens Flutter while the model row opens native settings; both return without writes', (
+      tester,
+    ) async {
       final result = await _pump(tester);
       await _tap(tester, result.views, 'provider-detail-edit');
       expect(find.byType(ProviderFormPage), findsOneWidget);
@@ -457,20 +460,22 @@ void main() {
       await _settle(tester);
       await _tap(tester, result.views, 'provider-detail-model-0');
       expect(find.byType(ProviderModelPage), findsOneWidget);
+      expect(find.byType(NativeProviderModelPage), findsOneWidget);
       expect(tester.widget<ProviderModelPage>(find.byType(ProviderModelPage)).model.id, 'qwen3-coder');
-      await tester.tap(find.byTooltip(zh.commonBack));
+      expect(result.views.settings!['title'], 'Qwen3 Coder');
+      await result.views.settingsBack();
       await _settle(tester);
       expect(result.backend!.callNames.where((call) => call != 'read'), isEmpty);
     });
 
-    testWidgets('a native model row saves through the original model page and refreshes its summary', (tester) async {
+    testWidgets('a native model row saves through native settings and refreshes its summary', (tester) async {
       final backend = sampleBackend();
       final result = await _pump(tester, backend: backend);
       await _tap(tester, result.views, 'provider-detail-model-2');
       expect(find.byType(ProviderModelPage), findsOneWidget);
-      await tester.tap(find.byType(Switch));
-      await tester.pump();
-      await tester.tap(find.text(zh.commonSave));
+      expect(find.byType(NativeProviderModelPage), findsOneWidget);
+      await _tap(tester, result.views, 'provider-model-thinking');
+      await _tap(tester, result.views, 'provider-model-save');
       await engine.flush(tester);
       expect(find.byType(ProviderModelPage), findsNothing);
       final update = backend.calls.lastWhere((call) => call.$1 == 'update').$2;

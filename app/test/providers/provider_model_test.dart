@@ -102,7 +102,7 @@ Future<_OpenerState> _open(
     goldenApp(
       home: _Opener(model: model, defaults: defaults),
       brightness: Brightness.light,
-      overrides: providerOverrides(FakeProviderBackend()),
+      overrides: [operatingSystemProvider.overrideWithValue('linux'), ...providerOverrides(FakeProviderBackend())],
     ),
   );
   await tester.tap(find.text('open'));
@@ -393,7 +393,7 @@ void main() {
         goldenApp(
           home: ProviderFormPage(existing: CustomProvider.fromProfile(gateway)),
           brightness: Brightness.light,
-          overrides: providerOverrides(backend),
+          overrides: [operatingSystemProvider.overrideWithValue('linux'), ...providerOverrides(backend)],
         ),
       );
       await settle(tester);
@@ -520,7 +520,10 @@ void main() {
       'provider_model',
       height: 1340,
       () => const ProviderModelPage(model: _qwen),
-      overrides: () => providerOverrides(FakeProviderBackend()),
+      overrides: () => [
+        operatingSystemProvider.overrideWithValue('linux'),
+        ...providerOverrides(FakeProviderBackend()),
+      ],
     );
 
     testWidgets('provider_model (en)', (tester) async {
@@ -535,7 +538,7 @@ void main() {
         goldenApp(
           home: inEnglish(const ProviderModelPage(model: _qwen)),
           brightness: Brightness.light,
-          overrides: providerOverrides(FakeProviderBackend()),
+          overrides: [operatingSystemProvider.overrideWithValue('linux'), ...providerOverrides(FakeProviderBackend())],
         ),
       );
       await tester.pump();
