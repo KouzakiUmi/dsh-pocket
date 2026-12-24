@@ -14,8 +14,9 @@ import '../../common/sheet_title_bar.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 
-/// Probes [name] and shows what it found.
-Future<void> probeMcpServer(BuildContext context, DshClient client, String name) async {
+/// Probes [name] and shows what it found. [active] suppresses a late result
+/// after its owning form retired or moved to another Host.
+Future<void> probeMcpServer(BuildContext context, DshClient client, String name, {bool Function()? active}) async {
   Feel.tick();
   McpProbeResult? result;
   Object? error;
@@ -24,7 +25,7 @@ Future<void> probeMcpServer(BuildContext context, DshClient client, String name)
   } catch (e) {
     error = e;
   }
-  if (!context.mounted) return;
+  if (!context.mounted || active?.call() == false) return;
   if (error != null && client.isOptionalEndpointAbsent(error, 'mcpManager/probe')) {
     ScaffoldMessenger.maybeOf(context)?.showBriefNotice(context.l10n.remoteWorkspaceErrUnsupported);
     return;
@@ -37,13 +38,14 @@ Future<void> probeMcpServer(BuildContext context, DshClient client, String name)
   );
 }
 
-/// Restarts [name]; a failure is said in a brief notice.
-Future<void> restartMcpServer(BuildContext context, DshClient client, String name) async {
+/// Restarts [name]; a failure is said in a brief notice while [active] still
+/// owns the page.
+Future<void> restartMcpServer(BuildContext context, DshClient client, String name, {bool Function()? active}) async {
   Feel.tick();
   try {
     await client.restartMcpServer(name);
   } catch (error) {
-    if (!context.mounted) return;
+    if (!context.mounted || active?.call() == false) return;
     final message = client.isOptionalEndpointAbsent(error, 'mcpManager/restart')
         ? context.l10n.remoteWorkspaceErrUnsupported
         : context.l10n.connectorsFailed;

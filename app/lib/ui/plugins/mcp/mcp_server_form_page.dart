@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
+import '../../../state/android_features.dart' show operatingSystemProvider;
 import '../../../state/connection_state.dart' show activeConnectionProvider;
 import '../../../state/custom_mcp_state.dart';
 import '../../common/app_dialog.dart';
@@ -27,18 +28,32 @@ import '../connector_accounts.dart';
 import 'custom_mcp_errors.dart';
 import 'mcp_probe.dart';
 import 'mcp_server_advanced_page.dart';
+import 'native_mcp_server_form_page.dart';
 
 /// Names that hold a secret: their environment rows start out as secrets.
 final _secretName = RegExp('key|token|secret|passw|auth|credential|cookie', caseSensitive: false);
 
-class McpServerFormPage extends ConsumerStatefulWidget {
+/// Add or edit a custom MCP server. Android uses the native settings mirror;
+/// every other platform keeps the original Flutter form below.
+class McpServerFormPage extends ConsumerWidget {
   const McpServerFormPage({super.key, this.existing});
 
   /// Null to add one; an editable row (its [CustomMcpServer.draft] is set).
   final CustomMcpServer? existing;
 
   @override
-  ConsumerState<McpServerFormPage> createState() => _McpServerFormPageState();
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
+      ? NativeMcpServerFormPage(existing: existing)
+      : _FlutterMcpServerFormPage(existing: existing);
+}
+
+class _FlutterMcpServerFormPage extends ConsumerStatefulWidget {
+  const _FlutterMcpServerFormPage({super.key, this.existing});
+
+  final CustomMcpServer? existing;
+
+  @override
+  ConsumerState<_FlutterMcpServerFormPage> createState() => _FlutterMcpServerFormPageState();
 }
 
 /// One header or environment row. A stored secret keeps its [ref] until a
@@ -69,7 +84,7 @@ class _Pair {
 
 enum _F { name, url, command, token }
 
-class _McpServerFormPageState extends ConsumerState<McpServerFormPage> {
+class _FlutterMcpServerFormPageState extends ConsumerState<_FlutterMcpServerFormPage> {
   late final McpServerDraft _initial = widget.existing?.draft ?? const McpServerDraft(name: '');
   late final _name = TextEditingController(text: _initial.name);
   late final _url = TextEditingController(text: _initial.url);
@@ -239,7 +254,8 @@ class _McpServerFormPageState extends ConsumerState<McpServerFormPage> {
       // Only the advanced options may have moved: a server whose other fields
       // changed elsewhere keeps the old base, so this form's save still stops.
       final before = _base;
-      if (now == null || before == null || jsonEncode(now.draft?.toJson()) != jsonEncode(before.draft?.toJson())) return;
+      if (now == null || before == null || jsonEncode(now.draft?.toJson()) != jsonEncode(before.draft?.toJson()))
+        return;
       if (mounted) setState(() => _base = now);
     } catch (_) {
       // The next save reads the list again and says what is wrong.
@@ -411,12 +427,7 @@ class _McpServerFormPageState extends ConsumerState<McpServerFormPage> {
     );
   }
 
-  List<Widget> _remote(
-    L10n l10n,
-    TextStyle mono,
-    bool busy,
-    InputDecoration Function(_F, {String? hint}) flagged,
-  ) => [
+  List<Widget> _remote(L10n l10n, TextStyle mono, bool busy, InputDecoration Function(_F, {String? hint}) flagged) => [
     SettingsSection(
       children: [
         FormFieldGroup(
@@ -504,12 +515,7 @@ class _McpServerFormPageState extends ConsumerState<McpServerFormPage> {
     ),
   ];
 
-  List<Widget> _local(
-    L10n l10n,
-    TextStyle mono,
-    bool busy,
-    InputDecoration Function(_F, {String? hint}) flagged,
-  ) => [
+  List<Widget> _local(L10n l10n, TextStyle mono, bool busy, InputDecoration Function(_F, {String? hint}) flagged) => [
     SettingsSection(
       children: [
         FormFieldGroup(
@@ -776,7 +782,6 @@ class _SecretFieldState extends State<_SecretField> {
 
 /// Opens the form; true once it saved or deleted.
 Future<bool> openMcpServerForm(BuildContext context, {CustomMcpServer? existing}) async =>
-    await Navigator.of(
-      context,
-    ).push<bool>(MaterialPageRoute<bool>(builder: (_) => McpServerFormPage(existing: existing))) ??
+    await Navigator.of(context)
+        .push<bool>(MaterialPageRoute<bool>(builder: (_) => McpServerFormPage(existing: existing))) ??
     false;

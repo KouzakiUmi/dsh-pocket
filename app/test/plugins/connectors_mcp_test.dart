@@ -11,6 +11,7 @@
 import 'dart:async';
 
 import 'package:dsh_app/l10n/l10n.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/engine_settings_state.dart';
 import 'package:dsh_app/ui/plugins/connectors_page.dart';
 import 'package:dsh_app/ui/plugins/mcp/mcp_advanced_fields.dart';
@@ -47,7 +48,10 @@ class _Host extends FakePluginCarrier {
     'schema': {
       'type': 'object',
       'dict': {
-        'servers': {'type': 'dict', 'inner': {'type': 'any'}},
+        'servers': {
+          'type': 'dict',
+          'inner': {'type': 'any'},
+        },
       },
     },
     'value': {'servers': hosted},
@@ -67,8 +71,7 @@ class _Streams extends FakeMuxLink {
   String? _accounts;
 
   /// The list as another client left it.
-  void pushServers() =>
-      _item(_servers!, {'available': true, 'revision': host.revision, 'servers': host.rows});
+  void pushServers() => _item(_servers!, {'available': true, 'revision': host.revision, 'servers': host.rows});
 
   void pushAccounts() => _item(_accounts!, {'accounts': host.accounts});
 
@@ -206,7 +209,14 @@ void main() {
     usePhoneView(tester);
     await client.mux.ready();
     await tester.pumpWidget(
-      testApp(const ConnectorsPage(), overrides: [...pluginOverrides(fakeHost(client)), ...overrides]),
+      testApp(
+        const ConnectorsPage(),
+        overrides: [
+          operatingSystemProvider.overrideWithValue('linux'),
+          ...pluginOverrides(fakeHost(client)),
+          ...overrides,
+        ],
+      ),
     );
     await pumpFrames(tester);
   }
@@ -372,7 +382,8 @@ void main() {
       },
     ];
     host.handlers['connectors/importServers'] = (args) => [
-      for (final pick in (args['picks']! as List).cast<Map<String, Object?>>()) {'id': pick['id'], 'status': 'imported'},
+      for (final pick in (args['picks']! as List).cast<Map<String, Object?>>())
+        {'id': pick['id'], 'status': 'imported'},
     ];
     await show(tester);
     await tester.tap(find.text('从 Codex / Claude Code 导入'));
@@ -440,7 +451,9 @@ void main() {
   });
 
   testWidgets("a connector's account signs in on its sheet, not under 账号", (tester) async {
-    host.bundles = [bundleJson('@deepseek-ai/dsh-feishu', version: '0.3.0-rc.2', title: {'zh': '飞书'})];
+    host.bundles = [
+      bundleJson('@deepseek-ai/dsh-feishu', version: '0.3.0-rc.2', title: {'zh': '飞书'}),
+    ];
     host.accounts = [
       _account('@deepseek-ai/dsh-feishu', package: '@deepseek-ai/dsh-feishu'),
       _account('mcp:docs', title: 'docs'),
@@ -467,7 +480,9 @@ void main() {
 
   testWidgets("switched on, a connector offers its account's own prompt", (tester) async {
     host.handlers['pluginManager/installBundle'] = (_) {
-      host.bundles = [bundleJson('@deepseek-ai/dsh-dingtalk', version: '0.3.0-rc.2', title: {'zh': '钉钉'})];
+      host.bundles = [
+        bundleJson('@deepseek-ai/dsh-dingtalk', version: '0.3.0-rc.2', title: {'zh': '钉钉'}),
+      ];
       host.accounts = [_account('dingtalk', package: '@deepseek-ai/dsh-dingtalk', title: '钉钉账号')];
       scheduleMicrotask(host.streams.pushAccounts);
       return installResult(target: '@deepseek-ai/dsh-dingtalk');
@@ -674,8 +689,16 @@ void main() {
     await pumpFrames(tester);
     expect(writes, [
       [
-        {'op': 'set', 'path': ['toolLoading'], 'value': 'on-demand'},
-        {'op': 'set', 'path': ['toolCallTimeoutMs'], 'value': 45000},
+        {
+          'op': 'set',
+          'path': ['toolLoading'],
+          'value': 'on-demand',
+        },
+        {
+          'op': 'set',
+          'path': ['toolCallTimeoutMs'],
+          'value': 45000,
+        },
       ],
     ]);
     expect(find.byKey(const ValueKey('mcp-advanced')), findsOneWidget);
@@ -751,7 +774,10 @@ void main() {
       final page = fields({'enabled': true, 'maxAttempts': 7, 'initialDelayMs': 1000}, {'maxAttempts': 3});
       page.attempts.clear();
       expect(opsOf(page), [
-        {'op': 'unset', 'path': ['reconnect', 'maxAttempts']},
+        {
+          'op': 'unset',
+          'path': ['reconnect', 'maxAttempts'],
+        },
       ]);
       page.dispose();
     });
@@ -765,9 +791,18 @@ void main() {
         field.clear();
       }
       expect(opsOf(page), [
-        {'op': 'unset', 'path': ['reconnect', 'maxAttempts']},
-        {'op': 'unset', 'path': ['reconnect', 'initialDelayMs']},
-        {'op': 'unset', 'path': ['reconnect', 'maxDelayMs']},
+        {
+          'op': 'unset',
+          'path': ['reconnect', 'maxAttempts'],
+        },
+        {
+          'op': 'unset',
+          'path': ['reconnect', 'initialDelayMs'],
+        },
+        {
+          'op': 'unset',
+          'path': ['reconnect', 'maxDelayMs'],
+        },
       ]);
       page.dispose();
     });
@@ -777,7 +812,10 @@ void main() {
       final page = fields({'initialDelayMs': 1000, 'maxDelayMs': 10000}, {'initialDelayMs': 5000});
       page.initialDelay.clear();
       expect(opsOf(page), [
-        {'op': 'unset', 'path': ['reconnect', 'initialDelayMs']},
+        {
+          'op': 'unset',
+          'path': ['reconnect', 'initialDelayMs'],
+        },
       ]);
       // A 4 s longest wait would put that 5 s first wait out of order: nothing is written.
       page.maxDelay.text = '4';
@@ -792,8 +830,15 @@ void main() {
       expect(bare.changes(l10n).problem, l10n.mcpReconnectOrder);
       bare.maxDelay.text = '0.5';
       expect(opsOf(bare), [
-        {'op': 'unset', 'path': ['reconnect', 'initialDelayMs']},
-        {'op': 'set', 'path': ['reconnect', 'maxDelayMs'], 'value': 500},
+        {
+          'op': 'unset',
+          'path': ['reconnect', 'initialDelayMs'],
+        },
+        {
+          'op': 'set',
+          'path': ['reconnect', 'maxDelayMs'],
+          'value': 500,
+        },
       ]);
       bare.dispose();
     });
