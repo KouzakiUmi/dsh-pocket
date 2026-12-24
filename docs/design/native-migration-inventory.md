@@ -398,6 +398,12 @@
 - 原生页用 `NativeSettingsPage` + `NativeActionPanel` 承载标题/导入/加载错误重试/空态、脚本名称/pattern/不兼容/开关摘要与动作；文件选择、分享、规则编辑、试一下、导入体检暂留原 Flutter helper/子页。行 id 为稳定角色/位置，不携带 script id/pattern。
 - route/context/row/operation ticket 覆盖代次、快照、路由、主机、active/live 连接/client、tavern、script 身份与 busy；A→B→A、脚本变化、确认框/动作面板/子页路由返回均 fence，旧 picker 错误不弹到新页，busy 拒绝重复 import/export/delete/toggle。新增 [native_tavern_regex_test.dart](../../app/test/tavern/native_tavern_regex_test.dart) 23 用例，旧 regex/edit/try 测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
 
+### 开发主线：酒馆草稿（未发布）
+
+- Android 的[酒馆草稿页](../../app/lib/ui/tavern/tavern_drafts_page.dart)（`TavernDraftsPage({characterId})`）在 Android 进入[原生草稿页](../../app/lib/ui/tavern/native_tavern_drafts_page.dart)，非 Android 保留原 Flutter 页；公开构造与 `route` 不变。Dart 保留 drafts/character/lorebook 状态、全部/角色过滤、target 名称、`createAuthoringDraft` 原参数、文件识别与 `createAuthoringSeed` 原参数、原 l10n 错误/unsupported、空态/加载/busy 与子页返回 invalidate。
+- 原生页承载标题/副标题、新草稿或从文件起稿、草稿摘要与打开操作；行 id 为稳定角色/位置，不携带 draftId/characterId/标题。route/generation/contextGeneration/revision/serial/request/overlay 快照覆盖 host、active/live 连接/client、tavern、characterId、draft 位置/对象与名称；A→B→A、数据/角色/世界书变化、卸载与无关路由返回退休旧闭包，文件 picker 单独放行后仍复核 route，旧结果不开页、不 seed、不弹旧错误。
+- 新增 [native_tavern_drafts_test.dart](../../app/test/tavern/native_tavern_drafts_test.dart) 18 用例，旧 drafts 测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
