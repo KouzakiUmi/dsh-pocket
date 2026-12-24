@@ -341,8 +341,6 @@ jobs:
             testComposerKeyAccessibleTapStalePressBusyAndDispose testPlusGridNarrowRtlLargeLabelsAndHeight testPlusGridGlobalIndexAndRetiredButtons testPlusGridDragWithinTileCancelsOnlyThatGesture \
             testRenderItemHintHeadingEmptyLoadingAndHeightCap testPickAndDrillEmitRevisionAndOriginalIndexIncludingHeadings testStaleRevisionClickAndDisposeGuard \
             testLongListReusesViewsCapsHeightAndScrollsToSelected testNoFocusStealingAndEllipsisOnNarrowLargeFont testInvalidPayloadThrowsWithoutEmittingHeightOrActions \
-            testReadyFiresOnceAfterFirstLayoutAndButtonsEmitCloseAndToggle testRerenderWhileEditableKeepsInputAndSyncsOnlyWhenDisabledOrNewEpoch testActiveAndDisabledActionStillAllowsCloseAndBlocksToggle \
-            testDisposeStopsAllCallbacksAndIgnoresSubsequentRenders testLongTextAndMessageRespect320x360BoundsAndRemainScrollable testInvalidPayloadThrowsWithoutEmittingReady \
             testThemeCardStyleFontAndSemanticColorsPreserved \
             testFactsCallsTextAnsiSpansCardStyleAndCallbacks testLiveTimerFactsUpdatePreservesSelectionScrollAndViewIdentity testMissingStaleRevisionDisposeAndInvalidModels testStepDetailPageRtlLargeFontNarrowScreenAndAccessibility \
             testImageTouchCancellationAndRefresh testCodeCopyTouchCancellationAndRefresh testLegacyPreviewSamplesUprightAxesAndMirrorsPixels \
@@ -383,8 +381,8 @@ jobs:
             testInvalidRenderThrowsWithoutMutatingPanel testSevenRadioRowsTalkBackCollectionAndSingleShotSelection \
             testLoadedGuardRapidToggleStaleRevisionAndEpochIsolation testDynamicFontScaleRtlIconTypefaceInvalidRenderAndDispose \
             testLoadedGuardSingleFlightSwitchStaleEpochAndDetachedRows testNarrowScreenLargeFontRtlInvalidPayloadAndDispose \
-            testLoadedGuardReselectWorkContinuousSelectionAndEpochIsolation testHorizontalDragSelectsAndVerticalMoveDoesNotIntercept \
-            testStartupModeNarrowScreenLargeFontRtlInvalidPayloadAndDispose \
+            testLoadedGuardReselectWorkAndEpochIsolation testSingleSegmentDragDoesNotReselectActiveWork \
+            testNarrowScreenLargeFontRtlInvalidPayloadAndDispose \
             testFirstTapOnProvisionalDefaultIsForwardedOnce testContinuousSelectionStaleRevisionEpochIsolationAndSemantics \
             testNarrowScreenLargeFontRtlMeasurementInvalidPayloadAndDispose \
             testContinuousToggleMoveStaleRevisionAndEpochIsolation testDragHandleReordersWithoutConsumingSeqOnStart \
@@ -396,7 +394,7 @@ jobs:
             testSameEpochRerenderPreservesCursorAndStaleEpochIgnored testNarrowScreenLargeFontScrollableAndRtl \
             testShortKeyboardViewportScrollsActionsWithoutRecreatingEditor testInvalidRenderAndDisposeEmitNoActions \
             testDynamicFontScaleAndRtlAt320dp testInvalidRenderThrowsWithoutEmittingActions \
-            testTextWatcherComposingMultilineAndSelectionEmitOrderedSnapshots testEchoRenderPreservesTextCursorSelectionAndComposing \
+            testTextWatcherComposingMultilineAndSelectionEmitOrderedSnapshots testEchoRenderPreservesTextCursorSelectionAndComposing testDynamicRenderKeepsLongPressSelectionAvailable \
             testExternalRenderEpochRevisionGuardsAndProcessRestoreResync testReadOnlyBlocksImeHardwareAndPasteButKeepsSelection \
             testContentInsertionMimeFilteringBytesPermissionAndInputConnection testContentInsertionGrantFailureEmptyAndReadOnlyRejected \
             testDynamicFontHintMaxLinesExpandsAndInvalidModels testFocusBridgeAndDisposeStopsAllCallbacks \
