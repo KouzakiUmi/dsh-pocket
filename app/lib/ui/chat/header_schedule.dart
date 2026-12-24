@@ -36,7 +36,7 @@ import 'header_schedule_format.dart';
 
 /// Rebuilds the moment a time on screen would read differently (a distance
 /// drops a unit, a day turns over).
-mixin _Retick<T extends StatefulWidget> on State<T> {
+mixin ScheduleRetick<T extends StatefulWidget> on State<T> {
   Timer? _retick;
 
   /// From `build`: rebuild once more after [wait].
@@ -100,7 +100,7 @@ class HeaderScheduleCap extends ConsumerStatefulWidget {
   ConsumerState<HeaderScheduleCap> createState() => _HeaderScheduleCapState();
 }
 
-class _HeaderScheduleCapState extends ConsumerState<HeaderScheduleCap> with _Retick<HeaderScheduleCap> {
+class _HeaderScheduleCapState extends ConsumerState<HeaderScheduleCap> with ScheduleRetick<HeaderScheduleCap> {
   bool _pressed = false;
 
   void _open(HeaderSchedules schedules) {
@@ -258,7 +258,7 @@ class ScheduleTaskSheetList extends ConsumerStatefulWidget {
   ConsumerState<ScheduleTaskSheetList> createState() => _ScheduleTaskSheetListState();
 }
 
-class _ScheduleTaskSheetListState extends ConsumerState<ScheduleTaskSheetList> with _Retick<ScheduleTaskSheetList> {
+class _ScheduleTaskSheetListState extends ConsumerState<ScheduleTaskSheetList> with ScheduleRetick<ScheduleTaskSheetList> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
@@ -355,7 +355,7 @@ class ScheduleTaskSheetPage extends ConsumerStatefulWidget {
   ConsumerState<ScheduleTaskSheetPage> createState() => _ScheduleTaskSheetPageState();
 }
 
-class _ScheduleTaskSheetPageState extends ConsumerState<ScheduleTaskSheetPage> with _Retick<ScheduleTaskSheetPage> {
+class _ScheduleTaskSheetPageState extends ConsumerState<ScheduleTaskSheetPage> with ScheduleRetick<ScheduleTaskSheetPage> {
   late ScheduleTask _task = widget.initial;
   bool _sending = false;
   String? _error;

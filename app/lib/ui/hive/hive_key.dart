@@ -97,6 +97,26 @@ final hiveGlanceProvider = Provider.autoDispose<HiveGlance>((ref) {
   );
 });
 
+extension HeaderHiveActions on HiveGlance {
+  String tooltip(BuildContext context) =>
+      roomTitle == null ? context.l10n.hiveKeyTooltip : context.l10n.hiveKeyRoom(roomTitle!);
+
+  Color? marker(BuildContext context) => waiting
+      ? Theme.of(context).colorScheme.primary
+      : busy
+      ? HiveTint.of(context).honey
+      : null;
+
+  void open(BuildContext context, {bool whole = false}) {
+    final navigator = Navigator.of(context);
+    if (!whole && HiveOver.of(context)) {
+      unawaited(navigator.maybePop());
+    } else {
+      unawaited(navigator.push(whole || room == null ? HivePage.route() : RoomPage.route(room!)));
+    }
+  }
+}
+
 class HeaderHiveKey extends ConsumerWidget {
   const HeaderHiveKey({super.key, required this.style, required this.gap});
 
@@ -108,7 +128,7 @@ class HeaderHiveKey extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     // A computer's window has 蜂巢 at its side all the time.
     final glance = isDesktop ? null : ref.watch(hiveGlanceProvider);
-    final l10n = context.l10n, scheme = Theme.of(context).colorScheme;
+    final scheme = Theme.of(context).colorScheme;
     return SmoothSize(
       duration: AppMotion.of(context, AppMotion.quick),
       child: glance == null || !glance.shown
@@ -124,18 +144,11 @@ class HeaderHiveKey extends ConsumerWidget {
                   circle: true,
                   grouped: true,
                   // Opened from there: back to it, as it was left.
-                  onTap: HiveOver.of(context)
-                      ? () => unawaited(Navigator.of(context).maybePop())
-                      : () => unawaited(
-                          Navigator.of(context)
-                              .push(glance.room == null ? HivePage.route() : RoomPage.route(glance.room!)),
-                        ),
+                  onTap: () => glance.open(context),
                   // The whole hive also from a room's conversation.
-                  onLongPress: glance.room == null
-                      ? null
-                      : () => unawaited(Navigator.of(context).push(HivePage.route())),
+                  onLongPress: glance.room == null ? null : () => glance.open(context, whole: true),
                   child: Tooltip(
-                    message: glance.roomTitle == null ? l10n.hiveKeyTooltip : l10n.hiveKeyRoom(glance.roomTitle!),
+                    message: glance.tooltip(context),
                     child: Stack(
                       alignment: Alignment.center,
                       children: [
@@ -147,7 +160,7 @@ class HeaderHiveKey extends ConsumerWidget {
                             child: DecoratedBox(
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
-                                color: glance.waiting ? scheme.primary : HiveTint.of(context).honey,
+                                color: glance.marker(context),
                                 border: Border.all(color: scheme.surface, width: 1.5),
                               ),
                               child: const SizedBox.square(dimension: 9),

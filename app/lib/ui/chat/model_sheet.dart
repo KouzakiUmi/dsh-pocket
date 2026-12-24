@@ -185,19 +185,26 @@ class ModelChip extends ConsumerWidget {
   /// The narrowest the chip gets: the chevron, no words.
   static const compactWidth = _padStart + _chevron + _padEnd;
 
+  ({String name, String? effort, VoidCallback open}) headerAction(BuildContext context, WidgetRef ref) {
+    final catalog = ref.watch(currentModelCatalogProvider);
+    final effective = selection ?? catalog?.defaultSelection;
+    final effort = effective?.reasoningEffort;
+    return (
+      name: modelShortName(effective, catalog),
+      effort: effort == null ? null : _pickerEffort(effective?.provider, effort),
+      open: () => showModelSheet(context, current: effective, onSelected: onSelected, sessionId: sessionId),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
-    final catalog = ref.watch(currentModelCatalogProvider);
-    final effective = selection ?? catalog?.defaultSelection;
-    final effort = effective?.reasoningEffort;
-    final label = modelShortName(effective, catalog);
+    final (name: label, :effort, :open) = headerAction(context, ref);
     final quick = AppMotion.of(context, AppMotion.quick);
     final scramble = AppMotion.textScramble(context);
     final em = MediaQuery.textScalerOf(context).scale(13);
     final style = theme.textTheme.labelMedium?.copyWith(fontSize: 13);
-    void open() => showModelSheet(context, current: effective, onSelected: onSelected, sessionId: sessionId);
     final chipLabel = scramble
         ? _ChipLabel(
             gap: 5,
@@ -215,7 +222,7 @@ class ModelChip extends ConsumerWidget {
                     ConstrainedBox(
                       constraints: BoxConstraints(maxWidth: em * 4.5),
                       child: TextScramble(
-                        ' · ${_pickerEffort(effective?.provider, effort)}',
+                        ' · $effort',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: style?.copyWith(color: theme.colorScheme.onSurfaceVariant, fontWeight: FontWeight.w400),
@@ -250,7 +257,7 @@ class ModelChip extends ConsumerWidget {
                       children: [
                         TextSpan(text: label),
                         TextSpan(
-                          text: ' · ${_pickerEffort(effective?.provider, effort)}',
+                          text: ' · $effort',
                           style: TextStyle(color: theme.colorScheme.onSurfaceVariant, fontWeight: FontWeight.w400),
                         ),
                       ],
@@ -273,7 +280,7 @@ class ModelChip extends ConsumerWidget {
       child: Semantics(
         label: [
           l10n.viewModelLabel(label),
-          if (effort != null) l10n.viewModelEffortLabel(_pickerEffort(effective?.provider, effort)),
+          if (effort != null) l10n.viewModelEffortLabel(effort),
         ].join(l10n.viewListSeparator),
         button: true,
         onTap: open,

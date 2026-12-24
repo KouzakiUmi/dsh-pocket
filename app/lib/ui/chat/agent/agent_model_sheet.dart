@@ -80,13 +80,17 @@ String? agentShortModel(String? id) => id?.split('/').last.replaceFirst(RegExp(r
 class AgentModelChip extends ConsumerWidget {
   const AgentModelChip({super.key});
 
+  ({String name, String? effort, VoidCallback open}) headerAction(BuildContext context, WidgetRef ref) {
+    final (:name, :effort) = _modelLabel(context.l10n, ref);
+    return (name: name, effort: effort, open: () => unawaited(showAgentModelSheet(context)));
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final (name: label, :effort) = _modelLabel(l10n, ref);
+    final (name: label, :effort, :open) = headerAction(context, ref);
     final theme = Theme.of(context);
     final em = MediaQuery.textScalerOf(context).scale(13);
-    void open() => unawaited(showAgentModelSheet(context));
     return GlassSurface(
       tier: GlassTier.chrome,
       style: DshThemeStyle.of(context).headerGlass(theme.colorScheme),

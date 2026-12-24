@@ -174,6 +174,24 @@ class HeaderAgentsKey extends StatelessWidget {
   static const padding = 14.0;
   static const glyph = 18.0;
 
+  String actionLabel(BuildContext context) {
+    final l10n = context.l10n;
+    final count = agents.children;
+    return agents.hasTeam
+        ? (count > 0 ? l10n.botsTeamMemberCount(count) : l10n.botsAgentTeam)
+        : agents.running > 0
+        ? l10n.botsSubagentRunningCount(count, agents.running)
+        : l10n.botsSubagentCount(count);
+  }
+
+  void openFrom(BuildContext context) {
+    if (agents.hasTeam) {
+      Navigator.of(context).push(TeamPage.route(sessionId: sessionId));
+    } else {
+      showLineageSheet(context, sessionId: sessionId);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
@@ -181,11 +199,7 @@ class HeaderAgentsKey extends StatelessWidget {
     final team = agents.hasTeam ? agents.team : null;
     final count = agents.children;
     final running = agents.running > 0;
-    final label = team != null
-        ? (count > 0 ? l10n.botsTeamMemberCount(count) : l10n.botsAgentTeam)
-        : running
-        ? l10n.botsSubagentRunningCount(count, agents.running)
-        : l10n.botsSubagentCount(count);
+    final label = actionLabel(context);
     final icon = Icon(
       team != null ? AppIcons.team : AppIcons.subagents,
       size: glyph,
@@ -215,13 +229,7 @@ class HeaderAgentsKey extends StatelessWidget {
         ],
       ),
     );
-    void open() {
-      if (team != null) {
-        Navigator.of(context).push(TeamPage.route(sessionId: sessionId));
-      } else {
-        showLineageSheet(context, sessionId: sessionId);
-      }
-    }
+    void open() => openFrom(context);
 
     return Tooltip(
       message: label,

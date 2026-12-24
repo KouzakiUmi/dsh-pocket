@@ -21,6 +21,10 @@ class NativeActionPanelPlugin : FlutterPlugin {
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         snapshots = ProcessRowSnapshots(binding)
+        binding.register("dsh/native/chat_header") { context, action, _ ->
+            val header = NativeChatHeader(context, action)
+            ActionView(header, header::render, header::dispose)
+        }
         binding.register("dsh/native/composer_key") { context, action, _ ->
             val key = NativeComposerKey(context, action)
             ActionView(key, { data, _, icons -> key.render(data, icons) }, key::dispose)
