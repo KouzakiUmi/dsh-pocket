@@ -1,9 +1,11 @@
 import 'package:dsh_app/l10n/l10n.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/attachments.dart';
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
+import 'package:dsh_app/ui/chat/widgets/native_subagent_grant.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -11,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'support/composer_views.dart';
 import 'support/harness.dart';
 import 'support/pending_notice_harness.dart';
 
@@ -124,6 +127,102 @@ void main() {
       expect(h.client.calls, ['prompt:queue:once', 'cancel:s']);
     } finally {
       await h.dispose();
+    }
+  });
+
+  group('Android ChatScreen subagent grant capsule', () {
+    const child = 'android-child', parent = 'android-parent';
+
+    Future<(ComposerViews, ProviderContainer, ChatHarness)> mount(
+      WidgetTester tester, {
+      SubagentMode? mode,
+      bool running = false,
+      Size? logicalSize,
+      double keyboard = 0,
+    }) async {
+      fakeConnection.client.routeSubagent(SubagentAddress(parentSessionId: parent, childSessionId: child, mode: mode ?? SubagentMode.continuable));
+      final h = ChatHarness(session: child, states: {
+        child: ChatState(loading: false, running: running), parent: const ChatState(loading: false),
+      });
+      usePhoneView(tester);
+      if (logicalSize != null) tester.view.physicalSize = logicalSize * 2;
+      tester.view.viewInsets = FakeViewPadding(bottom: keyboard * 2);
+      addTearDown(tester.view.resetViewInsets);
+      mockClipboard(tester);
+      final views = ComposerViews()..install();
+      await tester.pumpWidget(testApp(const ChatScreen(), overrides: [
+        ...h.overrides,
+        operatingSystemProvider.overrideWithValue('android'),
+      ]));
+      await pumpFrames(tester, 8);
+      return (views, ProviderScope.containerOf(tester.element(find.byType(ChatScreen))), h);
+    }
+
+    Composer composer(WidgetTester tester) => tester.widget<Composer>(find.byType(Composer));
+
+    testWidgets('replaces the switch row with a fixed capsule that unlocks sending', (tester) async {
+      final (views, _, h) = await mount(tester);
+      expect(find.byType(SwitchListTile), findsNothing);
+      expect(find.byType(NativeSubagentGrant), findsOneWidget);
+      final size = tester.getSize(find.byType(NativeSubagentGrant));
+      expect(size.height, 34);
+      expect(size.width, inInclusiveRange(140, 190));
+      expect(views.model('grant')['checked'], isFalse);
+      expect(composer(tester).sendAllowed, isFalse);
+      composer(tester).onSend();
+      await pumpFrames(tester, 3);
+      expect(h.controllers[child]!.sent, isEmpty);
+      await views.pick('grant', index: 0);
+      await pumpFrames(tester, 4);
+      expect(views.model('grant')['checked'], isTrue);
+      expect(composer(tester).sendAllowed, isTrue);
+      composer(tester).controller.text = 'hello';
+      composer(tester).onSend();
+      await pumpFrames(tester, 4);
+      expect(h.controllers[child]!.sent, ['hello']);
+    });
+
+    testWidgets('returning to the child ignores the previous visit capsule', (tester) async {
+      final (views, c, h) = await mount(tester);
+      final oldChannel = views.channel('grant');
+      final oldRevision = views.model('grant')['revision'] as int;
+      c.read(currentSessionProvider.notifier).select(parent);
+      await pumpFrames(tester, 4);
+      expect(find.byType(NativeSubagentGrant), findsNothing);
+      c.read(currentSessionProvider.notifier).select(child);
+      await pumpFrames(tester, 4);
+      expect(find.byType(NativeSubagentGrant), findsOneWidget);
+      expect(composer(tester).sendAllowed, isFalse);
+      await views.pick('grant', index: 0, target: oldChannel, revision: oldRevision, event: 1);
+      await pumpFrames(tester, 4);
+      expect(composer(tester).sendAllowed, isFalse);
+      composer(tester).onSend();
+      await pumpFrames(tester, 3);
+      expect(h.controllers[child]!.sent, isEmpty);
+    });
+
+    testWidgets('is hidden in a read-only one-shot subagent', (tester) async {
+      final (views, _, _) = await mount(tester, mode: SubagentMode.oneShot);
+      expect(find.byType(NativeSubagentGrant), findsNothing);
+      expect(find.byType(SwitchListTile), findsNothing);
+      expect(views.models.values.where((m) => m['mode'] == 'grant'), isEmpty);
+    });
+
+    for (final (name, keyboard) in [('narrow screen', 0.0), ('narrow screen with keyboard', 300.0)]) {
+      testWidgets('stays reachable on a $name while the turn runs', (tester) async {
+        final (views, _, _) = await mount(tester, running: true, logicalSize: const Size(280, 640), keyboard: keyboard);
+        final rect = tester.getRect(find.byType(NativeSubagentGrant));
+        expect(rect.height, 34);
+        expect(rect.width, inInclusiveRange(140, 190));
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(280));
+        expect(rect.top, greaterThanOrEqualTo(0));
+        expect(rect.bottom, lessThanOrEqualTo(640 - keyboard));
+        await views.pick('grant', index: 0);
+        await pumpFrames(tester, 4);
+        expect(views.model('grant')['checked'], isTrue);
+        expect(composer(tester).sendAllowed, isTrue);
+      });
     }
   });
 }
