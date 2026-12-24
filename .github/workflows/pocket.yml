@@ -134,6 +134,7 @@ jobs:
             test/chat/voice_reconnect_owner_test.dart test/session/native_session_artifacts_test.dart
             test/chat/native_composer_key_test.dart test/chat/native_composer_strip_test.dart
             test/chat/native_composer_editor_test.dart
+            test/chat/native_subagent_grant_test.dart test/chat/subagent_send_opt_in_test.dart
             test/drawer/native_drawer_filters_test.dart test/drawer/native_drawer_list_test.dart
             test/common/native_panel_placeholder_test.dart
             test/chat/send_menu_owner_test.dart test/chat/send_modes_test.dart
