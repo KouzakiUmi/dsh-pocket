@@ -7,14 +7,15 @@
     "pocket-acp-timeout",
     "pocket-remove-gemini-cli",
     "pocket-pi-compaction",
-    "pocket-terminal-acp"
+    "pocket-terminal-acp",
+    "pocket-perch-models"
   ],
   "version": "0.21.2",
   "commit": "ede33a9878c0a011468fdf54b2f699169f7e8ecf",
   "files": {
     "agent-backends.mjs": {
-      "bytes": 1184646,
-      "sha256": "0ab47da4296fc8e5e3c113081542382d21cecddc293b962bba1c0664c925ad35"
+      "bytes": 1193215,
+      "sha256": "8a24708cf18cedfaefe4565c3e0f3c4e43cbb218c40aac16304fad1159100e3d"
     }
   }
 }
