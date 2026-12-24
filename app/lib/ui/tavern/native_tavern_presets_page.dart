@@ -245,8 +245,10 @@ class _NativeTavernPresetsPageState extends ConsumerState<NativeTavernPresetsPag
     AsyncValue<List<TavernPresetSummary>>? presets,
     AsyncValue<TavernPresetSelection>? selection,
   ]) {
-    final list = presets ?? ref.read(tavernPresetsProvider);
-    final selected = selection ?? ref.read(tavernPresetSelectionProvider(null));
+    // Explicit types: `??` infers ref.read's generic from the nullable left
+    // operand, which would otherwise widen these to nullable AsyncValues.
+    final AsyncValue<List<TavernPresetSummary>> list = presets ?? ref.read(tavernPresetsProvider);
+    final AsyncValue<TavernPresetSelection> selected = selection ?? ref.read(tavernPresetSelectionProvider(null));
     return (
       route: _routeTicket(),
       revision: _revision,

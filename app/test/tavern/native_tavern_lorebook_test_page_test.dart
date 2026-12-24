@@ -201,7 +201,7 @@ void main() {
     final result = await _open(tester, tavern: tavern);
     await _input(tester, result.views, '地下室');
     await _run(tester, result.views);
-    expect(tavern.calls, [(_character, '地下室')]);
+    expect(tavern.calls, [(characterId: _character, text: '地下室')]);
     expect(result.views.settingsRow('tavern-lore-test-busy')['title'], zh.commonInProgress);
     expect(result.views.settingsRow('tavern-lore-test-run')['enabled'], isFalse);
     final busy = _actions(tester);
@@ -323,7 +323,7 @@ void main() {
     await _settle(tester);
     await _input(tester, result.views, '新 line');
     await _run(tester, result.views);
-    expect(tavern.calls, [(_character, '旧 line'), (_character, '新 line')]);
+    expect(tavern.calls, [(characterId: _character, text: '旧 line'), (characterId: _character, text: '新 line')]);
     tavern.pending[1].complete({'activated': []});
     await _settle(tester);
     expect(result.views.settingsRow('tavern-lore-test-none')['title'], zh.tavernLoreTestNone);
