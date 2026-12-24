@@ -1,14 +1,13 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart' show operatingSystemProvider;
 import '../../phone/phone_channel.dart';
 import '../../state/phone_skills_state.dart';
 import '../../state/phone_state.dart' show phoneChannelProvider;
@@ -21,8 +20,10 @@ import '../shell/page_frame.dart';
 import '../features/feature_kit.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'native_phone_skills_page.dart';
 import 'phone_skill_chat.dart';
 import 'phone_skill_detail_page.dart';
+import 'phone_skill_import.dart';
 import 'phone_widgets.dart';
 
 /// 手机技能 (docs/design/phone-control.md): 「从做过的事里学」, the skills
@@ -38,9 +39,26 @@ class PhoneSkillsPage extends ConsumerStatefulWidget {
   ConsumerState<PhoneSkillsPage> createState() => _PhoneSkillsPageState();
 }
 
+/// Android renders [NativePhoneSkillsPage]; other platforms keep the Flutter page.
+class _PhoneSkillsPageState extends ConsumerState<PhoneSkillsPage> {
+  @override
+  Widget build(BuildContext context) => ref.watch(operatingSystemProvider) == 'android'
+      ? NativePhoneSkillsPage(drafts: widget.drafts)
+      : _FlutterPhoneSkillsPage(drafts: widget.drafts);
+}
+
 enum _Tab { mine, drafts }
 
-class _PhoneSkillsPageState extends ConsumerState<PhoneSkillsPage> {
+class _FlutterPhoneSkillsPage extends ConsumerStatefulWidget {
+  const _FlutterPhoneSkillsPage({this.drafts = false});
+
+  final bool drafts;
+
+  @override
+  ConsumerState<_FlutterPhoneSkillsPage> createState() => _FlutterPhoneSkillsPageState();
+}
+
+class _FlutterPhoneSkillsPageState extends ConsumerState<_FlutterPhoneSkillsPage> {
   late _Tab _tab = widget.drafts ? _Tab.drafts : _Tab.mine;
   bool _importing = false;
 
@@ -189,26 +207,20 @@ class _PhoneSkillsPageState extends ConsumerState<PhoneSkillsPage> {
     var writing = false;
     setState(() => _importing = true);
     try {
-      final markdown = await _pickSkillMarkdown();
+      final markdown = await pickSkillMarkdown();
       if (markdown == null || !mounted || route?.isCurrent == false) return;
       final preview = await ref.read(phoneChannelProvider).previewSkillImport(markdown);
       if (!mounted || route?.isCurrent == false) return;
-      final confirmed = await _confirmSkillImport(context, preview);
+      final confirmed = await confirmSkillImport(context, preview);
       if (confirmed != true || !mounted || route?.isCurrent == false) return;
       writing = true;
       await ref.read(phoneSkillsProvider.notifier).importMarkdown(markdown);
       if (!mounted || route?.isCurrent == false) return;
       setState(() => _tab = _Tab.mine);
       showBriefNotice(context, l10n.phoneSkillImportDone);
-    } on _ImportFileProblem catch (e) {
+    } on SkillImportFileProblem catch (e) {
       if (!mounted || route?.isCurrent == false) return;
-      showBriefNotice(context, switch (e) {
-        _ImportFileProblem.extension => l10n.phoneSkillImportExtension,
-        _ImportFileProblem.format => l10n.phoneSkillImportEncoding,
-        _ImportFileProblem.bytes => l10n.phoneSkillImportFileTooLarge,
-        _ImportFileProblem.codeUnits => l10n.phoneSkillImportTextTooLong,
-        _ImportFileProblem.unreadable => l10n.phoneSkillImportReadFailed,
-      });
+      showBriefNotice(context, skillImportProblemText(context, e));
     } on PhoneSkillException catch (e) {
       if (!mounted || route?.isCurrent == false) return;
       showBriefNotice(context, switch (e.code) {
@@ -230,79 +242,6 @@ class _PhoneSkillsPageState extends ConsumerState<PhoneSkillsPage> {
       if (mounted) showBriefNotice(context, skillErrorText(context, e));
     }
   }
-}
-
-enum _ImportFileProblem { extension, format, bytes, codeUnits, unreadable }
-
-Future<String?> _pickSkillMarkdown() async {
-  const maxBytes = 96 * 1024;
-  const maxCodeUnits = 32 * 1024;
-  final bytes = BytesBuilder();
-  try {
-    // Check the filename, not the MIME type: Android may label .md as plain text.
-    final file = await FilePicker.pickFile();
-    if (file == null) return null;
-    if (!file.name.toLowerCase().endsWith('.md')) throw _ImportFileProblem.extension;
-    final reportedSize = file.lengthSync();
-    if (reportedSize != null && reportedSize > maxBytes) throw _ImportFileProblem.bytes;
-    await for (final chunk in file.readAsByteStream()) {
-      // Size metadata can be absent or stale. Cancel at overflow without keeping the chunk.
-      if (chunk.length > maxBytes - bytes.length) throw _ImportFileProblem.bytes;
-      bytes.add(chunk);
-    }
-  } on _ImportFileProblem {
-    rethrow;
-  } on Object {
-    throw _ImportFileProblem.unreadable;
-  }
-  final String markdown;
-  try {
-    markdown = utf8.decode(bytes.takeBytes());
-  } on FormatException {
-    throw _ImportFileProblem.format;
-  }
-  // String.length counts UTF-16 code units, like the native validator.
-  if (markdown.length > maxCodeUnits) throw _ImportFileProblem.codeUnits;
-  return markdown;
-}
-
-Future<bool?> _confirmSkillImport(BuildContext context, PhoneSkillImportPreview preview) {
-  final l10n = context.l10n;
-  return showAppDialog<bool>(
-    context: context,
-    builder: (dialog) => AlertDialog(
-      title: Text(l10n.phoneSkillImportPreview),
-      scrollable: true,
-      content: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 12,
-        children: [
-          Text(l10n.phoneSkillImportPreviewHint),
-          Text(preview.display, style: Theme.of(dialog).textTheme.titleMedium),
-          if (preview.name != preview.display) Text(preview.name),
-          Text(l10n.phoneSkillApps(preview.apps.join(l10n.viewListSeparator))),
-          for (final (title, value) in [
-            (l10n.phoneSkillFieldDescription, preview.description),
-            (l10n.phoneSkillFieldWhen, preview.whenToUse),
-            for (final (title, read) in skillSections(dialog)) (title, read(preview.sections)),
-          ])
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [Text(title, style: Theme.of(dialog).textTheme.titleSmall), Text(value)],
-            ),
-        ],
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(dialog), child: Text(l10n.commonClose)),
-        FilledButton(
-          onPressed: () {
-            if (ModalRoute.of(dialog)?.isCurrent == true) Navigator.pop(dialog, true);
-          },
-          child: Text(l10n.phoneSkillImportConfirm),
-        ),
-      ],
-    ),
-  );
 }
 
 class _SkillRow extends ConsumerWidget {
@@ -362,7 +301,13 @@ String skillErrorText(BuildContext context, PhoneSkillException e) {
   };
 }
 
-Future<void> confirmDeleteSkill(BuildContext context, WidgetRef ref, String name, String display) async {
+Future<void> confirmDeleteSkill(
+  BuildContext context,
+  WidgetRef ref,
+  String name,
+  String display, {
+  bool Function()? canDelete,
+}) async {
   final l10n = context.l10n;
   final yes = await showAppDialog<bool>(
     context: context,
@@ -380,11 +325,12 @@ Future<void> confirmDeleteSkill(BuildContext context, WidgetRef ref, String name
     ),
   );
   if (yes != true) return;
+  if (canDelete?.call() == false) return;
   Feel.thud();
   try {
     await ref.read(phoneSkillsProvider.notifier).delete(name);
   } on PhoneSkillException catch (e) {
-    if (context.mounted) showBriefNotice(context, skillErrorText(context, e));
+    if (context.mounted && canDelete?.call() != false) showBriefNotice(context, skillErrorText(context, e));
   }
 }
 
@@ -438,7 +384,13 @@ class PhoneSkillAppIcon extends ConsumerWidget {
 /// change, and 收下 / 改一改 / 不要. Used on the skills page and in the chat
 /// the task ran in ([showSource] off there).
 class PhoneSkillDraftCard extends ConsumerStatefulWidget {
-  const PhoneSkillDraftCard({super.key, required this.draft, this.showSource = true, this.compact = false, this.onHandled});
+  const PhoneSkillDraftCard({
+    super.key,
+    required this.draft,
+    this.showSource = true,
+    this.compact = false,
+    this.onHandled,
+  });
 
   final PhoneSkillDraft draft;
   final bool showSource;
@@ -609,36 +561,57 @@ class _PhoneSkillDraftCardState extends ConsumerState<PhoneSkillDraftCard> {
   Future<void> _discard() async {
     if (_busy) return;
     final onHandled = widget.onHandled;
-    final notifier = ref.read(phoneSkillsProvider.notifier);
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final l10n = context.l10n;
     setState(() => _busy = true);
-    var undone = false;
-    final hidden = HiddenSkillDrafts.of(ref)..hide(_draft.id);
-    final bar = messenger?.showSnackBar(
-      SnackBar(
-        // A screen reader needs the time to reach 「撤销」; closing it discards.
-        persist: MediaQuery.of(context).accessibleNavigation,
-        showCloseIcon: MediaQuery.of(context).accessibleNavigation,
-        content: Text(l10n.phoneSkillDiscarded),
-        duration: const Duration(seconds: 5),
-        action: SnackBarAction(
-          label: l10n.phoneSkillUndo,
-          onPressed: () {
-            undone = true;
-            hidden.show(_draft.id);
-          },
-        ),
+    final result = await discardPhoneSkillDraft(ref: ref, context: context, draft: _draft);
+    if (result == PhoneSkillDraftDiscardResult.discarded) onHandled?.call();
+  }
+}
+
+enum PhoneSkillDraftDiscardResult { undone, discarded, failed, abandoned }
+
+/// The shared five-second undo window. Flutter chat cards keep their historical
+/// behaviour of finishing after they leave the screen; native pages pass
+/// [mayDiscard] so a retired host, route or listing snapshot abandons the write.
+Future<PhoneSkillDraftDiscardResult> discardPhoneSkillDraft({
+  required WidgetRef ref,
+  required BuildContext context,
+  required PhoneSkillDraft draft,
+  bool Function()? mayDiscard,
+}) async {
+  final notifier = ref.read(phoneSkillsProvider.notifier);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final l10n = context.l10n;
+  final accessible = MediaQuery.of(context).accessibleNavigation;
+  var undone = false;
+  final hidden = HiddenSkillDrafts.of(ref)..hide(draft.id);
+  final bar = messenger?.showSnackBar(
+    SnackBar(
+      // A screen reader needs the time to reach 「撤销」; closing it discards.
+      persist: accessible,
+      showCloseIcon: accessible,
+      content: Text(l10n.phoneSkillDiscarded),
+      duration: const Duration(seconds: 5),
+      action: SnackBarAction(
+        label: l10n.phoneSkillUndo,
+        onPressed: () {
+          undone = true;
+          hidden.show(draft.id);
+        },
       ),
-    );
-    await (bar?.closed ?? Future<void>.delayed(const Duration(seconds: 5)));
-    if (undone) return;
-    try {
-      await notifier.discard(_draft.id);
-      onHandled?.call();
-    } on PhoneSkillException {
-      hidden.show(_draft.id);
-    }
+    ),
+  );
+  await (bar?.closed ?? Future<void>.delayed(const Duration(seconds: 5)));
+  if (undone) return PhoneSkillDraftDiscardResult.undone;
+  if (mayDiscard?.call() == false) {
+    hidden.show(draft.id);
+    return PhoneSkillDraftDiscardResult.abandoned;
+  }
+  try {
+    await notifier.discard(draft.id);
+    return PhoneSkillDraftDiscardResult.discarded;
+  } on PhoneSkillException {
+    hidden.show(draft.id);
+    return PhoneSkillDraftDiscardResult.failed;
   }
 }
 
