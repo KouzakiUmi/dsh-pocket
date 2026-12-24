@@ -345,6 +345,12 @@
 - 原生页用 settings 行重组参数、prefill 与 prompt 摘要/操作；自定义数字对话框、prefill/prompt 文本编辑、prompt 编辑 sheet 与拖拽排序 sheet 暂留原 Flutter 实现。原详情页无添加/删除操作，未新增。行 id 为稳定位置/角色，不携带 preset id/正文。
 - ticket 覆盖 generation、presetId、preset/raw、主机、active/live 连接/client、tavern、route、editVersion、overlay；prompt/order lease 另捕获 id/index/version 与 busy。主机/连接/tavern/preset 变化与外部文档变化退休旧闭包，自身写入 receipt 可 reconcile；迟到结果不写新 preset、不 pop 新路由、不弹旧错误。新增 [native_tavern_preset_test.dart](../../app/test/tavern/native_tavern_preset_test.dart) 16 用例，旧测试固定 Linux 并保留断言，新增 `tavern` CI 套件，全部待 CI 与真机验证。
 
+### 开发主线：酒馆世界书（未发布）
+
+- Android 的[酒馆世界书列表与条目编辑](../../app/lib/ui/tavern/tavern_lorebook_page.dart)（`TavernLorebookPage`/`TavernLorebookEntryPage`）在 Android 进入[原生列表](../../app/lib/ui/tavern/native_tavern_lorebook_page.dart)与[原生编辑页](../../app/lib/ui/tavern/native_tavern_lorebook_entry_page.dart)，非 Android 保留原 Flutter 页；`TavernLorebookTestPage` 仍从原生入口 push 原 Flutter 测试页。Dart 保留书名/排序条目摘要/关键词/常驻/启用、编辑/加条目/测试/空态/错误重试，以及 name/keys/content/secondary/order、enabled/constant、position/depth/role/logic/chance/case/whole 字段与保存/删除/测试。
+- 文本字段使用原生 draft，content 通过原 `TavernMessageEditPage` 多行编辑且只传摘要到原生模型；number 按 Kotlin 实际 String payload 解析并校验范围。保存只写 `_changes`，新增写完整 `_fields`；删除确认、错误文案、DiscardGuard 保留。`TavernEntryHome` 新增默认 `currentEntry`，card/library home 检测条目移除/替换。行 id 仅位置/角色，不携带 entry id/正文。
+- ticket 覆盖 generation/revision/overlay、主机、active/live 连接/client、tavern、route、characterId、home 与 entry raw 快照；A→B→A、外部文档变化与迟到结果不 pop/不弹旧错误，busy 拒绝重复保存/删除。新增 [native_tavern_lorebook_test.dart](../../app/test/tavern/native_tavern_lorebook_test.dart) 24 用例，旧 lorebook/library/narrow 测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
