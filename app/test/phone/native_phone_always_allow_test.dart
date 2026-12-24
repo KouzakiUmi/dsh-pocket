@@ -381,6 +381,16 @@ void main() {
     await _settle(tester);
     expect(native.callsOf('setPolicies'), isEmpty);
 
+    // Returning to the original host still rejects captures from before the switch.
+    host.switchTo(HostRef.local);
+    await _settle(tester);
+    await secondActions['always-allow-row']!(false);
+    await secondActions['always-allow-0']!(true);
+    await secondActions['always-allow-add']!(true);
+    await _settle(tester);
+    expect(native.callsOf('setPolicies'), isEmpty);
+    expect(find.byType(AlertDialog), findsNothing);
+
     // Connection identity change invalidates callbacks captured after host switch.
     final thirdActions = tester.widget<NativeSettingsPage>(find.byType(NativeSettingsPage)).data.actions;
     final connection = fakeConnection;

@@ -34,6 +34,10 @@ class _NativePhoneAlwaysAllowPageState extends ConsumerState<NativePhoneAlwaysAl
   @override
   void initState() {
     super.initState();
+    // A host or connection change retires every captured row callback, even
+    // when the page later returns to the same host.
+    ref.listenManual(activeHostProvider, (_, _) => _generation++);
+    ref.listenManual(activeConnectionProvider, (_, _) => _generation++);
     // Fresh: the lists may have changed since the provider's last read.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_phone.refresh());
