@@ -297,6 +297,12 @@
 - 密钥、header 值、extraEnv 值不进入原生模型；密钥通过 Flutter `MaskedTextController` 弹层编辑/粘贴，header/env 值仅显示掩码。DSH 凭据选择/确认、模型选择、手动模型、Pi reasoning 清单、headers/env 编辑、切换风险/重启确认和删除确认暂留原 Flutter helper。`focusPiModel` 打开高级区并定位 Pi reasoning 行；原生失败原位重试/取消。
 - 回调凭据含页面代次、路由、active/live 连接/client、ModelChannels 快照、channel identity/revision、draft signature/modelSourceRevision、credential/importHost、busy/saving/selecting 与 overlay token；A→B→A、旧连接/快照/弹层/剪贴板/保存/切换均拒绝旧闭包。新增 [native_model_channel_test.dart](../../app/test/remote/native_model_channel_test.dart) 17 用例，旧导入 Flutter 测试固定 iOS、原断言保留并增加原生入口断言，已接入 `single_mode_tests`，待 CI 与真机 IME/键盘/ TalkBack 验证。
 
+### 开发主线：Agent 指令文件编辑（未发布）
+
+- Android 的[Agent 指令文件页](../../app/lib/ui/remote/agent_instruction_file_page.dart)（`AgentInstructionFilePage`）在 Android 进入[原生设置页](../../app/lib/ui/remote/native_agent_instruction_file_page.dart)，非 Android 保留原 Flutter 页；`instructionFileName`、构造参数与 `route` 签名不变。Dart 保留 owner 身份、加载/错误/未支持提示、正文控制器、DiscardGuard、`saveInstructionFile(path,text)`、成功后 `Feel.finished` → invalidate `agentInventoryProvider(backendId)` → 更新 clean → 仅原 route 仍 active/current/同一实例时 pop，以及原错误映射。
+- 因当前 Kotlin draft 的 multiline 字段未传入编辑模型，正文使用 Flutter 多行编辑弹层（12 行起、multiline、关闭自动纠正/建议），Dart 仍是正文真源；原生页只展示路径/状态/摘要与保存/取消操作，正文不进入原生模型。回调校验 mounted、route、主机、连接/client、owner、路径、代次、编辑版本/文本快照与 busy；A→B→A、owner 变化、旧弹层与迟到加载/保存均被拒绝。
+- 新增 [native_agent_instruction_test.dart](../../app/test/remote/native_agent_instruction_test.dart) 16 项回归，旧 owner 测试固定 iOS 并保留断言，已接入 `single_mode_tests`；全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
