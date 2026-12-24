@@ -301,7 +301,11 @@ void main() {
 
     String? current(WidgetTester tester) => tester.widget<Text>(find.byKey(const ValueKey('seat-current-model'))).data;
 
-    Future<FakeAgentServer> mount(WidgetTester tester, {required String Function() active, String? legacyRoute}) async {
+    Future<FakeAgentServer> mount(
+      WidgetTester tester, {
+      required String Function() active,
+      String? legacyRoute,
+    }) async {
       usePhoneView(tester);
       final server = FakeAgentServer();
       final client = server.client();
@@ -399,7 +403,7 @@ void main() {
               ),
             ),
           ),
-          overrides: [hiveProvider.overrideWith((ref) => hive)],
+          overrides: [hiveProvider.overrideWith((_) => hive)],
         ),
       );
       await pumpFrames(tester);
@@ -437,12 +441,16 @@ void main() {
       expect(picks().single['key'], agyKey);
       expect(picks().single['model'], 'b');
       expect(current(tester), 'First');
+      expect(find.text(appL10n.sessionModelMismatch), findsOneWidget);
 
       // Switch the gateway route without changing what ACP reports.
       active = 'later';
       final before = server.requests.length;
       await tapRow(tester, find.text(appL10n.sessionModelRefresh));
-      expect(server.requests.skip(before).map((req) => req['op']), containsAll(['channels', 'list', 'capabilities']));
+      expect(
+        server.requests.skip(before).map((req) => req['op']),
+        containsAll(['channels', 'list', 'capabilities']),
+      );
       expect(current(tester), 'First');
       expect(model('a'), findsNothing);
       expect(model('b'), findsOneWidget);
@@ -450,6 +458,7 @@ void main() {
       expect(find.textContaining('Next'), findsNothing);
       expect(find.textContaining('Later'), findsOneWidget);
       expect(model('fresh'), findsNothing);
+      expect(find.text(appL10n.sessionModelMismatch), findsNothing);
       await tapRow(tester, unavailable('fresh'));
       expect(picks(), hasLength(1));
 
@@ -461,10 +470,10 @@ void main() {
       expect(model('b'), findsOneWidget);
       expect(unavailable('fresh'), findsNothing);
       expect(find.text(appL10n.channelSavedRestartHint), findsNothing);
-      expect(server.requests.where((req) => req['op'] == 'capabilities').map((req) => req['key']).toSet(), {
-        agyKey,
-        'dsh/2',
-      });
+      expect(
+        server.requests.where((req) => req['op'] == 'capabilities').map((req) => req['key']).toSet(),
+        {agyKey, 'dsh/2'},
+      );
     });
 
     testWidgets('a session on an old route shows the active catalog as unavailable until restart', (tester) async {
