@@ -74,7 +74,7 @@ final _pocketGitBridgeProvider = Provider<_PocketGitBridge>((ref) => _PocketGitB
 /// Only the delivery result crosses into the UI. Never surface platform errors
 /// because their details could contain method arguments.
 final pocketGitBridgeProvider = FutureProvider<bool?>((ref) async {
-  final (restoring, credential) = ref.watch(
+  final (restoring, _) = ref.watch(
     pocketGitAccountProvider.select((s) => (s.phase == GitHubAccountPhase.restoring, s.credential)),
   );
   if (restoring) return null;
@@ -83,17 +83,22 @@ final pocketGitBridgeProvider = FutureProvider<bool?>((ref) async {
   if (account.phase == GitHubAccountPhase.signedIn) {
     final GitHubAccountCredential? fresh;
     try {
-      fresh = await ref.read(pocketGitAccountProvider.notifier).ensureFresh();
+      fresh = await ref.read(pocketGitAccountProvider.notifier).ensureFresh(validate: true);
     } on Object {
       // A transient refresh failure must not clear a token native already has;
       // keep the existing failed UI state and let retry try again.
       return false;
     }
     if (!ref.mounted) return null;
+    if (fresh == null) return false;
     final latest = ref.read(pocketGitAccountProvider);
-    if (latest.phase == GitHubAccountPhase.signedIn) {
-      token = latest.credential?.token ?? fresh?.token ?? credential?.token;
+    final latestCredential = latest.credential;
+    if (latest.phase != GitHubAccountPhase.signedIn ||
+        latestCredential == null ||
+        !identical(latestCredential.session, fresh.session)) {
+      return false;
     }
+    token = latestCredential.token;
   }
   // A signed-out or unreadable account, or an invalid refresh, explicitly
   // clears the native binding. Other phases have no credential to mirror.

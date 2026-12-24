@@ -65,6 +65,10 @@ class GitHubTestAccountController extends GitHubAccountController {
       verificationUri: Uri.parse('https://github.com/login/device'),
     );
   }
+
+  @override
+  Future<GitHubAccountCredential?> ensureFresh({bool force = false, bool validate = false}) async =>
+      state.phase == GitHubAccountPhase.signedIn ? state.credential : null;
 }
 
 class TestTimer implements Timer {

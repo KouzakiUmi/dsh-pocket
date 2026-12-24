@@ -39,7 +39,13 @@ void main() {
       });
       return true;
     });
-    final scope = ProviderContainer(overrides: [githubAccountStoreProvider.overrideWithValue(store)]);
+    final http = FakeGitHubHttp((method, url, headers, body) => githubJsonResponse({'id': 42, 'login': 'test-user'}));
+    final scope = ProviderContainer(
+      overrides: [
+        githubAccountStoreProvider.overrideWithValue(store),
+        githubHttpFactoryProvider.overrideWithValue((_) => http),
+      ],
+    );
     addTearDown(scope.dispose);
     final sub = scope.listen(pocketGitBridgeProvider, (_, _) {}, fireImmediately: true);
     addTearDown(sub.close);
@@ -50,6 +56,7 @@ void main() {
     await account.ready;
     expect(await scope.read(pocketGitBridgeProvider.future), isTrue);
     expect(calls, ['local']);
+    expect(http.requests.single.url.path, '/user');
     await account.signOut();
     expect(await scope.read(pocketGitBridgeProvider.future), isTrue);
     expect(calls, ['local', 'clear']);
@@ -180,14 +187,16 @@ void main() {
       return true;
     });
     final http = FakeGitHubHttp(
-      (method, url, headers, body) => githubJsonResponse({
-        'access_token': 'fixture_new',
-        'token_type': 'bearer',
-        'scope': 'repo read:org workflow',
-        'expires_in': 28800,
-        'refresh_token': 'fixture_refresh_new',
-        'refresh_token_expires_in': 15811200,
-      }),
+      (method, url, headers, body) => url.path == '/user'
+          ? githubJsonResponse({'id': 42, 'login': 'test-user'})
+          : githubJsonResponse({
+              'access_token': 'fixture_new',
+              'token_type': 'bearer',
+              'scope': 'repo read:org workflow',
+              'expires_in': 28800,
+              'refresh_token': 'fixture_refresh_new',
+              'refresh_token_expires_in': 15811200,
+            }),
     );
     final scope = ProviderContainer(
       overrides: [
@@ -206,7 +215,7 @@ void main() {
     await pumpEventQueue();
     expect(calls, ['fixture_new']);
     expect(http.requests, hasLength(1));
-    final request = http.requests.single;
+    final request = http.requests.first;
     expect(request.url.path, '/login/oauth/access_token');
     expect(Uri.splitQueryString(utf8.decode(request.body!)), {
       'client_id': pocketGitClientId,
@@ -244,6 +253,7 @@ void main() {
     var fail = true;
     final http = FakeGitHubHttp((method, url, headers, body) {
       if (fail) throw const SocketException('offline');
+      if (url.path == '/user') return githubJsonResponse({'id': 42, 'login': 'test-user'});
       return githubJsonResponse({
         'access_token': 'fixture_new',
         'token_type': 'bearer',
@@ -320,5 +330,150 @@ void main() {
     expect(calls, [null]);
     expect(scope.read(pocketGitAccountProvider).phase, GitHubAccountPhase.signedOut);
     expect(store.values.containsKey(pocketGitAccountKey), isFalse);
+  });
+
+  test('a restored revoked token is cleared before the native binding', () async {
+    final store = MemorySecretStore({
+      pocketGitAccountKey: jsonEncode({'token': 'fixture_revoked', 'login': 'test-user', 'id': 42}),
+    });
+    final calls = <Object?>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'setAccount') return false;
+      calls.add(call.arguments);
+      return true;
+    });
+    final http = FakeGitHubHttp(
+      (method, url, headers, body) => githubJsonResponse({'message': 'Bad credentials'}, status: 401),
+    );
+    final scope = ProviderContainer(
+      overrides: [
+        githubAccountStoreProvider.overrideWithValue(store),
+        githubHttpFactoryProvider.overrideWithValue((_) => http),
+      ],
+    );
+    addTearDown(scope.dispose);
+    final sub = scope.listen(pocketGitBridgeProvider, (_, _) {}, fireImmediately: true);
+    addTearDown(sub.close);
+    await scope.read(pocketGitAccountProvider.notifier).ready;
+    await pumpEventQueue();
+    expect(await scope.read(pocketGitBridgeProvider.future), isTrue);
+    await pumpEventQueue();
+    expect(calls, [null]);
+    expect(http.requests.single.url.path, '/user');
+    expect(scope.read(pocketGitAccountProvider).phase, GitHubAccountPhase.signedOut);
+    expect(store.values.containsKey(pocketGitAccountKey), isFalse);
+  });
+
+  test('a restored token is validated once before the native binding', () async {
+    final store = MemorySecretStore({
+      pocketGitAccountKey: jsonEncode({'token': 'fixture_valid', 'login': 'test-user', 'id': 42}),
+    });
+    final calls = <Object?>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'setAccount') return false;
+      calls.add(call.arguments);
+      return true;
+    });
+    final http = FakeGitHubHttp((method, url, headers, body) => githubJsonResponse({'id': 42, 'login': 'test-user'}));
+    final scope = ProviderContainer(
+      overrides: [
+        githubAccountStoreProvider.overrideWithValue(store),
+        githubHttpFactoryProvider.overrideWithValue((_) => http),
+      ],
+    );
+    addTearDown(scope.dispose);
+    final sub = scope.listen(pocketGitBridgeProvider, (_, _) {}, fireImmediately: true);
+    addTearDown(sub.close);
+    await scope.read(pocketGitAccountProvider.notifier).ready;
+    await pumpEventQueue();
+    expect(await scope.read(pocketGitBridgeProvider.future), isTrue);
+    expect(calls, ['fixture_valid']);
+    expect(http.requests, hasLength(1));
+    scope.invalidate(pocketGitBridgeProvider);
+    await pumpEventQueue();
+    expect(await scope.read(pocketGitBridgeProvider.future), isTrue);
+    expect(calls, ['fixture_valid']);
+    expect(http.requests, hasLength(1));
+  });
+
+  test('a revoked access token rotates before the native binding', () async {
+    final now = DateTime.utc(2026, 12, 24, 12);
+    final nowMs = now.millisecondsSinceEpoch;
+    final store = MemorySecretStore({
+      pocketGitAccountKey: jsonEncode({
+        'token': 'fixture_old',
+        'login': 'test-user',
+        'id': 42,
+        'refresh_token': 'fixture_refresh_old',
+        'expires_at': nowMs + 100000000,
+        'refresh_expires_at': nowMs + 200000000,
+      }),
+    });
+    final calls = <Object?>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'setAccount') return false;
+      calls.add(call.arguments);
+      return true;
+    });
+    final http = FakeGitHubHttp((method, url, headers, body) {
+      if (url.path == '/login/oauth/access_token') {
+        return githubJsonResponse({
+          'access_token': 'fixture_new',
+          'token_type': 'bearer',
+          'expires_in': 28800,
+          'refresh_token': 'fixture_refresh_new',
+          'refresh_token_expires_in': 15811200,
+        });
+      }
+      if (headers['authorization'] == 'Bearer fixture_old') {
+        return githubJsonResponse({'message': 'Bad credentials'}, status: 401);
+      }
+      return githubJsonResponse({'id': 42, 'login': 'test-user'});
+    });
+    final scope = ProviderContainer(
+      overrides: [
+        githubAccountStoreProvider.overrideWithValue(store),
+        githubHttpFactoryProvider.overrideWithValue((_) => http),
+        githubAccountClockProvider.overrideWithValue(() => now),
+        githubAccountTimerProvider.overrideWithValue(TestTimers().call),
+      ],
+    );
+    addTearDown(scope.dispose);
+    final sub = scope.listen(pocketGitBridgeProvider, (_, _) {}, fireImmediately: true);
+    addTearDown(sub.close);
+    await scope.read(pocketGitAccountProvider.notifier).ready;
+    await pumpEventQueue();
+    expect(await scope.read(pocketGitBridgeProvider.future), isTrue);
+    expect(calls, ['fixture_new']);
+    expect(http.requests.map((request) => request.url.path), ['/user', '/login/oauth/access_token']);
+    final stored = jsonDecode(store.values[pocketGitAccountKey]!) as Map;
+    expect(stored['token'], 'fixture_new');
+  });
+
+  test('a temporary validation outage keeps the restored token', () async {
+    final store = MemorySecretStore({
+      pocketGitAccountKey: jsonEncode({'token': 'fixture_valid', 'login': 'test-user', 'id': 42}),
+    });
+    final calls = <Object?>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'setAccount') return false;
+      calls.add(call.arguments);
+      return true;
+    });
+    final http = FakeGitHubHttp((method, url, headers, body) => throw const SocketException('offline'));
+    final scope = ProviderContainer(
+      overrides: [
+        githubAccountStoreProvider.overrideWithValue(store),
+        githubHttpFactoryProvider.overrideWithValue((_) => http),
+      ],
+    );
+    addTearDown(scope.dispose);
+    final sub = scope.listen(pocketGitBridgeProvider, (_, _) {}, fireImmediately: true);
+    addTearDown(sub.close);
+    await scope.read(pocketGitAccountProvider.notifier).ready;
+    await pumpEventQueue();
+    expect(await scope.read(pocketGitBridgeProvider.future), isTrue);
+    expect(calls, ['fixture_valid']);
+    expect(scope.read(pocketGitAccountProvider).phase, GitHubAccountPhase.signedIn);
   });
 }

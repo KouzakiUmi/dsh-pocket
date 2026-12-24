@@ -148,6 +148,7 @@ class GitHubAccountController extends Notifier<GitHubAccountState> {
   bool _persistDirty = false;
   bool _disposed = false;
   Future<void>? _refreshing;
+  String? _validatedToken;
 
   static const _signedOut = GitHubAccountState(phase: GitHubAccountPhase.signedOut);
   static const _refreshRetryDelays = [
@@ -235,6 +236,7 @@ class GitHubAccountController extends Notifier<GitHubAccountState> {
     }
     if (_live(attempt)) {
       _refreshFailures = 0;
+      _validatedToken = null;
       state = next;
       if (next.phase == GitHubAccountPhase.signedIn) _scheduleRefresh();
     }
@@ -247,6 +249,7 @@ class GitHubAccountController extends Notifier<GitHubAccountState> {
     final attempt = ++_attempt;
     _cancelRefreshTimer();
     _refreshFailures = 0;
+    _validatedToken = null;
     state = _signedOut;
     final github = ref.read(githubDeviceFlowProvider);
     final wait = ref.read(githubAccountWaitProvider);
@@ -286,6 +289,7 @@ class GitHubAccountController extends Notifier<GitHubAccountState> {
             final token = grant.token;
             final user = await github.user(token);
             if (!_live(attempt)) return;
+            _validatedToken = token;
             final nowMs = _now().millisecondsSinceEpoch;
             final credential = GitHubAccountCredential(
               token,
@@ -371,6 +375,7 @@ class GitHubAccountController extends Notifier<GitHubAccountState> {
     }
     _refreshFailures = 0;
     _persistDirty = false;
+    _validatedToken = null;
     if (ref.mounted && !_disposed) state = _signedOut;
   }
 
@@ -382,6 +387,7 @@ class GitHubAccountController extends Notifier<GitHubAccountState> {
     _cancelTimers();
     _refreshFailures = 0;
     _persistDirty = false;
+    _validatedToken = null;
     if (ref.mounted && !_disposed) state = _signedOut;
     final store = _store;
     try {
@@ -396,7 +402,7 @@ class GitHubAccountController extends Notifier<GitHubAccountState> {
   /// stored. Returns null once the account is signed out. A transient refresh
   /// failure keeps the account and schedules a retry, then throws its stable
   /// transport error so callers do not use a failed refresh as a token.
-  Future<GitHubAccountCredential?> ensureFresh({bool force = false}) async {
+  Future<GitHubAccountCredential?> ensureFresh({bool force = false, bool validate = false}) async {
     if (_disposed || !ref.mounted) return null;
     final current = state;
     final credential = current.credential;
@@ -406,12 +412,37 @@ class GitHubAccountController extends Notifier<GitHubAccountState> {
       await _forgetInvalid(credential);
       return null;
     }
-    if (!force && !_needsRefresh(credential, nowMs)) return credential;
-    if (credential.refreshToken == null) return credential;
-    await _awaitRefresh();
-    if (_disposed || !ref.mounted) return null;
-    final after = state;
-    return after.phase == GitHubAccountPhase.signedIn ? after.credential : null;
+    var usable = credential;
+    if (force || _needsRefresh(credential, nowMs)) {
+      if (credential.refreshToken == null) {
+        if (!validate) return credential;
+      } else {
+        await _awaitRefresh();
+        if (_disposed || !ref.mounted) return null;
+        final after = state;
+        final next = after.phase == GitHubAccountPhase.signedIn ? after.credential : null;
+        if (next == null) return null;
+        usable = next;
+      }
+    }
+    if (!validate || _validatedToken == usable.token) return usable;
+    try {
+      await ref.read(githubDeviceFlowProvider).user(usable.token);
+      _validatedToken = usable.token;
+      return usable;
+    } on GitHubException catch (error) {
+      // Only an explicit refusal invalidates the grant. A network or service
+      // failure must not sign out a credential that GitHub may still accept.
+      if (error.code != 'github_account_auth_invalid') return usable;
+      final recovered = await recoverRefusedAccount();
+      if (!recovered) return null;
+      final next = state.credential;
+      if (next == null) return null;
+      // A successful refresh response is already proof that GitHub issued the
+      // replacement token; do not spend another API request validating it.
+      _validatedToken = next.token;
+      return next;
+    }
   }
 
   /// Tries rotating a refused account's refresh token first; only a refused or
@@ -547,6 +578,7 @@ class GitHubAccountController extends Notifier<GitHubAccountState> {
     if (!_live(attempt)) return;
     _refreshFailures = 0;
     state = nextState;
+    _validatedToken = grant.token;
     if (persisted) {
       _persistDirty = false;
       _cancelPersistTimer();
