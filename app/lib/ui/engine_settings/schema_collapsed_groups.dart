@@ -79,6 +79,15 @@ List<_CollapseGroup> _groupsForField(SchemaFieldSpec field, EngineSettings setti
   return walk(view.schema, field.path, const [], const [], <SchemaNode>{}) ?? const [];
 }
 
+/// The schema-authored collapsed containers around [field], outermost first.
+/// Native mirrors use the same ancestry as the Flutter cards; the structural
+/// [key] is Dart-only and must never be sent as a native row id.
+List<({String key, String title, int depth})> schemaCollapsedGroupsForField(
+  SchemaFieldSpec field,
+  EngineSettings settings,
+  String? heading,
+) => _groupsForField(field, settings, heading);
+
 /// A legacy/curated section can contain fields from different intersection
 /// members. Split only at a different collapsed ancestry; never fold an
 /// unrelated free sibling just because it shared the original section.
@@ -192,7 +201,9 @@ List<Widget> collapseSchemaGroups(
         final entry = entries[index];
         if (entry.section.title case final title? when !own(index)) {
           final prefix = heading == null ? null : '$heading · ';
-          rows.add(SchemaGroupLabel(prefix != null && title.startsWith(prefix) ? title.substring(prefix.length) : title));
+          rows.add(
+            SchemaGroupLabel(prefix != null && title.startsWith(prefix) ? title.substring(prefix.length) : title),
+          );
         }
         rows.addAll(entry.rows);
         sections.add(entry.section);

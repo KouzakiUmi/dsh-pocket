@@ -233,7 +233,7 @@ jobs:
             test/settings/native_media_settings_test.dart test/settings/native_media_service_test.dart \
             test/engine_settings/native_engine_hub_test.dart test/engine_settings/native_engine_fields_test.dart test/engine_settings/native_subagent_settings_test.dart \
             test/settings/native_notifications_test.dart test/settings/notification_settings_harmony_test.dart test/notify/live_resume_test.dart \
-            test/settings/settings_hub_geometry_test.dart test/plugin_config/plugin_config_page_test.dart \
+            test/settings/settings_hub_geometry_test.dart test/plugin_config/plugin_config_page_test.dart test/plugin_config/native_plugin_config_test.dart \
             test/l10n/language_switch_test.dart \
             test/settings/native_card_theme_test.dart test/agents/agent_effort_picker_test.dart test/agents/session_model_picker_test.dart test/agents/android_session_probe_test.dart \
             test/agents/native_session_probe_test.dart test/agents/probe_session_server_test.dart \
