@@ -114,37 +114,47 @@ class _ReplyTableState extends ConsumerState<_ReplyTable> {
           total,
           constraints.hasBoundedWidth ? constraints.maxWidth : MediaQuery.sizeOf(context).width,
         );
+        final bands = widget.bands;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (final band in widget.bands)
-              _InlineMessage(
+            for (final (index, band) in bands.indexed)
+              // Tall tables mount only the bands near the viewport.
+              _LazyNativePart(
+                key: ValueKey('native-part-$index'),
+                lazy: bands.length > 1,
                 width: width,
-                message: widget.message,
-                run: _emptyRun,
-                cells: [for (final row in band) row.cells],
-                fields: {
-                  'group': _group,
-                  'grid': table.borderColor!.toARGB32(),
-                  'widths': widget.widths,
-                  'aligns': widget.aligns,
-                  'rows': [
-                    for (final row in band)
-                      {
-                        'header': row.index == 0,
-                        'fill': fill(row.index),
-                        'cells': [for (final cell in row.cells) cell.model],
-                      },
-                  ],
-                },
-                first: band == widget.bands.first,
-                split: true,
-                markdown: true,
-                live: widget.live && band == widget.bands.last,
-                style: style,
-                font: font,
-                initialHeight: band.fold(0.0, (h, row) => h + row.height),
+                height: band.fold(0.0, (h, row) => h + row.height),
+                builder: (height, onMeasuredHeight, onSelection) => _InlineMessage(
+                  width: width,
+                  message: widget.message,
+                  run: _emptyRun,
+                  cells: [for (final row in band) row.cells],
+                  fields: {
+                    'group': _group,
+                    'grid': table.borderColor!.toARGB32(),
+                    'widths': widget.widths,
+                    'aligns': widget.aligns,
+                    'rows': [
+                      for (final row in band)
+                        {
+                          'header': row.index == 0,
+                          'fill': fill(row.index),
+                          'cells': [for (final cell in row.cells) cell.model],
+                        },
+                    ],
+                  },
+                  first: index == 0,
+                  split: true,
+                  markdown: true,
+                  live: widget.live && index == bands.length - 1,
+                  style: style,
+                  font: font,
+                  initialHeight: height,
+                  onMeasuredHeight: onMeasuredHeight,
+                  onSelection: onSelection,
+                ),
               ),
           ],
         );

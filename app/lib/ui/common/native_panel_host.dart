@@ -1,20 +1,7 @@
 import '../../platform/native_panel.dart';
 import '../theme/app_icons.dart';
 
-// The wire format contains nested rows, spans and font descriptors.
-bool sameNativeField(Object? a, Object? b) {
-  if (a == b) return true;
-  if (a is List && b is List && a.length == b.length) {
-    for (var i = 0; i < a.length; i++) {
-      if (!sameNativeField(a[i], b[i])) return false;
-    }
-    return true;
-  }
-  if (a is Map && b is Map && a.length == b.length) {
-    return a.entries.every((e) => b.containsKey(e.key) && sameNativeField(e.value, b[e.key]));
-  }
-  return false;
-}
+export '../../platform/native_panel.dart' show sameNativeField;
 
 /// App-styled host for a native panel with retry and optional cancellation.
 class NativePanelHost extends NativePanel {
