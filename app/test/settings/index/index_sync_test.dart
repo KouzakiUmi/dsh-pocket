@@ -213,13 +213,7 @@ List<Override> _running() => [
 
 void main() {
   // Exercise the complete index, including rows only shown for a selected pet.
-  setUp(
-    () => SharedPreferences.setMockInitialValues({
-      'pocket.show.pets': true,
-      'pocket.show.workshop': true,
-      'pet.pack': 'user-finch',
-    }),
-  );
+  setUp(() => SharedPreferences.setMockInitialValues({'pocket.show.pets': true, 'pet.pack': 'user-finch'}));
 
   testWidgets('设置', (tester) async {
     await _check(

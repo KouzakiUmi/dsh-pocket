@@ -117,9 +117,9 @@ void main() {
   group('on Android', () {
     setUp(() => RefreshRateService.operatingSystem = 'android');
 
-    const petIdle = Duration(milliseconds: 50); // 20 fps idle/sleeping pet
+    const idleAnimation = Duration(milliseconds: 50); // 20 fps idle animation
 
-    testWidgets('a blinking cursor and a 20 fps idle pet never pin 120 Hz', (tester) async {
+    testWidgets('a blinking cursor and a 20 fps idle animation never pin 120 Hz', (tester) async {
       final calls = record();
       RefreshRateService.instance.start();
       var at = Duration.zero;
@@ -128,37 +128,38 @@ void main() {
         await tester.pump(blink);
       }
       for (var i = 0; i < 40; i++) {
-        at = frames(1, petIdle, from: at);
-        await tester.pump(petIdle);
+        at = frames(1, idleAnimation, from: at);
+        await tester.pump(idleAnimation);
       }
       expect(calls, ['setRefreshRateMode auto']);
     });
 
-    testWidgets('motion cadence activates within a few frames and releases even while a cursor blinks or pet idles', (
-      tester,
-    ) async {
-      final calls = record();
-      RefreshRateService.instance.start();
-      var at = frames(1, blink);
-      at = frames(RefreshRateService.motionFrames - 1, cadence, from: at);
-      await tester.pump();
-      expect(calls, ['setRefreshRateMode auto']);
-      at = frames(1, cadence, from: at);
-      await tester.pump();
-      expect(calls, ['setRefreshRateMode auto', 'setFrameActive true']);
-      // Ongoing 500 ms blinks and 20 fps pet ticks must not hold 120 Hz up.
-      for (var i = 0; i < 16; i++) {
-        await tester.pump(petIdle);
-        at = frames(1, petIdle, from: at);
-      }
-      expect(calls, ['setRefreshRateMode auto', 'setFrameActive true', 'setFrameActive false']);
-      // A 30 Hz panel (~34 ms) still counts as motion.
-      at = frames(RefreshRateService.motionFrames + 1, const Duration(milliseconds: 34), from: at + blink);
-      await tester.pump();
-      expect(calls.last, 'setFrameActive true');
-      await tester.pump(RefreshRateService.idleAfter);
-      expect(calls.last, 'setFrameActive false');
-    });
+    testWidgets(
+      'motion cadence activates within a few frames and releases even while a cursor blinks or an animation idles',
+      (tester) async {
+        final calls = record();
+        RefreshRateService.instance.start();
+        var at = frames(1, blink);
+        at = frames(RefreshRateService.motionFrames - 1, cadence, from: at);
+        await tester.pump();
+        expect(calls, ['setRefreshRateMode auto']);
+        at = frames(1, cadence, from: at);
+        await tester.pump();
+        expect(calls, ['setRefreshRateMode auto', 'setFrameActive true']);
+        // Ongoing 500 ms blinks and 20 fps animation ticks must not hold 120 Hz up.
+        for (var i = 0; i < 16; i++) {
+          await tester.pump(idleAnimation);
+          at = frames(1, idleAnimation, from: at);
+        }
+        expect(calls, ['setRefreshRateMode auto', 'setFrameActive true', 'setFrameActive false']);
+        // A 30 Hz panel (~34 ms) still counts as motion.
+        at = frames(RefreshRateService.motionFrames + 1, const Duration(milliseconds: 34), from: at + blink);
+        await tester.pump();
+        expect(calls.last, 'setFrameActive true');
+        await tester.pump(RefreshRateService.idleAfter);
+        expect(calls.last, 'setFrameActive false');
+      },
+    );
 
     testWidgets('24 Hz and 30 Hz LTPO non-touch animations boost within 2 motion gaps', (tester) async {
       final calls = record();
