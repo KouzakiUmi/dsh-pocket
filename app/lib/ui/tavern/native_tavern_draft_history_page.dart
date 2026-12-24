@@ -166,14 +166,15 @@ class _NativeTavernDraftHistoryPageState extends ConsumerState<NativeTavernDraft
   }
 
   void _closeOverlays([Route<dynamic>? route]) {
-    route ??= _route;
-    if (route == null || _overlayRoutes.isEmpty) return;
+    // A non-null final local, so the callback below keeps it promoted.
+    final owner = route ?? _route;
+    if (owner == null || _overlayRoutes.isEmpty) return;
     final navigator = Navigator.of(context, rootNavigator: true);
     final remaining = {..._overlayRoutes};
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !navigator.mounted || !route.isActive) return;
+      if (!mounted || !navigator.mounted || !owner.isActive) return;
       navigator.popUntil((candidate) {
-        if (candidate == route) return true;
+        if (candidate == owner) return true;
         if (remaining.remove(candidate)) return false;
         // Never remove a replacement route pushed above an old confirmation.
         return true;
