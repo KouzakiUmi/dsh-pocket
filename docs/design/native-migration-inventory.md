@@ -380,6 +380,12 @@
 - 原生页承载加载/空态、总量 tokens/cache/cost/unpriced/note 与 chat action 行；schema 无尾部 value，chat total 作为 detail 最后一行展示，文字格式不变。行 id 为稳定角色/位置，不携带 chatId/characterId/标题。
 - usage/character/host/connection/live connection/tavern 变化递增 generation/revision，route/current 变化也退休旧闭包；行 ticket 捕获快照/位置/chatId，导航前复核 mounted、route active/current、代次、快照身份与 chat 仍存在。新增 [native_tavern_usage_test.dart](../../app/test/tavern/native_tavern_usage_test.dart) 13 用例，旧 usage/lifetime 测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
 
+### 开发主线：酒馆快捷回复（未发布）
+
+- Android 的[酒馆快捷回复页](../../app/lib/ui/tavern/tavern_quick_replies_page.dart)（`TavernQuickRepliesPage`）在 Android 进入[原生快捷回复页](../../app/lib/ui/tavern/native_tavern_quick_replies_page.dart)，非 Android 保留原 Flutter 页；公开构造与 `route` 不变。Dart 保留 provider/store、空态、`add(text)`、`replaceAt(index,text)`、`removeAt(index)`、删除 `Feel.thud`、原 l10n 与精确未 trim 文案。
+- 抽出共享 `showTavernQuickReplyEditor`，原 `_ReplyDialog` 标题/输入 key/hint/取消保存/空值过滤/字段生命周期不变；原生页用 action 行表达编辑/删除/添加，正文不进 id，额外 error/busy 行仅 Android。
+- route ticket 覆盖 route/host/active/live 连接/client/tavern；行 ticket 覆盖 generation/revision/列表快照/index/initial。列表变化退休旧闭包，唯一例外是当前写操作首个精确匹配 expected 的自身回执；弹层路由单独跟踪，外部列表/主机/连接/路由返回只关闭自己旧弹层，迟到结果不写新列表、不 pop 新路由。新增 [native_tavern_quick_replies_test.dart](../../app/test/tavern/native_tavern_quick_replies_test.dart) 14 用例，旧测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
