@@ -342,11 +342,11 @@ LiveActivity? liveActivityOf({
     );
   }
 
-  final runningTarget = runningTarget();
-  if (runningTarget == null) return null;
+  final activeTarget = runningTarget();
+  if (activeTarget == null) return null;
   final current =
-      focus?.target == runningTarget &&
-      runs.any((r) => r.target == runningTarget && r.sessionId == runningTarget.sessionId);
+      focus?.target == activeTarget &&
+      runs.any((r) => r.target == activeTarget && r.sessionId == activeTarget.sessionId);
   final step = current ? focus?.step : null;
   if (step != null) {
     final label = switch (step.phase) {
@@ -367,7 +367,7 @@ LiveActivity? liveActivityOf({
     final progress = step.total > 0 && step.done >= 0 && step.done <= step.total ? ' · ${step.done}/${step.total}' : '';
     return make(
       LiveKind.running,
-      runningTarget,
+      activeTarget,
       counted('$label$progress'),
       label,
       label,
@@ -377,7 +377,7 @@ LiveActivity? liveActivityOf({
   }
   return make(
     LiveKind.running,
-    runningTarget,
+    activeTarget,
     counted(l10n.liveThinking),
     l10n.liveChipThinking,
     l10n.liveFocusChipThinking,

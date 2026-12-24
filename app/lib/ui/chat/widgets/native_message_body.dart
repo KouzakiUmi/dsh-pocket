@@ -492,7 +492,10 @@ _TextLayout _layoutText(
   }
   final key = (text, style, scaler, direction, wrapWidth, limit, prompt);
   final cached = _textLayouts.remove(key);
-  if (cached != null) return _textLayouts[key] = cached.layout;
+  if (cached != null) {
+    _textLayouts[key] = cached;
+    return cached.layout;
+  }
   final painter = TextPainter(
     text: TextSpan(text: text, style: style),
     textDirection: direction,

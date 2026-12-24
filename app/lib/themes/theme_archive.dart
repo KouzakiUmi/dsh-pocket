@@ -469,8 +469,13 @@ bool pngIntact(Uint8List bytes) {
     }
     _require(ended && sawIdat, 'png-truncated');
     final decoded = image.PngDecoder().decode(bytes);
+    final dimensions = size;
     _require(
-      decoded != null && decoded.width == size.$1 && decoded.height == size.$2 && decoded.numFrames == 1,
+      decoded != null &&
+          dimensions != null &&
+          decoded.width == dimensions.$1 &&
+          decoded.height == dimensions.$2 &&
+          decoded.numFrames == 1,
       'png-decode',
     );
     return true;

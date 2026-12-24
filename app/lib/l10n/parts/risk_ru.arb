@@ -7,6 +7,30 @@
   "riskAllowForChatTitle": "Разрешить всё в этом чате?",
   "riskAllowForChatBody": "Дальнейшие команды и изменения в этом чате будут выполняться без подтверждения. Выключить можно в любой момент над полем ввода.",
   "riskAllowForChatAction": "Разрешить всё",
+  "riskAllowForRoomTitle": "Разрешить {name} в этой комнате?",
+  "@riskAllowForRoomTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "riskAllowForRoomBody": "{name} сможет выполнять команды и изменения в этой комнате без подтверждения. Это можно отменить в любой момент в разрешениях участников.",
+  "@riskAllowForRoomBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "riskAllowForRoomAction": "Разрешить {name}",
+  "@riskAllowForRoomAction": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "askAiTooltip": "Спросить ИИ",
   "askAiHelpTitle": "Справка",
   "askAiHelpSubtitle": "Спросите ИИ обо всём непонятном",

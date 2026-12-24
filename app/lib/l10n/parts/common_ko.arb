@@ -20,6 +20,12 @@
   "commonDetails": "세부 정보",
   "commonMore": "더보기",
   "numberRange": "{min}–{max}",
+  "@numberRange": {
+    "placeholders": {
+      "min": {"type": "String"},
+      "max": {"type": "String"}
+    }
+  },
   "moveUp": "위로 이동",
   "moveDown": "아래로 이동",
   "peerRoomAbout": "'{task}': {text}",

@@ -7,6 +7,30 @@
   "riskAllowForChatTitle": "이 채팅에서 모두 허용할까요?",
   "riskAllowForChatBody": "이 채팅의 이후 명령과 변경 작업은 묻지 않고 바로 실행돼요. 입력창 위에서 언제든 끌 수 있어요.",
   "riskAllowForChatAction": "모두 허용",
+  "riskAllowForRoomTitle": "이 방에서 {name}의 작업을 모두 허용할까요?",
+  "@riskAllowForRoomTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "riskAllowForRoomBody": "이 방에서 {name}의 이후 명령과 편집이 묻지 않고 실행돼요. 멤버 권한에서 언제든 되돌릴 수 있어요.",
+  "@riskAllowForRoomBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "riskAllowForRoomAction": "{name} 허용",
+  "@riskAllowForRoomAction": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "askAiTooltip": "AI에게 묻기",
   "askAiHelpTitle": "도움말",
   "askAiHelpSubtitle": "궁금한 점은 AI에게 물어보세요",

@@ -121,7 +121,7 @@ class NativeChatProjection {
   static const _maxCachedChars = 1024 * 1024;
   var _entries = <int, _CacheEntry>{};
   int _cachedChars = 0;
-  (bool, bool, String)? _options;
+  (bool, String)? _options;
 
   @visibleForTesting
   int debugCacheHits = 0;

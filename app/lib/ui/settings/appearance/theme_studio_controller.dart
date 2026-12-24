@@ -606,7 +606,14 @@ class ThemeStudioController extends ChangeNotifier {
     final name = _imageName(slot, bytes);
     if (name == null) return;
     try {
-      _validateImage(name, bytes);
+      _validateImage((
+        ThemePack(
+          id: 'asset-check',
+          name: 'check',
+          surfaces: ThemeSurfaceSpec(backdropImage: name),
+        ).toJson(),
+        {name: bytes},
+      ));
     } on ThemeValidationException catch (e) {
       return fail(_t('这张图片没通过检查（${e.code}）。', 'This image did not pass the check (${e.code}).'));
     }

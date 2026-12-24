@@ -7,6 +7,30 @@
   "riskAllowForChatTitle": "Allow everything in this chat?",
   "riskAllowForChatBody": "Commands and changes in this chat run without asking. Turn it off above the message box anytime.",
   "riskAllowForChatAction": "Allow all",
+  "riskAllowForRoomTitle": "Allow {name} in this room?",
+  "@riskAllowForRoomTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "riskAllowForRoomBody": "{name} will run commands and edits in this room without asking. You can change it back anytime in member permissions.",
+  "@riskAllowForRoomBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "riskAllowForRoomAction": "Allow {name}",
+  "@riskAllowForRoomAction": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "askAiTooltip": "Ask AI",
   "askAiHelpTitle": "Help",
   "askAiHelpSubtitle": "Ask AI about anything here",

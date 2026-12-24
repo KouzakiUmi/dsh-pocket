@@ -7,6 +7,30 @@
   "riskAllowForChatTitle": "¿Permitir todo en este chat?",
   "riskAllowForChatBody": "Los comandos y cambios en este chat se ejecutarán sin preguntar. Puedes desactivarlo encima del cuadro de texto cuando quieras.",
   "riskAllowForChatAction": "Permitir todo",
+  "riskAllowForRoomTitle": "¿Permitir a {name} en esta sala?",
+  "@riskAllowForRoomTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "riskAllowForRoomBody": "{name} ejecutará comandos y ediciones en esta sala sin preguntar. Puedes cambiarlo cuando quieras en los permisos de miembros.",
+  "@riskAllowForRoomBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "riskAllowForRoomAction": "Permitir a {name}",
+  "@riskAllowForRoomAction": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "askAiTooltip": "Preguntar a la IA",
   "askAiHelpTitle": "Ayuda",
   "askAiHelpSubtitle": "¿Dudas? Pregunta a la IA",

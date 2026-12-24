@@ -20,6 +20,12 @@
   "commonDetails": "Detalles",
   "commonMore": "Más",
   "numberRange": "{min}–{max}",
+  "@numberRange": {
+    "placeholders": {
+      "min": {"type": "String"},
+      "max": {"type": "String"}
+    }
+  },
   "moveUp": "Subir",
   "moveDown": "Bajar",
   "peerRoomAbout": "«{task}»: {text}",

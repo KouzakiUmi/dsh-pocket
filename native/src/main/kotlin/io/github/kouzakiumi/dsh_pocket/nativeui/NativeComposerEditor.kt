@@ -13,7 +13,7 @@ import android.text.Spannable
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextWatcher
-import android.text.method.ScrollingMovementMethod
+import android.text.method.ArrowKeyMovementMethod
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -174,7 +174,7 @@ internal class ComposerEditText(context: Context) : EditText(context) {
         background = null
         isVerticalScrollBarEnabled = false
         isHorizontalScrollBarEnabled = false
-        movementMethod = ScrollingMovementMethod.getInstance()
+        movementMethod = ArrowKeyMovementMethod.getInstance()
         includeFontPadding = false
     }
 

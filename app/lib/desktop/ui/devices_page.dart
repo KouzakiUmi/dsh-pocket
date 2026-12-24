@@ -24,7 +24,7 @@ import '../../ui/common/app_dialog.dart';
 import '../../ui/common/empty_view.dart';
 import '../../ui/common/expand_reveal.dart';
 import '../../ui/common/status_dot.dart';
-import '../../features/feature_format.dart' show formatWhen;
+import '../../ui/features/feature_format.dart' show formatWhen;
 import '../../ui/shell/page_frame.dart';
 import '../../ui/theme/app_icons.dart';
 import '../../ui/theme/theme.dart';

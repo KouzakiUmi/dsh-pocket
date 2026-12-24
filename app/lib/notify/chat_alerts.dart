@@ -90,6 +90,7 @@ class ChatAlert {
     this.endSeq,
     this.turn,
     this.sourceSessionId,
+    this.requestToken,
   });
 
   final HostRef host;
@@ -122,6 +123,11 @@ class ChatAlert {
 
   /// A finished turn's reply, masked, on one line: 问一句's answer.
   final String? reply;
+
+  final int? endSeq;
+  final int? turn;
+  final String? sourceSessionId;
+  final int? requestToken;
 
   @override
   String toString() => 'ChatAlert(${kind.name} $sessionId "$title" / "$text")';
