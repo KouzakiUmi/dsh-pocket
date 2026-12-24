@@ -395,16 +395,16 @@ def patch_names(patches):
 
 
 def select_dsh_patches(pins, directory, target):
-    """Directories select the target; series orders common, companion, then platform patches."""
+    """Directories select the target; series orders common, then platform patches."""
     order = patch_names(directory)
-    phases = {"": 0, "companion": 1, "ohos": 2, "android": 3}
+    phases = {"": 0, "ohos": 1, "android": 2}
     directories = [posixpath.dirname(name) for name in order]
     if any(parent not in phases for parent in directories):
-        sys.exit("patches must be at top level, companion/, ohos/, or android/")
+        sys.exit("patches must be at top level, ohos/, or android/")
     ranks = [phases[parent] for parent in directories]
     if ranks != sorted(ranks):
-        sys.exit("series must order top level, companion/, ohos/, then android/")
-    names = [name for name, parent in zip(order, directories) if parent in ("", "companion", target)]
+        sys.exit("series must order top level, ohos/, then android/")
+    names = [name for name, parent in zip(order, directories) if parent in ("", target)]
     return names, sorted(order)
 
 
@@ -417,10 +417,9 @@ def dsh_patch_inputs(pins, directory, names, target, version):
         inputs["patches"].append({"name": name,
             "sha256": hashlib.sha256(open(os.path.join(directory, name), "rb").read()).hexdigest(),
             "pins": pins["patches"][name][version]})
-    if any(name in names for name in ("dsh-session-persistence-jsonl.diff",
-                                      "companion/dsh-session-persistence-jsonl.diff")):
+    if "dsh-session-persistence-jsonl.diff" in names:
         source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "session-deletion", "core.mjs")
-        inputs["companionSha256"] = hashlib.sha256(open(source, "rb").read()).hexdigest()
+        inputs["deletionModuleSha256"] = hashlib.sha256(open(source, "rb").read()).hexdigest()
     encoded = json.dumps(inputs, sort_keys=True, separators=(",", ":")).encode()
     return inputs, hashlib.sha256(encoded).hexdigest()
 
@@ -545,8 +544,7 @@ def cmd_patch_dsh(args):
             f.write("\n")
         os.replace(pins_path + ".tmp", pins_path)
         print("recorded pins for DSH %s in %s" % (args.dsh_version, pins_path))
-    if any(name in applied for name in ("dsh-session-persistence-jsonl.diff",
-                                        "companion/dsh-session-persistence-jsonl.diff")):
+    if "dsh-session-persistence-jsonl.diff" in applied:
         # Install the source-owned module with the package that imports its deletion seam.
         source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "session-deletion", "core.mjs")
         target = os.path.join(args.prefix, DSH_DELETION_MODULE)
@@ -2018,4 +2016,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

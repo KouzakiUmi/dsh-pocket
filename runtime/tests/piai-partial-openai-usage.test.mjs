@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { piAiSse } from './fixtures/companion-auxiliary-source.mjs';
+import { piAiSse } from './fixtures/piai-sse-source.mjs';
 
 const prefix = process.env.DSH_TEST_PREFIX ?? process.env.DSH_PREFIX;
 for (const api of ['openai-completions', 'openai-responses']) {

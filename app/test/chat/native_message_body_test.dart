@@ -15,6 +15,8 @@ import 'package:dsh_app/ui/chat/render/markdown_body.dart';
 import 'package:dsh_app/ui/chat/render/markdown_image.dart';
 import 'package:dsh_app/ui/chat/render/markdown_math.dart';
 import 'package:dsh_app/ui/chat/widgets/message_menu.dart' show MenuImagePreview;
+import 'package:dsh_app/ui/chat/widgets/message_selection.dart'
+    show clearNativeMessageCaches, debugNativeReplyParseCount, debugNativeTableLayoutCount;
 import 'package:dsh_app/ui/chat/widgets/user_bubble.dart';
 import 'package:dsh_app/ui/common/native_panel_host.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
@@ -50,6 +52,9 @@ void main() {
   final clipboard = <String>[];
 
   setUp(() {
+    clearNativeMessageCaches();
+    debugNativeReplyParseCount = 0;
+    debugNativeTableLayoutCount = 0;
     SharedPreferences.setMockInitialValues({});
     bus.setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'Clipboard.setData') clipboard.add(call.arguments['text'] as String);
@@ -331,6 +336,7 @@ void main() {
     final codeModel = host(_code);
     final bodyRenders = renders[body]!;
     final codeRenders = renders[code]!;
+    final parses = debugNativeReplyParseCount;
     expect(models[body]!['revision'], bodyModel['revision']);
     expect(models[code]!['revision'], codeModel['revision']);
 
@@ -342,6 +348,7 @@ void main() {
     expect(channels[_code], [code]);
     expect(renders[body], bodyRenders);
     expect(renders[code], codeRenders);
+    expect(debugNativeReplyParseCount, parses);
     expect(host(_type), same(bodyModel));
     expect(host(_code), same(codeModel));
     expect(models[body]!['revision'], bodyModel['revision']);
@@ -649,6 +656,23 @@ void main() {
     }
     expect(labels, ['标签', for (var i = 0; i < 78; i++) '第$i行']);
     expect(second['group'], isNot(first['group']));
+  });
+
+  testWidgets('static tall table measurement is reused when the message re-enters the viewport', (tester) async {
+    usePhoneView(tester);
+    tallView(tester);
+    final rows = [for (var i = 0; i < 78; i++) '|第$i行|$i|'];
+    final text = '|标签|值|\n|---|---|\n${rows.join("\n")}';
+    await rich(tester, text);
+    final layouts = debugNativeTableLayoutCount;
+    final parses = debugNativeReplyParseCount;
+    final tables = channels[_table]!.toList();
+    expect(layouts, greaterThan(0));
+
+    await rich(tester, text);
+    expect(debugNativeTableLayoutCount, layouts);
+    expect(debugNativeReplyParseCount, parses);
+    expect(channels[_table], hasLength(tables.length));
   });
 
   testWidgets('standalone media, display math and interactive fences do not displace native blocks', (tester) async {
