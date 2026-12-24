@@ -7,12 +7,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../phone/android_shell_channel.dart';
+import '../../state/android_features.dart' show operatingSystemProvider;
 import '../../state/phone_state.dart';
 import '../common/app_dialog.dart';
 import '../common/list_page_row.dart';
 import '../common/risk_notice.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
+import 'native_android_shell_page.dart';
 import 'phone_widgets.dart';
 
 String androidShellErrorText(L10n l10n, String code) => switch (code) {
@@ -43,14 +45,31 @@ String androidShellErrorText(L10n l10n, String code) => switch (code) {
 };
 
 /// Setup is separate from screen control; only its master switch gates enabling.
-class AndroidShellPage extends ConsumerStatefulWidget {
+/// Android renders [NativeAndroidShellPage]; other platforms keep the Flutter page.
+class AndroidShellPage extends ConsumerWidget {
   const AndroidShellPage({super.key});
 
   @override
-  ConsumerState<AndroidShellPage> createState() => _AndroidShellPageState();
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
+      ? const NativeAndroidShellPage()
+      : const _FlutterAndroidShellPage();
 }
 
-class _AndroidShellPageState extends ConsumerState<AndroidShellPage> {
+/// The pairing/connection form stays a Flutter dialog on every platform.
+Future<AndroidShellAdbInput?> showAndroidShellAdbInput(BuildContext context, {required bool pairing}) =>
+    showAppDialog<AndroidShellAdbInput>(
+      context: context,
+      builder: (_) => _AdbInputDialog(pairing: pairing),
+    );
+
+class _FlutterAndroidShellPage extends ConsumerStatefulWidget {
+  const _FlutterAndroidShellPage();
+
+  @override
+  ConsumerState<_FlutterAndroidShellPage> createState() => _FlutterAndroidShellPageState();
+}
+
+class _FlutterAndroidShellPageState extends ConsumerState<_FlutterAndroidShellPage> {
   static const _channel = AndroidShellChannel();
   static const _margin = EdgeInsets.fromLTRB(16, 12, 16, 12);
 
@@ -135,10 +154,7 @@ class _AndroidShellPageState extends ConsumerState<AndroidShellPage> {
 
   Future<void> _adbInput({required bool pairing}) async {
     if (_busy || _stopping) return;
-    final input = await showAppDialog<_AdbInput>(
-      context: context,
-      builder: (_) => _AdbInputDialog(pairing: pairing),
-    );
+    final input = await showAndroidShellAdbInput(context, pairing: pairing);
     if (input == null || !mounted) return;
     await _run(() => pairing ? _channel.pair(input.code!, port: input.port) : _channel.connect(port: input.port));
   }
@@ -348,8 +364,8 @@ class _AndroidShellPageState extends ConsumerState<AndroidShellPage> {
   );
 }
 
-class _AdbInput {
-  const _AdbInput({this.code, this.port});
+class AndroidShellAdbInput {
+  const AndroidShellAdbInput({this.code, this.port});
 
   final String? code;
   final int? port;
@@ -377,12 +393,12 @@ class _AdbInputDialogState extends State<_AdbInputDialog> {
     super.dispose();
   }
 
-  _AdbInput? _readInput() {
+  AndroidShellAdbInput? _readInput() {
     final portText = _port.text.trim();
     final port = int.tryParse(portText);
     if (portText.isNotEmpty && (port == null || port < 1 || port > 65535)) return null;
     if (widget.pairing && !RegExp(r'^[0-9]{6}$').hasMatch(_code.text)) return null;
-    return _AdbInput(code: widget.pairing ? _code.text : null, port: port);
+    return AndroidShellAdbInput(code: widget.pairing ? _code.text : null, port: port);
   }
 
   @override
