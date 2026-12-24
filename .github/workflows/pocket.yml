@@ -292,7 +292,9 @@ jobs:
             test/tavern/native_tavern_runs_test.dart \
             test/tavern/native_tavern_quick_replies_test.dart \
             test/tavern/tavern_lorebook_test.dart test/tavern/tavern_lorebook_test_page_test.dart \
-            test/tavern/tavern_library_book_test.dart test/tavern/tavern_narrow_test.dart
+            test/tavern/tavern_library_book_test.dart test/tavern/tavern_narrow_test.dart \
+            test/tavern/tavern_lorebooks_test.dart test/tavern/tavern_lorebook_binding_test.dart \
+            test/tavern/native_tavern_lorebooks_test.dart
           run_suite channels flutter test --no-pub -r expanded test/remote/model_channels_ui_test.dart test/remote/native_model_channels_test.dart \
             test/remote/native_channel_actions_test.dart
           # Catalog and ＋ panel image baselines are not tracked in Git.

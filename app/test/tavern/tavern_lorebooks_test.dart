@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dsh_app/tavern/tavern_preview.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/tavern/tavern_provider.dart';
 import 'package:dsh_app/ui/tavern/tavern_chat_files.dart';
 import 'package:dsh_app/ui/tavern/tavern_lorebooks_page.dart';
@@ -47,6 +48,7 @@ Future<List<List<TavernChatFile>>> _open(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        operatingSystemProvider.overrideWithValue('linux'),
         tavernProvider.overrideWith((ref) => tavern),
         tavernChatPickerProvider.overrideWithValue(() async => picked),
         tavernChatSinkProvider.overrideWithValue((files) async => shared.add(files)),
