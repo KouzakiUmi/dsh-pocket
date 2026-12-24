@@ -1,12 +1,34 @@
 #!/opt/python/bin/python3 -IS
 # DSH Pocket GitHub CLI adapter. Only replace the bundled gh launcher.
-"""Query the local app for this invocation. Do not modify shell startup files or hosts.yml."""
+"""Prefer the guest's own gh login; fall back to the app grant for one invocation.
+
+Never modify shell startup files or hosts.yml. Authentication management stays
+with the real gh binary so `gh auth login`, `refresh`, `logout` and `status`
+are not shadowed by a temporary GH_TOKEN.
+"""
 import os
 import socket
 import struct
 import sys
 
 CLI = '/opt/node/bin/gh'
+AUTH_COMMANDS = {'login', 'refresh', 'logout', 'status', 'setup-git'}
+
+
+def local_login():
+    """Whether gh has a local account configured for github.com.
+
+    gh owns parsing and validating hosts.yml. We only avoid shadowing it; an
+    invalid stored token remains the user's to refresh with `gh auth login`.
+    """
+    config = os.environb.get(b'GH_CONFIG_DIR')
+    directory = config if config else os.path.join(os.path.expanduser('~'), '.config', 'gh').encode()
+    try:
+        with open(os.path.join(directory, b'hosts.yml'), 'rb') as source:
+            contents = source.read(65537)
+    except OSError:
+        return False
+    return len(contents) <= 65536 and b'github.com:' in contents
 
 
 def grant():
@@ -38,7 +60,16 @@ def grant():
 
 def main():
     env = os.environb.copy()
-    if not (env.get(b'GH_TOKEN') or env.get(b'GITHUB_TOKEN') or env.get(b'DSH_APP_SAFE_MODE')):
+    args = sys.argv[1:]
+    auth_management = len(args) >= 2 and args[0] == 'auth' and args[1] in AUTH_COMMANDS
+    local = local_login()
+    if not (
+        env.get(b'GH_TOKEN')
+        or env.get(b'GITHUB_TOKEN')
+        or env.get(b'DSH_APP_SAFE_MODE')
+        or auth_management
+        or local
+    ):
         try:
             auth = grant()
         except (OSError, ValueError, StopIteration):

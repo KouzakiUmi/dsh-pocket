@@ -34,8 +34,8 @@ fi
     stub.chmod(0o700)
     env = dict(PATH=os.environ['PATH'], HOME=str(root), GIT_CONFIG_SYSTEM=str(config), GIT_TERMINAL_PROMPT='0')
 
-    def probe(expected, **extra):
-        subprocess.run([launcher, 'probe'], env=dict(env, EXPECT=expected, **extra), cwd=root, check=True)
+    def probe(expected, *args, **extra):
+        subprocess.run([launcher, *(args or ('probe',))], env=dict(env, EXPECT=expected, **extra), cwd=root, check=True)
 
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
         server.bind('\0' + name + uid)
@@ -56,12 +56,20 @@ fi
         probe('test-grant')
         probe('manual', GH_TOKEN='manual')
         probe('', DSH_APP_SAFE_MODE='1')
+        # Authentication management belongs to the real gh binary. A temporary
+        # app grant must not make `gh auth login` refuse to write hosts.yml.
+        probe('', 'auth', 'login')
         for host in ('github.com', 'gist.github.com', 'github.com.test', 'example.org'):
             query = f'protocol=https\nhost={host}\n\n'.encode()
             result = subprocess.run(['git', 'credential', 'fill'], cwd=root, env=env,
                                     input=query, capture_output=True, timeout=6)
             allowed = host in ('github.com', 'gist.github.com')
             assert (result.returncode == 0 and b'password=test-only' in result.stdout) == allowed, host
+        # A guest-local github.com login also wins over the app grant.
+        local_config = root / '.config' / 'gh'
+        local_config.mkdir(parents=True)
+        (local_config / 'hosts.yml').write_text('github.com:\n    users:\n        local-user:\n            oauth_token: local-token\n')
+        probe('')
         worker.join(3)
         assert len(requests) == 3
     probe('')
