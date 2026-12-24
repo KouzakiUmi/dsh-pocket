@@ -135,7 +135,8 @@ Future<TavernCastMapping?> importTavernPackCast(
     onRouteChanged: onRouteChanged,
   );
   if (!ok || !current()) return null;
-  final target = tavern ?? ref.read(tavernProvider);
+  // Typed so `ref.read` infers `Tavern`, not the `Tavern?` of the left side.
+  final Tavern target = tavern ?? ref.read(tavernProvider);
   final key = '${packRef.installedPackId}\u0000${packRef.packVersion}\u0000${cast.resource}\u0000${cast.localId}';
   final intent = _unresolvedCastImports[key] ??= (operationId: tavernNewId(), domainId: null);
   TavernCastImportResult result;

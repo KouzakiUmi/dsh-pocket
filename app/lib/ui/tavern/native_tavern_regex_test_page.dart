@@ -314,6 +314,8 @@ class _NativeTavernRegexTestPageState extends ConsumerState<NativeTavernRegexTes
     if (!mounted || edited == null || overlay != _overlay || !_baseOwns(ticket.route) || _text.text != before) {
       return;
     }
+    // A captured local does not stay promoted inside the callback.
+    final accepted = edited;
     // The dialog's pop future can resume just before the route becomes current.
     // Accept only after that transition, with the original ownership intact.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -324,7 +326,7 @@ class _NativeTavernRegexTestPageState extends ConsumerState<NativeTavernRegexTes
           !_baseOwns(ticket.route)) {
         return;
       }
-      _setText(_ticket(), edited);
+      _setText(_ticket(), accepted);
     });
   }
 
