@@ -99,6 +99,8 @@ internal data class NativeSettingsRowModel(
     val selectable: Boolean = false,
     val hint: String = "",
     val maxChars: Int? = null,
+    /** A draft whose value Dart derives (an ID from a name) until the user edits it here. */
+    val followUntilEdited: Boolean = false,
 ) {
     fun isValidNumber(raw: String): Boolean {
         val text = raw.trim()
@@ -154,6 +156,11 @@ internal data class NativeSettingsRowModel(
                 is Boolean -> raw && (kind == "text" || kind == "draft")
                 else -> return null
             }
+            val followUntilEdited = when (val raw = map["followUntilEdited"]) {
+                null -> false
+                is Boolean -> if (kind == "draft" || !raw) raw else return null
+                else -> return null
+            }
             val rawIcon = map["icon"]
             val icon = when (rawIcon) {
                 null -> null
@@ -186,6 +193,7 @@ internal data class NativeSettingsRowModel(
                     maxChars = map["maxChars"]?.let { (it as? Int)?.takeIf { n -> n > 0 } ?: return null },
                     integer = map["integer"] == true,
                     mono = mono,
+                    followUntilEdited = followUntilEdited,
                 )
                 "toggle", "radio" -> {
                     val value = map["value"] as? Boolean ?: return null
@@ -373,6 +381,9 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
     private var applyingDraft = false
     private var draftText = ""
 
+    /** The user has typed in this draft since its identity was last bound. */
+    private var draftEdited = false
+
     internal val headerRow: LinearLayout
     internal val iconBadge: FrameLayout
     internal val iconView: TextView
@@ -535,6 +546,7 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
         if (!sameIdentity) {
             collapseAndClearEditor()
             draftText = next.stringValue
+            draftEdited = false
         } else if (!expanded && (next.kind == "number" || next.kind == "text")) {
             draftText = next.stringValue
         }
@@ -562,7 +574,12 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
         headerRow.alpha = if (next.kind == "info" || next.enabled) 1f else 0.5f
         if (next.kind == "draft") {
             editorContainer.visibility = View.VISIBLE
-            updateTextOrNumberEditorState(next, nextTheme, preserveInput = sameIdentity)
+            // A derived value follows silently until the first local edit.
+            // After that no render, however late, replaces what was typed.
+            // `followUntilEdited` is not part of the identity, so Dart
+            // turning it off keeps the same input.
+            val follow = sameIdentity && next.followUntilEdited && !draftEdited && next.stringValue != draftText
+            updateTextOrNumberEditorState(next, nextTheme, preserveInput = sameIdentity && !follow)
         } else if (expanded && (next.kind == "choice" || next.kind == "number" || next.kind == "text")) {
             if (next.kind == "choice") {
                 renderChoiceEditor(next, nextTheme)
@@ -925,6 +942,7 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
                 draftText = s?.toString().orEmpty()
                 val latest = model ?: return
                 if (latest.kind == "draft") {
+                    draftEdited = true
                     if (latest.enabled) currentAction?.invoke(latest.id, draftText)
                     return
                 }

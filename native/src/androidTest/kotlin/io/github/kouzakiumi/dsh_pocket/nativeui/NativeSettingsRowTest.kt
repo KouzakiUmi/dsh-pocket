@@ -9,7 +9,10 @@ import android.test.InstrumentationTestCase
 import android.text.TextUtils
 import android.view.ContextThemeWrapper
 import android.view.View
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
+import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.Switch
 
@@ -54,6 +57,90 @@ class NativeSettingsRowTest : InstrumentationTestCase() {
         row.dispose()
         replacement.setText("已销毁")
         assertEquals(1, events.size)
+    }
+
+    fun testPresetDraftFollowsGeneratedIdUntilFirstEdit() = runTestOnUiThread {
+        val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
+        val form = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val name = NativeSettingsRow(context)
+        val row = NativeSettingsRow(context)
+        form.addView(name)
+        form.addView(row)
+        val events = mutableListOf<Pair<String, Any>>()
+        fun bind(id: String, value: String, follow: Boolean? = true) {
+            row.bind(mapOf("id" to id, "title" to "ID", "kind" to "draft", "value" to value, "enabled" to true,
+                "followUntilEdited" to follow), theme) { key, text -> events.add(key to text) }
+        }
+        name.bind(mapOf("id" to "name", "title" to "名称", "kind" to "draft", "value" to "", "enabled" to true), theme) { key, text ->
+            events.add(key to text)
+        }
+        val nameEdit = name.activeEditText!!
+        bind("preset-id", "")
+        val edit = row.activeEditText!!
+
+        // Following: each derived value lands silently, without stealing the name field's focus.
+        assertTrue(nameEdit.requestFocus())
+        nameEdit.setText("My Agent")
+        assertEquals(listOf("name" to "My Agent"), events)
+        bind("preset-id", "my-agent")
+        assertSame(edit, row.activeEditText)
+        assertEquals("my-agent", edit.text.toString())
+        assertEquals(edit.text.length, edit.selectionEnd)
+        bind("preset-id", "my-agent-2")
+        assertEquals("my-agent-2", edit.text.toString())
+        assertEquals(listOf("name" to "My Agent"), events)
+        assertTrue(nameEdit.isFocused)
+        assertFalse(edit.isFocused)
+
+        // The first local edit, including IME composing, wins over every later render.
+        assertTrue(edit.requestFocus())
+        val input = edit.onCreateInputConnection(EditorInfo())!!
+        edit.setSelection(edit.text.length)
+        assertTrue(input.setComposingText("x", 1))
+        assertEquals("my-agent-2x", edit.text.toString())
+        assertEquals("preset-id" to "my-agent-2x", events.last())
+        val sent = events.size
+        val composingStart = BaseInputConnection.getComposingSpanStart(edit.text)
+        val composingEnd = BaseInputConnection.getComposingSpanEnd(edit.text)
+        assertTrue(composingStart in 0 until composingEnd)
+        val selection = edit.selectionStart to edit.selectionEnd
+        bind("preset-id", "my-agent")
+        bind("preset-id", "my-agent-3")
+        // Dart stops following after the edit: still the same input, nothing replaced.
+        bind("preset-id", "my-agent-3", follow = false)
+        bind("preset-id", "my-agent-4", follow = null)
+        assertSame(edit, row.activeEditText)
+        assertEquals("my-agent-2x", edit.text.toString())
+        assertEquals(selection, edit.selectionStart to edit.selectionEnd)
+        assertEquals(composingStart, BaseInputConnection.getComposingSpanStart(edit.text))
+        assertEquals(composingEnd, BaseInputConnection.getComposingSpanEnd(edit.text))
+        assertEquals(sent, events.size)
+        assertTrue(input.finishComposingText())
+
+        // Another preset is a new identity: it follows again until edited there.
+        bind("other-id", "other")
+        val fresh = row.activeEditText!!
+        assertEquals("other", fresh.text.toString())
+        bind("other-id", "other-2")
+        assertEquals("other-2", fresh.text.toString())
+        assertEquals(sent, events.size)
+
+        // Without the flag a draft keeps its original behavior: a re-render never replaces the input.
+        bind("plain-id", "plain", follow = null)
+        val plain = row.activeEditText!!
+        bind("plain-id", "plain-2", follow = null)
+        assertEquals("plain", plain.text.toString())
+        assertEquals(sent, events.size)
+
+        // Only a draft may follow, and only with a boolean.
+        assertNotNull(NativeSettingsRowModel.parse(mapOf("id" to "a", "title" to "A", "kind" to "text", "value" to "",
+            "enabled" to true, "followUntilEdited" to false)))
+        assertNull(NativeSettingsRowModel.parse(mapOf("id" to "a", "title" to "A", "kind" to "draft", "value" to "",
+            "enabled" to true, "followUntilEdited" to "yes")))
+        assertNull(NativeSettingsRowModel.parse(mapOf("id" to "a", "title" to "A", "kind" to "text", "value" to "",
+            "enabled" to true, "followUntilEdited" to true)))
+        row.dispose()
+        name.dispose()
     }
 
     fun testNotoSettingsBaselinesAndRowReuse() = runTestOnUiThread {
