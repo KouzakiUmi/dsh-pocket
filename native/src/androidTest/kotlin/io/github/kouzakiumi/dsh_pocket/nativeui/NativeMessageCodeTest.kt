@@ -30,6 +30,7 @@ class NativeMessageCodeTest : InstrumentationTestCase() {
         wrapLabel: String = "换行",
         copyIcon: Int = 0xE100,
         wrapIcon: Int = 0xE101,
+        tap: Boolean = false,
     ): Map<String, Any?> = mutableMapOf<String, Any?>(
         "revision" to revision,
         "text" to text,
@@ -40,7 +41,7 @@ class NativeMessageCodeTest : InstrumentationTestCase() {
         "lineHeight" to 1.5,
         "letterSpacing" to 0.0,
         "live" to false,
-        "tap" to false,
+        "tap" to tap,
         "actions" to listOf("引用"),
         "label" to label,
         "muted" to 0xFF6B7280L,
