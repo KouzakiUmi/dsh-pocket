@@ -86,8 +86,23 @@ const diagnosticErrorTypes = {
   'FileSystemException',
   'UnsupportedError',
   'OtherError',
+  'OutOfMemoryError',
+  'StackOverflowError',
+  'IllegalStateException',
+  'NullPointerException',
+  'IndexOutOfBoundsException',
 };
-final _evidenceLocation = RegExp(r'^package:(?:dsh_app|flutter)/[A-Za-z0-9_/.-]{1,120}\.dart:[0-9]{1,7}:[0-9]{1,7}$');
+
+String diagnosticErrorType(Object error) {
+  final type = error.runtimeType.toString();
+  return diagnosticErrorTypes.contains(type) ? type : 'OtherError';
+}
+
+final _evidenceLocation = RegExp(
+  r'^(?:package:(?:dsh_app|flutter)/[A-Za-z0-9_/.-]{1,120}\.dart:[0-9]{1,7}:[0-9]{1,7}|'
+  r'(?:io\.github\.kouzakiumi\.dsh_pocket|io\.flutter)\.[A-Za-z0-9_.$]+'
+  r'\([A-Za-z0-9_.-]{1,120}\.(?:kt|java):[0-9]{1,7}\))$',
+);
 
 /// Never accept exception bodies, audio, traces or arbitrary native strings.
 Map<String, Object?> diagnosticEvidenceFacts(Object? raw) {

@@ -5,6 +5,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
+import io.github.kouzakiumi.dsh_pocket.diagnostics.CrashEvidence
 import io.github.kouzakiumi.dsh_pocket.files.FilesPlugin
 import io.github.kouzakiumi.dsh_pocket.links.LinksPlugin
 import io.github.kouzakiumi.dsh_pocket.notify.NotifyPlugin
@@ -23,6 +24,7 @@ object DshFlutterEngine {
 
     @Synchronized
     fun getOrCreate(context: Context): FlutterEngine {
+        CrashEvidence.install(context)
         val cache = FlutterEngineCache.getInstance()
         cache.get(ENGINE_ID)?.let { return it }
         val appContext = context.applicationContext

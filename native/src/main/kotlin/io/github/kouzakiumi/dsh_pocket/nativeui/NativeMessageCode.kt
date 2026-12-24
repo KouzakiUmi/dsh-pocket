@@ -43,6 +43,23 @@ internal data class NativeMessageCodeModel(
     val mermaid: Boolean = false,
     val showHeader: Boolean = true,
 ) {
+    fun hasSameContent(other: NativeMessageCodeModel): Boolean =
+        label == other.label &&
+            muted == other.muted &&
+            headerFill == other.headerFill &&
+            card == other.card &&
+            accent == other.accent &&
+            cardStyle == other.cardStyle &&
+            wrap == other.wrap &&
+            copied == other.copied &&
+            copyLabel == other.copyLabel &&
+            wrapLabel == other.wrapLabel &&
+            copyIcon == other.copyIcon &&
+            wrapIcon == other.wrapIcon &&
+            previewLabel == other.previewLabel &&
+            mermaid == other.mermaid &&
+            showHeader == other.showHeader
+
     companion object {
         private fun parseColor(map: Map<*, *>, key: String): Int? = when (val value = map[key]) {
             is Int -> value
@@ -134,8 +151,11 @@ class NativeMessageCode(
 ) : LinearLayout(context) {
 
     private var model: NativeMessageCodeModel? = null
+    private var renderedContent: NativeMessageBodyModel? = null
     private var rendered = false
     private var activeRevision = 0
+    private var uiFont: Typeface = Typeface.DEFAULT
+    private var uiIcons: Typeface = Typeface.DEFAULT
     private var lastReportedHeightDp = -1.0
     private var lastMeasuredWidth = -1
     private var isWrapped: Boolean? = null
@@ -255,9 +275,27 @@ class NativeMessageCode(
         val content = NativeMessageBodyModel.parse(data)
             ?: throw IllegalArgumentException("Invalid message body model")
 
+        val previous = model
+        val previousContent = renderedContent
+        val fontChanged = font != uiFont
+        val iconsChanged = icons != uiIcons
+        if (rendered && previous != null && previousContent != null &&
+            next.hasSameContent(previous) && content.hasSameContent(previousContent) &&
+            !fontChanged && !iconsChanged
+        ) {
+            activeRevision = next.revision
+            model = next
+            renderedContent = content
+            body.renderParsed(content, font)
+            return
+        }
+
         rendered = true
         activeRevision = next.revision
         model = next
+        renderedContent = content
+        uiFont = font
+        uiIcons = icons
 
         background = next.cardStyle?.drawable(this, next.card) ?: cardDrawable(next.card)
 
