@@ -181,28 +181,28 @@ class _NativeModelContextPageState extends ConsumerState<NativeModelContextPage>
     });
   }
 
-  bool _baseOwns(_ContextRouteTicket ticket) =>
+  bool _baseOwns(_ContextTicket ticket) =>
       mounted &&
-      ticket.generation == _generation &&
-      ticket.subscription == widget.subscription &&
-      ticket.routeId == widget.route &&
-      ticket.modelId == widget.modelId &&
-      ticket.modelName == widget.modelName &&
+      ticket.route.generation == _generation &&
+      ticket.route.subscription == widget.subscription &&
+      ticket.route.routeId == widget.route &&
+      ticket.route.modelId == widget.modelId &&
+      ticket.route.modelName == widget.modelName &&
       identical(_current, ticket.current) &&
-      identical(ticket.route, _route) &&
+      identical(ticket.route.route, _route) &&
       identical(_route, ModalRoute.of(context)) &&
-      ticket.route?.isActive == true &&
-      ticket.host == ref.read(activeHostProvider) &&
-      identical(ref.read(activeConnectionProvider).value, ticket.connection) &&
-      identical(ref.read(readListLiveConnectionProvider), ticket.liveConnection) &&
+      ticket.route.route?.isActive == true &&
+      ticket.route.host == ref.read(activeHostProvider) &&
+      identical(ref.read(activeConnectionProvider).value, ticket.route.connection) &&
+      identical(ref.read(readListLiveConnectionProvider), ticket.route.liveConnection) &&
       identical(
         ref.read(activeConnectionProvider).value?.client ?? ref.read(readListLiveConnectionProvider)?.client,
-        ticket.client,
+        ticket.route.client,
       ) &&
-      identical(ref.read(providerBackendProvider), ticket.backend);
+      identical(ref.read(providerBackendProvider), ticket.route.backend);
 
   bool _rowOwns(_ContextTicket ticket) =>
-      _baseOwns(ticket.route) &&
+      _baseOwns(ticket) &&
       _route?.isCurrent == true &&
       ticket.revision == _revision &&
       ticket.text == _text.text &&
@@ -214,7 +214,7 @@ class _NativeModelContextPageState extends ConsumerState<NativeModelContextPage>
       !_dialogOpen;
 
   bool _operationOwns(_ContextTicket ticket) =>
-      _baseOwns(ticket.route) &&
+      _baseOwns(ticket) &&
       ticket.revision == _revision &&
       ticket.text == _text.text &&
       ticket.context == _context &&
@@ -225,7 +225,7 @@ class _NativeModelContextPageState extends ConsumerState<NativeModelContextPage>
       _operationOwns(ticket) && _route?.isCurrent == true && ticket.saving && _saving && !_dialogOpen;
 
   bool _dialogResultOwns(_ContextTicket ticket, int overlay) =>
-      _baseOwns(ticket.route) &&
+      _baseOwns(ticket) &&
       _route?.isCurrent == true &&
       ticket.revision == _revision &&
       ticket.text == _text.text &&
@@ -277,7 +277,7 @@ class _NativeModelContextPageState extends ConsumerState<NativeModelContextPage>
         overlay == _overlay &&
         identical(_dialogRoute, dialogRoute) &&
         _dialogRoute?.isCurrent == true &&
-        _baseOwns(ticket.route);
+        _baseOwns(ticket);
     void accept() {
       if (!ownsDialog()) return;
       closing = true;
@@ -365,7 +365,7 @@ class _NativeModelContextPageState extends ConsumerState<NativeModelContextPage>
     if (backend == null) return;
     // Preserve every other override field; only the context length changes.
     final next = (ticket.current ?? const ModelOverride()).withContextWindow(value);
-    final profileAsync = ref.read(subscriptionProfileProvider(ticket.subscription));
+    final profileAsync = ref.read(subscriptionProfileProvider(ticket.route.subscription));
     final profile = profileAsync.value;
     final last = (profile?.modelOverrides.length ?? 2) <= 1;
     setState(() {
@@ -380,7 +380,7 @@ class _NativeModelContextPageState extends ConsumerState<NativeModelContextPage>
         await backend.setModelOverride(ticket.route.routeId, ticket.route.modelId, next);
       }
       if (!_saveOwns(operation)) return;
-      ref.invalidate(subscriptionProfileProvider(ticket.subscription));
+      ref.invalidate(subscriptionProfileProvider(ticket.route.subscription));
       Navigator.of(context).pop();
     } catch (error) {
       if (!_saveOwns(operation)) return;
@@ -391,7 +391,7 @@ class _NativeModelContextPageState extends ConsumerState<NativeModelContextPage>
   }
 
   void _cancel(_ContextTicket ticket) {
-    if (!_baseOwns(ticket.route) || ticket.route.route?.isActive != true) return;
+    if (!_baseOwns(ticket) || ticket.route.route?.isActive != true) return;
     Navigator.of(context).maybePop();
   }
 
@@ -463,7 +463,7 @@ class _NativeModelContextPageState extends ConsumerState<NativeModelContextPage>
             detail: _saving ? l10n.commonInProgress : null,
           ),
         },
-        data.link('model-context-cancel', l10n.commonCancel, _baseOwns(ticket.route) ? () => _cancel(ticket) : null),
+        data.link('model-context-cancel', l10n.commonCancel, _baseOwns(ticket) ? () => _cancel(ticket) : null),
       ]),
     ];
 
