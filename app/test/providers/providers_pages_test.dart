@@ -2,6 +2,8 @@
 // with confirmation, the connection test, and measured row geometry.
 
 import 'package:dsh_app/l10n/l10n.dart';
+import 'package:dsh_app/state/android_features.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/models_state.dart';
 import 'package:dsh_app/state/providers_state.dart';
 import 'package:dsh_app/ui/common/list_page_row.dart';
@@ -28,7 +30,13 @@ Future<void> _pump(WidgetTester tester, Widget home, List<Override> overrides) a
   tester.view.padding = const FakeViewPadding(top: 64, bottom: 48);
   tester.view.viewPadding = const FakeViewPadding(top: 64, bottom: 48);
   addTearDown(tester.view.reset);
-  await tester.pumpWidget(goldenApp(home: home, brightness: Brightness.light, overrides: overrides));
+  await tester.pumpWidget(
+    goldenApp(
+      home: home,
+      brightness: Brightness.light,
+      overrides: [...overrides, operatingSystemProvider.overrideWithValue('linux')],
+    ),
+  );
   await settle(tester);
 }
 
@@ -261,7 +269,7 @@ void main() {
         goldenApp(
           home: const ProviderDetailPage(providerId: 'custom-mygw'),
           brightness: Brightness.dark,
-          overrides: providerOverrides(sampleBackend()),
+          overrides: [operatingSystemProvider.overrideWithValue('linux'), ...providerOverrides(sampleBackend())],
         ),
       );
       await settle(tester);

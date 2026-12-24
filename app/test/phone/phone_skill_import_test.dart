@@ -103,7 +103,7 @@ Future<FakePhoneNative> _openImport(WidgetTester tester, _PickedMarkdown? file, 
   FilePickerPlatform.instance = _Picker(file);
   addTearDown(() => FilePickerPlatform.instance = original);
   final host = native ?? (FakePhoneNative()..results['skills.previewImport'] = _preview);
-  await pumpPhone(tester, const PhoneSkillsPage(), native: host, size: const Size(390, 680));
+  await pumpPhone(tester, const PhoneSkillsPage(), native: host, size: const Size(390, 680), overrides: flutterPhoneOs);
   await tester.tap(find.byKey(const ValueKey('phone-skills-import')));
   await tester.pumpAndSettle();
   return host;

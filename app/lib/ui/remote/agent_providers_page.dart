@@ -35,6 +35,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agent_settings_state.dart';
 import '../../state/hosts_state.dart';
@@ -56,12 +57,14 @@ import '../theme/theme.dart';
 import 'agent_api_keys_page.dart';
 import 'agent_sign_in_page.dart' show AgentCodePill, AgentRowSpinner;
 import 'model_channels_page.dart';
+import 'native_agent_providers_page.dart';
+import 'native_agent_provider_login_page.dart';
 
 /// An agent whose sign-in is a list of services rather than one account.
 bool agentSignsInPerService(String backend) => backend == 'acp:pi';
 
 /// Shown before 「全部服务商」, in this order, where the agent offers them.
-const _common = [
+const agentProvidersCommon = [
   'deepseek',
   'openai',
   'anthropic',
@@ -74,7 +77,17 @@ const _common = [
   'xai',
 ];
 
-class AgentProvidersPage extends ConsumerStatefulWidget {
+/// How a connected service is connected, in a few words.
+String agentProviderHow(L10n l10n, AgentAuthProvider provider) => switch ((provider.via, provider.source)) {
+  ('oauth', _) => l10n.agentProvidersViaAccount,
+  ('api_key', 'stored') => 'API Key',
+  (_, final source?) when source.isNotEmpty && source != 'stored' => l10n.agentProvidersFromHost(source),
+  ('api_key', _) => 'API Key',
+  _ => l10n.agentProvidersViaHost,
+};
+
+/// Android mirrors the page natively; other platforms keep the Flutter page.
+class AgentProvidersPage extends ConsumerWidget {
   const AgentProvidersPage({super.key, required this.backendId, this.choose = false});
 
   final String backendId;
@@ -84,10 +97,25 @@ class AgentProvidersPage extends ConsumerStatefulWidget {
   final bool choose;
 
   @override
-  ConsumerState<AgentProvidersPage> createState() => _AgentProvidersPageState();
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
+      ? NativeAgentProvidersPage(backendId: backendId, choose: choose)
+      : _FlutterAgentProvidersPage(backendId: backendId, choose: choose);
 }
 
-class _AgentProvidersPageState extends ConsumerState<AgentProvidersPage> {
+class _FlutterAgentProvidersPage extends ConsumerStatefulWidget {
+  const _FlutterAgentProvidersPage({super.key, required this.backendId, this.choose = false});
+
+  final String backendId;
+
+  /// Opened to start using the agent: once a service is connected it becomes
+  /// the chat's agent and the page closes.
+  final bool choose;
+
+  @override
+  ConsumerState<_FlutterAgentProvidersPage> createState() => _FlutterAgentProvidersPageState();
+}
+
+class _FlutterAgentProvidersPageState extends ConsumerState<_FlutterAgentProvidersPage> {
   AgentChannel? _channel;
   late final AgentHostDefaultsController _defaults;
   DshClient? _client;
@@ -149,11 +177,8 @@ class _AgentProvidersPageState extends ConsumerState<AgentProvidersPage> {
   }
 
   Future<void> _connect(AgentAuthProvider provider, String type) async {
-    final connected = await Navigator.of(context).push(
-      MaterialPageRoute<bool>(
-        builder: (_) => _ProviderLoginPage(backendId: _id, provider: provider, type: type),
-      ),
-    );
+    final connected = await Navigator.of(context)
+        .push(agentProviderLoginRoute(backendId: _id, provider: provider, type: type));
     if (!mounted) return;
     await _check(quiet: true);
     if (connected != true || !_current) return;
@@ -255,8 +280,8 @@ class _AgentProvidersPageState extends ConsumerState<AgentProvidersPage> {
     final connected = view.providers.where((p) => p.ready).toList();
     final accounts = view.providers.where((p) => p.signIn != null).toList();
     final byId = {for (final p in view.providers.where((p) => p.apiKey != null)) p.id: p};
-    final common = [for (final id in _common) ?byId[id]];
-    final rest = byId.values.where((p) => !_common.contains(p.id)).toList();
+    final common = [for (final id in agentProvidersCommon) ?byId[id]];
+    final rest = byId.values.where((p) => !agentProvidersCommon.contains(p.id)).toList();
     const gap = SizedBox(height: 24);
 
     Widget row(AgentAuthProvider provider, String type) {
@@ -279,7 +304,7 @@ class _AgentProvidersPageState extends ConsumerState<AgentProvidersPage> {
               ListPageRow(
                 leading: Monogram(provider.name, size: 28),
                 title: provider.name,
-                subtitle: _how(l10n, provider),
+                subtitle: agentProviderHow(l10n, provider),
                 trailing: _busy == provider.id
                     ? const AgentRowSpinner()
                     : const AnimatedStatusDot(tone: StatusTone.ok, size: 8),
@@ -344,16 +369,21 @@ class _AgentProvidersPageState extends ConsumerState<AgentProvidersPage> {
         ),
     ];
   }
-
-  /// How a connected service is connected, in a few words.
-  static String _how(L10n l10n, AgentAuthProvider provider) => switch ((provider.via, provider.source)) {
-    ('oauth', _) => l10n.agentProvidersViaAccount,
-    ('api_key', 'stored') => 'API Key',
-    (_, final source?) when source.isNotEmpty && source != 'stored' => l10n.agentProvidersFromHost(source),
-    ('api_key', _) => 'API Key',
-    _ => l10n.agentProvidersViaHost,
-  };
 }
+
+/// One service's sign-in: a native settings page on Android, the complete
+/// Flutter flow on every other platform. The route keeps its `bool` result.
+Route<bool> agentProviderLoginRoute({
+  required String backendId,
+  required AgentAuthProvider provider,
+  required String type,
+}) => MaterialPageRoute<bool>(
+  builder: (_) => Consumer(
+    builder: (_, ref, _) => ref.watch(operatingSystemProvider) == 'android'
+        ? NativeAgentProviderLoginPage(backendId: backendId, provider: provider, type: type)
+        : _ProviderLoginPage(backendId: backendId, provider: provider, type: type),
+  ),
+);
 
 /// One service's sign-in, as the Host runs it: its page to open, the code to
 /// type there, what it asks to be typed here.

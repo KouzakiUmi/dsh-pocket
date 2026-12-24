@@ -10,6 +10,7 @@ import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/models_state.dart';
 import 'package:dsh_app/state/subscriptions_state.dart';
 import 'package:dsh_app/ui/common/list_page_row.dart';
+import 'package:dsh_app/ui/providers/native_providers_page.dart';
 import 'package:dsh_app/ui/providers/providers_page.dart';
 import 'package:dsh_app/ui/providers/subscription_page.dart';
 import 'package:dsh_app/ui/providers/subscription_sheet.dart';
@@ -25,6 +26,7 @@ import '../clipboard/fake_paste.dart';
 import '../engine_settings/support.dart' show FakeSettingsHost;
 import '../phone/support.dart' show FixedActiveHost;
 import '../shell/golden_harness.dart' show goldenApp, loadGoldenFonts;
+import '../support/native_page_views.dart';
 import 'support.dart';
 
 const _url = 'https://auth.example.com/oauth/authorize?state=abc';
@@ -108,6 +110,18 @@ Future<void> _pump(WidgetTester tester, Widget home, List<Override> overrides, {
   await settle(tester);
 }
 
+Future<NativePageViews> _pumpNative(WidgetTester tester, List<Override> overrides) async {
+  await tester.pumpWidget(const SizedBox.shrink());
+  final views = NativePageViews(tester);
+  await _pump(tester, const NativeProvidersPage(), overrides);
+  return views;
+}
+
+Future<void> _tapNative(WidgetTester tester, NativePageViews views, String id) async {
+  await views.settingsTap(id);
+  await settle(tester);
+}
+
 /// Opens the sheet against [bridge]; returns the browser fake.
 Future<FakeBrowser> _openSheet(WidgetTester tester, FakeSubscriptionBackend bridge, {String? os}) async {
   final browser = FakeBrowser();
@@ -135,10 +149,8 @@ void main() {
   group('rows', () {
     testWidgets('signed in shows the account; signed out a 登录 capsule', (tester) async {
       final bridge = FakeSubscriptionBackend(statuses: _signedInChatGpt);
-      await _pump(
-        tester,
-        const ProvidersPage(),
-        providerOverrides(
+      await _pump(tester, const ProvidersPage(), [
+        ...providerOverrides(
           FakeProviderBackend(
             profiles: const [
               gateway,
@@ -149,7 +161,8 @@ void main() {
           ),
           subscriptions: bridge,
         ),
-      );
+        operatingSystemProvider.overrideWithValue('linux'),
+      ]);
       expect(find.text('订阅'), findsOneWidget);
       expect(find.text('已登录 · me@example.com'), findsOneWidget);
       expect(find.widgetWithText(FilledButton, '登录'), findsOneWidget);
@@ -164,22 +177,20 @@ void main() {
     });
 
     testWidgets('no bridge on the engine: no rows, no gap', (tester) async {
-      await _pump(
-        tester,
-        const ProvidersPage(),
-        providerOverrides(FakeProviderBackend(), subscriptions: FakeSubscriptionBackend(available: false)),
-      );
+      await _pump(tester, const ProvidersPage(), [
+        ...providerOverrides(FakeProviderBackend(), subscriptions: FakeSubscriptionBackend(available: false)),
+        operatingSystemProvider.overrideWithValue('linux'),
+      ]);
       expect(find.text('订阅'), findsNothing);
       expect(find.text('ChatGPT'), findsNothing);
       expect(find.text('Claude'), findsNothing);
     });
 
     testWidgets('the 登录 capsule ends 16 in, centred on the row', (tester) async {
-      await _pump(
-        tester,
-        const ProvidersPage(),
-        providerOverrides(FakeProviderBackend(), subscriptions: FakeSubscriptionBackend()),
-      );
+      await _pump(tester, const ProvidersPage(), [
+        ...providerOverrides(FakeProviderBackend(), subscriptions: FakeSubscriptionBackend()),
+        operatingSystemProvider.overrideWithValue('linux'),
+      ]);
       final row = tester.getRect(find.widgetWithText(ListPageRow, 'Claude'));
       final card = tester.getRect(find.ancestor(of: find.text('Claude'), matching: find.byType(Material)).first);
       final capsule = tester.getRect(find.widgetWithText(FilledButton, '登录').last);
@@ -197,23 +208,28 @@ void main() {
         steps: const [LoginStep(phase: LoginPhase.open, url: _url)],
       );
       final browser = FakeBrowser();
-      await _pump(tester, const ProvidersPage(), [
+      final views = await _pumpNative(tester, [
         ...providerOverrides(FakeProviderBackend(profiles: const [_officialProfile]), subscriptions: bridge),
         operatingSystemProvider.overrideWithValue('android'),
         modelCatalogProvider.overrideWith((ref) async => _codexCatalog),
         accountBrowserProvider.overrideWithValue(browser),
       ]);
-      final officialCard = find.widgetWithText(ListPageCard, appL10n.engineProvidersOfficial);
-      final rows = find.descendant(of: officialCard, matching: find.byType(ListPageRow));
-      expect(tester.widgetList<ListPageRow>(rows).map((row) => row.title), ['DeepSeek', 'OpenAI']);
-      expect(find.text('OpenAI'), findsOneWidget, reason: 'not repeated as a custom channel');
-      expect(find.text('ChatGPT 官方订阅'), findsOneWidget);
-      final legacyCard = find.widgetWithText(ListPageCard, appL10n.engineProvidersSubscription);
-      expect(find.descendant(of: legacyCard, matching: find.text('ChatGPT')), findsOneWidget);
-      expect(find.descendant(of: legacyCard, matching: find.text('Claude')), findsOneWidget);
+      final officialGroup = views.settingsGroups.singleWhere((group) => group['id'] == 'providers-official');
+      expect((officialGroup['rows'] as List).map((row) => (row as Map)['id']), [
+        'providers-deepseek',
+        'providers-openai',
+      ]);
+      expect(views.settingsRow('providers-openai')['title'], 'OpenAI');
+      expect(views.settingsRow('providers-openai')['detail'], appL10n.engineProvidersChatGptOfficial);
+      expect(
+        views.settingsRows.where((row) => row['title'] == 'OpenAI'),
+        hasLength(1),
+        reason: 'not repeated as a custom channel',
+      );
+      final legacyGroup = views.settingsGroups.singleWhere((group) => group['id'] == 'providers-subscriptions');
+      expect((legacyGroup['rows'] as List).map((row) => (row as Map)['title']), ['ChatGPT', 'Claude']);
 
-      final openAi = find.widgetWithText(ListPageRow, 'OpenAI');
-      await tester.tap(find.descendant(of: openAi, matching: find.widgetWithText(FilledButton, '登录')));
+      await _tapNative(tester, views, 'providers-openai');
       await settle(tester);
       expect(find.text('登录 ChatGPT'), findsOneWidget);
       expect(find.byType(AlertDialog), findsNothing);
@@ -234,13 +250,12 @@ void main() {
           statuses: const [SubscriptionStatus(subscription: _official, signedIn: false, reconnectAvailable: true)],
           steps: const [LoginStep(phase: LoginPhase.failed)],
         );
-        await _pump(tester, const ProvidersPage(), [
+        final views = await _pumpNative(tester, [
           ...providerOverrides(FakeProviderBackend(), subscriptions: bridge),
           operatingSystemProvider.overrideWithValue('android'),
           modelCatalogProvider.overrideWith((ref) async => _codexCatalog),
         ]);
-        final openAi = find.widgetWithText(ListPageRow, 'OpenAI');
-        await tester.tap(find.descendant(of: openAi, matching: find.byType(LoginCapsule)));
+        await _tapNative(tester, views, 'providers-openai');
         await settle(tester);
         expect(find.widgetWithText(AlertDialog, '登录 ChatGPT'), findsOneWidget);
         expect(find.widgetWithText(FilledButton, '登录原账号'), findsOneWidget);
@@ -255,23 +270,26 @@ void main() {
 
     testWidgets('pending sign-out blocks login and can be retried after a refreshed failure', (tester) async {
       final bridge = _PendingSignOutBridge();
-      await _pump(tester, const ProvidersPage(), [
+      final views = await _pumpNative(tester, [
         ...providerOverrides(FakeProviderBackend(), subscriptions: bridge),
         operatingSystemProvider.overrideWithValue('android'),
         modelCatalogProvider.overrideWith((ref) async => _officialCatalog),
       ]);
-      final openAi = find.widgetWithText(ListPageRow, 'OpenAI');
-      expect(find.descendant(of: openAi, matching: find.byType(LoginCapsule)), findsNothing);
-      await tester.tap(find.text('OpenAI'));
+      expect(
+        views.settingsRow('providers-openai')['detail'],
+        appL10n.engineSubscriptionSignOutFailed(appL10n.commonRetry),
+      );
+      expect(views.settingsRow('providers-openai')['enabled'], isTrue);
+      await _tapNative(tester, views, 'providers-openai');
       await settle(tester);
       expect(find.byType(SubscriptionPage), findsOneWidget);
       expect(find.text('Official test model'), findsNothing);
       expect(find.text('重新登录'), findsNothing);
       expect(find.text('使用其他账号'), findsNothing);
+      expect(views.settingsRows.any((row) => row['id'] == 'subscription-sign-in'), isFalse);
 
       Future<void> signOut() async {
-        await tester.tap(find.text('退出登录'));
-        await settle(tester);
+        await _tapNative(tester, views, 'subscription-sign-out');
         await tester.tap(find.widgetWithText(FilledButton, '退出登录'));
         await settle(tester);
       }
@@ -283,7 +301,7 @@ void main() {
       expect(find.byType(SubscriptionLoginSheet), findsNothing);
       await signOut();
       expect(find.byType(SubscriptionPage), findsNothing);
-      expect(find.descendant(of: openAi, matching: find.byType(LoginCapsule)), findsOneWidget);
+      expect(views.settingsRow('providers-openai')['enabled'], isTrue);
       expect(bridge.calls.where((call) => call.startsWith('signOut:')), ['signOut:openai-siwc', 'signOut:openai-siwc']);
       expect(bridge.calls.where((call) => call.startsWith('begin:')), isEmpty);
     });
@@ -295,29 +313,28 @@ void main() {
       ('android', true, false),
     ]) {
       testWidgets('$os, local=$local, advertised=$advertised does not show OpenAI', (tester) async {
-        final bridge = FakeSubscriptionBackend(
-          statuses: [..._signedInChatGpt, if (advertised) _signedOutOfficial],
-        );
+        final bridge = FakeSubscriptionBackend(statuses: [..._signedInChatGpt, if (advertised) _signedOutOfficial]);
         final client = DshClient.withCarrier(FakeSettingsHost());
         addTearDown(client.close);
         final host = local ? HostRef.local : const HostRef.ssh('mock-host');
         final overrides = providerOverrides(FakeProviderBackend(isLocal: local), subscriptions: bridge);
-        await _pump(tester, const ProvidersPage(), [
+        final views = await _pumpNative(tester, [
           for (final override in overrides)
             if (override.origin != activeConnectionProvider) override,
           activeHostProvider.overrideWith(() => FixedActiveHost(host)),
           activeConnectionProvider.overrideWithValue(
-            AsyncData(
-              HostConnection(client: client, isLocal: local, kind: host.kind, hostId: local ? null : host.id),
-            ),
+            AsyncData(HostConnection(client: client, isLocal: local, kind: host.kind, hostId: local ? null : host.id)),
           ),
           operatingSystemProvider.overrideWithValue(os),
           modelCatalogProvider.overrideWith((ref) async => _officialCatalog),
         ]);
         expect(bridge.calls, contains('list'));
-        expect(find.text('OpenAI'), findsNothing);
-        expect(find.text('ChatGPT'), findsOneWidget);
-        expect(find.text('Claude'), findsOneWidget);
+        expect(
+          views.settingsRows.any((row) => row['id'] == 'providers-openai'),
+          advertised && os == 'android' && local,
+        );
+        expect(views.settingsRows.where((row) => row['title'] == 'ChatGPT'), hasLength(1));
+        expect(views.settingsRows.where((row) => row['title'] == 'Claude'), hasLength(1));
       });
     }
 
@@ -326,7 +343,7 @@ void main() {
         statuses: const [SubscriptionStatus(subscription: _official, signedIn: true, planEnabled: true)],
       );
       var profileReads = 0;
-      await _pump(tester, const ProvidersPage(), [
+      final views = await _pumpNative(tester, [
         ...providerOverrides(FakeProviderBackend(), subscriptions: bridge),
         operatingSystemProvider.overrideWithValue('android'),
         modelCatalogProvider.overrideWith((ref) async => _officialCatalog),
@@ -335,50 +352,46 @@ void main() {
           return _officialProfile;
         }),
       ]);
-      expect(find.text('2 个渠道 · 2 个可用'), findsOneWidget);
-      await tester.tap(find.text('OpenAI'));
+      expect(views.settings!['subtitle'], '2 个渠道 · 2 个可用');
+      await _tapNative(tester, views, 'providers-openai');
       await settle(tester);
       expect(tester.widget<SubscriptionPage>(find.byType(SubscriptionPage)).subscription, _official);
-      expect(find.text('模型 · 1'), findsOneWidget);
+      expect(views.settingsGroups.singleWhere((group) => group['id'] == 'subscription-models')['title'], '模型 · 1');
       expect(find.text('GPT-5.1 Codex'), findsNothing);
-      final row = tester.widget<ListPageRow>(find.widgetWithText(ListPageRow, 'Official test model'));
-      expect(row.onTap, isNull);
-      expect(row.value, isNull);
+      final row = views.settingsRow('subscription-model-0');
+      expect(row['title'], 'Official test model');
+      expect(row['enabled'], isFalse);
+      expect(row['detail'], isNull);
       expect(profileReads, 0);
     });
 
     testWidgets('a disabled plan stays signed in and unconfirmed revocation refreshes to signed out', (tester) async {
       final bridge = _UnconfirmedRevocationBridge();
-      await _pump(tester, const ProvidersPage(), [
+      final views = await _pumpNative(tester, [
         ...providerOverrides(FakeProviderBackend(), subscriptions: bridge),
         operatingSystemProvider.overrideWithValue('android'),
         modelCatalogProvider.overrideWith((ref) async => _officialCatalog),
       ]);
-      expect(find.text('2 个渠道 · 1 个可用'), findsOneWidget);
-      await tester.tap(find.text('OpenAI'));
+      expect(views.settings!['subtitle'], '2 个渠道 · 1 个可用');
+      expect(views.settingsRow('providers-openai')['detail'], appL10n.engineProvidersChatGptOfficial);
+      await _tapNative(tester, views, 'providers-openai');
       await settle(tester);
-      expect(find.widgetWithText(ListPageRow, '已登录'), findsOneWidget);
-      expect(find.text(appL10n.engineSubscriptionPlanNotEnabled), findsOneWidget);
+      expect(views.settingsRow('subscription-title')['detail'], appL10n.commonSignedIn);
+      expect(views.settingsRow('subscription-plan-disabled')['title'], appL10n.engineSubscriptionPlanNotEnabled);
       expect(find.text('Official test model'), findsNothing);
-      await tester.tap(find.text('重新登录'));
-      await settle(tester);
+      await _tapNative(tester, views, 'subscription-sign-in');
       expect(tester.widget<SubscriptionLoginSheet>(find.byType(SubscriptionLoginSheet)).subscription, _official);
       expect(bridge.calls.where((call) => call.startsWith('begin:')), ['begin:openai-siwc']);
       expect(bridge.calls.where((call) => call.startsWith('signOut:')), isEmpty);
       await tester.tap(find.byTooltip('关闭'));
       await settle(tester);
-      await tester.ensureVisible(find.text('退出登录'));
-      await tester.tap(find.text('退出登录'));
-      await settle(tester);
+      await _tapNative(tester, views, 'subscription-sign-out');
       await tester.tap(find.widgetWithText(FilledButton, '退出登录'));
       await settle(tester);
       expect(bridge.calls.where((call) => call.startsWith('signOut:')), ['signOut:openai-siwc']);
       expect(find.byType(SubscriptionPage), findsNothing);
       expect(find.text(appL10n.engineSubscriptionRevocationUnconfirmed), findsOneWidget);
-      expect(
-        find.descendant(of: find.widgetWithText(ListPageRow, 'OpenAI'), matching: find.byType(LoginCapsule)),
-        findsOneWidget,
-      );
+      expect(views.settingsRow('providers-openai')['enabled'], isTrue);
     });
   });
 
@@ -773,6 +786,7 @@ void main() {
     testWidgets('account, the models it brings, sign out with a confirm', (tester) async {
       final bridge = FakeSubscriptionBackend(statuses: [..._signedInChatGpt]);
       await _pump(tester, const _PageOpener(), [
+        operatingSystemProvider.overrideWithValue('linux'),
         ...providerOverrides(FakeProviderBackend(), subscriptions: bridge),
         modelCatalogProvider.overrideWith((ref) async => _codexCatalog),
       ]);

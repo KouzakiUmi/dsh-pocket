@@ -11,6 +11,7 @@ import 'dart:convert';
 import 'package:dsh_app/desktop/platform.dart';
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/agent_backend_state.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/agent_settings_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/engine_settings_state.dart';
@@ -630,6 +631,7 @@ void main() {
     await tester.pumpWidget(
       testApp(
         overrides: [
+          operatingSystemProvider.overrideWithValue('ios'),
           activeHostProvider.overrideWith(() => _FixedHost(host)),
           activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(fakeConnection)),
           agentBackendsProvider.overrideWith((ref) async => snapshot),

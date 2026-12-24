@@ -22,7 +22,9 @@ Map<String, Object?> connectedStatus([Map<String, Object?> extra = const {}]) {
 }
 
 void main() {
-  testWidgets('fields of the removed self-check, cleanup and recovery gates show nothing and block nothing', (tester) async {
+  testWidgets('fields of the removed self-check, cleanup and recovery gates show nothing and block nothing', (
+    tester,
+  ) async {
     final native = FakePhoneNative(
       status: connectedStatus({
         'gateCleanup': {'v': 1, 'state': 'unknown', 'canRetry': true, 'handle': 'old'},
@@ -33,7 +35,7 @@ void main() {
         'inject': false,
       }),
     );
-    await pumpPhone(tester, const PhoneDndPage(), native: native);
+    await pumpPhone(tester, const PhoneDndPage(), overrides: flutterPhoneOs, native: native);
     expect(find.text('Self-check did not pass'), findsNothing);
     expect(find.byKey(const ValueKey('phone-gate-cleanup')), findsNothing);
     expect(find.byKey(const ValueKey('phone-resource-recovery')), findsNothing);

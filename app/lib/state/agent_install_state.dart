@@ -23,6 +23,9 @@ class AgentInstalls extends Notifier<Map<String, String>> {
   @override
   Map<String, String> build() {
     ref.watch(activeHostProvider);
+    // A reconnect retires the old channel's progress and completion, including
+    // an A->B->A round trip that lands on the same client object again.
+    ref.watch(activeConnectionProvider);
     _host = Object();
     return const {};
   }
@@ -34,8 +37,10 @@ class AgentInstalls extends Notifier<Map<String, String>> {
     final connection = ref.read(activeConnectionProvider).value;
     if (connection == null || state.containsKey(backend.id)) return null;
     final host = _host;
+    bool current() =>
+        ref.mounted && identical(host, _host) && identical(connection, ref.read(activeConnectionProvider).value);
     void put(String? line) {
-      if (!identical(host, _host)) return;
+      if (!ref.mounted || !identical(host, _host)) return;
       state = line == null ? ({...state}..remove(backend.id)) : {...state, backend.id: line};
     }
 
@@ -51,7 +56,7 @@ class AgentInstalls extends Notifier<Map<String, String>> {
       };
     }
     put(null);
-    if (ref.mounted && identical(host, _host)) {
+    if (current()) {
       ref.invalidate(modelChannelsProvider);
       ref.read(agentBackendsRefreshProvider.notifier).refresh(include: backend.id);
     }
@@ -68,6 +73,7 @@ class AgentUninstalls extends Notifier<Set<String>> {
   @override
   Set<String> build() {
     ref.watch(activeHostProvider);
+    ref.watch(activeConnectionProvider);
     _host = Object();
     return const {};
   }

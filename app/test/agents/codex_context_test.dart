@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:dsh_app/state/agent_backend_state.dart';
 import 'package:dsh_app/state/agent_settings_state.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/model_channels_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
@@ -70,6 +71,7 @@ void main() {
       testApp(
         AgentSettingsPage(backendId: backendId),
         overrides: [
+          operatingSystemProvider.overrideWithValue('ios'),
           activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(host)),
           agentBackendsProvider.overrideWith((ref) async {
             return AgentBackendsSnapshot.fromJson({

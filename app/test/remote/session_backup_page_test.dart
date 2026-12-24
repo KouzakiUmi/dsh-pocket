@@ -8,6 +8,7 @@ import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/remote/relay/dsh_remote_backend.dart';
 import 'package:dsh_app/remote/secret_store.dart';
 import 'package:dsh_app/remote/session_backup/backup_store.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/read_list_identity.dart';
@@ -232,6 +233,7 @@ void main() {
         home: const SessionBackupPage(),
         brightness: Brightness.light,
         overrides: [
+          operatingSystemProvider.overrideWithValue('ios'),
           activeHostProvider.overrideWith(_Active.new),
           readListLiveConnectionProvider.overrideWithValue(connection),
           relayBackendProvider.overrideWithValue(DshRemoteRelayBackend(secrets: secrets, account: account)),
@@ -276,9 +278,11 @@ void main() {
 
     testWidgets('$operation retains a partial session across restart and manual checks', (tester) async {
       const id = 'incomplete-session';
-      const failure = remote.RemoteRpcException('SESSION_TRANSFER_WRITE_FAILED', 'write failed', details: {
-        'sessionId': id,
-      });
+      const failure = remote.RemoteRpcException(
+        'SESSION_TRANSFER_WRITE_FAILED',
+        'write failed',
+        details: {'sessionId': id},
+      );
       rpc.beforeResult = () async => throw failure;
       await invoke(tester);
       final partial = _messageContaining(appL10n.backupPartial(id));

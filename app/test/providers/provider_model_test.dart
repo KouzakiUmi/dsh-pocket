@@ -8,6 +8,7 @@
 //
 //   flutter test --update-goldens test/providers/provider_model_test.dart
 
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/models_state.dart';
 import 'package:dsh_app/state/providers_state.dart';
 import 'package:dsh_app/ui/common/segmented_pill.dart';
@@ -101,7 +102,7 @@ Future<_OpenerState> _open(
     goldenApp(
       home: _Opener(model: model, defaults: defaults),
       brightness: Brightness.light,
-      overrides: providerOverrides(FakeProviderBackend()),
+      overrides: [operatingSystemProvider.overrideWithValue('linux'), ...providerOverrides(FakeProviderBackend())],
     ),
   );
   await tester.tap(find.text('open'));
@@ -392,7 +393,7 @@ void main() {
         goldenApp(
           home: ProviderFormPage(existing: CustomProvider.fromProfile(gateway)),
           brightness: Brightness.light,
-          overrides: providerOverrides(backend),
+          overrides: [operatingSystemProvider.overrideWithValue('linux'), ...providerOverrides(backend)],
         ),
       );
       await settle(tester);
@@ -429,7 +430,7 @@ void main() {
         goldenApp(
           home: const ProviderDetailPage(providerId: 'custom-mygw'),
           brightness: Brightness.light,
-          overrides: providerOverrides(backend),
+          overrides: [operatingSystemProvider.overrideWithValue('linux'), ...providerOverrides(backend)],
         ),
       );
       await settle(tester);
@@ -456,7 +457,7 @@ void main() {
         goldenApp(
           home: const ProviderDetailPage(providerId: 'custom-mygw'),
           brightness: Brightness.light,
-          overrides: providerOverrides(backend),
+          overrides: [operatingSystemProvider.overrideWithValue('linux'), ...providerOverrides(backend)],
         ),
       );
       await settle(tester);
@@ -479,7 +480,7 @@ void main() {
         goldenApp(
           home: const ProviderDetailPage(providerId: 'openai'),
           brightness: Brightness.light,
-          overrides: providerOverrides(backend),
+          overrides: [operatingSystemProvider.overrideWithValue('linux'), ...providerOverrides(backend)],
         ),
       );
       await settle(tester);
@@ -519,7 +520,10 @@ void main() {
       'provider_model',
       height: 1340,
       () => const ProviderModelPage(model: _qwen),
-      overrides: () => providerOverrides(FakeProviderBackend()),
+      overrides: () => [
+        operatingSystemProvider.overrideWithValue('linux'),
+        ...providerOverrides(FakeProviderBackend()),
+      ],
     );
 
     testWidgets('provider_model (en)', (tester) async {
@@ -534,7 +538,7 @@ void main() {
         goldenApp(
           home: inEnglish(const ProviderModelPage(model: _qwen)),
           brightness: Brightness.light,
-          overrides: providerOverrides(FakeProviderBackend()),
+          overrides: [operatingSystemProvider.overrideWithValue('linux'), ...providerOverrides(FakeProviderBackend())],
         ),
       );
       await tester.pump();

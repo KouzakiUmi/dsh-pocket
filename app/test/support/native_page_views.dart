@@ -7,8 +7,9 @@ List<Map<String, Object?>> _maps(Object? value) => [
   for (final item in value as List? ?? const []) Map<String, Object?>.from(item as Map),
 ];
 
-/// The existing settings page and action panel, on their real channels. Tests
-/// emit the same row/pick calls as Kotlin, including stale view revisions.
+/// The existing settings page, action panel and model picker on their real
+/// channels. Tests emit the same row/pick calls as Kotlin, including stale
+/// view revisions.
 class NativePageViews {
   NativePageViews(this.tester) {
     messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
@@ -16,7 +17,7 @@ class NativePageViews {
       if (call.method != 'create') return null;
       final args = call.arguments as Map;
       final type = args['viewType'];
-      expect(type, anyOf('dsh/native/settings_page', 'dsh/native/action_panel'));
+      expect(type, anyOf('dsh/native/settings_page', 'dsh/native/action_panel', 'dsh/native/session_models'));
       final channel = MethodChannel('$type/${args['id']}');
       messenger.setMockMethodCallHandler(channel, (render) async {
         expect(render.method, 'render');
@@ -25,10 +26,13 @@ class NativePageViews {
           if (failSettings) throw PlatformException(code: 'render_failure');
           settings = model;
           settingsChannel = channel;
-        } else {
+        } else if (type == 'dsh/native/action_panel') {
           if (failAction) throw PlatformException(code: 'render_failure');
           action = model;
           actionChannel = channel;
+        } else {
+          modelPicker = model;
+          modelPickerChannel = channel;
         }
         return null;
       });
@@ -44,8 +48,10 @@ class NativePageViews {
   bool failAction = false;
   Map<String, Object?>? settings;
   Map<String, Object?>? action;
+  Map<String, Object?>? modelPicker;
   MethodChannel? settingsChannel;
   MethodChannel? actionChannel;
+  MethodChannel? modelPickerChannel;
 
   List<Map<String, Object?>> get settingsGroups => _maps(settings?['groups']);
   List<Map<String, Object?>> get settingsRows => [for (final group in settingsGroups) ..._maps(group['rows'])];
@@ -69,6 +75,12 @@ class NativePageViews {
     await _emit(target!, 'row', {'viewEpoch': epoch ?? settings!['viewEpoch'], 'id': id, 'value': value});
   }
 
+  Future<void> settingsBack({MethodChannel? channel, int? epoch}) async {
+    final target = channel ?? settingsChannel;
+    expect(target, isNotNull);
+    await _emit(target!, 'back', {'viewEpoch': epoch ?? settings!['viewEpoch']});
+  }
+
   Future<void> actionPick(String label, {MethodChannel? channel, int? revision}) async {
     final target = channel ?? actionChannel;
     expect(target, isNotNull);
@@ -79,5 +91,11 @@ class NativePageViews {
       return;
     }
     fail('No native action labelled $label in ${actionRows()}');
+  }
+
+  Future<void> modelPick(String id, {int? revision}) async {
+    final channel = modelPickerChannel;
+    expect(channel, isNotNull);
+    await _emit(channel!, 'pick', {'revision': revision ?? modelPicker!['revision'], 'id': id});
   }
 }

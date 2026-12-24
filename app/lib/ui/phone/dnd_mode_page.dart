@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart' show operatingSystemProvider;
 import '../../state/phone_state.dart';
 import '../common/app_dialog.dart';
 import '../common/brief_notice.dart';
@@ -19,6 +20,7 @@ import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'phone_widgets.dart';
 import 'background_preview.dart';
+import 'native_phone_dnd_page.dart';
 import 'restricted_settings_guide.dart' show RomFamily;
 
 /// Shizuku's own download page (official site).
@@ -76,14 +78,34 @@ bool _shizukuInstalled(ShizukuStatus s) => s.provider == 'shizuku' || (s.appInst
 /// A row unfolds its channel; only the button inside picks it. Nothing here
 /// picks, authorizes, keeps or runs su on its own: not opening the page, not a
 /// status refresh, not the suggestion.
-class PhoneDndPage extends ConsumerStatefulWidget {
+///
+/// Android renders [NativePhoneDndPage]; other platforms keep this Flutter page.
+class PhoneDndPage extends ConsumerWidget {
   const PhoneDndPage({super.key});
 
   @override
-  ConsumerState<PhoneDndPage> createState() => _PhoneDndPageState();
+  Widget build(BuildContext context, WidgetRef ref) =>
+      ref.watch(operatingSystemProvider) == 'android' ? const NativePhoneDndPage() : const _FlutterPhoneDndPage();
 }
 
-class _PhoneDndPageState extends ConsumerState<PhoneDndPage> {
+/// The in-app pairing fallback (six-digit code, optional port), shared with
+/// the Android page: the entered code and port, or null when cancelled.
+Future<(String, int?)?> showDndPairDialog(BuildContext context) =>
+    showAppDialog<(String, int?)>(context: context, builder: (_) => const _PairDialog());
+
+/// The direct-connect fallback for ROMs with broken mDNS, shared with the
+/// Android page: the entered port, or null when cancelled.
+Future<int?> showDndConnectDialog(BuildContext context) =>
+    showAppDialog<int>(context: context, builder: (_) => const _ConnectDialog());
+
+class _FlutterPhoneDndPage extends ConsumerStatefulWidget {
+  const _FlutterPhoneDndPage();
+
+  @override
+  ConsumerState<_FlutterPhoneDndPage> createState() => _PhoneDndPageState();
+}
+
+class _PhoneDndPageState extends ConsumerState<_FlutterPhoneDndPage> {
   /// The channel unfolded under its row: null until a row is tapped (till then
   /// the one in use unfolds while it isn't ready), off for none.
   PhonePrivilegedMode? _open;

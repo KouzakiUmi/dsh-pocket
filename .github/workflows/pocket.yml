@@ -163,6 +163,7 @@ jobs:
           # Independent UI, Agent state and transport tests don't read the main chat flag.
           single_mode_tests=(
             test/remote/ssh_link_test.dart test/remote/ssh_forward_deadline_test.dart test/remote/ssh_cancellation_test.dart test/remote/gateway_road_test.dart
+            test/remote/session_backup_store_test.dart test/remote/session_backup_page_test.dart test/remote/native_session_backup_test.dart
             test/settings/voice_settings_test.dart test/settings/native_voice_settings_test.dart test/settings/about_page_test.dart
             test/settings/third_party_licenses_test.dart
             test/features/native_feature_pages_test.dart test/features/native_schedule_detail_test.dart test/features/native_schedule_list_test.dart
@@ -174,11 +175,25 @@ jobs:
             test/remote/agent_settings_default_model_test.dart test/remote/channel_models_refresh_test.dart
             test/remote/native_agent_inventory_test.dart test/remote/agent_instruction_owner_test.dart
             test/remote/native_agent_custom_test.dart test/remote/native_agent_keys_test.dart
+            test/remote/native_agent_api_key_form_test.dart
+            test/remote/native_devices_page_test.dart test/remote/devices_page_test.dart
+            test/remote/native_agent_providers_test.dart
+            test/remote/native_agent_provider_login_test.dart
+            test/remote/native_agent_settings_test.dart
             test/companion/native_companion_notices_test.dart test/companion/companion_notices_page_test.dart
+            test/companion/native_companion_memory_test.dart
+            test/companion/native_companion_voice_test.dart
             test/phone/native_phone_always_allow_test.dart test/phone/phone_always_allow_test.dart
             test/phone/native_phone_app_rules_test.dart
             test/phone/native_phone_unlock_test.dart
             test/phone/native_android_shell_test.dart
+            test/phone/native_phone_dnd_test.dart
+            test/phone/native_phone_skills_page_test.dart
+            test/phone/native_phone_skill_pages_test.dart
+            test/providers/native_providers_page_test.dart
+            test/providers/native_provider_pages_test.dart
+            test/providers/native_provider_model_test.dart
+            test/providers/native_provider_form_test.dart
           )
           # The share panel and message menu suites also include untracked golden images.
           run_session_tests() {

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:dsh_app/remote/secret_store.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/providers_state.dart';
@@ -62,11 +63,10 @@ void main() {
   }
 
   testWidgets('渠道 Key 提示和错误共用标签左缘', (tester) async {
-    await pump(
-      tester,
-      ProviderFormPage(existing: CustomProvider.fromProfile(gateway)),
-      providerOverrides(sampleBackend()),
-    );
+    await pump(tester, ProviderFormPage(existing: CustomProvider.fromProfile(gateway)), [
+      operatingSystemProvider.overrideWithValue('linux'),
+      ...providerOverrides(sampleBackend()),
+    ]);
     aligned(tester, 'API Key', '已保存，留空则不修改');
     final before = left(tester, '已保存，留空则不修改');
     await tester.enterText(field('API Key'), 'OPENAI_API_KEY=sk-123');

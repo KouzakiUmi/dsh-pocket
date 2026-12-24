@@ -11,8 +11,8 @@ import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/model_channels_state.dart';
-import 'package:dsh_app/ui/remote/agent_api_key_form_page.dart';
 import 'package:dsh_app/ui/remote/agent_api_keys_page.dart';
+import 'package:dsh_app/ui/remote/native_agent_api_key_form_page.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -138,13 +138,13 @@ void main() {
     await views.settingsTap('key-0');
     expect(views.actionRows().map((r) => r['label']), [zh.commonEdit, zh.commonDelete]);
     await views.actionPick(zh.commonEdit);
-    expect(find.byType(AgentApiKeyFormPage), findsOneWidget);
+    expect(find.byType(NativeAgentApiKeyFormPage), findsOneWidget);
     host.switchTo(const HostRef.ssh('other'));
     await tester.pumpAndSettle();
-    expect(find.text(zh.voiceScribeHostChanged), findsOneWidget);
+    expect(views.settingsRow('agent-key-error')['title'], zh.voiceScribeHostChanged);
     host.switchTo(HostRef.local);
     await tester.pumpAndSettle();
-    expect(find.text(zh.voiceScribeHostChanged), findsOneWidget);
+    expect(views.settingsRow('agent-key-error')['title'], zh.voiceScribeHostChanged);
   });
 
   testWidgets('a host switch turns an open menu and an earlier row inert', (tester) async {
@@ -167,7 +167,7 @@ void main() {
     expect(views.settings!['viewEpoch'] as int, isNot(before));
     await views.settingsTap('add', epoch: before);
     await tester.pumpAndSettle();
-    expect(find.byType(AgentApiKeyFormPage), findsNothing);
+    expect(find.byType(NativeAgentApiKeyFormPage), findsNothing);
   });
 
   testWidgets('a replacement list with the same length and active ID retires the open menu', (tester) async {
@@ -254,9 +254,17 @@ void main() {
     await views.settingsTap('key-0');
     await views.actionPick(zh.commonEdit);
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextField, 'old, shared'), 'org/fresh, shared');
+    await views.settingsTap('agent-key-model');
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'org/fresh, shared');
+    await tester.tap(find.widgetWithText(FilledButton, zh.commonSave));
+    await tester.pumpAndSettle();
+    await views.settingsTap('agent-key-secret');
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, 'test-only-key');
     await tester.tap(find.widgetWithText(FilledButton, zh.commonSave));
+    await tester.pumpAndSettle();
+    await views.settingsTap('agent-key-save');
     await tester.pumpAndSettle();
     expect(models, 'org/fresh, shared');
     expect(views.settingsRow('key-0')['detail'], contains('org/fresh'));

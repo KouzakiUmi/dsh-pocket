@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../phone/phone_channel.dart';
+import '../../state/android_features.dart';
 import '../../state/composer_insert.dart';
 import '../../state/phone_skills_state.dart';
 import '../../state/sessions_state.dart';
@@ -17,6 +18,7 @@ import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'phone_skill_chat.dart';
+import 'native_phone_skill_pages.dart';
 import 'phone_skill_script_page.dart';
 import 'phone_skills_page.dart';
 import 'phone_widgets.dart';
@@ -35,16 +37,27 @@ List<(String, String Function(PhoneSkillSections))> skillSections(BuildContext c
 
 /// One skill (§6.3): what it is, how it has gone, its five sections as DSH
 /// reads them; 改一改, 在对话里用, 恢复上一版, 删除.
-class PhoneSkillDetailPage extends ConsumerStatefulWidget {
+class PhoneSkillDetailPage extends ConsumerWidget {
   const PhoneSkillDetailPage({super.key, required this.name});
 
   final String name;
 
   @override
-  ConsumerState<PhoneSkillDetailPage> createState() => _PhoneSkillDetailPageState();
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
+      ? NativePhoneSkillDetailPage(name: name)
+      : _FlutterPhoneSkillDetailPage(name: name);
 }
 
-class _PhoneSkillDetailPageState extends ConsumerState<PhoneSkillDetailPage> {
+class _FlutterPhoneSkillDetailPage extends ConsumerStatefulWidget {
+  const _FlutterPhoneSkillDetailPage({required this.name});
+
+  final String name;
+
+  @override
+  ConsumerState<_FlutterPhoneSkillDetailPage> createState() => _FlutterPhoneSkillDetailPageState();
+}
+
+class _FlutterPhoneSkillDetailPageState extends ConsumerState<_FlutterPhoneSkillDetailPage> {
   bool _restoring = false;
 
   @override
@@ -161,7 +174,9 @@ class _PhoneSkillDetailPageState extends ConsumerState<PhoneSkillDetailPage> {
                   if (session.selectionRevision == 0 && container.read(currentSessionProvider) == null) {
                     session.select(null);
                   }
-                  container.read(composerInsertProvider.notifier).request(ComposerInsert.skill(skill.name, sessionId: null));
+                  container
+                      .read(composerInsertProvider.notifier)
+                      .request(ComposerInsert.skill(skill.name, sessionId: null));
                 });
               },
             ),
@@ -279,7 +294,7 @@ class _RecentDots extends StatelessWidget {
 /// 改一改 (§6.3): a skill's name, what it does, when to use it and its five
 /// sections, or a draft's five sections before it is accepted. Saving runs
 /// the same checks as a draft; a refusal says what to fix.
-class PhoneSkillEditPage extends ConsumerStatefulWidget {
+class PhoneSkillEditPage extends ConsumerWidget {
   const PhoneSkillEditPage.skill({super.key, required PhoneSkill this.skill}) : draft = null, onHandled = null;
 
   const PhoneSkillEditPage.draft({super.key, required PhoneSkillDraft this.draft, this.onHandled}) : skill = null;
@@ -289,10 +304,23 @@ class PhoneSkillEditPage extends ConsumerStatefulWidget {
   final VoidCallback? onHandled;
 
   @override
-  ConsumerState<PhoneSkillEditPage> createState() => _PhoneSkillEditPageState();
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
+      ? NativePhoneSkillEditPage(key: ObjectKey(skill ?? draft), skill: skill, draft: draft, onHandled: onHandled)
+      : _FlutterPhoneSkillEditPage(skill: skill, draft: draft, onHandled: onHandled);
 }
 
-class _PhoneSkillEditPageState extends ConsumerState<PhoneSkillEditPage> {
+class _FlutterPhoneSkillEditPage extends ConsumerStatefulWidget {
+  const _FlutterPhoneSkillEditPage({this.skill, this.draft, this.onHandled});
+
+  final PhoneSkill? skill;
+  final PhoneSkillDraft? draft;
+  final VoidCallback? onHandled;
+
+  @override
+  ConsumerState<_FlutterPhoneSkillEditPage> createState() => _FlutterPhoneSkillEditPageState();
+}
+
+class _FlutterPhoneSkillEditPageState extends ConsumerState<_FlutterPhoneSkillEditPage> {
   late final PhoneSkillSections _from = widget.skill?.sections ?? widget.draft!.sections;
   late final _display = TextEditingController(text: widget.skill?.display ?? widget.draft!.display);
   late final _description = TextEditingController(text: widget.skill?.description ?? widget.draft!.description);
@@ -399,11 +427,19 @@ class _PhoneSkillEditPageState extends ConsumerState<PhoneSkillEditPage> {
         final display = edits.remove('display');
         final description = edits.remove('description');
         final whenToUse = edits.remove('whenToUse');
-        await notifier.save(name, display: display, description: description, whenToUse: whenToUse,
-          sectionEdits: edits.isEmpty ? null : edits);
+        await notifier.save(
+          name,
+          display: display,
+          description: description,
+          whenToUse: whenToUse,
+          sectionEdits: edits.isEmpty ? null : edits,
+        );
       } else {
-        accepted = await notifier.accept(widget.draft!.id, edited: PhoneSkillSections.fromMap(submitted),
-            acceptedFingerprint: _acceptedFingerprint);
+        accepted = await notifier.accept(
+          widget.draft!.id,
+          edited: PhoneSkillSections.fromMap(submitted),
+          acceptedFingerprint: _acceptedFingerprint,
+        );
         onHandled?.call();
       }
       if (!mounted) return;
@@ -411,7 +447,10 @@ class _PhoneSkillEditPageState extends ConsumerState<PhoneSkillEditPage> {
       // The keyboard can still edit this form while the write and list refresh are pending.
       _baseline = submitted;
       if (route?.isCurrent == false || !mapEquals(_fields, submitted)) return;
-      showBriefNotice(context, accepted == null ? context.l10n.phoneSkillSaved : context.l10n.phoneSkillAccepted(accepted.display));
+      showBriefNotice(
+        context,
+        accepted == null ? context.l10n.phoneSkillSaved : context.l10n.phoneSkillAccepted(accepted.display),
+      );
       Navigator.of(context).pop();
     } on PhoneSkillException catch (e) {
       if (e.acceptedFingerprint != null) _acceptedFingerprint = e.acceptedFingerprint;

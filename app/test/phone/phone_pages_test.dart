@@ -77,6 +77,7 @@ void main() {
         await pumpPhone(
           tester,
           const PhoneDndPage(),
+          overrides: flutterPhoneOs,
           native: FakePhoneNative(
             status: phoneStatus(device: {'manufacturer': manufacturer, 'sdkInt': 35, 'sideloaded': true}),
           ),
@@ -92,6 +93,7 @@ void main() {
         await pumpPhone(
           tester,
           const PhoneDndPage(),
+          overrides: flutterPhoneOs,
           native: FakePhoneNative(
             status: phoneStatus(device: {'manufacturer': 'Google', 'sdkInt': sdk, 'sideloaded': true}),
           ),
@@ -106,6 +108,7 @@ void main() {
       await pumpPhone(
         tester,
         const PhoneDndPage(),
+        overrides: flutterPhoneOs,
         native: FakePhoneNative(
           status: phoneStatus(androidOk: false, shizukuInstalled: true, shizukuRunning: true, shizukuGranted: true),
         ),
@@ -122,7 +125,7 @@ void main() {
     });
 
     testWidgets('Shizuku: install link, grant, enable, turn off', (tester) async {
-      final h = await pumpPhone(tester, const PhoneDndPage());
+      final h = await pumpPhone(tester, const PhoneDndPage(), overrides: flutterPhoneOs);
       await tester.tap(find.text('Shizuku'));
       await tester.pumpAndSettle();
       expect(find.text('打开 Shizuku 官网'), findsOneWidget);
@@ -157,6 +160,7 @@ void main() {
       final h = await pumpPhone(
         tester,
         const PhoneDndPage(),
+        overrides: flutterPhoneOs,
         native: FakePhoneNative(status: privilegedStatus(provider: 'sui', running: true)),
       );
       await openPhoneChannel(tester, 'Sui');
@@ -179,6 +183,7 @@ void main() {
       final h = await pumpPhone(
         tester,
         const PhoneDndPage(),
+        overrides: flutterPhoneOs,
         native: FakePhoneNative(status: privilegedStatus(provider: 'sui', running: true, granted: true)),
       );
       await openPhoneChannel(tester, 'Sui');
@@ -195,7 +200,7 @@ void main() {
         status: phoneStatus(shizukuInstalled: true, shizukuRunning: true, shizukuGranted: true),
       );
       native.results['setBackgroundMode'] = {'ok': false, 'reason': '这台手机建不了受信的虚拟屏'};
-      await pumpPhone(tester, const PhoneDndPage(), native: native);
+      await pumpPhone(tester, const PhoneDndPage(), overrides: flutterPhoneOs, native: native);
       await tester.tap(find.text('Shizuku'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('用 Shizuku 开启'));
@@ -207,6 +212,7 @@ void main() {
       final h = await pumpPhone(
         tester,
         const PhoneDndPage(),
+        overrides: flutterPhoneOs,
         native: FakePhoneNative(status: phoneStatus(wirelessDebugging: null)),
       );
       await tester.tap(find.text('自连 ADB'));
@@ -255,6 +261,7 @@ void main() {
       final h = await pumpPhone(
         tester,
         const PhoneDndPage(),
+        overrides: flutterPhoneOs,
         native: FakePhoneNative(status: phoneStatus(paired: true)),
       );
       await tester.tap(find.text('自连 ADB'));

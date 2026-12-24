@@ -5,6 +5,7 @@
 
 import 'dart:async';
 
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/phone/operator/phone_operator_credentials.dart';
 import 'package:dsh_app/state/providers_state.dart';
 import 'package:dsh_app/ui/common/segmented_pill.dart';
@@ -75,8 +76,9 @@ Future<void> _open(
       home: _Opener(existing: existing),
       brightness: Brightness.light,
       overrides: backendFor == null
-          ? providerOverrides(backend, vault: vault)
+          ? [operatingSystemProvider.overrideWithValue('linux'), ...providerOverrides(backend, vault: vault)]
           : [
+              operatingSystemProvider.overrideWithValue('linux'),
               // The support helper's first override is the backend being switched.
               ...providerOverrides(backend, vault: vault).skip(1),
               providerBackendProvider.overrideWith((ref) => backendFor()),

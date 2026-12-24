@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/plugins/native/native_state.dart';
 import 'package:dsh_app/runtime/runtime_state.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/account_state.dart';
 import 'package:dsh_app/state/bots_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
@@ -193,6 +194,7 @@ class _HttpLists {
 }
 
 List<Override> _overrides(DshClient client) => [
+  operatingSystemProvider.overrideWithValue('linux'),
   activeHostProvider.overrideWith(FixedHost.new),
   switchConnectionProvider.overrideWith(() => SwitchConnection(HostConnection(client: client, isLocal: true))),
   activeConnectionProvider.overrideWith((ref) => ref.watch(switchConnectionProvider)),

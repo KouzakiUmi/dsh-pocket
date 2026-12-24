@@ -8,11 +8,13 @@ import 'package:dsh_client/dsh_client.dart'
         DeviceLogoutCompleted,
         DeviceLogoutFailed,
         DeviceLogoutRejected,
+        DeviceLogoutResult,
         DshClient;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../state/connection_state.dart' show hostNameProvider;
 import '../../state/device_hub_state.dart';
 import '../../state/hosts_state.dart';
@@ -28,16 +30,28 @@ import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'native_devices_page.dart';
 
 /// Devices signed in to the active host, and a way to sign one out.
-class DevicesPage extends ConsumerStatefulWidget {
+///
+/// Android renders the shared native settings page; other platforms keep the
+/// Flutter list below.
+class DevicesPage extends ConsumerWidget {
   const DevicesPage({super.key});
 
   @override
-  ConsumerState<DevicesPage> createState() => _DevicesPageState();
+  Widget build(BuildContext context, WidgetRef ref) =>
+      ref.watch(operatingSystemProvider) == 'android' ? const NativeDevicesPage() : const _FlutterDevicesPage();
 }
 
-class _DevicesPageState extends ConsumerState<DevicesPage> {
+class _FlutterDevicesPage extends ConsumerStatefulWidget {
+  const _FlutterDevicesPage();
+
+  @override
+  ConsumerState<_FlutterDevicesPage> createState() => _FlutterDevicesPageState();
+}
+
+class _FlutterDevicesPageState extends ConsumerState<_FlutterDevicesPage> {
   Timer? _poll;
   final _signingOut = <String>{};
 
@@ -80,15 +94,7 @@ class _DevicesPageState extends ConsumerState<DevicesPage> {
     try {
       final result = await client.requestDeviceLogout(device.id);
       if (result is DeviceLogoutCompleted) _gone.add(device.id);
-      message = switch (result) {
-        DeviceLogoutCompleted() => l10n.devicesSignedOut(name),
-        DeviceLogoutFailed() => l10n.devicesSignOutUnconfirmed(name),
-        DeviceLogoutRejected(:final reason) => switch (reason) {
-          'not-found' => l10n.devicesSignOutNotFound,
-          'in-progress' => l10n.devicesSignOutInProgress,
-          _ => l10n.devicesSignOutUnsupported,
-        },
-      };
+      message = deviceLogoutMessage(l10n, name, result);
     } catch (_) {
       message = l10n.devicesSignOutFailed;
     }
@@ -113,7 +119,7 @@ class _DevicesPageState extends ConsumerState<DevicesPage> {
     final list = async.value;
     final selected = ref.watch(activeHostProvider);
     final devices = [...?list?.devices];
-    if (list != null) devices.sort((a, b) => _compare(list, a, b));
+    if (list != null) devices.sort((a, b) => compareDevices(list, a, b));
     final section = ref.watch(hostNameProvider(selected)) ?? l10n.commonRemoteHost;
     final Widget body;
     if (list != null) {
@@ -169,18 +175,61 @@ class _DevicesPageState extends ConsumerState<DevicesPage> {
       ],
     );
   }
-
-  /// This device first, then the ones online, then the most recent sign-in.
-  static int _compare(DeviceHubList list, DeviceInfo a, DeviceInfo b) {
-    int rank(DeviceInfo d) => d.id == list.currentDeviceId
-        ? 0
-        : d.live
-        ? 1
-        : 2;
-    final byRank = rank(a).compareTo(rank(b));
-    return byRank != 0 ? byRank : (b.lastLoginAt ?? 0).compareTo(a.lastLoginAt ?? 0);
-  }
 }
+
+/// This device first, then the ones online, then the most recent sign-in.
+int compareDevices(DeviceHubList list, DeviceInfo a, DeviceInfo b) {
+  int rank(DeviceInfo d) => d.id == list.currentDeviceId
+      ? 0
+      : d.live
+      ? 1
+      : 2;
+  final byRank = rank(a).compareTo(rank(b));
+  return byRank != 0 ? byRank : (b.lastLoginAt ?? 0).compareTo(a.lastLoginAt ?? 0);
+}
+
+/// What a sign-out result tells the person. A failed issuer may have revoked
+/// part of the login already, so that outcome stays uncertain.
+String deviceLogoutMessage(L10n l10n, String name, DeviceLogoutResult result) => switch (result) {
+  DeviceLogoutCompleted() => l10n.devicesSignedOut(name),
+  DeviceLogoutFailed() => l10n.devicesSignOutUnconfirmed(name),
+  DeviceLogoutRejected(:final reason) => switch (reason) {
+    'not-found' => l10n.devicesSignOutNotFound,
+    'in-progress' => l10n.devicesSignOutInProgress,
+    _ => l10n.devicesSignOutUnsupported,
+  },
+};
+
+/// The row's subtitle parts: this device / online / last sign-in, then the
+/// platform and, when a model names the device, its browser.
+List<String> deviceDetails(L10n l10n, DeviceInfo device, {required bool current}) {
+  final login = device.lastLoginAt;
+  return [
+    if (current)
+      l10n.devicesThisDevice
+    else if (device.live)
+      l10n.devicesOnline
+    else if (login != null)
+      l10n.devicesLastSignIn(forumAgo(DateTime.fromMillisecondsSinceEpoch(login))),
+    ?_platform(device),
+    if (device.model != null) ?_browserName(device),
+  ];
+}
+
+String? _platform(DeviceInfo device) {
+  final platform = device.platform;
+  if (platform == null) return null;
+  final version = device.platformVersion;
+  return version == null ? platform : '$platform $version';
+}
+
+/// The glyph for a device kind; kinds from Host plugins share a generic one.
+IconData deviceIcon(String kind) => switch (kind) {
+  'phone' => AppIcons.thisPhone,
+  'desktop' => AppIcons.computer,
+  'browser' => AppIcons.browser,
+  _ => AppIcons.remoteHosts,
+};
 
 class _DeviceRow extends StatelessWidget {
   const _DeviceRow({required this.device, required this.current, required this.busy, required this.onSignOut});
@@ -194,20 +243,10 @@ class _DeviceRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final dsh = DshColors.of(context);
-    final login = device.lastLoginAt;
     final present = device.live || current;
-    final details = [
-      if (current)
-        l10n.devicesThisDevice
-      else if (device.live)
-        l10n.devicesOnline
-      else if (login != null)
-        l10n.devicesLastSignIn(forumAgo(DateTime.fromMillisecondsSinceEpoch(login))),
-      ?_platform(device),
-      if (device.model != null) ?_browserName(device),
-    ];
+    final details = deviceDetails(l10n, device, current: current);
     return ListPageRow(
-      leading: _DeviceGlyph(icon: _icon(device.kind), present: present),
+      leading: _DeviceGlyph(icon: deviceIcon(device.kind), present: present),
       title: deviceName(l10n, device),
       badge: device.secure ? null : StatusChip(tone: StatusTone.warn, label: l10n.devicesInsecure),
       subtitle: details.join(' · '),
@@ -236,20 +275,6 @@ class _DeviceRow extends StatelessWidget {
             ),
     );
   }
-
-  static String? _platform(DeviceInfo device) {
-    final platform = device.platform;
-    if (platform == null) return null;
-    final version = device.platformVersion;
-    return version == null ? platform : '$platform $version';
-  }
-
-  static IconData _icon(String kind) => switch (kind) {
-    'phone' => AppIcons.thisPhone,
-    'desktop' => AppIcons.computer,
-    'browser' => AppIcons.browser,
-    _ => AppIcons.remoteHosts,
-  };
 }
 
 /// What the person would call the device: its model, else its browser, else

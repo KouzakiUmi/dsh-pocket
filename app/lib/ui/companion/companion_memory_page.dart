@@ -13,6 +13,7 @@ import '../../companion/companion_memory_worker.dart' show CompanionMemoryWork;
 import '../../companion/companion_widget.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
@@ -25,10 +26,11 @@ import '../theme/glass.dart';
 import '../theme/semantic_colors.dart';
 import '../theme/shapes.dart';
 import '../theme/surfaces.dart';
+import 'native_companion_memory_page.dart';
 
 const _maxLength = 512;
 
-class CompanionMemoryPage extends ConsumerStatefulWidget {
+class CompanionMemoryPage extends ConsumerWidget {
   const CompanionMemoryPage({super.key, required this.memory, this.characterId});
 
   final CompanionMemoryOwner memory;
@@ -36,10 +38,22 @@ class CompanionMemoryPage extends ConsumerStatefulWidget {
   final String? characterId;
 
   @override
-  ConsumerState<CompanionMemoryPage> createState() => _CompanionMemoryPageState();
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
+      ? NativeCompanionMemoryPage(memory: memory, characterId: characterId)
+      : _FlutterCompanionMemoryPage(memory: memory, characterId: characterId);
 }
 
-class _CompanionMemoryPageState extends ConsumerState<CompanionMemoryPage> with WidgetsBindingObserver {
+class _FlutterCompanionMemoryPage extends ConsumerStatefulWidget {
+  const _FlutterCompanionMemoryPage({required this.memory, this.characterId});
+
+  final CompanionMemoryOwner memory;
+  final String? characterId;
+
+  @override
+  ConsumerState<_FlutterCompanionMemoryPage> createState() => _FlutterCompanionMemoryPageState();
+}
+
+class _FlutterCompanionMemoryPageState extends ConsumerState<_FlutterCompanionMemoryPage> with WidgetsBindingObserver {
   bool _busy = false;
 
   /// 从通知看到的: only her notes from notifications, with where each came from.
@@ -120,7 +134,7 @@ class _CompanionMemoryPageState extends ConsumerState<CompanionMemoryPage> with 
   }
 
   @override
-  void didUpdateWidget(CompanionMemoryPage oldWidget) {
+  void didUpdateWidget(_FlutterCompanionMemoryPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.memory, widget.memory)) {
       oldWidget.memory.removeListener(_changed);
@@ -342,11 +356,12 @@ class _CompanionMemoryPageState extends ConsumerState<CompanionMemoryPage> with 
     final Widget? banner = status != null
         ? SheetGroup(
             margin: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-            children: [
-              SettingsTile(icon: AppIcons.info, tint: 6, title: l10n.companionMemoryPaused, subtitle: status),
-            ],
+            children: [SettingsTile(icon: AppIcons.info, tint: 6, title: l10n.companionMemoryPaused, subtitle: status)],
           )
-        : const {CompanionMemoryWork.waiting, CompanionMemoryWork.configuration}.contains(widget.memory.lastMaintenanceWork)
+        : const {
+            CompanionMemoryWork.waiting,
+            CompanionMemoryWork.configuration,
+          }.contains(widget.memory.lastMaintenanceWork)
         ? Padding(
             padding: const EdgeInsets.fromLTRB(24, 4, 24, 8),
             child: Text(
@@ -506,28 +521,17 @@ class _MemoryCard extends StatelessWidget {
               children: [
                 Text(
                   text,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontSize: 14.5,
-                    height: 1.5,
-                    color: scheme.onSurface,
-                  ),
+                  style: theme.textTheme.bodyMedium?.copyWith(fontSize: 14.5, height: 1.5, color: scheme.onSurface),
                 ),
                 const SizedBox(height: 8),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
-                  decoration: ShapeDecoration(
-                    color: bg.withValues(alpha: 0.72),
-                    shape: const StadiumBorder(),
-                  ),
+                  decoration: ShapeDecoration(color: bg.withValues(alpha: 0.72), shape: const StadiumBorder()),
                   child: Text(
                     tag,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: fg,
-                      fontWeight: FontWeight.w500,
-                      fontSize: 11,
-                    ),
+                    style: theme.textTheme.labelSmall?.copyWith(color: fg, fontWeight: FontWeight.w500, fontSize: 11),
                   ),
                 ),
               ],
