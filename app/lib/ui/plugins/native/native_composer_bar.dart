@@ -16,6 +16,7 @@ class NativeComposerBar extends ConsumerStatefulWidget {
     required this.sessionId,
     required this.visible,
     this.leading,
+    this.scrollStart,
     this.strip = true,
   });
 
@@ -27,6 +28,9 @@ class NativeComposerBar extends ConsumerStatefulWidget {
 
   /// The chat's own pills, pinned at the capsule row's start ([ComposerCapsuleRow.leading]).
   final Widget? leading;
+
+  /// Additional controls that share the capsules' horizontal scrolling area.
+  final Widget? scrollStart;
 
   /// Draws the status line too; false where it is a card of the chat's dock
   /// deck instead (`DockStack`).
@@ -59,7 +63,12 @@ class _NativeComposerBarState extends ConsumerState<NativeComposerBar> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (widget.strip) ComposerStripSlot(sessionId: widget.sessionId, visible: widget.visible),
-          ComposerCapsuleBar(sessionId: widget.sessionId, visible: widget.visible, leading: widget.leading),
+          ComposerCapsuleBar(
+            sessionId: widget.sessionId,
+            visible: widget.visible,
+            leading: widget.leading,
+            scrollStart: widget.scrollStart,
+          ),
         ],
       ),
     );

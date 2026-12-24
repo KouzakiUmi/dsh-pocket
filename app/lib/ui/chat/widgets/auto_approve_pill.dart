@@ -13,9 +13,10 @@ import 'permission_pill.dart' show PermissionPillMetrics;
 /// 自动允许意味着命令不再逐条询问,所以它必须一直看得见,而且一点就关。
 /// 两端都是图标(左 ✓✓、右 ⓧ),左右内边距相等。
 class AutoApprovePill extends StatelessWidget {
-  const AutoApprovePill({super.key, required this.onDisable});
+  const AutoApprovePill({super.key, required this.onDisable, this.compact = false});
 
   final VoidCallback onDisable;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -44,8 +45,10 @@ class AutoApprovePill extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(AppIcons.autoApprove, size: 16, color: fg),
-                  const SizedBox(width: 6),
-                  Text(l10n.chatAutoApproving, style: style),
+                  if (!compact) ...[
+                    const SizedBox(width: 6),
+                    Text(l10n.chatAutoApproving, style: style),
+                  ],
                   const SizedBox(width: 8),
                   Container(
                     width: 16,

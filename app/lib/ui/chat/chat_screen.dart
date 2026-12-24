@@ -110,6 +110,7 @@ import 'mention/mention_controller.dart';
 import 'mention/mention_picker.dart';
 import 'mention/mention_text_controller.dart';
 import 'model_sheet.dart';
+import 'native_composer_key.dart' show usesNativeComposer;
 import 'run_info.dart';
 import 'slash_palette.dart';
 import 'trajectory_sheet.dart';
@@ -118,6 +119,7 @@ import 'voice/chat_voice.dart';
 import 'voice/voice_controller.dart';
 import 'widgets/activity_strip.dart';
 import 'widgets/attachments.dart';
+import 'widgets/native_subagent_grant.dart';
 import 'widgets/notice_row.dart';
 import 'widgets/permission_pill.dart';
 import 'widgets/plus_panel.dart';
@@ -2073,11 +2075,31 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final running = chat?.running ?? false;
     final pillsBesideStrip = sessionId != null && running && !typing;
     final pillsInCapsules = !readOnly && !running && !typing;
+    final nativeGrant = isChild && !readOnly && usesNativeComposer(context);
+    final grant = nativeGrant && sessionId != null && conn != null && !connAsync.isLoading && !connAsync.hasError
+        ? _grantPill(sessionId, host, conn.client, sendAllowed)
+        : null;
+    final modePill = readOnly || generate == null
+        ? null
+        : GenerateCapsule(params: generate, onTap: () => _openGenerateSheet(generate), onExit: _exitGenerate);
+    // Keep risk warnings pinned. The grant and optional mode share the same
+    // horizontal scroll as shortcuts, or a short strip when the dock folds.
+    final childPills = grant == null || modePill == null
+        ? grant
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [grant, const SizedBox(width: GenerateCapsuleMetrics.gap), modePill],
+          );
     final composerPills = _composerPills(
       sessionId,
       autoApprove: chat?.autoApprove ?? false,
-      generate: readOnly ? null : generate,
+      capsule: childPills == null
+          ? modePill
+          : pillsInCapsules
+          ? null
+          : SingleChildScrollView(scrollDirection: Axis.horizontal, child: childPills),
       risk: !pillsBesideStrip,
+      compact: grant != null,
     );
     final headerHeight = ChatChrome.headerHeightOf(context, typing: typing);
 
@@ -2458,6 +2480,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                         sessionId: sessionId,
                         visible: !running,
                         leading: pillsInCapsules ? composerPills : null,
+                        scrollStart: pillsInCapsules ? childPills : null,
                         strip: false,
                       ),
                     ),
@@ -2494,7 +2517,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                         ),
                       ),
                     ),
-                  if (isChild && !readOnly)
+                  if (isChild && !readOnly && !nativeGrant)
                     SwitchListTile.adaptive(
                       dense: true,
                       title: Text(l10n.chatAllowSubagentMessages),
@@ -2628,26 +2651,59 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     return UiTrace(scope: 'chat', child: screen);
   }
 
+  Widget _grantPill(String sessionId, HostRef host, DshClient client, bool allowed) {
+    final visit = ref.read(currentSessionProvider.notifier).selectionRevision;
+    final generation = client.mux.generation;
+    return SizedBox(
+      width: 184,
+      height: PermissionPillMetrics.height,
+      child: NativeSubagentGrant(
+        owner: (host, client, generation, sessionId, visit),
+        allowed: allowed,
+        onChanged: (value) {
+          if (!mounted ||
+              value == allowed ||
+              ref.read(activeHostProvider) != host ||
+              ref.read(currentSessionProvider) != sessionId ||
+              ref.read(currentSessionProvider.notifier).selectionRevision != visit) return;
+          final connection = ref.read(activeConnectionProvider);
+          if (connection.isLoading || connection.hasError || !_sameConnection(client, generation)) return;
+          final recipient = ref.read(chatProvider(sessionId).notifier);
+          if (!recipient.isSubagentRecipient ||
+              recipient.canSendInput != allowed ||
+              client.subagentRoute(sessionId)?.mode == SubagentMode.oneShot ||
+              ref.read(subagentParentProvider(sessionId))?.address.mode == SubagentMode.oneShot) return;
+          ref.read(subagentSendGrantProvider.notifier).setAllowed(sessionId, value);
+        },
+      ),
+    );
+  }
+
   /// What sits on the composer's top-left edge: 「自动允许中 ×」 while this
   /// client allows everything, else 「⚠ 完全权限 ›」 for a conversation looser
   /// than 工作区内修改 (unless [risk] is false: they are beside the activity
-  /// strip), then the generation mode's capsule; nothing otherwise.
-  Widget? _composerPills(String? sessionId, {required bool autoApprove, GenerateParams? generate, bool risk = true}) {
-    final capsule = generate == null
-        ? null
-        : GenerateCapsule(params: generate, onTap: () => _openGenerateSheet(generate), onExit: _exitGenerate);
+  /// strip), then the child send grant and generation mode, if present.
+  Widget? _composerPills(String? sessionId, {
+    required bool autoApprove,
+    Widget? capsule,
+    bool risk = true,
+    bool compact = false,
+  }) {
     Widget? pill;
     if (!risk) {
       // Beside the activity strip ([_stripRisk]).
     } else if (sessionId != null && autoApprove) {
-      pill = AutoApprovePill(onDisable: () => ref.read(chatProvider(sessionId).notifier).setAutoApprove(false));
+      pill = AutoApprovePill(
+        compact: compact,
+        onDisable: () => ref.read(chatProvider(sessionId).notifier).setAutoApprove(false),
+      );
     } else if (sessionId != null) {
       final risky = ref.watch(sessionModesProvider(sessionId).select((m) => m.risky ? m.preset : null));
       if (risky != null) {
         // Beside the mode capsule it shrinks to its ⚠ (§4.2).
         pill = PermissionPill(
           preset: risky,
-          compact: capsule != null,
+          compact: capsule != null || compact,
           onTap: () => unawaited(showPermissionSheet(_sheetContext, sessionId)),
         );
       }
