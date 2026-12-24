@@ -108,6 +108,12 @@ const _iconsAndData = <LicenseEntry>[
   LicenseEntryWithLineBreaks(<String>['Material Icons'], _materialIconsNotice + _apache2),
   LicenseEntryWithLineBreaks(<String>['discourse-emojis'], _discourseEmojisMit),
   LicenseEntryWithLineBreaks(<String>['Lobe Icons'], _lobeIconsMit),
+  LicenseEntryWithLineBreaks(
+    <String>['Devin, Kiro and Perch'],
+    'Official product marks, used solely to identify the corresponding agents. '
+    'All trademarks belong to their respective owners.\n'
+    'https://devin.ai/brand\nhttps://kiro.dev/icon.svg\nhttps://www.perchai.app/',
+  ),
 ];
 
 const _harmonyRuntimeNotice = '''
@@ -400,7 +406,7 @@ $_mitTerms''';
 
 /// Lobe Icons: the external agents' marks (`assets/agents/`), from `@lobehub/icons-static-png`.
 const _lobeIconsMit = '''
-Lobe Icons 2.13.0 (https://github.com/lobehub/lobe-icons), the agent marks in assets/agents.
+Lobe Icons 2.13.0 (https://github.com/lobehub/lobe-icons), selected agent marks in assets/agents.
 The marks are their owners' trademarks.
 
 MIT License

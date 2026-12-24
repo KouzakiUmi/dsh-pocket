@@ -43,6 +43,7 @@ const _expected = <String, String>{
   'Material Icons': 'Google',
   'discourse-emojis': 'Joffrey Jaffeux',
   'Lobe Icons': 'Copyright (c) 2023 LobeHub',
+  'Devin, Kiro and Perch': 'https://devin.ai/brand',
   'ws (Agent Host)': 'Copyright (c) 2016 Luigi Pinca and contributors',
   'JetBrains Mono': 'Copyright 2020 The JetBrains Mono Project Authors',
   'Noto Serif SC': '© 2017-2023 Adobe (http://www.adobe.com/)',

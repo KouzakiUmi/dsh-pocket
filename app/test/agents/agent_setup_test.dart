@@ -12,6 +12,7 @@ import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/state/terminal_state.dart';
 import 'package:dsh_app/state/workspaces_state.dart';
 import 'package:dsh_app/ui/chat/agent/agent_empty_state.dart';
+import 'package:dsh_app/ui/chat/agent/agent_mark.dart';
 import 'package:dsh_app/ui/remote/agent_backend_section.dart';
 import 'package:dsh_app/ui/remote/agent_custom_page.dart';
 import 'package:dsh_app/ui/remote/agent_settings_page.dart';
@@ -118,7 +119,7 @@ void main() {
           agentBackendsProvider.overrideWith((ref) async {
             final refresh = ref.watch(agentBackendsRefreshProvider);
             refreshes = refresh;
-            final reportedOauth = refresh > 0 ? oauthAfterRefresh : oauth;
+            final reportedOauth = refresh > 0 ? oauthAfterRefresh ?? oauth : oauth;
             return AgentBackendsSnapshot.fromJson({
               'backends': [
                 {
@@ -285,6 +286,26 @@ void main() {
     });
   }
 
+  testWidgets('built-in CLI marks use bundled assets by exact id, not by display name', (tester) async {
+    for (final name in ['kiro', 'perch', 'devin']) {
+      final mark = agentMarkOf('acp:$name')!;
+      expect(mark.asset, 'assets/agents/$name.png');
+      expect(mark.mono, name == 'devin');
+      expect(agentMarkOf('acp:custom-$name', label: name), isNull);
+      await tester.pumpWidget(testApp(Scaffold(body: Row(children: [
+        AgentMark(id: 'acp:$name', label: name),
+        AgentGlyph(id: 'acp:$name', label: name),
+      ])), brightness: Brightness.dark));
+      await pumpFrames(tester);
+      final images = tester.widgetList<Image>(find.byType(Image)).where((image) => image.image == AssetImage(mark.asset));
+      expect(images, hasLength(2));
+      for (final image in images) {
+        expect(image.color != null, mark.mono);
+      }
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   for (final (id, install, login, headless) in [
     (
       'acp:kiro',
@@ -345,13 +366,12 @@ void main() {
 
   test('perch, devin and kiro oauth ok count as signed in; cliConfigured alone does not prove Kiro login', () {
     for (final id in ['acp:perch', 'acp:devin', 'acp:kiro']) {
-      final auth = id == 'acp:kiro' ? 'unknown' : 'missing';
       final ok = AgentBackendInfo(
         id: id,
         label: id,
         acp: true,
         installed: true,
-        auth: auth,
+        auth: 'missing',
         oauth: 'ok',
         cliConfigured: true,
       );
@@ -414,6 +434,19 @@ void main() {
     });
   }
 
+  testWidgets('Kiro refresh recognizes an existing login without launching a terminal', (tester) async {
+    const id = 'acp:kiro';
+    await open(tester, const AgentSignInPage(backendId: id), id, installed: true, oauthAfterRefresh: 'ok');
+    final refresh = find.byKey(const ValueKey('kiro-refresh-login'));
+    await tester.ensureVisible(refresh);
+    await tester.tap(refresh);
+    await pumpFrames(tester);
+    expect(refreshes, 1);
+    expect(terminal.attaches, isEmpty);
+    expect(find.text(appL10n.agentLoginSignedIn('Example')), findsOneWidget);
+    expect(find.byKey(const ValueKey('agent-start-login')), findsNothing);
+  });
+
   testWidgets('Kiro terminal login return refreshes an open settings page and the agent list', (tester) async {
     const id = 'acp:kiro';
     await open(tester, AgentSettingsPage(backendId: id), id, installed: true, oauthAfterRefresh: 'ok');
@@ -428,6 +461,10 @@ void main() {
     Navigator.of(tester.element(find.byType(TerminalPage))).pop();
     await pumpFrames(tester);
     expect(refreshes, 1, reason: 'Returning from the CLI must ask the Host to detect again');
+    expect(find.byKey(const ValueKey('agent-start-login')), findsNothing);
+    expect(find.text(appL10n.agentLoginSignedIn('Example')), findsOneWidget);
+    Navigator.of(tester.element(find.byType(AgentSignInPage))).pop();
+    await pumpFrames(tester);
     expect(find.text(appL10n.agentSignInAccount), findsWidgets);
     expect(find.text(appL10n.agentAuthUnverified), findsNothing);
 
@@ -485,7 +522,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('agent-start-login')));
     await pumpFrames(tester, 10);
     expect(requests, ['status']);
-    final container = ProviderScope.containerOf(tester.element(find.byType(AgentSignInPage)));
+    final container = ProviderScope.containerOf(tester.element(find.byType(TerminalPage)), listen: false);
     container.updateOverrides([
       activeConnectionProvider.overrideWithValue(
         AsyncData<HostConnection?>(HostConnection(client: DshClient(_Host(null)), isLocal: true)),
@@ -497,7 +534,7 @@ void main() {
     await pumpFrames(tester);
     expect(container.read(agentBackendsRefreshProvider), 0);
     expect(requests, ['status'], reason: 'The old Host must not be asked again after selection changed');
-    expect(find.text('登录'), findsOneWidget);
+    expect(find.text(appL10n.agentSignInAccount), findsNothing);
   });
 
   testWidgets('a custom agent with the same name is not taken for a bundled engine', (tester) async {

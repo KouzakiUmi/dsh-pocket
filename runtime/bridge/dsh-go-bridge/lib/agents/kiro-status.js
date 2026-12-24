@@ -40,7 +40,7 @@ export function kiroOauthFromJson(output) {
   if (!record || typeof record !== 'object' || Array.isArray(record)) return { status: 'unknown' };
   if (Object.hasOwn(record, 'account') && record.account === null) return { status: 'missing' };
   if (!nonEmpty(record.accountType)) return { status: 'unknown' };
-  const type = record.accountType.trim().toLowerCase().replace(/[-_]/g, '');
+  const type = record.accountType.trim().toLowerCase().replace(/[\s_-]/g, '');
   if (API_KEY_TYPES.has(record.accountType.trim().toLowerCase())) {
     return { status: 'missing', detail: 'api-key' };
   }
@@ -56,7 +56,7 @@ export function kiroOauthFromText(output) {
   const first = lines[0]?.trim() ?? '';
   if (/^Not logged in(?:[.!]?)$/i.test(first)) return { status: 'missing' };
   if (/^Authenticated with API key\b/i.test(first)) return { status: 'missing', detail: 'api-key' };
-  if (/^Logged in with \S/i.test(first) && lines.slice(1).some(line => /^(?:Email|Profile):\s+\S/i.test(line.trim()))) {
+  if (/^Logged in with \S/i.test(first) && /^(?:Email|Profile):\s+\S/im.test(lines.slice(1).join('\n').trim())) {
     return { status: 'ok', detail: 'cli-whoami' };
   }
   return { status: 'unknown' };
@@ -64,8 +64,8 @@ export function kiroOauthFromText(output) {
 
 function unsupportedJsonFormat(stdout, stderr) {
   const text = stripVTControlCharacters(`${stdout}\n${stderr}`);
-  return /(?:unexpected|unknown|unrecognized|unsupported|invalid)[^\n]{0,80}(?:argument|option|flag|format)/i.test(text) ||
-    /(?:argument|option|flag|format)[^\n]{0,80}(?:unexpected|unknown|unrecognized|unsupported|invalid)/i.test(text);
+  return /(?:unexpected|unknown|unrecognized|unsupported|invalid)[^\n]{0,80}--format\b/i.test(text) ||
+    /--format\b[^\n]{0,80}(?:unexpected|unknown|unrecognized|unsupported|invalid)/i.test(text);
 }
 
 function stopGroup(child, stopped) {
@@ -85,6 +85,7 @@ function stopGroup(child, stopped) {
 
 function runWhoami(file, args, { env, cwd, timeoutMs, signal }) {
   return new Promise(resolve => {
+    if (signal?.aborted || timeoutMs <= 0) return resolve({ failed: true });
     let child;
     try {
       child = spawn(file, args, {
@@ -100,20 +101,28 @@ function runWhoami(file, args, { env, cwd, timeoutMs, signal }) {
       signal?.removeEventListener('abort', abort);
       resolve({ failed, stdout, stderr, ...result });
     };
-    const abort = () => { failed = true; stopGroup(child, stopped); };
+    const abort = () => {
+      if (settled) return;
+      failed = true;
+      stopGroup(child, stopped);
+      child.stdout.destroy();
+      child.stderr.destroy();
+      child.unref();
+      finish({});
+    };
     const timer = setTimeout(abort, Math.max(1, timeoutMs));
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) abort();
     for (const [name, stream] of [['stdout', child.stdout], ['stderr', child.stderr]]) {
-      stream.setEncoding('utf8').on('data', text => {
+      stream.once('error', abort).setEncoding('utf8').on('data', text => {
         bytes += Buffer.byteLength(text);
-        if (bytes > MAX_OUTPUT_BYTES) { failed = true; stopGroup(child, stopped); return; }
+        if (bytes > MAX_OUTPUT_BYTES) return abort();
         if (name === 'stdout') stdout += text;
         else stderr += text;
       });
     }
     child.once('error', () => { failed = true; });
-    child.once('close', () => finish({ stopped: stopped.value }));
+    child.once('close', code => finish({ code }));
   });
 }
 
@@ -130,16 +139,21 @@ export async function probeKiroOauth(file, { env = process.env, timeoutMs = 4000
   const json = await runWhoami(file, ['whoami', '--format', 'json'], {
     env: probeEnv, cwd, timeoutMs: deadline - Date.now(), signal,
   });
-  if (!json.failed) {
-    const result = kiroOauthFromJson(json.stdout);
-    if (result.status !== 'unknown') return result;
-    const text = kiroOauthFromText(json.stdout);
-    if (text.status !== 'unknown') return text;
+  if (json.failed || json.code == null) return { status: 'unknown' };
+  const result = kiroOauthFromJson(json.stdout);
+  const parsed = result.status === 'unknown' ? kiroOauthFromText(json.stdout) : result;
+  if (parsed.status !== 'unknown') {
+    // Logged out is reported with exit 1; never trust an identity on failure.
+    return json.code === 0 || (json.code === 1 && parsed.status === 'missing' && !parsed.detail)
+      ? parsed : { status: 'unknown' };
   }
   const remaining = deadline - Date.now();
   if (remaining <= 0 || !unsupportedJsonFormat(json.stdout, json.stderr)) return { status: 'unknown' };
   const plain = await runWhoami(file, ['whoami'], {
     env: probeEnv, cwd, timeoutMs: remaining, signal,
   });
-  return plain.failed ? { status: 'unknown' } : kiroOauthFromText(plain.stdout);
+  if (plain.failed) return { status: 'unknown' };
+  const legacy = kiroOauthFromText(plain.stdout);
+  return plain.code === 0 || (plain.code === 1 && legacy.status === 'missing' && !legacy.detail)
+    ? legacy : { status: 'unknown' };
 }

@@ -116,6 +116,8 @@ async function replay(source, scenario, fixtureRoot) {
     ...(scenario === 'guards' ? { mcpServers: () => [{ name: 'peers', command: process.execPath, args: ['-e', ''] }] } : {}),
   });
   const rows = () => hub.list({ only: builtinIds, cwd: fixtureRoot, locale: 'en', refresh: true });
+  const discoveryArgs = engine => engine.key === 'kiro'
+    ? [['--version'], ['whoami', '--format', 'json']] : [['--version']];
   const requireBuiltins = items => {
     for (const engine of engines) {
       const matching = items.filter(row => row.id === `acp:${engine.key}`);
@@ -134,7 +136,8 @@ async function replay(source, scenario, fixtureRoot) {
         assert.equal(row.installed, true);
         assert.equal(row.version, '7.8.9');
         assert.equal(row.resumable, true);
-        assert.deepEqual(log().filter(entry => entry.command === engine.command).map(entry => entry.argv), [['--version']]);
+        assert.deepEqual(log().filter(entry => entry.command === engine.command).map(entry => entry.argv), discoveryArgs(engine));
+        if (engine.key === 'kiro') assert.equal(row.oauth, 'ok');
       }
       assert.equal(log().some(entry => entry.method), false, 'discovery must not start an ACP session');
       // Refresh the same Hub after all executables disappear, so a stale
@@ -162,13 +165,13 @@ async function replay(source, scenario, fixtureRoot) {
       const key = await hub.start({ backendId, target: { kind: 'create', cwd: fixtureRoot }, locale: 'en' });
       assert.equal(key, `${backendId}/local-session`);
       const started = log().filter(entry => entry.command === engine.command && entry.argv);
-      assert.deepEqual(started.map(entry => entry.argv), [['--version'], ['acp']]);
+      assert.deepEqual(started.map(entry => entry.argv), [...discoveryArgs(engine), ['acp']]);
       const opening = log().filter(entry => entry.command === engine.command && entry.method);
       assert.deepEqual(opening.map(entry => entry.method), ['initialize', 'session/new']);
       assert.equal(opening[0].params.protocolVersion, 1);
       assert.equal(opening[1].params.cwd, fixtureRoot);
       assert.deepEqual(opening[1].params.mcpServers, []);
-      assert.ok(started.every(entry => entry.cwd === fixtureRoot));
+      assert.ok(started.every(entry => entry.cwd === (entry.argv[0] === 'whoami' ? process.env.HOME : fixtureRoot)));
       const initial = await hub.capabilities(key);
       assert.equal(initial.permissions, true);
       assert.equal(initial.models.current, `${engine.command}/one`);
@@ -256,7 +259,7 @@ async function replay(source, scenario, fixtureRoot) {
       for (const engine of engines) {
         const calls = log().filter(entry => entry.command === engine.command && entry.argv).map(entry => entry.argv);
         assert.ok(calls.some(argv => argv[0] === 'acp'), `${engine.command} started from ~/.local/bin`);
-        assert.ok(calls.every(argv => argv[0] === '--version' || argv[0] === 'acp'));
+        assert.deepEqual(calls, [...discoveryArgs(engine), ['acp']]);
       }
     } else if (scenario === 'permissions-autoapprove') {
       const sessionModes = await import(new URL(sources[source].replace('hub.js', 'session-modes.js'), import.meta.url));
@@ -513,6 +516,10 @@ const record = value => appendFileSync(${JSON.stringify(logFile)}, JSON.stringif
 record({ argv, cwd: process.cwd() });
 if (argv.length === 1 && argv[0] === '--version') {
   console.log(command + ' 7.8.9');
+  process.exit(0);
+}
+if (command === 'kiro-cli' && argv.join(' ') === 'whoami --format json') {
+  console.log(JSON.stringify({ accountType: 'BuilderId', email: 'test@example.invalid' }));
   process.exit(0);
 }
 if (argv[0] !== 'acp' || (!command.startsWith('legacy-') && argv.length !== 1)) process.exit(64);

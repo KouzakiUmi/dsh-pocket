@@ -1,7 +1,7 @@
 // Local CLI detection against synthetic credential/config fixtures only.
 // No real home, authorization file, key or network is touched.
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -380,6 +380,9 @@ else if (argv.includes('--format') && mode === 'old-format') {
 } else if (mode === 'signed-out') {
   process.stdout.write('{"account":null}\\n');
   process.exit(1);
+} else if (mode === 'failed') {
+  process.stdout.write('{"accountType":"BuilderId","email":"stale@example.invalid"}\\n');
+  process.exitCode = 2;
 } else if (mode === 'api-key') {
   process.stdout.write('Authenticated with API key\\n');
 } else if (mode === 'old-format') {
@@ -472,6 +475,9 @@ for (const { name, Hub, installed, kiro } of mirrors) {
     rows = await hub.list({ only: ['acp:kiro'], cwd: root, locale: 'en', refresh: true });
     assert.equal(rowOf(rows).oauth, 'unknown');
     assert.equal(rowOf(rows).cliConfigured, undefined);
+
+    setMode('failed');
+    assert.equal((await hub.authBackend('acp:kiro', 'status')).auth, 'unknown');
 
     // Old CLI: unsupported --format falls back to the official plain command.
     setMode('old-format');

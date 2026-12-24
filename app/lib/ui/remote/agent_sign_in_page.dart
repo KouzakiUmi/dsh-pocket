@@ -151,6 +151,7 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
   static const _pollEvery = Duration(seconds: 2);
 
   AgentChannel? _channel;
+  HostConnection? _statusHost;
   var _checking = true;
   String? _checkError;
 
@@ -224,6 +225,7 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
       _checking = false;
     } else {
       _defaults = ref.read(agentHostDefaultsProvider((host: ref.read(activeHostProvider), backend: _id)).notifier);
+      _statusHost = connection;
       _channel = connection.client.openAgentChannel();
       unawaited(_check());
     }
@@ -306,7 +308,7 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
   void _changed() {
     ref.invalidate(agentApiKeysProvider(_id));
     ref.invalidate(modelChannelsProvider);
-    ref.read(agentBackendsRefreshProvider.notifier).refresh();
+    ref.read(agentBackendsRefreshProvider.notifier).refresh(include: _id == 'acp:kiro' ? _id : null);
   }
 
   Future<void> _start({bool force = false}) async {
@@ -612,6 +614,9 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final snapshot = ref.watch(agentBackendsProvider);
+    if (_id == 'acp:kiro' && !identical(ref.watch(activeConnectionProvider).value, _statusHost)) {
+      return AppPage.list(title: l10n.agentSettingsSignIn, children: [const FeatureOffline()]);
+    }
     final backend = snapshot.value?.backends.where((b) => b.id == _id).firstOrNull;
     final keysAsync = agentTakesKeys(_id) ? ref.watch(agentApiKeysProvider(_id)) : null;
     // Kept alive while the page is up: the routes row and [_openKeys] read it.
@@ -642,6 +647,18 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
           )
         else
           ..._body(context, backend, keys),
+        if (_id == 'acp:kiro' && _channel != null && backend != null && !_checking)
+          Center(
+            child: TextButton(
+              key: const ValueKey('kiro-refresh-login'),
+              onPressed: _busy ? null : () {
+                if (!identical(ref.read(activeConnectionProvider).value, _statusHost)) return;
+                _changed();
+                unawaited(_check());
+              },
+              child: Text(l10n.engineAccountRefresh),
+            ),
+          ),
       ],
     );
   }
@@ -682,6 +699,33 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
     // Some ACP agents report auth=unknown even after a successful login.
     // Let the person open their CLI without starting a chat or changing keys.
     final setup = view?.canLogin != true ? terminalAgentSetup[_id] : null;
+    // Do not keep prompting for a terminal login on the very page the user
+    // returns to after Kiro confirmed it. Keep account switching available.
+    if (_id == 'acp:kiro' && accountOk && setup != null) {
+      return [
+        ListPageCard(
+          title: l10n.agentSignInMethods,
+          children: [
+            ListPageRow(
+              icon: AppIcons.success,
+              title: l10n.agentLoginSignedIn(label),
+              trailing: const SelectedMark(),
+            ),
+            ExpansionTile(
+              title: Text(l10n.agentSignInSwitchAccount),
+              children: [
+                AgentCommandBox(
+                  command: ref.watch(activeConnectionProvider).value?.isLocal == true
+                      ? setup.login
+                      : agentHeadlessLoginCommand(_id) ?? setup.login,
+                ),
+              ],
+            ),
+          ],
+        ),
+        if (widget.choose) Center(child: FilledButton(onPressed: _choose, child: Text(l10n.agentsUse))),
+      ];
+    }
     if (setup != null) {
       final isLocal = ref.watch(activeConnectionProvider).value?.isLocal == true;
       final headless = agentHeadlessLoginCommand(_id) ?? setup.login;

@@ -293,6 +293,14 @@ Copyright (c) 2016 Luigi Pinca and contributors
 | 用途 | 外部 Agent 的标志（主机面板「Agent 引擎」、自定义 Agent、换个 Agent 接着做、Agent 新对话页）；标志本身是各家的商标 |
 | 文件 | `app/assets/agents/` 下 8 张 PNG：取 `light/` 里的 `codex-color`、`claude-color`、`antigravity-color`、`gemini-color`、`qwen-color` 与单色的 `opencode`、`goose`、`pi`，裁边后按视觉大小缩放到 192×192（`codex-color` 自带的白色底板已去掉）；单色的三张只用透明度，App 按主题着色 |
 
+### Devin、Kiro CLI 和 Perch 的官方标志
+
+这三枚标志不属于上面的 Lobe Icons。仅用于识别对应产品，商标和图形权利归各自权利人所有，不表示官方背书。应用将官方图形居中栅格化为 192×192 透明 PNG，随包加载，不在运行时联网取图。
+
+- [Devin](app/assets/agents/devin.png)：[品牌页](https://devin.ai/brand)的 [Devin Symbol](https://devin.ai/assets/brand/logos/devin/Devin_Symbol.svg)，单色，按主题着色。
+- [Kiro CLI](app/assets/agents/kiro.png)：[Kiro 官方站图标](https://kiro.dev/icon.svg)，保留紫白配色。
+- [Perch](app/assets/agents/perch.png)：[Perch CLI 官网](https://www.perchai.app/)的双色终端标志，使用官网内嵌 SVG 的默认色。
+
 ### jQuery 3.7.1（MIT）
 
 | 项 | 内容 |
