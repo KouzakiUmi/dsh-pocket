@@ -1,5 +1,6 @@
 import 'package:dsh_app/companion/companion_notice_channel.dart';
 import 'package:dsh_app/l10n/gen/app_localizations.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/ui/companion/companion_notices_page.dart';
 import 'package:dsh_app/ui/theme/app_theme.dart';
 import 'package:flutter/material.dart';
@@ -32,7 +33,10 @@ void main() {
   Future<void> pump(WidgetTester tester, _Notices notices) async {
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [companionNoticesProvider.overrideWithValue(notices)],
+        overrides: [
+          companionNoticesProvider.overrideWithValue(notices),
+          operatingSystemProvider.overrideWithValue('ios'),
+        ],
         child: MaterialApp(
           theme: buildDarkTheme(),
           localizationsDelegates: L10n.localizationsDelegates,

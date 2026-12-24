@@ -191,6 +191,12 @@
 - Android 的[快捷渠道切换](../../app/lib/ui/remote/channels/agent_channel_sheet.dart)与[渠道更多操作](../../app/lib/ui/remote/channels/channel_rows.dart)改用现有原生操作面板：官方登录、适用渠道、添加与「管理与新增渠道」，以及编辑、测速、删除。切换、登录与删除仍由原有 Dart 流程执行；删除确认后复核原主机、连接与渠道页快照。
 - 面板按主机、连接、渠道快照、路由与操作令牌校验，切换请求进行中换主机或换快照后的旧完成回调不再关闭新弹层或清掉新的忙碌状态。[回归](../../app/test/remote/native_channel_actions_test.dart)已接入 CI 并待实跑；弹层高度、字体放大和大字号观感待真机核对。
 
+### 开发主线：伙伴通知
+
+- Android 的[伙伴通知](../../app/lib/ui/companion/companion_notices_page.dart)由[原生设置整页](../../app/lib/ui/companion/native_companion_notices_page.dart)承载标题、总开关、授权入口、今日统计、应用列表、空态和底部说明；应用等级复用[原生操作面板](../../app/lib/ui/common/native_action_panel.dart)的选中项与选项说明。非 Android 保留原 Flutter 页面，Android 不保留旧界面回退。
+- `CompanionNotices` 仍由 Dart 持有：状态与最近应用读取、单次加载合并、忙碌保护、生命周期与信号重载、授权跳转、等级写回、失败提示和推荐应用优先排序均未迁入 Kotlin。原生只接收翻译后的显示字段与 `notice-app-<序号>` 等位置标识，不接收包名；点击按主机、连接、页面代次和当前快照校验，旧视图与旧闭包不能操作新状态。
+- 原生视图加载失败时沿用整页容器的原位重试，并为该页提供明确取消。[Dart 回归](../../app/test/companion/native_companion_notices_test.dart)覆盖渲染数据、开关/授权/等级回读、加载重试、忙碌保护、生命周期与信号合并重载、失败提示、切主机与重建后的旧回调拒绝，以及非 Android Flutter 保留；已接入 `single_mode_tests`，全部待 CI 验证。真机仍待核对原生行图标、大字号、TalkBack、授权返回与弹层手势。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
