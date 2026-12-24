@@ -7,6 +7,8 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
 import android.text.InputType
+import android.view.MotionEvent
+import android.view.View
 import android.view.ContextThemeWrapper
 import android.view.KeyEvent
 import android.view.inputmethod.BaseInputConnection
@@ -124,6 +126,60 @@ class NativeComposerEditorTest : InstrumentationTestCase() {
             val selEvent = calls.filter { it.first == "edit" }.last().second
             assertEquals(2, selEvent["selectionBase"])
             assertEquals(4, selEvent["selectionExtent"])
+        } finally {
+            editor.dispose()
+        }
+    }
+
+    fun testDynamicRenderKeepsLongPressSelectionAvailable() = runTestOnUiThread {
+        val editor = NativeComposerEditor(lightContext(), { _, _ -> })
+        try {
+            editor.render(baseModel())
+            val density = editor.resources.displayMetrics.density
+            val width = (320 * density).toInt()
+            val height = (120 * density).toInt()
+            fun layout() {
+                editor.measure(
+                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+                )
+                editor.layout(0, 0, width, height)
+            }
+            layout()
+            editor.render(
+                baseModel(
+                    revision = 2,
+                    externalRevision = 2,
+                    text = "long press selection",
+                    selectionBase = 0,
+                    selectionExtent = 0,
+                ),
+            )
+            layout()
+
+            assertEquals(
+                "selection hit region keeps horizontal padding",
+                (4 * density).toInt(),
+                editor.editText.paddingStart,
+            )
+            assertTrue("composer remains long-clickable", editor.editText.isLongClickable)
+            assertTrue("composer keeps arbitrary text selection", editor.editText.movementMethod.canSelectArbitrarily())
+
+            val down = MotionEvent.obtain(
+                0,
+                0,
+                MotionEvent.ACTION_DOWN,
+                editor.editText.paddingStart + 24 * density,
+                editor.editText.paddingTop + editor.editText.paint.fontMetrics.descent,
+                0,
+            )
+            try {
+                assertTrue(editor.editText.dispatchTouchEvent(down))
+                assertTrue("long click starts native selection", editor.editText.performLongClick())
+                assertTrue("long click selects composer text", editor.editText.hasSelection())
+            } finally {
+                down.recycle()
+            }
         } finally {
             editor.dispose()
         }

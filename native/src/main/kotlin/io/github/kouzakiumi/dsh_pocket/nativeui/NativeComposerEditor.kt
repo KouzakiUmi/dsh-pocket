@@ -313,6 +313,22 @@ class NativeComposerEditor(
     )
 
     private var lastEmitted: Snapshot? = null
+    private var lastVisual: VisualConfig? = null
+
+    private data class VisualConfig(
+        val font: Typeface,
+        val fontSize: Float,
+        val lineHeight: Float,
+        val verticalPadding: Float,
+        val textColor: Int,
+        val hintColor: Int,
+        val cursorColor: Int,
+        val hint: String,
+        val readOnly: Boolean,
+        val contentMimeTypes: List<String>,
+        val expands: Boolean,
+        val maxLines: Int,
+    )
 
     private val spanWatcher = object : SpanWatcher {
         override fun onSpanAdded(text: Spannable, what: Any, start: Int, end: Int) {
@@ -463,6 +479,9 @@ class NativeComposerEditor(
                 editText.endBatchEdit()
             }
             lastEmitted = currentSnapshot()
+            // Dynamic text/selection changes must refresh TextView's selection
+            // hit region before the next long press (Android 11+ stale-width bug).
+            editText.requestLayout()
             if (editText.hasFocus()) {
                 val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                 imm?.restartInput(editText)
@@ -491,57 +510,23 @@ class NativeComposerEditor(
             applyValueSilently(next)
         }
 
-        // Visual and behavior configuration always applies, without touching the text buffer.
-        editText.typeface = font
-        val density = resources.displayMetrics.density
-        val targetTextPx = next.fontSize * density
-        if (abs(editText.textSize - targetTextPx) > 0.05f) {
-            editText.setTextSize(TypedValue.COMPLEX_UNIT_PX, targetTextPx)
-        }
-        val fm = editText.paint.fontMetricsInt
-        val naturalLine = (fm.descent - fm.ascent).toFloat()
-        val extraSpacing = (targetTextPx * next.lineHeight - naturalLine).coerceAtLeast(0f)
-        editText.setLineSpacing(extraSpacing, 1.0f)
-        if (editText.textColors.defaultColor != next.textColor || editText.hintTextColors.defaultColor != next.hintColor) {
-            editText.setTextColor(next.textColor)
-            editText.setHintTextColor(next.hintColor)
-        }
-        editText.hint = if (next.hint.isEmpty()) null else next.hint
-        editText.ellipsize = null
-
-        if (Build.VERSION.SDK_INT >= 29 && lastCursorDrawableColor != next.cursorColor) {
-            lastCursorDrawableColor = next.cursorColor
-            val cursorWidth = dp(2f).coerceAtLeast(2)
-            editText.textCursorDrawable = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                setColor(next.cursorColor)
-                setSize(cursorWidth, (targetTextPx * 1.1f).roundToInt().coerceAtLeast(cursorWidth))
-            }
-        }
-
-        val wasReadOnly = editText.composerReadOnly
-        editText.composerReadOnly = next.readOnly
-        editText.allowedContentMimeTypes = next.contentMimeTypes
-        contentMimeTypes = next.contentMimeTypes
-        editText.isCursorVisible = !next.readOnly
-        editText.showSoftInputOnFocus = !next.readOnly
-        if (wasReadOnly && !next.readOnly && editText.hasFocus()) {
-            // The read-only InputConnection was removed while the view stayed
-            // focused. Recreate it without touching draft or composing state.
-            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.restartInput(editText)
-            imm?.showSoftInput(editText, InputMethodManager.SHOW_IMPLICIT)
-        }
-        if (next.expands) {
-            if (editText.maxLines != Int.MAX_VALUE) editText.maxLines = Int.MAX_VALUE
-        } else if (editText.maxLines != next.maxLines) {
-            editText.maxLines = next.maxLines
-        }
-        val padPx = dp(next.verticalPadding)
-        if (editText.paddingTop != padPx || editText.paddingBottom != padPx ||
-            editText.paddingStart != 0 || editText.paddingEnd != 0
-        ) {
-            editText.setPaddingRelative(0, padPx, 0, padPx)
+        val visual = VisualConfig(
+            font = font,
+            fontSize = next.fontSize,
+            lineHeight = next.lineHeight,
+            verticalPadding = next.verticalPadding,
+            textColor = next.textColor,
+            hintColor = next.hintColor,
+            cursorColor = next.cursorColor,
+            hint = next.hint,
+            readOnly = next.readOnly,
+            contentMimeTypes = next.contentMimeTypes,
+            expands = next.expands,
+            maxLines = next.maxLines,
+        )
+        if (visual != lastVisual) {
+            applyVisual(visual)
+            lastVisual = visual
         }
 
         // Focus synchronization (idempotent, never echoes redundant focus actions).
@@ -574,6 +559,62 @@ class NativeComposerEditor(
                 lastFocusRequest = next.focusRequest
             }
         }
+    }
+
+    private fun applyVisual(config: VisualConfig) {
+        editText.typeface = config.font
+        val density = resources.displayMetrics.density
+        val targetTextPx = config.fontSize * density
+        if (abs(editText.textSize - targetTextPx) > 0.05f) {
+            editText.setTextSize(TypedValue.COMPLEX_UNIT_PX, targetTextPx)
+        }
+        val fm = editText.paint.fontMetricsInt
+        val naturalLine = (fm.descent - fm.ascent).toFloat()
+        val extraSpacing = (targetTextPx * config.lineHeight - naturalLine).coerceAtLeast(0f)
+        editText.setLineSpacing(extraSpacing, 1.0f)
+        if (editText.textColors.defaultColor != config.textColor ||
+            editText.hintTextColors.defaultColor != config.hintColor
+        ) {
+            editText.setTextColor(config.textColor)
+            editText.setHintTextColor(config.hintColor)
+        }
+        editText.hint = config.hint.ifEmpty { null }
+        editText.ellipsize = null
+
+        if (Build.VERSION.SDK_INT >= 29 && lastCursorDrawableColor != config.cursorColor) {
+            lastCursorDrawableColor = config.cursorColor
+            val cursorWidth = dp(2f).coerceAtLeast(2)
+            editText.textCursorDrawable = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                setColor(config.cursorColor)
+                setSize(cursorWidth, (targetTextPx * 1.1f).roundToInt().coerceAtLeast(cursorWidth))
+            }
+        }
+
+        val wasReadOnly = editText.composerReadOnly
+        editText.composerReadOnly = config.readOnly
+        editText.allowedContentMimeTypes = config.contentMimeTypes
+        contentMimeTypes = config.contentMimeTypes
+        editText.isCursorVisible = !config.readOnly
+        editText.showSoftInputOnFocus = !config.readOnly
+        if (wasReadOnly && !config.readOnly && editText.hasFocus()) {
+            // The read-only InputConnection was removed while the view stayed
+            // focused. Recreate it without touching draft or composing state.
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.restartInput(editText)
+            imm?.showSoftInput(editText, InputMethodManager.SHOW_IMPLICIT)
+        }
+        if (config.expands) {
+            if (editText.maxLines != Int.MAX_VALUE) editText.maxLines = Int.MAX_VALUE
+        } else if (editText.maxLines != config.maxLines) {
+            editText.maxLines = config.maxLines
+        }
+        val padPx = dp(config.verticalPadding)
+        // Keep a non-zero horizontal hit region. Android 11+ can otherwise use
+        // stale content width after dynamic text/hint changes and ignore long presses.
+        val horizontalPadPx = dp(4f)
+        editText.setPaddingRelative(horizontalPadPx, padPx, horizontalPadPx, padPx)
+        editText.requestLayout()
     }
 
     /** Framework IME rich-content commit (`ContentInsertionConfiguration` equivalent). */

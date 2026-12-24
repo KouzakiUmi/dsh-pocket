@@ -353,15 +353,19 @@ class NativeComposerEditorState extends State<NativeComposerEditor> {
         double? height;
         if (!widget.expands) {
           final text = _controller.text;
-          final painter = TextPainter(
-            text: TextSpan(
-              text: text.isEmpty ? widget.hint : text,
-              style: TextStyle(fontSize: scaledFontSize, height: widget.lineHeight),
-            ),
-            textDirection: Directionality.of(context),
-            textScaler: TextScaler.noScaling,
-            maxLines: text.isEmpty ? 1 : (widget.maxLines < 1 ? 1 : widget.maxLines),
-          )..layout(maxWidth: constraints.maxWidth);
+          final painter =
+              TextPainter(
+                text: TextSpan(
+                  text: text.isEmpty ? widget.hint : text,
+                  style: TextStyle(fontSize: scaledFontSize, height: widget.lineHeight),
+                ),
+                textDirection: Directionality.of(context),
+                textScaler: TextScaler.noScaling,
+                maxLines: text.isEmpty ? 1 : (widget.maxLines < 1 ? 1 : widget.maxLines),
+              )..layout(
+                // Match ComposerEditText's 4dp horizontal selection padding.
+                maxWidth: math.max(1.0, constraints.maxWidth - 8.0),
+              );
           final measured = painter.height;
           painter.dispose();
           final minHeight = line + 2 * textPad;

@@ -3,7 +3,10 @@ import 'dart:typed_data';
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
+import 'package:dsh_app/ui/chat/horizontal_drag_region.dart';
 import 'package:dsh_app/ui/chat/native_composer_editor.dart';
+import 'package:dsh_app/ui/shell/drawer_drag.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -419,33 +422,49 @@ void main() {
       ValueChanged<KeyboardInsertedContent>? onContentInserted,
       String? placeholder,
       int maxLines = 6,
+      Widget Function(Widget child)? wrap,
     }) async {
+      final composer = Composer(
+        controller: input,
+        focusNode: focus,
+        connected: true,
+        running: false,
+        sessionReady: true,
+        sendAllowed: sendAllowed,
+        onSend: onSend ?? () {},
+        onStop: () {},
+        fullscreen: fullscreen,
+        onFullscreenChanged: onFullscreenChanged ?? (_) {},
+        hardwareEnterSends: hardwareEnterSends,
+        onKeyEvent: onKeyEvent,
+        onContentInserted: onContentInserted,
+        placeholder: placeholder,
+        maxLines: maxLines,
+      );
       await tester.pumpWidget(
         testApp(
-          Scaffold(
-            body: Composer(
-              controller: input,
-              focusNode: focus,
-              connected: true,
-              running: false,
-              sessionReady: true,
-              sendAllowed: sendAllowed,
-              onSend: onSend ?? () {},
-              onStop: () {},
-              fullscreen: fullscreen,
-              onFullscreenChanged: onFullscreenChanged ?? (_) {},
-              hardwareEnterSends: hardwareEnterSends,
-              onKeyEvent: onKeyEvent,
-              onContentInserted: onContentInserted,
-              placeholder: placeholder,
-              maxLines: maxLines,
-            ),
-          ),
+          Scaffold(body: wrap?.call(composer) ?? composer),
           overrides: [operatingSystemProvider.overrideWithValue(os)],
         ),
       );
       await pumpFrames(tester);
     }
+
+    Widget sideDrags(Widget child, {required VoidCallback onDrawer, required VoidCallback onQuick}) =>
+        RawGestureDetector(
+          behavior: HitTestBehavior.translucent,
+          gestures: {
+            DrawerDragRecognizer: GestureRecognizerFactoryWithHandlers<DrawerDragRecognizer>(
+              () => DrawerDragRecognizer(isOpen: () => false, onStart: onDrawer, onDelta: (_) {}, onEnd: (_) {}),
+              (_) {},
+            ),
+            QuickPanelDragRecognizer: GestureRecognizerFactoryWithHandlers<QuickPanelDragRecognizer>(
+              () => QuickPanelDragRecognizer(isOpen: () => false, onStart: onQuick, onDelta: (_) {}, onEnd: (_) {}),
+              (_) {},
+            ),
+          },
+          child: child,
+        );
 
     testWidgets('Android uses native editor, retries explicitly and keeps non-Android TextField', (tester) async {
       await pumpComposer(tester);
@@ -459,6 +478,43 @@ void main() {
       final field = tester.widget<TextField>(find.byType(TextField));
       expect(field.contentInsertionConfiguration, isNotNull);
       expect(field.contentInsertionConfiguration!.allowedMimeTypes, nativeComposerContentMimeTypes);
+    });
+
+    testWidgets('Android composer keeps eager touch ownership and is not a horizontal content region', (tester) async {
+      var drawerStarts = 0;
+      var quickStarts = 0;
+      await pumpComposer(
+        tester,
+        wrap: (child) => sideDrags(child, onDrawer: () => drawerStarts++, onQuick: () => quickStarts++),
+      );
+      final editor = find.byType(NativeComposerEditor);
+      expect(find.ancestor(of: editor, matching: find.byType(HorizontalDragRegion)), findsNothing);
+      final android = find.descendant(of: editor, matching: find.byType(AndroidView));
+      expect(android, findsOneWidget);
+      final view = tester.widget<AndroidView>(android);
+      expect(view.gestureRecognizers!.map((factory) => factory.type), contains(EagerGestureRecognizer));
+
+      final gesture = await tester.startGesture(tester.getCenter(android));
+      await tester.pump(const Duration(milliseconds: 700));
+      await gesture.up();
+      await pumpFrames(tester);
+      expect(drawerStarts, 0);
+      expect(quickStarts, 0);
+    });
+
+    testWidgets('non-Android composer long press still selects text with side drags present', (tester) async {
+      var drawerStarts = 0;
+      var quickStarts = 0;
+      await pumpComposer(
+        tester,
+        os: 'ios',
+        wrap: (child) => sideDrags(child, onDrawer: () => drawerStarts++, onQuick: () => quickStarts++),
+      );
+      await tester.longPress(find.byType(TextField));
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(input.selection.baseOffset, isNot(input.selection.extentOffset));
+      expect(drawerStarts, 0);
+      expect(quickStarts, 0);
     });
 
     testWidgets('Android wrapping draft lifts above the keys without dry layout', (tester) async {
