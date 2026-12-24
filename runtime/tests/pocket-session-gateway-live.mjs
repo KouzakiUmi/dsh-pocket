@@ -22,7 +22,7 @@ const origin = `http://127.0.0.1:${port}`;
 const patch = join(root, 'patch.json');
 await mkdir(join(root,'profiles'));
 await writeFile(patch, JSON.stringify([{insert:[{id:'pocket-bridge-smoke',name:bridgeFile}]}]));
-const env={HOME:root,DSH_HOME:root, DSH_ROOT_NO_COMPANION:'1',DSH_TELEMETRY_DISABLED:'1',PATH:process.env.PATH};
+const env={HOME:root,DSH_HOME:root,DSH_TELEMETRY_DISABLED:'1',PATH:process.env.PATH};
 const signal = AbortSignal.timeout(30000);
 let child, seq=0, captured='';
 async function stop() {

@@ -112,7 +112,7 @@ def add_patched_files(entries, installed, inputs):
     final = {}
     for patch in inputs["patches"]:
         final.update({path: pin["after"] for path, pin in patch["pins"].items()})
-    final[rt.DSH_DELETION_MODULE] = inputs["companionSha256"]
+    final[rt.DSH_DELETION_MODULE] = inputs["deletionModuleSha256"]
     for path, expected in final.items():
         data = (installed / path).read_bytes()
         check(digest(data) == expected, "patched file checksum: " + path)
@@ -126,7 +126,7 @@ def check_session_payload(archive):
     expected = {DSH + rt.DSH_DELETION_MODULE: file_digest(RUNTIME / "session-deletion/core.mjs")}
     expected['opt/dsh-go/direct/proot-pid.mjs'] = file_digest(RUNTIME / 'direct/proot-pid.mjs')
     source = RUNTIME / 'bridge/dsh-go-bridge'
-    for name in ('lib/agents/dsh-peer.js', 'lib/agents/peers.js', 'lib/index.js', 'lib/agents/hub.js', 'lib/agents/remote.js', 'lib/agents/agent-install.js',
+    for name in ('lib/agents/dsh-peer.js', 'lib/agents/peers.js', 'lib/agents/request-admission.js', 'lib/index.js', 'lib/agents/hub.js', 'lib/agents/remote.js', 'lib/agents/agent-install.js',
                  'lib/terminals/engine.js',
                  'lib/hive/node.js', 'lib/hive/feed.js', 'lib/hive/room.js', 'lib/agents/rooms.js',
                  'lib/agents/peers-mcp.js', 'lib/agents/gateway.js', 'lib/agents/gateway-translate.js',
@@ -226,11 +226,10 @@ def engine_packages(work, cache, names):
 
 def bridge_files(work, cache):
     source = RUNTIME / "bridge/dsh-go-bridge"
-    dependencies = work / "bridge-deps"
-    prefix(source, dependencies, cache, optional=False)
     stage = work / "bridge"
-    subprocess.run([sys.executable, "-I", str(RUNTIME / "lib/bridge_dependencies.py"),
-                    "--prefix", str(dependencies), "--out", str(stage)], check=True)
+    shutil.copytree(source / "lib", stage / "lib")
+    for name in ("package.json", "package-lock.json", "cordis.patch.yml", "PRESET-NOTICE.txt"):
+        shutil.copyfile(source / name, stage / name)
     return {BRIDGE + p.relative_to(stage).as_posix(): rt.Entry("file", 0o644, path=p, origin="bridge")
             for p in stage.rglob("*") if p.is_file()}
 
