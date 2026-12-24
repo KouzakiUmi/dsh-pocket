@@ -278,6 +278,12 @@
 - Dart 保留字段控件/校验/URL 规范化与 `ProviderActions.save(draft, existing:)` 调用参数顺序、错误映射、连接/探测状态与只读/快照守卫；回调凭据含页面代次、主机、两种连接、backend/actions、`customProvidersProvider` 快照、readOnly、edit revision、表单签名、busy 与 overlay token，A→B→A/旧连接/旧弹层/旧子页/迟到保存均失效，保存成功只 pop 自己的 route（非 current 时 `removeRoute`），卸载时 dispose 控制器并 cancelPaste。
 - 新增 [native_provider_form_test.dart](../../app/test/providers/native_provider_form_test.dart) 15 用例覆盖新增/编辑预填、校验、密钥/headers 弹层与清除、发现 picker/404 fallback、手动与原生模型编辑、部分创建重试、丢弃确认、旧目标与迟到保存、原生失败重试/取消、非 Android Flutter；旧 form/golden/字段几何/onboarding/discard guard/native providers 测试显式固定或改验原生入口并保留断言；已接入 `single_mode_tests`，待 CI 与真机验证。
 
+### 开发主线：Agent 单服务登录流程（未发布）
+
+- Android 上 `agentProviderLoginRoute` 打开的单服务登录页（原 `_ProviderLoginPage`）改为进入[原生设置页](../../app/lib/ui/remote/native_agent_provider_login_page.dart)，非 Android 保留原 Flutter 流程，`Route<bool>`/pop 结果与调用参数 `loginBackend`、`backendAuthStatus`、`submitBackendLoginCode`、`cancelBackendLogin` 顺序不变。Dart 持有 starting/waiting/done/failed/cancelled 全状态、设备码与浏览器提示、URL 自动打开一次/复制链接、code 复制与打开、prompt text/secret 掩码粘贴弹层、select 选项、2 秒轮询、900ms done 后 `pop(true)`、重试/关闭与 1.5 秒复制状态；答案明文不进入原生模型。
+- 回调凭据含页代次、attempt、主机、连接/client、channel、loginId/prompt/answer/revision 与提交状态；主机或连接变化（含 A→B→A）先释放旧 channel 再绑定新目标，迟到轮询/提交/弹层结果不 pop 新路由、不更新新页面、不重排定时器；dispose 取消全部计时器并释放 channel。原生失败原位重试/取消（pop(false)）。
+- 新增 [native_agent_provider_login_test.dart](../../app/test/remote/native_agent_provider_login_test.dart) 17 用例，旧 `native_agent_providers_test.dart` 子页断言改为原生页并保留原行为覆盖；已接入 `single_mode_tests`，暂留 Flutter 的 shared model channels/custom endpoints 页面与非 Android 登录页，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
