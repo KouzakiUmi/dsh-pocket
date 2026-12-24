@@ -333,6 +333,12 @@
 - 复杂 `WorkshopPublishForm`、封面选择/预览、来源列表/ZIP picker、披露/登录 sheet、review、放下记录确认暂留原 Flutter 子页/弹层；Android 主界面无旧整页回退。ticket 覆盖 generation/overlay/route/host/connection/client/access session/publish session/worker/account/accountId/publish state/source/input/phase/result/prepared，A→B→A、旧请求/旧渠道/新路由迟到结果均被拒绝，busy/operation token 防重复发送/重查，子页只移除本页拥有的 route。
 - 新增 [native_workshop_publish_test.dart](../../app/test/ui/workshop/native_workshop_publish_test.dart) 19 用例，旧 publish/browse/mine 测试固定非 Android 并保留断言，已接入 workshop 清单，全部待 CI 与真机验证。
 
+### 开发主线：模型上下文编辑（未发布）
+
+- Android 的[模型上下文页](../../app/lib/ui/providers/model_context_page.dart)（`ModelContextPage`）在 Android 进入[原生设置页](../../app/lib/ui/providers/native_model_context_page.dart)，非 Android 保留原 Flutter 页；公开构造不变，只迁移真实原页的 `contextWindow` 字段，不新增 maxOutput。Dart 保留控制器、初始 `formatTokens`、`parseTokenCount`/`tokenCountError`、preset、保存 `ModelOverride` 其他字段、空且无其他字段才 clear、last 按 `subscriptionProfile` 快照计算与 pop 返回语义。
+- 字段采用原生 action 行 + Flutter 编辑弹层，保留原 `[0-9kKmM., _]` 过滤器、12 字符限制、IME done、精确输入与 K/M 解析；原生页补未保存离开确认，非 Android 保持原行为。行 id 为稳定 `model-context-*`，不携带 model id/密钥。
+- 回调监听 activeHost、activeConnection、readListLiveConnection、providerBackend，变化即递增 generation/revision/overlay；route/model/current/backend/client 均做 identity 校验，保存与弹层按钮复核 mounted、route、代次、文本、current 与 busy，旧 accept/cancel 不 pop 新路由。新增 [native_model_context_test.dart](../../app/test/providers/native_model_context_test.dart) 20 用例，Android 订阅模型入口改原生交互并保留详情刷新断言，已接入 `single_mode_tests`，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
