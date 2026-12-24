@@ -315,6 +315,12 @@
 - 复杂字段控件（toggle/choice/number/text/multiline/secret/list/objectList/dict/sequence/jsonValue/bitset/readOnly viewer）暂留 Flutter `SchemaFieldView` 弹层，由原生字段行打开；弹层包装 settings/schema/字段引用/lease 版本守卫，旧快照/旧弹层/主机变化拒绝写入。fallback 字段走原生网页编辑入口，Android 无旧 Flutter 整页回退。共享 `schemaCollapsedGroupsForField` 与 `pluginConfigStatusText` 保证折叠祖先和保存状态文案一致。
 - 回调凭据含代次、主机、连接/client、plugin config/settings/bundle 快照、ns、字段引用/编辑版本、dirty/busy；A→B→A、旧连接/快照/弹层/迟到保存均被拒绝。新增 [native_plugin_config_test.dart](../../app/test/plugin_config/native_plugin_config_test.dart)，旧 Flutter 夹具固定 OHOS 并保留 golden/断言，已接入现有 plugin config 清单，全部待 CI 与真机验证。
 
+### 开发主线：MCP 服务端表单（未发布）
+
+- Android 的[MCP 服务端表单](../../app/lib/ui/plugins/mcp/mcp_server_form_page.dart)（`McpServerFormPage`）在 Android 进入[原生设置页](../../app/lib/ui/plugins/mcp/native_mcp_server_form_page.dart)，非 Android 保留原 Flutter 页；`openMcpServerForm` 签名/返回语义不变。Dart 保留 `_initial/_base`、名称/URL/command/cwd/token/OAuth/args/headers/env 全部控制器、`_Pair` secret/ref/autoSecret、HTTP/stdio 字段裁剪、四类必填校验、`save(draft, base:)`、删除确认与 `remove(_base ?? existing)`、advanced 返回主机身份检查与 `ensure()`、DiscardGuard 和控制器 dispose。
+- 原生页覆盖名称/transport/URL 或 command/cwd/认证/token 摘要/OAuth/headers/env/args/advanced/probe/restart/错误/保存取消删除；token 与 header/env 值只以掩码或已设置摘要进入原生模型，行 id 为稳定角色/位置。密钥、header/env 增改、删除确认、OAuth 确认、advanced 页与 probe 结果 sheet 暂留原 Flutter 实现；`mcp_probe.dart` 增加可选 `active` 守卫，旧 probe/restart 结果不再冒到新界面。
+- 回调凭据含代次、路由、主机、连接/client、actions/rowApi、existing/base id、revision、draft signature、overlay 与 saving/deleting/dialog/child 状态；A→B→A、旧连接/base/弹层/迟到保存删除均被拒绝。新增 [native_mcp_server_form_test.dart](../../app/test/plugins/mcp/native_mcp_server_form_test.dart)，旧 connectors 测试固定 Linux 并保留断言，新增 `mcp-form` CI 套件，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
