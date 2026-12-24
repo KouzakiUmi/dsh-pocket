@@ -4,6 +4,7 @@ import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
+import 'package:dsh_app/ui/chat/widgets/native_subagent_grant.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +14,63 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/harness.dart';
 import 'support/pending_notice_harness.dart';
+
+/// Mock of the native capsule's platform view, as the other Android native
+/// views are mocked: the view renders over `viewType/id` and reports back on
+/// the same channel. Android has no Flutter TextField here, so nothing below
+/// depends on one.
+class _GrantViews {
+  _GrantViews(this.tester) {
+    final bus = tester.binding.defaultBinaryMessenger;
+    bus.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
+      if (call.method == 'resize') return call.arguments;
+      if (call.method != 'create') return null;
+      final args = call.arguments as Map;
+      expect(args['viewType'], NativeSubagentGrant.viewType);
+      final channel = MethodChannel('${args['viewType']}/${args['id']}');
+      channels.add(channel);
+      bus.setMockMethodCallHandler(channel, (render) async {
+        expect(render.method, 'render');
+        models[channel] = Map<Object?, Object?>.of(render.arguments as Map);
+        return null;
+      });
+      addTearDown(() => bus.setMockMethodCallHandler(channel, null));
+      return args['id'];
+    });
+    addTearDown(() => bus.setMockMethodCallHandler(SystemChannels.platform_views, null));
+  }
+
+  final WidgetTester tester;
+  final channels = <MethodChannel>[];
+  final models = <MethodChannel, Map>{};
+  var _event = 0;
+
+  Map get model => models[channels.last]!;
+
+  Future<void> toggle(bool value, {int? revision, int? event}) async {
+    final channel = channels.last;
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(MethodCall('toggle', {
+        'revision': revision ?? model['revision'],
+        'allowed': value,
+        'event': event ?? ++_event,
+      })),
+      (_) {},
+    );
+    await pumpFrames(tester, 3);
+  }
+}
+
+Widget _grantApp({
+  required Object owner,
+  required bool allowed,
+  required ValueChanged<bool> onChanged,
+  bool readOnly = false,
+}) => testApp(Align(
+  alignment: Alignment.bottomRight,
+  child: readOnly ? const SizedBox.shrink() : NativeSubagentGrant(owner: owner, allowed: allowed, onChanged: onChanged),
+));
 
 void main() {
   setUpAll(loadTestFonts);
@@ -124,6 +182,73 @@ void main() {
       expect(h.client.calls, ['prompt:queue:once', 'cancel:s']);
     } finally {
       await h.dispose();
+    }
+  });
+
+  group('native subagent grant capsule', () {
+    testWidgets('toggles once per native event and shows the current grant', (tester) async {
+      final views = _GrantViews(tester);
+      final owner = Object();
+      final seen = <bool>[];
+      await tester.pumpWidget(_grantApp(owner: owner, allowed: false, onChanged: seen.add));
+      await pumpFrames(tester, 4);
+      expect(views.model['allowed'], isFalse);
+      expect(views.model['label'], appL10n.chatAllowSubagentMessages);
+      await views.toggle(true, event: 1);
+      await views.toggle(true, event: 1);
+      expect(seen, [true]);
+      await tester.pumpWidget(_grantApp(owner: owner, allowed: true, onChanged: seen.add));
+      await pumpFrames(tester, 3);
+      expect(views.model['allowed'], isTrue);
+      // An event rendered for the previous grant state is dropped.
+      await views.toggle(false, revision: 1, event: 2);
+      expect(seen, [true]);
+      await views.toggle(false, event: 3);
+      expect(seen, [true, false]);
+    });
+
+    testWidgets('returning with a new owner invalidates the old visit callback', (tester) async {
+      final views = _GrantViews(tester);
+      final first = <bool>[], second = <bool>[];
+      final a = Object(), b = Object();
+      await tester.pumpWidget(_grantApp(owner: a, allowed: true, onChanged: first.add));
+      await pumpFrames(tester, 4);
+      final staleRevision = views.model['revision'] as int;
+      await tester.pumpWidget(_grantApp(owner: b, allowed: false, onChanged: second.add));
+      await pumpFrames(tester, 3);
+      expect(views.model['allowed'], isFalse);
+      await views.toggle(true, revision: staleRevision, event: 1);
+      expect(first, isEmpty);
+      expect(second, isEmpty);
+      await views.toggle(true, event: 1);
+      expect(first, isEmpty);
+      expect(second, [true]);
+    });
+
+    testWidgets('is absent in a read-only conversation', (tester) async {
+      _GrantViews(tester);
+      await tester.pumpWidget(_grantApp(owner: Object(), allowed: false, onChanged: (_) {}, readOnly: true));
+      await pumpFrames(tester, 3);
+      expect(find.byType(NativeSubagentGrant), findsNothing);
+    });
+
+    for (final (name, width, keyboard) in [('narrow screen', 280.0, 0.0), ('keyboard open', 360.0, 300.0)]) {
+      testWidgets('stays 34 high and reachable on a $name while a turn runs', (tester) async {
+        _GrantViews(tester);
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(width, 640);
+        tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+        addTearDown(tester.view.reset);
+        addTearDown(tester.view.resetViewInsets);
+        await tester.pumpWidget(_grantApp(owner: Object(), allowed: false, onChanged: (_) {}));
+        await pumpFrames(tester, 4);
+        final size = tester.getSize(find.byType(NativeSubagentGrant));
+        expect(size.height, NativeSubagentGrant.height);
+        expect(size.width, inInclusiveRange(NativeSubagentGrant.minWidth, NativeSubagentGrant.maxWidth));
+        final rect = tester.getRect(find.byType(NativeSubagentGrant));
+        final visible = Rect.fromLTWH(0, 0, width, 640 - keyboard);
+        expect(visible.contains(rect.topLeft) && visible.contains(rect.bottomRight - const Offset(1, 1)), isTrue);
+      });
     }
   });
 }
