@@ -197,6 +197,12 @@
 - `CompanionNotices` 仍由 Dart 持有：状态与最近应用读取、单次加载合并、忙碌保护、生命周期与信号重载、授权跳转、等级写回、失败提示和推荐应用优先排序均未迁入 Kotlin。原生只接收翻译后的显示字段与 `notice-app-<序号>` 等位置标识，不接收包名；点击按主机、连接、页面代次和当前快照校验，旧视图与旧闭包不能操作新状态。
 - 原生视图加载失败时沿用整页容器的原位重试，并为该页提供明确取消。[Dart 回归](../../app/test/companion/native_companion_notices_test.dart)覆盖渲染数据、开关/授权/等级回读、加载重试、忙碌保护、生命周期与信号合并重载、失败提示、切主机与重建后的旧回调拒绝，以及非 Android Flutter 保留；已接入 `single_mode_tests`，全部待 CI 验证。真机仍待核对原生行图标、大字号、TalkBack、授权返回与弹层手势。
 
+### 开发主线：始终允许
+
+- Android 的[始终允许](../../app/lib/ui/phone/always_allow_page.dart)在 `operatingSystemProvider == 'android'` 时直接进入[原生设置整页](../../app/lib/ui/phone/native_phone_always_allow_page.dart)，承载标题、总开关（`always-allow-row`，副标题 `phoneAlwaysAllowSwitchHint`）、已允许应用列表与空态（`always-allow-empty`）和「添加应用」（`always-allow-add`）。应用行使用位置标识 `always-allow-<序号>`，标题为 `policies.labelFor(package)`，与包名不同时以包名作副标题；点击后在[原生操作面板](../../app/lib/ui/common/native_action_panel.dart)提供「移除」操作。未加载完成显示 loading info 行，`policies == null` 时总开关禁用且关闭，非开启时不显示列表与添加入口，与原页一致。非 Android 保留原 Flutter 页面，Android 不保留旧界面回退；原生视图加载失败在原位提供重试与明确取消（`onCancel` 返回上一页）。
+- 状态与业务全部留在 Dart：`phoneProvider` 读取、postFrame `refresh`、`_busy` 保护、`setAlwaysAllow` 写回、开启前的 `showAppDialog` 风险确认（取消不写回，确认后重读最新列表）、`_add` 的包名输入弹窗（共用 `PhoneAlwaysAllowAddDialog`，格式校验与规则未改）、重复包名忽略、失败 `showBriefNotice` 提示 `phoneAlwaysAllowSaveFailed`。原生只接收翻译后的显示字段与位置标识，包名只作为 Dart 闭包捕获和必要的标题/副标题显示文本，不作为行标识或额外数据键传给原生；开关使用 `awaitConfirmation` 等待权威状态回写。行/开关/移除/添加回调按页面代次、`viewEpoch`、当前主机、连接身份、`policies` 实例快照与忙碌态校验，切主机、连接或 provider 快照变化后的旧回调与旧 epoch 均丢弃。
+- [Dart 回归](../../app/test/phone/native_phone_always_allow_test.dart)覆盖渲染数据与位置标识、包名不进入行标识或额外字段、加载/关闭/无 policies 语义、开关确认弹窗取消与写回、移除菜单写回、添加格式校验与重复忽略、忙碌保护、写失败提示、原生视图失败原位重试与取消返回、切主机/连接/快照后的旧回调与旧 epoch 拒绝、非 Android 保留 Flutter；原 `phone_always_allow_test.dart` 的页面用例显式 override `operatingSystemProvider` 继续守护 Flutter 行为。两个文件均已接入 `single_mode_tests`，全部待 CI 验证，未在本机运行；原生移除菜单、图标与大字号、TalkBack、真机弹窗与写回手感仍待真机核对。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。

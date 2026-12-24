@@ -2,6 +2,7 @@
 // controller write, and the page (danger notice first, list and removal).
 
 import 'package:dsh_app/runtime/runtime_state.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/phone_state.dart';
 import 'package:dsh_app/ui/phone/always_allow_page.dart';
@@ -138,8 +139,14 @@ void main() {
   group('page', () {
     setUp(() => SharedPreferences.setMockInitialValues({}));
 
+    // These two guard the Flutter page; Android uses NativePhoneAlwaysAllowPage.
+    Widget flutterPage() => ProviderScope(
+      overrides: [operatingSystemProvider.overrideWithValue('ios')],
+      child: const PhoneAlwaysAllowPage(),
+    );
+
     testWidgets('turning it on warns first; 取消 changes nothing', (tester) async {
-      final h = await pumpPhone(tester, const PhoneAlwaysAllowPage());
+      final h = await pumpPhone(tester, flutterPage());
       await tester.tap(find.byKey(const ValueKey('always-allow-switch')));
       await tester.pumpAndSettle();
       expect(find.text('开启后，DSH 会跳过确认直接向这些应用发送内容，且发出无法撤回。'), findsOneWidget);
@@ -165,7 +172,7 @@ void main() {
           'alwaysAllowPackages': ['com.taobao.taobao'],
         },
       );
-      final h = await pumpPhone(tester, const PhoneAlwaysAllowPage(), native: native);
+      final h = await pumpPhone(tester, flutterPage(), native: native);
       expect(find.text('淘宝'), findsOneWidget);
       await tester.tap(find.text('移除'));
       await tester.pumpAndSettle();
