@@ -26,8 +26,11 @@ import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/semantic_colors.dart';
+import 'native_companion_voice_page.dart';
 
-class CompanionVoicePage extends ConsumerStatefulWidget {
+/// Android renders the settings natively; every other platform keeps this
+/// original form. Both implementations use the same providers and requests.
+class CompanionVoicePage extends ConsumerWidget {
   const CompanionVoicePage({super.key, this.shared = false, this.beforePreview});
 
   /// 朗读的声音 (the app's), not hers.
@@ -37,10 +40,22 @@ class CompanionVoicePage extends ConsumerStatefulWidget {
   final VoidCallback? beforePreview;
 
   @override
-  ConsumerState<CompanionVoicePage> createState() => _CompanionVoicePageState();
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
+      ? NativeCompanionVoicePage(key: ValueKey(shared), shared: shared, beforePreview: beforePreview)
+      : _FlutterCompanionVoicePage(shared: shared, beforePreview: beforePreview);
 }
 
-class _CompanionVoicePageState extends ConsumerState<CompanionVoicePage> {
+class _FlutterCompanionVoicePage extends ConsumerStatefulWidget {
+  const _FlutterCompanionVoicePage({this.shared = false, this.beforePreview});
+
+  final bool shared;
+  final VoidCallback? beforePreview;
+
+  @override
+  ConsumerState<_FlutterCompanionVoicePage> createState() => _FlutterCompanionVoicePageState();
+}
+
+class _FlutterCompanionVoicePageState extends ConsumerState<_FlutterCompanionVoicePage> {
   final _base = TextEditingController();
   final _key = TextEditingController();
   final _model = TextEditingController();
