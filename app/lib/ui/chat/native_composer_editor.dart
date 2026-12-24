@@ -251,6 +251,9 @@ class NativeComposerEditorState extends State<NativeComposerEditor> {
     if (call.method == 'edit') {
       final parsed = parseNativeComposerEdit(call, expectedViewEpoch: _viewEpoch);
       if (parsed == null || parsed.inputSeq <= _lastAckedInputSeq) return;
+      // Selection may change while read-only, but a stale IME or platform
+      // callback must never replace the saved draft.
+      if (widget.readOnly && parsed.value.text != _controller.text) return;
       _lastAckedInputSeq = parsed.inputSeq;
       final previousText = _controller.text;
       _applyingNative = true;

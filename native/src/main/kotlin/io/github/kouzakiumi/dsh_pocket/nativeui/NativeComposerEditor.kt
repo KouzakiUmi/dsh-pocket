@@ -519,11 +519,19 @@ class NativeComposerEditor(
             }
         }
 
+        val wasReadOnly = editText.composerReadOnly
         editText.composerReadOnly = next.readOnly
         editText.allowedContentMimeTypes = next.contentMimeTypes
         contentMimeTypes = next.contentMimeTypes
         editText.isCursorVisible = !next.readOnly
         editText.showSoftInputOnFocus = !next.readOnly
+        if (wasReadOnly && !next.readOnly && editText.hasFocus()) {
+            // The read-only InputConnection was removed while the view stayed
+            // focused. Recreate it without touching draft or composing state.
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.restartInput(editText)
+            imm?.showSoftInput(editText, InputMethodManager.SHOW_IMPLICIT)
+        }
         if (next.expands) {
             if (editText.maxLines != Int.MAX_VALUE) editText.maxLines = Int.MAX_VALUE
         } else if (editText.maxLines != next.maxLines) {

@@ -260,7 +260,10 @@ class NativeComposerEditorTest : InstrumentationTestCase() {
             assertTrue(editor.editText.onTextContextMenuItem(android.R.id.cut))
             assertEquals("锁定草稿", editor.editText.text.toString())
 
+            editor.editText.requestFocus()
+            assertTrue(editor.editText.hasFocus())
             editor.render(baseModel(revision = 2, readOnly = false, text = "锁定草稿"))
+            assertTrue(editor.editText.hasFocus())
             assertEquals("unlock render is an echo and must keep the read-only selection", 1, editor.editText.selectionStart)
             assertEquals(3, editor.editText.selectionEnd)
             val ic = editor.editText.onCreateInputConnection(EditorInfo())
