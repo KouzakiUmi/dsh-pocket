@@ -262,7 +262,7 @@ class NativeComposerEditorTest : InstrumentationTestCase() {
 
             editor.editText.requestFocus()
             assertTrue(editor.editText.hasFocus())
-            editor.render(baseModel(revision = 2, readOnly = false, text = "锁定草稿"))
+            editor.render(baseModel(revision = 2, readOnly = false, text = "锁定草稿", focused = true))
             assertTrue(editor.editText.hasFocus())
             assertEquals("unlock render is an echo and must keep the read-only selection", 1, editor.editText.selectionStart)
             assertEquals(3, editor.editText.selectionEnd)
