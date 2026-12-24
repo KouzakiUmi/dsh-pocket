@@ -56,6 +56,7 @@ import 'agent_api_keys_page.dart';
 import 'agent_providers_page.dart';
 import 'agent_setup.dart';
 import 'model_channels_page.dart';
+import 'native_agent_sign_in_page.dart';
 
 /// How new chats with [backend] sign in, in a few words, with its dot: the
 /// API key they run on, the account, or neither. [auth] overrides detection.
@@ -93,6 +94,10 @@ import 'model_channels_page.dart';
 /// Claude, Codex and agy (a Gemini key) can run on an API key instead of their account.
 bool agentTakesKeys(String backend) => backend == 'claude' || backend == 'codex' || backend == 'acp:agy';
 
+/// What detection alone says about [backend]'s account sign-in; shared with
+/// the Android mirror so both pages read the same rules.
+String? agentKnownAccountAuth(AgentBackendInfo backend) => _knownAccountAuth(backend);
+
 String? _knownAccountAuth(AgentBackendInfo backend) {
   if ((backend.id == 'acp:qwen' ||
           backend.id == 'acp:pi' ||
@@ -124,7 +129,33 @@ String agentApiKeyHint(L10n l10n, String backend) => switch (backend) {
   _ => l10n.agentApiKeyCodexHint,
 };
 
-class AgentSignInPage extends ConsumerStatefulWidget {
+/// The sign-in page a waiting [job] of [backend] may open in the browser, or
+/// null. These are the same origins accepted by the Host's dedicated sign-in
+/// RPC; a link received from a session, tool, or arbitrary terminal is not enough.
+Uri? agentLoginPageUri(String backend, AgentBackendAuthView job) {
+  final url = job.url;
+  if (url == null || job.backend != backend || job.state != 'waiting') return null;
+  if (backend == 'codex') {
+    return job.method == 'device-code' &&
+            job.input == null &&
+            job.code?.isNotEmpty == true &&
+            url == 'https://auth.openai.com/codex/device'
+        ? Uri.parse(url)
+        : null;
+  }
+  if (job.method != 'paste-code' || job.input != 'code') return null;
+  final uri = Uri.tryParse(url);
+  if (uri == null || uri.scheme != 'https' || uri.userInfo.isNotEmpty || uri.hasPort) return null;
+  final hosts = switch (backend) {
+    'claude' => const {'claude.com', 'claude.ai', 'platform.claude.com'},
+    'acp:agy' => const {'accounts.google.com'},
+    _ => const <String>{},
+  };
+  return hosts.contains(uri.host) ? uri : null;
+}
+
+/// Android mirrors the page natively; other platforms keep the Flutter page.
+class AgentSignInPage extends ConsumerWidget {
   const AgentSignInPage({super.key, required this.backendId, this.choose = false});
 
   /// An agent that signs in to many services (pi) has its own page of them.
@@ -141,13 +172,28 @@ class AgentSignInPage extends ConsumerStatefulWidget {
   final bool choose;
 
   @override
-  ConsumerState<AgentSignInPage> createState() => _AgentSignInPageState();
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
+      ? NativeAgentSignInPage(backendId: backendId, choose: choose)
+      : _FlutterAgentSignInPage(backendId: backendId, choose: choose);
+}
+
+class _FlutterAgentSignInPage extends ConsumerStatefulWidget {
+  const _FlutterAgentSignInPage({required this.backendId, this.choose = false});
+
+  final String backendId;
+
+  /// Opened to start using the agent (from the host sheet): once it can run,
+  /// it becomes the chat's agent and the page closes; 「仍然使用」 does so at once.
+  final bool choose;
+
+  @override
+  ConsumerState<_FlutterAgentSignInPage> createState() => _AgentSignInPageState();
 }
 
 /// What opens under the card.
 enum _Flow { none, starting, waiting, onHost, signedIn, failed }
 
-class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
+class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
   static const _pollEvery = Duration(seconds: 2);
 
   AgentChannel? _channel;
@@ -185,27 +231,7 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
 
   // These are the same origins accepted by the Host's dedicated sign-in RPC.
   // A link received from a session, tool, or arbitrary terminal is not enough.
-  Uri? _loginPage(AgentBackendAuthView job) {
-    final url = job.url;
-    if (url == null || job.backend != _id || job.state != 'waiting') return null;
-    if (_id == 'codex') {
-      return job.method == 'device-code' &&
-              job.input == null &&
-              job.code?.isNotEmpty == true &&
-              url == 'https://auth.openai.com/codex/device'
-          ? Uri.parse(url)
-          : null;
-    }
-    if (job.method != 'paste-code' || job.input != 'code') return null;
-    final uri = Uri.tryParse(url);
-    if (uri == null || uri.scheme != 'https' || uri.userInfo.isNotEmpty || uri.hasPort) return null;
-    final hosts = switch (_id) {
-      'claude' => const {'claude.com', 'claude.ai', 'platform.claude.com'},
-      'acp:agy' => const {'accounts.google.com'},
-      _ => const <String>{},
-    };
-    return hosts.contains(uri.host) ? uri : null;
-  }
+  Uri? _loginPage(AgentBackendAuthView job) => agentLoginPageUri(_id, job);
 
   bool _isCurrent(int attempt) => mounted && _running && _attempt == attempt;
 
@@ -651,11 +677,13 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
           Center(
             child: TextButton(
               key: const ValueKey('kiro-refresh-login'),
-              onPressed: _busy ? null : () {
-                if (!identical(ref.read(activeConnectionProvider).value, _statusHost)) return;
-                _changed();
-                unawaited(_check());
-              },
+              onPressed: _busy
+                  ? null
+                  : () {
+                      if (!identical(ref.read(activeConnectionProvider).value, _statusHost)) return;
+                      _changed();
+                      unawaited(_check());
+                    },
               child: Text(l10n.engineAccountRefresh),
             ),
           ),
@@ -706,11 +734,7 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
         ListPageCard(
           title: l10n.agentSignInMethods,
           children: [
-            ListPageRow(
-              icon: AppIcons.success,
-              title: l10n.agentLoginSignedIn(label),
-              trailing: const SelectedMark(),
-            ),
+            ListPageRow(icon: AppIcons.success, title: l10n.agentLoginSignedIn(label), trailing: const SelectedMark()),
             ExpansionTile(
               title: Text(l10n.agentSignInSwitchAccount),
               children: [
@@ -723,7 +747,10 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
             ),
           ],
         ),
-        if (widget.choose) Center(child: FilledButton(onPressed: _choose, child: Text(l10n.agentsUse))),
+        if (widget.choose)
+          Center(
+            child: FilledButton(onPressed: _choose, child: Text(l10n.agentsUse)),
+          ),
       ];
     }
     if (setup != null) {
