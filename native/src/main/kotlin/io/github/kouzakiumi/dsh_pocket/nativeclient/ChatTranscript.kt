@@ -44,6 +44,14 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
     /// Durable log in `seq` order (snapshot of the current view).
     val events: List<SessionLogEvent> get() = log.values.toList()
 
+    internal val eventCount: Int get() = log.size
+
+    /** Newest contiguous suffix without copying the complete durable log. */
+    internal fun newestEvents(limit: Int): List<SessionLogEvent> {
+        if (limit <= 0 || log.isEmpty()) return emptyList()
+        return log.descendingMap().values.take(limit).asReversed()
+    }
+
     val pendingApprovals: Map<String, ApprovalRequest>
         get() = if (approvals.isEmpty()) emptyMap() else approvals.toMap()
 

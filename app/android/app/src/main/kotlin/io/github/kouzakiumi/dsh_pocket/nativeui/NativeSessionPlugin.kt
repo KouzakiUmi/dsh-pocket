@@ -6,6 +6,7 @@ import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
+import io.github.kouzakiumi.dsh_pocket.nativeclient.CodecPayloadBudget
 import io.github.kouzakiumi.dsh_pocket.nativeclient.HistoryMode
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionOwner
 
@@ -108,7 +109,7 @@ class NativeSessionPlugin : FlutterPlugin {
                             if (rows == null) {
                                 result.error("no_session", "No readable native session", null)
                             } else {
-                                result.success(rows)
+                                successBounded(result, rows)
                             }
                         }
                     } catch (error: RuntimeException) {
@@ -139,7 +140,7 @@ class NativeSessionPlugin : FlutterPlugin {
                         ) { page ->
                             if (!pendingRows.remove(result)) return@history
                             if (page == null) result.error("history_unavailable", "History page unavailable", null)
-                            else result.success(page)
+                            else successBounded(result, page)
                         }
                     } catch (error: RuntimeException) {
                         pendingRows.remove(result)
@@ -162,7 +163,10 @@ class NativeSessionPlugin : FlutterPlugin {
                             }
                         }) { synced ->
                             if (!pendingRows.remove(result)) return@sync
-                            if (synced != null) return@sync result.success(synced)
+                            if (synced != null) {
+                                successBounded(result, synced)
+                                return@sync
+                            }
                             // A queued sync can reach the UI thread before authRequired.
                             val generation = sessionOwner.pausedGeneration(lifetime, session, registration)
                             if (generation != null) {
@@ -205,6 +209,14 @@ class NativeSessionPlugin : FlutterPlugin {
         val pending = pendingRows.toList()
         pendingRows.clear()
         pending.forEach { it.error(code, message, null) }
+    }
+
+    private fun successBounded(result: MethodChannel.Result, value: Any?) {
+        if (!CodecPayloadBudget.fits(value)) {
+            result.error("payload_too_large", "Native session payload exceeds safe channel limit", null)
+            return
+        }
+        result.success(value)
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {

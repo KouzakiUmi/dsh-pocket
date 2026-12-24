@@ -95,12 +95,13 @@ internal class SessionSync {
             entries.clear()
             bytes = 0
             baselineReason = null
-            val events = transcript.events
+            val events = transcript.newestEvents(MAX_BASELINE_EVENTS)
+            val omitted = transcript.eventCount > events.size
             val result = linkedMapOf<String, Any?>(
                 "baseline" to true,
                 "cursor" to transcript.cursor,
                 "events" to emptyList<Map<String, Any?>>(),
-                "snapshot" to currentSnapshot(transcript, revision, events),
+                "snapshot" to currentSnapshot(transcript, revision, events, omitted),
                 "draft" to draft,
             )
             addAssistantDisplay(result, transcript, -1)
@@ -151,16 +152,39 @@ internal class SessionSync {
     private fun missingGap(sinceSeq: Int): Boolean =
         entries.isNotEmpty() && entries.first().seq > sinceSeq + 1L
 
-    private fun currentSnapshot(transcript: ChatTranscript, revision: Int?, events: List<SessionLogEvent>): Map<String, Any?> {
+    private fun currentSnapshot(
+        transcript: ChatTranscript,
+        revision: Int?,
+        events: List<SessionLogEvent>,
+        omittedByCount: Boolean,
+    ): Map<String, Any?> {
         val metadata = checkNotNull(template)
         val snapshot = LinkedHashMap(metadata.fields)
+        val records = ArrayList<Map<String, Any?>>()
+        var remaining = MAX_BASELINE_BYTES.toLong()
+        var truncated = omittedByCount
+        for (index in events.indices.reversed()) {
+            if (records.size >= MAX_BASELINE_EVENTS) {
+                truncated = true
+                break
+            }
+            val wire = wire(events[index])
+            val size = wire.toString().toByteArray(Charsets.UTF_8).size.toLong()
+            // Keep the newest event even when it alone is oversized. The channel
+            // budget then rejects the response and Dart falls back safely.
+            if (records.isNotEmpty() && size > remaining) {
+                truncated = true
+                break
+            }
+            records.add(Collections.unmodifiableMap(mapOf("type" to "event", "event" to javaValue(wire))))
+            remaining -= size
+        }
+        records.reverse()
         snapshot["type"] = "snapshot"
         snapshot["cursor"] = transcript.cursor
-        snapshot["hasMore"] = transcript.hasMoreHistory
+        snapshot["hasMore"] = transcript.hasMoreHistory || truncated
         snapshot["isResync"] = true
-        snapshot["records"] = Collections.unmodifiableList(events.map { event ->
-            Collections.unmodifiableMap(mapOf("type" to "event", "event" to javaValue(wire(event))))
-        })
+        snapshot["records"] = Collections.unmodifiableList(records)
         metadata.stream?.let { fields ->
             val stream = LinkedHashMap(fields)
             if (revision != null) stream["revision"] = revision
@@ -177,7 +201,9 @@ internal class SessionSync {
 
     companion object {
         const val MAX_EVENTS = 2048
-        const val MAX_BYTES = 4 * 1024 * 1024
+        const val MAX_BYTES = 512 * 1024
+        const val MAX_BASELINE_EVENTS = 256
+        const val MAX_BASELINE_BYTES = 256 * 1024
         private const val MAX_LAYOUT_EVENTS = 500
         private const val MAX_LAYOUT_PARTS = 8192
 

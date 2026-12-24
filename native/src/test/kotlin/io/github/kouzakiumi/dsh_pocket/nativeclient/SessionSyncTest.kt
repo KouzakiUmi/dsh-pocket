@@ -15,11 +15,15 @@ class SessionSyncTest {
                 .put("data", data).put("sourceEventSeqs", JSONArray().put(seq)),
         )
 
-    private fun snapshot(vararg records: JSONObject, cursor: Int = records.size - 1): JSONObject = JSONObject()
+    private fun snapshot(
+        vararg records: JSONObject,
+        cursor: Int = records.size - 1,
+        hasMore: Boolean = true,
+    ): JSONObject = JSONObject()
         .put("type", "snapshot")
         .put("header", JSONObject().put("id", "s").put("title", "kept"))
         .put("cursor", cursor)
-        .put("hasMore", true)
+        .put("hasMore", hasMore)
         .put("projections", JSONObject().put("title", "projection"))
         .put("records", JSONArray().also { array -> records.forEach(array::put) })
         .put("assistantStream", JSONObject().put("revision", 7))
@@ -258,7 +262,7 @@ class SessionSyncTest {
     fun eventCountOverflowFallsBackToBaselineAndThenRecovers() {
         val follow = follow()
         val epoch = follow.begin()
-        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot()))
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot(hasMore = false)))
         repeat(SessionSync.MAX_EVENTS + 1) { seq ->
             assertEquals(SessionFollow.Result.APPLIED, epoch.accept(event(seq)))
         }
@@ -266,7 +270,11 @@ class SessionSyncTest {
         assertEquals(true, baseline["baseline"])
         assertEquals(SessionSync.MAX_EVENTS, baseline["cursor"])
         assertTrue(baseline.events().isEmpty())
-        assertEquals(SessionSync.MAX_EVENTS + 1, (baseline.snapshot()["records"] as List<*>).size)
+        val records = baseline.snapshot()["records"] as List<*>
+        assertEquals(SessionSync.MAX_BASELINE_EVENTS, records.size)
+        val first = (records.first() as Map<*, *>)["event"] as Map<*, *>
+        assertEquals(SessionSync.MAX_EVENTS - SessionSync.MAX_BASELINE_EVENTS + 1, first["seq"])
+        assertEquals(true, baseline.snapshot()["hasMore"])
 
         assertEquals(SessionFollow.Result.APPLIED, epoch.accept(event(SessionSync.MAX_EVENTS + 1)))
         val incremental = checkNotNull(
@@ -290,6 +298,23 @@ class SessionSyncTest {
         assertEquals(true, baseline["baseline"])
         assertEquals(0, baseline["cursor"])
         assertTrue(baseline.events().isEmpty())
+    }
+
+    @Test
+    fun baselineByteWindowStopsBeforeOlderEventsAndMarksHistory() {
+        val follow = follow()
+        val epoch = follow.begin()
+        assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot(hasMore = false)))
+        val chunk = "x".repeat(16 * 1024)
+        repeat(64) { seq ->
+            assertEquals(SessionFollow.Result.APPLIED, epoch.accept(event(seq, JSONObject().put("text", chunk))))
+        }
+        val baseline = checkNotNull(follow.sync.read(-1, follow.transcript, follow.revision, follow.ready))
+        val records = baseline.snapshot()["records"] as List<*>
+        assertTrue(records.isNotEmpty())
+        assertTrue(records.size < 64)
+        assertEquals(63, ((records.last() as Map<*, *>)["event"] as Map<*, *>)["seq"])
+        assertEquals(true, baseline.snapshot()["hasMore"])
     }
 
     @Test
