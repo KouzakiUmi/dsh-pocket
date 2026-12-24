@@ -19,6 +19,7 @@ import 'package:dsh_app/state/model_channels_state.dart';
 import 'package:dsh_app/ui/remote/agent_api_keys_page.dart';
 import 'package:dsh_app/ui/remote/agent_providers_page.dart';
 import 'package:dsh_app/ui/remote/model_channels_page.dart';
+import 'package:dsh_app/ui/remote/native_agent_provider_login_page.dart';
 import 'package:dsh_app/ui/settings/native_settings_page.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -460,7 +461,8 @@ void main() {
     expect(logins.single['backend'], 'acp:pi');
     expect(logins.single['provider'], 'github-copilot');
     expect(logins.single['type'], 'oauth');
-    expect(find.text(zh.agentProviderLoginTitle('GitHub Copilot')), findsOneWidget);
+    expect(find.byType(NativeAgentProviderLoginPage), findsOneWidget);
+    expect(views.settings!['title'], zh.agentProviderLoginTitle('GitHub Copilot'));
 
     Navigator.of(tester.element(find.byType(AgentProvidersPage, skipOffstage: false))).pop(true);
     await _settle(tester, 16);
@@ -519,7 +521,8 @@ void main() {
       await rig.views.settingsTap('agent-providers-account-1');
       await _settle(tester);
       expect(logins, result == null ? 1 : 2);
-      expect(find.text(zh.agentProviderLoginTitle('GitHub Copilot')), findsOneWidget);
+      expect(find.byType(NativeAgentProviderLoginPage), findsOneWidget);
+      expect(rig.views.settings!['title'], zh.agentProviderLoginTitle('GitHub Copilot'));
       final before = statusRequests;
       Navigator.of(tester.element(find.byType(AgentProvidersPage, skipOffstage: false))).pop(result);
       await _settle(tester);
@@ -568,14 +571,15 @@ void main() {
 
     await rig.views.settingsTap('agent-providers-account-1');
     await _settle(tester);
-    expect(find.text(zh.agentProviderLoginTitle('GitHub Copilot')), findsOneWidget);
+    expect(find.byType(NativeAgentProviderLoginPage), findsOneWidget);
+    expect(rig.views.settings!['title'], zh.agentProviderLoginTitle('GitHub Copilot'));
 
     rig.connection.notifier.state = AsyncData<HostConnection?>(
       HostConnection(client: second.client(), isLocal: false, kind: HostKind.ssh, hostId: 'other'),
     );
     await _settle(tester);
 
-    Navigator.of(tester.element(find.text(zh.agentProviderLoginTitle('GitHub Copilot')))).pop(true);
+    Navigator.of(tester.element(find.byType(NativeAgentProviderLoginPage))).pop(true);
     await _settle(tester, 16);
     expect((await readAgentChatDefaults(HostRef.local, 'acp:pi')).model, 'github-copilot/model');
     expect(rig.container.read(agentBackendsRefreshProvider), refreshBefore);
@@ -648,7 +652,7 @@ void main() {
     await before['agent-providers-custom']!(true);
     await before['agent-providers-choose']!(true);
     await _settle(tester);
-    expect(find.text(zh.agentProviderLoginTitle('GitHub Copilot')), findsNothing);
+    expect(find.byType(NativeAgentProviderLoginPage), findsNothing);
     expect(find.byType(ModelChannelsPage), findsNothing);
     expect(find.byType(AgentProvidersPage), findsOneWidget);
     expect(logouts, hasLength(1));
@@ -672,7 +676,7 @@ void main() {
     // An earlier view's row is retired once the result replaced the view.
     await before['agent-providers-account-1']!(true);
     await _settle(tester);
-    expect(find.text(zh.agentProviderLoginTitle('GitHub Copilot')), findsNothing);
+    expect(find.byType(NativeAgentProviderLoginPage), findsNothing);
   });
 
   testWidgets('disconnect failure shows its message, clears busy and keeps the view and defaults', (tester) async {
@@ -730,7 +734,7 @@ void main() {
 
     await first['agent-providers-account-1']!(true);
     await _settle(tester);
-    expect(find.text(zh.agentProviderLoginTitle('GitHub Copilot')), findsNothing);
+    expect(find.byType(NativeAgentProviderLoginPage), findsNothing);
     await first['agent-providers-custom']!(true);
     await _settle(tester);
     expect(find.byType(ModelChannelsPage), findsNothing);
@@ -744,7 +748,7 @@ void main() {
     await _settle(tester);
     await second['agent-providers-account-1']!(true);
     await _settle(tester);
-    expect(find.text(zh.agentProviderLoginTitle('GitHub Copilot')), findsNothing);
+    expect(find.byType(NativeAgentProviderLoginPage), findsNothing);
     expect(rig.views.settingsRow('agent-providers-connected-0')['title'], 'DeepSeek');
   });
 
