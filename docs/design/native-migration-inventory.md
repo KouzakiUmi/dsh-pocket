@@ -456,6 +456,12 @@
 - Android 的[世界书条目主页](../../app/lib/ui/tavern/tavern_library_book_page.dart)（`TavernLibraryBookPage`）在 Android 进入[原生条目主页](../../app/lib/ui/tavern/native_tavern_library_book_page.dart)，非 Android 保留原 Flutter 页；公开构造、`route`、`TavernLibraryBook`、provider 与 `TavernLibraryBookHome` 不变。Dart 保留标题/空态/note、条目摘要/关键词/常驻、`home.update(tavern,index,{'enabled':on})` 后 `home.refresh(ref)`、添加/编辑 `TavernLorebookEntryPage.routeIn` 与错误重试。
 - 原生行 id 仅稳定角色/位置，不携带 bookId/entry id/正文。书快照替换递增代次；写操作另校验 revision、busy、provider 快照、entry index/raw，迟到结果不 refresh、不弹旧错误；子页 overlay 返回只做带代次/overlay 的清理，旧闭包不能打开新页面，`_closeOverlays` 不弹出替代路由。新增 [native_tavern_library_book_test.dart](../../app/test/tavern/native_tavern_library_book_test.dart) 17 用例，已加入 `tavern` 套件，全部待 CI 与真机验证。
 
+### 开发主线：酒馆草稿编辑（未发布）
+
+- Android 的[酒馆草稿编辑页](../../app/lib/ui/tavern/tavern_draft_page.dart)（`TavernDraftPage`）在 Android 进入[原生草稿编辑页](../../app/lib/ui/tavern/native_tavern_draft_page.dart)，非 Android 保留原 Flutter 页；公开构造与 `route` 不变。Dart 保留 draft/runs 读取、选择依赖、预览校验、apply/save-as/rebase/remove/delete、AI run 订阅/重连、历史/提示词/试玩/导出导航、结果文案、busy、DiscardGuard 与迟到结果 fence。
+- 原生页承载字段摘要、保存/另存为/历史/试玩/导出/删除与 AI 操作；单条变更 before/after、AI 对话/历史全文、提示词预览、试玩、角色页与打包导出暂留 Flutter 弹层/子页。行 id 为稳定位置/角色，不携带 draftId/标题/正文。
+- 新增 [native_tavern_draft_test.dart](../../app/test/tavern/native_tavern_draft_test.dart) 23 用例，覆盖读取/校验/apply/save-as/rebase/delete/AI 流式完成、历史/提示词/试玩返回刷新、DiscardGuard、busy、A→B→A 与迟到结果，已加入 `tavern` 套件，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
