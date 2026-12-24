@@ -242,12 +242,19 @@
 
 [授权胶囊](../../app/lib/ui/chat/widgets/native_subagent_grant.dart)复用 [原生输入条](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeComposerStrip.kt)的受控开关。Android 只收到显示字段，不接收会话标识或草稿。写入仍走 `subagentSendGrantProvider`，切换主机、连接或会话后拒绝旧点击。原生加载失败仅提供重试。页面、通道和设备回归待 CI 验证，横屏键盘、读屏与大字号观感待真机确认。
 
-### 迁移时落实的界面待办（尚未实施）
+### 开发主线：Android 会话顶栏（未发布）
 
-以下两项等顶栏迁到 Android 原生时一并落实，不在现有 Flutter 界面上重复改动：
+[主聊天与外部 Agent 顶栏](../../app/lib/ui/chat/native_chat_header.dart)在 Android 使用同一 [Kotlin 控件](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeChatHeader.kt)。菜单或返回、标题与状态、任务、成员、模型、蜂群、通话和宽窗详情按可用性展示；窄屏先压缩文字，再横滑。Dart 核对主机、连接、会话、版本和事件，加载失败只重试，其他平台保留现有顶栏。
 
-- **顶栏「新对话」键**：现有 [ChatHeader](../../app/lib/ui/chat/chat_header.dart) 的 `chat-new-chat` 键与右滑菜单中的新建入口重复，迁移时直接移除顶栏键及其宽度、几何测试断言；右滑菜单与输入区侧的入口不受影响。
-- **「会话界面语音通话」开关**：顶栏 `chat-call` 键此前没有任何开关。迁移时新增独立的界面偏好，默认关闭，仅控制聊天与 Agent 顶栏的语音通话入口；语音输入、按住说话、听写和语音通话设置页内的各项不受该开关影响。桌面宽窗与其他平台保留现有入口，迁移不得顺带改变。
+- `1eea2a10` 只登记待办，并未实现开关。现已移除 Android 顶栏重复的「新对话」键，保留右滑菜单、输入区和其他平台的入口及几何回归。
+- [设置 → 语音 → 语音通话](../../app/lib/ui/settings/voice_settings_page.dart)新增「会话界面语音通话」，新装和旧存档均默认关闭，开关只影响顶栏。外部 Agent 限已连接且空闲的活跃会话；仅跟随本次消息的回显，不唤醒、排队或替人审批。听写、按住说话及其他通话入口不变。
+- 通道、存取、外部 Agent 和 Android 设备用例待 CI 验证；窄屏、大字体、TalkBack、切主机和真实通话待实机确认。
+
+### 开发主线：CLI 和历史分支核对（未发布）
+
+- 内置 Devin、Perch、Kiro 按后端 ID 读取[官方标志](../../THIRD_PARTY_NOTICES.md)，不按显示名匹配。Kiro 在本机桥和独立宿主上调用只读 `whoami`，终端返回后重新检测；只传状态，无法判断时保留人工确认入口。双端合成用例待 CI，未使用真实账号验证。
+- 2026-12-24 刷新远端后按祖先关系核对 28 个未直接合并的远端分支。15 个归到 `8bb3b7a6`（`6534f590` 以发布快照纳入并补强），5 个归到 `fbb2f955`（`13de5c0d` 纳入），另两个早期集成点 `b67dd5b5`、`c32dfdf8` 的代码由后续版本承接。恢复[设计原稿](native-session-production-switch.md)和[历史核验记录](native-progress-2026-12-19-s1bc.md)；`8f7d78b0` 的蜂群交接与原工作区未跟踪副本逐字相同，保留原件，链接到远端提交。
+- 其余为 Flutter 参考线、专用旧签名流程 `c26bf881` 和两条依赖升级提案 `393987dc`、`39346c1c`。不将参考架构、一次性签名任务或未经验证的运行时锁文件更新并入本轮功能。
 
 ### 待迁移范围
 
