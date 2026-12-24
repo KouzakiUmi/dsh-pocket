@@ -9,15 +9,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../tavern/tavern_provider.dart';
 import '../features/feature_kit.dart';
 import '../providers/provider_widgets.dart';
 import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/theme.dart';
+import 'native_tavern_lorebook_test_page.dart';
 import 'tavern_lorebook_page.dart';
 
-class TavernLorebookTestPage extends ConsumerStatefulWidget {
+class TavernLorebookTestPage extends ConsumerWidget {
   const TavernLorebookTestPage({super.key, required this.characterId});
 
   final String characterId;
@@ -26,10 +28,26 @@ class TavernLorebookTestPage extends ConsumerStatefulWidget {
       MaterialPageRoute<void>(builder: (_) => TavernLorebookTestPage(characterId: characterId));
 
   @override
-  ConsumerState<TavernLorebookTestPage> createState() => _TavernLorebookTestPageState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      return NativeTavernLorebookTestPage(characterId: characterId);
+    }
+    return _FlutterTavernLorebookTestPage(characterId: characterId);
+  }
 }
 
-class _TavernLorebookTestPageState extends ConsumerState<TavernLorebookTestPage> {
+/// The complete original page, private so non-Android has no second public
+/// entry point and Android cannot accidentally fall back to it.
+class _FlutterTavernLorebookTestPage extends ConsumerStatefulWidget {
+  const _FlutterTavernLorebookTestPage({super.key, required this.characterId});
+
+  final String characterId;
+
+  @override
+  ConsumerState<_FlutterTavernLorebookTestPage> createState() => _FlutterTavernLorebookTestPageState();
+}
+
+class _FlutterTavernLorebookTestPageState extends ConsumerState<_FlutterTavernLorebookTestPage> {
   final _text = TextEditingController();
 
   /// The line last tried, and what the engine said about it.
