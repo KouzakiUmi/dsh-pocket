@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:dsh_app/state/workshop_account_state.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/attachments.dart' show formatBytes;
 import 'package:dsh_app/state/workshop_auth_state.dart';
@@ -199,7 +200,11 @@ Future<void> _open(
   addTearDown(tester.view.reset);
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
   await tester.pumpWidget(
-    goldenApp(home: _Opener(onReturn: onReturn), brightness: Brightness.light, overrides: world.overrides),
+    goldenApp(
+      home: _Opener(onReturn: onReturn),
+      brightness: Brightness.light,
+      overrides: [operatingSystemProvider.overrideWithValue('ios'), ...world.overrides],
+    ),
   );
   await tester.tap(find.text('open'));
   await _settle(tester);
@@ -735,7 +740,9 @@ void main() {
       expect(find.text('已交给工坊，等待审核'), findsNothing);
       expect(find.byType(FilledButton), findsNothing, reason: 'nothing to press while it is being sent');
 
-      answer.complete(publishResult(upload.draft.metadata, id: upload.draft.id, status: WorkshopSubmissionStatus.pending));
+      answer.complete(
+        publishResult(upload.draft.metadata, id: upload.draft.id, status: WorkshopSubmissionStatus.pending),
+      );
       await _settle(tester);
       expect(find.text('已交给工坊，等待审核'), findsOneWidget);
     });
@@ -765,8 +772,7 @@ void main() {
       expect(find.text('不确定有没有交上去'), findsOneWidget);
       expect(find.widgetWithText(FilledButton, '重新查询'), findsOneWidget);
 
-      world.client.creating = (call) async =>
-          publishResult(call.metadata, status: WorkshopSubmissionStatus.pending);
+      world.client.creating = (call) async => publishResult(call.metadata, status: WorkshopSubmissionStatus.pending);
       await tester.tap(find.widgetWithText(FilledButton, '重新查询'));
       await _settle(tester);
       expect(world.client.creates.last.requestId, world.client.creates.first.requestId);
@@ -826,8 +832,7 @@ void main() {
 
     testWidgets('a rejected one can be sent again, with the tick taken back', (tester) async {
       final world = _World();
-      world.client.creating = (call) async =>
-          publishResult(call.metadata, status: WorkshopSubmissionStatus.rejected);
+      world.client.creating = (call) async => publishResult(call.metadata, status: WorkshopSubmissionStatus.rejected);
       await _open(tester, world);
       await _toReview(tester);
       await tester.tap(find.widgetWithText(FilledButton, '投稿'));
@@ -846,8 +851,7 @@ void main() {
 
     testWidgets('letting go of the old request failed: 「重试」 tries that step again, and sends nothing', (tester) async {
       final world = _World();
-      world.client.creating = (call) async =>
-          publishResult(call.metadata, status: WorkshopSubmissionStatus.rejected);
+      world.client.creating = (call) async => publishResult(call.metadata, status: WorkshopSubmissionStatus.rejected);
       await _open(tester, world);
       await _toReview(tester);
       await tester.tap(find.widgetWithText(FilledButton, '投稿'));
@@ -1586,15 +1590,23 @@ void main() {
 
     for (final (name, range, prepare)
         in <(String, WorkshopPendingAbandonRange, Future<void> Function(WidgetTester, _World))>[
-      ('the failed check', WorkshopPendingAbandonRange.allLocalAccounts, (tester, world) async {}),
-      ('an unknown result', WorkshopPendingAbandonRange.currentAccount, (tester, world) => _toUnknown(tester, world)),
-      ('a result with its record kept', WorkshopPendingAbandonRange.currentAccount, (tester, world) async {
-        world.preferences.clearing = (_, _) async => throw StateError('disk');
-        await _toReview(tester);
-        await tester.tap(find.widgetWithText(FilledButton, '投稿'));
-        await _settle(tester);
-      }),
-    ]) {
+          ('the failed check', WorkshopPendingAbandonRange.allLocalAccounts, (tester, world) async {}),
+          (
+            'an unknown result',
+            WorkshopPendingAbandonRange.currentAccount,
+            (tester, world) => _toUnknown(tester, world),
+          ),
+          (
+            'a result with its record kept',
+            WorkshopPendingAbandonRange.currentAccount,
+            (tester, world) async {
+              world.preferences.clearing = (_, _) async => throw StateError('disk');
+              await _toReview(tester);
+              await tester.tap(find.widgetWithText(FilledButton, '投稿'));
+              await _settle(tester);
+            },
+          ),
+        ]) {
       testWidgets('$name with its dialog and its refusal fits 360dp at 1.3×', (tester) async {
         final world = _World(recovery: range);
         if (name == 'the failed check') {
@@ -1618,23 +1630,32 @@ void main() {
   group('narrow screen, large type', () {
     for (final (name, prepare) in <(String, Future<void> Function(WidgetTester, _World))>[
       ('disclosure', (tester, world) async {}),
-      ('form with every error', (tester, world) async {
-        await _tapVisible(tester, find.text('Cat'));
-        await tester.enterText(_field('title-zh'), '');
-        await tester.tap(find.text('下一步'));
-        await _settle(tester);
-      }),
-      ('packed result', (tester, world) async {
-        await _fillForm(tester);
-        await tester.tap(find.text('下一步'));
-        await _settle(tester);
-      }),
-      ('unknown result', (tester, world) async {
-        world.client.creating = (_) async => throw const WorkshopException('workshop_timeout', resultUnknown: true);
-        await _toReview(tester);
-        await tester.tap(find.widgetWithText(FilledButton, '投稿'));
-        await _settle(tester);
-      }),
+      (
+        'form with every error',
+        (tester, world) async {
+          await _tapVisible(tester, find.text('Cat'));
+          await tester.enterText(_field('title-zh'), '');
+          await tester.tap(find.text('下一步'));
+          await _settle(tester);
+        },
+      ),
+      (
+        'packed result',
+        (tester, world) async {
+          await _fillForm(tester);
+          await tester.tap(find.text('下一步'));
+          await _settle(tester);
+        },
+      ),
+      (
+        'unknown result',
+        (tester, world) async {
+          world.client.creating = (_) async => throw const WorkshopException('workshop_timeout', resultUnknown: true);
+          await _toReview(tester);
+          await tester.tap(find.widgetWithText(FilledButton, '投稿'));
+          await _settle(tester);
+        },
+      ),
     ]) {
       testWidgets('$name fits 360dp at 1.3×', (tester) async {
         final world = _World();
@@ -1646,7 +1667,9 @@ void main() {
     }
   });
 
-  testWidgets('theme source prefills description, tags, bilingual title, category, and allows recommended tag chips', (tester) async {
+  testWidgets('theme source prefills description, tags, bilingual title, category, and allows recommended tag chips', (
+    tester,
+  ) async {
     final pack = ThemePack.parse({
       'schema': 1,
       'id': 'cobalt-codex',

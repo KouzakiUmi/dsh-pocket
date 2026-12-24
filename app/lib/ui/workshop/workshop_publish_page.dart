@@ -26,6 +26,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart' show operatingSystemProvider;
 import '../../state/attachments.dart' show formatBytes;
 import '../../state/workshop_auth_state.dart';
 import '../../state/workshop_publication.dart';
@@ -42,6 +43,7 @@ import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'workshop_auto_cover.dart';
 import 'workshop_disclosure.dart';
+import 'native_workshop_publish_page.dart';
 import 'workshop_publish_form.dart';
 import 'workshop_publish_preview.dart';
 import 'workshop_publish_recovery.dart';
@@ -67,7 +69,7 @@ enum _Step {
   review,
 }
 
-class WorkshopPublishPage extends ConsumerStatefulWidget {
+class WorkshopPublishPage extends ConsumerWidget {
   const WorkshopPublishPage({super.key});
 
   /// Returns true when the result page asks to open My uploads.
@@ -75,10 +77,20 @@ class WorkshopPublishPage extends ConsumerStatefulWidget {
       Navigator.of(context).push(MaterialPageRoute<bool>(builder: (_) => const WorkshopPublishPage()));
 
   @override
-  ConsumerState<WorkshopPublishPage> createState() => _WorkshopPublishPageState();
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
+      ? const NativeWorkshopPublishPage()
+      : const _FlutterWorkshopPublishPage();
 }
 
-class _WorkshopPublishPageState extends ConsumerState<WorkshopPublishPage> {
+/// The complete Flutter page remains the non-Android implementation.
+class _FlutterWorkshopPublishPage extends ConsumerStatefulWidget {
+  const _FlutterWorkshopPublishPage();
+
+  @override
+  ConsumerState<_FlutterWorkshopPublishPage> createState() => _FlutterWorkshopPublishPageState();
+}
+
+class _FlutterWorkshopPublishPageState extends ConsumerState<_FlutterWorkshopPublishPage> {
   /// The account session whose unfinished submission this page already asked
   /// about, so one session is asked once and a failure waits for 「重试」.
   Object? _restoreAsked;
@@ -260,7 +272,10 @@ class _WorkshopPublishPageState extends ConsumerState<WorkshopPublishPage> {
     if (bytes != null && source?.kind == 'pet') {
       // The Worker derives the actual upload from the pack, not this thumbnail.
       cover = (input: const WorkshopPreviewInput.petIdle(), bytes: bytes);
-    } else if (bytes != null && source != null && source.preview == null && !publish.working &&
+    } else if (bytes != null &&
+        source != null &&
+        source.preview == null &&
+        !publish.working &&
         workshopTakesPreview(ref.read(workshopAccessProvider), source.kind)) {
       try {
         final input = source.kind == 'theme'
@@ -387,7 +402,9 @@ class _WorkshopPublishPageState extends ConsumerState<WorkshopPublishPage> {
     switch (_stepOf(access, publish)) {
       case _Step.loading:
         return WorkshopPublishFrame(
-          children: [_Waiting(caption: publish.waitingForPreviousOperation ? l10n.workshopPublishWaitingPrevious : null)],
+          children: [
+            _Waiting(caption: publish.waitingForPreviousOperation ? l10n.workshopPublishWaitingPrevious : null),
+          ],
         );
       case _Step.unreachable:
         final code = access.error!.code;
@@ -450,7 +467,12 @@ class _WorkshopPublishPageState extends ConsumerState<WorkshopPublishPage> {
           below: WorkshopPublishLetGo(publish: publish, onLetGo: () => unawaited(_letGo()), centered: true),
         );
       case _Step.sending:
-        return WorkshopPublishFrame(children: [...notes, _Sending(publish: publish)]);
+        return WorkshopPublishFrame(
+          children: [
+            ...notes,
+            _Sending(publish: publish),
+          ],
+        );
       case _Step.result:
         return _Result(
           publish: publish,
@@ -611,11 +633,7 @@ class _Summary extends StatelessWidget {
           leading: WorkshopAvatar(metadata),
           leadingWidth: 40,
           title: workshopTitleOf(metadata, Localizations.localeOf(context).languageCode),
-          subtitle: [
-            workshopKindText(l10n, metadata.kind),
-            metadata.version,
-            formatBytes(metadata.size),
-          ].join(' · '),
+          subtitle: [workshopKindText(l10n, metadata.kind), metadata.version, formatBytes(metadata.size)].join(' · '),
         ),
       ],
     );
@@ -713,7 +731,8 @@ class _Result extends StatelessWidget {
     final result = publish.result!;
     final busy = publish.working;
     final failure = workshopPublishFailure(publish);
-    final again = result.status == WorkshopSubmissionStatus.rejected || result.status == WorkshopSubmissionStatus.withdrawn;
+    final again =
+        result.status == WorkshopSubmissionStatus.rejected || result.status == WorkshopSubmissionStatus.withdrawn;
     final reason = result.status == WorkshopSubmissionStatus.rejected ? result.reviewReason : result.withdrawalReason;
     final (icon, title) = switch (result.status) {
       WorkshopSubmissionStatus.approved => (AppIcons.verified, l10n.workshopPublishApprovedTitle),

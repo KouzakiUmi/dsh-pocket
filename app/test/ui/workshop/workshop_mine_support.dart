@@ -3,6 +3,7 @@
 // what the page shows is what the state layer really does with each answer.
 
 import 'package:dsh_app/state/workshop_account_state.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/workshop_dependencies.dart';
 import 'package:dsh_app/state/workshop_preferences.dart';
@@ -31,6 +32,7 @@ class WorkshopPageWorld {
   final preferences = AuthPreferences();
 
   List<Override> get overrides => [
+    operatingSystemProvider.overrideWithValue('ios'),
     workshopAccountProvider.overrideWith(() => accountController),
     workshopClientProvider.overrideWith((ref) async => client),
     workshopPreferencesProvider.overrideWithValue(preferences),
