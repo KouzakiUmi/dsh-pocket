@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/tavern/tavern_file_kind.dart';
 import 'package:dsh_app/tavern/tavern_preview.dart';
 import 'package:dsh_app/tavern/tavern_provider.dart';
@@ -88,6 +89,7 @@ Future<ProviderContainer> _home(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        operatingSystemProvider.overrideWithValue('linux'),
         tavernProvider.overrideWith((ref) => tavern),
         tavernChatPickerProvider.overrideWithValue(() async => picked),
       ],

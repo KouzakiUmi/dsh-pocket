@@ -1,3 +1,4 @@
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/tavern/tavern_preview.dart';
 import 'package:dsh_app/tavern/tavern_provider.dart';
 import 'package:dsh_app/ui/tavern/tavern_character_page.dart';
@@ -12,12 +13,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/test_fonts.dart';
 
-TavernImportReport _report({bool stale = false}) => TavernImportReport(
-  kind: TavernImportKind.character,
-  checkedAt: DateTime.now(),
-  verdict: TavernImportVerdict.partial,
-  counts: const {'entriesStored': 37, 'helperScripts': 2, 'regexIncompatible': 1, 'scripts': 0},
-  findings: const [
+TavernImportReport reportFixture({
+  bool stale = false,
+  DateTime? checkedAt,
+  TavernImportVerdict verdict = TavernImportVerdict.partial,
+  Map<String, int> counts = const {'entriesStored': 37, 'helperScripts': 2, 'regexIncompatible': 1, 'scripts': 0},
+  List<TavernImportFinding> findings = const [
     TavernImportFinding(
       path: r'$.data.extensions.tavern_helper',
       code: 'helper-script-not-run',
@@ -25,14 +26,21 @@ TavernImportReport _report({bool stale = false}) => TavernImportReport(
       kind: TavernImportFindingKind.unsupported,
     ),
   ],
-  renderLevel: 1,
+  int? renderLevel = 1,
+}) => TavernImportReport(
+  kind: TavernImportKind.character,
+  checkedAt: checkedAt ?? DateTime(2026, 12, 24, 12, 34),
+  verdict: verdict,
+  counts: counts,
+  findings: findings,
+  renderLevel: renderLevel,
   fingerprint: 'f',
   stale: stale,
 );
 
 /// The preview, with a report on file once [filed] (or after a check).
-class _Reported extends PreviewTavern {
-  _Reported({this.filed}) : super(tick: Duration.zero);
+class ReportedTavern extends PreviewTavern {
+  ReportedTavern({this.filed}) : super(tick: Duration.zero);
 
   TavernImportReport? filed;
   int checks = 0;
@@ -43,7 +51,7 @@ class _Reported extends PreviewTavern {
   @override
   Future<TavernImportReport> recheckImport(TavernImportKind kind, String assetId) async {
     checks++;
-    return filed = _report();
+    return filed = reportFixture();
   }
 }
 
@@ -54,7 +62,7 @@ Future<void> _open(WidgetTester tester, PreviewTavern tavern, Widget home) async
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     ProviderScope(
-      overrides: [tavernProvider.overrideWith((ref) => tavern)],
+      overrides: [operatingSystemProvider.overrideWithValue('linux'), tavernProvider.overrideWith((ref) => tavern)],
       child: MaterialApp(
         theme: withTestFonts(buildLightTheme()),
         locale: const Locale('zh', 'CN'),
@@ -71,7 +79,7 @@ const _page = TavernImportReportPage(kind: TavernImportKind.character, assetId: 
 
 void main() {
   testWidgets('a report says how much runs, what it holds, and what is kept but not run', (tester) async {
-    await _open(tester, _Reported(filed: _report()), _page);
+    await _open(tester, ReportedTavern(filed: reportFixture()), _page);
     expect(find.text('部分能用'), findsOneWidget);
     expect(find.textContaining('单条消息里的网页'), findsOneWidget);
     expect(find.text('世界书条目'), findsOneWidget);
@@ -83,7 +91,7 @@ void main() {
   });
 
   testWidgets('an asset from before reports is checked on request', (tester) async {
-    final tavern = _Reported();
+    final tavern = ReportedTavern();
     await _open(tester, tavern, _page);
     expect(find.byKey(const ValueKey('tavern-report-none')), findsOneWidget);
     await tester.tap(find.text('检查一下'));
@@ -93,7 +101,7 @@ void main() {
   });
 
   testWidgets('a report from before an edit says so and checks again', (tester) async {
-    final tavern = _Reported(filed: _report(stale: true));
+    final tavern = ReportedTavern(filed: reportFixture(stale: true));
     await _open(tester, tavern, _page);
     await tester.tap(find.byKey(const ValueKey('tavern-report-stale')));
     await tester.pumpAndSettle();
@@ -102,7 +110,11 @@ void main() {
   });
 
   testWidgets('the character page shows the verdict and opens the report', (tester) async {
-    await _open(tester, _Reported(filed: _report()), const TavernCharacterPage(characterId: 'sample-innkeeper'));
+    await _open(
+      tester,
+      ReportedTavern(filed: reportFixture()),
+      const TavernCharacterPage(characterId: 'sample-innkeeper'),
+    );
     await tester.tap(
       find.descendant(of: find.byKey(const ValueKey('tavern-character-tabs')), matching: find.text('配置')),
     );

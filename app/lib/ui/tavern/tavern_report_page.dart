@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../tavern/tavern_provider.dart';
 import '../bots/bot_format.dart' show shortTime;
 import '../features/feature_kit.dart';
@@ -16,6 +17,7 @@ import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'native_tavern_report_page.dart';
 
 /// The report filed for an asset; null when there is none.
 final tavernImportReportProvider = FutureProvider.autoDispose.family<TavernImportReport?, (TavernImportKind, String)>(
@@ -29,7 +31,7 @@ String tavernVerdictText(L10n l10n, TavernImportVerdict verdict) => switch (verd
   TavernImportVerdict.preserveOnly => l10n.tavernVerdictPreserve,
 };
 
-class TavernImportReportPage extends ConsumerStatefulWidget {
+class TavernImportReportPage extends ConsumerWidget {
   const TavernImportReportPage({super.key, required this.kind, required this.assetId, required this.name});
 
   final TavernImportKind kind;
@@ -44,10 +46,28 @@ class TavernImportReportPage extends ConsumerStatefulWidget {
       );
 
   @override
-  ConsumerState<TavernImportReportPage> createState() => _TavernImportReportPageState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      return NativeTavernReportPage(kind: kind, assetId: assetId, name: name);
+    }
+    return _FlutterTavernImportReportPage(kind: kind, assetId: assetId, name: name);
+  }
 }
 
-class _TavernImportReportPageState extends ConsumerState<TavernImportReportPage> {
+/// The complete original page, private so non-Android has no second public
+/// entry point and Android cannot accidentally fall back to it.
+class _FlutterTavernImportReportPage extends ConsumerStatefulWidget {
+  const _FlutterTavernImportReportPage({super.key, required this.kind, required this.assetId, required this.name});
+
+  final TavernImportKind kind;
+  final String assetId;
+  final String name;
+
+  @override
+  ConsumerState<_FlutterTavernImportReportPage> createState() => _FlutterTavernImportReportPageState();
+}
+
+class _FlutterTavernImportReportPageState extends ConsumerState<_FlutterTavernImportReportPage> {
   bool _checking = false;
 
   Future<void> _check() async {
@@ -162,7 +182,10 @@ class _TavernImportReportPageState extends ConsumerState<TavernImportReportPage>
 }
 
 /// A count's name: the engine's key, in words where it is a common one.
-String _countName(BuildContext context, String key) {
+String _countName(BuildContext context, String key) => tavernReportCountName(context, key);
+
+/// The count vocabulary shared by the native and Flutter report pages.
+String tavernReportCountName(BuildContext context, String key) {
   final zh = Localizations.localeOf(context).languageCode == 'zh';
   const names = {
     'worldInfoBooks': ('世界书', 'Lorebooks'),
