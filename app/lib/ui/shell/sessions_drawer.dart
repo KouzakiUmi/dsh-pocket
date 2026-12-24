@@ -123,9 +123,8 @@ class SessionsDrawer extends ConsumerWidget {
   final ValueNotifier<double>? identityBarHeight;
 
   /// The pulled-over drawer's 0 → 1 animation (null for the persistent
-  /// sidebar). While it moves, the panel drops its backdrop blur: a moving
-  /// glass surface re-samples the whole chat behind it every frame, which is
-  /// the expensive part on mid-range GPUs.
+  /// sidebar). [SlidingGlass] keeps the default finish stable during a swipe
+  /// and skips backdrop sampling while the panel is closed or prewarming.
   final Animation<double>? drawerMotion;
 
   /// Where the content sits in from either edge: the search bar, the rows'

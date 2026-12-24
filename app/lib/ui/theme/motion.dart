@@ -35,7 +35,7 @@ abstract final class AppMotion {
   static const sheetIn = Duration(milliseconds: 380);
   static const sheetOut = Duration(milliseconds: 260);
 
-  /// 弹层停稳后,模糊透出来。
+  /// 主题包的弹层停稳后淡入玻璃；默认主题在整个开合过程中保持同一材质。
   static const glassIn = Duration(milliseconds: 120);
 
   /// 页面级过场、安装步骤切换。

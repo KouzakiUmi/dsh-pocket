@@ -25,6 +25,7 @@ import 'package:dsh_app/ui/settings/settings_screen.dart';
 import 'package:dsh_app/ui/shell/home_shell.dart';
 import 'package:dsh_app/ui/shell/quick_panel.dart';
 import 'package:dsh_app/ui/shell/sessions_drawer.dart';
+import 'package:dsh_app/ui/theme/glass.dart';
 import 'package:dsh_app/ui/web/local_web_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -94,6 +95,12 @@ Future<void> _swipeOpen(WidgetTester tester) => _swipe(tester, _chatMiddle, cons
 Finder get _panel => find.byType(QuickPanel);
 Finder get _drawer => find.byType(SessionsDrawer);
 Finder _row(DrawerDestination d) => find.byKey(ValueKey('quick-panel-${d.name}'));
+
+void _expectSlidingGlass(WidgetTester tester, Finder side) {
+  final sliding = find.descendant(of: side, matching: find.byType(SlidingGlass));
+  final glass = find.descendant(of: sliding, matching: find.byType(GlassSurface)).first;
+  expect(tester.widget<GlassSurface>(glass).settled, 1);
+}
 
 /// How far the panel's left edge has come in from the screen's right edge.
 double _panelIn(WidgetTester tester) => tester.view.physicalSize.width / 2 - tester.getTopLeft(_panel).dx;
@@ -207,9 +214,11 @@ void main() {
       expect(_panel, findsNothing, reason: 'nothing before real movement');
       await _move(tester, finger, const Offset(-6, 0), steps: 10);
       expect(_panelIn(tester), closeTo(_inAfter(66), 0.01), reason: 'all of it counts: no jump, no lost slop');
+      _expectSlidingGlass(tester, _panel);
 
       await _move(tester, finger, const Offset(6, 0), steps: 5);
       expect(_panelIn(tester), closeTo(_inAfter(36), 0.01));
+      _expectSlidingGlass(tester, _panel);
 
       // Reversing past closed stays with the panel: the drawer never starts.
       await _move(tester, finger, const Offset(6, 0), steps: 15);
@@ -308,6 +317,7 @@ void main() {
       final finger = await tester.startGesture(_chatMiddle);
       await _move(tester, finger, const Offset(6, 0), steps: 20);
       expect(_drawer, findsOneWidget);
+      _expectSlidingGlass(tester, _drawer);
       await _move(tester, finger, const Offset(-6, 0), steps: 40);
       expect(_panel, findsNothing);
       await tester.pump(const Duration(milliseconds: 400));

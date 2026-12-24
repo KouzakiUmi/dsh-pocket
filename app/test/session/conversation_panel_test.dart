@@ -641,7 +641,7 @@ void main() {
   });
 
   group('sliding glass', () {
-    testWidgets('fades to glass when it lands and stops sampling when it moves', (tester) async {
+    testWidgets('uses one finish while visible and stops sampling only when closed', (tester) async {
       final motion = AnimationController(vsync: const TestVSync());
       addTearDown(motion.dispose);
       await tester.pumpWidget(
@@ -657,23 +657,16 @@ void main() {
       double settled() => tester.widget<GlassSurface>(find.byType(GlassSurface)).settled!;
       final inside = tester.element(find.byKey(const Key('inside')));
       expect(settled(), 0);
-      motion.value = 0.5;
+      for (final progress in [0.5, 1.0, 0.9]) {
+        motion.value = progress;
+        await tester.pump();
+        expect(settled(), 1, reason: 'progress=$progress');
+        expect(tester.widget<BackdropFilter>(find.byType(BackdropFilter)).enabled, isTrue);
+      }
+      motion.value = 0;
       await tester.pump();
-      expect(settled(), 0, reason: 'moving: no sampling');
-      motion.value = 1;
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 40));
-      expect(settled(), inExclusiveRange(0, 1), reason: 'landing fades, it does not cut');
-      await tester.pumpAndSettle();
-      expect(settled(), 1);
-      motion.value = 0.9;
-      await tester.pump();
-      expect(settled(), 0, reason: 'moving: no sampling from the first frame');
-      expect(tester.widget<BackdropFilter>(find.byType(BackdropFilter)).enabled, isFalse);
-      await tester.pump(const Duration(milliseconds: 40));
-      expect(settled(), 0, reason: 'the moving panel stays opaque');
-      await tester.pumpAndSettle();
       expect(settled(), 0);
+      expect(tester.widget<BackdropFilter>(find.byType(BackdropFilter)).enabled, isFalse);
       expect(tester.element(find.byKey(const Key('inside'))), same(inside), reason: 'content is not rebuilt');
     });
   });

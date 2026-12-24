@@ -130,10 +130,8 @@ class GlassSurface extends StatelessWidget {
   /// 与同一 `BackdropGroup` 下的其他玻璃共享一次背景采样。
   final bool grouped;
 
-  /// 会动的玻璃(升起、被拖动的弹层)。0 = 在动:不采样背景,用不透明填充。
-  /// 停稳后走向 1:模糊立刻开,藏在近乎不透明的填充后面,填充渐变回玻璃,所以
-  /// 模糊出现时不跳。和 `blur: false` 不同,切换时模糊层留在树里,子树不重建。
-  /// null = 一直是玻璃。
+  /// 玻璃显现程度，独立于面板的位置。0 为不采样的实色底，1 或 null 为完整玻璃。
+  /// 和 `blur: false` 不同，切换时模糊层留在树里，子树不重建。
   final double? settled;
 
   /// 覆盖主题给的材质(极少用;例如审批卡要换警示色描边)。
@@ -520,11 +518,9 @@ class _GlassShadowPainter extends CustomPainter {
   }
 }
 
-/// The glass of a panel that slides in and out on [motion] (0..1): an opaque fill while it
-/// moves, since a moving blur re-samples what is behind it every frame, and glass at rest.
-/// Once it stops, the opaque fill clears into glass over [AppMotion.glassIn]. Moving uses
-/// the opaque fill immediately so disabling the blur cannot expose sharp background text.
-/// The blur stays in the tree throughout, so the panel's content is not rebuilt either.
+/// Default sheets and side panels keep the same glass from first reveal to last visible
+/// frame. Theme packs retain their opaque moving fill and settle fade. Neither policy
+/// samples a closed panel, including when the drawer is prewarmed offscreen.
 class SlidingGlass extends StatefulWidget {
   const SlidingGlass({
     super.key,
@@ -537,8 +533,7 @@ class SlidingGlass extends StatefulWidget {
 
   final Animation<double> motion;
 
-  /// Optional drag offset off rest (e.g. a sheet held under a finger): non-zero
-  /// keeps the surface unsampled behind its opaque fill.
+  /// Optional drag offset off rest for surfaces that fade in after settling.
   final Animation<double>? held;
   final GlassTier tier;
   final BorderRadiusGeometry borderRadius;
@@ -549,6 +544,8 @@ class SlidingGlass extends StatefulWidget {
 }
 
 class _SlidingGlassState extends State<SlidingGlass> with SingleTickerProviderStateMixin {
+  late bool _defaultTheme;
+
   late final AnimationController _settled = AnimationController(
     vsync: this,
     duration: AppMotion.glassIn,
@@ -575,6 +572,7 @@ class _SlidingGlassState extends State<SlidingGlass> with SingleTickerProviderSt
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _defaultTheme = DshThemeStyle.of(context).pack == null;
     _sync();
   }
 
@@ -593,7 +591,7 @@ class _SlidingGlassState extends State<SlidingGlass> with SingleTickerProviderSt
       old.held?.removeListener(_sync);
       widget.held?.addListener(_sync);
     }
-    if (motionChanged || heldChanged) _sync();
+    if (motionChanged || heldChanged || old.tier != widget.tier) _sync();
   }
 
   @override
@@ -609,14 +607,13 @@ class _SlidingGlassState extends State<SlidingGlass> with SingleTickerProviderSt
 
   void _sync() {
     final value = widget.motion.value;
-    final atRest = _atRest;
-    if (value == 0) {
-      // Out of sight: nothing to fade, and no reason to keep sampling.
-      if (_settled.value != 0) _settled.value = 0;
-    } else if (_instant(context)) {
-      final target = atRest ? 1.0 : 0.0;
+    // Switching to fallbackFill on reverse drops the tint, gradient and blur at once,
+    // even before the panel moves. Only change finish when crossing the hidden edge.
+    final stable = _defaultTheme && widget.tier == GlassTier.sheet;
+    if (value == 0 || stable || _instant(context)) {
+      final target = value > 0 && (stable || _atRest) ? 1.0 : 0.0;
       if (_settled.value != target || _settled.isAnimating) _settled.value = target;
-    } else if (atRest) {
+    } else if (_atRest) {
       if (!_settled.isForwardOrCompleted) _settled.forward();
     } else if (_settled.isForwardOrCompleted || _settled.value != 0) {
       _settled.value = 0;
