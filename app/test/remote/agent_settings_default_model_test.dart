@@ -9,6 +9,7 @@ import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/model_channels_state.dart';
 import 'package:dsh_app/ui/chat/session_model_picker.dart';
 import 'package:dsh_app/ui/remote/agent_settings_page.dart';
+import 'package:dsh_app/ui/settings/native_settings_page.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -114,23 +115,31 @@ void main() {
 
   MethodChannel Function() mockNativePicker(WidgetTester tester, List<Map> renders) {
     late MethodChannel channel;
+    var nextId = 11;
     final bus = tester.binding.defaultBinaryMessenger;
     bus.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
       if (call.method == 'resize') return call.arguments;
       if (call.method != 'create') return null;
       final args = call.arguments as Map;
-      expect(args['viewType'], 'dsh/native/session_models');
-      final created = channel = MethodChannel('dsh/native/session_models/${args['id']}');
+      final type = args['viewType'];
+      expect(type, anyOf('dsh/native/settings_page', 'dsh/native/session_models'));
+      final created = channel = MethodChannel('$type/${args['id']}');
       addTearDown(() => bus.setMockMethodCallHandler(created, null));
       bus.setMockMethodCallHandler(created, (call) async {
         expect(call.method, 'render');
-        renders.add(call.arguments as Map);
+        if (type == 'dsh/native/session_models') renders.add(call.arguments as Map);
         return null;
       });
-      return 11;
+      return nextId++;
     });
     addTearDown(() => bus.setMockMethodCallHandler(SystemChannels.platform_views, null));
     return () => channel;
+  }
+
+  Future<void> openModel(WidgetTester tester) async {
+    final page = tester.widget<NativeSettingsPage>(find.byType(NativeSettingsPage));
+    page.data.actions['agent-settings-new-chat-model']!(true);
+    await pumpFrames(tester);
   }
 
   testWidgets('agy settings show the real Helium default and remember a manual choice before first chat', (
@@ -178,8 +187,7 @@ void main() {
       piChannels: current,
       readChannels: () => current,
     );
-    await tester.scrollUntilVisible(find.text('模型'), 200);
-    await tester.tap(find.text('模型'));
+    await openModel(tester);
     await pumpFrames(tester);
     expect(renders.last['models'].single['id'], 'dsh-go-first/same');
     current = source('second');
@@ -446,8 +454,7 @@ void main() {
       os: 'android',
     );
 
-    await tester.scrollUntilVisible(find.text('模型'), 200);
-    await tester.tap(find.text('模型'));
+    await openModel(tester);
     await pumpFrames(tester);
 
     expect(find.byType(SessionModelPicker), findsOneWidget);
@@ -480,7 +487,7 @@ void main() {
     expect(find.byType(SessionModelPicker), findsNothing);
 
     // Reopen and clear back to default.
-    await tester.tap(find.text('模型'));
+    await openModel(tester);
     await pumpFrames(tester);
     await tester.tap(find.byKey(const ValueKey('agent-default-model-clear')));
     await pumpFrames(tester);
@@ -577,8 +584,7 @@ void main() {
       os: 'android',
     );
 
-    await tester.scrollUntilVisible(find.text('模型'), 200);
-    await tester.tap(find.text('模型'));
+    await openModel(tester);
     await pumpFrames(tester);
 
     expect(find.byType(SessionModelPicker), findsOneWidget);
@@ -606,7 +612,7 @@ void main() {
     expect(updated.effort, 'high');
 
     // Tapping the already-selected model or clear when already default leaves state unchanged.
-    await tester.tap(find.text('模型'));
+    await openModel(tester);
     await pumpFrames(tester);
     final reopened = getChannel();
     await bus.handlePlatformMessage(
@@ -623,7 +629,7 @@ void main() {
     await pumpFrames(tester);
     expect(container.read(agentChatDefaultsProvider('claude')).model, isNull);
 
-    await tester.tap(find.text('模型'));
+    await openModel(tester);
     await pumpFrames(tester);
     await tester.tap(find.byKey(const ValueKey('agent-default-model-clear')));
     await pumpFrames(tester);
@@ -644,8 +650,7 @@ void main() {
       os: 'android',
     );
 
-    await tester.scrollUntilVisible(find.text('模型'), 200);
-    await tester.tap(find.text('模型'));
+    await openModel(tester);
     await pumpFrames(tester);
 
     expect(find.byType(AndroidView), findsOneWidget);

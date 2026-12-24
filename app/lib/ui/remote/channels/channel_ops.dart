@@ -23,13 +23,14 @@ Future<void> openChannelForm(
   ModelChannel? channel,
   String? forBackend,
   String? focusPiModel,
+  bool Function()? isCurrent,
 }) async {
   await Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (_) => ModelChannelPage(existing: channel, all: all, forBackend: forBackend, focusPiModel: focusPiModel),
     ),
   );
-  if (context.mounted) ref.read(agentBackendsRefreshProvider.notifier).refresh();
+  if (context.mounted && (isCurrent?.call() ?? true)) ref.read(agentBackendsRefreshProvider.notifier).refresh();
 }
 
 /// Tests [channel] as saved; its line, good or bad.

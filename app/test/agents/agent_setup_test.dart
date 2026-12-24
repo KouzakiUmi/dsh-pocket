@@ -6,6 +6,7 @@ import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/agent_backend_state.dart';
 import 'package:dsh_app/state/agent_live_state.dart';
 import 'package:dsh_app/state/agent_settings_state.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/model_channels_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
@@ -114,6 +115,7 @@ void main() {
     });
     final host = HostConnection(client: DshClient(_Host(answer)), isLocal: isLocal);
     overridesFor(HostConnection host) => [
+      operatingSystemProvider.overrideWithValue('ios'),
       activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(host)),
       agentBackendsProvider.overrideWith((ref) async {
         final refresh = ref.watch(agentBackendsRefreshProvider);
@@ -292,12 +294,23 @@ void main() {
       expect(mark.asset, 'assets/agents/$name.png');
       expect(mark.mono, name == 'devin');
       expect(agentMarkOf('acp:custom-$name', label: name), isNull);
-      await tester.pumpWidget(testApp(Scaffold(body: Row(children: [
-        AgentMark(id: 'acp:$name', label: name),
-        AgentGlyph(id: 'acp:$name', label: name),
-      ])), brightness: Brightness.dark));
+      await tester.pumpWidget(
+        testApp(
+          Scaffold(
+            body: Row(
+              children: [
+                AgentMark(id: 'acp:$name', label: name),
+                AgentGlyph(id: 'acp:$name', label: name),
+              ],
+            ),
+          ),
+          brightness: Brightness.dark,
+        ),
+      );
       await pumpFrames(tester);
-      final images = tester.widgetList<Image>(find.byType(Image)).where((image) => image.image == AssetImage(mark.asset));
+      final images = tester
+          .widgetList<Image>(find.byType(Image))
+          .where((image) => image.image == AssetImage(mark.asset));
       expect(images, hasLength(2));
       for (final image in images) {
         expect(image.color != null, mark.mono);

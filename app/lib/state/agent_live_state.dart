@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'agent_backend_state.dart';
 import 'connection_state.dart';
+import 'hosts_state.dart';
 
 /// The agent sessions alive on the active Host. Read without detecting any
 /// agent (detecting one may start it), so it is cheap to ask again; watched
@@ -43,17 +44,20 @@ Future<String?> setAgentHostSettings(
   int? idleMinutes,
   int? maxLive,
   bool? codexExtendedContext,
+  bool Function()? isCurrent,
 }) async {
   final connection = ref.read(activeConnectionProvider).value;
+  final host = ref.read(activeHostProvider);
   if (connection == null) return '';
   final channel = connection.client.openAgentChannel();
   try {
-    await channel.settings(
-      idleMinutes: idleMinutes,
-      maxLive: maxLive,
-      codexExtendedContext: codexExtendedContext,
-    );
-    if (ref.context.mounted) ref.invalidate(agentHostSettingsProvider);
+    await channel.settings(idleMinutes: idleMinutes, maxLive: maxLive, codexExtendedContext: codexExtendedContext);
+    if ((isCurrent?.call() ?? true) &&
+        ref.context.mounted &&
+        ref.read(activeHostProvider) == host &&
+        identical(connection, ref.read(activeConnectionProvider).value)) {
+      ref.invalidate(agentHostSettingsProvider);
+    }
     return null;
   } on DshException catch (error) {
     return error.message;

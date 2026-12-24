@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dsh_app/state/agent_backend_state.dart';
 import 'package:dsh_app/state/agent_settings_state.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/model_channels_state.dart';
 import 'package:dsh_app/ui/remote/agent_settings_page.dart';
@@ -21,22 +22,33 @@ void main() {
     final host = _Host();
     final client = DshClient.withCarrier(host);
     addTearDown(client.close);
-    await tester.pumpWidget(testApp(
-      const AgentSettingsPage(backendId: 'acp:pi'),
-      overrides: [
-        activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(HostConnection(client: client, isLocal: true))),
-        agentBackendsProvider.overrideWith((ref) async {
-          ref.watch(agentBackendsRefreshProvider);
-          return AgentBackendsSnapshot.fromJson({
-            'backends': [
-              {'id': 'acp:pi', 'label': 'Pi', 'kind': 'acp', 'installed': !host.removed, 'canUninstall': !host.removed},
-            ],
-          });
-        }),
-        agentApiKeysProvider.overrideWith((ref, id) async => null),
-        modelChannelsProvider.overrideWith((ref) async => null),
-      ],
-    ));
+    await tester.pumpWidget(
+      testApp(
+        const AgentSettingsPage(backendId: 'acp:pi'),
+        overrides: [
+          operatingSystemProvider.overrideWithValue('ios'),
+          activeConnectionProvider.overrideWithValue(
+            AsyncData<HostConnection?>(HostConnection(client: client, isLocal: true)),
+          ),
+          agentBackendsProvider.overrideWith((ref) async {
+            ref.watch(agentBackendsRefreshProvider);
+            return AgentBackendsSnapshot.fromJson({
+              'backends': [
+                {
+                  'id': 'acp:pi',
+                  'label': 'Pi',
+                  'kind': 'acp',
+                  'installed': !host.removed,
+                  'canUninstall': !host.removed,
+                },
+              ],
+            });
+          }),
+          agentApiKeysProvider.overrideWith((ref, id) async => null),
+          modelChannelsProvider.overrideWith((ref) async => null),
+        ],
+      ),
+    );
     await pumpFrames(tester);
     final container = ProviderScope.containerOf(tester.element(find.byType(AgentSettingsPage)));
     await container.read(agentBackendChoiceProvider.notifier).select('acp:pi');
@@ -62,22 +74,25 @@ void main() {
     final client = DshClient.withCarrier(host);
     addTearDown(client.close);
     final connection = HostConnection(client: client, isLocal: true);
-    await tester.pumpWidget(testApp(
-      const AgentSettingsPage(backendId: 'codex'),
-      overrides: [
-        activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(connection)),
-        agentBackendsProvider.overrideWith((ref) async {
-          ref.watch(agentBackendsRefreshProvider);
-          return AgentBackendsSnapshot.fromJson({
-            'backends': [
-              {'id': 'codex', 'label': 'Codex', 'installed': false, 'canUninstall': !host.removed},
-            ],
-          });
-        }),
-        agentApiKeysProvider.overrideWith((ref, id) async => null),
-        modelChannelsProvider.overrideWith((ref) async => null),
-      ],
-    ));
+    await tester.pumpWidget(
+      testApp(
+        const AgentSettingsPage(backendId: 'codex'),
+        overrides: [
+          operatingSystemProvider.overrideWithValue('ios'),
+          activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(connection)),
+          agentBackendsProvider.overrideWith((ref) async {
+            ref.watch(agentBackendsRefreshProvider);
+            return AgentBackendsSnapshot.fromJson({
+              'backends': [
+                {'id': 'codex', 'label': 'Codex', 'installed': false, 'canUninstall': !host.removed},
+              ],
+            });
+          }),
+          agentApiKeysProvider.overrideWith((ref, id) async => null),
+          modelChannelsProvider.overrideWith((ref) async => null),
+        ],
+      ),
+    );
     await pumpFrames(tester);
     final button = find.byKey(const ValueKey('agent-settings-uninstall'));
     expect(button, findsOneWidget);

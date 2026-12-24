@@ -28,6 +28,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agent_install_state.dart';
 import '../../state/agent_known_state.dart' show acpDshBackendId;
@@ -68,6 +69,7 @@ import 'agent_sign_in_page.dart';
 import 'channels/channel_bits.dart' show agentRouteLabel, ChannelModelSummary;
 import 'channels/channel_ops.dart' show openChannelForm;
 import 'model_channels_page.dart';
+import 'native_agent_settings_page.dart';
 
 /// The host sheet's dot and word for [backend].
 (StatusTone, String) agentBackendStatus(L10n l10n, AgentBackendInfo backend, {bool installing = false}) => installing
@@ -147,6 +149,18 @@ class AgentSettingsPage extends ConsumerWidget {
 
   static Route<void> route(String backendId) =>
       MaterialPageRoute<void>(builder: (_) => AgentSettingsPage(backendId: backendId));
+
+  final String backendId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
+      ? NativeAgentSettingsPage(backendId: backendId)
+      : _FlutterAgentSettingsPage(backendId: backendId);
+}
+
+/// The original settings layout, kept intact for non-Android platforms.
+class _FlutterAgentSettingsPage extends ConsumerWidget {
+  const _FlutterAgentSettingsPage({super.key, required this.backendId});
 
   final String backendId;
 
