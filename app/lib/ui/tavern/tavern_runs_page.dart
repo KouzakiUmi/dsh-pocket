@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../tavern/tavern_agent_runs.dart';
 import '../../tavern/tavern_provider.dart';
 import '../bots/bot_format.dart' show shortTime;
@@ -20,8 +21,9 @@ import '../features/feature_kit.dart' show QuietSpinner;
 import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
+import 'native_tavern_runs_page.dart';
 
-class TavernRunsPage extends ConsumerStatefulWidget {
+class TavernRunsPage extends ConsumerWidget {
   const TavernRunsPage({super.key, required this.chatId});
 
   final String chatId;
@@ -32,10 +34,26 @@ class TavernRunsPage extends ConsumerStatefulWidget {
   static Route<void> route(String chatId) => MaterialPageRoute<void>(builder: (_) => TavernRunsPage(chatId: chatId));
 
   @override
-  ConsumerState<TavernRunsPage> createState() => _TavernRunsPageState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      return NativeTavernRunsPage(chatId: chatId);
+    }
+    return _FlutterTavernRunsPage(chatId: chatId);
+  }
 }
 
-class _TavernRunsPageState extends ConsumerState<TavernRunsPage> {
+/// The complete original page, private so non-Android has no second public
+/// entry point and Android cannot accidentally fall back to it.
+class _FlutterTavernRunsPage extends ConsumerStatefulWidget {
+  const _FlutterTavernRunsPage({super.key, required this.chatId});
+
+  final String chatId;
+
+  @override
+  ConsumerState<_FlutterTavernRunsPage> createState() => _FlutterTavernRunsPageState();
+}
+
+class _FlutterTavernRunsPageState extends ConsumerState<_FlutterTavernRunsPage> {
   late final Future<List<TavernAgentRun>> _runs = ref
       .read(tavernProvider)
       .readAgentRuns(widget.chatId, limit: TavernRunsPage.limit);
