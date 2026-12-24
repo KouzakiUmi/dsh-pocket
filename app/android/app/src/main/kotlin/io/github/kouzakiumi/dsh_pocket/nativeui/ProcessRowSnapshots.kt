@@ -12,11 +12,11 @@ import io.flutter.plugin.common.StandardMethodCodec
 /** One unattached renderer per engine. No platform view, surface or per-row task queue. */
 internal class ProcessRowSnapshots(
     binding: FlutterPlugin.FlutterPluginBinding,
-    fonts: NativePanelFonts? = null,
+    sharedFonts: NativePanelFonts? = null,
     taskQueue: BinaryMessenger.TaskQueue? = null,
 ) {
     private val context = binding.applicationContext
-    private val fonts = fonts ?: NativePanelFonts(context, binding)
+    private val fonts = sharedFonts ?: NativePanelFonts(context, binding)
     private val main = Handler(Looper.getMainLooper())
     private val channel = MethodChannel(
         binding.binaryMessenger, "dsh/native/process_snapshot", StandardMethodCodec.INSTANCE,
