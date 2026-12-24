@@ -13,12 +13,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../support/test_fonts.dart';
 
 /// The preview, answering 测一下 with [answer] when given, or failing.
-class _Traced extends PreviewTavern {
-  _Traced({this.answer, this.fail = false}) : super(tick: Duration.zero);
+class TracedPreviewTavern extends PreviewTavern {
+  TracedPreviewTavern({this.answer, this.fail = false}) : super(tick: Duration.zero);
 
   final Map<String, Object?>? answer;
-  final bool fail;
+  bool fail;
   final lines = <String>[];
+  final characterIds = <String>[];
 
   @override
   Future<Map<String, Object?>> previewCharacterBook(
@@ -27,6 +28,7 @@ class _Traced extends PreviewTavern {
     String? chatId,
     int seed = 0,
   }) async {
+    characterIds.add(characterId);
     lines.add(text);
     if (fail) throw StateError('engine closed');
     return answer ?? super.previewCharacterBook(characterId, text, chatId: chatId, seed: seed);
@@ -67,7 +69,7 @@ Finder _hit(String uid) => find.byKey(ValueKey('tavern-lore-hit-$uid'));
 
 void main() {
   testWidgets('a line brings in its keyed entry, the always-on one too, highest order first', (tester) async {
-    await _open(tester, _Traced());
+    await _open(tester, TracedPreviewTavern());
     await _try(tester, '我想去地下室看看');
 
     expect(find.text('会带进提示词的（2）'), findsOneWidget);
@@ -79,7 +81,7 @@ void main() {
   });
 
   testWidgets('a line with no key brings in only what is always on; an off entry never', (tester) async {
-    final tavern = _Traced();
+    final tavern = TracedPreviewTavern();
     await tavern.updateCharacterBookEntry('sample-innkeeper', 1, {'enabled': false});
     await _open(tester, tavern);
     await _try(tester, '今天天气不错');
@@ -90,7 +92,7 @@ void main() {
   testWidgets('the engine’s reasons and positions read in words; over budget says so', (tester) async {
     await _open(
       tester,
-      _Traced(
+      TracedPreviewTavern(
         answer: {
           'overflowed': true,
           'activated': [
@@ -122,7 +124,7 @@ void main() {
   });
 
   testWidgets('a hit opens its entry; coming back tries the same line again', (tester) async {
-    final tavern = _Traced();
+    final tavern = TracedPreviewTavern();
     await _open(tester, tavern);
     await _try(tester, '酒窖');
     expect(tavern.lines, ['酒窖']);
@@ -141,7 +143,7 @@ void main() {
   });
 
   testWidgets('a try that fails says why and shows nothing old', (tester) async {
-    await _open(tester, _Traced(fail: true));
+    await _open(tester, TracedPreviewTavern(fail: true));
     await _try(tester, '地下室');
     expect(find.textContaining('没能测：'), findsOneWidget);
     expect(find.byKey(const ValueKey('tavern-lore-test-hits')), findsNothing);

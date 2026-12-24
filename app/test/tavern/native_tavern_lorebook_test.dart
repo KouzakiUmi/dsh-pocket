@@ -12,6 +12,7 @@ import 'package:dsh_app/tavern/tavern_provider.dart';
 import 'package:dsh_app/ui/settings/native_settings_page.dart';
 import 'package:dsh_app/ui/tavern/native_tavern_lorebook_entry_page.dart';
 import 'package:dsh_app/ui/tavern/native_tavern_lorebook_page.dart';
+import 'package:dsh_app/ui/tavern/native_tavern_lorebook_test_page.dart';
 import 'package:dsh_app/ui/tavern/tavern_library_book_page.dart';
 import 'package:dsh_app/ui/tavern/tavern_lorebook_page.dart';
 import 'package:dsh_app/ui/tavern/tavern_lorebook_test_page.dart';
@@ -284,11 +285,13 @@ void main() {
       expect(result.views.settings!['filter'], isNull);
     });
 
-    testWidgets('the native list still pushes the original Flutter test page', (tester) async {
+    testWidgets('the native list pushes the native test page', (tester) async {
       final result = await _openList(tester);
       await _tap(tester, result.views, 'tavern-lorebook-test');
       expect(find.byType(TavernLorebookTestPage), findsOneWidget);
-      expect(find.byKey(const ValueKey('tavern-lore-test-input')), findsOneWidget);
+      expect(find.byType(NativeTavernLorebookTestPage), findsOneWidget);
+      expect(result.views.settings!['title'], zh.tavernLoreTestTitle);
+      expect(result.views.settingsRow('tavern-lore-test-input')['enabled'], isTrue);
     });
   });
 
@@ -431,10 +434,11 @@ void main() {
       await _settle(tester);
     });
 
-    testWidgets('the editor also pushes the unchanged test page', (tester) async {
+    testWidgets('the editor also pushes the native test page', (tester) async {
       final result = await _openEntry(tester, tavern: PreviewTavern(tick: Duration.zero));
       await _tap(tester, result.views, 'tavern-entry-test');
       expect(find.byType(TavernLorebookTestPage), findsOneWidget);
+      expect(find.byType(NativeTavernLorebookTestPage), findsOneWidget);
     });
 
     testWidgets('a library home edits in its own stored shape', (tester) async {
