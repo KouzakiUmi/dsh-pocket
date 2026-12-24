@@ -10,6 +10,7 @@ import 'package:dsh_client/dsh_client.dart'
         ConnectorAccount,
         CustomMcpServer,
         DshClient,
+        LocalizedText,
         McpAuthentication,
         McpDraftRow,
         McpServerDraft,
@@ -22,13 +23,13 @@ import '../../../l10n/l10n.dart';
 import '../../../state/connection_state.dart';
 import '../../../state/custom_mcp_state.dart';
 import '../../../state/hosts_state.dart';
-import '../common/app_dialog.dart';
-import '../common/discard_guard.dart';
-import '../common/masked_text_controller.dart';
+import '../../common/app_dialog.dart';
+import '../../common/discard_guard.dart';
+import '../../common/masked_text_controller.dart';
+import '../../settings/native_settings_page.dart';
+import '../../theme/app_icons.dart';
+import '../../theme/theme.dart';
 import '../connector_accounts.dart';
-import '../settings/native_settings_page.dart';
-import '../theme/app_icons.dart';
-import '../theme/theme.dart';
 import 'custom_mcp_errors.dart';
 import 'mcp_probe.dart';
 import 'mcp_server_advanced_page.dart';
@@ -540,7 +541,8 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
         // Only the advanced options may have moved: a server whose other fields
         // changed elsewhere keeps the old base, so this form's save still stops.
         final before = _base;
-        if (now == null || before == null || jsonEncode(now.draft?.toJson()) != jsonEncode(before.draft?.toJson())) return;
+        if (now == null || before == null || jsonEncode(now.draft?.toJson()) != jsonEncode(before.draft?.toJson()))
+          return;
         setState(() => _base = now);
       } catch (_) {
         // The next save reads the list again and says what is wrong.
@@ -817,7 +819,8 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
 
   void _cancel() {
     final route = _route;
-    if (!mounted || route == null || !route.isActive || !route.isCurrent || !identical(ModalRoute.of(context), route)) return;
+    if (!mounted || route == null || !route.isActive || !route.isCurrent || !identical(ModalRoute.of(context), route))
+      return;
     Navigator.of(context).maybePop();
   }
 
@@ -835,9 +838,10 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
     bool mono = false,
   }) {
     final enabled = editable && _actionOwns(ticket);
-    if (enabled) data.actions[id] = (value) {
-      if (value is String && _actionOwns(ticket)) edit(value);
-    };
+    if (enabled)
+      data.actions[id] = (value) {
+        if (value is String && _actionOwns(ticket)) edit(value);
+      };
     return {
       'id': id,
       'kind': 'draft',
@@ -895,7 +899,14 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
     if (!_routeOwns(ticket.route) || ticket.route.client == null) {
       groups.add(
         data.group('mcp-state', '', [
-          _note(data, 'mcp-unavailable', l10n.commonEngineUnreachable, l10n.voiceScribeHostChanged, AppIcons.error, danger),
+          _note(
+            data,
+            'mcp-unavailable',
+            l10n.commonEngineUnreachable,
+            l10n.voiceScribeHostChanged,
+            AppIcons.error,
+            danger,
+          ),
         ]),
       );
       groups.add(
@@ -920,8 +931,20 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
             error: _errors[_F.name],
             mono: true,
           ),
-          _radio(data, 'mcp-transport-http', l10n.mcpTransportHttp, http, guarded(() => _editRows(() => _transport = McpTransport.streamableHttp))),
-          _radio(data, 'mcp-transport-stdio', l10n.mcpTransportStdio, !http, guarded(() => _editRows(() => _transport = McpTransport.stdio))),
+          _radio(
+            data,
+            'mcp-transport-http',
+            l10n.mcpTransportHttp,
+            http,
+            guarded(() => _editRows(() => _transport = McpTransport.streamableHttp)),
+          ),
+          _radio(
+            data,
+            'mcp-transport-stdio',
+            l10n.mcpTransportStdio,
+            !http,
+            guarded(() => _editRows(() => _transport = McpTransport.stdio)),
+          ),
         ]),
       );
 
@@ -943,27 +966,66 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
         );
         groups.add(
           data.group('mcp-auth-group', l10n.mcpAuth, [
-            _radio(data, 'mcp-auth-none', l10n.mcpAuthNone, _auth == McpAuthentication.none, guarded(() => _editRows(() => _auth = McpAuthentication.none))),
-            _radio(data, 'mcp-auth-token', l10n.mcpAuthToken, _auth == McpAuthentication.token, guarded(() => _editRows(() => _auth = McpAuthentication.token))),
-            _radio(data, 'mcp-auth-oauth', 'OAuth', _auth == McpAuthentication.oauth, guarded(() => _editRows(() => _auth = McpAuthentication.oauth))),
+            _radio(
+              data,
+              'mcp-auth-none',
+              l10n.mcpAuthNone,
+              _auth == McpAuthentication.none,
+              guarded(() => _editRows(() => _auth = McpAuthentication.none)),
+            ),
+            _radio(
+              data,
+              'mcp-auth-token',
+              l10n.mcpAuthToken,
+              _auth == McpAuthentication.token,
+              guarded(() => _editRows(() => _auth = McpAuthentication.token)),
+            ),
+            _radio(
+              data,
+              'mcp-auth-oauth',
+              'OAuth',
+              _auth == McpAuthentication.oauth,
+              guarded(() => _editRows(() => _auth = McpAuthentication.oauth)),
+            ),
             if (_auth == McpAuthentication.token)
               {
-                ...data.link('mcp-token', l10n.mcpToken, guarded(() => unawaited(_editToken(ticket))), detail: [
-                  if (_token.text.isNotEmpty)
-                    '••••'
-                  else if (_initial.tokenRef != null)
-                    '••••••••'
-                  else
-                    l10n.commonNotSet,
-                  if (_initial.tokenRef != null) l10n.mcpSecretKept,
-                  ?_errors[_F.token],
-                ].join('\n')),
+                ...data.link(
+                  'mcp-token',
+                  l10n.mcpToken,
+                  guarded(() => unawaited(_editToken(ticket))),
+                  detail: [
+                    if (_token.text.isNotEmpty)
+                      '••••'
+                    else if (_initial.tokenRef != null)
+                      '••••••••'
+                    else
+                      l10n.commonNotSet,
+                    if (_initial.tokenRef != null) l10n.mcpSecretKept,
+                    ?_errors[_F.token],
+                  ].join('\n'),
+                ),
                 'icon': AppIcons.apiKey.codePoint,
                 if (_errors[_F.token] != null) 'detailColor': danger,
               },
             if (_auth == McpAuthentication.oauth) ...[
-              _draftRow(data, ticket, 'mcp-client-id', l10n.mcpClientId, _clientId, (value) => _editPlain(_clientId, value), mono: true),
-              _draftRow(data, ticket, 'mcp-scope', l10n.mcpScope, _scope, (value) => _editPlain(_scope, value), mono: true),
+              _draftRow(
+                data,
+                ticket,
+                'mcp-client-id',
+                l10n.mcpClientId,
+                _clientId,
+                (value) => _editPlain(_clientId, value),
+                mono: true,
+              ),
+              _draftRow(
+                data,
+                ticket,
+                'mcp-scope',
+                l10n.mcpScope,
+                _scope,
+                (value) => _editPlain(_scope, value),
+                mono: true,
+              ),
               data.info('mcp-oauth-help', l10n.mcpOAuthHelp, ''),
             ],
           ]),
@@ -991,7 +1053,16 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
               data.link('mcp-arg-delete-$index', l10n.commonDelete, guarded(() => _removeArg(ticket, index))),
             ],
             data.link('mcp-arg-add', l10n.mcpArgAdd, guarded(() => _addArg(ticket))),
-            _draftRow(data, ticket, 'mcp-cwd', l10n.mcpCwd, _cwd, (value) => _editPlain(_cwd, value), hint: l10n.mcpCwdHint, mono: true),
+            _draftRow(
+              data,
+              ticket,
+              'mcp-cwd',
+              l10n.mcpCwd,
+              _cwd,
+              (value) => _editPlain(_cwd, value),
+              hint: l10n.mcpCwdHint,
+              mono: true,
+            ),
           ]),
         );
       }
@@ -1006,14 +1077,22 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
             final phase = account.phase ?? 'checking';
             final status = _accountText(account.display['badge'] ?? account.display['status']);
             final detail = _accountText(account.display['detail']);
-            final failure = account.display['failure'] is Map ? _accountText((account.display['failure'] as Map)['text']) : '';
+            final failure = account.display['failure'] is Map
+                ? _accountText((account.display['failure'] as Map)['text'])
+                : '';
             final notice = account.resultNotice?.resolve(AppLocale.current.languageCode) ?? '';
             final title = _accountText(account.copy['title']);
             rows.add(
               data.info(
                 'mcp-account-$index',
                 title.isEmpty ? account.key : title,
-                [_accountText(account.copy['hint']), status, detail, failure, notice].where((part) => part.isNotEmpty).join('\n'),
+                [
+                  _accountText(account.copy['hint']),
+                  status,
+                  detail,
+                  failure,
+                  notice,
+                ].where((part) => part.isNotEmpty).join('\n'),
               ),
             );
             final buttons = account.display['buttons'] is List ? account.display['buttons'] as List : const [];
@@ -1029,8 +1108,19 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
                 ),
               );
             }
-            if (mine[account.key] == account.operationId && phase != 'connected' && !buttons.any((button) => button is Map && button['command'] is Map && (button['command'] as Map)['kind'] == 'cancel'))
-              rows.add(data.link('mcp-account-cancel-$index', l10n.commonCancel, guarded(() => unawaited(_accountButton(ticket, index, -1))))),
+            if (mine[account.key] == account.operationId &&
+                phase != 'connected' &&
+                !buttons.any(
+                  (button) =>
+                      button is Map && button['command'] is Map && (button['command'] as Map)['kind'] == 'cancel',
+                ))
+              rows.add(
+                data.link(
+                  'mcp-account-cancel-$index',
+                  l10n.commonCancel,
+                  guarded(() => unawaited(_accountButton(ticket, index, -1))),
+                ),
+              );
             final notes = account.display['notes'] is List ? account.display['notes'] as List : const [];
             for (final (noteIndex, note) in notes.indexed) {
               if (note is! Map) continue;
@@ -1060,8 +1150,14 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
               if (pair.secret && pair.ref != null) l10n.mcpSecretKept,
             ].join('\n'),
           ),
-          {
-            ...data.switchRow('mcp-$kind-secret-$index', l10n.mcpRowSecret, '', pair.secret, editable ? (value) async => _togglePair(ticket, pairs, index, value) : null),
+          <String, Object?>{
+            ...data.switchRow(
+              'mcp-$kind-secret-$index',
+              l10n.mcpRowSecret,
+              '',
+              pair.secret,
+              editable ? (value) async => _togglePair(ticket, pairs, index, value) : null,
+            ),
           },
           data.link('mcp-$kind-delete-$index', l10n.commonDelete, guarded(() => _removePair(ticket, pairs, index))),
         ],
@@ -1069,22 +1165,59 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
       ];
 
       if (http)
-        groups.add(data.group('mcp-header-group', l10n.mcpHeaders, pairRows(_headers, 'header', l10n.mcpHeaderAdd, autoSecret: false)));
+        groups.add(
+          data.group(
+            'mcp-header-group',
+            l10n.mcpHeaders,
+            pairRows(_headers, 'header', l10n.mcpHeaderAdd, autoSecret: false),
+          ),
+        );
       if (!http)
         groups.add(data.group('mcp-env-group', l10n.mcpEnv, pairRows(_env, 'env', l10n.mcpEnvAdd, autoSecret: true)));
 
       if (existing != null && existing.state == 'on' && watchedRowApi != null) {
         groups.add(
           data.group('mcp-advanced-group', '', [
-            data.link('mcp-advanced', l10n.mcpAdvanced, editable && clean ? guarded(() => unawaited(_openAdvanced(ticket))) : null, detail: l10n.mcpAdvancedHint),
+            data.link(
+              'mcp-advanced',
+              l10n.mcpAdvanced,
+              editable && clean ? guarded(() => unawaited(_openAdvanced(ticket))) : null,
+              detail: l10n.mcpAdvancedHint,
+            ),
           ]),
         );
       }
       if (existing != null && existing.state == 'on') {
         groups.add(
           data.group('mcp-probe-group', '', [
-            data.link('mcp-probe', l10n.connectorsProbe, editable && clean ? guarded(() => probeMcpServer(context, ticket.route.client!, existing.name, active: () => _actionOwns(ticket))) : null),
-            data.link('mcp-restart', l10n.connectorsRestart, editable && clean ? guarded(() => restartMcpServer(context, ticket.route.client!, existing.name, active: () => _actionOwns(ticket))) : null),
+            data.link(
+              'mcp-probe',
+              l10n.connectorsProbe,
+              editable && clean
+                  ? guarded(
+                      () => probeMcpServer(
+                        context,
+                        ticket.route.client!,
+                        existing.name,
+                        active: () => _actionOwns(ticket),
+                      ),
+                    )
+                  : null,
+            ),
+            data.link(
+              'mcp-restart',
+              l10n.connectorsRestart,
+              editable && clean
+                  ? guarded(
+                      () => restartMcpServer(
+                        context,
+                        ticket.route.client!,
+                        existing.name,
+                        active: () => _actionOwns(ticket),
+                      ),
+                    )
+                  : null,
+            ),
           ]),
         );
       }
@@ -1101,12 +1234,22 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
       groups.add(
         data.group('mcp-actions', '', [
           {
-            ...data.link('mcp-save', _saving ? l10n.engineProviderSaving : l10n.commonSave, guarded(() => unawaited(_save(ticket))), detail: _saving ? l10n.commonInProgress : null),
+            ...data.link(
+              'mcp-save',
+              _saving ? l10n.engineProviderSaving : l10n.commonSave,
+              guarded(() => unawaited(_save(ticket))),
+              detail: _saving ? l10n.commonInProgress : null,
+            ),
             'icon': AppIcons.done.codePoint,
           },
           data.link('mcp-cancel', l10n.commonCancel, _cancel),
           if (existing != null && !existing.inherited)
-            data.link('mcp-delete', l10n.mcpDelete, guarded(() => unawaited(_delete(ticket))), detail: _deleting ? l10n.commonInProgress : null),
+            data.link(
+              'mcp-delete',
+              l10n.mcpDelete,
+              guarded(() => unawaited(_delete(ticket))),
+              detail: _deleting ? l10n.commonInProgress : null,
+            ),
         ]),
       );
     }

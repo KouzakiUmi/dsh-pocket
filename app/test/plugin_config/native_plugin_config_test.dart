@@ -397,7 +397,7 @@ void main() {
         .data
         .actions['plugin-config-save']!;
     final oldChannel = result.views.settingsChannel!;
-    final oldEpoch = result.views.settings!['viewEpoch'];
+    final oldEpoch = result.views.settings!['viewEpoch'] as int;
     result.host.switchTo(const HostRef.ssh('b'));
     await _settle(tester);
     result.host.switchTo(HostRef.local);
