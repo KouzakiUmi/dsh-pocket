@@ -12,6 +12,8 @@ import android.os.SystemClock
 import android.test.InstrumentationTestCase
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Switch
+import kotlin.math.roundToInt
 
 @Suppress("DEPRECATION")
 class NativeComposerKeyTest : InstrumentationTestCase() {
@@ -332,5 +334,125 @@ class NativeComposerKeyTest : InstrumentationTestCase() {
             last.performClick()
             assertEquals(3, calls.size)
         }
+    }
+
+    fun testGrantSwitchAccessibilityControlledStateStaleClicksAndMalformedModels() = runTestOnUiThread {
+        val calls = mutableListOf<Pair<String, Map<String, Any>>>()
+        val context = instrumentation.targetContext
+        val strip = NativeComposerStrip(context) { method, args -> calls.add(method to args) }
+        val label = "允许给子代理发消息"
+        fun grantModel(
+            revision: Int = 1,
+            checked: Boolean = false,
+            items: List<Any> = listOf(mapOf("label" to label, "icon" to 0xe001)),
+        ): Map<String, Any> = mapOf(
+            "revision" to revision,
+            "mode" to "grant",
+            "checked" to checked,
+            "fg" to 0xff111111L,
+            "muted" to 0xff666666L,
+            "fill" to 0x11000000,
+            "surface" to 0xffffffffL,
+            "size" to 14.0,
+            "items" to items,
+        )
+        fun findControl(root: View, text: String): View {
+            fun walk(view: View): View? {
+                if (view.contentDescription?.toString() == text && view.isClickable) return view
+                if (view is ViewGroup) {
+                    for (i in 0 until view.childCount) {
+                        walk(view.getChildAt(i))?.let { return it }
+                    }
+                }
+                return null
+            }
+            return walk(root) ?: throw AssertionError("No clickable node with contentDescription='$text'")
+        }
+        fun measureAt(widthDp: Int = 150, heightDp: Int = 34) {
+            val density = context.resources.displayMetrics.density
+            val width = (widthDp * density).roundToInt()
+            val height = (heightDp * density).roundToInt()
+            strip.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+            )
+            strip.layout(0, 0, width, height)
+            assertEquals(width, strip.width)
+            assertEquals(height, strip.height)
+        }
+        fun assertSwitchState(control: View, expectedChecked: Boolean) {
+            val node = control.createAccessibilityNodeInfo()
+            assertEquals(Switch::class.java.name, node.className.toString())
+            assertTrue(node.isCheckable)
+            assertEquals(expectedChecked, node.isChecked)
+            assertEquals(label, node.contentDescription?.toString())
+        }
+
+        val malformed = listOf<Map<String, Any?>>(
+            grantModel(revision = 0),
+            grantModel() - "checked",
+            grantModel() + ("checked" to "yes"),
+            grantModel(items = emptyList()),
+            grantModel(items = listOf(mapOf("label" to label, "icon" to 0xe001), mapOf("label" to "extra", "icon" to 0xe002))),
+            grantModel(items = listOf(mapOf("label" to "", "icon" to 0xe001))),
+            grantModel(items = listOf(mapOf("label" to "   ", "icon" to 0xe001))),
+            grantModel(items = listOf(mapOf("label" to 123, "icon" to 0xe001))),
+            grantModel(items = listOf(mapOf("label" to label, "icon" to "x"))),
+            grantModel(items = listOf(mapOf("label" to label, "icon" to -1))),
+            grantModel(items = listOf(mapOf("label" to label, "icon" to 0x110000))),
+            grantModel(items = listOf(mapOf("label" to label, "icon" to 0xe001, "preview" to ByteArray(4)))),
+        )
+        for (invalid in malformed) {
+            try {
+                strip.prepare(invalid, Typeface.DEFAULT, Typeface.DEFAULT)
+                fail("Invalid grant model accepted: $invalid")
+            } catch (_: IllegalArgumentException) {
+            }
+        }
+        assertTrue(calls.isEmpty())
+
+        strip.prepare(grantModel(revision = 1, checked = false), Typeface.DEFAULT, Typeface.DEFAULT).invoke()
+        measureAt()
+        val initial = findControl(strip, label)
+        assertTrue(initial.isFocusable)
+        assertSwitchState(initial, expectedChecked = false)
+        assertTrue(initial.width > 0 && initial.height > 0)
+
+        // Tap and accessibility click request a pick without flipping local state.
+        assertTrue(initial.performClick())
+        assertSwitchState(initial, expectedChecked = false)
+        assertTrue(initial.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+        assertSwitchState(initial, expectedChecked = false)
+        assertEquals(
+            listOf(
+                "pick" to mapOf("revision" to 1, "index" to 0, "event" to 1),
+                "pick" to mapOf("revision" to 1, "index" to 0, "event" to 2),
+            ),
+            calls,
+        )
+
+        // A new revision updates checked state and retires the previous view handle.
+        strip.prepare(grantModel(revision = 2, checked = true), Typeface.DEFAULT, Typeface.DEFAULT).invoke()
+        measureAt()
+        val updated = findControl(strip, label)
+        assertSwitchState(updated, expectedChecked = true)
+        initial.performClick()
+        assertEquals(2, calls.size)
+
+        // A delayed render prepared at an older revision cannot overwrite the rendered state.
+        val lateRender = strip.prepare(grantModel(revision = 1, checked = false), Typeface.DEFAULT, Typeface.DEFAULT)
+        lateRender.invoke()
+        measureAt()
+        val stillUpdated = findControl(strip, label)
+        assertSwitchState(stillUpdated, expectedChecked = true)
+
+        assertTrue(stillUpdated.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+        assertSwitchState(stillUpdated, expectedChecked = true)
+        assertEquals("pick" to mapOf("revision" to 2, "index" to 0, "event" to 3), calls.last())
+
+        // After dispose, even the latest handle must ignore clicks.
+        strip.dispose()
+        stillUpdated.performClick()
+        assertEquals(3, calls.size)
     }
 }
