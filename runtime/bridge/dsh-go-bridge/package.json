@@ -7,8 +7,7 @@
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
-    "./package.json": "./package.json",
-    "./companion/full-context": "./lib/companion/full-context.js"
+    "./package.json": "./package.json"
   },
   "files": [
     "lib/index.js",
@@ -20,7 +19,6 @@
     "lib/usage.js",
     "lib/config-source.js",
     "lib/client.js",
-    "lib/companion/*.js",
     "lib/native/*.js",
     "lib/exec-hosts/*.js",
     "lib/agents/*.js",
@@ -28,9 +26,7 @@
     "lib/terminals/*.js",
     "lib/vendor/agent-backends",
     "cordis.patch.yml",
-    "PRESET-NOTICE.txt",
-    "PDF-DEPENDENCY.md",
-    "lib/vendor/receipt-sheet"
+    "PRESET-NOTICE.txt"
   ],
   "dsh": {
     "bundle": {
@@ -45,7 +41,5 @@
     "node": ">=20"
   },
   "license": "MIT",
-  "dependencies": {
-    "pdfjs-dist": "6.5.438"
-  }
+  "dependencies": {}
 }

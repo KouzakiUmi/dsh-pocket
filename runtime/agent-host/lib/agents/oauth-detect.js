@@ -138,7 +138,7 @@ function piAgentDir(env, home) {
 function validPiOAuth(entry) {
   if (!isRecord(entry) || entry.type !== 'oauth' || !nonEmpty(entry.access)) return false;
   // Pi 1.10 requires refresh/expires as well. Keep accepting the old
-  // access-only fixture shape when neither companion field was written.
+  // access-only fixture shape when neither optional field was written.
   if (!Object.hasOwn(entry, 'refresh') && !Object.hasOwn(entry, 'expires')) return true;
   return typeof entry.refresh === 'string' && nonEmpty(entry.refresh) && finiteNumber(entry.expires);
 }
@@ -262,8 +262,8 @@ function qwenHome(env, home) {
 
 function validQwenOAuth(record) {
   if (!isRecord(record) || !nonEmpty(record.access_token)) return false;
-  const companions = ['refresh_token', 'token_type', 'expiry_date'];
-  if (!companions.some(key => Object.hasOwn(record, key))) return true; // Existing minimal fixture shape.
+  const optionalFields = ['refresh_token', 'token_type', 'expiry_date'];
+  if (!optionalFields.some(key => Object.hasOwn(record, key))) return true; // Existing minimal fixture shape.
   return nonEmpty(record.refresh_token) && nonEmpty(record.token_type) &&
     typeof record.expiry_date === 'number' && Number.isFinite(record.expiry_date) && record.expiry_date > 0;
 }

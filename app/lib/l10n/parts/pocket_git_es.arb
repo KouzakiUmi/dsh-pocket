@@ -3,9 +3,33 @@
   "pocketGitRestoring": "Comprobando estado de sesión…",
   "pocketGitConnect": "Las herramientas y agentes locales podrán leer y escribir repositorios privados con esta cuenta.",
   "pocketGitDetails": "Git local por HTTPS, gh y los agentes pueden usar esta cuenta para leer y escribir repositorios públicos y privados (repo), leer membresías de organizaciones (read:org) y editar flujos de Actions (workflow). Autoriza solo si confías en las tareas locales.",
-  "pocketGitDisconnect": "Al cerrar sesión, DSH Pocket deja de proporcionar estas credenciales a Git local por HTTPS y gh. Tus cuentas de Creative Workshop y de pull requests permanecen conectadas como antes.",
+  "pocketGitDisconnect": "Al cerrar sesión, DSH Pocket deja de proporcionar estas credenciales a Git local por HTTPS y gh. Las demás cuentas de GitHub vinculadas en este dispositivo no cambian.",
   "pocketGitSyncing": "Sincronizando acceso para las herramientas locales…",
   "pocketGitConnected": "Conectado a las herramientas locales",
   "pocketGitSyncFailed": "No se pudieron conectar las herramientas locales",
-  "pocketGitClearFailed": "Las herramientas locales aún pueden tener acceso. Reintenta para eliminarlo."
+  "pocketGitClearFailed": "Las herramientas locales aún pueden tener acceso. Reintenta para eliminarlo.",
+  "githubSignInTitle": "Iniciar sesión con GitHub",
+  "githubSignInLead": "Autoriza a esta aplicación a usar tu cuenta de GitHub. Revisa los permisos que muestra GitHub antes de continuar.",
+  "githubSignInPreparing": "Obteniendo código de GitHub…",
+  "githubSignInSteps": "Introduce este código en la página de verificación de GitHub, autoriza y vuelve aquí.",
+  "githubSignInOpen": "Copiar y abrir GitHub",
+  "githubSignInCopied": "Código copiado",
+  "githubSignInWaiting": "Esperando que autorices en GitHub…",
+  "githubSignInExpired": "El código caducó.",
+  "githubSignInDenied": "Cancelaste la autorización en GitHub.",
+  "githubSignInNetwork": "No se pudo conectar con GitHub. Revisa tu conexión e inténtalo de nuevo.",
+  "githubSignInRejected": "GitHub rechazó la solicitud de autorización de esta aplicación. Revisa la autorización de la aplicación o inténtalo más tarde.",
+  "githubSignInUnconfigured": "Esta versión aún no ha configurado el inicio de sesión con GitHub.",
+  "githubSignInAgain": "Obtener otro código",
+  "githubAccountLine": "Cuenta de GitHub {login}",
+  "githubAccountSignOut": "Cerrar sesión",
+  "githubAccountSignedOut": "Sesión cerrada en este dispositivo. Para revocar el acceso por completo, elimínalo en Applications dentro de los ajustes de GitHub.",
+  "githubAccountSignOutFailed": "No se pudo cerrar sesión. Inténtalo más tarde.",
+  "@githubAccountLine": {
+    "placeholders": {
+      "login": {
+        "type": "String"
+      }
+    }
+  }
 }

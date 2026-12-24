@@ -14,15 +14,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/account_state.dart' show accountBrowserProvider;
+import '../../state/github_account_state.dart';
 import '../../state/pull_request/pull_request_state.dart';
-import '../../state/workshop_account_state.dart';
+import '../common/github_sign_in.dart';
 import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
 import '../common/list_page_row.dart';
 import '../common/sheet_title_bar.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
-import '../workshop/workshop_sign_in.dart' show showGitHubSignInSheet;
 
 /// What the row says, or null when it should not show.
 String? pullRequestRowValue(L10n l10n, PullRequestLookup lookup, {required bool signedIn}) {
@@ -123,7 +123,7 @@ class PullRequestRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final lookup = ref.watch(pullRequestProvider(sessionId));
-    final signedIn = ref.watch(pullRequestAccountProvider.select((s) => s.phase == WorkshopAccountPhase.signedIn));
+    final signedIn = ref.watch(pullRequestAccountProvider.select((s) => s.phase == GitHubAccountPhase.signedIn));
     final value = pullRequestRowValue(l10n, lookup, signedIn: signedIn);
     if (value == null) return const SizedBox.shrink();
     final standing = ciStanding(lookup.pull);
@@ -198,7 +198,7 @@ class PullRequestSheet extends ConsumerWidget {
     final colors = DshColors.of(context);
     final lookup = ref.watch(pullRequestProvider(sessionId));
     final account = ref.watch(pullRequestAccountProvider);
-    final login = account.phase == WorkshopAccountPhase.signedIn ? account.login : null;
+    final login = account.phase == GitHubAccountPhase.signedIn ? account.login : null;
     final pull = lookup.pull;
     final git = lookup.git;
     final bottom = MediaQuery.paddingOf(context).bottom;

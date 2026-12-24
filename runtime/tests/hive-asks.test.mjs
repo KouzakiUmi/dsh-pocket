@@ -129,7 +129,7 @@ test('a sign-in question cannot be answered from the hive, and is not shown as o
   assert.deepEqual([row.waiting, row.asks], [true, undefined]);
 });
 
-test('an ask answered in the agent\'s own conversation, or by the companion, is gone from the hive', async t => {
+test('an ask answered in the agent\'s own conversation, or by its client, is gone from the hive', async t => {
   const f = await host(t), { key, session } = await f.open('claude');
   session.emit([{ type: 'permission.request', request: bash }, { type: 'question.request', request: { requestId: 'q1', questions: [{ question: 'Sure?', options: [{ label: 'yes' }] }] } }]);
   assert.equal((await f.asks(key)).length, 2);
@@ -270,7 +270,7 @@ test('DSH on a phone: its questions come one part at a time and are answered in 
   assert.deepEqual(await p.asks(), []);
 });
 
-test('DSH on a phone: a subagent, the companion and a host nobody else is on pass straight through', async t => {
+test('DSH on a phone: a subagent, an ordinary session and a host nobody else is on pass straight through', async t => {
   const p = phone(), sub = p.agent('sub', 'subagent');
   p.ctx.on('approval/request', () => 'allowed-once');
   assert.equal(await p.ctx.waterfall('approval/request', { agent: sub, toolName: 'x', signal: new AbortController().signal }, () => 'unavailable'), 'allowed-once');

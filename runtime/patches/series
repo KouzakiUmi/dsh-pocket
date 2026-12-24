@@ -1,4 +1,4 @@
-# One package patch per line; common, companion, then platform.
+# One package patch per line; common, then platform.
 cordis.diff
 dsh-cordis-host-runner.diff
 dsh-credentials-local.diff
@@ -24,7 +24,6 @@ dsh-storage-domain.diff
 dsh-storage-json.diff
 dsh-agent-loop.diff
 dsh-schedule.diff
-dsh-session-auto-resume.diff
 dsh-session-persistence-jsonl.diff
 dsh-session-query-sqlite.diff
 dsh-session-query.diff
@@ -97,28 +96,6 @@ dsh-session-store.diff
 dsh-tool-registry-ptc.diff
 dsh-util-file-operations.diff
 dsh-client-ui-settings-general.diff
-# Companion overlays (dsh-go bridge), after the whole common chain.
-dsh-client-ui-sidebar-documentpreview.diff
-companion/dsh-fs-local.diff
-companion/dsh-fs-sandbox.diff
-companion/dsh-llm.diff
-companion/dsh-session.diff
-companion/dsh-session-store.diff
-companion/dsh-session-data-persisted.diff
-companion/dsh-subagent.diff
-companion/dsh-tools.diff
-companion/dsh-tool-bash.diff
-companion/dsh-compaction-basic.diff
-companion/dsh-session-title-llm.diff
-companion/dsh-llm-deepseek.diff
-companion/dsh-agent-loop.diff
-companion/dsh-user-approval.diff
-companion/dsh-api-gateway.diff
-companion/dsh-api-session-controller.diff
-companion/dsh-storage-domain.diff
-companion/dsh-storage-json.diff
-companion/dsh-web-deepseek-api.diff
-companion/dsh-llm-pi-ai.diff
 # HarmonyOS-only overlays (pins.json targetSets.ohos), after the whole common chain.
 ohos/node-addon-system.diff
 ohos/node-addon-native-custom-loader.diff

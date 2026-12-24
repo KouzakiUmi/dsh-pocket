@@ -3,14 +3,14 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'workshop_account_state.dart';
+import 'github_account_state.dart';
 
-/// Reuse GitHub's device flow, never a Workshop or pull request credential.
-const pocketGitClientId = String.fromEnvironment('POCKET_GITHUB_CLIENT_ID', defaultValue: 'Ov23liKO5tYIbbbUrH1G');
+/// The local tools binding has its own key and is independent of PR/star accounts.
+const pocketGitClientId = githubClientId;
 const pocketGitAccountKey = 'github.pocket.tools.account.v2';
 const pocketGitLegacyAccountKey = 'github.pocket.tools.account.v1';
-final pocketGitAccountProvider = NotifierProvider<WorkshopAccountController, WorkshopAccountState>(
-  () => WorkshopAccountController(
+final pocketGitAccountProvider = NotifierProvider<GitHubAccountController, GitHubAccountState>(
+  () => GitHubAccountController(
     storageKey: pocketGitAccountKey,
     scope: 'repo read:org workflow',
     clientId: pocketGitClientId,
@@ -75,13 +75,13 @@ final _pocketGitBridgeProvider = Provider<_PocketGitBridge>((ref) => _PocketGitB
 /// because their details could contain method arguments.
 final pocketGitBridgeProvider = FutureProvider<bool?>((ref) async {
   final (restoring, credential) = ref.watch(
-    pocketGitAccountProvider.select((s) => (s.phase == WorkshopAccountPhase.restoring, s.credential)),
+    pocketGitAccountProvider.select((s) => (s.phase == GitHubAccountPhase.restoring, s.credential)),
   );
   if (restoring) return null;
   final account = ref.read(pocketGitAccountProvider);
   String? token;
-  if (account.phase == WorkshopAccountPhase.signedIn) {
-    final WorkshopAccountCredential? fresh;
+  if (account.phase == GitHubAccountPhase.signedIn) {
+    final GitHubAccountCredential? fresh;
     try {
       fresh = await ref.read(pocketGitAccountProvider.notifier).ensureFresh();
     } on Object {
@@ -91,7 +91,7 @@ final pocketGitBridgeProvider = FutureProvider<bool?>((ref) async {
     }
     if (!ref.mounted) return null;
     final latest = ref.read(pocketGitAccountProvider);
-    if (latest.phase == WorkshopAccountPhase.signedIn) {
+    if (latest.phase == GitHubAccountPhase.signedIn) {
       token = latest.credential?.token ?? fresh?.token ?? credential?.token;
     }
   }

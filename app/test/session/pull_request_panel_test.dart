@@ -6,8 +6,8 @@ import 'dart:convert';
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/remote/secret_store.dart';
 import 'package:dsh_app/state/account_state.dart';
+import 'package:dsh_app/state/github_account_state.dart';
 import 'package:dsh_app/state/pull_request/pull_request_state.dart';
-import 'package:dsh_app/state/workshop_account_state.dart';
 import 'package:dsh_app/ui/session/pull_request_panel.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
@@ -152,7 +152,7 @@ void main() {
           ),
           overrides: [
             pullRequestProvider.overrideWith2((id) => _Lookup(id, lookup, refreshes)),
-            workshopAccountStoreProvider.overrideWithValue(store),
+            githubAccountStoreProvider.overrideWithValue(store),
             accountBrowserProvider.overrideWithValue(browser),
           ],
         ),

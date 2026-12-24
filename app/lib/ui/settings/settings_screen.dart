@@ -19,6 +19,7 @@ import '../../state/balance_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/engine_settings_state.dart';
 import '../../state/features_state.dart';
+import '../../state/github_account_state.dart';
 import '../../state/hosts_state.dart';
 import '../../state/locale_state.dart';
 import '../../state/phone_state.dart';
@@ -31,13 +32,13 @@ import '../../state/system_actions_state.dart';
 import '../../state/ui_mode_state.dart';
 import '../../state/update_state.dart';
 import '../../state/voice_settings.dart';
-import '../../state/workshop_account_state.dart';
 import '../account/account_page.dart';
 import '../account/account_widgets.dart';
 import '../chat/balance_widgets.dart' show formatMoney;
 import '../common/app_sheet.dart' show SheetGroup;
 import '../common/ask_ai.dart';
 import '../common/brief_notice.dart';
+import '../common/github_sign_in.dart';
 import '../common/overview_card.dart';
 import '../common/search_capsule.dart';
 import '../common/status_chip.dart';
@@ -50,7 +51,6 @@ import '../features/feature_catalog.dart' show communityPage;
 import '../features/feature_format.dart' show permissionName;
 import '../features/permission_page.dart';
 import '../onboarding/api_key_page.dart' show maskApiKey;
-import '../pets/pet_settings_page.dart';
 import '../phone/phone_control_screen.dart';
 import '../phone/system_actions_page.dart';
 import '../plugins/plugins_screen.dart';
@@ -65,7 +65,6 @@ import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import '../update/update_tiles.dart' show UpdateBadge;
-import '../workshop/workshop_sign_in.dart' show showGitHubSignInSheet;
 import 'about_page.dart';
 import 'appearance/appearance_page.dart';
 import 'background_guide_page.dart';
@@ -298,7 +297,6 @@ class SettingsScreen extends ConsumerWidget {
               value: settings.foldCompletedTurns,
               onChanged: (v) => unawaited(notifier.setFoldCompletedTurns(v)),
             ),
-            if (slim.shows(SlimFeature.pets)) const PetEntryTile(tint: SettingsHues.appearance),
           ],
         ),
         SettingsSection(
@@ -691,18 +689,18 @@ class PocketGitHubBanner extends ConsumerWidget {
   final (phase, login) = ref.watch(pocketGitAccountProvider.select((s) => (s.phase, s.login)));
   final bridge = ref.watch(pocketGitBridgeProvider);
   final failed = !bridge.isLoading && bridge.value == false;
-  final signedIn = phase == WorkshopAccountPhase.signedIn;
+  final signedIn = phase == GitHubAccountPhase.signedIn;
   return (
     login: login,
     detail: switch (phase) {
-      WorkshopAccountPhase.restoring => l10n.pocketGitRestoring,
-      WorkshopAccountPhase.awaitingCode => l10n.workshopSignInWaiting,
+      GitHubAccountPhase.restoring => l10n.pocketGitRestoring,
+      GitHubAccountPhase.awaitingCode => l10n.githubSignInWaiting,
       _ when bridge.isLoading => l10n.pocketGitSyncing,
-      WorkshopAccountPhase.signedOut => failed ? l10n.pocketGitClearFailed : l10n.pocketGitConnect,
-      WorkshopAccountPhase.signedIn => '@$login · ${failed ? l10n.pocketGitSyncFailed : l10n.pocketGitConnected}',
+      GitHubAccountPhase.signedOut => failed ? l10n.pocketGitClearFailed : l10n.pocketGitConnect,
+      GitHubAccountPhase.signedIn => '@$login · ${failed ? l10n.pocketGitSyncFailed : l10n.pocketGitConnected}',
     },
     retry: failed ? () => ref.invalidate(pocketGitBridgeProvider) : null,
-    open: phase == WorkshopAccountPhase.restoring || bridge.isLoading
+    open: phase == GitHubAccountPhase.restoring || bridge.isLoading
         ? null
         : () => unawaited(
             signedIn
@@ -722,11 +720,11 @@ Future<void> _signOut(BuildContext context, WidgetRef ref, String login) async {
   final confirm = await showDialog<bool>(
     context: context,
     builder: (dialog) => AlertDialog(
-      title: Text(l10n.workshopAccountLine(login)),
+      title: Text(l10n.githubAccountLine(login)),
       content: Text(l10n.pocketGitDisconnect),
       actions: [
         TextButton(onPressed: () => Navigator.pop(dialog), child: Text(l10n.commonCancel)),
-        FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.workshopAccountSignOut)),
+        FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.githubAccountSignOut)),
       ],
     ),
   );
@@ -736,9 +734,9 @@ Future<void> _signOut(BuildContext context, WidgetRef ref, String login) async {
     if (!context.mounted) return;
     final cleared = await ref.read(pocketGitBridgeProvider.future);
     if (context.mounted) {
-      showBriefNotice(context, cleared == true ? l10n.workshopAccountSignedOut : l10n.pocketGitClearFailed);
+      showBriefNotice(context, cleared == true ? l10n.githubAccountSignedOut : l10n.pocketGitClearFailed);
     }
   } on Object {
-    if (context.mounted) showBriefNotice(context, l10n.workshopAccountSignOutFailed);
+    if (context.mounted) showBriefNotice(context, l10n.githubAccountSignOutFailed);
   }
 }

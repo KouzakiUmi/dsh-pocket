@@ -3,9 +3,33 @@
   "pocketGitRestoring": "Проверка входа…",
   "pocketGitConnect": "Локальные инструменты и агенты смогут читать и изменять закрытые репозитории от имени этой учётной записи.",
   "pocketGitDetails": "Локальные Git по HTTPS, gh и агенты смогут читать и изменять открытые и закрытые репозитории (repo), просматривать членство в организациях (read:org) и редактировать процессы Actions (workflow). Дайте разрешение, только если доверяете локальным задачам.",
-  "pocketGitDisconnect": "После выхода DSH Pocket перестанет предоставлять эти учётные данные локальным Git по HTTPS и gh. Вход в мастерскую и аккаунт для запросов на слияние сохранится.",
+  "pocketGitDisconnect": "После выхода DSH Pocket перестанет предоставлять эти учётные данные локальным Git по HTTPS и gh. Другие привязки аккаунтов GitHub на этом устройстве не изменятся.",
   "pocketGitSyncing": "Синхронизация доступа для локальных инструментов…",
   "pocketGitConnected": "Локальные инструменты подключены",
   "pocketGitSyncFailed": "Не удалось подключить локальные инструменты",
-  "pocketGitClearFailed": "Доступ у локальных инструментов мог сохраниться. Повторите попытку отзыва."
+  "pocketGitClearFailed": "Доступ у локальных инструментов мог сохраниться. Повторите попытку отзыва.",
+  "githubSignInTitle": "Вход через GitHub",
+  "githubSignInLead": "Разрешите этому приложению использовать ваш аккаунт GitHub. Перед продолжением проверьте права, показанные GitHub.",
+  "githubSignInPreparing": "Получение кода от GitHub…",
+  "githubSignInSteps": "Введите этот код на странице подтверждения GitHub, разрешите доступ и вернитесь сюда.",
+  "githubSignInOpen": "Скопировать и открыть GitHub",
+  "githubSignInCopied": "Код скопирован",
+  "githubSignInWaiting": "Ожидание подтверждения в GitHub…",
+  "githubSignInExpired": "Срок действия кода истёк.",
+  "githubSignInDenied": "Вы отменили авторизацию в GitHub.",
+  "githubSignInNetwork": "Не удалось связаться с GitHub. Проверьте сеть и попробуйте снова.",
+  "githubSignInRejected": "GitHub отклонил запрос на авторизацию этого приложения. Проверьте разрешения приложения или повторите попытку позже.",
+  "githubSignInUnconfigured": "В этой сборке вход через GitHub ещё не настроен.",
+  "githubSignInAgain": "Получить новый код",
+  "githubAccountLine": "Аккаунт GitHub: {login}",
+  "githubAccountSignOut": "Выйти",
+  "githubAccountSignedOut": "Выход выполнен на этом устройстве. Чтобы полностью отозвать доступ, удалите приложение в разделе «Applications» настроек GitHub.",
+  "githubAccountSignOutFailed": "Не удалось выйти. Попробуйте позже.",
+  "@githubAccountLine": {
+    "placeholders": {
+      "login": {
+        "type": "String"
+      }
+    }
+  }
 }
