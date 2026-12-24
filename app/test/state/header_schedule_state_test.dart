@@ -174,7 +174,11 @@ void main() {
     replacement.handlers['schedule/catalog'] = (_) => throw const DshRemoteException('internal_error', 'offline');
     await other.mux.start();
     await settle();
-    container.updateOverrides([activeConnectionProvider.overrideWithValue(AsyncData(fakeHost(other)))]);
+    container.updateOverrides([
+      activeHostProvider.overrideWith(_LocalHost.new),
+      activeConnectionProvider.overrideWithValue(AsyncData(fakeHost(other))),
+      currentSessionProvider.overrideWith(() => _Current('s1')),
+    ]);
     expect(container.read(headerSchedulesProvider).shown, isFalse);
     await settle();
     expect(container.read(headerSchedulesProvider).failed, isTrue);
