@@ -2655,7 +2655,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final visit = ref.read(currentSessionProvider.notifier).selectionRevision;
     final generation = client.mux.generation;
     return SizedBox(
-      width: 184,
+      width: NativeSubagentGrant.widthFor(MediaQuery.sizeOf(context).width),
       height: PermissionPillMetrics.height,
       child: NativeSubagentGrant(
         owner: (host, client, generation, sessionId, visit),

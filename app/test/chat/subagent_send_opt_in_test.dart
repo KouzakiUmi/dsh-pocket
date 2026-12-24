@@ -254,16 +254,14 @@ void main() {
       expect(views.models.values.where((m) => m['mode'] == 'grant'), isEmpty);
     });
 
-    for (final (name, keyboard) in [('narrow screen', 0.0), ('narrow screen with keyboard', 300.0)]) {
+    for (final (name, width, keyboard) in [('narrow screen', 280.0, 0.0), ('keyboard open', 360.0, 300.0)]) {
       testWidgets('stays reachable on a $name while the turn runs', (tester) async {
-        final (views, _, _) = await mount(tester, running: true, logicalSize: const Size(280, 640), keyboard: keyboard);
+        final (views, _, _) = await mount(tester, running: true, logicalSize: Size(width, 640), keyboard: keyboard);
         final rect = tester.getRect(find.byType(NativeSubagentGrant));
         expect(rect.height, 34);
-        expect(rect.width, inInclusiveRange(140, 190));
-        expect(rect.left, greaterThanOrEqualTo(0));
-        expect(rect.right, lessThanOrEqualTo(280));
-        expect(rect.top, greaterThanOrEqualTo(0));
-        expect(rect.bottom, lessThanOrEqualTo(640 - keyboard));
+        expect(rect.width, width == 280 ? 188 : 190);
+        final visible = Rect.fromLTWH(0, 0, width, 640 - keyboard);
+        expect(visible.contains(rect.topLeft) && visible.contains(rect.bottomRight - const Offset(1, 1)), isTrue);
         await views.pick('grant', index: 0);
         await pumpFrames(tester, 4);
         expect(views.model('grant')['checked'], isTrue);

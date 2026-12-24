@@ -15,9 +15,17 @@ class NativeSubagentGrant extends StatefulWidget {
     required this.onChanged,
   });
 
+  /// Identifies the visit that owns the grant. Never sent to the platform.
   final Object owner;
   final bool allowed;
   final ValueChanged<bool> onChanged;
+
+  static const minWidth = 140.0;
+  static const maxWidth = 190.0;
+
+  /// The scroll band itself is unbounded. Size against the viewport, reserving
+  /// both 12dp gutters, a compact 60dp risk control and the 8dp gap.
+  static double widthFor(double viewport) => (viewport - 24 - 60 - 8).clamp(minWidth, maxWidth).toDouble();
 
   @override
   State<NativeSubagentGrant> createState() => _NativeSubagentGrantState();
