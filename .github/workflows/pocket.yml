@@ -158,6 +158,7 @@ jobs:
             test/session/native_progress_test.dart test/session/conversation_panel_test.dart
             test/chat/personal_model_footer_test.dart test/chat/personal_router_window_test.dart
             test/chat/model_selection_scope_test.dart test/chat/session_creation_scope_test.dart
+            test/features/preset_creation_owner_test.dart test/features/preset_internal_creation_owner_test.dart
           )
           # Independent UI, Agent state and transport tests don't read the main chat flag.
           single_mode_tests=(
@@ -235,6 +236,8 @@ jobs:
           run_suite mentions flutter test --no-pub -r expanded test/chat/composer_mention_picker_test.dart --name '^(?!.*golden:).*'
           run_suite model-sheet flutter test --no-pub -r expanded test/chat/model_sheet_test.dart --name '^(?!.*goldens).*'
           run_suite schedule-editor flutter test --no-pub -r expanded test/features/schedule_editor_test.dart --name '^(?!.*goldens).*'
+          run_suite preset-editor flutter test --no-pub -r expanded test/features/preset_editor_test.dart \
+            test/features/preset_composition_test.dart --name '^(?!.*goldens).*'
           run_suite channels flutter test --no-pub -r expanded test/remote/model_channels_ui_test.dart test/remote/native_model_channels_test.dart \
             test/remote/native_channel_actions_test.dart
           # Catalog and ＋ panel image baselines are not tracked in Git.
@@ -294,6 +297,7 @@ jobs:
           # A platform runner that discovers zero tests can still exit successfully.
           for method in testComposerTrayPreviewScrollRemovalQuoteAndLevels testComposerTrayRejectsMalformedModelsAndStaleRevisions \
             testGrantSwitchAccessibilityControlledStateStaleClicksAndMalformedModels \
+            testPresetDraftFollowsGeneratedIdUntilFirstEdit \
             testScheduleDraftSendsOnlyEditsAndSurvivesLateEcho testSchedulePickerEmptyDaysRebindAndSingleCommit testSchedulePickerReplacesGridAndRejectsBadClock \
             testClockShowsInitialTwentyFourHourValuesWithLabels testDateBoundsStartAtFirstAndEndFiveYearsLater testSwitchingYearAndMonthClampsDaysIncludingLeapYears \
             testSystemTimeZoneDoesNotMoveCalendarValues testReadyIsFalseWhileDraggingAndTrueOnceSettled testCenterTapNeverOpensTheTextField \
