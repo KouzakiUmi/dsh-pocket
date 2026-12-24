@@ -11,11 +11,11 @@ import '../agents/fake_agent_server.dart';
 import '../chat/support/harness.dart';
 import 'hive_sample.dart';
 
-HiveModel roomWith(DshClient client, {List<HiveSession>? sessions, bool direct = true}) {
-  final sources = hiveSampleAcross();
-  final pc = sources[1];
+HiveModel roomWith(DshClient client, {List<HiveSession>? sessions, bool direct = true, List<HiveSource>? sources}) {
+  final sample = sources ?? hiveSampleAcross();
+  final pc = sample[1];
   return HiveModel.of([
-    sources.first,
+    sample.first,
     HiveSource(
       host: pc.host,
       name: pc.name,
@@ -286,5 +286,210 @@ void main() {
     expect(find.text('different-host'), findsOneWidget);
     expect(find.text(appL10n.stateChatModelSwitchFailed), findsNothing);
     expect(next.requests.where((r) => r['op'] != 'link').map((r) => r['op']), ['capabilities']);
+  });
+
+  group('Hive Antigravity member model catalog', () {
+    const agy = 'acp:agy';
+    const agyKey = 'acp:agy/1';
+    const options = [
+      {'id': 'a', 'label': 'First'},
+      {'id': 'b', 'label': 'Second'},
+    ];
+
+    Finder model(String id) => find.byKey(ValueKey('seat-model-$id'));
+    Finder unavailable(String id) => find.byKey(ValueKey('seat-unavailable-$id'));
+
+    String? current(WidgetTester tester) => tester.widget<Text>(find.byKey(const ValueKey('seat-current-model'))).data;
+
+    Future<FakeAgentServer> mount(
+      WidgetTester tester, {
+      required String Function() active,
+      String? legacyRoute,
+    }) async {
+      usePhoneView(tester);
+      final server = FakeAgentServer();
+      final client = server.client();
+      addTearDown(client.close);
+      final hive = roomWith(client, sources: hiveSample());
+
+      void respond(String op, Map<String, Object?> Function(Map<String, Object?>) result) {
+        server.handlers[op] = (req, socket) => socket.push({'id': req['id'], 'ok': true, 'result': result(req)});
+      }
+
+      // ACP keeps reporting the running session's old catalog across every
+      // read, even after the gateway's active models change.
+      respond(
+        'capabilities',
+        (req) => {
+          'models': {
+            'current': 'a',
+            'options': req['key'] == agyKey
+                ? options
+                : [
+                    {'id': 'a', 'label': 'DSH First'},
+                    {'id': 'b', 'label': 'DSH Second'},
+                  ],
+          },
+        },
+      );
+      respond(
+        'channels',
+        (_) => {
+          'targets': [
+            {'backend': agy, 'active': active()},
+          ],
+          'channels': [
+            {
+              'id': 'next',
+              'name': 'Next',
+              'transport': 'gateway',
+              'uses': [if (active() == 'next') agy],
+              'models': ['b', 'new'],
+            },
+            {
+              'id': 'later',
+              'name': 'Later',
+              'transport': 'gateway',
+              'uses': [if (active() == 'later') agy],
+              'models': ['b', 'fresh'],
+            },
+            if (legacyRoute != null)
+              {
+                'id': legacyRoute,
+                'name': 'Old',
+                'transport': 'gateway',
+                'uses': <String>[],
+                'models': ['a', 'b'],
+              },
+          ],
+        },
+      );
+      respond('list', (_) {
+        final route = legacyRoute ?? active();
+        return {
+          'live': [
+            {
+              'key': agyKey,
+              'backendId': agy,
+              'sessionId': '1',
+              'viaGateway': true,
+              'activeChannel': {
+                'id': route,
+                'name': switch (route) {
+                  'next' => 'Next',
+                  'later' => 'Later',
+                  _ => 'Old',
+                },
+                'transport': 'gateway',
+              },
+            },
+          ],
+        };
+      });
+      respond('model', (_) => {'kind': 'switched'});
+
+      await tester.pumpWidget(
+        testApp(
+          Scaffold(
+            body: Builder(
+              builder: (ctx) => Column(
+                children: [
+                  for (final (seat, label) in [(agy, 'AGY models'), ('dsh', 'DSH models')])
+                    TextButton(
+                      onPressed: () => showHiveSeatModelSheet(ctx, roomId: 'r2', seatId: seat),
+                      child: Text(label),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          overrides: [hiveProvider.overrideWith((_) => hive)],
+        ),
+      );
+      await pumpFrames(tester);
+      return server;
+    }
+
+    Future<void> open(WidgetTester tester, String label) async {
+      await tester.tap(find.text(label));
+      await pumpFrames(tester);
+    }
+
+    Future<void> tapRow(WidgetTester tester, Finder row) async {
+      expect(row, findsOneWidget);
+      await tester.ensureVisible(row);
+      await tester.tap(row, warnIfMissed: false);
+      await pumpFrames(tester);
+    }
+
+    testWidgets('refreshes the AGY channel catalog and leaves the other member alone', (tester) async {
+      var active = 'next';
+      final server = await mount(tester, active: () => active);
+      Iterable<Map<String, Object?>> picks() => server.requests.where((req) => req['op'] == 'model');
+      await open(tester, 'AGY models');
+
+      expect(current(tester), 'First');
+      expect(model('a'), findsNothing);
+      expect(model('new'), findsNothing);
+      expect(find.textContaining('Next'), findsOneWidget);
+      expect(find.text(appL10n.channelSavedRestartHint), findsNothing);
+      await tapRow(tester, unavailable('new'));
+      expect(picks(), isEmpty);
+
+      await tapRow(tester, model('b'));
+      expect(picks(), hasLength(1));
+      expect(picks().single['key'], agyKey);
+      expect(picks().single['model'], 'b');
+      expect(current(tester), 'First');
+      expect(find.text(appL10n.sessionModelMismatch), findsOneWidget);
+
+      // Switch the gateway route without changing what ACP reports.
+      active = 'later';
+      final before = server.requests.length;
+      await tapRow(tester, find.text(appL10n.sessionModelRefresh));
+      expect(
+        server.requests.skip(before).map((req) => req['op']),
+        containsAll(['channels', 'list', 'capabilities']),
+      );
+      expect(current(tester), 'First');
+      expect(model('a'), findsNothing);
+      expect(model('b'), findsOneWidget);
+      expect(unavailable('new'), findsNothing);
+      expect(find.textContaining('Next'), findsNothing);
+      expect(find.textContaining('Later'), findsOneWidget);
+      expect(model('fresh'), findsNothing);
+      expect(find.text(appL10n.sessionModelMismatch), findsNothing);
+      await tapRow(tester, unavailable('fresh'));
+      expect(picks(), hasLength(1));
+
+      await tester.tap(find.byTooltip(appL10n.commonClose));
+      await pumpFrames(tester);
+      await open(tester, 'DSH models');
+      expect(current(tester), 'DSH First');
+      expect(model('a'), findsOneWidget);
+      expect(model('b'), findsOneWidget);
+      expect(unavailable('fresh'), findsNothing);
+      expect(find.text(appL10n.channelSavedRestartHint), findsNothing);
+      expect(
+        server.requests.where((req) => req['op'] == 'capabilities').map((req) => req['key']).toSet(),
+        {agyKey, 'dsh/2'},
+      );
+    });
+
+    testWidgets('a session on an old route shows the active catalog as unavailable until restart', (tester) async {
+      final server = await mount(tester, active: () => 'next', legacyRoute: 'old');
+      await open(tester, 'AGY models');
+
+      expect(current(tester), 'First');
+      expect(find.textContaining('Next'), findsOneWidget);
+      expect(find.text(appL10n.channelSavedRestartHint), findsOneWidget);
+      for (final id in ['a', 'b', 'new']) {
+        expect(model(id), findsNothing);
+      }
+      expect(unavailable('a'), findsNothing);
+      await tapRow(tester, unavailable('b'));
+      await tapRow(tester, unavailable('new'));
+      expect(server.requests.where((req) => req['op'] == 'model'), isEmpty);
+    });
   });
 }
