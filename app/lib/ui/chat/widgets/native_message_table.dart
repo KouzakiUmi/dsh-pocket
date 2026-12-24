@@ -44,6 +44,7 @@ Widget? _messageTable(
   TextStyle style, {
   required bool live,
 }) {
+  watchNativeChatCacheMemory(clearNativeMessageCaches);
   final rows = [table.header, ...table.rows];
   final count = rows.fold(0, (n, row) => math.max(n, row.cells.length));
   if (count == 0) return null;
@@ -125,6 +126,15 @@ Widget? _messageTable(
               }, 0);
         }, 0);
   });
+  for (final band in bands) {
+    final bandWeight = band.fold<int>(64, (subtotal, row) {
+      return subtotal +
+          row.cells.fold<int>(64, (cellTotal, cell) {
+            return cellTotal + cell.text.length * 2 + cell.links.length * 32 + cell.spans.length * 32 + 64;
+          }, 0);
+    });
+    if (bandWeight > defaultMaxNativePanelPayloadBytes) throw _NativePayloadTooLarge();
+  }
   if (weight <= _maxNativeTableCacheBytes) {
     while (_nativeTableCache.isNotEmpty &&
         (_nativeTableCache.length >= _maxNativeTableCacheEntries ||

@@ -9,6 +9,8 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 
+import '../chat/horizontal_drag_region.dart' show isInHorizontalDragRegion;
+
 /// 抽屉拖动手势识别器:**同一根手指全程由抽屉持有,右滑拉开、左滑推回**。
 ///
 /// 为什么要自己写而不用 `Scaffold.drawer` 那套:
@@ -23,9 +25,9 @@ import 'package:flutter/widgets.dart';
 ///
 /// 所以正确做法是从一开始就参与竞争:识别器所在的 `RawGestureDetector` 包住
 /// 聊天列,与内部横向 `Scrollable` 同处竞技场,按方向自己决定去留 ——
-/// - 抽屉关着:横向位移超过 slop 后看方向。**向左立刻 reject**,把手势让给
-///   横向滚动内容(代码块、表格)或右侧的快捷入口面板;**向右才 accept**,开始
-///   拉开抽屉。
+/// - 抽屉关着:手指落在已注册的横向内容区(代码块、表格、公式)时立刻 reject,
+///   两个方向都让给内容;区域外仍在横向位移超过 slop 后按方向判断,向左让给
+///   右侧快捷入口面板,向右 accept 拉开抽屉。
 /// - 抽屉已开、或本次手势已被 accept:左右两个方向都由它持有,其他识别器
 ///   拿不到这根手指。于是同一根手指反向左滑时,进度连续从 1 降到 0。
 /// - 竖向为主的位移一律 reject,交给聊天列表或抽屉内部的会话列表滚动。
@@ -43,6 +45,7 @@ class DrawerDragRecognizer extends OneSequenceGestureRecognizer {
     required this.onStart,
     required this.onDelta,
     required this.onEnd,
+    this.horizontalRegionAt = isInHorizontalDragRegion,
     super.debugOwner,
   });
 
@@ -59,6 +62,10 @@ class DrawerDragRecognizer extends OneSequenceGestureRecognizer {
 
   /// 手势结束:带横向速度(像素/秒,向右为正),用来决定落到全开还是全关。
   final ValueChanged<double> onEnd;
+
+  /// Closed drawers yield both horizontal directions inside registered chat
+  /// content. The default only inspects mounted regions; open drawers ignore it.
+  final bool Function(Offset globalPosition) horizontalRegionAt;
 
   /// 判定横向意图前要累计的位移。
   ///
@@ -95,6 +102,12 @@ class DrawerDragRecognizer extends OneSequenceGestureRecognizer {
 
   @override
   void addAllowedPointer(PointerDownEvent event) {
+    if (!isOpen() && horizontalRegionAt(event.position)) {
+      // Rejecting only this ancestor recognizer does not reject the content's
+      // own tap, long-press or drag recognizers.
+      resolve(GestureDisposition.rejected);
+      return;
+    }
     _accum = Offset.zero;
     _accepted = false;
     _velocity = VelocityTracker.withKind(event.kind);

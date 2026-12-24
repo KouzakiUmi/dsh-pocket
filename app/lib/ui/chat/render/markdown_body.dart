@@ -19,6 +19,7 @@ import '../../../state/table_tint_state.dart';
 import '../../../state/workspace_state.dart';
 import '../../common/edge_fade.dart';
 import '../../common/streaming_cursor.dart';
+import '../horizontal_drag_region.dart';
 import '../../theme/app_icons.dart';
 import '../../plugins/native/native_taps.dart' show openConfirmedLink;
 import '../../theme/table_tint.dart';
@@ -799,13 +800,14 @@ class _MarkdownBodyState extends State<MarkdownBody> {
       final live = widget.streaming && i == blocks.length - 1;
       var built = i < _built.length ? _built[i] : null;
       if (built == null || built.live != live || !(identical(built.text, text) || built.text == text)) {
-        final Widget block = widget.reveal
+        final Widget content = widget.reveal
             ? _RevealBlock(
                 text: text,
                 fromEmpty: _shown > 0 && i >= _shown,
                 build: (text) => _markdown(text, body, live: live),
               )
             : _markdown(text, body, live: live, patterns: live ? MarkdownBody._streamingPatterns : null);
+        final Widget block = containsPipeTable(text) ? HorizontalDragRegion(child: content) : content;
         built = (text: text, live: live, widget: RepaintBoundary(child: block));
         if (i < _built.length) {
           _built[i] = built;
@@ -845,7 +847,7 @@ class _MarkdownBodyState extends State<MarkdownBody> {
     // 切设置时不让 gpt_markdown 重新解析一遍。
     // A part of the app's own patterns are matched over the
     // whole text, so such a text stays one GptMarkdown.
-    final Widget text = _blocked && extra == null
+    final Widget rendered = _blocked && extra == null
         ? _blocksFor(body)
         : _markdown(
             source,
@@ -861,6 +863,9 @@ class _MarkdownBodyState extends State<MarkdownBody> {
               (false, final extra?) => extra,
             },
           );
+    final Widget text = (!_blocked || extra != null) && containsPipeTable(source)
+        ? HorizontalDragRegion(child: rendered)
+        : rendered;
 
     Widget withTint(TableTint tint) => GptMarkdownTheme(
       gptThemeData: MarkdownBody._themeFor(theme, widget.secondary, l10n, tint, reply: reply),

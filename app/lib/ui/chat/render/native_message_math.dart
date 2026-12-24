@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -5,6 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:val_latex_flutter/val_latex_flutter.dart' as latex;
 
 import '../../common/native_panel_host.dart';
+import '../native_cache_memory.dart';
+import '../horizontal_drag_region.dart';
+import '../../../platform/native_panel.dart' show defaultMaxNativePanelPayloadBytes, nativePayloadFits;
 import '../../theme/native_card_theme.dart';
 import '../../theme/theme.dart';
 import 'markdown_math.dart' show mathScale;
@@ -18,12 +22,14 @@ class NativeMessageMath extends StatefulWidget {
     required this.style,
     required this.onTap,
     required this.source,
+    this.maxPayloadBytes = defaultMaxNativePanelPayloadBytes,
   });
 
   final String tex;
   final TextStyle style;
   final VoidCallback? onTap;
   final WidgetBuilder source;
+  final int maxPayloadBytes;
 
   @override
   State<NativeMessageMath> createState() => _NativeMessageMathState();
@@ -67,18 +73,25 @@ class _NativeMessageMathState extends State<NativeMessageMath> {
       };
     }
     final revision = _revision;
-    return NativePanelHost(
-      key: ValueKey(drawing.height),
-      viewType: 'dsh/native/message_math',
-      model: _model!,
-      initialHeight: drawing.height,
-      horizontalDrag: true,
-      textGestures: tap,
-      inlineRetry: true,
-      retryKey: const ValueKey('message-math-retry'),
-      onAction: (call) async {
-        if (!mounted || call.method != 'tap' || revision != _revision) return;
-        if (call.arguments case {'revision': final int current} when current == revision) widget.onTap?.call();
+    if (!nativePayloadFits(_model, widget.maxPayloadBytes)) return widget.source(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final panel = NativePanelHost(
+          key: ValueKey(drawing.height),
+          viewType: 'dsh/native/message_math',
+          model: _model!,
+          initialHeight: drawing.height,
+          horizontalDrag: true,
+          textGestures: tap,
+          maxPayloadBytes: widget.maxPayloadBytes,
+          inlineRetry: true,
+          retryKey: const ValueKey('message-math-retry'),
+          onAction: (call) async {
+            if (!mounted || call.method != 'tap' || revision != _revision) return;
+            if (call.arguments case {'revision': final int current} when current == revision) widget.onTap?.call();
+          },
+        );
+        return HorizontalDragRegion(enabled: drawing.width > constraints.maxWidth, child: panel);
       },
     );
   }
@@ -86,7 +99,68 @@ class _NativeMessageMathState extends State<NativeMessageMath> {
 
 typedef _Drawing = ({double width, double height, List<Map<String, Object>> ops});
 
+/// Formula shaping is expensive and independent of the mounted platform view.
+/// Reuse settled drawings when a long conversation scrolls them back in, with
+/// both entry and retained-byte bounds so formula-heavy chats cannot grow the
+/// cache without limit.
+const _maxNativeMathCacheEntries = 24;
+const _maxNativeMathCacheBytes = 4 * 1024 * 1024;
+final _nativeMathCache = LinkedHashMap<(String, double, int, double), ({_Drawing drawing, int weight})>();
+int _nativeMathCacheWeight = 0;
+bool _nativeMathWatchFonts = false;
+
+@visibleForTesting
+int debugNativeMathLayoutCount = 0;
+
+@visibleForTesting
+int get debugNativeMathCacheEntries => _nativeMathCache.length;
+
+void clearNativeMessageMathCache() {
+  _nativeMathCache.clear();
+  _nativeMathCacheWeight = 0;
+}
+
 _Drawing? _formula(String tex, double em, int ink, double ratio) {
+  watchNativeChatCacheMemory(clearNativeMessageMathCache);
+  if (!_nativeMathWatchFonts) {
+    _nativeMathWatchFonts = true;
+    // A font that finishes loading changes glyph outlines and advances.
+    PaintingBinding.instance.systemFonts.addListener(clearNativeMessageMathCache);
+  }
+  final key = (tex, em, ink, ratio);
+  final cached = _nativeMathCache.remove(key);
+  if (cached != null) {
+    _nativeMathCache[key] = cached;
+    return cached.drawing;
+  }
+  debugNativeMathLayoutCount++;
+  final drawing = _layoutFormula(tex, em, ink, ratio);
+  if (drawing == null) return null;
+  final weight =
+      tex.length * 2 +
+      drawing.ops.fold<int>(64, (total, op) {
+        final points = op['points'];
+        final text = op['text'];
+        return total +
+            (points is Float32List
+                ? points.lengthInBytes
+                : text is String
+                ? text.length * 2 + 96
+                : 128);
+      });
+  if (weight <= _maxNativeMathCacheBytes) {
+    while (_nativeMathCache.isNotEmpty &&
+        (_nativeMathCache.length >= _maxNativeMathCacheEntries ||
+            _nativeMathCacheWeight + weight > _maxNativeMathCacheBytes)) {
+      _nativeMathCacheWeight -= _nativeMathCache.remove(_nativeMathCache.keys.first)!.weight;
+    }
+    _nativeMathCache[key] = (drawing: drawing, weight: weight);
+    _nativeMathCacheWeight += weight;
+  }
+  return drawing;
+}
+
+_Drawing? _layoutFormula(String tex, double em, int ink, double ratio) {
   if (tex.trim().isEmpty || tex.length > 32768) return null;
   latex.registerValLatexLicenses();
   try {

@@ -24,7 +24,8 @@ import '../../../state/emoji_state.dart';
 import '../../../state/image_snapshots.dart';
 import '../../../state/sessions_state.dart';
 import '../../../media/gallery.dart' show imageProviderBytes;
-import '../../../platform/native_panel.dart' show NativePanelResizeNotification;
+import '../../../platform/native_panel.dart'
+    show NativePanelResizeNotification, defaultMaxNativePanelPayloadBytes, nativePayloadFits;
 import '../../common/native_action_panel.dart' show nativeActionsProvider;
 import '../../common/native_panel_host.dart';
 import '../../theme/native_card_theme.dart';
@@ -857,6 +858,36 @@ class _MarkdownImageState extends ConsumerState<MarkdownImage> {
     required Widget Function(Object? error) failed,
   }) {
     _galleryImage = provider;
+    Widget flutterRaster([Uint8List? bytes]) {
+      final sourceProvider = bytes == null ? provider : MemoryImage(bytes);
+      // Emoji packs cap both axes at 512px but permit e.g. 512×1. Resizing that
+      // to an em-sized fit box can round the short axis to zero. Keep its source
+      // decode and fit it at paint time; the gallery also retains the original.
+      final resized = _emojiSide != null
+          ? sourceProvider
+          : inlineImageProvider(sourceProvider, MediaQuery.devicePixelRatioOf(context), _hint);
+      _inlineProvider = resized;
+      return _SizeProbe(
+        provider: resized,
+        sizeKey: _sizeKey,
+        child: Image(
+          key: ValueKey((resized, _attempt)),
+          image: resized,
+          fit: BoxFit.contain,
+          gaplessPlayback: true,
+          frameBuilder: (context, image, frame, synchronous) {
+            if (frame == null) return placeholder();
+            return _framed(image, onTap: () => _open(provider), onLongPress: () => _actions(provider));
+          },
+          errorBuilder: (context, error, _) {
+            _galleryImage = null;
+            _workspaceGallery = false;
+            return failed(error);
+          },
+        ),
+      );
+    }
+
     if (ref.watch(nativeActionsProvider)) {
       final cache = ref.watch(_nativeImageSizesProvider);
       final source = _source is DataImageSource && provider is MemoryImage ? cache.inlineId(provider.bytes) : _sizeKey;
@@ -885,34 +916,10 @@ class _MarkdownImageState extends ConsumerState<MarkdownImage> {
         onLoaded: (image) => _galleryImage = image,
         onOpen: () => _open(_galleryImage),
         onActions: () => _actions(_galleryImage ?? provider),
+        fallback: flutterRaster,
       );
     }
-    // Emoji packs cap both axes at 512px but permit e.g. 512×1. Resizing that
-    // to an em-sized fit box can round the short axis to zero. Keep its source
-    // decode and fit it at paint time; the gallery also retains the original.
-    final resized = _emojiSide != null
-        ? provider
-        : inlineImageProvider(provider, MediaQuery.devicePixelRatioOf(context), _hint);
-    _inlineProvider = resized;
-    return _SizeProbe(
-      provider: resized,
-      sizeKey: _sizeKey,
-      child: Image(
-        key: ValueKey((resized, _attempt)),
-        image: resized,
-        fit: BoxFit.contain,
-        gaplessPlayback: true,
-        frameBuilder: (context, image, frame, synchronous) {
-          if (frame == null) return placeholder();
-          return _framed(image, onTap: () => _open(provider), onLongPress: () => _actions(provider));
-        },
-        errorBuilder: (context, error, _) {
-          _galleryImage = null;
-          _workspaceGallery = false;
-          return failed(error);
-        },
-      ),
-    );
+    return flutterRaster();
   }
 
   /// [image] constrained to the column and [maxMarkdownImageHeight] (or the
