@@ -1,18 +1,26 @@
-// Verifies a person's GitHub Star on the project repository using the zero-scope
-// GitHub OAuth credential shared with Creative Workshop (`workshopAccountProvider`),
-// then claims their global sequential Whale Island number & authoritative DNA.
+// Verifies a person's GitHub Star on the project repository using the
+// zero-scope stargazer account, then claims their global sequential Whale
+// Island number & authoritative DNA.
 
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../companion/social/social_identity.dart';
+import '../github/github_client.dart';
 import '../update/update_config.dart' show projectRepo;
 import '../whale_island/whale_island_client.dart';
-import '../workshop/workshop_models.dart';
 import 'easter_egg_state.dart';
+import 'github_account_state.dart';
 import 'star_prompt.dart';
-import 'workshop_account_state.dart';
+
+/// Kept at the original key so an existing star-verification login still
+/// restores. This legacy-named credential is never deleted merely because the
+/// Creative Workshop was removed.
+const githubStargazerAccountKey = 'workshop.github.account.v1';
+final githubStargazerAccountProvider = NotifierProvider<GitHubAccountController, GitHubAccountState>(
+  () => GitHubAccountController(storageKey: githubStargazerAccountKey, scope: ''),
+);
 
 enum StargazerVerifyPhase { idle, checking, notStarred, authRequired, unconfigured, networkError, verified }
 
@@ -43,7 +51,7 @@ typedef StargazerRepoCheck = Future<({bool starred, int? starredAtMs})> Function
 typedef WhaleIslandClaimCheck = Future<WhaleIslandClaimResult> Function(Ref ref, String token);
 
 final stargazerRepoCheckProvider = Provider<StargazerRepoCheck>((_) {
-  return (ref, token) => ref.read(workshopGitHubProvider).checkRepoStarred(token, projectRepo);
+  return (ref, token) => ref.read(githubDeviceFlowProvider).checkRepoStarred(token, projectRepo);
 });
 
 final whaleIslandClaimProvider = Provider<WhaleIslandClaimCheck>((_) {
@@ -78,20 +86,20 @@ class StargazerVerifyController extends Notifier<StargazerVerifyState> {
   /// temporarily unreachable; in that case [StargazerVerifyState.claimError] surfaces a
   /// recoverable sync action instead of locking out the verified star).
   Future<bool> verifySignedInAccount() async {
-    final account = ref.read(workshopAccountProvider);
+    final account = ref.read(githubStargazerAccountProvider);
     final credential = account.credential;
     final id = account.id;
     final login = account.login;
-    if (account.phase != WorkshopAccountPhase.signedIn || credential == null || id == null || login == null) {
+    if (account.phase != GitHubAccountPhase.signedIn || credential == null || id == null || login == null) {
       state = const StargazerVerifyState(phase: StargazerVerifyPhase.authRequired);
       return false;
     }
 
     state = StargazerVerifyState(phase: StargazerVerifyPhase.checking, checkedLogin: login);
     try {
-      final fresh = await ref.read(workshopAccountProvider.notifier).ensureFresh();
+      final fresh = await ref.read(githubStargazerAccountProvider.notifier).ensureFresh();
       if (!ref.mounted) return false;
-      if (fresh == null || ref.read(workshopAccountProvider).phase != WorkshopAccountPhase.signedIn) {
+      if (fresh == null || ref.read(githubStargazerAccountProvider).phase != GitHubAccountPhase.signedIn) {
         state = const StargazerVerifyState(phase: StargazerVerifyPhase.authRequired);
         return false;
       }
@@ -108,7 +116,7 @@ class StargazerVerifyController extends Notifier<StargazerVerifyState> {
       final newlyForged = egg.recordVerifiedStargazer(githubId: id, login: login, starredAtMs: res.starredAtMs);
       unawaited(ref.read(starPromptProvider.notifier).finish());
 
-      final next = await ref.read(workshopAccountProvider.notifier).ensureFresh();
+      final next = await ref.read(githubStargazerAccountProvider.notifier).ensureFresh();
       if (!ref.mounted) return false;
       final claimError = next == null ? WhaleIslandClaimError.unauthorized : await _claimIsland(next.token);
       if (!ref.mounted) return true;
@@ -119,10 +127,10 @@ class StargazerVerifyController extends Notifier<StargazerVerifyState> {
         claimError: claimError,
       );
       return true;
-    } on WorkshopException catch (e) {
+    } on GitHubException catch (e) {
       if (!ref.mounted) return false;
-      if (e.code == 'workshop_account_auth_invalid') {
-        final recovered = await ref.read(workshopAccountProvider.notifier).recoverRefusedAccount();
+      if (e.code == 'github_account_auth_invalid') {
+        final recovered = await ref.read(githubStargazerAccountProvider.notifier).recoverRefusedAccount();
         if (ref.mounted) {
           state = StargazerVerifyState(
             phase: recovered ? StargazerVerifyPhase.networkError : StargazerVerifyPhase.authRequired,
@@ -132,7 +140,7 @@ class StargazerVerifyController extends Notifier<StargazerVerifyState> {
         return false;
       }
       state = StargazerVerifyState(
-        phase: e.code == 'workshop_account_unconfigured' || e.code == 'workshop_unconfigured'
+        phase: e.code == 'github_account_unconfigured'
             ? StargazerVerifyPhase.unconfigured
             : StargazerVerifyPhase.networkError,
         checkedLogin: login,
@@ -149,10 +157,10 @@ class StargazerVerifyController extends Notifier<StargazerVerifyState> {
   /// Retries claiming the global sequential number & authoritative DNA for a
   /// Stargazer whose local star is already verified.
   Future<bool> syncWhaleIslandClaim() async {
-    final account = ref.read(workshopAccountProvider);
+    final account = ref.read(githubStargazerAccountProvider);
     final credential = account.credential;
     final login = account.login ?? ref.read(easterEggProvider).stargazer?.login;
-    if (account.phase != WorkshopAccountPhase.signedIn || credential == null) {
+    if (account.phase != GitHubAccountPhase.signedIn || credential == null) {
       state = StargazerVerifyState(
         phase: ref.read(easterEggProvider).isStargazer
             ? StargazerVerifyPhase.verified
@@ -164,9 +172,9 @@ class StargazerVerifyController extends Notifier<StargazerVerifyState> {
     }
 
     state = StargazerVerifyState(phase: StargazerVerifyPhase.verified, checkedLogin: login, syncingClaim: true);
-    final WorkshopAccountCredential? fresh;
+    final GitHubAccountCredential? fresh;
     try {
-      fresh = await ref.read(workshopAccountProvider.notifier).ensureFresh();
+      fresh = await ref.read(githubStargazerAccountProvider.notifier).ensureFresh();
     } on Object {
       if (!ref.mounted) return false;
       state = StargazerVerifyState(
@@ -190,10 +198,10 @@ class StargazerVerifyController extends Notifier<StargazerVerifyState> {
     var claimError = await _claimIsland(fresh.token);
     if (!ref.mounted) return claimError == null;
     if (claimError == WhaleIslandClaimError.unauthorized) {
-      final recovered = await ref.read(workshopAccountProvider.notifier).recoverRefusedAccount();
+      final recovered = await ref.read(githubStargazerAccountProvider.notifier).recoverRefusedAccount();
       if (!ref.mounted) return false;
       if (recovered) {
-        final next = ref.read(workshopAccountProvider).credential;
+        final next = ref.read(githubStargazerAccountProvider).credential;
         if (next != null) {
           claimError = await _claimIsland(next.token);
           if (!ref.mounted) return claimError == null;

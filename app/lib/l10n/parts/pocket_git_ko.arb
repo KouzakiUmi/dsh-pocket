@@ -3,9 +3,33 @@
   "pocketGitRestoring": "로그인 상태 확인 중…",
   "pocketGitConnect": "로컬 도구와 에이전트가 이 계정으로 비공개 저장소를 읽고 쓸 수 있게 됩니다.",
   "pocketGitDetails": "HTTPS를 통한 로컬 Git, gh, 에이전트가 이 계정으로 공개·비공개 저장소를 읽고 쓰고(repo), 조직 멤버십을 읽고(read:org), Actions 워크플로를 편집(workflow)할 수 있습니다. 로컬 작업을 신뢰하는 경우에만 승인하세요.",
-  "pocketGitDisconnect": "로그아웃하면 DSH Pocket이 HTTPS를 통한 로컬 Git과 gh에 이 자격 증명을 더는 제공하지 않습니다. 크리에이티브 워크숍과 풀 리퀘스트 계정은 기존처럼 로그인 상태를 유지합니다.",
+  "pocketGitDisconnect": "로그아웃하면 DSH Pocket이 HTTPS를 통한 로컬 Git과 gh에 이 자격 증명을 더는 제공하지 않습니다. 이 기기의 다른 GitHub 계정 연결은 변경되지 않아요.",
   "pocketGitSyncing": "로컬 도구 접근 권한 동기화 중…",
   "pocketGitConnected": "로컬 도구에 연결됨",
   "pocketGitSyncFailed": "로컬 도구에 연결할 수 없습니다",
-  "pocketGitClearFailed": "로컬 도구가 여전히 접근 권한을 가질 수 있습니다. 지우려면 다시 시도하세요."
+  "pocketGitClearFailed": "로컬 도구가 여전히 접근 권한을 가질 수 있습니다. 지우려면 다시 시도하세요.",
+  "githubSignInTitle": "GitHub로 로그인",
+  "githubSignInLead": "이 앱이 GitHub 계정을 사용하도록 허용해 주세요. 계속하기 전에 GitHub에 표시된 권한을 확인하세요.",
+  "githubSignInPreparing": "GitHub에서 인증 코드를 받아오는 중…",
+  "githubSignInSteps": "GitHub 인증 페이지에 코드를 입력하고 권한을 승인한 뒤 여기로 돌아오세요.",
+  "githubSignInOpen": "복사하고 GitHub 열기",
+  "githubSignInCopied": "인증 코드를 복사했어요",
+  "githubSignInWaiting": "GitHub 승인을 기다리는 중…",
+  "githubSignInExpired": "인증 코드가 만료됐어요.",
+  "githubSignInDenied": "GitHub에서 권한 승인을 취소했어요.",
+  "githubSignInNetwork": "GitHub에 연결할 수 없어요. 네트워크를 확인한 뒤 다시 시도해 주세요.",
+  "githubSignInRejected": "GitHub에서 이 앱의 권한 요청을 거부했습니다. 앱 권한을 확인하거나 잠시 후 다시 시도해 주세요.",
+  "githubSignInUnconfigured": "이 빌드에는 아직 GitHub 로그인이 설정되지 않았어요.",
+  "githubSignInAgain": "인증 코드 다시 받기",
+  "githubAccountLine": "GitHub 계정 {login}",
+  "githubAccountSignOut": "로그아웃",
+  "githubAccountSignedOut": "이 기기에서 로그아웃했어요. 권한을 완전히 해제하려면 GitHub 설정의 'Applications'에서 제거해 주세요.",
+  "githubAccountSignOutFailed": "로그아웃하지 못했어요. 잠시 후 다시 시도해 주세요.",
+  "@githubAccountLine": {
+    "placeholders": {
+      "login": {
+        "type": "String"
+      }
+    }
+  }
 }

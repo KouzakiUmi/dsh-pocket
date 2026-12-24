@@ -3,9 +3,33 @@
   "pocketGitRestoring": "サインイン状態を確認中…",
   "pocketGitConnect": "ローカルのツールとエージェントがこのアカウントでプライベートリポジトリを読み書きできるようになります。",
   "pocketGitDetails": "HTTPS 経由のローカル Git、gh、エージェントがこのアカウントで公開・非公開リポジトリの読み書き (repo)、組織メンバーシップの読み取り (read:org)、Actions ワークフローの編集 (workflow) を行えます。ローカルタスクを信頼できる場合のみ承認してください。",
-  "pocketGitDisconnect": "サインアウトすると、DSH Pocket は HTTPS 経由のローカル Git と gh にこの認証情報を提供しなくなります。クリエイティブワークショップとプルリクエストのアカウントは従来どおりサインインされたままです。",
+  "pocketGitDisconnect": "サインアウトすると、DSH Pocket は HTTPS 経由のローカル Git と gh にこの認証情報を提供しなくなります。この端末の他の GitHub アカウント連携は変更されません。",
   "pocketGitSyncing": "ローカルツールへアクセスを同期中…",
   "pocketGitConnected": "ローカルツールに接続しました",
   "pocketGitSyncFailed": "ローカルツールに接続できませんでした",
-  "pocketGitClearFailed": "ローカルツールにアクセスが残っている可能性があります。再試行して削除してください。"
+  "pocketGitClearFailed": "ローカルツールにアクセスが残っている可能性があります。再試行して削除してください。",
+  "githubSignInTitle": "GitHubでログイン",
+  "githubSignInLead": "このアプリに GitHub アカウントの使用を許可します。続行する前に GitHub に表示される権限を確認してください。",
+  "githubSignInPreparing": "GitHubから認証コードを取得中…",
+  "githubSignInSteps": "GitHubの認証ページでコードを入力して認可し、この画面に戻ってください。",
+  "githubSignInOpen": "コピーしてGitHubを開く",
+  "githubSignInCopied": "コードをコピーしました",
+  "githubSignInWaiting": "GitHubでの認可を待っています…",
+  "githubSignInExpired": "認証コードの有効期限が切れました。",
+  "githubSignInDenied": "GitHubでの認可がキャンセルされました。",
+  "githubSignInNetwork": "GitHubに接続できません。ネットワークを確認して再試行してください。",
+  "githubSignInRejected": "GitHub がこのアプリの認可リクエストを拒否しました。アプリの認可を確認するか、しばらくしてから再試行してください。",
+  "githubSignInUnconfigured": "このビルドではまだGitHubログインが設定されていません。",
+  "githubSignInAgain": "コードを再取得",
+  "githubAccountLine": "GitHubアカウント {login}",
+  "githubAccountSignOut": "ログアウト",
+  "githubAccountSignedOut": "この端末からログアウトしました。認可を完全に取り消すには、GitHub設定の「Applications」から削除してください。",
+  "githubAccountSignOutFailed": "ログアウトできませんでした。しばらくしてからお試しください。",
+  "@githubAccountLine": {
+    "placeholders": {
+      "login": {
+        "type": "String"
+      }
+    }
+  }
 }

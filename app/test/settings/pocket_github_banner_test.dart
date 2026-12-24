@@ -5,8 +5,7 @@ import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/remote/secret_store.dart' show MemorySecretStore;
 import 'package:dsh_app/state/pocket_git_account.dart';
 import 'package:dsh_app/state/pull_request/pull_request_state.dart' show pullRequestAccountKey;
-import 'package:dsh_app/state/workshop_account_state.dart';
-import 'package:dsh_app/state/workshop_dependencies.dart';
+import 'package:dsh_app/state/stargazer_verify_state.dart' show githubStargazerAccountKey;
 import 'package:dsh_app/ui/settings/settings_screen.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:flutter/material.dart';
@@ -14,8 +13,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../state/workshop_auth_test_support.dart';
-import '../workshop/support.dart' show FakeWorkshopHttp, workshopJsonResponse;
+import '../github/support.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -23,12 +21,12 @@ void main() {
   final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
-  test('restores only the local tools account and clears it without touching Workshop or PR', () async {
+  test('restores only the local tools account and clears it without touching PR or star bindings', () async {
     final saved = jsonEncode({'token': 'fixture_local', 'login': 'test-user', 'id': 42});
     final other = jsonEncode({'token': 'fixture_other', 'login': 'unrelated', 'id': 7});
     final store = MemorySecretStore({
       pocketGitAccountKey: saved,
-      workshopAccountKey: other,
+      githubStargazerAccountKey: other,
       pullRequestAccountKey: other,
     });
     final calls = <String>[];
@@ -41,7 +39,7 @@ void main() {
       });
       return true;
     });
-    final scope = ProviderContainer(overrides: [workshopAccountStoreProvider.overrideWithValue(store)]);
+    final scope = ProviderContainer(overrides: [githubAccountStoreProvider.overrideWithValue(store)]);
     addTearDown(scope.dispose);
     final sub = scope.listen(pocketGitBridgeProvider, (_, _) {}, fireImmediately: true);
     addTearDown(sub.close);
@@ -55,7 +53,7 @@ void main() {
     await account.signOut();
     expect(await scope.read(pocketGitBridgeProvider.future), isTrue);
     expect(calls, ['local', 'clear']);
-    expect(store.values.keys, unorderedEquals([workshopAccountKey, pullRequestAccountKey]));
+    expect(store.values.keys, unorderedEquals([githubStargazerAccountKey, pullRequestAccountKey]));
     expect(store.values.values.every((value) => value == other), isTrue);
   });
 
@@ -64,7 +62,7 @@ void main() {
     final other = jsonEncode({'token': 'fixture_other', 'login': 'unrelated', 'id': 8});
     final store = MemorySecretStore({
       pocketGitLegacyAccountKey: old,
-      workshopAccountKey: other,
+      githubStargazerAccountKey: other,
       pullRequestAccountKey: other,
     });
     final calls = <Object?>[];
@@ -73,7 +71,7 @@ void main() {
       calls.add(call.arguments);
       return true;
     });
-    final scope = ProviderContainer(overrides: [workshopAccountStoreProvider.overrideWithValue(store)]);
+    final scope = ProviderContainer(overrides: [githubAccountStoreProvider.overrideWithValue(store)]);
     addTearDown(scope.dispose);
     final sub = scope.listen(pocketGitBridgeProvider, (_, _) {}, fireImmediately: true);
     addTearDown(sub.close);
@@ -81,17 +79,16 @@ void main() {
     expect(account.clientId, pocketGitClientId);
     expect(account.legacyStorageKeys, contains(pocketGitLegacyAccountKey));
     await account.ready;
-    expect(scope.read(pocketGitAccountProvider).phase, WorkshopAccountPhase.signedOut);
+    expect(scope.read(pocketGitAccountProvider).phase, GitHubAccountPhase.signedOut);
     expect(await scope.read(pocketGitBridgeProvider.future), isTrue);
     expect(calls, [null]);
     expect(store.values.containsKey(pocketGitLegacyAccountKey), isFalse);
-    expect(store.values.keys, unorderedEquals([workshopAccountKey, pullRequestAccountKey]));
+    expect(store.values.keys, unorderedEquals([githubStargazerAccountKey, pullRequestAccountKey]));
     expect(store.values.values.every((value) => value == other), isTrue);
   });
 
   testWidgets('device login, retries and sign-out only mirror the dedicated account', (tester) async {
-    final account = AuthAccountController(authSignedOut);
-    final workshop = AuthAccountController(authSignedIn());
+    final account = GitHubTestAccountController(githubSignedOut);
     final calls = <bool>[];
     bool success = true;
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -106,8 +103,7 @@ void main() {
       ProviderScope(
         overrides: [
           pocketGitAccountProvider.overrideWith(() => account),
-          workshopAccountProvider.overrideWith(() => workshop),
-          workshopAccountStoreProvider.overrideWithValue(MemorySecretStore()),
+          githubAccountStoreProvider.overrideWithValue(MemorySecretStore()),
         ],
         child: MaterialApp(
           theme: buildLightTheme(),
@@ -126,12 +122,11 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     expect(account.signInStarts, 1);
-    expect(workshop.signInStarts, 0);
     expect(find.text('TEST-CODE'), findsOneWidget);
     expect(find.textContaining('read:org'), findsOneWidget);
     expect(find.text('复制并打开 GitHub'), findsOneWidget);
     success = false;
-    account.emit(authSignedIn());
+    account.emit(githubSignedIn());
     await tester.pumpAndSettle();
     expect(find.text('TEST-CODE'), findsNothing);
     expect(find.textContaining('@test-user'), findsOneWidget);
@@ -158,7 +153,6 @@ void main() {
     expect(find.textContaining('绑定后'), findsOneWidget);
     expect(calls, [false, true, true, false, false]);
     expect(account.signInStarts, 1);
-    expect(workshop.signInStarts, 0);
   });
 
   test('an expired local tools token refreshes before the native bridge and updates storage', () async {
@@ -175,7 +169,7 @@ void main() {
     final other = jsonEncode({'token': 'fixture_other', 'login': 'unrelated', 'id': 7});
     final store = MemorySecretStore({
       pocketGitAccountKey: saved,
-      workshopAccountKey: other,
+      githubStargazerAccountKey: other,
       pullRequestAccountKey: other,
     });
     final timers = TestTimers();
@@ -185,8 +179,8 @@ void main() {
       calls.add(call.arguments);
       return true;
     });
-    final http = FakeWorkshopHttp(
-      (method, url, headers, body) => workshopJsonResponse({
+    final http = FakeGitHubHttp(
+      (method, url, headers, body) => githubJsonResponse({
         'access_token': 'fixture_new',
         'token_type': 'bearer',
         'scope': 'repo read:org workflow',
@@ -197,10 +191,10 @@ void main() {
     );
     final scope = ProviderContainer(
       overrides: [
-        workshopAccountStoreProvider.overrideWithValue(store),
-        workshopHttpFactoryProvider.overrideWithValue((_) => http),
-        workshopAccountClockProvider.overrideWithValue(() => now),
-        workshopAccountTimerProvider.overrideWithValue(timers.call),
+        githubAccountStoreProvider.overrideWithValue(store),
+        githubHttpFactoryProvider.overrideWithValue((_) => http),
+        githubAccountClockProvider.overrideWithValue(() => now),
+        githubAccountTimerProvider.overrideWithValue(timers.call),
       ],
     );
     addTearDown(scope.dispose);
@@ -224,7 +218,7 @@ void main() {
       (stored['token'], stored['refresh_token'], stored['expires_at']),
       ('fixture_new', 'fixture_refresh_new', nowMs + 28800000),
     );
-    expect(store.values[workshopAccountKey], other);
+    expect(store.values[githubStargazerAccountKey], other);
     expect(store.values[pullRequestAccountKey], other);
   });
 
@@ -248,9 +242,9 @@ void main() {
       return true;
     });
     var fail = true;
-    final http = FakeWorkshopHttp((method, url, headers, body) {
+    final http = FakeGitHubHttp((method, url, headers, body) {
       if (fail) throw const SocketException('offline');
-      return workshopJsonResponse({
+      return githubJsonResponse({
         'access_token': 'fixture_new',
         'token_type': 'bearer',
         'scope': 'repo read:org workflow',
@@ -261,10 +255,10 @@ void main() {
     });
     final scope = ProviderContainer(
       overrides: [
-        workshopAccountStoreProvider.overrideWithValue(store),
-        workshopHttpFactoryProvider.overrideWithValue((_) => http),
-        workshopAccountClockProvider.overrideWithValue(() => now),
-        workshopAccountTimerProvider.overrideWithValue(timers.call),
+        githubAccountStoreProvider.overrideWithValue(store),
+        githubHttpFactoryProvider.overrideWithValue((_) => http),
+        githubAccountClockProvider.overrideWithValue(() => now),
+        githubAccountTimerProvider.overrideWithValue(timers.call),
       ],
     );
     addTearDown(scope.dispose);
@@ -274,7 +268,7 @@ void main() {
     await pumpEventQueue();
     expect(await scope.read(pocketGitBridgeProvider.future), isFalse);
     expect(calls, isEmpty);
-    expect(scope.read(pocketGitAccountProvider).phase, WorkshopAccountPhase.signedIn);
+    expect(scope.read(pocketGitAccountProvider).phase, GitHubAccountPhase.signedIn);
     expect(scope.read(pocketGitAccountProvider).credential?.token, 'fixture_old');
     expect((jsonDecode(store.values[pocketGitAccountKey]!) as Map)['token'], 'fixture_old');
     fail = false;
@@ -305,15 +299,15 @@ void main() {
       calls.add(call.arguments);
       return true;
     });
-    final http = FakeWorkshopHttp(
-      (method, url, headers, body) => workshopJsonResponse({'error': 'bad_refresh_token'}, status: 400),
+    final http = FakeGitHubHttp(
+      (method, url, headers, body) => githubJsonResponse({'error': 'bad_refresh_token'}, status: 400),
     );
     final scope = ProviderContainer(
       overrides: [
-        workshopAccountStoreProvider.overrideWithValue(store),
-        workshopHttpFactoryProvider.overrideWithValue((_) => http),
-        workshopAccountClockProvider.overrideWithValue(() => now),
-        workshopAccountTimerProvider.overrideWithValue(timers.call),
+        githubAccountStoreProvider.overrideWithValue(store),
+        githubHttpFactoryProvider.overrideWithValue((_) => http),
+        githubAccountClockProvider.overrideWithValue(() => now),
+        githubAccountTimerProvider.overrideWithValue(timers.call),
       ],
     );
     addTearDown(scope.dispose);
@@ -324,7 +318,7 @@ void main() {
     expect(await scope.read(pocketGitBridgeProvider.future), isTrue);
     await pumpEventQueue();
     expect(calls, [null]);
-    expect(scope.read(pocketGitAccountProvider).phase, WorkshopAccountPhase.signedOut);
+    expect(scope.read(pocketGitAccountProvider).phase, GitHubAccountPhase.signedOut);
     expect(store.values.containsKey(pocketGitAccountKey), isFalse);
   });
 }
