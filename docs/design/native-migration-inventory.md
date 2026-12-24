@@ -327,6 +327,12 @@
 - 原生页承载标题/副标题、加载/不可用/重试、只读、tools/timeouts/reconnect/OAuth 分组、错误与保存/取消；数值编辑保留 Flutter 弹层和原输入过滤器，字段错误同时写入 detail 以确保可见。行 id 为稳定 `mcp-advanced-*`，不含 server/entry/revision。
 - route/form ticket 覆盖代次、路由、主机、连接/client、api/liveApi、server、detail/fields/entryId/revision、编辑版本/签名、saving 与 overlay；A→B→A、rowApi 变化、旧弹层与迟到 load/save 均被拒绝。新增 [native_mcp_advanced_test.dart](../../app/test/plugins/mcp/native_mcp_advanced_test.dart) 14 用例，MCP 表单→高级页集成回归改为原生行操作并保留原 base/旧 save 断言，已加入 `mcp-form` 套件，全部待 CI 与真机验证。
 
+### 开发主线：创意工坊发布（未发布）
+
+- Android 的[创意工坊发布页](../../app/lib/ui/workshop/workshop_publish_page.dart)（`WorkshopPublishPage`）在 Android 进入[原生设置页](../../app/lib/ui/workshop/native_workshop_publish_page.dart)，非 Android 保留原 Flutter 页；构造与 `open()` 返回 true 打开我的上传语义不变。原生页将 loading/unreachable/closed/signIn/disclosure/profile/checkFailed/sending/result/unfinished/sources/form/review 全部映射为 `workshop-step-*`/`workshop-action-*` 行；Dart 保留 `_restoreOnce/_onPublishChanged/_stepOf/_coverOf`、seen/felt/editing/formEpoch/seed/carry/rechecks/cover/autoCover/letGo 状态及 provider 调用顺序/参数。
+- 复杂 `WorkshopPublishForm`、封面选择/预览、来源列表/ZIP picker、披露/登录 sheet、review、放下记录确认暂留原 Flutter 子页/弹层；Android 主界面无旧整页回退。ticket 覆盖 generation/overlay/route/host/connection/client/access session/publish session/worker/account/accountId/publish state/source/input/phase/result/prepared，A→B→A、旧请求/旧渠道/新路由迟到结果均被拒绝，busy/operation token 防重复发送/重查，子页只移除本页拥有的 route。
+- 新增 [native_workshop_publish_test.dart](../../app/test/ui/workshop/native_workshop_publish_test.dart) 19 用例，旧 publish/browse/mine 测试固定非 Android 并保留断言，已接入 workshop 清单，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
