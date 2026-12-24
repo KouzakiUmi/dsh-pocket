@@ -3,6 +3,7 @@
 // in the book (its index), so entries keep their identity.
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dsh_tavern/dsh_tavern.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../tavern/tavern_provider.dart';
 import '../common/brief_notice.dart';
 import '../common/discard_guard.dart';
@@ -19,6 +21,8 @@ import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'native_tavern_lorebook_entry_page.dart';
+import 'native_tavern_lorebook_page.dart';
 import 'tavern_lorebook_test_page.dart';
 import 'tavern_stepper.dart';
 import 'tavern_widgets.dart';
@@ -77,6 +81,21 @@ class TavernLorebookPage extends ConsumerWidget {
 
   static Route<void> route(String characterId) =>
       MaterialPageRoute<void>(builder: (_) => TavernLorebookPage(characterId: characterId));
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      return NativeTavernLorebookPage(characterId: characterId);
+    }
+    return _FlutterTavernLorebookPage(characterId: characterId);
+  }
+}
+
+/// The original list, kept intact for platforms without the native viewport.
+class _FlutterTavernLorebookPage extends ConsumerWidget {
+  const _FlutterTavernLorebookPage({required this.characterId});
+
+  final String characterId;
 
   Future<void> _setEnabled(WidgetRef ref, int index, bool on) async {
     await ref.read(tavernProvider).updateCharacterBookEntry(characterId, index, {'enabled': on});
@@ -222,6 +241,11 @@ abstract class TavernEntryHome {
   Future<void> update(Tavern tavern, int index, Map<String, Object?> changes);
   Future<void> delete(Tavern tavern, int index);
 
+  /// The currently displayed target, when this home can read it synchronously.
+  /// The default preserves third-party homes; card and library homes override
+  /// it so a removed or replaced entry retires the editor's callbacks.
+  TavernBookEntry currentEntry(WidgetRef ref, TavernBookEntry entry) => entry;
+
   /// The list behind the page, read again.
   void refresh(WidgetRef ref);
 }
@@ -244,10 +268,29 @@ class TavernCardBookHome implements TavernEntryHome {
 
   @override
   void refresh(WidgetRef ref) => ref.invalidate(tavernCardBookProvider(characterId));
+
+  @override
+  TavernBookEntry currentEntry(WidgetRef ref, TavernBookEntry entry) {
+    final entries = ref.read(tavernCardBookProvider(characterId)).value?.entries;
+    if (entries == null) return entry;
+    for (final current in entries) {
+      if (current.index == entry.index) return current;
+    }
+    return (index: -1, entry: const {});
+  }
+}
+
+/// Identity for an entry across refreshes. Cards with an id keep it across
+/// reordering; legacy entries are compared by their source index and raw map.
+bool sameTavernBookEntry(TavernBookEntry a, TavernBookEntry b) {
+  if (a.index == b.index && identical(a.entry, b.entry)) return true;
+  final id = a.entry['id'];
+  if (id != null) return id == b.entry['id'];
+  return a.index == b.index && jsonEncode(a.entry) == jsonEncode(b.entry);
 }
 
 /// One entry, edited; [entry] null for a new one, added on save.
-class TavernLorebookEntryPage extends ConsumerStatefulWidget {
+class TavernLorebookEntryPage extends ConsumerWidget {
   const TavernLorebookEntryPage({super.key, required this.home, this.entry});
 
   final TavernEntryHome home;
@@ -261,10 +304,27 @@ class TavernLorebookEntryPage extends ConsumerStatefulWidget {
   );
 
   @override
-  ConsumerState<TavernLorebookEntryPage> createState() => _TavernLorebookEntryPageState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      return NativeTavernLorebookEntryPage(home: home, entry: entry);
+    }
+    return _FlutterTavernLorebookEntryPage(home: home, entry: entry);
+  }
 }
 
-class _TavernLorebookEntryPageState extends ConsumerState<TavernLorebookEntryPage> {
+/// The complete original editor, private so non-Android has no second public
+/// entry point and Android cannot accidentally fall back to it.
+class _FlutterTavernLorebookEntryPage extends ConsumerStatefulWidget {
+  const _FlutterTavernLorebookEntryPage({super.key, required this.home, this.entry});
+
+  final TavernEntryHome home;
+  final TavernBookEntry? entry;
+
+  @override
+  ConsumerState<_FlutterTavernLorebookEntryPage> createState() => _FlutterTavernLorebookEntryPageState();
+}
+
+class _FlutterTavernLorebookEntryPageState extends ConsumerState<_FlutterTavernLorebookEntryPage> {
   Map<String, Object?> get _old => widget.entry?.entry ?? const {};
 
   late final _name = TextEditingController(text: _old['comment'] is String ? _old['comment'] as String : '');
