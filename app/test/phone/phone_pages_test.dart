@@ -2,6 +2,7 @@
 // set-ups; the channel picker itself is dnd_channels_test.dart), 应用名单 with
 // its risk notes.
 
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/phone_state.dart';
 import 'package:dsh_app/ui/common/app_sheet.dart';
 import 'package:dsh_app/ui/common/ask_ai.dart';
@@ -291,8 +292,12 @@ void main() {
   });
 
   group('应用名单', () {
+    // The Flutter page stays for non-Android platforms; Android is
+    // native_phone_app_rules_test.dart.
+    final flutterOnly = [operatingSystemProvider.overrideWithValue('linux')];
+
     testWidgets('banks and payment are off limits; WeChat confirms each step', (tester) async {
-      await pumpPhone(tester, const PhoneAppRulesPage());
+      await pumpPhone(tester, const PhoneAppRulesPage(), overrides: flutterOnly);
       final deny = groupTitled('不碰');
       for (final app in ['支付宝', '云闪付', '招商银行', '中国工商银行']) {
         expect(find.descendant(of: deny, matching: find.text(app)), findsOneWidget);
@@ -302,7 +307,7 @@ void main() {
     });
 
     testWidgets('loosening shows the risk first; tightening does not', (tester) async {
-      final h = await pumpPhone(tester, const PhoneAppRulesPage());
+      final h = await pumpPhone(tester, const PhoneAppRulesPage(), overrides: flutterOnly);
       Future<void> pick(String app, String rule) async {
         await tester.tap(find.text(app));
         await tester.pumpAndSettle();
@@ -344,7 +349,7 @@ void main() {
     });
 
     testWidgets('adds an app by package name', (tester) async {
-      final h = await pumpPhone(tester, const PhoneAppRulesPage());
+      final h = await pumpPhone(tester, const PhoneAppRulesPage(), overrides: flutterOnly);
       await tester.tap(find.text('添加 App'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'not a package');
@@ -359,7 +364,7 @@ void main() {
     });
 
     testWidgets('unreadable list says so', (tester) async {
-      await pumpPhone(tester, const PhoneAppRulesPage(), missingNative: true);
+      await pumpPhone(tester, const PhoneAppRulesPage(), missingNative: true, overrides: flutterOnly);
       expect(find.text('读不到应用名单'), findsOneWidget);
       expect(find.byType(ListPageRow), findsNothing);
     });

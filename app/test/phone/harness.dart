@@ -38,6 +38,7 @@ Future<PhoneHarness> pumpPhone(
   HostRef host = HostRef.local,
   Size size = const Size(390, 2400),
   Brightness brightness = Brightness.light,
+  List<Override> overrides = const [],
 }) async {
   tester.view.devicePixelRatio = 2;
   tester.view.physicalSize = size * 2;
@@ -55,7 +56,10 @@ Future<PhoneHarness> pumpPhone(
     goldenApp(
       home: home,
       brightness: brightness,
-      overrides: phoneOverrides(runtime, host: host),
+      overrides: [
+        ...phoneOverrides(runtime, host: host),
+        ...overrides,
+      ],
     ),
   );
   await settlePhone(tester);
