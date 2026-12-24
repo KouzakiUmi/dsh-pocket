@@ -66,7 +66,8 @@ void main() {
           'source': 'platform',
           'errorType': 'OutOfMemoryError',
           'message': 'PRIVATE_CHAT',
-          'stack': 'io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPanelView(NativeFontPanelView.kt:42)\n'
+          'stack':
+              'io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPanelView(NativeFontPanelView.kt:42)\n'
               'io.flutter.embedding.engine.dart.DartMessenger(DartMessenger.java:880)\n'
               'android.os.Handler.handleCallback(Handler.java:942)',
         },
