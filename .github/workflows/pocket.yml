@@ -280,6 +280,7 @@ jobs:
             test/tavern/tavern_preset_page_test.dart test/tavern/tavern_settings_regroup_test.dart \
             test/tavern/native_tavern_presets_test.dart \
             test/tavern/native_tavern_preset_test.dart test/tavern/native_tavern_lorebook_test.dart \
+            test/tavern/native_tavern_library_book_test.dart \
             test/tavern/native_tavern_lorebook_test_page_test.dart \
             test/tavern/native_tavern_bookmarks_test.dart \
             test/tavern/tavern_packs_test.dart \

@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../tavern/tavern_book_entry.dart';
 import '../../tavern/tavern_provider.dart';
 import '../features/feature_kit.dart';
@@ -19,6 +20,7 @@ import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'native_tavern_library_book_page.dart';
 import 'tavern_lorebook_page.dart';
 import 'tavern_lorebooks_page.dart';
 
@@ -137,6 +139,22 @@ class TavernLibraryBookPage extends ConsumerWidget {
 
   static Route<void> route(String bookId) =>
       MaterialPageRoute<void>(builder: (_) => TavernLibraryBookPage(bookId: bookId));
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      return NativeTavernLibraryBookPage(bookId: bookId);
+    }
+    return _FlutterTavernLibraryBookPage(bookId: bookId);
+  }
+}
+
+/// The complete original page for platforms without the native settings
+/// viewport. Android deliberately has no fallback to this implementation.
+class _FlutterTavernLibraryBookPage extends ConsumerWidget {
+  const _FlutterTavernLibraryBookPage({required this.bookId});
+
+  final String bookId;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
