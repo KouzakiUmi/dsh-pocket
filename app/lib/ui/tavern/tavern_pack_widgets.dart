@@ -22,6 +22,7 @@ Future<bool> tavernPackConfirm(
   required String title,
   required String message,
   required String action,
+  void Function(ModalRoute<Object?> route, Route<dynamic>? nextRoute)? onRouteChanged,
 }) async {
   final l10n = context.l10n;
   final ok = await showAppDialog<bool>(
@@ -38,6 +39,7 @@ Future<bool> tavernPackConfirm(
         ),
       ],
     ),
+    onRouteChanged: onRouteChanged,
   );
   return ok == true;
 }
@@ -48,6 +50,7 @@ Future<void> showTavernPackIssues(
   required String title,
   required List<Map<String, Object?>> issues,
   String? note,
+  void Function(ModalRoute<Object?> route, Route<dynamic>? nextRoute)? onRouteChanged,
 }) => showAppSheet<void>(
   context,
   isScrollControlled: true,
@@ -78,6 +81,7 @@ Future<void> showTavernPackIssues(
       ),
     ),
   ),
+  onRouteChanged: onRouteChanged,
 );
 
 /// One diagnostic line; a blocking one in the error colour.
@@ -113,22 +117,30 @@ Future<TavernCastMapping?> importTavernPackCast(
   BuildContext context,
   WidgetRef ref,
   TavernPackVersionRef packRef,
-  TavernPackCast cast,
-) async {
+  TavernPackCast cast, {
+  Tavern? tavern,
+  bool Function()? owns,
+  void Function(ModalRoute<Object?> route, Route<dynamic>? nextRoute)? onRouteChanged,
+  bool waitForIssues = false,
+}) async {
+  bool stale() => owns?.call() ?? false;
+  bool current() => !stale() && context.mounted;
+  if (!current()) return null;
   final l10n = context.l10n;
   final ok = await tavernPackConfirm(
     context,
     title: l10n.tavernPackCastImportTitle(cast.name),
     message: l10n.tavernPackCastImportNote,
     action: l10n.tavernPackCastImportAction,
+    onRouteChanged: onRouteChanged,
   );
-  if (!ok || !context.mounted) return null;
-  final tavern = ref.read(tavernProvider);
+  if (!ok || !current()) return null;
+  final target = tavern ?? ref.read(tavernProvider);
   final key = '${packRef.installedPackId}\u0000${packRef.packVersion}\u0000${cast.resource}\u0000${cast.localId}';
   final intent = _unresolvedCastImports[key] ??= (operationId: tavernNewId(), domainId: null);
   TavernCastImportResult result;
   try {
-    result = await tavern.importDshgoCastMember(
+    result = await target.importDshgoCastMember(
       tavernPackCastSource(packRef, cast),
       cast.localId,
       operationId: intent.operationId,
@@ -136,20 +148,25 @@ Future<TavernCastMapping?> importTavernPackCast(
     );
     // Not known yet: the history of this very operation says; a later try
     // goes again in the same domain.
+    if (stale()) return null;
     if (result.receipt.committed == null) {
       final domainId = result.receipt.outcome.domainId;
       _unresolvedCastImports[key] = (operationId: intent.operationId, domainId: domainId);
-      result = await tavern.readDshgoCastImport(domainId, intent.operationId) ?? result;
+      result = await target.readDshgoCastImport(domainId, intent.operationId) ?? result;
     }
+    if (stale()) return null;
   } on TavernGameplayException catch (e) {
     // Refused: nothing was made; a new try is a new intent.
+    if (stale()) return null;
     _unresolvedCastImports.remove(key);
     if (context.mounted) showBriefNotice(context, tavernPackErrorText(l10n, e));
     return null;
   } on Object catch (e) {
-    if (context.mounted) showBriefNotice(context, tavernPackErrorText(l10n, e));
+    if (!current()) return null;
+    showBriefNotice(context, tavernPackErrorText(l10n, e));
     return null;
   }
+  if (stale()) return null;
   if (result.receipt.committed != null) _unresolvedCastImports.remove(key);
   if (!context.mounted) return result.mapping;
   switch (result.receipt.committed) {
@@ -158,27 +175,35 @@ Future<TavernCastMapping?> importTavernPackCast(
       showBriefNotice(context, l10n.tavernPackCastImported(cast.name));
       // Made, with something to know (media that did not come along).
       if (result.receipt.issues.isNotEmpty) {
-        unawaited(
-          showTavernPackIssues(
-            context,
-            title: l10n.tavernPackCastImported(cast.name),
-            issues: [
-              for (final issue in result.receipt.issues) {'type': issue.type, 'message': issue.message},
-            ],
-          ),
+        final showingImported = showTavernPackIssues(
+          context,
+          title: l10n.tavernPackCastImported(cast.name),
+          issues: [
+            for (final issue in result.receipt.issues) {'type': issue.type, 'message': issue.message},
+          ],
+          onRouteChanged: onRouteChanged,
         );
+        if (waitForIssues) {
+          await showingImported;
+        } else {
+          unawaited(showingImported);
+        }
       }
     case false:
-      unawaited(
-        showTavernPackIssues(
-          context,
-          title: l10n.tavernPackCastNotAdopted,
-          issues: [
-            for (final issue in [?result.receipt.outcome.issue, ...result.receipt.issues])
-              {'type': issue.type, 'message': issue.message},
-          ],
-        ),
+      final showingRejected = showTavernPackIssues(
+        context,
+        title: l10n.tavernPackCastNotAdopted,
+        issues: [
+          for (final issue in [?result.receipt.outcome.issue, ...result.receipt.issues])
+            {'type': issue.type, 'message': issue.message},
+        ],
+        onRouteChanged: onRouteChanged,
       );
+      if (waitForIssues) {
+        await showingRejected;
+      } else {
+        unawaited(showingRejected);
+      }
     case null:
       showBriefNotice(context, l10n.tavernPackCastUnknown(result.receipt.outcome.state.name));
   }

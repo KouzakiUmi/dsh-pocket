@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../tavern/tavern_packs.dart';
 import '../../tavern/tavern_provider.dart';
 import '../../tavern/tavern_tool_turns.dart' show tavernNewId;
@@ -18,12 +19,13 @@ import '../features/feature_kit.dart' show QuietSpinner;
 import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
+import 'native_tavern_pack_page.dart';
 import 'tavern_chat_files.dart' show tavernChatFileName;
 import 'tavern_pack_bindings_page.dart';
 import 'tavern_pack_widgets.dart';
 import 'tavern_widgets.dart' show kTavernSheetMargin, tavernCardSinkProvider;
 
-class TavernPackPage extends ConsumerStatefulWidget {
+class TavernPackPage extends ConsumerWidget {
   const TavernPackPage({super.key, required this.packRef});
 
   final TavernPackVersionRef packRef;
@@ -32,10 +34,26 @@ class TavernPackPage extends ConsumerStatefulWidget {
       MaterialPageRoute<void>(builder: (_) => TavernPackPage(packRef: packRef));
 
   @override
-  ConsumerState<TavernPackPage> createState() => _TavernPackPageState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      return NativeTavernPackPage(packRef: packRef);
+    }
+    return _FlutterTavernPackPage(packRef: packRef);
+  }
 }
 
-class _TavernPackPageState extends ConsumerState<TavernPackPage> {
+/// The complete original page for platforms without the native settings
+/// viewport. Android deliberately has no fallback to this implementation.
+class _FlutterTavernPackPage extends ConsumerStatefulWidget {
+  const _FlutterTavernPackPage({required this.packRef});
+
+  final TavernPackVersionRef packRef;
+
+  @override
+  ConsumerState<_FlutterTavernPackPage> createState() => _FlutterTavernPackPageState();
+}
+
+class _FlutterTavernPackPageState extends ConsumerState<_FlutterTavernPackPage> {
   late String _version = widget.packRef.packVersion;
   bool _busy = false;
 
