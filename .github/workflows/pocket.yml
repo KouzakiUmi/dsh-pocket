@@ -285,6 +285,7 @@ jobs:
             test/tavern/tavern_packs_test.dart \
             test/tavern/native_tavern_packs_test.dart \
             test/tavern/native_tavern_pack_test.dart \
+            test/tavern/native_tavern_pack_bindings_test.dart \
             test/tavern/tavern_drafts_test.dart test/tavern/native_tavern_drafts_test.dart \
             test/tavern/native_tavern_draft_history_test.dart \
             test/tavern/native_tavern_runs_test.dart \

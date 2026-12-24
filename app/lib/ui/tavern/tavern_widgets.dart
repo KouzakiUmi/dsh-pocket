@@ -189,29 +189,33 @@ Future<bool> _confirmDelete(
 const kTavernSheetMargin = EdgeInsets.fromLTRB(kSheetGutter, 16, kSheetGutter, 12);
 
 /// A one-row sheet of actions on something the person long-pressed.
-Future<void> showTavernActions(BuildContext context, List<(IconData, String, VoidCallback)> actions) =>
-    showAppSheet<void>(
-      context,
-      builder: (sheet) => SafeArea(
-        top: false,
-        child: SheetGroup(
-          margin: kTavernSheetMargin,
-          children: [
-            for (final (icon, title, onTap) in actions)
-              SettingsTile(
-                icon: icon,
-                tinted: false,
-                danger: icon == AppIcons.delete,
-                title: title,
-                onTap: () {
-                  Navigator.of(sheet).pop();
-                  onTap();
-                },
-              ),
-          ],
-        ),
-      ),
-    );
+Future<void> showTavernActions(
+  BuildContext context,
+  List<(IconData, String, VoidCallback)> actions, {
+  void Function(ModalRoute<Object?> route, Route<dynamic>? nextRoute)? onRouteChanged,
+}) => showAppSheet<void>(
+  context,
+  onRouteChanged: onRouteChanged,
+  builder: (sheet) => SafeArea(
+    top: false,
+    child: SheetGroup(
+      margin: kTavernSheetMargin,
+      children: [
+        for (final (icon, title, onTap) in actions)
+          SettingsTile(
+            icon: icon,
+            tinted: false,
+            danger: icon == AppIcons.delete,
+            title: title,
+            onTap: () {
+              Navigator.of(sheet).pop();
+              onTap();
+            },
+          ),
+      ],
+    ),
+  ),
+);
 
 /// Our own sample card (assets/tavern), written for DSH Go: two greetings,
 /// example lines and a small lorebook to try the tavern with.

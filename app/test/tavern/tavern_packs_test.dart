@@ -26,9 +26,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/test_fonts.dart';
 
-const _revision = TavernGameplayRevision(domainId: 'd1', revision: 2);
+const packsTestRevision = TavernGameplayRevision(domainId: 'd1', revision: 2);
+const _revision = packsTestRevision;
 
-TavernPackVersion _version(String id, String version, {bool removed = false}) => TavernPackVersion(
+TavernPackVersion testPackVersion(String id, String version, {bool removed = false}) => TavernPackVersion(
   ref: TavernPackVersionRef(installedPackId: 'i-$id', packVersion: version),
   externalPackId: id,
   digest: 'x',
@@ -75,35 +76,50 @@ TavernPackVersion _version(String id, String version, {bool removed = false}) =>
   removed: removed,
 );
 
-TavernPackBinding _binding(String id, String pack, int order) => TavernPackBinding(
-  bindingId: id,
-  bindingRevision: 1,
-  packRef: TavernPackVersionRef(installedPackId: 'i-$pack', packVersion: '1'),
-  enabled: true,
-  removed: false,
-  order: order,
-  onceEpoch: 1,
-  aliases: const {},
-  sourceMap: const [],
-);
+TavernPackBinding testPackBinding(String id, String pack, int order, {bool enabled = true, bool removed = false}) =>
+    TavernPackBinding(
+      bindingId: id,
+      bindingRevision: 1,
+      packRef: TavernPackVersionRef(installedPackId: 'i-$pack', packVersion: '1'),
+      enabled: enabled,
+      removed: removed,
+      order: order,
+      onceEpoch: 1,
+      aliases: const {},
+      sourceMap: const [],
+    );
 
-class _Packs extends PreviewTavern {
-  _Packs() : super(tick: Duration.zero);
+class PacksFake extends PreviewTavern {
+  PacksFake() : super(tick: Duration.zero);
 
   var installed = <TavernPackVersion>[];
+  var listCalls = 0;
+  var failList = false;
+  Completer<void>? listGate;
   final imported = <Uint8List>[];
   final removals = <({TavernGameplayRevision expected, String operation})>[];
   var reads = 0;
+  var failRead = false;
+  Object? readError;
+  Completer<void>? readGate;
+  var snapshotIssues = const <Map<String, Object?>>[];
   final saves = <({TavernGameplayRevision expected, List<Map<String, Object?>> edits})>[];
-  TavernGameplayException? saveError;
+  final operations = <String>[];
+  Object? saveError;
+  Completer<void>? saveGate;
 
   var bindings = [_binding('a', 'alpha', 0), _binding('b', 'beta', 1)];
 
   @override
-  Future<List<TavernPackVersion>> listGameplayPacks({bool includeRemoved = false}) async => [
-    for (final v in installed)
-      if (includeRemoved || !v.removed) v,
-  ];
+  Future<List<TavernPackVersion>> listGameplayPacks({bool includeRemoved = false}) async {
+    listCalls++;
+    if (listGate case final gate?) await gate.future;
+    if (failList) throw StateError('pack list failed');
+    return [
+      for (final v in installed)
+        if (includeRemoved || !v.removed) v,
+    ];
+  }
 
   @override
   Future<TavernPackImportResult> importGameplayPack(Uint8List bytes) async {
@@ -128,11 +144,14 @@ class _Packs extends PreviewTavern {
   }
 
   TavernPackScopeSnapshot _snapshot(TavernPackScopeTarget scope) =>
-      TavernPackScopeSnapshot(scope: scope, token: _revision, bindings: bindings);
+      TavernPackScopeSnapshot(scope: scope, token: _revision, bindings: bindings, issues: snapshotIssues);
 
   @override
   Future<TavernPackScopeSnapshot> readGameplayBindings(TavernPackScopeTarget scope) async {
     reads++;
+    if (readGate case final gate?) await gate.future;
+    if (readError case final error?) throw error;
+    if (failRead) throw StateError('binding read failed');
     return scope.kind == TavernGameplayScope.character
         ? _snapshot(scope)
         : TavernPackScopeSnapshot(scope: scope, token: _revision, bindings: const []);
@@ -146,6 +165,8 @@ class _Packs extends PreviewTavern {
     required List<TavernPackBindingEdit> edits,
   }) async {
     saves.add((expected: expected, edits: [for (final e in edits) e.toJson()]));
+    operations.add(operationId);
+    if (saveGate case final gate?) await gate.future;
     if (saveError case final error?) throw error;
     return TavernPackBindingReceipt(
       operationId: operationId,
@@ -200,6 +221,11 @@ class _Packs extends PreviewTavern {
     return Uint8List.fromList([1, 2, 3]);
   }
 }
+
+typedef _Packs = PacksFake;
+TavernPackVersion _version(String id, String version, {bool removed = false}) =>
+    testPackVersion(id, version, removed: removed);
+TavernPackBinding _binding(String id, String pack, int order) => testPackBinding(id, pack, order);
 
 Future<void> _open(WidgetTester tester, _Packs tavern, Widget home, {List<Override> overrides = const []}) async {
   SharedPreferences.setMockInitialValues({});
