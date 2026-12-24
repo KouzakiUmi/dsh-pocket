@@ -121,7 +121,7 @@ void main() {
   });
   tearDown(() => client.close());
 
-  List<Override> overrides({String deviceZone = 'Asia/Shanghai'}) => [
+  List<Override> overrides({String deviceZone = 'Asia/Shanghai', List<Workspace> extraWorkspaces = const []}) => [
     activeConnectionProvider.overrideWithValue(AsyncData(fakeHost(client))),
     activeHostProvider.overrideWith(_ActiveHost.new),
     sessionsProvider.overrideWith(() => sessions),
@@ -129,9 +129,10 @@ void main() {
     localRuntimeProvider.overrideWith(StaticRuntime.new),
     deviceTimeZoneProvider.overrideWith((ref) async => deviceZone),
     hostWorkspacesProvider.overrideWith(
-      (ref) async => const [
-        Workspace(workspaceId: 'w1', path: '/root/workspace', title: 'workspace', sessionIds: []),
-        Workspace(workspaceId: 'w2', path: '/root/blog', title: 'blog', sessionIds: []),
+      (ref) async => [
+        const Workspace(workspaceId: 'w1', path: '/root/workspace', title: 'workspace', sessionIds: []),
+        const Workspace(workspaceId: 'w2', path: '/root/blog', title: 'blog', sessionIds: []),
+        ...extraWorkspaces,
       ],
     ),
     modelCatalogProvider.overrideWith((ref) async => testCatalog),
@@ -845,7 +846,16 @@ void main() {
     await tester.pumpWidget(
       testApp(
         ScheduleEditorPage(now: _now),
-        overrides: [...overrides(), operatingSystemProvider.overrideWithValue('android')],
+        overrides: [
+          ...overrides(
+            extraWorkspaces: const [
+              Workspace(workspaceId: 'w3', path: '/', title: '', sessionIds: []),
+              Workspace(workspaceId: 'w4', path: '/repo/', title: ' ', sessionIds: []),
+              Workspace(workspaceId: 'w5', path: '', title: '', sessionIds: []),
+            ],
+          ),
+          operatingSystemProvider.overrideWithValue('android'),
+        ],
       ),
     );
     await pumpFrames(tester);
@@ -880,6 +890,11 @@ void main() {
     expect(find.byType(NativeScheduleZonePage), findsOneWidget);
     await choose('东京');
     expect(find.textContaining('东京'), findsWidgets);
+    await open('工作区');
+    final rows = (model['groups'] as List).single['rows'] as List;
+    expect(rows.map((row) => row['title']), ['默认', 'workspace', 'blog', '/', 'repo', '工作区']);
+    await choose('repo');
+    expect(find.text('repo'), findsOneWidget);
     await open('工作区');
     await choose('blog');
     expect(find.text('blog'), findsWidgets);

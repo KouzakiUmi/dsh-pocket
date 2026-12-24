@@ -25,6 +25,7 @@ import '../../../state/models_state.dart';
 import '../../../state/read_list_identity.dart' show readListConnection;
 import '../../../state/schedule_editor_state.dart';
 import '../../../state/sessions_state.dart';
+import '../../../state/workspaces_state.dart' show workspaceTitle;
 import '../../chat/model_sheet.dart';
 import '../../chat/widgets/question_card.dart';
 import '../../common/discard_guard.dart';
@@ -242,7 +243,7 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
       ],
     );
     if (picked == null || !mounted) return;
-    if (picked.isNotEmpty && ref.read(sessionsProvider).value?.any((s) => s.sessionId == picked) != true) return;
+    if (picked.isNotEmpty && ref.read(sessionsProvider).asData?.value.any((s) => s.sessionId == picked) != true) return;
     setState(() => _sessionId = picked.isEmpty ? null : picked);
   }
 
@@ -257,8 +258,10 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
       ],
     );
     if (picked == null || !mounted) return;
-    if (picked.isNotEmpty && ref.read(hostWorkspacesProvider).value?.any((w) => w.workspaceId == picked) != true)
+    if (picked.isNotEmpty &&
+        ref.read(hostWorkspacesProvider).asData?.value.any((w) => w.workspaceId == picked) != true) {
       return;
+    }
     setState(() => _workspaceId = picked.isEmpty ? null : picked);
   }
 
@@ -741,8 +744,8 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
   }
 
   Widget _placeSection() {
-    final sessions = ref.watch(sessionsProvider).value ?? const <SessionSummary>[];
-    final workspaces = ref.watch(hostWorkspacesProvider).value ?? const <Workspace>[];
+    final sessions = ref.watch(sessionsProvider).asData?.value ?? const <SessionSummary>[];
+    final workspaces = ref.watch(hostWorkspacesProvider).asData?.value ?? const <Workspace>[];
     final catalog = ref.watch(modelCatalogProvider).value;
     final existing = sessions.where((s) => s.sessionId == _sessionId).firstOrNull;
     final workspace = workspaces.where((w) => w.workspaceId == _workspaceId).firstOrNull;
@@ -794,7 +797,10 @@ String _sessionTitle(SessionSummary s) {
   return title == null || title.isEmpty ? appL10n.commonUntitledChat : title;
 }
 
-String _workspaceTitle(Workspace w) => w.title.trim().isNotEmpty ? w.title.trim() : w.path.split('/').last;
+String _workspaceTitle(Workspace w) {
+  final title = workspaceTitle(w).trim();
+  return title.isEmpty ? appL10n.featuresWorkspace : title;
+}
 
 String _short(Object error) => switch (error) {
   ScheduleCreateFailure(:final message) => message,
