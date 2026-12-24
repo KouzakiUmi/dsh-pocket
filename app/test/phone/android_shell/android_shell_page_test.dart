@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dsh_app/l10n/l10n.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/phone_state.dart';
 import 'package:dsh_app/ui/common/app_sheet.dart';
 import 'package:dsh_app/ui/common/list_page_row.dart';
@@ -15,6 +16,10 @@ import '../../shell/golden_harness.dart';
 import '../harness.dart' show leaveAndResume, openPhoneFold, pumpPhone, settlePhone;
 import '../support.dart' show FakePhoneNative, phoneStatus;
 import 'support.dart';
+
+// These cases guard the Flutter page that non-Android platforms keep; the
+// Android native page is covered by ../native_android_shell_test.dart.
+const _flutterOs = 'linux';
 
 class _Phone extends PhoneController {
   _Phone({required this.enabled});
@@ -42,7 +47,10 @@ Future<ShellNative> _pump(WidgetTester tester, {ShellNative? native, bool phoneE
     goldenApp(
       home: const AndroidShellPage(),
       brightness: Brightness.light,
-      overrides: [phoneProvider.overrideWith(() => _Phone(enabled: phoneEnabled))],
+      overrides: [
+        phoneProvider.overrideWith(() => _Phone(enabled: phoneEnabled)),
+        operatingSystemProvider.overrideWithValue(_flutterOs),
+      ],
     ),
   );
   await settlePhone(tester);
@@ -338,6 +346,7 @@ void main() {
       const PhoneControlScreen(),
       native: FakePhoneNative(status: phoneStatus(enabled: false)),
       size: const Size(390, 844),
+      overrides: [operatingSystemProvider.overrideWithValue(_flutterOs)],
     );
     await openPhoneFold(tester, 'phone-more-options');
     await tester.scrollUntilVisible(find.byKey(const ValueKey('android-shell-entry')), 400);
