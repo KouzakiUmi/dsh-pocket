@@ -151,8 +151,12 @@ void main() {
     });
 
     for (final (before, after) in [
-      ('🇨🇳', '🇨🇦'), ('👍🏽', '👍🏻'), ('e\u0301', 'e\u0302'),
-      ('👩‍🚀', '👩‍🔬'), ('👍🏽', '👍'), ('👍', '👍🏽'),
+      ('🇨🇳', '🇨🇦'),
+      ('👍🏽', '👍🏻'),
+      ('e\u0301', 'e\u0302'),
+      ('👩‍🚀', '👩‍🔬'),
+      ('👍🏽', '👍'),
+      ('👍', '👍🏽'),
     ]) {
       test('a corrected visible character is shown and spoken in full ($before to $after)', () {
         final lines = CompanionPhoneLines();
@@ -199,8 +203,7 @@ void main() {
       test('a changed final grapheme owns none of the appended sentence ($before to $revised)', () {
         final lines = CompanionPhoneLines();
         lines.read('听$before', steps: 1, running: true);
-        expect(lines.read('听$revised先吃饭。', steps: 1, running: true),
-            (line: '$revised先吃饭。', say: '$revised先吃饭。'));
+        expect(lines.read('听$revised先吃饭。', steps: 1, running: true), (line: '$revised先吃饭。', say: '$revised先吃饭。'));
         expect(lines.read('听$revised先吃饭。再', steps: 1, running: true), (line: '先吃饭。再', say: ''));
       });
     }
@@ -255,8 +258,7 @@ void main() {
       final lines = CompanionPhoneLines();
       lines.read('南。北。', steps: 1, running: true);
       lines.read('大海。北。后', steps: 1, running: true);
-      expect(lines.read('大海。北。后。北。', steps: 1, running: true),
-          (line: '后。北。', say: '后。北。'));
+      expect(lines.read('大海。北。后。北。', steps: 1, running: true), (line: '后。北。', say: '后。北。'));
     });
 
     test('the following sentence cannot move the revised stop back to the old offset', () {
@@ -291,8 +293,7 @@ void main() {
       final lines = CompanionPhoneLines();
       lines.read('甲乙丙丁。', steps: 1, running: true);
       lines.read('走！', steps: 1, running: true);
-      expect(lines.read('走！\uFE00再去。', steps: 1, running: true),
-          (line: '再去。', say: '再去。'));
+      expect(lines.read('走！\uFE00再去。', steps: 1, running: true), (line: '再去。', say: '再去。'));
     });
 
     test('a repeated ending does not move the step boundary to its first occurrence', () {
@@ -669,11 +670,9 @@ void main() {
       const seedKeys = {'mimo': 'mimo-key', 'bailian': 'bailian-key', 'openai': 'openai-key'};
       const voices = {'mimo': '茉莉', 'bailian': 'Cherry', 'openai': 'coral'};
       final seed = notifier.update(
-        container.read(companionVoiceSettingsProvider)!.copyWith(
-          preset: 'mimo',
-          presetKeys: seedKeys,
-          presetVoices: voices,
-        ),
+        container
+            .read(companionVoiceSettingsProvider)!
+            .copyWith(preset: 'mimo', presetKeys: seedKeys, presetVoices: voices),
       );
       await tester.pump();
       await seed;
@@ -800,9 +799,7 @@ void main() {
             companionVoiceSampleFolderProvider.overrideWithValue(() async => folder),
             companionVoicePickerProvider.overrideWithValue(() async {
               picks++;
-              return picks == 1
-                  ? (Stream.value(wav), wav.length)
-                  : (replacement.stream, replacementWav.length);
+              return picks == 1 ? (Stream.value(wav), wav.length) : (replacement.stream, replacementWav.length);
             }),
           ],
           child: MaterialApp(
@@ -876,8 +873,10 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('voice-source-follow')));
       await tester.pump();
       final chosen = container.read(companionVoiceSettingsProvider)!;
-      expect((chosen.on, chosen.cloneOn, chosen.source, chosen.follow, chosen.preset),
-          (false, false, CompanionVoiceSource.system, true, 'openai'));
+      expect(
+        (chosen.on, chosen.cloneOn, chosen.source, chosen.follow, chosen.preset),
+        (false, false, CompanionVoiceSource.system, true, 'openai'),
+      );
 
       // The filename already exists: observe the real settings commit, not exists().
       await tester.runAsync(() async {
@@ -989,7 +988,9 @@ void main() {
 
     for (final (os, sources) in [
       ('ohos', ['deepseek', 'system']),
-      ('android', ['deepseek', 'system', 'preset', 'openai', 'custom']),
+      // Android's native equivalent is covered by native_companion_voice_test;
+      // this Flutter-key assertion deliberately stays on a non-Android OS.
+      ('ios', ['deepseek', 'system', 'preset', 'openai', 'custom']),
     ]) {
       testWidgets('朗读 on $os offers the voices it can play: $sources', (tester) async {
         SharedPreferences.setMockInitialValues({});

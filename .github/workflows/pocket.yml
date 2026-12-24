@@ -180,6 +180,7 @@ jobs:
             test/remote/native_agent_settings_test.dart
             test/companion/native_companion_notices_test.dart test/companion/companion_notices_page_test.dart
             test/companion/native_companion_memory_test.dart
+            test/companion/native_companion_voice_test.dart
             test/phone/native_phone_always_allow_test.dart test/phone/phone_always_allow_test.dart
             test/phone/native_phone_app_rules_test.dart
             test/phone/native_phone_unlock_test.dart
