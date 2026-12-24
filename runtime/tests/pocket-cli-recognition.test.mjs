@@ -48,10 +48,13 @@ for (const { name, oauth, kiro } of mirrors) {
       { status: 'ok', detail: 'cli-whoami' });
     assert.deepEqual(kiro.kiroOauthFromJson(JSON.stringify({ accountType: 'BuilderId', email: secret })),
       { status: 'ok', detail: 'cli-whoami' });
+    assert.deepEqual(kiro.kiroOauthFromJson(JSON.stringify({ accountType: 'IAM Identity Center', userId: 'user-1' })),
+      { status: 'ok', detail: 'cli-whoami' });
     assert.deepEqual(kiro.kiroOauthFromJson(JSON.stringify({ accountType: 'ApiKey' })),
       { status: 'missing', detail: 'api-key' });
     for (const output of [
       '', 'not json', '{}', '{"account":{}}', '{"accountType":"IamIdentityCenter"}',
+      '{"accountType":"IamIdentityCenter","region":"us-east-1","startUrl":"https://example.invalid"}',
       '{"accountType":"IamIdentityCenter","email":"   "}', '{"accountType":"unexpected","email":"x"}',
       '{"accountType":"IamIdentityCenter","email":',
     ]) assert.deepEqual(kiro.kiroOauthFromJson(output), { status: 'unknown' }, output);

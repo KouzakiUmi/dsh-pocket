@@ -568,7 +568,7 @@ final _pages = <SettingsPageMeta>[
     SettingsPageId.voice,
     title: (l) => l.voiceSettingsTitle,
     group: _general,
-    keywords: (l) => l.searchKwVoice,
+    keywords: (l) => '${l.searchKwVoice} ${l.speechCallInHeader}',
     ohosKeywords: (l) => l.harmonyKwVoice,
     links: const ['voice'],
   ),

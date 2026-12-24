@@ -4,13 +4,11 @@ import { spawn } from 'node:child_process';
 import { stripVTControlCharacters } from 'node:util';
 
 const MAX_OUTPUT_BYTES = 16 * 1024;
-const STOP_GRACE_MS = 250;
 const GROUPED = process.platform !== 'win32';
 const ACCOUNT_TYPES = new Set([
   'builderid', 'awsbuilderid', 'iamidentitycenter', 'social', 'google', 'github',
 ]);
-const API_KEY_TYPES = new Set(['apikey', 'api_key', 'api-key']);
-const IDENTITY_FIELDS = ['email', 'userId', 'userName', 'username', 'startUrl', 'region', 'profileArn'];
+const IDENTITY_FIELDS = ['email', 'userId', 'userName', 'username', 'profileArn'];
 const nonEmpty = value => typeof value === 'string' && value.trim().length > 0;
 
 /** Decode the first JSON object, ignoring Kiro's later plain-text Profile block. */
@@ -41,7 +39,7 @@ export function kiroOauthFromJson(output) {
   if (Object.hasOwn(record, 'account') && record.account === null) return { status: 'missing' };
   if (!nonEmpty(record.accountType)) return { status: 'unknown' };
   const type = record.accountType.trim().toLowerCase().replace(/[\s_-]/g, '');
-  if (API_KEY_TYPES.has(record.accountType.trim().toLowerCase())) {
+  if (type === 'apikey') {
     return { status: 'missing', detail: 'api-key' };
   }
   if (!ACCOUNT_TYPES.has(type) || !IDENTITY_FIELDS.some(field => nonEmpty(record[field]))) {
@@ -68,19 +66,12 @@ function unsupportedJsonFormat(stdout, stderr) {
     /--format\b[^\n]{0,80}(?:unexpected|unknown|unrecognized|unsupported|invalid)/i.test(text);
 }
 
-function stopGroup(child, stopped) {
-  if (!child.pid || stopped.value) return;
+function stopGroup(child) {
+  if (!child.pid) return;
   try {
-    if (GROUPED) process.kill(-child.pid, 'SIGTERM');
-    else child.kill('SIGTERM');
+    if (GROUPED) process.kill(-child.pid, 'SIGKILL');
+    else child.kill('SIGKILL');
   } catch { /* The process may already have exited. */ }
-  setTimeout(() => {
-    try {
-      if (GROUPED) process.kill(-child.pid, 'SIGKILL');
-      else child.kill('SIGKILL');
-    } catch { /* Already stopped. */ }
-  }, STOP_GRACE_MS).unref?.();
-  stopped.value = true;
 }
 
 function runWhoami(file, args, { env, cwd, timeoutMs, signal }) {
@@ -93,7 +84,6 @@ function runWhoami(file, args, { env, cwd, timeoutMs, signal }) {
       });
     } catch { resolve({ failed: true, stdout: '', stderr: '' }); return; }
     let stdout = '', stderr = '', bytes = 0, failed = false, settled = false;
-    const stopped = { value: false };
     const finish = result => {
       if (settled) return;
       settled = true;
@@ -104,7 +94,7 @@ function runWhoami(file, args, { env, cwd, timeoutMs, signal }) {
     const abort = () => {
       if (settled) return;
       failed = true;
-      stopGroup(child, stopped);
+      stopGroup(child);
       child.stdout.destroy();
       child.stderr.destroy();
       child.unref();
