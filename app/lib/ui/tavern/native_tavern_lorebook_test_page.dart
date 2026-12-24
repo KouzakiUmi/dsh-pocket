@@ -201,7 +201,10 @@ class _NativeTavernLorebookTestPageState extends ConsumerState<NativeTavernLoreb
   );
 
   _TestTicket _ticket([AsyncValue<({String? name, List<TavernBookEntry> entries})>? async]) {
-    final book = async ?? ref.read(tavernCardBookProvider(widget.characterId));
+    // Explicit type: `??` infers ref.read's generic from the nullable left
+    // operand, which would otherwise widen this to a nullable AsyncValue.
+    final AsyncValue<({String? name, List<TavernBookEntry> entries})> book =
+        async ?? ref.read(tavernCardBookProvider(widget.characterId));
     return (
       route: _routeTicket(),
       revision: _revision,
