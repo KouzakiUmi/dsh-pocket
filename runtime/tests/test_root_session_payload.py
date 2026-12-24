@@ -20,7 +20,7 @@ class RootSessionPayload(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.data = (RUNTIME / "session-deletion/core.mjs").read_bytes()
-        self.inputs = {"patches": [], "companionSha256": builder.digest(self.data)}
+        self.inputs = {"patches": [], "deletionModuleSha256": builder.digest(self.data)}
         self.source = self.root / MODULE
         self.source.parent.mkdir(parents=True)
         self.source.write_bytes(self.data)

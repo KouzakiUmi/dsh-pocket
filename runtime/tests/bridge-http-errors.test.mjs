@@ -213,26 +213,14 @@ test('inventory marks an earlier page report stale until the current graph repor
   assert.equal(earlierPage.occupancy.stale, true);
 });
 
-// Pocket can run these tests inside a root release. Select each capability
-// profile explicitly and restore the enclosing runtime's choice afterwards.
-function setCompanionEnabled(t, enabled) {
-  const previous = process.env.DSH_ROOT_NO_COMPANION;
-  process.env.DSH_ROOT_NO_COMPANION = enabled ? '0' : '1';
-  t.after(() => {
-    if (previous === undefined) delete process.env.DSH_ROOT_NO_COMPANION;
-    else process.env.DSH_ROOT_NO_COMPANION = previous;
-  });
-}
-
 test('capabilities advertise implemented families independently of service availability', async t => {
-  setCompanionEnabled(t, true);
   const request = await fixture(t);
   const response = await request('/dsh-go/v1/capabilities');
   const version = JSON.parse(readFileSync(new URL('../bridge/dsh-go-bridge/package.json', import.meta.url))).version;
   assert.equal(response.status, 200);
   assert.deepEqual(response.body, {v: 1, bridge: version, capabilities: [
     'inventory', 'occupancy', 'native-ui', 'native-stream', 'native-media', 'native-files',
-    'plugin-config', 'session-deletion', 'companion', 'companion-prompt-context', 'companion-recall', 'companion-signals',
+    'plugin-config', 'session-deletion',
     'speech', 'exec-hosts', 'agent-backends',
   ]});
   assert.equal(response.headers.get('cache-control'), 'no-store');
@@ -243,21 +231,6 @@ test('capabilities advertise implemented families independently of service avail
   const wrongMethod = await request('/dsh-go/v1/capabilities', {method: 'POST'});
   assert.equal(wrongMethod.status, 405);
   assert.equal(wrongMethod.body.error.code, 'method-not-allowed');
-});
-
-test('root release disables companion services, capabilities and routes', async t => {
-  setCompanionEnabled(t, false);
-  const request = await fixture(t);
-  const response = await request('/dsh-go/v1/capabilities');
-  assert.equal(response.status, 200);
-  assert.equal(response.body.capabilities.includes('companion'), false);
-  assert.equal(response.body.capabilities.includes('companion-prompt-context'), false);
-  assert.equal(response.body.capabilities.includes('companion-recall'), false);
-  assert.equal(response.body.capabilities.includes('companion-signals'), false);
-  assert.equal(response.body.capabilities.includes('speech'), true);
-  assert.equal(request.provided.has('dshGoCompanionContext'), false);
-  assert.equal(request.provided.has('dshGoCompanionRecall'), false);
-  assert.equal((await request('/dsh-go/v1/companion/tasks')).status, 404);
 });
 
 test('capabilities HEAD returns GET metadata without a response body', async t => {
