@@ -16,8 +16,21 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'harness.dart';
+import 'harness.dart' as harness;
+import 'harness.dart' show containerOf, settlePhone;
 import 'support.dart';
+
+// These regressions exercise the retained Flutter page and chat card. Android
+// native rendering has its own native_phone_skills_page_test.dart suite.
+Future<void> pumpPhone(
+  WidgetTester tester,
+  Widget home, {
+  FakePhoneNative? native,
+  HostRef host = HostRef.local,
+  Size size = const Size(390, 2400),
+) async {
+  await harness.pumpPhone(tester, home, native: native, host: host, size: size, overrides: harness.flutterPhoneOs);
+}
 
 const _sections = {
   'entry': '打开微信',
