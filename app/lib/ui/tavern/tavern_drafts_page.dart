@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../tavern/tavern_authoring.dart';
 import '../../tavern/tavern_file_kind.dart';
 import '../../tavern/tavern_provider.dart';
@@ -19,11 +20,12 @@ import '../features/feature_kit.dart' show QuietSpinner;
 import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
+import 'native_tavern_drafts_page.dart';
 import 'tavern_chat_files.dart' show pickTavernFiles;
 import 'tavern_draft_page.dart';
 import 'tavern_lorebooks_page.dart' show tavernLorebooksProvider;
 
-class TavernDraftsPage extends ConsumerStatefulWidget {
+class TavernDraftsPage extends ConsumerWidget {
   const TavernDraftsPage({super.key, this.characterId});
 
   /// Only this character's drafts, with 新草稿 for it; null for all of them.
@@ -33,10 +35,23 @@ class TavernDraftsPage extends ConsumerStatefulWidget {
       MaterialPageRoute<void>(builder: (_) => TavernDraftsPage(characterId: characterId));
 
   @override
-  ConsumerState<TavernDraftsPage> createState() => _TavernDraftsPageState();
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
+      ? NativeTavernDraftsPage(characterId: characterId)
+      : _FlutterTavernDraftsPage(characterId: characterId);
 }
 
-class _TavernDraftsPageState extends ConsumerState<TavernDraftsPage> {
+/// The complete original page for platforms without the native settings
+/// viewport. Android deliberately has no fallback to this implementation.
+class _FlutterTavernDraftsPage extends ConsumerStatefulWidget {
+  const _FlutterTavernDraftsPage({this.characterId});
+
+  final String? characterId;
+
+  @override
+  ConsumerState<_FlutterTavernDraftsPage> createState() => _FlutterTavernDraftsPageState();
+}
+
+class _FlutterTavernDraftsPageState extends ConsumerState<_FlutterTavernDraftsPage> {
   bool _busy = false;
 
   Future<void> _open(String draftId) async {
