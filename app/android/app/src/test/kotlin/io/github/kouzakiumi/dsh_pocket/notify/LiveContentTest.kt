@@ -18,7 +18,6 @@ class LiveContentTest {
         "chip" to "工作中",
         "publicText" to "DSH 正在工作",
         "sinceMs" to 1_793_000_000_000L,
-        "packId" to "deepy",
         "mood" to "working",
         "sessionId" to "s1",
         "host" to "{\"kind\":\"local\",\"id\":\"local\"}",
@@ -30,7 +29,6 @@ class LiveContentTest {
         assertEquals("修一下登录页", c.title)
         assertEquals("工作中", c.chip)
         assertEquals(1_793_000_000_000L, c.sinceMs)
-        assertEquals("deepy", c.packId)
         assertEquals("s1", c.sessionId)
         assertTrue(c.busy)
         assertFalse(c.ending)
@@ -140,13 +138,11 @@ class LiveContentTest {
         assertEquals("live|s1", LiveContent.groupFor("plain-host", "s1"))
     }
 
-    @Test fun islandGlyphDoesNotDependOnThePetOrTheApplicationBadge() {
+    @Test fun islandGlyphFollowsTheTaskPhase() {
         val run = LiveContent.fromMap(running)!!
-        for (pet in listOf(null, "deepy", "whale-girl", "user-finch")) {
-            val search = run.copy(packId = pet, phase = "search")
-            assertEquals(R.drawable.island_search, WorkMark.islandRes(search))
-            assertEquals(R.drawable.island_work, WorkMark.islandRes(search, locked = true))
-        }
+        val search = run.copy(phase = "search")
+        assertEquals(R.drawable.island_search, WorkMark.islandRes(search))
+        assertEquals(R.drawable.island_work, WorkMark.islandRes(search, locked = true))
     }
 
     @Test fun ordinaryChatAlertsUseUmiWithoutALiveActivity() {
@@ -181,9 +177,8 @@ class LiveContentTest {
         assertNull(LiveContent.fromMap(running + ("kind" to "phone")))
     }
 
-    @Test fun noPetAndNoClockAreReadAsNone() {
-        val c = LiveContent.fromMap(running + ("packId" to "none") + ("sinceMs" to 0) + ("badgeCount" to -4))!!
-        assertNull(c.packId)
+    @Test fun noClockAndInvalidBadgeCountAreReadAsNone() {
+        val c = LiveContent.fromMap(running + ("sinceMs" to 0) + ("badgeCount" to -4))!!
         assertNull(c.sinceMs)
         assertEquals(0, c.badgeCount)
     }

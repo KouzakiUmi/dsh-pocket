@@ -1,10 +1,5 @@
 package io.github.kouzakiumi.dsh_pocket.phone.a11y
 
-import io.github.kouzakiumi.dsh_pocket.pet.Dock
-import io.github.kouzakiumi.dsh_pocket.pet.EdgeSnap
-import io.github.kouzakiumi.dsh_pocket.pet.SafeArea
-import io.github.kouzakiumi.dsh_pocket.pet.Side
-import io.github.kouzakiumi.dsh_pocket.pet.WindowPos
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

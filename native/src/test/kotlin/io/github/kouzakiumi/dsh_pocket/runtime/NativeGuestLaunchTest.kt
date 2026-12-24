@@ -37,7 +37,6 @@ class NativeGuestLaunchTest {
         phone: Boolean = false,
         phoneMounted: Boolean = false,
         rootRelease: Boolean = true,
-        companionOptIn: () -> Boolean = { false },
         searchOverlay: Boolean = false,
         searchFilePresent: () -> Boolean = { true },
         authOverlay: Boolean = false,
@@ -60,7 +59,6 @@ class NativeGuestLaunchTest {
         phone = phone,
         phoneMounted = phoneMounted,
         rootRelease = rootRelease,
-        companionOptIn = companionOptIn,
         searchOverlay = searchOverlay,
         searchFilePresent = searchFilePresent,
         authOverlay = authOverlay,
@@ -78,14 +76,11 @@ class NativeGuestLaunchTest {
 
     @Test fun guestEnvironmentKeepsOrderRuntimeIdentityAndResolvesPrRoot() {
         var nodeCalls = 0
-        var companionCalls = 0
         val env = NativeGuestLaunch.guestEnvironment(
             guestEnv = linkedMapOf("HOME" to "/root", "NODE_OPTIONS" to "--old", "DSH_ROOT_NO_COMPANION" to "old"),
             rootPath = "/rootfs",
             direct = false,
             rootRelease = true,
-            safe = false,
-            companionOptIn = { companionCalls++; false },
             prootNodeOptions = { nodeCalls++; "--resolver${it?.let { old -> " $old" } ?: ""}" },
         )
         assertEquals(listOf("HOME", "NODE_OPTIONS", "DSH_ROOT_NO_COMPANION", "DSH_GO_RUNTIME_ROOT", "DSH_GO_STARTUP_TIMING"),
@@ -96,41 +91,36 @@ class NativeGuestLaunchTest {
         assertEquals("/rootfs", env["DSH_GO_RUNTIME_ROOT"])
         assertEquals("1", env["DSH_GO_STARTUP_TIMING"])
         assertEquals(1, nodeCalls)
-        assertEquals(1, companionCalls)
     }
 
-    @Test fun guestEnvironmentSkipsUnusedProbesAndHonorsCompanionOptIn() {
+    @Test fun guestEnvironmentSkipsUnusedProbesAndAlwaysSuppressesCompanionOnRelease() {
         var nodeCalls = 0
-        var companionCalls = 0
         val direct = NativeGuestLaunch.guestEnvironment(
-            mapOf("NODE_OPTIONS" to "--keep"), "/rootfs", direct = true, rootRelease = true, safe = false,
-            companionOptIn = { companionCalls++; false }, prootNodeOptions = { nodeCalls++; error("direct must not probe") },
+            mapOf("NODE_OPTIONS" to "--keep"), "/rootfs", direct = true, rootRelease = true,
+            prootNodeOptions = { nodeCalls++; error("direct must not probe") },
         )
         assertEquals("--keep", direct["NODE_OPTIONS"])
         assertEquals(0, nodeCalls)
-        assertEquals(1, companionCalls)
         assertEquals("1", direct["DSH_ROOT_NO_COMPANION"])
 
         val safe = NativeGuestLaunch.guestEnvironment(
-            emptyMap(), "/rootfs", direct = false, rootRelease = true, safe = true,
-            companionOptIn = { error("safe mode must not read preferences") },
+            emptyMap(), "/rootfs", direct = false, rootRelease = true,
             prootNodeOptions = { "--resolver" },
         )
         assertEquals("1", safe["DSH_ROOT_NO_COMPANION"])
         assertEquals("--resolver", safe["NODE_OPTIONS"])
 
         val releaseOff = NativeGuestLaunch.guestEnvironment(
-            emptyMap(), "/rootfs", direct = false, rootRelease = false, safe = false,
-            companionOptIn = { error("release flag must suppress preferences read") },
+            emptyMap(), "/rootfs", direct = false, rootRelease = false,
             prootNodeOptions = { "--resolver" },
         )
         assertFalse(releaseOff.containsKey("DSH_ROOT_NO_COMPANION"))
 
-        val optedIn = NativeGuestLaunch.guestEnvironment(
-            mapOf("DSH_ROOT_NO_COMPANION" to "keep"), "/rootfs", direct = false, rootRelease = true, safe = false,
-            companionOptIn = { true }, prootNodeOptions = { "--resolver" },
+        val inherited = NativeGuestLaunch.guestEnvironment(
+            mapOf("DSH_ROOT_NO_COMPANION" to "keep"), "/rootfs", direct = false, rootRelease = true,
+            prootNodeOptions = { "--resolver" },
         )
-        assertEquals("keep", optedIn["DSH_ROOT_NO_COMPANION"])
+        assertEquals("1", inherited["DSH_ROOT_NO_COMPANION"])
     }
 
     @Test fun planAppliesOverlaysInOrderAndBuildsGuestAndHostEnvironments() {
@@ -147,7 +137,6 @@ class NativeGuestLaunchTest {
         val plan = NativeGuestLaunch.plan(request(
             phone = true,
             rootRelease = true,
-            companionOptIn = { false },
             searchOverlay = true,
             authOverlay = true,
             speechOverlay = true,

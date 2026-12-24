@@ -7,9 +7,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.roundToInt
-import io.github.kouzakiumi.dsh_pocket.pet.Side
-import io.github.kouzakiumi.dsh_pocket.pet.SafeArea
-
 class OverlayModelTest {
     // The core's own formats (values-zh/i18n_strings.xml, values/i18n_strings.xml).
     private val zh = StatusLines("免确认 · %1\$s", "DSH 正在操作 · %1\$s")

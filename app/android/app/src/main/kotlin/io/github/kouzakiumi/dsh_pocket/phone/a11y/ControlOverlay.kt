@@ -67,9 +67,6 @@ import io.github.kouzakiumi.dsh_pocket.phone.PhonePromptPresenter
 import io.github.kouzakiumi.dsh_pocket.phone.PhonePromptUi
 import io.github.kouzakiumi.dsh_pocket.phone.PromptPresentation
 import io.github.kouzakiumi.dsh_pocket.phone.MainThreadCall
-import io.github.kouzakiumi.dsh_pocket.pet.SafeArea
-import io.github.kouzakiumi.dsh_pocket.pet.Side
-import io.github.kouzakiumi.dsh_pocket.pet.WindowPos
 import kotlin.math.roundToInt
 import io.github.kouzakiumi.dsh_pocket.theme.ThemeAccent
 import android.animation.ValueAnimator
@@ -411,7 +408,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
 
     private fun captureHiddenResult(hide: Boolean, includeWindowIds: Boolean): Set<Int>? {
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            // The main-thread pet caller schedules its own delay before it shoots.
+            // A main-thread caller schedules its own delay before it shoots.
             applyCaptureHidden(hide)
             return if (includeWindowIds) hiddenWindowIds() else null
         }
@@ -1142,7 +1139,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
     }
 
     /**
-     * 回到 DSH Go: the chat (or companion room) this task belongs to. A task on the person's own screen is paused first —
+     * 回到 DSH Go: the chat this task belongs to. A task on the person's own screen is paused first —
      * DSH would otherwise go on tapping in whatever app is in front, now DSH Go itself; one on the
      * background screen goes on.
      */

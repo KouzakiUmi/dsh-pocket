@@ -49,7 +49,7 @@ class NativeComposerStrip(
     fun prepare(data: Map<*, *>, font: Typeface, icons: Typeface): () -> Unit {
         val version = data["revision"] as Int
         val mode = data["mode"] as String
-        require(version > 0 && mode in setOf("quote", "draft", "hive", "modes", "filters", "readonly", "levels", "grant"))
+        require(version > 0 && mode in setOf("quote", "draft", "modes", "filters", "readonly", "levels", "grant"))
         val items = data["items"] as List<*>
         require(mode != "quote" || items.size == 1)
         require(mode != "readonly" || items.size == 1)
