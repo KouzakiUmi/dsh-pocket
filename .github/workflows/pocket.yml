@@ -257,6 +257,7 @@ jobs:
             test/plugins/mcp/native_mcp_server_form_test.dart test/plugins/mcp/native_mcp_advanced_test.dart
           run_suite workshop flutter test --no-pub --concurrency=2 -r expanded test/settings/pocket_github_banner_test.dart \
             test/state/workshop_account_state_test.dart test/ui/workshop/workshop_sign_in_test.dart \
+            test/ui/workshop/native_workshop_publish_test.dart \
             test/workshop/github_device_flow_test.dart
           run_suite diagnostics flutter test --no-pub --concurrency=2 -r expanded \
             test/diagnostics/app_error_log_test.dart test/diagnostics/voice_diagnostics_test.dart \
