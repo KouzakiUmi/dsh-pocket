@@ -351,6 +351,12 @@
 - 文本字段使用原生 draft，content 通过原 `TavernMessageEditPage` 多行编辑且只传摘要到原生模型；number 按 Kotlin 实际 String payload 解析并校验范围。保存只写 `_changes`，新增写完整 `_fields`；删除确认、错误文案、DiscardGuard 保留。`TavernEntryHome` 新增默认 `currentEntry`，card/library home 检测条目移除/替换。行 id 仅位置/角色，不携带 entry id/正文。
 - ticket 覆盖 generation/revision/overlay、主机、active/live 连接/client、tavern、route、characterId、home 与 entry raw 快照；A→B→A、外部文档变化与迟到结果不 pop/不弹旧错误，busy 拒绝重复保存/删除。新增 [native_tavern_lorebook_test.dart](../../app/test/tavern/native_tavern_lorebook_test.dart) 24 用例，旧 lorebook/library/narrow 测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
 
+### 开发主线：酒馆预设列表（未发布）
+
+- Android 的[酒馆预设列表](../../app/lib/ui/tavern/tavern_presets_page.dart)（`TavernPresetsPage`）在 Android 进入[原生设置页](../../app/lib/ui/tavern/native_tavern_presets_page.dart)，非 Android 保留原 Flutter 页；公开构造、`route`、provider/helper/picker sheet 签名不变。Dart 保留 stream/selection、SillyTavern 默认项、BOM 导入与逐文件结果、invalidate、默认切换、编辑/报告/导出/删除确认、空态/错误/busy。
+- 原生页用 `NativeSettingsPage` + `NativeActionPanel` 承载导入、ST 默认项、预设摘要（名称/更新时间/envelope/默认标记）与动作；文件选择/系统分享仍走现有 `tavern_chat_files.dart`，导入报告仍走 `TavernImportReportPage`，预设编辑复用已迁移的 `NativeTavernPresetPage`。行 id 为稳定位置/角色，不携带 preset id/正文。
+- ticket 覆盖 generation/revision/overlay、preset/id、selection/default、主机、active/live 连接/client、tavern、route、operation serial 与 busy；自身 receipt 可 reconcile，外部变化退休旧闭包，迟到结果不写新 preset、不 pop 新路由。新增 [native_tavern_presets_test.dart](../../app/test/tavern/native_tavern_presets_test.dart) 22 用例，旧 presets/library report 测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
