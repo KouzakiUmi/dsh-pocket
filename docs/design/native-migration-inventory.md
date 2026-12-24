@@ -404,6 +404,12 @@
 - 原生页承载标题/副标题、新草稿或从文件起稿、草稿摘要与打开操作；行 id 为稳定角色/位置，不携带 draftId/characterId/标题。route/generation/contextGeneration/revision/serial/request/overlay 快照覆盖 host、active/live 连接/client、tavern、characterId、draft 位置/对象与名称；A→B→A、数据/角色/世界书变化、卸载与无关路由返回退休旧闭包，文件 picker 单独放行后仍复核 route，旧结果不开页、不 seed、不弹旧错误。
 - 新增 [native_tavern_drafts_test.dart](../../app/test/tavern/native_tavern_drafts_test.dart) 18 用例，旧 drafts 测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
 
+### 开发主线：酒馆正则编辑（未发布）
+
+- Android 的[酒馆正则编辑页](../../app/lib/ui/tavern/tavern_regex_edit_page.dart)（`TavernRegexEditPage`）在 Android 进入[原生正则编辑页](../../app/lib/ui/tavern/native_tavern_regex_edit_page.dart)，非 Android 保留原 Flutter 页；公开构造与 `route` 不变。Dart 保留全部控制器、placement 集合、`_Phase` 四态、substitute/runOnEdit/enabled、`_fields/_changes/_dirty`、`updateRegexScript(id,changes)`、invalidate、兼容提示/gone/其他错误、无变更 pop、当前未保存字段 `_try`、DiscardGuard 与 dispose。
+- find/replace/trim 使用 Flutter 多行编辑弹层，原生行显示摘要；diagnostics、placement、phase、深度、选项、保存/取消/试一下与错误/busy 均为原生设置行。行 id 为稳定字段角色，不携带 script id/正文。
+- route ticket 覆盖 generation/script id/raw/route/host/active/live 连接/client/tavern，另捕获 revision、编辑 signature、overlay 与脚本列表快照；保存用 serial/operation/acceptedRaw 对账，自身刷新不误判、外部脚本变化仍退休草稿。旧弹层/迟到结果不 invalidate、不提示、不 pop 新路由。新增 [native_tavern_regex_edit_test.dart](../../app/test/tavern/native_tavern_regex_edit_test.dart) 21 用例，已加入 `tavern` 套件，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
