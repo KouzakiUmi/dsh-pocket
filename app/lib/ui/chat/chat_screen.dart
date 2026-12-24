@@ -25,6 +25,8 @@ import '../../runtime/local_footprint.dart' show RuntimeMissing;
 import '../../runtime/runtime_bridge.dart' show RuntimePhase;
 import '../../runtime/runtime_state.dart' show localRuntimeProvider;
 import '../../speech/read_aloud.dart';
+import '../../speech/speech_settings.dart' show callSettingsProvider;
+import '../../state/android_features.dart' show operatingSystemProvider;
 import '../speech/voice_call_page.dart';
 import '../../state/agents_state.dart' show subagentParentProvider;
 import '../../state/attachments.dart';
@@ -1647,7 +1649,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   void _callFromHeader() {
     Feel.tick();
     final scope = _draftScope;
-    unawaited(_startCall(() => mounted && identical(_draftScope, scope)));
+    final android = ref.read(operatingSystemProvider) == 'android';
+    final client = ref.read(activeConnectionProvider).value?.client;
+    final generation = client?.mux.generation;
+    final selection = ref.read(currentSessionProvider.notifier).selectionRevision;
+    unawaited(_startCall(() => mounted && identical(_draftScope, scope) && (!android ||
+        (ref.read(callSettingsProvider).showInChatHeader && ModalRoute.isCurrentOf(context) != false &&
+         ref.read(currentSessionProvider.notifier).selectionRevision == selection &&
+         identical(client?.mux.generation, generation)))));
   }
 
   /// 「语音通话」 with this conversation (a new chat gets its conversation
@@ -2230,7 +2239,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                   detail: headerDetails.isEmpty ? null : headerDetails.join(' · '),
                   onOpenDrawer: widget.onOpenDrawer,
                   back: widget.back,
-                  onNewChat: sessionId == null || isChild || widget.back != null
+                  onNewChat: sessionId == null || isChild || widget.back != null || ref.watch(operatingSystemProvider) == 'android'
                       ? null
                       : () {
                           Feel.tick();

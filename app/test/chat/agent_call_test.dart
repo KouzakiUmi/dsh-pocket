@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:dsh_app/speech/call/agent_call.dart';
 import 'package:dsh_app/speech/call/voice_call.dart';
 import 'package:dsh_app/state/agent_backend_state.dart';
-import 'package:dsh_app/state/attachments.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -42,15 +41,14 @@ class _Host extends ActiveHostController {
   void switchTo(HostRef next) => state = next;
 }
 
-AgentLiveSession _session({String id = 's1', AgentTurnTarget? turn}) =>
-    AgentLiveSession(
-      key: 'claude/$id',
-      backendId: 'claude',
-      sessionId: id,
-      cwd: '/work',
-      status: turn == null ? 'idle' : 'running',
-      turn: turn,
-    );
+AgentLiveSession _session({String id = 's1', AgentTurnTarget? turn}) => AgentLiveSession(
+  key: 'claude/$id',
+  backendId: 'claude',
+  sessionId: id,
+  cwd: '/work',
+  status: turn == null ? 'idle' : 'running',
+  turn: turn,
+);
 
 AgentTranscript _history() => AgentTranscript()
   ..reset([
@@ -64,16 +62,11 @@ AgentTranscript _history() => AgentTranscript()
     },
   ]);
 
-AgentTranscript _running({String text = 'new reply'}) => _history()
+AgentTranscript _running({String text = 'new reply', String request = 'call-1'}) => _history()
   ..apply([
     {'type': 'turn.start', 'turn': 1, 'time': 2},
-    {
-      'type': 'assistant.attempt.start',
-      'attemptId': 'new',
-      'turn': 1,
-      'step': 1,
-      'time': 3,
-    },
+    {'type': 'user.message', 'id': request, 'text': 'hello', 'seq': 2},
+    {'type': 'assistant.attempt.start', 'attemptId': 'new', 'turn': 1, 'step': 1, 'time': 3},
     {
       'type': 'assistant.delta',
       'attemptId': 'new',
@@ -85,10 +78,11 @@ AgentTranscript _running({String text = 'new reply'}) => _history()
 AgentTranscript _finished({String text = 'new reply'}) => _history()
   ..apply([
     {'type': 'turn.start', 'turn': 1, 'time': 2},
+    {'type': 'user.message', 'id': 'call-1', 'text': 'hello', 'seq': 2},
     {
       'type': 'assistant.message',
       'attemptId': 'new',
-      'seq': 2,
+      'seq': 3,
       'turn': 1,
       'step': 1,
       'time': 4,
@@ -134,11 +128,11 @@ class _Chat extends AgentChatController {
   void emit(AgentChatView next) => state = next;
 
   @override
-  Future<bool> send(
-    String text, {
-    bool steer = false,
-    List<DraftAttachment> images = const [],
-  }) async {
+  AgentTurnTarget? get liveTurn => state.session?.turn;
+
+  @override
+  Future<bool> sendCallTurn(String text, void Function(String) onRequest) async {
+    onRequest('call-1');
     sent.add(text);
     return true;
   }
@@ -149,10 +143,7 @@ class _Chat extends AgentChatController {
   }
 
   @override
-  Future<void> answer(
-    UserQuestionRequest request,
-    List<QuestionAnswer> answers,
-  ) async {
+  Future<void> answer(UserQuestionRequest request, List<QuestionAnswer> answers) async {
     this.answers++;
   }
 }
@@ -163,9 +154,7 @@ class _Rig {
       overrides: [
         activeHostProvider.overrideWith(() => host),
         activeConnectionProvider.overrideWithValue(
-          AsyncData<HostConnection?>(
-            HostConnection(client: client, isLocal: true),
-          ),
+          AsyncData<HostConnection?>(HostConnection(client: client, isLocal: true)),
         ),
         activeAgentBackendProvider.overrideWithValue('claude'),
         agentChatProvider.overrideWith(() => chat),
@@ -178,8 +167,7 @@ class _Rig {
   final _Chat chat;
   late final ProviderContainer container;
 
-  AgentCallConversation call() =>
-      AgentCallConversation(container, bindAgentCall(container)!);
+  AgentCallConversation call() => AgentCallConversation(container, bindAgentCall(container)!);
 
   Future<void> close() async {
     container.dispose();
@@ -208,9 +196,7 @@ void main() {
     rig.chat.emit(
       _view(
         transcript: _running(text: 'checking'),
-        session: _session(
-          turn: const AgentTurnTarget(instanceId: 'inst-1', turnToken: 7),
-        ),
+        session: _session(turn: const (instanceId: 'inst-1', turnToken: 7)),
       ),
     );
     await _drain();
@@ -219,9 +205,7 @@ void main() {
     rig.chat.emit(
       _view(
         transcript: _running(text: 'checking files'),
-        session: _session(
-          turn: const AgentTurnTarget(instanceId: 'inst-1', turnToken: 7),
-        ),
+        session: _session(turn: const (instanceId: 'inst-1', turnToken: 7)),
       ),
     );
     await _drain();
@@ -275,28 +259,25 @@ void main() {
     expect(rig.chat.sent, isEmpty);
   });
 
-  test(
-    'a retained entry callback rechecks the binding after dictation stops',
-    () async {
-      final gate = Completer<void>();
-      final pending = prepareAgentCall(
-        rig.container,
-        cancelDictation: () => gate.future,
-        expected: bindAgentCall(rig.container),
-      );
-      rig.chat.emit(
-        _view(
-          transcript: _history(),
-          session: _session(id: 's2'),
-          conversation: 1,
-        ),
-      );
-      gate.complete();
+  test('a retained entry callback rechecks the binding after dictation stops', () async {
+    final gate = Completer<void>();
+    final pending = prepareAgentCall(
+      rig.container,
+      cancelDictation: () => gate.future,
+      expected: bindAgentCall(rig.container),
+    );
+    rig.chat.emit(
+      _view(
+        transcript: _history(),
+        session: _session(id: 's2'),
+        conversation: 1,
+      ),
+    );
+    gate.complete();
 
-      expect(await pending, isNull);
-      expect(rig.chat.sent, isEmpty);
-    },
-  );
+    expect(await pending, isNull);
+    expect(rig.chat.sent, isEmpty);
+  });
 
   test('a retained entry callback cannot cross a mux generation', () async {
     final gate = Completer<void>();
@@ -305,11 +286,7 @@ void main() {
       cancelDictation: () => gate.future,
       expected: bindAgentCall(rig.container),
     );
-    rig.client.testMux.current = const MuxGeneration(
-      2,
-      'agent-call-client',
-      '/tmp',
-    );
+    rig.client.testMux.current = const MuxGeneration(2, 'agent-call-client', '/tmp');
     gate.complete();
 
     expect(await pending, isNull);
@@ -328,38 +305,33 @@ void main() {
     expect(await pending, isNull);
   });
 
-  test(
-    'hang-up releases the subscription and never stops the Agent turn',
-    () async {
-      final call = rig.call();
-      final replies = <CallReply>[];
-      final sub = call.replies.listen(replies.add);
-      addTearDown(sub.cancel);
-      expect(await call.send('hello'), isTrue);
-      rig.chat.emit(
-        _view(
-          transcript: _running(text: 'before hang-up'),
-          session: _session(
-            turn: const AgentTurnTarget(instanceId: 'inst-1', turnToken: 7),
-          ),
-        ),
-      );
-      await _drain();
-      final heard = replies.length;
+  test('hang-up releases the subscription and never stops the Agent turn', () async {
+    final call = rig.call();
+    final replies = <CallReply>[];
+    final sub = call.replies.listen(replies.add);
+    addTearDown(sub.cancel);
+    expect(await call.send('hello'), isTrue);
+    rig.chat.emit(
+      _view(
+        transcript: _running(text: 'before hang-up'),
+        session: _session(turn: const (instanceId: 'inst-1', turnToken: 7)),
+      ),
+    );
+    await _drain();
+    final heard = replies.length;
 
-      call.dispose();
-      rig.chat.emit(_view(transcript: _finished(text: 'after hang-up')));
-      await _drain();
-      await call.interrupt();
-      expect(replies, hasLength(heard));
-      expect(rig.chat.stopped, isEmpty);
-    },
-  );
+    call.dispose();
+    rig.chat.emit(_view(transcript: _finished(text: 'after hang-up')));
+    await _drain();
+    await call.interrupt();
+    expect(replies, hasLength(heard));
+    expect(rig.chat.stopped, isEmpty);
+  });
 
   test('busy work and unanswered approvals or questions are never interjected or answered', () async {
     final call = rig.call();
     addTearDown(call.dispose);
-    const turn = AgentTurnTarget(instanceId: 'inst-1', turnToken: 7);
+    const turn = (instanceId: 'inst-1', turnToken: 7);
     rig.chat.emit(
       _view(
         transcript: _running(),
@@ -404,55 +376,72 @@ void main() {
     expect(rig.chat.answers, 0);
   });
 
-  test(
-    'interrupt stops only the exact turn that followed the call send',
-    () async {
-      final call = rig.call();
-      addTearDown(call.dispose);
-      const owned = AgentTurnTarget(instanceId: 'inst-1', turnToken: 7);
-      expect(await call.send('hello'), isTrue);
-      rig.chat.emit(
-        _view(
-          transcript: _running(),
-          session: _session(turn: owned),
-        ),
-      );
-      await _drain();
-      await call.interrupt();
-      expect(rig.chat.stopped, ['claude/s1']);
-
-      rig.chat.emit(_view());
-      final replacement = rig.call();
-      addTearDown(replacement.dispose);
-      expect(await replacement.send('hello again'), isTrue);
-      rig.chat.emit(
-        _view(
-          transcript: _running(),
-          session: _session(turn: owned),
-        ),
-      );
-      await _drain();
-      rig.chat.emit(
-        _view(
-          transcript: _running(text: 'replacement turn'),
-          session: _session(
-            turn: const AgentTurnTarget(instanceId: 'inst-1', turnToken: 8),
-          ),
-        ),
-      );
-      await _drain();
-      await replacement.interrupt();
-      expect(rig.chat.stopped, ['claude/s1']);
-    },
-  );
-
-  test('an asleep or disconnected conversation is not callable', () {
+  test('interrupt stops only the exact turn that followed the call send', () async {
+    final call = rig.call();
+    addTearDown(call.dispose);
+    const owned = (instanceId: 'inst-1', turnToken: 7);
+    expect(await call.send('hello'), isTrue);
     rig.chat.emit(
-      AgentChatView(
-        backendId: 'claude',
-        saved: (sessionId: 's1', cwd: '/work', title: 'asleep'),
+      _view(
+        transcript: _running(),
+        session: _session(turn: owned),
       ),
     );
+    await _drain();
+    await call.interrupt();
+    expect(rig.chat.stopped, ['claude/s1']);
+
+    rig.chat.emit(_view());
+    final replacement = rig.call();
+    addTearDown(replacement.dispose);
+    expect(await replacement.send('hello again'), isTrue);
+    rig.chat.emit(
+      _view(
+        transcript: _running(),
+        session: _session(turn: owned),
+      ),
+    );
+    await _drain();
+    rig.chat.emit(
+      _view(
+        transcript: _running(text: 'replacement turn'),
+        session: _session(turn: const (instanceId: 'inst-1', turnToken: 8)),
+      ),
+    );
+    await _drain();
+    await replacement.interrupt();
+    expect(rig.chat.stopped, ['claude/s1']);
+  });
+
+  test('a competing turn cannot be read or stopped even in the same conversation', () async {
+    final call = rig.call();
+    addTearDown(call.dispose);
+    final replies = <CallReply>[];
+    final sub = call.replies.listen(replies.add);
+    addTearDown(sub.cancel);
+    expect(await call.send('hello'), isTrue);
+    rig.chat.emit(
+      _view(
+        transcript: _running(request: 'other-client'),
+        session: _session(turn: const (instanceId: 'other', turnToken: 99)),
+      ),
+    );
+    await _drain();
+    await call.interrupt();
+    expect(replies, isEmpty);
+    expect(rig.chat.stopped, isEmpty);
+  });
+
+  test('reopening the same session does not revive a pinned call', () async {
+    final call = rig.call();
+    addTearDown(call.dispose);
+    rig.chat.emit(_view(conversation: 2));
+    expect(await call.send('wrong selection'), isFalse);
+    expect(rig.chat.sent, isEmpty);
+  });
+
+  test('an asleep or disconnected conversation is not callable', () {
+    rig.chat.emit(AgentChatView(backendId: 'claude', saved: (sessionId: 's1', cwd: '/work', title: 'asleep')));
     expect(bindAgentCall(rig.container), isNull);
 
     rig.chat.emit(_view(connected: false));

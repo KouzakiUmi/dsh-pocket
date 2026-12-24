@@ -1,6 +1,5 @@
 import 'package:dsh_app/desktop/platform.dart';
 import 'package:dsh_app/speech/speech_settings.dart';
-import 'package:dsh_app/state/agents_state.dart';
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/ui/agents/header_agents.dart' show HeaderBack;
@@ -261,6 +260,13 @@ void main() {
       await views.pick('call');
       await pumpFrames(tester, 3);
       expect(call, 1);
+      final shown = views.revision;
+      await container.read(callSettingsProvider.notifier).edit((saved) => saved.copyWith(showInChatHeader: false));
+      await views.pick('call', revision: shown);
+      await pumpFrames(tester);
+      expect(views.itemOf('call'), isNull);
+      await views.pick('call');
+      expect(call, 1, reason: 'A hidden call action is no longer valid');
       expect(fresh, 0);
       expect(tester.takeException(), isNull);
     });
@@ -615,6 +621,7 @@ void main() {
     await pumpFrames(tester);
 
     views.expectValidModel(titleText: '新对话');
+    expect(views.itemOf('model')?['enabled'], isTrue);
     expect(views.itemOf('newChat'), isNull);
     expect(find.byKey(const ValueKey('chat-new-chat')), findsNothing);
     expect(tester.takeException(), isNull);

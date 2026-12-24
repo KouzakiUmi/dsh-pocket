@@ -457,6 +457,8 @@ class AgentChatController extends Notifier<AgentChatView> {
 
   /// The running turn as last seen: what 停止 names.
   AgentTurnTarget? _turn;
+  // Unlike session.turn (the attachment snapshot), this follows every push.
+  AgentTurnTarget? get liveTurn => _turn;
   late HostRef _host;
   late String _backend;
   late AgentTranscriptCache _cache;
@@ -1332,6 +1334,36 @@ class AgentChatController extends Notifier<AgentChatView> {
   }
 
   String? _cwd() => ref.read(agentNewChatCwdProvider);
+
+  /// A call may only submit an immediate turn on an already attached channel.
+  /// Never interpret a spoken command, reattach, wake, queue or retry it. Give
+  /// the caller the request id before submit: its echo can precede the receipt.
+  Future<bool> sendCallTurn(String text, ValueChanged<String> onRequest) async {
+    final target = _configTarget;
+    final message = text.trim();
+    if (target == null || message.isEmpty || message.startsWith('/') || !state.connected ||
+        state.opening || state.loading || state.stopping || state.running || _turn != null ||
+        _parked || _reattaching || _pending != null || _modelRequest != null ||
+        state.approvals.isNotEmpty || state.questions.isNotEmpty || _transcript.queued.isNotEmpty) {
+      return false;
+    }
+    final id = 'm${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}${Random().nextInt(1 << 20)}';
+    onRequest(id);
+    _pending = PendingPrompt(requestId: id, text: message, time: DateTime.now(), mode: SendMode.now, attachments: const []);
+    state = _view();
+    try {
+      if (!target.current()) return false;
+      final receipt = await target.channel.submit(target.key, message, clientMessageId: id, placement: 'turn');
+      if (receipt.accepted && !receipt.dropped) return true;
+    } catch (error) {
+      if (target.current() && _notLive(error)) _ended();
+    }
+    if (ref.mounted && _pending?.requestId == id) {
+      _pending = null;
+      state = _view();
+    }
+    return false;
+  }
 
   /// Sends [text] with [images] (fitted to what the session takes, see
   /// [fitAgentImages]). While a turn runs it waits for that turn ([steer]:

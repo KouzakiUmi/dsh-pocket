@@ -112,12 +112,13 @@ class NativeChatHeaderTest : InstrumentationTestCase() {
         assertFalse("title must not be long-clickable", roots[2].isLongClickable)
         assertEquals(4, calls.size)
 
-        // A newer revision retires the previous item handles.
-        val retired = header.findViewWithTag<View>("header-menu")!!
-        render(header, model(revision = 2))
-        retired.performClick()
+        // Keep the menu stable for accessibility, retire only removed keys.
+        val retired = roots[1]
+        render(header, model(revision = 2, items = items().filterNot { it["kind"] == "back" }))
+        assertFalse(retired.performClick())
         assertEquals(4, calls.size)
         val freshMenu = header.findViewWithTag<View>("header-menu")!!
+        assertSame(roots[0], freshMenu)
         assertTrue(freshMenu.performClick())
         assertEquals(
             "pick" to mapOf("revision" to 2, "kind" to "menu", "event" to 5, "longPress" to false),
@@ -159,14 +160,18 @@ class NativeChatHeaderTest : InstrumentationTestCase() {
         val context = instrumentation.targetContext
         val header = NativeChatHeader(context) { _, _ -> }
         val titleOnly = listOf(item("title", "标题", "text" to "T", "detail" to "D"))
+        render(header, model(items = titleOnly))
+        val original = header.findViewWithTag<View>("header-title")!!
+        assertEquals("标题", original.contentDescription)
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, original.accessibilityLiveRegion)
         val malformed = listOf<Map<String, Any?>>(
             model(revision = 0),
             model(revision = -1),
             model(items = items() + item("menu", "重复菜单")),
-            model(items = items().drop(2)),  // no title item
+            model(items = items().filterNot { it["kind"] == "title" }),
             model(items = listOf(item("menu", "菜单"))),  // no title item
             model(items = listOf(item("title", "标题", "detail" to "D"))),  // title without text
-            model(items = listOf(item("title", "标题", "text" to "T"))),  // title without detail
+            model(items = listOf(item("title", "标题", "text" to "T", "detail" to false))),
             model(items = listOf(item("menu", "菜单", "longPress" to true)) + item("title", "标题", "text" to "T", "detail" to "D")),  // longPress is exclusive to hive
             model(items = listOf(item("hive", "蜂群", "longPress" to "yes")) + item("title", "标题", "text" to "T", "detail" to "D")),  // longPress must be boolean
             model(items = listOf(item("title", "标题", "text" to "T", "detail" to "D", "icon" to 0xe001))),
@@ -183,7 +188,7 @@ class NativeChatHeaderTest : InstrumentationTestCase() {
                 render(header, bad)
                 fail("Expected IllegalArgumentException for $bad")
             } catch (_: IllegalArgumentException) {
-                // Expected.
+                assertSame(original, header.findViewWithTag<View>("header-title"))
             }
         }
         header.dispose()
@@ -218,8 +223,8 @@ class NativeChatHeaderTest : InstrumentationTestCase() {
         val calls = mutableListOf<Pair<String, Map<String, Any>>>()
         val header = NativeChatHeader(scaledContext) { method, args -> calls.add(method to args) }
         header.layoutDirection = View.LAYOUT_DIRECTION_RTL
-        render(header, model())
-        layout(header, widthDp = 160, heightDp = 56)
+        render(header, model() + mapOf("titleSize" to 30.0, "statusSize" to 22.0, "labelSize" to 26.0))
+        layout(header, widthDp = 160, heightDp = 88)
         assertEquals(View.LAYOUT_DIRECTION_RTL, header.layoutDirection)
 
         // The content may overflow horizontally on a very narrow screen; it must
@@ -229,6 +234,7 @@ class NativeChatHeaderTest : InstrumentationTestCase() {
             "scrollable content should exceed the narrow width",
             scroll.getChildAt(0).measuredWidth > scroll.measuredWidth,
         )
+        scroll.scrollTo(0, 0)
         val startX = scroll.scrollX
         scroll.scrollTo(scroll.getChildAt(0).measuredWidth, 0)
         assertTrue("horizontal scroll must move", scroll.scrollX > startX)

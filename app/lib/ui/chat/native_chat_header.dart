@@ -22,19 +22,20 @@ class _AndroidChatHeaderState extends ConsumerState<_AndroidChatHeader> with Sch
   // before the next frame rebuilt this header with its new revision.
   Object _target() {
     final host = ref.read(activeHostProvider);
-    final client = ref.read(activeConnectionProvider).asData?.value?.client;
+    final connection = ref.read(activeConnectionProvider).asData?.value;
     final backend = ref.read(activeAgentBackendProvider);
     final agent = !widget.header.dshSession && backend != null ? ref.read(agentChatProvider) : null;
     return (
       host,
-      client,
-      client?.mux.generation,
+      connection,
+      connection?.client.mux.generation,
       backend,
       widget.header.dshSession,
       widget.header.dshSession ? ref.read(currentSessionProvider) : null,
       widget.header.dshSession ? ref.read(currentSessionProvider.notifier).selectionRevision : null,
       agent?.conversation,
       agent?.conversationKey,
+      ifAgent: agent == null ? null : ref.read(agentChatProvider.notifier),
     );
   }
 
@@ -88,9 +89,15 @@ class _AndroidChatHeaderState extends ConsumerState<_AndroidChatHeader> with Sch
     if (back != null) {
       add('back', l10n.botsBackToParent(back.label), back.onTap, icon: AppIcons.back, text: back.label);
     } else if (parent != null) {
-      add('back', l10n.botsBackToParent(parent.parentTitle), () {
-        selectConversation(ref, parent.address.parentSessionId);
-      }, icon: AppIcons.back, text: parent.parentTitle);
+      add(
+        'back',
+        l10n.botsBackToParent(parent.parentTitle),
+        () {
+          selectConversation(ref, parent.address.parentSessionId);
+        },
+        icon: AppIcons.back,
+        text: parent.parentTitle,
+      );
     } else if (chrome?.showsMenuKey ?? true) {
       add('menu', chrome?.menuTooltip ?? l10n.chatChats, header.onOpenDrawer, icon: AppIcons.menu);
     }
@@ -109,7 +116,7 @@ class _AndroidChatHeaderState extends ConsumerState<_AndroidChatHeader> with Sch
       ].join(l10n.viewListSeparator),
       header.onTitleTap,
       text: title,
-      detail: [status.label, ?detail].join(' · '),
+      detail: [status.label, ?detail].where((s) => s.trim().isNotEmpty).join(' · '),
       dot: StatusDot.colorFor(context, status.tone),
     );
     if (schedules.shown && schedules.sessionId == session) {
@@ -144,7 +151,10 @@ class _AndroidChatHeaderState extends ConsumerState<_AndroidChatHeader> with Sch
         final (:name, :effort, :open) = model;
         add(
           'model',
-          [l10n.viewModelLabel(name), if (effort != null) l10n.viewModelEffortLabel(effort)].join(l10n.viewListSeparator),
+          [
+            l10n.viewModelLabel(name),
+            if (effort != null) l10n.viewModelEffortLabel(effort),
+          ].join(l10n.viewListSeparator),
           open,
           icon: AppIcons.expand,
           text: name,
@@ -166,8 +176,12 @@ class _AndroidChatHeaderState extends ConsumerState<_AndroidChatHeader> with Sch
       add('call', l10n.speechCallTile, header.onCall, icon: AppIcons.call);
     }
     if (chrome?.showsPanelKey == true) {
-      add('panel', l10n.shellChatDetails, () => ref.read(layoutPrefsProvider.notifier).setPanelOpen(true),
-          icon: detailPanelIcon);
+      add(
+        'panel',
+        l10n.shellChatDetails,
+        () => ref.read(layoutPrefsProvider.notifier).setPanelOpen(true),
+        icon: detailPanelIcon,
+      );
     }
 
     final finish = GlassSurface(
@@ -178,9 +192,13 @@ class _AndroidChatHeaderState extends ConsumerState<_AndroidChatHeader> with Sch
     ).resolveFinish(context);
     final fields = <String, Object>{
       ...nativeSettingsFont(context),
+      'cardStyle': ?nativeCardTheme(context)?.style,
       'fg': colors.onSurface.toARGB32(),
-      'muted': (status.tone == StatusTone.warn ? DshColors.of(context).warning : DshColors.of(context).textTertiary)
-          .toARGB32(),
+      'muted':
+          (status.tone == StatusTone.warn || extra?.tone == StatusTone.warn
+                  ? DshColors.of(context).warning
+                  : DshColors.of(context).textTertiary)
+              .toARGB32(),
       'fill': finish.fill.toARGB32(),
       'stroke': finish.style.hairline.toARGB32(),
       'titleSize': scaler.scale(15),
@@ -199,6 +217,8 @@ class _AndroidChatHeaderState extends ConsumerState<_AndroidChatHeader> with Sch
       viewType: 'dsh/native/chat_header',
       model: _model,
       inlineRetry: true,
+      textGestures: true,
+      horizontalDrag: true,
       retryKey: const ValueKey('chat-header-retry'),
       onRetry: () => setState(() {
         _lastEvent = 0;
@@ -206,7 +226,12 @@ class _AndroidChatHeaderState extends ConsumerState<_AndroidChatHeader> with Sch
       }),
       onAction: (call) async {
         if (!mounted || call.method != 'pick' || revision != _revision || _target() != target) return;
-        if (call.arguments case {'kind': String kind, 'revision': int version, 'event': int event, 'longPress': bool hold}) {
+        if (call.arguments case {
+          'kind': String kind,
+          'revision': int version,
+          'event': int event,
+          'longPress': bool hold,
+        }) {
           if (version != revision || event <= _lastEvent) return;
           final action = actions[(kind, hold)];
           if (action == null) return;

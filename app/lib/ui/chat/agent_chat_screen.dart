@@ -13,6 +13,7 @@ import '../../l10n/l10n.dart';
 import '../../notify/chat_alerts.dart' show AlertKind, approvalText, questionText;
 import '../../speech/call/agent_call.dart';
 import '../../speech/read_aloud.dart';
+import '../../speech/speech_settings.dart' show callSettingsProvider;
 import '../../state/agent_backend_state.dart';
 import '../../state/agent_settings_state.dart' show agentChatControlsProvider, agentChatDefaultsProvider;
 import '../../state/engine_settings_state.dart' show FieldRef, engineSettingsProvider;
@@ -811,7 +812,9 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     final started = view.started || view.saved != null || view.items.isNotEmpty;
     final connected = view.connected && connection != null;
     final android = ref.watch(operatingSystemProvider) == 'android';
-    final callBinding = connected && android ? bindAgentCall(ProviderScope.containerOf(context, listen: false)) : null;
+    final callBinding = connected && android && !isDesktop && ref.watch(callSettingsProvider.select((s) => s.showInChatHeader))
+        ? bindAgentCall(ProviderScope.containerOf(context, listen: false))
+        : null;
     final viewport = ChatViewport.of(context);
     final narrow = viewport.narrow;
     // DSH's rule for the model at the composer's foot: a phone held upright.
@@ -973,13 +976,13 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
             detail: headerDetails.isEmpty ? null : headerDetails.join(' · '),
             onOpenDrawer: widget.onOpenDrawer,
             back: widget.back,
-            onNewChat: started
+            onNewChat: started && !android
                 ? () {
                     Feel.tick();
                     unawaited(controller.newChat());
                   }
                 : null,
-            onCall: !isDesktop && callBinding != null ? () => _callFromHeader(callBinding) : null,
+            onCall: callBinding == null ? null : () => _callFromHeader(callBinding),
             // The title opens the conversation's details, as DSH's does
             // (on a wide window it folds and unfolds the panel beside us).
             onTitleTap: () => openAgentDetail(context, toggle: true),

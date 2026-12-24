@@ -26,6 +26,18 @@ class ComposerViews {
 
   bool create(Map args) {
     final type = args['viewType'];
+    // Full-screen composer, palette, reply and plus-grid fixtures share this
+    // registry. Never count header renders as composer actions.
+    if (type == 'dsh/native/chat_header') {
+      final channel = MethodChannel('$type/${args['id']}');
+      _bus.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'render');
+        expect(call.arguments['items'], isNotEmpty);
+        return null;
+      });
+      addTearDown(() => _bus.setMockMethodCallHandler(channel, null));
+      return true;
+    }
     if (type == 'dsh/native/composer_editor') {
       final channel = MethodChannel('$type/${args['id']}');
       if (!editorChannels.contains(channel)) editorChannels.add(channel);

@@ -5,7 +5,7 @@
 import 'dart:async';
 
 import 'package:dsh_client/dsh_client.dart';
-import 'package:flutter/widgets.dart' show BuildContext;
+import 'package:flutter/widgets.dart' show BuildContext, ModalRoute;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
@@ -13,6 +13,7 @@ import '../../state/agent_backend_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/hosts_state.dart';
 import '../../ui/speech/voice_call_page.dart' show openVoiceCall;
+import '../speech_settings.dart' show callSettingsProvider;
 import 'voice_call.dart';
 
 /// Everything that makes one call's conversation unique. A same-named or
@@ -27,6 +28,7 @@ class AgentCallBinding {
     required this.controller,
     required this.connection,
     required this.generation,
+    required this.conversation,
     required this.title,
   });
 
@@ -37,10 +39,11 @@ class AgentCallBinding {
   final AgentChatController controller;
   final HostConnection connection;
   final MuxGeneration generation;
+  final int conversation;
   final String title;
 
   bool matches(ProviderContainer container) {
-    final connection = container.read(activeConnectionProvider).value;
+    final connection = container.read(activeConnectionProvider).asData?.value;
     final view = container.read(agentChatProvider);
     return container.read(activeHostProvider) == host &&
         container.read(activeAgentBackendProvider) == backendId &&
@@ -48,6 +51,7 @@ class AgentCallBinding {
         identical(this.connection.client.mux.generation, generation) &&
         identical(container.read(agentChatProvider.notifier), controller) &&
         view.connected &&
+        view.conversation == conversation &&
         view.backendId == backendId &&
         view.session?.backendId == backendId &&
         view.session?.key == sessionKey &&
@@ -66,7 +70,8 @@ class AgentCallBinding {
         !view.stopping &&
         !view.running &&
         view.pending == null &&
-        view.session?.turn == null &&
+        controller.liveTurn == null &&
+        view.transcript.queued.isEmpty &&
         view.approvals.isEmpty &&
         view.questions.isEmpty;
   }
@@ -75,7 +80,7 @@ class AgentCallBinding {
 /// The conversation currently safe to call, or null. This is read-only: it
 /// never asks the controller to attach, wake or create anything.
 AgentCallBinding? bindAgentCall(ProviderContainer container) {
-  final connection = container.read(activeConnectionProvider).value;
+  final connection = container.read(activeConnectionProvider).asData?.value;
   final generation = connection?.client.mux.generation;
   if (connection == null || generation == null) return null;
   final controller = container.read(agentChatProvider.notifier);
@@ -85,8 +90,11 @@ AgentCallBinding? bindAgentCall(ProviderContainer container) {
   if (backend == null ||
       backend != view.backendId ||
       session == null ||
-      session.backendId != backend)
+      session.backendId != backend ||
+      session.key.isEmpty ||
+      session.sessionId.isEmpty) {
     return null;
+  }
   final binding = AgentCallBinding(
     host: container.read(activeHostProvider),
     backendId: backend,
@@ -95,9 +103,8 @@ AgentCallBinding? bindAgentCall(ProviderContainer container) {
     controller: controller,
     connection: connection,
     generation: generation,
-    title: view.title?.trim().isNotEmpty == true
-        ? view.title!.trim()
-        : appL10n.commonNewChat,
+    conversation: view.conversation,
+    title: view.title?.trim().isNotEmpty == true ? view.title!.trim() : appL10n.commonNewChat,
   );
   return binding.canSend(container) ? binding : null;
 }
@@ -113,8 +120,9 @@ Future<AgentCallConversation?> prepareAgentCall(
   AgentCallBinding? binding;
   try {
     binding = expected ?? bindAgentCall(container);
+    if (binding == null || !binding.canSend(container)) return null;
   } catch (_) {
-    binding = null;
+    return null;
   }
   try {
     await cancelDictation();
@@ -122,7 +130,7 @@ Future<AgentCallConversation?> prepareAgentCall(
     return null;
   }
   try {
-    if (binding == null || !binding.canSend(container)) return null;
+    if (!binding.canSend(container)) return null;
   } catch (_) {
     return null;
   }
@@ -136,13 +144,12 @@ Future<void> openAgentCall(
   AgentCallBinding? expected,
 }) async {
   final container = ProviderScope.containerOf(context, listen: false);
-  final call = await prepareAgentCall(
-    container,
-    cancelDictation: cancelDictation,
-    expected: expected,
-  );
+  final call = await prepareAgentCall(container, cancelDictation: cancelDictation, expected: expected);
   if (call == null) return;
-  if (!context.mounted) {
+  if (!context.mounted ||
+      ModalRoute.isCurrentOf(context) == false ||
+      !container.read(callSettingsProvider).showInChatHeader ||
+      !call._binding.canSend(container)) {
     call.dispose();
     return;
   }
@@ -164,7 +171,8 @@ class AgentCallConversation implements CallConversation {
   final AgentCallBinding _binding;
   final _replies = StreamController<CallReply>.broadcast();
   ProviderSubscription<AgentChatView>? _sub;
-  Set<String> _before = const {};
+  String? _requestId;
+  bool _retired = false;
   bool _tracking = false;
   bool _sending = false;
   bool _sawRunning = false;
@@ -181,12 +189,11 @@ class AgentCallConversation implements CallConversation {
   @override
   bool get waiting {
     final view = _current();
-    return view != null &&
-        (view.approvals.isNotEmpty || view.questions.isNotEmpty);
+    return view != null && (view.approvals.isNotEmpty || view.questions.isNotEmpty);
   }
 
   AgentChatView? _current() {
-    if (_disposed || !_binding.matches(_container)) {
+    if (_disposed || _retired || !_binding.matches(_container)) {
       _retire();
       return null;
     }
@@ -212,14 +219,11 @@ class AgentCallConversation implements CallConversation {
 
   @override
   Future<bool> send(String text) async {
-    if (_disposed || _sending) return false;
+    if (_disposed || _retired || _sending || _tracking) return false;
     final view = _current();
     if (view == null || !_binding.canSend(_container)) return false;
     _sending = true;
-    _before = {
-      for (final item in view.items)
-        if (item is AssistantChatItem) item.key,
-    };
+    _requestId = null;
     _tracking = true;
     _sawRunning = false;
     _ownedTurn = null;
@@ -228,7 +232,7 @@ class AgentCallConversation implements CallConversation {
     _listen();
     var ok = false;
     try {
-      ok = await _binding.controller.send(text);
+      ok = await _binding.controller.sendCallTurn(text, (id) => _requestId = id);
     } catch (_) {
       ok = false;
     } finally {
@@ -241,9 +245,12 @@ class AgentCallConversation implements CallConversation {
     }
     // The send may have completed after a switch or after hang-up. Its late
     // success must not start following the replacement conversation.
-    if (_disposed || !_binding.matches(_container)) {
+    if (_disposed || _retired || !_binding.matches(_container)) {
       _retire();
-      return true;
+      return false;
+    }
+    if (_tracking) {
+      _changed(_container.read(agentChatProvider));
     }
     if (_tracking) {
       _idle?.cancel();
@@ -255,29 +262,34 @@ class AgentCallConversation implements CallConversation {
   }
 
   void _changed(AgentChatView state) {
-    if (!_tracking) return;
-    final turn = state.session?.turn;
+    if (!_tracking || _sending || _requestId == null) return;
+    // Don't claim whichever client happened to start work next. Only the
+    // server echo of our own message authorizes reading or interrupting it.
+    final items = state.items;
+    final start = items.lastIndexWhere((item) => item is UserChatItem);
+    if (start < 0 || (items[start] as UserChatItem).requestId != _requestId) {
+      if (_sawRunning) _done();
+      return;
+    }
+    final turn = _binding.controller.liveTurn;
     if (_ownedTurn case final owned? when turn != null && turn != owned) {
       // Our turn ended and another took its place without an observed idle
       // edge. Finish ours; never read or stop the replacement's work.
       _done();
       return;
     }
-    if (turn != null) _ownedTurn = turn;
+    if (state.running && !_sawRunning) _ownedTurn = turn;
     if (state.running) _sawRunning = true;
     final steps = [
-      for (final item in state.items)
-        if (item is AssistantChatItem &&
-            !_before.contains(item.key) &&
-            item.text.trim().isNotEmpty)
-          item.text.trim(),
+      for (final item in items.skip(start + 1))
+        if (item is AssistantChatItem && item.text.trim().isNotEmpty) item.text.trim(),
     ];
     final text = steps.join('\n');
-    if (text != _last && text.length >= _last.length) {
+    if (text != _last) {
       _last = text;
       if (!_replies.isClosed) _replies.add(CallReply(text, done: false));
     }
-    if (_sawRunning && !state.running) _done();
+    if ((_sawRunning || steps.isNotEmpty) && !state.running) _done();
   }
 
   void _done() {
@@ -297,7 +309,7 @@ class AgentCallConversation implements CallConversation {
     final owned = _ownedTurn;
     // Without the exact active-turn target there is no safe way to distinguish
     // our turn from somebody else's. Leave it running rather than stop it.
-    if (owned == null || view.session?.turn != owned) return;
+    if (owned == null || _binding.controller.liveTurn != owned || view.stopping || waiting) return;
     _tracking = false;
     _idle?.cancel();
     _idle = null;
@@ -306,6 +318,7 @@ class AgentCallConversation implements CallConversation {
   }
 
   void _retire() {
+    _retired = true;
     _tracking = false;
     _sending = false;
     _ownedTurn = null;
