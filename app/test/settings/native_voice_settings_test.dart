@@ -392,9 +392,7 @@ void main() {
         operatingSystemProvider.overrideWithValue('ohos'),
         activeHostProvider.overrideWith(() => FixedActiveHost(HostRef.local)),
         hostsProvider.overrideWith(FixedHosts.new),
-        voiceBridgeProvider.overrideWithValue(
-          FakeVoiceBridge(caps: VoiceCapabilities(recognizer: true, recorder: true, languages: const [])),
-        ),
+        voiceBridgeProvider.overrideWithValue(FakeVoiceBridge()),
         voiceModelProvider.overrideWith(() => _VoiceModel(const VoiceModelState(status: VoiceModelStatus.absent))),
         streamingAsrModelProvider.overrideWith(
           () => _StreamingModel(const StreamingAsrModelState(status: StreamingAsrModelStatus.absent)),

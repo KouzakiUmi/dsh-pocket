@@ -556,47 +556,50 @@ void main() {
     usePhoneView(tester);
     final views = _HeaderViews()..install();
     final semantics = tester.ensureSemantics();
-    addTearDown(semantics.dispose);
-    final harness = ChatHarness(session: 's1');
-    var call = 0, fresh = 0;
+    try {
+      final harness = ChatHarness(session: 's1');
+      var call = 0, fresh = 0;
 
-    await tester.pumpWidget(
-      testApp(
-        _host(
-          ChatHeader(
-            title: '旧版顶栏标题',
-            status: const HeaderStatus(StatusTone.warn, '等待审批', spoken: '有一项删除审批等待处理'),
-            onOpenDrawer: () {},
-            onCall: () => call++,
-            onNewChat: () => fresh++,
+      await tester.pumpWidget(
+        testApp(
+          _host(
+            ChatHeader(
+              title: '旧版顶栏标题',
+              status: const HeaderStatus(StatusTone.warn, '等待审批', spoken: '有一项删除审批等待处理'),
+              onOpenDrawer: () {},
+              onCall: () => call++,
+              onNewChat: () => fresh++,
+            ),
           ),
+          overrides: [...harness.overrides, operatingSystemProvider.overrideWithValue('ios')],
         ),
-        overrides: [...harness.overrides, operatingSystemProvider.overrideWithValue('ios')],
-      ),
-    );
-    await pumpFrames(tester);
+      );
+      await pumpFrames(tester);
 
-    expect(views.viewTypes, isNot(contains(_viewType)));
-    expect(views.channels, isEmpty);
-    expect(find.byKey(const ValueKey('chat-title-pill')), findsOneWidget);
-    expect(find.byKey(const ValueKey('chat-new-chat')), findsOneWidget);
-    expect(find.byKey(const ValueKey('chat-call')), findsOneWidget);
-    expect(find.text('旧版顶栏标题'), findsWidgets);
+      expect(views.viewTypes, isNot(contains(_viewType)));
+      expect(views.channels, isEmpty);
+      expect(find.byKey(const ValueKey('chat-title-pill')), findsOneWidget);
+      expect(find.byKey(const ValueKey('chat-new-chat')), findsOneWidget);
+      expect(find.byKey(const ValueKey('chat-call')), findsOneWidget);
+      expect(find.text('旧版顶栏标题'), findsWidgets);
 
-    final live = find.descendant(
-      of: find.byType(ChatHeader),
-      matching: find.byWidgetPredicate((w) => w is Semantics && w.properties.liveRegion == true),
-    );
-    expect(live, findsWidgets);
-    expect(tester.getSemantics(live.first).getSemanticsData().label, '有一项删除审批等待处理');
+      final live = find.descendant(
+        of: find.byType(ChatHeader),
+        matching: find.byWidgetPredicate((w) => w is Semantics && w.properties.liveRegion == true),
+      );
+      expect(live, findsWidgets);
+      expect(tester.getSemantics(live.first).getSemanticsData().label, '有一项删除审批等待处理');
 
-    await tester.tap(find.byKey(const ValueKey('chat-call')));
-    await pumpFrames(tester, 3);
-    await tester.tap(find.byKey(const ValueKey('chat-new-chat')));
-    await pumpFrames(tester, 3);
-    expect(call, 1);
-    expect(fresh, 1);
-    expect(tester.takeException(), isNull);
+      await tester.tap(find.byKey(const ValueKey('chat-call')));
+      await pumpFrames(tester, 3);
+      await tester.tap(find.byKey(const ValueKey('chat-new-chat')));
+      await pumpFrames(tester, 3);
+      expect(call, 1);
+      expect(fresh, 1);
+      expect(tester.takeException(), isNull);
+    } finally {
+      semantics.dispose();
+    }
   });
 
   testWidgets('render failure shows chat-header-retry and recovers on a fresh channel', (tester) async {

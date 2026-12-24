@@ -82,6 +82,8 @@ internal class NativeScheduleDays(
                         override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
                             super.onInitializeAccessibilityNodeInfo(info)
                             info.className = CheckBox::class.java.name
+                            // Preserve the full localized label even when the short cell text is clipped.
+                            info.contentDescription = this.contentDescription
                             info.isCheckable = true
                             info.isChecked = isSelected
                         }

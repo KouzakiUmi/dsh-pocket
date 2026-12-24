@@ -442,6 +442,8 @@ void main() {
   });
 
   test('an asleep or disconnected conversation is not callable', () {
+    // Bind the live fixture first so the notifier is mounted before state changes.
+    expect(bindAgentCall(rig.container), isNotNull);
     rig.chat.emit(AgentChatView(backendId: 'claude', saved: (sessionId: 's1', cwd: '/work', title: 'asleep')));
     expect(bindAgentCall(rig.container), isNull);
 
