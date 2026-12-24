@@ -220,6 +220,7 @@
 - 默认主题的玻璃模糊改用按参数缓存的直接 `ui.ImageFilter`，使同一 `BackdropGroup` 内的顶栏胶囊共享一次背景采样/模糊 pass；此前每枚胶囊各自解析带自身边界的配置，是默认主题明显比 `paper`、`outlined` 主题包卡顿的主因。自定义主题包的饱和度合成与各包参数保持不变，减少透明效果、系统高对比度和关闭模糊时仍完全不创建 `BackdropFilter`。
 - 默认[用户气泡](../../app/lib/ui/chat/widgets/message_surface.dart)不再是实心色块：改为竖向半透明渐变加 0.8 发丝边的静态材质，复用原有 `DecoratedBox`，每条消息零背景采样、零额外合成层、无逐条 painter；关闭模糊或高对比度时退化为不透明 AA 底色。文字与引文在六套预设强调色、浅深两色下按渐变端点核算对比度不低于 4.5，主题包的 `userBubbleStyle` 分支未改。
 - [首页侧栏](../../app/lib/ui/shell/home_shell.dart)在手指按到左缘或菜单键区域时，先在完全离屏位置预热抽屉/快捷面板，让原生筛选条与列表提前合成，松手未打开即恢复隐藏、暂停 ticker 与语义；同时把关闭态的全屏遮罩显式排除出语义树，避免残留可点击的不可见关闭按钮。相关回归见 `sliding_glass_test.dart`、`theme_seams_wiring_test.dart` 与已接入 CI 的 `home_shell_perf_test.dart`，真机帧耗时与首帧观感仍待同机测量。
+- `0abe161e` 让默认主题的[滑动玻璃](../../app/lib/ui/theme/glass.dart)在弹层或侧栏首次可见到关闭前保持同一材质，关闭与离屏预热时不采样背景；主题包保留移动时实色底与停稳后淡入。`sheet_glass_test.dart` 已加入 CI 清单，Flutter 回归待 CI 验证，真机帧耗时仍待同机测量。
 
 ### 开发主线：原生弹层首帧占位与目录排版
 
@@ -268,6 +269,7 @@
 ### 2.3.18：CLI 和历史分支核对
 
 - 内置 Devin、Perch、Kiro 按后端 ID 读取[官方标志](../../THIRD_PARTY_NOTICES.md)，不按显示名匹配。Kiro 在本机桥和独立宿主上调用只读 `whoami`，终端返回后重新检测；只传状态，无法判断时保留人工确认入口。双端合成用例待 CI，未使用真实账号验证。
+- 2026-12-24 修复 Kiro 登录状态识别：探针的 fail-closed 代理环境下 Kiro 3.14 只返回 `accountType` 和 `region`、`email` 为空，解析现接受身份字段或 `region`/`startUrl` 作为证据，仍拒绝仅 `accountType`、未知类型、API key、失败退出码与坏输出。本机真实 CLI 探针返回 `ok`，`pocket-cli-recognition.test.mjs` 定向 16 项通过；其他平台与账号待 CI/真机复核。
 - 2026-12-24 刷新远端后按祖先关系核对 28 个未直接合并的远端分支。15 个归到 `8bb3b7a6`（`6534f590` 以发布快照纳入并补强），5 个归到 `fbb2f955`（`13de5c0d` 纳入），另两个早期集成点 `b67dd5b5`、`c32dfdf8` 的代码由后续版本承接。恢复[设计原稿](native-session-production-switch.md)和[历史核验记录](native-progress-2026-12-19-s1bc.md)；`8f7d78b0` 的蜂群交接与原工作区未跟踪副本逐字相同，保留原件，链接到远端提交。
 - 其余为 Flutter 参考线、专用旧签名流程 `c26bf881` 和两条依赖升级提案 `393987dc`、`39346c1c`。不将参考架构、一次性签名任务或未经验证的运行时锁文件更新并入本轮功能。
 
