@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../tavern/tavern_packs.dart';
 import '../../tavern/tavern_provider.dart';
 import '../common/brief_notice.dart';
@@ -16,20 +17,35 @@ import '../features/feature_kit.dart' show QuietSpinner;
 import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
+import 'native_tavern_packs_page.dart';
 import 'tavern_chat_files.dart' show pickTavernFiles;
 import 'tavern_pack_bindings_page.dart';
 import 'tavern_pack_page.dart';
 
-class TavernPacksPage extends ConsumerStatefulWidget {
+class TavernPacksPage extends ConsumerWidget {
   const TavernPacksPage({super.key});
 
   static Route<void> route() => MaterialPageRoute<void>(builder: (_) => const TavernPacksPage());
 
   @override
-  ConsumerState<TavernPacksPage> createState() => _TavernPacksPageState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      return const NativeTavernPacksPage();
+    }
+    return const _FlutterTavernPacksPage();
+  }
 }
 
-class _TavernPacksPageState extends ConsumerState<TavernPacksPage> {
+/// The complete original page for platforms without the native settings
+/// viewport. Android deliberately has no fallback to this implementation.
+class _FlutterTavernPacksPage extends ConsumerStatefulWidget {
+  const _FlutterTavernPacksPage();
+
+  @override
+  ConsumerState<_FlutterTavernPacksPage> createState() => _FlutterTavernPacksPageState();
+}
+
+class _FlutterTavernPacksPageState extends ConsumerState<_FlutterTavernPacksPage> {
   bool _busy = false;
   bool _withdrawn = false;
 
