@@ -388,13 +388,18 @@ function detectOpenCode(env, home, platform) {
  * Independent local OAuth status for a backend.
  * Returns `{ status: 'ok'|'missing'|'unknown', detail?: string }`.
  */
-export function detectOAuth(backendId, { env = process.env, home, platform = process.platform, dataDir, cachedStatus } = {}) {
+export function detectOAuth(backendId, { env = process.env, home, platform = process.platform, dataDir, cachedStatus, cachedDetail } = {}) {
   const resolvedHome = resolveHome(env, home);
   switch (backendId) {
     case 'claude': return detectClaude(env, resolvedHome, platform);
     case 'codex': return detectCodex(env, resolvedHome);
     case 'acp:agy':
       if (cachedStatus === 'ok' || cachedStatus === 'missing') return { status: cachedStatus, detail: 'cli-status' };
+      return { status: 'unknown' };
+    case 'acp:kiro':
+      if (cachedStatus === 'ok' || cachedStatus === 'missing') {
+        return { status: cachedStatus, detail: cachedDetail ?? 'cli-status' };
+      }
       return { status: 'unknown' };
     case 'acp:pi': return detectPi(env, resolvedHome, dataDir);
     case 'acp:qwen': return detectQwen(env, resolvedHome);

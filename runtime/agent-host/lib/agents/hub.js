@@ -41,6 +41,7 @@ import { cleanAgentDiagnostic } from './diagnostics.js';
 import { activeApiKey, agyApiKeyEnv, API_KEY_BACKENDS, listApiKeys, removeApiKey, saveApiKey, useApiKey } from './api-keys.js';
 import { attachCustomAcpEnv, attachPresetAcpChannel, channelHomeSlug, cleanChannelHome, resolveAcpChannelEnv, resolveQwenArgs } from './acp-env.js';
 import { detectCliConfig, detectOAuth, nativeProtocolOf } from './oauth-detect.js';
+import { probeKiroOauth } from './kiro-status.js';
 import { Asks, permissionOf } from './asks.js';
 import { AgentError } from './errors.js';
 import { createHandoff } from './handoff.js';
@@ -238,6 +239,11 @@ export class AgentHub {
   #agyOauthStatus;
   #agyOauthCheckedAt = 0;
   #agyOauthInFlight;
+  #kiroOauthStatus;
+  #kiroOauthDetail;
+  #kiroOauthCheckedAt = 0;
+  #kiroOauthInFlight;
+  #statusStop = new AbortController();
   #mcpServers;
   #mcpKeys = new Map(); // hub key -> the MCP key its reopened sessions keep
   #channels;
@@ -466,17 +472,26 @@ export class AgentHub {
       const apiKey = API_KEY_BACKENDS.has(backend.id) ? activeApiKey(this.#dataDir(backend.id), backend.id) : undefined;
       const activeChannel = activeChannelSummary(join(this.#dataRoot, 'model-channels.json'), id => this.#dataDir(id), backend.id);
       const agy = backend.id === 'acp:agy';
+      const kiro = backend.id === 'acp:kiro';
+      if (kiro && detection?.installed === false) this.#clearKiroOauth();
       if (agy && selected && detection?.installed) {
         // Detection finds the ACP binary; only the CLI can tell whether its
         // official account is signed in. Share the same probe as the detail.
         await this.#readAgyOauth(refresh).catch(() => {});
       }
+      if (kiro && selected && detection?.installed) {
+        // The first catalog read must notice a terminal login too. Explicit
+        // refresh gets a longer deadline; neither path waits without a bound.
+        await this.#readKiroOauth(refresh, refresh ? 5000 : 2000).catch(() => {});
+      }
       const oauthInfo = detectOAuth(backend.id, {
         dataDir: this.#dataDir(backend.id),
-        cachedStatus: agy ? this.#agyOauthStatus : undefined,
+        cachedStatus: agy ? this.#agyOauthStatus : kiro ? this.#kiroOauthStatus : undefined,
+        cachedDetail: kiro ? this.#kiroOauthDetail : undefined,
       });
       const oauth = oauthInfo.status;
       const cliConfigured = oauth === 'ok' ||
+        (kiro && oauthInfo.detail === 'api-key') ||
         ((backend.id === 'acp:qwen' || backend.id === 'acp:pi' || backend.id === 'acp:devin') &&
           detectCliConfig(backend.id, { dataDir: this.#dataDir(backend.id) }));
       return {
@@ -646,9 +661,11 @@ export class AgentHub {
     const detection = this.#detected.get(id)?.detection;
     const oauth = detectOAuth(id, {
       dataDir: this.#dataDir(id),
-      cachedStatus: id === 'acp:agy' ? this.#agyOauthStatus : undefined,
+      cachedStatus: id === 'acp:agy' ? this.#agyOauthStatus : id === 'acp:kiro' ? this.#kiroOauthStatus : undefined,
+      cachedDetail: id === 'acp:kiro' ? this.#kiroOauthDetail : undefined,
     });
     const cliConfigured = oauth.status === 'ok' ||
+      (id === 'acp:kiro' && oauth.detail === 'api-key') ||
       ((id === 'acp:qwen' || id === 'acp:pi' || id === 'acp:devin') && detectCliConfig(id, { dataDir: this.#dataDir(id) }));
     return {
       backend: id,
@@ -1779,9 +1796,50 @@ export class AgentHub {
     }
   }
 
+  #clearKiroOauth() {
+    this.#kiroOauthStatus = undefined;
+    this.#kiroOauthDetail = undefined;
+    this.#kiroOauthCheckedAt = 0;
+    this.#kiroOauthInFlight = undefined;
+  }
+
+  async #readKiroOauth(refresh, timeoutMs) {
+    const inFlight = this.#kiroOauthInFlight;
+    if (inFlight && (inFlight.refresh || !refresh)) return inFlight.promise;
+    if (!refresh && Date.now() - this.#kiroOauthCheckedAt < DETECT_TTL_MS) {
+      return { status: this.#kiroOauthStatus, detail: this.#kiroOauthDetail };
+    }
+    const command = this.#specs.get('acp:kiro')?.command || 'kiro-cli';
+    const file = commandPathOnPath(command, withLocalBin());
+    if (!file) {
+      this.#clearKiroOauth();
+      return { status: 'unknown' };
+    }
+    const promise = probeKiroOauth(file, { timeoutMs, signal: this.#statusStop.signal });
+    const request = { promise, refresh };
+    this.#kiroOauthInFlight = request;
+    try {
+      const result = await promise;
+      if (this.#kiroOauthInFlight === request) {
+        this.#kiroOauthStatus = result.status === 'ok' || result.status === 'missing' ? result.status : undefined;
+        this.#kiroOauthDetail = result.detail;
+      }
+      return result;
+    } finally {
+      if (this.#kiroOauthInFlight === request) {
+        this.#kiroOauthCheckedAt = Date.now();
+        this.#kiroOauthInFlight = undefined;
+      }
+    }
+  }
+
   /** Signs a backend's CLI in on this host, before any session (login.js). */
   async authBackend(backend, action, loginId, force = false, code = undefined, provider = undefined, type = undefined) {
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    if (backend === 'acp:kiro' && action === 'status' && loginId === undefined) {
+      const result = await this.#readKiroOauth(true, 5000);
+      return { auth: result.status, login: false };
+    }
     if (backend === 'acp:agy') {
       if (action === 'status' && loginId === undefined) return this.#readAgyOauth(true);
       if (action === 'login') this.#clearAgyOauth();
@@ -1814,6 +1872,7 @@ export class AgentHub {
 
   async dispose() {
     this.#disposed = true;
+    this.#statusStop.abort();
     this.#pinnedGatewayRoutes.clear();
     this.#notifySlot();
     this.#detectPending.clear();
@@ -1821,7 +1880,7 @@ export class AgentHub {
     clearInterval(this.#reaper);
     this.#neighbours?.dispose();
     this.#stopInstall.abort();
-    await Promise.all([this.#opening, this.#channelOps, this.#settings.pending, this.#sessionModes.pending, this.#peerDefaults?.pending, this.#peerAvailability?.pending, ...this.#detecting, ...this.#querying, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
+    await Promise.all([this.#opening, this.#channelOps, this.#settings.pending, this.#sessionModes.pending, this.#peerDefaults?.pending, this.#peerAvailability?.pending, this.#kiroOauthInFlight?.promise.catch(() => {}), ...this.#detecting, ...this.#querying, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
     await Promise.all(this.#closing);
     await this.#gateway?.close().catch(() => {});
     await this.#peerServer?.close();
