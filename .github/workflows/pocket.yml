@@ -175,6 +175,7 @@ jobs:
             test/remote/agent_settings_default_model_test.dart test/remote/channel_models_refresh_test.dart
             test/remote/native_agent_inventory_test.dart test/remote/agent_instruction_owner_test.dart
             test/remote/native_agent_custom_test.dart test/remote/native_agent_keys_test.dart
+            test/remote/native_agent_api_key_form_test.dart
             test/remote/native_devices_page_test.dart test/remote/devices_page_test.dart
             test/remote/native_agent_providers_test.dart
             test/remote/native_agent_settings_test.dart
