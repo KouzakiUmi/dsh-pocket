@@ -50,7 +50,7 @@ class SessionModelSheet extends StatelessWidget {
   );
 }
 
-/// Shared by Hive and Agent conversations. Keys stay scoped to the open
+/// Shared by room and Agent conversations. Keys stay scoped to the open
 /// sheet. Only display options cross the platform boundary.
 class SessionModelPicker extends ConsumerStatefulWidget {
   const SessionModelPicker({
@@ -142,7 +142,7 @@ class _SessionModelPickerState extends ConsumerState<SessionModelPicker> {
           Text(context.l10n.engineProviderNoMatchingModels)
         else if (useNative)
           NativeModelList(
-            layout: widget.agentCards ? ModelCardLayout.agent : ModelCardLayout.hive,
+            layout: widget.agentCards ? ModelCardLayout.agent : ModelCardLayout.room,
             models: models,
             visible: visible,
             current: widget.current,
@@ -150,7 +150,7 @@ class _SessionModelPickerState extends ConsumerState<SessionModelPicker> {
           )
         else
           ModelCardGrid<String>(
-            layout: widget.agentCards ? ModelCardLayout.agent : ModelCardLayout.hive,
+            layout: widget.agentCards ? ModelCardLayout.agent : ModelCardLayout.room,
             entries: [
               for (final m in visible.map((i) => models[i]))
                 (

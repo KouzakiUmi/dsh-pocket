@@ -84,7 +84,7 @@ final _busySendProvider = Provider.autoDispose<String?>((ref) {
 
 /// The chat when the Host's agent engine is an external one (Claude Agent,
 /// Codex, an ACP agent): DSH's own page ([ChatChrome]: the glass header and
-/// composer, the list scrolling under them, the pet, the 对话字号), rows,
+/// composer, the list scrolling under them, the 对话字号), rows,
 /// cards and composer, fed by [agentChatProvider], plus what those agents
 /// have that DSH does not (plan review, sign-in steps, subagent lanes,
 /// background tasks, goals, permission modes, reasoning effort, rate limits).
@@ -97,7 +97,7 @@ class AgentChatScreen extends ConsumerStatefulWidget {
 
   final VoidCallback? onOpenDrawer;
 
-  /// Opened over another page (the hive, a room): the header's 「‹」 returns to it.
+  /// Opened over another page (a room): the header's 「‹」 returns to it.
   final HeaderBack? back;
 
   @override
@@ -1071,92 +1071,89 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
               ),
             ),
           ),
-          PetCover(
-            active: toolbarOpen,
-            child: ExpandableToolbar(
-              expanded: toolbarOpen,
-              expandUpward: true,
-              gap: 8,
-              tapGroupId: _composerGroup,
-              decoratePanel: false,
-              deferEscapeToFocus: _focus,
-              onDismiss: _dismissSendToolbar,
-              panel: SendModeToolbar(
-                scope: _sendToolbar?.menu,
-                onPick: _pickSendToolbarMode,
-                modes: _sendModes(view),
-                onDictate: _dictateFor(_sendToolbar),
-              ),
-              bar: Composer(
-                key: ValueKey(_draftKey),
-                fullscreen: _fullscreenDraft,
-                onFullscreenChanged: _setDraftEditor,
-                controller: _input,
-                focusNode: _focus,
+          ExpandableToolbar(
+            expanded: toolbarOpen,
+            expandUpward: true,
+            gap: 8,
+            tapGroupId: _composerGroup,
+            decoratePanel: false,
+            deferEscapeToFocus: _focus,
+            onDismiss: _dismissSendToolbar,
+            panel: SendModeToolbar(
+              scope: _sendToolbar?.menu,
+              onPick: _pickSendToolbarMode,
+              modes: _sendModes(view),
+              onDictate: _dictateFor(_sendToolbar),
+            ),
+            bar: Composer(
+              key: ValueKey(_draftKey),
+              fullscreen: _fullscreenDraft,
+              onFullscreenChanged: _setDraftEditor,
+              controller: _input,
+              focusNode: _focus,
+              groupId: _composerGroup,
+              hardwareEnterSends: ref.watch(settingsProvider.select((s) => s.hardwareEnterSends)),
+              // The send sound plays from _send, once the message has gone.
+              sendSound: false,
+              connected: connected,
+              running: view.running,
+              stopping: view.stopping,
+              busy: view.opening || view.pending != null,
+              // The tool row and the strip already say an approval waits:
+              // the hint stays the plain one.
+              waiting: approval != null || question != null,
+              modeLabel: question == null
+                  ? null
+                  : answerInComposer
+                  ? l10n.chatAnswerMode
+                  : view.queuesWhileRunning
+                  ? l10n.chatMessageMode
+                  : null,
+              waitHint: approval != null
+                  ? null
+                  : answerInComposer
+                  ? l10n.chatAnswerHint
+                  : question != null
+                  ? l10n.commonWaitingAnswer
+                  : null,
+              runningHint: switch (_busyMode(view)) {
+                SendMode.steer => null,
+                SendMode.interrupt => l10n.agentRunningHintInterrupt,
+                _ when view.queuesWhileRunning => l10n.agentRunningHintQueue,
+                _ => isDesktop ? l10n.desktopAgentRunningHintBusy : l10n.agentRunningHintBusy,
+              },
+              placeholder: l10n.agentBackendPlaceholder(label),
+              // The page's context: Scaffold drops the keyboard inset below.
+              maxLines: Composer.linesFor(context),
+              onSend: () => unawaited(_send()),
+              onSendOptions: _sendOptions,
+              onStop: () => unawaited(controller.stop()),
+              voice: _voice,
+              onKeyEvent: _composerKey,
+              onContentInserted: connected ? _pasteContent : null,
+              hasAttachments: _drafts.isNotEmpty,
+              leading: TextFieldTapRegion(
                 groupId: _composerGroup,
-                hardwareEnterSends: ref.watch(settingsProvider.select((s) => s.hardwareEnterSends)),
-                // The send sound plays from _send, once the message has gone.
-                sendSound: false,
-                connected: connected,
-                running: view.running,
-                stopping: view.stopping,
-                busy: view.opening || view.pending != null,
-                // The tool row and the strip already say an approval waits:
-                // the hint stays the plain one.
-                waiting: approval != null || question != null,
-                modeLabel: question == null
-                    ? null
-                    : answerInComposer
-                    ? l10n.chatAnswerMode
-                    : view.queuesWhileRunning
-                    ? l10n.chatMessageMode
-                    : null,
-                waitHint: approval != null
-                    ? null
-                    : answerInComposer
-                    ? l10n.chatAnswerHint
-                    : question != null
-                    ? l10n.commonWaitingAnswer
-                    : null,
-                runningHint: switch (_busyMode(view)) {
-                  SendMode.steer => null,
-                  SendMode.interrupt => l10n.agentRunningHintInterrupt,
-                  _ when view.queuesWhileRunning => l10n.agentRunningHintQueue,
-                  _ => isDesktop ? l10n.desktopAgentRunningHintBusy : l10n.agentRunningHintBusy,
-                },
-                placeholder: l10n.agentBackendPlaceholder(label),
-                // The page's context: Scaffold drops the keyboard inset below.
-                maxLines: Composer.linesFor(context),
-                onSend: () => unawaited(_send()),
-                onSendOptions: _sendOptions,
-                onStop: () => unawaited(controller.stop()),
-                voice: _voice,
-                onKeyEvent: _composerKey,
-                onContentInserted: connected ? _pasteContent : null,
-                hasAttachments: _drafts.isNotEmpty,
-                leading: TextFieldTapRegion(
-                  groupId: _composerGroup,
-                  child: AttachButton(
-                    onPressed: connected ? _attach : null,
-                    onExpand: view.opening ? null : () => _setDraftEditor(true),
-                    contextFraction: fraction,
+                child: AttachButton(
+                  onPressed: connected ? _attach : null,
+                  onExpand: view.opening ? null : () => _setDraftEditor(true),
+                  contextFraction: fraction,
+                ),
+              ),
+              keyboardInset: MediaQuery.viewInsetsOf(context).bottom,
+              footer: composerOpens ? const AgentComposerModelPill() : null,
+              tray: ComposerTrayStack.maybe(
+                quote: switch (quote) {
+                  final quote? => QuoteChip(
+                    quote: quote,
+                    onRemove: () {
+                      _dismissSendToolbar();
+                      ref.read(composerQuoteProvider.notifier).clear(_draftKey);
+                    },
                   ),
-                ),
-                keyboardInset: MediaQuery.viewInsetsOf(context).bottom,
-                footer: composerOpens ? const AgentComposerModelPill() : null,
-                tray: ComposerTrayStack.maybe(
-                  quote: switch (quote) {
-                    final quote? => QuoteChip(
-                      quote: quote,
-                      onRemove: () {
-                        _dismissSendToolbar();
-                        ref.read(composerQuoteProvider.notifier).clear(_draftKey);
-                      },
-                    ),
-                    null => null,
-                  },
-                  attachments: _drafts.isEmpty ? null : ComposerTray(items: _drafts, onRemove: _removeDraft),
-                ),
+                  null => null,
+                },
+                attachments: _drafts.isEmpty ? null : ComposerTray(items: _drafts, onRemove: _removeDraft),
               ),
             ),
           ),

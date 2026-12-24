@@ -296,8 +296,7 @@ class _EdgeFraction {
 }
 
 /// The slash palette (or the `@` picker) coming and going above the
-/// composer: it fades and grows up from the composer; the pet steps aside
-/// while one is up ([active]).
+/// composer: it fades and grows up from the composer while one is up ([active]).
 class PaletteSwitcher extends StatelessWidget {
   const PaletteSwitcher({super.key, required this.active, required this.child});
 
@@ -308,22 +307,19 @@ class PaletteSwitcher extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return PetCover(
-      active: active,
-      child: AnimatedSwitcher(
-        duration: AppMotion.of(context, AppMotion.quick),
-        switchInCurve: AppMotion.enter,
-        switchOutCurve: AppMotion.exit,
-        transitionBuilder: (child, animation) => FadeTransition(
-          opacity: animation,
-          child: ScaleTransition(
-            alignment: Alignment.bottomCenter,
-            scale: Tween(begin: 0.96, end: 1.0).animate(animation),
-            child: child,
-          ),
+    return AnimatedSwitcher(
+      duration: AppMotion.of(context, AppMotion.quick),
+      switchInCurve: AppMotion.enter,
+      switchOutCurve: AppMotion.exit,
+      transitionBuilder: (child, animation) => FadeTransition(
+        opacity: animation,
+        child: ScaleTransition(
+          alignment: Alignment.bottomCenter,
+          scale: Tween(begin: 0.96, end: 1.0).animate(animation),
+          child: child,
         ),
-        child: child,
       ),
+      child: child,
     );
   }
 }

@@ -50,7 +50,7 @@ class ReleaseAsset {
 
 /// A `DSHDLT01` patch (lib/update/delta.dart) that builds a release's APK from
 /// one installed APK. Upstream feeds place it next to the APK; public Pocket
-/// places it on the companion delta prerelease.
+/// places it on the Pocket delta prerelease.
 class ReleasePatch {
   const ReleasePatch({
     required this.from,

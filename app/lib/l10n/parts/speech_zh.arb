@@ -138,5 +138,60 @@
   "speechCallVisualRing": "光环",
   "speechCallVisualMono": "细线",
   "speechCallVisualGlass": "光球",
-  "speechInsecure": "服务地址非 HTTPS，为防泄露不会发送 Key。"
+  "speechInsecure": "服务地址非 HTTPS，为防泄露不会发送 Key。",
+    "speechVoiceApi": "接口",
+    "speechVoiceBase": "地址",
+    "speechVoiceBaseHelper": "填到 /v1 为止，App 会接上 /audio/speech",
+    "speechVoiceBody": "请求体",
+    "speechVoiceBodyHelper": "{text} 会换成她要说的话",
+    "speechVoiceCustom": "自定义 HTTP",
+    "speechVoiceCustomHint": "别的接口：自己填请求和返回的格式",
+    "speechVoiceFemale": "女声",
+    "speechVoiceField": "音频字段",
+    "speechVoiceFieldHelper": "返回 JSON 时填音频字段路径（如 data.audio，支持 base64 或链接）；直接返回音频流则留空",
+    "speechVoiceHeaders": "请求头",
+    "speechVoiceHeadersHelper": "每行一个；会存进安全存储",
+    "speechVoiceKeyHelper": "存在这台手机的安全存储里",
+    "speechVoiceKeyWhere": "在 {site} 申请；存在这台手机的安全存储里",
+    "@speechVoiceKeyWhere": {
+      "placeholders": {
+        "site": {
+          "type": "String"
+        }
+      }
+    },
+    "speechVoiceMale": "男声",
+    "speechVoiceMethod": "方法",
+    "speechVoiceModel": "模型",
+    "speechVoiceNotSetUp": "先把上面的地址填好。",
+    "speechVoiceOpenai": "OpenAI 兼容接口",
+    "speechVoiceOpenaiHint": "支持 OpenAI、硅基流动及常见自建服务（GPT-SoVITS、CosyVoice、edge-tts）",
+    "speechVoicePreset": "常用服务",
+    "speechVoicePresetHint": "小米 MiMo、OpenAI、硅基流动、阿里云百炼：填个 Key 就能用",
+    "speechVoicePresetVoice": "预置音色",
+    "speechVoicePreview": "试听",
+    "speechVoicePreviewFailed": "没成功：{reason}",
+    "@speechVoicePreviewFailed": {
+      "placeholders": {
+        "reason": {
+          "type": "String"
+        }
+      }
+    },
+    "speechVoicePreviewOk": "能用，听到了吗？",
+    "speechVoicePreviewing": "正在请求…",
+    "speechVoicePrivacy": "她要说的话会发给你填的这个服务。",
+    "speechVoiceRequest": "请求",
+    "speechVoiceService": "服务",
+    "speechVoiceSource": "声音来源",
+    "speechVoiceStyle": "说话风格",
+    "speechVoiceStyleHelper": "描述她说话的语气，服务会照着读；留空用默认的温柔少女音",
+    "speechVoiceSystem": "手机自带",
+    "speechVoiceSystemHint": "系统的文字转语音，不联网也能用",
+    "speechVoiceUnavailable": "手机里还没装中文语音，去系统设置 ›「文字转语音」装一个就能开。",
+    "speechVoiceUrl": "请求地址",
+    "speechVoiceUrlHelper": "地址里也可以用 {text}",
+    "speechVoiceVoice": "音色",
+    "speechVoiceVoiceCustomHelper": "点一个，或者直接填服务给的音色 ID",
+    "speechVoiceVoiceHelper": "服务给的音色名，比如 alloy，或你自建服务里的角色名"
 }

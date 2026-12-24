@@ -26,7 +26,6 @@ class NativeChatLink with WidgetsBindingObserver {
     required this.isCurrent,
     required this.onClosed,
     required this.onQuote,
-    required this.companion,
     required this.externalAgent,
     required this.shownImages,
     required this.labels,
@@ -39,7 +38,7 @@ class NativeChatLink with WidgetsBindingObserver {
   final bool Function() isCurrent;
   final VoidCallback onClosed;
   final ValueChanged<String>? onQuote;
-  final bool companion, externalAgent;
+  final bool externalAgent;
   final Set<String> Function()? shownImages;
   final L10n labels;
   final _projection = NativeChatProjection(trackAnchors: true);
@@ -62,7 +61,6 @@ class NativeChatLink with WidgetsBindingObserver {
     required VoidCallback onClosed,
     required bool running,
     ValueChanged<String>? onQuote,
-    bool companion = false,
     bool externalAgent = false,
     Set<String> Function()? shownImages,
   }) {
@@ -74,7 +72,6 @@ class NativeChatLink with WidgetsBindingObserver {
             isCurrent: isCurrent,
             onClosed: onClosed,
             onQuote: onQuote,
-            companion: companion,
             externalAgent: externalAgent,
             shownImages: shownImages,
             labels: l,
@@ -130,7 +127,6 @@ class NativeChatLink with WidgetsBindingObserver {
       _source,
       you: labels.hiveYou,
       assistant: externalAgent ? labels.nativeReaderAgent : 'DSH',
-      companion: companion,
       externalAgent: externalAgent,
       shownImages: shownImages,
     );

@@ -170,7 +170,7 @@ class UpdateChecker {
     }
   }
 
-  /// Check only the exact companion asset for the trusted stable tag. It is
+  /// Check only the exact delta asset for the trusted stable tag. It is
   /// optional (including old releases) and must not slow down checks much.
   Future<ReleaseInfo> _pocketDelta(ReleaseInfo stable) async {
     const budget = Duration(seconds: 3);

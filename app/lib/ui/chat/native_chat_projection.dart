@@ -87,7 +87,7 @@ List<_Part> _prepareUser(UserChatItem item, bool externalAgent) {
     for (final entry in delivery.entries.reversed) {
       if (entry.kind == PeerEntryKind.notice || entry.emptyReply) continue;
       final label = entry.label.isEmpty ? peerName(entry.address) : entry.label;
-      final author = label.isEmpty ? appL10n.hiveTitle : label;
+      final author = label.isEmpty ? appL10n.peerRoomTitle : label;
       final part = _preparePart(false, 2, _shorten(maskSecrets(author), 96), entry.text);
       if (part != null) parts.add(part);
     }
@@ -148,10 +148,9 @@ class NativeChatProjection {
     required String you,
     required String assistant,
     bool externalAgent = false,
-    bool companion = false,
     Set<String> Function()? shownImages,
   }) {
-    final options = (externalAgent, companion, appL10n.hiveTitle);
+    final options = (externalAgent, appL10n.peerRoomTitle);
     final old = _options == options ? _entries : const <int, _CacheEntry>{};
     final oldAnchors = _anchors;
     final anchors = _anchors = oldAnchors == null ? null : <_Anchor, int>{};
@@ -289,13 +288,11 @@ class NativeChatProjection {
   required String you,
   required String assistant,
   bool externalAgent = false,
-  bool companion = false,
   Set<String> Function()? shownImages,
 }) => NativeChatProjection().project(
   source,
   you: you,
   assistant: assistant,
   externalAgent: externalAgent,
-  companion: companion,
   shownImages: shownImages,
 );

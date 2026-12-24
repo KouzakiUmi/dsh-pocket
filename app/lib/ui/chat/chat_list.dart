@@ -1162,7 +1162,6 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
       onClosed: () => _reader = null,
       onQuote: widget.onQuote == null ? null : (text) => widget.onQuote?.call(text),
       running: s.running,
-      companion: false,
       shownImages: () => ref.read(sessionMediaPathsProvider(id)),
     );
   }
@@ -2039,33 +2038,30 @@ class _JumpToBottom extends StatelessWidget {
       valueListenable: visible,
       builder: (context, show, _) {
         final offsetY = fluid && !show ? _fluidOffset : 0.0;
-        return PetAvoid(
-          active: show,
-          child: IgnorePointer(
-            ignoring: !show,
-            child: TweenAnimationBuilder<double>(
-              tween: Tween<double>(end: offsetY),
+        return IgnorePointer(
+          ignoring: !show,
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(end: offsetY),
+            duration: fluid && show ? popDuration : quick,
+            curve: fluid && show ? AppMotion.popCurve : AppMotion.exit,
+            builder: (context, dy, child) => Transform.translate(offset: Offset(0, dy), child: child),
+            child: AnimatedScale(
+              scale: show ? 1 : (fluid ? 0.6 : 0.8),
               duration: fluid && show ? popDuration : quick,
-              curve: fluid && show ? AppMotion.popCurve : AppMotion.exit,
-              builder: (context, dy, child) => Transform.translate(offset: Offset(0, dy), child: child),
-              child: AnimatedScale(
-                scale: show ? 1 : (fluid ? 0.6 : 0.8),
-                duration: fluid && show ? popDuration : quick,
-                curve: fluid && show ? AppMotion.popCurve : AppMotion.enter,
-                child: AnimatedOpacity(
-                  opacity: show ? 1 : 0,
-                  duration: quick,
-                  child: Semantics(
-                    button: true,
-                    label: waiting > 0 ? l10n.chatWaitingBackToBottom(waiting) : l10n.chatBackToBottom,
-                    excludeSemantics: true,
-                    onTap: onTap,
-                    child: AnimatedSwitcher(
-                      duration: quick,
-                      layoutBuilder: (current, previous) =>
-                          Stack(alignment: Alignment.centerRight, children: [...previous, ?current]),
-                      child: waiting > 0 ? pill : circle,
-                    ),
+              curve: fluid && show ? AppMotion.popCurve : AppMotion.enter,
+              child: AnimatedOpacity(
+                opacity: show ? 1 : 0,
+                duration: quick,
+                child: Semantics(
+                  button: true,
+                  label: waiting > 0 ? l10n.chatWaitingBackToBottom(waiting) : l10n.chatBackToBottom,
+                  excludeSemantics: true,
+                  onTap: onTap,
+                  child: AnimatedSwitcher(
+                    duration: quick,
+                    layoutBuilder: (current, previous) =>
+                        Stack(alignment: Alignment.centerRight, children: [...previous, ?current]),
+                    child: waiting > 0 ? pill : circle,
                   ),
                 ),
               ),

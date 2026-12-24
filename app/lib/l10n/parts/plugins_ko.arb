@@ -375,7 +375,7 @@
   "pluginsWorkshopCount": "워크숍 작품 {count}개",
   "pluginsWorkshopNotFound": "워크숍 목록에서 찾을 수 없어요",
   "pluginsWorkshopUnavailable": "현재 워크숍에서 설치할 수 없어요",
-  "pluginsWorkshopNeedHostForPlugins": "플러그인을 설치할 수 있는 호스트에 연결해 주세요",
+  "pluginsNeedHostForPlugins": "플러그인을 설치할 수 있는 호스트에 연결해 주세요",
   "pluginsWorkshopShareTitle": "셋업 공유",
   "pluginsWorkshopShareDefaultName": "내 셋업",
   "pluginsWorkshopShareNameHint": "컬렉션 이름 (선택)",

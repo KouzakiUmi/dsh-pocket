@@ -1403,7 +1403,7 @@ class _ModelCard extends StatelessWidget {
     final dsh = DshColors.of(context);
     final dark = theme.brightness == Brightness.dark;
     final agent = layout == ModelCardLayout.agent;
-    final pill = layout == ModelCardLayout.hive;
+    final pill = layout == ModelCardLayout.room;
     final description = this.description;
     final style = DshThemeStyle.of(context);
     final edge = BorderSide(

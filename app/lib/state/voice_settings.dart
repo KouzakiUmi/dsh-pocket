@@ -63,8 +63,8 @@ class VoiceSettingsController extends Notifier<VoiceMode> {
     if (!ref.mounted) return;
     if (remote != null && mode == VoiceMode.engine) {
       if (!identical(ref.read(activeConnectionProvider).value?.client, remote)) return;
-      // Even a weak listener registers a connection for ref.exists. Tavern
-      // must not start the local runtime just by checking microphone settings.
+      // Even a weak listener registers a connection for ref.exists. Checking
+      // microphone settings must not start the local runtime.
       _hostChanges ??= ref.listen(activeConnectionProvider, (_, next) {
         if (!identical(next.value?.client, _remote)) {
           _clearRemote();

@@ -111,5 +111,108 @@
         "type": "int"
       }
     }
-  }
+  },
+    "peerMsgAnsweredInRoom": "在「{room}」回复",
+    "@peerMsgAnsweredInRoom": {
+      "placeholders": {
+        "room": {
+          "type": "String"
+        }
+      }
+    },
+    "peerMsgAssignedInRoom": "在「{room}」指派任务",
+    "@peerMsgAssignedInRoom": {
+      "placeholders": {
+        "room": {
+          "type": "String"
+        }
+      }
+    },
+    "peerMsgCompletedTask": "已完成",
+    "peerMsgContextNews": "{count} 条动态",
+    "@peerMsgContextNews": {
+      "placeholders": {
+        "count": {
+          "type": "int"
+        }
+      }
+    },
+    "peerMsgContextRoom": "群「{room}」",
+    "@peerMsgContextRoom": {
+      "placeholders": {
+        "room": {
+          "type": "String"
+        }
+      }
+    },
+    "peerMsgContextTasks": "{count} 项任务",
+    "@peerMsgContextTasks": {
+      "placeholders": {
+        "count": {
+          "type": "int"
+        }
+      }
+    },
+    "peerMsgEachAlone": "在「{room}」各想各的",
+    "@peerMsgEachAlone": {
+      "placeholders": {
+        "room": {
+          "type": "String"
+        }
+      }
+    },
+    "peerMsgEmptyReply": "未输出回复内容",
+    "peerMsgFinalReview": "全部完成 · 复核",
+    "peerMsgFinalReviewBody": "所有任务已完成，检查整体是否一致并总结结果。",
+    "peerMsgInRoomToAll": "在「{room}」对大家说",
+    "@peerMsgInRoomToAll": {
+      "placeholders": {
+        "room": {
+          "type": "String"
+        }
+      }
+    },
+    "peerMsgInRoomToYou": "在「{room}」对你说",
+    "@peerMsgInRoomToYou": {
+      "placeholders": {
+        "room": {
+          "type": "String"
+        }
+      }
+    },
+    "peerMsgNotice": "蜂巢消息",
+    "peerMsgOpenedRoom": "发起了群「{room}」",
+    "@peerMsgOpenedRoom": {
+      "placeholders": {
+        "room": {
+          "type": "String"
+        }
+      }
+    },
+    "peerMsgSessionReset": "原会话未恢复，已在新会话继续",
+    "peerMsgSynthesize": "汇总复核",
+    "peerMsgTaskAssigned": "派发任务",
+    "peerMsgTaskDoingBy": "{who} 进行中",
+    "@peerMsgTaskDoingBy": {
+      "placeholders": {
+        "who": {
+          "type": "String"
+        }
+      }
+    },
+    "peerMsgTaskDoneBy": "{who} 已完成",
+    "@peerMsgTaskDoneBy": {
+      "placeholders": {
+        "who": {
+          "type": "String"
+        }
+      }
+    },
+    "peerMsgTaskOffer": "新任务",
+    "peerMsgTaskRefusedNote": "上次操作未获允许，可换个方式或向你确认",
+    "peerMsgTaskReminder": "继续任务",
+    "peerMsgTaskYours": "进行中",
+    "peerMsgTookOver": "已接手",
+    "peerRoomTitle": "蜂巢",
+    "peerAllDone": "都做完了"
 }

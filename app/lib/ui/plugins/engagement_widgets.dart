@@ -14,9 +14,6 @@ import '../theme/theme.dart';
 /// Display order of the 6 reaction tags on plugin detail sheets.
 const pluginReactionOrder = <String>['stable', 'adapted', 'useful', 'polished', 'fun', 'cute'];
 
-/// Display order of the 6 reaction tags on Creative Workshop detail sheets.
-const workshopReactionOrder = <String>['cute', 'polished', 'fun', 'adapted', 'stable', 'useful'];
-
 /// Compact locale-aware count formatting (`999`, `1.2k`, `1.5w` in zh / `15k`
 /// in en, `1.2M` in en).
 String formatCompactCount(int n, {String? locale}) {
@@ -59,15 +56,10 @@ String marketReactionLabel(L10n l10n, String tag) => switch (tag) {
   _ => tag,
 };
 
-/// Quiet single-line downloads & likes indicator for market and workshop cards.
+/// Quiet single-line downloads & likes indicator for plugin-market cards.
 /// Collapses to zero size when both counts are 0 so cold-start lists stay clean.
 class EngagementInlineRow extends StatelessWidget {
-  const EngagementInlineRow({
-    super.key,
-    required this.downloads,
-    required this.likes,
-    this.liked = false,
-  });
+  const EngagementInlineRow({super.key, required this.downloads, required this.likes, this.liked = false});
 
   final int downloads;
   final int likes;
@@ -133,14 +125,9 @@ class EngagementDownloadsBadge extends StatelessWidget {
   }
 }
 
-/// Interactive like capsule for plugin and workshop detail sheets.
+/// Interactive like capsule for plugin detail sheets.
 class EngagementLikeButton extends ConsumerWidget {
-  const EngagementLikeButton({
-    super.key,
-    required this.target,
-    this.stats,
-    this.compact = false,
-  });
+  const EngagementLikeButton({super.key, required this.target, this.stats, this.compact = false});
 
   final String target;
 
@@ -212,11 +199,7 @@ class EngagementLikeButton extends ConsumerWidget {
               Text(
                 label,
                 style: AppType.tabular(
-                  theme.textTheme.labelLarge!.copyWith(
-                    fontSize: compact ? 12.5 : 13,
-                    color: fg,
-                    height: 1.2,
-                  ),
+                  theme.textTheme.labelLarge!.copyWith(fontSize: compact ? 12.5 : 13, color: fg, height: 1.2),
                 ),
               ),
             ],
@@ -229,20 +212,12 @@ class EngagementLikeButton extends ConsumerWidget {
 
 /// Interactive 「大家怎么看」 structured reaction capsules (0..2 picks per device).
 class EngagementReactionsSection extends ConsumerWidget {
-  const EngagementReactionsSection({
-    super.key,
-    required this.target,
-    this.stats,
-    required this.isWorkshop,
-  });
+  const EngagementReactionsSection({super.key, required this.target, this.stats});
 
   final String target;
 
   /// Optional baseline stats; local optimistic overrides still layer on top.
   final ItemEngagementStats? stats;
-
-  /// Picks the workshop-first or plugin-first ordering of the 6 shared tags.
-  final bool isWorkshop;
 
   Future<void> _toggleTag(
     BuildContext context,
@@ -288,7 +263,7 @@ class EngagementReactionsSection extends ConsumerWidget {
     final effective = engagement.resolve(target, base, snapshotGeneratedAt: snapshot?.generatedAt);
     final selected = engagement.reactionsFor(target);
     final pending = engagement.isReactionsPending(target);
-    final order = isWorkshop ? workshopReactionOrder : pluginReactionOrder;
+    const order = pluginReactionOrder;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -301,10 +276,7 @@ class EngagementReactionsSection extends ConsumerWidget {
                 style: theme.textTheme.labelMedium?.copyWith(color: colors.textTertiary),
               ),
             ),
-            Text(
-              l10n.marketReactionsHint,
-              style: theme.textTheme.labelSmall?.copyWith(color: colors.textTertiary),
-            ),
+            Text(l10n.marketReactionsHint, style: theme.textTheme.labelSmall?.copyWith(color: colors.textTertiary)),
           ],
         ),
         const SizedBox(height: 8),
@@ -375,10 +347,7 @@ class _ReactionChip extends StatelessWidget {
           duration: AppMotion.of(context, AppMotion.quick),
           curve: Curves.easeOut,
           padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-          decoration: ShapeDecoration(
-            color: selected ? selectedBg : unselectedBg,
-            shape: const StadiumBorder(),
-          ),
+          decoration: ShapeDecoration(color: selected ? selectedBg : unselectedBg, shape: const StadiumBorder()),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -411,14 +380,9 @@ class _ReactionChip extends StatelessWidget {
   }
 }
 
-/// Restrained sort menu capsule for plugin market and workshop filter bars.
+/// Restrained sort menu capsule for plugin-market filter bars.
 class MarketSortBar extends StatelessWidget {
-  const MarketSortBar({
-    super.key,
-    required this.selected,
-    this.options = MarketSort.values,
-    required this.onSelected,
-  });
+  const MarketSortBar({super.key, required this.selected, this.options = MarketSort.values, required this.onSelected});
 
   final MarketSort selected;
   final List<MarketSort> options;

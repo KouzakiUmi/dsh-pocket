@@ -102,7 +102,7 @@ class AgentChatList extends ConsumerStatefulWidget {
 
   /// Scrolling: how far the list reaches below the composer's top edge (as
   /// [ChatList.bottomInset], `ChatLayout.overlap` on a chat page). The list
-  /// keeps its last line 8 above the composer and clear of a pet standing on
+  /// keeps its last line 8 above the composer and clear of the toolbar standing on
   /// it, and floats the jump-to-bottom button 12 above it. Otherwise: the
   /// space below the rows.
   final double bottomPadding;

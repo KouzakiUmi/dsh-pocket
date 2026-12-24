@@ -375,7 +375,7 @@
   "pluginsWorkshopCount": "{count, plural, one{1 obra del Taller} other{{count} obras del Taller}}",
   "pluginsWorkshopNotFound": "No encontrado en el Taller",
   "pluginsWorkshopUnavailable": "No disponible desde el Taller",
-  "pluginsWorkshopNeedHostForPlugins": "Conecta un host que permita instalar plugins",
+  "pluginsNeedHostForPlugins": "Conecta un host que permita instalar plugins",
   "pluginsWorkshopShareTitle": "Compartir configuración",
   "pluginsWorkshopShareDefaultName": "Mi configuración",
   "pluginsWorkshopShareNameHint": "Nombre de la colección (opcional)",

@@ -93,5 +93,108 @@
   "commonUpdate": "Update",
   "commonViewLogs": "View logs",
   "commonItemCount": "{count, plural, =1{1 item} other{{count} items}}",
-  "commonMonthDay": "{month, select, 1{Jan} 2{Feb} 3{Mar} 4{Apr} 5{May} 6{Jun} 7{Jul} 8{Aug} 9{Sep} 10{Oct} 11{Nov} 12{Dec} other{{month}}} {day}"
+  "commonMonthDay": "{month, select, 1{Jan} 2{Feb} 3{Mar} 4{Apr} 5{May} 6{Jun} 7{Jul} 8{Aug} 9{Sep} 10{Oct} 11{Nov} 12{Dec} other{{month}}} {day}",
+    "peerMsgAnsweredInRoom": "answered in “{room}”",
+    "@peerMsgAnsweredInRoom": {
+      "placeholders": {
+        "room": {
+          "type": "String"
+        }
+      }
+    },
+    "peerMsgAssignedInRoom": "assigned a task in “{room}”",
+    "@peerMsgAssignedInRoom": {
+      "placeholders": {
+        "room": {
+          "type": "String"
+        }
+      }
+    },
+    "peerMsgCompletedTask": "completed",
+    "peerMsgContextNews": "{count, plural, =1{1 update} other{{count} updates}}",
+    "@peerMsgContextNews": {
+      "placeholders": {
+        "count": {
+          "type": "int"
+        }
+      }
+    },
+    "peerMsgContextRoom": "“{room}”",
+    "@peerMsgContextRoom": {
+      "placeholders": {
+        "room": {
+          "type": "String"
+        }
+      }
+    },
+    "peerMsgContextTasks": "{count, plural, =1{1 task} other{{count} tasks}}",
+    "@peerMsgContextTasks": {
+      "placeholders": {
+        "count": {
+          "type": "int"
+        }
+      }
+    },
+    "peerMsgEachAlone": "each alone in “{room}”",
+    "@peerMsgEachAlone": {
+      "placeholders": {
+        "room": {
+          "type": "String"
+        }
+      }
+    },
+    "peerMsgEmptyReply": "Finished without saying anything",
+    "peerMsgFinalReview": "all done · review",
+    "peerMsgFinalReviewBody": "All tasks are done. Check that the whole holds together and summarize the result.",
+    "peerMsgInRoomToAll": "in “{room}”",
+    "@peerMsgInRoomToAll": {
+      "placeholders": {
+        "room": {
+          "type": "String"
+        }
+      }
+    },
+    "peerMsgInRoomToYou": "to you in “{room}”",
+    "@peerMsgInRoomToYou": {
+      "placeholders": {
+        "room": {
+          "type": "String"
+        }
+      }
+    },
+    "peerMsgNotice": "Hive message",
+    "peerMsgOpenedRoom": "opened “{room}”",
+    "@peerMsgOpenedRoom": {
+      "placeholders": {
+        "room": {
+          "type": "String"
+        }
+      }
+    },
+    "peerMsgSessionReset": "New session started for this room",
+    "peerMsgSynthesize": "synthesize",
+    "peerMsgTaskAssigned": "task assigned",
+    "peerMsgTaskDoingBy": "{who} working",
+    "@peerMsgTaskDoingBy": {
+      "placeholders": {
+        "who": {
+          "type": "String"
+        }
+      }
+    },
+    "peerMsgTaskDoneBy": "done by {who}",
+    "@peerMsgTaskDoneBy": {
+      "placeholders": {
+        "who": {
+          "type": "String"
+        }
+      }
+    },
+    "peerMsgTaskOffer": "free task",
+    "peerMsgTaskRefusedNote": "The previous action wasn't allowed; try another way or ask",
+    "peerMsgTaskReminder": "reminder",
+    "peerMsgTaskYours": "yours",
+    "peerMsgTookOver": "took over",
+    "peerRoomTitle": "Hive",
+    "peerAllDone": "All done"
 }

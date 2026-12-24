@@ -75,7 +75,7 @@ const defaultSuggestions = <ChatSuggestion>[
 /// Tips about using DSH Go, one at a time under the suggestions. Each names
 /// a gesture or entry the app really has (see the handlers it describes):
 /// none about what 精简模式 put away ([hidden]), and on desktop none about
-/// mobile-only gestures (long-press, swipe, launcher icon, floating pets).
+/// mobile-only gestures (long-press, swipe, launcher icon).
 List<String> defaultTips({Set<SlimFeature> hidden = const {}}) {
   if (isDesktop) {
     return [
@@ -231,8 +231,8 @@ class ChatEmptyState extends StatelessWidget {
   final int? tipStart;
 
   /// Another page's own head (an external agent's mark) in place of the
-  /// theme's: shown whatever the theme's hero style, and kept while the pet
-  /// is drawn. Null: the theme's whale tail, badge or glyph.
+  /// theme's: shown whatever the theme's hero style. Null: the theme's whale
+  /// tail, badge or glyph.
   final Widget? hero;
 
   /// In place of the greeting (an agent's name).
@@ -348,9 +348,6 @@ class ChatEmptyState extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // The pet stands on the composer below: one mascot a screen,
-              // so the still portrait fades while the pet is drawn. Its
-              // room stays, so nothing moves when the pet comes and goes.
               // A page's own head stands where the whale tail does.
               if (hero case final hero?)
                 enter(

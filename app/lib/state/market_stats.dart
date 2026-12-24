@@ -205,15 +205,6 @@ int _nonNegativeInt(Object? raw) {
   return 0;
 }
 
-int? _positiveIntOrNull(Object? raw) {
-  if (raw is int) return raw > 0 ? raw : null;
-  if (raw is num) {
-    final value = raw.toInt();
-    return value > 0 ? value : null;
-  }
-  return null;
-}
-
 Map<String, int> _parseReactionCounts(Object? raw) {
   if (raw is! Map) return const {};
   final parsed = <String, int>{};
@@ -229,13 +220,7 @@ Map<String, int> _parseReactionCounts(Object? raw) {
 /// Aggregated public stats for one plugin-market item.
 @immutable
 class ItemEngagementStats {
-  const ItemEngagementStats({
-    this.downloads = 0,
-    this.likes = 0,
-    this.recentScore = 0,
-    this.reactions = const {},
-    this.authorIslandNo,
-  });
+  const ItemEngagementStats({this.downloads = 0, this.likes = 0, this.recentScore = 0, this.reactions = const {}});
 
   static const empty = ItemEngagementStats();
 
@@ -243,9 +228,6 @@ class ItemEngagementStats {
   final int likes;
   final int recentScore;
   final Map<String, int> reactions;
-
-  /// Whale Island serial number of a workshop author, when claimed.
-  final int? authorIslandNo;
 
   /// True when either downloads or likes are non-zero (used to keep cold-start
   /// cards free of `0` counters).
@@ -261,7 +243,6 @@ class ItemEngagementStats {
     likes: _nonNegativeInt(json['l']),
     recentScore: _nonNegativeInt(json['t']),
     reactions: _parseReactionCounts(json['r']),
-    authorIslandNo: _positiveIntOrNull(json['is']),
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -269,22 +250,15 @@ class ItemEngagementStats {
     'l': likes,
     't': recentScore,
     if (reactions.isNotEmpty) 'r': reactions,
-    if (authorIslandNo != null) 'is': authorIslandNo,
   };
 
-  ItemEngagementStats copyWith({
-    int? downloads,
-    int? likes,
-    int? recentScore,
-    Map<String, int>? reactions,
-    int? Function()? authorIslandNo,
-  }) => ItemEngagementStats(
-    downloads: downloads ?? this.downloads,
-    likes: likes ?? this.likes,
-    recentScore: recentScore ?? this.recentScore,
-    reactions: reactions == null ? this.reactions : Map<String, int>.unmodifiable(reactions),
-    authorIslandNo: authorIslandNo == null ? this.authorIslandNo : authorIslandNo(),
-  );
+  ItemEngagementStats copyWith({int? downloads, int? likes, int? recentScore, Map<String, int>? reactions}) =>
+      ItemEngagementStats(
+        downloads: downloads ?? this.downloads,
+        likes: likes ?? this.likes,
+        recentScore: recentScore ?? this.recentScore,
+        reactions: reactions == null ? this.reactions : Map<String, int>.unmodifiable(reactions),
+      );
 
   @override
   bool operator ==(Object other) =>
@@ -293,7 +267,6 @@ class ItemEngagementStats {
           downloads == other.downloads &&
           likes == other.likes &&
           recentScore == other.recentScore &&
-          authorIslandNo == other.authorIslandNo &&
           mapEquals(reactions, other.reactions);
 
   @override
@@ -301,32 +274,27 @@ class ItemEngagementStats {
     downloads,
     likes,
     recentScore,
-    authorIslandNo,
     Object.hashAllUnordered(reactions.entries.map((e) => Object.hash(e.key, e.value))),
   );
 }
 
-/// Parsed `stats.json` (schema 1) snapshot for plugins and workshop items.
+/// Parsed `stats.json` (schema 1) snapshot for plugin-market items.
 @immutable
 class MarketStatsSnapshot {
-  const MarketStatsSnapshot({this.generatedAt, this.plugins = const {}, this.workshop = const {}});
+  const MarketStatsSnapshot({this.generatedAt, this.plugins = const {}});
 
   static const empty = MarketStatsSnapshot();
 
   final DateTime? generatedAt;
   final Map<String, ItemEngagementStats> plugins;
-  final Map<String, ItemEngagementStats> workshop;
 
-  bool get isEmpty => plugins.isEmpty && workshop.isEmpty;
+  bool get isEmpty => plugins.isEmpty;
 
   ItemEngagementStats? pluginStats(String pkg) => plugins[pkg];
 
-  ItemEngagementStats? workshopStats(String kind, String id) => workshop['$kind/$id'];
-
-  /// Looks up a canonical target key (`plugin:<pkg>` or `workshop:<kind>/<id>`).
+  /// Looks up a canonical plugin target key (`plugin:<pkg>`).
   ItemEngagementStats? statsForTarget(String target) {
     if (target.startsWith('plugin:')) return plugins[target.substring('plugin:'.length)];
-    if (target.startsWith('workshop:')) return workshop[target.substring('workshop:'.length)];
     return null;
   }
 
@@ -367,11 +335,7 @@ class MarketStatsSnapshot {
       return map.isEmpty ? const {} : Map<String, ItemEngagementStats>.unmodifiable(map);
     }
 
-    return MarketStatsSnapshot(
-      generatedAt: generatedAt,
-      plugins: parseMap(json['plugins']),
-      workshop: parseMap(json['workshop']),
-    );
+    return MarketStatsSnapshot(generatedAt: generatedAt, plugins: parseMap(json['plugins']));
   }
 }
 
@@ -1154,8 +1118,8 @@ final marketEngagementProvider = NotifierProvider<MarketEngagementController, Ma
   MarketEngagementController.new,
 );
 
-/// Effective engagement stats for a single target (`plugin:<pkg>` or
-/// `workshop:<kind>/<id>`), combining the latest `stats.json` snapshot with
+/// Effective engagement stats for a single plugin target (`plugin:<pkg>`),
+/// combining the latest `stats.json` snapshot with
 /// any local optimistic or server-calibrated mutations.
 final marketItemStatsProvider = Provider.family<ItemEngagementStats, String>((ref, target) {
   final snapshot = ref.watch(marketStatsProvider).value;
@@ -1169,7 +1133,7 @@ final marketItemStatsProvider = Provider.family<ItemEngagementStats, String>((re
 
 // ── Shared sort order & generic engagement sorter ────────────────────────────
 
-/// Sort orders shared across the plugin market and the Creative Workshop.
+/// Sort orders used by the plugin market.
 enum MarketSort { defaultOrder, trending, downloads, likes, newest }
 
 /// Sorts [items] stably by [sort] using [statsOf], [dateOf], and optional

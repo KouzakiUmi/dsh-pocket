@@ -44,10 +44,10 @@ String speechVoiceLabel(L10n l10n, SpeechVoiceSettings? voice) => switch (voice)
     '${l10n.speechVoiceDeepseek} · ${l10n.speechVoiceTideShort}',
   SpeechVoiceSettings(source: SpeechVoiceSource.deepseek) =>
     '${l10n.speechVoiceDeepseek} · ${l10n.speechVoiceStellaShort}',
-  SpeechVoiceSettings(source: SpeechVoiceSource.system) => l10n.companionVoiceSystem,
+  SpeechVoiceSettings(source: SpeechVoiceSource.system) => l10n.speechVoiceSystem,
   SpeechVoiceSettings(source: SpeechVoiceSource.preset) => voice.presetInfo.name,
-  SpeechVoiceSettings(source: SpeechVoiceSource.openai) => l10n.companionVoiceOpenai,
-  SpeechVoiceSettings(source: SpeechVoiceSource.custom) => l10n.companionVoiceCustom,
+  SpeechVoiceSettings(source: SpeechVoiceSource.openai) => l10n.speechVoiceOpenai,
+  SpeechVoiceSettings(source: SpeechVoiceSource.custom) => l10n.speechVoiceCustom,
 };
 
 /// The model's name as its authors write it (not translated).
@@ -594,7 +594,7 @@ class _VoiceSettingsPageState extends ConsumerState<VoiceSettingsPage> {
     return data.group('cloud', l10n.voiceCloudSection, [
       text(
         'voice-cloud-base',
-        l10n.companionVoiceBase,
+        l10n.speechVoiceBase,
         l10n.voiceCloudBaseHelper,
         cloud.base,
         (value) => ref.read(cloudAsrProvider).copyWith(base: value.trim()),
@@ -618,7 +618,7 @@ class _VoiceSettingsPageState extends ConsumerState<VoiceSettingsPage> {
       ),
       text(
         'voice-cloud-model',
-        l10n.companionVoiceModel,
+        l10n.speechVoiceModel,
         l10n.voiceCloudModelHelper,
         cloud.model,
         (value) => ref.read(cloudAsrProvider).copyWith(model: value.trim()),
@@ -783,13 +783,13 @@ class _CloudAsrFormState extends ConsumerState<_CloudAsrForm> {
         FormFieldGroup(
           children: [
             FormFieldBlock(
-              label: l10n.companionVoiceBase,
+              label: l10n.speechVoiceBase,
               helper: l10n.voiceCloudBaseHelper,
               child: field(_base, 'https://api.siliconflow.cn/v1', url: true),
             ),
             FormFieldBlock(label: 'API Key', child: field(_key, 'sk-…', secret: true)),
             FormFieldBlock(
-              label: l10n.companionVoiceModel,
+              label: l10n.speechVoiceModel,
               helper: l10n.voiceCloudModelHelper,
               child: field(_model, 'FunAudioLLM/SenseVoiceSmall'),
             ),

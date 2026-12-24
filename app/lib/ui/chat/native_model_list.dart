@@ -20,7 +20,7 @@ import '../theme/typography.dart';
 /// All Android catalogs use the same native view, regardless of their length.
 bool usesAndroidModelPicker(WidgetRef ref) => !kIsWeb && ref.watch(operatingSystemProvider) == 'android';
 
-enum ModelCardLayout { dsh, agent, hive }
+enum ModelCardLayout { dsh, agent, room }
 
 /// DSH measures every name at its selected weight, including the odd last
 /// entry. Search and the platform view use exactly the same width budget.
@@ -77,7 +77,7 @@ ModelCardMetrics modelCardMetrics(BuildContext context) {
   }
 }
 
-/// Native model options shared by the DSH, Hive and Agent sheets.
+/// Native model options shared by the DSH, room and Agent sheets.
 /// [visible] indexes [models] in catalog order. Each caller owns search and
 /// selection policy; failures stay on this native view with an explicit retry.
 class NativeModelList extends StatelessWidget {
@@ -128,7 +128,7 @@ class NativeModelList extends StatelessWidget {
         width: constraints.maxWidth,
         scale: scale,
         colors: theme.colorScheme,
-        card: nativeCardTheme(context, modelRadius: layout == ModelCardLayout.hive ? null : style.groupRadius),
+        card: nativeCardTheme(context, modelRadius: layout == ModelCardLayout.room ? null : style.groupRadius),
         metrics: modelCardMetrics(context),
         themeFont: AppType.uiFont == UiFontChoice.followTheme ? nativeThemeFont(style) : null,
         muted: theme.extension<DshColors>()?.textTertiary ?? theme.colorScheme.onSurfaceVariant,

@@ -1,4 +1,4 @@
-// What another agent or a Hive room delivered to this conversation: its avatar
+// What another agent or a group room delivered to this conversation: its avatar
 // and name beside clean prose, stripped of host prompt framing and reply
 // instructions. Attached room state (tasks, unread updates) folds into a quiet
 // disclosure beneath the bubble rather than polluting the body.
@@ -22,7 +22,7 @@ import 'stream_row.dart';
 
 /// What people call the agent at [address].
 String peerName(String address) {
-  if (peerIsBareRoom(address)) return appL10n.hiveTitle;
+  if (peerIsBareRoom(address)) return appL10n.peerRoomTitle;
   return switch (peerBackendOf(address)) {
     AgentMark.dshId || 'acp:dsh' => 'DSH',
     'claude' => 'Claude',
@@ -92,7 +92,7 @@ _PeerIdentity _resolveIdentity({
 }) {
   if (address.isEmpty || peerIsBareRoom(address)) {
     final title = _resolvedRoomTitle(roomId ?? peerRoomIdOf(address), snapshots);
-    return _PeerIdentity(agentId: '', name: title.isNotEmpty ? title : l10n.hiveTitle, isRoom: true);
+    return _PeerIdentity(agentId: '', name: title.isNotEmpty ? title : l10n.peerRoomTitle, isRoom: true);
   }
   final local = _stripHost(address);
   final parts = local.split('/');
@@ -258,28 +258,28 @@ class _PeerBubbleState extends State<_PeerBubble> {
         _ => l10n.peersSilent,
       };
     }
-    final room = roomTitle.isNotEmpty ? roomTitle : l10n.hiveTitle;
+    final room = roomTitle.isNotEmpty ? roomTitle : l10n.peerRoomTitle;
     return switch (entry.kind) {
       PeerEntryKind.ask => l10n.peersAsks,
       PeerEntryKind.answer => l10n.peersAnswers,
       PeerEntryKind.note => l10n.peersNotes,
       PeerEntryKind.noAnswer => l10n.peersSilent,
-      PeerEntryKind.roomSayToYou => l10n.hiveMsgInRoomToYou(room),
-      PeerEntryKind.roomSayToAll => l10n.hiveMsgInRoomToAll(room),
-      PeerEntryKind.roomOpen => l10n.hiveMsgOpenedRoom(room),
-      PeerEntryKind.roomEach => l10n.hiveMsgEachAlone(room),
-      PeerEntryKind.roomAssign => l10n.hiveMsgAssignedInRoom(room),
-      PeerEntryKind.roomAnswerQuestion => l10n.hiveMsgAnsweredInRoom(room),
+      PeerEntryKind.roomSayToYou => l10n.peerMsgInRoomToYou(room),
+      PeerEntryKind.roomSayToAll => l10n.peerMsgInRoomToAll(room),
+      PeerEntryKind.roomOpen => l10n.peerMsgOpenedRoom(room),
+      PeerEntryKind.roomEach => l10n.peerMsgEachAlone(room),
+      PeerEntryKind.roomAssign => l10n.peerMsgAssignedInRoom(room),
+      PeerEntryKind.roomAnswerQuestion => l10n.peerMsgAnsweredInRoom(room),
       PeerEntryKind.roomTaskDoneByOther =>
-        roomTitle.isNotEmpty ? '${l10n.hiveMsgCompletedTask} · $roomTitle' : l10n.hiveMsgCompletedTask,
+        roomTitle.isNotEmpty ? '${l10n.peerMsgCompletedTask} · $roomTitle' : l10n.peerMsgCompletedTask,
       PeerEntryKind.roomTaskTakenByOther =>
-        roomTitle.isNotEmpty ? '${l10n.hiveMsgTookOver} · $roomTitle' : l10n.hiveMsgTookOver,
-      PeerEntryKind.roomTaskReminder => l10n.hiveMsgTaskReminder,
-      PeerEntryKind.roomTaskAutoAssign => l10n.hiveMsgTaskAssigned,
-      PeerEntryKind.roomTaskOffer => l10n.hiveMsgTaskOffer,
-      PeerEntryKind.roomSynthesize => l10n.hiveMsgSynthesize,
-      PeerEntryKind.roomFinalReview => l10n.hiveMsgFinalReview,
-      PeerEntryKind.notice => l10n.hiveMsgNotice,
+        roomTitle.isNotEmpty ? '${l10n.peerMsgTookOver} · $roomTitle' : l10n.peerMsgTookOver,
+      PeerEntryKind.roomTaskReminder => l10n.peerMsgTaskReminder,
+      PeerEntryKind.roomTaskAutoAssign => l10n.peerMsgTaskAssigned,
+      PeerEntryKind.roomTaskOffer => l10n.peerMsgTaskOffer,
+      PeerEntryKind.roomSynthesize => l10n.peerMsgSynthesize,
+      PeerEntryKind.roomFinalReview => l10n.peerMsgFinalReview,
+      PeerEntryKind.notice => l10n.peerMsgNotice,
     };
   }
 
@@ -341,7 +341,7 @@ class _PeerBubbleState extends State<_PeerBubble> {
                       child: _Quote(text: question),
                     ),
                   if (entry.emptyReply)
-                    Text(l10n.hiveMsgEmptyReply, style: muted)
+                    Text(l10n.peerMsgEmptyReply, style: muted)
                   else if (entry.text.isNotEmpty)
                     Text(entry.text, style: muted),
                 ] else
@@ -362,7 +362,7 @@ class _PeerBubbleState extends State<_PeerBubble> {
   Widget _bubble(ThemeData theme, L10n l10n, DshColors colors, _PeerIdentity identity) {
     final entry = widget.entry;
     final bodyText = entry.kind == PeerEntryKind.roomFinalReview && entry.text.isEmpty
-        ? l10n.hiveMsgFinalReviewBody
+        ? l10n.peerMsgFinalReviewBody
         : entry.text;
     final folded = _long && !_open;
     final style = DshThemeStyle.of(context);
@@ -406,7 +406,7 @@ class _PeerBubbleState extends State<_PeerBubble> {
               if (entry.refusedPrevious)
                 Padding(
                   padding: EdgeInsets.only(bottom: bodyText.isNotEmpty ? 6 : 0),
-                  child: Text(l10n.hiveMsgTaskRefusedNote, style: theme.textTheme.bodySmall?.copyWith(color: detail)),
+                  child: Text(l10n.peerMsgTaskRefusedNote, style: theme.textTheme.bodySmall?.copyWith(color: detail)),
                 ),
               if (bodyText.isNotEmpty)
                 if (folded) ...[
@@ -510,11 +510,11 @@ class _RoomContextStripState extends State<_RoomContextStrip> {
     final parts = <String>[];
     if (active.length == 1 && !widget.headerRooms.contains(active.first.roomId)) {
       final title = _resolvedRoomTitle(active.first.roomId, widget.snapshots);
-      parts.add(title.isNotEmpty ? l10n.hiveMsgContextRoom(title) : l10n.hiveTitle);
+      parts.add(title.isNotEmpty ? l10n.peerMsgContextRoom(title) : l10n.peerRoomTitle);
     }
-    if (taskCount > 0) parts.add(l10n.hiveMsgContextTasks(taskCount));
-    if (newsCount > 0) parts.add(l10n.hiveMsgContextNews(newsCount));
-    if (parts.isEmpty && widget.sessionReset) parts.add(l10n.hiveMsgSessionReset);
+    if (taskCount > 0) parts.add(l10n.peerMsgContextTasks(taskCount));
+    if (newsCount > 0) parts.add(l10n.peerMsgContextNews(newsCount));
+    if (parts.isEmpty && widget.sessionReset) parts.add(l10n.peerMsgSessionReset);
     return parts.join(' · ');
   }
 
@@ -583,7 +583,7 @@ class _RoomContextStripState extends State<_RoomContextStrip> {
                       Padding(
                         padding: const EdgeInsets.only(bottom: 4),
                         child: Text(
-                          l10n.hiveMsgSessionReset,
+                          l10n.peerMsgSessionReset,
                           style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
                         ),
                       ),
@@ -595,7 +595,7 @@ class _RoomContextStripState extends State<_RoomContextStrip> {
                           child: Text(
                             _resolvedRoomTitle(snap.roomId, widget.snapshots).isNotEmpty
                                 ? _resolvedRoomTitle(snap.roomId, widget.snapshots)
-                                : l10n.hiveTitle,
+                                : l10n.peerRoomTitle,
                             style: theme.textTheme.labelSmall?.copyWith(
                               color: colors.textTertiary,
                               fontWeight: FontWeight.w600,
@@ -625,15 +625,15 @@ class _RoomContextStripState extends State<_RoomContextStrip> {
     };
     final owner = task.owner == null ? null : _memberName(task.owner!, roomId, l10n);
     final meta = switch (task.state) {
-      PeerTaskState.done => owner == null ? l10n.hiveAllDone : l10n.hiveMsgTaskDoneBy(owner),
+      PeerTaskState.done => owner == null ? l10n.peerAllDone : l10n.peerMsgTaskDoneBy(owner),
       PeerTaskState.yours =>
-        task.progress == null ? l10n.hiveMsgTaskYours : '${l10n.hiveMsgTaskYours} · ${task.progress}',
+        task.progress == null ? l10n.peerMsgTaskYours : '${l10n.peerMsgTaskYours} · ${task.progress}',
       PeerTaskState.doing =>
         owner == null
             ? (task.progress ?? '')
             : task.progress == null
-            ? l10n.hiveMsgTaskDoingBy(owner)
-            : '${l10n.hiveMsgTaskDoingBy(owner)} · ${task.progress}',
+            ? l10n.peerMsgTaskDoingBy(owner)
+            : '${l10n.peerMsgTaskDoingBy(owner)} · ${task.progress}',
       PeerTaskState.need => l10n.peerRoomYourCall,
       PeerTaskState.open => l10n.peerRoomNobody,
     };

@@ -226,7 +226,7 @@ class MarketPluginSheet extends ConsumerWidget {
               ],
               if (listing != null) ...[const SizedBox(height: 24), MarketRiskCard(listing: listing)],
               const SizedBox(height: 20),
-              EngagementReactionsSection(target: target, stats: itemStats, isWorkshop: false),
+              EngagementReactionsSection(target: target, stats: itemStats),
               const SizedBox(height: 20),
               ListPageCard(
                 margin: EdgeInsets.zero,

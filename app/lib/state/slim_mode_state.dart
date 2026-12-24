@@ -46,7 +46,7 @@ class SlimModeState {
 class SlimModeController extends Notifier<SlimModeState> {
   static const key = 'slim_mode.hidden';
   // The old wizard saved [] for its default. It was never consent to enable
-  // extra modes. The native engine reads the companion bit before Dart starts.
+  // extra modes.
   static String optInKey(SlimFeature feature) => 'pocket.show.${feature.name}';
 
   late Future<void> _loaded;

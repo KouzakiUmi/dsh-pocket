@@ -882,7 +882,7 @@
   },
   "pluginsWorkshopNotFound": "工坊目录中未找到",
   "pluginsWorkshopUnavailable": "当前无法从工坊安装",
-  "pluginsWorkshopNeedHostForPlugins": "需要连接可安装插件的主机",
+  "pluginsNeedHostForPlugins": "需要连接可安装插件的主机",
   "pluginsWorkshopShareTitle": "分享桌搭",
   "pluginsWorkshopShareDefaultName": "我的桌搭",
   "pluginsWorkshopShareNameHint": "合集名称（选填）",

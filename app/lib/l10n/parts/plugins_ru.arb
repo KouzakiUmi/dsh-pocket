@@ -375,7 +375,7 @@
   "pluginsWorkshopCount": "{count, plural, one{{count} работа из Мастерской} few{{count} работы из Мастерской} many{{count} работ из Мастерской} other{{count} работы из Мастерской}}",
   "pluginsWorkshopNotFound": "Не найдено в Мастерской",
   "pluginsWorkshopUnavailable": "Недоступно в Мастерской",
-  "pluginsWorkshopNeedHostForPlugins": "Подключите хост, поддерживающий установку плагинов",
+  "pluginsNeedHostForPlugins": "Подключите хост, поддерживающий установку плагинов",
   "pluginsWorkshopShareTitle": "Поделиться оформлением",
   "pluginsWorkshopShareDefaultName": "Моё оформление",
   "pluginsWorkshopShareNameHint": "Название набора (необязательно)",

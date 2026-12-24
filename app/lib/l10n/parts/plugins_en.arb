@@ -404,7 +404,7 @@
   },
   "pluginsWorkshopNotFound": "Not found in Workshop",
   "pluginsWorkshopUnavailable": "Not available from Workshop",
-  "pluginsWorkshopNeedHostForPlugins": "Connect a host that can install plugins",
+  "pluginsNeedHostForPlugins": "Connect a host that can install plugins",
   "pluginsWorkshopShareTitle": "Share setup",
   "pluginsWorkshopShareDefaultName": "My setup",
   "pluginsWorkshopShareNameHint": "Setup name (optional)",

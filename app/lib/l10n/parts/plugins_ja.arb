@@ -375,7 +375,7 @@
   "pluginsWorkshopCount": "ワークショップ作品 {count}件",
   "pluginsWorkshopNotFound": "ワークショップに見つかりませんでした",
   "pluginsWorkshopUnavailable": "現在ワークショップからインストールできません",
-  "pluginsWorkshopNeedHostForPlugins": "プラグインをインストールできるホストに接続してください",
+  "pluginsNeedHostForPlugins": "プラグインをインストールできるホストに接続してください",
   "pluginsWorkshopShareTitle": "セットアップを共有",
   "pluginsWorkshopShareDefaultName": "マイセットアップ",
   "pluginsWorkshopShareNameHint": "セットアップ名（任意）",

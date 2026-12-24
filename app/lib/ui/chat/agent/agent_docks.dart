@@ -474,7 +474,7 @@ class _LimitStrip extends StatelessWidget {
   }
 }
 
-/// The queued messages' place: grows in like a [DockSlot] (without the pet's
+/// The queued messages' place: grows in like a [DockSlot] (without the floating
 /// perch: these are bubbles, not glass), keeps the last list while it folds.
 class _QueuedSlot extends StatefulWidget {
   const _QueuedSlot({this.child});

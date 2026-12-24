@@ -284,7 +284,7 @@ Future<ImportPlan> planImport(SharePayload payload, ImportTarget? target, {requi
           kind: ChangeKind.unavailable,
           plugin: p,
           detail: p.version ?? p.gitRef,
-          blocked: appL10n.pluginsWorkshopNeedHostForPlugins,
+          blocked: appL10n.pluginsNeedHostForPlugins,
         ),
       );
       continue;
@@ -715,7 +715,7 @@ Future<ImportResult> applyImport(
   for (final step in steps.where((s) => s.section == ImportSection.plugins)) {
     if (cancelled?.call() ?? false) break;
     if (runner == null) {
-      set(step.id, StepStatus(ImportStepState.skipped, appL10n.pluginsWorkshopNeedHostForPlugins));
+      set(step.id, StepStatus(ImportStepState.skipped, appL10n.pluginsNeedHostForPlugins));
       continue;
     }
     set(step.id, StepStatus.running);

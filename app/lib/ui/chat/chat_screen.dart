@@ -2301,7 +2301,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                       client != null &&
                       _sameConnection(client, generation);
                   final content = live && !mention ? _slashContent(commands) : null;
-                  // The pet steps aside while a panel is up.
+                  // The composer gives way while a panel is up.
                   final sendToolbarOpen =
                       _sendToolbar != null &&
                       !readOnly &&
@@ -2532,119 +2532,112 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                 if (readOnly)
                   const ReadOnlyBar()
                 else
-                  PetCover(
-                    active:
+                  ExpandableToolbar(
+                    expanded:
                         _sendToolbar != null &&
                         connected &&
                         (chat?.running ?? false) &&
                         AppMotion.dynamicToolbar(context),
-                    child: ExpandableToolbar(
-                      expanded:
-                          _sendToolbar != null &&
-                          connected &&
-                          (chat?.running ?? false) &&
-                          AppMotion.dynamicToolbar(context),
-                      expandUpward: true,
-                      gap: 8,
-                      tapGroupId: _composerGroup,
-                      decoratePanel: false,
-                      deferEscapeToFocus: _focus,
-                      onDismiss: _dismissSendToolbar,
-                      panel: SendModeToolbar(
-                        scope: _sendToolbar,
-                        onPick: _pickSendToolbarMode,
-                        onDictate: _dictateFor(_sendToolbar),
-                      ),
-                      bar: Composer(
-                        // Same-host reconnects must not detach an active hold or its editor.
-                        key: ValueKey((host, sessionId)),
-                        fullscreen: _fullscreenDraft,
-                        onFullscreenChanged: _setDraftEditor,
-                        hardwareEnterSends: ref.watch(settingsProvider.select((s) => s.hardwareEnterSends)),
-                        // The send sound plays from _send, once the message has gone.
-                        sendSound: false,
-                        controller: _input,
+                    expandUpward: true,
+                    gap: 8,
+                    tapGroupId: _composerGroup,
+                    decoratePanel: false,
+                    deferEscapeToFocus: _focus,
+                    onDismiss: _dismissSendToolbar,
+                    panel: SendModeToolbar(
+                      scope: _sendToolbar,
+                      onPick: _pickSendToolbarMode,
+                      onDictate: _dictateFor(_sendToolbar),
+                    ),
+                    bar: Composer(
+                      // Same-host reconnects must not detach an active hold or its editor.
+                      key: ValueKey((host, sessionId)),
+                      fullscreen: _fullscreenDraft,
+                      onFullscreenChanged: _setDraftEditor,
+                      hardwareEnterSends: ref.watch(settingsProvider.select((s) => s.hardwareEnterSends)),
+                      // The send sound plays from _send, once the message has gone.
+                      sendSound: false,
+                      controller: _input,
+                      groupId: _composerGroup,
+                      // The page's context: Scaffold drops the keyboard inset below.
+                      maxLines: Composer.linesFor(context),
+                      focusNode: _focus,
+                      connected: connected,
+                      running: chat?.running ?? false,
+                      stopping: chat?.stopping ?? false,
+                      sessionReady: chat?.controlReady ?? true,
+                      sendAllowed: sendAllowed || answerInComposer,
+                      busy: _creating != null || _syncWait != null,
+                      // The header, the tool row and the strip
+                      // already say an approval waits: the hint
+                      // stays the plain one.
+                      waiting: approval != null || question != null,
+                      modeLabel: question == null
+                          ? null
+                          : answerInComposer
+                          ? l10n.chatAnswerMode
+                          : l10n.chatMessageMode,
+                      waitHint: approval != null
+                          ? null
+                          : answerInComposer
+                          ? l10n.chatAnswerHint
+                          : question != null
+                          ? l10n.commonWaitingAnswer
+                          : null,
+                      placeholder: generate == null
+                          ? null
+                          : _editing && !generate.isVideo
+                          ? l10n.mediaHintEdit
+                          : generate.isVideo
+                          ? l10n.mediaHintVideo
+                          : l10n.mediaHintImage,
+                      onSend: _send,
+                      onEditAnswer: answerInComposer && question != null && question.timeoutId != null
+                          ? () => recipient?.holdQuestion(question)
+                          : null,
+                      onSendOptions: sendAllowed && (chat?.controlReady ?? true) ? _sendOptions : null,
+                      voice: sendAllowed || answerInComposer ? _voice : null,
+                      holdToTalk: !newChat,
+                      onKeyEvent: _composerKey,
+                      onContentInserted: connected && sendAllowed ? _pasteContent : null,
+                      onStop: _stop,
+                      hasAttachments: _drafts.isNotEmpty,
+                      leading: TextFieldTapRegion(
                         groupId: _composerGroup,
-                        // The page's context: Scaffold drops the keyboard inset below.
-                        maxLines: Composer.linesFor(context),
-                        focusNode: _focus,
-                        connected: connected,
-                        running: chat?.running ?? false,
-                        stopping: chat?.stopping ?? false,
-                        sessionReady: chat?.controlReady ?? true,
-                        sendAllowed: sendAllowed || answerInComposer,
-                        busy: _creating != null || _syncWait != null,
-                        // The header, the tool row and the strip
-                        // already say an approval waits: the hint
-                        // stays the plain one.
-                        waiting: approval != null || question != null,
-                        modeLabel: question == null
-                            ? null
-                            : answerInComposer
-                            ? l10n.chatAnswerMode
-                            : l10n.chatMessageMode,
-                        waitHint: approval != null
-                            ? null
-                            : answerInComposer
-                            ? l10n.chatAnswerHint
-                            : question != null
-                            ? l10n.commonWaitingAnswer
-                            : null,
-                        placeholder: generate == null
-                            ? null
-                            : _editing && !generate.isVideo
-                            ? l10n.mediaHintEdit
-                            : generate.isVideo
-                            ? l10n.mediaHintVideo
-                            : l10n.mediaHintImage,
-                        onSend: _send,
-                        onEditAnswer: answerInComposer && question != null && question.timeoutId != null
-                            ? () => recipient?.holdQuestion(question)
-                            : null,
-                        onSendOptions: sendAllowed && (chat?.controlReady ?? true) ? _sendOptions : null,
-                        voice: sendAllowed || answerInComposer ? _voice : null,
-                        holdToTalk: !newChat,
-                        onKeyEvent: _composerKey,
-                        onContentInserted: connected && sendAllowed ? _pasteContent : null,
-                        onStop: _stop,
-                        hasAttachments: _drafts.isNotEmpty,
-                        leading: TextFieldTapRegion(
-                          groupId: _composerGroup,
-                          child: AttachButton(
-                            onPressed: connected && sendAllowed ? _attach : null,
-                            onExpand: sendAllowed && _creating == null && _syncWait == null
-                                ? () => _setDraftEditor(true)
-                                : null,
-                            contextFraction: contextFraction,
+                        child: AttachButton(
+                          onPressed: connected && sendAllowed ? _attach : null,
+                          onExpand: sendAllowed && _creating == null && _syncWait == null
+                              ? () => _setDraftEditor(true)
+                              : null,
+                          contextFraction: contextFraction,
+                        ),
+                      ),
+                      keyboardInset: MediaQuery.viewInsetsOf(context).bottom,
+                      footer: viewport.composerOpens && !isChild
+                          ? ComposerModelPill(
+                              sessionId: sessionId,
+                              selection: sessionId == null ? pendingModel : chat?.model,
+                              onSelected: _modelTarget(),
+                            )
+                          : null,
+                      tray: ComposerTrayStack.maybe(
+                        quote: switch (quote) {
+                          final quote? => QuoteChip(
+                            quote: quote,
+                            onRemove: () {
+                              _dismissSendToolbar();
+                              ref.read(composerQuoteProvider.notifier).clear(_draftKey);
+                            },
                           ),
-                        ),
-                        keyboardInset: MediaQuery.viewInsetsOf(context).bottom,
-                        footer: viewport.composerOpens && !isChild
-                            ? ComposerModelPill(
-                                sessionId: sessionId,
-                                selection: sessionId == null ? pendingModel : chat?.model,
-                                onSelected: _modelTarget(),
-                              )
-                            : null,
-                        tray: ComposerTrayStack.maybe(
-                          quote: switch (quote) {
-                            final quote? => QuoteChip(
-                              quote: quote,
-                              onRemove: () {
-                                _dismissSendToolbar();
-                                ref.read(composerQuoteProvider.notifier).clear(_draftKey);
-                              },
-                            ),
-                            null => null,
-                          },
-                          attachments: _drafts.isEmpty
-                              ? null
-                              : ComposerTray(
-                                  items: _drafts,
-                                  onRemove: _removeDraft,
-                                  labels: frameLabels(generate, generateModel, _drafts.length),
-                                ),
-                        ),
+                          null => null,
+                        },
+                        attachments: _drafts.isEmpty
+                            ? null
+                            : ComposerTray(
+                                items: _drafts,
+                                onRemove: _removeDraft,
+                                labels: frameLabels(generate, generateModel, _drafts.length),
+                              ),
                       ),
                     ),
                   ),
