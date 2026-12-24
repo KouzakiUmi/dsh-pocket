@@ -392,6 +392,12 @@
 - 原生页承载导入、global、加载/空态/错误重试、pack 摘要与 withdrawn switch；行 id 为稳定角色/位置，不携带 installedPackId/标题。ticket 覆盖页面/context 代次、revision、route/host/active/live 连接/client/tavern/withdrawn/pack 快照；host/connection/tavern A→B→A、packs 变化与无关路由返回退休旧闭包，文件 picker 返回后仍 fence 迟到结果/错误/卸载，busy 拒绝重复导入。
 - 新增 [native_tavern_packs_test.dart](../../app/test/tavern/native_tavern_packs_test.dart) 18 用例，旧 packs 测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
 
+### 开发主线：酒馆全局正则（未发布）
+
+- Android 的[酒馆正则页](../../app/lib/ui/tavern/tavern_regex_page.dart)（`TavernRegexPage`）在 Android 进入[原生正则页](../../app/lib/ui/tavern/native_tavern_regex_page.dart)，非 Android 保留原 Flutter 页；公开构造、`route`、`tavernRegexProvider` 不变。Dart 保留逐文件 `importRegexScripts`/notice、`tavernDisplayRulesProvider` invalidate、export/sink、delete 确认/Feel.thud、toggle、edit/test/report 导航与原六动作顺序。
+- 原生页用 `NativeSettingsPage` + `NativeActionPanel` 承载标题/导入/加载错误重试/空态、脚本名称/pattern/不兼容/开关摘要与动作；文件选择、分享、规则编辑、试一下、导入体检暂留原 Flutter helper/子页。行 id 为稳定角色/位置，不携带 script id/pattern。
+- route/context/row/operation ticket 覆盖代次、快照、路由、主机、active/live 连接/client、tavern、script 身份与 busy；A→B→A、脚本变化、确认框/动作面板/子页路由返回均 fence，旧 picker 错误不弹到新页，busy 拒绝重复 import/export/delete/toggle。新增 [native_tavern_regex_test.dart](../../app/test/tavern/native_tavern_regex_test.dart) 23 用例，旧 regex/edit/try 测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
