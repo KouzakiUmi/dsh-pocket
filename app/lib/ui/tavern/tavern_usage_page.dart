@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../tavern/tavern_provider.dart';
 import '../../tavern/tavern_session_usage.dart';
 import '../features/feature_kit.dart';
@@ -15,6 +16,7 @@ import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'native_tavern_usage_page.dart';
 import 'tavern_chat_page.dart';
 import 'tavern_widgets.dart';
 
@@ -22,6 +24,20 @@ class TavernUsagePage extends ConsumerWidget {
   const TavernUsagePage({super.key});
 
   static Route<void> route() => MaterialPageRoute<void>(builder: (_) => const TavernUsagePage());
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      return const NativeTavernUsagePage();
+    }
+    return const _FlutterTavernUsagePage();
+  }
+}
+
+/// The complete original page, private so non-Android has no second public
+/// entry point and Android cannot accidentally fall back to it.
+class _FlutterTavernUsagePage extends ConsumerWidget {
+  const _FlutterTavernUsagePage();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

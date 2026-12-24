@@ -1,3 +1,4 @@
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/tavern/tavern_preview.dart';
 import 'package:dsh_app/tavern/tavern_provider.dart';
 import 'package:dsh_app/tavern/tavern_storage.dart';
@@ -25,8 +26,8 @@ TavernMessage _reply(String id, int prompt, int cache, int out, {String? model})
 
 /// The preview with three chats: a long one, a short one, and one where the
 /// model reported nothing.
-class _Three extends PreviewTavern {
-  _Three() : super(tick: Duration.zero);
+class UsageTavern extends PreviewTavern {
+  UsageTavern() : super(tick: Duration.zero);
 
   static final _at = DateTime(2026, 11, 11);
   final lines = {
@@ -55,7 +56,8 @@ Future<void> _show(WidgetTester tester, Widget home) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
-        tavernProvider.overrideWith((ref) => _Three()),
+        operatingSystemProvider.overrideWithValue('linux'),
+        tavernProvider.overrideWith((ref) => UsageTavern()),
         tavernStorageProvider.overrideWith((ref) async => const TavernStorage()),
       ],
       child: MaterialApp(
