@@ -357,6 +357,12 @@
 - 原生页用 `NativeSettingsPage` + `NativeActionPanel` 承载导入、ST 默认项、预设摘要（名称/更新时间/envelope/默认标记）与动作；文件选择/系统分享仍走现有 `tavern_chat_files.dart`，导入报告仍走 `TavernImportReportPage`，预设编辑复用已迁移的 `NativeTavernPresetPage`。行 id 为稳定位置/角色，不携带 preset id/正文。
 - ticket 覆盖 generation/revision/overlay、preset/id、selection/default、主机、active/live 连接/client、tavern、route、operation serial 与 busy；自身 receipt 可 reconcile，外部变化退休旧闭包，迟到结果不写新 preset、不 pop 新路由。新增 [native_tavern_presets_test.dart](../../app/test/tavern/native_tavern_presets_test.dart) 22 用例，旧 presets/library report 测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
 
+### 开发主线：世界书测试（未发布）
+
+- Android 的[世界书测试页](../../app/lib/ui/tavern/tavern_lorebook_test_page.dart)（`TavernLorebookTestPage`）在 Android 进入[原生测试页](../../app/lib/ui/tavern/native_tavern_lorebook_test_page.dart)，非 Android 保留原 Flutter 页；公开 `route`、`tavernBookEntryForHit`、`tavernHitReason`、`tavernHitPosition` 不变。Dart 保留多行输入、`_test` trim/ticket/busy/error/tried/result、`previewCharacterBook(characterId,text)`、`tavernCardBookProvider`、hits/overflow、命中打开条目编辑后重测上次 line。
+- 多行输入使用 Flutter 编辑弹层（autofocus、2–6 行、multiline、原 hint），原生页承载输入摘要、测试、busy、错误、加载重试、无命中、命中标题/原因/位置/关键词与 overflow；命中打开原 `TavernLorebookEntryPage.route`。行 id 仅位置/角色，不携带 characterId、正文或 hit uid。
+- generation/revision/documentVersion/overlay/ticketSerial 与 route/characterId/主机/连接/client/tavern 身份共同校验；book provider 变化退休旧闭包，编辑返回显式等待 book future 作自有回执对账，迟到结果不覆盖新测试。新增 [native_tavern_lorebook_test_page_test.dart](../../app/test/tavern/native_tavern_lorebook_test_page_test.dart) 15 用例，旧测试 fake 提升复用、原断言保留并固定 Linux，已加入 `tavern` 套件，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
