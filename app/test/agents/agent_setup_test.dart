@@ -95,6 +95,7 @@ void main() {
     String? hint,
     String? auth,
     String? oauth,
+    String? oauthAfterRefresh,
     bool cliConfigured = false,
     bool installed = false,
     bool isLocal = true,
@@ -115,17 +116,19 @@ void main() {
         overrides: [
           activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(host)),
           agentBackendsProvider.overrideWith((ref) async {
-            refreshes = ref.watch(agentBackendsRefreshProvider);
+            final refresh = ref.watch(agentBackendsRefreshProvider);
+            refreshes = refresh;
+            final reportedOauth = refresh > 0 ? oauthAfterRefresh : oauth;
             return AgentBackendsSnapshot.fromJson({
               'backends': [
                 {
                   'id': id,
                   'kind': id.startsWith('acp:') ? 'acp' : 'native',
                   'label': label,
-                  'installed': installed || refreshes > 0,
+                  'installed': installed || refresh > 0,
                   'hint': hint,
                   'auth': auth ?? (id == 'codex' ? 'missing' : 'unknown'),
-                  if (oauth != null) 'oauth': oauth,
+                  if (reportedOauth != null) 'oauth': reportedOauth,
                   'cliConfigured': cliConfigured,
                   'loginInSession': true,
                 },
@@ -340,18 +343,19 @@ void main() {
     });
   }
 
-  test('perch and devin oauth ok count as signed in; kiro oauth is not faked ok', () {
-    for (final id in ['acp:perch', 'acp:devin']) {
+  test('perch, devin and kiro oauth ok count as signed in; cliConfigured alone does not prove Kiro login', () {
+    for (final id in ['acp:perch', 'acp:devin', 'acp:kiro']) {
+      final auth = id == 'acp:kiro' ? 'unknown' : 'missing';
       final ok = AgentBackendInfo(
         id: id,
         label: id,
         acp: true,
         installed: true,
-        auth: 'missing',
+        auth: auth,
         oauth: 'ok',
         cliConfigured: true,
       );
-      expect(ok.localCliReady, isTrue);
+      expect(ok.localCliReady, id != 'acp:kiro');
       expect(ok.signInMissing, isFalse);
       expect(offerAgentSignIn(ok), isFalse);
       expect(agentSignInSummary(appL10n, ok).text, appL10n.agentSignInAccount);
@@ -365,27 +369,36 @@ void main() {
         auth: 'unknown',
         cliConfigured: true,
       );
-      expect(configured.localCliReady, isTrue);
-      expect(offerAgentSignIn(configured), isFalse);
-      expect(agentSignInSummary(appL10n, configured).text, appL10n.agentCliConfigured);
+      expect(configured.localCliReady, id != 'acp:kiro');
+      expect(
+        offerAgentSignIn(configured),
+        id == 'acp:kiro',
+        reason: 'A generic CLI configuration is not proof of a Kiro account login',
+      );
+      expect(
+        agentSignInSummary(appL10n, configured).text,
+        id == 'acp:kiro' ? appL10n.agentAuthUnverified : appL10n.agentCliConfigured,
+      );
     }
 
-    final kiro = AgentBackendInfo(
-      id: 'acp:kiro',
-      label: 'Kiro',
-      acp: true,
-      installed: true,
-      auth: 'unknown',
-      oauth: 'ok',
-      cliConfigured: true,
-    );
-    expect(kiro.localCliReady, isFalse);
-    expect(agentSignInSummary(appL10n, kiro).text, appL10n.agentAuthUnverified);
-    expect(offerAgentSignIn(kiro), isTrue);
+    for (final oauth in [null, 'unknown', 'missing']) {
+      final kiro = AgentBackendInfo(
+        id: 'acp:kiro',
+        label: 'Kiro',
+        acp: true,
+        installed: true,
+        auth: 'unknown',
+        oauth: oauth,
+        cliConfigured: true,
+      );
+      expect(kiro.localCliReady, isFalse);
+      expect(agentSignInSummary(appL10n, kiro).text, appL10n.agentAuthUnverified);
+      expect(offerAgentSignIn(kiro), isTrue);
+    }
     expect(agentHeadlessLoginCommand('acp:custom-kiro'), isNull);
   });
 
-  for (final id in ['acp:perch', 'acp:devin']) {
+  for (final id in ['acp:perch', 'acp:devin', 'acp:kiro']) {
     testWidgets('$id with oauth ok shows signed-in account summary, not terminal confirmation', (tester) async {
       await open(
         tester,
@@ -400,6 +413,92 @@ void main() {
       expect(find.text(appL10n.agentSignInAccount), findsWidgets);
     });
   }
+
+  testWidgets('Kiro terminal login return refreshes an open settings page and the agent list', (tester) async {
+    const id = 'acp:kiro';
+    await open(tester, AgentSettingsPage(backendId: id), id, installed: true, oauthAfterRefresh: 'ok');
+    expect(find.text('登录'), findsOneWidget);
+    expect(find.text(appL10n.agentAuthUnverified), findsOneWidget);
+    await tester.tap(find.text('登录'));
+    await pumpFrames(tester);
+    await tester.tap(find.byKey(const ValueKey('agent-start-login')));
+    await pumpFrames(tester, 10);
+    expect(terminal.attaches.single.written, 'kiro-cli login\r');
+
+    Navigator.of(tester.element(find.byType(TerminalPage))).pop();
+    await pumpFrames(tester);
+    expect(refreshes, 1, reason: 'Returning from the CLI must ask the Host to detect again');
+    expect(find.text(appL10n.agentSignInAccount), findsWidgets);
+    expect(find.text(appL10n.agentAuthUnverified), findsNothing);
+
+    Navigator.of(tester.element(find.byType(AgentSettingsPage))).push(AgentsPage.route());
+    await pumpFrames(tester);
+    expect(find.text('登录'), findsNothing);
+    expect(find.text(appL10n.agentBackendNeedsLogin), findsNothing);
+  });
+
+  testWidgets('Kiro terminal login return clears the native new-chat sign-in action', (tester) async {
+    const id = 'acp:kiro';
+    await open(
+      tester,
+      Scaffold(
+        body: AgentEmptyState(
+          backendId: id,
+          label: 'Kiro',
+          opening: false,
+          onSuggestion: (_) => fail('no prompts expected'),
+        ),
+      ),
+      id,
+      label: 'Kiro',
+      installed: true,
+      oauthAfterRefresh: 'ok',
+    );
+    expect(find.text('登录'), findsOneWidget);
+    await tester.tap(find.text('登录'));
+    await pumpFrames(tester);
+    await tester.tap(find.byKey(const ValueKey('agent-start-login')));
+    await pumpFrames(tester, 10);
+    Navigator.of(tester.element(find.byType(TerminalPage))).pop();
+    await pumpFrames(tester);
+    Navigator.of(tester.element(find.byType(AgentSignInPage))).pop();
+    await pumpFrames(tester);
+    expect(refreshes, 1);
+    expect(find.text('登录'), findsNothing);
+    expect(find.text(appL10n.agentAuthUnverified), findsNothing);
+  });
+
+  testWidgets('a Kiro terminal return after switching hosts cannot refresh the new host', (tester) async {
+    const id = 'acp:kiro';
+    final requests = <String>[];
+    await open(
+      tester,
+      AgentSignInPage(backendId: id),
+      id,
+      installed: true,
+      oauthAfterRefresh: 'ok',
+      answer: (request) {
+        requests.add(request['action'] as String);
+        return {'backend': id, 'method': 'terminal', 'command': 'kiro-cli login', 'login': false, 'auth': 'unknown'};
+      },
+    );
+    await tester.tap(find.byKey(const ValueKey('agent-start-login')));
+    await pumpFrames(tester, 10);
+    expect(requests, ['status']);
+    final container = ProviderScope.containerOf(tester.element(find.byType(AgentSignInPage)));
+    container.updateOverrides([
+      activeConnectionProvider.overrideWithValue(
+        AsyncData<HostConnection?>(HostConnection(client: DshClient(_Host(null)), isLocal: true)),
+      ),
+    ]);
+    await pumpFrames(tester);
+    expect(container.read(agentBackendsRefreshProvider), 0);
+    Navigator.of(tester.element(find.byType(TerminalPage))).pop();
+    await pumpFrames(tester);
+    expect(container.read(agentBackendsRefreshProvider), 0);
+    expect(requests, ['status'], reason: 'The old Host must not be asked again after selection changed');
+    expect(find.text('登录'), findsOneWidget);
+  });
 
   testWidgets('a custom agent with the same name is not taken for a bundled engine', (tester) async {
     const id = 'acp:custom-kiro';

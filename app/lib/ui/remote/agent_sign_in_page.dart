@@ -98,7 +98,8 @@ String? _knownAccountAuth(AgentBackendInfo backend) {
           backend.id == 'acp:pi' ||
           backend.id == 'acp:opencode' ||
           backend.id == 'acp:perch' ||
-          backend.id == 'acp:devin') &&
+          backend.id == 'acp:devin' ||
+          backend.id == 'acp:kiro') &&
       backend.oauth == 'ok') {
     return 'ok';
   }
