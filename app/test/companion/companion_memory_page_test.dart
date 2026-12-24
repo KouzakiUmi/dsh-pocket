@@ -5,6 +5,7 @@ import 'package:dsh_app/companion/companion_memory.dart';
 import 'package:dsh_app/companion/companion_memory_id.dart';
 import 'package:dsh_app/companion/companion_widget.dart';
 import 'package:dsh_app/l10n/gen/app_localizations.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/ui/companion/companion_memory_page.dart';
 import 'package:dsh_app/ui/theme/app_theme.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -32,16 +33,21 @@ void main() {
         saidAtUtc: now,
         offsetMinutes: 0,
       );
-      final turn = store.beginAgentTurn(
-        messageId: source['id']! as String,
-        expectedSourceRev: source['source_rev']! as int,
-        shownCardRevisions: const {},
-      )['id']! as String;
+      final turn =
+          store.beginAgentTurn(
+                messageId: source['id']! as String,
+                expectedSourceRev: source['source_rev']! as int,
+                shownCardRevisions: const {},
+              )['id']!
+              as String;
       final created = store.applyAgentMemoryTool(
         turnId: turn,
         callId: 'remember-long-card',
         toolName: 'remember',
-        input: {'text': original, 'keywords': ['剧情']},
+        input: {
+          'text': original,
+          'keywords': ['剧情'],
+        },
       );
       expect(created.applied, isTrue);
       store.closeAgentTurn(turn);
@@ -52,7 +58,10 @@ void main() {
 
       await tester.pumpWidget(
         ProviderScope(
-          overrides: [companionWidgetProvider.overrideWithValue(widget)],
+          overrides: [
+            companionWidgetProvider.overrideWithValue(widget),
+            operatingSystemProvider.overrideWithValue('ios'),
+          ],
           child: MaterialApp(
             theme: buildDarkTheme().copyWith(platform: TargetPlatform.android),
             localizationsDelegates: L10n.localizationsDelegates,
@@ -125,7 +134,10 @@ void main() {
       );
       await tester.pumpWidget(
         ProviderScope(
-          overrides: [companionWidgetProvider.overrideWithValue(widget)],
+          overrides: [
+            companionWidgetProvider.overrideWithValue(widget),
+            operatingSystemProvider.overrideWithValue('ios'),
+          ],
           child: MaterialApp(
             theme: buildDarkTheme().copyWith(platform: TargetPlatform.android),
             localizationsDelegates: L10n.localizationsDelegates,

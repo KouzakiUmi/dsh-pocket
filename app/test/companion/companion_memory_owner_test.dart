@@ -8,6 +8,7 @@ import 'package:dsh_app/companion/companion_memory.dart';
 import 'package:dsh_app/companion/companion_screen_origins.dart';
 import 'package:dsh_app/l10n/gen/app_localizations.dart';
 import 'package:dsh_app/state/connection_state.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/ui/companion/companion_memory_page.dart';
 import 'package:dsh_app/ui/theme/app_theme.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -83,7 +84,10 @@ class _Phone {
   }
 
   Widget app() => ProviderScope(
-    overrides: [activeConnectionProvider.overrideWithValue(const AsyncData<HostConnection?>(null))],
+    overrides: [
+      activeConnectionProvider.overrideWithValue(const AsyncData<HostConnection?>(null)),
+      operatingSystemProvider.overrideWithValue('ios'),
+    ],
     child: MaterialApp(
       theme: buildDarkTheme(),
       localizationsDelegates: L10n.localizationsDelegates,
@@ -143,15 +147,36 @@ void main() {
       final origins = CompanionScreenOrigins();
       await origins.ready;
       MemoryRow extract(CompanionMemoryStore store) {
-        final claim = store.nextAgentMaintenance(kind: 'extract', offsetMinutes: 0,
-            estimateTokens: (text) => text.length, forceTail: true)!;
+        final claim = store.nextAgentMaintenance(
+          kind: 'extract',
+          offsetMinutes: 0,
+          estimateTokens: (text) => text.length,
+          forceTail: true,
+        )!;
         return store.beginAgentMaintenance(kind: 'extract', claimId: claim['id'] as String, characterId: role);
       }
+
       try {
-        original.submitMessage(id: screen, sessionId: original.lightSessionId, role: 'assistant', text: '原主机的旁白。',
-            saidAtUtc: 100, offsetMinutes: 0, characterId: role, sourceHostKey: receipt);
-        origins.select(archive: archive, role: role, session: room, host: 'ssh:a', possibleHosts: {'ssh:a'},
-            rows: [{'id': screen}]);
+        original.submitMessage(
+          id: screen,
+          sessionId: original.lightSessionId,
+          role: 'assistant',
+          text: '原主机的旁白。',
+          saidAtUtc: 100,
+          offsetMinutes: 0,
+          characterId: role,
+          sourceHostKey: receipt,
+        );
+        origins.select(
+          archive: archive,
+          role: role,
+          session: room,
+          host: 'ssh:a',
+          possibleHosts: {'ssh:a'},
+          rows: [
+            {'id': screen},
+          ],
+        );
         for (final host in claims) {
           origins.record(archive: archive, role: role, session: room, source: screen, host: host);
         }
@@ -165,11 +190,24 @@ void main() {
       addTearDown(container.dispose);
       final owner = await container.read(companionMemoryOwnerProvider(root.path).future);
       final store = owner.store;
-      store.submitMessage(id: user, sessionId: store.lightSessionId, role: 'user', text: '看到了。',
-          saidAtUtc: 105, offsetMinutes: 0, characterId: role, sourceHostKey: userHost);
+      store.submitMessage(
+        id: user,
+        sessionId: store.lightSessionId,
+        role: 'user',
+        text: '看到了。',
+        saidAtUtc: 105,
+        offsetMinutes: 0,
+        characterId: role,
+        sourceHostKey: userHost,
+      );
       final sources = extract(store)['sources'] as List;
-      expect([store.screenMessageAnswered(screen), sources.map((row) => (row as Map)['id']).toList()],
-          [pair, [if (pair) screen, user]]);
+      expect(
+        [store.screenMessageAnswered(screen), sources.map((row) => (row as Map)['id']).toList()],
+        [
+          pair,
+          [if (pair) screen, user],
+        ],
+      );
     });
   }
 
