@@ -140,7 +140,8 @@ Future<_MemberCatalog> _readCatalog(AgentChannel channel, String key) async {
     await channel.request('list', {'only': const <String>[]}, timeout: timeout),
   );
   final live = snapshot.live.where((s) => s.key == key && s.backendId == backend).firstOrNull;
-  final restart = live != null && live.viaGateway != null &&
+  if (live == null) throw const FormatException('AGY session no longer live');
+  final restart = live.viaGateway != null &&
       (live.activeChannel?.id != route?.id || (route != null && live.viaGateway != (route.transport == 'gateway')));
   return _MemberCatalog(
     caps,
@@ -236,7 +237,9 @@ class _MemberModelsState extends ConsumerState<_MemberModels> {
           pick,
           _catalog,
           () => mounted && widget.stillHere() && ModalRoute.of(context)?.isCurrent != false,
-        ).whenComplete(() => pending.remove(target)),
+        ).whenComplete(() {
+          pending.remove(target);
+        }),
       ),
     );
     setState(() {

@@ -476,6 +476,59 @@ void main() {
       );
     });
 
+    testWidgets('a route change between display and pick does not write a shared ID to the new route', (tester) async {
+      var active = 'next';
+      final server = await mount(tester, active: () => active);
+      await open(tester, 'AGY models');
+      expect(unavailable('new'), findsOneWidget);
+      active = 'later';
+      await tapRow(tester, model('b'));
+      expect(server.requests.where((req) => req['op'] == 'model'), isEmpty);
+      expect(unavailable('new'), findsNothing);
+      expect(unavailable('fresh'), findsOneWidget);
+      expect(current(tester), 'First');
+    });
+
+    testWidgets('without configured IDs refresh reads the seat CLI catalog and preserves legacy effort IDs', (tester) async {
+      final server = await mount(tester, active: () => 'next');
+      server.handlers['channels'] = (req, socket) => socket.push({
+        'id': req['id'], 'ok': true,
+        'result': {
+          'channels': [
+            {'id': 'next', 'name': 'Next', 'transport': 'gateway', 'uses': [agy]},
+          ],
+        },
+      });
+      server.handlers['capabilities'] = (req, socket) => socket.push({
+        'id': req['id'], 'ok': true,
+        'result': {
+          'models': {
+            'current': 'a',
+            'options': [...options, {'id': 'gemini-helium-high', 'label': 'Helium High'}],
+          },
+        },
+      });
+      var calls = 0;
+      server.handlers['agy-models'] = (req, socket) => socket.push({
+        'id': req['id'], 'ok': true,
+        'result': {
+          'models': [
+            {'id': 'gemini-helium', 'label': 'Helium', 'efforts': ['high', 'low']},
+            {'id': 'new-${++calls}'},
+          ],
+        },
+      });
+      await open(tester, 'AGY models');
+      expect(model('a'), findsNothing);
+      expect(model('gemini-helium-high'), findsOneWidget);
+      expect(model('gemini-helium-low'), findsNothing);
+      expect(unavailable('new-1'), findsOneWidget);
+      await tapRow(tester, find.text(appL10n.sessionModelRefresh));
+      expect(unavailable('new-1'), findsNothing);
+      expect(unavailable('new-2'), findsOneWidget);
+      expect(server.requests.where((req) => req['op'] == 'model'), isEmpty);
+    });
+
     testWidgets('a session on an old route shows the active catalog as unavailable until restart', (tester) async {
       final server = await mount(tester, active: () => 'next', legacyRoute: 'old');
       await open(tester, 'AGY models');
