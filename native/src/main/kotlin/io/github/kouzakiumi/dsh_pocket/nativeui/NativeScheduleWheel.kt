@@ -118,7 +118,9 @@ internal class NativeScheduleWheel(
     }
 
     private fun setRange(picker: NumberPicker, min: Int, max: Int, value: Int, wrap: Boolean) {
-        // NumberPicker moves the other bound and the value along when needed.
+        // Avoid even a transient inverted range when the first day is 31
+        // and the previously selected month ended in February.
+        if (min > picker.maxValue) picker.maxValue = max
         picker.minValue = min
         picker.maxValue = max
         picker.value = value.coerceIn(min, max)
@@ -132,7 +134,7 @@ internal class NativeScheduleWheel(
         fun pad(value: Int) = String.format(Locale.ROOT, "%02d", value)
 
         fun style(picker: NumberPicker, fg: Int, font: Typeface) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) picker.textColor = fg
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) picker.setTextColor(fg)
             for (i in 0 until picker.childCount) {
                 val child = picker.getChildAt(i)
                 if (child is EditText) {

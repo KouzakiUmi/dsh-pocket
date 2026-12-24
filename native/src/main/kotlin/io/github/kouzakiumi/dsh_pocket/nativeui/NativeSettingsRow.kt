@@ -97,6 +97,8 @@ internal data class NativeSettingsRowModel(
     val mono: Boolean = false,
     val multiline: Boolean = false,
     val selectable: Boolean = false,
+    val hint: String = "",
+    val maxChars: Int? = null,
 ) {
     fun isValidNumber(raw: String): Boolean {
         val text = raw.trim()
@@ -115,7 +117,7 @@ internal data class NativeSettingsRowModel(
     }
 
     companion object {
-        private val VALID_KINDS = setOf("toggle", "radio", "action", "choice", "number", "text", "info")
+        private val VALID_KINDS = setOf("toggle", "radio", "action", "choice", "number", "text", "info", "draft")
         private val VALID_STYLES = setOf("search", "overview", "lineage")
         private val INTEGER_PATTERN = Regex("^[+-]?\\d+$")
         private val DECIMAL_PATTERN = Regex("^[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[eE][+-]?\\d+)?$")
@@ -149,7 +151,7 @@ internal data class NativeSettingsRowModel(
             }
             val multiline = when (val raw = map["multiline"]) {
                 null -> false
-                is Boolean -> raw && kind == "text"
+                is Boolean -> raw && (kind == "text" || kind == "draft")
                 else -> return null
             }
             val rawIcon = map["icon"]
@@ -175,6 +177,16 @@ internal data class NativeSettingsRowModel(
                 else -> return null
             }
             val base = when (kind) {
+                // Unlike a settings value, a form draft has no row-level
+                // Save/Reset action. Only the owning form can submit it.
+                "draft" -> NativeSettingsRowModel(
+                    id = id, title = title, kind = kind, spot = spot, detail = detail, enabled = enabled,
+                    stringValue = map["value"] as? String ?: return null,
+                    hint = (map["hint"] as? String).orEmpty(),
+                    maxChars = map["maxChars"]?.let { (it as? Int)?.takeIf { n -> n > 0 } ?: return null },
+                    integer = map["integer"] == true,
+                    mono = mono,
+                )
                 "toggle", "radio" -> {
                     val value = map["value"] as? Boolean ?: return null
                     NativeSettingsRowModel(
@@ -516,7 +528,9 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
         val previous = model
         currentAction = onAction
         if (next == previous && nextTheme == this.theme && iconTypeface == this.iconTypeface && uiFont == font) return
-        val sameIdentity = previous != null && previous.id == next.id && previous.kind == next.kind && previous.multiline == next.multiline
+        val sameIdentity = previous != null && previous.id == next.id && previous.kind == next.kind &&
+            previous.multiline == next.multiline && (next.kind != "draft" ||
+            (previous.integer == next.integer && previous.maxChars == next.maxChars))
 
         if (!sameIdentity) {
             collapseAndClearEditor()
@@ -542,11 +556,14 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
         bindHeaderTrailing(next, nextTheme)
         // Even a null listener can mark the View clickable. Set the final
         // state after binding so read-only rows stay inert on reuse.
-        val interactive = next.kind != "info" && next.enabled
+        val interactive = next.kind != "info" && next.kind != "draft" && next.enabled
         headerRow.isEnabled = interactive
         headerRow.isClickable = interactive
         headerRow.alpha = if (next.kind == "info" || next.enabled) 1f else 0.5f
-        if (expanded && (next.kind == "choice" || next.kind == "number" || next.kind == "text")) {
+        if (next.kind == "draft") {
+            editorContainer.visibility = View.VISIBLE
+            updateTextOrNumberEditorState(next, nextTheme, preserveInput = sameIdentity)
+        } else if (expanded && (next.kind == "choice" || next.kind == "number" || next.kind == "text")) {
             if (next.kind == "choice") {
                 renderChoiceEditor(next, nextTheme)
             } else {
@@ -672,6 +689,12 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
         chevronView.expanded = expanded
 
         when (current.kind) {
+            "draft" -> {
+                trailingContainer.visibility = View.GONE
+                headerRow.contentDescription = null
+                headerRow.accessibilityDelegate = null
+                headerRow.setOnClickListener(null)
+            }
             "toggle", "radio" -> {
                 valueView.visibility = View.GONE
                 chevronView.visibility = View.GONE
@@ -901,6 +924,10 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
                 if (disposed || applyingDraft) return
                 draftText = s?.toString().orEmpty()
                 val latest = model ?: return
+                if (latest.kind == "draft") {
+                    if (latest.enabled) currentAction?.invoke(latest.id, draftText)
+                    return
+                }
                 refreshEditorValidation(latest, theme)
             }
         }
@@ -912,7 +939,9 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
             textSize = 15f
             minimumHeight = dp(44)
             setPaddingRelative(dp(12), dp(8), dp(12), dp(8))
-            inputType = if (current.kind == "number") {
+            inputType = if (current.kind == "draft" && current.integer) {
+                InputType.TYPE_CLASS_NUMBER
+            } else if (current.kind == "number") {
                 val base = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
                 if (current.integer) base else base or InputType.TYPE_NUMBER_FLAG_DECIMAL
             } else if (current.multiline) {
@@ -923,6 +952,7 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
             val action = if (current.multiline) EditorInfo.IME_ACTION_NONE else EditorInfo.IME_ACTION_DONE
             typeface = uiFont
             imeOptions = action or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            current.maxChars?.let { filters = arrayOf(GraphemeLengthFilter(it, isBypassed = { applyingDraft })) }
             applyingDraft = true
             try {
                 setText(draftText)
@@ -932,7 +962,7 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
             }
             addTextChangedListener(watcher)
             setOnEditorActionListener { _, actionId, _ ->
-                if (!current.multiline && actionId == EditorInfo.IME_ACTION_DONE) {
+                if (current.kind != "draft" && !current.multiline && actionId == EditorInfo.IME_ACTION_DONE) {
                     emitSave()
                     true
                 } else {
@@ -942,6 +972,10 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
         }
         activeEditText = edit
         editorContainer.addView(edit, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        if (current.kind == "draft") {
+            updateTextOrNumberEditorState(current, t, preserveInput = true)
+            return
+        }
 
         val buttons = LinearLayout(context).apply {
             orientation = HORIZONTAL
@@ -1009,6 +1043,16 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
             }
         }
         edit.isEnabled = current.enabled
+        if (current.kind == "draft") {
+            // Local typing can be ahead of its Dart echo. Never setText on
+            // a same-epoch rebind: it would lose composing text and selection.
+            edit.hint = current.hint.ifEmpty { current.title }
+            edit.setHintTextColor(t.muted)
+            edit.setTextColor(t.fg)
+            edit.typeface = if (current.mono) Typeface.MONOSPACE else uiFont
+            edit.background = inputDrawable(t.bg, withAlpha(t.muted, 0x80), 1f)
+            return
+        }
         activeCancelButton?.apply {
             setTypeface(uiFont, Typeface.BOLD)
             background = buttonDrawable(Color.TRANSPARENT, withAlpha(t.muted, 0x66))

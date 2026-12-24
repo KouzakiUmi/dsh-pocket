@@ -57,11 +57,12 @@ internal class NativeScheduleDays(
         chosen.addAll(initial)
 
         orientation = VERTICAL
+        setPaddingRelative(dp(8), dp(12), dp(8), dp(12))
         val columns = 7
         val rowCount = ceil(labels.size / columns.toDouble()).toInt()
         val columnGap = dp(3)
         val rowGap = dp(6)
-        val minCellHeight = dp(44)
+        val minCellHeight = dp(48)
         val padH = dp(2)
         val padV = dp(6)
 

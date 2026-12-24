@@ -1,7 +1,7 @@
 // 新建 / 编辑自动化任务 (a form page): name, instruction,
 // the run time (repeat choice, clock, days, interval, date, 高级 cron, time
 // zone) with a live description and the next runs, and — for a new task —
-// where it runs (conversation, workspace, model). One pinned primary button.
+// where it runs (conversation, workspace, model). One explicit save action.
 //
 // Edits go through `schedule/update` (the stored record as `expected`, a
 // `change` only when the run time changed). The Host has no create Remote:
@@ -29,14 +29,16 @@ import '../../../state/workspaces_state.dart' show workspaceTitle;
 import '../../chat/model_sheet.dart';
 import '../../chat/widgets/question_card.dart';
 import '../../common/discard_guard.dart';
+import '../../common/native_panel_host.dart';
 import '../../common/smooth_size.dart';
 import '../../providers/provider_widgets.dart';
 import '../../settings/settings_widgets.dart';
 import '../../shell/page_frame.dart';
 import '../../theme/app_icons.dart';
+import '../../theme/native_card_theme.dart';
 import '../../theme/theme.dart';
 import '../feature_widgets.dart';
-import '../native_feature_page.dart' show nativeActionsProvider;
+import '../native_feature_page.dart' show nativeActionsProvider, NativeSettingsPage, NativeSettingsData, NativeRow;
 import 'cron.dart';
 import 'native_schedule_choice.dart';
 import 'native_schedule_zone.dart';
@@ -44,6 +46,9 @@ import 'schedule_authorization.dart';
 import 'schedule_draft.dart';
 import 'schedule_pickers.dart';
 import 'time_zones.dart';
+
+part 'native_schedule_editor.dart';
+part 'native_schedule_picker.dart';
 
 /// The Host's limit on a task name.
 const maxScheduleTitle = 120;
@@ -73,6 +78,8 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
 
   ScheduleDraft? _draft;
   ScheduleDraft? _initial;
+  (ScheduleDraft, String, int, L10n)? _previewKey;
+  _ScheduleSummary? _preview;
 
   /// Create only: null = a new conversation.
   String? _sessionId;
@@ -163,6 +170,22 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
     }
   }
 
+  void _editNativeText(TextEditingController controller, String value, _F field) {
+    if (controller.text == value) return;
+    controller.text = value;
+    if (controller == _cron) return _update(_draft!.copyWith(expression: value));
+    if (controller == _interval) {
+      final interval = RegExp(r'^[0-9]{1,4}$').hasMatch(value) ? int.parse(value) : 0;
+      return _update(_draft!.copyWith(interval: interval));
+    }
+    // Keep the retry snapshot current too. The native row owns selection
+    // and composition; re-rendering an echo never replaces its EditText.
+    setState(() {
+      _errors = {..._errors}..remove(field);
+      _formError = null;
+    });
+  }
+
   // A picker returns a typed value, never an index into a possibly refreshed
   // host list. Drop its result if the editor was replaced or reconnected.
   Future<T?> _pickNative<T>(Widget page) async {
@@ -205,7 +228,9 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
   }
 
   Future<void> _pickClock(ScheduleDraft draft) async {
-    final picked = await showClockSheet(context, hour: draft.hour, minute: draft.minute);
+    final picked = ref.read(nativeActionsProvider)
+        ? await _pickNative<(int, int)>(_TimingPicker.clock(draft))
+        : await showClockSheet(context, hour: draft.hour, minute: draft.minute);
     if (picked == null || !mounted) return;
     if ((picked.$1, picked.$2) == (draft.hour, draft.minute)) return;
     _update(_draft!.copyWith(hour: picked.$1, minute: picked.$2));
@@ -214,13 +239,18 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
   Future<void> _pickDate(ScheduleDraft draft) async {
     final today = inZone(_now, draft.timeZone) ?? _now;
     final first = DateTime.utc(today.year, today.month, today.day);
-    final picked = await showDaySheet(context, date: draft.date.isBefore(first) ? first : draft.date, first: first);
+    final date = draft.date.isBefore(first) ? first : draft.date;
+    final picked = ref.read(nativeActionsProvider)
+        ? await _pickNative<DateTime>(_TimingPicker.date(date, first))
+        : await showDaySheet(context, date: date, first: first);
     if (picked == null || !mounted) return;
     _update(_draft!.copyWith(date: picked));
   }
 
   Future<void> _pickMonthDays(ScheduleDraft draft) async {
-    final picked = await showMonthDaysSheet(context, days: draft.monthDays);
+    final picked = ref.read(nativeActionsProvider)
+        ? await _pickNative<Set<int>>(_TimingPicker.days(draft.monthDays, weekly: false))
+        : await showMonthDaysSheet(context, days: draft.monthDays);
     if (picked == null || !mounted) return;
     _update(_draft!.copyWith(monthDays: picked));
   }
@@ -265,13 +295,34 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
     setState(() => _workspaceId = picked.isEmpty ? null : picked);
   }
 
-  void _pickModel(ModelSelection? current) =>
-      showModelSheet(context, current: current, onSelected: (m) => setState(() => _model = m));
+  void _pickModel(ModelSelection? current) {
+    final revision = _connectionRevision;
+    unawaited(
+      showModelSheet(
+        context,
+        current: current,
+        onSelected: (m) {
+          if (!mounted ||
+              _saving ||
+              _retired ||
+              revision != _connectionRevision ||
+              ref.read(activeHostProvider) != _openingHost) {
+            return;
+          }
+          setState(() => _model = m);
+        },
+      ),
+    );
+  }
 
   Map<_F, String> _validate(ScheduleDraft draft) {
     final title = _title.text.trim();
     return {
       if (title.isEmpty) _F.title: context.l10n.featuresNameRequired,
+      if (title != widget.task?.title && title.contains(RegExp(r'[\r\n]')))
+        _F.title: context.l10n.engineFieldInvalidFormat,
+      if (title != widget.task?.title && title.characters.length > maxScheduleTitle)
+        _F.title: context.l10n.engineFieldMaxCharacters(maxScheduleTitle),
       if (_prompt.text.trim().isEmpty) _F.prompt: context.l10n.featuresInstructionRequired,
       if (!_customRule && (!_isEdit || draft != _initial)) _F.timing: ?draft.validate(_now),
     };
@@ -279,7 +330,7 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
 
   void _showErrors(Map<_F, String> errors) {
     setState(() => _errors = errors);
-    if (errors.isEmpty) return;
+    if (errors.isEmpty || ref.read(nativeActionsProvider)) return;
     final first = _F.values.firstWhere(errors.containsKey);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final target = _fieldKeys[first]!.currentContext;
@@ -317,6 +368,7 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
       onChanged: _authorizationChanged,
     );
     _authorization = authorization;
+    final generation = conn.client.mux.generation;
     setState(() {
       _saving = true;
       _authorizationError = null;
@@ -324,6 +376,10 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
     try {
       await authorization.start();
       if (!_currentSave(authorization)) return;
+      if (generation != null && !identical(generation, conn.client.mux.generation)) {
+        _abandonSave();
+        return;
+      }
       if (widget.task case final task?) {
         await _saveEdit(authorization, task, draft);
       } else {
@@ -345,6 +401,7 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
   bool _currentSave(ScheduleAuthorization authorization) =>
       mounted &&
       !_retired &&
+      ModalRoute.of(context)?.isCurrent != false &&
       ref.read(activeHostProvider) == _openingHost &&
       identical(_authorization, authorization) &&
       authorization.active &&
@@ -409,14 +466,21 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
 
   Future<void> _create(ScheduleAuthorization authorization, ScheduleDraft draft) async {
     final client = authorization.client;
+    final generation = client.mux.generation;
+    bool current() => _currentSave(authorization) && identical(generation, client.mux.generation);
     String? sessionId = _sessionId;
     try {
-      sessionId ??= await startConversation(ref, ConversationPlan(workspaceId: _workspaceId, model: _model));
-      if (!_currentSave(authorization)) return;
+      sessionId ??= await startConversation(
+        ref,
+        ConversationPlan(workspaceId: _workspaceId, model: _model),
+        stillCurrent: current,
+      );
+      if (!current()) throw const DshClosedException('editor closed');
       authorization.setSession(sessionId);
       final title = _title.text.trim();
       final created = await requestSchedule(
         client,
+        stillCurrent: current,
         sessionId: sessionId,
         title: title,
         request: scheduleCreateRequest(
@@ -427,7 +491,7 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
         ),
         timeZone: ref.read(deviceTimeZoneProvider).value,
       );
-      if (!mounted || !_currentSave(authorization)) return;
+      if (!mounted || !current()) return;
       ref.invalidate(schedulesProvider);
       Navigator.of(context).pop(created);
     } on ScheduleCreateFailure catch (f) {
@@ -490,6 +554,80 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
     if (_draft == null && device != null) _start(device);
     final draft = _draft;
 
+    final native = ref.watch(nativeActionsProvider);
+    final label = switch ((_saving, _isEdit)) {
+      (true, true) => l10n.featuresScheduleSaving,
+      (true, false) => l10n.featuresScheduleCreating,
+      (false, true) => l10n.commonSave,
+      (false, false) => l10n.commonCreate,
+    };
+    final page = native
+        ? this._nativeForm(draft, device, owned: owned, connected: connected, label: label)
+        : _flutterForm(draft, device, owned: owned, connected: connected);
+    return DiscardGuard(
+      listenable: _edits,
+      isDirty: () => !_saving && (_draft != _initial || _signature() != _clean),
+      child: Stack(
+        children: [
+          page,
+          if (!native)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: MediaQuery.viewInsetsOf(context).bottom,
+              child: FormBottomBar(
+                child: FilledButton(
+                  onPressed: !connected || _saving || draft == null ? null : _save,
+                  child: _saving
+                      ? Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SizedBox.square(
+                              dimension: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: scheme.onPrimary),
+                            ),
+                            const SizedBox(width: 10),
+                            Text(label),
+                          ],
+                        )
+                      : Text(connected ? label : l10n.featuresWaitingEngine),
+                ),
+              ),
+            ),
+          if (_authorization case final authorization? when authorization.requests.isNotEmpty)
+            Positioned.fill(
+              child: Material(
+                color: scheme.surface,
+                child: SafeArea(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Align(alignment: Alignment.centerLeft, child: BackButton()),
+                        QuestionCard(
+                          key: ValueKey(authorization.requests.first.eventId),
+                          request: authorization.requests.first,
+                          onAnswer: (request, answers) => _answerAuthorization(authorization, request, answers),
+                          onReject: (request) => _answerAuthorization(authorization, request, null),
+                        ),
+                        if (_authorizationError case final error?)
+                          Text(error, style: theme.textTheme.bodySmall?.copyWith(color: colors.danger)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _flutterForm(ScheduleDraft? draft, String? device, {required bool owned, required bool connected}) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final colors = DshColors.of(context);
     final List<Widget> body;
     if (draft == null || device == null) {
       body = const [FeatureLoading()];
@@ -586,72 +724,9 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
       ];
     }
 
-    final page = AppPage.list(
+    return AppPage.list(
       title: _isEdit ? l10n.featuresScheduleEditTitle : l10n.featuresScheduleCreateTitle,
       children: [Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: body)],
-    );
-    final label = switch ((_saving, _isEdit)) {
-      (true, true) => l10n.featuresScheduleSaving,
-      (true, false) => l10n.featuresScheduleCreating,
-      (false, true) => l10n.commonSave,
-      (false, false) => l10n.commonCreate,
-    };
-    return DiscardGuard(
-      listenable: _edits,
-      isDirty: () => !_saving && (_draft != _initial || _signature() != _clean),
-      child: Stack(
-        children: [
-          page,
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: MediaQuery.viewInsetsOf(context).bottom,
-            child: FormBottomBar(
-              child: FilledButton(
-                onPressed: !connected || _saving || draft == null ? null : _save,
-                child: _saving
-                    ? Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          SizedBox.square(
-                            dimension: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: scheme.onPrimary),
-                          ),
-                          const SizedBox(width: 10),
-                          Text(label),
-                        ],
-                      )
-                    : Text(connected ? label : l10n.featuresWaitingEngine),
-              ),
-            ),
-          ),
-          if (_authorization case final authorization? when authorization.requests.isNotEmpty)
-            Positioned.fill(
-              child: Material(
-                color: scheme.surface,
-                child: SafeArea(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const Align(alignment: Alignment.centerLeft, child: BackButton()),
-                        QuestionCard(
-                          key: ValueKey(authorization.requests.first.eventId),
-                          request: authorization.requests.first,
-                          onAnswer: (request, answers) => _answerAuthorization(authorization, request, answers),
-                          onReject: (request) => _answerAuthorization(authorization, request, null),
-                        ),
-                        if (_authorizationError case final error?)
-                          Text(error, style: theme.textTheme.bodySmall?.copyWith(color: colors.danger)),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
     );
   }
 
@@ -965,6 +1040,26 @@ class CronField extends StatelessWidget {
   }
 }
 
+typedef _ScheduleSummary = ({String title, String? error, List<DateTime> runs, bool foreign});
+
+_ScheduleSummary _scheduleSummary(
+  BuildContext context,
+  ScheduleDraft draft,
+  String deviceZone,
+  DateTime now,
+  DateTime? anchor,
+) {
+  final error = draft.kind == RepeatKind.once && anchor != null ? null : draft.validate(now);
+  final runs = error == null ? draft.nextRuns(now, anchor: anchor) : const <DateTime>[];
+  final foreign = draft.kind != RepeatKind.interval && draft.timeZone != deviceZone;
+  final title = [
+    if (error == null || draft.kind != RepeatKind.cron) draft.describe(now: now),
+    if (foreign && (error == null || draft.kind != RepeatKind.cron))
+      context.l10n.featuresZoneTimeSuffix(zoneCity(draft.timeZone)),
+  ].join();
+  return (title: title, error: error, runs: runs, foreign: foreign);
+}
+
 /// The rule in words and its next three runs in this phone's time, or why it
 /// can't be saved.
 class SchedulePreview extends StatelessWidget {
@@ -982,14 +1077,7 @@ class SchedulePreview extends StatelessWidget {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
-    final error = draft.kind == RepeatKind.once && anchor != null ? null : draft.validate(now);
-    final runs = error == null ? draft.nextRuns(now, anchor: anchor) : const <DateTime>[];
-    final foreign = draft.kind != RepeatKind.interval && draft.timeZone != deviceZone;
-    final title = [
-      if (error == null || draft.kind != RepeatKind.cron) draft.describe(now: now),
-      if (foreign && (error == null || draft.kind != RepeatKind.cron))
-        l10n.featuresZoneTimeSuffix(zoneCity(draft.timeZone)),
-    ].join();
+    final (:title, :error, :runs, :foreign) = _scheduleSummary(context, draft, deviceZone, now, anchor);
     final quick = AppMotion.of(context, AppMotion.quick);
     return GlassSurface(
       tier: GlassTier.card,

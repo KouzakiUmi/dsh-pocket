@@ -25,6 +25,10 @@ class NativeActionPanelPlugin : FlutterPlugin {
             val header = NativeChatHeader(context, action)
             ActionView(header, header::render, header::dispose)
         }
+        binding.register("dsh/native/schedule_picker", needsIcons = false) { context, action, _ ->
+            val picker = NativeSchedulePicker(context, action)
+            ActionView(picker, { data, font, _ -> picker.render(data, font) }, picker::dispose)
+        }
         binding.register("dsh/native/composer_key") { context, action, _ ->
             val key = NativeComposerKey(context, action)
             ActionView(key, { data, _, icons -> key.render(data, icons) }, key::dispose)

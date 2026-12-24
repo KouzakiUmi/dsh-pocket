@@ -51,7 +51,7 @@ class ConversationPlan {
 
 /// Opens a new conversation like the new-chat button does (same folder and
 /// permission rule), in [plan]'s workspace, with its model.
-Future<String> startConversation(WidgetRef ref, ConversationPlan plan) async {
+Future<String> startConversation(WidgetRef ref, ConversationPlan plan, {bool Function()? stillCurrent}) async {
   final conn = ref.read(activeConnectionProvider).value;
   if (conn == null) throw const DshClosedException('not connected');
   final String id;
@@ -59,6 +59,7 @@ Future<String> startConversation(WidgetRef ref, ConversationPlan plan) async {
     id = await ref.read(sessionsProvider.notifier).create();
   } else {
     id = (await conn.client.createSession(workspaceId: plan.workspaceId)).sessionId;
+    if (stillCurrent?.call() == false) throw const DshClosedException('editor closed');
     final safeMode = ref.read(localRuntimeProvider).status.inSafeMode;
     if (conn.isLocal && !safeMode && ref.read(settingsProvider).autoApproveCommands) {
       try {
@@ -67,9 +68,11 @@ Future<String> startConversation(WidgetRef ref, ConversationPlan plan) async {
         // Keep the default preset if the command is unavailable.
       }
     }
+    if (stillCurrent?.call() == false) throw const DshClosedException('editor closed');
     unawaited(ref.read(sessionsProvider.notifier).refresh());
   }
   if (plan.model case final model?) {
+    if (stillCurrent?.call() == false) throw const DshClosedException('editor closed');
     await conn.client.setModel(
       id,
       provider: model.provider,
@@ -111,11 +114,15 @@ Future<ScheduleTask> requestSchedule(
   required String title,
   required String request,
   String? timeZone,
+  bool Function()? stillCurrent,
   Duration timeout = const Duration(minutes: 2),
   Duration poll = const Duration(seconds: 4),
   Duration settle = const Duration(seconds: 2),
 }) async {
   final known = {for (final t in await client.scheduleCatalog()) t.id};
+  // A host switch can occur during the baseline read. Invalidating the
+  // visible form alone must not allow the pending prompt to be submitted.
+  if (stillCurrent?.call() == false) throw const DshClosedException('editor closed');
   final done = Completer<ScheduleTask>();
   // Host events can fail before prompt's RPC returns. Observe that interval;
   // the await below still returns the task or throws the same failure.
@@ -129,6 +136,10 @@ Future<ScheduleTask> requestSchedule(
 
   Future<void> check() async {
     if (done.isCompleted) return;
+    if (stillCurrent?.call() == false) {
+      fail(appL10n.commonEngineUnreachable);
+      return;
+    }
     try {
       final fresh = [
         for (final t in await client.scheduleCatalog())

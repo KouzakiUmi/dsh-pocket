@@ -20,7 +20,7 @@ class NativeScheduleWheelTest : InstrumentationTestCase() {
 
     private fun wheel(initial: List<Int>, first: List<Int>?, labels: List<String>): NativeScheduleWheel {
         var made: NativeScheduleWheel? = null
-        instrumentation.runOnMainSync {
+        runTestOnUiThread {
             val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
             made = NativeScheduleWheel(context, initial, first, labels, 0xff222222.toInt(), Typeface.DEFAULT) {
                 readiness.add(it)
@@ -36,14 +36,14 @@ class NativeScheduleWheelTest : InstrumentationTestCase() {
 
     private fun selection(wheel: NativeScheduleWheel): List<Int> {
         var value = emptyList<Int>()
-        instrumentation.runOnMainSync { value = wheel.selection() }
+        runTestOnUiThread { value = wheel.selection() }
         return value
     }
 
     /** One accessibility step, then the snap animation driven to its end. */
     private fun step(wheel: NativeScheduleWheel, index: Int, forward: Boolean) {
         val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-        instrumentation.runOnMainSync {
+        runTestOnUiThread {
             val provider = picker(wheel, index).accessibilityNodeProvider
                 ?: throw AssertionError("NumberPicker must use the selector wheel")
             assertTrue(provider.performAction(View.NO_ID, action, null))
@@ -54,7 +54,7 @@ class NativeScheduleWheelTest : InstrumentationTestCase() {
     private fun settle(wheel: NativeScheduleWheel) {
         repeat(50) {
             SystemClock.sleep(16)
-            instrumentation.runOnMainSync {
+            runTestOnUiThread {
                 for (i in 0 until wheel.childCount) wheel.getChildAt(i).computeScroll()
             }
         }
@@ -62,7 +62,7 @@ class NativeScheduleWheelTest : InstrumentationTestCase() {
 
     fun testClockShowsInitialTwentyFourHourValuesWithLabels() {
         val wheel = wheel(listOf(23, 59), null, listOf("小时", "分钟"))
-        instrumentation.runOnMainSync {
+        runTestOnUiThread {
             assertEquals(2, wheel.childCount)
             val hour = picker(wheel, 0)
             val minute = picker(wheel, 1)
@@ -70,8 +70,8 @@ class NativeScheduleWheelTest : InstrumentationTestCase() {
             assertEquals(0..59, range(minute))
             assertTrue(hour.wrapSelectorWheel)
             assertTrue(minute.wrapSelectorWheel)
-            assertEquals("23", hour.displayedValues[hour.value])
-            assertEquals("05", minute.displayedValues[5])
+            assertEquals("23", checkNotNull(hour.displayedValues)[hour.value])
+            assertEquals("05", checkNotNull(minute.displayedValues)[5])
             assertEquals("小时", hour.contentDescription)
             assertEquals("分钟", minute.contentDescription)
         }
@@ -83,7 +83,7 @@ class NativeScheduleWheelTest : InstrumentationTestCase() {
     fun testDateBoundsStartAtFirstAndEndFiveYearsLater() {
         val first = listOf(2026, 12, 31)
         val start = wheel(first, first, listOf("年", "月", "日"))
-        instrumentation.runOnMainSync {
+        runTestOnUiThread {
             assertEquals(3, start.childCount)
             assertEquals(2026..2031, range(picker(start, 0)))
             assertEquals(12..12, range(picker(start, 1)))
@@ -94,12 +94,12 @@ class NativeScheduleWheelTest : InstrumentationTestCase() {
         assertEquals(first, selection(start))
 
         val end = wheel(listOf(2031, 12, 31), first, listOf("年", "月", "日"))
-        instrumentation.runOnMainSync {
+        runTestOnUiThread {
             assertEquals(1..12, range(picker(end, 1)))
             assertEquals(1..31, range(picker(end, 2)))
         }
         assertEquals(listOf(2031, 12, 31), selection(end))
-        instrumentation.runOnMainSync {
+        runTestOnUiThread {
             val provider = picker(end, 0).accessibilityNodeProvider!!
             assertFalse("the last year is the end", provider.performAction(View.NO_ID, AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null))
         }
@@ -108,26 +108,26 @@ class NativeScheduleWheelTest : InstrumentationTestCase() {
 
     fun testSwitchingYearAndMonthClampsDaysIncludingLeapYears() {
         val wheel = wheel(listOf(2028, 1, 31), listOf(2027, 2, 15), listOf("年", "月", "日"))
-        instrumentation.runOnMainSync {
+        runTestOnUiThread {
             assertEquals(1..12, range(picker(wheel, 1)))
             assertEquals(1..31, range(picker(wheel, 2)))
         }
         step(wheel, 1, forward = true)
         assertEquals("2028 is a leap year", listOf(2028, 2, 29), selection(wheel))
-        instrumentation.runOnMainSync { assertEquals(1..29, range(picker(wheel, 2))) }
+        runTestOnUiThread { assertEquals(1..29, range(picker(wheel, 2))) }
         step(wheel, 0, forward = true)
         assertEquals(listOf(2029, 2, 28), selection(wheel))
-        instrumentation.runOnMainSync { assertEquals(1..28, range(picker(wheel, 2))) }
+        runTestOnUiThread { assertEquals(1..28, range(picker(wheel, 2))) }
         step(wheel, 0, forward = false)
         step(wheel, 0, forward = false)
         assertEquals(listOf(2027, 2, 28), selection(wheel))
-        instrumentation.runOnMainSync {
+        runTestOnUiThread {
             assertEquals("the first year starts at the first month", 2..12, range(picker(wheel, 1)))
             assertEquals("the first month starts at the first day", 15..28, range(picker(wheel, 2)))
         }
         step(wheel, 1, forward = true)
         assertEquals(listOf(2027, 3, 28), selection(wheel))
-        instrumentation.runOnMainSync { assertEquals(1..31, range(picker(wheel, 2))) }
+        runTestOnUiThread { assertEquals(1..31, range(picker(wheel, 2))) }
     }
 
     fun testSystemTimeZoneDoesNotMoveCalendarValues() {
@@ -156,7 +156,7 @@ class NativeScheduleWheelTest : InstrumentationTestCase() {
 
     fun testCenterTapNeverOpensTheTextField() {
         val wheel = wheel(listOf(8, 15), null, listOf("小时", "分钟"))
-        instrumentation.runOnMainSync {
+        runTestOnUiThread {
             for (i in 0 until wheel.childCount) {
                 val picker = picker(wheel, i)
                 assertEquals(ViewGroup.FOCUS_BLOCK_DESCENDANTS, picker.descendantFocusability)
@@ -176,7 +176,7 @@ class NativeScheduleWheelTest : InstrumentationTestCase() {
 
     fun testNarrowScreenKeepsEveryColumnUsable() {
         val wheel = wheel(listOf(2027, 6, 15), listOf(2026, 1, 1), listOf("年", "月", "日"))
-        instrumentation.runOnMainSync {
+        runTestOnUiThread {
             layout(wheel, widthDp = 240, heightDp = 180)
             var right = 0
             for (i in 0 until wheel.childCount) {
@@ -194,10 +194,10 @@ class NativeScheduleWheelTest : InstrumentationTestCase() {
 
     fun testDisposeStopsReportsAndKeepsTheLastSelection() {
         val wheel = wheel(listOf(2028, 2, 29), listOf(2026, 1, 1), listOf("年", "月", "日"))
-        instrumentation.runOnMainSync { wheel.dispose() }
+        runTestOnUiThread { wheel.dispose() }
         drag(wheel, 0, release = false)
         assertTrue(readiness.isEmpty())
-        instrumentation.runOnMainSync {
+        runTestOnUiThread {
             for (i in 0 until wheel.childCount) assertFalse(picker(wheel, i).isEnabled)
             wheel.dispose()
         }
@@ -206,7 +206,7 @@ class NativeScheduleWheelTest : InstrumentationTestCase() {
 
     /** A slow drag of three touch slops: it scrolls, and lifting does not fling. */
     private fun drag(wheel: NativeScheduleWheel, index: Int, release: Boolean) {
-        instrumentation.runOnMainSync {
+        runTestOnUiThread {
             val picker = picker(wheel, index)
             val x = picker.width / 2f
             val y = picker.height / 2f

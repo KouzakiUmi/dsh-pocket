@@ -24,6 +24,38 @@ class NativeSettingsRowTest : InstrumentationTestCase() {
         "divider" to Color.LTGRAY,
     )
 
+    fun testScheduleDraftSendsOnlyEditsAndSurvivesLateEcho() = runTestOnUiThread {
+        val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
+        val row = NativeSettingsRow(context)
+        val events = mutableListOf<Pair<String, Any>>()
+        fun bind(id: String, value: String, enabled: Boolean = true) {
+            row.bind(mapOf("id" to id, "title" to "任务", "kind" to "draft", "value" to value,
+                "enabled" to enabled, "maxChars" to 4, "multiline" to true), theme) { key, text -> events.add(key to text) }
+        }
+        bind("prompt", "初始化不应截断")
+        val edit = row.activeEditText!!
+        assertEquals("初始化不应截断", edit.text.toString())
+        assertTrue(events.isEmpty())
+        assertNull(row.activeSaveButton)
+        edit.setText("早\n报😀多")
+        assertEquals(listOf("prompt" to "早\n报😀"), events)
+        edit.setSelection(1)
+        bind("prompt", "早")
+        assertSame(edit, row.activeEditText)
+        assertEquals("早\n报😀", edit.text.toString())
+        assertEquals(1, edit.selectionStart)
+        bind("prompt", "早", false)
+        assertFalse(edit.isEnabled)
+        edit.setText("迟到")
+        bind("title", "新任务")
+        edit.setText("旧任务")
+        val replacement = row.activeEditText!!
+        assertEquals("新任务", replacement.text.toString())
+        row.dispose()
+        replacement.setText("已销毁")
+        assertEquals(1, events.size)
+    }
+
     fun testNotoSettingsBaselinesAndRowReuse() = runTestOnUiThread {
         val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
         val row = NativeSettingsRow(context)

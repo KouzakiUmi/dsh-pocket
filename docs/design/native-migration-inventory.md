@@ -254,7 +254,9 @@
 
 - `5b7f95db` 和 `865f239f` 已提供全局任务详情和目录；会话顶栏与概览原先仍打开 Flutter 快捷面板。现在两个入口都在 Android 打开[会话任务页](../../app/lib/ui/chat/native_header_schedule.dart)，复用原生设置页，保留近期运行时间、过期提示、刷新重试、立即运行和管理。非 Android 继续使用原面板。
 - [任务来源](../../app/lib/state/header_schedule_state.dart)按会话和连接区分。同一连接刷新失败保留上次结果；旧快照不能直接发送。目标协议走 `schedule/run`，旧协议仍向原会话排队发送；不自动补发。切会话、换连接、请求迟到和重复点击应在 CI 核验。
-- [任务编辑器](../../app/lib/ui/features/schedule_editor/schedule_editor_page.dart)的重复类型、对话、工作区和[时区搜索](../../app/lib/ui/features/schedule_editor/native_schedule_zone.dart)复用 Android 原生单选行和筛选框。非 Android 和其他业务共用的选择面板未替换。编辑器表单、时间与日期滚轮、月份多选仍未迁移；真机需检查搜索输入、长列表、返回层级和断线恢复。
+- `17ff5908` 已迁移重复类型、对话、工作区和[时区搜索](../../app/lib/ui/features/schedule_editor/native_schedule_zone.dart)，不包括主表单或日历控件。现在 Android 新建和编辑都从[同一编辑器](../../app/lib/ui/features/schedule_editor/schedule_editor_page.dart)进入[原生表单](../../app/lib/ui/features/schedule_editor/native_schedule_editor.dart)。名称、指令、间隔和 Cron 输入同步到草稿，不触发保存。校验错误定位到表单行，原有设置的逐行保存行为不变。
+- [日期和时间](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeScheduleWheel.kt)按日历分量传递，不用手机时区换算；日期从任务时区的当天到第五年年底。[星期和每月日期](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeScheduleDays.kt)多选至少一天。[原生选择页](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSchedulePicker.kt)只在完成时返回选择，返回键取消，失败显式重试。非 Android 仍走原表单和面板。
+- 提交、时区与夏令时校验、运行预览和冲突处理共用原有 Dart 逻辑；审批卡、放弃修改确认和模型选择沿用现有组件。等待目录基线时切主机不能继续发送。设备用例和编辑器非截图回归待 CI 验证，键盘输入法、窄屏大字、TalkBack、跨时区及重连仍需实机验收。
 
 ### 开发主线：CLI 和历史分支核对（未发布）
 

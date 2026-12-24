@@ -106,6 +106,7 @@ class NativeSettingsPage extends StatefulWidget {
     this.scope,
     this.hub = false,
     this.subtitle,
+    this.targetRow,
     this.observeRow,
     this.onRowVisible,
   }) : assert((observeRow == null) == (onRowVisible == null));
@@ -115,6 +116,9 @@ class NativeSettingsPage extends StatefulWidget {
   final Object? scope;
   final bool hub;
   final String? subtitle;
+
+  /// A validation error can be above the current scroll position.
+  final String? targetRow;
   final String? observeRow;
   final VoidCallback? onRowVisible;
 
@@ -213,7 +217,7 @@ class _NativeSettingsPageState extends State<NativeSettingsPage> {
             'filter': ?widget.data._filter,
             'observeRow': ?widget.observeRow,
             'backLabel': l.commonBack,
-            'target': ?SpotFocus.maybeOf(context)?.target,
+            'target': ?(widget.targetRow ?? SpotFocus.maybeOf(context)?.target),
             'bg': colors.surface.toARGB32(),
             ...nativeCardFields(context, colors.surfaceContainerLow),
             'fg': colors.onSurface.toARGB32(),

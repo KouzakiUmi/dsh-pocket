@@ -19,6 +19,8 @@ class NativeScheduleDaysTest : InstrumentationTestCase() {
     private val monthLabels = (1..31).map { "$it" }
     private val monthDescriptions = (1..31).map { "每月 $it 日" }
 
+    private fun NativeScheduleDays.day(n: Int): View = checkNotNull(findViewWithTag<View>("day-$n"))
+
     private fun layoutAt(view: View, widthDp: Int) {
         val density = view.resources.displayMetrics.density
         val width = (widthDp * density).roundToInt()
@@ -70,9 +72,9 @@ class NativeScheduleDaysTest : InstrumentationTestCase() {
         assertEquals(7, (days.getChildAt(0) as ViewGroup).childCount)
         assertEquals(listOf(2, 5), days.selection())
 
-        val day2 = days.findViewWithTag<View>("day-2")
-        val day5 = days.findViewWithTag<View>("day-5")
-        val day7 = days.findViewWithTag<View>("day-7")
+        val day2 = days.day(2)
+        val day5 = days.day(5)
+        val day7 = days.day(7)
         assertDayNode(day2, "星期二", checked = true)
         assertDayNode(day5, "星期五", checked = true)
         assertDayNode(day7, "星期日", checked = false)
@@ -130,16 +132,16 @@ class NativeScheduleDaysTest : InstrumentationTestCase() {
                 }
             }
 
-            assertTrue(days.findViewWithTag<View>("day-31").performClick())
-            assertTrue(days.findViewWithTag<View>("day-1").performClick())
-            assertTrue(days.findViewWithTag<View>("day-15").performClick())
+            assertTrue(days.day(31).performClick())
+            assertTrue(days.day(1).performClick())
+            assertTrue(days.day(15).performClick())
             assertEquals(listOf(1, 15, 31), days.selection())
             assertEquals(listOf(true, true, true), ready)
-            assertDayNode(days.findViewWithTag("day-31"), "每月 31 日", checked = true)
+            assertDayNode(days.day(31), "每月 31 日", checked = true)
 
-            assertTrue(days.findViewWithTag<View>("day-1").performClick())
-            assertTrue(days.findViewWithTag<View>("day-15").performClick())
-            assertTrue(days.findViewWithTag<View>("day-31").performClick())
+            assertTrue(days.day(1).performClick())
+            assertTrue(days.day(15).performClick())
+            assertTrue(days.day(31).performClick())
             assertEquals(emptyList<Int>(), days.selection())
             assertEquals(false, ready.last())
         }
@@ -165,8 +167,8 @@ class NativeScheduleDaysTest : InstrumentationTestCase() {
         val ready = mutableListOf<Boolean>()
         val days = makeDays(listOf(3), onReady = ready::add)
         layoutAt(days, widthDp = 320)
-        val day1 = days.findViewWithTag<View>("day-1")
-        val day3 = days.findViewWithTag<View>("day-3")
+        val day1 = days.day(1)
+        val day3 = days.day(3)
 
         days.dispose()
         assertFalse(day1.isEnabled)
