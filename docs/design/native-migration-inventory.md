@@ -260,6 +260,13 @@
 - Dart 保留 `_seen/_watch/_fill`、字段控制器与 400ms flush/dispose 补存、写入/切换/预设选择、试听与录音/克隆、样本描述、错误映射与忙碌状态；回调凭据含页面代次、主机、连接、speaker/client/os、settings/shared 快照与路由，主机或连接变化（含 A→B→A）递增代次并退休旧闭包，迟到写入/试听/录音/弹层结果不更新新页面或弹旧错误；自有弹层不增代次，外部路由返回增代次。原生加载失败原位重试/取消。
 - [Dart 回归](../../app/test/companion/native_companion_voice_test.dart) 16 用例覆盖 shared/非 shared、来源与 footer、DeepSeek、预设/掩码/弹层保存取消、克隆录音失败重试、OpenAI/custom 字段与方法、试听 busy/成功/失败、总开关与写失败、旧主机/连接/快照/路由/迟到结果、原生失败重试/取消与非 Android Flutter；旧 Flutter 页面测试的 Android key 断言改为非 Android 并保留 Flutter 断言；已接入 `single_mode_tests`，全部待 CI 与真机验证。
 
+### 开发主线：模型渠道详情与订阅（未发布）
+
+- Android 的[渠道详情页](../../app/lib/ui/providers/provider_detail_page.dart)（`ProviderDetailPage`）与[订阅页](../../app/lib/ui/providers/subscription_page.dart)（`SubscriptionPage`）在 Android 进入[原生详情页](../../app/lib/ui/providers/native_provider_detail_page.dart)与[原生订阅页](../../app/lib/ui/providers/native_subscription_page.dart)，非 Android 保留原 Flutter 页面；公开构造不变。Dart 保留探针三态与 RPC/文案、编辑/模型/删除入口与原确认弹窗、订阅账号/signOutPending/planEnabled、模型目录与 previous official models、`ModelContextPage`、登录 sheet 轮询、登出错误分支与 `refreshAfterSubscriptionChange` 顺序；按原文未新增登录/换账号/重连/管理入口，这些仍在 ProvidersPage/共享 sheet。
+- 共享 `ProviderActions.saveModel`/`delete` 增加可选 `isCurrent` 守卫（默认 null 保持原 Flutter 行为），原生页传入页面代次+主机+active/live 连接+client；`delete` 在 remove、clearKey、本地清理后分级阻止新主机清理/刷新，`saveModel` 在 update 后守卫，RPC 参数与顺序未变；`ProviderFormPage` 等子页仍暂留 Flutter。
+- 回调凭据含页代次、主机、两种连接/client、AsyncValue/Provider/Subscription/Model 快照与 busy/readOnly，主机或连接变化（含 A→B→A）递增代次并退休旧闭包；确认/弹层/子页返回与迟到结果均复核，原生加载失败原位重试/取消。
+- 新增 [native_provider_pages_test.dart](../../app/test/providers/native_provider_pages_test.dart)（24 处声明、循环展开 25 用例）覆盖两页状态/探针/删除/模型保存/订阅目录/上下文/登录 sheet 轮询/登出/旧目标与迟到 RPC/原生失败重试取消/非 Android；旧 providers/golden/模型/上下文/订阅/列表与 index 测试显式固定非 Android 并保留断言，`native_providers_page_test` 验证原生返回；已接入 `single_mode_tests`，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
