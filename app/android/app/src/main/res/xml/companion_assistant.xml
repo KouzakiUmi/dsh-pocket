@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:recognitionService="io.github.kouzakiumi.dsh_pocket.companion.CompanionAssistantRecognitionService"
-    android:sessionService="io.github.kouzakiumi.dsh_pocket.companion.CompanionAssistantSessionService"
-    android:supportsAssist="true"
-    android:supportsLaunchVoiceAssistFromKeyguard="true" />
