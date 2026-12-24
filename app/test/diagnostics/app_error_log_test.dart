@@ -58,6 +58,46 @@ void main() {
     expect(log.snapshot(), hasLength(2));
   });
 
+  test('Dart type failures use the public TypeError category', () {
+    late Object error;
+    try {
+      (Object() as dynamic) as int;
+    } catch (caught) {
+      error = caught;
+    }
+    expect(diagnosticErrorType(error), 'TypeError');
+  });
+
+  test('a missing Flutter details stack falls back to the Error stack, still without its message', () async {
+    final channel = _EvidenceChannel();
+    final log = AppErrorLog(diagnostics: channel);
+    final capture = AppErrorCapture(log);
+    final original = FlutterError.onError;
+    late StateError error;
+    try {
+      Error.throwWithStackTrace(
+        StateError('PRIVATE_CHAT'),
+        StackTrace.fromString('#0 synthetic (package:dsh_app/main.dart:12:3)\nPRIVATE_STACK'),
+      );
+    } catch (caught) {
+      error = caught as StateError;
+    }
+    try {
+      capture.install();
+      FlutterError.reportError(FlutterErrorDetails(exception: error));
+      await Future<void>.value();
+      expect(channel.records.single, {
+        'source': 'flutter',
+        'errorType': 'StateError',
+        'stack': 'package:dsh_app/main.dart:12:3',
+      });
+      expect(jsonEncode(channel.records), isNot(contains('PRIVATE_')));
+    } finally {
+      capture.uninstall();
+      FlutterError.onError = original;
+    }
+  });
+
   test('native crash categories and bounded Kotlin locations survive evidence mapping', () {
     final facts = diagnosticEvidenceFacts({
       'appErrors': [

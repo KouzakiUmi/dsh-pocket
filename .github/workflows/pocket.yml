@@ -238,6 +238,9 @@ jobs:
           run_suite workshop flutter test --no-pub --concurrency=2 -r expanded test/settings/pocket_github_banner_test.dart \
             test/state/workshop_account_state_test.dart test/ui/workshop/workshop_sign_in_test.dart \
             test/workshop/github_device_flow_test.dart
+          run_suite diagnostics flutter test --no-pub --concurrency=2 -r expanded \
+            test/diagnostics/app_error_log_test.dart test/diagnostics/voice_diagnostics_test.dart \
+            test/chat/inline_image_provider_test.dart
           # The project does not track reference images for this suite.
           run_suite mentions flutter test --no-pub -r expanded test/chat/composer_mention_picker_test.dart --name '^(?!.*golden:).*'
           run_suite model-sheet flutter test --no-pub -r expanded test/chat/model_sheet_test.dart --name '^(?!.*goldens).*'

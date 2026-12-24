@@ -145,7 +145,7 @@ class AppErrorCapture {
     _previousFlutter = FlutterError.onError;
     _previousPlatform = PlatformDispatcher.instance.onError;
     _flutter = (details) {
-      log.record(AppErrorSource.flutter, details.exception, details.stack ?? StackTrace.empty);
+      log.record(AppErrorSource.flutter, details.exception, _flutterStack(details));
       _previousFlutter?.call(details);
     };
     _platform = (error, stack) {
@@ -154,6 +154,23 @@ class AppErrorCapture {
     };
     FlutterError.onError = _flutter;
     PlatformDispatcher.instance.onError = _platform;
+  }
+
+  // FlutterError.reportError callers often omit details.stack even though the
+  // thrown Error still carries its original stack. Never invent a handler stack
+  // when neither source has one; the persistent filter remains content-free.
+  static StackTrace _flutterStack(FlutterErrorDetails details) {
+    final supplied = details.stack;
+    if (supplied != null) return supplied;
+    final error = details.exception;
+    if (error is Error) {
+      try {
+        return error.stackTrace ?? StackTrace.empty;
+      } catch (_) {
+        // A third-party Error subclass must not break the original handler.
+      }
+    }
+    return StackTrace.empty;
   }
 
   /// Restores only our own registrations; later integrations keep theirs.

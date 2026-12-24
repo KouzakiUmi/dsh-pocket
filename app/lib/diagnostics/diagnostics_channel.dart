@@ -94,6 +94,9 @@ const diagnosticErrorTypes = {
 };
 
 String diagnosticErrorType(Object error) {
+  // Dart's concrete cast/type failures use private implementation classes
+  // (_TypeError/_CastError), so runtimeType alone mislabels them as OtherError.
+  if (error is TypeError) return 'TypeError';
   final type = error.runtimeType.toString();
   return diagnosticErrorTypes.contains(type) ? type : 'OtherError';
 }

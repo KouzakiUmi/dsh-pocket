@@ -133,6 +133,8 @@ class _NativePanelState extends State<NativePanel> {
   int _attempt = 0;
   int _renderId = 0;
   int _lastSuccessfulRender = 0;
+  MethodChannel? _renderInFlight;
+  bool _renderPending = false;
   bool _failed = false;
   bool _placeholderVisible = false;
 
@@ -158,6 +160,7 @@ class _NativePanelState extends State<NativePanel> {
   void _detach() {
     _creationTimer?.cancel();
     _creationTimer = null;
+    _renderPending = false;
     _channel?.setMethodCallHandler(null);
     _channel = null;
   }
@@ -215,6 +218,14 @@ class _NativePanelState extends State<NativePanel> {
   }
 
   Future<void> _render(MethodChannel channel, int attempt) async {
+    // Native message panels share one serial worker. Queueing every streamed
+    // model there retains every full text/image payload until the previous
+    // render finishes. Keep only the latest update while one render is active.
+    if (identical(_renderInFlight, channel)) {
+      _renderPending = true;
+      return;
+    }
+    _renderInFlight = channel;
     final id = ++_renderId;
     try {
       await channel.invokeMethod<void>('render', widget.model).timeout(widget.timeout);
@@ -227,6 +238,15 @@ class _NativePanelState extends State<NativePanel> {
       // supersedes this failure, so a stalled stream still times out.
       if (id < _lastSuccessfulRender) return;
       if (mounted && !_failed && attempt == _attempt && identical(channel, _channel)) _fail();
+    } finally {
+      if (identical(_renderInFlight, channel)) {
+        _renderInFlight = null;
+        final pending = _renderPending;
+        _renderPending = false;
+        if (pending && mounted && !_failed && attempt == _attempt && identical(channel, _channel)) {
+          unawaited(_render(channel, attempt));
+        }
+      }
     }
   }
 

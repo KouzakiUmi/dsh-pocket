@@ -386,14 +386,30 @@ void _rememberSize(String key, Size size) {
   }
 }
 
-/// `data:` images decoded once per address.
-final _dataImages = <String, Uint8List?>{};
+/// `data:` images decoded once per address. The key is the full data URI, so
+/// both its UTF-16 storage and decoded bytes count against one small budget.
+const _maxInlineImageCacheBytes = 16 * 1024 * 1024;
+const _maxInlineImageCacheEntries = 32;
+final _dataImages = <String, ({Uint8List? bytes, int weight})>{};
+int _inlineImageCacheWeight = 0;
+
+@visibleForTesting
+int get debugInlineImageCacheBytes => _inlineImageCacheWeight;
+
+@visibleForTesting
+Uint8List? debugInlineImageBytes(String url) => _dataBytes(url);
+
+@visibleForTesting
+void clearInlineImageByteCache() {
+  _dataImages.clear();
+  _inlineImageCacheWeight = 0;
+}
 
 Uint8List? _dataBytes(String url) {
   final hit = _dataImages.remove(url);
-  if (hit != null || _dataImages.containsKey(url)) {
+  if (hit != null) {
     _dataImages[url] = hit;
-    return hit;
+    return hit.bytes;
   }
   Uint8List? bytes;
   try {
@@ -401,10 +417,16 @@ Uint8List? _dataBytes(String url) {
   } on FormatException {
     bytes = null;
   }
-  _dataImages[url] = bytes;
-  while (_dataImages.length > 32) {
-    _dataImages.remove(_dataImages.keys.first);
+  final weight = url.length * 2 + (bytes?.length ?? 0);
+  if (weight > _maxInlineImageCacheBytes) return bytes;
+  while (_dataImages.isNotEmpty &&
+      (_dataImages.length >= _maxInlineImageCacheEntries ||
+          _inlineImageCacheWeight + weight > _maxInlineImageCacheBytes)) {
+    final oldest = _dataImages.remove(_dataImages.keys.first)!;
+    _inlineImageCacheWeight -= oldest.weight;
   }
+  _dataImages[url] = (bytes: bytes, weight: weight);
+  _inlineImageCacheWeight += weight;
   return bytes;
 }
 
