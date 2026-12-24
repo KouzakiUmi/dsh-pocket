@@ -164,6 +164,8 @@ class NativeComposerEditorTest : InstrumentationTestCase() {
             )
             assertTrue("composer remains long-clickable", editor.editText.isLongClickable)
             assertTrue("composer keeps arbitrary text selection", editor.editText.movementMethod.canSelectArbitrarily())
+            assertTrue("composer can take touch focus", editor.editText.requestFocus())
+            assertTrue("composer has touch focus", editor.editText.hasFocus())
 
             val down = MotionEvent.obtain(
                 0,
