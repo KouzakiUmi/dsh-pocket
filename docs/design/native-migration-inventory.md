@@ -386,6 +386,12 @@
 - 抽出共享 `showTavernQuickReplyEditor`，原 `_ReplyDialog` 标题/输入 key/hint/取消保存/空值过滤/字段生命周期不变；原生页用 action 行表达编辑/删除/添加，正文不进 id，额外 error/busy 行仅 Android。
 - route ticket 覆盖 route/host/active/live 连接/client/tavern；行 ticket 覆盖 generation/revision/列表快照/index/initial。列表变化退休旧闭包，唯一例外是当前写操作首个精确匹配 expected 的自身回执；弹层路由单独跟踪，外部列表/主机/连接/路由返回只关闭自己旧弹层，迟到结果不写新列表、不 pop 新路由。新增 [native_tavern_quick_replies_test.dart](../../app/test/tavern/native_tavern_quick_replies_test.dart) 14 用例，旧测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
 
+### 开发主线：酒馆玩法包（未发布）
+
+- Android 的[酒馆玩法包页](../../app/lib/ui/tavern/tavern_packs_page.dart)（`TavernPacksPage`）在 Android 进入[原生玩法包页](../../app/lib/ui/tavern/native_tavern_packs_page.dart)，非 Android 保留原 Flutter 页；公开构造与 `route` 不变。Dart 保留 `tavernPacksProvider(withdrawn)`、按 installedPackId 分组/最新版本、逐文件导入 `importGameplayPack`、reused/错误 notice、invalidate、单文件打开、global bindings、withdrawn filter 与 pack page 导航。
+- 原生页承载导入、global、加载/空态/错误重试、pack 摘要与 withdrawn switch；行 id 为稳定角色/位置，不携带 installedPackId/标题。ticket 覆盖页面/context 代次、revision、route/host/active/live 连接/client/tavern/withdrawn/pack 快照；host/connection/tavern A→B→A、packs 变化与无关路由返回退休旧闭包，文件 picker 返回后仍 fence 迟到结果/错误/卸载，busy 拒绝重复导入。
+- 新增 [native_tavern_packs_test.dart](../../app/test/tavern/native_tavern_packs_test.dart) 18 用例，旧 packs 测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
