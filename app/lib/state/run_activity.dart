@@ -1,5 +1,4 @@
-// Pure-Dart run-activity model shared by chat run info (`ui/chat/run_info.dart`)
-// and pet state signals (`pets/pet_signals.dart`).
+// Pure-Dart run-activity model shared by chat run info and status surfaces.
 
 enum ActivityKind {
   /// 正在停止本轮。
@@ -32,6 +31,31 @@ enum ActivityKind {
 
 /// 刚结束、紧挨着当前这次模型请求的那个工具(彩蛋看它)。
 typedef AfterTool = ({String name, String? command, bool failed});
+
+/// A compact activity phase and its optional task progress.
+typedef WorkStep = ({String phase, int done, int total});
+
+WorkStep? workStepOf(RunActivity? activity) {
+  if (activity == null || activity.waiting) return null;
+  final phase = switch (activity.kind) {
+    ActivityKind.writing => 'reply',
+    ActivityKind.stopping => 'stop',
+    ActivityKind.retry => 'retry',
+    ActivityKind.compaction => 'compact',
+    ActivityKind.waiting => 'connect',
+    ActivityKind.tool => switch (activity.toolName) {
+      'read' || 'read_image' => 'read',
+      'grep' || 'glob' || 'web_search' || 'web_fetch' => 'search',
+      'write' || 'edit' || 'apply_patch' => 'edit',
+      'bash' || 'pwsh' => 'shell',
+      'todo_write' || 'team_task_create' || 'team_task_update' => 'plan',
+      'subagent' || 'subagent_fork' || 'send_message' || 'wait_agent' => 'team',
+      _ => 'tool',
+    },
+    _ => 'think',
+  };
+  return (phase: phase, done: activity.todoDone, total: activity.todoTotal);
+}
 
 /// 输入条上方活动条的内容。值相等即不必重建。
 class RunActivity {

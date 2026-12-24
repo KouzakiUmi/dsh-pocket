@@ -10,13 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'companion/companion_initiative_owner.dart' show companionInitiativeProvider;
-import 'companion/companion_always_on.dart' show companionAlwaysOnOwnerProvider;
-import 'companion/companion_residency.dart' show companionResidencyProvider;
-import 'companion/companion_state.dart' show companionPhoneSessionsBridgeProvider;
 import 'state/phone_operator_state.dart' show phoneOperatorBridgeProvider;
-import 'pets/pet_overlay_bridge.dart' show petOverlayBridgeProvider;
-import 'pets/pet_sheets.dart';
 import 'l10n/l10n.dart';
 import 'performance/performance_state.dart';
 import 'performance/refresh_rate.dart';
@@ -124,11 +118,9 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
     unawaited(channel.refreshChannels());
   }
 
-  /// Decoded pet sheets nobody pins and cached avatar stills go, as Flutter's
-  /// own image cache does.
+  /// Cached avatar stills go, as Flutter's own image cache does.
   @override
   void didHaveMemoryPressure() {
-    PetSheets.instance.trim();
     BotAvatar.clearStillCache();
   }
 
@@ -241,26 +233,19 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     if (widget.home == null) ref.watch(remoteBackgroundProvider);
-    final companion = ref.watch(companionShownProvider);
-    if (companion) ref.watch(companionInitiativeProvider);
     // Only Android's native phone control knows her sessions.
     if (Platform.isAndroid) {
       ref.listen(pocketGitBridgeProvider, (_, _) {});
-      if (companion) ref.watch(companionPhoneSessionsBridgeProvider);
       ref.watch(phoneOperatorBridgeProvider);
     }
     if (Platform.isAndroid || Platform.operatingSystem == 'ohos') {
       ref.listen(execHostBridgeStatusProvider, (_, _) {});
     }
-    if (!workOnly && companion) ref.watch(companionAlwaysOnOwnerProvider);
     // Each day the app is opened counts for 来过的日子, from the first launch on;
     // and the turns of 过去一年的对话 count from launch, before anything is sent.
     if (widget.home == null) {
       ref.listen(visitDaysProvider, (_, _) {});
       ref.listen(talkDaysProvider, (_, _) {});
-    }
-    if (!workOnly && companion && ref.watch(companionResidencyProvider.select((s) => s.enabled))) {
-      ref.watch(petOverlayBridgeProvider);
     }
     // 刷新率设置改动时告诉原生;setMode 对同一个值不做任何事。
     unawaited(RefreshRateService.instance.setMode(ref.watch(performancePrefsProvider.select((p) => p.refreshRate))));

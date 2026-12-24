@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../../personal_build.dart';
+
 import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
@@ -325,22 +326,6 @@ class _RootGateState extends ConsumerState<RootGate> {
     _goTo(fromChoice && !workOnly ? OnboardingStep.slim : null);
   }
 
-  /// 「和角色聊天」: 酒馆 talks to the model itself, so it needs neither the
-  /// runtime nor a key before the first message (it asks then). The app runs
-  /// without the runtime, as on a remote host, until 工作 installs it; every
-  /// launch opens in 酒馆 until the person picks another mode.
-  void _chooseTavern() {
-    _observeSetup(UsageOperation.onboardingTavern);
-    if (_beside) _leaveBeside();
-    unawaited(ref.read(appModeProvider.notifier).setStartup(AppMode.tavern));
-    unawaited(_prefs.setLocalDeclined(true));
-    // Parity with local & remote paths: create channels early so Android 13+
-    // asks about notifications before the first reply arrives.
-    unawaited(ref.read(notifyChannelProvider).status().then<void>((_) {}, onError: (_) {}));
-    _autoStartDone = true;
-    _goTo(null);
-  }
-
   /// Writes the diagnostics snapshot once per engine run, after the frame that saw it.
   /// Widget tests have no rootfs and must not leave diagnostics timeouts behind.
   void _publishDiagnostics() {
@@ -488,7 +473,6 @@ class _RootGateState extends ConsumerState<RootGate> {
           chooseRuntime: _chooseRuntime,
           beside: _beside,
           onLocal: _chooseRuntime ? _chooseLocal : null,
-          onTavern: !workOnly && _chooseRuntime ? _chooseTavern : null,
           onSlimDone: _afterSlim,
           onAppearanceDone: _afterAppearance,
           onAccessDone: _afterAccess,

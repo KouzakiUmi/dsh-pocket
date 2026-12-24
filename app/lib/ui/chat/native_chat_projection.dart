@@ -1,7 +1,6 @@
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
-import '../../companion/companion_reply.dart';
 import '../../diagnostics/secret_mask.dart';
 import '../../l10n/l10n.dart';
 import '../../state/app_notes.dart';
@@ -171,7 +170,7 @@ class NativeChatProjection {
     List<_Part> prepare(ChatItem item) {
       if (item is UserChatItem) return _prepareUser(item, externalAgent);
       final reply = item as AssistantChatItem;
-      var body = companion ? companionWithoutMarks(reply.text, streaming: reply.streaming) : reply.text;
+      var body = reply.text;
       if (shownImages != null && body.contains('![')) {
         body = withoutShownImages(body, images ??= shownImages()) ?? body;
       }

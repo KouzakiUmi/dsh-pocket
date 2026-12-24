@@ -24,7 +24,7 @@ import '../../ui/common/app_dialog.dart';
 import '../../ui/common/empty_view.dart';
 import '../../ui/common/expand_reveal.dart';
 import '../../ui/common/status_dot.dart';
-import '../../ui/hive/hive_bits.dart' show hiveAgo;
+import '../../features/feature_format.dart' show formatWhen;
 import '../../ui/shell/page_frame.dart';
 import '../../ui/theme/app_icons.dart';
 import '../../ui/theme/theme.dart';
@@ -561,10 +561,7 @@ class _DeviceListState extends ConsumerState<_DeviceList> {
         const SizedBox(height: 12),
         Align(
           alignment: AlignmentDirectional.centerStart,
-          child: _JoinComputerButton(
-            label: l10n.desktopJoin,
-            onPressed: () => unawaited(_join(context, ref)),
-          ),
+          child: _JoinComputerButton(label: l10n.desktopJoin, onPressed: () => unawaited(_join(context, ref))),
         ),
       ],
     );
@@ -726,9 +723,7 @@ class _DeviceRowState extends ConsumerState<_DeviceRow> {
         ? (device.platform.isEmpty ? l10n.desktopOnline : _platformName(device.platform))
         : device.lastSeen == null
         ? l10n.desktopAway
-        : l10n.desktopAwaySince(
-            hiveAgo(l10n, device.lastSeen!.millisecondsSinceEpoch, pairClock().millisecondsSinceEpoch),
-          );
+        : l10n.desktopAwaySince(formatWhen(device.lastSeen!, now: pairClock()));
     final path = device.online ? device.path : null;
     void menu() => unawaited(_remove(context, ref));
     return Semantics(
@@ -792,14 +787,11 @@ class _DeviceRowState extends ConsumerState<_DeviceRow> {
                             color: colors.textTertiary,
                           ),
                           const SizedBox(width: 5),
-                          Text(
-                            switch (path) {
-                              GatewayPath.lan => l10n.desktopPathLan,
-                              GatewayPath.p2p => l10n.desktopPathP2p,
-                              GatewayPath.relay => l10n.desktopPathRelay,
-                            },
-                            style: theme.textTheme.labelMedium?.copyWith(color: colors.textTertiary),
-                          ),
+                          Text(switch (path) {
+                            GatewayPath.lan => l10n.desktopPathLan,
+                            GatewayPath.p2p => l10n.desktopPathP2p,
+                            GatewayPath.relay => l10n.desktopPathRelay,
+                          }, style: theme.textTheme.labelMedium?.copyWith(color: colors.textTertiary)),
                         ],
                       ),
                     ],

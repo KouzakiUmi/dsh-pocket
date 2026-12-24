@@ -15,7 +15,6 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
-import '../../pets/pet_signals.dart' show petHeadroomProvider;
 import '../../platform/native_panel.dart' show NativePanelResizeNotification;
 import '../../plugins/native/native_surface.dart' show nativeTurnNoteProvider;
 import '../../state/agents_state.dart' show hostSessionsProvider, selectConversation;
@@ -26,8 +25,6 @@ import '../../state/chat_reveal.dart';
 import '../../state/chat_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/fork_prompt_receipt.dart' show firstOwnForkPrompt;
-import '../../companion/companion_reply.dart' show companionHasMarks, companionWithoutMarks;
-import '../../companion/companion_state.dart' show companionSessionFilterProvider;
 import '../../state/hosts_state.dart' show HostKind, HostRef, activeHostProvider;
 import '../../state/regenerate.dart';
 import '../../state/reply_versions_state.dart';
@@ -37,12 +34,10 @@ import '../../ui_config/ui_config.dart' show UiHideItem, uiHiddenProvider;
 import '../common/app_dialog.dart';
 import '../common/bleed.dart';
 import '../common/brief_notice.dart';
-import '../hive/second_look_sheet.dart';
 import '../common/fluid_bits.dart';
 import '../common/smooth_size.dart';
 import '../common/ui_trace.dart';
 import '../features/feature_format.dart' show formatWhen;
-import '../pets/pet_perch.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import '../update/update_sheet.dart' show checkForUpdates;
@@ -877,18 +872,16 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
       _forgetBuiltRows();
     }
     if (versionFlags?.needsPrompt == true && s.controlReady && !s.loading) _restoreVersionBinding(host);
-    // Her conversation reads as talk: marks out, what she used folded away.
-    _hers = ref.watch(companionSessionFilterProvider)(host, widget.sessionId);
     _deriveRows(
       s,
-      foldTurns: _hers || ref.watch(settingsProvider.select((s) => s.foldCompletedTurns)),
+      foldTurns: ref.watch(settingsProvider.select((s) => s.foldCompletedTurns)),
       artifacts: ref.watch(sessionArtifactsProvider(widget.sessionId)),
-      compactTools: _hers,
+      compactTools: false,
     );
     _readerHost = host;
     _reader?.update(
       _rows,
-      scope: (host, widget.sessionId, _hers, widget.onQuote != null),
+      scope: (host, widget.sessionId, false, widget.onQuote != null),
       running: s.running,
       needsInput: s.approvals.isNotEmpty || s.questions.isNotEmpty,
     );
@@ -1142,9 +1135,6 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
   // ---------------------------------------------------------------------------
   // 显式分叉打开新对话；重答和编辑保留为同一对话的版本。
 
-  /// This is the companion's conversation (伙伴小屋).
-  bool _hers = false;
-
   NativeChatLink? _reader;
   late HostRef _readerHost;
 
@@ -1154,28 +1144,30 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     final id = widget.sessionId;
     final s = ref.read(chatProvider(id));
     if (s.approvals.isNotEmpty || s.questions.isNotEmpty) {
-      showBriefNotice(context, s.approvals.isNotEmpty ? context.l10n.activityWaitingApproval : context.l10n.activityWaitingAnswer);
+      showBriefNotice(
+        context,
+        s.approvals.isNotEmpty ? context.l10n.activityWaitingApproval : context.l10n.activityWaitingAnswer,
+      );
       return;
     }
     _reader = NativeChatLink.open(
       context,
       _rows,
-      scope: (host, id, _hers, widget.onQuote != null),
-      isCurrent: () => mounted && id == widget.sessionId && ref.read(activeHostProvider) == host &&
+      scope: (host, id, false, widget.onQuote != null),
+      isCurrent: () =>
+          mounted &&
+          id == widget.sessionId &&
+          ref.read(activeHostProvider) == host &&
           ref.read(currentSessionProvider) == id,
       onClosed: () => _reader = null,
       onQuote: widget.onQuote == null ? null : (text) => widget.onQuote?.call(text),
       running: s.running,
-      companion: _hers,
+      companion: false,
       shownImages: () => ref.read(sessionMediaPathsProvider(id)),
     );
   }
 
   Widget _reply(AssistantChatItem item, bool showActions, TurnTrace? footnote) {
-    // Her expression and action marks move her in the room; here they are not words.
-    if (_hers && companionHasMarks(item.text, streaming: item.streaming)) {
-      item = replyWithText(item, companionWithoutMarks(item.text, streaming: item.streaming));
-    }
     // A picture a media card shows is not drawn again in the reply.
     if (item.text.contains('![')) {
       if (withoutShownImages(item.text, ref.read(sessionMediaPathsProvider(widget.sessionId))) case final text?) {
@@ -1198,9 +1190,6 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
       onRegenerate: prompt == null ? null : () => _regenerate(item, prompt),
       regenerating: _regeneratingId == item.id,
       onQuote: widget.onQuote == null ? null : _quote,
-      onSecondLook: prompt == null || _hers || ref.read(secondLookProvider('dsh')).isEmpty
-          ? null
-          : () => _secondLook(chat),
       footnoteBuilder: footnote == null ? null : (ref) => _footnote(ref, footnote),
       onTap: stamp == null ? null : () => _toggleStamp(item.key),
       stamp: stamp == null ? null : MessageStampLine(id: item.key, open: _stamp, label: stamp),
@@ -1235,11 +1224,6 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
             )
           : message,
     );
-  }
-
-  Future<void> _secondLook(ChatController chat) async {
-    final ask = await showSecondLookSheet(context, self: 'dsh');
-    if (ask != null) await chat.send(ask);
   }
 
   TurnFootnote? _footnote(WidgetRef ref, TurnTrace trace) {
@@ -1418,7 +1402,10 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     };
     if (!repeatable && !refused) return null;
     final at = s.items.lastIndexOf(notice);
-    if (at < 0 || s.items.skip(at + 1).any((item) => item is! NoticeChatItem || !const {'retry', 'subagent-settled'}.contains(item.kind))) {
+    if (at < 0 ||
+        s.items
+            .skip(at + 1)
+            .any((item) => item is! NoticeChatItem || !const {'retry', 'subagent-settled'}.contains(item.kind))) {
       return null;
     }
     if (refused) {
@@ -1607,11 +1594,14 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
           onHold: request.timeoutId == null
               ? null
               : () => ref.read(chatProvider(widget.sessionId).notifier).holdQuestion(request),
-          watchTimeout: request.timeoutId == null ? null : () {
-            final client = ref.read(activeConnectionProvider).value?.client;
-            if (client == null || !client.supportsEndpoint('userQuestions/watchTimeout')) return const Stream.empty();
-            return client.watchQuestionTimeout(request.sessionId, request.timeoutId!);
-          },
+          watchTimeout: request.timeoutId == null
+              ? null
+              : () {
+                  final client = ref.read(activeConnectionProvider).value?.client;
+                  if (client == null || !client.supportsEndpoint('userQuestions/watchTimeout'))
+                    return const Stream.empty();
+                  return client.watchQuestionTimeout(request.sessionId, request.timeoutId!);
+                },
         ),
       ),
     };

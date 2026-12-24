@@ -289,15 +289,11 @@ mixin _Following<T extends ConsumerStatefulWidget> on ConsumerState<T>, TickerPr
     Widget? header,
     Widget Function(Widget)? wrap,
   }) {
-    final headroom = ref.watch(petHeadroomProvider);
-    ref.listen(petHeadroomProvider, (_, _) {
-      if (_pinned) _follow();
-    });
     return LayoutBuilder(
       builder: (context, constraints) {
         final viewport = constraints.maxHeight;
         if (_lastViewport != null && _lastViewport != viewport && _pinned) _follow();
-        final bottomPad = _bottomInset + AppSpace.sm + headroom;
+        final bottomPad = _bottomInset + AppSpace.sm;
         final anchor = viewport <= 0 ? 1.0 : ((viewport - bottomPad) / viewport).clamp(0.0, 1.0);
         final anchorPixels = viewport * anchor;
         if (_lastViewport != null && !_pinned && _scroll.hasClients) {

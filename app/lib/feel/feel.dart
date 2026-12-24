@@ -36,8 +36,6 @@ enum Cue {
   micOff('mic_off'),
   launch('launch'),
   modeWork('mode_work'),
-  modeCompanion('mode_companion'),
-  modeTavern('mode_tavern'),
   on('switch_on'),
   off('switch_off'),
   press('press'),
@@ -230,8 +228,6 @@ abstract final class Feel {
     Cue.micOff: '6b75ac6e',
     // Pocket has no animated launch sequence or launch WAV.
     Cue.modeWork: '2650fcbc',
-    Cue.modeCompanion: 'd4725eb2',
-    Cue.modeTavern: 'b582c47a',
     Cue.on: '69555071',
     Cue.off: 'f20e2a9b',
     Cue.press: '4bd1fe5a',
@@ -572,15 +568,16 @@ abstract final class Feel {
   @visibleForTesting
   static Future<Directory> Function()? debugCacheDir;
 
-  static Future<Directory> _ensureSoundsDir() => _soundsDirFuture ??= () async {
-    final base = await (debugCacheDir ?? getApplicationCacheDirectory)();
-    final dir = Directory('${base.path}/sounds');
-    await dir.create(recursive: true);
-    return dir;
-  }().catchError((Object error, StackTrace stack) {
-    _soundsDirFuture = null;
-    Error.throwWithStackTrace(error, stack);
-  });
+  static Future<Directory> _ensureSoundsDir() => _soundsDirFuture ??=
+      () async {
+        final base = await (debugCacheDir ?? getApplicationCacheDirectory)();
+        final dir = Directory('${base.path}/sounds');
+        await dir.create(recursive: true);
+        return dir;
+      }().catchError((Object error, StackTrace stack) {
+        _soundsDirFuture = null;
+        Error.throwWithStackTrace(error, stack);
+      });
 
   /// The native players read files: each sound goes to the cache once, named by what is in it, and
   /// is written whole before it takes that name.

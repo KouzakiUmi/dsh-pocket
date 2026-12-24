@@ -3,7 +3,6 @@
 //
 // ```
 //   ▢ 对话                          ▢
-//   ⬡ 蜂巢               1          ⬡
 //   ▭ 设备               2          ▭
 //   ◎ Agent                         ◎
 //
@@ -30,7 +29,6 @@ import '../../state/agent_known_state.dart';
 import '../../state/agent_live_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/drawer_view_state.dart';
-import '../../state/hive_state.dart';
 import '../../state/workspaces_state.dart';
 import '../../ui/chat/agent/agent_mark.dart';
 import '../../ui/common/scroll_edge_fade.dart';
@@ -147,10 +145,7 @@ class DesktopSidebar extends ConsumerWidget {
                     Positioned(
                       top: 0,
                       left: iconCentre - DesktopKey.defaultSize / 2,
-                      child: Opacity(
-                        opacity: ((f - 0.5) * 2).clamp(0.0, 1.0),
-                        child: collapsedNewChat,
-                      ),
+                      child: Opacity(opacity: ((f - 0.5) * 2).clamp(0.0, 1.0), child: collapsedNewChat),
                     ),
                 ],
               );
@@ -183,11 +178,9 @@ class _Nav extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final waiting = ref.watch(hiveProvider.select((h) => h.rooms.where((room) => room.question != null).length));
     final online = ref.watch(thisComputerProvider.select((c) => c.gateway?.devices.where((d) => d.online).length)) ?? 0;
     final items = [
       (DesktopSection.chat, AppIcons.conversations, l10n.desktopChats, null),
-      (DesktopSection.hive, AppIcons.hive, l10n.hiveTitle, waiting > 0 ? '$waiting' : null),
       (DesktopSection.devices, AppIcons.computer, l10n.desktopDevices, online > 0 ? '$online' : null),
       (DesktopSection.agents, AppIcons.subagents, l10n.desktopAgents, null),
     ];
@@ -210,10 +203,7 @@ class _Nav extends ConsumerWidget {
               decoration: BoxDecoration(
                 color: sessionSelectionColor(context),
                 borderRadius: AppShape.radiusSm,
-                border: Border.all(
-                  color: scheme.primary.withValues(alpha: dark ? 0.22 : 0.14),
-                  width: 0.5,
-                ),
+                border: Border.all(color: scheme.primary.withValues(alpha: dark ? 0.22 : 0.14), width: 0.5),
               ),
             ),
           ),
@@ -277,10 +267,7 @@ class _NavRow extends StatelessWidget {
           ),
         ),
         if (count case final count?)
-          Text(
-            count,
-            style: AppType.tabular(theme.textTheme.labelSmall!.copyWith(color: colors.textTertiary)),
-          ),
+          Text(count, style: AppType.tabular(theme.textTheme.labelSmall!.copyWith(color: colors.textTertiary))),
       ],
     );
     final row = DesktopHover(
@@ -390,10 +377,7 @@ class _Chats extends ConsumerWidget {
               ],
             ),
           ),
-          if (!external) ...[
-            const SizedBox(height: 6),
-            const DrawerFilterBar(),
-          ],
+          if (!external) ...[const SizedBox(height: 6), const DrawerFilterBar()],
           const SizedBox(height: 4),
           Expanded(
             child: ScrollEdgeFade(child: DrawerSessionList(onClose: onChatShown)),
@@ -418,9 +402,7 @@ class DesktopAgentSwitcher extends ConsumerWidget {
     // populates without requiring a visit to AgentsPage first.
     final backends = ref.watch(agentBackendsProvider.select((s) => s.value?.backends));
     final known = ref.watch(knownAgentsProvider);
-    final effectiveKnown = known.isNotEmpty
-        ? known
-        : knownAgentsFromBackends(backends ?? const <AgentBackendInfo>[]);
+    final effectiveKnown = known.isNotEmpty ? known : knownAgentsFromBackends(backends ?? const <AgentBackendInfo>[]);
     final hasNativeDsh = hostHasNativeDsh(
       connectionHasDsh: ref.watch(activeConnectionProvider.select((c) => c.value?.hasDsh)),
     );
@@ -502,22 +484,13 @@ class _SidebarDivider extends StatelessWidget {
         Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.45);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: DesktopSidebar.edge),
-      child: SizedBox(
-        height: 0.5,
-        child: ColoredBox(color: hairline),
-      ),
+      child: SizedBox(height: 0.5, child: ColoredBox(color: hairline)),
     );
   }
 }
 
 class _DesktopAgentPill extends StatelessWidget {
-  const _DesktopAgentPill({
-    super.key,
-    required this.option,
-    required this.selected,
-    required this.onTap,
-    this.tone,
-  });
+  const _DesktopAgentPill({super.key, required this.option, required this.selected, required this.onTap, this.tone});
 
   final AgentEngineOption option;
   final bool selected;
@@ -533,10 +506,8 @@ class _DesktopAgentPill extends StatelessWidget {
     final dark = theme.brightness == Brightness.dark;
     final surfaces = DshSurfaces.maybeOf(context);
     final pillSurface =
-        surfaces?.pill.fill ??
-        (dark ? Colors.white.withValues(alpha: 0.08) : Colors.white.withValues(alpha: 0.72));
-    final hairline =
-        surfaces?.pill.hairline ?? scheme.outlineVariant.withValues(alpha: dark ? 0.34 : 0.55);
+        surfaces?.pill.fill ?? (dark ? Colors.white.withValues(alpha: 0.08) : Colors.white.withValues(alpha: 0.72));
+    final hairline = surfaces?.pill.hairline ?? scheme.outlineVariant.withValues(alpha: dark ? 0.34 : 0.55);
     final ink = selected ? scheme.surface : scheme.onSurface.withValues(alpha: dark ? 0.84 : 0.78);
     final rest = selected
         ? scheme.onSurface

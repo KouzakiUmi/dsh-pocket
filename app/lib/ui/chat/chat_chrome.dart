@@ -16,7 +16,6 @@ import '../../desktop/platform.dart';
 import '../../state/settings_state.dart';
 import '../common/progressive_blur.dart';
 import '../common/ui_trace.dart';
-import '../pets/pet_perch.dart';
 import '../shell/adaptive/adaptive_layout.dart' show WindowClass;
 import '../theme/theme.dart';
 import 'chat_header.dart';
@@ -113,7 +112,10 @@ class ChatChrome extends StatelessWidget {
     return CustomMultiChildLayout(
       delegate: ChatLayout(edges.veilHeight, desktop: isDesktop && !aside),
       children: [
-        LayoutId(id: _Slot.body, child: RepaintBoundary(child: body)),
+        LayoutId(
+          id: _Slot.body,
+          child: RepaintBoundary(child: body),
+        ),
         LayoutId(id: _Slot.pluginOverlay, child: pluginOverlay),
         // Progressive blur aligned 1:1 with the bottom veil's dynamic feather
         // band (+6dp tucked behind the solid composer veil), positioned

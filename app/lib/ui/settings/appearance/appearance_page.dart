@@ -30,7 +30,6 @@ import 'hue_slider.dart';
 import 'icon_shortcut_sheet.dart';
 import 'launch_screen_section.dart';
 import 'theme_packs_section.dart';
-import '../../workshop/workshop_screen.dart' show workshopAvailableProvider;
 import 'tile_style_picker.dart';
 import 'wallpaper_section.dart';
 
@@ -75,8 +74,7 @@ class AppearanceEntryTile extends ConsumerWidget {
   }
 }
 
-/// 设置 › 主题:明暗、配色(预设 / 自定义 / 跟随壁纸)、功能图标、桌面图标。宠物在
-/// 设置首页自成一行。
+/// 设置 › 主题:明暗、配色(预设 / 自定义 / 跟随壁纸)、功能图标、桌面图标。
 ///
 /// 选什么都即时生效:整个 App 的主题随之交叉淡变(`AppMotion.standard`),
 /// 这一页本身就是预览。
@@ -134,9 +132,7 @@ class AppearancePage extends ConsumerWidget {
         ),
         if (includeThemePacks)
           SettingsSection(
-            title: ref.watch(workshopAvailableProvider)
-                ? (AppLocale.usesEnglishFallback ? 'Theme Packs & Workshop' : '主题包与创意工坊')
-                : (AppLocale.usesEnglishFallback ? 'Theme Packs' : '主题包'),
+            title: AppLocale.usesEnglishFallback ? 'Theme Packs' : '主题包',
             children: const [ThemePacksSection()],
           ),
       ],

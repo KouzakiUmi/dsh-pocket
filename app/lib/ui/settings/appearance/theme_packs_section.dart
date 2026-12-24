@@ -1,5 +1,5 @@
 // The theme pack list in appearance settings: pick, import and export packs, and the way into the Theme Studio
-// (theme_studio_sheet.dart) and the Workshop.
+// (theme_studio_sheet.dart).
 
 import 'dart:async';
 import 'dart:io';
@@ -13,15 +13,12 @@ import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/appearance_state.dart';
 import '../../../state/artifacts.dart' show filesChannelProvider;
-import '../../../state/workshop_catalog_state.dart';
 import '../../../themes/theme_library.dart';
 import '../../common/app_sheet.dart';
 import '../../common/brief_notice.dart';
 import '../../common/list_page_row.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
-import '../../workshop/workshop_screen.dart';
-import '../settings_widgets.dart' show SpotAnchor, Spots;
 import 'theme_studio_sheet.dart';
 
 export 'theme_studio_sheet.dart' show ThemeStudioSheet;
@@ -171,7 +168,9 @@ class _ThemePacksSectionState extends ConsumerState<ThemePacksSection> {
     if (!mounted) return;
     showBriefNotice(
       context,
-      AppLocale.usesEnglishFallback ? 'Saved and applied "${saved.displayName('en')}".' : '已保存并启用「${saved.displayName('zh')}」。',
+      AppLocale.usesEnglishFallback
+          ? 'Saved and applied "${saved.displayName('en')}".'
+          : '已保存并启用「${saved.displayName('zh')}」。',
     );
   }
 
@@ -181,7 +180,6 @@ class _ThemePacksSectionState extends ConsumerState<ThemePacksSection> {
     final lang = english ? 'en' : 'zh';
     final activeId = ref.watch(appearanceProvider.select((s) => s.themePackId));
     final userThemes = ref.watch(userThemesProvider).value ?? const <ThemePack>[];
-    final workshopAvailable = ref.watch(workshopAvailableProvider);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -243,23 +241,6 @@ class _ThemePacksSectionState extends ConsumerState<ThemePacksSection> {
               : '导入含 theme.json、自定义字体或插画的主题压缩包',
           onTap: _busy ? null : () => unawaited(_importZip()),
         ),
-        if (workshopAvailable) ...[
-          const SizedBox(height: 2),
-          SpotAnchor(
-            spot: Spots.workshop,
-            child: ListPageRow(
-              key: const ValueKey('theme-pack-workshop'),
-              icon: AppIcons.workshop,
-              title: context.l10n.workshopTitle,
-              subtitle: context.l10n.workshopSubtitle,
-              chevron: true,
-              onTap: () {
-                ref.read(workshopCatalogProvider.notifier).setKind(WorkshopKindFilter.theme);
-                unawaited(Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const WorkshopScreen())));
-              },
-            ),
-          ),
-        ],
       ],
     );
   }

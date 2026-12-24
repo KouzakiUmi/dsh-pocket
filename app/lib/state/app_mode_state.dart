@@ -1,7 +1,4 @@
-// 模式: what the app is for right now — 工作 (the DSH chat, in either 界面),
-// 伙伴 (the companion room) or 酒馆 (role play, docs/design/roleplay.md).
-// 工作 is the home; the other two are full pages over it, so everything the
-// home keeps running (links, shares, updates, notifications) keeps running.
+// 模式: what the app is for right now — 工作 (the DSH chat, in either 界面).
 //
 // [AppModeState.startup] is kept: the next launch opens straight into that
 // mode (lib/ui/modes/mode_switch.dart). Not to be confused with 界面
@@ -14,7 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'preference_write_queue.dart';
 
-enum AppMode { work, companion, tavern }
+enum AppMode { work }
 
 class AppModeState {
   const AppModeState({this.startup = AppMode.work, this.loaded = false});

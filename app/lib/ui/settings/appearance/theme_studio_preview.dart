@@ -8,7 +8,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../l10n/l10n.dart';
-import '../../../pets/pet_signals.dart' show petTakesWhaleProvider;
 import '../../chat/composer.dart';
 import '../../chat/empty_state.dart';
 import '../../chat/widgets/assistant_message.dart';
@@ -69,7 +68,9 @@ class ThemeStudioPreview extends StatefulWidget {
 
 class _ThemeStudioPreviewState extends State<ThemeStudioPreview> {
   final _idle = TextEditingController();
-  late final _draft = TextEditingController(text: AppLocale.usesEnglishFallback ? 'Tidy up this folder' : '帮我整理一下这个文件夹');
+  late final _draft = TextEditingController(
+    text: AppLocale.usesEnglishFallback ? 'Tidy up this folder' : '帮我整理一下这个文件夹',
+  );
 
   /// Built once per theme and page: the studio around it rebuilds on every slider tick.
   Widget? _built;
@@ -97,9 +98,7 @@ class _ThemeStudioPreviewState extends State<ThemeStudioPreview> {
     final chat = widget.page == StudioPreviewPage.chat;
     return Theme(
       data: widget.theme,
-      // The chat page's pet hides the new-chat whale; there is no pet in here.
       child: ProviderScope(
-        overrides: [petTakesWhaleProvider.overrideWithValue(false)],
         // The widgets size themselves to the screen they think they are on.
         child: MediaQuery(
           data: MediaQueryData(

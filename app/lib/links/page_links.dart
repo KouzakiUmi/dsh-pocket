@@ -18,8 +18,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../l10n/l10n.dart';
 import '../state/android_features.dart';
-import '../state/slim_mode_state.dart';
-import '../ui/companion/companion_page.dart';
 import '../ui/features/feature_catalog.dart';
 import '../ui/settings/index/settings_pages.dart';
 import 'link_router.dart';
@@ -33,12 +31,6 @@ const pageLinkHost = 'open';
 /// ([SettingsIndex.linkIds]).
 const catalogPageLinks = <String>{'schedules', 'cordis', 'agent-team', 'forum', 'community', 'ds-bot', 'workspaces'};
 
-/// 伙伴小屋: the home-screen widget opens it (android companion/CompanionWidget.kt).
-const companionPageLink = 'companion';
-
-/// 酒馆 (role play): main.dart registers its page ([registerPageLink]).
-const tavernPageLink = 'tavern';
-
 /// Pages the entry point adds, by id: pages under ui/ that this file may not
 /// import itself (docs/architecture.md, 目录).
 final _registeredPages = <String, Widget Function()>{};
@@ -48,12 +40,7 @@ final _registeredPages = <String, Widget Function()>{};
 void registerPageLink(String id, Widget Function() page) => _registeredPages[id] = page;
 
 /// Every page a link may name.
-Set<String> get pageLinkIds => {
-  ...SettingsIndex.linkIds,
-  ...catalogPageLinks,
-  companionPageLink,
-  ..._registeredPages.keys,
-};
+Set<String> get pageLinkIds => {...SettingsIndex.linkIds, ...catalogPageLinks, ..._registeredPages.keys};
 
 /// The page id [uri] names: exactly `dshgo://open/<id>` (a trailing slash is
 /// fine) with an id from [pageLinkIds]; null otherwise.
@@ -70,7 +57,6 @@ String? pageLinkId(Uri uri) {
 /// the chat, as 全部功能 passes it.
 Widget? pageForId(String id, String? sessionId) {
   if (settingsPageForLink(id, sessionId: sessionId) case final page?) return page;
-  if (id == companionPageLink) return const CompanionPage(sections: true);
   if (_registeredPages[id] case final page?) return page();
   if (!catalogPageLinks.contains(id)) return null;
   for (final section in featureSections) {
@@ -98,13 +84,8 @@ final pageLinkResolverProvider = Provider<PageResolver>((ref) {
   }
   final android = ref.watch(androidSystemFeaturesProvider);
   return (id, sessionId) {
-    if (SettingsIndex.ohosOnlyLink(id) || (!android && SettingsIndex.androidOnlyLink(id, ios: os == 'ios'))) return null;
-    // The router holds this callback across switches, so check at navigation time.
-    if (id == companionPageLink && !ref.read(companionShownProvider) ||
-        id == tavernPageLink && !ref.read(tavernShownProvider) ||
-        id == 'pets' && !ref.read(petsShownProvider)) {
-      return pageForId('slim-mode', sessionId);
-    }
+    if (SettingsIndex.ohosOnlyLink(id) || (!android && SettingsIndex.androidOnlyLink(id, ios: os == 'ios')))
+      return null;
     return pageForId(id, sessionId);
   };
 });

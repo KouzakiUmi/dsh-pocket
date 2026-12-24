@@ -52,7 +52,6 @@ abstract final class DesktopChannels {
 
   /// The phone's event streams (`EventChannel`s): listening works, nothing is ever sent.
   static const silentEvents = {
-    'dsh/companion_screen/state',
     'dsh/guest/events',
     'dsh/notify/actions',
     'dsh/notify/taps',

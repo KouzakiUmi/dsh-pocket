@@ -27,8 +27,6 @@ import '../../state/agent_backend_state.dart';
 import '../../state/sessions_state.dart' show currentSessionProvider;
 import '../../ui/chat/chat_chrome.dart' show ChatViewport;
 import '../../ui/features/all_features_page.dart';
-import '../../ui/hive/hive_front.dart';
-import '../../ui/hive/hive_page.dart';
 import '../../ui/remote/agent_sign_in_page.dart';
 import '../../ui/remote/agents_page.dart';
 import '../../ui/settings/settings_screen.dart';
@@ -247,10 +245,7 @@ class DesktopFrameState extends ConsumerState<DesktopFrame> with SingleTickerPro
                                 key: const ValueKey('first-run'),
                                 onDone: () => unawaited(ref.read(desktopFirstRunDoneProvider.notifier).finish()),
                               )
-                            : KeyedSubtree(
-                                key: const ValueKey('frame'),
-                                child: _columns(context, layout, section),
-                              ),
+                            : KeyedSubtree(key: const ValueKey('frame'), child: _columns(context, layout, section)),
                       ),
                     ),
                   ],
@@ -301,10 +296,8 @@ class DesktopFrameState extends ConsumerState<DesktopFrame> with SingleTickerPro
         AnimatedBuilder(
           animation: _fold,
           child: sidebar,
-          builder: (context, child) => SizedBox(
-            width: lerpDouble(layout.sidebarWidth, DesktopLayout.foldedWidth, _fold.value)!,
-            child: child,
-          ),
+          builder: (context, child) =>
+              SizedBox(width: lerpDouble(layout.sidebarWidth, DesktopLayout.foldedWidth, _fold.value)!, child: child),
         ),
         _Edge(folded: layout.folded),
         Expanded(
@@ -370,7 +363,6 @@ class _Root extends StatelessWidget {
   @override
   Widget build(BuildContext context) => switch (section) {
     DesktopSection.chat => const _ChatColumns(),
-    DesktopSection.hive => const HiveInFront(child: HivePage()),
     DesktopSection.devices => const DevicesPage(),
     DesktopSection.agents => AgentsPage(onSelected: _FrameContent.of(context).onChatShown),
   };

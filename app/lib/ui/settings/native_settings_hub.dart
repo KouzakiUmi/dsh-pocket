@@ -188,8 +188,6 @@ class _NativeSettingsHubState extends ConsumerState<_NativeSettingsHub>
           'icon': AppIcons.foldTurns.codePoint,
           'tint': colors.onIdentity[look].toARGB32(),
         },
-        if (slim.shows(SlimFeature.pets))
-          page(SettingsPageId.pets, AppIcons.pet, look, detail: PetEntryTile.label(ref)),
       ]),
       data.group('general', l.hubGroupGeneral, [
         page(SettingsPageId.interface, AppIcons.swap, general, detail: summary.interface),

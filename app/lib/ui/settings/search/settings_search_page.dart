@@ -25,7 +25,6 @@ import '../../../state/preference_write_queue.dart';
 import '../../../state/sessions_state.dart';
 import '../../../state/slim_mode_state.dart';
 import '../../../personal_build.dart';
-import '../../workshop/workshop_screen.dart' show workshopAvailableProvider;
 import '../../common/app_sheet.dart' show groupTitleStyle;
 import '../../common/ask_ai.dart';
 import '../../common/capsule_chip.dart';
@@ -84,8 +83,6 @@ String? unavailableReason(WidgetRef ref, SpotCondition? condition, L10n l10n) {
     SpotCondition.phoneControlOn => ref.watch(phoneProvider.select((s) => !s.loaded || s.status.enabled)),
     SpotCondition.nativeUi => ref.watch(askAiAvailableProvider),
     SpotCondition.openChat => ref.watch(currentSessionProvider) != null,
-    SpotCondition.workshopBuilt => ref.watch(workshopAvailableProvider),
-    SpotCondition.petsShown => ref.watch(slimModeProvider.select((s) => s.shows(SlimFeature.pets))),
     SpotCondition.communityShown => ref.watch(slimModeProvider.select((s) => s.shows(SlimFeature.community))),
     SpotCondition.animationsOn =>
       !ref.watch(performanceDefaultsProvider.select((d) => d.reduceMotion)) &&
@@ -150,8 +147,6 @@ class _SettingsSearchPageState extends ConsumerState<SettingsSearchPage> {
     // Put away by 精简模式: its switches, where it comes back.
     final slim = ref.read(slimModeProvider);
     bool putAway(SpotCondition? condition) => switch (condition) {
-      SpotCondition.petsShown => !slim.shows(SlimFeature.pets),
-      SpotCondition.workshopBuilt => !slim.shows(SlimFeature.workshop),
       SpotCondition.communityShown => !slim.shows(SlimFeature.community),
       _ => false,
     };

@@ -15,8 +15,6 @@ import '../settings/settings_widgets.dart';
 /// One word per mode, for the startup switch.
 String appModeShortLabel(L10n l10n, AppMode mode) => switch (mode) {
   AppMode.work => l10n.modeWork,
-  AppMode.companion => l10n.modeCompanionShort,
-  AppMode.tavern => l10n.tavernTitle,
 };
 
 /// Shared by interface settings and the mode sheet. A hidden startup mode

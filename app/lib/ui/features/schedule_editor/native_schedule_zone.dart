@@ -109,7 +109,7 @@ class _NativeScheduleZonePageState extends State<NativeScheduleZonePage> {
       if (rest.isNotEmpty) data.group('all', searching ? '' : l10n.featuresZonesAll, rest),
       if (more)
         data.group('paging', '', [
-          data.link('more-$limit', l10n.workshopMineLoadMore, () {
+          data.link('more-$limit', l10n.commonMore, () {
             if (!_leaving && _query == query && _limit == limit) setState(() => _limit += _batch);
           }),
         ]),

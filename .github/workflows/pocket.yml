@@ -40,7 +40,7 @@ jobs:
             runtime/tests/agent-peers.test.mjs runtime/tests/agent-host-backends.test.mjs runtime/tests/agent-host-acp-queue.test.mjs runtime/tests/agent-host-feed-compaction.test.mjs \
             runtime/tests/pocket-dsh-model.test.mjs runtime/tests/pocket-agy-model.test.mjs runtime/tests/pocket-pi-compaction.test.mjs \
             runtime/tests/pocket-cli-recognition.test.mjs runtime/tests/pocket-builtin-acp.test.mjs runtime/tests/pocket-credential-import.test.mjs \
-            runtime/tests/bridge-session-companion-skip.test.mjs runtime/tests/personal-model-window.test.mjs runtime/tests/agent-host-gateway-translate.test.mjs \
+            runtime/tests/personal-model-window.test.mjs runtime/tests/agent-host-gateway-translate.test.mjs \
             runtime/tests/bridge-http-errors.test.mjs runtime/tests/bridge-agent-remote.test.mjs \
             runtime/tests/agent-host-channels.test.mjs runtime/tests/agent-host-all-backends-channels.test.mjs runtime/tests/agent-host-gateway-server.test.mjs runtime/tests/agent-host-selective-detection.test.mjs \
             runtime/tests/agent-host-install.test.mjs runtime/tests/agent-host-settings.test.mjs \
@@ -68,7 +68,7 @@ jobs:
           (cd tooling && python3 -m unittest test_build_number.BuildNumberTest.test_app_version_fallback_matches_pubspec)
           cd packages/dsh_client
           dart pub get --enforce-lockfile
-          dart test test/hive_watch_test.dart test/hive_test.dart test/room_test.dart test/agent_feeds_test.dart test/agent_transcript_test.dart test/agent_backend_ops_test.dart \
+          dart test test/hive_test.dart test/room_test.dart test/agent_feeds_test.dart test/agent_transcript_test.dart test/agent_backend_ops_test.dart \
             test/session_watch_prepare_stream_test.dart test/watch_history_ownership_test.dart test/watch_generation_recovery_test.dart \
             test/host_request_forwarder_test.dart test/transcript_incremental_test.dart test/prompt_echo_test.dart test/messages_api_test.dart test/message_display_parts_test.dart
       - name: Exercise chat, room and settings screens
@@ -115,9 +115,8 @@ jobs:
             test/chat/native_chat_projection_test.dart test/chat/native_chat_reader_test.dart
             test/chat/native_diff_test.dart test/chat/native_reply_actions_test.dart
             test/chat/native_image_placeholder_test.dart test/chat/chat_scroll_notification_phase_test.dart
-            test/chat/native_message_body_test.dart test/chat/native_message_links_test.dart test/hive/hive_foreground_test.dart
-            test/hive/hive_session_model_test.dart
-            test/hive/hive_page_test.dart test/shell/quick_panel_test.dart test/shell/home_shell_perf_test.dart \
+            test/chat/native_message_body_test.dart test/chat/native_message_links_test.dart
+            test/shell/quick_panel_test.dart test/shell/home_shell_perf_test.dart \
             test/chat/agent_stream_rebuild_test.dart
             test/chat/native_process_row_test.dart test/chat/disclosure_column_test.dart test/chat/native_dsh_model_sheet_test.dart
             test/chat/native_trajectory_test.dart test/chat/native_step_detail_test.dart test/chat/run_info_test.dart test/chat/trajectory_header_geometry_test.dart
@@ -183,9 +182,6 @@ jobs:
             test/remote/native_agent_provider_login_test.dart
             test/remote/native_agent_sign_in_test.dart
             test/remote/native_agent_settings_test.dart
-            test/companion/native_companion_notices_test.dart test/companion/companion_notices_page_test.dart
-            test/companion/native_companion_memory_test.dart
-            test/companion/native_companion_voice_test.dart
             test/phone/native_phone_always_allow_test.dart test/phone/phone_always_allow_test.dart
             test/phone/native_phone_app_rules_test.dart
             test/phone/native_phone_unlock_test.dart
@@ -208,8 +204,6 @@ jobs:
             run_suite "sessions-$label" flutter test --no-pub --concurrency=2 -r expanded "${mode[@]}" "${session_tests[@]}" "$@"
             run_suite "message-menu-$label" flutter test --no-pub -r expanded "${mode[@]}" test/chat/message_menu_test.dart \
               --name '^(?!.*golden:)'
-            run_suite "companion-$label" flutter test --no-pub -r expanded "${mode[@]}" test/companion/companion_agent_visit_test.dart \
-              --name 'full room keeps both|full room reconciles|screen replay reads older|a replacement follow rechecks|cancelling an older screen'
             run_suite "share-$label" flutter test --no-pub -r expanded "${mode[@]}" test/share/share_panel_test.dart \
               --name '\[(share-history-key|share-new-selection|link-undo)\]|whole export remains usable'
           }
@@ -229,7 +223,6 @@ jobs:
             test/settings/quick_panel_settings_test.dart test/settings/native_quick_panel_items_test.dart \
             test/modes/mode_switch_test.dart test/modes/native_startup_mode_test.dart test/settings/native_settings_page_test.dart test/settings/native_settings_hub_test.dart \
             test/modes/slim_mode_test.dart test/modes/native_slim_mode_test.dart test/settings/search/settings_search_test.dart test/state/android_features_test.dart \
-            test/pets/overlay/pet_voice_dialog_test.dart test/pets/overlay/pet_actions_test.dart test/pets/pet_import_test.dart \
             test/settings/native_privacy_page_test.dart test/settings/native_background_guide_test.dart \
             test/settings/native_media_settings_test.dart test/settings/native_media_service_test.dart \
             test/engine_settings/native_engine_hub_test.dart test/engine_settings/native_engine_fields_test.dart test/engine_settings/native_subagent_settings_test.dart \
@@ -242,24 +235,19 @@ jobs:
             test/themes/controls_theme_test.dart test/common/search_capsule_geometry_test.dart test/drawer/drawer_geometry_test.dart \
             test/themes/theme_seams_wiring_test.dart test/theme/sliding_glass_test.dart test/common/sheet_glass_test.dart \
             test/chat/peer_message_test.dart test/bots/bots_geometry_test.dart \
-            test/hive/hive_theme_test.dart test/hive/room_theme_test.dart test/hive/hive_recipient_test.dart \
             test/chat/dock/dock_stack_test.dart test/chat/dock/dock_geometry_test.dart \
-            test/hive/hive_model_entry_test.dart \
-            test/hive/native_hive_canvas_test.dart test/engine/native_log_view_test.dart \
+            test/engine/native_log_view_test.dart \
             test/phone/native_phone_records_test.dart test/phone/phone_state_test.dart test/phone/phone_channel_test.dart \
             test/chat/native_output_page_test.dart test/chat/long_output_test.dart \
             test/chat/agent_lock_resume_test.dart test/agents/codex_context_test.dart \
             test/engine/runtime_upgrade_error_test.dart test/state/root_restart_handoff_test.dart \
-            test/runtime/runtime_logs_test.dart test/hive/hive_map_perf_test.dart \
-            test/hive/hive_relay_keep_alive_test.dart test/hive/hive_permissions_test.dart test/hive/hive_permissions_ui_test.dart \
-            test/hive/hive_model_test.dart test/hive/hive_idle_refresh_test.dart test/hive/hive_private_chat_test.dart test/hive/hive_timeline_test.dart
+            test/runtime/runtime_logs_test.dart
           run_session_tests native
           run_suite mcp-form flutter test --no-pub --concurrency=2 -r expanded \
             test/plugins/mcp/native_mcp_server_form_test.dart test/plugins/mcp/native_mcp_advanced_test.dart
-          run_suite workshop flutter test --no-pub --concurrency=2 -r expanded test/settings/pocket_github_banner_test.dart \
-            test/state/workshop_account_state_test.dart test/ui/workshop/workshop_sign_in_test.dart \
-            test/ui/workshop/native_workshop_publish_test.dart \
-            test/workshop/github_device_flow_test.dart
+          run_suite github flutter test --no-pub --concurrency=2 -r expanded \
+            test/github/github_account_provider_test.dart test/github/github_device_flow_test.dart \
+            test/settings/pocket_github_banner_test.dart test/session/pull_request_panel_test.dart
           run_suite diagnostics flutter test --no-pub --concurrency=2 -r expanded \
             test/diagnostics/app_error_log_test.dart test/diagnostics/voice_diagnostics_test.dart \
             test/chat/inline_image_provider_test.dart
@@ -269,34 +257,6 @@ jobs:
           run_suite schedule-editor flutter test --no-pub -r expanded test/features/schedule_editor_test.dart --name '^(?!.*goldens).*'
           run_suite preset-editor flutter test --no-pub -r expanded test/features/preset_editor_test.dart \
             test/features/preset_composition_test.dart --name '^(?!.*goldens).*'
-          run_suite tavern flutter test --no-pub --concurrency=2 -r expanded \
-            test/tavern/tavern_presets_test.dart test/tavern/tavern_report_test.dart \
-            test/tavern/tavern_library_report_test.dart test/tavern/tavern_import_files_test.dart \
-            test/tavern/tavern_regex_test.dart test/tavern/tavern_regex_edit_test.dart \
-            test/tavern/tavern_regex_try_test.dart test/tavern/native_tavern_regex_test.dart \
-            test/tavern/native_tavern_regex_edit_test.dart test/tavern/native_tavern_regex_test_test.dart \
-            test/tavern/native_tavern_report_test.dart test/tavern/native_tavern_usage_test.dart \
-            test/tavern/tavern_usage_page_test.dart test/tavern/tavern_usage_lifetime_test.dart \
-            test/tavern/tavern_preset_page_test.dart test/tavern/tavern_settings_regroup_test.dart \
-            test/tavern/native_tavern_presets_test.dart \
-            test/tavern/native_tavern_preset_test.dart test/tavern/native_tavern_lorebook_test.dart \
-            test/tavern/native_tavern_library_book_test.dart \
-            test/tavern/native_tavern_lorebook_test_page_test.dart \
-            test/tavern/native_tavern_bookmarks_test.dart \
-            test/tavern/tavern_packs_test.dart \
-            test/tavern/native_tavern_packs_test.dart \
-            test/tavern/native_tavern_pack_test.dart \
-            test/tavern/native_tavern_pack_bindings_test.dart \
-            test/tavern/native_tavern_pack_preview_test.dart \
-            test/tavern/tavern_drafts_test.dart test/tavern/native_tavern_drafts_test.dart \
-            test/tavern/native_tavern_draft_test.dart \
-            test/tavern/native_tavern_draft_history_test.dart \
-            test/tavern/native_tavern_runs_test.dart \
-            test/tavern/native_tavern_quick_replies_test.dart \
-            test/tavern/tavern_lorebook_test.dart test/tavern/tavern_lorebook_test_page_test.dart \
-            test/tavern/tavern_library_book_test.dart test/tavern/tavern_narrow_test.dart \
-            test/tavern/tavern_lorebooks_test.dart test/tavern/tavern_lorebook_binding_test.dart \
-            test/tavern/native_tavern_lorebooks_test.dart
           run_suite channels flutter test --no-pub -r expanded test/remote/model_channels_ui_test.dart test/remote/native_model_channels_test.dart \
             test/remote/native_channel_actions_test.dart
           # Catalog and ＋ panel image baselines are not tracked in Git.
@@ -354,7 +314,7 @@ jobs:
             sleep 2
           done
           ./gradlew --max-workers=2 connectedDebugAndroidTest \
-            -Pandroid.testInstrumentationRunnerArguments.class=io.github.kouzakiumi.dsh_pocket.nativeui.NativeScheduleWheelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeScheduleDaysTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSchedulePickerTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeChatHeaderTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeComposerKeyTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePlusGridTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeComposerPaletteTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePetVoicePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeCardStyleAndroidTest,io.github.kouzakiumi.dsh_pocket.nativeui.SettingsIndicatorTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyPrefsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeLanguagePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSlimModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeTableTintPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeUiModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeStartupModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeQuickPanelItemsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeBundledFontTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPickerPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeChatTextSizePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeDiffViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePhoneRecordsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeStepDetailPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageBodyTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageCodeTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageImageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageMathTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageAlertTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageTableTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageSelectionTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeTrajectoryPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeTurnFootnoteTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyActionsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeChangeCardTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeProcessRowTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeActionPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSessionSearchPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsSearchPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsRowTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeModelPickerViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSessionListTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeComposerEditorTest
+            -Pandroid.testInstrumentationRunnerArguments.class=io.github.kouzakiumi.dsh_pocket.nativeui.NativeScheduleWheelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeScheduleDaysTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSchedulePickerTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeChatHeaderTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeComposerKeyTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePlusGridTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeComposerPaletteTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeCardStyleAndroidTest,io.github.kouzakiumi.dsh_pocket.nativeui.SettingsIndicatorTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyPrefsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeLanguagePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSlimModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeTableTintPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeUiModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeStartupModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeQuickPanelItemsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeBundledFontTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPickerPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeChatTextSizePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeDiffViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePhoneRecordsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeStepDetailPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageBodyTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageCodeTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageImageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageMathTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageAlertTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageTableTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageSelectionTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeTrajectoryPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeTurnFootnoteTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyActionsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeChangeCardTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeProcessRowTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeActionPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSessionSearchPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsSearchPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsRowTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeModelPickerViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSessionListTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeComposerEditorTest
           # A platform runner that discovers zero tests can still exit successfully.
           for method in testComposerTrayPreviewScrollRemovalQuoteAndLevels testComposerTrayRejectsMalformedModelsAndStaleRevisions \
             testGrantSwitchAccessibilityControlledStateStaleClicksAndMalformedModels \

@@ -25,7 +25,6 @@ import '../../state/header_schedule_state.dart';
 import '../../state/hosts_state.dart' show activeHostProvider;
 import '../../state/sessions_state.dart' show currentSessionProvider;
 import '../agents/header_agents.dart';
-import '../hive/hive_key.dart';
 import '../common/fluid_bits.dart';
 import '../common/native_panel_host.dart';
 import '../common/progressive_blur.dart';
@@ -249,197 +248,195 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
             ),
           )
         else
-        // A computer's wide window: keep the keys near the reading column purely in layout
-        // so sidebar folding and window resizing never rebuild the header glass pills.
-        _DesktopHeaderPadding(
-          desktop: isDesktop,
-          top: top,
-          child: BackdropGroup(
-            child: SizedBox(
-              key: const ValueKey('chat-header-bar'),
-              height: barHeight,
-              child: _HeaderRow(
-                titleFloor: titleFloor,
-                clockExtra: clockExtra,
-                children: [
-                  // A subagent conversation shows 「‹ 上级对话」 here.
-                  HeaderLeadSlot(
-                    back: widget.back,
-                    menu: !(chrome?.showsMenuKey ?? true)
-                        ? const SizedBox.shrink()
-                        : SizedBox.square(
-                            key: const ValueKey('chat-menu'),
-                            dimension: 44,
-                            child: GlassSurface(
-                              tier: GlassTier.chrome,
-                              style: headerButtonStyle,
-                              circle: true,
-                              grouped: true,
-                              onTap: widget.onOpenDrawer,
-                              child: Tooltip(
-                                message: chrome?.menuTooltip ?? l10n.chatChats,
-                                child: Center(child: Icon(AppIcons.menu, size: 22, color: colors.onSurface)),
-                              ),
-                            ),
-                          ),
-                  ),
-                  Semantics(
-                    button: widget.onTitleTap != null,
-                    hint: widget.onTitleTap == null ? null : l10n.chatViewChatDetails,
-                    child: GlassSurface(
-                      tier: GlassTier.chrome,
-                      style: headerButtonStyle,
-                      stadium: true,
-                      grouped: true,
-                      onTap: widget.onTitleTap,
-                      // At least the 44 of the round key and the model
-                      // chip beside it; 16 on the left, and on the right 16
-                      // or the schedule clock, concentric with the end.
-                      child: ConstrainedBox(
-                        key: const ValueKey('chat-title-pill'),
-                        constraints: BoxConstraints(minHeight: pillHeight),
-                        child: Padding(
-                          padding: const EdgeInsets.only(left: _pillPadding),
-                          // A new title or status, or the clock coming and
-                          // going, glides the pill to its new width instead
-                          // of snapping.
-                          child: SmoothSize(
-                            duration: AppMotion.of(context, AppMotion.standard),
-                            curve: AppMotion.std,
-                            alignment: Alignment.centerLeft,
-                            child: _PillContent(
-                              textFloor: titleFloor - _pillPadding * 2,
-                              text: Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 4),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    _ChatHeaderTitle(widget.title, style: titleStyle, parent: widget.dshSession),
-                                    _StatusLine(
-                                      status: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          StatusDot(tone: widget.status.tone, size: _dot),
-                                          const SizedBox(width: _dotGap),
-                                          Flexible(
-                                            child: _StatusLabel(
-                                              status: widget.status,
-                                              style: statusStyle?.copyWith(
-                                                color: widget.status.tone == StatusTone.warn
-                                                    ? dsh.warning
-                                                    : dsh.textTertiary,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      detail: switch ((widget.sessionStatus, widget.detail)) {
-                                        (final session?, _) => _StatusLabel(
-                                          status: session,
-                                          prefix: ' · ',
-                                          style: statusStyle?.copyWith(
-                                            color: session.tone == StatusTone.warn ? dsh.warning : dsh.textTertiary,
-                                          ),
-                                        ),
-                                        (_, final detail?) => FluidTextSwap(
-                                          value: detail,
-                                          child: Text(
-                                            ' · $detail',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: statusStyle?.copyWith(color: dsh.textTertiary),
-                                          ),
-                                        ),
-                                        _ => const SizedBox.shrink(),
-                                      },
-                                    ),
-                                  ],
+          // A computer's wide window: keep the keys near the reading column purely in layout
+          // so sidebar folding and window resizing never rebuild the header glass pills.
+          _DesktopHeaderPadding(
+            desktop: isDesktop,
+            top: top,
+            child: BackdropGroup(
+              child: SizedBox(
+                key: const ValueKey('chat-header-bar'),
+                height: barHeight,
+                child: _HeaderRow(
+                  titleFloor: titleFloor,
+                  clockExtra: clockExtra,
+                  children: [
+                    // A subagent conversation shows 「‹ 上级对话」 here.
+                    HeaderLeadSlot(
+                      back: widget.back,
+                      menu: !(chrome?.showsMenuKey ?? true)
+                          ? const SizedBox.shrink()
+                          : SizedBox.square(
+                              key: const ValueKey('chat-menu'),
+                              dimension: 44,
+                              child: GlassSurface(
+                                tier: GlassTier.chrome,
+                                style: headerButtonStyle,
+                                circle: true,
+                                grouped: true,
+                                onTap: widget.onOpenDrawer,
+                                child: Tooltip(
+                                  message: chrome?.menuTooltip ?? l10n.chatChats,
+                                  child: Center(child: Icon(AppIcons.menu, size: 22, color: colors.onSurface)),
                                 ),
                               ),
-                              // Not a DSH session: no clock, only the pill's
-                              // own right padding, as the cap draws with none.
-                              end: widget.dshSession
-                                  ? HeaderScheduleCap(pillHeight: pillHeight)
-                                  : const SizedBox(width: HeaderScheduleCap.padding),
+                            ),
+                    ),
+                    Semantics(
+                      button: widget.onTitleTap != null,
+                      hint: widget.onTitleTap == null ? null : l10n.chatViewChatDetails,
+                      child: GlassSurface(
+                        tier: GlassTier.chrome,
+                        style: headerButtonStyle,
+                        stadium: true,
+                        grouped: true,
+                        onTap: widget.onTitleTap,
+                        // At least the 44 of the round key and the model
+                        // chip beside it; 16 on the left, and on the right 16
+                        // or the schedule clock, concentric with the end.
+                        child: ConstrainedBox(
+                          key: const ValueKey('chat-title-pill'),
+                          constraints: BoxConstraints(minHeight: pillHeight),
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: _pillPadding),
+                            // A new title or status, or the clock coming and
+                            // going, glides the pill to its new width instead
+                            // of snapping.
+                            child: SmoothSize(
+                              duration: AppMotion.of(context, AppMotion.standard),
+                              curve: AppMotion.std,
+                              alignment: Alignment.centerLeft,
+                              child: _PillContent(
+                                textFloor: titleFloor - _pillPadding * 2,
+                                text: Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 4),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      _ChatHeaderTitle(widget.title, style: titleStyle, parent: widget.dshSession),
+                                      _StatusLine(
+                                        status: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            StatusDot(tone: widget.status.tone, size: _dot),
+                                            const SizedBox(width: _dotGap),
+                                            Flexible(
+                                              child: _StatusLabel(
+                                                status: widget.status,
+                                                style: statusStyle?.copyWith(
+                                                  color: widget.status.tone == StatusTone.warn
+                                                      ? dsh.warning
+                                                      : dsh.textTertiary,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        detail: switch ((widget.sessionStatus, widget.detail)) {
+                                          (final session?, _) => _StatusLabel(
+                                            status: session,
+                                            prefix: ' · ',
+                                            style: statusStyle?.copyWith(
+                                              color: session.tone == StatusTone.warn ? dsh.warning : dsh.textTertiary,
+                                            ),
+                                          ),
+                                          (_, final detail?) => FluidTextSwap(
+                                            value: detail,
+                                            child: Text(
+                                              ' · $detail',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: statusStyle?.copyWith(color: dsh.textTertiary),
+                                            ),
+                                          ),
+                                          _ => const SizedBox.shrink(),
+                                        },
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                // Not a DSH session: no clock, only the pill's
+                                // own right padding, as the cap draws with none.
+                                end: widget.dshSession
+                                    ? HeaderScheduleCap(pillHeight: pillHeight)
+                                    : const SizedBox(width: HeaderScheduleCap.padding),
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                  // The agents capsule, then the model chip (a subagent
-                  // conversation has no model chip). Flexible: the chip
-                  // takes the width this row gives it.
-                  HeaderTrailingSlot(
-                    trailing: switch (widget.trailing) {
-                      final trailing? => Flexible(child: _ChipSlot(child: trailing)),
-                      null => null,
-                    },
-                  ),
-                  // 语音通话, then 新对话: it mirrors the menu key and is gone on
-                  // the new-chat screen. On a wide window the key that unfolds
-                  // 对话详情 follows them.
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // 蜂巢, always here once there is one: the way back to everybody from any conversation.
-                      HeaderHiveKey(style: headerButtonStyle, gap: HeaderTrailingSlot.gap),
-                      SmoothSize(
-                        duration: AppMotion.of(context, AppMotion.quick),
-                        child: widget.onCall == null
-                            ? const SizedBox.shrink()
-                            : Padding(
-                                padding: const EdgeInsets.only(left: HeaderTrailingSlot.gap),
-                                child: SizedBox.square(
-                                  key: const ValueKey('chat-call'),
-                                  dimension: 44,
-                                  child: GlassSurface(
-                                    tier: GlassTier.chrome,
-                                    style: headerButtonStyle,
-                                    circle: true,
-                                    grouped: true,
-                                    onTap: widget.onCall,
-                                    child: Tooltip(
-                                      message: l10n.speechCallTile,
-                                      child: Center(child: Icon(AppIcons.call, size: 21, color: colors.onSurface)),
+                    // The agents capsule, then the model chip (a subagent
+                    // conversation has no model chip). Flexible: the chip
+                    // takes the width this row gives it.
+                    HeaderTrailingSlot(
+                      trailing: switch (widget.trailing) {
+                        final trailing? => Flexible(child: _ChipSlot(child: trailing)),
+                        null => null,
+                      },
+                    ),
+                    // 语音通话, then 新对话: it mirrors the menu key and is gone on
+                    // the new-chat screen. On a wide window the key that unfolds
+                    // 对话详情 follows them.
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SmoothSize(
+                          duration: AppMotion.of(context, AppMotion.quick),
+                          child: widget.onCall == null
+                              ? const SizedBox.shrink()
+                              : Padding(
+                                  padding: const EdgeInsets.only(left: HeaderTrailingSlot.gap),
+                                  child: SizedBox.square(
+                                    key: const ValueKey('chat-call'),
+                                    dimension: 44,
+                                    child: GlassSurface(
+                                      tier: GlassTier.chrome,
+                                      style: headerButtonStyle,
+                                      circle: true,
+                                      grouped: true,
+                                      onTap: widget.onCall,
+                                      child: Tooltip(
+                                        message: l10n.speechCallTile,
+                                        child: Center(child: Icon(AppIcons.call, size: 21, color: colors.onSurface)),
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                      ),
-                      SmoothSize(
-                        duration: AppMotion.of(context, AppMotion.quick),
-                        child: widget.onNewChat == null
-                            ? const SizedBox.shrink()
-                            : Padding(
-                                padding: const EdgeInsets.only(left: HeaderTrailingSlot.gap),
-                                child: SizedBox.square(
-                                  key: const ValueKey('chat-new-chat'),
-                                  dimension: 44,
-                                  child: GlassSurface(
-                                    tier: GlassTier.chrome,
-                                    style: headerButtonStyle,
-                                    circle: true,
-                                    grouped: true,
-                                    onTap: widget.onNewChat,
-                                    child: Tooltip(
-                                      message: l10n.commonNewChat,
-                                      child: Center(child: Icon(AppIcons.newChat, size: 22, color: colors.onSurface)),
+                        ),
+                        SmoothSize(
+                          duration: AppMotion.of(context, AppMotion.quick),
+                          child: widget.onNewChat == null
+                              ? const SizedBox.shrink()
+                              : Padding(
+                                  padding: const EdgeInsets.only(left: HeaderTrailingSlot.gap),
+                                  child: SizedBox.square(
+                                    key: const ValueKey('chat-new-chat'),
+                                    dimension: 44,
+                                    child: GlassSurface(
+                                      tier: GlassTier.chrome,
+                                      style: headerButtonStyle,
+                                      circle: true,
+                                      grouped: true,
+                                      onTap: widget.onNewChat,
+                                      child: Tooltip(
+                                        message: l10n.commonNewChat,
+                                        child: Center(child: Icon(AppIcons.newChat, size: 22, color: colors.onSurface)),
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                      ),
-                      const DetailPanelKey(),
-                    ],
-                  ),
-                ],
+                        ),
+                        const DetailPanelKey(),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
-        ),
       ],
     );
   }

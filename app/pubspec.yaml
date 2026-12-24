@@ -58,8 +58,6 @@ dependencies:
     path: ../packages/dsh_client
   dsh_remote:
     path: ../packages/dsh_remote
-  dsh_tavern:
-    path: ../packages/dsh_tavern
   # Files only: what the app installs on a computer to run agents there.
   dsh_agent_host:
     path: ../runtime/agent-host
@@ -192,8 +190,6 @@ flutter:
     # DSH Pocket activity masks and release art.
     - assets/pocket/
     - assets/guardian/dsh-pocket-guardian.zip
-    # The tavern's own sample card (林晚), offered on its empty home.
-    - assets/tavern/
     # Engine-side subscription sign-in, copied by runtime/AppAuthGuest.kt.
     - assets/engine/auth/
     - assets/engine/auth/siwc/
@@ -214,8 +210,6 @@ flutter:
     - assets/sounds/error.wav
     - assets/sounds/mic_off.wav
     - assets/sounds/mic_on.wav
-    - assets/sounds/mode_companion.wav
-    - assets/sounds/mode_tavern.wav
     - assets/sounds/mode_work.wav
     - assets/sounds/press.wav
     - assets/sounds/question.wav
@@ -225,15 +219,10 @@ flutter:
     - assets/sounds/switch_off.wav
     - assets/sounds/switch_on.wav
     - assets/sounds/thud.wav
-    # 伙伴小屋's page (lib/ui/companion). Its Live2D runtime and models are a
-    # separate download, see docs/design/companion.md.
-    - assets/companion/
     - assets/skills/dsh-go-ui/
     - assets/skills/dsh-go-plugin/
     - assets/skills/dsh-go-guide/
     - assets/skills/dsh-go-support/
-    - assets/skills/companion-adapt/
-    - assets/skills/pet-theme/
     - assets/skills/dsh-go-visual/
 
 

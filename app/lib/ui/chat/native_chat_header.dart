@@ -57,10 +57,9 @@ class _AndroidChatHeaderState extends ConsumerState<_AndroidChatHeader> with Sch
     final agents = session == null ? null : ref.watch(headerAgentsProvider(session));
     final parent = agents?.parent;
     final schedules = header.dshSession ? ref.watch(headerSchedulesProvider) : const HeaderSchedules();
-    final hive = ref.watch(hiveGlanceProvider);
     final target = _target();
     final items = <Map<String, Object>>[];
-    final actions = <(String, bool), VoidCallback>{};
+    final actions = <String, VoidCallback>{};
     void add(
       String kind,
       String label,
@@ -69,7 +68,6 @@ class _AndroidChatHeaderState extends ConsumerState<_AndroidChatHeader> with Sch
       String? text,
       String? detail,
       Color? dot,
-      VoidCallback? hold,
     }) {
       items.add({
         'kind': kind,
@@ -79,10 +77,8 @@ class _AndroidChatHeaderState extends ConsumerState<_AndroidChatHeader> with Sch
         'text': ?text,
         'detail': ?detail,
         'dot': ?dot?.toARGB32(),
-        if (hold != null) 'longPress': true,
       });
-      if (tap != null) actions[(kind, false)] = tap;
-      if (hold != null) actions[(kind, true)] = hold;
+      if (tap != null) actions[kind] = tap;
     }
 
     final back = header.back;
@@ -162,16 +158,6 @@ class _AndroidChatHeaderState extends ConsumerState<_AndroidChatHeader> with Sch
         );
       }
     }
-    if (hive.shown) {
-      add(
-        'hive',
-        hive.tooltip(context),
-        () => hive.open(context),
-        icon: AppIcons.hive,
-        dot: hive.marker(context),
-        hold: hive.room == null ? null : () => hive.open(context, whole: true),
-      );
-    }
     if (parent == null && header.onCall != null && ref.watch(callSettingsProvider.select((s) => s.showInChatHeader))) {
       add('call', l10n.speechCallTile, header.onCall, icon: AppIcons.call);
     }
@@ -206,7 +192,7 @@ class _AndroidChatHeaderState extends ConsumerState<_AndroidChatHeader> with Sch
       'labelSize': scaler.scale(13),
       'items': items,
     };
-    final owner = (target, hive.room, parent?.address, agents?.leadId, schedules, HiveOver.of(context));
+    final owner = (target, parent?.address, agents?.leadId, schedules);
     if (_owner != owner || !sameNativeField(_fields, fields)) {
       _owner = owner;
       _fields = fields;
@@ -230,13 +216,11 @@ class _AndroidChatHeaderState extends ConsumerState<_AndroidChatHeader> with Sch
           'kind': String kind,
           'revision': int version,
           'event': int event,
-          'longPress': bool hold,
         }) {
           if (version != revision || event <= _lastEvent) return;
-          final action = actions[(kind, hold)];
+          final action = actions[kind];
           if (action == null) return;
           if (kind == 'call' && !ref.read(callSettingsProvider).showInChatHeader) return;
-          if (kind == 'hive' && ref.read(hiveGlanceProvider) != hive) return;
           if (session != null && ref.read(headerAgentsProvider(session)) != agents) return;
           _lastEvent = event;
           action();

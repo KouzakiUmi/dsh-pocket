@@ -19,38 +19,22 @@ import 'settings_widgets.dart';
 
 extension SlimFeatureText on SlimFeature {
   IconData get icon => switch (this) {
-    SlimFeature.companion => AppIcons.companionRoom,
-    SlimFeature.tavern => AppIcons.tavern,
-    SlimFeature.pets => AppIcons.pet,
     SlimFeature.community => AppIcons.community,
-    SlimFeature.workshop => AppIcons.workshop,
   };
 
   String title(L10n l10n) => switch (this) {
-    SlimFeature.companion => l10n.companionTitle,
-    SlimFeature.tavern => l10n.tavernTitle,
-    SlimFeature.pets => l10n.slimPets,
     SlimFeature.community => l10n.hubSettingsCommunity,
-    SlimFeature.workshop => l10n.workshopTitle,
   };
 
   /// One line on what goes with it.
   String detail(L10n l10n) => switch (this) {
-    SlimFeature.companion => l10n.slimCompanionDetail,
-    SlimFeature.tavern => l10n.slimTavernDetail,
-    SlimFeature.pets => l10n.slimPetsDetail,
     SlimFeature.community => l10n.slimCommunityDetail,
-    SlimFeature.workshop => l10n.workshopSubtitle,
   };
 }
 
 /// ```
 ///   精简模式
 ///   ╭──────────────────────────────────╮
-///   │ ♡  伙伴小屋                 (●)  │
-///   │    她的房间、常驻和门廊            │
-///   │ ▢  酒馆                     (●)  │
-///   │ ☺  桌宠                     ( )  │
 ///   │ ⚇  社区                     (●)  │
 ///   ╰──────────────────────────────────╯
 ///   开着的才会出现。关掉的会从侧栏、设置和小技巧里收起…
