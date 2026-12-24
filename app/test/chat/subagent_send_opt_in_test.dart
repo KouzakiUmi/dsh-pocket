@@ -254,6 +254,33 @@ void main() {
       expect(views.models.values.where((m) => m['mode'] == 'grant'), isEmpty);
     });
 
+    testWidgets('keeps the grant reachable when the landscape keyboard folds the dock', (tester) async {
+      const landscape = Size(720, 390);
+      const keyboard = 150.0;
+      final (views, _, _) = await mount(tester, logicalSize: landscape);
+      final grant = find.byType(NativeSubagentGrant);
+      final band = find.byType(ComposerCapsuleRow);
+      expect(find.descendant(of: band, matching: grant), findsOneWidget);
+      final old = views.channel('grant');
+
+      tester.view.padding = const FakeViewPadding(top: 48);
+      tester.view.viewInsets = const FakeViewPadding(bottom: keyboard * 2);
+      await pumpFrames(tester);
+      expect(grant, findsOneWidget);
+      expect(find.descendant(of: band, matching: grant), findsNothing);
+      final bounds = tester.getRect(grant);
+      expect(bounds.top, greaterThanOrEqualTo(24));
+      expect(bounds.bottom, lessThanOrEqualTo(landscape.height - keyboard));
+      expect(grant.hitTestable(), findsOneWidget);
+
+      await views.pick('grant', target: old, index: 0);
+      expect(composer(tester).sendAllowed, isFalse);
+      await views.pick('grant', index: 0);
+      await pumpFrames(tester, 4);
+      expect(composer(tester).sendAllowed, isTrue);
+      expect(views.model('grant')['checked'], isTrue);
+    });
+
     for (final (name, width, keyboard) in [('narrow screen', 280.0, 0.0), ('keyboard open', 360.0, 300.0)]) {
       testWidgets('stays reachable on a $name while the turn runs', (tester) async {
         final (views, _, _) = await mount(tester, running: true, logicalSize: Size(width, 640), keyboard: keyboard);
