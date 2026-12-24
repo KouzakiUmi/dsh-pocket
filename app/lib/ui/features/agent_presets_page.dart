@@ -49,12 +49,17 @@ class AgentPresetsPage extends ConsumerWidget {
     }
   }
 
-  Future<void> _edit(BuildContext context, PresetEditMode mode, {AgentPresetInfo? source, PluginBundle? bundle}) =>
-      Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => PresetEditorPage(mode: mode, source: source, bundle: bundle),
-        ),
-      );
+  Future<void> _edit(
+    BuildContext context,
+    PresetEditMode mode, {
+    AgentPresetInfo? source,
+    PluginBundle? bundle,
+    DshClient? owner,
+  }) => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => PresetEditorPage(mode: mode, source: source, bundle: bundle, owner: owner),
+    ),
+  );
 
   Future<void> _delete(BuildContext context, WidgetRef ref, AgentPresetInfo preset, PluginBundle bundle) async {
     final l10n = context.l10n;
@@ -215,9 +220,9 @@ class AgentPresetsPage extends ConsumerWidget {
       case ('view', _):
         await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => _PresetDocumentPage(preset: preset)));
       case ('duplicate', _):
-        await _edit(context, PresetEditMode.duplicate, source: preset);
+        await _edit(context, PresetEditMode.duplicate, source: preset, owner: client);
       case ('edit', final bundle?):
-        await _edit(context, PresetEditMode.edit, source: preset, bundle: bundle);
+        await _edit(context, PresetEditMode.edit, source: preset, bundle: bundle, owner: client);
       case ('delete', final bundle?):
         await _delete(context, ref, preset, bundle);
     }
@@ -226,7 +231,8 @@ class AgentPresetsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final connected = ref.watch(activeConnectionProvider).value != null;
+    final client = ref.watch(activeConnectionProvider).value?.client;
+    final connected = client != null;
     final presets = ref.watch(agentPresetsProvider);
     final list = presets.value;
     if (ref.watch(nativeActionsProvider)) {
@@ -243,7 +249,7 @@ class AgentPresetsPage extends ConsumerWidget {
               'new',
               l10n.featuresNew,
               AppIcons.add,
-              creatorAvailable(presets) ? () => _edit(context, PresetEditMode.create) : null,
+              creatorAvailable(presets) ? () => _edit(context, PresetEditMode.create, owner: client) : null,
             ),
             for (final (i, preset) in presets.indexed)
               data.entry(

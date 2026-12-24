@@ -42,7 +42,7 @@
 - [会话交付文件](../../app/lib/ui/session/session_artifacts.dart)完整列表和文件操作菜单已接入原生视图，按轮次倒序显示，按路径统计文件数。预览、分享和下载仍由 Dart 执行。主机切换后原菜单失效，原位置换文件后忽略旧点击。
 - [工作区](../../app/lib/ui/workspace/workspaces_page.dart)总览、切换列表、操作与分组菜单使用原生行。长按工作区打开操作菜单，点按切换。搜索输入、目录选择器、重命名和移除确认沿用原流程。[关于](../../app/lib/ui/settings/about_page.dart)的版本、更新偏好、项目链接、许可入口和作者彩蛋使用原生行，更新与安装流程仍由已有控制器负责。
 
-**2.3.15 之后的会话与 Agent 页面（未发布）**
+**2.3.15 之后的会话与 Agent 页面（已随 2.3.18 或更早版本发布）**
 
 - [主聊天进度](../../app/lib/ui/session/session_detail_page.dart)与 [Agent 进度](../../app/lib/ui/session/agent_conversation_panel.dart)在 Android 共用原生目标、受阻原因、待办状态和完成比例。主聊天保留轮次和计划模式，只有主机没有提供待办时才读取日志。Agent 显示预算和用时，默认预览最新计划，点「展开全部计划」可在原生阅读器中选字和复制。这里不提交计划审批。
 - [Agent 子代理列表](../../app/lib/ui/session/agent_conversation_panel.dart)按派出关系展示层级、状态、工具统计与往来消息。点行进入[子代理详情](../../app/lib/ui/chat/agent/agent_lane_page.dart)，聊天、概览和嵌套入口共用导航校验。断线重连后丢弃旧历史请求，切主机或会话后旧页面不能停止新任务。列表在目标和可见内容都没变时不重复刷新原生视图。概览外壳和详情页的历史分页仍由 Flutter 管理。
@@ -236,33 +236,38 @@
 - 会话抽屉文件夹行的读屏状态改用 API 19 起可用的 `ACTION_EXPAND`/`ACTION_COLLAPSE` 动作并接管该动作触发切换；API 36 的 `setExpandedState` 只在版本守卫后附加，CI 的 API 30 模拟器不会命中高版本分支。设备断言改为校验 `actionList` 成员，不再引用不存在的布尔属性。TalkBack 实际播报待真机验收。
 - 项目独立化：上游 DSH Go 仓库已删除，README（中英）、`THIRD_PARTY_NOTICES.md`、`AGENTS.md`、设计文档与使用指南统一改为独立维护口径，失效的上游 compare/commit 链接改为提交号历史表述，`runtime/agent-host` 与 `runtime/media/dsh-media` 的包元数据指向本仓库；App 内开源许可页同步。`go.chimneys.ai` 系列是在线服务地址，不属于上游仓库依赖，保持不变。
 
-### 开发主线：子代理发送权限（未发布）
+### 2.3.18：子代理发送权限
 
 [聊天页](../../app/lib/ui/chat/chat_screen.dart)在 Android 将「允许给子代理发消息」并入输入区胶囊条。权限警示固定在左侧，授权胶囊与快捷操作一起横滑；生成中或横屏输入时，授权胶囊移到仍可见的状态区。只读会话不显示，其他平台保留原开关。
 
-[授权胶囊](../../app/lib/ui/chat/widgets/native_subagent_grant.dart)复用 [原生输入条](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeComposerStrip.kt)的受控开关。Android 只收到显示字段，不接收会话标识或草稿。写入仍走 `subagentSendGrantProvider`，切换主机、连接或会话后拒绝旧点击。原生加载失败仅提供重试。页面、通道和设备回归待 CI 验证，横屏键盘、读屏与大字号观感待真机确认。
+[授权胶囊](../../app/lib/ui/chat/widgets/native_subagent_grant.dart)复用 [原生输入条](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeComposerStrip.kt)的受控开关。Android 只收到显示字段，不接收会话标识或草稿。写入仍走 `subagentSendGrantProvider`，切换主机、连接或会话后拒绝旧点击。原生加载失败仅提供重试。横屏键盘、读屏与大字号观感待真机确认。
 
-### 开发主线：Android 会话顶栏（未发布）
+### 2.3.18：Android 会话顶栏
 
 [主聊天与外部 Agent 顶栏](../../app/lib/ui/chat/native_chat_header.dart)在 Android 使用同一 [Kotlin 控件](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeChatHeader.kt)。菜单或返回、标题与状态、任务、成员、模型、蜂群、通话和宽窗详情按可用性展示；窄屏先压缩文字，再横滑。Dart 核对主机、连接、会话、版本和事件，加载失败只重试，其他平台保留现有顶栏。
 
 - `1eea2a10` 只登记待办，并未实现开关。现已移除 Android 顶栏重复的「新对话」键，保留右滑菜单、输入区和其他平台的入口及几何回归。
 - [设置 → 语音 → 语音通话](../../app/lib/ui/settings/voice_settings_page.dart)新增「会话界面语音通话」，新装和旧存档均默认关闭，开关只影响顶栏。外部 Agent 限已连接且空闲的活跃会话；仅跟随本次消息的回显，不唤醒、排队或替人审批。听写、按住说话及其他通话入口不变。
-- 通道、存取、外部 Agent 和 Android 设备用例待 CI 验证；窄屏、大字体、TalkBack、切主机和真实通话待实机确认。
+- 窄屏、大字体、TalkBack、切主机和真实通话待实机确认。
 
-### 开发主线：会话自动化任务（未发布）
+### 2.3.18：会话自动化任务
 
 - `5b7f95db` 和 `865f239f` 已提供全局任务详情和目录；会话顶栏与概览原先仍打开 Flutter 快捷面板。现在两个入口都在 Android 打开[会话任务页](../../app/lib/ui/chat/native_header_schedule.dart)，复用原生设置页，保留近期运行时间、过期提示、刷新重试、立即运行和管理。非 Android 继续使用原面板。
-- [任务来源](../../app/lib/state/header_schedule_state.dart)按会话和连接区分。同一连接刷新失败保留上次结果；旧快照不能直接发送。目标协议走 `schedule/run`，旧协议仍向原会话排队发送；不自动补发。切会话、换连接、请求迟到和重复点击应在 CI 核验。
+- [任务来源](../../app/lib/state/header_schedule_state.dart)按会话和连接区分。同一连接刷新失败保留上次结果；旧快照不能直接发送。目标协议走 `schedule/run`，旧协议仍向原会话排队发送；不自动补发。
 - `17ff5908` 已迁移重复类型、对话、工作区和[时区搜索](../../app/lib/ui/features/schedule_editor/native_schedule_zone.dart)，不包括主表单或日历控件。现在 Android 新建和编辑都从[同一编辑器](../../app/lib/ui/features/schedule_editor/schedule_editor_page.dart)进入[原生表单](../../app/lib/ui/features/schedule_editor/native_schedule_editor.dart)。名称、指令、间隔和 Cron 输入同步到草稿，不触发保存。校验错误定位到表单行，原有设置的逐行保存行为不变。
 - [日期和时间](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeScheduleWheel.kt)按日历分量传递，不用手机时区换算；日期从任务时区的当天到第五年年底。[星期和每月日期](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeScheduleDays.kt)多选至少一天。[原生选择页](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSchedulePicker.kt)只在完成时返回选择，返回键取消，失败显式重试。非 Android 仍走原表单和面板。
-- 提交、时区与夏令时校验、运行预览和冲突处理共用原有 Dart 逻辑；审批卡、放弃修改确认和模型选择沿用现有组件。等待目录基线时切主机不能继续发送。设备用例和编辑器非截图回归待 CI 验证，键盘输入法、窄屏大字、TalkBack、跨时区及重连仍需实机验收。
+- 提交、时区与夏令时校验、运行预览和冲突处理共用原有 Dart 逻辑；审批卡、放弃修改确认和模型选择沿用现有组件。等待目录基线时切主机不能继续发送。[2.3.18 正式流水线](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/51504067674)通过两种会话模式、34 个任务编辑器用例和 186 个 Android 11 设备用例。键盘输入法、窄屏大字、TalkBack、跨时区及重连仍需实机验收。
 
-### 开发主线：CLI 和历史分支核对（未发布）
+### 2.3.18：CLI 和历史分支核对
 
 - 内置 Devin、Perch、Kiro 按后端 ID 读取[官方标志](../../THIRD_PARTY_NOTICES.md)，不按显示名匹配。Kiro 在本机桥和独立宿主上调用只读 `whoami`，终端返回后重新检测；只传状态，无法判断时保留人工确认入口。双端合成用例待 CI，未使用真实账号验证。
 - 2026-12-24 刷新远端后按祖先关系核对 28 个未直接合并的远端分支。15 个归到 `8bb3b7a6`（`6534f590` 以发布快照纳入并补强），5 个归到 `fbb2f955`（`13de5c0d` 纳入），另两个早期集成点 `b67dd5b5`、`c32dfdf8` 的代码由后续版本承接。恢复[设计原稿](native-session-production-switch.md)和[历史核验记录](native-progress-2026-12-19-s1bc.md)；`8f7d78b0` 的蜂群交接与原工作区未跟踪副本逐字相同，保留原件，链接到远端提交。
 - 其余为 Flutter 参考线、专用旧签名流程 `c26bf881` 和两条依赖升级提案 `393987dc`、`39346c1c`。不将参考架构、一次性签名任务或未经验证的运行时锁文件更新并入本轮功能。
+
+### 开发主线：Agent 预设编辑器（未发布）
+
+- `8e3b3206` 迁移了[预设列表和操作菜单](../../app/lib/ui/features/agent_presets_page.dart)，未覆盖表单。新建、复制、编辑现在从同一入口进入[原生预设表单](../../app/lib/ui/features/preset_editor/native_preset_editor.dart)。基础预设复用原生单选页；工具、技能和上下文按原有规则分组。`d2bb6c74` 给原生草稿行增加可选的自动跟随，标识手动编辑后不再接受派生值，编辑已有预设时锁定标识。
+- [原有编辑器](../../app/lib/ui/features/preset_editor/preset_editor_page.dart)负责校验、放弃确认、生成组合包与显式发起创造模式会话，不新增直接安装接口。换主机或客户端后需重新打开，读取错误原位重试。非 Android 保留原表单。预设功能、创建归属、原生输入法组合区域与自动标识回归待 CI 验证。
 
 ### 待迁移范围
 

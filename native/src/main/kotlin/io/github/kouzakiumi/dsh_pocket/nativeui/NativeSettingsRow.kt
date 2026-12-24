@@ -1062,8 +1062,8 @@ class NativeSettingsRow(context: Context) : LinearLayout(context) {
         }
         edit.isEnabled = current.enabled
         if (current.kind == "draft") {
-            // Local typing can be ahead of its Dart echo. Never setText on
-            // a same-epoch rebind: it would lose composing text and selection.
+            // Local typing can be ahead of its Dart echo. After a local edit
+            // a same-epoch rebind must preserve composing text and selection.
             edit.hint = current.hint.ifEmpty { current.title }
             edit.setHintTextColor(t.muted)
             edit.setTextColor(t.fg)

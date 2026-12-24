@@ -31,13 +31,17 @@ import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../feature_format.dart';
 import '../feature_widgets.dart';
+import '../native_feature_page.dart';
+import '../schedule_editor/native_schedule_choice.dart';
 import '../schedule_editor/schedule_pickers.dart';
 import 'preset_composition.dart';
+
+part 'native_preset_editor.dart';
 
 enum PresetEditMode { create, duplicate, edit }
 
 class PresetEditorPage extends ConsumerStatefulWidget {
-  const PresetEditorPage({super.key, this.mode = PresetEditMode.create, this.source, this.bundle});
+  const PresetEditorPage({super.key, this.mode = PresetEditMode.create, this.source, this.bundle, this.owner});
 
   final PresetEditMode mode;
 
@@ -48,11 +52,14 @@ class PresetEditorPage extends ConsumerStatefulWidget {
   /// Edit: the bundle that declares [source] now.
   final PluginBundle? bundle;
 
+  /// The client that supplied the menu, before the editor route's first frame.
+  final DshClient? owner;
+
   @override
   ConsumerState<PresetEditorPage> createState() => _PresetEditorPageState();
 }
 
-enum _F { name, id }
+enum _F { name, id, description }
 
 class _PresetEditorPageState extends ConsumerState<PresetEditorPage> {
   late final _name = TextEditingController(
@@ -71,6 +78,10 @@ class _PresetEditorPageState extends ConsumerState<PresetEditorPage> {
 
   /// The id field follows the name until it is typed into.
   bool _idTouched = false;
+  late final HostRef _openingHost;
+  DshClient? _openingClient;
+  bool _retired = false;
+  int _connectionRevision = 0;
 
   late String _base = widget.source?.id ?? 'standard';
 
@@ -99,6 +110,8 @@ class _PresetEditorPageState extends ConsumerState<PresetEditorPage> {
   @override
   void initState() {
     super.initState();
+    _openingHost = ref.read(activeHostProvider);
+    _openingClient = widget.owner ?? readListConnection(ref.read(activeConnectionProvider), _openingHost)?.client;
     _clean = _signature();
   }
 
@@ -121,50 +134,107 @@ class _PresetEditorPageState extends ConsumerState<PresetEditorPage> {
 
   /// A free id for a copy: `<id>-copy`, `<id>-copy-2`, …
   String _freeId(String stem, Set<String> taken) {
-    if (!taken.contains(stem)) return stem;
-    for (var n = 2; ; n++) {
-      if (!taken.contains('$stem-$n')) return '$stem-$n';
+    for (var n = 1; ; n++) {
+      final suffix = n == 1 ? '' : '-$n';
+      final room = 40 - suffix.length;
+      final prefix = stem.length <= room ? stem : stem.substring(0, room).replaceFirst(RegExp(r'-+$'), '');
+      final candidate = '$prefix$suffix';
+      if (!taken.contains(candidate)) return candidate;
     }
   }
 
-  void _nameChanged(String name, Set<String> taken) {
+  void _nameChanged(String name, Set<String> taken, {bool renderDraft = false}) {
     if (!_idTouched && !_isEdit) {
       final slug = presetIdFromName(name);
       _id.text = slug == null ? '' : _freeId(slug, taken);
     }
-    if (_errors.isNotEmpty || _formError != null) {
+    if (renderDraft || _errors.isNotEmpty || _formError != null) {
       setState(() {
-        _errors = {};
+        _errors = {..._errors}
+          ..remove(_F.name)
+          ..remove(_F.id);
         _formError = null;
       });
     }
   }
 
+  void _editDraft(TextEditingController field, String value, Set<String> taken) {
+    if (field == _name) {
+      field.text = value;
+      _nameChanged(value, taken, renderDraft: true);
+      return;
+    }
+    setState(() {
+      field.text = value;
+      if (field == _id) {
+        _idTouched = true;
+        _errors = {..._errors}..remove(_F.id);
+      } else if (field == _description) {
+        _errors = {..._errors}..remove(_F.description);
+      }
+      _formError = null;
+    });
+  }
+
+  void _changeSwitch(String? plugin, bool value) {
+    setState(() {
+      if (plugin == null) {
+        _complete = value;
+      } else {
+        _enabled = value ? {..._enabled, plugin} : ({..._enabled}..remove(plugin));
+      }
+      _formError = null;
+    });
+  }
+
   Future<void> _pickBase(List<AgentPresetInfo> presets) async {
-    final picked = await showChoiceSheet<String>(
-      context,
-      title: context.l10n.featuresPresetBasedOn,
-      selected: _base,
-      choices: [
-        for (final p in presets)
-          if (p.broken == null) Choice(p.id, agentPresetName(p), subtitle: agentPresetDescription(p)),
-      ],
-    );
+    final title = context.l10n.featuresPresetBasedOn;
+    final choices = [
+      for (final p in presets)
+        if (p.broken == null) Choice(p.id, agentPresetName(p), subtitle: agentPresetDescription(p)),
+    ];
+    final native = ref.read(nativeActionsProvider);
+    final revision = _connectionRevision;
+    final generation = _openingClient?.mux.generation;
+    final picked = native
+        ? await Navigator.of(context).push<String>(
+            MaterialPageRoute<String>(
+              builder: (_) => NativeScheduleChoicePage<String>(title: title, choices: choices, selected: _base),
+            ),
+          )
+        : await showChoiceSheet<String>(context, title: title, selected: _base, choices: choices);
     if (picked == null || picked == _base || !mounted) return;
-    setState(() => _base = picked);
+    if (native &&
+        (!this._nativeCurrent(revision) ||
+            !identical(generation, _openingClient?.mux.generation) ||
+            ref.read(agentPresetsProvider).asData?.value?.any((p) => p.id == picked && p.broken == null) != true)) {
+      return;
+    }
+    setState(() {
+      _base = picked;
+      _formError = null;
+    });
   }
 
   Future<void> _save(List<AgentPresetInfo> presets) async {
     if (_saving) return;
     final composition = _composition;
-    if (composition == null) return;
+    if (composition == null || _loadedBase != _base) return;
     FocusManager.instance.primaryFocus?.unfocus();
     final taken = {for (final p in presets) p.id};
     final name = _name.text.trim();
     final id = _id.text.trim();
+    final native = ref.read(nativeActionsProvider);
     final errors = <_F, String>{
       if (name.isEmpty) _F.name: context.l10n.featuresNameRequired,
+      if (native && name != _sourceName && name.characters.length > 40)
+        _F.name: context.l10n.engineFieldMaxCharacters(40),
+      if (native && name.contains(RegExp(r'[\r\n]'))) _F.name: context.l10n.engineFieldInvalidFormat,
       if (!_isEdit) _F.id: ?presetIdError(id, taken),
+      if (native &&
+          _description.text.characters.length > 120 &&
+          (widget.source == null || _description.text != agentPresetDescription(widget.source!)))
+        _F.description: context.l10n.engineFieldMaxCharacters(120),
     };
     setState(() {
       _errors = errors;
@@ -251,11 +321,45 @@ class _PresetEditorPageState extends ConsumerState<PresetEditorPage> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final colors = DshColors.of(context);
-    final connected = ref.watch(readListLiveConnectionProvider) != null;
-    final presets = ref.watch(agentPresetsProvider).value ?? const <AgentPresetInfo>[];
+    final native = ref.watch(nativeActionsProvider);
+    final connection = ref.watch(readListLiveConnectionProvider);
+    final connected = connection != null;
+    final title = switch (widget.mode) {
+      PresetEditMode.create => l10n.featuresPresetCreateTitle,
+      PresetEditMode.duplicate => l10n.featuresPresetDuplicateTitle,
+      PresetEditMode.edit => l10n.featuresPresetEditTitle,
+    };
+    if (native) {
+      ref.listen(activeHostProvider, (_, host) {
+        if (host != _openingHost) _retired = true;
+      });
+      ref.listen(activeConnectionProvider, (_, next) {
+        _connectionRevision++;
+        final client = readListConnection(next, _openingHost)?.client;
+        if (client != null && _openingClient != null && !identical(_openingClient, client)) _retired = true;
+      });
+      _openingClient ??= connection?.client;
+      if (ref.watch(activeHostProvider) != _openingHost ||
+          _retired ||
+          (connected && !identical(connection.client, _openingClient))) {
+        final data = NativeSettingsData(l10n);
+        return NativeSettingsPage(
+          title: title,
+          data: data,
+          scope: 'retired',
+          groups: [
+            data.group('state', '', [data.info('retired', l10n.voiceScribeHostChanged, '')]),
+          ],
+        );
+      }
+    }
+    final catalog = ref.watch(agentPresetsProvider);
+    final presets = (native ? catalog.asData?.value : catalog.value) ?? const <AgentPresetInfo>[];
     final taken = {for (final p in presets) p.id};
     final doc = ref.watch(agentPresetDocumentProvider(_base));
-    if (doc case AsyncData(:final value) when _loadedBase != _base) {
+    final sourceReady = presets.any((p) => p.id == _base && p.broken == null);
+    if (doc case AsyncData(:final value)
+        when _loadedBase != _base && (!native || (connected && value.id == _base && sourceReady))) {
       final firstLoad = _loadedBase == null;
       _load(PresetComposition.parse(value.content));
       if (widget.mode == PresetEditMode.duplicate && !_idTouched && _id.text.isEmpty) {
@@ -265,8 +369,25 @@ class _PresetEditorPageState extends ConsumerState<PresetEditorPage> {
       if (firstLoad) _clean = _signature();
     }
     final composition = _loadedBase == _base ? _composition : null;
-    final creator = creatorAvailable(ref.watch(agentPresetsProvider).value);
+    final creator = creatorAvailable(presets);
     final enabled = !_saving;
+
+    if (native) {
+      return DiscardGuard(
+        listenable: _edits,
+        isDirty: () => !_saving && _signature() != _clean,
+        child: this._nativeEditor(
+          title,
+          presets,
+          composition,
+          connected: connected,
+          creator: creator,
+          catalogFailed: catalog.hasError || (catalog.hasValue && !catalog.isLoading && !sourceReady),
+          documentFailed: doc.hasError || (doc.hasValue && !doc.isLoading && doc.value?.id != _base),
+          documentReady: sourceReady && !doc.isLoading && !catalog.isLoading && doc.asData?.value.id == _base,
+        ),
+      );
+    }
 
     final List<Widget> body = [
       SettingsSection(
@@ -358,11 +479,7 @@ class _PresetEditorPageState extends ConsumerState<PresetEditorPage> {
     ];
 
     final page = AppPage.list(
-      title: switch (widget.mode) {
-        PresetEditMode.create => l10n.featuresPresetCreateTitle,
-        PresetEditMode.duplicate => l10n.featuresPresetDuplicateTitle,
-        PresetEditMode.edit => l10n.featuresPresetEditTitle,
-      },
+      title: title,
       children: [Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: body)],
     );
     final ready = connected && creator && composition != null && !_saving;
@@ -426,9 +543,7 @@ class _PresetEditorPageState extends ConsumerState<PresetEditorPage> {
               tinted: false,
               title: r.label,
               value: _enabled.contains(r.id),
-              onChanged: enabled
-                  ? (v) => setState(() => _enabled = v ? {..._enabled, r.id} : ({..._enabled}..remove(r.id)))
-                  : null,
+              onChanged: enabled ? (v) => _changeSwitch(r.id, v) : null,
             ),
         ],
       );
@@ -463,7 +578,7 @@ class _PresetEditorPageState extends ConsumerState<PresetEditorPage> {
               tinted: false,
               title: context.l10n.featuresPresetReplaceSystemPrompt,
               value: _complete,
-              onChanged: enabled ? (v) => setState(() => _complete = v) : null,
+              onChanged: enabled ? (v) => _changeSwitch(null, v) : null,
             ),
           ],
         ),
