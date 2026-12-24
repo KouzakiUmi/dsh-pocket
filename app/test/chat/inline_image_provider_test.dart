@@ -24,6 +24,32 @@ Future<Uint8List> png(int width, int height) async {
 }
 
 void main() {
+  setUp(clearInlineImageByteCache);
+  tearDown(clearInlineImageByteCache);
+
+  test('inline data image cache is bounded by retained key and byte weight', () {
+    String image(int index, int bytes) {
+      final data = Uint8List(bytes)..fillRange(0, bytes, index);
+      return 'data:image/png;base64,${base64Encode(data)}';
+    }
+
+    final first = image(1, 3 * 1024 * 1024);
+    final firstBytes = debugInlineImageBytes(first);
+    expect(firstBytes, isNotNull);
+    expect(debugInlineImageBytes(first), same(firstBytes));
+    for (var i = 2; i <= 5; i++) {
+      expect(debugInlineImageBytes(image(i, 3 * 1024 * 1024)), isNotNull);
+      expect(debugInlineImageCacheBytes, lessThanOrEqualTo(16 * 1024 * 1024));
+    }
+    expect(debugInlineImageBytes(first), isNot(same(firstBytes)));
+
+    // A single image larger than the whole cache is returned but not retained.
+    final huge = image(9, 17 * 1024 * 1024);
+    expect(debugInlineImageBytes(huge), hasLength(17 * 1024 * 1024));
+    expect(debugInlineImageBytes(huge), hasLength(17 * 1024 * 1024));
+    expect(debugInlineImageCacheBytes, lessThanOrEqualTo(16 * 1024 * 1024));
+  });
+
   test('inline decoding uses physical reading bounds and never requests upscaling', () {
     final source = MemoryImage(Uint8List(0));
     final resized = inlineImageProvider(source, 3, null) as ResizeImage;

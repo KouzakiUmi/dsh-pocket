@@ -274,9 +274,7 @@ void main() {
     expect(find.byKey(_retryKey), findsOneWidget);
   });
 
-  testWidgets('stale first render failing after newer render succeeds is ignored and cover already lifted', (
-    tester,
-  ) async {
+  testWidgets('updates during a pending render coalesce to the latest complete model', (tester) async {
     final host = _FakePanelHost();
     final oldSlow = Completer<void>();
     var calls = 0;
@@ -300,13 +298,23 @@ void main() {
     await tester.pumpWidget(build(const {'v': 1}));
     await pumpFrames(tester, 4);
     expect(find.byKey(_placeholderKey), findsOneWidget);
+    // A stream can publish many complete models while the native worker is
+    // busy. Only the newest needs to cross the channel after the active render.
     await tester.pumpWidget(build(const {'v': 2}));
+    await pumpFrames(tester, 2);
+    expect(host.renders, hasLength(1));
+    await tester.pumpWidget(build(const {'v': 3}));
     await pumpFrames(tester, 4);
+    expect(host.renders, hasLength(1));
+
+    oldSlow.complete();
+    await pumpFrames(tester, 4);
+    expect(host.renders, hasLength(2));
+    expect(host.renders.last, {'v': 3});
     expect(find.byKey(_placeholderKey), findsNothing);
-    oldSlow.completeError(PlatformException(code: 'stale'));
-    await pumpFrames(tester, 3);
     expect(find.byKey(_retryKey), findsNothing);
     expect(find.byType(AndroidView), findsOneWidget);
+    expect(host.creates, hasLength(1));
   });
 
   testWidgets('fresh models with equal nested content do not render again, nested changes do', (tester) async {
