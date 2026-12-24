@@ -1,30 +1,104 @@
-// The live activity (native: android/.../notify/LiveActivity.kt): one ongoing
-// notification Android 16 promotes to a Live Update — the status bar chip, the
-// top of the shade, the lock screen — and HyperOS, ColorOS and MagicOS draw in
-// their islands.
-//
-// What it says is the pet's mood (pet_mood.dart) put into words, from the same
-// reducer, so the island and the pet never disagree; it shows the pet's own
-// picture for that state. Phone control is added natively and outranks this.
-//
-// | 宠物状态 | 实时活动 |
-// |---|---|
-// | thinking / working / juggling / sweeping | running: the clock in the chip |
-// | notification | waiting: 「待确认」/「待回答」 |
-// | attention | done: 「完成」 for the pet's moment, app in the background only |
-// | error | failed: 「出错」, same |
-// | anything else | running while something runs, else nothing |
+// Generic Android 16 / HyperOS / ColorOS / MagicOS Live Update status. The
+// native side owns the chip, shade row, lock screen and islands; Dart only
+// describes ordinary chat work and never depends on a pet or companion.
 
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
 import '../l10n/l10n.dart';
-import '../pets/pet_mood.dart';
-import '../pets/pet_state.dart';
+import '../state/hosts_state.dart';
 import 'chat_alerts.dart' show alertTitle;
 
 enum LiveKind { running, waiting, done, failed }
+
+/// Coarse progress for the conversation currently in front.
+@immutable
+class WorkStep {
+  const WorkStep({required this.phase, this.done = 0, this.total = 0});
+
+  final String phase;
+  final int done;
+  final int total;
+
+  @override
+  bool operator ==(Object other) =>
+      other is WorkStep && other.phase == phase && other.done == done && other.total == total;
+
+  @override
+  int get hashCode => Object.hash(phase, done, total);
+}
+
+/// The conversation a Live Update refers to.
+@immutable
+class LiveTarget {
+  const LiveTarget(this.host, this.sessionId);
+
+  final HostRef host;
+  final String sessionId;
+
+  @override
+  bool operator ==(Object other) => other is LiveTarget && other.host == host && other.sessionId == sessionId;
+
+  @override
+  int get hashCode => Object.hash(host, sessionId);
+
+  Map<String, Object?> toMap() => {'host': host.encode(), 'sessionId': sessionId};
+
+  @override
+  String toString() => 'LiveTarget(${host.kind.name}:${host.id}, $sessionId)';
+}
+
+/// One running conversation. [root] is the conversation a tap opens; a
+/// subagent's [sessionId] remains distinct for progress and ownership.
+@immutable
+class LiveRun {
+  const LiveRun({
+    required this.host,
+    required this.root,
+    required this.sessionId,
+    this.since,
+    this.title,
+    this.subagent = false,
+  });
+
+  final HostRef host;
+  final String root;
+  final String sessionId;
+  final DateTime? since;
+  final String? title;
+  final bool subagent;
+
+  LiveTarget get target => LiveTarget(host, root);
+}
+
+/// One pending approval or question.
+@immutable
+class LivePending {
+  const LivePending({
+    required this.target,
+    this.question = false,
+    this.realEventId,
+    this.approvable = false,
+    this.detail,
+  });
+
+  final LiveTarget target;
+  final bool question;
+  final String? realEventId;
+  final bool approvable;
+  final String? detail;
+}
+
+/// Progress of the conversation currently in front, when known.
+@immutable
+class LiveFocus {
+  const LiveFocus({required this.target, this.title, this.step});
+
+  final LiveTarget target;
+  final String? title;
+  final WorkStep? step;
+}
 
 /// What the live activity says. Equal values are not pushed again.
 @immutable
@@ -35,7 +109,6 @@ class LiveActivity {
     required this.text,
     required this.chip,
     required this.publicText,
-    required this.mood,
     this.since,
     this.step,
     this.target,
@@ -49,42 +122,19 @@ class LiveActivity {
   });
 
   final LiveKind kind;
-
-  /// The conversation's title, masked.
   final String title;
   final String text;
-
-  /// A word or two for the chip and the island.
   final String chip;
-
-  /// Ultra-short 2–5 char label for HyperOS Super Island bigIslandArea.
   final String? focusChip;
-
-  /// The lock screen's line when it hides sensitive content.
   final String publicText;
-
-  /// The pet state whose picture goes with it.
-  final PetStateName mood;
-
-  /// When the run started: the chip counts up from it.
   final DateTime? since;
   final WorkStep? step;
-
-  /// The conversation a tap opens.
-  final PetTarget? target;
-
-  /// The request it waits on (real host eventId only; never synthetic).
+  final LiveTarget? target;
   final String? eventId;
-
-  /// Pending approval request ID when inline Allow/Deny actions are safe to offer.
   final String? requestId;
   final String? approveLabel;
   final String? declineLabel;
-
-  /// True whenever ANY session is still running across connected hosts.
   final bool? hasActiveRuns;
-
-  /// Extra concurrent active runs or pending items beyond the primary one (0 when single).
   final int? badgeCount;
 
   Map<String, Object?> toMap() => {
@@ -93,7 +143,6 @@ class LiveActivity {
     'text': text,
     'chip': chip,
     'publicText': publicText,
-    'mood': mood.name,
     'sinceMs': ?since?.millisecondsSinceEpoch,
     if (step case final s?) ...{
       'phase': s.phase,
@@ -118,7 +167,6 @@ class LiveActivity {
       other.chip == chip &&
       other.focusChip == focusChip &&
       other.publicText == publicText &&
-      other.mood == mood &&
       other.since == since &&
       other.step == step &&
       other.target == target &&
@@ -137,7 +185,6 @@ class LiveActivity {
     chip,
     focusChip,
     publicText,
-    mood,
     since,
     step,
     target,
@@ -153,47 +200,45 @@ class LiveActivity {
   String toString() => 'LiveActivity(${kind.name} "$title" · $text)';
 }
 
-/// What the live activity shows for [pet] (the global pet state); null: nothing.
-///
-/// [titles] holds the titles of conversations seen running (unmasked), so a
-/// finished one keeps its name for its moment. [showDone] / [showFailed]
-/// follow the 「一轮完成」 / 「出错或被停下」 notification switches.
+/// Builds the current generic status. [kind] is ordinary chat state, never a
+/// decorative character state. Done/failed cards are background-only and follow the notification
+/// switches; running and waiting cards remain available in the foreground.
 LiveActivity? liveActivityOf({
-  required PetState pet,
-  required List<PetRun> runs,
-  required List<PetPending> pending,
-  PetFocus? focus,
-  Map<PetTarget, String> titles = const {},
+  required LiveKind kind,
+  List<LiveRun> runs = const [],
+  List<LivePending> pending = const [],
+  LiveTarget? target,
+  LiveFocus? focus,
+  Map<LiveTarget, String> titles = const {},
+  bool foreground = true,
   bool showDone = true,
   bool showFailed = true,
 }) {
   final l10n = appL10n;
-  final roots = {for (final r in runs) PetTarget(r.host, r.root)};
+  final roots = {for (final r in runs) r.target};
   final running = roots.isNotEmpty;
-  final fallbackTarget = pet.target ?? (running ? roots.first : null);
+  final fallbackTarget = target ?? (running ? roots.first : null);
   if (fallbackTarget == null) return null;
 
-  DateTime? started(PetTarget t) {
+  DateTime? started(LiveTarget t) {
     DateTime? first;
     for (final r in runs) {
       final since = r.since;
-      if (r.host != t.host || r.root != t.sessionId || since == null) continue;
+      if (r.target != t || since == null) continue;
       if (first == null || since.isBefore(first)) first = since;
     }
     return first;
   }
 
-  // Its own title while it runs, else the one it last had.
-  String titleFor(PetTarget t) {
+  String titleFor(LiveTarget t) {
     var title = titles[t];
     for (final r in runs) {
       final candidate = r.title;
-      if (r.host == t.host && r.root == t.sessionId && candidate != null && candidate.trim().isNotEmpty) {
+      if (r.target == t && candidate != null && candidate.trim().isNotEmpty) {
         title = candidate;
         break;
       }
     }
-    // The open chat already follows title changes that an older list misses.
     final focusedTitle = focus?.title;
     if (focus?.target == t && focusedTitle != null && focusedTitle.trim().isNotEmpty) {
       title = focusedTitle;
@@ -201,35 +246,31 @@ LiveActivity? liveActivityOf({
     return alertTitle(title);
   }
 
-  /// Picks an actually running conversation when [pet.target] points at a
-  /// finished/unseen conversation whose done/failed card was suppressed.
-  PetTarget? runningTarget() {
+  LiveTarget? runningTarget() {
     if (!running) return null;
-    if (pet.target != null && roots.contains(pet.target)) return pet.target;
-    PetRun? recent;
+    if (target != null && roots.contains(target)) return target;
+    LiveRun? recent;
     for (final r in runs) {
       if (r.subagent) continue;
       if (recent == null || (r.since != null && (recent.since == null || r.since!.isAfter(recent.since!)))) {
         recent = r;
       }
     }
-    return recent != null ? PetTarget(recent.host, recent.root) : roots.first;
+    return recent?.target ?? roots.first;
   }
 
   int badgeCountFor(LiveKind kind) => switch (kind) {
     LiveKind.done || LiveKind.failed => roots.length.clamp(0, 99),
-    LiveKind.waiting => math
-        .max(pending.length - 1, {...roots, for (final p in pending) p.target}.length - 1)
-        .clamp(0, 99),
+    LiveKind.waiting =>
+      math.max(pending.length - 1, {...roots, for (final p in pending) p.target}.length - 1).clamp(0, 99),
     LiveKind.running => (roots.length - 1).clamp(0, 99),
   };
 
-  // More conversations than the one it names: 「· 3 个对话在跑」.
   String counted(String line) => roots.length > 1 ? '$line · ${l10n.liveRunsCount(roots.length)}' : line;
 
   LiveActivity make(
     LiveKind kind,
-    PetTarget target,
+    LiveTarget target,
     String text,
     String chip,
     String focusChip,
@@ -244,7 +285,6 @@ LiveActivity? liveActivityOf({
     chip: chip,
     focusChip: focusChip,
     publicText: publicText,
-    mood: pet.state,
     step: step,
     since: kind == LiveKind.running || kind == LiveKind.waiting ? started(target) : null,
     target: target,
@@ -256,98 +296,102 @@ LiveActivity? liveActivityOf({
     badgeCount: badgeCountFor(kind),
   );
 
-  LiveActivity? runningAs(PetStateName state) {
-    final target = runningTarget();
-    if (target == null) return null;
-    // Never attach the open chat's progress to another host or a child run.
-    final current =
-        focus?.target == target && runs.any((r) => r.host == target.host && r.sessionId == target.sessionId);
-    final step = current ? focus?.step : null;
-    if (step != null && state != PetStateName.juggling && state != PetStateName.sweeping) {
-      final label = switch (step.phase) {
-        'reply' => l10n.liveStepReply,
-        'stop' => l10n.liveStepStop,
-        'retry' => l10n.liveStepRetry,
-        'connect' => l10n.liveStepConnect,
-        'read' => l10n.liveStepRead,
-        'search' => l10n.liveStepSearch,
-        'edit' => l10n.liveStepEdit,
-        'shell' => l10n.liveStepShell,
-        'plan' => l10n.liveStepPlan,
-        'tool' => l10n.liveStepTool,
-        'team' => l10n.liveChipJuggling,
-        'compact' => l10n.liveChipSweeping,
-        _ => l10n.liveChipThinking,
-      };
-      final progress = step.total > 0 && step.done >= 0 && step.done <= step.total
-          ? ' · ${step.done}/${step.total}'
-          : '';
-      return make(LiveKind.running, target, counted('$label$progress'), label, label, l10n.livePublicRunning, step: step);
-    }
-    final (text, chip, focusChip) = switch (state) {
-      PetStateName.working => (l10n.liveWorking, l10n.liveChipWorking, l10n.liveFocusChipWorking),
-      PetStateName.juggling => (l10n.liveJuggling, l10n.liveChipJuggling, l10n.liveFocusChipJuggling),
-      PetStateName.sweeping => (l10n.liveSweeping, l10n.liveChipSweeping, l10n.liveFocusChipSweeping),
-      _ => (l10n.liveThinking, l10n.liveChipThinking, l10n.liveFocusChipThinking),
-    };
-    return make(LiveKind.running, target, counted(text), chip, focusChip, l10n.livePublicRunning);
+  if (kind == LiveKind.waiting) {
+    final request = pending.where((p) => p.target == fallbackTarget).firstOrNull ?? pending.firstOrNull;
+    final target = request?.target ?? fallbackTarget;
+    final question = request?.question ?? false;
+    final realEventId = request?.realEventId;
+    final requestId = !question && (request?.approvable ?? false) ? realEventId : null;
+    final detail = request?.detail;
+    final line = detail != null && detail.isNotEmpty
+        ? detail
+        : (question ? l10n.commonWaitingAnswer : l10n.commonWaitingApproval);
+    return make(
+      LiveKind.waiting,
+      target,
+      counted(line),
+      question ? l10n.liveChipQuestion : l10n.liveChipApproval,
+      question ? l10n.liveFocusChipQuestion : l10n.liveFocusChipApproval,
+      l10n.livePublicWaiting,
+      eventId: realEventId,
+      requestId: requestId,
+    );
   }
 
-  switch (pet.state) {
-    case PetStateName.notification:
-      final request = pending.where((p) => p.target == fallbackTarget).firstOrNull ?? pending.firstOrNull;
-      final target = request?.target ?? fallbackTarget;
-      final question = request?.question ?? false;
-      final realEventId = request?.realEventId;
-      final requestId = !question && (request?.approvable ?? false) ? realEventId : null;
-      final detail = request?.detail;
-      final line = detail != null && detail.isNotEmpty
-          ? detail
-          : (question ? l10n.commonWaitingAnswer : l10n.commonWaitingApproval);
-      return make(
-        LiveKind.waiting,
-        target,
-        counted(line),
-        question ? l10n.liveChipQuestion : l10n.liveChipApproval,
-        question ? l10n.liveFocusChipQuestion : l10n.liveFocusChipApproval,
-        l10n.livePublicWaiting,
-        eventId: realEventId,
-        requestId: requestId,
-      );
-    case PetStateName.attention when !pet.foreground && showDone:
-      return make(
-        LiveKind.done,
-        fallbackTarget,
-        l10n.statePetDone,
-        l10n.liveChipDone,
-        l10n.liveFocusChipDone,
-        l10n.livePublicDone,
-      );
-    case PetStateName.error when !pet.foreground && showFailed:
-      return make(
-        LiveKind.failed,
-        fallbackTarget,
-        l10n.statePetFailed,
-        l10n.liveChipFailed,
-        l10n.liveFocusChipFailed,
-        l10n.livePublicFailed,
-      );
-    case PetStateName.thinking || PetStateName.working || PetStateName.juggling || PetStateName.sweeping:
-      return runningAs(pet.state);
-    default:
-      return runningAs(PetStateName.thinking);
+  if (kind == LiveKind.done) {
+    if (foreground || !showDone) return null;
+    return make(
+      LiveKind.done,
+      fallbackTarget,
+      l10n.stateAlertTurnDone,
+      l10n.liveChipDone,
+      l10n.liveFocusChipDone,
+      l10n.livePublicDone,
+    );
   }
+
+  if (kind == LiveKind.failed) {
+    if (foreground || !showFailed) return null;
+    return make(
+      LiveKind.failed,
+      fallbackTarget,
+      l10n.stateAlertTurnFailed,
+      l10n.liveChipFailed,
+      l10n.liveFocusChipFailed,
+      l10n.livePublicFailed,
+    );
+  }
+
+  final runningTarget = runningTarget();
+  if (runningTarget == null) return null;
+  final current =
+      focus?.target == runningTarget &&
+      runs.any((r) => r.target == runningTarget && r.sessionId == runningTarget.sessionId);
+  final step = current ? focus?.step : null;
+  if (step != null) {
+    final label = switch (step.phase) {
+      'reply' => l10n.liveStepReply,
+      'stop' => l10n.liveStepStop,
+      'retry' => l10n.liveStepRetry,
+      'connect' => l10n.liveStepConnect,
+      'read' => l10n.liveStepRead,
+      'search' => l10n.liveStepSearch,
+      'edit' => l10n.liveStepEdit,
+      'shell' => l10n.liveStepShell,
+      'plan' => l10n.liveStepPlan,
+      'tool' => l10n.liveStepTool,
+      'team' => l10n.liveChipJuggling,
+      'compact' => l10n.liveChipSweeping,
+      _ => l10n.liveChipThinking,
+    };
+    final progress = step.total > 0 && step.done >= 0 && step.done <= step.total ? ' · ${step.done}/${step.total}' : '';
+    return make(
+      LiveKind.running,
+      runningTarget,
+      counted('$label$progress'),
+      label,
+      label,
+      l10n.livePublicRunning,
+      step: step,
+    );
+  }
+  return make(
+    LiveKind.running,
+    runningTarget,
+    counted(l10n.liveThinking),
+    l10n.liveChipThinking,
+    l10n.liveFocusChipThinking,
+    l10n.livePublicRunning,
+  );
 }
 
-/// Remembers titles from [runs] and then the current [focus], newest last,
-/// keeping at most [max].
-void learnLiveTitles(Map<PetTarget, String> titles, List<PetRun> runs, {PetFocus? focus, int max = 32}) {
+/// Remembers titles from [runs] and then the current [focus], newest last.
+void learnLiveTitles(Map<LiveTarget, String> titles, List<LiveRun> runs, {LiveFocus? focus, int max = 32}) {
   for (final r in runs) {
     final title = r.title;
     if (title == null || title.trim().isEmpty) continue;
-    final key = PetTarget(r.host, r.root);
-    titles.remove(key);
-    titles[key] = title;
+    titles.remove(r.target);
+    titles[r.target] = title;
   }
   final focusedTitle = focus?.title;
   if (focus != null && focusedTitle != null && focusedTitle.trim().isNotEmpty) {

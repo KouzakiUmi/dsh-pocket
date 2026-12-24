@@ -12,8 +12,6 @@ import 'package:dsh_app/ui/chat/voice/voice_controller.dart';
 import 'package:dsh_app/ui/chat/widgets/attachments.dart';
 import 'package:dsh_app/ui/chat/widgets/quote_chip.dart';
 import 'package:dsh_app/ui/chat/widgets/send_mode.dart';
-import 'package:dsh_app/ui/hive/hive_bits.dart';
-import 'package:dsh_app/ui/hive/hive_files.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -114,7 +112,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('retry after a failed update resends every preview on the bumped revision and resets events', (tester) async {
+  testWidgets('retry after a failed update resends every preview on the bumped revision and resets events', (
+    tester,
+  ) async {
     final bytesA = await solidPng(tester, 0xffcc3344);
     final bytesB = await solidPng(tester, 0xff228855);
     final previewA = (await tester.runAsync(() => composerPreview(bytesA)))!;
@@ -239,33 +239,5 @@ void main() {
     await views.pick('send');
     expect(sent, 1);
     await tester.pumpWidget(const SizedBox.shrink());
-  });
-
-  testWidgets('Hive uses the same keys and removal while sending only through its own callback', (tester) async {
-    final sent = <String>[];
-    final removed = <DraftAttachment>[];
-    final file = DraftAttachment(name: 'hive.txt', bytes: Uint8List(12));
-    await show(
-      tester,
-      Column(
-        children: [
-          HiveFileTray(files: [file], onRemove: removed.add),
-          HiveInput(
-            hint: 'message',
-            onSend: (text) async {
-              sent.add(text);
-              return true;
-            },
-          ),
-        ],
-      ),
-    );
-    await views.pick('hive', index: 0, method: 'remove');
-    expect(removed, [file]);
-    await tester.enterText(find.byType(TextField), 'test hive');
-    await pumpFrames(tester);
-    await views.pick('send');
-    await pumpFrames(tester);
-    expect(sent, ['test hive']);
   });
 }

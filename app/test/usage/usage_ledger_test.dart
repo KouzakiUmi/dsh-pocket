@@ -239,7 +239,7 @@ void main() {
         rom: 'originos 5.0',
       );
       final record = UsageDayRecord(
-        counts: {UsageCount.turns: 2, UsageCount.tavern: 9000, UsageCount.room: 2, UsageCount.call: 1},
+        counts: {UsageCount.turns: 2, UsageCount.call: 1},
         tokensIn: 3000000000,
         tokensOut: 4567,
       );
@@ -263,8 +263,6 @@ void main() {
         'share': 0,
         'gen': 0,
         'plugins': 0,
-        'tavern': 5000,
-        'room': 2,
         'call': 1,
         'tok_in': 2000000000,
         'tok_out': 4567,
@@ -291,8 +289,8 @@ void main() {
       expect(usageProblem({...v3, 'rom': ''}, now), 'rom');
       expect(usageProblem({...body(version: 1), 'v': 2}, now), 'model');
       // v3's counts only in v3, and all of them there.
-      expect(usageProblem({...v2, 'v': 3}, now), 'counts.tavern');
-      expect(usageProblem({...v3, 'v': 2}, now), 'counts.tavern');
+      expect(usageProblem({...v2, 'v': 3}, now), 'counts.call');
+      expect(usageProblem({...v3, 'v': 2}, now), 'counts.call');
       Map<String, Object?> v3Counts(String key, Object? value) => {
         ...v3,
         'counts': {...(v3['counts']! as Map<String, Object?>), key: value},

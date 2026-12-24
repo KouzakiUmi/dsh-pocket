@@ -7,7 +7,6 @@ import 'package:flutter/widgets.dart';
 
 import 'adapters/cordis_adapter.dart';
 import 'adapters/dsh_ui_panel_adapter.dart';
-import 'adapters/pet_adapter.dart';
 import 'adapters/schema_config_adapter.dart';
 import 'seat_inventory.dart';
 import 'seat_models.dart';
@@ -25,7 +24,7 @@ enum NativeCoverage {
 
 /// Draws some occupants with native widgets.
 abstract interface class NativeSlotAdapter {
-  /// `schema-config`, `cordis`, `dsh-ui-panel`, `pet`.
+  /// `schema-config`, `cordis`, `dsh-ui-panel`.
   String get id;
 
   /// Slot keys it serves.
@@ -102,9 +101,9 @@ class SlotAdapterRegistry {
     adapters.forEach(register);
   }
 
-  /// The first batch (§4.2): schema forms, Cordis, declarative panels, pets.
+  /// The first batch (§4.2): schema forms, Cordis and declarative panels.
   factory SlotAdapterRegistry.standard() =>
-      SlotAdapterRegistry(const [SchemaConfigAdapter(), CordisAdapter(), DshUiPanelAdapter(), PetAdapter()]);
+      SlotAdapterRegistry(const [SchemaConfigAdapter(), CordisAdapter(), DshUiPanelAdapter()]);
 
   final List<NativeSlotAdapter> _adapters = [];
 

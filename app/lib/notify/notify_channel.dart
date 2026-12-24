@@ -251,13 +251,12 @@ class NotifyAction {
   final String? actionId;
 }
 
-/// What the live activity is told: whether it is on, the pet whose pictures
-/// it shows, and what the agent does ([LiveActivity]; null: nothing).
+/// What the live activity is told: whether it is on and what ordinary chat
+/// work is doing ([LiveActivity]; null: nothing).
 @immutable
 class LivePush {
   const LivePush({
     required this.enabled,
-    this.packId,
     this.activity,
     this.focusChip,
     this.requestId,
@@ -272,7 +271,6 @@ class LivePush {
   });
 
   final bool enabled;
-  final String? packId;
   final LiveActivity? activity;
   final String? focusChip;
   final String? requestId;
@@ -287,7 +285,6 @@ class LivePush {
 
   Map<String, Object?> toMap() => {
     'enabled': enabled,
-    'packId': ?packId,
     'activity': ?activity?.toMap(),
     'focusChip': ?focusChip,
     'requestId': ?requestId,
@@ -305,7 +302,6 @@ class LivePush {
   bool operator ==(Object other) =>
       other is LivePush &&
       other.enabled == enabled &&
-      other.packId == packId &&
       other.activity == activity &&
       other.focusChip == focusChip &&
       other.requestId == requestId &&
@@ -321,7 +317,6 @@ class LivePush {
   @override
   int get hashCode => Object.hash(
     enabled,
-    packId,
     activity,
     focusChip,
     requestId,
@@ -509,9 +504,7 @@ class NotifyChannel {
       if (stillCurrent?.call() == false) return false;
       final system = await status().timeout(const Duration(seconds: 2));
       if (stillCurrent?.call() == false) return false;
-      final channelOpen = post.attention
-          ? system.attention
-          : (post.kind == 'failed' ? system.failed : system.done);
+      final channelOpen = post.attention ? system.attention : (post.kind == 'failed' ? system.failed : system.done);
       if (!system.native || !system.enabled || !channelOpen) return false;
       await _methods
           .invokeMethod<void>('show', post.toMap(ohos: Platform.operatingSystem == 'ohos'))
@@ -566,8 +559,8 @@ class NotifyChannel {
   /// Refreshes native notification channel names (including `dsh-live`) after a locale change.
   Future<void> refreshChannels({String? locale}) => _call('updateChannels', {'locale': ?locale});
 
-  /// [live] on iOS, with what only iOS draws itself (live_activity_state.dart):
-  /// the pet's still, the theme's colours, the words on the card.
+  /// [live] on iOS, with what only iOS draws itself: the theme's colours and
+  /// the words on the card.
   Future<void> liveWith(LivePush push, Map<String, Object?> extras) => _call('live', {...push.toMap(), ...extras});
 
   /// 停止 on the Android or iOS live activity: [stop] the conversation, answering whether it did.

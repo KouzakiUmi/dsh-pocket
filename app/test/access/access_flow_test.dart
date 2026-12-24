@@ -46,8 +46,7 @@ Future<ProviderContainer> _pump(
   return ProviderScope.containerOf(tester.element(find.byType(MaterialApp)));
 }
 
-String _primaryLabel(WidgetTester tester) =>
-    (tester.widget<FilledButton>(find.byKey(_primary)).child! as Text).data!;
+String _primaryLabel(WidgetTester tester) => (tester.widget<FilledButton>(find.byKey(_primary)).child! as Text).data!;
 
 Future<void> _tapPrimary(WidgetTester tester) async {
   await tester.ensureVisible(find.byKey(_primary));
@@ -202,7 +201,10 @@ void main() {
         ('允许自启动', '去设置'),
       ]) {
         expect(
-          find.descendant(of: find.ancestor(of: find.text(title), matching: find.byType(InkWell)), matching: find.text(state)),
+          find.descendant(
+            of: find.ancestor(of: find.text(title), matching: find.byType(InkWell)),
+            matching: find.text(state),
+          ),
           findsOneWidget,
           reason: title,
         );
@@ -415,7 +417,6 @@ void main() {
       }
       for (final (feature, title) in [
         (AccessFeature.files, '读写手机里的文件'),
-        (AccessFeature.pet, '桌宠与悬浮窗'),
         (AccessFeature.phone, '手机操控'),
         (AccessFeature.background, '后台持续运行'),
         (AccessFeature.voice, '语音输入'),

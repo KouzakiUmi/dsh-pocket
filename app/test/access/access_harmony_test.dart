@@ -191,7 +191,6 @@ void main() {
     test('Android: exactly what it always had, in that order, never 回复提醒', () {
       expect(accessFeaturesFor('android'), [
         AccessFeature.files,
-        AccessFeature.pet,
         AccessFeature.phone,
         AccessFeature.background,
         AccessFeature.voice,

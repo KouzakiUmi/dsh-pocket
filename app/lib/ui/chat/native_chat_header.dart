@@ -60,15 +60,7 @@ class _AndroidChatHeaderState extends ConsumerState<_AndroidChatHeader> with Sch
     final target = _target();
     final items = <Map<String, Object>>[];
     final actions = <String, VoidCallback>{};
-    void add(
-      String kind,
-      String label,
-      VoidCallback? tap, {
-      IconData? icon,
-      String? text,
-      String? detail,
-      Color? dot,
-    }) {
+    void add(String kind, String label, VoidCallback? tap, {IconData? icon, String? text, String? detail, Color? dot}) {
       items.add({
         'kind': kind,
         'label': label,
@@ -212,11 +204,7 @@ class _AndroidChatHeaderState extends ConsumerState<_AndroidChatHeader> with Sch
       }),
       onAction: (call) async {
         if (!mounted || call.method != 'pick' || revision != _revision || _target() != target) return;
-        if (call.arguments case {
-          'kind': String kind,
-          'revision': int version,
-          'event': int event,
-        }) {
+        if (call.arguments case {'kind': String kind, 'revision': int version, 'event': int event}) {
           if (version != revision || event <= _lastEvent) return;
           final action = actions[kind];
           if (action == null) return;

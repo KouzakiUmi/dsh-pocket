@@ -6,7 +6,6 @@
 import 'dart:async';
 
 import 'package:dsh_app/state/android_features.dart';
-import 'package:dsh_app/state/app_mode_state.dart';
 import 'package:dsh_app/state/quick_panel_state.dart';
 import 'package:dsh_app/state/slim_mode_state.dart';
 import 'package:dsh_app/state/table_tint_state.dart';
@@ -134,7 +133,6 @@ void main() {
     const viewType = 'dsh/native/quick_panel_items';
     const pageType = 'dsh/native/settings_page';
     const homeType = 'ui_mode';
-    const startupType = 'startup_mode';
     const tintType = 'table_tint';
     const slimType = 'slim_mode';
     final channels = <String, MethodChannel>{};
@@ -172,11 +170,7 @@ void main() {
       return 920 + (args['id'] as int);
     });
     addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform_views, null));
-    // Make all three modes available in both development and release builds.
-    SharedPreferences.setMockInitialValues({
-      SlimModeController.optInKey(SlimFeature.companion): true,
-      SlimModeController.optInKey(SlimFeature.tavern): true,
-    });
+    SharedPreferences.setMockInitialValues({});
     final describe = engine.recordedDescribe();
     final conversation = (describe['namespaces'] as List).singleWhere((ns) => ns['ns'] == 'ui-conversation');
     final schema = conversation['schema'] as Map;
@@ -199,10 +193,7 @@ void main() {
     final control = tester.widget<AndroidView>(find.byType(AndroidView));
     expect(control.viewType, pageType);
     expect(control.gestureRecognizers?.single.type, EagerGestureRecognizer);
-    expect(
-      models.keys,
-      containsAll([slimType, tintType, homeType, startupType, 'chat', 'feedback', 'web', 'start', 'quick']),
-    );
+    expect(models.keys, containsAll([slimType, tintType, homeType, 'chat', 'feedback', 'web', 'start', 'quick']));
     final pageEpoch = models[pageType]!['viewEpoch'] as int;
     Future<void> row(String id, Object value) =>
         send(pageType, 'row', {'viewEpoch': pageEpoch, 'id': id, 'value': value});
@@ -220,8 +211,6 @@ void main() {
     expect(host.namespaces['ui-conversation']!.user.containsKey('maxConcurrentFileUploads'), isFalse);
     await row('ui-conversation:busyEnter', 1);
     expect(host.namespaces['ui-conversation']!.user['busyEnter'], 'steer');
-    final startupEpoch = models[startupType]!['viewEpoch'] as int;
-    final selectTavern = {'viewEpoch': startupEpoch, 'seq': 1, 'id': 'tavern'};
     await row('quick-panel-items', true);
     expect(_inSheet(find.byType(AndroidView)), findsOneWidget);
     expect(_inSheet(find.byType(ReorderableListView)), findsNothing);
@@ -233,8 +222,6 @@ void main() {
     final tintEpoch = models[tintType]!['viewEpoch'] as int;
     final fill = {'viewEpoch': tintEpoch, 'seq': 1, 'id': 'fill'};
     final hideCommunity = {'viewEpoch': epoch, 'seq': 1, 'id': 'community', 'shown': false};
-    await send(startupType, 'select', selectTavern);
-    expect(container.read(appModeProvider).startup, AppMode.work);
     await send(homeType, 'select', openWeb);
     expect(container.read(uiModeProvider).mode, UiMode.native);
     await send(tintType, 'select', fill);
@@ -254,8 +241,6 @@ void main() {
     expect(models[homeType]!['viewEpoch'], homeEpoch + 1);
     expect(models[tintType]!['viewEpoch'], tintEpoch + 1);
     expect(models[slimType]!['viewEpoch'], epoch + 1);
-    await send(startupType, 'select', selectTavern);
-    expect(container.read(appModeProvider).startup, AppMode.work);
     await send(homeType, 'select', openWeb);
     expect(container.read(uiModeProvider).mode, UiMode.native);
     await send(tintType, 'select', fill);
@@ -271,23 +256,6 @@ void main() {
     expect(container.read(tableTintProvider), TableTint.fill);
     expect((await SharedPreferences.getInstance()).getString(TableTintController.key), 'fill');
     expect(await _stored(), ['plugins', 'settings']);
-
-    // Selecting the launch mode does not switch homes or open the tavern now.
-    final live = models[startupType]!['viewEpoch'] as int;
-    expect(live, startupEpoch + 1);
-    await send(startupType, 'select', {...selectTavern, 'viewEpoch': live});
-    expect(container.read(appModeProvider).startup, AppMode.tavern);
-    expect(container.read(uiModeProvider).mode, UiMode.native);
-    expect(find.byType(InterfacePage), findsOneWidget);
-    await send(slimType, 'toggle', {'viewEpoch': epoch + 1, 'seq': 2, 'id': 'tavern', 'shown': false});
-    expect(models[startupType]!['reselectWork'], isTrue);
-    final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getString(AppModeController.key), 'tavern');
-    await send(startupType, 'select', {'viewEpoch': live, 'seq': 2, 'id': 'work'});
-    expect(prefs.getString(AppModeController.key), 'tavern');
-    await send(startupType, 'select', {'viewEpoch': live + 1, 'seq': 1, 'id': 'work'});
-    expect(prefs.getString(AppModeController.key), 'work');
-    expect(models[startupType]!['reselectWork'], isFalse);
   });
 
   testWidgets('the sheet: what shows first, in order, then the rest', (tester) async {

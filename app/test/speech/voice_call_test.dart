@@ -277,7 +277,7 @@ void main() {
     expect(rig.conversation.sent.last, '（被打断在：好的，）\n换个话题吧');
   });
 
-  test('verbatim companion call keeps app hint and cut-off assistant words out of the human prompt', () async {
+  test('verbatim call keeps app hint and cut-off assistant words out of the human prompt', () async {
     final rig = await speaking(verbatim: true);
     expect(rig.conversation.sent.single, '今天天气怎么样');
     await over(rig, '换个话题吧');

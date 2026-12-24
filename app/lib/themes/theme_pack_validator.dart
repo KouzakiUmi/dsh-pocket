@@ -1,13 +1,12 @@
 // Strict validation for theme pack archives (theme.json + optional PNGs/fonts).
-// Shares the ZIP structure, Unicode alias, strict UTF-8 JSON and PNG integrity
-// gates with pet_pack_validator.dart and the Workshop Worker.
+// Shares generic ZIP structure, Unicode alias, strict UTF-8 JSON and PNG
+// integrity gates with other local pack formats.
 
 import 'dart:convert';
 import 'dart:typed_data';
 
-import '../pets/pet_name_alias.dart';
-import '../pets/pet_pack_validator.dart';
-import '../workshop/workshop_models.dart' show workshopLicenses;
+import 'theme_archive.dart';
+import 'theme_name_alias.dart';
 import 'theme_pack.dart';
 
 const themeJsonCap = 128 * 1024;
@@ -16,6 +15,17 @@ const themeFontByteCap = 16 * 1024 * 1024;
 const themeTotalAssetByteCap = 32 * 1024 * 1024;
 const themeImageSideCap = 4096;
 const themeImageDecodedCap = 16 * 1024 * 1024;
+
+const themeLicenses = {
+  'CC0-1.0',
+  'CC-BY-4.0',
+  'CC-BY-SA-4.0',
+  'MIT',
+  'Apache-2.0',
+  'BSD-2-Clause',
+  'BSD-3-Clause',
+  'LicenseRef-Author-Permission',
+};
 
 class ThemeValidationException implements Exception {
   const ThemeValidationException(this.code, [this.detail]);
@@ -108,16 +118,16 @@ class ThemePackValidator {
   ThemePackValidator._();
 
   static ValidatedThemePack validateArchive(Uint8List bytes, {bool market = false}) {
-    final PetArchive archive;
+    final PackArchive archive;
     try {
-      archive = PetArchive.read(bytes);
-    } on PetValidationException catch (error) {
+      archive = PackArchive.read(bytes);
+    } on PackValidationException catch (error) {
       throw ThemeValidationException(error.code, error.path);
     }
     return validateThemeArchive(archive, market: market);
   }
 
-  static ValidatedThemePack validateThemeArchive(PetArchive archive, {bool market = false}) {
+  static ValidatedThemePack validateThemeArchive(PackArchive archive, {bool market = false}) {
     final candidates = archive.manifestPaths('theme.json');
     _need(candidates.length == 1, 'archive-theme-count');
     final manifestPath = candidates.single;
@@ -125,8 +135,8 @@ class ThemePackValidator {
 
     final Object? decoded;
     try {
-      decoded = decodePetJson(archive.readFile(manifestPath, maxBytes: themeJsonCap));
-    } on PetValidationException catch (error) {
+      decoded = decodePackJson(archive.readFile(manifestPath, maxBytes: themeJsonCap), maxBytes: themeJsonCap);
+    } on PackValidationException catch (error) {
       throw ThemeValidationException(error.code, error.path);
     }
     _need(decoded is Map<String, Object?>, 'theme-json-object');
@@ -142,7 +152,7 @@ class ThemePackValidator {
     final referenced = <String>{...pack.referencedImages, ...pack.referencedFonts};
     final aliases = <String>{};
     for (final asset in referenced) {
-      final alias = petNameAlias(asset);
+      final alias = themeNameAlias(asset);
       _need(aliases.add(alias), 'theme-asset-alias', asset);
     }
 
@@ -157,7 +167,7 @@ class ThemePackValidator {
       final Uint8List data;
       try {
         data = archive.readFile(fullPath, maxBytes: cap < remaining ? cap : remaining);
-      } on PetValidationException catch (error) {
+      } on PackValidationException catch (error) {
         throw ThemeValidationException(
           error.code == 'archive-member-size' ? 'theme-asset-too-large' : error.code,
           name,
@@ -184,7 +194,7 @@ class ThemePackValidator {
 
     if (market) {
       _need(
-        pack.author != null && pack.license != null && workshopLicenses.contains(pack.license) && pack.source != null,
+        pack.author != null && pack.license != null && themeLicenses.contains(pack.license) && pack.source != null,
         'theme-metadata',
       );
     }
@@ -194,7 +204,7 @@ class ThemePackValidator {
     final allReferenced = <String>{...referencedImages, ...referencedFonts};
     final aliases = <String>{};
     for (final name in allReferenced) {
-      _need(aliases.add(petNameAlias(name)), 'theme-asset-alias', name);
+      _need(aliases.add(themeNameAlias(name)), 'theme-asset-alias', name);
     }
 
     final kept = <String, Uint8List>{};

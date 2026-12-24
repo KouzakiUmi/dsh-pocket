@@ -34,8 +34,8 @@ Future<void> showEasterEggTicketDialog(BuildContext context, WidgetRef ref) asyn
 /// Shows the frosted-glass Deep-Sea Keepsake Cabinet bottom sheet.
 Future<void> showEasterEggCabinetSheet(BuildContext context, WidgetRef ref) async {
   final notifier = ref.read(easterEggProvider.notifier);
-  final signals = await notifier.readAmbientSignals();
-  notifier.syncAmbientBadges(hasCompanion: signals.hasCompanion, hasRemoteHost: signals.hasRemoteHost);
+  final hasRemoteHost = await notifier.readAmbientSignals();
+  notifier.syncAmbientBadges(hasRemoteHost: hasRemoteHost);
   if (!context.mounted) return;
   final reopenTicket = await showAppSheet<bool>(
     context,
@@ -501,14 +501,6 @@ class EasterEggCabinetSheet extends ConsumerWidget {
         title: l10n.easterEggBadgeNightTitle,
         desc: l10n.easterEggBadgeNightDesc,
         hint: l10n.easterEggBadgeNightHint,
-      ),
-      _BadgeSpec(
-        id: EasterEggBadgeId.cabinConfidant,
-        icon: AppIcons.postLikeActive,
-        slot: 3,
-        title: l10n.easterEggBadgeCabinTitle,
-        desc: l10n.easterEggBadgeCabinDesc,
-        hint: l10n.easterEggBadgeCabinHint,
       ),
       _BadgeSpec(
         id: EasterEggBadgeId.horizonVoyager,

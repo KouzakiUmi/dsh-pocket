@@ -27,7 +27,10 @@ void main() {
     test('only the makers\' switches go to the native side, by its names', () {
       expect([for (final i in _i) ?i.vendorWire], ['background', 'autostart', 'popup']);
       expect(
-        [for (final i in _i) if (i.dialogOn('android')) i],
+        [
+          for (final i in _i)
+            if (i.dialogOn('android')) i,
+        ],
         [AccessItem.mic, AccessItem.storage, AccessItem.battery],
       );
     });
@@ -36,7 +39,6 @@ void main() {
   group('feature → items', () {
     test('on vivo', () {
       expect(accessItemsFor(AccessFeature.files, 'vivo'), [AccessItem.storage]);
-      expect(accessItemsFor(AccessFeature.pet, 'vivo'), [AccessItem.overlay]);
       expect(accessItemsFor(AccessFeature.phone, 'vivo'), [
         AccessItem.notifications,
         AccessItem.accessibility,
@@ -62,7 +64,7 @@ void main() {
       expect(accessItemsFor(AccessFeature.phone, 'oppo'), [AccessItem.notifications, AccessItem.accessibility]);
     });
 
-    test('the walk takes each item once: dialogs, pages, the makers\' pages, the window last', () {
+    test('the walk takes each item once: dialogs, pages, then the makers\' pages', () {
       expect(accessWalk(AccessFeature.values, 'vivo'), _i);
       expect(accessWalk({AccessFeature.phone, AccessFeature.background}, 'xiaomi'), [
         AccessItem.notifications,
@@ -72,11 +74,7 @@ void main() {
         AccessItem.accessibility,
         AccessItem.popup,
       ]);
-      expect(accessWalk({AccessFeature.pet, AccessFeature.phone}, null), [
-        AccessItem.notifications,
-        AccessItem.accessibility,
-        AccessItem.overlay,
-      ]);
+      expect(accessWalk({AccessFeature.phone}, null), [AccessItem.notifications, AccessItem.accessibility]);
       expect(accessWalk(const [], 'vivo'), isEmpty);
     });
   });
@@ -100,8 +98,13 @@ void main() {
   });
 
   group('「先允许受限制的设置」', () {
-    int? step(RestrictedSettingsState? state, {bool mayNeed = true, bool tried = false, bool was = false, bool info = false}) =>
-        restrictedStep(state: state, mayNeed: mayNeed, tried: tried, wasRestricted: was, appInfoVisited: info);
+    int? step(
+      RestrictedSettingsState? state, {
+      bool mayNeed = true,
+      bool tried = false,
+      bool was = false,
+      bool info = false,
+    }) => restrictedStep(state: state, mayNeed: mayNeed, tried: tried, wasRestricted: was, appInfoVisited: info);
 
     test('the system says where the person is', () {
       expect(step(RestrictedSettingsState.guarded), 1);
@@ -121,11 +124,24 @@ void main() {
     });
 
     test('the device facts behind "may apply"', () {
-      expect(const PhoneDevice(restricted: RestrictedSettingsState.clear, sdkInt: 34, sideloaded: true).mayNeedRestrictedSettings, isFalse);
-      expect(const PhoneDevice(restricted: RestrictedSettingsState.guarded, sideloaded: false).mayNeedRestrictedSettings, isTrue);
+      expect(
+        const PhoneDevice(
+          restricted: RestrictedSettingsState.clear,
+          sdkInt: 34,
+          sideloaded: true,
+        ).mayNeedRestrictedSettings,
+        isFalse,
+      );
+      expect(
+        const PhoneDevice(restricted: RestrictedSettingsState.guarded, sideloaded: false).mayNeedRestrictedSettings,
+        isTrue,
+      );
       expect(const PhoneDevice(sdkInt: 34, sideloaded: true).mayNeedRestrictedSettings, isTrue);
       expect(const PhoneDevice(sdkInt: 32).mayNeedRestrictedSettings, isFalse);
-      expect(PhoneDevice.fromMap(const {'restricted': 'acknowledged'}).restricted, RestrictedSettingsState.acknowledged);
+      expect(
+        PhoneDevice.fromMap(const {'restricted': 'acknowledged'}).restricted,
+        RestrictedSettingsState.acknowledged,
+      );
       expect(PhoneDevice.fromMap(const {'restricted': 'nonsense'}).restricted, isNull);
     });
   });

@@ -166,13 +166,12 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('slim-continue')));
       await frames(tester);
 
-      await tester.tap(find.byKey(const ValueKey('slim-feature-tavern')));
       await tester.tap(find.byKey(const ValueKey('slim-feature-community')));
       await frames(tester, 3);
       await tester.tap(find.byKey(const ValueKey('access-primary')));
       await frames(tester);
       expect(find.byType(AppearanceStepPage), findsOneWidget);
-      expect(rig.container.read(slimModeProvider).hidden, {SlimFeature.tavern, SlimFeature.community});
+      expect(rig.container.read(slimModeProvider).hidden, {SlimFeature.community});
       expect(rig.prefs.setupStep, SetupStep.appearance);
     });
 
@@ -206,7 +205,9 @@ void main() {
       expect(rig.runtime.calls, ['install']);
     });
 
-    testWidgets('after 外观, what DSH Pocket should do: step 4 of 5, beside the unpack, kept on a relaunch', (tester) async {
+    testWidgets('after 外观, what DSH Pocket should do: step 4 of 5, beside the unpack, kept on a relaunch', (
+      tester,
+    ) async {
       final rig = await pumpGate(tester);
       await chooseThisPhone(tester);
       rig.runtime.unpack(0.3);

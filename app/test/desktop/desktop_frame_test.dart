@@ -6,13 +6,14 @@ import 'package:dsh_app/desktop/this_computer.dart';
 import 'package:dsh_app/desktop/ui/desktop_layout_state.dart';
 import 'package:dsh_app/desktop/ui/desktop_sidebar.dart';
 import 'package:dsh_app/desktop/ui/first_run.dart';
+import 'package:dsh_app/desktop/ui/devices_page.dart';
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/phone_state.dart' show phoneChannelProvider;
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/common/side_insets.dart';
 import 'package:dsh_app/ui/features/all_features_page.dart';
-import 'package:dsh_app/ui/hive/hive_page.dart';
+import 'package:dsh_app/ui/remote/agents_page.dart';
 import 'package:dsh_app/ui/settings/settings_screen.dart';
 import 'package:dsh_app/ui/shell/home_shell.dart';
 import 'package:dsh_app/ui/shell/sessions_drawer.dart';
@@ -71,19 +72,19 @@ void main() {
   });
   tearDown(thawClocks);
 
-  testWidgets('Ctrl+1…4 change the part in front and keep the one left', (tester) async {
+  testWidgets('Ctrl+1…3 change the part in front and keep the one left', (tester) async {
     final container = await _pump(tester);
     expect(container.read(desktopSectionProvider), DesktopSection.chat);
 
     await _command(tester, LogicalKeyboardKey.digit2);
-    expect(container.read(desktopSectionProvider), DesktopSection.hive);
-    expect(_onScreen(tester, find.byType(HivePage)), isTrue);
+    expect(container.read(desktopSectionProvider), DesktopSection.devices);
+    expect(_onScreen(tester, find.byType(DevicesPage)), isTrue);
 
     await _command(tester, LogicalKeyboardKey.digit3);
-    expect(container.read(desktopSectionProvider), DesktopSection.devices);
-    expect(_onScreen(tester, find.byType(HivePage)), isFalse);
-    // Kept, only out of sight.
-    expect(find.byType(HivePage, skipOffstage: false), findsOneWidget);
+    expect(container.read(desktopSectionProvider), DesktopSection.agents);
+    expect(_onScreen(tester, find.byType(AgentsPage)), isTrue);
+    expect(_onScreen(tester, find.byType(DevicesPage)), isFalse);
+    expect(find.byType(DevicesPage, skipOffstage: false), findsOneWidget);
 
     await _command(tester, LogicalKeyboardKey.digit1);
     expect(container.read(desktopSectionProvider), DesktopSection.chat);
@@ -143,7 +144,7 @@ void main() {
     tester,
   ) async {
     final container = await _pump(tester);
-    await _command(tester, LogicalKeyboardKey.digit3);
+    await _command(tester, LogicalKeyboardKey.digit2);
     expect(container.read(desktopSectionProvider), DesktopSection.devices);
 
     await tester.tap(find.byKey(const ValueKey('desktop-sidebar-features')));
@@ -220,7 +221,7 @@ void main() {
       ),
     );
     await _pump(tester, fake: fake);
-    await _command(tester, LogicalKeyboardKey.digit3);
+    await _command(tester, LogicalKeyboardKey.digit2);
     // Opening the page opens the computer to pairing.
     expect(fake.calls, contains('pair'));
     expect(find.textContaining('后失效'), findsOneWidget);

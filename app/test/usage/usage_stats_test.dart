@@ -483,10 +483,8 @@ void main() {
     expect(left.days['2026-10-26']?.tries, 1, reason: 'kept for another try');
   });
 
-  test('the tavern, the room, calls and tokens go out in v3', () async {
+  test('calls and tokens go out in v3', () async {
     final c = await start(prefs: noticed, phoneFacts: phone);
-    await c.count(UsageCount.tavern, 3);
-    await c.count(UsageCount.room);
     await c.count(UsageCount.call, 2);
     c.usage
       ..tokens(1500, 200)
@@ -498,9 +496,9 @@ void main() {
     expect(http.requests.single['v'], 3);
     expect(
       {
-        for (final key in ['tavern', 'room', 'call', 'tok_in', 'tok_out']) key: counts[key],
+        for (final key in ['call', 'tok_in', 'tok_out']) key: counts[key],
       },
-      {'tavern': 3, 'room': 1, 'call': 2, 'tok_in': 2000, 'tok_out': 250},
+      {'call': 2, 'tok_in': 2000, 'tok_out': 250},
     );
   });
 

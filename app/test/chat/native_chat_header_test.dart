@@ -101,17 +101,10 @@ class _HeaderViews {
     );
   }
 
-  Future<void> pick(
-    String kind, {
-    MethodChannel? target,
-    int? revision,
-    int? event,
-    bool longPress = false,
-    String method = 'pick',
-  }) {
+  Future<void> pick(String kind, {MethodChannel? target, int? revision, int? event, String method = 'pick'}) {
     if (event != null && event > _event) _event = event;
     return send(
-      {'kind': kind, 'revision': revision ?? this.revision, 'event': event ?? nextEvent(), 'longPress': longPress},
+      {'kind': kind, 'revision': revision ?? this.revision, 'event': event ?? nextEvent()},
       target: target,
       method: method,
     );
@@ -263,10 +256,6 @@ void main() {
       expect(views.itemOf('newChat'), isNull);
       expect(find.byKey(const ValueKey('chat-call')), findsNothing);
 
-      await views.pick('call', longPress: true);
-      await pumpFrames(tester, 2);
-      expect(call, 0, reason: 'call is not a long-press target');
-
       await views.pick('call');
       await pumpFrames(tester, 3);
       expect(call, 1);
@@ -364,17 +353,14 @@ void main() {
     // Non-positive or non-int events and missing fields.
     await views.pick('menu', revision: currentRev, event: 0);
     await views.pick('menu', revision: currentRev, event: -5);
-    await views.send({'kind': 'menu', 'revision': currentRev, 'longPress': false});
-    await views.send({'kind': 'menu', 'revision': currentRev, 'event': '12', 'longPress': false});
-    await views.send({'revision': currentRev, 'event': views.nextEvent(), 'longPress': false});
+    await views.send({'kind': 'menu', 'revision': currentRev});
+    await views.send({'kind': 'menu', 'revision': currentRev, 'event': '12'});
+    await views.send({'revision': currentRev, 'event': views.nextEvent()});
     // Unknown method and unknown or removed kinds.
     await views.pick('menu', method: 'remove', event: views.nextEvent());
     await views.pick('menu', method: 'open', event: views.nextEvent());
     await views.pick('not-a-kind', event: views.nextEvent());
     await views.pick('newChat', event: views.nextEvent());
-    // Long press on non-hive kinds is ignored.
-    await views.pick('menu', longPress: true, event: views.nextEvent());
-    await views.pick('title', longPress: true, event: views.nextEvent());
     // Disabled title item with a valid-looking envelope.
     await views.pick('title', event: views.nextEvent());
     await pumpFrames(tester, 3);

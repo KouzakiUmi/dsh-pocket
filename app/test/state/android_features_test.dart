@@ -5,9 +5,6 @@
 
 import 'package:dsh_app/links/page_links.dart';
 import 'package:dsh_app/l10n/l10n.dart';
-import 'package:dsh_app/pets/pet_pack.dart';
-import 'package:dsh_app/pets/pet_prefs.dart';
-import 'package:dsh_app/pets/pet_signals.dart';
 import 'package:dsh_app/remote/relay/dsh_remote_backend.dart';
 import 'package:dsh_app/remote/relay/webrtc_peer.dart';
 import 'package:dsh_app/remote/secret_store.dart';
@@ -29,8 +26,6 @@ import 'package:dsh_app/ui/notify/background_pause_host.dart';
 import 'package:dsh_app/ui/onboarding/access_step.dart';
 import 'package:dsh_app/ui/onboarding/connect_page.dart';
 import 'package:dsh_app/ui/onboarding/runtime_setup_page.dart';
-import 'package:dsh_app/ui/pets/overlay_settings_tile.dart';
-import 'package:dsh_app/ui/pets/pet_settings_page.dart';
 import 'package:dsh_app/ui/phone/phone_control_screen.dart';
 import 'package:dsh_app/ui/phone/system_actions_page.dart';
 import 'package:dsh_app/ui/plugins/native/native_taps.dart' show openNativePage;
@@ -59,7 +54,6 @@ import 'package:flutter/services.dart' show MethodCall;
 
 import '../chat/support/harness.dart' show fakeConnection;
 import '../onboarding/parallel_setup_support.dart';
-import '../pets/support.dart' show FixedPetPrefs;
 import '../phone/support.dart' show FixedActiveHost, FixedHosts;
 import '../safe_mode/support.dart' show FakeBridge, failedAt;
 import '../shell/golden_harness.dart';
@@ -83,11 +77,6 @@ const _rows = {
   'phone-background-guide',
   'phone-files',
   'permission-phone-confirm',
-  'pet-outside-app',
-  'pet-display-when',
-  'pet-overlay-fade',
-  'pet-overlay-shows',
-  'pet-overlay-framing',
   'auto-safe',
   'saf-workspace-share',
   'saf-root-maintenance',
@@ -265,7 +254,6 @@ void main() {
       expect(ids('后台', android: true), contains('page:background'));
       expect(ids('电池优化', android: true), contains('page:background'));
       expect(ids('桌面图标', android: true), contains('app-icon'));
-      expect(ids('悬浮窗', android: true), contains('pet-outside-app'));
       expect(ids('系统操作', android: true), isNot(contains('page:systemActions')));
       expect(ids('日历', android: true), isNot(contains('page:systemActions')));
     });
@@ -275,12 +263,7 @@ void main() {
         expect(ids(q, android: false), isNot(contains('accent')), reason: q);
         expect(ids(q, android: true), contains('accent'), reason: q);
       }
-      for (final q in ['悬浮', 'overlay']) {
-        expect(ids(q, android: false), isNot(contains('page:pets')), reason: q);
-        expect(ids(q, android: true), contains('page:pets'), reason: q);
-      }
       expect(ids('主题色', android: false), contains('accent'));
-      expect(ids('桌宠', android: false), contains('page:pets'));
     });
 
     test('what isn\'t there isn\'t promised for later', () {
@@ -455,69 +438,6 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
       });
     }
-  });
-
-  group('宠物设置', () {
-    const idle = PetAnimation(
-      name: 'idle',
-      sheet: 'idle.png',
-      frameWidth: 1,
-      frameHeight: 1,
-      cols: 1,
-      box: Rect.fromLTWH(0, 0, 1, 1),
-      frames: [PetFrame(0, 1000)],
-    );
-    const pet = PetPack(
-      id: 'whale-girl',
-      name: 'Whale girl',
-      canvas: Size(1, 1),
-      anchorX: 0.5,
-      baseline: 1,
-      contentBox: Rect.fromLTWH(0, 0, 1, 1),
-      animations: {'idle': idle},
-      states: {
-        'idle': ['idle'],
-      },
-    );
-
-    List<Override> pets({String? packId}) => [
-      petPackProvider.overrideWith((ref, id) async => pet),
-      petPrefsProvider.overrideWith(() => FixedPetPrefs(PetPrefs(packId: packId ?? defaultPetId, loaded: true))),
-    ];
-
-    testWidgets('on Android: defaults to collapsed when no pet is selected', (tester) async {
-      await _pump(tester, const PetSettingsPage(), android: true, overrides: pets());
-      expect(find.byType(PetOverlaySettingsSection), findsNothing);
-      expect(find.text(_zh.botsPetSize), findsNothing);
-      expect(find.text(_zh.botsPetQuiet), findsNothing);
-    });
-
-    testWidgets('on Android: App 外显示', (tester) async {
-      await _pump(tester, const PetSettingsPage(), android: true, overrides: pets(packId: pet.id));
-      expect(find.byType(PetOverlaySettingsSection), findsOneWidget);
-      expect(find.text(_zh.botsPetSize), findsOneWidget);
-      expect(find.text(_zh.botsPetQuiet), findsOneWidget);
-    });
-
-    testWidgets('on HarmonyOS: the in-app pet\'s rows only', (tester) async {
-      await _pump(tester, const PetSettingsPage(), android: false, overrides: pets(packId: pet.id));
-      expect(find.byType(PetOverlaySettingsSection), findsNothing);
-      expect(find.text(_zh.botsPetSize), findsOneWidget);
-      expect(find.text(_zh.botsPetQuiet), findsOneWidget);
-    });
-
-    testWidgets('on iOS: the optional out-of-app pet section remains available', (tester) async {
-      await _pump(
-        tester,
-        const PetSettingsPage(),
-        android: false,
-        os: 'ios',
-        overrides: pets(packId: pet.id),
-      );
-      expect(find.byType(PetOverlaySettingsSection), findsOneWidget);
-      expect(find.text(_zh.botsPetSize), findsOneWidget);
-      expect(find.text(_zh.botsPetQuiet), findsOneWidget);
-    });
   });
 
   group('主题', () {

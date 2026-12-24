@@ -88,7 +88,7 @@ final class AssistantChatItem extends ChatItem {
   /// The committed message contains explicitly marked final-answer text.
   final bool isFinalAnswer;
 
-  /// An already spoken companion screen line committed without another model request.
+  /// An already spoken screen line committed without another model request.
   final bool screenLine;
   final TokenUsage? usage;
   final String? model;
@@ -518,7 +518,7 @@ class ChatTranscript {
     }
   }
 
-  /// Earliest loaded human echo in log order. Local controls and companion
+  /// Earliest loaded human echo in log order. Local controls and delegated
   /// replies exclude even an explicit null principal on a delegated source.
   UserMessageEvent? promptEcho(String requestId, {bool excludePrincipal = false}) =>
       (_promptEchoIndex ??= _PromptEchoIndex(_log.values)).find(requestId, excludePrincipal: excludePrincipal);

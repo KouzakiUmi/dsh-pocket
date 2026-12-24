@@ -47,7 +47,8 @@ enum RomFamily {
   }
 }
 
-/// Which switch the restricted setting greys out.
+/// Which switch the restricted setting greys out: phone control's
+/// accessibility service.
 enum RestrictedTarget {
   accessibility;
 
@@ -101,7 +102,7 @@ class RomGuide {
 }
 
 /// Step-by-step help for Android 13+'s "restricted settings", which greys out the
-/// accessibility switch for sideloaded apps, and the overlay switch too. Text
+/// accessibility switch for sideloaded apps. Text
 /// plus a drawn sketch of the App info page; no screenshots, since ROM screens
 /// change.
 class RestrictedSettingsGuidePage extends ConsumerStatefulWidget {

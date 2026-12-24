@@ -392,12 +392,7 @@ void main() {
     });
 
     test('the standard batch, in §4.2 order', () {
-      expect(SlotAdapterRegistry.standard().adapters.map((a) => a.id), [
-        'schema-config',
-        'cordis',
-        'dsh-ui-panel',
-        'pet',
-      ]);
+      expect(SlotAdapterRegistry.standard().adapters.map((a) => a.id), ['schema-config', 'cordis', 'dsh-ui-panel']);
     });
   });
 }

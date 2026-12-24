@@ -199,7 +199,7 @@ void main() {
       expect(inventory.routeGuard, isTrue);
       expect(inventory.release?.version, '0.2.1-rc.2');
       final pet = inventory.packages.single;
-      expect((pet.name, pet.hasClient, pet.rev, pet.pet), ('dsh-pet', true, 'p1', 'codex'));
+      expect((pet.name, pet.hasClient, pet.rev), ('dsh-pet', true, 'p1'));
       expect(pet.panels, ['mood']);
       final sections = inventory.slots!['settings.section']!;
       expect(sections.map((o) => (o.package, o.cell, o.order)), [
@@ -295,7 +295,6 @@ void main() {
       expect(dock.map((o) => (o.package, o.official)), [('dsh-cost-meter', false), ('novel-writer', true)]);
       final pet = inventory.packages['dsh-pet']!;
       expect(pet.panels, ['mood']);
-      expect(pet.pet, 'codex');
     });
 
     test('Tier B is stale on another boot rev, without a table or rev', () {

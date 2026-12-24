@@ -4,11 +4,11 @@ import 'package:dsh_client/dsh_client.dart' hide SettingsSection;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../companion/companion_voice_source.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../speech/speech_audio.dart';
 import '../../speech/speech_settings.dart';
+import '../../speech/speech_voice.dart';
 import '../../state/android_features.dart';
 import '../../state/connection_state.dart';
 import '../../state/hosts_state.dart';
@@ -18,10 +18,10 @@ import '../../state/voice_model_state.dart';
 import '../../state/voice_settings.dart';
 import '../../state/voice_state.dart';
 import '../common/app_dialog.dart';
-import '../companion/companion_voice_page.dart';
 import '../engine_settings/field_sheets.dart' show showSecretSheet;
 import '../providers/provider_widgets.dart';
 import '../speech/call/call_backdrop.dart';
+import '../speech/speech_voice_settings_page.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -38,16 +38,16 @@ String voiceModeLabel(L10n l10n, VoiceMode mode) => switch (mode) {
 };
 
 /// The 朗读 voice in a few words, for its row.
-String speechVoiceLabel(L10n l10n, CompanionVoiceSettings? voice) => switch (voice) {
+String speechVoiceLabel(L10n l10n, SpeechVoiceSettings? voice) => switch (voice) {
   null => '',
-  CompanionVoiceSettings(source: CompanionVoiceSource.deepseek, deepseekVoice: 'tide') =>
+  SpeechVoiceSettings(source: SpeechVoiceSource.deepseek, deepseekVoice: 'tide') =>
     '${l10n.speechVoiceDeepseek} · ${l10n.speechVoiceTideShort}',
-  CompanionVoiceSettings(source: CompanionVoiceSource.deepseek) =>
+  SpeechVoiceSettings(source: SpeechVoiceSource.deepseek) =>
     '${l10n.speechVoiceDeepseek} · ${l10n.speechVoiceStellaShort}',
-  CompanionVoiceSettings(source: CompanionVoiceSource.system) => l10n.companionVoiceSystem,
-  CompanionVoiceSettings(source: CompanionVoiceSource.preset) => voice.presetInfo.name,
-  CompanionVoiceSettings(source: CompanionVoiceSource.openai) => l10n.companionVoiceOpenai,
-  CompanionVoiceSettings(source: CompanionVoiceSource.custom) => l10n.companionVoiceCustom,
+  SpeechVoiceSettings(source: SpeechVoiceSource.system) => l10n.companionVoiceSystem,
+  SpeechVoiceSettings(source: SpeechVoiceSource.preset) => voice.presetInfo.name,
+  SpeechVoiceSettings(source: SpeechVoiceSource.openai) => l10n.companionVoiceOpenai,
+  SpeechVoiceSettings(source: SpeechVoiceSource.custom) => l10n.companionVoiceCustom,
 };
 
 /// The model's name as its authors write it (not translated).
@@ -206,8 +206,7 @@ class _VoiceSettingsPageState extends ConsumerState<VoiceSettingsPage> {
               'speech-voice',
               l10n.speechVoiceTitle,
               () =>
-                  Navigator.of(context)
-                      .push(MaterialPageRoute<void>(builder: (_) => const CompanionVoicePage(shared: true))),
+                  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const SpeechVoiceSettingsPage())),
               detail: speechVoiceLabel(l10n, ref.watch(speechVoiceSettingsProvider)),
               spot: SettingsIndex.entry(SettingsPageId.voiceReading),
             ),
@@ -251,7 +250,6 @@ class _VoiceSettingsPageState extends ConsumerState<VoiceSettingsPage> {
               detail: switch (call.backdrop) {
                 CallBackdrop.sea => l10n.speechBackdropSea,
                 CallBackdrop.image => l10n.speechBackdropImage,
-                CallBackdrop.companion => l10n.speechBackdropCompanion,
               },
             ),
             data.switchRow(
@@ -315,8 +313,7 @@ class _VoiceSettingsPageState extends ConsumerState<VoiceSettingsPage> {
               spot: SettingsIndex.entry(SettingsPageId.voiceReading),
               value: Text(speechVoiceLabel(l10n, ref.watch(speechVoiceSettingsProvider))),
               onTap: () =>
-                  Navigator.of(context)
-                      .push(MaterialPageRoute<void>(builder: (_) => const CompanionVoicePage(shared: true))),
+                  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const SpeechVoiceSettingsPage())),
             ),
           ],
         ),
@@ -384,7 +381,6 @@ class _VoiceSettingsPageState extends ConsumerState<VoiceSettingsPage> {
               value: Text(switch (call.backdrop) {
                 CallBackdrop.sea => l10n.speechBackdropSea,
                 CallBackdrop.image => l10n.speechBackdropImage,
-                CallBackdrop.companion => l10n.speechBackdropCompanion,
               }),
               onTap: () => unawaited(showCallBackdropSheet(context)),
             ),

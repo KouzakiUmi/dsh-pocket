@@ -483,23 +483,14 @@ void main() {
       expect(sources, 1);
       expect(banners, hasLength(1));
       expect(container.read(chatAlertsProvider), isNull);
-      // No ready generation in this fake; reaching 'failed' instead of 'gone'
-      // demonstrates that the original pet request scope/token survived rename.
-      expect(
-        await controller.answerFromPet(_ssh, 'q1', sessionId: 'r1', token: first.petToken!),
-        NotifyActionResult.failed,
-      );
+      expect(first.requestToken, isPositive);
 
       final replacement = fakeHostConnection(local: false, kind: HostKind.ssh, hostId: 'lab');
       container.read(selected.notifier).set(replacement);
       await settle();
       expect(sources, 2);
       expect(banners, hasLength(2));
-      expect(banners.last.petToken, isNot(first.petToken));
-      expect(
-        await controller.answerFromPet(_ssh, 'q1', sessionId: 'r1', token: first.petToken!),
-        NotifyActionResult.gone,
-      );
+      expect(banners.last.requestToken, isNot(first.requestToken));
     });
   });
 
@@ -583,7 +574,11 @@ void main() {
       container.listen(chatAlertsProvider, (_, _) {});
       await settle();
 
-      local.outcomes['s1'] = outcome(10, 'error', error: const LlmFailure(message: 'boom', code: 'RATE_LIMIT'));
+      local.outcomes['s1'] = outcome(
+        10,
+        'error',
+        error: const LlmFailure(message: 'boom', code: 'RATE_LIMIT'),
+      );
       local.outcomes['s2'] = outcome(11, 'completed', reply: 'OK');
       local.emit(const SessionStatusEvent('s1', true));
       local.emit(const SessionStatusEvent('s1', false));
@@ -676,25 +671,24 @@ void main() {
       await settle();
 
       // Foreground on same chat: silent (error banner in chat already shows it).
-      container.read(chatAlertsProvider.notifier).reportSendFailure(
-        host: HostRef.local,
-        sessionId: 's1',
-        title: '发消息',
-        text: '发送失败',
-      );
+      container
+          .read(chatAlertsProvider.notifier)
+          .reportSendFailure(host: HostRef.local, sessionId: 's1', title: '发消息', text: '发送失败');
       expect(channel.shown, isEmpty);
       expect(container.read(chatAlertsProvider), isNull);
 
       // Backgrounded before RPC failed: posts failed system notification!
       container.read(appForegroundProvider.notifier).set(false);
       await settle();
-      container.read(chatAlertsProvider.notifier).reportSendFailure(
-        host: HostRef.local,
-        sessionId: 's1',
-        title: '发消息',
-        text: '发送失败',
-        detail: 'HTTP 401 unauthorized',
-      );
+      container
+          .read(chatAlertsProvider.notifier)
+          .reportSendFailure(
+            host: HostRef.local,
+            sessionId: 's1',
+            title: '发消息',
+            text: '发送失败',
+            detail: 'HTTP 401 unauthorized',
+          );
       expect(channel.shown.single.kind, 'failed');
       expect(channel.shown.single.reAlert, isTrue);
       expect(channel.shown.single.fullText, contains('HTTP 401'));

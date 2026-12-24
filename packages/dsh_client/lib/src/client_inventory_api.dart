@@ -240,7 +240,7 @@ class ClientSlotOccupant {
 
 /// One `packages[]` row of the bridge inventory.
 class BridgePackage {
-  const BridgePackage({required this.name, this.hasClient = false, this.rev, this.panels = const [], this.pet});
+  const BridgePackage({required this.name, this.hasClient = false, this.rev, this.panels = const []});
 
   static BridgePackage? fromJson(Object? json) {
     final map = asMap(json);
@@ -251,7 +251,6 @@ class BridgePackage {
       hasClient: map['hasClient'] == true,
       rev: asString(map['rev']),
       panels: asStringList(map['panels']),
-      pet: asString(map['pet']),
     );
   }
 
@@ -262,8 +261,6 @@ class BridgePackage {
   /// Declarative panel ids.
   final List<String> panels;
 
-  /// Pet protocol (`codex`, `linxin`), when the package declares one.
-  final String? pet;
 }
 
 /// `GET /dsh-go/v1/inventory`.
@@ -353,7 +350,6 @@ class ClientPackage {
     this.version,
     this.rowIds = const [],
     this.panels = const [],
-    this.pet,
   });
 
   final String name;
@@ -367,7 +363,6 @@ class ClientPackage {
   /// The bundle's row ids (each one a settings namespace).
   final List<String> rowIds;
   final List<String> panels;
-  final String? pet;
 }
 
 /// Packages, their browser halves and (Tier B) slot occupancy of one Host.
@@ -407,7 +402,6 @@ class ClientInventory {
             if (row.rowId.isNotEmpty) row.rowId,
         ],
         panels: fromBridge?.panels ?? const [],
-        pet: fromBridge?.pet,
       );
     }
 
