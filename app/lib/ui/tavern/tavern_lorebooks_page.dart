@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../tavern/tavern_provider.dart';
 import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
@@ -21,6 +22,7 @@ import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'native_tavern_lorebooks_page.dart';
 import 'tavern_chat_files.dart';
 import 'tavern_library_book_page.dart';
 import 'tavern_presets_page.dart' show tavernTextOf;
@@ -45,6 +47,20 @@ class TavernLorebooksPage extends ConsumerWidget {
   const TavernLorebooksPage({super.key});
 
   static Route<void> route() => MaterialPageRoute<void>(builder: (_) => const TavernLorebooksPage());
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      return const NativeTavernLorebooksPage();
+    }
+    return const _FlutterTavernLorebooksPage();
+  }
+}
+
+/// The complete original list for platforms without the native settings
+/// viewport. Android deliberately has no fallback to this implementation.
+class _FlutterTavernLorebooksPage extends ConsumerWidget {
+  const _FlutterTavernLorebooksPage();
 
   Future<void> _import(BuildContext context, WidgetRef ref) async {
     final l10n = context.l10n;
