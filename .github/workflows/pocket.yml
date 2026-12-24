@@ -175,6 +175,7 @@ jobs:
             test/remote/native_agent_inventory_test.dart test/remote/agent_instruction_owner_test.dart
             test/remote/native_agent_custom_test.dart test/remote/native_agent_keys_test.dart
             test/companion/native_companion_notices_test.dart test/companion/companion_notices_page_test.dart
+            test/phone/native_phone_app_rules_test.dart
           )
           # The share panel and message menu suites also include untracked golden images.
           run_session_tests() {
@@ -250,6 +251,8 @@ jobs:
           # Reply preference image baselines are untracked too; run every functional case.
           run_suite reply-prefs flutter test --no-pub --concurrency=2 -r expanded test/share_code/reply_prefs_test.dart test/settings/reply_prefs_entry_test.dart \
             --name '^(?!.*reply_prefs_(empty|filled) [(]).*'
+          # Flutter 应用名单 kept for non-Android; the file's other phone sub-page cases are not wired yet.
+          run_suite phone-app-rules flutter test --no-pub -r expanded test/phone/phone_pages_test.dart --name '应用名单'
           finish_suites
 
   settings-ui:

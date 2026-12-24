@@ -197,6 +197,12 @@
 - `CompanionNotices` 仍由 Dart 持有：状态与最近应用读取、单次加载合并、忙碌保护、生命周期与信号重载、授权跳转、等级写回、失败提示和推荐应用优先排序均未迁入 Kotlin。原生只接收翻译后的显示字段与 `notice-app-<序号>` 等位置标识，不接收包名；点击按主机、连接、页面代次和当前快照校验，旧视图与旧闭包不能操作新状态。
 - 原生视图加载失败时沿用整页容器的原位重试，并为该页提供明确取消。[Dart 回归](../../app/test/companion/native_companion_notices_test.dart)覆盖渲染数据、开关/授权/等级回读、加载重试、忙碌保护、生命周期与信号合并重载、失败提示、切主机与重建后的旧回调拒绝，以及非 Android Flutter 保留；已接入 `single_mode_tests`，全部待 CI 验证。真机仍待核对原生行图标、大字号、TalkBack、授权返回与弹层手势。
 
+### 开发主线：应用名单
+
+- Android 的「设置 → 手机操控 → [应用名单](../../app/lib/ui/phone/app_rules_page.dart)」由[原生设置整页](../../app/lib/ui/phone/native_phone_app_rules_page.dart)承载标题、副标题、「不碰」「每一步都确认」「照常 · 你改过的」分组、每个 App 的名称与副标题（包名、与默认规则不同时的默认说明）、添加入口、读不到名单时的提示和底部说明；规则选择复用[原生操作面板](../../app/lib/ui/common/native_action_panel.dart)的选中项与规则说明。设置索引、手机操控页和解除限制页的入口都经同一公开页进入。非 Android 保留原 Flutter 页面，Android 不保留旧界面回退。
+- `phoneProvider` 的名单、`listedPackages` 分组、标签与默认规则、放宽前的风险确认弹层（`confirmLoosening`）、`setRule` 写回、失败提示和「添加 App」的包名与规则对话框及其校验仍由 Dart 持有，业务规则未改。原生只接收翻译后的显示字段与 `app-rule-<规则>-<序号>`、`app-rules-add` 等位置标识，包名只作为可见副标题出现，不作标识或其他字段。行点击按页面代次、主机、连接和当前名单快照校验，换主机（含切回原主机）或名单重建后旧视图与旧闭包失效；规则面板的作用域含页面代次、主机、连接、名单快照、包名、当前规则和行位置，旧面板版本与面板打开后快照变化的选择均被丢弃；风险确认后再次核对主机、连接和该 App 的原规则；写入期间禁用全部行。
+- 原生视图加载失败时沿用整页容器的原位重试，并提供取消。[Dart 回归](../../app/test/phone/native_phone_app_rules_test.dart)覆盖分组与行数据、包名不作标识、面板选中项与说明、收紧直写与放宽风险确认（取消/确认）、写入失败提示、忙碌禁用、添加对话框校验与取消、读不到名单、原生视图重试、切主机/旧代次/旧闭包/旧面板版本/名单快照变化后的拒绝，以及非 Android Flutter 保留，已接入 `single_mode_tests`；[Flutter 页面回归](../../app/test/phone/phone_pages_test.dart)的「应用名单」分组显式固定非 Android，并以独立 `phone-app-rules` 套件接入。以上全部待 CI 验证；真机仍待核对行图标与危险色、大字号、TalkBack、面板与风险弹层手势交接。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。

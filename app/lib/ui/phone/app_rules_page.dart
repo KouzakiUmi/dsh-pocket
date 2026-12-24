@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../state/phone_state.dart';
 import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
@@ -12,6 +13,7 @@ import '../features/feature_kit.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'native_phone_app_rules_page.dart';
 import 'phone_widgets.dart';
 
 extension AppRuleText on AppRule {
@@ -52,12 +54,15 @@ List<String> listedPackages(PhoneState state) {
 }
 
 /// 应用名单: banks and payment apps are off limits by default, WeChat asks at
-/// every step. Loosening a rule first shows the risk.
+/// every step. Loosening a rule first shows the risk. Android renders the
+/// same rules natively ([NativePhoneAppRulesPage]); other platforms keep this
+/// Flutter page.
 class PhoneAppRulesPage extends ConsumerWidget {
   const PhoneAppRulesPage({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(operatingSystemProvider) == 'android') return const NativePhoneAppRulesPage();
     final l10n = context.l10n;
     final state = ref.watch(phoneProvider);
     final policies = state.policies;
@@ -113,7 +118,7 @@ class PhoneAppRulesPage extends ConsumerWidget {
   }
 
   Future<void> _add(BuildContext context, WidgetRef ref) async {
-    final added = await showAppDialog<(String, AppRule)>(context: context, builder: (_) => const _AddAppDialog());
+    final added = await showAddAppRuleDialog(context);
     if (added == null) return;
     final ok = await ref.read(phoneProvider.notifier).setRule(added.$1, added.$2);
     if (!ok && context.mounted) {
@@ -191,6 +196,10 @@ class _AppRow extends ConsumerWidget {
 /// The risk note shown before a rule gets looser. True to go ahead.
 Future<bool> confirmLoosening(BuildContext context, {required String label, required AppRule from}) =>
     confirmRisk(context, RiskNotices.appRule(label, fromDeny: from == AppRule.deny));
+
+/// The package-name and rule dialog behind 「添加 App」; null when cancelled.
+Future<(String, AppRule)?> showAddAppRuleDialog(BuildContext context) =>
+    showAppDialog<(String, AppRule)>(context: context, builder: (_) => const _AddAppDialog());
 
 class _AddAppDialog extends StatefulWidget {
   const _AddAppDialog();
