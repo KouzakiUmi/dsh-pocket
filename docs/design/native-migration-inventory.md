@@ -303,6 +303,12 @@
 - 因当前 Kotlin draft 的 multiline 字段未传入编辑模型，正文使用 Flutter 多行编辑弹层（12 行起、multiline、关闭自动纠正/建议），Dart 仍是正文真源；原生页只展示路径/状态/摘要与保存/取消操作，正文不进入原生模型。回调校验 mounted、route、主机、连接/client、owner、路径、代次、编辑版本/文本快照与 busy；A→B→A、owner 变化、旧弹层与迟到加载/保存均被拒绝。
 - 新增 [native_agent_instruction_test.dart](../../app/test/remote/native_agent_instruction_test.dart) 16 项回归，旧 owner 测试固定 iOS 并保留断言，已接入 `single_mode_tests`；全部待 CI 与真机验证。
 
+### 开发主线：Agent 单账号登录（未发布）
+
+- Android 的[Agent 登录页](../../app/lib/ui/remote/agent_sign_in_page.dart)（`AgentSignInPage`）在 Android 进入[原生设置页](../../app/lib/ui/remote/native_agent_sign_in_page.dart)，非 Android 保留原 Flutter 流程；`route()`、pi→AgentProvidersPage、现有 helper 签名不变，新增共享 `agentKnownAccountAuth` 与 `agentLoginPageUri`（原 URL 白名单逻辑）。Dart 保留状态检测、账号/API key/渠道/终端方法、设备码与 agy/Claude code、Host 命令、Kiro 刷新/终端登录、切账号确认、2 秒轮询、URL 自动打开一次、复制 code 1.5 秒、错误/tail/重试/关闭、choose 与子页返回刷新；channel 调用参数/顺序与原页一致。
+- code 明文仅在 Flutter 弹层编辑（关闭自动纠正/IME 学习、URL 键盘、粘贴、取消恢复），原生行只显示掩码/简短 code 与错误。失败 tail 改为常显 mono info 行，Kiro 已登录的换账号用展开行模拟 ExpansionTile；TerminalPage、API keys/channels 子页与确认弹层暂留原实现。choose 成功按原页单次 `pop()`，不改为 `popUntil first`。
+- 回调凭据含 generation/attempt、主机、连接/client、channel/view/backend 快照、loginId、codeRevision 与 busy；主机或连接变化（含 A→B→A）取消定时器、按原 `_release` 语义取消运行中登录并释放旧 channel 后重绑，迟到 poll/apply/submit/复制/打开/弹层/子页结果均拒绝。新增 [native_agent_sign_in_test.dart](../../app/test/remote/native_agent_sign_in_test.dart) 22 用例，已接入 `single_mode_tests`，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
