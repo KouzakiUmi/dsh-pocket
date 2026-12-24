@@ -22,6 +22,22 @@
   "numberRange": "{min}–{max}",
   "moveUp": "上移",
   "moveDown": "下移",
+  "peerRoomAbout": "「{task}」{text}",
+  "@peerRoomAbout": {
+    "placeholders": {
+      "task": {"type": "String"},
+      "text": {"type": "String"}
+    }
+  },
+  "peerRoomChronicleMore": "更早的 {count} 条",
+  "@peerRoomChronicleMore": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "peerRoomNobody": "没人认领",
+  "peerRoomYourCall": "等你",
+  "commonNoResults": "没有匹配结果",
   "commonCreate": "创建",
   "commonSend": "发送",
   "commonStop": "停止",

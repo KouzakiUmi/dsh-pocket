@@ -383,7 +383,7 @@ typedef _IndexKey = ({bool androidFeatures, bool desktop, String locale});
 /// Older plugin titles use AppLocale.current even when passed a locale.
 final _searchIndexProvider = Provider.autoDispose.family<SettingsSearchIndex, _IndexKey>(
   (ref, key) => SettingsSearchIndex(
-    spots: [..._visibleSpots(ref.watch(slimModeProvider)), ...ref.watch(_pluginSpotsProvider)],
+    spots: [...SettingsIndex.spots, ...ref.watch(_pluginSpotsProvider)],
     features: ref.watch(featureSectionsProvider),
     active: AppLocale.lookup(Locale(key.locale.split(RegExp(r'[-_]')).first)),
     zh: lookupL10n(AppLocale.zhCN),
@@ -393,14 +393,6 @@ final _searchIndexProvider = Provider.autoDispose.family<SettingsSearchIndex, _I
     desktop: key.desktop,
   ),
 );
-
-Iterable<SettingSpot> _visibleSpots(SlimModeState slim) => SettingsIndex.spots.where((spot) {
-  if (!workOnly) return true;
-  if (spot == Spots.petOverlayShows || spot == Spots.petOverlayFraming) return false;
-  if (spot == Spots.workshop) return slim.shows(SlimFeature.workshop);
-  if (spot.page == SettingsPageId.pets || spot.opens == SettingsPageId.pets) return slim.shows(SlimFeature.pets);
-  return true;
-});
 
 /// A plugin's own settings form, found once the host has said it has one,
 /// under the name 设置 › 引擎参数 › 插件 lists it by (in both languages).

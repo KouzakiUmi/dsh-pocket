@@ -22,6 +22,22 @@
   "numberRange": "{min}–{max}",
   "moveUp": "Move up",
   "moveDown": "Move down",
+  "peerRoomAbout": "“{task}”: {text}",
+  "@peerRoomAbout": {
+    "placeholders": {
+      "task": {"type": "String"},
+      "text": {"type": "String"}
+    }
+  },
+  "peerRoomChronicleMore": "{count} earlier",
+  "@peerRoomChronicleMore": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "peerRoomNobody": "Nobody yet",
+  "peerRoomYourCall": "Your call",
+  "commonNoResults": "No results",
   "commonCreate": "Create",
   "commonSend": "Send",
   "commonStop": "Stop",

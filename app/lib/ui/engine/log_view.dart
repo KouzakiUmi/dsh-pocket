@@ -539,7 +539,7 @@ class _TerminalCardState extends ConsumerState<TerminalCard> {
     final lines = widget.lines;
     final height = widget.height;
     final query = widget.searchable ? _filter : null;
-    final emptyText = (query?.trim().isNotEmpty ?? false) ? l10n.companionLogNoMatch : widget.emptyText;
+    final emptyText = (query?.trim().isNotEmpty ?? false) ? l10n.commonNoResults : widget.emptyText;
     final background = TerminalPalette.of(context).background;
     final theme = Theme.of(context);
     final muted = colors.textTertiary;

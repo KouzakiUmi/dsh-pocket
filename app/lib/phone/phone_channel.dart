@@ -228,7 +228,8 @@ class AdbStatus {
 }
 
 enum PhoneBackgroundViewport {
-  portrait, landscape;
+  portrait,
+  landscape;
 
   /// Native preference capability, not proof that the privileged peer can create landscape.
   static PhoneBackgroundViewport? fromMap(Map<Object?, Object?> m) {
@@ -256,9 +257,15 @@ class BackgroundParallelism {
     final effective = value['effectiveLimit'];
     final held = value['heldSlots'];
     final reason = value['reason'];
-    if (configured is! int || configured < 1 || configured > 3 ||
-        effective is! int || effective < 0 || effective > configured ||
-        held is! int || held < 0 || held > 3) {
+    if (configured is! int ||
+        configured < 1 ||
+        configured > 3 ||
+        effective is! int ||
+        effective < 0 ||
+        effective > configured ||
+        held is! int ||
+        held < 0 ||
+        held > 3) {
       return null;
     }
     if (reason != null &&
@@ -399,7 +406,9 @@ class PhoneTaskStatus {
     retiring: _flag(m['retiring']),
     cleanupFailed: _flag(m['cleanupFailed']),
     settling: _flag(m['settling']),
-    completion: const {'completed', 'other', 'unknown'}.contains(m['completion']) ? m['completion'] as String : 'unknown',
+    completion: const {'completed', 'other', 'unknown'}.contains(m['completion'])
+        ? m['completion'] as String
+        : 'unknown',
     id: _int(m['id']),
     active: _flag(m['active']),
     app: _text(m['app']),
@@ -415,6 +424,7 @@ class PhoneTaskStatus {
   final String? runId;
   final int? generation;
   final String? waitingForScreen;
+
   /// Null only for absent legacy metadata; malformed present values never grant a slot.
   final bool? backgroundSlot;
   final PhoneAppWait? waitingForApp;
@@ -459,7 +469,10 @@ class PhoneTaskStatus {
 }
 
 List<PhoneTaskStatus> _phoneTasks(Map<Object?, Object?> m) => m['taskProtocol'] == 1 && m['tasks'] is List
-    ? [for (final item in m['tasks'] as List) if (item is Map) PhoneTaskStatus.fromMap(item.cast<Object?, Object?>())]
+    ? [
+        for (final item in m['tasks'] as List)
+          if (item is Map) PhoneTaskStatus.fromMap(item.cast<Object?, Object?>()),
+      ]
     : const [];
 
 PhoneTaskStatus _selectedPhoneTask(Map<Object?, Object?> m) {
@@ -566,17 +579,21 @@ class PhoneTaskInterruption {
     final count = raw['count'];
     final token = raw['batchToken'];
     final error = raw['error'];
-    if (state is! String || !const ['loading', 'ready', 'error', 'corrupt'].contains(state) ||
-        count is! int || count < 0 || count > 256) {
+    if (state is! String ||
+        !const ['loading', 'ready', 'error', 'corrupt'].contains(state) ||
+        count is! int ||
+        count < 0 ||
+        count > 256) {
       return invalid;
     }
-    final hasToken = token is String &&
-        RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$').hasMatch(token);
+    final hasToken =
+        token is String && RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$').hasMatch(token);
     if (state == 'corrupt') {
       if (count != 0 || !hasToken || (error != null && error != 'writeFailed')) return invalid;
     } else if (state == 'ready') {
       if (error != null || (count == 0 ? token != null : !hasToken)) return invalid;
-    } else if (token != null || (state == 'loading' && (error != null || count != 0)) ||
+    } else if (token != null ||
+        (state == 'loading' && (error != null || count != 0)) ||
         (state == 'error' && error != 'loadFailed' && error != 'writeFailed')) {
       return invalid;
     }
@@ -661,8 +678,7 @@ class PhoneStatus {
       taskInterruption = const PhoneTaskInterruption();
 
   factory PhoneStatus.fromMap(Map<Object?, Object?> m) => PhoneStatus(
-    statusRevision: m['statusRevision'] is int && (m['statusRevision'] as int) > 0
-        ? m['statusRevision'] as int : null,
+    statusRevision: m['statusRevision'] is int && (m['statusRevision'] as int) > 0 ? m['statusRevision'] as int : null,
     statusRevisionPresent: m.containsKey('statusRevision'),
     enabled: _flag(m['enabled']),
     bridgeListening: _flag(m['bridgeListening']),
@@ -716,6 +732,7 @@ class PhoneStatus {
   final int taskProtocol;
   final PhoneCallerCapability? callerCapability;
   final List<PhoneTaskStatus> tasks;
+
   /// Failed parked screens remain addressable after their run records retire.
   final Map<int, PhoneTaskStatus> parkedCleanupTasks;
   final int parallelLimit;
@@ -1329,8 +1346,12 @@ class PhonePreviewFrame {
     final generation = raw['generation'];
     final sequence = raw['sequence'];
     final state = raw['state'];
-    if (taskId is! int || taskId <= 0 || generation is! int || generation < 0 ||
-        sequence is! int || sequence < 0 ||
+    if (taskId is! int ||
+        taskId <= 0 ||
+        generation is! int ||
+        generation < 0 ||
+        sequence is! int ||
+        sequence < 0 ||
         !const {'off', 'waiting', 'frame', 'unavailable', 'protected', 'inUse'}.contains(state)) {
       return null;
     }
@@ -1340,12 +1361,26 @@ class PhonePreviewFrame {
     final bytes = raw['imageBytes'];
     final width = raw['width'];
     final height = raw['height'];
-    if (bytes is! Uint8List || bytes.isEmpty || bytes.lengthInBytes > 128 * 1024 ||
-        width is! int || width < 1 || width > 800 || height is! int || height < 1 || height > 800) {
+    if (bytes is! Uint8List ||
+        bytes.isEmpty ||
+        bytes.lengthInBytes > 128 * 1024 ||
+        width is! int ||
+        width < 1 ||
+        width > 800 ||
+        height is! int ||
+        height < 1 ||
+        height > 800) {
       return null;
     }
-    return PhonePreviewFrame(taskId: taskId, generation: generation, sequence: sequence,
-        state: 'frame', width: width, height: height, imageBytes: bytes);
+    return PhonePreviewFrame(
+      taskId: taskId,
+      generation: generation,
+      sequence: sequence,
+      state: 'frame',
+      width: width,
+      height: height,
+      imageBytes: bytes,
+    );
   }
 
   final int taskId;
@@ -1383,7 +1418,9 @@ class PhoneChannel {
 
   late final Stream<PhoneSkillEvent> skillEvents = _pushes
       .where((map) => map['type'] == 'skillDraft' || map['type'] == 'skillOutcome')
-      .map((map) => map['type'] == 'skillDraft' ? PhoneSkillDraftEvent.fromMap(map) : PhoneSkillOutcomeEvent.fromMap(map));
+      .map(
+        (map) => map['type'] == 'skillDraft' ? PhoneSkillDraftEvent.fromMap(map) : PhoneSkillOutcomeEvent.fromMap(map),
+      );
 
   Future<PhoneStatus> status() async {
     try {
@@ -1400,14 +1437,12 @@ class PhoneChannel {
 
   /// Her full-mode sessions on this phone's engine, replacing the last set.
   /// Native lets exactly these operate the phone with the switch off.
-  Future<bool> setCompanionSessions(Set<String> ids) => _bool('setCompanionSessions', {'ids': ids.toList()});
 
   /// Explicit preference only; native snapshots it when a new background driver is created.
   Future<PhoneResult> setBackgroundViewport(PhoneBackgroundViewport preset) =>
       _result('setBackgroundViewport', {'preset': preset.name});
 
-  Future<PhoneResult> setBackgroundParallelLimit(int limit) =>
-      _result('setBackgroundParallelLimit', {'limit': limit});
+  Future<PhoneResult> setBackgroundParallelLimit(int limit) => _result('setBackgroundParallelLimit', {'limit': limit});
 
   Future<bool> setBackgroundPreview(bool enabled) => _bool('setBackgroundPreview', {'enabled': enabled});
 
@@ -1469,32 +1504,49 @@ class PhoneChannel {
 
   Future<bool> setSkillLearning(bool on) => _skill('skills.setLearn', (reply) => reply['learn'] as bool, {'on': on});
 
-  Future<PhoneSkill> acceptSkill(String draftId, {PhoneSkillSections? edited, String? acceptedFingerprint}) =>
-      _skill('skills.accept', PhoneSkill.fromMap, {
-        'draftId': draftId, 'edited': ?edited?.toMap(), 'acceptedFingerprint': ?acceptedFingerprint,
-      });
+  Future<PhoneSkill> acceptSkill(String draftId, {PhoneSkillSections? edited, String? acceptedFingerprint}) => _skill(
+    'skills.accept',
+    PhoneSkill.fromMap,
+    {'draftId': draftId, 'edited': ?edited?.toMap(), 'acceptedFingerprint': ?acceptedFingerprint},
+  );
 
   Future<void> discardSkill(String draftId) => _skill<void>('skills.discard', (_) {}, {'draftId': draftId});
 
-  Future<PhoneSkill> saveSkill(String name, {String? display, String? description, String? whenToUse,
-      PhoneSkillSections? sections, Map<String, String>? sectionEdits}) => _skill('skills.save', PhoneSkill.fromMap, {
-    'name': name, 'display': ?display, 'description': ?description, 'whenToUse': ?whenToUse,
-    'sections': ?sections?.toMap(), 'sectionEdits': ?sectionEdits,
+  Future<PhoneSkill> saveSkill(
+    String name, {
+    String? display,
+    String? description,
+    String? whenToUse,
+    PhoneSkillSections? sections,
+    Map<String, String>? sectionEdits,
+  }) => _skill('skills.save', PhoneSkill.fromMap, {
+    'name': name,
+    'display': ?display,
+    'description': ?description,
+    'whenToUse': ?whenToUse,
+    'sections': ?sections?.toMap(),
+    'sectionEdits': ?sectionEdits,
   });
 
   Future<PhoneSkill> setSkillEnabled(String name, bool on) =>
       _skill('skills.setEnabled', PhoneSkill.fromMap, {'name': name, 'on': on});
 
-  Future<PhoneSkill> restoreSkill(String name, {int? expectedVersion}) => _skill('skills.restore', PhoneSkill.fromMap, {
-    'name': name, 'expectedVersion': ?expectedVersion,
-  });
+  Future<PhoneSkill> restoreSkill(String name, {int? expectedVersion}) =>
+      _skill('skills.restore', PhoneSkill.fromMap, {'name': name, 'expectedVersion': ?expectedVersion});
 
   Future<PhoneSkill> removeScript(String name) => _skill('skills.removeScript', PhoneSkill.fromMap, {'name': name});
 
-  Future<PhoneSkill> renameScriptParameter(String name, String parameter, String newName, {SkillWireMap? expectedTarget}) =>
-      _skill('skills.renameScriptParameter', PhoneSkill.fromMap, {
-        'name': name, 'parameter': parameter, 'newName': newName, 'expectedTarget': ?expectedTarget,
-      });
+  Future<PhoneSkill> renameScriptParameter(
+    String name,
+    String parameter,
+    String newName, {
+    SkillWireMap? expectedTarget,
+  }) => _skill('skills.renameScriptParameter', PhoneSkill.fromMap, {
+    'name': name,
+    'parameter': parameter,
+    'newName': newName,
+    'expectedTarget': ?expectedTarget,
+  });
 
   Future<void> deleteSkill(String name) => _skill<void>('skills.delete', (_) {}, {'name': name});
 
@@ -1503,8 +1555,11 @@ class PhoneChannel {
       final reply = await _methods.invokeMapMethod<Object?, Object?>(method, args);
       if (reply == null) throw const PhoneSkillException('unavailable', 'Empty native response.');
       if (reply['error'] case final String code) {
-        throw PhoneSkillException(code, reply['detail'] as String? ?? '',
-            acceptedFingerprint: reply['acceptedFingerprint'] as String?);
+        throw PhoneSkillException(
+          code,
+          reply['detail'] as String? ?? '',
+          acceptedFingerprint: reply['acceptedFingerprint'] as String?,
+        );
       }
       return parse(reply);
     } on MissingPluginException {
@@ -1520,8 +1575,9 @@ class PhoneChannel {
 
   Future<PhoneSkillReplayInspection> inspectSkillReplay(String skillId) async {
     try {
-      return PhoneSkillReplayInspection.parse(await _methods.invokeMapMethod<Object?, Object?>(
-        'inspectSkillReplay', {'skillId': skillId}));
+      return PhoneSkillReplayInspection.parse(
+        await _methods.invokeMapMethod<Object?, Object?>('inspectSkillReplay', {'skillId': skillId}),
+      );
     } on MissingPluginException {
       return const PhoneSkillReplayInspection.unavailable();
     } on PlatformException {
@@ -1529,12 +1585,26 @@ class PhoneChannel {
     }
   }
 
-  Future<PhoneSkillReplayReady?> prepareSkillReplay({required String skillId, required String revision,
-    required String sessionId, required PhoneSkillReplayApp app}) async {
+  Future<PhoneSkillReplayReady?> prepareSkillReplay({
+    required String skillId,
+    required String revision,
+    required String sessionId,
+    required PhoneSkillReplayApp app,
+  }) async {
     try {
-      return PhoneSkillReplayReady.parse(await _methods.invokeMapMethod<Object?, Object?>(
-        'prepareSkillReplay', {'skillId': skillId, 'revision': revision, 'sessionId': sessionId,
-          'parameters': {'appSlots': {'app1': {'packageName': app.packageName, 'uid': app.uid}}, 'values': <String, Object?>{}}}));
+      return PhoneSkillReplayReady.parse(
+        await _methods.invokeMapMethod<Object?, Object?>('prepareSkillReplay', {
+          'skillId': skillId,
+          'revision': revision,
+          'sessionId': sessionId,
+          'parameters': {
+            'appSlots': {
+              'app1': {'packageName': app.packageName, 'uid': app.uid},
+            },
+            'values': <String, Object?>{},
+          },
+        }),
+      );
     } on MissingPluginException {
       return null;
     } on PlatformException {
@@ -1608,11 +1678,9 @@ class PhoneChannel {
 
   Future<bool> setPolicies(PhonePolicies policies) => _bool('setPolicies', policies.toWire());
 
-  Future<bool> setLocalOcrEnabled(bool enabled) =>
-      _bool('setPolicies', {'localOcrEnabled': enabled});
+  Future<bool> setLocalOcrEnabled(bool enabled) => _bool('setPolicies', {'localOcrEnabled': enabled});
 
-  Future<bool> setAutoDismissEnabled(bool enabled) =>
-      _bool('setPolicies', {'autoDismissEnabled': enabled});
+  Future<bool> setAutoDismissEnabled(bool enabled) => _bool('setPolicies', {'autoDismissEnabled': enabled});
 
   /// Lifts or restores one hard rule, and nothing else (`setPolicies` keeps
   /// what it isn't sent).
@@ -1794,7 +1862,15 @@ class PhoneChannel {
   /// The turn that drove the phone ended: closes the overlay and ends the
   /// task; with [reopen], brings the app forward on [sessionId] (just the app
   /// when null) if it is in the background, and says whether it came up.
-  Future<PhoneFinish> finishTask({required int taskId, String? sessionId, String? host, bool reopen = false, String? runId, int? generation, bool appOnly = false}) async {
+  Future<PhoneFinish> finishTask({
+    required int taskId,
+    String? sessionId,
+    String? host,
+    bool reopen = false,
+    String? runId,
+    int? generation,
+    bool appOnly = false,
+  }) async {
     try {
       final map = await _methods.invokeMapMethod<Object?, Object?>('finishTask', {
         'taskId': taskId,

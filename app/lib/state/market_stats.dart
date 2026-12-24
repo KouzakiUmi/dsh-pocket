@@ -17,11 +17,10 @@ import '../usage/usage_stats.dart';
 
 // ── Shared engagement contract constants ─────────────────────────────────────
 
-/// Dedicated secure-storage slot for market & workshop voting/install signing.
-/// Strictly separate from `companion.social.identity.v1`.
+/// Dedicated secure-storage slot for plugin-market voting/install signing.
 const marketVoterIdentityKey = 'market.voter.identity.v1';
 
-/// Header sent on client-tracked workshop downloads so the Worker skips
+/// Header sent on client-tracked market downloads so the Worker skips
 /// passive server-side counting and avoids double-counting.
 const marketClientTelemetryHeader = 'X-Market-Client-Telemetry';
 
@@ -46,7 +45,7 @@ const marketStatsFresh = Duration(minutes: 10);
 /// Maximum size accepted for `stats.json` responses.
 const _maxMarketStatsBytes = 2 * 1024 * 1024;
 
-/// Fixed whitelist of bilingual reaction tags shared across plugins & workshop.
+/// Fixed whitelist of bilingual reaction tags shared across plugin-market items.
 const marketReactionWhitelist = <String>['stable', 'adapted', 'useful', 'cute', 'polished', 'fun'];
 
 const _marketReactionWhitelistSet = <String>{'stable', 'adapted', 'useful', 'cute', 'polished', 'fun'};
@@ -56,9 +55,6 @@ const marketMaxReactionsPerTarget = 2;
 
 /// Canonical target key for a plugin package.
 String pluginStatsTarget(String packageName) => 'plugin:$packageName';
-
-/// Canonical target key for a workshop entry (`kind` in `pet|companion|theme`).
-String workshopStatsTarget(String kind, String id) => 'workshop:$kind/$id';
 
 /// Filters [tags] to the fixed whitelist, deduplicating in order and capping
 /// at [marketMaxReactionsPerTarget].
@@ -121,8 +117,7 @@ String marketRequestSigningPayload({
 
 /// Per-device Ed25519 key pair stored strictly under [marketVoterIdentityKey].
 class MarketVoterIdentity {
-  MarketVoterIdentity._(this._signingPair, SimplePublicKey publicKey)
-    : publicKey = encodeMarketBase64(publicKey.bytes);
+  MarketVoterIdentity._(this._signingPair, SimplePublicKey publicKey) : publicKey = encodeMarketBase64(publicKey.bytes);
 
   final SimpleKeyPair _signingPair;
 
@@ -180,11 +175,7 @@ class MarketVoterIdentity {
       bodySha256Hex: digestHex,
     );
     final sig = await sign(utf8.encode(payload));
-    return <String, String>{
-      'X-Market-Key': publicKey,
-      'X-Market-Time': '$unixSeconds',
-      'X-Market-Sig': sig,
-    };
+    return <String, String>{'X-Market-Key': publicKey, 'X-Market-Time': '$unixSeconds', 'X-Market-Sig': sig};
   }
 
   /// Verifies an Ed25519 [signature] produced by [sign].
@@ -235,7 +226,7 @@ Map<String, int> _parseReactionCounts(Object? raw) {
   return parsed.isEmpty ? const {} : Map<String, int>.unmodifiable(parsed);
 }
 
-/// Aggregated public stats for one plugin or workshop item.
+/// Aggregated public stats for one plugin-market item.
 @immutable
 class ItemEngagementStats {
   const ItemEngagementStats({
@@ -318,11 +309,7 @@ class ItemEngagementStats {
 /// Parsed `stats.json` (schema 1) snapshot for plugins and workshop items.
 @immutable
 class MarketStatsSnapshot {
-  const MarketStatsSnapshot({
-    this.generatedAt,
-    this.plugins = const {},
-    this.workshop = const {},
-  });
+  const MarketStatsSnapshot({this.generatedAt, this.plugins = const {}, this.workshop = const {}});
 
   static const empty = MarketStatsSnapshot();
 
@@ -424,12 +411,7 @@ Future<void> _writeStatsCopy(_StatsCopy copy) async {
   try {
     await (await SharedPreferences.getInstance()).setString(
       marketStatsCacheKey,
-      jsonEncode({
-        'text': copy.text,
-        'etag': copy.etag,
-        'url': copy.url,
-        'at': copy.at.toUtc().toIso8601String(),
-      }),
+      jsonEncode({'text': copy.text, 'etag': copy.etag, 'url': copy.url, 'at': copy.at.toUtc().toIso8601String()}),
     );
   } catch (_) {
     // Missing or unwritable preferences: non-fatal, next launch fetches again.
@@ -570,11 +552,8 @@ typedef MarketMeResponse = ({Set<String> likes, Map<String, List<String>> reacti
 
 /// HTTP client for `/api/market/v1/*` with Ed25519 request signing.
 class MarketApiClient {
-  MarketApiClient({
-    required this.origin,
-    required this.httpClient,
-    DateTime Function()? now,
-  }) : _now = now ?? DateTime.now;
+  MarketApiClient({required this.origin, required this.httpClient, DateTime Function()? now})
+    : _now = now ?? DateTime.now;
 
   final Uri origin;
   final http.Client httpClient;
@@ -612,9 +591,7 @@ class MarketApiClient {
       body: {'target': target, 'tags': cleanTags},
     );
     final rawTags = json['tags'];
-    final returnedTags = rawTags is List
-        ? sanitizeMarketReactions(rawTags.whereType<String>())
-        : cleanTags;
+    final returnedTags = rawTags is List ? sanitizeMarketReactions(rawTags.whereType<String>()) : cleanTags;
     return (
       target: json['target'] is String ? json['target']! as String : target,
       tags: returnedTags,
@@ -622,16 +599,8 @@ class MarketApiClient {
     );
   }
 
-  Future<MarketInstallResponse> postInstall(
-    MarketVoterIdentity identity, {
-    required String target,
-  }) async {
-    final json = await _sendJson(
-      'POST',
-      '/api/market/v1/install',
-      identity: identity,
-      body: {'target': target},
-    );
+  Future<MarketInstallResponse> postInstall(MarketVoterIdentity identity, {required String target}) async {
+    final json = await _sendJson('POST', '/api/market/v1/install', identity: identity, body: {'target': target});
     return (
       target: json['target'] is String ? json['target']! as String : target,
       downloads: _nonNegativeInt(json['downloads']),
@@ -686,10 +655,7 @@ class MarketApiClient {
 
     final http.Response response;
     try {
-      response = await httpClient
-          .send(request)
-          .then(http.Response.fromStream)
-          .timeout(const Duration(seconds: 12));
+      response = await httpClient.send(request).then(http.Response.fromStream).timeout(const Duration(seconds: 12));
     } on TimeoutException {
       throw const MarketApiException(MarketApiErrorKind.offline, code: 'timeout');
     } on IOException {
@@ -739,29 +705,20 @@ final marketApiClientProvider = Provider<MarketApiClient>(
 
 @immutable
 class ItemStatsOverride {
-  const ItemStatsOverride({
-    this.downloads,
-    this.likes,
-    this.reactions,
-    required this.recordedAt,
-  });
+  const ItemStatsOverride({this.downloads, this.likes, this.reactions, required this.recordedAt});
 
   final int? downloads;
   final int? likes;
   final Map<String, int>? reactions;
   final DateTime recordedAt;
 
-  ItemStatsOverride copyWith({
-    int? downloads,
-    int? likes,
-    Map<String, int>? reactions,
-    DateTime? recordedAt,
-  }) => ItemStatsOverride(
-    downloads: downloads ?? this.downloads,
-    likes: likes ?? this.likes,
-    reactions: reactions == null ? this.reactions : Map<String, int>.unmodifiable(reactions),
-    recordedAt: recordedAt ?? this.recordedAt,
-  );
+  ItemStatsOverride copyWith({int? downloads, int? likes, Map<String, int>? reactions, DateTime? recordedAt}) =>
+      ItemStatsOverride(
+        downloads: downloads ?? this.downloads,
+        likes: likes ?? this.likes,
+        reactions: reactions == null ? this.reactions : Map<String, int>.unmodifiable(reactions),
+        recordedAt: recordedAt ?? this.recordedAt,
+      );
 
   @override
   bool operator ==(Object other) =>
@@ -777,9 +734,7 @@ class ItemStatsOverride {
     downloads,
     likes,
     recordedAt,
-    reactions == null
-        ? null
-        : Object.hashAllUnordered(reactions!.entries.map((e) => Object.hash(e.key, e.value))),
+    reactions == null ? null : Object.hashAllUnordered(reactions!.entries.map((e) => Object.hash(e.key, e.value))),
   );
 }
 
@@ -813,22 +768,14 @@ class MarketEngagementState {
 
   /// Merges any unexpired local optimistic/server-calibrated count overlay on
   /// top of [snapshot].
-  ItemEngagementStats resolve(
-    String target,
-    ItemEngagementStats? snapshot, {
-    DateTime? snapshotGeneratedAt,
-  }) {
+  ItemEngagementStats resolve(String target, ItemEngagementStats? snapshot, {DateTime? snapshotGeneratedAt}) {
     final base = snapshot ?? ItemEngagementStats.empty;
     final override = overrides[target];
     if (override == null) return base;
     if (snapshotGeneratedAt != null && snapshotGeneratedAt.isAfter(override.recordedAt)) {
       return base;
     }
-    return base.copyWith(
-      downloads: override.downloads,
-      likes: override.likes,
-      reactions: override.reactions,
-    );
+    return base.copyWith(downloads: override.downloads, likes: override.likes, reactions: override.reactions);
   }
 
   MarketEngagementState copyWith({
@@ -938,11 +885,7 @@ class MarketEngagementController extends Notifier<MarketEngagementState> {
           if (!_touchedReactions.contains(entry.key)) entry.key: entry.value,
         ...state.myReactions,
       };
-      state = state.copyWith(
-        loaded: true,
-        likedTargets: mergedLikes,
-        myReactions: mergedReactions,
-      );
+      state = state.copyWith(loaded: true, likedTargets: mergedLikes, myReactions: mergedReactions);
     } catch (_) {
       if (ref.mounted) state = state.copyWith(loaded: true);
     }
@@ -995,10 +938,7 @@ class MarketEngagementController extends Notifier<MarketEngagementState> {
     }
     final nextOverrides = {
       ...state.overrides,
-      target: (prevOverride ?? ItemStatsOverride(recordedAt: now)).copyWith(
-        likes: optimisticLikes,
-        recordedAt: now,
-      ),
+      target: (prevOverride ?? ItemStatsOverride(recordedAt: now)).copyWith(likes: optimisticLikes, recordedAt: now),
     };
     state = state.copyWith(
       likedTargets: nextLikes,
@@ -1008,11 +948,7 @@ class MarketEngagementController extends Notifier<MarketEngagementState> {
 
     try {
       final identity = await ref.read(marketVoterIdentityProvider.future);
-      final response = await ref.read(marketApiClientProvider).putLike(
-        identity,
-        target: target,
-        liked: nextLiked,
-      );
+      final response = await ref.read(marketApiClientProvider).putLike(identity, target: target, liked: nextLiked);
       if (!ref.mounted) return;
       final confirmedLikes = {...state.likedTargets};
       if (response.liked) {
@@ -1110,11 +1046,7 @@ class MarketEngagementController extends Notifier<MarketEngagementState> {
 
     try {
       final identity = await ref.read(marketVoterIdentityProvider.future);
-      final response = await ref.read(marketApiClientProvider).putReactions(
-        identity,
-        target: target,
-        tags: nextTags,
-      );
+      final response = await ref.read(marketApiClientProvider).putReactions(identity, target: target, tags: nextTags);
       if (!ref.mounted) return;
       final confirmedMyReactions = {...state.myReactions};
       if (response.tags.isEmpty) {
@@ -1209,11 +1141,7 @@ class MarketEngagementController extends Notifier<MarketEngagementState> {
       if (!ref.mounted) return false;
       final me = await ref.read(marketApiClientProvider).getMe(identity);
       if (!ref.mounted) return false;
-      state = state.copyWith(
-        loaded: true,
-        likedTargets: me.likes,
-        myReactions: me.reactions,
-      );
+      state = state.copyWith(loaded: true, likedTargets: me.likes, myReactions: me.reactions);
       await _persist();
       return true;
     } on Object {

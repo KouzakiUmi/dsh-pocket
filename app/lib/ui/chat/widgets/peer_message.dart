@@ -387,7 +387,7 @@ class _PeerBubbleState extends State<_PeerBubble> {
                   child: _Quote(
                     color: detail,
                     text: entry.taskTitle != null && entry.taskTitle!.isNotEmpty
-                        ? l10n.roomAbout(entry.taskTitle!, question)
+                        ? l10n.peerRoomAbout(entry.taskTitle!, question)
                         : question,
                   ),
                 ),
@@ -634,8 +634,8 @@ class _RoomContextStripState extends State<_RoomContextStrip> {
             : task.progress == null
             ? l10n.hiveMsgTaskDoingBy(owner)
             : '${l10n.hiveMsgTaskDoingBy(owner)} · ${task.progress}',
-      PeerTaskState.need => l10n.roomYourCall,
-      PeerTaskState.open => l10n.roomNobody,
+      PeerTaskState.need => l10n.peerRoomYourCall,
+      PeerTaskState.open => l10n.peerRoomNobody,
     };
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
@@ -679,7 +679,7 @@ class _RoomContextStripState extends State<_RoomContextStrip> {
       return Padding(
         padding: const EdgeInsets.only(bottom: 3),
         child: Text(
-          l10n.roomChronicleMore(item.omittedCount),
+          l10n.peerRoomChronicleMore(item.omittedCount),
           style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
         ),
       );
