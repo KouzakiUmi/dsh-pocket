@@ -22,9 +22,7 @@ Map<String, Object?> _status({bool modern = true}) {
     'background': {
       ...(base['background'] as Map),
       'preview': {'v': 1, 'enabled': true},
-      if (modern) 'parallelism': {
-        'v': 1, 'configuredLimit': 3, 'effectiveLimit': 3, 'heldSlots': 3, 'reason': null,
-      },
+      if (modern) 'parallelism': {'v': 1, 'configuredLimit': 3, 'effectiveLimit': 3, 'heldSlots': 3, 'reason': null},
     },
   };
 }
@@ -32,7 +30,7 @@ Map<String, Object?> _status({bool modern = true}) {
 void main() {
   testWidgets('a stale holder callback cannot open a retired preview', (tester) async {
     final native = FakePhoneNative(status: _status());
-    await pumpPhone(tester, const PhoneDndPage(), native: native);
+    await pumpPhone(tester, const PhoneDndPage(), overrides: flutterPhoneOs, native: native);
     final holder = find.byKey(const ValueKey('phone-preview-task-8'));
     await tester.scrollUntilVisible(holder, 200, scrollable: find.byType(Scrollable).first);
     final open = tester.widget<ListPageRow>(holder).onTap!;
@@ -53,15 +51,23 @@ void main() {
   });
 
   testWidgets('preview selection follows actual active BG holders, not the latest executing task', (tester) async {
-    final h = await pumpPhone(tester, const PhoneDndPage(), native: FakePhoneNative(status: _status()));
+    final h = await pumpPhone(
+      tester,
+      const PhoneDndPage(),
+      overrides: flutterPhoneOs,
+      native: FakePhoneNative(status: _status()),
+    );
     expect(h.native!.methods, ['status', 'getPolicies', 'actionLog']);
     h.native!.calls.clear();
     expect(find.byKey(const ValueKey('phone-preview-task-7')), findsOneWidget);
     expect(find.byKey(const ValueKey('phone-preview-task-8')), findsOneWidget);
     expect(find.byKey(const ValueKey('phone-preview-task-9')), findsNothing);
     expect(find.byKey(const ValueKey('phone-preview-task-10')), findsNothing);
-    await tester.scrollUntilVisible(find.byKey(const ValueKey('phone-preview-task-8')), 200,
-        scrollable: find.byType(Scrollable).first);
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('phone-preview-task-8')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.tap(find.byKey(const ValueKey('phone-preview-task-8')));
     await settlePhone(tester);
     expect(tester.widget<PhoneBackgroundPreviewDialog>(find.byType(PhoneBackgroundPreviewDialog)).taskId, 8);
@@ -71,14 +77,19 @@ void main() {
   });
 
   testWidgets('an old native module keeps the original single selected task entry', (tester) async {
-    await pumpPhone(tester, const PhoneDndPage(), native: FakePhoneNative(status: _status(modern: false)));
+    await pumpPhone(
+      tester,
+      const PhoneDndPage(),
+      overrides: flutterPhoneOs,
+      native: FakePhoneNative(status: _status(modern: false)),
+    );
     expect(find.byKey(const ValueKey('phone-preview-task-9')), findsOneWidget);
     expect(find.byKey(const ValueKey('phone-preview-task-7')), findsNothing);
     expect(find.byKey(const ValueKey('phone-preview-task-8')), findsNothing);
   });
   testWidgets('temporarily missing capacity never selects a MAIN task for preview', (tester) async {
     final native = FakePhoneNative(status: _status());
-    await pumpPhone(tester, const PhoneDndPage(), native: native);
+    await pumpPhone(tester, const PhoneDndPage(), overrides: flutterPhoneOs, native: native);
     expect(native.methods, ['status', 'getPolicies', 'actionLog']);
     native.calls.clear();
     final stale = _status();
@@ -89,8 +100,11 @@ void main() {
     expect(find.byKey(const ValueKey('phone-preview-task-7')), findsOneWidget);
     expect(find.byKey(const ValueKey('phone-preview-task-8')), findsOneWidget);
     expect(find.byKey(const ValueKey('phone-preview-task-9')), findsNothing);
-    await tester.scrollUntilVisible(find.byKey(const ValueKey('phone-preview-task-8')), 200,
-        scrollable: find.byType(Scrollable).first);
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('phone-preview-task-8')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.tap(find.byKey(const ValueKey('phone-preview-task-8')));
     await settlePhone(tester);
     expect(tester.widget<PhoneBackgroundPreviewDialog>(find.byType(PhoneBackgroundPreviewDialog)).taskId, 8);
@@ -109,7 +123,7 @@ void main() {
       {'id': 10, 'active': false, 'backgroundSlot': true},
     ];
     final native = FakePhoneNative(status: status);
-    await pumpPhone(tester, const PhoneDndPage(), native: native);
+    await pumpPhone(tester, const PhoneDndPage(), overrides: flutterPhoneOs, native: native);
     expect(native.methods, ['status', 'getPolicies', 'actionLog']);
     expect(find.byKey(const ValueKey('phone-preview-task-8')), findsOneWidget);
     for (final id in [7, 9, 10]) {

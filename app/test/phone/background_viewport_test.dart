@@ -34,7 +34,12 @@ void main() {
   });
 
   testWidgets('only explicit selection saves and does not operate the running background task', (tester) async {
-    final h = await pumpPhone(tester, const PhoneDndPage(), native: FakePhoneNative(status: viewportStatus()));
+    final h = await pumpPhone(
+      tester,
+      const PhoneDndPage(),
+      overrides: flutterPhoneOs,
+      native: FakePhoneNative(status: viewportStatus()),
+    );
     expect(h.native!.methods, ['status', 'getPolicies', 'actionLog']);
     h.native!.calls.clear();
     expect(h.native!.callsOf('setBackgroundViewport'), isEmpty);
@@ -52,7 +57,7 @@ void main() {
   testWidgets('failed persistence leaves the old preset selected', (tester) async {
     final native = FakePhoneNative(status: viewportStatus())
       ..results['setBackgroundViewport'] = {'ok': false, 'reason': 'Viewport save refused'};
-    final h = await pumpPhone(tester, const PhoneDndPage(), native: native);
+    final h = await pumpPhone(tester, const PhoneDndPage(), overrides: flutterPhoneOs, native: native);
     await openPhoneFold(tester, 'phone-dnd-options');
     await tester.tap(find.byKey(const ValueKey('phone-viewport-landscape')));
     await settlePhone(tester);
@@ -62,7 +67,12 @@ void main() {
   });
 
   testWidgets('old native modules have no preset controls and receive no setter calls', (tester) async {
-    final h = await pumpPhone(tester, const PhoneDndPage(), native: FakePhoneNative(status: phoneStatus(a11y: true)));
+    final h = await pumpPhone(
+      tester,
+      const PhoneDndPage(),
+      overrides: flutterPhoneOs,
+      native: FakePhoneNative(status: phoneStatus(a11y: true)),
+    );
     await openPhoneFold(tester, 'phone-dnd-options');
     expect(find.byKey(const ValueKey('phone-viewport-portrait')), findsNothing);
     expect(find.byKey(const ValueKey('phone-viewport-landscape')), findsNothing);
