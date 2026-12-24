@@ -236,13 +236,18 @@
 - 会话抽屉文件夹行的读屏状态改用 API 19 起可用的 `ACTION_EXPAND`/`ACTION_COLLAPSE` 动作并接管该动作触发切换；API 36 的 `setExpandedState` 只在版本守卫后附加，CI 的 API 30 模拟器不会命中高版本分支。设备断言改为校验 `actionList` 成员，不再引用不存在的布尔属性。TalkBack 实际播报待真机验收。
 - 项目独立化：上游 DSH Go 仓库已删除，README（中英）、`THIRD_PARTY_NOTICES.md`、`AGENTS.md`、设计文档与使用指南统一改为独立维护口径，失效的上游 compare/commit 链接改为提交号历史表述，`runtime/agent-host` 与 `runtime/media/dsh-media` 的包元数据指向本仓库；App 内开源许可页同步。`go.chimneys.ai` 系列是在线服务地址，不属于上游仓库依赖，保持不变。
 
+### 开发主线：子代理发送权限（未发布）
+
+[聊天页](../../app/lib/ui/chat/chat_screen.dart)在 Android 将「允许给子代理发消息」并入输入区胶囊条。权限警示固定在左侧，授权胶囊与快捷操作一起横滑；生成中或横屏输入时，授权胶囊移到仍可见的状态区。只读会话不显示，其他平台保留原开关。
+
+[授权胶囊](../../app/lib/ui/chat/widgets/native_subagent_grant.dart)复用 [原生输入条](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeComposerStrip.kt)的受控开关。Android 只收到显示字段，不接收会话标识或草稿。写入仍走 `subagentSendGrantProvider`，切换主机、连接或会话后拒绝旧点击。原生加载失败仅提供重试。页面、通道和设备回归待 CI 验证，横屏键盘、读屏与大字号观感待真机确认。
+
 ### 迁移时落实的界面待办（尚未实施）
 
-以下三项按用户最新意见先记录，等对应界面迁到 Android 原生时一并落实，不在现有 Flutter 界面上重复改动：
+以下两项等顶栏迁到 Android 原生时一并落实，不在现有 Flutter 界面上重复改动：
 
 - **顶栏「新对话」键**：现有 [ChatHeader](../../app/lib/ui/chat/chat_header.dart) 的 `chat-new-chat` 键与右滑菜单中的新建入口重复，迁移时直接移除顶栏键及其宽度、几何测试断言；右滑菜单与输入区侧的入口不受影响。
 - **「会话界面语音通话」开关**：顶栏 `chat-call` 键此前没有任何开关。迁移时新增独立的界面偏好，默认关闭，仅控制聊天与 Agent 顶栏的语音通话入口；语音输入、按住说话、听写和语音通话设置页内的各项不受该开关影响。桌面宽窗与其他平台保留现有入口，迁移不得顺带改变。
-- **「允许给子代理发消息」开关**：现为 [chat_screen.dart](../../app/lib/ui/chat/chat_screen.dart) 输入区上方整行 `SwitchListTile`，视觉突兀。迁移时改并入输入区上方已有的权限/状态胶囊条，保持原有 `subagentSendGrantProvider` 语义、恰好一次写入与只读态隐藏；窄屏、大字号和键盘弹出时仍可达。
 
 ### 待迁移范围
 

@@ -6,6 +6,8 @@ import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/ui/chat/widgets/native_subagent_grant.dart';
+import 'package:dsh_app/ui/chat/widgets/permission_pill.dart';
+import 'package:dsh_app/ui/plugins/native/composer_capsules.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -135,12 +137,12 @@ void main() {
 
     Future<(ComposerViews, ProviderContainer, ChatHarness)> mount(
       WidgetTester tester, {
-      SubagentMode? mode,
+      SubagentMode mode = SubagentMode.continuable,
       bool running = false,
       Size? logicalSize,
       double keyboard = 0,
     }) async {
-      fakeConnection.client.routeSubagent(SubagentAddress(parentSessionId: parent, childSessionId: child, mode: mode ?? SubagentMode.continuable));
+      fakeConnection.client.routeSubagent(SubagentAddress(parentSessionId: parent, childSessionId: child, mode: mode));
       final h = ChatHarness(session: child, states: {
         child: ChatState(loading: false, running: running), parent: const ChatState(loading: false),
       });
@@ -149,7 +151,7 @@ void main() {
       tester.view.viewInsets = FakeViewPadding(bottom: keyboard * 2);
       addTearDown(tester.view.resetViewInsets);
       mockClipboard(tester);
-      final views = ComposerViews()..install();
+      final views = ComposerViews(permissive: true)..install();
       await tester.pumpWidget(testApp(const ChatScreen(), overrides: [
         ...h.overrides,
         operatingSystemProvider.overrideWithValue('android'),
@@ -169,6 +171,7 @@ void main() {
       expect(size.width, inInclusiveRange(140, 190));
       expect(views.model('grant')['checked'], isFalse);
       expect(composer(tester).sendAllowed, isFalse);
+      composer(tester).controller.text = 'hello';
       composer(tester).onSend();
       await pumpFrames(tester, 3);
       expect(h.controllers[child]!.sent, isEmpty);
@@ -176,14 +179,19 @@ void main() {
       await pumpFrames(tester, 4);
       expect(views.model('grant')['checked'], isTrue);
       expect(composer(tester).sendAllowed, isTrue);
-      composer(tester).controller.text = 'hello';
+      expect(composer(tester).controller.text, 'hello');
       composer(tester).onSend();
       await pumpFrames(tester, 4);
       expect(h.controllers[child]!.sent, ['hello']);
+      await views.pick('grant', index: 0);
+      await pumpFrames(tester, 4);
+      expect(composer(tester).sendAllowed, isFalse);
+      expect(views.model('grant')['checked'], isFalse);
     });
 
     testWidgets('returning to the child ignores the previous visit capsule', (tester) async {
       final (views, c, h) = await mount(tester);
+      final oldCallback = tester.widget<NativeSubagentGrant>(find.byType(NativeSubagentGrant)).onChanged;
       final oldChannel = views.channel('grant');
       final oldRevision = views.model('grant')['revision'] as int;
       c.read(currentSessionProvider.notifier).select(parent);
@@ -193,12 +201,50 @@ void main() {
       await pumpFrames(tester, 4);
       expect(find.byType(NativeSubagentGrant), findsOneWidget);
       expect(composer(tester).sendAllowed, isFalse);
+      oldCallback(true);
+      expect(c.read(subagentSendGrantProvider), isNull);
       await views.pick('grant', index: 0, target: oldChannel, revision: oldRevision, event: 1);
       await pumpFrames(tester, 4);
       expect(composer(tester).sendAllowed, isFalse);
+      composer(tester).controller.text = 'not authorized';
       composer(tester).onSend();
       await pumpFrames(tester, 3);
       expect(h.controllers[child]!.sent, isEmpty);
+    });
+
+    testWidgets('a route that became read-only rejects the still mounted grant', (tester) async {
+      final (views, c, _) = await mount(tester);
+      fakeConnection.client.routeSubagent(const SubagentAddress(
+        parentSessionId: parent, childSessionId: child, mode: SubagentMode.oneShot,
+      ));
+      await views.pick('grant', index: 0);
+      expect(c.read(subagentSendGrantProvider), isNull);
+    });
+
+    testWidgets('keeps the risk control pinned and moves only one grant when a turn starts', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final (views, _, h) = await mount(tester, logicalSize: const Size(320, 720));
+      final controller = h.controllers[child]!;
+      controller.emit(const ChatState(loading: false, autoApprove: true));
+      await pumpFrames(tester);
+      final grant = find.byType(NativeSubagentGrant);
+      final band = find.byType(ComposerCapsuleRow);
+      expect(find.descendant(of: band, matching: grant), findsOneWidget);
+      final warning = tester.getRect(find.byType(AutoApprovePill));
+      final bounds = tester.getRect(grant);
+      expect(warning.right, lessThan(bounds.left));
+      expect(bounds.right, lessThanOrEqualTo(320));
+      final old = views.channel('grant');
+      controller.emit(const ChatState(loading: false, running: true));
+      await tester.pump();
+      expect(grant, findsOneWidget);
+      expect(find.descendant(of: band, matching: grant), findsNothing);
+      await pumpFrames(tester);
+      await views.pick('grant', target: old, index: 0);
+      await tester.pump();
+      expect(composer(tester).sendAllowed, isFalse);
+      expect(views.channel('grant'), isNot(old));
     });
 
     testWidgets('is hidden in a read-only one-shot subagent', (tester) async {
