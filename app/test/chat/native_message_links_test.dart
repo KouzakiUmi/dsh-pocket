@@ -64,8 +64,12 @@ void main() {
     ValueChanged<String>? onQuote,
     String os = 'android',
     bool live = false,
+    bool tall = false,
   }) async {
     usePhoneView(tester);
+    // Long replies mount native parts only near the viewport. A tall view
+    // keeps every part on screen for assertions over the whole text.
+    if (tall) tester.view.physicalSize = const Size(780, 1688 * 20);
     final item = AssistantChatItem(id: 'reply', seq: 1, text: text, reasoning: '', streaming: live);
     final harness = ChatHarness(session: 's1');
     await tester.pumpWidget(
@@ -155,7 +159,7 @@ void main() {
     final paragraphs = [for (var i = 0; i < 80; i++) '第 $i 段：${'正文内容' * 20}'];
     final text = paragraphs.join('\n\n');
     expect(text.length, greaterThan(4000));
-    await openReply(tester, text, onQuote: quotes.add);
+    await openReply(tester, text, onQuote: quotes.add, tall: true);
 
     final chunks = bodies();
     expect(chunks.length, greaterThan(1));
@@ -176,7 +180,7 @@ void main() {
 
   testWidgets('a single long styled paragraph splits links without breaking emoji', (tester) async {
     final label = '🙂正文' * 1800;
-    await openReply(tester, '[**$label**](https://example.com/path)');
+    await openReply(tester, '[**$label**](https://example.com/path)', tall: true);
     final parts = bodies();
     expect(parts.length, greaterThan(1));
     expect(parts.map((part) => part['text']).join(), label);
@@ -195,12 +199,12 @@ void main() {
 
   testWidgets('a streaming append leaves completed native parts alone', (tester) async {
     final text = '第一段文字。' * 800;
-    await openReply(tester, text, live: true);
+    await openReply(tester, text, live: true, tall: true);
     final before = bodies();
     expect(before.length, greaterThan(1));
     expect(before.first['live'], isFalse);
     expect(before.last['live'], isTrue);
-    await openReply(tester, '$text追加文字', live: true);
+    await openReply(tester, '$text追加文字', live: true, tall: true);
     final after = bodies();
     expect(after.first, same(before.first));
     expect(after.last['text'], endsWith('追加文字'));

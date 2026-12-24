@@ -308,6 +308,60 @@ void main() {
     expect(find.byKey(_retryKey), findsNothing);
     expect(find.byType(AndroidView), findsOneWidget);
   });
+
+  testWidgets('fresh models with equal nested content do not render again, nested changes do', (tester) async {
+    final host = _FakePanelHost();
+    // Owners rebuild rows, spans and font maps as new collections each time.
+    Widget build({String text = 'a', int end = 1, String family = 'serif'}) => _app(
+      NativePanel(
+        key: _panelKey,
+        viewType: 'dsh/native/placeholder_test',
+        errorIcon: Icons.error,
+        initialHeight: 150,
+        model: <String, Object?>{
+          'rows': [
+            {
+              'cells': [
+                {
+                  'text': text,
+                  'spans': [
+                    {'start': 0, 'end': end},
+                  ],
+                },
+              ],
+            },
+          ],
+          'uiFont': {'family': family},
+          'actions': ['引用', '朗读'],
+        },
+        onAction: _noopAction,
+      ),
+    );
+
+    await tester.pumpWidget(build());
+    await pumpFrames(tester, 3);
+    expect(host.renders, hasLength(1));
+    for (var i = 0; i < 3; i++) {
+      await tester.pumpWidget(build());
+      await pumpFrames(tester, 2);
+    }
+    expect(host.renders, hasLength(1));
+
+    await tester.pumpWidget(build(text: 'b'));
+    await pumpFrames(tester, 2);
+    expect(host.renders, hasLength(2));
+    expect((host.renders.last['rows'] as List).single['cells'].single['text'], 'b');
+
+    await tester.pumpWidget(build(text: 'b', end: 0));
+    await pumpFrames(tester, 2);
+    expect(host.renders, hasLength(3));
+
+    await tester.pumpWidget(build(text: 'b', end: 0, family: 'sans'));
+    await pumpFrames(tester, 2);
+    expect(host.renders, hasLength(4));
+    expect(host.renders.last['uiFont'], {'family': 'sans'});
+    expect(host.creates, hasLength(1));
+  });
 }
 
 Future<void> _noopAction(MethodCall call) async {}

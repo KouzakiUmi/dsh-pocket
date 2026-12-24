@@ -42,6 +42,8 @@ void main() {
   final bus = TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
   final channels = <String, List<MethodChannel>>{};
   final models = <MethodChannel, Map>{};
+  final renders = <MethodChannel, int>{};
+  var disposed = 0;
   final android = operatingSystemProvider.overrideWithValue('android');
   var fail = false;
   Completer<void>? pendingCode;
@@ -55,6 +57,7 @@ void main() {
     });
     bus.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
       if (call.method == 'resize') return call.arguments;
+      if (call.method == 'dispose') disposed++;
       if (call.method != 'create') return null;
       final args = call.arguments as Map;
       final type = args['viewType'] as String;
@@ -62,6 +65,7 @@ void main() {
       (channels[type] ??= []).add(channel);
       bus.setMockMethodCallHandler(channel, (call) async {
         expect(call.method, 'render');
+        renders[channel] = (renders[channel] ?? 0) + 1;
         if (type == _code && pendingCode != null) {
           await pendingCode!.future;
           throw PlatformException(code: 'render_failed');
@@ -81,10 +85,23 @@ void main() {
       clipboard.clear();
       channels.clear();
       models.clear();
+      renders.clear();
+      disposed = 0;
       fail = false;
       pendingCode = null;
     });
   });
+
+  // Long messages mount native parts only near the viewport. A tall view
+  // keeps every part on screen for assertions over the whole text.
+  void tallView(WidgetTester tester, [double height = 12000]) {
+    tester.view.physicalSize = Size(tester.view.physicalSize.width, height * tester.view.devicePixelRatio);
+    addTearDown(tester.view.reset);
+  }
+
+  final nativeParts = find.byWidgetPredicate(
+    (w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('native-part-'),
+  );
 
   List<Map> bodies() => [for (final channel in channels[_type] ?? const <MethodChannel>[]) ?models[channel]];
   Map bodyWithText(String text) => bodies().singleWhere((model) => model['text'] == text);
@@ -287,10 +304,12 @@ void main() {
   }
 
   testWidgets('long code has one toolbar which copies the entire fence', (tester) async {
+    tallView(tester);
     final source = List.generate(240, (i) => 'line $i').join('\n');
     await rich(tester, '```text\n$source\n```');
     final parts = channels[_code]!;
     expect(parts.length, greaterThan(1));
+    expect(nativeParts, findsNWidgets(parts.length));
     expect(parts.where((c) => models[c]!['header'] == true), [parts.first]);
     expect(parts.map((c) => models[c]!['text']).join('\n'), source);
     await emit(tester, 'copy', {'revision': models[parts.last]!['revision']}, channel: parts.last);
@@ -298,6 +317,146 @@ void main() {
     await emit(tester, 'copy', {'revision': models[parts.first]!['revision']}, channel: parts.first);
     await tester.pump(const Duration(seconds: 2));
     expect(clipboard, [source]);
+  });
+
+  testWidgets('equal rebuilds keep the native model and revision, real changes still resend', (tester) async {
+    usePhoneView(tester);
+    const text = '正文 **粗体** [链接](https://example.com/a)\n\n```dart\nprint(1);\n```';
+    await rich(tester, text);
+    final body = channels[_type]!.single;
+    final code = channels[_code]!.single;
+    Map<String, Object?> host(String type) =>
+        tester.widgetList<NativePanelHost>(find.byType(NativePanelHost)).singleWhere((h) => h.viewType == type).model;
+    final bodyModel = host(_type);
+    final codeModel = host(_code);
+    final bodyRenders = renders[body]!;
+    final codeRenders = renders[code]!;
+    expect(models[body]!['revision'], bodyModel['revision']);
+    expect(models[code]!['revision'], codeModel['revision']);
+
+    // Each pass rebuilds the theme, fields, spans and action lists from scratch.
+    for (var i = 0; i < 3; i++) {
+      await rich(tester, text);
+    }
+    expect(channels[_type], [body]);
+    expect(channels[_code], [code]);
+    expect(renders[body], bodyRenders);
+    expect(renders[code], codeRenders);
+    expect(host(_type), same(bodyModel));
+    expect(host(_code), same(codeModel));
+    expect(models[body]!['revision'], bodyModel['revision']);
+
+    await emit(tester, 'wrap', {'revision': codeModel['revision']}, channel: code);
+    await pumpFrames(tester);
+    expect(renders[code], codeRenders + 1);
+    expect(models[code]!['wrap'], isTrue);
+    expect(models[code]!['revision'], greaterThan(codeModel['revision'] as int));
+    expect(renders[body], bodyRenders);
+
+    await rich(tester, text.replaceFirst('正文', '新的正文'));
+    expect(channels[_type], [body]);
+    expect(renders[body], bodyRenders + 1);
+    expect(models[body]!['text'], startsWith('新的正文'));
+    expect(models[body]!['revision'], greaterThan(bodyModel['revision'] as int));
+  });
+
+  testWidgets('long replies mount native parts near the viewport and release distant ones', (tester) async {
+    usePhoneView(tester);
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    final text = [for (var i = 0; i < 160; i++) '第 $i 段：${'正文内容' * 20}'].join('\n\n');
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(
+          body: SingleChildScrollView(
+            controller: scroll,
+            child: BotReplyText(text: text),
+          ),
+        ),
+        overrides: [android],
+      ),
+    );
+    await pumpFrames(tester);
+    final total = nativeParts.evaluate().length;
+    expect(total, greaterThan(8));
+    final viewport = tester.getRect(find.byType(SingleChildScrollView).first);
+    bool native(int i) =>
+        find.descendant(of: nativeParts.at(i), matching: find.byType(AndroidView)).evaluate().isNotEmpty;
+    int mounted() => find.byType(AndroidView).evaluate().length;
+    final sent = <String>{};
+
+    void check() {
+      sent.addAll([for (final model in bodies()) model['text'] as String]);
+      for (var i = 0; i < total; i++) {
+        final rect = tester.getRect(nativeParts.at(i));
+        if (rect.bottom <= viewport.top || rect.top >= viewport.bottom) continue;
+        expect(native(i), isTrue, reason: 'visible part $i is native');
+        final model = tester
+            .widget<NativePanelHost>(find.descendant(of: nativeParts.at(i), matching: find.byType(NativePanelHost)))
+            .model;
+        expect(sent, contains(model['text']), reason: 'visible part $i was rendered');
+      }
+      expect(mounted(), lessThanOrEqualTo(6));
+    }
+
+    check();
+    expect(mounted(), lessThanOrEqualTo(3));
+    expect(channels[_type], hasLength(mounted()));
+    final extent = scroll.position.maxScrollExtent;
+    for (final target in [extent / 2, extent]) {
+      scroll.jumpTo(target);
+      await pumpFrames(tester);
+      check();
+    }
+    expect(native(0), isFalse);
+    expect(native(total - 1), isTrue);
+    expect(disposed, greaterThan(0));
+    expect(channels[_type]!.length, greaterThan(3));
+    expect(channels[_type]!.length, lessThan(total + 3));
+    // Placeholders keep the height of the views they replace.
+    expect(scroll.position.maxScrollExtent, closeTo(extent, .5));
+
+    final created = channels[_type]!.length;
+    scroll.jumpTo(0);
+    await pumpFrames(tester);
+    check();
+    expect(native(0), isTrue);
+    expect(native(total - 1), isFalse);
+    final recreated = [for (final channel in channels[_type]!.skip(created)) models[channel]!['text'] as String];
+    expect(recreated.any((text) => text.startsWith('第 0 段')), isTrue);
+    expect(scroll.position.maxScrollExtent, closeTo(extent, .5));
+  });
+
+  testWidgets('unwrapped long code splits at line breaks into bounded parts', (tester) async {
+    usePhoneView(tester);
+    tallView(tester, 16000);
+    final wide = List.generate(400, (i) => 'line $i ${'x' * 300}').join('\n');
+    final single = 'y' * 20000;
+    await rich(tester, '```text\n$wide\n```\n\n```text\n$single\n```');
+    expect(tester.takeException(), isNull);
+    final hosts = [
+      for (final host in tester.widgetList<NativePanelHost>(find.byType(NativePanelHost)))
+        if (host.viewType == _code) host,
+    ];
+    expect(hosts, hasLength(channels[_code]!.length));
+    for (final host in hosts) {
+      expect(host.model['wrap'], isFalse);
+      expect(host.initialHeight, isNotNull);
+      expect(host.initialHeight!.isFinite, isTrue);
+      expect(host.initialHeight!, lessThan(2400));
+    }
+    final texts = [for (final channel in channels[_code]!) models[channel]!['text'] as String];
+    expect(texts.where((text) => text == single), hasLength(1));
+    final parts = [
+      for (final text in texts)
+        if (text != single) text,
+    ];
+    expect(parts.length, inInclusiveRange(4, 10));
+    expect(parts.join('\n'), wide);
+    for (final part in parts) {
+      expect(part, isNot(startsWith('\n')));
+      expect(part, isNot(endsWith('\n')));
+    }
   });
 
   testWidgets('diff spans and Mermaid preview stay distinct, code failures retry without substituting a text block', (
@@ -466,14 +625,21 @@ void main() {
 
   testWidgets('tall tables share column geometry, not groups, and keep all rows in order', (tester) async {
     usePhoneView(tester);
+    tallView(tester);
     SharedPreferences.setMockInitialValues({TableTintController.key: 'none'});
     final rows = [for (var i = 0; i < 78; i++) '|第$i行|$i|'];
     await rich(tester, '|标签|值|\n|---|---|\n${rows.join("\n")}\n\n中间\n\n|第二张|值|\n|---|---|\n|不同|1|');
     final tables = [for (final channel in channels[_table]!) models[channel]!];
-    expect(tables.length, greaterThan(2));
-    final first = tables.first;
+    // A one-band table mounts at once; bands of a tall one follow a frame later.
+    final second = tables.singleWhere((model) => (model['rows'] as List).first['cells'][0]['text'] == '第二张');
+    final bands = [
+      for (final model in tables)
+        if (!identical(model, second)) model,
+    ];
+    expect(bands.length, greaterThan(1));
+    final first = bands.first;
     final labels = <String>[];
-    for (final model in tables.take(tables.length - 1)) {
+    for (final model in bands) {
       expect(model['widths'], first['widths']);
       expect(model['group'], first['group']);
       for (final row in model['rows'] as List) {
@@ -482,7 +648,7 @@ void main() {
       }
     }
     expect(labels, ['标签', for (var i = 0; i < 78; i++) '第$i行']);
-    expect(tables.last['group'], isNot(first['group']));
+    expect(second['group'], isNot(first['group']));
   });
 
   testWidgets('standalone media, display math and interactive fences do not displace native blocks', (tester) async {
@@ -540,6 +706,7 @@ $$x^2$$
 
   testWidgets('oversize linked cells and alerts preserve emoji boundaries across bands', (tester) async {
     usePhoneView(tester);
+    tallView(tester);
     final label = '🙂单元格' * 500;
     await rich(tester, '|甲|乙|\n|---|---|\n|[**$label**](https://example.com/a)|同一行|\n\n> [!TIP]\n> $label');
     final chunks = [for (final channel in channels[_table]!) models[channel]!];

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show Factory, mapEquals, setEquals;
+import 'package:flutter/foundation.dart' show Factory, setEquals;
 import 'package:flutter/gestures.dart'
     show
         EagerGestureRecognizer,
@@ -13,6 +13,22 @@ import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
 import 'package:flutter/services.dart';
 
 import '../l10n/l10n.dart';
+
+/// Deep equality for the native wire format: nested rows, spans and font
+/// descriptors arrive as fresh lists and maps on every build.
+bool sameNativeField(Object? a, Object? b) {
+  if (a == b) return true;
+  if (a is List && b is List && a.length == b.length) {
+    for (var i = 0; i < a.length; i++) {
+      if (!sameNativeField(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (a is Map && b is Map && a.length == b.length) {
+    return a.entries.every((e) => b.containsKey(e.key) && sameNativeField(e.value, b[e.key]));
+  }
+  return false;
+}
 
 /// Sent before a measured height changes the panel's layout. An enclosing
 /// reading list can still capture the geometry of the previous frame.
@@ -226,7 +242,9 @@ class _NativePanelState extends State<NativePanel> {
         _height == oldWidget.initialHeight) {
       _height = widget.initialHeight;
     }
-    if (!_failed && !mapEquals(oldWidget.model, widget.model)) {
+    // Owners rebuild their models from scratch. Only a real content change
+    // may resend the whole model to the native view.
+    if (!_failed && !sameNativeField(oldWidget.model, widget.model)) {
       final channel = _channel;
       if (channel != null) unawaited(_render(channel, _attempt));
     }

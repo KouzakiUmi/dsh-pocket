@@ -236,52 +236,70 @@ Widget _nativeText(
           : decoration == 'quote'
           ? 15.0
           : 0.0;
-      final wrapWidth = code != null && !code.wrap ? double.infinity : math.max(1.0, maxWidth - inset);
-      // Give the row its approximate final footprint on the very first frame.
-      // The native layout reports the exact height after shaping its own font.
-      final painter = TextPainter(
-        text: TextSpan(text: text, style: style),
-        textDirection: Directionality.of(context),
-        textScaler: MediaQuery.textScalerOf(context),
-      )..layout(maxWidth: wrapWidth);
-      // Shrink-wrap only with room for the device's own font metrics: Android
-      // shapes the same text wider than this painter measured it, and a tight
-      // box wraps a couple of trailing characters onto a line of their own.
-      final shrink = prompt ? painter.maxIntrinsicWidth : double.infinity;
-      final allowance = math.max(12.0, (style.fontSize ?? 16.0) * 1.2);
-      final width = !prompt ? maxWidth : math.min(maxWidth, (shrink + allowance).ceilToDouble());
+      final scaler = MediaQuery.textScalerOf(context);
       // Leave room for differences in Android font metrics. Split after
       // Markdown parsing so references and multiline emphasis survive.
       final limit = math.min(1500.0, 3200 / MediaQuery.devicePixelRatioOf(context));
-      final parts = _messageParts(painter, text, limit);
-      painter.dispose();
+      // Give the row its approximate final footprint on the very first frame.
+      // The native layout reports the exact height after shaping its own font.
+      // Unwrapped code only breaks at its newlines: estimate those lines
+      // rather than shaping one unbounded line on the UI thread.
+      final layout = code != null && !code.wrap
+          ? (
+              parts: _lineParts(text, scaler.scale(style.fontSize ?? 13) * (style.height ?? 1.55), limit),
+              shrink: double.infinity,
+            )
+          : _layoutText(
+              text,
+              style,
+              scaler,
+              Directionality.of(context),
+              math.max(1.0, maxWidth - inset),
+              limit,
+              prompt: prompt,
+            );
+      // Shrink-wrap only with room for the device's own font metrics: Android
+      // shapes the same text wider than this painter measured it, and a tight
+      // box wraps a couple of trailing characters onto a line of their own.
+      final allowance = math.max(12.0, (style.fontSize ?? 16.0) * 1.2);
+      final width = !prompt ? maxWidth : math.min(maxWidth, (layout.shrink + allowance).ceilToDouble());
+      final parts = layout.parts;
+      final last = parts.length - 1;
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          for (final part in parts)
-            _InlineMessage(
+          for (final (index, part) in parts.indexed)
+            _LazyNativePart(
+              key: ValueKey('native-part-$index'),
+              lazy: parts.length > 1,
               width: width,
-              message: message,
-              run: _messageRun(document, text, part),
-              split: multiple || parts.length > 1,
-              markdown: !prompt,
-              live: live && part == parts.last,
-              fields: fields,
-              code: code,
-              alert: alert != null,
-              first: part == parts.first,
-              style: style,
-              initialHeight:
+              height:
                   part.height +
                   (alert != null
-                      ? (part == parts.first ? 48 : 20)
+                      ? (index == 0 ? 48 : 20)
                       : code == null
                       ? 0
-                      : part == parts.first
+                      : index == 0
                       ? 60
                       : 24),
-              font: font,
+              builder: (height, onMeasuredHeight, onSelection) => _InlineMessage(
+                width: width,
+                message: message,
+                run: _messageRun(document, text, part),
+                split: multiple || parts.length > 1,
+                markdown: !prompt,
+                live: live && index == last,
+                fields: fields,
+                code: code,
+                alert: alert != null,
+                first: index == 0,
+                style: style,
+                initialHeight: height,
+                onMeasuredHeight: onMeasuredHeight,
+                onSelection: onSelection,
+                font: font,
+              ),
             ),
         ],
       );
@@ -327,6 +345,73 @@ Map<String, Object> _codeFields(BuildContext context, ReplyCode code) {
 }
 
 typedef _MessagePart = ({int start, int end, double height});
+
+typedef _TextLayout = ({List<_MessagePart> parts, double shrink});
+
+// Plain data only: painters and paragraphs are released right after use.
+// Kept small because each entry also retains its message text.
+const _textLayoutCapacity = 24;
+final _textLayouts = <(String, TextStyle, TextScaler, TextDirection, double, double, bool), _TextLayout>{};
+bool _textLayoutsWatchFonts = false;
+
+/// Measure [text] once per input. Rebuilds and repeated layout passes of the
+/// same message reuse the split instead of shaping the whole text again.
+_TextLayout _layoutText(
+  String text,
+  TextStyle style,
+  TextScaler scaler,
+  TextDirection direction,
+  double wrapWidth,
+  double limit, {
+  required bool prompt,
+}) {
+  if (!_textLayoutsWatchFonts) {
+    _textLayoutsWatchFonts = true;
+    // A font that finishes loading changes every measurement.
+    PaintingBinding.instance.systemFonts.addListener(_textLayouts.clear);
+  }
+  final key = (text, style, scaler, direction, wrapWidth, limit, prompt);
+  final cached = _textLayouts.remove(key);
+  if (cached != null) return _textLayouts[key] = cached;
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: style),
+    textDirection: direction,
+    textScaler: scaler,
+  );
+  try {
+    painter.layout(maxWidth: wrapWidth);
+    final _TextLayout layout = (
+      parts: List<_MessagePart>.unmodifiable(_messageParts(painter, text, limit)),
+      shrink: prompt ? painter.maxIntrinsicWidth : double.infinity,
+    );
+    _textLayouts[key] = layout;
+    while (_textLayouts.length > _textLayoutCapacity) {
+      _textLayouts.remove(_textLayouts.keys.first);
+    }
+    return layout;
+  } finally {
+    painter.dispose();
+  }
+}
+
+/// Split text that never soft-wraps at its hard line breaks. Each part ends
+/// before a newline and the next starts after it, so joining the parts with
+/// '\n' restores [text]. A newline never sits inside a surrogate pair.
+List<_MessagePart> _lineParts(String text, double lineHeight, double limit) {
+  final perPart = math.max(1, (limit / lineHeight).floor());
+  final parts = <_MessagePart>[];
+  var start = 0;
+  var lines = 0;
+  for (var i = 0; i < text.length - 1; i++) {
+    if (text.codeUnitAt(i) != 10 || ++lines < perPart) continue;
+    parts.add((start: start, end: i, height: math.max(1.0, lines * lineHeight)));
+    start = i + 1;
+    lines = 0;
+  }
+  if (text.isNotEmpty && text.codeUnitAt(text.length - 1) == 10) lines++;
+  parts.add((start: start, end: text.length, height: math.max(1.0, (lines + 1) * lineHeight)));
+  return parts;
+}
 
 /// Break on measured lines, preferring paragraph boundaries. The join
 /// between two stacked native views already accounts for one hard break.
@@ -414,6 +499,8 @@ class _InlineMessage extends ConsumerStatefulWidget {
     required this.initialHeight,
     required this.width,
     required this.font,
+    this.onMeasuredHeight,
+    this.onSelection,
   });
 
   final Map<String, Object> fields;
@@ -431,6 +518,12 @@ class _InlineMessage extends ConsumerStatefulWidget {
   final double width;
   final Map<String, Object> font;
 
+  /// Native height reports, so a lazily unmounted part keeps its size.
+  final ValueChanged<double>? onMeasuredHeight;
+
+  /// An active native selection must keep this part mounted.
+  final ValueChanged<bool>? onSelection;
+
   @override
   ConsumerState<_InlineMessage> createState() => _InlineMessageState();
 }
@@ -440,31 +533,27 @@ class _InlineMessageState extends ConsumerState<_InlineMessage> with AutomaticKe
   bool _selected = false;
   bool _stepping = false;
 
-  // A growing reply must not resend its settled parts. Destinations take
-  // part in equality even though only the ranges go across the channel.
-  Map<String, Object>? _settled;
+  // Parent rebuilds and a growing reply must not resend unchanged content:
+  // equal content keeps the same model instance and revision. Destinations
+  // take part in equality even though only the ranges go across the channel.
+  Map<String, Object>? _content;
+  Map<String, Object>? _model;
   List<MessageLink>? _destinations;
 
   Map<String, Object> _renderModel(Map<String, Object> data) {
-    final settled = widget.split && !widget.live && widget.message.live;
-    final previous = _settled;
+    final previous = _model;
     final destinations = widget.cells == null
         ? widget.run.links
         : [
             for (final row in widget.cells!)
               for (final cell in row) ...cell.links,
           ];
-    if (settled &&
-        previous != null &&
-        listEquals(_destinations, destinations) &&
-        previous.length == data.length + 1 &&
-        data.entries.every((e) => sameNativeField(previous[e.key], e.value))) {
+    if (previous != null && listEquals(_destinations, destinations) && sameNativeField(_content, data)) {
       return previous;
     }
-    data['revision'] = ++_revision;
-    _settled = settled ? data : null;
-    _destinations = settled ? destinations : null;
-    return data;
+    _content = data;
+    _destinations = destinations;
+    return _model = <String, Object>{'revision': ++_revision, ...data};
   }
 
   Future<void> _scrollEdge(double y) async {
@@ -505,6 +594,7 @@ class _InlineMessageState extends ConsumerState<_InlineMessage> with AutomaticKe
     if (_selected == active || !mounted) return;
     _selected = active;
     updateKeepAlive();
+    widget.onSelection?.call(active);
   }
 
   @override
@@ -587,6 +677,7 @@ class _InlineMessageState extends ConsumerState<_InlineMessage> with AutomaticKe
       initialHeight: widget.initialHeight,
       viewWidth: widget.width,
       inlineRetry: true,
+      onMeasuredHeight: widget.onMeasuredHeight,
       onFailure: () => _keepSelection(false),
       retryKey: ValueKey('message-$kind-retry'),
       model: model,
@@ -638,5 +729,150 @@ class _InlineMessageState extends ConsumerState<_InlineMessage> with AutomaticKe
         }
       },
     );
+  }
+}
+
+typedef _PartBuilder = Widget Function(
+  double initialHeight,
+  ValueChanged<double> onMeasuredHeight,
+  ValueChanged<bool> onSelection,
+);
+
+/// Each part of a long message is a native view with its own fonts, layout
+/// and surface. Creating all of them at once while flinging through a long
+/// reply stalls the list and runs the process out of memory. A lazy part
+/// shows its native view only near the viewport and otherwise keeps an
+/// empty box of the last known size, so the list geometry never moves.
+class _LazyNativePart extends StatefulWidget {
+  const _LazyNativePart({
+    super.key,
+    required this.lazy,
+    required this.width,
+    required this.height,
+    required this.builder,
+  });
+
+  /// A single part mounts directly. It keeps this wrapper so a growing reply
+  /// retains its first native view when the text gains a second part.
+  final bool lazy;
+  final double width;
+
+  /// The estimated height before the native view measures itself.
+  final double height;
+  final _PartBuilder builder;
+
+  @override
+  State<_LazyNativePart> createState() => _LazyNativePartState();
+}
+
+class _LazyNativePartState extends State<_LazyNativePart> {
+  ScrollableState? _scrollable;
+  ScrollPosition? _position;
+  late bool _native = !widget.lazy;
+  bool _selected = false;
+  bool _pending = false;
+
+  /// The last height the native view reported for the current content.
+  double? _measured;
+
+  /// The rendered height when the native view was last removed.
+  double? _placeholder;
+
+  /// Starts a remounted view at its measured height instead of the estimate.
+  double? _mountHeight;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _listen();
+  }
+
+  @override
+  void didUpdateWidget(_LazyNativePart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.height != widget.height || oldWidget.width != widget.width) {
+      // Another estimate means other text or bounds: old sizes are stale.
+      _measured = _placeholder = _mountHeight = null;
+    }
+    if (!widget.lazy) _native = true;
+    if (oldWidget.lazy != widget.lazy) _listen();
+    _schedule();
+  }
+
+  @override
+  void dispose() {
+    _position?.removeListener(_schedule);
+    super.dispose();
+  }
+
+  void _listen() {
+    final scrollable = widget.lazy ? Scrollable.maybeOf(context, axis: Axis.vertical) : null;
+    final position = scrollable?.position;
+    _scrollable = scrollable;
+    // Outside a scroll view every part is on screen.
+    if (scrollable == null) _native = true;
+    if (!identical(position, _position)) {
+      _position?.removeListener(_schedule);
+      _position = position?..addListener(_schedule);
+    }
+    _schedule();
+  }
+
+  // Coalesce scroll ticks into one check after the next layout.
+  void _schedule() {
+    if (_pending || !widget.lazy) return;
+    _pending = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _pending = false;
+      _check();
+    });
+  }
+
+  void _check() {
+    if (!mounted || !widget.lazy) return;
+    final near = _near();
+    if (near == null || near == _native || (!near && _selected)) return;
+    final box = context.findRenderObject();
+    if (!near && box is RenderBox && box.hasSize) _placeholder = box.size.height;
+    if (near) _mountHeight = _measured;
+    setState(() => _native = near);
+  }
+
+  /// Whether the part is close enough to the viewport for a native view.
+  /// Mounted parts stay longer than new ones need to come in, so a part on
+  /// the edge does not flip on every frame. Null keeps the current state.
+  bool? _near() {
+    if (_position == null) return true;
+    final viewport = _scrollable?.context.findRenderObject();
+    final box = context.findRenderObject();
+    if (viewport is! RenderBox ||
+        box is! RenderBox ||
+        !viewport.attached ||
+        !box.attached ||
+        !viewport.hasSize ||
+        !box.hasSize) {
+      return null;
+    }
+    final transform = box.getTransformTo(viewport);
+    // A kept-alive row outside the list is not painted and has no position.
+    if (transform.determinant() == 0) return null;
+    final bounds = MatrixUtils.transformRect(transform, Offset.zero & box.size);
+    final extent = viewport.size.height;
+    final above = extent * (_native ? 1.5 : .5);
+    final below = extent * (_native ? 2.5 : .75);
+    return bounds.bottom >= -above && bounds.top <= extent + below;
+  }
+
+  void _selection(bool active) {
+    _selected = active;
+    if (!active) _schedule();
+  }
+
+  void _height(double height) => _measured = height;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_native) return SizedBox(width: widget.width, height: _placeholder ?? widget.height);
+    return widget.builder(_mountHeight ?? widget.height, _height, _selection);
   }
 }
