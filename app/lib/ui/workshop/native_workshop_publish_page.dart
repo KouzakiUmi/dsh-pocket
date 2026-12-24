@@ -233,7 +233,8 @@ class _NativeWorkshopPublishPageState extends ConsumerState<NativeWorkshopPublis
     } else {
       if (!now.working) _letGoOffered = now.canRequestPendingAbandonment;
       final step = _stepOf(ref.read(workshopAccessProvider), now);
-      if (_formOpen && (step == _Step.review || step == _Step.sending || step == _Step.result || step == _Step.unfinished)) {
+      if (_formOpen &&
+          (step == _Step.review || step == _Step.sending || step == _Step.result || step == _Step.unfinished)) {
         _closeChildRoutes();
       }
       if (_reviewOpen && (step == _Step.sending || step == _Step.result || step == _Step.unfinished)) {
@@ -415,9 +416,11 @@ class _NativeWorkshopPublishPageState extends ConsumerState<NativeWorkshopPublis
 
   void _leave() => unawaited(Navigator.of(context).maybePop());
 
-  Future<void> _refresh(_PublishTicket ticket) => _run(ticket, () => ref.read(workshopAccessProvider.notifier).refresh());
+  Future<void> _refresh(_PublishTicket ticket) =>
+      _run(ticket, () => ref.read(workshopAccessProvider.notifier).refresh());
 
-  Future<void> _restore(_PublishTicket ticket) => _run(ticket, () => ref.read(workshopPublishProvider.notifier).restorePending());
+  Future<void> _restore(_PublishTicket ticket) =>
+      _run(ticket, () => ref.read(workshopPublishProvider.notifier).restorePending());
 
   Future<void> _pick(_PublishTicket ticket, WorkshopPublishSource source) async {
     if (!_overlayOwns(ticket) || !_stateOwns(ticket) || ticket.publish.working) return;
@@ -470,7 +473,10 @@ class _NativeWorkshopPublishPageState extends ConsumerState<NativeWorkshopPublis
     WorkshopCover? cover;
     if (bytes != null && source?.kind == 'pet') {
       cover = (input: const WorkshopPreviewInput.petIdle(), bytes: bytes);
-    } else if (bytes != null && source != null && source.preview == null && !publish.working &&
+    } else if (bytes != null &&
+        source != null &&
+        source.preview == null &&
+        !publish.working &&
         workshopTakesPreview(ref.read(workshopAccessProvider), source.kind)) {
       try {
         final input = source.kind == 'theme'
@@ -533,7 +539,7 @@ class _NativeWorkshopPublishPageState extends ConsumerState<NativeWorkshopPublis
             );
           },
         ),
-      );
+      ),
     );
     _childRoute = route;
     try {
@@ -563,12 +569,13 @@ class _NativeWorkshopPublishPageState extends ConsumerState<NativeWorkshopPublis
             },
             onSubmit: () {
               final publish = ref.read(workshopPublishProvider);
-              if (!identical(flow.prepared, publish.preparedMetadata) || publish.phase != WorkshopPublishPhase.ready) return;
+              if (!identical(flow.prepared, publish.preparedMetadata) || publish.phase != WorkshopPublishPhase.ready)
+                return;
               unawaited(_submit(flow));
             },
           );
         },
-      );
+      ),
     );
     _childRoute = route;
     setState(() => _reviewOpen = true);
@@ -583,19 +590,27 @@ class _NativeWorkshopPublishPageState extends ConsumerState<NativeWorkshopPublis
 
   Future<void> _submit(_PublishTicket ticket) async {
     final before = ref.read(workshopPublishProvider).error;
-    await _run(ticket, () => ref.read(workshopPublishProvider.notifier).submit(), after: () async {
-      _noticeDeclined(ticket, ref.read(workshopPublishProvider), before);
-    });
+    await _run(
+      ticket,
+      () => ref.read(workshopPublishProvider.notifier).submit(),
+      after: () async {
+        _noticeDeclined(ticket, ref.read(workshopPublishProvider), before);
+      },
+    );
   }
 
   Future<void> _resume(_PublishTicket ticket) async {
     final before = ref.read(workshopPublishProvider).error;
-    await _run(ticket, () async {
-      if (before?.resultUnknown ?? false) setState(() => _rechecks++);
-      await ref.read(workshopPublishProvider.notifier).retrySubmission();
-    }, after: () async {
-      _noticeDeclined(ticket, ref.read(workshopPublishProvider), before);
-    });
+    await _run(
+      ticket,
+      () async {
+        if (before?.resultUnknown ?? false) setState(() => _rechecks++);
+        await ref.read(workshopPublishProvider.notifier).retrySubmission();
+      },
+      after: () async {
+        _noticeDeclined(ticket, ref.read(workshopPublishProvider), before);
+      },
+    );
   }
 
   Future<void> _editUnsent(_PublishTicket ticket) => _run(ticket, () async {
@@ -612,24 +627,32 @@ class _NativeWorkshopPublishPageState extends ConsumerState<NativeWorkshopPublis
   Future<void> _sendAgain(_PublishTicket ticket) async {
     final before = ref.read(workshopPublishProvider);
     final kind = before.result?.metadata.kind;
-    await _run(ticket, () => ref.read(workshopPublishProvider.notifier).startNewSubmission(), after: () async {
-      final after = ref.read(workshopPublishProvider);
-      _noticeDeclined(ticket, after, before.error);
-      if (after.result != null) return;
-      setState(() {
-        _carry = kind == null ? null : (kind: kind, input: after.input);
-        _seed = null;
-        _editing = true;
-        _formEpoch++;
-      });
-    });
+    await _run(
+      ticket,
+      () => ref.read(workshopPublishProvider.notifier).startNewSubmission(),
+      after: () async {
+        final after = ref.read(workshopPublishProvider);
+        _noticeDeclined(ticket, after, before.error);
+        if (after.result != null) return;
+        setState(() {
+          _carry = kind == null ? null : (kind: kind, input: after.input);
+          _seed = null;
+          _editing = true;
+          _formEpoch++;
+        });
+      },
+    );
   }
 
   Future<void> _letGo(_PublishTicket ticket) async {
     final before = ref.read(workshopPublishProvider).error;
-    await _run(ticket, () => ref.read(workshopPublishProvider.notifier).requestPendingAbandonment(), after: () async {
-      _noticeDeclined(ticket, ref.read(workshopPublishProvider), before);
-    });
+    await _run(
+      ticket,
+      () => ref.read(workshopPublishProvider.notifier).requestPendingAbandonment(),
+      after: () async {
+        _noticeDeclined(ticket, ref.read(workshopPublishProvider), before);
+      },
+    );
   }
 
   Future<void> _askLetGo(WorkshopPendingAbandonOffer offer) async {
@@ -639,29 +662,34 @@ class _NativeWorkshopPublishPageState extends ConsumerState<NativeWorkshopPublis
     try {
       final go = await showWorkshopLetGoDialog(context, offer, resultKnown: before.result != null);
       if (!go || !_overlayOwns(ticket) || !identical(ref.read(workshopPublishProvider).abandonOffer, offer)) return;
-      await _run(ticket, () => ref.read(workshopPublishProvider.notifier).confirmPendingAbandonment(offer), after: () async {
-        final after = ref.read(workshopPublishProvider);
-        if (after.recoveryError != null) return;
-        if (after.abandonOffer != null) {
-          _say(ticket, context.l10n.workshopErrorBusy);
-          return;
-        }
-        _say(ticket, context.l10n.workshopPublishLetGoDone);
-        if (after.result != null) return;
-        final kind = before.preparedMetadata?.kind;
-        setState(() {
-          _carry = after.source == null && kind != null ? (kind: kind, input: after.input) : null;
-          _seed = null;
-          _editing = true;
-          _formEpoch++;
-        });
-      });
+      await _run(
+        ticket,
+        () => ref.read(workshopPublishProvider.notifier).confirmPendingAbandonment(offer),
+        after: () async {
+          final after = ref.read(workshopPublishProvider);
+          if (after.recoveryError != null) return;
+          if (after.abandonOffer != null) {
+            _say(ticket, context.l10n.workshopErrorBusy);
+            return;
+          }
+          _say(ticket, context.l10n.workshopPublishLetGoDone);
+          if (after.result != null) return;
+          final kind = before.preparedMetadata?.kind;
+          setState(() {
+            _carry = after.source == null && kind != null ? (kind: kind, input: after.input) : null;
+            _seed = null;
+            _editing = true;
+            _formEpoch++;
+          });
+        },
+      );
     } finally {
       _endOverlay(overlay);
     }
   }
 
-  Future<void> _cleanup(_PublishTicket ticket) => _run(ticket, () => ref.read(workshopPublishProvider.notifier).retryCleanup());
+  Future<void> _cleanup(_PublishTicket ticket) =>
+      _run(ticket, () => ref.read(workshopPublishProvider.notifier).retryCleanup());
 
   Future<void> _refreshSources(_PublishTicket ticket) async {
     if (!_actionOwns(ticket)) return;
@@ -686,7 +714,8 @@ class _NativeWorkshopPublishPageState extends ConsumerState<NativeWorkshopPublis
     final flow = _ticket();
     try {
       final accepted = await showWorkshopDisclosureSheet(context, offer);
-      if (accepted == null || !_overlayOwns(flow) || !identical(ref.read(workshopAccessProvider).disclosure, offer)) return;
+      if (accepted == null || !_overlayOwns(flow) || !identical(ref.read(workshopAccessProvider).disclosure, offer))
+        return;
       await _run(flow, () => ref.read(workshopAccessProvider.notifier).confirmDisclosure(accepted));
     } finally {
       _endOverlay(overlay);
@@ -755,7 +784,12 @@ class _NativeWorkshopPublishPageState extends ConsumerState<NativeWorkshopPublis
     final l10n = data.l10n;
     return [
       if (publish.recoveryError != null)
-        _info('workshop-recovery-error', workshopRecoveryErrorText(l10n, publish.recoveryError!), '', icon: AppIcons.warning)
+        _info(
+          'workshop-recovery-error',
+          workshopRecoveryErrorText(l10n, publish.recoveryError!),
+          '',
+          icon: AppIcons.warning,
+        ),
       if (_letGoOffered)
         data.link(
           'workshop-action-let-go',
@@ -777,52 +811,108 @@ class _NativeWorkshopPublishPageState extends ConsumerState<NativeWorkshopPublis
 
     switch (step) {
       case _Step.loading:
-        rows.add(_info(
-          'workshop-step-loading',
-          publish.waitingForPreviousOperation ? context.l10n.workshopPublishWaitingPrevious : context.l10n.workshopPublishPhaseWorking,
-          '',
-          icon: AppIcons.workshop,
-        ));
+        rows.add(
+          _info(
+            'workshop-step-loading',
+            publish.waitingForPreviousOperation
+                ? context.l10n.workshopPublishWaitingPrevious
+                : context.l10n.workshopPublishPhaseWorking,
+            '',
+            icon: AppIcons.workshop,
+          ),
+        );
       case _Step.unreachable:
         final code = access.error!.code;
         final unconfigured = code == 'workshop_unconfigured' || code == 'workshop_untrusted_origin';
-        rows.add(_info(
-          'workshop-step-unreachable',
-          unconfigured ? context.l10n.workshopNotOpenTitle : context.l10n.workshopUnavailableTitle,
-          workshopExceptionText(context.l10n, access.error!),
-          icon: unconfigured ? AppIcons.workshop : AppIcons.offline,
-        ));
+        rows.add(
+          _info(
+            'workshop-step-unreachable',
+            unconfigured ? context.l10n.workshopNotOpenTitle : context.l10n.workshopUnavailableTitle,
+            workshopExceptionText(context.l10n, access.error!),
+            icon: unconfigured ? AppIcons.workshop : AppIcons.offline,
+          ),
+        );
         if (!unconfigured) {
-          rows.add(data.link(
-            'workshop-action-retry',
-            context.l10n.commonRetry,
-            access.loading ? null : () => unawaited(_refresh(ticket)),
-          ));
+          rows.add(
+            data.link(
+              'workshop-action-retry',
+              context.l10n.commonRetry,
+              access.loading ? null : () => unawaited(_refresh(ticket)),
+            ),
+          );
         }
       case _Step.closed:
-        rows.add(_info('workshop-step-closed', context.l10n.workshopPublishClosedTitle, context.l10n.workshopPublishClosedMessage, icon: AppIcons.workshop));
+        rows.add(
+          _info(
+            'workshop-step-closed',
+            context.l10n.workshopPublishClosedTitle,
+            context.l10n.workshopPublishClosedMessage,
+            icon: AppIcons.workshop,
+          ),
+        );
       case _Step.signIn:
-        rows.add(_info('workshop-step-sign-in', context.l10n.workshopPublishSignInTitle, context.l10n.workshopPublishSignInMessage, icon: AppIcons.profile));
-        rows.add(data.link('workshop-action-sign-in', context.l10n.workshopSignInTitle, () => unawaited(_openSignIn(ticket))));
+        rows.add(
+          _info(
+            'workshop-step-sign-in',
+            context.l10n.workshopPublishSignInTitle,
+            context.l10n.workshopPublishSignInMessage,
+            icon: AppIcons.profile,
+          ),
+        );
+        rows.add(
+          data.link('workshop-action-sign-in', context.l10n.workshopSignInTitle, () => unawaited(_openSignIn(ticket))),
+        );
       case _Step.disclosure:
-        rows.add(_info('workshop-step-disclosure', context.l10n.workshopDisclosureTitle, context.l10n.workshopDisclosureLead, icon: AppIcons.apiKey));
+        rows.add(
+          _info(
+            'workshop-step-disclosure',
+            context.l10n.workshopDisclosureTitle,
+            context.l10n.workshopDisclosureLead,
+            icon: AppIcons.apiKey,
+          ),
+        );
         if (access.error?.code == 'workshop_confirmation_stale') {
-          rows.add(_info('workshop-disclosure-stale', context.l10n.workshopDisclosureStale, '', icon: AppIcons.warning, tint: colors.error.toARGB32()));
+          rows.add(
+            _info(
+              'workshop-disclosure-stale',
+              context.l10n.workshopDisclosureStale,
+              '',
+              icon: AppIcons.warning,
+              tint: colors.error.toARGB32(),
+            ),
+          );
         }
-        rows.add(data.link('workshop-action-disclosure', context.l10n.workshopDisclosureAccept, () => unawaited(_openDisclosure(ticket))));
+        rows.add(
+          data.link(
+            'workshop-action-disclosure',
+            context.l10n.workshopDisclosureAccept,
+            () => unawaited(_openDisclosure(ticket)),
+          ),
+        );
       case _Step.profile:
-        rows.add(_info('workshop-step-profile', context.l10n.workshopPublishProfileTitle, context.l10n.workshopPublishProfileMessage, icon: AppIcons.profile));
-        rows.add(data.link('workshop-action-profile-retry', context.l10n.commonRetry, () => unawaited(_refresh(ticket))));
+        rows.add(
+          _info(
+            'workshop-step-profile',
+            context.l10n.workshopPublishProfileTitle,
+            context.l10n.workshopPublishProfileMessage,
+            icon: AppIcons.profile,
+          ),
+        );
+        rows.add(
+          data.link('workshop-action-profile-retry', context.l10n.commonRetry, () => unawaited(_refresh(ticket))),
+        );
       case _Step.checkFailed:
         final error = publish.error;
-        rows.add(_info(
-          'workshop-step-check-failed',
-          context.l10n.workshopPublishCheckFailedTitle,
-          error == null || error.code == 'workshop_preferences'
-              ? context.l10n.workshopPublishCheckLocked
-              : workshopPublishErrorText(context.l10n, error),
-          icon: AppIcons.warning,
-        ));
+        rows.add(
+          _info(
+            'workshop-step-check-failed',
+            context.l10n.workshopPublishCheckFailedTitle,
+            error == null || error.code == 'workshop_preferences'
+                ? context.l10n.workshopPublishCheckLocked
+                : workshopPublishErrorText(context.l10n, error),
+            icon: AppIcons.warning,
+          ),
+        );
         rows.add(data.link('workshop-action-check-retry', context.l10n.commonRetry, () => unawaited(_restore(ticket))));
         rows.addAll(_letGoRows(data, ticket));
       case _Step.sending:
@@ -830,63 +920,92 @@ class _NativeWorkshopPublishPageState extends ConsumerState<NativeWorkshopPublis
         if (publish.preparedMetadata case final metadata?) rows.add(_summary(data, metadata));
         final uploading = publish.phase == WorkshopPublishPhase.uploading;
         final counted = uploading && publish.total > 0;
-        rows.add(_info(
-          'workshop-step-sending',
-          switch (publish.phase) {
-            WorkshopPublishPhase.uploading => context.l10n.workshopPublishPhaseUploading,
-            WorkshopPublishPhase.awaitingResponse => context.l10n.workshopPublishPhaseWaiting,
-            _ => context.l10n.workshopPublishPhaseWorking,
-          },
-          counted
-              ? '${context.l10n.workshopProgressBytes(formatBytes(publish.sent), formatBytes(publish.total))}\n${context.l10n.workshopPublishStay}'
-              : context.l10n.workshopPublishStay,
-          icon: AppIcons.workshop,
-        ));
+        rows.add(
+          _info(
+            'workshop-step-sending',
+            switch (publish.phase) {
+              WorkshopPublishPhase.uploading => context.l10n.workshopPublishPhaseUploading,
+              WorkshopPublishPhase.awaitingResponse => context.l10n.workshopPublishPhaseWaiting,
+              _ => context.l10n.workshopPublishPhaseWorking,
+            },
+            counted
+                ? '${context.l10n.workshopProgressBytes(formatBytes(publish.sent), formatBytes(publish.total))}\n${context.l10n.workshopPublishStay}'
+                : context.l10n.workshopPublishStay,
+            icon: AppIcons.workshop,
+          ),
+        );
       case _Step.result:
         rows.addAll(_notes(data));
         final result = publish.result!;
         final busy = publish.working;
         final failure = workshopPublishFailure(publish);
-        final again = result.status == WorkshopSubmissionStatus.rejected || result.status == WorkshopSubmissionStatus.withdrawn;
-        final reason = result.status == WorkshopSubmissionStatus.rejected ? result.reviewReason : result.withdrawalReason;
+        final again =
+            result.status == WorkshopSubmissionStatus.rejected || result.status == WorkshopSubmissionStatus.withdrawn;
+        final reason = result.status == WorkshopSubmissionStatus.rejected
+            ? result.reviewReason
+            : result.withdrawalReason;
         final (icon, title) = switch (result.status) {
           WorkshopSubmissionStatus.approved => (AppIcons.verified, context.l10n.workshopPublishApprovedTitle),
           WorkshopSubmissionStatus.rejected => (AppIcons.blocked, context.l10n.workshopPublishRejectedTitle),
           WorkshopSubmissionStatus.withdrawn => (AppIcons.stopped, context.l10n.workshopPublishWithdrawnTitle),
           _ => (AppIcons.success, context.l10n.workshopPublishDoneTitle),
         };
-        rows.add(_info(
-          'workshop-step-result',
-          title,
-          result.status == WorkshopSubmissionStatus.approved
-              ? context.l10n.workshopPublishApprovedMessage
-              : !again
-              ? context.l10n.workshopPublishDoneMessage
-              : reason == null
-              ? context.l10n.workshopPublishAgainMessage
-              : context.l10n.workshopPublishReason(reason),
-          icon: icon,
-        ));
-        rows.add(data.link(
-          again && !publish.hasPending ? 'workshop-action-send-again' : 'workshop-action-back-mine',
-          again && !publish.hasPending ? context.l10n.workshopPublishAgain : context.l10n.workshopPublishBackToMine,
-          busy ? null : () => unawaited(again && !publish.hasPending ? _sendAgain(ticket) : _backToMine(ticket)),
-        ));
+        rows.add(
+          _info(
+            'workshop-step-result',
+            title,
+            result.status == WorkshopSubmissionStatus.approved
+                ? context.l10n.workshopPublishApprovedMessage
+                : !again
+                ? context.l10n.workshopPublishDoneMessage
+                : reason == null
+                ? context.l10n.workshopPublishAgainMessage
+                : context.l10n.workshopPublishReason(reason),
+            icon: icon,
+          ),
+        );
+        rows.add(
+          data.link(
+            again && !publish.hasPending ? 'workshop-action-send-again' : 'workshop-action-back-mine',
+            again && !publish.hasPending ? context.l10n.workshopPublishAgain : context.l10n.workshopPublishBackToMine,
+            busy ? null : () => unawaited(again && !publish.hasPending ? _sendAgain(ticket) : _backToMine(ticket)),
+          ),
+        );
         if (publish.preferenceError != null) {
-          rows.add(_info('workshop-result-record-error', context.l10n.workshopPublishRecordKept, '', icon: AppIcons.warning));
-          rows.add(data.link(
-            'workshop-action-clear-record',
-            context.l10n.commonRetry,
-            busy ? null : () => unawaited(publish.hasPending || !again ? _resume(ticket) : _sendAgain(ticket)),
-          ));
+          rows.add(
+            _info('workshop-result-record-error', context.l10n.workshopPublishRecordKept, '', icon: AppIcons.warning),
+          );
+          rows.add(
+            data.link(
+              'workshop-action-clear-record',
+              context.l10n.commonRetry,
+              busy ? null : () => unawaited(publish.hasPending || !again ? _resume(ticket) : _sendAgain(ticket)),
+            ),
+          );
         }
         rows.addAll(_letGoRows(data, ticket));
         if (publish.cleanupError != null) {
-          rows.add(_info('workshop-result-cleanup-error', context.l10n.workshopPublishLeftovers, '', icon: AppIcons.warning));
-          rows.add(data.link('workshop-action-cleanup', context.l10n.commonRetry, busy ? null : () => unawaited(_cleanup(ticket))));
+          rows.add(
+            _info('workshop-result-cleanup-error', context.l10n.workshopPublishLeftovers, '', icon: AppIcons.warning),
+          );
+          rows.add(
+            data.link(
+              'workshop-action-cleanup',
+              context.l10n.commonRetry,
+              busy ? null : () => unawaited(_cleanup(ticket)),
+            ),
+          );
         }
         if (failure != null && failure.code != 'workshop_preferences') {
-          rows.add(_info('workshop-result-error', workshopPublishErrorText(context.l10n, failure), '', icon: AppIcons.warning, tint: colors.error.toARGB32()));
+          rows.add(
+            _info(
+              'workshop-result-error',
+              workshopPublishErrorText(context.l10n, failure),
+              '',
+              icon: AppIcons.warning,
+              tint: colors.error.toARGB32(),
+            ),
+          );
         }
       case _Step.unfinished:
         rows.addAll(_notes(data));
@@ -894,44 +1013,72 @@ class _NativeWorkshopPublishPageState extends ConsumerState<NativeWorkshopPublis
         final unknown = failure?.resultUnknown ?? false;
         final unsent = publish.canDiscardUnsentSubmission && !unknown;
         final unsaved = publish.preferenceError != null;
-        rows.add(_info(
-          'workshop-step-unfinished',
-          unknown ? context.l10n.workshopPublishUnknownTitle : context.l10n.workshopPublishPendingTitle,
-          unknown
-              ? context.l10n.workshopPublishUnknownMessage
-              : unsent
-              ? context.l10n.workshopPublishPendingUnsent
-              : failure == null && !unsaved
-              ? context.l10n.workshopPublishPendingMessage
-              : context.l10n.workshopPublishPendingLocked,
-          icon: unknown ? AppIcons.question : AppIcons.workshop,
-        ));
+        rows.add(
+          _info(
+            'workshop-step-unfinished',
+            unknown ? context.l10n.workshopPublishUnknownTitle : context.l10n.workshopPublishPendingTitle,
+            unknown
+                ? context.l10n.workshopPublishUnknownMessage
+                : unsent
+                ? context.l10n.workshopPublishPendingUnsent
+                : failure == null && !unsaved
+                ? context.l10n.workshopPublishPendingMessage
+                : context.l10n.workshopPublishPendingLocked,
+            icon: unknown ? AppIcons.question : AppIcons.workshop,
+          ),
+        );
         if (publish.preparedMetadata case final metadata?) rows.add(_summary(data, metadata));
-        rows.add(data.link(
-          'workshop-action-resume',
-          !unknown
-              ? context.l10n.workshopPublishContinue
-              : _rechecks > 0
-              ? context.l10n.workshopPublishCheckAgain
-              : context.l10n.workshopPublishCheckResult,
-          publish.working ? null : () => unawaited(_resume(ticket)),
-        ));
+        rows.add(
+          data.link(
+            'workshop-action-resume',
+            !unknown
+                ? context.l10n.workshopPublishContinue
+                : _rechecks > 0
+                ? context.l10n.workshopPublishCheckAgain
+                : context.l10n.workshopPublishCheckResult,
+            publish.working ? null : () => unawaited(_resume(ticket)),
+          ),
+        );
         if (failure != null && !unknown) {
-          rows.add(_info('workshop-unfinished-error', workshopPublishErrorText(context.l10n, failure), '', icon: AppIcons.warning, tint: colors.error.toARGB32()));
+          rows.add(
+            _info(
+              'workshop-unfinished-error',
+              workshopPublishErrorText(context.l10n, failure),
+              '',
+              icon: AppIcons.warning,
+              tint: colors.error.toARGB32(),
+            ),
+          );
         } else if (unsaved) {
-          rows.add(_info('workshop-unfinished-preferences', context.l10n.workshopErrorPreferences, '', icon: AppIcons.warning, tint: colors.error.toARGB32()));
+          rows.add(
+            _info(
+              'workshop-unfinished-preferences',
+              context.l10n.workshopErrorPreferences,
+              '',
+              icon: AppIcons.warning,
+              tint: colors.error.toARGB32(),
+            ),
+          );
         }
         if (!publish.input.rightsConfirmed) {
-          rows.add(data.switchRow(
-            'workshop-action-rights',
-            context.l10n.workshopPublishRights,
-            workshopFieldErrorText(context.l10n, publish.fieldErrors[PublishField.rights]) ?? '',
-            publish.input.rightsConfirmed,
-            publish.working ? null : (_) => _tickRights(ticket),
-          ));
+          rows.add(
+            data.switchRow(
+              'workshop-action-rights',
+              context.l10n.workshopPublishRights,
+              workshopFieldErrorText(context.l10n, publish.fieldErrors[PublishField.rights]) ?? '',
+              publish.input.rightsConfirmed,
+              publish.working ? null : (_) => _tickRights(ticket),
+            ),
+          );
         }
         if (unsent) {
-          rows.add(data.link('workshop-action-edit-unsent', context.l10n.workshopPublishEditUnsent, () => unawaited(_editUnsent(ticket))));
+          rows.add(
+            data.link(
+              'workshop-action-edit-unsent',
+              context.l10n.workshopPublishEditUnsent,
+              () => unawaited(_editUnsent(ticket)),
+            ),
+          );
         }
         rows.addAll(_letGoRows(data, ticket));
       case _Step.sources:
@@ -939,60 +1086,129 @@ class _NativeWorkshopPublishPageState extends ConsumerState<NativeWorkshopPublis
         rows.add(_info('workshop-step-sources', context.l10n.workshopPublishChooseTitle, '', icon: AppIcons.workshop));
         for (final (index, source) in sources.values.indexed) {
           final block = workshopPublishBlock(access, source.kind);
-          rows.add(_info(
-            'workshop-source-$index',
-            workshopSourceName(context.l10n, source),
-            block == null ? workshopKindText(context.l10n, source.kind) : workshopErrorLine(context.l10n, block),
-            icon: AppIcons.workshop,
-          ));
+          rows.add(
+            _info(
+              'workshop-source-$index',
+              workshopSourceName(context.l10n, source),
+              block == null ? workshopKindText(context.l10n, source.kind) : workshopErrorLine(context.l10n, block),
+              icon: AppIcons.workshop,
+            ),
+          );
         }
         if (sources.loading && sources.values.isEmpty) {
           rows.add(_info('workshop-sources-loading', context.l10n.workshopPublishPhaseWorking, ''));
         }
         if (sources.values.isEmpty && !sources.loading) {
-          rows.add(_info('workshop-sources-empty', context.l10n.workshopPublishSourcesEmptyTitle, context.l10n.workshopPublishSourcesEmptyMessage));
+          rows.add(
+            _info(
+              'workshop-sources-empty',
+              context.l10n.workshopPublishSourcesEmptyTitle,
+              context.l10n.workshopPublishSourcesEmptyMessage,
+            ),
+          );
         }
         if (sources.issues.containsKey('all')) {
-          rows.add(_info('workshop-sources-issue', context.l10n.workshopPublishSourcesIssue, '', icon: AppIcons.warning));
+          rows.add(
+            _info('workshop-sources-issue', context.l10n.workshopPublishSourcesIssue, '', icon: AppIcons.warning),
+          );
         }
         if (sources.issues.containsKey('pet')) {
-          rows.add(_info('workshop-sources-pets-issue', context.l10n.workshopPublishPetsIssue, '', icon: AppIcons.warning));
+          rows.add(
+            _info('workshop-sources-pets-issue', context.l10n.workshopPublishPetsIssue, '', icon: AppIcons.warning),
+          );
         }
         if (sources.issues.containsKey('theme')) {
-          rows.add(_info('workshop-sources-themes-issue', context.l10n.workshopPublishThemesIssue, '', icon: AppIcons.warning));
+          rows.add(
+            _info('workshop-sources-themes-issue', context.l10n.workshopPublishThemesIssue, '', icon: AppIcons.warning),
+          );
         }
         if (sources.issues['companion'] case final issue?) {
           if (issue.code != 'workshop_companion_unavailable' || sources.values.isNotEmpty) {
-            rows.add(_info(
-              'workshop-sources-companion-issue',
-              issue.code == 'workshop_companion_unavailable'
-                  ? context.l10n.workshopPublishNoCompanion
-                  : context.l10n.workshopPublishCompanionIssue,
-              '',
-              icon: AppIcons.warning,
-            ));
+            rows.add(
+              _info(
+                'workshop-sources-companion-issue',
+                issue.code == 'workshop_companion_unavailable'
+                    ? context.l10n.workshopPublishNoCompanion
+                    : context.l10n.workshopPublishCompanionIssue,
+                '',
+                icon: AppIcons.warning,
+              ),
+            );
           }
         }
         if (sources.issues.isNotEmpty) {
-          rows.add(data.link('workshop-action-sources-retry', context.l10n.commonRetry, () => unawaited(_refreshSources(ticket))));
+          rows.add(
+            data.link(
+              'workshop-action-sources-retry',
+              context.l10n.commonRetry,
+              () => unawaited(_refreshSources(ticket)),
+            ),
+          );
         }
-        rows.add(data.link('workshop-action-sources', context.l10n.workshopPublishChooseTitle, () => unawaited(_chooseSource(ticket))));
+        rows.add(
+          data.link(
+            'workshop-action-sources',
+            context.l10n.workshopPublishChooseTitle,
+            () => unawaited(_chooseSource(ticket)),
+          ),
+        );
       case _Step.form:
         rows.addAll(_notes(data));
         final source = publish.source!;
-        rows.add(_info('workshop-step-form', workshopSourceName(context.l10n, source), workshopKindText(context.l10n, source.kind), icon: AppIcons.workshop));
+        rows.add(
+          _info(
+            'workshop-step-form',
+            workshopSourceName(context.l10n, source),
+            workshopKindText(context.l10n, source.kind),
+            icon: AppIcons.workshop,
+          ),
+        );
         if (workshopPublishFailure(publish) case final failure?) {
-          rows.add(_info('workshop-form-error', workshopPublishErrorText(context.l10n, failure), '', icon: AppIcons.warning, tint: colors.error.toARGB32()));
+          rows.add(
+            _info(
+              'workshop-form-error',
+              workshopPublishErrorText(context.l10n, failure),
+              '',
+              icon: AppIcons.warning,
+              tint: colors.error.toARGB32(),
+            ),
+          );
         }
         if (publish.fieldErrors.isNotEmpty) {
-          rows.add(_info('workshop-form-fields', context.l10n.workshopPublishErrorInvalid, workshopFieldErrorText(context.l10n, publish.fieldErrors.values.first) ?? ''));
+          rows.add(
+            _info(
+              'workshop-form-fields',
+              context.l10n.workshopPublishErrorInvalid,
+              workshopFieldErrorText(context.l10n, publish.fieldErrors.values.first) ?? '',
+            ),
+          );
         }
         if (publish.cleanupError != null) {
-          rows.add(_info('workshop-form-cleanup-error', context.l10n.workshopPublishLeftovers, '', icon: AppIcons.warning));
-          rows.add(data.link('workshop-action-cleanup', context.l10n.commonRetry, publish.working ? null : () => unawaited(_cleanup(ticket))));
+          rows.add(
+            _info('workshop-form-cleanup-error', context.l10n.workshopPublishLeftovers, '', icon: AppIcons.warning),
+          );
+          rows.add(
+            data.link(
+              'workshop-action-cleanup',
+              context.l10n.commonRetry,
+              publish.working ? null : () => unawaited(_cleanup(ticket)),
+            ),
+          );
         }
-        rows.add(data.link('workshop-action-form', context.l10n.commonEdit, publish.working ? null : () => unawaited(_openForm(ticket))));
-        rows.add(data.link('workshop-action-change-source', context.l10n.workshopPublishChange, publish.working ? null : () => unawaited(_chooseSource(ticket, confirm: true))));
+        rows.add(
+          data.link(
+            'workshop-action-form',
+            context.l10n.commonEdit,
+            publish.working ? null : () => unawaited(_openForm(ticket)),
+          ),
+        );
+        rows.add(
+          data.link(
+            'workshop-action-change-source',
+            context.l10n.workshopPublishChange,
+            publish.working ? null : () => unawaited(_chooseSource(ticket, confirm: true)),
+          ),
+        );
         if (_autoCoverPending) {
           rows.add(_info('workshop-cover-generating', context.l10n.workshopPublishCoverGenerating, ''));
         }
@@ -1001,39 +1217,82 @@ class _NativeWorkshopPublishPageState extends ConsumerState<NativeWorkshopPublis
         rows.add(_info('workshop-step-review', context.l10n.workshopPublishReviewNote, '', icon: AppIcons.workshop));
         final metadata = publish.preparedMetadata!;
         rows.add(_summary(data, metadata));
-        rows.add(_info('workshop-review-files', context.l10n.workshopPublishFiles, '${publish.files.length}', icon: AppIcons.files));
-        rows.add(_info(
-          'workshop-review-preview',
-          context.l10n.workshopPublishSectionPreview,
-          metadata.previewSource == null
-              ? context.l10n.workshopPublishReviewPreviewNone
-              : metadata.previewSource == workshopPreviewSources['pet']
-              ? context.l10n.workshopPublishReviewPreviewIdle
-              : context.l10n.workshopPublishCoverChosen,
-          icon: AppIcons.image,
-        ));
+        rows.add(
+          _info(
+            'workshop-review-files',
+            context.l10n.workshopPublishFiles,
+            '${publish.files.length}',
+            icon: AppIcons.files,
+          ),
+        );
+        rows.add(
+          _info(
+            'workshop-review-preview',
+            context.l10n.workshopPublishSectionPreview,
+            metadata.previewSource == null
+                ? context.l10n.workshopPublishReviewPreviewNone
+                : metadata.previewSource == workshopPreviewSources['pet']
+                ? context.l10n.workshopPublishReviewPreviewIdle
+                : context.l10n.workshopPublishCoverChosen,
+            icon: AppIcons.image,
+          ),
+        );
         final block = workshopPublishBlock(access, metadata.kind);
         if (block != null) {
-          rows.add(_info('workshop-review-blocked', workshopErrorLine(context.l10n, block), '', icon: AppIcons.warning));
+          rows.add(
+            _info('workshop-review-blocked', workshopErrorLine(context.l10n, block), '', icon: AppIcons.warning),
+          );
         }
-        rows.add(data.switchRow(
-          'workshop-action-rights',
-          context.l10n.workshopPublishRights,
-          workshopFieldErrorText(context.l10n, publish.fieldErrors[PublishField.rights]) ?? context.l10n.workshopPublishReviewNote,
-          publish.input.rightsConfirmed,
-          publish.working ? null : (_) => _tickRights(ticket),
-        ));
-        rows.add(data.link('workshop-action-review', context.l10n.commonOpen, publish.working ? null : () => unawaited(_openReview(ticket))));
-        rows.add(data.link('workshop-action-edit', context.l10n.workshopPublishEdit, publish.working ? null : () {
-          if (_actionOwns(ticket)) setState(() => _editing = true);
-        }));
-        rows.add(data.link('workshop-action-submit', context.l10n.workshopPublishSubmit, publish.working || block != null ? null : () => unawaited(_submit(ticket))));
+        rows.add(
+          data.switchRow(
+            'workshop-action-rights',
+            context.l10n.workshopPublishRights,
+            workshopFieldErrorText(context.l10n, publish.fieldErrors[PublishField.rights]) ??
+                context.l10n.workshopPublishReviewNote,
+            publish.input.rightsConfirmed,
+            publish.working ? null : (_) => _tickRights(ticket),
+          ),
+        );
+        rows.add(
+          data.link(
+            'workshop-action-review',
+            context.l10n.commonOpen,
+            publish.working ? null : () => unawaited(_openReview(ticket)),
+          ),
+        );
+        rows.add(
+          data.link(
+            'workshop-action-edit',
+            context.l10n.workshopPublishEdit,
+            publish.working
+                ? null
+                : () {
+                    if (_actionOwns(ticket)) setState(() => _editing = true);
+                  },
+          ),
+        );
+        rows.add(
+          data.link(
+            'workshop-action-submit',
+            context.l10n.workshopPublishSubmit,
+            publish.working || block != null ? null : () => unawaited(_submit(ticket)),
+          ),
+        );
         if (workshopPublishFailure(publish) case final failure?) {
-          rows.add(_info('workshop-review-error', workshopPublishErrorText(context.l10n, failure), '', icon: AppIcons.warning, tint: colors.error.toARGB32()));
+          rows.add(
+            _info(
+              'workshop-review-error',
+              workshopPublishErrorText(context.l10n, failure),
+              '',
+              icon: AppIcons.warning,
+              tint: colors.error.toARGB32(),
+            ),
+          );
         }
     }
 
-    final heading = rows.firstWhere((row) => row['id'] == 'workshop-step-${step.name}')['title'] as String;
+    // Row ids are kebab-case ('workshop-step-sign-in'), unlike _Step names.
+    final heading = rows.firstWhere((row) => '${row['id']}'.startsWith('workshop-step-'))['title'] as String;
     final page = NativeSettingsPage(
       title: context.l10n.workshopPublishTitle,
       subtitle: heading,

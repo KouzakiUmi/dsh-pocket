@@ -16,12 +16,15 @@ import 'package:dsh_app/state/workshop_publish_state.dart';
 import 'package:dsh_app/ui/common/discard_guard.dart';
 import 'package:dsh_app/ui/settings/native_settings_page.dart';
 import 'package:dsh_app/ui/workshop/native_workshop_publish_page.dart';
+import 'package:dsh_app/ui/workshop/workshop_auto_cover.dart';
 import 'package:dsh_app/ui/workshop/workshop_publish_form.dart';
 import 'package:dsh_app/ui/workshop/workshop_publish_page.dart';
+import 'package:dsh_app/ui/workshop/workshop_publish_preview.dart';
 import 'package:dsh_app/workshop/workshop_models.dart';
 import 'package:dsh_app/workshop/workshop_preview.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/legacy.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
@@ -563,7 +566,7 @@ void main() {
         .data
         .actions['workshop-action-sources']!;
     final oldChannel = result.views.settingsChannel!;
-    final oldEpoch = result.views.settings!['viewEpoch'];
+    final oldEpoch = result.views.settings!['viewEpoch'] as int;
     result.host.switchTo(const HostRef.ssh('b'));
     await _settle(tester);
     result.host.switchTo(HostRef.local);

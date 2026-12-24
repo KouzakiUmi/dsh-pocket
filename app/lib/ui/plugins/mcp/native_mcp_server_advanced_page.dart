@@ -16,11 +16,11 @@ import '../../../l10n/l10n.dart';
 import '../../../state/connection_state.dart';
 import '../../../state/hosts_state.dart';
 import '../../../state/plugin_config/plugin_config_api.dart' show pluginConfigFailureOf;
-import '../common/app_dialog.dart';
-import '../common/discard_guard.dart';
-import '../settings/native_settings_page.dart';
-import '../theme/app_icons.dart';
-import '../theme/theme.dart';
+import '../../common/app_dialog.dart';
+import '../../common/discard_guard.dart';
+import '../../settings/native_settings_page.dart';
+import '../../theme/app_icons.dart';
+import '../../theme/theme.dart';
 import 'mcp_advanced_fields.dart';
 import 'mcp_server_advanced_page.dart' show McpServerRowApi, mcpServerRowApiProvider;
 
@@ -624,7 +624,7 @@ class _NativeMcpServerAdvancedPageState extends ConsumerState<NativeMcpServerAdv
       );
       groups.add(
         data.group('mcp-advanced-reconnect', l10n.mcpReconnect, [
-          {
+          <String, Object?>{
             ...data.switchRow(
               'mcp-advanced-reconnect-enabled',
               l10n.mcpReconnectOn,

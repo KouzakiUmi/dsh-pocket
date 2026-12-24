@@ -914,7 +914,7 @@ class _NativeModelChannelPageState extends ConsumerState<NativeModelChannelPage>
                 child: SingleChildScrollView(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
-                    crossAxis: CrossAxisAlignment.stretch,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Text(l10n.channelPiReasoningHint),
                       if (models.length > 8) ...[
@@ -1690,7 +1690,7 @@ class _NativeModelChannelPageState extends ConsumerState<NativeModelChannelPage>
             'API Key',
             guarded(() => unawaited(_editKey(ticket))),
             detail: [
-              if (_draft.key.text.isNotEmpty) '••••' else if (!_new && channel.hasKey) '••••••••' else 'sk-…',
+              if (_draft.key.text.isNotEmpty) '••••' else if (!_new && channel!.hasKey) '••••••••' else 'sk-…',
               keyHelper,
               if (_keyError case final error?) error,
             ].join('\n'),

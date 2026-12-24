@@ -420,7 +420,7 @@ class _NativeAgentInstructionFilePageState extends ConsumerState<NativeAgentInst
             'agent-instruction-editor',
             l10n.commonEdit,
             editable ? () => unawaited(_editBody(ticket)) : null,
-            detail: _text.isEmpty ? l10n.agentInstructionPlaceholder : null,
+            detail: _text.text.isEmpty ? l10n.agentInstructionPlaceholder : null,
           ),
         ]),
       );

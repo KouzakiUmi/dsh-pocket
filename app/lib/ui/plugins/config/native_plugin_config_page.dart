@@ -607,6 +607,7 @@ class _NativePluginConfigPageState extends ConsumerState<NativePluginConfigPage>
         value is List && value.isNotEmpty ? l10n.commonItemCount(value.length) : l10n.engineFieldNone,
       FieldKind.dict => value is Map && value.isNotEmpty ? l10n.commonItemCount(value.length) : l10n.engineFieldNone,
       FieldKind.sequence || FieldKind.jsonValue || FieldKind.readOnly || FieldKind.bitset => compactJson(value),
+      FieldKind.secret => settings.secretConfigured(field) ? l10n.pluginConfigSecretSet : l10n.commonNotSet,
       FieldKind.hidden || FieldKind.group => '',
     };
   }
@@ -681,14 +682,18 @@ class _NativePluginConfigPageState extends ConsumerState<NativePluginConfigPage>
             if (!_expanded.remove(section.id)) _expanded.add(section.id);
           });
         }, detail: l10nGroupCount(data.l10n, section.count)),
-      if (open) ...[
+      if (open)
         for (final field in section.fields) _fieldRow(data, ticket, field, settings),
-        for (final child in section.children)
-          _sectionRows(data, ticket, child, settings, searching: searching, prefix: title),
-      ],
     ];
-    if (rows.isEmpty) return const [];
-    return [data.group(section.id, title, rows)];
+    // The native viewport renders one level of groups: nested sections follow
+    // their parent as sibling groups whose titles carry the parent's title.
+    final nested = <NativeRow>[
+      if (open)
+        for (final child in section.children)
+          ..._sectionRows(data, ticket, child, settings, searching: searching, prefix: title),
+    ];
+    if (rows.isEmpty && nested.isEmpty) return const [];
+    return [if (rows.isNotEmpty) data.group(section.id, title, rows), ...nested];
   }
 
   String l10nGroupCount(L10n l10n, int count) => l10n.engineSettingsGroupCount(count);
@@ -990,7 +995,7 @@ class _FieldLease {
 }
 
 class _FieldSource extends PluginConfigSource {
-  const _FieldSource(this.lease);
+  _FieldSource(this.lease) : super(lease.ticket.ns);
 
   final _FieldLease lease;
 
@@ -1041,14 +1046,14 @@ class _GuardedEditor implements SettingsEditor {
   }
 
   @override
-  Future<void> setSecret(FieldRef field, String value) {
+  Future<void> setSecret(FieldRef field, String value) async {
     if (!_current || field != lease.field) return Future.error(EngineSettingsFailure(lease.l10n.commonSaveFailed));
     await lease.controller.setSecret(field, value);
     lease.confirm();
   }
 
   @override
-  Future<void> clearSecret(FieldRef field) {
+  Future<void> clearSecret(FieldRef field) async {
     if (!_current || field != lease.field) return Future.error(EngineSettingsFailure(lease.l10n.commonSaveFailed));
     await lease.controller.clearSecret(field);
     lease.confirm();
