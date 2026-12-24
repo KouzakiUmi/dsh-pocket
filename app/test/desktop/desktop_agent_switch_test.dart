@@ -159,10 +159,10 @@ void main() {
     );
     expect(find.byType(DrawerFilterBar), findsOneWidget);
 
-    // Move to Agent, then click Antigravity: switches backend to acp:agy and jumps to 对话.
-    container.read(desktopSectionProvider.notifier).show(DesktopSection.agents);
+    // Move to 蜂巢, then click Antigravity: switches backend to acp:agy and jumps to 对话.
+    container.read(desktopSectionProvider.notifier).show(DesktopSection.hive);
     await _settle(tester);
-    expect(container.read(desktopSectionProvider), DesktopSection.agents);
+    expect(container.read(desktopSectionProvider), DesktopSection.hive);
 
     await tester.tap(find.byKey(const ValueKey('desktop-agent-pill-acp:agy')));
     await _settle(tester);
@@ -171,8 +171,8 @@ void main() {
     // External agents do not use DSH's filter bar.
     expect(find.byType(DrawerFilterBar), findsNothing);
 
-    // Clicking the already-selected Antigravity pill while on Agent still jumps back to 对话.
-    container.read(desktopSectionProvider.notifier).show(DesktopSection.agents);
+    // Clicking the already-selected Antigravity pill while on 蜂巢 still jumps back to 对话.
+    container.read(desktopSectionProvider.notifier).show(DesktopSection.hive);
     await _settle(tester);
     await tester.tap(find.byKey(const ValueKey('desktop-agent-pill-acp:agy')));
     await _settle(tester);
@@ -470,13 +470,13 @@ void main() {
     expect(container.read(agentBackendChoiceProvider), 'acp:agy');
     expect(container.read(currentSessionProvider), 's1');
 
-    // Open search via Ctrl+K, switch to Agent, then press Ctrl+K again: brings search back without stacking.
+    // Open search via Ctrl+K, switch to 蜂巢, then press Ctrl+K again: brings search back without stacking.
     await ctrl(LogicalKeyboardKey.keyK);
     expect(find.byType(SessionSearchPage), findsOneWidget);
 
-    container.read(desktopSectionProvider.notifier).show(DesktopSection.agents);
+    container.read(desktopSectionProvider.notifier).show(DesktopSection.hive);
     await _settle(tester);
-    expect(container.read(desktopSectionProvider), DesktopSection.agents);
+    expect(container.read(desktopSectionProvider), DesktopSection.hive);
 
     await ctrl(LogicalKeyboardKey.keyK);
     expect(container.read(desktopSectionProvider), DesktopSection.chat);

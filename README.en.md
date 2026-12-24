@@ -14,7 +14,7 @@ The [Flutter reference branch](https://github.com/KouzakiUmi/dsh-pocket/tree/ref
 
 This build uses Core 0.3.0-rc.4 and Node 26.15.0. The package ID is `io.github.kouzakiumi.dsh_pocket`. Data is separate from DSH Go. Keep your existing installation until your data migration has been verified.
 
-Pocket opens in Work by default and focuses on productive work: main chat, agents, phone control, models and voice. Tavern, Workshop, the companion room, pets, Hive and Whale Island entertainment have been removed. Existing data directories and backups are kept, but their entries are no longer available.
+Pocket opens in Work by default and focuses on productive work: main chat, agents, phone control, models and voice. Tavern, Workshop, the companion room, pets and Whale Island entertainment have been removed. The Hive cross-device agent and room UI is retained. Existing data directories and backups are kept, but removed features no longer have entries.
 
 Supported hosts can use Claude Code, Codex and ACP backends, including a [standalone Agent Host](runtime/agent-host/README.md) over SSH. External backends have their own setup, credentials and billing. The default DSH chat needs none of them.
 

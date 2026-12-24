@@ -302,7 +302,7 @@ void main() {
       '13-hive-across',
       _large,
       brightness: const [Brightness.dark],
-      overrides: desktopOverrides,
+      overrides: () => desktopOverrides(hive: hiveSampleAcross),
       act: (tester, frame) => section(tester, '蜂巢'),
     );
   });

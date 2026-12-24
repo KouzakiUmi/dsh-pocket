@@ -482,6 +482,9 @@ abstract final class AppIcons {
 
   /// 群聊房间:多个 Agent 之间的来往。
   static const room = DshGlyphs.graph;
+
+  /// 蜂巢:各台设备上的 Agent 和它们之间的来往。
+  static const hive = DshGlyphs.graph;
   static const conversations = DshGlyphs.chats;
   static const chat = DshGlyphs.chatCircle;
   static const announcement = DshGlyphs.megaphone;

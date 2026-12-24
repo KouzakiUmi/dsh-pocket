@@ -25,6 +25,7 @@ import '../../state/header_schedule_state.dart';
 import '../../state/hosts_state.dart' show activeHostProvider;
 import '../../state/sessions_state.dart' show currentSessionProvider;
 import '../agents/header_agents.dart';
+import '../hive/hive_key.dart';
 import '../common/fluid_bits.dart';
 import '../common/native_panel_host.dart';
 import '../common/progressive_blur.dart';
@@ -383,6 +384,8 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        // 蜂巢, always here once there is one: the way back to everybody from any conversation.
+                        HeaderHiveKey(style: headerButtonStyle, gap: HeaderTrailingSlot.gap),
                         SmoothSize(
                           duration: AppMotion.of(context, AppMotion.quick),
                           child: widget.onCall == null

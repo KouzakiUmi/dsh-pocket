@@ -32,7 +32,6 @@ class ComposerKeyModelTest {
         for (bad in listOf(
             "revision" to 0,
             "mode" to "unknown",
-            "mode" to "hiveAttach",
             "icon" to 0,
             "label" to " ",
             "enabled" to "true",

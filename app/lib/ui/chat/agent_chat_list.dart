@@ -54,6 +54,7 @@ class AgentChatList extends ConsumerStatefulWidget {
     this.onDismissQuestion,
     this.onOpenSubagent,
     this.onQuote,
+    this.onSecondLook,
     this.onOpenTurn,
     this.toTop,
     this.readOnly = false,
@@ -81,6 +82,9 @@ class AgentChatList extends ConsumerStatefulWidget {
 
   /// 「引用」 on a message: the passage above the composer, as DSH's.
   final ValueChanged<String>? onQuote;
+
+  /// 「叫别的 Agent 看看」, for the last reply.
+  final VoidCallback? onSecondLook;
 
   /// A turn's footnote tapped: where the turn's steps are (DSH opens its
   /// trajectory there).
@@ -120,6 +124,10 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
   List<CommandNotice> _lastCommands = const [];
   List<TurnTrace> _lastTurns = const [];
 
+  // The parent supplies a new closure on each build. Cached rows should still
+  // call the current one without invalidating every draft update.
+  void _secondLook() => widget.onSecondLook?.call();
+
   Future<void> _noRespond(ApprovalRequest _, ApprovalDecision _) async {}
 
   /// The one message whose time line shows (a tap on it), as DSH's.
@@ -149,7 +157,8 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
         oldWidget.onDismissQuestion != widget.onDismissQuestion ||
         oldWidget.onOpenSubagent != widget.onOpenSubagent ||
         oldWidget.onQuote != widget.onQuote ||
-        oldWidget.onOpenTurn != widget.onOpenTurn) {
+        oldWidget.onOpenTurn != widget.onOpenTurn ||
+        (oldWidget.onSecondLook == null) != (widget.onSecondLook == null)) {
       _cache = ChatRowsCache();
     }
   }
@@ -354,6 +363,13 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
       showActions: showActions,
       onReadChat: nativeChatReaderAvailable ? _readChat : null,
       onQuote: widget.readOnly ? null : widget.onQuote,
+      onSecondLook:
+          widget.readOnly ||
+              widget.running ||
+              widget.onSecondLook == null ||
+              !identical(widget.items.whereType<AssistantChatItem>().lastOrNull, item)
+          ? null
+          : _secondLook,
       footnote: footnote == null ? null : TurnFootnote(trace: footnote, onTap: widget.onOpenTurn),
       onTap: stamp == null ? null : () => _toggleStamp(item.key),
       stamp: stamp == null ? null : MessageStampLine(id: item.key, open: _stamp, label: stamp),

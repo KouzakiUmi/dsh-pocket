@@ -1,6 +1,6 @@
 # Android 主聊天只读订阅切原生 · 第三阶段迁移设计
 
-> 伙伴小屋与蜂巢已移除；文中相关行为只记录当时背景，不再作为当前产品范围。
+> 伙伴小屋已移除；蜂巢跨设备 Agent 与房间 UI 保留。文中伙伴相关行为只记录当时背景，不再作为当前产品范围。
 
 > 历史设计，恢复自 `origin/feature/native-switch-design` 的 `5e1489e8`。下文为实施前的方案和当时的行号，现行边界见[同应用验收](native-session-in-app.md)和[迁移清单](native-migration-inventory.md)。
 

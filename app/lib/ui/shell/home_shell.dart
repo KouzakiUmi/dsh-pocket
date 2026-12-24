@@ -20,6 +20,7 @@ import '../../links/app_links.dart';
 import '../../state/adaptive_layout_state.dart';
 import '../../state/android_features.dart';
 import '../../state/drawer_view_state.dart' show drawerSelectionProvider;
+import '../../state/hive_state.dart' show hiveAcrossBridgeProvider;
 import '../../state/quick_panel_state.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/sessions_state.dart' show currentSessionProvider;
@@ -366,6 +367,9 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
               ? FluidFadeIn(child: AgentChatScreen(onOpenDrawer: _onMenu))
               : ChatScreen(onOpenDrawer: _onMenu, backdrop: false),
         );
+    // Keep the phone's cross-device HiveNode mesh link alive while connected to a paired computer.
+    if (!desktop) ref.listen<void>(hiveAcrossBridgeProvider, (_, _) {});
+
     // A computer has its own window frame (no drawer or quick panel to pull):
     // skip mobile-only MediaQuery / adaptive-layout / drawer watches so resizing
     // the desktop window never rebuilds HomeShell or its chat subtree.

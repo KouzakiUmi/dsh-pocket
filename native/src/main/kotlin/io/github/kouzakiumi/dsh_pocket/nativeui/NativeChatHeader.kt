@@ -33,6 +33,7 @@ internal data class NativeChatHeaderItem(
     val detail: String?,
     val icon: Int?,
     val dot: Int?,
+    val longPress: Boolean,
 )
 
 internal data class NativeChatHeaderModel(
@@ -48,7 +49,7 @@ internal data class NativeChatHeaderModel(
     val items: List<NativeChatHeaderItem>,
 ) {
     companion object {
-        val KINDS = setOf("menu", "back", "title", "schedule", "agents", "model", "call", "panel")
+        val KINDS = setOf("menu", "back", "title", "schedule", "agents", "model", "hive", "call", "panel")
         private const val MAX_TEXT_LENGTH = 4096
         private val TEXT_KINDS = setOf("back", "agents", "model")
 
@@ -94,7 +95,9 @@ internal data class NativeChatHeaderModel(
             val icon = if ("icon" in map) optionalCodePoint(map, "icon") ?: return null else null
             if ((kind == "title") != (icon == null)) return null
             val dot = if ("dot" in map) color(map, "dot") ?: return null else null
-            return NativeChatHeaderItem(kind, label, enabled, text, detail, icon, dot)
+            val longPress = if ("longPress" in map) map["longPress"] as? Boolean ?: return null else false
+            if (longPress && kind != "hive") return null
+            return NativeChatHeaderItem(kind, label, enabled, text, detail, icon, dot, longPress)
         }
 
         fun parse(data: Map<*, *>): NativeChatHeaderModel? {
@@ -207,7 +210,7 @@ class NativeChatHeader(
 
     private fun createKey(kind: String): HeaderKey {
         val retired = { disposed || keys[kind]?.parent !== row }
-        val emit: (NativeChatHeaderItem, Int) -> Unit = { item, version ->
+        val emit: (NativeChatHeaderItem, Int, Boolean) -> Unit = { item, version, longPress ->
             if (!disposed && model?.revision == version) {
                 action(
                     "pick",
@@ -215,6 +218,7 @@ class NativeChatHeader(
                         "revision" to version,
                         "kind" to item.kind,
                         "event" to ++sequence,
+                        "longPress" to longPress,
                     ),
                 )
             }
@@ -280,11 +284,13 @@ class NativeChatHeader(
     private abstract class HeaderKey(
         context: Context,
         private val retired: () -> Boolean,
-        private val emit: (NativeChatHeaderItem, Int) -> Unit,
+        private val emit: (NativeChatHeaderItem, Int, Boolean) -> Unit,
     ) : LinearLayout(context) {
         private val press = MessagePress { runnable -> post(runnable) }
         private var boundRevision = -1
         private var boundEnabled = true
+        private var boundLongPress = false
+        private var longPressAttached = false
         private var boundItem: NativeChatHeaderItem? = null
         private var surfaceKey: SurfaceKey? = null
         private val defaultStyle = NativeCardStyle("round", 100f, Color.TRANSPARENT, Color.TRANSPARENT, 1f)
@@ -321,13 +327,16 @@ class NativeChatHeader(
                     info.className = if (boundEnabled) Button::class.java.name else TextView::class.java.name
                     info.isEnabled = boundEnabled
                     info.isClickable = boundEnabled
-                    info.isLongClickable = false
+                    info.isLongClickable = boundLongPress
                 }
 
                 override fun performAccessibilityAction(host: View, action: Int, arguments: Bundle?): Boolean {
                     if (retired()) return false
                     return when (action) {
                         AccessibilityNodeInfo.ACTION_CLICK -> press.nonTouch { performClick() }
+                        AccessibilityNodeInfo.ACTION_LONG_CLICK -> {
+                            if (boundLongPress) press.nonTouch { performLongClick() } else false
+                        }
                         else -> super.performAccessibilityAction(host, action, arguments)
                     }
                 }
@@ -335,8 +344,8 @@ class NativeChatHeader(
             setOnClickListener {
                 val shownRevision = press.consume(boundRevision)
                 val item = boundItem
-                if (item != null && canDispatch(shownRevision)) {
-                    emit(item, boundRevision)
+                if (item != null && canDispatch(shownRevision, longPress = false)) {
+                    emit(item, boundRevision, false)
                 }
             }
         }
@@ -352,11 +361,17 @@ class NativeChatHeader(
             return super.performClick()
         }
 
-        private fun canDispatch(shownRevision: Int): Boolean =
+        override fun performLongClick(): Boolean {
+            if (retired() || !boundEnabled || !boundLongPress) return false
+            return super.performLongClick()
+        }
+
+        private fun canDispatch(shownRevision: Int, longPress: Boolean): Boolean =
             !retired() &&
                 boundEnabled &&
                 boundItem != null &&
-                shownRevision == boundRevision
+                shownRevision == boundRevision &&
+                (!longPress || boundLongPress)
 
         protected fun bindBase(
             model: NativeChatHeaderModel,
@@ -365,14 +380,32 @@ class NativeChatHeader(
             boundItem = item
             boundRevision = model.revision
             boundEnabled = item.enabled
+            boundLongPress = item.enabled && item.longPress && item.kind == "hive"
             if (tag != "header-${item.kind}") tag = "header-${item.kind}"
             if (contentDescription != item.label) contentDescription = item.label
             isEnabled = item.enabled
             isClickable = item.enabled
             val opacity = if (item.enabled || item.kind == "title") 1f else 0.45f
             if (alpha != opacity) alpha = opacity
-            setOnLongClickListener(null)
-            isLongClickable = false
+            // The null-listener setter also flips longClickable on AOSP.
+            if (boundLongPress != longPressAttached) {
+                if (boundLongPress) {
+                    setOnLongClickListener {
+                        val shownRevision = press.consume(boundRevision)
+                        val bound = boundItem
+                        if (bound != null && canDispatch(shownRevision, longPress = true)) {
+                            emit(bound, boundRevision, true)
+                        }
+                        // A delivered long press is consumed even if the model
+                        // changed; it must never fall through into a tap on UP.
+                        true
+                    }
+                } else {
+                    setOnLongClickListener(null)
+                }
+                isLongClickable = boundLongPress
+                longPressAttached = boundLongPress
+            }
             applySurface(model)
         }
 
@@ -401,6 +434,7 @@ class NativeChatHeader(
             setOnLongClickListener(null)
             isClickable = false
             isLongClickable = false
+            longPressAttached = false
             isFocusable = false
             accessibilityDelegate = null
             background = null

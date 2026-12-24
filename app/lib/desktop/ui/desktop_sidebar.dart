@@ -29,6 +29,7 @@ import '../../state/agent_known_state.dart';
 import '../../state/agent_live_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/drawer_view_state.dart';
+import '../../state/hive_state.dart';
 import '../../state/workspaces_state.dart';
 import '../../ui/chat/agent/agent_mark.dart';
 import '../../ui/common/scroll_edge_fade.dart';
@@ -178,9 +179,11 @@ class _Nav extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
+    final waiting = ref.watch(hiveProvider.select((h) => h.rooms.where((room) => room.question != null).length));
     final online = ref.watch(thisComputerProvider.select((c) => c.gateway?.devices.where((d) => d.online).length)) ?? 0;
     final items = [
       (DesktopSection.chat, AppIcons.conversations, l10n.desktopChats, null),
+      (DesktopSection.hive, AppIcons.hive, l10n.hiveTitle, waiting > 0 ? '$waiting' : null),
       (DesktopSection.devices, AppIcons.computer, l10n.desktopDevices, online > 0 ? '$online' : null),
       (DesktopSection.agents, AppIcons.subagents, l10n.desktopAgents, null),
     ];

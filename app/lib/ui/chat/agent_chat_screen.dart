@@ -36,6 +36,7 @@ import '../common/expandable_toolbar.dart';
 import '../common/fluid_bits.dart';
 import '../common/smooth_size.dart';
 import '../common/status_dot.dart';
+import '../hive/second_look_sheet.dart';
 import '../remote/agent_inventory_pages.dart';
 import '../remote/agent_settings_page.dart';
 import '../remote/agent_setup.dart';
@@ -624,6 +625,12 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     _focus.requestFocus();
   }
 
+  Future<void> _secondLook(String backend) async {
+    final ask = await showSecondLookSheet(context, self: backend);
+    if (ask == null || !mounted) return;
+    await ref.read(agentChatProvider.notifier).send(ask);
+  }
+
   // ---------------------------------------------------------------------------
   // 斜杠指令
 
@@ -942,6 +949,9 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
                         onDismissQuestion: controller.dismissQuestion,
                         onOpenSubagent: _laneOpener ??= _bindLaneOpener(),
                         onQuote: _quote,
+                        onSecondLook: ref.watch(secondLookProvider(view.backendId)).isEmpty
+                            ? null
+                            : () => unawaited(_secondLook(view.backendId)),
                         onOpenTurn: _openProgress,
                         toTop: _toTop,
                         // Under the header and the composer, as DSH's list.

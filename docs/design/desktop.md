@@ -1,6 +1,6 @@
 # DSH Go 桌面版
 
-> 历史设计：文中蜂巢/群聊相关功能已移除；Agent 主机、远程配对与网关说明仅供追溯。
+> 历史设计：蜂巢/群聊、Agent 主机、远程配对与网关说明保留为当前跨设备功能参考。
 
 装上就是一台主机：找到或装好这台电脑上的 DSH、Claude、Codex、agy 等 Agent，手机扫一下码就连上。和手机 App 是同一份 Flutter 代码，先做 Windows，macOS、Linux 之后跟上。
 

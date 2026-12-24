@@ -43,6 +43,7 @@ import '../chat/agent/agent_mark.dart';
 import '../common/list_page_row.dart';
 import '../common/status_chip.dart';
 import '../features/feature_widgets.dart';
+import '../hive/hive_entry.dart';
 import '../providers/provider_widgets.dart' show FormSmallButton, ProviderDot;
 import '../providers/providers_page.dart';
 import '../shell/page_frame.dart';
@@ -213,6 +214,8 @@ class AgentsPage extends ConsumerWidget {
         overflow: TextOverflow.ellipsis,
       ),
       children: [
+        // A computer's window has 蜂巢 beside this page already.
+        if (!isDesktop) const HiveEntry(),
         AgentLiveCard(
           live: ref.watch(agentLiveProvider).value ?? snapshot.value?.live ?? const [],
           labelOf: (id) => backends.where((b) => b.id == id).firstOrNull?.label ?? id,

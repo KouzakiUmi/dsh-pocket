@@ -12,6 +12,7 @@ import '../../state/hosts_state.dart';
 import '../common/app_sheet.dart';
 import '../common/sheet_title_bar.dart';
 import '../common/status_chip.dart';
+import '../hive/hive_entry.dart';
 import '../onboarding/local_install.dart';
 import '../settings/settings_widgets.dart';
 import '../theme/app_icons.dart';
@@ -125,6 +126,8 @@ class HostSheet extends ConsumerWidget {
               SheetGroup(
                 margin: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12),
                 children: [
+                  // The hive is a tap from the drawer: all the agents of all Hosts, and their rooms.
+                  if (!isDesktop) const HiveEntryTile(),
                   if (localAvailable)
                     _HostRow(
                       host: HostRef.local,

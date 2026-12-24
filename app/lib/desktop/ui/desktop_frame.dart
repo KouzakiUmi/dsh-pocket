@@ -27,6 +27,8 @@ import '../../state/agent_backend_state.dart';
 import '../../state/sessions_state.dart' show currentSessionProvider;
 import '../../ui/chat/chat_chrome.dart' show ChatViewport;
 import '../../ui/features/all_features_page.dart';
+import '../../ui/hive/hive_front.dart';
+import '../../ui/hive/hive_page.dart';
 import '../../ui/remote/agent_sign_in_page.dart';
 import '../../ui/remote/agents_page.dart';
 import '../../ui/settings/settings_screen.dart';
@@ -363,6 +365,7 @@ class _Root extends StatelessWidget {
   @override
   Widget build(BuildContext context) => switch (section) {
     DesktopSection.chat => const _ChatColumns(),
+    DesktopSection.hive => const HiveInFront(child: HivePage()),
     DesktopSection.devices => const DevicesPage(),
     DesktopSection.agents => AgentsPage(onSelected: _FrameContent.of(context).onChatShown),
   };

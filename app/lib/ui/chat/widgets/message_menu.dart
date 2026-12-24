@@ -32,6 +32,7 @@ enum MessageAction {
   share(AppIcons.share),
   readAloud(AppIcons.readAloud),
   nativeReader(AppIcons.readText),
+  secondLook(AppIcons.hive),
   regenerate(AppIcons.regenerate),
   branch(AppIcons.fork),
   edit(AppIcons.edit);
@@ -46,12 +47,14 @@ enum MessageAction {
     MessageAction.share => appL10n.commonShare,
     MessageAction.readAloud => appL10n.speechReadAloud,
     MessageAction.nativeReader => appL10n.nativeReaderTitle,
+    MessageAction.secondLook => appL10n.hiveLook,
     MessageAction.regenerate => appL10n.chatRegenerate,
     MessageAction.branch => appL10n.chatBranchFromHere,
     MessageAction.edit => appL10n.chatEditAndResend,
   };
 
   String? get hint => switch (this) {
+    MessageAction.secondLook => appL10n.hiveLookHint,
     MessageAction.regenerate => appL10n.chatRegenerateHint,
     MessageAction.branch => appL10n.chatBranchHint,
     MessageAction.edit => appL10n.chatEditResendHint,
