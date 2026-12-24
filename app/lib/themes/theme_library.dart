@@ -202,7 +202,7 @@ class ThemeLibrary {
     final normalizedInput = pack.copyWith(id: publicId).toJson();
     final ValidatedThemePack validated;
     try {
-      validated = ThemePackValidator.validateParts(normalizedInput, mergedAssets);
+      validated = await compute(_validateThemeParts, (normalizedInput, mergedAssets));
     } on ThemeValidationException catch (error) {
       throw _mapValidationProblem(error);
     }
@@ -364,6 +364,9 @@ class ThemeLibrary {
     }
   }
 }
+
+ValidatedThemePack _validateThemeParts((Map<String, Object?>, Map<String, Uint8List>) args) =>
+    ThemePackValidator.validateParts(args.$1, args.$2);
 
 String _nameOf(FileSystemEntity entity) => entity.uri.pathSegments.lastWhere((s) => s.isNotEmpty);
 

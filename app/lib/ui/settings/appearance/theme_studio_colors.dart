@@ -287,12 +287,20 @@ Color? _defaultColor(String key, ThemeData theme, ThemePack pack) {
   };
 }
 
+final _studioThemeCache = <(ThemePack, bool), ThemeData>{};
+
 /// The draft as a theme for one brightness, colours only (no loaded fonts).
 ThemeData studioThemeOf(ThemePack pack, {required bool dark}) {
   // Under its own ID the draft would pick up the special-cased accent of the built-in it started from.
   final draft = pack.copyWith(id: 'draft-preview');
+  final key = (draft, dark);
+  final cached = _studioThemeCache[key];
+  if (cached != null) return cached;
+  if (_studioThemeCache.length >= 8) _studioThemeCache.clear();
   final accent = AppAccent.fromThemePack(draft);
-  return dark ? buildDarkTheme(accent: accent, themePack: draft) : buildLightTheme(accent: accent, themePack: draft);
+  return _studioThemeCache[key] = dark
+      ? buildDarkTheme(accent: accent, themePack: draft)
+      : buildLightTheme(accent: accent, themePack: draft);
 }
 
 /// The colour [key] has in the draft: the pack's own, or else what [theme] falls back to.
@@ -380,30 +388,36 @@ class _ThemeStudioColorsSheetState extends State<ThemeStudioColorsSheet> {
               final resolved = studioThemeOf(pack, dark: _dark);
               final overrides = _dark ? pack.palette.dark : pack.palette.light;
               final mode = _dark ? 'dark' : 'light';
-              return ListView(
-                padding: EdgeInsets.fromLTRB(16, 0, 8, 24 + MediaQuery.viewInsetsOf(context).bottom),
-                children: [
-                  for (final (zh, en, tokens) in [..._colorGroups, if (rest.isNotEmpty) ('其它', 'Other', rest)]) ...[
-                    Padding(
-                      padding: const EdgeInsets.only(top: 16, bottom: 4),
-                      child: Text(
-                        english ? en : zh,
-                        style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                    for (final token in tokens)
-                      _ColorRow(
-                        key: ValueKey('theme-color-row-$mode-${token.key}'),
-                        id: '$mode-${token.key}',
-                        name: english ? token.en : token.zh,
-                        use: english ? token.useEn : token.useZh,
-                        value: overrides[token.key],
-                        fallback: _defaultColor(token.key, resolved, pack),
-                        onChanged: (argb) => widget.controller.setColor(token.key, argb, dark: _dark),
-                        onPick: (from) => unawaited(_pick(token.key, from)),
-                      ),
-                  ],
+              final entries = <({String? title, _Token? token})>[
+                for (final (zh, en, tokens) in [..._colorGroups, if (rest.isNotEmpty) ('其它', 'Other', rest)]) ...[
+                  (title: english ? en : zh, token: null),
+                  for (final token in tokens) (title: null, token: token),
                 ],
+              ];
+              return ListView.builder(
+                padding: EdgeInsets.fromLTRB(16, 0, 8, 24 + MediaQuery.viewInsetsOf(context).bottom),
+                itemCount: entries.length,
+                itemBuilder: (context, index) {
+                  final entry = entries[index];
+                  final title = entry.title;
+                  if (title != null) {
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 16, bottom: 4),
+                      child: Text(title, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+                    );
+                  }
+                  final token = entry.token!;
+                  return _ColorRow(
+                    key: ValueKey('theme-color-row-$mode-${token.key}'),
+                    id: '$mode-${token.key}',
+                    name: english ? token.en : token.zh,
+                    use: english ? token.useEn : token.useZh,
+                    value: overrides[token.key],
+                    fallback: _defaultColor(token.key, resolved, pack),
+                    onChanged: (argb) => widget.controller.setColor(token.key, argb, dark: _dark),
+                    onPick: (from) => unawaited(_pick(token.key, from)),
+                  );
+                },
               );
             },
           ),

@@ -395,17 +395,16 @@ class StudioSurfaceGroup extends _Group {
     required super.c,
     required super.open,
     required super.onToggle,
-    required this.resolved,
+    required this.previewDark,
   });
 
-  /// The draft as a theme: where an untouched tuning value is read from.
-  final ThemeData resolved;
+  final bool previewDark;
 
   @override
   Widget build(BuildContext context) {
     final s = c.pack.surfaces;
     final hasImage = s.backdropImage != null;
-    final glass = resolved.extension<DshSurfaces>()!;
+    final glass = studioThemeOf(c.pack, dark: previewDark).extension<DshSurfaces>()!;
     Widget tune(
       String label,
       double? value,
@@ -785,16 +784,15 @@ class StudioShapeGroup extends _Group {
     required super.c,
     required super.open,
     required super.onToggle,
-    required this.resolved,
+    required this.previewDark,
   });
 
-  /// The draft as a theme: where a radius that follows the overall roundness is read from.
-  final ThemeData resolved;
+  final bool previewDark;
 
   @override
   Widget build(BuildContext context) {
     final s = c.pack.shapes;
-    final style = resolved.extension<DshThemeStyle>()!;
+    final style = studioThemeOf(c.pack, dark: previewDark).extension<DshThemeStyle>()!;
     Widget radius(String label, double? value, double effective, ThemeShapeSpec Function(double? v) write) =>
         StudioSlider(
           label: label,

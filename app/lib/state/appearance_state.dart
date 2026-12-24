@@ -126,25 +126,21 @@ class AppearanceController extends Notifier<AppearanceSettings> {
         await p.remove(_themePackKey);
       });
 
-  Future<void> selectWallpaper() => _save(
-    state.copyWith(source: AccentSource.wallpaper, clearThemePack: true),
-    (p) async {
-      await p.setString(_sourceKey, AccentSource.wallpaper.name);
-      await p.remove(_themePackKey);
-    },
-  );
+  Future<void> selectWallpaper() =>
+      _save(state.copyWith(source: AccentSource.wallpaper, clearThemePack: true), (p) async {
+        await p.setString(_sourceKey, AccentSource.wallpaper.name);
+        await p.remove(_themePackKey);
+      });
 
   /// 启用或退出主题包(传 null 回到常规玻璃主题)。
-  Future<void> selectThemePack(String? id) => _save(
-    state.copyWith(themePackId: id, clearThemePack: id == null),
-    (p) async {
-      if (id == null || id.isEmpty) {
-        await p.remove(_themePackKey);
-      } else {
-        await p.setString(_themePackKey, id);
-      }
-    },
-  );
+  Future<void> selectThemePack(String? id) =>
+      _save(state.copyWith(themePackId: id, clearThemePack: id == null), (p) async {
+        if (id == null || id.isEmpty) {
+          await p.remove(_themePackKey);
+        } else {
+          await p.setString(_themePackKey, id);
+        }
+      });
 
   /// 关掉跟随壁纸:回到上一次的预设。
   Future<void> leaveWallpaper() => selectPreset(state.presetId);
@@ -184,11 +180,7 @@ final wallpaperAccentProvider = FutureProvider<Color?>((ref) {
 
 /// 纯内存临时主题预览覆写（严禁持久化到 SharedPreferences 或主题库目录）。
 class ThemePreviewOverride {
-  const ThemePreviewOverride({
-    required this.pack,
-    this.fonts = const {},
-    this.onDispose,
-  });
+  const ThemePreviewOverride({required this.pack, this.fonts = const {}, this.onDispose});
 
   final ThemePack pack;
   final Map<String, String> fonts;
@@ -217,11 +209,7 @@ class ThemePreviewOverrideController extends Notifier<ThemePreviewOverride?> {
     FutureOr<void> Function()? onDispose,
   }) {
     final previous = _active;
-    final next = ThemePreviewOverride(
-      pack: pack,
-      fonts: Map.unmodifiable(fonts),
-      onDispose: onDispose,
-    );
+    final next = ThemePreviewOverride(pack: pack, fonts: Map.unmodifiable(fonts), onDispose: onDispose);
     _active = next;
     state = next;
     if (previous?.onDispose case final dispose?) {
@@ -242,10 +230,9 @@ class ThemePreviewOverrideController extends Notifier<ThemePreviewOverride?> {
 }
 
 /// 纯内存临时主题预览状态；非空时覆写 [activeThemePackProvider] / [activeThemeFontsProvider]。
-final themePreviewOverrideProvider =
-    NotifierProvider<ThemePreviewOverrideController, ThemePreviewOverride?>(
-      ThemePreviewOverrideController.new,
-    );
+final themePreviewOverrideProvider = NotifierProvider<ThemePreviewOverrideController, ThemePreviewOverride?>(
+  ThemePreviewOverrideController.new,
+);
 
 /// 当前生效的主题包(临时预览优先；未选择或已卸载时为 null)。
 final activeThemePackProvider = Provider<ThemePack?>((ref) {
@@ -255,6 +242,16 @@ final activeThemePackProvider = Provider<ThemePack?>((ref) {
   if (id == null || id.isEmpty) return null;
   final builtIn = ThemePack.builtInById(id);
   if (builtIn != null) return builtIn;
+  // The library list already parsed every installed manifest. Reuse it so
+  // selecting an installed pack does not trigger a second disk read and an
+  // intermediate null theme while its family provider loads.
+  final library = ref.watch(userThemesProvider);
+  final installed = library.isLoading ? null : library.value;
+  if (installed != null) {
+    for (final pack in installed) {
+      if (pack.id == id) return pack;
+    }
+  }
   return ref.watch(themePackByIdProvider(id)).value;
 });
 

@@ -50,6 +50,8 @@ Future<({String name, Uint8List bytes})?> _pickBounded(List<String> extensions, 
 }
 
 class ThemeStudioController extends ChangeNotifier {
+  static const sectionIds = {'info', 'colors', 'surfaces', 'typography', 'shapes', 'components', 'empty'};
+
   ThemeStudioController({this.initial, this.editing = false, this.existingIds = const {}}) {
     final base = initial ?? ThemePack.paper;
     _pack = _opened = editing ? base.copyWith(id: base.publicId) : _remix(base);
@@ -83,6 +85,7 @@ class ThemeStudioController extends ChangeNotifier {
   bool _titlesEdited = false;
   Directory? _staging;
   int _staged = 0;
+  bool _disposed = false;
 
   /// A clean, override-free canvas so creators can build a theme from scratch without inherited tokens.
   static const blankTemplate = ThemePack(
@@ -105,6 +108,11 @@ class ThemeStudioController extends ChangeNotifier {
 
   /// Font families loaded from picked files, for the live preview.
   final Map<String, String> fontFamilies = {};
+
+  final _sections = {for (final id in sectionIds) id: _SectionChanges()};
+
+  /// Only the group editing this section rebuilds when the draft changes.
+  Listenable sectionListenable(String id) => _sections[id]!;
 
   String? error;
 
@@ -138,8 +146,32 @@ class ThemeStudioController extends ChangeNotifier {
     }
   }
 
+  Future<void> _stageAsync(String name, Uint8List bytes) async {
+    try {
+      var folder = _staging;
+      if (folder == null) {
+        folder = _staging = await Directory.systemTemp.createTemp('dsh-theme-studio-');
+        for (final saved in _onDisk) {
+          if (themeImageExtensions.any(saved.toLowerCase().endsWith)) {
+            await File('${_pack.folderPath}/$saved').copy('${folder.path}/$saved');
+          }
+        }
+      }
+      final file = File('${folder.path}/$name');
+      await file.writeAsBytes(bytes);
+      evictThemeImage(file);
+      _staged++;
+    } on FileSystemException {
+      // The preview goes without the new picture; saving does not need the copy.
+    }
+  }
+
   @override
   void dispose() {
+    _disposed = true;
+    for (final section in _sections.values) {
+      section.dispose();
+    }
     try {
       _staging?.deleteSync(recursive: true);
     } on FileSystemException {
@@ -202,15 +234,44 @@ class ThemeStudioController extends ChangeNotifier {
   }
 
   void update(ThemePack next, {bool record = true}) {
+    if (_disposed) return;
+    final previous = _pack;
     if (record && next != _pack) _pushUndo();
     _pack = next;
     error = null;
+    _notifySections(previous, next);
     notifyListeners();
+  }
+
+  void _notifySections(ThemePack previous, ThemePack next) {
+    void changed(String id, bool differs) {
+      if (differs) _sections[id]!.changed();
+    }
+
+    changed(
+      'info',
+      previous.id != next.id ||
+          previous.name != next.name ||
+          previous.titleZh != next.titleZh ||
+          previous.titleEn != next.titleEn ||
+          previous.description != next.description ||
+          previous.tags != next.tags ||
+          previous.author != next.author ||
+          previous.license != next.license ||
+          previous.source != next.source,
+    );
+    changed('colors', previous.palette != next.palette);
+    changed('surfaces', previous.surfaces != next.surfaces);
+    changed('typography', previous.typography != next.typography);
+    changed('shapes', previous.shapes != next.shapes);
+    changed('components', previous.components != next.components);
+    changed('empty', previous.emptyState != next.emptyState);
   }
 
   /// Steps back one edit in this session, restoring draft fields, title-edit state, and staged assets.
   void undo() {
     if (_history.isEmpty) return;
+    final previous = _pack;
     final prevAssets = Map<String, Uint8List>.of(assets);
     final entry = _history.removeLast();
     _pack = entry.pack;
@@ -220,6 +281,7 @@ class ThemeStudioController extends ChangeNotifier {
       ..addAll(entry.assets);
     _syncStagedAssets(prevAssets);
     error = null;
+    _notifySections(previous, _pack);
     notifyListeners();
   }
 
@@ -321,6 +383,7 @@ class ThemeStudioController extends ChangeNotifier {
   }
 
   void fail(String message) {
+    if (_disposed) return;
     error = message;
     notifyListeners();
   }
@@ -529,7 +592,7 @@ class ThemeStudioController extends ChangeNotifier {
   Future<void> pickImage(ThemeImageSlot slot) async {
     try {
       final picked = await _pickBounded(const ['png', 'webp', 'gif'], themeImageByteCap);
-      if (picked != null) useImage(slot, picked.bytes);
+      if (picked != null) await useImageAsync(slot, picked.bytes);
     } on ThemeImportException catch (e) {
       fail(themeImportProblemText(e, english: AppLocale.usesEnglishFallback));
     } on Object {
@@ -539,22 +602,65 @@ class ThemeStudioController extends ChangeNotifier {
 
   /// Makes [bytes] the picture in [slot], once they pass the checks a pack's pictures go through.
   void useImage(ThemeImageSlot slot, Uint8List bytes) {
-    // The stored name takes the type the bytes really are, whatever the picked file was called.
-    final extension = themeImageExtensions.where((e) => themeImageHeaderMatches('x$e', bytes)).firstOrNull;
-    if (extension == null) return fail(_t('这不是 PNG、WebP 或 GIF 图片。', 'Not a PNG, WebP or GIF image.'));
-    final name = '${slot.stem}$extension';
+    final name = _imageName(slot, bytes);
+    if (name == null) return;
     try {
-      ThemePackValidator.validateParts(
+      _validateImage(name, bytes);
+    } on ThemeValidationException catch (e) {
+      return fail(_t('这张图片没通过检查（${e.code}）。', 'This image did not pass the check (${e.code}).'));
+    }
+    _applyImage(slot, name, bytes);
+  }
+
+  /// Production picker path: PNG integrity decoding and temp-file copies stay off the UI isolate.
+  Future<void> useImageAsync(ThemeImageSlot slot, Uint8List bytes) async {
+    final name = _imageName(slot, bytes);
+    if (name == null) return;
+    try {
+      await compute(_validateImage, (
         ThemePack(
           id: 'asset-check',
           name: 'check',
           surfaces: ThemeSurfaceSpec(backdropImage: name),
         ).toJson(),
         {name: bytes},
-      );
+      ));
     } on ThemeValidationException catch (e) {
-      return fail(_t('这张图片没通过检查（${e.code}）。', 'This image did not pass the check (${e.code}).'));
+      if (!_disposed) {
+        fail(_t('这张图片没通过检查（${e.code}）。', 'This image did not pass the check (${e.code}).'));
+      }
+      return;
     }
+    if (_disposed) return;
+    _pushUndo();
+    assets[name] = bytes;
+    await _stageAsync(name, bytes);
+    if (_disposed) {
+      final staging = _staging;
+      _staging = null;
+      if (staging != null) {
+        try {
+          await staging.delete(recursive: true);
+        } on FileSystemException {
+          // The system clears abandoned temp folders.
+        }
+      }
+      return;
+    }
+    update(_withImage(slot, name), record: false);
+  }
+
+  String? _imageName(ThemeImageSlot slot, Uint8List bytes) {
+    // The stored name takes the type the bytes really are, whatever the picked file was called.
+    final extension = themeImageExtensions.where((e) => themeImageHeaderMatches('x$e', bytes)).firstOrNull;
+    if (extension == null) {
+      fail(_t('这不是 PNG、WebP 或 GIF 图片。', 'Not a PNG, WebP or GIF image.'));
+      return null;
+    }
+    return '${slot.stem}$extension';
+  }
+
+  void _applyImage(ThemeImageSlot slot, String name, Uint8List bytes) {
     _pushUndo();
     assets[name] = bytes;
     _stage(name, bytes);
@@ -564,7 +670,7 @@ class ThemeStudioController extends ChangeNotifier {
   /// The file name [bytes] go under, starting from [base]: the name they already have when this
   /// very file is in the draft or the folder, else the first one no other font answers to. A pack
   /// takes names that differ only in case or Unicode form for one name, so those count as taken.
-  String _fontNameFor(String base, String extension, Uint8List bytes) {
+  Future<String> _fontNameFor(String base, String extension, Uint8List bytes) async {
     for (var n = 1; ; n++) {
       final name = n == 1 ? '$base$extension' : '$base-$n$extension';
       final alias = themeNameAlias(name);
@@ -576,7 +682,7 @@ class ThemeStudioController extends ChangeNotifier {
       final saved = _onDisk.where((k) => themeNameAlias(k) == alias).firstOrNull;
       if (saved == null) return name;
       try {
-        if (listEquals(File('${_pack.folderPath}/$saved').readAsBytesSync(), bytes)) return saved;
+        if (listEquals(await File('${_pack.folderPath}/$saved').readAsBytes(), bytes)) return saved;
       } on FileSystemException {
         // Unreadable: taken, as far as this pick can tell.
       }
@@ -604,7 +710,8 @@ class ThemeStudioController extends ChangeNotifier {
         .replaceAll(RegExp(r'^[-_]+|-+$'), '');
     final base = stem.isEmpty ? 'font-${role.name}' : stem.substring(0, stem.length.clamp(0, 60));
     // Another file of this name may already serve a role: this one takes a name of its own.
-    final name = _fontNameFor(base, extension, bytes);
+    final name = await _fontNameFor(base, extension, bytes);
+    if (_disposed) return;
     assets[name] = bytes;
     try {
       // A family per pick: a replaced file must not show the font loaded before it.
@@ -614,6 +721,7 @@ class ThemeStudioController extends ChangeNotifier {
     } on Object {
       // The preview keeps its fallback font; the file is still saved.
     }
+    if (_disposed) return;
     chooseFont(role, name);
   }
 
@@ -686,4 +794,12 @@ class ThemeStudioController extends ChangeNotifier {
     }
     return null;
   }
+}
+
+void _validateImage((Map<String, Object?>, Map<String, Uint8List>) args) {
+  ThemePackValidator.validateParts(args.$1, args.$2);
+}
+
+class _SectionChanges extends ChangeNotifier {
+  void changed() => notifyListeners();
 }

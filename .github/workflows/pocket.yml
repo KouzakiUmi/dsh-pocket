@@ -236,6 +236,7 @@ jobs:
             test/engine_settings/new_chat_defaults_test.dart \
             test/themes/controls_theme_test.dart test/common/search_capsule_geometry_test.dart test/drawer/drawer_geometry_test.dart \
             test/themes/theme_seams_wiring_test.dart test/theme/sliding_glass_test.dart test/common/sheet_glass_test.dart \
+            test/themes/theme_pack_test.dart test/settings/theme_studio_test.dart \
             test/chat/peer_message_test.dart test/bots/bots_geometry_test.dart \
             test/hive/hive_theme_test.dart test/hive/room_theme_test.dart test/hive/hive_recipient_test.dart \
             test/chat/dock/dock_stack_test.dart test/chat/dock/dock_geometry_test.dart \

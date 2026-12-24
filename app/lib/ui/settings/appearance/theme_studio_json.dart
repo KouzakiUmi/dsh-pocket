@@ -1,8 +1,10 @@
 // The Theme Studio's raw view: the draft as theme.json, editable as text and checked by the same parser that
 // reads installed packs.
 
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -13,6 +15,31 @@ import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import 'theme_studio_controller.dart';
 import 'theme_studio_problems.dart';
+
+typedef _JsonCheckResult = ({ThemePack? pack, String? problem, int? errorAt, int? errorLine});
+
+_JsonCheckResult _parseThemeJson(String text) {
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(text);
+  } on FormatException catch (error) {
+    final at = error.offset?.clamp(0, text.length);
+    return (
+      pack: null,
+      problem: 'json',
+      errorAt: at,
+      errorLine: at == null ? null : '\n'.allMatches(text.substring(0, at)).length + 1,
+    );
+  }
+  if (decoded is! Map<String, Object?>) {
+    return (pack: null, problem: 'object', errorAt: null, errorLine: null);
+  }
+  try {
+    return (pack: ThemePack.parse(decoded), problem: null, errorAt: null, errorLine: null);
+  } on FormatException catch (error) {
+    return (pack: null, problem: error.message, errorAt: null, errorLine: null);
+  }
+}
 
 class ThemeStudioJsonSheet extends StatefulWidget {
   const ThemeStudioJsonSheet({super.key, required this.controller});
@@ -34,6 +61,9 @@ class _ThemeStudioJsonSheetState extends State<ThemeStudioJsonSheet> with FieldP
   /// Where the text stops being JSON, when that is what is wrong with it.
   int? _errorAt;
   String? _note;
+  Timer? _checking;
+  int _revision = 0;
+  bool _pending = false;
 
   @override
   void initState() {
@@ -43,6 +73,7 @@ class _ThemeStudioJsonSheetState extends State<ThemeStudioJsonSheet> with FieldP
 
   @override
   void dispose() {
+    _checking?.cancel();
     _text.dispose();
     _focus.dispose();
     super.dispose();
@@ -79,6 +110,42 @@ class _ThemeStudioJsonSheetState extends State<ThemeStudioJsonSheet> with FieldP
     }
   }
 
+  void _scheduleCheck(String text) {
+    _checking?.cancel();
+    final revision = ++_revision;
+    setState(() {
+      _pending = true;
+      _parsed = null;
+      _error = null;
+      _errorAt = null;
+      _note = null;
+    });
+    _checking = Timer(const Duration(milliseconds: 120), () => unawaited(_checkAsync(text, revision)));
+  }
+
+  Future<void> _checkAsync(String text, int revision) async {
+    final result = await compute(_parseThemeJson, text);
+    if (!mounted || revision != _revision) return;
+    setState(() {
+      _pending = false;
+      _parsed = result.pack;
+      _errorAt = result.errorAt;
+      final english = AppLocale.usesEnglishFallback;
+      if (result.problem == 'json') {
+        final line = result.errorLine;
+        _error = line == null
+            ? (english ? 'This is not valid JSON.' : '这不是合法的 JSON。')
+            : (english ? 'Not valid JSON near line $line. Tap here to go there.' : 'JSON 在第 $line 行附近写错了，点这里跳过去。');
+      } else if (result.problem == 'object') {
+        _error = english ? 'The whole text has to sit inside one pair of { }.' : '最外层要是一对花括号 { }。';
+      } else if (result.problem case final problem?) {
+        _error = studioProblemText(problem);
+      } else {
+        _error = null;
+      }
+    });
+  }
+
   void _goToError() {
     final at = _errorAt;
     if (at == null) return;
@@ -94,10 +161,8 @@ class _ThemeStudioJsonSheetState extends State<ThemeStudioJsonSheet> with FieldP
   Future<void> _paste() async {
     final text = await readClipboard(say: (message) => setState(() => _note = message));
     if (text == null || text.trim().isEmpty || !mounted) return;
-    setState(() {
-      _text.text = text;
-      _check(text);
-    });
+    _text.text = text;
+    _scheduleCheck(text);
     // Typing keeps its caret; pasted text has none worth keeping.
     _goToError();
   }
@@ -116,14 +181,15 @@ class _ThemeStudioJsonSheetState extends State<ThemeStudioJsonSheet> with FieldP
     final scheme = theme.colorScheme;
     final c = widget.controller;
     final keepsId = c.editing && _parsed != null && _parsed!.id != c.pack.id;
-    final status =
-        _error ??
-        _note ??
-        (keepsId
-            ? (english
-                  ? 'This theme keeps its ID "${c.pack.id}"; the ID here is ignored.'
-                  : '正在编辑已有主题，ID 仍然是「${c.pack.id}」，这里写的 ID 不会生效。')
-            : (english ? 'Looks good.' : '格式没问题。'));
+    final status = _pending
+        ? (english ? 'Checking…' : '检查中…')
+        : _error ??
+              _note ??
+              (keepsId
+                  ? (english
+                        ? 'This theme keeps its ID "${c.pack.id}"; the ID here is ignored.'
+                        : '正在编辑已有主题，ID 仍然是「${c.pack.id}」，这里写的 ID 不会生效。')
+                  : (english ? 'Looks good.' : '格式没问题。'));
     return Column(
       children: [
         SheetHeader(
@@ -150,7 +216,7 @@ class _ThemeStudioJsonSheetState extends State<ThemeStudioJsonSheet> with FieldP
               key: const ValueKey('theme-json-field'),
               controller: _text,
               focusNode: _focus,
-              onChanged: (text) => setState(() => _check(text)),
+              onChanged: _scheduleCheck,
               expands: true,
               maxLines: null,
               textAlignVertical: TextAlignVertical.top,

@@ -61,8 +61,10 @@ class _ThemeStudioSheetState extends ConsumerState<ThemeStudioSheet> {
 
   /// The draft as a theme, as of the last beat.
   ThemeData? _resolved;
+  final _previewTheme = ValueNotifier<ThemeData?>(null);
   Map<String, String>? _savedFonts;
   bool _glassBlur = true;
+  bool _previewSyncScheduled = false;
   Timer? _cooling;
   bool _stale = false;
 
@@ -85,13 +87,14 @@ class _ThemeStudioSheetState extends ConsumerState<ThemeStudioSheet> {
   @override
   void dispose() {
     _cooling?.cancel();
+    _previewTheme.dispose();
     _c.dispose();
     super.dispose();
   }
 
-  void _resolve() {
+  ThemeData _buildResolved() {
     final draft = _c.previewPack;
-    _resolved = (_previewDark ? buildDarkTheme : buildLightTheme)(
+    return (_previewDark ? buildDarkTheme : buildLightTheme)(
       accent: AppAccent.fromThemePack(draft),
       glassBlur: _glassBlur,
       glyphLocale: AppLocale.glyphLocaleFor(AppLocale.current),
@@ -101,13 +104,42 @@ class _ThemeStudioSheetState extends ConsumerState<ThemeStudioSheet> {
     );
   }
 
+  void _resolve() {
+    final resolved = _buildResolved();
+    _resolved = resolved;
+    _previewTheme.value = resolved;
+  }
+
+  /// Build-time dependency changes (loaded fonts or the blur profile) resolve
+  /// locally first. The notifier is synchronized after the frame so an
+  /// existing ValueListenableBuilder is never marked dirty during build.
+  ThemeData _resolvedForBuild(Map<String, String> savedFonts) {
+    if (_resolved == null || !identical(savedFonts, _savedFonts)) {
+      _savedFonts = savedFonts;
+      _resolved = _buildResolved();
+    }
+    final resolved = _resolved!;
+    if (!identical(_previewTheme.value, resolved) && !_previewSyncScheduled) {
+      _previewSyncScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _previewSyncScheduled = false;
+        if (!mounted) return;
+        final current = _resolved;
+        if (current != null && !identical(_previewTheme.value, current)) {
+          _previewTheme.value = current;
+        }
+      });
+    }
+    return resolved;
+  }
+
   /// The first change shows at once; changes inside the beat after it show together when it ends.
   void _draftChanged() {
     if (_cooling != null) {
       _stale = true;
       return;
     }
-    setState(_resolve);
+    _resolve();
     _cooling = Timer(_previewBeat, () {
       _cooling = null;
       if (!_stale) return;
@@ -223,13 +255,14 @@ class _ThemeStudioSheetState extends ConsumerState<ThemeStudioSheet> {
   Widget build(BuildContext context) {
     final english = AppLocale.usesEnglishFallback;
     final savedFonts = ref.watch(themeLoadedFontsProvider(widget.initial?.id)).value ?? const <String, String>{};
-    if (_resolved == null || !identical(savedFonts, _savedFonts)) {
-      _savedFonts = savedFonts;
-      _resolve();
-    }
-    final resolved = _resolved!;
-    Widget group(String id, Widget Function(bool open, VoidCallback onToggle) build) =>
-        KeyedSubtree(key: _groupKeys[id], child: build(_open.contains(id), () => _toggle(id)));
+    final resolved = _resolvedForBuild(savedFonts);
+    Widget group(String id, Widget Function(bool open, VoidCallback onToggle) build) => KeyedSubtree(
+      key: _groupKeys[id],
+      child: ListenableBuilder(
+        listenable: _c.sectionListenable(id),
+        builder: (context, _) => build(_open.contains(id), () => _toggle(id)),
+      ),
+    );
     return DiscardGuard(
       listenable: _c,
       isDirty: () => _c.isDirty,
@@ -268,15 +301,18 @@ class _ThemeStudioSheetState extends ConsumerState<ThemeStudioSheet> {
               ],
             ),
           ),
-          _PreviewDock(
-            theme: resolved,
-            page: _page,
-            dark: _previewDark,
-            onPage: (page) => setState(() => _page = page),
-            onDark: (dark) => setState(() {
-              _previewDark = dark;
-              _resolve();
-            }),
+          ValueListenableBuilder<ThemeData?>(
+            valueListenable: _previewTheme,
+            builder: (context, current, _) => _PreviewDock(
+              theme: current ?? resolved,
+              page: _page,
+              dark: _previewDark,
+              onPage: (page) => setState(() => _page = page),
+              onDark: (dark) => setState(() {
+                _previewDark = dark;
+                _resolve();
+              }),
+            ),
           ),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -297,54 +333,56 @@ class _ThemeStudioSheetState extends ConsumerState<ThemeStudioSheet> {
             ),
           ),
           Flexible(
-            child: ListenableBuilder(
-              listenable: _c,
-              builder: (context, _) => SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(16, 0, 16, 20 + MediaQuery.viewInsetsOf(context).bottom),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    group('info', (open, onToggle) => StudioInfoGroup(c: _c, open: open, onToggle: onToggle)),
-                    group(
-                      'colors',
-                      (open, onToggle) =>
-                          StudioColorGroup(c: _c, open: open, onToggle: onToggle, previewDark: _previewDark),
+            child: SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 20 + MediaQuery.viewInsetsOf(context).bottom),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  group('info', (open, onToggle) => StudioInfoGroup(c: _c, open: open, onToggle: onToggle)),
+                  group(
+                    'colors',
+                    (open, onToggle) =>
+                        StudioColorGroup(c: _c, open: open, onToggle: onToggle, previewDark: _previewDark),
+                  ),
+                  group(
+                    'surfaces',
+                    (open, onToggle) =>
+                        StudioSurfaceGroup(c: _c, open: open, onToggle: onToggle, previewDark: _previewDark),
+                  ),
+                  group('typography', (open, onToggle) => StudioTypographyGroup(c: _c, open: open, onToggle: onToggle)),
+                  group(
+                    'shapes',
+                    (open, onToggle) =>
+                        StudioShapeGroup(c: _c, open: open, onToggle: onToggle, previewDark: _previewDark),
+                  ),
+                  group('components', (open, onToggle) => StudioComponentGroup(c: _c, open: open, onToggle: onToggle)),
+                  group('empty', (open, onToggle) => StudioEmptyStateGroup(c: _c, open: open, onToggle: onToggle)),
+                  ListenableBuilder(
+                    listenable: _c,
+                    builder: (context, _) => Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (_c.error case final error?) ...[
+                          const SizedBox(height: 12),
+                          Text(
+                            error,
+                            key: const ValueKey('theme-studio-error'),
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: Theme.of(context).colorScheme.error),
+                          ),
+                        ],
+                        const SizedBox(height: 18),
+                        FilledButton(
+                          key: const ValueKey('theme-studio-save'),
+                          onPressed: _saving ? null : () => unawaited(_save()),
+                          child: Text(english ? 'Save & Apply Theme Pack' : '保存并启用主题包'),
+                        ),
+                      ],
                     ),
-                    group(
-                      'surfaces',
-                      (open, onToggle) => StudioSurfaceGroup(c: _c, open: open, onToggle: onToggle, resolved: resolved),
-                    ),
-                    group(
-                      'typography',
-                      (open, onToggle) => StudioTypographyGroup(c: _c, open: open, onToggle: onToggle),
-                    ),
-                    group(
-                      'shapes',
-                      (open, onToggle) => StudioShapeGroup(c: _c, open: open, onToggle: onToggle, resolved: resolved),
-                    ),
-                    group(
-                      'components',
-                      (open, onToggle) => StudioComponentGroup(c: _c, open: open, onToggle: onToggle),
-                    ),
-                    group('empty', (open, onToggle) => StudioEmptyStateGroup(c: _c, open: open, onToggle: onToggle)),
-                    if (_c.error case final error?) ...[
-                      const SizedBox(height: 12),
-                      Text(
-                        error,
-                        key: const ValueKey('theme-studio-error'),
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: Theme.of(context).colorScheme.error),
-                      ),
-                    ],
-                    const SizedBox(height: 18),
-                    FilledButton(
-                      key: const ValueKey('theme-studio-save'),
-                      onPressed: _saving ? null : () => unawaited(_save()),
-                      child: Text(english ? 'Save & Apply Theme Pack' : '保存并启用主题包'),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),

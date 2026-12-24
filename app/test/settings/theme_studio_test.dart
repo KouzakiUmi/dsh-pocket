@@ -11,6 +11,7 @@ import 'package:dsh_app/ui/common/app_sheet.dart';
 import 'package:dsh_app/ui/settings/appearance/theme_studio_colors.dart';
 import 'package:dsh_app/ui/settings/appearance/theme_studio_controller.dart';
 import 'package:dsh_app/ui/settings/appearance/theme_studio_controls.dart';
+import 'package:dsh_app/ui/settings/appearance/theme_studio_groups.dart';
 import 'package:dsh_app/ui/settings/appearance/theme_studio_json.dart';
 import 'package:dsh_app/ui/settings/appearance/theme_studio_preview.dart';
 import 'package:dsh_app/ui/settings/appearance/theme_studio_problems.dart';
@@ -27,6 +28,15 @@ Widget _app(Widget body) => MaterialApp(
   theme: buildLightTheme(),
   home: Scaffold(body: body),
 );
+
+Future<void> _finishJsonCheck(WidgetTester tester) async {
+  await tester.pump(const Duration(milliseconds: 130));
+  for (var i = 0; i < 50 && find.text('检查中…').evaluate().isNotEmpty; i++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pump();
+  }
+  expect(find.text('检查中…'), findsNothing);
+}
 
 /// The studio as the app opens it: a sheet over a page, here a phone 390 wide.
 Future<void> _openStudio(WidgetTester tester) async {
@@ -58,6 +68,7 @@ Future<void> _openStudio(WidgetTester tester) async {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(WhaleSprites.load);
 
   testWidgets('closing asks first once the draft has changed, and not before', (tester) async {
@@ -82,6 +93,60 @@ void main() {
     await tester.tap(find.text('放弃'));
     await tester.pumpAndSettle();
     expect(find.byType(ThemeStudioSheet), findsNothing);
+  });
+
+  testWidgets('a draft edit updates the preview without rebuilding unrelated groups', (tester) async {
+    await _openStudio(tester);
+    final info = tester.widget<StudioInfoGroup>(find.byType(StudioInfoGroup));
+    final surfaces = tester.widget<StudioSurfaceGroup>(find.byType(StudioSurfaceGroup));
+
+    await tester.tap(find.text('青瓷'));
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(tester.widget<StudioInfoGroup>(find.byType(StudioInfoGroup)), same(info));
+    expect(tester.widget<StudioSurfaceGroup>(find.byType(StudioSurfaceGroup)), same(surfaces));
+    final preview = Theme.of(tester.element(find.byType(CodeBlock)));
+    expect(preview.extension<DshThemeStyle>()!.pack!.palette.seed, 0xFF2B6A58);
+  });
+
+  testWidgets('blur profile changes resolve the preview without build-phase notifier updates', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final blur = ValueNotifier(true);
+    addTearDown(blur.dispose);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [themeLoadedFontsProvider.overrideWith((ref, id) async => const <String, String>{})],
+        child: ValueListenableBuilder<bool>(
+          valueListenable: blur,
+          builder: (context, enabled, _) => MaterialApp(
+            theme: buildLightTheme(glassBlur: enabled),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: TextButton(
+                  onPressed: () => showAppSheet<ThemePack>(
+                    context,
+                    isScrollControlled: true,
+                    builder: (_) => const ThemeStudioSheet(initial: ThemePack.paper),
+                  ),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    blur.value = false;
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    final preview = Theme.of(tester.element(find.byType(CodeBlock)));
+    expect(preview.extension<DshSurfaces>()!.blurEnabled, isFalse);
   });
 
   testWidgets('the preview draws both pages with the chat\'s own widgets, and nothing overflows', (tester) async {
@@ -177,6 +242,23 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     c.dispose();
     expect(Directory(staged.folderPath!).existsSync(), isFalse);
+  });
+
+  test('the production image picker validates and stages off the synchronous path', () async {
+    final c = ThemeStudioController(initial: ThemePack.paper);
+    addTearDown(c.dispose);
+    await c.useImageAsync(ThemeImageSlot.assistantAvatar, tinyPng);
+    expect(c.error, isNull);
+    expect(c.assets.containsKey('avatar-assistant.png'), isTrue);
+    expect(File('${c.previewPack.folderPath}/avatar-assistant.png').readAsBytesSync(), tinyPng);
+  });
+
+  test('disposing during asynchronous image validation ignores the late result', () async {
+    final c = ThemeStudioController(initial: ThemePack.paper);
+    final pending = c.useImageAsync(ThemeImageSlot.assistantAvatar, tinyPng);
+    c.dispose();
+    await pending;
+    expect(c.assets, isEmpty);
   });
 
   test('two different fonts picked under one file name stay two files', () async {
@@ -314,7 +396,7 @@ void main() {
       'shapes': {'cornerStyle': 'bevel'},
     };
     await tester.enterText(field, jsonEncode(valid));
-    await tester.pump();
+    await _finishJsonCheck(tester);
     await tester.tap(find.byKey(const ValueKey('theme-json-apply')));
     await tester.pump();
     expect(c.pack.id, 'from-json');
@@ -330,14 +412,14 @@ void main() {
         'shapes': {'cornerScale': 9},
       }),
     );
-    await tester.pump();
+    await _finishJsonCheck(tester);
     expect(find.text('「整体圆角」要在 0 到 1.6 之间。'), findsOneWidget);
     expect(apply().onPressed, isNull);
     expect(c.pack.name, 'JSON 主题');
 
     // Broken JSON: the status says which line, and a tap on it puts the caret there.
     await tester.enterText(field, '{\n  "schema": 1,\n  "id": oops\n}');
-    await tester.pump();
+    await _finishJsonCheck(tester);
     expect(find.text('JSON 在第 3 行附近写错了，点这里跳过去。'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('theme-json-status')));
     await tester.pump();
@@ -355,14 +437,17 @@ void main() {
 
   testWidgets('the colour list sets and clears one colour, and names every colour the model has', (tester) async {
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(480, 4200);
+    tester.view.physicalSize = const Size(390, 844);
     addTearDown(tester.view.reset);
     final c = ThemeStudioController(initial: ThemePack.paper);
     addTearDown(c.dispose);
     await tester.pumpWidget(_app(ThemeStudioColorsSheet(controller: c)));
     expect(find.text('其它'), findsNothing);
+    // The long colour list is lazy: the final status rows are not built until scrolled into view.
+    expect(find.byKey(const ValueKey('theme-color-row-light-info')), findsNothing);
 
     final link = find.byKey(const ValueKey('theme-color-light-link'));
+    await tester.scrollUntilVisible(link, 300);
     await tester.enterText(link, '#112233');
     await tester.pump();
     expect(c.pack.palette.light.link, 0xFF112233);
@@ -375,6 +460,34 @@ void main() {
       tester.widget<EditableText>(find.descendant(of: link, matching: find.byType(EditableText))).controller.text,
       '',
     );
+  });
+
+  test('draft changes notify only the studio sections that actually changed', () {
+    final c = ThemeStudioController(initial: ThemePack.paper);
+    addTearDown(c.dispose);
+    final changes = {for (final id in ThemeStudioController.sectionIds) id: 0};
+    for (final id in changes.keys) {
+      c.sectionListenable(id).addListener(() => changes[id] = changes[id]! + 1);
+    }
+
+    c.setSeed(0xFF2B6A58);
+    expect(changes, {'info': 0, 'colors': 1, 'surfaces': 0, 'typography': 0, 'shapes': 0, 'components': 0, 'empty': 0});
+
+    c.setName('新名字');
+    expect(changes['info'], 1);
+    expect(changes['colors'], 1);
+
+    c.setPreset(ThemeSurfacePreset.elevated);
+    expect(changes['surfaces'], 1);
+    expect(changes['shapes'], 1);
+    expect(changes['info'], 1);
+    expect(changes['colors'], 1);
+
+    c.undo();
+    expect(changes['surfaces'], 2);
+    expect(changes['shapes'], 2);
+    expect(changes['info'], 1);
+    expect(changes['colors'], 1);
   });
 
   test('controller supports undo, template switching, harmonization, dark bubble, gradient ends and randomize', () {
