@@ -47,7 +47,7 @@ Future<void> _open(WidgetTester tester, FakeProviderBackend backend, {bool edit 
     goldenApp(
       home: edit ? const _EditLauncher() : const ProvidersPage(),
       brightness: Brightness.light,
-      overrides: [if (os != null) operatingSystemProvider.overrideWithValue(os), ...providerOverrides(backend)],
+      overrides: [operatingSystemProvider.overrideWithValue(os ?? 'linux'), ...providerOverrides(backend)],
     ),
   );
   await settle(tester);

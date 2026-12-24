@@ -1,14 +1,13 @@
 // 模型渠道 (a list page): official DeepSeek and OpenAI, legacy subscriptions
 // through the engine's sign-in bridge, and the active engine's custom routes.
 
-import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../state/account_state.dart';
 import '../../state/connection_state.dart';
-import '../../state/models_state.dart';
 import '../../state/providers_state.dart';
 import '../../state/read_list_cache.dart';
 import '../../state/read_list_identity.dart';
@@ -26,15 +25,32 @@ import '../settings/index/spots.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'native_providers_page.dart';
 import 'new_chat_defaults_card.dart';
+import 'providers_page_data.dart';
 import 'provider_detail_page.dart';
 import 'provider_form_page.dart';
 import 'provider_widgets.dart';
 import 'subscription_page.dart';
 import 'subscription_sheet.dart';
 
+export 'providers_page_data.dart' show catalogHasDeepSeek;
+
 class ProvidersPage extends ConsumerWidget {
   const ProvidersPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      return const NativeProvidersPage();
+    }
+    return const _FlutterProvidersPage();
+  }
+}
+
+/// The original Flutter presentation, kept intact on every non-Android host.
+class _FlutterProvidersPage extends ConsumerWidget {
+  const _FlutterProvidersPage();
 
   void _push(BuildContext context, Widget page) =>
       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
@@ -57,8 +73,15 @@ class ProvidersPage extends ConsumerWidget {
         official?.signedIn == true &&
         official?.signOutPending != true &&
         official?.planEnabled == true &&
-        _officialModelsReady(ref.watch(modelCatalogProvider));
-    final summary = _summary(ref, conn, snapshot, legacy, hasOfficial: official != null, officialReady: officialReady);
+        officialChatGptModelsReady(ref.watch(modelCatalogProvider));
+    final summary = providersSummary(
+      ref,
+      conn,
+      snapshot,
+      legacy,
+      hasOfficial: official != null,
+      officialReady: officialReady,
+    );
     return AppPage.list(
       title: l10n.engineProvidersTitle,
       subtitle: view.readOnly && (view.value != null || snapshot != null)
@@ -122,45 +145,6 @@ class ProvidersPage extends ConsumerWidget {
   }
 }
 
-/// 「4 个渠道 · 2 个可用」(prefixed with the host when it is a remote one):
-/// every row but 「添加渠道」, and those ready to serve. Null until the
-/// custom providers are read, so the figures never jump.
-String? _summary(
-  WidgetRef ref,
-  HostConnection? conn,
-  ProvidersSnapshot? snapshot,
-  List<SubscriptionStatus> legacy, {
-  required bool hasOfficial,
-  required bool officialReady,
-}) {
-  if (conn == null || snapshot == null) return null;
-  final remote = !conn.isLocal;
-  final bool deepSeek;
-  if (remote) {
-    deepSeek = catalogHasDeepSeek(ref.watch(modelCatalogProvider).value);
-  } else {
-    final account = ref.watch(accountProvider);
-    deepSeek = account.signedIn || ref.watch(settingsProvider.select((s) => s.hasApiKey));
-  }
-  final total = 1 + (hasOfficial ? 1 : 0) + legacy.length + snapshot.providers.length;
-  final ready = [
-    deepSeek,
-    officialReady,
-    for (final s in legacy) s.signedIn,
-    for (final p in snapshot.providers) snapshot.healthOf(p) == ProviderHealth.ready,
-  ].where((ok) => ok).length;
-  final counts = appL10n.engineProvidersSummary(total, ready);
-  return remote ? '${conn.label} · $counts' : counts;
-}
-
-bool _officialModelsReady(AsyncValue<ModelCatalog?> catalog) {
-  final models = catalog.value;
-  if (catalog.isLoading || catalog.hasError || models == null) return false;
-  final wire = Subscription.chatgptOfficial.wire;
-  return models.routableProviders.contains(wire) &&
-      models.groups.any((group) => group.id == wire && group.models.isNotEmpty);
-}
-
 /// DeepSeek uses the app's account / API key locally and the catalog remotely.
 /// OpenAI is only added when the local bridge offers official ChatGPT sign-in.
 class _OfficialAccounts extends ConsumerWidget {
@@ -207,7 +191,10 @@ class _OfficialAccounts extends ConsumerWidget {
       padding: const EdgeInsets.only(bottom: 24),
       child: ListPageCard(
         title: l10n.engineProvidersOfficial,
-        children: [row, if (openAi case final status?) _SubscriptionRow(status: status, ready: openAiReady)],
+        children: [
+          row,
+          if (openAi case final status?) _SubscriptionRow(status: status, ready: openAiReady),
+        ],
       ),
     );
   }
@@ -255,12 +242,20 @@ class _SubscriptionRow extends ConsumerWidget {
         subtitle: signOutPending
             ? l10n.engineSubscriptionSignOutFailed(l10n.commonRetry)
             : subtitle ??
-                  (account == null || account.isEmpty ? l10n.commonSignedIn : l10n.engineProvidersSignedInAccount(account)),
-        trailing: ProviderDot(signOutPending ? StatusTone.warn : ready ? StatusTone.ok : StatusTone.idle),
-        chevron: true,
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => SubscriptionPage(subscription: subscription)),
+                  (account == null || account.isEmpty
+                      ? l10n.commonSignedIn
+                      : l10n.engineProvidersSignedInAccount(account)),
+        trailing: ProviderDot(
+          signOutPending
+              ? StatusTone.warn
+              : ready
+              ? StatusTone.ok
+              : StatusTone.idle,
         ),
+        chevron: true,
+        onTap: () =>
+            Navigator.of(context)
+                .push(MaterialPageRoute<void>(builder: (_) => SubscriptionPage(subscription: subscription))),
       );
     }
     Future<void> signIn() async {
@@ -426,7 +421,3 @@ class _ProviderRow extends StatelessWidget {
 /// For callers outside this page (the model sheet, onboarding).
 void openProviders(BuildContext context) =>
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ProvidersPage()));
-
-/// A remote engine's catalog lists DeepSeek models (account or API Key).
-bool catalogHasDeepSeek(ModelCatalog? catalog) =>
-    catalog?.groups.any((g) => g.id.startsWith('deepseek') && g.models.isNotEmpty) ?? false;

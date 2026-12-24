@@ -1,4 +1,5 @@
 import 'package:dsh_app/l10n/l10n.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/ui/phone/phone_operator_model_picker.dart';
 import 'package:dsh_app/ui/providers/providers_page.dart';
@@ -25,7 +26,11 @@ void main() {
       goldenApp(
         brightness: Brightness.light,
         home: const Scaffold(body: PhoneOperatorModelPicker()),
-        overrides: [...providerOverrides(backend), activeHostProvider.overrideWith(_Host.new)],
+        overrides: [
+          ...providerOverrides(backend),
+          activeHostProvider.overrideWith(_Host.new),
+          operatingSystemProvider.overrideWithValue('linux'),
+        ],
       ),
     );
     await settle(tester);
