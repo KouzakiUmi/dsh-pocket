@@ -1,3 +1,4 @@
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/tavern/tavern_preview.dart';
 import 'package:dsh_app/tavern/tavern_provider.dart';
 import 'package:dsh_app/tavern/tavern_quick_replies.dart';
@@ -12,10 +13,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/test_fonts.dart';
 
-Future<void> _open(WidgetTester tester, PreviewTavern tavern, Widget home) async {
+Future<void> _open(WidgetTester tester, PreviewTavern tavern, Widget home, {String os = 'linux'}) async {
   await tester.pumpWidget(
     ProviderScope(
-      overrides: [tavernProvider.overrideWith((ref) => tavern)],
+      overrides: [tavernProvider.overrideWith((ref) => tavern), operatingSystemProvider.overrideWithValue(os)],
       child: MaterialApp(
         theme: withTestFonts(buildLightTheme()),
         locale: const Locale('zh', 'CN'),
