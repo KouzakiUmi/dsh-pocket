@@ -137,6 +137,7 @@ jobs:
             test/chat/native_composer_editor_test.dart
             test/chat/native_subagent_grant_test.dart test/chat/subagent_send_opt_in_test.dart
             test/chat/native_chat_header_test.dart test/chat/agent_call_test.dart
+            test/chat/header_schedule_test.dart test/chat/header_schedule_geometry_test.dart test/state/header_schedule_state_test.dart
             test/drawer/native_drawer_filters_test.dart test/drawer/native_drawer_list_test.dart
             test/common/native_panel_placeholder_test.dart
             test/chat/send_menu_owner_test.dart test/chat/send_modes_test.dart
@@ -164,6 +165,7 @@ jobs:
             test/settings/voice_settings_test.dart test/settings/native_voice_settings_test.dart test/settings/about_page_test.dart
             test/settings/third_party_licenses_test.dart
             test/features/native_feature_pages_test.dart test/features/native_schedule_detail_test.dart test/features/native_schedule_list_test.dart
+            test/features/native_schedule_choice_test.dart test/features/native_schedule_zone_test.dart test/chat/header_schedule_format_test.dart
             test/agents/agent_disable_test.dart test/agents/native_team_test.dart test/agents/agent_permissions_state_test.dart
             test/agents/pi_channel_models_test.dart test/agents/pi_new_chat_models_test.dart test/agents/agent_model_reopen_test.dart
             test/agents/native_agent_history_sheet_test.dart test/agents/native_agent_handoff_test.dart
@@ -232,6 +234,7 @@ jobs:
           # The project does not track reference images for this suite.
           run_suite mentions flutter test --no-pub -r expanded test/chat/composer_mention_picker_test.dart --name '^(?!.*golden:).*'
           run_suite model-sheet flutter test --no-pub -r expanded test/chat/model_sheet_test.dart --name '^(?!.*goldens).*'
+          run_suite schedule-editor flutter test --no-pub -r expanded test/features/schedule_editor_test.dart --name '^(?!.*goldens).*'
           run_suite channels flutter test --no-pub -r expanded test/remote/model_channels_ui_test.dart test/remote/native_model_channels_test.dart \
             test/remote/native_channel_actions_test.dart
           # Catalog and ＋ panel image baselines are not tracked in Git.
