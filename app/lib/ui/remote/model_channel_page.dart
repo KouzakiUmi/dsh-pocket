@@ -39,8 +39,11 @@ import 'channels/channel_form_models.dart';
 import 'channels/channel_form_users.dart';
 import 'channels/channel_ops.dart' show removeChannelWithConfirm;
 import 'channels/channel_switch_flow.dart';
+import 'native_model_channel_page.dart';
 
-class ModelChannelPage extends ConsumerStatefulWidget {
+/// Add or edit a model channel. Android uses the native settings mirror;
+/// every other platform keeps the original Flutter form below.
+class ModelChannelPage extends ConsumerWidget {
   const ModelChannelPage({super.key, this.existing, required this.all, this.forBackend, this.focusPiModel});
 
   /// The channel being edited; its key is typed again only to change it.
@@ -56,10 +59,25 @@ class ModelChannelPage extends ConsumerStatefulWidget {
   final String? focusPiModel;
 
   @override
-  ConsumerState<ModelChannelPage> createState() => _ModelChannelPageState();
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
+      ? NativeModelChannelPage(existing: existing, all: all, forBackend: forBackend, focusPiModel: focusPiModel)
+      : _FlutterModelChannelPage(existing: existing, all: all, forBackend: forBackend, focusPiModel: focusPiModel);
 }
 
-class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldPaste<ModelChannelPage> {
+class _FlutterModelChannelPage extends ConsumerStatefulWidget {
+  const _FlutterModelChannelPage({super.key, this.existing, required this.all, this.forBackend, this.focusPiModel});
+
+  final ModelChannel? existing;
+  final ModelChannels all;
+  final String? forBackend;
+  final String? focusPiModel;
+
+  @override
+  ConsumerState<_FlutterModelChannelPage> createState() => _FlutterModelChannelPageState();
+}
+
+class _FlutterModelChannelPageState extends ConsumerState<_FlutterModelChannelPage>
+    with FieldPaste<_FlutterModelChannelPage> {
   late ModelChannel? _channel = widget.existing;
   late final _draft = ChannelDraft(widget.existing);
   late String _clean;
