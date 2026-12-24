@@ -309,6 +309,12 @@
 - code 明文仅在 Flutter 弹层编辑（关闭自动纠正/IME 学习、URL 键盘、粘贴、取消恢复），原生行只显示掩码/简短 code 与错误。失败 tail 改为常显 mono info 行，Kiro 已登录的换账号用展开行模拟 ExpansionTile；TerminalPage、API keys/channels 子页与确认弹层暂留原实现。choose 成功按原页单次 `pop()`，不改为 `popUntil first`。
 - 回调凭据含 generation/attempt、主机、连接/client、channel/view/backend 快照、loginId、codeRevision 与 busy；主机或连接变化（含 A→B→A）取消定时器、按原 `_release` 语义取消运行中登录并释放旧 channel 后重绑，迟到 poll/apply/submit/复制/打开/弹层/子页结果均拒绝。新增 [native_agent_sign_in_test.dart](../../app/test/remote/native_agent_sign_in_test.dart) 22 用例，已接入 `single_mode_tests`，全部待 CI 与真机验证。
 
+### 开发主线：插件配置（未发布）
+
+- Android 的[插件配置页](../../app/lib/ui/plugins/config/plugin_config_page.dart)（`PluginConfigPage`）在 Android 进入[原生设置页](../../app/lib/ui/plugins/config/native_plugin_config_page.dart)，非 Android 保留原 Flutter 页；公开构造不变。原生页承载标题/hostLabel、scope/未启动/失败/不支持/加载错误/只读/fixedByFile、搜索、schema/高级分组折叠、字段摘要、空态/无匹配、文档、reset all、网页编辑、保存/放弃/重试/回滚及 busy；Dart 保留 provider watch/listen/lazy load、标题解析、layout/cache/search/userSet、SaveBar 状态机、DiscardGuard 与 dispose 时 `discardIfIdle`。
+- 复杂字段控件（toggle/choice/number/text/multiline/secret/list/objectList/dict/sequence/jsonValue/bitset/readOnly viewer）暂留 Flutter `SchemaFieldView` 弹层，由原生字段行打开；弹层包装 settings/schema/字段引用/lease 版本守卫，旧快照/旧弹层/主机变化拒绝写入。fallback 字段走原生网页编辑入口，Android 无旧 Flutter 整页回退。共享 `schemaCollapsedGroupsForField` 与 `pluginConfigStatusText` 保证折叠祖先和保存状态文案一致。
+- 回调凭据含代次、主机、连接/client、plugin config/settings/bundle 快照、ns、字段引用/编辑版本、dirty/busy；A→B→A、旧连接/快照/弹层/迟到保存均被拒绝。新增 [native_plugin_config_test.dart](../../app/test/plugin_config/native_plugin_config_test.dart)，旧 Flutter 夹具固定 OHOS 并保留 golden/断言，已接入现有 plugin config 清单，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
