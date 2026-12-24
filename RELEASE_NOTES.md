@@ -1,4 +1,4 @@
-# DSH Pocket 2.3.19 · 手机操控与 Agent 预设原生化、娱乐功能移除、聊天滚动修复
+# DSH Pocket 2.3.20 · GitHub 认证修复、长会话防崩溃与 Agent 登录修复
 
 ## 新增与改进
 
