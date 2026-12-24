@@ -131,59 +131,74 @@ class NativeComposerEditorTest : InstrumentationTestCase() {
         }
     }
 
-    fun testDynamicRenderKeepsLongPressSelectionAvailable() = runTestOnUiThread {
-        val editor = NativeComposerEditor(lightContext(), { _, _ -> })
+    fun testDynamicRenderKeepsLongPressSelectionAvailable() {
+        val intent = Intent(instrumentation.targetContext, MessageTouchActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val activity = instrumentation.startActivitySync(intent)
+        var editor: NativeComposerEditor? = null
         try {
-            editor.render(baseModel())
-            val density = editor.resources.displayMetrics.density
-            val width = (320 * density).toInt()
-            val height = (120 * density).toInt()
-            fun layout() {
-                editor.measure(
-                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
-                )
-                editor.layout(0, 0, width, height)
+            instrumentation.runOnMainSync {
+                val created = NativeComposerEditor(activity, { _, _ -> })
+                editor = created
+                activity.setContentView(created)
             }
-            layout()
-            editor.render(
-                baseModel(
-                    revision = 2,
-                    externalRevision = 2,
-                    text = "long press selection",
-                    selectionBase = 0,
-                    selectionExtent = 0,
-                ),
-            )
-            layout()
+            instrumentation.waitForIdleSync()
+            runTestOnUiThread {
+                val target = checkNotNull(editor)
+                target.render(baseModel())
+                val density = target.resources.displayMetrics.density
+                val width = (320 * density).toInt()
+                val height = (120 * density).toInt()
+                fun layout() {
+                    target.measure(
+                        View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+                    )
+                    target.layout(0, 0, width, height)
+                }
+                layout()
+                target.render(
+                    baseModel(
+                        revision = 2,
+                        externalRevision = 2,
+                        text = "long press selection",
+                        selectionBase = 0,
+                        selectionExtent = 0,
+                    ),
+                )
+                layout()
 
-            assertEquals(
-                "selection hit region keeps horizontal padding",
-                (4 * density).roundToInt(),
-                editor.editText.paddingStart,
-            )
-            assertTrue("composer remains long-clickable", editor.editText.isLongClickable)
-            assertTrue("composer keeps arbitrary text selection", editor.editText.movementMethod.canSelectArbitrarily())
-            assertTrue("composer can take touch focus", editor.editText.requestFocus())
-            assertTrue("composer has touch focus", editor.editText.hasFocus())
+                assertEquals(
+                    "selection hit region keeps horizontal padding",
+                    (4 * density).roundToInt(),
+                    target.editText.paddingStart,
+                )
+                assertTrue("composer remains long-clickable", target.editText.isLongClickable)
+                assertTrue("composer keeps arbitrary text selection", target.editText.movementMethod.canSelectArbitrarily())
+                assertTrue("composer can take touch focus", target.editText.requestFocus())
+                assertTrue("composer has touch focus", target.editText.hasFocus())
 
-            val down = MotionEvent.obtain(
-                0,
-                0,
-                MotionEvent.ACTION_DOWN,
-                editor.editText.paddingStart + 24 * density,
-                editor.editText.paddingTop + editor.editText.paint.fontMetrics.descent,
-                0,
-            )
-            try {
-                assertTrue(editor.editText.dispatchTouchEvent(down))
-                assertTrue("long click starts native selection", editor.editText.performLongClick())
-                assertTrue("long click selects composer text", editor.editText.hasSelection())
-            } finally {
-                down.recycle()
+                val down = MotionEvent.obtain(
+                    0,
+                    0,
+                    MotionEvent.ACTION_DOWN,
+                    target.editText.paddingStart + 24 * density,
+                    target.editText.paddingTop + target.editText.paint.fontMetrics.descent,
+                    0,
+                )
+                try {
+                    assertTrue(target.editText.dispatchTouchEvent(down))
+                    assertTrue("long click starts native selection", target.editText.performLongClick())
+                    assertTrue("long click selects composer text", target.editText.hasSelection())
+                } finally {
+                    down.recycle()
+                }
             }
         } finally {
-            editor.dispose()
+            instrumentation.runOnMainSync {
+                editor?.dispose()
+                activity.finish()
+            }
         }
     }
 
