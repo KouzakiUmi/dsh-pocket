@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:dsh_app/state/app_mode_state.dart';
 import 'package:dsh_app/state/notify_state.dart' show notifyPrefsProvider;
 import 'package:dsh_app/state/quick_panel_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
@@ -138,13 +137,6 @@ void main() {
     await changeTwice(controller.setEnabled);
     expect(container.read(notifyPrefsProvider).enabled, isFalse);
     expect((await SharedPreferences.getInstance()).getBool('notify_enabled'), isFalse);
-  });
-
-  test('a slow write cannot restore an earlier startup mode', () async {
-    final controller = container.read(appModeProvider.notifier);
-    await changeTwice((first) => controller.setStartup(first ? AppMode.tavern : AppMode.work));
-    expect(container.read(appModeProvider).startup, AppMode.work);
-    expect((await SharedPreferences.getInstance()).getString(AppModeController.key), 'work');
   });
 
   test('a slow swipe write cannot turn off a re-enabled quick panel', () async {

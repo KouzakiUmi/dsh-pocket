@@ -7,14 +7,13 @@ import 'package:dsh_app/state/appearance_state.dart';
 import 'package:dsh_app/themes/theme_library.dart';
 import 'package:dsh_app/themes/theme_pack_validator.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
-import 'package:dsh_app/workshop/workshop_preview.dart';
-import 'package:dsh_app/workshop/workshop_receipt.dart';
+import 'package:image/image.dart' as image;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../workshop/support.dart';
+Uint8List _png(int width, int height) => Uint8List.fromList(image.Image(width: width, height: height).encodePng());
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -276,7 +275,7 @@ void main() {
       (w - 1) & 0xFF, ((w - 1) >> 8) & 0xFF, 0, (h - 1) & 0xFF, ((h - 1) >> 8) & 0xFF, 0, //
     ]);
     final webp = webpOf(64, 64);
-    final png = workshopPng(8, 8);
+    final png = _png(8, 8);
     final validated = ThemePackValidator.validateParts(manifest, {'rain.gif': gif, 'bot.webp': webp, 'me.png': png});
     expect(validated.assets.keys.toSet(), {'rain.gif', 'bot.webp', 'me.png'});
 
@@ -301,7 +300,7 @@ void main() {
   });
 
   test('validator checks referenced PNGs and OTF/TTF fonts and rejects invalid archives', () {
-    final pngBytes = workshopPng(8, 8);
+    final pngBytes = _png(8, 8);
     final fontBytes = Uint8List.fromList([
       0x4F, 0x54, 0x54, 0x4F, // 'OTTO'
       0, 1, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4,
@@ -360,7 +359,7 @@ void main() {
     );
   });
 
-  test('ThemeLibrary saves custom theme packs, exports clean Workshop ZIPs and manages receipts', () async {
+  test('ThemeLibrary saves custom theme packs and round-trips local ZIPs', () async {
     final temp = await Directory.systemTemp.createTemp('dsh-theme-lib-test-');
     addTearDown(() async {
       if (await temp.exists()) await temp.delete(recursive: true);
@@ -374,7 +373,7 @@ void main() {
       license: 'MIT',
       source: 'https://source.example/warm-editorial',
     );
-    final textureBytes = workshopPng(8, 8);
+    final textureBytes = _png(8, 8);
     final withTexture = custom.copyWith(
       surfaces: ThemeSurfaceSpec(
         preset: custom.surfaces.preset,
@@ -404,26 +403,6 @@ void main() {
     expect(savedPrefixed.publicId, 'user-warm-editorial');
     expect((await library.list()).map((t) => t.id).toSet(), {'user-warm-editorial', 'user-user-warm-editorial'});
 
-    // Adding a Workshop cover renames colliding artwork named preview.png automatically.
-    final withPreviewArtwork = custom.copyWith(
-      id: 'cover-rename',
-      surfaces: const ThemeSurfaceSpec(preset: ThemeSurfacePreset.paper, backdropImage: 'preview.png'),
-    );
-    final savedCollision = await library.saveCustom(
-      withPreviewArtwork,
-      assets: {'preview.png': textureBytes},
-      allowOverwrite: false,
-    );
-    final collisionExport = File('${temp.path}/collision.zip');
-    await library.exportZip(savedCollision.id, collisionExport, publicId: 'cover-rename');
-    final renamedCoverZip = workshopThemePreviewZip((
-      await collisionExport.readAsBytes(),
-      WorkshopPreviewInput.themePng(workshopPng(24, 24)),
-    ));
-    final validatedCoverZip = ThemePackValidator.validateArchive(renamedCoverZip);
-    expect(validatedCoverZip.pack.surfaces.backdropImage, 'theme-asset-preview.png');
-    expect(ZipDecoder().decodeBytes(renamedCoverZip).files.any((f) => f.name == 'preview.png'), isTrue);
-
     final exportedFile = File('${temp.path}/exported.zip');
     await library.exportZip(
       saved.id,
@@ -435,22 +414,10 @@ void main() {
     );
     expect(await exportedFile.exists(), isTrue);
 
-    final receipt = WorkshopReceipt(
-      kind: 'theme',
-      id: 'warm-editorial',
-      version: '1.0.0',
-      sha256: 'a' * 64,
-      origin: workshopTestOrigin,
-    );
-    final installed = await library.install(exportedFile, workshop: receipt, replaceExisting: true);
+    final installed = await library.install(exportedFile, replaceExisting: true);
     expect(installed.id, 'user-warm-editorial');
-    final receipts = await library.workshopReceipts();
-    expect(receipts['user-warm-editorial']?.receipt?.same(receipt), isTrue);
-
-    final cover = WorkshopPreviewInput.themePng(workshopPng(24, 24));
-    final previewZipBytes = workshopThemePreviewZip((await exportedFile.readAsBytes(), cover));
-    final decoded = ZipDecoder().decodeBytes(previewZipBytes);
-    expect(decoded.files.any((f) => f.name == 'preview.png'), isTrue);
+    final validated = ThemePackValidator.validateArchive(await exportedFile.readAsBytes());
+    expect(validated.pack.id, 'warm-editorial');
   });
 
   test('AppearanceController activates and persists theme packs and clears on preset selection', () async {

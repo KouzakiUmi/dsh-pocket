@@ -183,7 +183,7 @@ void main() {
   });
 
   group('P2 skeletons', () {
-    test('dsh-ui-panel matches native panel cells only; pet matches nothing yet', () {
+    test('dsh-ui-panel matches native panel cells only', () {
       // Native panels occupy `dsh-go:<id>` cells (test/plugins/native/native_panel_test.dart).
       for (final slot in [Slots.dshGoPanel, Slots.rightPaneTab, Slots.main]) {
         final native = SlotOccupant(slot: slot, package: 'dsh-cost', cell: 'dsh-go:cost');
@@ -195,8 +195,6 @@ void main() {
           isFalse,
         );
       }
-      const pet = SlotOccupant(slot: Slots.shellOverlay, package: 'dsh-pet', cell: 'pet');
-      expect(const PetAdapter().canRender(pet, const PluginClientInfo(package: 'dsh-pet', pet: 'codex')), isFalse);
     });
   });
 }

@@ -7,12 +7,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../notify/chat_alerts.dart';
-import '../notify/answer_native_request.dart';
+import '../notify/live_activity.dart';
 import '../notify/notify_channel.dart';
 import '../phone/phone_channel.dart';
 import '../phone/phone_approval.dart';
-import '../companion/companion_state.dart';
-import '../pets/pet_signals.dart' show petHearAlert, petOnScreenProvider, petEventBusProvider;
 import 'app_info.dart';
 import 'android_features.dart';
 import 'bots_state.dart';
@@ -189,6 +187,18 @@ final chatOnScreenProvider = NotifierProvider<FlagController, bool>(() => FlagCo
 /// the star prompt waits for another launch.
 final launchNoticeShownProvider = NotifierProvider<FlagController, bool>(() => FlagController(false));
 
+/// Generic Live Update status, independent of any removed companion UI.
+final liveActivityProvider = NotifierProvider<LiveActivityController, LiveActivity?>(LiveActivityController.new);
+
+class LiveActivityController extends Notifier<LiveActivity?> {
+  @override
+  LiveActivity? build() => null;
+
+  void set(LiveActivity? value) {
+    if (state != value) state = value;
+  }
+}
+
 /// A conversation on a host.
 typedef ChatTarget = ({HostRef host, String sessionId});
 
@@ -227,18 +237,11 @@ final alertTimingProvider = Provider<({Duration announce, Duration reconcile})>(
   (ref) => (announce: const Duration(milliseconds: 800), reconcile: const Duration(seconds: 3)),
 );
 
-enum AlertDelivery { none, banner, pet, system }
+enum AlertDelivery { none, banner, system }
 
-/// System notification in the background, a banner in the foreground — or
-/// the pet's bubble when it is on screen ([petOnScreen]: one reminder, not
-/// two) — and nothing for the conversation already on screen.
-AlertDelivery deliveryFor(
-  ChatAlert alert, {
-  required NotifyPrefs prefs,
-  required bool foreground,
-  ChatTarget? viewed,
-  bool petOnScreen = false,
-}) {
+/// System notification in the background, a banner in the foreground, and
+/// nothing for the conversation already on screen.
+AlertDelivery deliveryFor(ChatAlert alert, {required NotifyPrefs prefs, required bool foreground, ChatTarget? viewed}) {
   if (!prefs.allows(alert.kind)) return AlertDelivery.none;
   // A user-initiated Stop already happened in front of the person; keep
   // unexpected/hook/parent stops and all errors alerting.
@@ -246,7 +249,7 @@ AlertDelivery deliveryFor(
   // A lifecycle listener may still see the last foreground viewed target.
   if (!foreground) return AlertDelivery.system;
   if (isViewedChat(viewed, alert.host, alert.sessionId)) return AlertDelivery.none;
-  return petOnScreen ? AlertDelivery.pet : AlertDelivery.banner;
+  return AlertDelivery.banner;
 }
 
 /// Whether [host]'s [sessionId] is the conversation being looked at ([viewedChatProvider]). Its
@@ -267,7 +270,7 @@ NotifyPost postFor(ChatAlert alert, {bool reAlert = true}) => NotifyPost(
   eventId: alert.eventId,
   canApprove: alert.canApprove,
   fullText: alert.fullText,
-  requestToken: alert.petToken,
+  requestToken: alert.requestToken,
   reAlert: reAlert,
 );
 
@@ -318,6 +321,10 @@ class ChatAlertsController extends Notifier<ChatAlert?> {
   final Map<HostRef, (HostConnection, HostAlertTracker)> _trackers = {};
   final List<ChatAlert> _bannerQueue = [];
   final List<({ChatAlert alert, DateTime at})> _inactiveTerminal = [];
+  final Map<(HostRef, String), DateTime> _liveRuns = {};
+  final Map<(HostRef, String), String?> _liveTitles = {};
+  final Map<(HostRef, String), ChatAlert> _livePending = {};
+  ChatAlert? _liveTerminal;
   Object _lifetime = Object();
   _PhoneAlertPrompt? _phonePrompt;
   bool _iosPromptChecked = false;
@@ -351,6 +358,11 @@ class ChatAlertsController extends Notifier<ChatAlert?> {
       _cancelPhonePrompt();
       _bannerQueue.clear();
       _inactiveTerminal.clear();
+      _liveRuns.clear();
+      _liveTitles.clear();
+      _livePending.clear();
+      _liveTerminal = null;
+      if (ref.mounted) ref.read(liveActivityProvider.notifier).set(null);
       unawaited(_actions?.cancel());
       for (final (_, tracker) in _trackers.values) {
         unawaited(tracker.dispose());
@@ -424,6 +436,7 @@ class ChatAlertsController extends Notifier<ChatAlert?> {
         }
       }
     });
+    ref.listen(appForegroundProvider, (_, _) => _publishLive());
     _built = true;
     return null;
   }
@@ -463,10 +476,10 @@ class ChatAlertsController extends Notifier<ChatAlert?> {
         identical(_lifetime, lifetime) &&
         identical(_trackers[action.host]?.$1.client, attached.$1.client) &&
         identical(_trackers[action.host]?.$2, attached.$2) &&
-        attached.$2.petRequestMatches(action.eventId, sessionId, token);
+        attached.$2.requestMatches(action.eventId, sessionId, token);
     if (!current()) return NotifyActionResult.gone;
     if (generation == null) return NotifyActionResult.failed;
-    // Notification previews deliberately allow more than the floating pet can show.
+    // Notification previews deliberately allow more than a compact prompt can show.
     // The displayed session is the root; the original request can belong to a subagent.
     final request = attached.$2.approvalFor(action.eventId);
     if (request == null) return NotifyActionResult.gone;
@@ -476,71 +489,6 @@ class ChatAlertsController extends Notifier<ChatAlert?> {
         generation: generation,
         request: request,
         decision: action.decision,
-        current: current,
-      );
-      return sent ? NotifyActionResult.handled : NotifyActionResult.gone;
-    } catch (_) {
-      return NotifyActionResult.failed;
-    }
-  }
-
-  /// Answers a request from the floating pet's bubble, the way the
-  /// notification's buttons do: an approval only if the bubble showed all of
-  /// it ([HostAlertTracker.petApprovalFor]) and only allow once / reject; a
-  /// question only with one of its own choices ([petChoices]).
-  Future<NotifyActionResult> answerFromPet(
-    HostRef host,
-    String eventId, {
-    required String sessionId,
-    required int token,
-    ApprovalDecision? decision,
-    String? choice,
-  }) async {
-    final attached = _trackers[host];
-    if (attached == null || !attached.$2.source.connected) return NotifyActionResult.failed;
-    final generation = attached.$1.client.mux.generation;
-    final lifetime = _lifetime;
-    bool current() =>
-        ref.mounted &&
-        identical(_lifetime, lifetime) &&
-        identical(_trackers[host]?.$2, attached.$2) &&
-        attached.$2.petRequestMatches(eventId, sessionId, token);
-    if (!current()) return NotifyActionResult.gone;
-    if (generation == null) return NotifyActionResult.failed;
-    try {
-      if (decision != null) {
-        if (decision != ApprovalDecision.allowOnce && decision != ApprovalDecision.reject) {
-          return NotifyActionResult.failed;
-        }
-        final request = attached.$2.petApprovalFor(eventId);
-        if (request == null) {
-          return attached.$2.approvalFor(eventId) == null ? NotifyActionResult.gone : NotifyActionResult.failed;
-        }
-        final sent = await answerPhoneApproval(
-          client: attached.$1.client,
-          generation: generation,
-          request: request,
-          decision: decision,
-          current: current,
-        );
-        return sent ? NotifyActionResult.handled : NotifyActionResult.gone;
-      }
-      final request = attached.$2.questionFor(eventId);
-      if (request == null) return NotifyActionResult.gone;
-      final choices = petChoices(request);
-      if (choice == null || choices == null || !choices.contains(choice)) return NotifyActionResult.failed;
-      final sent = await answerNativeRequest(
-        client: attached.$1.client,
-        generation: generation,
-        eventId: request.eventId,
-        outcome: {
-          'kind': 'result',
-          'value': {
-            'answers': [
-              QuestionAnswer(request.questions.single.id, selected: [choice]).toJson(),
-            ],
-          },
-        },
         current: current,
       );
       return sent ? NotifyActionResult.handled : NotifyActionResult.gone;
@@ -568,9 +516,7 @@ class ChatAlertsController extends Notifier<ChatAlert?> {
     if (current != null &&
         connection != null &&
         identical(current.$1.client, connection.client) &&
-        current.$2.updateCompanionConnection(previous: current.$1, next: connection)) {
-      // A name/cwd refresh wraps the same live client. Keep its pending scopes,
-      // phone card and alert history; future metadata uses the new wrapper.
+        current.$2.updateConnection(previous: current.$1, next: connection)) {
       _trackers[host] = (connection, current.$2);
       return;
     }
@@ -591,6 +537,7 @@ class ChatAlertsController extends Notifier<ChatAlert?> {
     tracker = HostAlertTracker(
       host: host,
       source: ref.read(alertSourceFactoryProvider)(connection),
+      connection: connection,
       onAlert: (alert) {
         if (attached()) _onAlert(alert);
       },
@@ -606,13 +553,11 @@ class ChatAlertsController extends Notifier<ChatAlert?> {
       onRequestEpochChanged: (host) {
         if (attached()) _cancelPhonePrompt(host: host);
       },
-      companionConnection: connection,
-      isCompanionAttached: attached,
-      onCompanionSignal: (delivery) {
-        if (attached()) scope.read(petEventBusProvider).companionSignal(delivery);
-      },
-      onRunningEdge: (_) {
-        if (attached()) _maybePromptIosNotificationPermission();
+      onRunningEdge: (sessionId) {
+        if (attached()) {
+          _maybePromptIosNotificationPermission();
+          _noteLiveRun(host, sessionId);
+        }
       },
       skipApproval: (sessionId) =>
           attached() && scope.exists(chatProvider(sessionId)) && scope.read(chatProvider(sessionId)).autoApprove,
@@ -630,13 +575,12 @@ class ChatAlertsController extends Notifier<ChatAlert?> {
     }
     if (_offerPhonePrompt(alert) || ref.read(dsBotSessionFilterProvider)(alert.host, alert.sessionId)) return;
     // HostReady invalidates old action tokens even when the same event is redelivered.
-    // Refresh only a system notification; do not replay banners or pet activity.
+    // Refresh only a system notification; do not replay banners.
     if (deliveryFor(
           alert,
           prefs: ref.read(notifyPrefsProvider),
           foreground: ref.read(appForegroundProvider),
           viewed: ref.read(viewedChatProvider),
-          petOnScreen: ref.read(petOnScreenProvider),
         ) ==
         AlertDelivery.system) {
       unawaited(_channel.show(postFor(alert, reAlert: false)));
@@ -883,25 +827,93 @@ class ChatAlertsController extends Notifier<ChatAlert?> {
     }
   }
 
+  void _noteLiveRun(HostRef host, String sessionId) {
+    final key = (host, sessionId);
+    _liveRuns.putIfAbsent(key, DateTime.now);
+    _liveTitles.putIfAbsent(key, () => null);
+    if (_liveTerminal?.host == host && _liveTerminal?.sessionId == sessionId) _liveTerminal = null;
+    _publishLive();
+  }
+
+  void _noteLiveAlert(ChatAlert alert) {
+    final key = (alert.host, alert.sessionId);
+    _liveTitles[key] = alert.title;
+    if (alert.kind.attention) {
+      _livePending[key] = alert;
+      _liveRuns.remove(key);
+    } else {
+      _livePending.remove(key);
+      _liveRuns.remove(key);
+      _liveTerminal = alert;
+    }
+    _publishLive();
+  }
+
+  void _clearLive(HostRef host, String sessionId, {String? eventId}) {
+    final key = (host, sessionId);
+    final pending = _livePending[key];
+    if (pending != null && (eventId == null || pending.key == eventId)) _livePending.remove(key);
+    if (eventId == null) {
+      _liveRuns.remove(key);
+      _liveTitles.remove(key);
+      if (_liveTerminal?.host == host && _liveTerminal?.sessionId == sessionId) _liveTerminal = null;
+    }
+    _publishLive();
+  }
+
+  void _publishLive() {
+    if (!ref.mounted) return;
+    final pending = _livePending.values.toList();
+    final runs = [
+      for (final MapEntry(key: (host, sessionId), value: since) in _liveRuns.entries)
+        LiveRun(host: host, root: sessionId, sessionId: sessionId, since: since, title: _liveTitles[(host, sessionId)]),
+    ];
+    final terminal = _liveTerminal;
+    final LiveKind? kind;
+    if (pending.isNotEmpty) {
+      kind = LiveKind.waiting;
+    } else if (runs.isNotEmpty) {
+      kind = LiveKind.running;
+    } else if (terminal != null) {
+      kind = switch (terminal.kind) {
+        AlertKind.done => LiveKind.done,
+        AlertKind.failed || AlertKind.stopped => LiveKind.failed,
+        AlertKind.approval || AlertKind.question => LiveKind.waiting,
+      };
+    } else {
+      kind = null;
+    }
+    final prefs = ref.read(notifyPrefsProvider);
+    final activity = kind == null
+        ? null
+        : liveActivityOf(
+            kind: kind,
+            runs: runs,
+            pending: [
+              for (final alert in pending)
+                LivePending(
+                  target: LiveTarget(alert.host, alert.sessionId),
+                  question: alert.kind == AlertKind.question,
+                  realEventId: alert.eventId,
+                  approvable: alert.canApprove,
+                  detail: alert.text,
+                ),
+            ],
+            target: terminal == null ? null : LiveTarget(terminal.host, terminal.sessionId),
+            foreground: ref.read(appForegroundProvider),
+            showDone: prefs.done,
+            showFailed: prefs.failed,
+          );
+    ref.read(liveActivityProvider.notifier).set(activity);
+  }
+
   void _deliver(ChatAlert alert) {
     // DS Bot's own conversations: it sends its own notifications.
     if (ref.read(dsBotSessionFilterProvider)(alert.host, alert.sessionId)) return;
-    // The companion's reply is on her page; it isn't a finished task. A request
-    // that really waits on the person (an older host's preset has tools) still
-    // goes through.
-    if (!alert.kind.attention && ref.read(companionSessionFilterProvider)(alert.host, alert.sessionId)) return;
+    _noteLiveAlert(alert);
     final prefs = ref.read(notifyPrefsProvider);
     final foreground = ref.read(appForegroundProvider);
-    final delivery = deliveryFor(
-      alert,
-      prefs: prefs,
-      foreground: foreground,
-      viewed: ref.read(viewedChatProvider),
-      petOnScreen: ref.read(petOnScreenProvider),
-    );
-    // The pet hears every alert (it moves for the one on screen too); it
-    // speaks up for those that would have reached the person.
-    petHearAlert(ref, alert, bubble: delivery == AlertDelivery.pet || delivery == AlertDelivery.system);
+    final delivery = deliveryFor(alert, prefs: prefs, foreground: foreground, viewed: ref.read(viewedChatProvider));
     switch (delivery) {
       case AlertDelivery.none:
         if (foreground &&
@@ -915,8 +927,6 @@ class ChatAlertsController extends Notifier<ChatAlert?> {
           if (_inactiveTerminal.length > 4) _inactiveTerminal.removeAt(0);
         }
         return;
-      case AlertDelivery.pet:
-        alert.kind.feel();
       case AlertDelivery.banner:
         _showBanner(alert);
         alert.kind.feel();
@@ -972,6 +982,7 @@ class ChatAlertsController extends Notifier<ChatAlert?> {
 
   void _onWithdraw(HostRef host, String sessionId, String key) {
     _cancelPhonePrompt(host: host, eventId: key);
+    _clearLive(host, sessionId, eventId: key);
     unawaited(_channel.cancel(notifyGroup(host, sessionId), key));
     _bannerQueue.removeWhere((a) => a.host == host && a.sessionId == sessionId && a.key == key);
     _inactiveTerminal.removeWhere((e) => e.alert.host == host && e.alert.sessionId == sessionId && e.alert.key == key);
@@ -981,6 +992,7 @@ class ChatAlertsController extends Notifier<ChatAlert?> {
 
   void _onSessionGone(HostRef host, String sessionId) {
     _cancelPhonePrompt(host: host, sessionId: sessionId);
+    _clearLive(host, sessionId);
     _clearSessionNotifications(host, sessionId);
   }
 

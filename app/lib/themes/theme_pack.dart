@@ -1,5 +1,5 @@
 // Declarative theme pack model (schema 1).
-// Lives outside ui/ so state/, workshop/ and validators can import it without
+// Lives outside ui/ so state/ and validators can import it without
 // crossing the ui/ dependency boundary.
 
 import 'package:flutter/foundation.dart';
@@ -1665,7 +1665,7 @@ class ThemePack {
   }
 
   /// Flattens `extends` so a parsed pack never depends on which built-ins the
-  /// reading app (or the Workshop) ships. Only the look is inherited, never
+  /// reading app ships. Only the look is inherited, never
   /// the built-in's id, name or other metadata.
   static Map<String, Object?> _resolveExtends(Map<String, Object?> raw) {
     final parent = raw['extends'];

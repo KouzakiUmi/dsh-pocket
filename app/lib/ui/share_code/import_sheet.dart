@@ -68,7 +68,6 @@ enum _Phase { planning, ready, running, done }
 
 class _ShareImportSheetState extends ConsumerState<ShareImportSheet> {
   ImportTarget? _target;
-  bool _plannedWithoutTarget = false;
   ImportPlan? _plan;
   Object? _planError;
   int _planSeq = 0;
@@ -79,13 +78,11 @@ class _ShareImportSheetState extends ConsumerState<ShareImportSheet> {
   bool _restarting = false;
 
   bool get _isProfile => widget.payload is ProfileShare;
-  bool get _hasWorkshop => widget.payload is ProfileShare && (widget.payload as ProfileShare).workshop.isNotEmpty;
 
   Future<void> _planFor(ImportTarget? target) async {
     final seq = ++_planSeq;
     setState(() {
       _target = target;
-      _plannedWithoutTarget = target == null;
       _plan = null;
       _planError = null;
       _phase = _Phase.planning;
@@ -93,14 +90,7 @@ class _ShareImportSheetState extends ConsumerState<ShareImportSheet> {
     try {
       final container = ProviderScope.containerOf(context, listen: false);
       final fs = target != null && target.isLocal ? await ref.read(guestFsProvider.future) : null;
-      final workshopRunner = _hasWorkshop ? container.read(workshopRunnerFactoryProvider)(container) : null;
-      final plan = await planImport(
-        widget.payload,
-        target,
-        net: ref.read(shareNetProvider),
-        fs: fs,
-        workshopRunner: workshopRunner,
-      );
+      final plan = await planImport(widget.payload, target, net: ref.read(shareNetProvider), fs: fs);
       if (!mounted || seq != _planSeq) return;
       setState(() {
         _plan = plan;
@@ -119,10 +109,9 @@ class _ShareImportSheetState extends ConsumerState<ShareImportSheet> {
   Future<void> _run() async {
     final plan = _plan;
     final target = _target;
-    if (plan == null || (target == null && !_hasWorkshop) || _phase != _Phase.ready) return;
+    if (plan == null || target == null || _phase != _Phase.ready) return;
     final container = ProviderScope.containerOf(context, listen: false);
     final runner = target == null ? null : container.read(pluginRunnerFactoryProvider)(container, target);
-    final workshopRunner = _hasWorkshop ? container.read(workshopRunnerFactoryProvider)(container) : null;
     final fs = target != null && target.isLocal ? await container.read(guestFsProvider.future) : null;
     setState(() {
       _phase = _Phase.running;
@@ -132,7 +121,6 @@ class _ShareImportSheetState extends ConsumerState<ShareImportSheet> {
       plan,
       _selected,
       runner: runner,
-      workshopRunner: workshopRunner,
       fs: fs,
       onStep: (id, status) {
         if (mounted) setState(() => _steps[id] = status);
@@ -167,12 +155,6 @@ class _ShareImportSheetState extends ConsumerState<ShareImportSheet> {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && (_target == null || !targets.any((t) => identical(t.connection, _target!.connection)))) {
             unawaited(_planFor(targets.first));
-          }
-        });
-      } else if (targets.isEmpty && _hasWorkshop && (!_plannedWithoutTarget || current != null)) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && ref.read(importTargetsProvider).isEmpty && (!_plannedWithoutTarget || _target != null)) {
-            unawaited(_planFor(null));
           }
         });
       }
@@ -301,7 +283,6 @@ class _ShareImportSheetState extends ConsumerState<ShareImportSheet> {
   static Map<ImportSection, String> get _sectionTitles => {
     ImportSection.plugins: appL10n.pluginsTitle,
     ImportSection.presets: appL10n.pluginsPresets,
-    ImportSection.workshop: appL10n.pluginsWorkshopSection,
     ImportSection.settings: appL10n.commonSettings,
     ImportSection.skills: appL10n.pluginsSkills,
     ImportSection.agentsMd: appL10n.pluginsPersonalPreferences,
@@ -437,7 +418,7 @@ class _ShareImportSheetState extends ConsumerState<ShareImportSheet> {
       ),
     );
 
-    if (targets.isEmpty && !_hasWorkshop) {
+    if (targets.isEmpty) {
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,

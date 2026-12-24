@@ -23,6 +23,19 @@ void main() {
     expect(parsed.settings.keys, ['subagent']);
   });
 
+  test('legacy Workshop fields are ignored without rejecting the profile', () {
+    final parsed = ProfileShare.fromJson({
+      'name': 'Legacy profile',
+      'workshop': [
+        {'kind': 'companion', 'id': 'old-room'},
+        'malformed-old-entry',
+      ],
+    });
+    expect(parsed.name, 'Legacy profile');
+    expect(parsed.isEmpty, isTrue);
+    expect(parsed.toJson().containsKey('workshop'), isFalse);
+  });
+
   test('endpoint and permission changes require an explicit choice', () async {
     final engine = FakeEngine()
       ..addSettings('llm-deepseek', base: {'baseURL': 'https://api.deepseek.com/v1'})

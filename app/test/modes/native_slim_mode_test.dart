@@ -176,20 +176,14 @@ void main() {
     );
     expect(box.height, 321.0);
 
-    // Works in both builds: community starts shown; tavern/pets may be opted in by default policy.
+    // Community is the only remaining slim feature.
     final expected = {...initial, SlimFeature.community: false};
-    expected[SlimFeature.tavern] = !initial[SlimFeature.tavern]!;
-    expected[SlimFeature.pets] = !initial[SlimFeature.pets]!;
-    final rapid = Future.wait([
-      native.send(1, 1, 'community', false),
-      native.send(1, 2, 'tavern', expected[SlimFeature.tavern]!),
-      native.send(1, 3, 'pets', expected[SlimFeature.pets]!),
-    ]);
+    final rapid = Future.wait([native.send(1, 1, 'community', false)]);
     await tester.pump();
     await rapid;
     await tester.pumpAndSettle();
 
-    expect(native.renders.last['revision'], 3);
+    expect(native.renders.last['revision'], 1);
     expect(_shown(container), expected);
     expect(_rows(native.renders.last).map((row) => row['shown']), expected.values);
     final hidden = [
@@ -205,10 +199,10 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     for (final feature in SlimModeState.choices) {
       final key = SlimModeController.optInKey(feature);
-      if (SlimModeState.defaults.contains(feature) && const {SlimFeature.tavern, SlimFeature.pets}.contains(feature)) {
+      if (SlimModeState.defaults.contains(feature)) {
         expect(prefs.getBool(key), expected[feature]);
       } else {
-        // In particular, hiding community must not opt in companion/workshop.
+        // Community is not a default-policy opt-in.
         expect(prefs.getBool(key), isNull);
       }
     }
@@ -248,14 +242,14 @@ void main() {
     await native.emit(tester, 2, 1, 'community', false);
     expect(native.renders.last['revision'], 1);
     await native.emit(tester, 2, 1, 'community', true);
-    await native.emit(tester, 2, 3, 'tavern', !initial[SlimFeature.tavern]!);
+    await native.emit(tester, 2, 3, 'tavern', true);
     expect(native.renders.last['revision'], 1);
     expect(container.read(slimModeProvider).shows(SlimFeature.community), isFalse);
-    expect(container.read(slimModeProvider).shows(SlimFeature.tavern), initial[SlimFeature.tavern]);
+    expect(container.read(slimModeProvider).shows(SlimFeature.community), isFalse);
 
-    await native.emit(tester, 2, 2, 'tavern', !initial[SlimFeature.tavern]!);
+    await native.emit(tester, 2, 2, 'community', true);
     expect(native.renders.last['revision'], 2);
-    expect(container.read(slimModeProvider).shows(SlimFeature.tavern), !initial[SlimFeature.tavern]!);
+    expect(container.read(slimModeProvider).shows(SlimFeature.community), isTrue);
   });
 
   testWidgets('covered actions are dropped and route recovery resets the generation revision', (tester) async {
@@ -270,22 +264,22 @@ void main() {
     final navigator = Navigator.of(tester.element(find.byType(SlimModeSection)));
     unawaited(navigator.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('覆盖页面')))));
     await tester.pumpAndSettle();
-    await native.emit(tester, 1, 2, 'tavern', !initial[SlimFeature.tavern]!);
+    await native.emit(tester, 1, 2, 'community', true);
     expect(find.text('覆盖页面'), findsOneWidget);
     expect(native.renders.last['revision'], 1);
-    expect(container.read(slimModeProvider).shows(SlimFeature.tavern), initial[SlimFeature.tavern]);
+    expect(container.read(slimModeProvider).shows(SlimFeature.community), isFalse);
 
     navigator.pop();
     await tester.pumpAndSettle();
     expect(native.channels, hasLength(channels));
     expect(native.renders.last['viewEpoch'], 2);
     expect(native.renders.last['revision'], 0);
-    await native.emit(tester, 1, 2, 'tavern', !initial[SlimFeature.tavern]!);
+    await native.emit(tester, 1, 2, 'community', true);
     expect(native.renders.last['revision'], 0);
 
-    await native.emit(tester, 2, 1, 'tavern', !initial[SlimFeature.tavern]!);
+    await native.emit(tester, 2, 1, 'community', true);
     expect(native.renders.last['revision'], 1);
     expect(container.read(slimModeProvider).shows(SlimFeature.community), isFalse);
-    expect(container.read(slimModeProvider).shows(SlimFeature.tavern), !initial[SlimFeature.tavern]!);
+    expect(container.read(slimModeProvider).shows(SlimFeature.community), isTrue);
   });
 }

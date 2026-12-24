@@ -7,7 +7,7 @@ String usageV4Day(DateTime at) => usageDay(at.toUtc().add(const Duration(hours: 
 
 int? _token(Object? v) => v is int && v >= 0 && v <= 9007199254740991 ? v : null;
 
-enum UsageTokenSource { chatLog, tavern, companion, engine }
+enum UsageTokenSource { chatLog, engine }
 
 enum UsageOperation {
   runtimeDirect('runtime_direct'),
@@ -30,7 +30,6 @@ enum UsageOperation {
   pluginExecute('plugin_execute'),
   onboardingLocal('onboarding_local'),
   onboardingRemote('onboarding_remote'),
-  onboardingTavern('onboarding_tavern'),
   crash('crash'),
   anr('anr');
 

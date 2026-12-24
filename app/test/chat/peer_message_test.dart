@@ -7,8 +7,6 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:dsh_app/state/agent_backend_state.dart';
-import 'package:dsh_app/state/hive_state.dart';
-import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/chat/agent/agent_mark.dart';
 import 'package:dsh_app/ui/chat/agent_chat_list.dart';
@@ -42,103 +40,6 @@ const _emptyView =
     'The names in quotes are what the person calls each of you.\n'
     'No tasks yet.';
 
-HiveModel _sampleHive() {
-  final log = RoomLog();
-  var clock = 0;
-  void put(Map<String, Object?> body) {
-    final id = '${++clock}.pc.$clock';
-    log.know(
-      RoomRecord.fromJson({
-        'id': id,
-        'at': [clock, 'pc'],
-        'time': 1700000000000 + clock * 1000,
-        ...body,
-      }, host: () => 'pc')!,
-    );
-  }
-
-  put({
-    'by': 'you',
-    'open': {'title': '登录重构', 'cwd': '/work/dsh.go'},
-  });
-  put({
-    'by': 'you',
-    'seat': {'id': 'claude', 'agent': 'claude', 'node': 'pc', 'label': 'Claude Code', 'name': '白茶'},
-  });
-  put({
-    'by': 'you',
-    'seat': {'id': 'codex', 'agent': 'codex', 'node': 'pc', 'label': 'Codex', 'name': '椴树'},
-  });
-  put({
-    'by': 'you',
-    'seat': {'id': 'agy', 'agent': 'acp:agy', 'node': 'pc', 'label': 'Antigravity', 'name': '龙井'},
-  });
-
-  final view = HiveHostView(
-    id: 'pc',
-    name: '书房电脑',
-    agents: const [
-      (id: 'claude', label: 'Claude Code'),
-      (id: 'codex', label: 'Codex'),
-      (id: 'acp:agy', label: 'Antigravity'),
-    ],
-    sessions: const [
-      (
-        key: 'claude/s-claude',
-        agent: 'claude',
-        label: 'Claude Code',
-        title: null,
-        cwd: '/work/dsh.go',
-        busy: true,
-        waiting: false,
-        room: 'r1',
-        seat: 'claude',
-        doing: null,
-        still: null,
-        asks: [],
-        mode: null,
-        syntheticBypass: false,
-      ),
-      (
-        key: 'codex/s-codex',
-        agent: 'codex',
-        label: 'Codex',
-        title: null,
-        cwd: '/work/dsh.go',
-        busy: false,
-        waiting: false,
-        room: 'r1',
-        seat: 'codex',
-        doing: null,
-        still: null,
-        asks: [],
-        mode: null,
-        syntheticBypass: false,
-      ),
-      (
-        key: 'acp:agy/s-agy',
-        agent: 'acp:agy',
-        label: 'Antigravity',
-        title: null,
-        cwd: '/work/dsh.go',
-        busy: false,
-        waiting: false,
-        room: 'r1',
-        seat: 'agy',
-        doing: null,
-        still: null,
-        asks: [],
-        mode: null,
-        syntheticBypass: false,
-      ),
-    ],
-    rooms: {'r1': log},
-    talk: const [],
-  );
-
-  return HiveModel.of([HiveSource(host: const HostRef.computer('pc'), name: '书房电脑', phone: false, view: view)]);
-}
-
 class _FixedSettings extends SettingsController {
   @override
   AppSettings build() => const AppSettings(loaded: true, foldCompletedTurns: false);
@@ -169,7 +70,6 @@ void main() {
   });
 
   testWidgets('peer ask resolves room member name/icon, strips framing, and folds room news', (tester) async {
-    final hive = _sampleHive();
     final delivery = parsePeerDelivery(
       'peer-1-a',
       'a2 from Codex (codex/s-codex), another agent working for the same person:\n\n'
@@ -185,7 +85,7 @@ void main() {
         Scaffold(
           body: Padding(
             padding: const EdgeInsets.all(16),
-            child: PeerMessages(delivery: delivery, items: const [], hive: hive),
+            child: PeerMessages(delivery: delivery, items: const []),
           ),
         ),
       ),
@@ -212,7 +112,6 @@ void main() {
   });
 
   testWidgets('peer answer quotes earlier ask and handles empty/silent replies cleanly', (tester) async {
-    final hive = _sampleHive();
     final items = <ChatItem>[
       const ToolChatItem(
         callId: 'c1',
@@ -235,7 +134,7 @@ void main() {
         Scaffold(
           body: SingleChildScrollView(
             padding: const EdgeInsets.all(16),
-            child: PeerMessages(delivery: delivery, items: items, hive: hive),
+            child: PeerMessages(delivery: delivery, items: items),
           ),
         ),
       ),
@@ -252,7 +151,6 @@ void main() {
   });
 
   testWidgets('room opening, directed says, task wakes, and unknown peer fallback render cleanly', (tester) async {
-    final hive = _sampleHive();
     final samples = <PeerDelivery>[
       parsePeerDelivery(
         'peer-10',
@@ -299,7 +197,7 @@ void main() {
         Scaffold(
           body: ListView(
             padding: const EdgeInsets.all(16),
-            children: [for (final d in samples) PeerMessages(delivery: d, items: const [], hive: hive)],
+            children: [for (final d in samples) PeerMessages(delivery: d, items: const [])],
           ),
         ),
       ),
@@ -327,7 +225,6 @@ void main() {
   testWidgets('AgentChatList renders PeerMessages for live & resumed envelopes and UserBubble for human prompts', (
     tester,
   ) async {
-    final hive = _sampleHive();
     final items = <ChatItem>[
       _userItem(
         1,
@@ -355,7 +252,6 @@ void main() {
         overrides: [
           settingsProvider.overrideWith(_FixedSettings.new),
           agentChatProvider.overrideWith(_IdleAgentChat.new),
-          hiveNearProvider.overrideWithValue(hive),
         ],
       ),
     );
@@ -372,7 +268,6 @@ void main() {
   });
 
   testWidgets('PeerTalk resolves member names and cleans leaked semicolon trailers from wait results', (tester) async {
-    final hive = _sampleHive();
     final row = PeerTalkRow([
       const ToolChatItem(
         callId: 't1',
@@ -403,7 +298,7 @@ void main() {
         Scaffold(
           body: Padding(
             padding: const EdgeInsets.all(16),
-            child: PeerTalk(row: row, self: 'claude', hive: hive),
+            child: PeerTalk(row: row, self: 'claude'),
           ),
         ),
       ),
@@ -433,7 +328,6 @@ void main() {
       }) async {
         usePhoneView(tester);
         final key = GlobalKey();
-        final hive = _sampleHive();
         await tester.pumpWidget(
           RepaintBoundary(
             key: key,
@@ -446,7 +340,6 @@ void main() {
               overrides: [
                 settingsProvider.overrideWith(_FixedSettings.new),
                 agentChatProvider.overrideWith(_IdleAgentChat.new),
-                hiveNearProvider.overrideWithValue(hive),
               ],
             ),
           ),
@@ -518,7 +411,6 @@ void main() {
       });
 
       testWidgets('room context expanded & task/review cards (${brightness.name})', (tester) async {
-        final hive = _sampleHive();
         final deliveries = [
           parsePeerDelivery(
             'peer-4-peer',
@@ -549,10 +441,7 @@ void main() {
           ListView(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
             children: [
-              for (final d in deliveries) ...[
-                PeerMessages(delivery: d, items: const [], hive: hive),
-                const SizedBox(height: 6),
-              ],
+              for (final d in deliveries) ...[PeerMessages(delivery: d, items: const []), const SizedBox(height: 6)],
             ],
           ),
           act: (tester) async {

@@ -11,16 +11,14 @@ import 'package:dsh_client/dsh_client.dart';
 import '../l10n/l10n.dart';
 import '../state/connection_state.dart';
 import '../state/plugins_state.dart';
-import '../workshop/workshop_models.dart' show WorkshopEntry;
 import 'guest_fs.dart';
 import 'namespace_labels.dart';
-import 'profile_export.dart' show workshopShareKindLabel;
 import 'restore_point.dart';
 import 'settings_sanitizer.dart' show isSecretFieldName;
 import 'share_models.dart';
 import 'share_net.dart';
 
-enum ImportSection { plugins, presets, workshop, settings, skills, agentsMd }
+enum ImportSection { plugins, presets, settings, skills, agentsMd }
 
 enum ChangeKind {
   /// New on the target.
@@ -84,11 +82,9 @@ class ImportChange {
     this.ops = const [],
     this.skill,
     this.text,
-    this.workshop,
-    this.workshopEntry,
   });
 
-  /// `plugin:<name>`, `preset:<id>`, `workshop:<kind>/<id>`, `settings:<ns>`, `skill:<name>`, `agents-md`.
+  /// `plugin:<name>`, `preset:<id>`, `settings:<ns>`, `skill:<name>`, `agents-md`.
   final String id;
   final ImportSection section;
   final String title;
@@ -121,10 +117,6 @@ class ImportChange {
   // Skills / AGENTS.md.
   final SharedSkill? skill;
   final String? text;
-
-  // Workshop.
-  final SharedWorkshopItem? workshop;
-  final WorkshopEntry? workshopEntry;
 
   /// Has its own switch.
   bool get toggleable =>
@@ -248,43 +240,11 @@ String _settingsDetail(List<_SettingChange> changes) {
       : shown.join(appL10n.pluginsListSeparator);
 }
 
-/// Current trusted Workshop catalog & local install status for one shared item.
-class WorkshopImportItemState {
-  const WorkshopImportItemState({
-    this.entry,
-    this.installedVersion,
-    this.installedSameOrNewer = false,
-    this.unavailable,
-  });
-
-  final WorkshopEntry? entry;
-  final String? installedVersion;
-  final bool installedSameOrNewer;
-  final String? unavailable;
-}
-
-/// Resolves shared Workshop items against the current trusted Workshop catalog
-/// and installs verified entries through [WorkshopRepository].
-abstract class ImportWorkshopRunner {
-  /// Returns a map keyed by `item.identity` (`<kind>/<id>`).
-  Future<Map<String, WorkshopImportItemState>> inspect(List<SharedWorkshopItem> items);
-
-  /// Installs a catalog-verified [entry] (full SHA-256 / size / manifest check).
-  Future<PluginStepOutcome> install(WorkshopEntry entry);
-}
-
-/// Compares [payload] with [target] (and, on the device, its files & Workshop).
+/// Compares [payload] with [target] and, on the device, its files.
 ///
 /// [target] may be null when no engine host is connected (e.g. HarmonyOS or
-/// offline engine): Workshop items can still be planned and installed, while
-/// engine-bound sections are clearly marked unavailable.
-Future<ImportPlan> planImport(
-  SharePayload payload,
-  ImportTarget? target, {
-  required ShareNet net,
-  GuestFs? fs,
-  ImportWorkshopRunner? workshopRunner,
-}) async {
+/// offline engine); engine-bound sections are then clearly unavailable.
+Future<ImportPlan> planImport(SharePayload payload, ImportTarget? target, {required ShareNet net, GuestFs? fs}) async {
   final client = target?.client;
   final changes = <ImportChange>[];
   final plugins = switch (payload) {
@@ -419,98 +379,6 @@ Future<ImportPlan> planImport(
   }
 
   if (payload is ProfileShare) {
-    // Workshop creations: resolved strictly from current trusted Workshop catalog.
-    if (payload.workshop.isNotEmpty) {
-      Map<String, WorkshopImportItemState> resolved = const {};
-      if (workshopRunner != null) {
-        try {
-          resolved = await workshopRunner.inspect(payload.workshop);
-        } on Object {
-          resolved = const {};
-        }
-      }
-      for (final item in payload.workshop) {
-        final id = 'workshop:${item.identity}';
-        final state = resolved[item.identity];
-        final entry = state?.entry;
-        final kindLabel = workshopShareKindLabel(item.kind);
-        final displayTitle = entry == null
-            ? item.displayTitle
-            : _workshopEntryTitle(entry, fallback: item.displayTitle);
-        if (workshopRunner == null || state == null) {
-          changes.add(
-            ImportChange(
-              id: id,
-              section: ImportSection.workshop,
-              title: displayTitle,
-              kind: ChangeKind.unavailable,
-              detail: kindLabel,
-              blocked: appL10n.pluginsWorkshopUnavailable,
-              workshop: item,
-            ),
-          );
-          continue;
-        }
-        if (state.unavailable case final reason?) {
-          changes.add(
-            ImportChange(
-              id: id,
-              section: ImportSection.workshop,
-              title: displayTitle,
-              kind: ChangeKind.unavailable,
-              detail: kindLabel,
-              blocked: reason,
-              workshop: item,
-              workshopEntry: entry,
-            ),
-          );
-          continue;
-        }
-        if (entry == null) {
-          changes.add(
-            ImportChange(
-              id: id,
-              section: ImportSection.workshop,
-              title: displayTitle,
-              kind: ChangeKind.unavailable,
-              detail: kindLabel,
-              blocked: appL10n.pluginsWorkshopNotFound,
-              workshop: item,
-            ),
-          );
-          continue;
-        }
-        if (state.installedSameOrNewer) {
-          changes.add(
-            ImportChange(
-              id: id,
-              section: ImportSection.workshop,
-              title: displayTitle,
-              kind: ChangeKind.unchanged,
-              detail: '$kindLabel · ${appL10n.commonInstalled}',
-              workshop: item,
-              workshopEntry: entry,
-            ),
-          );
-          continue;
-        }
-        final isUpgrade = state.installedVersion != null;
-        changes.add(
-          ImportChange(
-            id: id,
-            section: ImportSection.workshop,
-            title: displayTitle,
-            kind: isUpgrade ? ChangeKind.upgrade : ChangeKind.install,
-            detail: isUpgrade
-                ? '$kindLabel · ${state.installedVersion} → ${entry.metadata.version}'
-                : '$kindLabel · ${entry.metadata.version}',
-            workshop: item,
-            workshopEntry: entry,
-          ),
-        );
-      }
-    }
-
     // Presets ride with their plugin.
     if (client != null) {
       List<AgentPresetInfo> existing = const [];
@@ -696,20 +564,6 @@ Future<ImportPlan> planImport(
   return ImportPlan(payload: payload, target: target, changes: changes);
 }
 
-String _workshopEntryTitle(WorkshopEntry entry, {required String fallback}) {
-  final lang = AppLocale.current.languageCode;
-  final own = entry.metadata.title[lang]?.trim();
-  if (own != null && own.isNotEmpty) return own;
-  if (lang != 'zh') {
-    final en = entry.metadata.title['en']?.trim();
-    if (en != null && en.isNotEmpty) return en;
-  }
-  for (final other in entry.metadata.title.values) {
-    if (other.trim().isNotEmpty) return other.trim();
-  }
-  return fallback;
-}
-
 bool _sameFiles(Map<String, String> a, Map<String, String> b) =>
     a.length == b.length && a.entries.every((e) => b[e.key]?.trim() == e.value.trim());
 
@@ -836,7 +690,6 @@ Future<ImportResult> applyImport(
   ImportPlan plan,
   Set<String> selected, {
   ImportPluginRunner? runner,
-  ImportWorkshopRunner? workshopRunner,
   GuestFs? fs,
   void Function(String id, StepStatus status)? onStep,
   bool Function()? cancelled,
@@ -851,9 +704,8 @@ Future<ImportResult> applyImport(
 
   final target = plan.target;
   final files = (target?.isLocal ?? false) ? fs : null;
-  final hasEngineSteps = steps.any((s) => s.section != ImportSection.workshop);
   var restorePoint = false;
-  if (plan.isProfile && (target?.isLocal ?? false) && files != null && hasEngineSteps) {
+  if (plan.isProfile && (target?.isLocal ?? false) && files != null) {
     restorePoint = await RestorePoint(files).pinCurrentProfile(now: now());
   }
   final backup = files == null ? null : RestorePoint(files).backupDir(now());
@@ -893,21 +745,6 @@ Future<ImportResult> applyImport(
   for (final step in steps.where((s) => s.section == ImportSection.presets)) {
     final ok = pluginOk[step.follows];
     set(step.id, ok == true ? StepStatus.done : const StepStatus(ImportStepState.skipped));
-  }
-
-  for (final step in steps.where((s) => s.section == ImportSection.workshop)) {
-    if (cancelled?.call() ?? false) break;
-    final entry = step.workshopEntry;
-    if (workshopRunner == null || entry == null) {
-      set(step.id, StepStatus(ImportStepState.skipped, appL10n.pluginsWorkshopUnavailable));
-      continue;
-    }
-    set(step.id, StepStatus.running);
-    final outcome = await workshopRunner.install(entry);
-    set(
-      step.id,
-      outcome.ok ? StepStatus.done : StepStatus(ImportStepState.failed, outcome.error),
-    );
   }
 
   final settingsSteps = steps.where((s) => s.section == ImportSection.settings).toList();
@@ -962,7 +799,10 @@ Future<ImportResult> applyImport(
       }
       // A phone skill's replay script is not adopted on another phone: it has to be learned there again.
       final phoneScript = step.skill?.files.containsKey('script.json') ?? false;
-      set(step.id, phoneScript ? StepStatus(ImportStepState.done, appL10n.pluginsPhoneSkillNotCarried) : StepStatus.done);
+      set(
+        step.id,
+        phoneScript ? StepStatus(ImportStepState.done, appL10n.pluginsPhoneSkillNotCarried) : StepStatus.done,
+      );
     } catch (_) {
       set(step.id, StepStatus(ImportStepState.failed, appL10n.pluginsFileWriteFailed));
     }

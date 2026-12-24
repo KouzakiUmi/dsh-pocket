@@ -2,20 +2,21 @@
 // Keep its existing enum and methods intact. Main b452 has real members with
 // these names; Dart instance members take precedence over these extensions.
 import 'package:flutter/services.dart';
-import '../companion/companion_voice_source.dart';
+
 import '../diagnostics/diagnostics_channel.dart';
+import 'speech_voice.dart';
 
 /// An explicit request setting for callers on the older source snapshot.
-/// Main's existing settings/UI continue to use CompanionVoiceSource.deepseek.
+/// Read-aloud and calls continue to use SpeechVoiceSource.deepseek.
 /// This object is not a replacement for the app's persisted settings model.
-class OhosSpeechVoiceSettings extends CompanionVoiceSettings {
+class OhosSpeechVoiceSettings extends SpeechVoiceSettings {
   const OhosSpeechVoiceSettings({this.voice = 'stella'});
   final String voice;
   @override
   String get deepseekVoice => voice;
 }
 
-extension SpeechVoiceCompatibility on CompanionVoiceSettings {
+extension SpeechVoiceCompatibility on SpeechVoiceSettings {
   bool get usesDeepSeekSpeech => this is OhosSpeechVoiceSettings || source.name == 'deepseek';
   String get deepseekVoice {
     final settings = this;

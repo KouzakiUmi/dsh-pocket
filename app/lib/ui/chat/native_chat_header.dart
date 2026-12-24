@@ -60,17 +60,8 @@ class _AndroidChatHeaderState extends ConsumerState<_AndroidChatHeader> with Sch
     final hive = ref.watch(hiveGlanceProvider);
     final target = _target();
     final items = <Map<String, Object>>[];
-    final actions = <(String, bool), VoidCallback>{};
-    void add(
-      String kind,
-      String label,
-      VoidCallback? tap, {
-      IconData? icon,
-      String? text,
-      String? detail,
-      Color? dot,
-      VoidCallback? hold,
-    }) {
+    final actions = <String, VoidCallback>{};
+    void add(String kind, String label, VoidCallback? tap, {IconData? icon, String? text, String? detail, Color? dot}) {
       items.add({
         'kind': kind,
         'label': label,
@@ -79,10 +70,8 @@ class _AndroidChatHeaderState extends ConsumerState<_AndroidChatHeader> with Sch
         'text': ?text,
         'detail': ?detail,
         'dot': ?dot?.toARGB32(),
-        if (hold != null) 'longPress': true,
       });
-      if (tap != null) actions[(kind, false)] = tap;
-      if (hold != null) actions[(kind, true)] = hold;
+      if (tap != null) actions[kind] = tap;
     }
 
     final back = header.back;
@@ -163,14 +152,7 @@ class _AndroidChatHeaderState extends ConsumerState<_AndroidChatHeader> with Sch
       }
     }
     if (hive.shown) {
-      add(
-        'hive',
-        hive.tooltip(context),
-        () => hive.open(context),
-        icon: AppIcons.hive,
-        dot: hive.marker(context),
-        hold: hive.room == null ? null : () => hive.open(context, whole: true),
-      );
+      add('hive', hive.tooltip(context), () => hive.open(context), icon: AppIcons.hive, dot: hive.marker(context));
     }
     if (parent == null && header.onCall != null && ref.watch(callSettingsProvider.select((s) => s.showInChatHeader))) {
       add('call', l10n.speechCallTile, header.onCall, icon: AppIcons.call);
@@ -226,14 +208,9 @@ class _AndroidChatHeaderState extends ConsumerState<_AndroidChatHeader> with Sch
       }),
       onAction: (call) async {
         if (!mounted || call.method != 'pick' || revision != _revision || _target() != target) return;
-        if (call.arguments case {
-          'kind': String kind,
-          'revision': int version,
-          'event': int event,
-          'longPress': bool hold,
-        }) {
+        if (call.arguments case {'kind': String kind, 'revision': int version, 'event': int event}) {
           if (version != revision || event <= _lastEvent) return;
-          final action = actions[(kind, hold)];
+          final action = actions[kind];
           if (action == null) return;
           if (kind == 'call' && !ref.read(callSettingsProvider).showInChatHeader) return;
           if (kind == 'hive' && ref.read(hiveGlanceProvider) != hive) return;
