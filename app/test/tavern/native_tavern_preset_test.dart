@@ -193,6 +193,7 @@ Future<_Pumped> _pump(
   await tester.pumpWidget(
     goldenApp(
       home: home,
+      brightness: Brightness.light,
       overrides: [
         operatingSystemProvider.overrideWithValue(os),
         activeHostProvider.overrideWith(() => host),
