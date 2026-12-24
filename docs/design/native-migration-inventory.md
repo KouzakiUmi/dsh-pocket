@@ -451,6 +451,11 @@
 - 原生页用 `NativeSettingsPage` + `NativeActionPanel` 承载标题/导入/加载错误重试/空态、世界书摘要/global、打开/绑定/报告/导出/删除；文件 picker、分享 sink 与 `TavernLibraryBookPage` 条目页暂留原 Flutter helper/子页。行 id 为稳定角色/位置，不携带 book id/标题。
 - ticket 覆盖 generation/revision/route/host/active/live 连接/client/tavern、AsyncValue/books/global 列表身份、位置与 book 对象；operation serial + busy lease 防重复，文件 picker 返回保留当前 import lease，动作/确认 overlay 纳入跟踪。新增 [native_tavern_lorebooks_test.dart](../../app/test/tavern/native_tavern_lorebooks_test.dart) 23 用例，旧 lorebooks/binding 测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
 
+### 开发主线：世界书条目主页（未发布）
+
+- Android 的[世界书条目主页](../../app/lib/ui/tavern/tavern_library_book_page.dart)（`TavernLibraryBookPage`）在 Android 进入[原生条目主页](../../app/lib/ui/tavern/native_tavern_library_book_page.dart)，非 Android 保留原 Flutter 页；公开构造、`route`、`TavernLibraryBook`、provider 与 `TavernLibraryBookHome` 不变。Dart 保留标题/空态/note、条目摘要/关键词/常驻、`home.update(tavern,index,{'enabled':on})` 后 `home.refresh(ref)`、添加/编辑 `TavernLorebookEntryPage.routeIn` 与错误重试。
+- 原生行 id 仅稳定角色/位置，不携带 bookId/entry id/正文。书快照替换递增代次；写操作另校验 revision、busy、provider 快照、entry index/raw，迟到结果不 refresh、不弹旧错误；子页 overlay 返回只做带代次/overlay 的清理，旧闭包不能打开新页面，`_closeOverlays` 不弹出替代路由。新增 [native_tavern_library_book_test.dart](../../app/test/tavern/native_tavern_library_book_test.dart) 17 用例，已加入 `tavern` 套件，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
