@@ -2,6 +2,38 @@ part of 'message_selection.dart';
 
 typedef _MessageRow = ({int index, double height, List<_MessageRun> cells});
 
+typedef _NativeTableLook = ({
+  MdTable table,
+  TextStyle style,
+  TextScaler scaler,
+  TextDirection direction,
+  ThemeData theme,
+  String locale,
+  double ratio,
+});
+
+typedef _NativeTableData = ({List<double> widths, List<String> aligns, List<List<_MessageRow>> bands, int weight});
+
+// Table measurement shapes every cell with TextPainter. It is pure for a
+// parsed table plus the current typography/theme, so reuse it when the same
+// heavy message re-enters the viewport. The weighted LRU bounds retained text.
+const _maxNativeTableCacheBytes = 8 * 1024 * 1024;
+const _maxNativeTableCacheEntries = 24;
+final _nativeTableCache = LinkedHashMap<_NativeTableLook, _NativeTableData>();
+int _nativeTableCacheWeight = 0;
+
+@visibleForTesting
+int debugNativeTableLayoutCount = 0;
+
+@visibleForTesting
+int get debugNativeTableCacheWeight => _nativeTableCacheWeight;
+
+@visibleForTesting
+void clearNativeTableLayoutCache() {
+  _nativeTableCache.clear();
+  _nativeTableCacheWeight = 0;
+}
+
 /// Measure the whole table once so all platform views use the same columns.
 /// Split exceptionally tall cells at line boundaries, never inside a span
 /// without also rebasing its selection and link offsets.
@@ -23,6 +55,28 @@ Widget? _messageTable(
   final scaler = MediaQuery.textScalerOf(context);
   final direction = Directionality.of(context);
   final limit = math.min(1300.0, 3000 / MediaQuery.devicePixelRatioOf(context));
+  final look = (
+    table: table,
+    style: style,
+    scaler: scaler,
+    direction: direction,
+    theme: Theme.of(context),
+    locale: context.l10n.localeName,
+    ratio: MediaQuery.devicePixelRatioOf(context),
+  );
+  final cached = _nativeTableCache.remove(look);
+  if (cached != null) {
+    _nativeTableCache[look] = cached;
+    return _ReplyTable(
+      message: message,
+      style: style,
+      live: live,
+      widths: cached.widths,
+      aligns: cached.aligns,
+      bands: cached.bands,
+    );
+  }
+  debugNativeTableLayoutCount++;
   final bands = <List<_MessageRow>>[];
   var height = 0.0;
   for (final (index, row) in rows.indexed) {
@@ -61,6 +115,24 @@ Widget? _messageTable(
       bands.last.add((index: index, height: heights[n], cells: cells));
       height += heights[n];
     }
+  }
+  final weight = bands.fold<int>(0, (total, band) {
+    return total +
+        band.fold<int>(0, (subtotal, row) {
+          return subtotal +
+              row.cells.fold<int>(0, (cellTotal, cell) {
+                return cellTotal + cell.text.length * 2 + cell.links.length * 32 + cell.spans.length * 32;
+              }, 0);
+        }, 0);
+  });
+  if (weight <= _maxNativeTableCacheBytes) {
+    while (_nativeTableCache.isNotEmpty &&
+        (_nativeTableCache.length >= _maxNativeTableCacheEntries ||
+            _nativeTableCacheWeight + weight > _maxNativeTableCacheBytes)) {
+      _nativeTableCacheWeight -= _nativeTableCache.remove(_nativeTableCache.keys.first)!.weight;
+    }
+    _nativeTableCache[look] = (widths: widths, aligns: aligns, bands: bands, weight: weight);
+    _nativeTableCacheWeight += weight;
   }
   return _ReplyTable(message: message, style: style, live: live, widths: widths, aligns: aligns, bands: bands);
 }
