@@ -23,6 +23,6 @@
 
 - 自动化：定时与周期任务，见 [自动化任务](18-schedules.md)（[打开](dshgo://open/schedules)）。
 - 插件：插件管理与市场（[打开](dshgo://open/plugins)）、Cordis（[打开](dshgo://open/cordis)）、**智能体团队**（见 [子代理与智能体团队](15-agents.md)）、**思考过程翻译**、**语音输入**；带原生界面的插件会在组末尾追加自己的面板。
-- 社区与分享：论坛（[打开](dshgo://open/forum)）、社区（[打开](dshgo://open/community)）、DS Bot（[打开](dshgo://open/ds-bot)）、分享配置（勾选设置、插件、创意工坊作品、技能与个人偏好，生成链接、二维码或文件）。
+- 社区与分享：论坛（[打开](dshgo://open/forum)）、社区（[打开](dshgo://open/community)）、DS Bot（[打开](dshgo://open/ds-bot)）、分享配置（勾选设置、插件、技能与个人偏好，生成链接、二维码或文件）。
 - 工具：搜索对话、工作区（[打开](dshgo://open/workspaces)）、网页版。
 - 设置：直达常用设置页（模型、权限、手机操控／鸿蒙版为系统操作、远程主机），底部可进入全部设置（[打开](dshgo://open/settings)）。

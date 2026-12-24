@@ -1,7 +1,7 @@
 ---
 # dsh-go:managed — the dsh-go app keeps this skill up to date; delete this line to keep your own edits.
 name: dsh-go-guide
-description: dsh-go 手机 App 自带的使用说明（中文 / English）：功能在哪、怎么用、每个设置的作用、删除或重置会丢什么。用户问 dsh-go App 本身怎么用时先加载它，比如「悬浮条怎么调」「怎么接入自己的模型」「本机环境能卸载吗」「Ubuntu 目录共享怎么开」「门廊怎么串门结契」「鲸屿 3D 小屋怎么领」「怎么自定义主题包」「语音通话和生图在哪」「对话备份怎么恢复」「远程网页版怎么开」「酒馆怎么导入角色卡」「子代理和智能体团队在哪」「创意工坊怎么投稿」「宠物不见了」。The dsh-go app's own user guide — where each feature is, what each setting does, what an action deletes. Covers chat, voice calls, image and video generation, models, engine and remote hosts, Ubuntu directory sharing, conversation backups, phone control, web mode, pets, companion room, porch visits, 3D Whale Island, theme packs, workshop, sharing, plugins, tavern, subagents and agent teams, terminal, workspaces, automations and settings.
+description: dsh-go 手机 App 自带的使用说明（中文 / English）：功能在哪、怎么用、每个设置的作用、删除或重置会丢什么。用户问 dsh-go App 本身怎么用时先加载它，比如「悬浮条怎么调」「怎么接入自己的模型」「本机环境能卸载吗」「Ubuntu 目录共享怎么开」「怎么自定义主题包」「语音通话和生图在哪」「对话备份怎么恢复」「远程网页版怎么开」「子代理和智能体团队在哪」。The dsh-go app's own user guide — where each feature is, what each setting does, what an action deletes. Covers chat, voice calls, image and video generation, models, engine and remote hosts, Ubuntu directory sharing, conversation backups, phone control, web mode, theme packs, sharing, plugins, subagents and agent teams, terminal, workspaces, automations and settings.
 whenToUse: The user asks how to use the dsh-go app (手机 App) itself. Not for changing the app's layout (dsh-go-ui) or writing a plugin (dsh-go-plugin).
 ---
 

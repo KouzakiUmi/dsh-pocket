@@ -2,7 +2,9 @@
 
 正式版基线为 [2.3.15+12230540](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.15%2B12230540)（`1d317f54`）。原生读取按需启用，真机验收和默认启用仍待决定。详见[覆盖范围](native-session-coverage.md)及[同一应用验收步骤](native-session-in-app.md)。
 
-**正式版已接入**　原生读取支持本机和合格的远程连接、后台静默与恢复、实时速度样本和助手显示信息。Kotlin 负责原生连接的上翻请求、连续性校验和相邻历史前插。主列表复用原生消息分组，阅读器使用窗口内的临时编号定位同文回复。原生读取下，分叉和伙伴屏幕回执查询复用当前注册，命令回执按页合并。重试与停止按已加载日志中的请求 ID 查询回显。
+**娱乐功能移除（2.3.19）**　酒馆、创意工坊、伙伴小屋、宠物/桌宠、蜂巢和鲸屿娱乐的代码、入口与资源已移除，对应的原生迁移章节不再作为当前待办。已有用户数据目录、数据库、prefs、Android 安全存储和备份保留，但相关入口不再提供。本文历史章节中的蜂巢、伙伴等描述仅记录迁移史；代码删除的回归验证仍待 CI。
+
+**正式版已接入**　原生读取支持本机和合格的远程连接、后台静默与恢复、实时速度样本和助手显示信息。Kotlin 负责原生连接的上翻请求、连续性校验和相邻历史前插。主列表复用原生消息分组，阅读器使用窗口内的临时编号定位同文回复。原生读取下，分叉查询复用当前注册，命令回执按页合并。重试与停止按已加载日志中的请求 ID 查询回显。
 
 **2.3.11**　[合并原生草稿](native-session-coverage.md#原生草稿与持久行去重)时复用时间线已有的消息和工具索引。Kotlin 与 Dart 对空白回复的行键归属和最终答案标记使用相同规则。
 
@@ -24,14 +26,13 @@
 - [聊天加号菜单](../../app/lib/ui/chat/widgets/plus_panel.dart)在 Android 的 DSH 和 Agent 聊天中使用[原生网格](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativePlusGrid.kt)。内置入口按连接能力显示，DSH 可另列最多八个插件工具。跨端只传显示信息、版本和位置。等值重建和主题、字号调整保留当前操作版本，插件被替换或操作内容改变后旧点击失效。按钮内的竖向拖动超过系统阈值后取消点击。弹层滚动、会话设置、插件执行、文件选取和草稿归属仍由 Flutter 与 Dart 管理。原生加载失败可在弹层内重试或取消。
 - 参考上游 DSH Go 提交 8529e7e5 的运行状态修复（历史出处，上游仓库已删除），外部 Agent 在长记录裁剪、重新连接或休眠恢复后，以当前主回合与实时事件确定运行状态。保留停止按钮及对应的主回合标识，子任务结束不会覆盖它。
 - Pi 的自动压缩改用会话压缩状态显示。若摘要因达到输出上限被截断，在同一会话请求一次短摘要，确认完成后再接续中断的工作。已完成的回答、原始输入和附件不会再发送。会话关闭或只显示缓存时结束压缩忙态。单次压缩等候最多五分钟，超时时断开该进程，保留会话供重新打开。手动发送 `/compact` 也会请求短摘要，自带参数时按原指令处理。
-- 蜂群房间任务及成员间委派遇到连接重置、超时和临时服务错误时，宿主在原会话中最多重试两次，分别等待 0.5 秒和 1.5 秒。成员状态显示重试进度。DSH 没有返回文字说明时也会按传输错误码判断，明确的套餐耗尽不会按临时限流重试。只有确认未投递的消息可以原样重发，已经启动的任务会收到续做提示。停止、撤回、权限拒绝、配额耗尽和结果未知的投递不自动重发。
 - 「切换主机」将 Agent 引擎默认折叠，展开时在固定高度内加载和滚动。[自定义 Agent 预设](agent-cli-acp.md)新增 TRAE、WorkBuddy Code CLI 与 IDE、Qoder、MiniMax、Kiro、Devin、Perch、Kimi、GitHub Copilot、Cursor、Cline、Kilo 和 Mistral Vibe，仅填入命令，需先在目标主机安装并登录。
-- Antigravity 新对话和设置页通过当前主机的 `agy models` 获取可用模型及其思考档位。单聊与蜂群新成员在会话支持时优先 Gemini Helium High，手选模型与档位优先，旧会话保持原样。旧宿主可沿用最近会话目录。更换提供商后以新会话回读为准。
-- 移除独立 Gemini CLI 的探测、登录、安装、渠道和蜂群成员入口。旧主机与本机缓存中的该预设也会隐藏。保留已有文件、会话记录、Gemini 协议和 Antigravity。
+- Antigravity 新对话和设置页通过当前主机的 `agy models` 获取可用模型及其思考档位。单聊与新对话在会话支持时优先 Gemini Helium High，手选模型与档位优先，旧会话保持原样。旧宿主可沿用最近会话目录。更换提供商后以新会话回读为准。
+- 移除独立 Gemini CLI 的探测、登录、安装、渠道和成员入口。旧主机与本机缓存中的该预设也会隐藏。保留已有文件、会话记录、Gemini 协议和 Antigravity。
 - [Agent 模型选择](../../app/lib/ui/chat/agent/agent_model_sheet.dart)与[新对话默认值](../../app/lib/ui/remote/agent_settings_page.dart)共用渠道模型列表。Codex 使用原始模型 ID，OpenCode 和 Pi 使用宿主配置的完整提供商与模型 ID。切换或编辑渠道后重新读取运行中会话，忽略上个渠道的迟到回复。只有当前会话回报的选项可以直接切换。Claude、Qwen 和 Antigravity 的渠道模型单列展示，避免将上游名称当成会话档位。Codex 运行中的网关会话按实际路由更新可选项，切回直连或官方登录后，未重启的旧会话保留原网关列表。更换地址、协议、密钥和请求头后，旧的模型发现与连接测试结果失效，保留手动编辑。
 - [Agent 聊天](../../app/lib/ui/chat/agent_chat_screen.dart)在切换会话或主机后丢弃旧菜单的点击、文件选择结果和报错。切回原会话也不会恢复已失效的选择。正常选取保留草稿文字。
 
-- [聊天输入区](../../app/lib/ui/chat/composer.dart)和蜂群使用[原生按键](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeComposerKey.kt)和[原生横条](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeComposerStrip.kt)。覆盖添加、发送、停止、语音开始与结束、取消、音量、全屏完成、待发文件、脱敏引用和发送方式。Android 只接收显示字段与最长边 160 像素的首帧缩略图。DSH 新旧对话和 Agent 长按空输入框均可粘贴，有文字时长按选字。按住麦克风说话，松手停止。输入法编辑、麦克风的松手判定、原始附件、会话身份和发送仍由原控制器管理。
+- [聊天输入区](../../app/lib/ui/chat/composer.dart)使用[原生按键](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeComposerKey.kt)和[原生横条](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeComposerStrip.kt)。覆盖添加、发送、停止、语音开始与结束、取消、音量、全屏完成、待发文件、脱敏引用和发送方式。Android 只接收显示字段与最长边 160 像素的首帧缩略图。DSH 新旧对话和 Agent 长按空输入框均可粘贴，有文字时长按选字。按住麦克风说话，松手停止。输入法编辑、麦克风的松手判定、原始附件、会话身份和发送仍由原控制器管理。
 - [侧滑快捷入口](../../app/lib/ui/shell/quick_panel.dart)、[会话抽屉](../../app/lib/ui/shell/drawer/folder_sheets.dart)的排序、文件夹操作和移动菜单，以及[终端](../../app/lib/ui/terminal/terminal_page.dart)的标签菜单和 Shell 选择使用 Android 列表。通道测试覆盖快捷入口创建超时后重试、抽屉菜单关闭时连续选择和终端关闭确认。文件夹编辑、拖动排序和终端文字输入仍沿用既有界面。
 
 **2.3.15 功能与管理页面**
@@ -52,11 +53,11 @@
 - [聊天过程行](../../app/lib/ui/chat/widgets/native_process_row.dart)覆盖工具、工具组、回合摘要、通知和命令结果。Codex 长时间无响应时，提示行提供「停止生成」按钮，不再要求手机按 Esc。仅在当前会话、当前轮次仍可中断时发出原有停止请求。恢复输出后移除提示，历史回放不提供该操作。
 - [主聊天模型选择器](../../app/lib/ui/chat/model_sheet.dart)的搜索与提供方控件跟随卡片底色和主题形状。Android 普通选择或重选后收起，重选不重复写入；设置页仍需保存。正式版正常启动时单独加载[窗口接口](../../app/assets/engine/auth/windows.mjs)，仅可写的本机模型显示多档选择，不启用订阅登录。安全模式不加载该接口。
 - [列表排版](../../app/lib/ui/chat/widgets/native_message_document.dart)只在块边界分行，行内代码、链接、强调文字和相邻标点连续排版。内置 Noto Sans SC 使用常规字重，设置标题和说明不再各叠加字体上下留白。
-- 历史补回：`feat/u8xvh-chat-process` 的 `78043d1f`、`5f130d23`、`4b99e7cb` 分项移植了字体、模型列表、聊天及蜂群主题、过程行、渠道和相应测试。保留主线后续入口、日志容量与模型刷新逻辑，不沿用旧版本号或发布说明。原生触控、实际字体效果与真实账号的窗口写回仍须在设备验收。
+- 历史补回：`feat/u8xvh-chat-process` 的 `78043d1f`、`5f130d23`、`4b99e7cb` 分项移植了字体、模型列表、聊天主题、过程行、渠道和相应测试。保留主线后续入口、日志容量与模型刷新逻辑，不沿用旧版本号或发布说明。原生触控、实际字体效果与真实账号的窗口写回仍须在设备验收。
 - [权限模式](../../app/lib/ui/chat/agent/agent_mode_sheet.dart)在 Android 使用原生操作面板。当前选项可由读屏识别，启用完全访问或将其设为默认仍需风险确认。保留休眠会话的待生效设置、失败重试和非 Android 界面。主机、会话或生效范围变化后，旧确认不能修改新对话。
 - [历史会话](../../app/lib/ui/chat/agent/agent_history_sheet.dart)在 Android 复用原生列表，先显示缓存，再刷新运行标记、当前会话和工作目录。同名会话替换后旧点击失效，原生视图加载失败可在原处重试。
 - [换个 Agent 接着做](../../app/lib/ui/chat/agent/agent_handoff_sheet.dart)在 Android 使用原生目标列表，交接正文只在原预览页显示。确认后，摘要追加到目标引擎的新对话草稿，不覆盖来源草稿，不自动发送。取消、切换会话或目标已停用时，不再写入或切换引擎。
-- [内置引擎](agent-cli-acp.md)新增 Kiro CLI、Perch 和 Devin。仅在目标主机提供对应后端时显示；保留同名自定义入口和原有历史。安装与登录沿用各自 CLI，蜂群按独立引擎身份区分。
+- [内置引擎](agent-cli-acp.md)新增 Kiro CLI、Perch 和 Devin。仅在目标主机提供对应后端时显示；保留同名自定义入口和原有历史。安装与登录沿用各自 CLI，Agent 按独立引擎身份区分。
 - [扩展与指令](../../app/lib/ui/remote/agent_inventory_pages.dart)下的 MCP 服务器、技能与子代理、指令文件三个列表及 MCP 操作菜单在 Android 使用原生视图。从聊天和 Agent 设置进入时共用当前会话清单。重新连接、切换会话或更换主机后，旧列表和菜单失效。指令正文仍由现有编辑器处理，原会话失效后禁用保存。迟到的保存结果不能关闭其他页面。
 - [自定义 Agent](../../app/lib/ui/remote/agent_custom_page.dart) 列表和复制、移除菜单已接入原生视图。原生命令列表只显示名称，命令行和参数留在 Dart。添加表单保留现有预设，删除仍需确认。
 - [Agent API 配置](../../app/lib/ui/remote/agent_api_keys_page.dart)列表和操作菜单已原生化。密钥最多显示末四位。当前密钥仍可编辑和删除，旧主机上打开的表单无法向新主机写入。添加与编辑沿用原表单。旧主机没有共享模型渠道时，Pi 从自定义端点读取模型。编辑后保留仍然有效的选择，移除已下线的默认模型和对应的思考档位，独立登录的其他提供商保持原样。
@@ -80,9 +81,9 @@
 | 0 | 冻结契约与证据口径 | 部分原生。`native-session-in-app.md`、`native-session-coverage.md` 和 `.github/workflows/pocket.yml:87-121` 已有双态清单 | 需要把“完全原生”的退出条件、保留 Dart 边界和真机证据固定下来，避免后续只迁移页面而遗漏状态/权限 | 每项退出条件对应测试文件或真机步骤；未执行项明确标注待验 |
 | 1 | 主会话读取与历史行 | 部分原生。`native/.../SessionFollow.kt`、`ChatTranscript.kt`、`SessionRows.kt`、`LiveChatItems.kt` 已实现协议、行投影和草稿；`NativeChatReader/Search/Feed` 已有原生视图 | 主时间线、界面补页合并、主列表滚动锚点、引用与导出仍由 `packages/dsh_client/lib/src/transcript.dart`、`session_api.dart` 和 `app/lib/ui/chat/*` 主导；原生读取默认关闭 | `native_chat_wiring_test.dart`、`native_chat_projection_test.dart`、`native_chat_reader_test.dart`、`native_draft_replay_test.dart`、`FollowProtocolTest.kt`、`SessionOwnerTest.kt`；真机核对 seq/revision/nextIndex、行键、长列表、锁屏重连和无重复/漏行 |
 | 2 | 写操作与权限网关 | 仍在 Dart/Flutter。`chat_state.dart:1540,1960,2657,2878,2920` 仍负责 `watchHostRequests`、send、cancel、审批和提问 | 原生通道无写端点；命令所有权、幂等请求、审批策略、自动批准、通知按钮回写、旧 Host 回调隔离仍在 Dart | `chat_host_approval_test.dart`、`auto_approve_test.dart`、`chat_lifecycle_test.dart`、`session_sync_*`；必须证明发送/取消/审批/提问恰好一次、先关旧读源再切换、断线重连不重复、旧 Host 迟到回复不生效 |
-| 3 | 外部 Agent 与蜂群 | 部分原生。`NativeModelPicker.kt`、`NativeHiveCanvas.kt` 已提供局部原生 UI | `agent_backend_state.dart` 的 attach/resume/close/模型切换/权限模式、`hive_state.dart` 的 `HiveWatch/HiveModel/RoomLog`、房间与成员状态、ACP 队列和运行时桥仍在 Dart；`AgentChatScreen`、`ui/hive/*` 仍是 Flutter | `app/test/agents/*`、`app/test/hive/*`、`runtime/tests/pocket-{agy,dsh}-model.test.mjs`；核对模型切换读回、单成员 stop 与 room stop、跨主机身份、休眠唤醒、迟到回调、审批/提问和长列表 |
-| 4 | 系统服务状态机 | 部分原生。`DshFlutterEngine.kt` 已注册 Runtime、Notify、Update、Files、Media、Voice、Phone、Companion、Pet、Shortcuts、Usage 等 Kotlin 插件 | 服务生命周期、偏好、重试、缓存、权限结果、后台调度和 UI 状态仍由 `connection_state.dart`、`notify_state.dart`、`update_state.dart`、`terminal_state.dart`、`companion_state.dart` 等编排 | `app/test/update/*`、`app/test/notify/*`、`app/test/engine/*`、`app/test/files/*`、`app/test/phone/*`、`app/test/media/*`；真机核对进程死亡/强停、冷启、后台服务、通知恰一次、安装摘要/签名、文件授权与取消 |
-| 5 | 功能 UI 与交互 | 部分原生。普通消息正文、标题、普通引用、围栏代码、表格、提示框、Markdown 位图、块级公式、长文分段、链接及原位选字、单步详情、消息选文、回合脚注、本轮轨迹与会话详情的步骤列表、回复操作栏、文件改动卡、消息与会话操作菜单、删除确认、会话搜索和归档浏览、设置首页、设置搜索、界面、个性化、系统权限、通知、诊断、后台运行、隐私与分享、会话权限、图像与视频、语音设置、引擎参数首页和多项引擎表单已迁移到原生界面，以及原生阅读、搜索、输入区候选列表和加号菜单网格、模型选择器、蜂群底图、文件改动、长输出、日志、性能、引擎设置、使用统计、个人偏好编辑器、语言选择、对话字号、字体选择、快捷入口编辑、精简模式开关、启动模式、首页选择、表格底色和手机记录。会话抽屉整体已改为单一原生列表，聊天输入编辑器已改为原生多行编辑，模型渠道总览与快捷切换/操作面板已原生，子代理目录与加号面板已按原生行/网格排版并支持首帧占位 | 主导航、主题预览、渠道表单与登录、文件管理、终端正文、插件、工坊、酒馆、伙伴、宠物、远程配对、更新安装等仍含 Flutter 界面；`app/lib/ui` 与 `app/lib/state` 是主要残留 | `app/test/chat/*`、`app/test/shell/*`、`app/test/settings/*`、`app/test/hive/*`、`app/test/engine/*`、`app/test/drawer/native_drawer_list_test.dart`、`app/test/chat/native_composer_editor_test.dart`、`app/test/remote/native_model_channels_test.dart`、`app/test/remote/native_channel_actions_test.dart`、`app/test/common/native_panel_placeholder_test.dart`、`native/.../NativeSessionListTest.kt`、`native/.../NativeComposerEditorTest.kt`；320dp、动态字号、TalkBack、键盘、旋转、手势、返回栈和长列表验收；本批新增用例待 CI 实跑，横滑/IME/弹层观感待真机核对 |
+| 3 | 外部 Agent 与子代理/团队 | 部分原生。`NativeModelPicker.kt` 已提供局部原生 UI | `agent_backend_state.dart` 的 attach/resume/close/模型切换/权限模式、ACP 队列和运行时桥仍在 Dart；`AgentChatScreen` 仍是 Flutter | `app/test/agents/*`、`runtime/tests/pocket-{agy,dsh}-model.test.mjs`；核对模型切换读回、跨主机身份、休眠唤醒、迟到回调、审批/提问和长列表 |
+| 4 | 系统服务状态机 | 部分原生。`DshFlutterEngine.kt` 已注册 Runtime、Notify、Update、Files、Media、Voice、Phone、Shortcuts、Usage 等 Kotlin 插件 | 服务生命周期、偏好、重试、缓存、权限结果、后台调度和 UI 状态仍由 `connection_state.dart`、`notify_state.dart`、`update_state.dart`、`terminal_state.dart` 等编排 | `app/test/update/*`、`app/test/notify/*`、`app/test/engine/*`、`app/test/files/*`、`app/test/phone/*`、`app/test/media/*`；真机核对进程死亡/强停、冷启、后台服务、通知恰一次、安装摘要/签名、文件授权与取消 |
+| 5 | 功能 UI 与交互 | 部分原生。普通消息正文、标题、普通引用、围栏代码、表格、提示框、Markdown 位图、块级公式、长文分段、链接及原位选字、单步详情、消息选文、回合脚注、本轮轨迹与会话详情的步骤列表、回复操作栏、文件改动卡、消息与会话操作菜单、删除确认、会话搜索和归档浏览、设置首页、设置搜索、界面、个性化、系统权限、通知、诊断、后台运行、隐私与分享、会话权限、图像与视频、语音设置、引擎参数首页和多项引擎表单已迁移到原生界面，以及原生阅读、搜索、输入区候选列表和加号菜单网格、模型选择器、文件改动、长输出、日志、性能、引擎设置、使用统计、个人偏好编辑器、语言选择、对话字号、字体选择、快捷入口编辑、精简模式开关、启动模式、首页选择、表格底色和手机记录。会话抽屉整体已改为单一原生列表，聊天输入编辑器已改为原生多行编辑，模型渠道总览与快捷切换/操作面板已原生，子代理目录与加号面板已按原生行/网格排版并支持首帧占位 | 主导航、主题预览、渠道表单与登录、文件管理、终端正文、插件、远程配对、更新安装等仍含 Flutter 界面；`app/lib/ui` 与 `app/lib/state` 是主要残留 | `app/test/chat/*`、`app/test/shell/*`、`app/test/settings/*`、`app/test/engine/*`、`app/test/drawer/native_drawer_list_test.dart`、`app/test/chat/native_composer_editor_test.dart`、`app/test/remote/native_model_channels_test.dart`、`app/test/remote/native_channel_actions_test.dart`、`app/test/common/native_panel_placeholder_test.dart`、`native/.../NativeSessionListTest.kt`、`native/.../NativeComposerEditorTest.kt`；320dp、动态字号、TalkBack、键盘、旋转、手势、返回栈和长列表验收；本批新增用例待 CI 实跑，横滑/IME/弹层观感待真机核对 |
 | 6 | 根导航与生产入口切换 | 仍在 Dart/Flutter。`main.dart`、`app.dart`、`RootGate`、`HomeShell` 是真实生产入口 | 需要用 Kotlin 根导航/生命周期替换 Flutter `MaterialApp` 主导航，处理 onboarding、deep link、设置、启动页、返回栈、进程恢复；这是最后切换点 | `app/test/shell/*`、`app/test/launch/*`、`app/integration_test/*`；冷启/热启、前后台、进程死亡、深链、返回栈、无 Flutter 主流程依赖 |
 
 1→2→3 是会话主权迁移顺序。4 可与 1 之后的工作并行。5 中的数据展示页面可先用现有控制器和原生视图交付。涉及会话写入、权限或系统服务的能力，仍按 1–4 的契约逐项验收。6 在主要页面和服务可由原生承载后切换，保留现有入口直至验收完成。
@@ -93,7 +94,7 @@
 |---|---|---|
 | S4 SSH / 已配对电脑转发 | `app/lib/remote/ssh/*`、`remote/computer/*`、`remote/ssh/local_forward.dart`、`packages/dartssh2`、`packages/dsh_client/lib/src/carrier.dart` | 保留 Dart 的建隧道、凭据、Host/Cookie、保活和连接恢复；Kotlin `SessionTransport` 只消费批准过的回环 HTTP/WS 读路径，不接管 SSH 或配对协议 |
 | 中继 | `app/lib/remote/relay/*`、`packages/dsh_remote`、`RemoteTunnelCarrier` | 永久保留 Dart；不得把 WebRTC/中继会话并入原生只读资格 |
-| 跨平台共享协议 | `packages/dsh_client`、`packages/dsh_remote`、`packages/dartssh2`、`packages/dsh_tavern` | 不按 Android 原生化分叉或删除；协议、游标、错误码和兼容行为由共享包测试守护，桌面/OHOS/iOS 等入口继续复用 |
+| 跨平台共享协议 | `packages/dsh_client`、`packages/dsh_remote`、`packages/dartssh2` | 不按 Android 原生化分叉或删除；协议、游标、错误码和兼容行为由共享包测试守护，桌面/OHOS/iOS 等入口继续复用 |
 | 参考实现 | `reference/flutter`、固定参考点 `reference/flutter-2.2.1` | 只作行为对照和通用修复来源，不是发布分支，也不承担 Android 原生入口 |
 
 ## 4. 读写权限边界
@@ -109,7 +110,7 @@
 - 待迁移：完整行字段、原生历史与界面共用同一份时间线、滚动锚点、引用定位、搜索、导出、长输出折叠、流式草稿替换和重连快照。
 - 验收：同一步的最早可见回复使用 `m<turn>.<step>`，前插导致行键换主时阅读位置和分享选择仍跟随原消息；seq/revision/nextIndex 不倒退；重复、乱序、缺页和溢出帧可恢复；旧 Host/旧 lifetime 数据不串入；长列表首屏、滚动和内存有同机对照。
 
-## 6. Agent 蜂群
+## 6. Agent 蜂群（已移除）
 
 - 待迁移主权：`AgentChatController` 的会话 attach/resume/detach、模型/渠道/思考深度、权限模式、ACP 队列；`HiveModel/HiveWatch/RoomLog` 的房间合并、成员状态、任务/提问/审批和 stop 语义。
 - 已有原生模型列表和蜂群画布只是 UI 局部，不代表 Agent 状态机已原生化。
@@ -141,9 +142,7 @@
 - [消息菜单](../../app/lib/ui/chat/widgets/message_menu.dart)和[抽屉与归档菜单](../../app/lib/ui/shell/drawer/session_action_sheet.dart)共用 [Android 操作面板](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeActionPanel.kt)。菜单只返回版本、分组和行号，自定义缩略图仍由原组件提供。[永久删除](../../app/lib/ui/shell/drawer/session_deletion.dart)用独立面板确认，确认时再次检查主机、选择、权限和会话状态。Dart 保留业务操作与路由，只有主机确认的会话才移出列表。
 - [会话搜索和归档浏览](../../app/lib/ui/shell/native_session_search.dart)共用 [Android 输入框与结果列表](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSessionSearchPage.kt)。输入法组合范围与文字一起更新，Dart 负责检索和归档操作确认。点击按视图、输入和结果版本匹配，主机、连接或会话列表变化后丢弃旧点击。主聊天消息渲染与读取资格不变。
 - [聊天输入区候选列表](../../app/lib/ui/chat/native_composer_palette.dart)在 DSH 和 Agent 共用斜杠指令入口，主聊天还支持文件、文件夹、子代理和会话引用。[Android 视图](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeComposerPalette.kt)负责滚动、分组、选中和打开文件夹。输入框、主题外框、查询、草稿和执行仍由 Flutter 与 Dart 管理。跨端仅传显示信息和候选版本，点击按版本与行号匹配，重试、切换草稿或失去当前路由后拒绝旧点击。
-- 桌宠悬浮窗在后台无法录音时，[两种首页](../../app/lib/ui/web/mode_home.dart)共用[前台语音入口](../../app/lib/pets/pet_voice_dialog.dart)。[原生面板](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativePetVoicePanel.kt)完成布局且应用回到前台后才可开始录音，保留权限检查与本机离线识别。关闭或加载失败时停止录音，识别结果只回填桌宠草稿。
-- Android [模型选择器](../../app/lib/ui/chat/native_model_list.dart)按入口排版。DSH 按主题字体测量所有名称，在半宽内都能排进两行时用双列，否则整组用单列，同一行等高，单出的末项占满整行。Agent 对话与新对话默认模型均用原生单列卡片展示说明和勾选标记，没有渠道菜单的短列表省略搜索框，蜂群沿用紧凑按钮。主题包的卡片底色、边框、切角和字体传给原生视图，字体在后台加载。同一渠道的重复 ID 取首项，过滤和点击使用同一份目录。重试保留搜索条件。
-- [蜂群底图](../../app/lib/ui/hive/native_hive_canvas.dart)使用 Android 原生纹理，失败时可重试。后台释放纹理，恢复时按最新布局创建。成员点击、标记和动画仍由 Flutter 处理。
+- Android [模型选择器](../../app/lib/ui/chat/native_model_list.dart)按入口排版。DSH 按主题字体测量所有名称，在半宽内都能排进两行时用双列，否则整组用单列，同一行等高，单出的末项占满整行。Agent 对话与新对话默认模型均用原生单列卡片展示说明和勾选标记，没有渠道菜单的短列表省略搜索框。主题包的卡片底色、边框、切角和字体传给原生视图，字体在后台加载。同一渠道的重复 ID 取首项，过滤和点击使用同一份目录。重试保留搜索条件。
 - [长输出页](../../app/lib/ui/chat/output_page.dart)从聊天长文本和步骤详情进入，统一由 [NativeOutputPlugin](../../app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeOutputPlugin.kt) 打开原生对话框。每次打开或重试使用独立编号。打开失败或 4 秒内未收到确认时可重试或关闭。旧编号的关闭请求、关闭通知和行数字数汇总不能影响新对话框。非 Android 页面保留独立实现。
 - [日志视图](../../app/lib/ui/engine/log_view.dart)在引擎、安装、安全模式和后台任务入口均使用 [Android 原生日志列表](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeLogView.kt)。创建视图、读取初始滚动状态或更新日志超时（4 秒）时提供重试。重试使用当前日志、样式和筛选条件，后续更新只传差量。已销毁视图的消息不能改变新视图。
 - [诊断](../../app/lib/ui/settings/native_diagnostics_page.dart)把运行信息、自动诊断、输入法证据、导出、会话读取和[开发者选项](../../app/lib/ui/settings/direct_engine_settings.dart)合到同一原生滚动区域。开发者选项与匿名统计的独立平台视图及插件注册已移除。主聊天的读取资格、下次启动生效规则及安全恢复不变。
@@ -155,14 +154,13 @@
 - 外观中的[对话字号](../../app/lib/ui/settings/chat_text_size_tile.dart)在 Android 使用 [NativeChatTextSizePanel](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeChatTextSizePanel.kt)。预览使用聊天正文的字体，先取系统缩放后的基准字号，再乘对话字号比例。输入和恢复默认只更新草稿，重试时恢复草稿。键盘上方空间不足时操作栏随正文滚动，加载失败时重试和取消也可滚动到达。Dart 校验当前弹层和视图编号，保存时复核 8 至 32 的十进制输入，沿用原有比例偏好。其他平台保留 Flutter 编辑器。
 - 主题页的[界面字体和代码与终端字体](../../app/lib/ui/settings/appearance/font_picker.dart)在 Android 使用 [NativeFontPickerPanel](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeFontPickerPanel.kt)。字体选择器与字号编辑器共用[后台字体加载](../../app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeFontPanelView.kt)，加载失败可重试。字号预览只按主题 ID 和文件名读取当前主题已加载的自定义字体。选择时核对类别、选项、视图编号和当前弹层，由原有控制器分别保存。其他平台保留 Flutter 预览。
 - [设置搜索](../../app/lib/ui/settings/search/settings_search_page.dart)把当前语言、中英文词条和可用性发送到 [Android 原生搜索页](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsSearchPage.kt)。Kotlin 在本机按标题、同义词、路径和使用频率排序，同分保持目录顺序，最多显示 20 条。输入和清空不经过 Flutter。Dart 只在选中结果时记录最近搜索并打开对应入口，页面已被覆盖时丢弃旧操作。
-- Android 的[设置首页](../../app/lib/ui/settings/native_settings_hub.dart)、[通知](../../app/lib/ui/settings/notification_settings.dart)、[界面](../../app/lib/ui/settings/native_interface_page.dart)、[个性化](../../app/lib/ui/settings/personalization_page.dart)和[系统权限](../../app/lib/ui/settings/system_access_page.dart)使用同一个[整页原生容器](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsPage.kt)。每页只有一个平台视图，原生侧负责标题栏、返回按钮、滚动、分组、搜索高亮与[行内编辑](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)。界面页在同一滚动容器中嵌入精简模式、启动模式、首页和表格底色面板。各面板独立校验操作序号。Dart 保留本地化、既有偏好、路由和宿主写入校验。系统权限的具体授权步骤仍使用原流程。
+- Android 的[设置首页](../../app/lib/ui/settings/native_settings_hub.dart)、[通知](../../app/lib/ui/settings/notification_settings.dart)、[界面](../../app/lib/ui/settings/native_interface_page.dart)、[个性化](../../app/lib/ui/settings/personalization_page.dart)和[系统权限](../../app/lib/ui/settings/system_access_page.dart)使用同一个[整页原生容器](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsPage.kt)。每页只有一个平台视图，原生侧负责标题栏、返回按钮、滚动、分组、搜索高亮与[行内编辑](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)。界面页在同一滚动容器中嵌入精简模式、首页和表格底色面板。各面板独立校验操作序号。Dart 保留本地化、既有偏好、路由和宿主写入校验。系统权限的具体授权步骤仍使用原流程。
 - [后台运行](../../app/lib/ui/settings/native_background_guide.dart)和[会话权限](../../app/lib/ui/features/permission_page.dart)使用同一原生容器。权限单选行等待风险提示和主机结果，手机文件授权仍调用系统权限请求。
 - [语音设置](../../app/lib/ui/settings/voice_settings_page.dart)在 Android 使用同一个[整页原生容器](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsPage.kt)，覆盖朗读入口、识别模式、云端服务、本地与主机语音模型、实时字幕模型和通话设置。Dart 继续持有语音偏好、权限、模型下载与删除、远程语音准备及确认和密钥编辑窗口；原生行只显示密钥是否已配置，不接收密钥值。其他平台保留原 Flutter 页面，原生加载失败只提供重试。[整页与行为回归](../../app/test/settings/native_voice_settings_test.dart)和[跨端设置回归](../../app/test/settings/voice_settings_test.dart)进入默认与原生读取双态测试。
 - [引擎参数首页](../../app/lib/ui/engine_settings/engine_settings_hub.dart)按当前主机列出运行设置与可配置的插件，用设置搜索的条目标识定位。离线提示与表单共用同一重试操作。
 - [原生引擎表单](../../app/lib/ui/engine_settings/native_engine_fields.dart)复用宿主编辑会话、字段校验与单位换算，覆盖通用设置、Agent 循环、命令执行、联网搜索、子代理和媒体限制。[图像与视频](../../app/lib/ui/settings/media/native_media_settings_page.dart)的安装、首页与服务详情共用原生设置行。专用密钥、地址和服务添加窗口仍由 Dart 打开，密钥值不进入原生行模型。
 - 界面设置中的[左滑快捷入口编辑器](../../app/lib/ui/settings/quick_panel_items_sheet.dart)在 Android 使用 [NativeQuickPanelItems](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeQuickPanelItems.kt)。打开时先读取已保存顺序，未选项也可移动。Dart 按视图编号和操作序号接收勾选、排序，只按顺序写入已选入口的名称。重试保留已确认的勾选和排序。聊天侧的左滑手势和目标页面保持原样。
-- 界面设置的[精简模式](../../app/lib/ui/settings/slim_mode_section.dart)在 Android 使用 [NativeSlimModePanel](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSlimModePanel.kt) 显示五项开关。设置页保留标题、说明和搜索定位，读取偏好后才可操作。Dart 核对视图和操作序号，[原控制器](../../app/lib/state/slim_mode_state.dart)继续处理显示范围、伙伴服务和正式版的独立启用记录，偏好写入按序执行。首次引导不变。
-- 界面设置与[模式弹层](../../app/lib/ui/modes/mode_switch.dart)共用[启动模式选择](../../app/lib/ui/modes/startup_mode_tile.dart)，酒馆设置也通过这个弹层修改。Android 使用 [NativeStartupModePanel](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeStartupModePanel.kt)，其他平台保留 Flutter 分段控件。只显示精简模式允许的选项，仅剩工作时隐藏控件。选项变化后拒绝旧操作。原选择被隐藏时以工作代显，明确点选工作才写入。选择只更新 `app_mode.startup`，不改变当前页面或原生和网页首页的选择。
+- 界面设置的[精简模式](../../app/lib/ui/settings/slim_mode_section.dart)在 Android 使用 [NativeSlimModePanel](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSlimModePanel.kt) 显示开关。设置页保留标题、说明和搜索定位，读取偏好后才可操作。Dart 核对视图和操作序号，[原控制器](../../app/lib/state/slim_mode_state.dart)继续处理剩余入口的显示范围，偏好写入按序执行。首次引导不变。
 - 界面设置的[首页选择](../../app/lib/ui/settings/ui_mode_section.dart)在 Android 使用 [NativeUiModePanel](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeUiModePanel.kt) 显示「原生」和「网页」。读取偏好后才可选择，重复点击当前项不退出设置。有效切换回到根页面，[ModeHome](../../app/lib/ui/web/mode_home.dart) 沿用现有会话交接，[UiModeController](../../app/lib/state/ui_mode_state.dart) 按选择顺序写入 `ui.mode`。其他平台保留 Flutter 控件。
 - 界面设置的[表格底色](../../app/lib/ui/settings/table_tint_section.dart)在 Android 使用 [NativeTableTintPanel](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeTableTintPanel.kt) 显示三档单选预览。缩略图与聊天正文共用[主题配色](../../app/lib/ui/theme/table_tint.dart)，沿用本机偏好 `chat.table_tint`。与首页选择共用 [Android 单选行和高度测量](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRadioList.kt)，与首页选择和精简模式共用[原生列表接线](../../app/lib/ui/settings/native_settings_list.dart)，分别校验操作顺序，路由恢复或重试后丢弃旧消息。其他平台保留 Flutter 控件。
 - 手机记录、性能、语音设置、设置整页、个人偏好编辑器、语言选择、对话字号、字体选择、快捷入口编辑、精简模式开关、启动模式、首页选择、表格底色和引擎设置共用 [NativePanelHost](../../app/lib/ui/common/native_panel_host.dart)。创建或渲染超过 4 秒时显示重试，旧视图不能再提交操作。若同一视图已成功渲染更新的数据，先前请求的超时或失败不再打断操作。
@@ -190,12 +188,6 @@
 
 - Android 的[快捷渠道切换](../../app/lib/ui/remote/channels/agent_channel_sheet.dart)与[渠道更多操作](../../app/lib/ui/remote/channels/channel_rows.dart)改用现有原生操作面板：官方登录、适用渠道、添加与「管理与新增渠道」，以及编辑、测速、删除。切换、登录与删除仍由原有 Dart 流程执行；删除确认后复核原主机、连接与渠道页快照。
 - 面板按主机、连接、渠道快照、路由与操作令牌校验，切换请求进行中换主机或换快照后的旧完成回调不再关闭新弹层或清掉新的忙碌状态。[回归](../../app/test/remote/native_channel_actions_test.dart)已接入 CI 并待实跑；弹层高度、字体放大和大字号观感待真机核对。
-
-### 开发主线：伙伴通知
-
-- Android 的[伙伴通知](../../app/lib/ui/companion/companion_notices_page.dart)由[原生设置整页](../../app/lib/ui/companion/native_companion_notices_page.dart)承载标题、总开关、授权入口、今日统计、应用列表、空态和底部说明；应用等级复用[原生操作面板](../../app/lib/ui/common/native_action_panel.dart)的选中项与选项说明。非 Android 保留原 Flutter 页面，Android 不保留旧界面回退。
-- `CompanionNotices` 仍由 Dart 持有：状态与最近应用读取、单次加载合并、忙碌保护、生命周期与信号重载、授权跳转、等级写回、失败提示和推荐应用优先排序均未迁入 Kotlin。原生只接收翻译后的显示字段与 `notice-app-<序号>` 等位置标识，不接收包名；点击按主机、连接、页面代次和当前快照校验，旧视图与旧闭包不能操作新状态。
-- 原生视图加载失败时沿用整页容器的原位重试，并为该页提供明确取消。[Dart 回归](../../app/test/companion/native_companion_notices_test.dart)覆盖渲染数据、开关/授权/等级回读、加载重试、忙碌保护、生命周期与信号合并重载、失败提示、切主机与重建后的旧回调拒绝，以及非 Android Flutter 保留；已接入 `single_mode_tests`，全部待 CI 验证。真机仍待核对原生行图标、大字号、TalkBack、授权返回与弹层手势。
 
 ### 开发主线：始终允许
 
@@ -236,12 +228,6 @@
 - 回调绑定页面代次、当前主机、连接、`phoneProvider` 的 status/policies 实例与 `_busy`/`_closing`；主机或连接变化（含切回原主机）递增代次并清错误，旧闭包、旧 scope 版本、确认对话框返回后的旧目标都被丢弃，换目标后才返回的写入结果只清 busy；繁忙时禁用写入行并拒绝重复提交，「关闭」仍可取消进行中的授权。原生视图加载失败原位重试/取消，无 Flutter 回退。
 - [Dart 回归](../../app/test/phone/native_phone_dnd_test.dart) 21 用例覆盖原生行与条件块、通道选择与 Root 风险确认、授权成功/失败、ADB 配对/连接弹窗、预览/keep/parallelism/视口、关闭、旧目标/旧快照拒绝、失败重试/取消与非 Android 保留 Flutter；旧 Flutter 页相关测试显式固定非 Android 且断言保留；已接入 `single_mode_tests`。全部待 CI 验证；真机仍需核对折叠行、风险弹窗、ADB 输入与 TalkBack。
 
-### 开发主线：伙伴记忆（未发布）
-
-- Android 的[伙伴记忆](../../app/lib/ui/companion/companion_memory_page.dart)（`CompanionMemoryPage`）在 Android 时直接进入[原生设置页](../../app/lib/ui/companion/native_companion_memory_page.dart)，非 Android 保留私有 `_FlutterCompanionMemoryPage`。Dart 保留 `CompanionMemoryOwner`/`maintenanceWork` 监听、生命周期与 `TickerMode` 感知、3 秒 readiness 轮询、卡片缓存、来源过滤、编辑/忘记/清空弹窗及 `saveManual`/`deleteCard`/`clearNoticeMemories` 的 `expectedRowRev`、`currentValueChange`、`realityKnown` 语义；原生页用 `NativeSettingsPage` 行与 `NativeActionPanel` 承载添加、来源筛选、卡片编辑/忘记与清空通知，卡片只传展示文本、翻译标签、图标与 identity 颜色，位置 id 不携带记忆 ID，通知来源卡只读。
-- 回调凭据包含页面代次、`CompanionMemoryOwner` 实例、`characterId` 与当前主机/连接；更换 owner 或角色、路由返回、页面重建、切主机/连接后旧提交被拒绝，繁忙时禁用写入并防重复；原生加载失败原位重试/取消。合计 512 runes 校验与保存冲突沿用原逻辑。
-- [Dart 回归](../../app/test/companion/native_companion_memory_test.dart) 14 用例覆盖渲染/位置 id/空态/横幅、过滤、编辑保存与冲突、忘记与清空确认、通知卡只读、旧 owner/角色/主机/连接/路由拒绝、生命周期轮询、失败重试/取消与非 Android Flutter；旧 Flutter 页/owner 测试显式固定 iOS 并保留原断言；已接入 `single_mode_tests`。全部待 CI 验证；真机仍需核对长文本行高、TalkBack、轮询与弹窗手势。
-
 ### 开发主线：远程设备、会话备份、模型提供方与 Agent 登录渠道（未发布）
 
 - Android 的[设备页](../../app/lib/ui/remote/devices_page.dart)（`DevicesPage`）在 Android 进入[原生设置页](../../app/lib/ui/remote/native_devices_page.dart)：Dart 保留 `deviceHubProvider` 读取与按主机间隔轮询（被盖住/后台时暂停，恢复后补刷一次）、设备排序与详情、登出确认弹窗、`requestDeviceLogout` 结果/异常文案、完成后重读与 SnackBar；`deviceName` 公开签名不变，排序/文案/详情/图标抽为公开函数供两版共用。旧目标（代次、主机、两种连接、列表快照、页面是否在顶层）拒绝，切换主机/连接清空折叠与忙碌；登出改为同一时间只允许一个设备（原页可并行），忙碌时全部禁用。新增 [native_devices_page_test.dart](../../app/test/remote/native_devices_page_test.dart) 并将原 `devices_page_test.dart`（`deviceName` 单测）接入 `single_mode_tests`，待 CI。
@@ -253,12 +239,6 @@
 
 - Android 的[手机技能页](../../app/lib/ui/phone/phone_skills_page.dart)（`PhoneSkillsPage`）在 Android 进入[原生设置页](../../app/lib/ui/phone/native_phone_skills_page.dart)：学习开关（`awaitConfirmation`）、导入入口、mine/drafts 计数与页签选择、技能排序与操作面板（启用/暂停/删除确认）、legacy 删除、空态/脚注、草稿过滤/排序/update 差异与接受/编辑/来源/丢弃 undo 均改为原生行与 `NativeActionPanel`；文件读取与预览弹窗抽到 `phone_skill_import.dart`，草稿丢弃逻辑抽为共享 helper。Dart 保留全部 channel 调用、导入预览/确认/错误映射、编辑返回与来源跳转、状态/提示及代次+主机+连接+listing/hidden 过期校验，主机往返/连接变化/路由离开后旧回调拒绝。详情、脚本、编辑子页暂留 Flutter 由原路由 push。新增 [native_phone_skills_page_test.dart](../../app/test/phone/native_phone_skills_page_test.dart) 并接入 `single_mode_tests`；旧页面/导入测试固定非 Android，待 CI 验证。
 - Android 的[Agent 设置主页](../../app/lib/ui/remote/agent_settings_page.dart)（`AgentSettingsPage`）在 Android 进入[原生设置页](../../app/lib/ui/remote/native_agent_settings_page.dart)：状态/版本/ACP、使用与需登录跳转、禁用开关、探测/安装/修复/更新/卸载确认与进度、登录/密钥/渠道/自定义/inventory/新会话模型思考权限/Codex 扩展上下文/指令/版本等区块映射为原生行，子页与选择/确认弹层保留原 Dart 路由（部分公开页在 Android 已自动原生）。Dart 保留全部业务与写入参数，并加固 `agent_install_state`/`agent_live_state`/`channel_ops` 的旧连接/旧目标结果守卫（安装卸载进度在主机/连接变化时退役）。新增 [native_agent_settings_test.dart](../../app/test/remote/native_agent_settings_test.dart) 并接入 `single_mode_tests`；旧 Android 默认模型测试改为操作原生行，相关 Flutter 用例固定 iOS，待 CI 验证。
-
-### 开发主线：伙伴语音设置（未发布）
-
-- Android 的[伙伴语音/朗读设置页](../../app/lib/ui/companion/companion_voice_page.dart)（`CompanionVoicePage`，保留 `shared`/`beforePreview` 参数）在 Android 进入[原生设置页](../../app/lib/ui/companion/native_companion_voice_page.dart)：总开关（`awaitConfirmation`）、来源规则（follow/DeepSeek/系统/预设/OpenAI/自定义，保留 `ohos` 与 room 条件）、DeepSeek 音色、预设列表、克隆与录音、试听/错误/提示改为原生 toggle/radio/action/info 行；密钥与自定义字段输入弹层保留 Flutter 并以掩码状态行展示，密钥/headers/body/样本路径不进入原生模型字段，行 id 全部为位置/角色标识。
-- Dart 保留 `_seen/_watch/_fill`、字段控制器与 400ms flush/dispose 补存、写入/切换/预设选择、试听与录音/克隆、样本描述、错误映射与忙碌状态；回调凭据含页面代次、主机、连接、speaker/client/os、settings/shared 快照与路由，主机或连接变化（含 A→B→A）递增代次并退休旧闭包，迟到写入/试听/录音/弹层结果不更新新页面或弹旧错误；自有弹层不增代次，外部路由返回增代次。原生加载失败原位重试/取消。
-- [Dart 回归](../../app/test/companion/native_companion_voice_test.dart) 16 用例覆盖 shared/非 shared、来源与 footer、DeepSeek、预设/掩码/弹层保存取消、克隆录音失败重试、OpenAI/custom 字段与方法、试听 busy/成功/失败、总开关与写失败、旧主机/连接/快照/路由/迟到结果、原生失败重试/取消与非 Android Flutter；旧 Flutter 页面测试的 Android key 断言改为非 Android 并保留 Flutter 断言；已接入 `single_mode_tests`，全部待 CI 与真机验证。
 
 ### 开发主线：模型渠道详情与订阅（未发布）
 
@@ -327,140 +307,11 @@
 - 原生页承载标题/副标题、加载/不可用/重试、只读、tools/timeouts/reconnect/OAuth 分组、错误与保存/取消；数值编辑保留 Flutter 弹层和原输入过滤器，字段错误同时写入 detail 以确保可见。行 id 为稳定 `mcp-advanced-*`，不含 server/entry/revision。
 - route/form ticket 覆盖代次、路由、主机、连接/client、api/liveApi、server、detail/fields/entryId/revision、编辑版本/签名、saving 与 overlay；A→B→A、rowApi 变化、旧弹层与迟到 load/save 均被拒绝。新增 [native_mcp_advanced_test.dart](../../app/test/plugins/mcp/native_mcp_advanced_test.dart) 14 用例，MCP 表单→高级页集成回归改为原生行操作并保留原 base/旧 save 断言，已加入 `mcp-form` 套件，全部待 CI 与真机验证。
 
-### 开发主线：创意工坊发布（未发布）
-
-- Android 的[创意工坊发布页](../../app/lib/ui/workshop/workshop_publish_page.dart)（`WorkshopPublishPage`）在 Android 进入[原生设置页](../../app/lib/ui/workshop/native_workshop_publish_page.dart)，非 Android 保留原 Flutter 页；构造与 `open()` 返回 true 打开我的上传语义不变。原生页将 loading/unreachable/closed/signIn/disclosure/profile/checkFailed/sending/result/unfinished/sources/form/review 全部映射为 `workshop-step-*`/`workshop-action-*` 行；Dart 保留 `_restoreOnce/_onPublishChanged/_stepOf/_coverOf`、seen/felt/editing/formEpoch/seed/carry/rechecks/cover/autoCover/letGo 状态及 provider 调用顺序/参数。
-- 复杂 `WorkshopPublishForm`、封面选择/预览、来源列表/ZIP picker、披露/登录 sheet、review、放下记录确认暂留原 Flutter 子页/弹层；Android 主界面无旧整页回退。ticket 覆盖 generation/overlay/route/host/connection/client/access session/publish session/worker/account/accountId/publish state/source/input/phase/result/prepared，A→B→A、旧请求/旧渠道/新路由迟到结果均被拒绝，busy/operation token 防重复发送/重查，子页只移除本页拥有的 route。
-- 新增 [native_workshop_publish_test.dart](../../app/test/ui/workshop/native_workshop_publish_test.dart) 19 用例，旧 publish/browse/mine 测试固定非 Android 并保留断言，已接入 workshop 清单，全部待 CI 与真机验证。
-
 ### 开发主线：模型上下文编辑（未发布）
 
 - Android 的[模型上下文页](../../app/lib/ui/providers/model_context_page.dart)（`ModelContextPage`）在 Android 进入[原生设置页](../../app/lib/ui/providers/native_model_context_page.dart)，非 Android 保留原 Flutter 页；公开构造不变，只迁移真实原页的 `contextWindow` 字段，不新增 maxOutput。Dart 保留控制器、初始 `formatTokens`、`parseTokenCount`/`tokenCountError`、preset、保存 `ModelOverride` 其他字段、空且无其他字段才 clear、last 按 `subscriptionProfile` 快照计算与 pop 返回语义。
 - 字段采用原生 action 行 + Flutter 编辑弹层，保留原 `[0-9kKmM., _]` 过滤器、12 字符限制、IME done、精确输入与 K/M 解析；原生页补未保存离开确认，非 Android 保持原行为。行 id 为稳定 `model-context-*`，不携带 model id/密钥。
 - 回调监听 activeHost、activeConnection、readListLiveConnection、providerBackend，变化即递增 generation/revision/overlay；route/model/current/backend/client 均做 identity 校验，保存与弹层按钮复核 mounted、route、代次、文本、current 与 busy，旧 accept/cancel 不 pop 新路由。新增 [native_model_context_test.dart](../../app/test/providers/native_model_context_test.dart) 20 用例，Android 订阅模型入口改原生交互并保留详情刷新断言，已接入 `single_mode_tests`，全部待 CI 与真机验证。
-
-### 开发主线：酒馆预设详情（未发布）
-
-- Android 的[酒馆预设详情页](../../app/lib/ui/tavern/tavern_preset_page.dart)（`TavernPresetPage`）在 Android 进入[原生设置页](../../app/lib/ui/tavern/native_tavern_preset_page.dart)，非 Android 保留原 Flutter 页；公开 `route`、`tavernPresetProvider`、`TavernPresetPrompt`、`tavernOverridablePrompts`、`tavernPromptRoles`、`tavernPresetPrompts` 不变。Dart 保留三个生成数字与采样参数、范围/预设/自定义编辑、prefill enabled/target/text、prompts 顺序/启用/角色/inChat/depth/order/forbidOverrides、marker/content/null、步进、拖拽排序、错误与刷新。
-- 原生页用 settings 行重组参数、prefill 与 prompt 摘要/操作；自定义数字对话框、prefill/prompt 文本编辑、prompt 编辑 sheet 与拖拽排序 sheet 暂留原 Flutter 实现。原详情页无添加/删除操作，未新增。行 id 为稳定位置/角色，不携带 preset id/正文。
-- ticket 覆盖 generation、presetId、preset/raw、主机、active/live 连接/client、tavern、route、editVersion、overlay；prompt/order lease 另捕获 id/index/version 与 busy。主机/连接/tavern/preset 变化与外部文档变化退休旧闭包，自身写入 receipt 可 reconcile；迟到结果不写新 preset、不 pop 新路由、不弹旧错误。新增 [native_tavern_preset_test.dart](../../app/test/tavern/native_tavern_preset_test.dart) 16 用例，旧测试固定 Linux 并保留断言，新增 `tavern` CI 套件，全部待 CI 与真机验证。
-
-### 开发主线：酒馆世界书（未发布）
-
-- Android 的[酒馆世界书列表与条目编辑](../../app/lib/ui/tavern/tavern_lorebook_page.dart)（`TavernLorebookPage`/`TavernLorebookEntryPage`）在 Android 进入[原生列表](../../app/lib/ui/tavern/native_tavern_lorebook_page.dart)与[原生编辑页](../../app/lib/ui/tavern/native_tavern_lorebook_entry_page.dart)，非 Android 保留原 Flutter 页；`TavernLorebookTestPage` 仍从原生入口 push 原 Flutter 测试页。Dart 保留书名/排序条目摘要/关键词/常驻/启用、编辑/加条目/测试/空态/错误重试，以及 name/keys/content/secondary/order、enabled/constant、position/depth/role/logic/chance/case/whole 字段与保存/删除/测试。
-- 文本字段使用原生 draft，content 通过原 `TavernMessageEditPage` 多行编辑且只传摘要到原生模型；number 按 Kotlin 实际 String payload 解析并校验范围。保存只写 `_changes`，新增写完整 `_fields`；删除确认、错误文案、DiscardGuard 保留。`TavernEntryHome` 新增默认 `currentEntry`，card/library home 检测条目移除/替换。行 id 仅位置/角色，不携带 entry id/正文。
-- ticket 覆盖 generation/revision/overlay、主机、active/live 连接/client、tavern、route、characterId、home 与 entry raw 快照；A→B→A、外部文档变化与迟到结果不 pop/不弹旧错误，busy 拒绝重复保存/删除。新增 [native_tavern_lorebook_test.dart](../../app/test/tavern/native_tavern_lorebook_test.dart) 24 用例，旧 lorebook/library/narrow 测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
-
-### 开发主线：酒馆预设列表（未发布）
-
-- Android 的[酒馆预设列表](../../app/lib/ui/tavern/tavern_presets_page.dart)（`TavernPresetsPage`）在 Android 进入[原生设置页](../../app/lib/ui/tavern/native_tavern_presets_page.dart)，非 Android 保留原 Flutter 页；公开构造、`route`、provider/helper/picker sheet 签名不变。Dart 保留 stream/selection、SillyTavern 默认项、BOM 导入与逐文件结果、invalidate、默认切换、编辑/报告/导出/删除确认、空态/错误/busy。
-- 原生页用 `NativeSettingsPage` + `NativeActionPanel` 承载导入、ST 默认项、预设摘要（名称/更新时间/envelope/默认标记）与动作；文件选择/系统分享仍走现有 `tavern_chat_files.dart`，导入报告仍走 `TavernImportReportPage`，预设编辑复用已迁移的 `NativeTavernPresetPage`。行 id 为稳定位置/角色，不携带 preset id/正文。
-- ticket 覆盖 generation/revision/overlay、preset/id、selection/default、主机、active/live 连接/client、tavern、route、operation serial 与 busy；自身 receipt 可 reconcile，外部变化退休旧闭包，迟到结果不写新 preset、不 pop 新路由。新增 [native_tavern_presets_test.dart](../../app/test/tavern/native_tavern_presets_test.dart) 22 用例，旧 presets/library report 测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
-
-### 开发主线：世界书测试（未发布）
-
-- Android 的[世界书测试页](../../app/lib/ui/tavern/tavern_lorebook_test_page.dart)（`TavernLorebookTestPage`）在 Android 进入[原生测试页](../../app/lib/ui/tavern/native_tavern_lorebook_test_page.dart)，非 Android 保留原 Flutter 页；公开 `route`、`tavernBookEntryForHit`、`tavernHitReason`、`tavernHitPosition` 不变。Dart 保留多行输入、`_test` trim/ticket/busy/error/tried/result、`previewCharacterBook(characterId,text)`、`tavernCardBookProvider`、hits/overflow、命中打开条目编辑后重测上次 line。
-- 多行输入使用 Flutter 编辑弹层（autofocus、2–6 行、multiline、原 hint），原生页承载输入摘要、测试、busy、错误、加载重试、无命中、命中标题/原因/位置/关键词与 overflow；命中打开原 `TavernLorebookEntryPage.route`。行 id 仅位置/角色，不携带 characterId、正文或 hit uid。
-- generation/revision/documentVersion/overlay/ticketSerial 与 route/characterId/主机/连接/client/tavern 身份共同校验；book provider 变化退休旧闭包，编辑返回显式等待 book future 作自有回执对账，迟到结果不覆盖新测试。新增 [native_tavern_lorebook_test_page_test.dart](../../app/test/tavern/native_tavern_lorebook_test_page_test.dart) 15 用例，旧测试 fake 提升复用、原断言保留并固定 Linux，已加入 `tavern` 套件，全部待 CI 与真机验证。
-
-### 开发主线：酒馆导入报告（未发布）
-
-- Android 的[酒馆导入报告页](../../app/lib/ui/tavern/tavern_report_page.dart)（`TavernImportReportPage`）在 Android 进入[原生报告页](../../app/lib/ui/tavern/native_tavern_report_page.dart)，非 Android 保留原 Flutter 页；公开构造、`route`、`tavernImportReportProvider`、`tavernVerdictText` 不变，新增共享 `tavernReportCountName` 保持原双语映射。Dart 保留 report provider、`recheckImport(kind,assetId)` + invalidate、checking、empty/error/loading、verdict、checkedAt/renderLevel、stale、非零 counts、findings 图标/消息/路径。
-- 原生页承载空报告检查、加载/错误重试、verdict 图标/tint、检查时间/render level、stale 重查、counts/findings/空 findings 与 busy；共享 schema 无标题文字色字段，verdict 语义色通过图标 tint 表达，标题沿用原生默认前景。行 id 为稳定角色/位置，assetId/正文不入 id，路径用 mono detail。
-- ticket 覆盖 generation/revision/route/kind/assetId/主机/active/live 连接/client/tavern/report 快照；host/connection/tavern/report 变化退休旧闭包，recheck 返回复核后再 invalidate 同一 family，旧成功不 invalidate、旧错误不显示。新增 [native_tavern_report_test.dart](../../app/test/tavern/native_tavern_report_test.dart) 16 用例，旧 report/import files 测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
-
-### 开发主线：酒馆书签（未发布）
-
-- Android 的[酒馆书签页](../../app/lib/ui/tavern/tavern_bookmarks_page.dart)（`TavernBookmarksPage`）在 Android 进入[原生书签页](../../app/lib/ui/tavern/native_tavern_bookmarks_page.dart)，非 Android 保留原 Flutter 页；公开构造与 `route` 不变。Dart 保留书签列表、空态、`selectSibling(chatId,nodeId)`、backup busy/gone 错误、gone 清理、成功 `Feel.tick` + `tavernJumpProvider.go` + pop 与删除。
-- 原生页承载摘要、跳转/删除独立 action 行、错误/busy；行 id 仅位置，不携带 chatId/nodeId/preview。请求 ticket 覆盖 generation/chatId/route/主机/active/live 连接/client/tavern/列表快照/位置/bookmark；列表精确 remove/gone cleanup 可自对账，其他列表或路由变化退休旧闭包，迟到成功/错误不跳新聊天、不删新书签、不 pop 新路由。新增 [native_tavern_bookmarks_test.dart](../../app/test/tavern/native_tavern_bookmarks_test.dart)，旧 bookmarks/branch navigation 测试固定非 Android 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
-
-### 开发主线：酒馆用量统计（未发布）
-
-- Android 的[酒馆用量页](../../app/lib/ui/tavern/tavern_usage_page.dart)（`TavernUsagePage`）在 Android 进入[原生用量页](../../app/lib/ui/tavern/native_tavern_usage_page.dart)，非 Android 保留原 Flutter 页；公开构造与 `route` 不变。Dart 保留 `tavernAllUsageProvider`/`tavernCharactersProvider`、名称映射、prompt/cacheHit/completion/cost/replies/unpriced、缓存百分比、token/USD 格式化、每 chat 摘要/total 与原 `TavernChatPage.route` 导航。
-- 原生页承载加载/空态、总量 tokens/cache/cost/unpriced/note 与 chat action 行；schema 无尾部 value，chat total 作为 detail 最后一行展示，文字格式不变。行 id 为稳定角色/位置，不携带 chatId/characterId/标题。
-- usage/character/host/connection/live connection/tavern 变化递增 generation/revision，route/current 变化也退休旧闭包；行 ticket 捕获快照/位置/chatId，导航前复核 mounted、route active/current、代次、快照身份与 chat 仍存在。新增 [native_tavern_usage_test.dart](../../app/test/tavern/native_tavern_usage_test.dart) 13 用例，旧 usage/lifetime 测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
-
-### 开发主线：酒馆快捷回复（未发布）
-
-- Android 的[酒馆快捷回复页](../../app/lib/ui/tavern/tavern_quick_replies_page.dart)（`TavernQuickRepliesPage`）在 Android 进入[原生快捷回复页](../../app/lib/ui/tavern/native_tavern_quick_replies_page.dart)，非 Android 保留原 Flutter 页；公开构造与 `route` 不变。Dart 保留 provider/store、空态、`add(text)`、`replaceAt(index,text)`、`removeAt(index)`、删除 `Feel.thud`、原 l10n 与精确未 trim 文案。
-- 抽出共享 `showTavernQuickReplyEditor`，原 `_ReplyDialog` 标题/输入 key/hint/取消保存/空值过滤/字段生命周期不变；原生页用 action 行表达编辑/删除/添加，正文不进 id，额外 error/busy 行仅 Android。
-- route ticket 覆盖 route/host/active/live 连接/client/tavern；行 ticket 覆盖 generation/revision/列表快照/index/initial。列表变化退休旧闭包，唯一例外是当前写操作首个精确匹配 expected 的自身回执；弹层路由单独跟踪，外部列表/主机/连接/路由返回只关闭自己旧弹层，迟到结果不写新列表、不 pop 新路由。新增 [native_tavern_quick_replies_test.dart](../../app/test/tavern/native_tavern_quick_replies_test.dart) 14 用例，旧测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
-
-### 开发主线：酒馆玩法包（未发布）
-
-- Android 的[酒馆玩法包页](../../app/lib/ui/tavern/tavern_packs_page.dart)（`TavernPacksPage`）在 Android 进入[原生玩法包页](../../app/lib/ui/tavern/native_tavern_packs_page.dart)，非 Android 保留原 Flutter 页；公开构造与 `route` 不变。Dart 保留 `tavernPacksProvider(withdrawn)`、按 installedPackId 分组/最新版本、逐文件导入 `importGameplayPack`、reused/错误 notice、invalidate、单文件打开、global bindings、withdrawn filter 与 pack page 导航。
-- 原生页承载导入、global、加载/空态/错误重试、pack 摘要与 withdrawn switch；行 id 为稳定角色/位置，不携带 installedPackId/标题。ticket 覆盖页面/context 代次、revision、route/host/active/live 连接/client/tavern/withdrawn/pack 快照；host/connection/tavern A→B→A、packs 变化与无关路由返回退休旧闭包，文件 picker 返回后仍 fence 迟到结果/错误/卸载，busy 拒绝重复导入。
-- 新增 [native_tavern_packs_test.dart](../../app/test/tavern/native_tavern_packs_test.dart) 18 用例，旧 packs 测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
-
-### 开发主线：酒馆全局正则（未发布）
-
-- Android 的[酒馆正则页](../../app/lib/ui/tavern/tavern_regex_page.dart)（`TavernRegexPage`）在 Android 进入[原生正则页](../../app/lib/ui/tavern/native_tavern_regex_page.dart)，非 Android 保留原 Flutter 页；公开构造、`route`、`tavernRegexProvider` 不变。Dart 保留逐文件 `importRegexScripts`/notice、`tavernDisplayRulesProvider` invalidate、export/sink、delete 确认/Feel.thud、toggle、edit/test/report 导航与原六动作顺序。
-- 原生页用 `NativeSettingsPage` + `NativeActionPanel` 承载标题/导入/加载错误重试/空态、脚本名称/pattern/不兼容/开关摘要与动作；文件选择、分享、规则编辑、试一下、导入体检暂留原 Flutter helper/子页。行 id 为稳定角色/位置，不携带 script id/pattern。
-- route/context/row/operation ticket 覆盖代次、快照、路由、主机、active/live 连接/client、tavern、script 身份与 busy；A→B→A、脚本变化、确认框/动作面板/子页路由返回均 fence，旧 picker 错误不弹到新页，busy 拒绝重复 import/export/delete/toggle。新增 [native_tavern_regex_test.dart](../../app/test/tavern/native_tavern_regex_test.dart) 23 用例，旧 regex/edit/try 测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
-
-### 开发主线：酒馆草稿（未发布）
-
-- Android 的[酒馆草稿页](../../app/lib/ui/tavern/tavern_drafts_page.dart)（`TavernDraftsPage({characterId})`）在 Android 进入[原生草稿页](../../app/lib/ui/tavern/native_tavern_drafts_page.dart)，非 Android 保留原 Flutter 页；公开构造与 `route` 不变。Dart 保留 drafts/character/lorebook 状态、全部/角色过滤、target 名称、`createAuthoringDraft` 原参数、文件识别与 `createAuthoringSeed` 原参数、原 l10n 错误/unsupported、空态/加载/busy 与子页返回 invalidate。
-- 原生页承载标题/副标题、新草稿或从文件起稿、草稿摘要与打开操作；行 id 为稳定角色/位置，不携带 draftId/characterId/标题。route/generation/contextGeneration/revision/serial/request/overlay 快照覆盖 host、active/live 连接/client、tavern、characterId、draft 位置/对象与名称；A→B→A、数据/角色/世界书变化、卸载与无关路由返回退休旧闭包，文件 picker 单独放行后仍复核 route，旧结果不开页、不 seed、不弹旧错误。
-- 新增 [native_tavern_drafts_test.dart](../../app/test/tavern/native_tavern_drafts_test.dart) 18 用例，旧 drafts 测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
-
-### 开发主线：酒馆正则编辑（未发布）
-
-- Android 的[酒馆正则编辑页](../../app/lib/ui/tavern/tavern_regex_edit_page.dart)（`TavernRegexEditPage`）在 Android 进入[原生正则编辑页](../../app/lib/ui/tavern/native_tavern_regex_edit_page.dart)，非 Android 保留原 Flutter 页；公开构造与 `route` 不变。Dart 保留全部控制器、placement 集合、`_Phase` 四态、substitute/runOnEdit/enabled、`_fields/_changes/_dirty`、`updateRegexScript(id,changes)`、invalidate、兼容提示/gone/其他错误、无变更 pop、当前未保存字段 `_try`、DiscardGuard 与 dispose。
-- find/replace/trim 使用 Flutter 多行编辑弹层，原生行显示摘要；diagnostics、placement、phase、深度、选项、保存/取消/试一下与错误/busy 均为原生设置行。行 id 为稳定字段角色，不携带 script id/正文。
-- route ticket 覆盖 generation/script id/raw/route/host/active/live 连接/client/tavern，另捕获 revision、编辑 signature、overlay 与脚本列表快照；保存用 serial/operation/acceptedRaw 对账，自身刷新不误判、外部脚本变化仍退休草稿。旧弹层/迟到结果不 invalidate、不提示、不 pop 新路由。新增 [native_tavern_regex_edit_test.dart](../../app/test/tavern/native_tavern_regex_edit_test.dart) 21 用例，已加入 `tavern` 套件，全部待 CI 与真机验证。
-
-### 开发主线：酒馆正则测试（未发布）
-
-- Android 的[酒馆正则测试页](../../app/lib/ui/tavern/tavern_regex_test_page.dart)（`TavernRegexTestPage`）在 Android 进入[原生正则测试页](../../app/lib/ui/tavern/native_tavern_regex_test_page.dart)，非 Android 保留原 Flutter 页；公开构造与 `route` 不变，新增仅测试用 `runDisplay` seam。Dart 保留 `RegexWorker` 首次创建/卸载 close、强制 `_rule`、`RegexEngine.applyDisplay` 原参数、ticket/busy/error/result、warnings/replacements/output、find/replace 与 macros 提示。
-- 原生页承载摘要、多行输入弹层（autofocus、3–8 行、multiline、原 hint）、测试、busy、错误、warnings、无替换与输出；空输出用替换次数标题满足 Kotlin info.title 非空约束。行 id 为稳定角色，不携带 script id/正文。
-- generation/revision/overlay/ticketSerial 与 route/script/id/raw/host/active/live 连接/client/tavern 快照共同校验；异步结果与弹层返回复核 mounted、route、代次、script/raw、ticket/overlay/busy，旧结果不覆盖新测试、不 pop 新路由。新增 [native_tavern_regex_test_test.dart](../../app/test/tavern/native_tavern_regex_test_test.dart) 15 用例，编辑页试一下断言改原生入口，已加入 `tavern` 套件，全部待 CI 与真机验证。
-
-### 开发主线：酒馆草稿历史（未发布）
-
-- Android 的[酒馆草稿历史页](../../app/lib/ui/tavern/tavern_draft_history_page.dart)（`TavernDraftHistoryPage`）在 Android 进入[原生历史页](../../app/lib/ui/tavern/native_tavern_draft_history_page.dart)，非 Android 保留原 Flutter 页；公开构造与 `route(source)` 不变。Dart 保留 `_versions` future、加载/空态/错误重试、`_operation/_busy`、恢复确认、`tavernNewId` operationId、`restoreAuthoringRevision(physicalResourceId, revision, expectedAuthorityRevision, operationId)` 参数与顺序、receipt 三种结果、authority_conflict/其他错误、notice、`tavernCharacterDetailProvider` invalidate 与 `_versions=_read()` 刷新。
-- 原生页承载标题/副标题、版本 revision/current/time、恢复操作、busy/notice/error；恢复确认暂留 Flutter AlertDialog。行 id 为稳定位置，不携带 physicalResourceId/domainId。
-- ticket 覆盖 generation/source/physicalResourceId/route/host/active/live 连接/client/tavern/revision/overlay/busy/future/version/current；source/路由/主机/连接变化退休旧闭包，overlay 单调 token + open 状态防止旧确认 finally 污染新 overlay，迟到结果不 notice、不 invalidate、不 pop 新路由。新增 [native_tavern_draft_history_test.dart](../../app/test/tavern/native_tavern_draft_history_test.dart) 16 用例，已加入 `tavern` 套件，全部待 CI 与真机验证。
-
-### 开发主线：酒馆运行记录（未发布）
-
-- Android 的[酒馆运行记录页](../../app/lib/ui/tavern/tavern_runs_page.dart)（`TavernRunsPage`）在 Android 进入[原生运行记录页](../../app/lib/ui/tavern/native_tavern_runs_page.dart)，非 Android 保留原 Flutter 页；公开构造、`route(chatId)` 与 `limit=100` 不变。Dart 保留 `readAgentRuns(chatId,limit)`、family label/icon/line、danger、raw JSON 与 Flutter sheet。
-- 原生页承载标题、加载/空态/错误重试、运行摘要与 raw 记录操作；行 id 为稳定位置，不携带 run id/nodeId。route ticket 覆盖 generation/chatId/route/host/active/live 连接/client/tavern，row ticket 另捕获 revision、列表快照、位置、run 实例/id/nodeId；read serial、sheet overlay token 与自身返回 skip 标志拒绝迟到结果，卸载后忽略回调。新增 [native_tavern_runs_test.dart](../../app/test/tavern/native_tavern_runs_test.dart) 12 用例，已加入 `tavern` 套件，全部待 CI 与真机验证。
-
-### 开发主线：酒馆玩法包详情（未发布）
-
-- Android 的[酒馆玩法包详情页](../../app/lib/ui/tavern/tavern_pack_page.dart)（`TavernPackPage`）在 Android 进入[原生详情页](../../app/lib/ui/tavern/native_tavern_pack_page.dart)，非 Android 保留原 Flutter 页；公开构造与 `route` 不变。Dart 保留 catalog(true)、installedPackId 过滤、版本切换、`exportInstalledGameplayPack`/sink、withdraw 确认/expected/operationId/invalidate、global bindings、cast import、resources/declaration issues、loading/not found/removed/error/busy。
-- 原生页承载版本、global、cast、resources/declaration、导出/撤回与状态；版本选择、withdraw/cast 确认、issues sheet 与 global bindings 子页暂留原 Flutter helper。`tavern_pack_widgets.dart` 的 confirm/issues 增加可选 route observer，cast helper 增加可选 tavern/owns/waitForIssues，默认行为与 API 参数不变。
-- route/data ticket 覆盖 generation、packRef、route、主机、active/live 连接/client、tavern、AsyncValue/list/version 对象身份、位置、availability domain/revision；pack/version/host/connection/tavern/route 变化退休旧闭包，busy 拒绝重复 export/withdraw/cast，被覆盖路由拒绝迟到 export/sink。新增 [native_tavern_pack_test.dart](../../app/test/tavern/native_tavern_pack_test.dart) 25 用例，已加入 `tavern` 套件，全部待 CI 与真机验证。
-
-### 开发主线：酒馆玩法包绑定（未发布）
-
-- Android 的[酒馆玩法包绑定页](../../app/lib/ui/tavern/tavern_pack_bindings_page.dart)（`TavernPackBindingsPage`）在 Android 进入[原生绑定页](../../app/lib/ui/tavern/native_tavern_pack_bindings_page.dart)，非 Android 保留原 Flutter 页；公开构造与 `route` 不变。Dart 保留 snapshot/loadError/rows/busy/operation、排序与全部 edit、expected/operationId、committed/conflict/timer/details/unanswered、scope+packs invalidate、add/version/enable/remove/reset/cast/reorder/preview 与 DiscardGuard。
-- `_edits()` 保持 reorder 在先，随后按 rows 顺序 create/selectVersion/remove|setEnabled/resetOnce/setCastImports；`updateGameplayBindings` 仍传原 scope target、snapshot.token、operationId、edits，成功后 invalidate 顺序仍为 scope 后 packs。原生页使用合法 settings kind，启用态为独立 toggle；add/version/cast/actions sheet 与 preview 子页暂留原 Flutter helper。`showTavernActions` 增加可选 route observer，原调用行为不变。
-- ticket 覆盖 generation/revision/serial、route/current、host/active/live 连接/client/tavern、snapshot identity/scope、packs identity、row identity/index/packRef、busy 与 overlay；上下文变化清空旧 snapshot 并 reload，catalog 变化保留本地 edits 但退休旧闭包，版本/cast 子弹层不误退休。新增 [native_tavern_pack_bindings_test.dart](../../app/test/tavern/native_tavern_pack_bindings_test.dart) 28 用例，旧 packs fake 提升复用并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
-
-### 开发主线：酒馆玩法包组合预览（未发布）
-
-- Android 的[酒馆玩法包预览页](../../app/lib/ui/tavern/tavern_pack_preview_page.dart)（`TavernPackPreviewPage`）在 Android 进入[原生预览页](../../app/lib/ui/tavern/native_tavern_pack_preview_page.dart)，非 Android 保留原 Flutter 页；公开构造与 `route` 不变。Dart 保留 `resolveGameplayConfig(context, proposedScopes, validateCurrentState)`、sources/definitions/conflicts/fieldSources/resources/currentState、definition issues、`_plain` 递归、state validated/valueExists/issues 与错误/加载。
-- 原生页承载标题/副标题、加载/错误重试、来源/定义/冲突/字段/资源/当前状态与 note；Kotlin 拒绝空标题，纯文本行使用非空「·」标题 + selectable mono detail。definition issues sheet 暂留原 Flutter helper；行 id 为稳定角色/位置，不携带 pack id/路径/正文。
-- proposed 深拷贝为请求快照；activeHost/activeConnection/liveConnection/tavern 监听、didUpdateWidget 输入快照与 route 代次共同 fence。issues 弹层记录自己的 route，覆盖返回显式退休并重载，context 变化只关闭自己弹层，不 pop 替代路由。新增 [native_tavern_pack_preview_test.dart](../../app/test/tavern/native_tavern_pack_preview_test.dart) 21 用例，已加入 `tavern` 套件，全部待 CI 与真机验证。
-
-### 开发主线：酒馆独立世界书列表（未发布）
-
-- Android 的[酒馆世界书列表](../../app/lib/ui/tavern/tavern_lorebooks_page.dart)（`TavernLorebooksPage`）在 Android 进入[原生世界书列表](../../app/lib/ui/tavern/native_tavern_lorebooks_page.dart)，非 Android 保留原 Flutter 页；公开构造、`route`、`tavernLorebooksProvider` 与共享 binding tile/picker 不变。Dart 保留逐文件 import/notice/invalidate、global bind/unbind 顺序、export/sink、删除确认/先解绑后删/Feel.thud/invalidate、打开条目与报告导航。
-- 原生页用 `NativeSettingsPage` + `NativeActionPanel` 承载标题/导入/加载错误重试/空态、世界书摘要/global、打开/绑定/报告/导出/删除；文件 picker、分享 sink 与 `TavernLibraryBookPage` 条目页暂留原 Flutter helper/子页。行 id 为稳定角色/位置，不携带 book id/标题。
-- ticket 覆盖 generation/revision/route/host/active/live 连接/client/tavern、AsyncValue/books/global 列表身份、位置与 book 对象；operation serial + busy lease 防重复，文件 picker 返回保留当前 import lease，动作/确认 overlay 纳入跟踪。新增 [native_tavern_lorebooks_test.dart](../../app/test/tavern/native_tavern_lorebooks_test.dart) 23 用例，旧 lorebooks/binding 测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
-
-### 开发主线：世界书条目主页（未发布）
-
-- Android 的[世界书条目主页](../../app/lib/ui/tavern/tavern_library_book_page.dart)（`TavernLibraryBookPage`）在 Android 进入[原生条目主页](../../app/lib/ui/tavern/native_tavern_library_book_page.dart)，非 Android 保留原 Flutter 页；公开构造、`route`、`TavernLibraryBook`、provider 与 `TavernLibraryBookHome` 不变。Dart 保留标题/空态/note、条目摘要/关键词/常驻、`home.update(tavern,index,{'enabled':on})` 后 `home.refresh(ref)`、添加/编辑 `TavernLorebookEntryPage.routeIn` 与错误重试。
-- 原生行 id 仅稳定角色/位置，不携带 bookId/entry id/正文。书快照替换递增代次；写操作另校验 revision、busy、provider 快照、entry index/raw，迟到结果不 refresh、不弹旧错误；子页 overlay 返回只做带代次/overlay 的清理，旧闭包不能打开新页面，`_closeOverlays` 不弹出替代路由。新增 [native_tavern_library_book_test.dart](../../app/test/tavern/native_tavern_library_book_test.dart) 17 用例，已加入 `tavern` 套件，全部待 CI 与真机验证。
-
-### 开发主线：酒馆草稿编辑（未发布）
-
-- Android 的[酒馆草稿编辑页](../../app/lib/ui/tavern/tavern_draft_page.dart)（`TavernDraftPage`）在 Android 进入[原生草稿编辑页](../../app/lib/ui/tavern/native_tavern_draft_page.dart)，非 Android 保留原 Flutter 页；公开构造与 `route` 不变。Dart 保留 draft/runs 读取、选择依赖、预览校验、apply/save-as/rebase/remove/delete、AI run 订阅/重连、历史/提示词/试玩/导出导航、结果文案、busy、DiscardGuard 与迟到结果 fence。
-- 原生页承载字段摘要、保存/另存为/历史/试玩/导出/删除与 AI 操作；单条变更 before/after、AI 对话/历史全文、提示词预览、试玩、角色页与打包导出暂留 Flutter 弹层/子页。行 id 为稳定位置/角色，不携带 draftId/标题/正文。
-- 新增 [native_tavern_draft_test.dart](../../app/test/tavern/native_tavern_draft_test.dart) 23 用例，覆盖读取/校验/apply/save-as/rebase/delete/AI 流式完成、历史/提示词/试玩返回刷新、DiscardGuard、busy、A→B→A 与迟到结果，已加入 `tavern` 套件，全部待 CI 与真机验证。
 
 ### 原生界面验证分工
 
@@ -517,7 +368,7 @@
 
 ### 2.3.18：Android 会话顶栏
 
-[主聊天与外部 Agent 顶栏](../../app/lib/ui/chat/native_chat_header.dart)在 Android 使用同一 [Kotlin 控件](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeChatHeader.kt)。菜单或返回、标题与状态、任务、成员、模型、蜂群、通话和宽窗详情按可用性展示；窄屏先压缩文字，再横滑。Dart 核对主机、连接、会话、版本和事件，加载失败只重试，其他平台保留现有顶栏。
+[主聊天与外部 Agent 顶栏](../../app/lib/ui/chat/native_chat_header.dart)在 Android 使用同一 [Kotlin 控件](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeChatHeader.kt)。菜单或返回、标题与状态、任务、成员、模型、通话和宽窗详情按可用性展示；窄屏先压缩文字，再横滑。Dart 核对主机、连接、会话、版本和事件，加载失败只重试，其他平台保留现有顶栏。
 
 - `1eea2a10` 只登记待办，并未实现开关。现已移除 Android 顶栏重复的「新对话」键，保留右滑菜单、输入区和其他平台的入口及几何回归。
 - [设置 → 语音 → 语音通话](../../app/lib/ui/settings/voice_settings_page.dart)新增「会话界面语音通话」，新装和旧存档均默认关闭，开关只影响顶栏。外部 Agent 限已连接且空闲的活跃会话；仅跟随本次消息的回显，不唤醒、排队或替人审批。听写、按住说话及其他通话入口不变。
@@ -545,13 +396,13 @@
 
 ### 待迁移范围
 
-- **UI**：`RootGate/HomeShell`、会话抽屉、聊天输入区、设置/渠道、文件/终端/插件、工坊/酒馆、伙伴/宠物、远程/配对、更新与诊断。逐组迁移，不按文件数量估算进度。
-- **系统服务**：Kotlin 插件已覆盖 Runtime、Notify、Update、Files、Media/Voice、Phone、Companion、Pet、Shortcuts、Usage、Performance；未完成的是 Dart 侧状态机、偏好、重试/缓存/权限编排和对应原生 UI。
+- **UI**：`RootGate/HomeShell`、会话抽屉、聊天输入区、设置/渠道、文件/终端/插件、远程/配对、更新与诊断。逐组迁移，不按文件数量估算进度。
+- **系统服务**：Kotlin 插件已覆盖 Runtime、Notify、Update、Files、Media/Voice、Phone、Shortcuts、Usage、Performance；未完成的是 Dart 侧状态机、偏好、重试/缓存/权限编排和对应原生 UI。
 - **验收**：每个服务同时核对“OS 调用成功”和“应用状态收敛”；进程死亡、权限拒绝、用户取消、后台限制、存储不足和更新安装未确认都不能留下永久 busy 或重复任务。
 
 ## 8. 跨平台共享边界
 
-- `.github/workflows/pocket.yml` 的 Android verify 包含 Dart 客户端、Flutter、Kotlin 和运行时测试；共享包还被 `app/lib/desktop`、OHOS/Linux、远程与 Companion 代码引用。
+- `.github/workflows/pocket.yml` 的 Android verify 包含 Dart 客户端、Flutter、Kotlin 和运行时测试；共享包还被 `app/lib/desktop`、OHOS/Linux 与远程代码引用。
 - 原生化不得把 Android 专用语义写回共享协议层；需要先扩展带版本的契约，再由 Android Kotlin 与共享 Dart 实现对齐。
 - 验收：共享包测试、Android 双态会话测试、桌面/其他平台编译或既有 CI 均不回归；协议样本和错误码保持兼容。
 
@@ -559,7 +410,7 @@
 
 - [ ] 生产主流程不再依赖 `main.dart → DshApp → MaterialApp/RootGate/HomeShell` 作为 UI 入口。
 - [ ] 本机会话的读取、历史行、写操作、取消、审批、提问和宿主请求均有原生主权实现，且读写恰好一次。
-- [ ] 外部 Agent 与蜂群的会话、模型、权限、任务和房间状态机迁入 Kotlin。
+- [ ] 外部 Agent 的会话、模型、权限和任务状态机迁入 Kotlin。
 - [ ] 主要功能页面和系统服务状态机迁入 Kotlin；Flutter 仅保留明确批准的适配层或已退出主流程。
 - [ ] SSH/配对转发与中继边界仍由 Dart 承担，且有独立接口和回归，不被误计入“待原生化”。
 - [ ] 共享包和其他平台不因 Android 原生化破坏；协议、样本和错误码兼容。
@@ -569,7 +420,7 @@
 
 - 入口：`app/lib/main.dart`、`app/lib/app.dart`、`app/lib/ui/shell/root_gate.dart`、`app/lib/ui/shell/home_shell.dart`、`app/android/.../DshFlutterEngine.kt`
 - 会话与权限：`app/lib/state/chat_state.dart`、`native_chat_follow.dart`、`native_session_bridge.dart`、`NativeSessionPlugin.kt`、`native/.../Session{Owner,Follow,Mux,Transport,Rows,Sync}.kt`
-- Agent/蜂群：`app/lib/state/agent_backend_state.dart`、`hive_state.dart`、`packages/dsh_client/lib/src/{agent_*,hive_watch}.dart`、`app/lib/ui/hive/*`
-- UI/服务：`app/lib/ui/*`、`app/lib/state/{notify_state,update_state,terminal_state,companion_state,connection_state}.dart`、`app/android/.../*Plugin.kt`
+- Agent：`app/lib/state/agent_backend_state.dart`、`packages/dsh_client/lib/src/agent_*.dart`
+- UI/服务：`app/lib/ui/*`、`app/lib/state/{notify_state,update_state,terminal_state,connection_state}.dart`、`app/android/.../*Plugin.kt`
 - 保留边界：`app/lib/remote/{ssh,computer,relay}/*`、`packages/{dsh_client,dsh_remote,dartssh2}`
-- 验收：`docs/design/native-session-in-app.md`、`native-session-coverage.md`、`.github/workflows/pocket.yml:87-121`、`app/test/chat/native_*`、`app/test/hive/*`、`app/test/update/*`、`native/src/test/*`
+- 验收：`docs/design/native-session-in-app.md`、`native-session-coverage.md`、`.github/workflows/pocket.yml:87-121`、`app/test/chat/native_*`、`app/test/update/*`、`native/src/test/*`

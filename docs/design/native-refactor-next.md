@@ -1,5 +1,7 @@
 # DSH Pocket 原生重构接手指南
 
+> 历史交接：蜂巢、伙伴、宠物、酒馆和创意工坊已移除；下文相关实现与验收记录仅供追溯，不再作为当前开发范围。
+
 ## 2026-12-19 · 只读订阅开发分支
 
 **正式包与本节代码的边界**　[2.3.4+12191510](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.4%2B12191510) 对应主线 `ad9bdca`。以下内容在 `feature/dsghw-native-follow` 分支（传输层 `152c44b`，Android 生命周期 `e8dac1e`，隔离探针 `063b734`），不在该安装包中。整体架构见下节。
