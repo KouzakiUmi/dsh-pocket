@@ -187,6 +187,8 @@ function commandExistsOnPath(command, pathValue = process.env.PATH) {
   return commandPathOnPath(command, pathValue) !== undefined;
 }
 
+const piCommand = () => process.env.PI_ACP_PI_COMMAND?.trim() || 'pi';
+
 /** Inside the chroot, a host rootfs path is the guest's matching absolute path. */
 function guestExecutablePath(file) {
   const root = process.env.DSH_GO_DIRECT_ROOTFS;
@@ -492,7 +494,7 @@ export class AgentHub {
       const oauth = oauthInfo.status;
       const cliConfigured = oauth === 'ok' ||
         (kiro && oauthInfo.detail === 'api-key') ||
-        ((backend.id === 'acp:qwen' || backend.id === 'acp:pi' || backend.id === 'acp:devin') &&
+        ((backend.id === 'acp:qwen' || backend.id === 'acp:pi' || backend.id === 'acp:opencode' || backend.id === 'acp:devin') &&
           detectCliConfig(backend.id, { dataDir: this.#dataDir(backend.id) }));
       return {
         id: backend.id,
@@ -632,7 +634,7 @@ export class AgentHub {
     if (id === 'claude' || id === 'codex' || id === 'acp:agy') return this.#login.installed(id);
     if (id === 'acp:pi') {
       const command = this.#specs.get(id)?.command;
-      if (command === 'pi-acp') return commandExistsOnPath('pi-acp') && commandExistsOnPath('pi');
+      if (command === 'pi-acp') return commandExistsOnPath('pi-acp') && commandExistsOnPath(piCommand());
       return command ? commandExistsOnPath(command) : this.#login.installed(id);
     }
     const command = this.#specs.get(id)?.command;
@@ -644,7 +646,7 @@ export class AgentHub {
     if (!detection || detection.installed !== true) return detection;
     const spec = this.#specs.get(id);
     if (id === 'acp:pi' && spec?.command === 'pi-acp' &&
-        !(commandExistsOnPath('pi-acp') && commandExistsOnPath('pi'))) {
+        !(commandExistsOnPath('pi-acp') && commandExistsOnPath(piCommand()))) {
       return {
         ...detection,
         installed: false,
@@ -666,7 +668,7 @@ export class AgentHub {
     });
     const cliConfigured = oauth.status === 'ok' ||
       (id === 'acp:kiro' && oauth.detail === 'api-key') ||
-      ((id === 'acp:qwen' || id === 'acp:pi' || id === 'acp:devin') && detectCliConfig(id, { dataDir: this.#dataDir(id) }));
+      ((id === 'acp:qwen' || id === 'acp:pi' || id === 'acp:opencode' || id === 'acp:devin') && detectCliConfig(id, { dataDir: this.#dataDir(id) }));
     return {
       backend: id,
       label: backend.descriptor.label,

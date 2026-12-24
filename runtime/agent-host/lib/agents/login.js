@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { bundledClaude } from './claude-sdk.js';
@@ -82,6 +82,16 @@ function stopOnAbort(child, signal, timeoutMs) {
 
 /** A CLI's executable; npm's Windows shim runs through its JS entry, never a shell. */
 function hostCommand(name, label, shimEntry) {
+  if (isAbsolute(name) || name.includes('/') || name.includes('\\')) {
+    try {
+      if (!statSync(name).isFile()) throw new Error('not a file');
+      accessSync(name, process.platform === 'win32' ? constants.F_OK : constants.X_OK);
+      const target = realpathSync(name);
+      return /\.[cm]?js$/.test(target) ? [process.execPath, target] : [name];
+    } catch {
+      throw new AgentError('not-installed', `${label} is not executable at the configured path`);
+    }
+  }
   const names = process.platform === 'win32' ? [`${name}.exe`, ...(shimEntry ? [`${name}.cmd`] : [])] : [name];
   const localBin = join(homedir(), '.local', 'bin');
   const directories = [...(process.env.PATH ?? '').split(delimiter).filter(Boolean), localBin];
@@ -107,7 +117,12 @@ function hostCommand(name, label, shimEntry) {
 function commandOf(backend, bundledClaude) {
   if (backend === 'codex') return hostCommand('codex', 'Codex', ['node_modules', '@openai', 'codex', 'bin', 'codex.js']);
   if (backend === 'acp:agy') return hostCommand('agy', 'agy');
-  if (backend === 'acp:pi') return hostCommand('pi', 'pi', ['node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'bundle', 'cli.js']);
+  if (backend === 'acp:pi') {
+    const override = process.env.PI_ACP_PI_COMMAND?.trim();
+    return override
+      ? hostCommand(override, 'pi')
+      : hostCommand('pi', 'pi', ['node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'bundle', 'cli.js']);
+  }
   try {
     return hostCommand('claude', 'Claude Code', ['node_modules', '@anthropic-ai', 'claude-code', 'cli.js']);
   } catch (error) {
@@ -125,6 +140,17 @@ export function anyAgentInstalled(dataRoot) {
       return true;
     } catch { /* Not on this host. */ }
   }
+  for (const [command, label] of [['qwen', 'Qwen Code'], ['opencode', 'OpenCode']]) {
+    try {
+      hostCommand(command, label);
+      return true;
+    } catch { /* Not on this host. */ }
+  }
+  try {
+    commandOf('acp:pi', () => bundledClaude(dataRoot));
+    hostCommand('pi-acp', 'pi-acp');
+    return true;
+  } catch { /* Pi needs both its CLI and ACP adapter. */ }
   return ['codex', 'acp:agy', 'claude'].some(backend => {
     try { return Boolean(commandOf(backend, () => bundledClaude(dataRoot))); } catch { return false; }
   });

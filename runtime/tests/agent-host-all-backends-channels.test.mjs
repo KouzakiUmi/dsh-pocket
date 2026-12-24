@@ -204,14 +204,14 @@ function fixture(t, { realAcp = false, gatewayOpts } = {}) {
       key,
       label: key,
       command: process.execPath,
-      args: [script, records, key, ...(key === 'qwen' ? ['--experimental-acp'] : ['acp'])],
+      args: [script, records, key, ...(key === 'qwen' ? ['--acp'] : ['acp'])],
       versionArgs: [script, records, key, '--version'],
     }))
     : [
       { key: 'agy', label: 'Antigravity', command: 'agy', args: ['acp'] },
       { key: 'pi', label: 'Pi', command: 'pi-acp', args: [] },
       { key: 'opencode', label: 'OpenCode', command: 'opencode', args: ['acp'] },
-      { key: 'qwen', label: 'Qwen Code', command: 'qwen', args: ['--experimental-acp'] },
+      { key: 'qwen', label: 'Qwen Code', command: 'qwen', args: ['--acp'] },
     ];
 
   const gw = createMockGatewayModule(gatewayOpts);
@@ -515,7 +515,7 @@ test('acp:opencode, acp:qwen, and acp:custom-* inject isolated env/config/args w
   assert.equal(qwenCall.env.OPENAI_BASE_URL, 'https://openai.relay.example.com/v1');
   assert.equal(qwenCall.env.OPENAI_API_KEY, KEY_A);
   assert.equal(qwenCall.env.OPENAI_MODEL, 'model-primary');
-  assert.deepEqual(qwenCall.argv, ['--experimental-acp', '--auth-type', 'openai', '--model', 'model-primary']);
+  assert.deepEqual(qwenCall.argv, ['--acp', '--auth-type', 'openai', '--model', 'model-primary']);
   assert.deepEqual(JSON.parse(readFileSync(join(f.home, '.qwen', 'settings.json'), 'utf8')), { security: { auth: { selectedType: 'qwen-oauth' } } });
   await f.hub.close(kQwen);
 
@@ -523,7 +523,7 @@ test('acp:opencode, acp:qwen, and acp:custom-* inject isolated env/config/args w
   await f.run({ op: 'channel-use', channelId: null, backend: 'acp:qwen' });
   const kQwen2 = await f.hub.start({ backendId: 'acp:qwen', target: { kind: 'create', cwd: f.root } });
   const qwenAfter = f.calls().filter(c => c.tag === 'qwen' && c.method === 'session/new').at(-1);
-  assert.deepEqual(qwenAfter.argv, ['--experimental-acp']);
+  assert.deepEqual(qwenAfter.argv, ['--acp']);
   assert.equal(qwenAfter.env.OPENAI_API_KEY, undefined);
   await f.hub.close(kQwen2);
 

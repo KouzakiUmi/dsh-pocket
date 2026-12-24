@@ -2,9 +2,15 @@
 // Inspects only each CLI's own local credential store without spawning
 // processes or letting an active third-party channel mask sign-in state.
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+
+const require = createRequire(import.meta.url);
+const DatabaseSync = (() => {
+  try { return require('node:sqlite').DatabaseSync; } catch { return undefined; }
+})();
 
 const NATIVE_PROTOCOL = {
   claude: 'anthropic',
@@ -70,8 +76,9 @@ function readTextQuiet(file, maxBytes) {
 const TERMINAL_CREDENTIAL_MAX_BYTES = 64 * 1024;
 
 function detectPerch(env, home, platform) {
-  if (platform === 'darwin') return { status: 'unknown', detail: 'keychain' };
-  const dir = expandTilde(env.PERCH_CLI_AUTH_DIR?.trim(), home) || join(home, '.perch');
+  const configured = env.PERCH_CLI_AUTH_DIR?.trim();
+  if (platform === 'darwin' && !configured) return { status: 'unknown', detail: 'keychain' };
+  const dir = expandTilde(configured, home) || join(home, '.perch');
   const session = readJsonQuiet(join(dir, 'cli-auth-session.json'), { maxBytes: TERMINAL_CREDENTIAL_MAX_BYTES });
   if (isRecord(session) && nonEmpty(session.accessToken)) return { status: 'ok', detail: 'oauth-file' };
   return { status: 'missing' };
@@ -86,10 +93,16 @@ function devinKeyFromToml(text) {
   return false;
 }
 
-function detectDevin(env, home) {
+function detectDevin(env, home, platform) {
   const dataHome = expandTilde(env.XDG_DATA_HOME?.trim(), home) || join(home, '.local', 'share');
-  if (devinKeyFromToml(readTextQuiet(join(dataHome, 'devin', 'credentials.toml'), TERMINAL_CREDENTIAL_MAX_BYTES))) {
-    return { status: 'ok', detail: 'credentials-file' };
+  const candidates = [join(dataHome, 'devin', 'credentials.toml')];
+  if (platform === 'win32' && env.APPDATA?.trim()) {
+    candidates.push(join(env.APPDATA.trim(), 'devin', 'credentials.toml'));
+  }
+  for (const file of candidates) {
+    if (devinKeyFromToml(readTextQuiet(file, TERMINAL_CREDENTIAL_MAX_BYTES))) {
+      return { status: 'ok', detail: 'credentials-file' };
+    }
   }
   return { status: 'missing' };
 }
@@ -366,22 +379,72 @@ function qwenCliConfigured(env, home) {
   return qwenModelProvidersConfigured(settings.modelProviders, settingsEnv, env);
 }
 
-function detectOpenCode(env, home, platform) {
-  const candidates = [
-    join(expandTilde(env.XDG_DATA_HOME?.trim(), home) || join(home, '.local', 'share'), 'opencode', 'auth.json'),
-  ];
-  if (platform === 'win32' && env.LOCALAPPDATA?.trim()) {
-    candidates.push(join(env.LOCALAPPDATA.trim(), 'opencode', 'auth.json'));
+function openCodeDataDirs(env, home, platform) {
+  const dirs = [expandTilde(env.XDG_DATA_HOME?.trim(), home) || join(home, '.local', 'share')];
+  if (platform === 'win32') {
+    if (env.LOCALAPPDATA?.trim()) dirs.push(env.LOCALAPPDATA.trim());
+    else if (env.APPDATA?.trim()) dirs.push(env.APPDATA.trim());
   }
-  for (const file of candidates) {
-    const auth = readJsonQuiet(file);
+  return [...new Set(dirs)];
+}
+
+function openCodeDatabaseCandidates(env, dirs) {
+  const candidates = [];
+  const configured = env.OPENCODE_DB?.trim();
+  if (configured && configured !== ':memory:') candidates.push(resolve(dirs[0], 'opencode', configured));
+  for (const dir of dirs) {
+    try {
+      const openCodeDir = join(dir, 'opencode');
+      for (const entry of readdirSync(openCodeDir, { withFileTypes: true })) {
+        if (entry.isFile() && /^opencode(?:-[A-Za-z0-9._-]+)?\.db$/.test(entry.name)) {
+          candidates.push(join(openCodeDir, entry.name));
+        }
+      }
+    } catch { /* No OpenCode database in this data directory. */ }
+  }
+  return [...new Set(candidates)];
+}
+
+function detectOpenCodeDatabase(file) {
+  if (!DatabaseSync) return undefined;
+  let db;
+  try {
+    db = new DatabaseSync(file, { readOnly: true });
+    const rows = db.prepare('SELECT value FROM credential LIMIT 256').all();
+    let apiKey = false;
+    for (const row of rows) {
+      let value;
+      try { value = JSON.parse(row.value); } catch { continue; }
+      if (!isRecord(value)) continue;
+      if (value.type === 'oauth') return { status: 'ok', detail: 'sqlite' };
+      if (value.type === 'key' && nonEmpty(value.key)) apiKey = true;
+    }
+    return apiKey ? { status: 'missing', detail: 'api-key' } : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    try { db?.close(); } catch { /* Already closed or unusable. */ }
+  }
+}
+
+function detectOpenCode(env, home, platform) {
+  const dirs = openCodeDataDirs(env, home, platform);
+  let apiKey = false;
+  for (const dir of dirs) {
+    const auth = readJsonQuiet(join(dir, 'opencode', 'auth.json'), { maxBytes: TERMINAL_CREDENTIAL_MAX_BYTES });
     if (!auth) continue;
     const providers = Object.entries(auth)
       .filter(([, entry]) => isRecord(entry) && (entry.type === 'oauth' || Boolean(entry.refresh || entry.access)))
       .map(([provider]) => provider);
     if (providers.length > 0) return { status: 'ok', detail: providers.sort().join(',') };
+    if (Object.values(auth).some(entry => isRecord(entry) && entry.type === 'api' && nonEmpty(entry.key))) apiKey = true;
   }
-  return { status: 'missing' };
+  for (const file of openCodeDatabaseCandidates(env, dirs)) {
+    const found = detectOpenCodeDatabase(file);
+    if (found?.status === 'ok') return found;
+    if (found?.detail === 'api-key') apiKey = true;
+  }
+  return apiKey ? { status: 'missing', detail: 'api-key' } : { status: 'missing' };
 }
 
 /**
@@ -405,7 +468,7 @@ export function detectOAuth(backendId, { env = process.env, home, platform = pro
     case 'acp:qwen': return detectQwen(env, resolvedHome);
     case 'acp:opencode': return detectOpenCode(env, resolvedHome, platform);
     case 'acp:perch': return detectPerch(env, resolvedHome, platform);
-    case 'acp:devin': return detectDevin(env, resolvedHome);
+    case 'acp:devin': return detectDevin(env, resolvedHome, platform);
     default: return { status: 'unknown' };
   }
 }
@@ -420,8 +483,12 @@ export function detectCliConfig(backendId, { env = process.env, home, platform =
   switch (backendId) {
     case 'acp:qwen': return qwenCliConfigured(env, resolvedHome);
     case 'acp:pi': return detectPiState(env, resolvedHome, dataDir).configured;
+    case 'acp:opencode': {
+      const result = detectOpenCode(env, resolvedHome, platform);
+      return result.status === 'ok' || result.detail === 'api-key';
+    }
     case 'acp:devin':
-      return nonEmpty(env.WINDSURF_API_KEY) || detectDevin(env, resolvedHome).status === 'ok';
+      return nonEmpty(env.WINDSURF_API_KEY) || detectDevin(env, resolvedHome, platform).status === 'ok';
     default: return detectOAuth(backendId, { env, home: resolvedHome, platform, dataDir }).status === 'ok';
   }
 }

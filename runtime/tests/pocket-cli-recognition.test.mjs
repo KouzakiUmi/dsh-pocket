@@ -113,6 +113,9 @@ for (const { name, oauth, kiro } of mirrors) {
     const customPerch = join(root, 'perch-custom');
     writeJson(join(customPerch, 'cli-auth-session.json'), { accessToken: perchToken });
     assert.equal(oauth.detectOAuth('acp:perch', { home, env: { ...env, PERCH_CLI_AUTH_DIR: customPerch } }).status, 'ok');
+    assert.equal(oauth.detectOAuth('acp:perch', {
+      home, env: { ...env, PERCH_CLI_AUTH_DIR: customPerch }, platform: 'darwin',
+    }).status, 'ok', 'an explicit auth dir still applies on macOS');
     rmSync(customPerch, { recursive: true, force: true });
     mkdirSync(join(home, 'rel-perch'), { recursive: true });
     writeJson(join(home, 'rel-perch', 'cli-auth-session.json'), { accessToken: perchToken });
@@ -156,6 +159,13 @@ for (const { name, oauth, kiro } of mirrors) {
     assert.equal(oauth.detectOAuth('acp:devin', { home, env: { ...env, XDG_DATA_HOME: xdg } }).status, 'ok');
     assert.equal(oauth.detectOAuth('acp:devin', { home, env: { ...env, XDG_DATA_HOME: join(root, 'xdg-empty') } }).status, 'missing');
 
+    const appData = join(root, 'appdata');
+    mkdirSync(join(appData, 'devin'), { recursive: true });
+    writeFileSync(join(appData, 'devin', 'credentials.toml'), `windsurf_api_key = "${devinKey}"\n`);
+    assert.equal(oauth.detectOAuth('acp:devin', {
+      home, env: { ...env, APPDATA: appData }, platform: 'win32',
+    }).status, 'ok', 'Windows Devin credentials live under APPDATA');
+
     // WINDSURF_API_KEY configures the CLI but never counts as account OAuth.
     rmSync(devinFile, { force: true });
     const envKey = { ...env, WINDSURF_API_KEY: 'synthetic-env-windsurf-secret' };
@@ -169,6 +179,51 @@ for (const { name, oauth, kiro } of mirrors) {
     writeJson(perchFile, { accessToken: perchToken });
     assert.deepEqual(oauth.detectOAuth('acp:kiro', { home, env }), { status: 'unknown' });
     assert.equal(oauth.detectCliConfig('acp:kiro', { home, env }), false);
+  });
+
+  test(`${name}: OpenCode API keys stay config while OAuth and SQLite credentials are recognized`, async t => {
+    const { root, home } = makeHome(t);
+    const xdg = join(root, 'xdg');
+    const env = { HOME: home, USERPROFILE: home, XDG_DATA_HOME: xdg };
+    const dir = join(xdg, 'opencode');
+    const authFile = join(dir, 'auth.json');
+    const secret = 'synthetic-opencode-key';
+
+    assert.deepEqual(oauth.detectOAuth('acp:opencode', { home, env }), { status: 'missing' });
+    assert.equal(oauth.detectCliConfig('acp:opencode', { home, env }), false);
+
+    writeJson(authFile, { openai: { type: 'api', key: secret } });
+    assert.deepEqual(oauth.detectOAuth('acp:opencode', { home, env }), { status: 'missing', detail: 'api-key' });
+    assert.equal(oauth.detectCliConfig('acp:opencode', { home, env }), true);
+    assert.equal(JSON.stringify(oauth.detectOAuth('acp:opencode', { home, env })).includes(secret), false);
+
+    writeJson(authFile, { openai: { type: 'oauth', refresh: 'synthetic-opencode-refresh' } });
+    assert.equal(oauth.detectOAuth('acp:opencode', { home, env }).status, 'ok');
+    rmSync(authFile, { force: true });
+
+    let sqlite;
+    try { sqlite = await import('node:sqlite'); }
+    catch {
+      t.diagnostic('node:sqlite unavailable; legacy auth.json assertions passed, SQLite assertions skipped');
+      return;
+    }
+    const dbFile = join(dir, 'opencode.db');
+    let db = new sqlite.DatabaseSync(dbFile);
+    try {
+      db.exec('CREATE TABLE credential (id TEXT PRIMARY KEY, value TEXT NOT NULL)');
+      db.prepare('INSERT INTO credential (id, value) VALUES (?, ?)')
+        .run('synthetic-key', JSON.stringify({ type: 'key', key: secret }));
+    } finally { db.close(); }
+    assert.deepEqual(oauth.detectOAuth('acp:opencode', { home, env }), { status: 'missing', detail: 'api-key' });
+    assert.equal(oauth.detectCliConfig('acp:opencode', { home, env }), true);
+
+    db = new sqlite.DatabaseSync(dbFile);
+    try {
+      db.prepare('UPDATE credential SET value = ? WHERE id = ?')
+        .run(JSON.stringify({ type: 'oauth', refresh: 'synthetic', access: 'synthetic' }), 'synthetic-key');
+    } finally { db.close(); }
+    assert.deepEqual(oauth.detectOAuth('acp:opencode', { home, env }), { status: 'ok', detail: 'sqlite' });
+    assert.equal(JSON.stringify(oauth.detectOAuth('acp:opencode', { home, env })).includes(secret), false);
   });
 
   test(`${name}: Qwen official OAuth/subscription is distinct from Token Plan/API config`, t => {
@@ -567,15 +622,18 @@ for (const { name, Hub, installed, kiro } of mirrors) {
     const { root, home } = makeHome(t);
     const original = process.env.PATH;
     const savedHome = process.env.HOME, savedProfile = process.env.USERPROFILE;
+    const savedPi = process.env.PI_ACP_PI_COMMAND;
     t.after(() => {
       process.env.PATH = original;
       if (savedHome === undefined) delete process.env.HOME; else process.env.HOME = savedHome;
       if (savedProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = savedProfile;
+      if (savedPi === undefined) delete process.env.PI_ACP_PI_COMMAND; else process.env.PI_ACP_PI_COMMAND = savedPi;
     });
     // Isolate HOME: hostCommand also checks ~/.local/bin.
     process.env.HOME = home;
     process.env.USERPROFILE = home;
-    for (const command of ['kiro-cli', 'perch', 'devin']) {
+    delete process.env.PI_ACP_PI_COMMAND;
+    for (const command of ['kiro-cli', 'perch', 'devin', 'qwen', 'opencode']) {
       const bin = join(root, command);
       process.env.PATH = bin;
       assert.equal(installed(root), false);
@@ -588,6 +646,15 @@ for (const { name, Hub, installed, kiro } of mirrors) {
       assert.equal(installed(root), true, `${command} in ~/.local/bin`);
       rmSync(join(home, '.local', 'bin'), { recursive: true, force: true });
     }
+    const piOverride = makeExecutable(root, 'pi-override');
+    process.env.PI_ACP_PI_COMMAND = piOverride;
+    const piBin = join(root, 'pi-acp');
+    process.env.PATH = piBin;
+    assert.equal(installed(root), false, 'pi override alone lacks pi-acp');
+    makeExecutable(piBin, 'pi-acp');
+    assert.equal(installed(root), true, 'pi-acp plus PI_ACP_PI_COMMAND is installed');
+    rmSync(join(piBin, 'pi-acp'), { force: true });
+    assert.equal(installed(root), false);
   });
 
   test(`${name}: list exposes cliConfigured without faking OAuth/auth and checks new ACP installs`, async t => {
@@ -596,8 +663,8 @@ for (const { name, Hub, installed, kiro } of mirrors) {
     const agentDir = join(home, '.pi', 'agent');
     const qwenDir = join(home, '.qwen');
     const dataRoot = join(root, 'agents');
-    const names = ['HOME', 'USERPROFILE', 'PI_CODING_AGENT_DIR', 'QWEN_HOME', 'DSH_HOME', 'PATH',
-      'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'XDG_DATA_HOME', 'WINDSURF_API_KEY', 'PERCH_CLI_AUTH_DIR'];
+    const names = ['HOME', 'USERPROFILE', 'PI_CODING_AGENT_DIR', 'PI_ACP_PI_COMMAND', 'QWEN_HOME', 'DSH_HOME', 'PATH',
+      'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'XDG_DATA_HOME', 'OPENCODE_DB', 'WINDSURF_API_KEY', 'PERCH_CLI_AUTH_DIR'];
     const saved = Object.fromEntries(names.map(key => [key, process.env[key]]));
     t.after(() => {
       for (const [key, value] of Object.entries(saved)) {
@@ -609,12 +676,14 @@ for (const { name, Hub, installed, kiro } of mirrors) {
       HOME: home,
       USERPROFILE: home,
       PI_CODING_AGENT_DIR: agentDir,
+      PI_ACP_PI_COMMAND: '',
       QWEN_HOME: qwenDir,
       DSH_HOME: join(root, 'dsh'),
       PATH: bin,
       CLAUDE_CONFIG_DIR: join(root, 'claude'),
       CODEX_HOME: join(root, 'codex'),
       XDG_DATA_HOME: join(root, 'xdg'),
+      OPENCODE_DB: '',
       WINDSURF_API_KEY: '',
     });
     const backend = id => ({
@@ -628,7 +697,8 @@ for (const { name, Hub, installed, kiro } of mirrors) {
       codexBackend: backend('codex'),
       ACP_PRESETS: [
         { key: 'pi', label: 'Pi', command: 'pi-acp', args: [], hint: 'Install Pi and its ACP adapter.' },
-        { key: 'qwen', label: 'Qwen Code', command: 'qwen', args: ['--experimental-acp'], hint: 'Install Qwen Code.' },
+        { key: 'qwen', label: 'Qwen Code', command: 'qwen', args: ['--acp'], hint: 'Install Qwen Code.' },
+        { key: 'opencode', label: 'OpenCode', command: 'opencode', args: ['acp'], hint: 'Install OpenCode.' },
         { key: 'devin', label: 'Devin', command: 'devin', args: ['acp'], hint: 'Install Devin.' },
       ],
       createAcpBackend: spec => backend(`acp:${spec.key}`),
@@ -650,6 +720,7 @@ for (const { name, Hub, installed, kiro } of mirrors) {
       model: { name: 'qwen3.8-max' },
     });
     writeJson(join(agentDir, 'auth.json'), { deepseek: { type: 'api_key', key: 'synthetic-pi-api-key' } });
+    writeJson(join(root, 'xdg', 'opencode', 'auth.json'), { openai: { type: 'api', key: 'synthetic-opencode-key' } });
 
     let rows = await hub.list({ refresh: true });
     const qwen = rowOf(rows, 'acp:qwen');
@@ -660,6 +731,8 @@ for (const { name, Hub, installed, kiro } of mirrors) {
     assert.equal(pi.oauth, 'missing');
     assert.equal(pi.auth, 'missing', 'API key must not become official Pi account auth');
     assert.equal(pi.cliConfigured, true);
+    assert.equal(rowOf(rows, 'acp:opencode').oauth, 'missing');
+    assert.equal(rowOf(rows, 'acp:opencode').cliConfigured, true);
     assert.equal(rowOf(rows, 'acp:devin').oauth, 'missing');
     assert.equal(rowOf(rows, 'acp:devin').cliConfigured, undefined);
     process.env.WINDSURF_API_KEY = 'synthetic-devin-hub-env-key';
@@ -671,7 +744,7 @@ for (const { name, Hub, installed, kiro } of mirrors) {
     assert.equal(qwen.installed, false, 'missing qwen binary is not installed');
     assert.equal(pi.installed, false, 'missing pi/pi-acp binaries are not installed');
     const listedText = JSON.stringify(rows);
-    for (const secret of ['synthetic-qwen-token-plan-key', 'synthetic-pi-api-key', root, home]) {
+    for (const secret of ['synthetic-qwen-token-plan-key', 'synthetic-pi-api-key', 'synthetic-opencode-key', root, home]) {
       assert.equal(listedText.includes(secret), false);
     }
 
@@ -689,6 +762,15 @@ for (const { name, Hub, installed, kiro } of mirrors) {
     makeExecutable(bin, 'qwen');
     rows = await hub.list({ refresh: true });
     assert.equal(rowOf(rows, 'acp:qwen').installed, true);
+
+    rmSync(join(bin, 'pi'), { force: true });
+    process.env.PI_ACP_PI_COMMAND = makeExecutable(join(root, 'custom-pi'), 'pi');
+    rows = await hub.list({ refresh: true });
+    assert.equal(rowOf(rows, 'acp:pi').installed, true, 'pi-acp honors PI_ACP_PI_COMMAND outside PATH');
+    process.env.PI_ACP_PI_COMMAND = join(root, 'missing-pi');
+    rows = await hub.list({ refresh: true });
+    assert.equal(rowOf(rows, 'acp:pi').installed, false, 'a broken override never falls back to another pi');
+    delete process.env.PI_ACP_PI_COMMAND;
 
     // Real account credentials set oauth=ok while auth stays the detector's official result.
     writeJson(join(agentDir, 'auth.json'), {

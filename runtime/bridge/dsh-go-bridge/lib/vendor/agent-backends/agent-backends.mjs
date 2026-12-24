@@ -28120,7 +28120,7 @@ function acpSessionPrefs(host) {
 var ACP_PRESETS = [
   { key: "agy", label: "Antigravity", command: "agy", args: ["acp"], versionArgs: ["--version"], hint: "Install the Antigravity CLI (agy) and run `agy login`." },
   { key: "opencode", label: "OpenCode", command: "opencode", args: ["acp"], versionArgs: ["--version"], hint: "Install OpenCode: npm i -g opencode-ai" },
-  { key: "qwen", label: "Qwen Code", command: "qwen", args: ["--experimental-acp"], versionArgs: ["--version"], hint: "Install Qwen Code: npm i -g @qwen-code/qwen-code" },
+  { key: "qwen", label: "Qwen Code", command: "qwen", args: ["--acp"], versionArgs: ["--version"], hint: "Install Qwen Code: npm i -g @qwen-code/qwen-code" },
   { key: "pi", label: "Pi", command: "pi-acp", args: [], hint: "Install Pi and its ACP adapter: npm i -g @earendil-works/pi-coding-agent pi-acp. Run `pi` to sign in." }
 ];
 var manifest2 = ACP_PRESETS.map((spec) => ({
