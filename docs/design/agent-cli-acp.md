@@ -6,6 +6,16 @@
 
 原有自定义条目不会自动改名、移除或合并。旧对话仍从原条目进入；内置引擎有独立的设置和蜂群身份。连接旧宿主时可继续使用下方预设。两种入口启动同一套 CLI 时仍可能共享 CLI 自己的账号和历史。
 
+### Perch 模型选择（未发布）
+
+Perch CLI 2.4.154 的 `perch acp` 中，`session/new` 只返回 `sessionId` 和 `modes`，ACP 服务端也不提供 `session/set_model` 或 `session/set_config_option`。Perch 在每次 `session/new`、`session/load` 时读取 CLI 用 `/model` 保存的 `cli-settings.json`。目录为 `PERCH_CLI_SETTINGS_DIR`，未设置时为 Agent 进程 HOME（Windows 为 USERPROFILE）下的 `.perch`。
+
+- 宿主为内置 `acp:perch` 补出四个档位：`standard`（Standard）、`standard_max`（Standard 1M）、`pro`（Pro）、`pro_max`（Pro 1M）。当前值取本进程打开时读到的设置：有 `manualModelOptionId` 时显示这个手动固定的模型，并把它作为额外选项；否则显示 `roostChoice`，缺失时为 `standard`。
+- 切换只接受这四个档位；选中当前值不做任何事。宿主保留其他字段，写入 `version: 1` 和 `roostChoice`，并删除 `manualModelOptionId`。文件以原子替换方式写入，权限为 0600，新建目录为 0700。文件已存在但无法读取、不是 JSON 对象或 `version` 不是 1 时拒绝切换，原文件不动。
+- 已运行的进程不会重读设置。宿主另起一个 Perch 进程，`initialize` 后对同一 `sessionId`、`cwd` 和 MCP 列表执行 `session/load`。`session/load` 会回放的历史不转发给界面。成功后换用新进程，关闭旧进程，重新应用当前权限模式，再发出 `model.changed`。会话运行中、有待审批或正在切换时拒绝；新进程启动或加载失败时保留旧进程，并在文件未被他人改动时写回原内容。切换期间发送的消息等切换结束再投递。
+- 限制：设置是 Perch CLI 的全局设置，会影响之后新开的 Perch 会话和终端里的 `perch`；已在运行的其他 Perch 会话保持各自已加载的模型，直到它们切换或重开。思考档位（`/effort`）未接入。手动固定的具体模型只能在 Perch CLI 里设置。
+- 回归在 `runtime/tests/pocket-builtin-acp.test.mjs`（宿主和桥两份镜像）：fake Perch 不返回 models，从设置读取档位，`session/load` 会回放历史，用例覆盖档位列表、读回、保留其他字段、0600 权限、重载后不重复历史、模式恢复、后续发送、忙时拒绝、损坏或版本不符拒绝、加载失败回滚、`PERCH_CLI_SETTINGS_DIR` 与手动固定模型。待 CI 验证；真实 Perch 账号下的模型生效和 `session/load` 回放行为待真机验收。
+
 ## 自定义 Agent
 
 在目标主机先安装 CLI 并完成登录。进入「自定义 Agent → 添加 Agent」，选择预设可预填名称和命令。确认添加后，宿主才会保存并探测。命令按可执行文件和参数传给子进程，使用标准输入输出通信。手机连接电脑时，CLI、登录信息和工作目录都在电脑上。

@@ -3,7 +3,7 @@
 //   node --test runtime/tests/pocket-builtin-acp.test.mjs
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -16,6 +16,8 @@ const engines = [
   { key: 'devin', label: 'Devin', command: 'devin' },
 ];
 const builtinIds = engines.map(({ key }) => `acp:${key}`);
+// Perch 2.4 offers no ACP model selector; the host lists the CLI's tiers.
+const perchTiers = [['standard', 'Standard'], ['standard_max', 'Standard 1M'], ['pro', 'Pro'], ['pro_max', 'Pro 1M']];
 const sources = {
   host: '../agent-host/lib/agents/hub.js',
   bridge: '../bridge/dsh-go-bridge/lib/agents/hub.js',
@@ -162,6 +164,16 @@ async function replay(source, scenario, fixtureRoot) {
       const engine = engines.find(({ key }) => key === scenario.slice('session:'.length));
       assert.ok(engine);
       const backendId = `acp:${engine.key}`;
+      const perch = engine.key === 'perch';
+      const perchFile = join(process.env.HOME, '.perch', 'cli-settings.json');
+      const perchLoads = () => log().filter(entry => entry.loaded).map(entry => [entry.via, entry.loaded, entry.pid]);
+      const perchProcesses = () => log().filter(entry => entry.command === 'perch' && entry.argv?.[0] === 'acp').length;
+      let perchPid;
+      if (perch) {
+        // Saved by the Perch CLI (/model); keys this host does not know must survive.
+        mkdirSync(join(process.env.HOME, '.perch'), { recursive: true });
+        writeFileSync(perchFile, JSON.stringify({ version: 1, roostChoice: 'standard_max', persona: 'kept', theme: { name: 'dark' } }));
+      }
       const key = await hub.start({ backendId, target: { kind: 'create', cwd: fixtureRoot }, locale: 'en' });
       assert.equal(key, `${backendId}/local-session`);
       const started = log().filter(entry => entry.command === engine.command && entry.argv);
@@ -174,33 +186,67 @@ async function replay(source, scenario, fixtureRoot) {
       assert.ok(started.every(entry => entry.cwd === (entry.argv[0] === 'whoami' ? process.env.HOME : fixtureRoot)));
       const initial = await hub.capabilities(key);
       assert.equal(initial.permissions, true);
-      assert.equal(initial.models.current, `${engine.command}/one`);
-      assert.deepEqual(initial.models.options.map(option => option.id), [`${engine.command}/one`, `${engine.command}/two`]);
-      if (engine.key === 'perch') {
+      const nextMode = perch ? 'take_the_wheel' : 'edit';
+      const nextModel = perch ? 'pro' : `${engine.command}/two`;
+      if (perch) {
         // Perch's four native permission modes, with no synthetic bypassPermissions.
         assert.equal(initial.modes.current, 'default');
         assert.deepEqual(initial.modes.options.map(option => option.id),
           ['default', 'auto_review', 'take_the_wheel', 'plan']);
         assert.equal(initial.modes.options.some(option => option.id === 'bypassPermissions'), false);
         assert.equal(initial.syntheticBypass, undefined);
+        // session/new carries no models: the current tier is the one Perch read.
+        const firstPid = opening[0].pid;
+        assert.deepEqual(perchLoads(), [['session/new', 'standard_max', firstPid]]);
+        assert.equal(log().find(entry => entry.loaded).home, process.env.HOME);
+        assert.equal(initial.models.current, 'standard_max');
+        assert.deepEqual(initial.models.options.map(option => [option.id, option.label]), perchTiers);
+        assert.equal((await hub.setMode(key, nextMode)).mode, nextMode);
+        const unknown = await hub.setModel(key, 'perch/two');
+        assert.equal(unknown.kind, 'refused');
+        assert.equal(perchProcesses(), 1, 'an unknown model must not restart Perch');
+        assert.equal((await hub.setModel(key, nextModel)).kind, 'switched');
+        const changed = await hub.capabilities(key);
+        assert.equal(changed.models.current, nextModel);
+        assert.equal(changed.modes.current, nextMode);
+        assert.deepEqual(JSON.parse(readFileSync(perchFile, 'utf8')),
+          { version: 1, roostChoice: nextModel, persona: 'kept', theme: { name: 'dark' } });
+        assert.equal(statSync(perchFile).mode & 0o777, 0o600);
+        // The same session reloads in a new process; the old one is closed.
+        const messages = log().filter(entry => entry.command === 'perch' && entry.method);
+        assert.deepEqual(messages.slice(2).map(entry => entry.method),
+          ['session/set_mode', 'initialize', 'session/load', 'session/set_mode']);
+        const [, , firstMode, reinit, load, restored] = messages;
+        assert.equal(firstMode.pid, firstPid);
+        perchPid = reinit.pid;
+        assert.notEqual(perchPid, firstPid);
+        assert.ok(load.pid === perchPid && restored.pid === perchPid);
+        assert.deepEqual(load.params, { sessionId: 'local-session', cwd: fixtureRoot, mcpServers: [] });
+        assert.deepEqual(restored.params, { sessionId: 'local-session', modeId: nextMode }, 'the picked mode is reapplied');
+        assert.deepEqual(perchLoads().slice(1), [['session/load', nextModel, perchPid]]);
+        assert.equal(await exited(firstPid), true, 'the replaced Perch process must exit');
       } else {
+        assert.equal(initial.models.current, `${engine.command}/one`);
+        assert.deepEqual(initial.models.options.map(option => option.id), [`${engine.command}/one`, `${engine.command}/two`]);
         assert.equal(initial.modes.current, 'ask');
         assert.ok(initial.modes.options.some(option => option.id === 'edit'));
+        assert.equal((await hub.setModel(key, nextModel)).kind, 'switched');
+        assert.equal((await hub.setMode(key, nextMode)).mode, nextMode);
+        const changed = await hub.capabilities(key);
+        assert.equal(changed.models.current, nextModel);
+        assert.equal(changed.modes.current, nextMode);
+        const messages = log().filter(entry => entry.command === engine.command && entry.method);
+        assert.deepEqual(messages.slice(2).map(entry => [entry.method, entry.params]), [
+          ['session/set_model', { sessionId: 'local-session', modelId: nextModel }],
+          ['session/set_mode', { sessionId: 'local-session', modeId: nextMode }],
+        ]);
       }
-      const nextMode = engine.key === 'perch' ? 'take_the_wheel' : 'edit';
-      assert.equal((await hub.setModel(key, `${engine.command}/two`)).kind, 'switched');
-      assert.equal((await hub.setMode(key, nextMode)).mode, nextMode);
-      const changed = await hub.capabilities(key);
-      assert.equal(changed.models.current, `${engine.command}/two`);
-      assert.equal(changed.modes.current, nextMode);
-      const messages = log().filter(entry => entry.command === engine.command && entry.method);
-      assert.deepEqual(messages.slice(2).map(entry => [entry.method, entry.params]), [
-        ['session/set_model', { sessionId: 'local-session', modelId: `${engine.command}/two` }],
-        ['session/set_mode', { sessionId: 'local-session', modeId: nextMode }],
-      ]);
       const snapshot = hub.attach(key, () => {});
-      assert.ok(snapshot.events.some(event => event.type === 'model.changed' && event.model === `${engine.command}/two`));
+      assert.ok(snapshot.events.some(event => event.type === 'model.changed' && event.model === nextModel));
       assert.ok(snapshot.events.some(event => event.type === 'mode.changed' && event.modeId === nextMode));
+      // session/load replays the conversation; the reload must not repeat it.
+      assert.equal(JSON.stringify(snapshot.events).includes('replayed'), false);
+      if (perch) assert.equal(hub.liveSessions().find(row => row.key === key).model, nextModel);
       snapshot.detach();
       // Wait for actual streamed output before stopping. A cancelled turn must
       // not poison the next message or require restarting the CLI.
@@ -223,6 +269,11 @@ async function replay(source, scenario, fixtureRoot) {
           assert.equal((await hub.submit(key, input)).accepted, true);
           if (text === 'stop here') {
             const { instanceId, activeTurn } = await streamed.promise;
+            if (perch) {
+              const busy = await hub.setModel(key, 'pro_max');
+              assert.equal(busy.kind, 'refused', 'a running turn cannot be interrupted by a model switch');
+              assert.equal(JSON.parse(readFileSync(perchFile, 'utf8')).roostChoice, nextModel);
+            }
             const receipt = await hub.cancel(key, 'user', { instanceId, turnToken: activeTurn.turnToken });
             assert.equal(receipt.outcome, 'confirmed');
             assert.equal(await ended.promise, 'interrupted');
@@ -243,6 +294,59 @@ async function replay(source, scenario, fixtureRoot) {
       const turns = log().filter(e => e.method === 'session/prompt' || e.method === 'session/cancel');
       assert.deepEqual(turns.map(e => e.method), ['session/prompt', 'session/cancel', 'session/prompt']);
       assert.ok(turns.every(e => e.command === engine.command && e.params.sessionId === 'local-session'));
+      if (perch) {
+        assert.ok(turns.every(e => e.pid === perchPid), 'prompts go to the reloaded process');
+        // Settings this host cannot read are never overwritten, and nothing restarts.
+        const processes = perchProcesses();
+        for (const text of ['{not json', JSON.stringify({ version: 2, roostChoice: 'pro' }), '[]']) {
+          writeFileSync(perchFile, text);
+          const refused = await hub.setModel(key, 'standard');
+          assert.equal(refused.kind, 'refused', text);
+          assert.ok(refused.reason);
+          assert.equal(readFileSync(perchFile, 'utf8'), text);
+          assert.equal((await hub.capabilities(key)).models.current, nextModel);
+        }
+        assert.equal(perchProcesses(), processes);
+        // A reload that fails keeps the running process and puts the file back.
+        const kept = `${JSON.stringify({ version: 1, roostChoice: nextModel, persona: 'kept' })}\n`;
+        writeFileSync(perchFile, kept);
+        writeFileSync(join(fixtureRoot, 'fail-load'), '1');
+        assert.equal((await hub.setModel(key, 'standard')).kind, 'refused');
+        unlinkSync(join(fixtureRoot, 'fail-load'));
+        assert.equal(readFileSync(perchFile, 'utf8'), kept);
+        assert.equal(perchProcesses(), processes + 1);
+        assert.equal((await hub.capabilities(key)).models.current, nextModel);
+        assert.equal(await exited(perchPid, 300), false, 'the session keeps its process after a failed reload');
+        await hub.close(key);
+
+        // PERCH_CLI_SETTINGS_DIR moves the settings; a manual /model pin is shown as current.
+        const customDir = join(fixtureRoot, 'perch-settings');
+        const customFile = join(customDir, 'cli-settings.json');
+        mkdirSync(customDir);
+        writeFileSync(customFile, JSON.stringify({ version: 1, roostChoice: 'pro', manualModelOptionId: 'claude-pinned', extra: 1 }));
+        process.env.PERCH_CLI_SETTINGS_DIR = customDir;
+        try {
+          const pinnedKey = await hub.start({ backendId, target: { kind: 'create', cwd: fixtureRoot }, locale: 'en' });
+          const pinned = await hub.capabilities(pinnedKey);
+          assert.equal(pinned.models.current, 'claude-pinned');
+          assert.deepEqual(pinned.models.options.map(option => option.id), [...perchTiers.map(([id]) => id), 'claude-pinned']);
+          const loadedPin = log().filter(entry => entry.loaded).at(-1);
+          assert.deepEqual([loadedPin.via, loadedPin.loaded, loadedPin.settingsDir], ['session/new', 'claude-pinned', customDir]);
+          const count = perchProcesses();
+          assert.equal((await hub.setModel(pinnedKey, 'claude-pinned')).kind, 'switched');
+          assert.equal(perchProcesses(), count, 'keeping the current pin does not restart Perch');
+          assert.equal((await hub.setModel(pinnedKey, 'standard')).kind, 'switched');
+          assert.deepEqual(JSON.parse(readFileSync(customFile, 'utf8')), { version: 1, roostChoice: 'standard', extra: 1 });
+          const unpinned = await hub.capabilities(pinnedKey);
+          assert.equal(unpinned.models.current, 'standard');
+          assert.deepEqual(unpinned.models.options.map(option => option.id), perchTiers.map(([id]) => id));
+          assert.deepEqual(perchLoads().at(-1).slice(0, 2), ['session/load', 'standard']);
+          assert.equal(readFileSync(perchFile, 'utf8'), kept, 'the redirected switch leaves ~/.perch alone');
+          await hub.close(pinnedKey);
+        } finally {
+          delete process.env.PERCH_CLI_SETTINGS_DIR;
+        }
+      }
     } else if (scenario === 'home-bin') {
       for (const engine of engines) {
         const row = discovered.find(item => item.id === `acp:${engine.key}`);
@@ -399,7 +503,7 @@ async function replay(source, scenario, fixtureRoot) {
         assert.notEqual(builtinKey, customKey);
         assert.deepEqual(log().filter(entry => entry.command === `legacy-${engine.command}` && entry.argv).map(entry => entry.argv),
           [['acp', 'literal spaces & $text; (no shell)']]);
-        assert.equal((await hub.capabilities(builtinKey)).models.current, `${engine.command}/one`);
+        assert.equal((await hub.capabilities(builtinKey)).models.current, engine.key === 'perch' ? 'standard' : `${engine.command}/one`);
         assert.equal((await hub.capabilities(customKey)).models.current, `legacy-${engine.command}/one`);
         await assert.rejects(hub.removeCustomAgent(builtinId), { code: 'unknown-custom-agent' });
         await hub.removeCustomAgent(customId);
@@ -439,6 +543,19 @@ async function replay(source, scenario, fixtureRoot) {
   } finally {
     await hub.dispose();
   }
+}
+
+async function exited(pid, ms = 3000) {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if (error.code === 'ESRCH') return true;
+    }
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  return false;
 }
 
 async function assertProcessGroupCleanup(source, t) {
@@ -512,7 +629,7 @@ const command = basename(process.argv[1]);
 const argv = process.argv.slice(2);
 const fixtureRoot = ${JSON.stringify(fixtureRoot)};
 const marker = name => existsSync(join(fixtureRoot, name));
-const record = value => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ command, ...value }) + '\\n');
+const record = value => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ command, pid: process.pid, ...value }) + '\\n');
 record({ argv, cwd: process.cwd() });
 if (argv.length === 1 && argv[0] === '--version') {
   console.log(command + ' 7.8.9');
@@ -527,6 +644,23 @@ const send = (id, result) => console.log(JSON.stringify({ jsonrpc: '2.0', id, re
 const chunk = text => console.log(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: {
   sessionId: 'local-session', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } },
 } }));
+// Like Perch 2.4: the model comes from the CLI's settings at session/new and
+// session/load, never from ACP; a manual pin wins over the tier.
+const perch = command === 'perch';
+const perchLoaded = via => {
+  const settingsDir = process.env.PERCH_CLI_SETTINGS_DIR || join(process.env.HOME, '.perch');
+  let settings = {};
+  try { settings = JSON.parse(readFileSync(join(settingsDir, 'cli-settings.json'), 'utf8')) ?? {}; } catch {}
+  const loaded = (typeof settings.manualModelOptionId === 'string' && settings.manualModelOptionId) || settings.roostChoice || 'standard';
+  record({ via, loaded, home: process.env.HOME, settingsDir: process.env.PERCH_CLI_SETTINGS_DIR ?? null });
+};
+const modes = perch ? {
+  currentModeId: 'default',
+  availableModes: ['default', 'auto_review', 'take_the_wheel', 'plan'].map(id => ({ id, name: id })),
+} : {
+  currentModeId: 'ask',
+  availableModes: [{ id: 'ask', name: 'Ask' }, { id: 'edit', name: 'Edit' }],
+};
 const permOptions = [
   { optionId: 'yes-once', kind: 'allow_once', name: 'Allow' },
   { optionId: 'deny-once', kind: 'reject_once', name: 'Reject' },
@@ -557,26 +691,42 @@ createInterface({ input: process.stdin }).on('line', line => {
   record({ method, params });
   if (method === 'initialize') return send(id, {
     protocolVersion: 1,
-    agentCapabilities: marker('allow-list') ? { sessionCapabilities: { list: {} } } : {},
+    agentCapabilities: {
+      ...(marker('allow-list') ? { sessionCapabilities: { list: {} } } : {}),
+      ...(perch ? { loadSession: true } : {}),
+    },
     authMethods: marker('external-auth') ? [{ id: 'term', name: 'Terminal sign-in', type: 'terminal' }] : [],
   });
   if (method === 'session/new' && marker('require-login')) {
     return console.log(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: 'Authentication required' } }));
   }
-  if (method === 'session/new') return send(id, {
-    sessionId: 'local-session',
-    models: {
-      currentModelId: command + '/one',
-      availableModels: ['one', 'two'].map(model => ({ modelId: command + '/' + model, name: model })),
-    },
-    modes: command === 'perch' ? {
-      currentModeId: 'default',
-      availableModes: ['default', 'auto_review', 'take_the_wheel', 'plan'].map(id => ({ id, name: id })),
-    } : {
-      currentModeId: 'ask',
-      availableModes: [{ id: 'ask', name: 'Ask' }, { id: 'edit', name: 'Edit' }],
-    },
-  });
+  if (method === 'session/new') {
+    if (perch) {
+      perchLoaded(method);
+      return send(id, { sessionId: 'local-session', modes });
+    }
+    return send(id, {
+      sessionId: 'local-session',
+      models: {
+        currentModelId: command + '/one',
+        availableModels: ['one', 'two'].map(model => ({ modelId: command + '/' + model, name: model })),
+      },
+      modes,
+    });
+  }
+  if (method === 'session/load' && perch) {
+    if (marker('fail-load')) {
+      return console.log(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32603, message: 'load failed' } }));
+    }
+    perchLoaded(method);
+    // The saved conversation is replayed before the answer.
+    for (const [sessionUpdate, text] of [['user_message_chunk', 'replayed question'], ['agent_message_chunk', 'replayed answer']]) {
+      console.log(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: {
+        sessionId: params.sessionId, update: { sessionUpdate, content: { type: 'text', text } },
+      } }));
+    }
+    return send(id, { modes });
+  }
   if (method === 'session/list') {
     if (!marker('allow-list')) {
       return console.log(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32601, message: 'list unsupported' } }));
@@ -586,7 +736,7 @@ createInterface({ input: process.stdin }).on('line', line => {
       { sessionId: 's-dated', cwd: params.cwd || fixtureRoot, title: 'Dated', updatedAt: '2026-05-06T07:08:09Z' },
     ] });
   }
-  if (method === 'session/set_model') {
+  if (method === 'session/set_model' && !perch) {
     const modeFile = join(fixtureRoot, 'model-reply');
     const replyMode = existsSync(modeFile) ? readFileSync(modeFile, 'utf8').trim() : 'confirm';
     if (replyMode === 'empty') return send(id, {});

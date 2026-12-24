@@ -27378,6 +27378,8 @@ async function openAgyAuthenticationProcess(launch, host, signal) {
 }
 
 // ../../../../dshtui/wt-agent-backends/src/backends/acp/session.ts
+import { mkdirSync as mkdirSyncPerch, readFileSync as readFileSyncPerch, rmSync as rmSyncPerch } from "node:fs";
+import { join as joinPerch, resolve as resolvePerch } from "node:path";
 var SETUP_TIMEOUT_MS = 6e4;
 var IMAGE_LIMITS = {
   mediaTypes: ["image/png", "image/jpeg", "image/gif", "image/webp"],
@@ -27495,6 +27497,53 @@ function piCompaction({ send, emit, submit, complete, fail, expire, locale }) {
     close(message) { end(false, message); }
   };
 }
+// Pocket: Perch's ACP server (perchai-cli 2.4) answers session/new with modes
+// only and has no session/set_model or session/set_config_option. Each
+// session/new and session/load reads the tier the CLI saved with /model from
+// cli-settings.json, so a switch rewrites that file and reloads the same
+// session in a new process. Directory rule as in the CLI: PERCH_CLI_SETTINGS_DIR,
+// else .perch under the agent process's home.
+var PERCH_SETTINGS_FILE = "cli-settings.json";
+var PERCH_TIERS = [
+  { id: "standard", label: "Standard" },
+  { id: "standard_max", label: "Standard 1M" },
+  { id: "pro", label: "Pro" },
+  { id: "pro_max", label: "Pro 1M" }
+];
+function perchSettingsDir(env, cwd) {
+  const home = (process.platform === "win32" ? env.USERPROFILE : env.HOME)?.trim() || homedir8();
+  const custom = typeof env.PERCH_CLI_SETTINGS_DIR === "string" ? env.PERCH_CLI_SETTINGS_DIR.trim() : "";
+  if (custom === "") return joinPerch(home, ".perch");
+  if (custom === "~") return home;
+  if (custom.startsWith("~/") || custom.startsWith("~\\")) return joinPerch(home, custom.slice(2));
+  return resolvePerch(cwd, custom);
+}
+/** `settings` only when the file is absent or a JSON object; never a guess. */
+function readPerchSettings(dir) {
+  const path = joinPerch(dir, PERCH_SETTINGS_FILE);
+  let text2;
+  try {
+    text2 = readFileSyncPerch(path, "utf8");
+  } catch (error) {
+    if (error?.code === "ENOENT") return { exists: false, settings: {} };
+    return { exists: true, error: `cannot read ${path} (${errorText3(error)})` };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text2);
+  } catch {
+    return { exists: true, text: text2, error: `${path} is not valid JSON` };
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return { exists: true, text: text2, error: `${path} is not a settings object` };
+  return { exists: true, text: text2, settings: parsed };
+}
+/** A manual pin (/model on a specific model) wins over the tier. */
+function perchModelOf(settings) {
+  const manual = typeof settings?.manualModelOptionId === "string" ? settings.manualModelOptionId.trim() : "";
+  if (manual !== "") return { current: manual, manual: true };
+  const tier = typeof settings?.roostChoice === "string" ? settings.roostChoice.trim() : "";
+  return { current: tier === "" ? "standard" : tier, manual: false };
+}
 async function openAcpSession(backendId, launch, target, host, agentKey, discovery) {
   const cwd = target.kind === "create" ? target.cwd : target.cwd ?? host.cwd;
   const paths = { cwd, home: homedir8() };
@@ -27515,6 +27564,7 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
   const selectedLaunch = agy ? agyAuthLaunch(launch, host, savedMethod) : launch;
   const initialLaunch = { ...selectedLaunch, env: { ...process.env, ...selectedLaunch.env } };
   const candidates = /* @__PURE__ */ new Set();
+  const perch = agentKey === "perch" ? { dir: perchSettingsDir(initialLaunch.env, cwd), loaded: void 0, switching: void 0 } : void 0;
   const publish = createAcpEventEmitter(listeners);
   const emit = (events, wake = "sync") => {
     if (events.length === 0) return;
@@ -27678,12 +27728,13 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
     await restoreSettings(pickedAgySettings(host, sessionId));
     if (disposed()) throw new Error(`${backendId}: the agent process exited while the session opened`);
   }
-  const head = [{ type: "session.ready", sessionId, cwd, model: config.model ?? "", ...init.agentInfo?.version ? { backendVersion: init.agentInfo.version } : {} }];
+  if (perch !== void 0) perch.loaded = perchModelOf(readPerchSettings(perch.dir).settings);
+  const head = [{ type: "session.ready", sessionId, cwd, model: config.model ?? perch?.loaded?.current ?? "", ...init.agentInfo?.version ? { backendVersion: init.agentInfo.version } : {} }];
   history.unshift(...head);
   status = "idle";
   authentication = createAcpAuth(init.authMethods, {
     locale: () => host.locale(),
-    idle: () => status === "idle",
+    idle: () => status === "idle" && perch?.switching === void 0,
     authenticate: (methodId, ask) => agy ? authenticateAgy(methodId, launch, host, ask, async (next, id, signal, confirmed) => {
       const env = { ...process.env, ...next.env };
       const candidate = startConnection({ ...next, env });
@@ -27736,6 +27787,108 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
     ...agy ? { interactive: true, ...supportsAgyLogout(init) ? { logout: () => logoutAgy(connection, init, host) } : {} } : {},
     emit
   });
+  const perchModels = perch === void 0 ? void 0 : (() => {
+    const busy = () => status !== "idle" || permissions.size > 0 || preparing !== void 0 || authentication?.busy === true || perch.switching !== void 0;
+    const options = () => {
+      const loaded = perch.loaded;
+      if (loaded === void 0 || PERCH_TIERS.some((tier) => tier.id === loaded.current)) return PERCH_TIERS.map((tier) => ({ ...tier }));
+      return [...PERCH_TIERS.map((tier) => ({ ...tier })), { id: loaded.current, label: loaded.current, description: loaded.manual ? "Pinned with /model in Perch" : "Saved in Perch settings" }];
+    };
+    // Put back what the reload replaced; leave a file someone changed since.
+    const restoreFile = (before, written) => {
+      const path = joinPerch(perch.dir, PERCH_SETTINGS_FILE);
+      try {
+        if (readFileSyncPerch(path, "utf8") !== written) return;
+        if (before.exists) writeFileAtomic(perch.dir, PERCH_SETTINGS_FILE, before.text);
+        else rmSyncPerch(path, { force: true });
+      } catch (error) {
+        host.warn(`${backendId}: the Perch model setting could not be restored (${errorText3(error)})`);
+      }
+    };
+    // The process keeps the model it loaded. Start another one on the saved
+    // choice and load the same session there; startConnection drops its
+    // notifications (the history replay) until it becomes the connection.
+    const reload = async () => {
+      const candidate = startConnection(initialLaunch);
+      candidates.add(candidate);
+      const modeBefore = config.modes?.current();
+      let previous;
+      let abandoned = false;
+      try {
+        const candidateInit = await initialize(candidate);
+        if (candidateInit.agentCapabilities?.loadSession !== true) throw new Error(`${backendId} cannot reload the session to apply the model`);
+        if (disposed()) throw new Error("The session is closed");
+        await withTimeout(candidate.request("session/load", { sessionId, cwd, mcpServers }, (state) => {
+          if (abandoned || disposed()) throw new Error("The session is closed");
+          if (state !== null && typeof state === "object" && typeof state.sessionId === "string" && state.sessionId !== sessionId) throw new Error("The agent returned a different session");
+          previous = connection;
+          discovery.connections?.delete(previous);
+          connection = candidate;
+          init = candidateInit;
+          discovery.init = init;
+          discovery.connections ??= /* @__PURE__ */ new Map();
+          discovery.connections.set(connection, { init, host, env: initialLaunch.env });
+          // The new process reports its own starting mode; publish only where the mode ends up.
+          emit(config.seed(state !== null && typeof state === "object" ? state : {}).filter((event) => event.type !== "mode.changed"));
+        }), SETUP_TIMEOUT_MS, "session/load");
+      } finally {
+        candidates.delete(candidate);
+        if (connection !== candidate) {
+          abandoned = true;
+          await candidate.close().catch(() => {});
+        }
+      }
+      await previous?.close().catch(() => host.warn(`${backendId}: the previous Perch process did not close`));
+      // A new process starts in its own mode: reapply the one picked here.
+      try {
+        await withTimeout(config.restore(), SETUP_TIMEOUT_MS, "restoring session settings");
+      } catch (error) {
+        emit([{ type: "notice", level: "warning", text: `Perch reloaded without the selected mode (${errorText3(error)})` }]);
+      }
+      const modeAfter = config.modes?.current();
+      if (modeAfter !== void 0 && modeAfter !== modeBefore) emit([{ type: "mode.changed", modeId: modeAfter }]);
+    };
+    const apply = async (id) => {
+      const before = readPerchSettings(perch.dir);
+      if (before.error !== void 0) throw new Error(`${before.error}; Perch settings were left unchanged`);
+      if (before.exists && before.settings.version !== 1) throw new Error(`Perch settings version ${String(before.settings.version)} is not supported; settings were left unchanged`);
+      const next = { ...before.settings, version: 1, roostChoice: id };
+      delete next.manualModelOptionId;
+      const written = `${JSON.stringify(next, null, 2)}
+`;
+      mkdirSyncPerch(perch.dir, { recursive: true, mode: 448 });
+      writeFileAtomic(perch.dir, PERCH_SETTINGS_FILE, written);
+      try {
+        await reload();
+      } catch (error) {
+        restoreFile(before, written);
+        throw error;
+      }
+      perch.loaded = perchModelOf(next);
+      emit([{ type: "model.changed", model: perch.loaded.current, source: "user" }]);
+    };
+    return {
+      list: () => Promise.resolve(options()),
+      current: () => ({ model: perch.loaded?.current ?? "" }),
+      set: async (ref) => {
+        const id = typeof ref?.model === "string" ? ref.model : "";
+        if (id !== "" && id === perch.loaded?.current) return { kind: "switched" };
+        if (!PERCH_TIERS.some((tier) => tier.id === id)) return { kind: "refused", reason: `Perch does not offer the model ${id}` };
+        if (disposed()) return { kind: "refused", reason: "The session is closed" };
+        if (busy()) return { kind: "refused", reason: "Perch is busy. Switch models after the current turn ends." };
+        const run = apply(id);
+        perch.switching = run;
+        try {
+          await run;
+          return { kind: "switched" };
+        } catch (error) {
+          return { kind: "refused", reason: errorText3(error) };
+        } finally {
+          perch.switching = void 0;
+        }
+      }
+    };
+  })();
   const images = init.agentCapabilities?.promptCapabilities?.image === true;
   async function promptBlocks(input, signal) {
     const blocks = [];
@@ -27779,7 +27932,7 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
     commands: { list: () => Promise.resolve(commands) },
     ...images ? { images: { limits: IMAGE_LIMITS } } : {},
     get models() {
-      return config.models;
+      return config.models ?? perchModels;
     },
     get modes() {
       return config.modes;
@@ -27811,6 +27964,8 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
       };
     },
     async submit(input, placement) {
+      // A message sent while Perch reloads for a model switch waits for it.
+      if (perch?.switching !== void 0) await perch.switching.catch(() => {});
       if (status === "disposed") return { accepted: false, reason: "disposed", dropped: true };
       if (status !== "idle" || authentication?.busy || placement === "steer") return { accepted: false, reason: "busy", dropped: true };
       status = "running";
