@@ -363,6 +363,12 @@
 - 多行输入使用 Flutter 编辑弹层（autofocus、2–6 行、multiline、原 hint），原生页承载输入摘要、测试、busy、错误、加载重试、无命中、命中标题/原因/位置/关键词与 overflow；命中打开原 `TavernLorebookEntryPage.route`。行 id 仅位置/角色，不携带 characterId、正文或 hit uid。
 - generation/revision/documentVersion/overlay/ticketSerial 与 route/characterId/主机/连接/client/tavern 身份共同校验；book provider 变化退休旧闭包，编辑返回显式等待 book future 作自有回执对账，迟到结果不覆盖新测试。新增 [native_tavern_lorebook_test_page_test.dart](../../app/test/tavern/native_tavern_lorebook_test_page_test.dart) 15 用例，旧测试 fake 提升复用、原断言保留并固定 Linux，已加入 `tavern` 套件，全部待 CI 与真机验证。
 
+### 开发主线：酒馆导入报告（未发布）
+
+- Android 的[酒馆导入报告页](../../app/lib/ui/tavern/tavern_report_page.dart)（`TavernImportReportPage`）在 Android 进入[原生报告页](../../app/lib/ui/tavern/native_tavern_report_page.dart)，非 Android 保留原 Flutter 页；公开构造、`route`、`tavernImportReportProvider`、`tavernVerdictText` 不变，新增共享 `tavernReportCountName` 保持原双语映射。Dart 保留 report provider、`recheckImport(kind,assetId)` + invalidate、checking、empty/error/loading、verdict、checkedAt/renderLevel、stale、非零 counts、findings 图标/消息/路径。
+- 原生页承载空报告检查、加载/错误重试、verdict 图标/tint、检查时间/render level、stale 重查、counts/findings/空 findings 与 busy；共享 schema 无标题文字色字段，verdict 语义色通过图标 tint 表达，标题沿用原生默认前景。行 id 为稳定角色/位置，assetId/正文不入 id，路径用 mono detail。
+- ticket 覆盖 generation/revision/route/kind/assetId/主机/active/live 连接/client/tavern/report 快照；host/connection/tavern/report 变化退休旧闭包，recheck 返回复核后再 invalidate 同一 family，旧成功不 invalidate、旧错误不显示。新增 [native_tavern_report_test.dart](../../app/test/tavern/native_tavern_report_test.dart) 16 用例，旧 report/import files 测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
