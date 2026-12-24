@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/agent_settings_state.dart' show agentOpUnsupported;
 import '../../state/hive_state.dart';
 import '../chat/session_model_picker.dart';
 import '../common/app_sheet.dart';
@@ -60,14 +61,109 @@ Future<void> showHiveSeatModelSheet(BuildContext context, {required String roomI
       ),
     );
 
-typedef _ModelResult = ({AgentSessionCapabilities? caps, bool refused, bool unconfirmed});
+/// The confirmed model belongs to the session. A route change must not
+/// promote the new channel's default to the current selection.
+class _MemberCatalog {
+  _MemberCatalog(this.caps, {this.channelId, this.channelName, this.restart = false, Iterable<AgentOption>? directory}) {
+    final live = {for (final option in caps.models) if (option.id.isNotEmpty) option.id: option};
+    currentLabel = live[caps.model]?.label ?? caps.model;
+    for (final option in directory ?? live.values) {
+      final offered = live[option.id];
+      if (!restart && offered != null) {
+        choices[option.id] = offered;
+      } else {
+        unavailable.add(option);
+      }
+    }
+  }
+
+  final AgentSessionCapabilities caps;
+  final String? channelId, channelName;
+  final bool restart;
+  late final String? currentLabel;
+  final choices = <String, AgentOption>{};
+  final unavailable = <AgentOption>[];
+}
+
+// Use the member's own connection, not the phone's current settings provider.
+// The ACP session can retain its original model options after a channel switch.
+Future<_MemberCatalog> _readCatalog(AgentChannel channel, String key) async {
+  final caps = await channel.sessionCapabilities(key);
+  const backend = 'acp:agy';
+  if (!key.startsWith('$backend/')) return _MemberCatalog(caps);
+  const timeout = Duration(seconds: 12);
+  ModelChannels channels;
+  try {
+    channels = ModelChannels.fromJson(await channel.request('channels', {}, timeout: timeout));
+  } on DshRemoteException catch (error) {
+    if (agentOpUnsupported(error)) return _MemberCatalog(caps);
+    rethrow;
+  }
+  final active = channels.targets.where((t) => t.backend == backend).firstOrNull?.active;
+  final route = active == null
+      ? channels.usedBy(backend)
+      : channels.channels.where((c) => c.id == active).firstOrNull;
+  if (active != null && route == null) throw const FormatException('Missing active AGY channel');
+  final ids = <String>{?route?.modelSlots['default'], ...?route?.models}..removeWhere((id) => id.trim().isEmpty);
+  final directory = <String, AgentOption>{for (final id in ids) id: AgentOption(id: id, label: id)};
+  if (directory.isEmpty) {
+    // An account or a channel without an explicit list can still have a new
+    // CLI catalog. Do not borrow the last locally remembered agent defaults.
+    try {
+      final result = await channel.request('agy-models', {}, timeout: const Duration(seconds: 15));
+      if (result case {'models': final List rows}) {
+        final liveIds = caps.models.map((m) => m.id).toSet();
+        for (final row in rows.whereType<Map>()) {
+          final option = AgentOption.fromJson(row);
+          if (option.id.trim().isEmpty) continue;
+          // Legacy AGY sessions combine model and effort in one ACP option.
+          // Only expose combined IDs actually offered by this session.
+          final efforts = row['efforts'];
+          if (!liveIds.contains(option.id) && efforts is List) {
+            final combined = efforts.whereType<String>().map((level) => '${option.id}-$level').where(liveIds.contains);
+            if (combined.isNotEmpty) {
+              for (final id in combined) {
+                directory[id] = AgentOption(id: id, label: id);
+              }
+              continue;
+            }
+          }
+          directory[option.id] = option;
+        }
+      }
+      if (directory.isEmpty) throw const FormatException('Missing AGY model catalog');
+    } on DshRemoteException catch (error) {
+      if (!agentOpUnsupported(error)) rethrow;
+    }
+  }
+  final snapshot = AgentBackendsSnapshot.fromJson(
+    await channel.request('list', {'only': const <String>[]}, timeout: timeout),
+  );
+  final live = snapshot.live.where((s) => s.key == key && s.backendId == backend).firstOrNull;
+  final restart = live != null && live.viaGateway != null &&
+      (live.activeChannel?.id != route?.id || (route != null && live.viaGateway != (route.transport == 'gateway')));
+  return _MemberCatalog(
+    caps,
+    channelId: route?.id,
+    channelName: route?.name,
+    restart: restart,
+    directory: directory.isEmpty ? null : directory.values,
+  );
+}
+
+typedef _ModelResult = ({_MemberCatalog? catalog, bool refused, bool unconfirmed});
 
 /// Only pending RPCs outlive their sheet. A different client, node or session
 /// never joins them and a later visit always fetches fresh capabilities.
-typedef _MemberRequest = ({AgentSessionCapabilities? previous, Future<_ModelResult> result});
+typedef _MemberRequest = ({_MemberCatalog? previous, Future<_ModelResult> result});
 final _memberRequests = Provider((_) => <HiveModelTarget, _MemberRequest>{});
 
-Future<_ModelResult> _requestModels(HiveModelTarget target, String? pick, AgentSessionCapabilities? previous) async {
+Future<_ModelResult> _requestModels(
+  HiveModelTarget target,
+  String? pick,
+  _MemberCatalog? previous,
+  bool Function() canWrite,
+) async {
   // Do not attach to the member's chat or depend on the original route still
   // being mounted when a write needs its readback.
   AgentChannel? channel;
@@ -75,13 +171,20 @@ Future<_ModelResult> _requestModels(HiveModelTarget target, String? pick, AgentS
   try {
     channel = target.client.openAgentChannel();
     if (pick != null) {
+      if (target.key.startsWith('acp:agy/')) {
+        final fresh = await _readCatalog(channel, target.key);
+        if (!canWrite() || fresh.channelId != previous?.channelId || !fresh.choices.containsKey(pick)) {
+          return (catalog: fresh, refused: true, unconfirmed: false);
+        }
+        if (fresh.caps.model == pick) return (catalog: fresh, refused: false, unconfirmed: false);
+      }
       accepted = await channel.setModel(target.key, pick);
     }
-    final latest = await channel.sessionCapabilities(target.key);
-    return (caps: latest, refused: pick != null && !accepted, unconfirmed: accepted && latest.model != pick);
+    final latest = await _readCatalog(channel, target.key);
+    return (catalog: latest, refused: pick != null && !accepted, unconfirmed: accepted && latest.caps.model != pick);
   } catch (_) {
     return (
-      caps: pick != null && !accepted ? previous : null,
+      catalog: pick != null && !accepted ? previous : null,
       refused: pick != null && !accepted,
       unconfirmed: accepted,
     );
@@ -108,7 +211,7 @@ class _MemberModels extends ConsumerStatefulWidget {
 }
 
 class _MemberModelsState extends ConsumerState<_MemberModels> {
-  AgentSessionCapabilities? _caps;
+  _MemberCatalog? _catalog;
   bool _busy = false;
   bool _unconfirmed = false;
   bool _refused = false;
@@ -122,27 +225,30 @@ class _MemberModelsState extends ConsumerState<_MemberModels> {
   Future<void> _load({String? pick}) async {
     final target = widget.target;
     if (target == null || _busy || !widget.stillHere()) return;
-    if (pick != null && (_caps?.model == pick || !_caps!.models.any((m) => m.id == pick))) return;
+    if (pick != null && (_catalog?.caps.model == pick || _catalog?.choices.containsKey(pick) != true)) return;
     final pending = ref.read(_memberRequests);
     final request = pending.putIfAbsent(
       target,
       () => (
-        previous: _caps,
-        result: _requestModels(target, pick, _caps).whenComplete(() {
-          pending.remove(target);
-        }),
+        previous: _catalog,
+        result: _requestModels(
+          target,
+          pick,
+          _catalog,
+          () => mounted && widget.stillHere() && ModalRoute.of(context)?.isCurrent != false,
+        ).whenComplete(() => pending.remove(target)),
       ),
     );
     setState(() {
       _busy = true;
-      _caps = request.previous;
+      _catalog = request.previous;
       _unconfirmed = _refused = false;
     });
     final result = await request.result;
     if (!mounted || !widget.stillHere()) return;
     setState(() {
       _busy = false;
-      _caps = result.caps;
+      _catalog = result.catalog;
       _refused = result.refused;
       _unconfirmed = result.unconfirmed;
     });
@@ -152,13 +258,9 @@ class _MemberModelsState extends ConsumerState<_MemberModels> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
-    final caps = _caps;
-    final current = caps?.model;
-    final models = {
-      for (final m in caps?.models ?? const <AgentOption>[])
-        if (m.id.isNotEmpty) m.id: m,
-    };
-    final label = current == null || current.isEmpty ? l10n.sessionModelUnknown : models[current]?.label ?? current;
+    final catalog = _catalog;
+    final current = catalog?.caps.model;
+    final label = current == null || current.isEmpty ? l10n.sessionModelUnknown : catalog?.currentLabel ?? current;
     final error = _refused
         ? l10n.stateChatModelSwitchFailed
         : _unconfirmed
@@ -176,20 +278,36 @@ class _MemberModelsState extends ConsumerState<_MemberModels> {
               Text(widget.member, style: theme.textTheme.titleMedium),
               if (_busy) const LinearProgressIndicator(),
               if (error != null) Text(error, style: TextStyle(color: theme.colorScheme.error)),
-              if (caps == null && !_busy && error == null)
+              if (catalog == null && !_busy && error == null)
                 Text(widget.dormant ? l10n.sessionModelDormant : l10n.sessionModelUnavailable),
-              if (caps != null) ...[
+              if (catalog != null) ...[
                 Text(label, key: const ValueKey('seat-current-model'), style: theme.textTheme.titleSmall),
-                if (models.isEmpty)
+                if (catalog.channelName case final name?) Text('${l10n.agentSettingsChannels} · $name'),
+                if (catalog.restart) Text(l10n.channelSavedRestartHint),
+                if (catalog.choices.isEmpty && catalog.unavailable.isEmpty)
                   Text(l10n.agentModelOwn(widget.member))
-                else ...[
+                else if (catalog.choices.isNotEmpty) ...[
                   Text(l10n.sessionModelScope, style: theme.textTheme.bodySmall),
                   SessionModelPicker(
-                    models: models.values.toList(growable: false),
+                    key: ValueKey(('available', catalog.channelId)),
+                    models: catalog.choices.values.toList(growable: false),
                     current: current,
                     keyPrefix: 'seat-model-',
-                    onPick: _busy ? null : (id) => unawaited(_load(pick: id)),
+                    onPick: _busy ? null : (id) {
+                      if (mounted && identical(catalog, _catalog)) unawaited(_load(pick: id));
+                    },
                   ),
+                ],
+                if (catalog.unavailable.isNotEmpty) ...[
+                  Text(l10n.remoteUnavailable, style: theme.textTheme.bodySmall),
+                  // A disabled native picker cannot scroll. Leave these read-only
+                  // rows in the sheet's scroll view, including long provider IDs.
+                  for (final option in catalog.unavailable)
+                    Text(
+                      option.label,
+                      key: ValueKey('seat-unavailable-${option.id}'),
+                      style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    ),
                 ],
               ],
               if (widget.target != null)
