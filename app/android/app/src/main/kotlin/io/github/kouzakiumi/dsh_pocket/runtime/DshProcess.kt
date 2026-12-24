@@ -253,13 +253,6 @@ class DshProcess(
             phone = phone,
             phoneMounted = phoneMounted,
             rootRelease = io.github.kouzakiumi.dsh_pocket.BuildConfig.ROOT_RELEASE,
-            // Opt-in is read at launch, including cold starts before Flutter attaches.
-            companionOptIn = {
-                runCatching {
-                    context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
-                        .getBoolean("flutter.pocket.show.companion", false)
-                }.getOrDefault(false)
-            },
             searchOverlay = searchOverlay,
             searchFilePresent = { SessionSearchGuest.file(rootfs).isFile },
             authOverlay = authOverlay,

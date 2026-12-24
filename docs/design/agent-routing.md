@@ -42,7 +42,7 @@ Qwen Code 当时接单时返回月额度用尽。再次派单前先确认渠道�
 
 ## 默认值与证据
 
-- 默认值来源为宿主的 [PeerDefaults](../../runtime/agent-host/lib/agents/peer-defaults.js) 和 [Pocket 同步逻辑](../../app/lib/state/hive_state.dart)。更新此表时只读当前宿主 `hive/defaults.json` 的模型和档位。内置 [DSH 新建会话](../../runtime/agent-host/lib/agents/dsh-peer.js) 由宿主选择模型与思考档位，蜂群偏好只参与权限模式选择。更换渠道后以新会话回读为准。
+- 默认值来源为宿主的 [PeerDefaults](../../runtime/agent-host/lib/agents/peer-defaults.js)。更新此表时以当前宿主实际返回的模型和档位为准。内置 [DSH 新建会话](../../runtime/agent-host/lib/agents/dsh-peer.js) 由宿主选择模型与思考档位。更换渠道后以新会话回读为准。
 - [Google Antigravity 模型说明](https://antigravity.google/docs/models/)把 Helium 定位于高频编码、目标明确的执行和并行子任务，默认档位为 `high`。[Google 的发布说明](https://antigravity.google/blog/gemini-helium-in-google-antigravity/)中部分编码成绩使用 Extra High，不能直接套用到当前档位。
 - [Moonshot 模型卡](https://huggingface.co/moonshotai/Kimi-K3.1-Pro)列出 Kimi K3.1 Pro 为 2.8T 总参数、每次激活 104B 的混合专家模型，支持 100 万 token 上下文。[官方指南](https://platform.kimi.ai/docs/guide/kimi-k3-1-pro-quickstart)也强调长程编码和工具调用。本项目优先让 dsh 结合大段代码、协议和测试记录做跨模块审计。[官方推理档位](https://platform.kimi.ai/docs/guide/use-reasoning-effort)为 `low`、`high`、`max`，换渠道时重新核对映射。
 - 2026-12-21 查阅 Artificial Analysis 的 Intelligence Index，每题平均耗时约为 [Helium High](https://artificialanalysis.ai/models/gemini-helium) 6.5 分钟、[Kimi K3.1 Pro 默认档](https://artificialanalysis.ai/models/kimi-k3-1-pro) 36.8 分钟。综合评测仅用于判断周转速度趋势，Pocket 的交付耗时和返工率另行记录。

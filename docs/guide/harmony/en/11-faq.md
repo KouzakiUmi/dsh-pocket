@@ -80,13 +80,6 @@ On HarmonyOS's local engine, these commands rely on the Linux environment (see [
 
 When connected to a remote host, these commands run on that host regardless of this switch.
 
-## The pet is gone
-
-- Not in chats: if set to **None**, pick a pet again; if hidden for an hour, tap **Show now**.
-- Not outside the app: HarmonyOS does not support floating pets outside the app; pets stay inside the app.
-
-See [Pets](06-pets.md).
-
 ## A plugin is installed but doesn't show up
 
 Ensure the plugin is enabled and restart the engine if prompted. Native UI requires the dsh-go bridge (built into the local engine, usually absent on remote hosts, and not shown over DSH Remote); also check whether a display slot was turned off in the plugin's details. Panels without native UI appear under Plugins in All features; see [Plugins](08-plugins.md).

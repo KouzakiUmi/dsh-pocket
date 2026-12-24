@@ -24,7 +24,6 @@ import io.github.kouzakiumi.dsh_pocket.phone.trace.PhoneTraceChannel
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
-import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -42,7 +41,6 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
     private var operatorClient: PhoneOperatorBridge.Client? = null
     private lateinit var events: EventChannel
     private lateinit var previewEvents: EventChannel
-    private var messenger: BinaryMessenger? = null
     private var traceMethodChannel: MethodChannel? = null
     private val previewOwner = Any()
     private val settingsObserverOwner = Any()
@@ -65,8 +63,6 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
     }
     private lateinit var appContext: Context
     private var boundControl: PhoneControl? = null
-    private var companion: CompanionPhoneBridge? = null
-    private var companionScreen: CompanionScreenBridge? = null
     private var traceChannel: PhoneTraceChannel? = null
     private var activity: ActivityPluginBinding? = null
     private var sink: ((Map<String, Any?>) -> Unit)? = null
@@ -90,7 +86,6 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
         boundControl?.let { return it }
         boundControl = ctrl
         skillClient = ctrl.skillDrafts.attachClient()
-        companion = CompanionPhoneBridge(ctrl, main, io, controlIo) { attached }
         if (settingsObserving) ctrl.setSettingsObserving(settingsObserverOwner, true)
         activity?.activity?.let { ctrl.prompts.attachActivity(promptOwner, it) }
         return ctrl
@@ -99,17 +94,10 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
     private fun ensureControl(): PhoneControl =
         boundControl ?: bindControl(PhoneControl.get(appContext))
 
-    private fun ensureCompanionScreen(): CompanionScreenBridge {
-        companionScreen?.let { return it }
-        val target = checkNotNull(messenger)
-        return CompanionScreenBridge(appContext, ensureControl(), target).also { companionScreen = it }
-    }
-
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         appContext = binding.applicationContext
         // Register in-memory activity visibility tracking before MainActivity.onResume() so lazy PhoneControl never misses foreground state.
         (appContext as? Application)?.let(AppVisibility::register)
-        messenger = binding.binaryMessenger
         promptOwner = Any()
         attached = true
         methods = MethodChannel(binding.binaryMessenger, "dsh/phone").also { it.setMethodCallHandler(this) }
@@ -143,7 +131,6 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
             }
         }
         attachOperator(binding)
-        attachCompanionScreenLazy(binding)
         attachTraceLazy(binding)
         events = EventChannel(binding.binaryMessenger, "dsh/phone/events").also { it.setStreamHandler(this) }
         previewEvents = EventChannel(binding.binaryMessenger, "dsh/phone/preview").also { channel ->
@@ -175,26 +162,6 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
         // Only warm PhoneControl/kept channels off-main when Phone Control is enabled.
         PhoneControl.prewarmIfEnabled(appContext) { ctrl ->
             main.post { if (attached) bindControl(ctrl) }
-        }
-    }
-
-    private fun attachCompanionScreenLazy(binding: FlutterPlugin.FlutterPluginBinding) {
-        val target = binding.binaryMessenger
-        target.setMessageHandler(COMPANION_SCREEN_CHANNEL) { message, reply ->
-            if (!attached) {
-                reply.reply(null)
-                return@setMessageHandler
-            }
-            var realHandler: BinaryMessenger.BinaryMessageHandler? = null
-            val capture = object : BinaryMessenger by target {
-                override fun setMessageHandler(channel: String, handler: BinaryMessenger.BinaryMessageHandler?) {
-                    if (channel == COMPANION_SCREEN_CHANNEL) realHandler = handler
-                    target.setMessageHandler(channel, handler)
-                }
-            }
-            companionScreen = CompanionScreenBridge(appContext, ensureControl(), capture)
-            val handler = realHandler
-            if (handler != null) handler.onMessage(message, reply) else reply.reply(null)
         }
     }
 
@@ -257,15 +224,10 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
         }
         operatorClient = null
         operatorChannel.setMethodCallHandler(null)
-        companion?.detach()
-        companion = null
-        companionScreen?.close() ?: messenger?.setMessageHandler(COMPANION_SCREEN_CHANNEL, null)
-        companionScreen = null
         traceChannel?.close()
         traceChannel = null
         traceMethodChannel?.setMethodCallHandler(null)
         traceMethodChannel = null
-        messenger = null
         skillSelectionRequest = Any()
         skillInspection = null
         skillClient = null
@@ -420,21 +382,7 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
-        if (call.method.startsWith("companionPhone")) {
-            ensureControl()
-            if (companion?.handle(call, result) == true) return
-        }
         when (call.method) {
-            "companionScreenState" -> {
-                val screen = ensureCompanionScreen()
-                val args = call.arguments as? Map<*, *>
-                if (args?.get("op") == "finish") async(result) { screen.state(args) }
-                else result.success(screen.state(args))
-            }
-            "companionScreenSample" -> {
-                val screen = ensureCompanionScreen()
-                async(result) { screen.sample(call.arguments as? Map<*, *>) }
-            }
             "status" -> {
                 val existing = boundControl ?: PhoneControl.peek()
                 if (existing != null) {
@@ -447,7 +395,6 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
                     }
                 }
             }
-            "setCompanionSessions" -> result.success(control.setCompanionSessions((call.arguments as? Map<*, *>)?.get("ids")))
             "androidShellStatus" -> async(result, shortControl = true) { control.shell.status() }
             "configureAndroidShell" -> {
                 val args = call.arguments as? Map<*, *>
@@ -872,7 +819,6 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
     companion object {
         private const val PHONE_PROMPT_ACTION = "io.github.kouzakiumi.dsh_pocket.phone.OPEN_PROMPT"
         private const val SETTINGS_OBSERVING_CHANNEL = "dsh/phone/settings_observing"
-        private const val COMPANION_SCREEN_CHANNEL = "dsh/companion_screen/state"
         private const val TRACE_CHANNEL = "dsh/phone/trace"
         private val TRACE_SUMMARY = setOf("trace_id", "task_id", "start_ms", "end_ms", "completed", "call_count",
             "calls_truncated", "waits_truncated", "persisted", "storage_error")

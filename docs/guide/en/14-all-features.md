@@ -23,6 +23,6 @@ These require an open conversation; otherwise the page shows **No chat open**:
 
 - Automations: scheduled and recurring tasks; see [Automations](18-schedules.md) ([Open](dshgo://open/schedules)).
 - Plugins: plugin manager and marketplace ([Open](dshgo://open/plugins)), Cordis ([Open](dshgo://open/cordis)), **Agent team** (see [Subagents and agent teams](15-agents.md)), **Translate thinking** and **Voice input**; plugins with a native UI append their own panels at the end of this group.
-- Community and sharing: forum ([Open](dshgo://open/forum)), community ([Open](dshgo://open/community)), DS Bot ([Open](dshgo://open/ds-bot)) and share profile (pack chosen settings, plugins, Workshop items, skills and personal preferences into a link, QR code or file).
+- Community and sharing: forum ([Open](dshgo://open/forum)), community ([Open](dshgo://open/community)), DS Bot ([Open](dshgo://open/ds-bot)) and share profile (pack chosen settings, plugins, skills and personal preferences into a link, QR code or file).
 - Tools: search chats, workspaces ([Open](dshgo://open/workspaces)) and web version.
 - Settings: shortcuts to common settings pages (Models, Permissions, Phone control / System actions on HarmonyOS, Remote host), followed by all settings ([Open](dshgo://open/settings)).

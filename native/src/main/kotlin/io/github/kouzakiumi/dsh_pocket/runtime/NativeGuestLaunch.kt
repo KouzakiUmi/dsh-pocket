@@ -32,7 +32,6 @@ object NativeGuestLaunch {
         val phone: Boolean,
         val phoneMounted: Boolean = false,
         val rootRelease: Boolean,
-        val companionOptIn: () -> Boolean,
         val searchOverlay: Boolean,
         val searchFilePresent: () -> Boolean,
         val authOverlay: Boolean,
@@ -58,22 +57,20 @@ object NativeGuestLaunch {
 
     /**
      * Guest environment as `env -i` sees it: caller values first, then runtime
-     * identity, PRoot resolver options, and the optional companion suppression.
+     * identity, PRoot resolver options, and companion suppression on release builds.
      */
     fun guestEnvironment(
         guestEnv: Map<String, String>,
         rootPath: String,
         direct: Boolean,
         rootRelease: Boolean,
-        safe: Boolean,
-        companionOptIn: () -> Boolean,
         prootNodeOptions: (String?) -> String,
     ): Map<String, String> {
         val result = LinkedHashMap<String, String>(guestEnv)
         result["DSH_GO_RUNTIME_ROOT"] = rootPath
         result["DSH_GO_STARTUP_TIMING"] = "1"
         if (!direct) result["NODE_OPTIONS"] = prootNodeOptions(guestEnv["NODE_OPTIONS"])
-        if (rootRelease && (safe || !companionOptIn())) result["DSH_ROOT_NO_COMPANION"] = "1"
+        if (rootRelease) result["DSH_ROOT_NO_COMPANION"] = "1"
         return result
     }
 
@@ -84,8 +81,6 @@ object NativeGuestLaunch {
             request.rootPath,
             request.direct,
             request.rootRelease,
-            request.safe,
-            request.companionOptIn,
             request.prootNodeOptions,
         )
 

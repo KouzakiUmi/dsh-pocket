@@ -11,7 +11,7 @@ import java.security.MessageDigest
 internal object Alpha4BundledSkills {
     const val OFFICE = "opt/dsh/node_modules/@deepseek-ai/dsh-skill-office/assets/office/SKILL.md"
     const val HOST_PATCH = "/etc/dsh-app/dsh-web.patch.yml"
-    const val COMPANION_PATCH = "/etc/dsh-app/dsh-go-companion-alpha4.patch.yml"
+    const val GENERATED_HOST_PATCH = "/etc/dsh-app/dsh-go-host-alpha4.patch.yml"
 
     private const val OFFICE_SHA = "dde9750e8f23e72655838c817c18aa120cf2895a14ad285b68c84941960340ed"
     private const val HOST_SHA = "157b0efbfe7bcf7336e4f0923d61f1fce24a5b151a8b136a12c0e7fdd19f21d5"
@@ -32,7 +32,7 @@ internal object Alpha4BundledSkills {
             // or select a custom assetRoot in their profile; both remain effective.
             publish(office, officeAsset())
         }
-        // Newer Core versions package the Companion preset in their own engine layer.
+        // Newer Core versions package their host overlay in their own engine layer.
         if (coreVersion != "0.2.3-alpha.4") return launch
         val argument = "--patch $HOST_PATCH "
         if (!launch.contains(argument)) return launch
@@ -41,8 +41,8 @@ internal object Alpha4BundledSkills {
         val corrected = stock.toString(Charsets.UTF_8).replace(FILESYSTEM, FILESYSTEM + SKILL_DIR)
         // The original /etc file belongs to the runtime upgrade inventory.
         // Only point this launch at the sibling generated from its recognised input.
-        publish(File(root, COMPANION_PATCH.removePrefix("/")), corrected.toByteArray())
-        return launch.replace(argument, "--patch $COMPANION_PATCH ")
+        publish(File(root, GENERATED_HOST_PATCH.removePrefix("/")), corrected.toByteArray())
+        return launch.replace(argument, "--patch $GENERATED_HOST_PATCH ")
     }
 
     private fun stockFile(file: File, length: Long, sha256: String): ByteArray? {

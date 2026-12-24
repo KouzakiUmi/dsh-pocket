@@ -8,17 +8,17 @@ DSH Pocket 是 KouzakiUmi 维护的独立 Android 项目，面向日常工作，
 
 ## 开发主线
 
-从 2.3.0 起，`main` 使用 Android Kotlin 原生组件与 Flutter 协作的架构。原生组件位于 [native/](native/)，负责引擎启动参数、引擎控制、增量日志、蜂巢底图、长输出和会话阅读。Flutter 仍负责导航、会话连接、发送、审批等功能。已安装的正式版可通过原更新渠道覆盖升级。
+从 2.3.0 起，`main` 使用 Android Kotlin 原生组件与 Flutter 协作的架构。原生组件位于 [native/](native/)，负责引擎启动参数、引擎控制、增量日志、长输出和会话阅读。Flutter 仍负责导航、会话连接、发送、审批等功能。已安装的正式版可通过原更新渠道覆盖升级。
 
 [原架构参考分支](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter) 仅保留作历史行为对照，不再同步上游变更。切换前的版本保留在 [2.2.1 固定基线](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter-2.2.1)。只有 `main` 发布正式更新。
 
 ## 使用与更新
 
-Pocket 正式构建默认进入工作界面。桌宠、伙伴小屋、酒馆和创意工坊默认隐藏，可在「设置 → 界面 → 精简模式」分别打开。隐藏不会清空已保存的数据。任务通知不依赖桌宠，GitHub 授权和插件市场不依赖创意工坊。伙伴小屋仅提供前台入口，本机引擎在下次启动时读取小屋开关。
+Pocket 正式构建默认进入工作界面，聚焦主聊天、智能体、手机操控、模型与语音等生产力功能。酒馆、创意工坊、伙伴小屋、宠物、蜂巢和鲸屿娱乐已移除；已有数据目录与备份保留，但不再提供对应入口。
 
 可在支持的主机上使用 Claude Code、Codex 和 ACP 后端，也可以通过 SSH 连接[独立 Agent Host](runtime/agent-host/README.md)。各后端分别管理安装、登录和计费，跨后端交接前请核对发出的上下文。默认 DSH 会话不要求安装外部后端。
 
-蜂巢支持在同一台主机或已配对的多台设备上建群，选择「分工做」或「各想各的」。请按成员设置权限；群内发送的文字与附件可能交给其他设备上的模型处理。跨设备功能要求对端支持新版 Agent Host。外部 Agent 的自定义渠道与 DSH 的 Unified Router 插件分开设置，不自动导入插件密钥。
+子代理与智能体团队用于在同一台主机或已配对的多台设备上协作。请按成员设置权限；群内发送的文字与附件可能交给其他设备上的模型处理。跨设备功能要求对端支持新版 Agent Host。外部 Agent 的自定义渠道与 DSH 的 Unified Router 插件分开设置，不自动导入插件密钥。
 
 在「管理 Agent」里选择 OpenCode 或 Qwen Code，点「在终端运行」后确认命令并按回车。安装完成后返回，应用会重新检测；也可点「重新检测」。点「登录」后，OpenCode 会在终端提供服务商选择。Qwen Code 按启动提示登录，已进入命令行对话时可输入 `/auth`。请勿把密钥发到聊天里。
 
@@ -40,7 +40,7 @@ Codex 可直接在「管理 Agent」中安装。Pocket 会先通过 npm 安装�
 
 ## 用同一个账号连接 Git 和 gh
 
-在「设置 → GitHub · 本机 Git 和 gh」完成设备授权。本机工具使用 DSH Pocket 自己的 GitHub OAuth 应用，不再读取上游工坊的客户端标识。升级后旧的本机工具绑定会被清除，需要在这里重新授权；旧版工坊和拉取请求账号保持独立。普通引擎启动后，终端和本机智能体可以直接使用 `gh`，以及 `github.com`、`gist.github.com` 的 HTTPS Git 操作。无需在终端再次登录。SSH、提交作者信息和其他主机保持原配置。
+在「设置 → GitHub · 本机 Git 和 gh」完成设备授权。本机工具使用 DSH Pocket 自己的 GitHub OAuth 应用。升级后旧的本机工具绑定会被清除，需要在这里重新授权。普通引擎启动后，终端和本机智能体可以直接使用 `gh`，以及 `github.com`、`gist.github.com` 的 HTTPS Git 操作。无需在终端再次登录。SSH、提交作者信息和其他主机保持原配置。
 
 授权范围为 `repo`、`read:org` 和 `workflow`。本机任务将有权读写你能访问的私有仓库和工作流，只在信任这些任务时绑定。应用通过 Android 安全存储保存授权，按调用提供给工具，不把令牌写入 rootfs 的 Git 或 gh 配置。显式设置的 `GH_TOKEN`、`GITHUB_TOKEN` 优先。自定义的 gh 程序和已有的系统 Git 配置会保留，可能需要自行接入。
 

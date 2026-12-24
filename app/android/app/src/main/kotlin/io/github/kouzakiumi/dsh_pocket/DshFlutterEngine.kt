@@ -18,7 +18,7 @@ import io.github.kouzakiumi.dsh_pocket.shortcuts.ShortcutsPlugin
 import io.github.kouzakiumi.dsh_pocket.update.UpdatePlugin
 import io.github.kouzakiumi.dsh_pocket.voice.VoicePlugin
 
-/** Activity and the companion service own leases on this same process engine. */
+/** Activity and runtime services own leases on this same process engine. */
 object DshFlutterEngine {
     const val ENGINE_ID = "dsh-main"
 
@@ -31,7 +31,6 @@ object DshFlutterEngine {
         return FlutterEngine(appContext).also { engine ->
             val runtime = RuntimePlugin()
             engine.plugins.add(runtime)
-            engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativePetVoicePlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeOutputPlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeDiffPlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyPrefsPlugin())
@@ -48,7 +47,6 @@ object DshFlutterEngine {
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPickerPlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeChatTextSizePlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativePhoneRecordsPlugin())
-            engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeHivePlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeLogPlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeChatPlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.NativeModelPlugin())
@@ -75,7 +73,6 @@ object DshFlutterEngine {
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.feel.FeelPlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.performance.PerformancePlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativeui.PerformanceViewPlugin())
-            engine.plugins.add(io.github.kouzakiumi.dsh_pocket.pet.PetOverlayPlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.islands.IslandsPlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativemedia.NativeMediaPlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.nativefiles.NativeFilesPlugin())
@@ -84,14 +81,7 @@ object DshFlutterEngine {
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.launch.LaunchClipPlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.icons.PictureShortcutPlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.usage.UsagePlugin())
-            engine.plugins.add(io.github.kouzakiumi.dsh_pocket.companion.CompanionVoicePlugin())
             engine.plugins.add(io.github.kouzakiumi.dsh_pocket.speech.SpeechPlugin())
-            engine.plugins.add(io.github.kouzakiumi.dsh_pocket.companion.CompanionWidgetPlugin())
-            engine.plugins.add(io.github.kouzakiumi.dsh_pocket.companion.CompanionReminderPlugin())
-            engine.plugins.add(io.github.kouzakiumi.dsh_pocket.companion.CompanionMapPlugin())
-            engine.plugins.add(io.github.kouzakiumi.dsh_pocket.companion.CompanionEmbeddingPlugin())
-            engine.plugins.add(io.github.kouzakiumi.dsh_pocket.companion.CompanionNoticesPlugin())
-            engine.plugins.add(io.github.kouzakiumi.dsh_pocket.companion.CompanionAlwaysOnPlugin())
             // A disconnect can arrive after MainActivity has detached from this cached engine.
             MethodChannel(
                 engine.dartExecutor.binaryMessenger, "io.github.kouzakiumi.dsh_pocket/remote_background",

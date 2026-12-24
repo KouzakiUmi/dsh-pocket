@@ -13,13 +13,7 @@ import android.widget.TextView
 
 @Suppress("DEPRECATION")
 class NativeSlimModePanelTest : InstrumentationTestCase() {
-    private val defaultMeta = listOf(
-        Triple("companion", "伙伴小屋", "她的房间、常驻和门廊"),
-        Triple("tavern", "酒馆", "角色卡和故事"),
-        Triple("pets", "桌宠", "对话里的桌面宠物"),
-        Triple("community", "社区", "论坛与群组"),
-        Triple("workshop", "工坊", "主题和角色"),
-    )
+    private val defaultMeta = listOf(Triple("community", "社区", "论坛与群组"))
 
     private fun rows(shown: Set<String> = setOf("community")): List<Map<String, Any?>> =
         defaultMeta.mapIndexed { index, (id, title, detail) ->
@@ -63,63 +57,51 @@ class NativeSlimModePanelTest : InstrumentationTestCase() {
     fun testLoadedGuardRapidToggleStaleRevisionAndEpochIsolation() = runTestOnUiThread {
         val actions = mutableListOf<Pair<String, Map<String, Any>>>()
         val context = ContextThemeWrapper(instrumentation.targetContext, android.R.style.Theme_Material_Light)
-        val panel = NativeSlimModePanel(
-            context,
-            action = { method, value -> actions.add(method to value) },
-            onHeightChanged = {},
-        )
+        val panel = NativeSlimModePanel(context, { method, value -> actions.add(method to value) }, {})
 
-        // While loaded=false, rows are disabled and emit no toggles.
-        panel.render(model(viewEpoch = 1, revision = 0, loaded = false), Typeface.DEFAULT)
+        panel.render(model(loaded = false), Typeface.DEFAULT)
         panel.layoutAt(320)
-        val companionRow = panel.findViewWithTag<LinearLayout>("companion")!!
-        val petsRow = panel.findViewWithTag<LinearLayout>("pets")!!
-        assertFalse(companionRow.isEnabled)
-        companionRow.performClick()
+        val oldRow = panel.findViewWithTag<LinearLayout>("community")!!
+        assertFalse(oldRow.isEnabled)
+        oldRow.performClick()
         assertTrue(actions.isEmpty())
 
-        // Once loaded=true, Switch TalkBack semantics apply and rapid toggles emit sequential seq.
-        panel.render(model(viewEpoch = 1, revision = 0, loaded = true), Typeface.DEFAULT)
-        assertTrue(companionRow.isEnabled)
-        val initialNode = companionRow.createAccessibilityNodeInfo()
+        panel.render(model(loaded = true), Typeface.DEFAULT)
+        assertTrue(oldRow.isEnabled)
+        val initialNode = oldRow.createAccessibilityNodeInfo()
         assertEquals(Switch::class.java.name, initialNode.className)
         assertTrue(initialNode.isCheckable)
-        assertFalse(initialNode.isChecked)
-        assertEquals("伙伴小屋, 她的房间、常驻和门廊", initialNode.contentDescription.toString())
+        assertTrue(initialNode.isChecked)
+        assertEquals("社区, 论坛与群组", initialNode.contentDescription.toString())
 
-        companionRow.performClick()
-        petsRow.performClick()
-        assertSame(companionRow, panel.findViewWithTag<LinearLayout>("companion"))
-        assertTrue(companionRow.createAccessibilityNodeInfo().isChecked)
-        assertTrue(petsRow.createAccessibilityNodeInfo().isChecked)
+        oldRow.performClick()
+        oldRow.performClick()
+        assertSame(oldRow, panel.findViewWithTag<LinearLayout>("community"))
+        assertTrue(oldRow.createAccessibilityNodeInfo().isChecked)
         assertEquals(
             listOf(
-                "toggle" to mapOf("viewEpoch" to 1, "seq" to 1, "id" to "companion", "shown" to true),
-                "toggle" to mapOf("viewEpoch" to 1, "seq" to 2, "id" to "pets", "shown" to true),
+                "toggle" to mapOf("viewEpoch" to 1, "seq" to 1, "id" to "community", "shown" to false),
+                "toggle" to mapOf("viewEpoch" to 1, "seq" to 2, "id" to "community", "shown" to true),
             ),
             actions,
         )
 
-        // Stale revisions (0 and 1 < localSeq 2) do not roll back optimistic state.
-        panel.render(model(viewEpoch = 1, revision = 0, loaded = false, items = rows(emptySet())), Typeface.DEFAULT)
-        assertTrue(companionRow.isEnabled)
-        panel.render(model(viewEpoch = 1, revision = 1, items = rows(setOf("companion"))), Typeface.DEFAULT)
-        assertTrue(companionRow.createAccessibilityNodeInfo().isChecked)
-        assertTrue(petsRow.createAccessibilityNodeInfo().isChecked)
+        panel.render(model(revision = 0, loaded = false, items = rows(emptySet())), Typeface.DEFAULT)
+        assertTrue(oldRow.isEnabled)
+        panel.render(model(revision = 1, items = rows(emptySet())), Typeface.DEFAULT)
+        assertTrue(oldRow.createAccessibilityNodeInfo().isChecked)
 
-        // Newer epoch resets seq and isolates stale previous epoch.
         actions.clear()
-        panel.render(model(viewEpoch = 2, revision = 0, items = rows(setOf("tavern"))), Typeface.DEFAULT)
-        panel.render(model(viewEpoch = 1, revision = 99, items = rows(setOf("companion"))), Typeface.DEFAULT)
-        val currentRow = panel.findViewWithTag<LinearLayout>("companion")!!
+        panel.render(model(viewEpoch = 2, revision = 0, items = rows(emptySet())), Typeface.DEFAULT)
+        panel.render(model(viewEpoch = 1, revision = 99), Typeface.DEFAULT)
+        val currentRow = panel.findViewWithTag<LinearLayout>("community")!!
+        assertNotSame(oldRow, currentRow)
         assertFalse(currentRow.createAccessibilityNodeInfo().isChecked)
-        assertTrue(panel.findViewWithTag<LinearLayout>("tavern")!!.createAccessibilityNodeInfo().isChecked)
-
-        companionRow.performClick()
+        oldRow.performClick()
         assertTrue(actions.isEmpty())
         currentRow.performClick()
         assertEquals(
-            listOf("toggle" to mapOf("viewEpoch" to 2, "seq" to 1, "id" to "companion", "shown" to true)),
+            listOf("toggle" to mapOf("viewEpoch" to 2, "seq" to 1, "id" to "community", "shown" to true)),
             actions,
         )
         panel.dispose()
@@ -137,20 +119,16 @@ class NativeSlimModePanelTest : InstrumentationTestCase() {
                 flags = flags or ApplicationInfo.FLAG_SUPPORTS_RTL
             }
         }
-        val panel = NativeSlimModePanel(
-            scaledContext,
-            action = { method, value -> actions.add(method to value) },
-            onHeightChanged = {},
-        )
+        val panel = NativeSlimModePanel(scaledContext, { method, value -> actions.add(method to value) }, {})
 
         val badPayloads = listOf(
             mapOf("viewEpoch" to 1),
             model(viewEpoch = 0),
             model(revision = -1),
-            model(items = rows().drop(1)),
-            model(items = rows().reversed()),
+            model(items = emptyList()),
+            model(items = rows() + rows()),
+            model(items = listOf(rows().single() + ("id" to "unknown"))),
             model(items = rows().toMutableList().apply { this[0] = this[0] + ("icon" to -1) }),
-            model(items = rows().toMutableList().apply { this[4] = this[0] }),
         )
         for (bad in badPayloads) {
             try {
@@ -162,17 +140,17 @@ class NativeSlimModePanelTest : InstrumentationTestCase() {
         }
 
         panel.layoutDirection = View.LAYOUT_DIRECTION_RTL
-        panel.render(model(viewEpoch = 1, revision = 0), Typeface.MONOSPACE)
+        panel.render(model(), Typeface.MONOSPACE)
         panel.layoutAt(320)
         assertEquals(View.LAYOUT_DIRECTION_RTL, panel.layoutDirection)
-        val row = panel.findViewWithTag<LinearLayout>("companion")!!
+        val row = panel.findViewWithTag<LinearLayout>("community")!!
         val iconView = row.getChildAt(0) as TextView
         assertSame(Typeface.MONOSPACE, iconView.typeface)
         assertEquals(String(Character.toChars(0xe000)), iconView.text.toString())
         assertTrue(row.measuredHeight >= (56 * scaledContext.resources.displayMetrics.density).toInt())
 
         panel.dispose()
-        panel.render(model(viewEpoch = 2, revision = 0), Typeface.DEFAULT)
+        panel.render(model(viewEpoch = 2), Typeface.DEFAULT)
         row.performClick()
         assertTrue(actions.isEmpty())
     }

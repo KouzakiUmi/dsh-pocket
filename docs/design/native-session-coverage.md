@@ -1,5 +1,7 @@
 # 原生会话迁移验收清单
 
+> 伙伴与蜂巢相关功能已移除；本文保留版本历史，但不再把相关验收项作为当前待办。
+
 ## 当前覆盖范围（2026-12-22）
 
 | 版本或阶段 | 已接入 | 尚未覆盖 |
@@ -8,7 +10,7 @@
 | 2.3.7 正式版（`v2.3.7+12201646` / `ec120c1`） | Android「设置 → 诊断」可保存下次启动偏好，查看本次状态和活跃原生订阅数。未设置时采用编译默认值（正式包默认关闭）。持久消息、发送、取消、审批和提问仍由 Dart 处理 | 尚未完成[同一应用真机验收](native-session-in-app.md) |
 | [2.3.8 正式版](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.8%2B12210028)（`afb6084`） | [正式工作流](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/50650016441)已完成。重同步、鉴权去重、关闭确认、迟到事件隔离和通话豁免已接入 | 原生读取仍只开放给本机引擎，远程由 Dart 读取 |
 | [2.3.9 正式版](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.9%2B12210409)（S4，`fc3491db`） | 独立开启 SSH 和已配对电脑的 DSH 主聊天读取。支持向上翻页、静默切换、重连、转发端点更换和活动条流速。原生助手行可附带时间、用量及已播报标记 | 两个开关默认关闭。中继、子代理、仅有 Agent 的电脑不启用。持久时间线、控制请求、审批和提问仍由 Dart 处理。真机实测待补 |
-| [2.3.10 正式版](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.10%2B12210731)（`9f14ac5e`） | 主聊天复用原生消息分组。编辑重发和伙伴回执查询复用当前原生连接。阅读器在补页后保留窗口内的同文定位 | 主列表渲染和写操作仍由 Flutter 与 Dart 负责。两个原生读取开关仍默认关闭 |
+| [2.3.10 正式版](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.10%2B12210731)（`9f14ac5e`） | 主聊天复用原生消息分组。编辑重发查询复用当前原生连接。阅读器在补页后保留窗口内的同文定位 | 主列表渲染和写操作仍由 Flutter 与 Dart 负责。两个原生读取开关仍默认关闭 |
 | [2.3.11 正式版](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.11%2B12211136)（`a568cfd9`） | 原生草稿合并复用消息和工具索引，统一空白回复的可见性与最终答案标记 | 原生读取仍默认关闭，完整时间线仍由 Dart 维护 |
 | [2.3.14 正式版](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.14%2B12221658)（`06734819`） | 原生正文控件独立于原生读取开关。默认读取与启用原生读取两种配置均覆盖蜂群房间和成员会话的前台恢复 | 主列表布局与滚动仍由 Flutter 负责。原生读取默认关闭，发送、审批、宿主请求仍由 Dart 处理。同机性能和后台恢复待真机对照 |
 
@@ -77,16 +79,6 @@
 
 [命令补页](../../app/test/chat/command_history_test.dart)只处理新页内的记录。先到达的命令结果按命令 ID 暂存，加载更早的执行记录后合并。切换主机或替换整份快照时清除尚未匹配的结果。[分叉点测试](../../packages/dsh_client/test/messages_api_test.dart)对照普通事件列表和按序号查询的结果，[原生插件测试](../../tooling/draft-replay/NativeSessionPluginTest.kt)核对请求范围、并发取消和实时游标。
 
-### 伙伴回执和发送对账
-
-2.3.9 发布后的开发分支中，[伙伴完整会话](../../app/lib/companion/companion_agent_full_session.dart)通过当前主聊天读取路径查找已经送达的屏幕播报。开启原生读取时，Kotlin 在同一注册上按快照的 `throughSeq` 请求历史，每次根据前一页最早记录更新 `beforeSeq`。请求上限 500 条消息，不附加轮次窗口。普通 Dart 连接仍用原有的 `client.history`。回执查询、编辑重发查询和上翻可以并行，前两者不扩展原生日志或可见历史。切换快照后不采纳旧查询结果。屏幕播报写入和发出提示词仍由 Dart 负责。
-
-[主聊天接线测试](../../app/test/chat/native_chat_wiring_test.dart)使用模拟的原生通道，核对快照更换、主机退出、实时消息与分页交错、Dart 回退，以及同一页用于回执查询和正式上翻时的对账差异。[插件测试](../../tooling/draft-replay/NativeSessionPluginTest.kt)在 JVM 上核对实际请求字段、并发取消和下一次同步基线。[伙伴专项](../../app/test/companion/companion_agent_visit_test.dart)检查旧回执复用、失败重试和同一步的多条回复。
-
-[回显索引](../../packages/dsh_client/test/prompt_echo_test.dart)按请求 ID 记录完整已加载日志中最早的人类输入。尾部新增按条更新，前插、同序号替换、重同步或重置后在首次查询时重建。失败重试和队列移动使用此索引，实时对账仍只核对本批新事件。停止指定提示词和伙伴回复还要求来源不含 `principal` 键。同一步的多条助手回复以轮次、步骤归属，排除插话前已经开始的旧步骤。旧草稿缺少坐标时仍能用行键匹配。
-
-伙伴完整会话每次从当前日志查找本机回显。前插、替换或重建日志后，重新确认插话之前有哪些步骤已经开始。若新快照将原序号归给其他来源，伙伴会跟随同一请求在新日志中的本机回显。若已确认过的本机回显消失，伙伴结束本次等待并提示失败，避免保存其他来源的回复。首次回显尚未到达时仍继续等待。
-
 ## 远程读取的接入边界
 
 [SSH](../../app/lib/remote/ssh/ssh_link.dart)和[已配对电脑](../../app/lib/remote/computer/computer_link.dart)登录时使用转发器的本机地址，HTTP 的 `Host` 对应远端引擎地址。测试时分开核对以下两点。
@@ -132,7 +124,7 @@
 
 ### Android 阅读器搜索定位
 
-2.3.9 发布后，开发分支的[实时阅读器](../../app/lib/ui/chat/native_chat_reader.dart)在最多 500 条可见文本的窗口内为持久消息分配临时正整数 `anchorId`。助手按序号与消息 ID 识别，同一条伙伴投递拆出的多段文本各有编号。共享行键换了归属、正文被截短或列表重新生成时，仍在窗口内的消息保留编号。原始序号和消息 ID 留在 Dart 端。移出窗口后再进入会重新编号。草稿与旧版无编号数据沿用原有定位逻辑。
+2.3.9 发布后，开发分支的[实时阅读器](../../app/lib/ui/chat/native_chat_reader.dart)在最多 500 条可见文本的窗口内为持久消息分配临时正整数 `anchorId`。助手按序号与消息 ID 识别，同一条投递拆出的多段文本各有编号。共享行键换了归属、正文被截短或列表重新生成时，仍在窗口内的消息保留编号。原始序号和消息 ID 留在 Dart 端。移出窗口后再进入会重新编号。草稿与旧版无编号数据沿用原有定位逻辑。
 
 [投影测试](../../app/test/chat/native_chat_projection_test.dart)和[通道测试](../../app/test/chat/native_chat_reader_test.dart)覆盖窗口滚动、增量与草稿提交。[Android 搜索测试](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeChatReaderTest.kt)检查同文前插后首行与偏移量。真机仍需检查搜索中补页、清空查询和引用。主聊天完整时间线仍由 Dart 维护。
 

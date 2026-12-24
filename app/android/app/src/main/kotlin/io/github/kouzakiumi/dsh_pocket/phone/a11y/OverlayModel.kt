@@ -1,10 +1,5 @@
 package io.github.kouzakiumi.dsh_pocket.phone.a11y
 
-import io.github.kouzakiumi.dsh_pocket.pet.Dock
-import io.github.kouzakiumi.dsh_pocket.pet.EdgeSnap
-import io.github.kouzakiumi.dsh_pocket.pet.SafeArea
-import io.github.kouzakiumi.dsh_pocket.pet.Side
-import io.github.kouzakiumi.dsh_pocket.pet.WindowPos
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt

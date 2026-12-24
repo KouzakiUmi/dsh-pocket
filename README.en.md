@@ -6,7 +6,7 @@ DSH Pocket is an independent Android project maintained by KouzakiUmi. It began 
 
 ## Development
 
-Starting with 2.3.0, `main` ships Kotlin components in [native/](native/) alongside Flutter. Android renders engine controls, logs, the hive background, long output and live conversation text. Flutter handles navigation, connections, sending and approvals. The package ID, signing certificate and update channel remain unchanged.
+Starting with 2.3.0, `main` ships Kotlin components in [native/](native/) alongside Flutter. Android renders engine controls, logs, long output and live conversation text. Flutter handles navigation, connections, sending and approvals. The package ID, signing certificate and update channel remain unchanged.
 
 The [Flutter reference branch](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter) is kept only for historical behavior comparison and no longer tracks upstream changes. The [2.2.1 baseline](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter-2.2.1) records the state before the switch.
 
@@ -14,11 +14,11 @@ The [Flutter reference branch](https://github.com/KouzakiUmi/dsh-pocket/tree/ref
 
 This build uses Core 0.3.0-rc.4 and Node 26.15.0. The package ID is `io.github.kouzakiumi.dsh_pocket`. Data is separate from DSH Go. Keep your existing installation until your data migration has been verified.
 
-Pocket opens in Work by default. Pets, the companion room, Tavern and Workshop are opt-in under Settings → Interface → Simple mode. Hiding them keeps saved data. Task notifications and GitHub sign-in work independently. The companion room is foreground-only; its local engine switch takes effect on the next engine start.
+Pocket opens in Work by default and focuses on productive work: main chat, agents, phone control, models and voice. Tavern, Workshop, the companion room, pets, Hive and Whale Island entertainment have been removed. Existing data directories and backups are kept, but their entries are no longer available.
 
 Supported hosts can use Claude Code, Codex and ACP backends, including a [standalone Agent Host](runtime/agent-host/README.md) over SSH. External backends have their own setup, credentials and billing. The default DSH chat needs none of them.
 
-Hive rooms let agents divide tasks or work independently on one host or across paired devices. Set permissions per member and check who can receive messages and files before sending them. Cross-device rooms require a compatible Agent Host. Custom external agent channels are configured separately from the Unified Router plugin; Pocket does not automatically import plugin credentials.
+Subagents and agent teams let agents divide tasks or work independently on one host or across paired devices. Set permissions per member and check who can receive messages and files before sending them. Cross-device collaboration requires a compatible Agent Host. Custom external agent channels are configured separately from the Unified Router plugin; Pocket does not automatically import plugin credentials.
 
 In **Manage agents**, choose OpenCode or Qwen Code. Tap **Run in the terminal**, review the command and press Enter. Return after installation to check again, or tap **Check again**. Use **Sign in** to open the terminal instructions. OpenCode offers a provider picker. Qwen Code prompts on startup. Use `/auth` inside the CLI if a chat opens. Never paste credentials into a chat.
 
@@ -36,7 +36,7 @@ To use KernelSU, keep Root launch off, export the guardian ZIP from Settings →
 
 ## One device login for Git and gh
 
-Use the local Git and gh account in Settings to authorize GitHub once. Bind again here after upgrading from the original app-only login. Workshop and pull request accounts stay separate. Once the normal engine is running, the terminal and local agents can use `gh` and HTTPS Git operations on `github.com` and `gist.github.com` without a second login. SSH, commit identity and other hosts keep their own settings.
+Use the local Git and gh account in Settings to authorize GitHub once. Bind again here after upgrading from the original app-only login. Once the normal engine is running, the terminal and local agents can use `gh` and HTTPS Git operations on `github.com` and `gist.github.com` without a second login. SSH, commit identity and other hosts keep their own settings.
 
 The requested scopes are `repo`, `read:org` and `workflow`. Only authorize tasks you trust with your private repositories and workflows. The app uses Android secure storage and supplies credentials on demand without writing tokens to Git or gh configuration in the rootfs. Explicit `GH_TOKEN` or `GITHUB_TOKEN` values take precedence. Custom gh executables and existing system Git configurations are preserved and may require manual setup.
 

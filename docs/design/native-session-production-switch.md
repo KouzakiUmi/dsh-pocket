@@ -1,5 +1,7 @@
 # Android 主聊天只读订阅切原生 · 第三阶段迁移设计
 
+> 伙伴小屋与蜂巢已移除；文中相关行为只记录当时背景，不再作为当前产品范围。
+
 > 历史设计，恢复自 `origin/feature/native-switch-design` 的 `5e1489e8`。下文为实施前的方案和当时的行号，现行边界见[同应用验收](native-session-in-app.md)和[迁移清单](native-migration-inventory.md)。
 
 2026-12-19 · 分支 `feature/native-switch-design`（基线 `7252631`）· 状态：设计待评审，未改代码。
@@ -263,7 +265,7 @@ ChatController.onDispose
 
 - `SessionOwner.background()` 取消全部订阅、保留注册与 transcript；`foreground()` 重订，由新快照修复（[SessionOwner.kt:64-78](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt#L64-L78)）。
 - Dart 现有策略是「远程主机离开 30 秒后静默」（不收逐字流，仍收持久事件和审批），本机引擎不静默（[chat_state.dart:779-793](../../app/lib/state/chat_state.dart#L779-L793)、[814-849](../../app/lib/state/chat_state.dart#L814-L849)）。通话中的会话（`callChatProvider`）即使在后台也保持实时。
-- 原生的 `background()` 是全量取消，与 Dart 语义不同：后台期间持久事件会停止，`_pending` 的回显对账与 `waitForSync` 会卡住，伙伴小屋在后台发送的消息也看不到回显。
+- 原生的 `background()` 是全量取消，与 Dart 语义不同：后台期间持久事件会停止，`_pending` 的回显对账与 `waitForSync` 会卡住。
 
 因此 S2 **不调用 `background()`**。前后台由 `ChatController` 按 Dart 现有规则决定：本机引擎始终保持原生订阅；远程主机（S4）在静默条件成立时，原生需要「静默订阅」能力，即 follow 请求不带 `assistantStream`。`SessionWire.follow` 当前写死 `assistantStream: true`（[SessionWire.kt:32](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionWire.kt#L32)），S4 前需增加参数，并在切换静默时 `close` + `open`。
 
@@ -286,7 +288,7 @@ ChatController.onDispose
 以下功能读取 `ChatController` 的持久事件或 `ChatState` 的派生字段，原生模式下仍由 Dart `_transcript` 提供，所以必须转交持久事件：
 
 - `events`、`header`、`projections`：聊天列表的工作目录与分叉入口（[chat_list.dart:423](../../app/lib/ui/chat/chat_list.dart#L423)、[1624-1631](../../app/lib/ui/chat/chat_list.dart#L1624-L1631)）、后台网络策略（[background_net.dart:186-192](../../app/lib/runtime/background_net.dart#L186-L192)）。
-- `followSnapshot`、`eventsAfterFollowSnapshot`：伙伴小屋与聊天页的回执判断（[chat_screen.dart:191-192](../../app/lib/ui/chat/chat_screen.dart#L191-L192)、[companion_agent_full_session.dart:247-257](../../app/lib/companion/companion_agent_full_session.dart#L247-L257)）。
+- `followSnapshot`、`eventsAfterFollowSnapshot`：聊天页的回执判断（[chat_screen.dart:191-192](../../app/lib/ui/chat/chat_screen.dart#L191-L192)）。
 - `replyMessageId`、`userMessageId`、`branchPointAfter`、`forkBeforePrompt`（[chat_state.dart:2666-2744](../../app/lib/state/chat_state.dart#L2666-L2744)）。
 - `turns`、`todos`、`goal`、`title`、`running`、`inbox`、`hasMoreHistory`（[_publish](../../app/lib/state/chat_state.dart#L1363-L1435)）。
 - 命令行、模型、用量统计（[_trackCommands](../../app/lib/state/chat_state.dart#L1251-L1261)、[_trackModel](../../app/lib/state/chat_state.dart#L1337-L1352)、[_countTokens](../../app/lib/state/chat_state.dart#L1864-L1883)）。
@@ -487,7 +489,7 @@ S1 依赖 P2 的 `rows`/`readRows` 合入，`sync` 复用其传输队列读取�
 3. **分片指标。** 原生模式下是否需要保留速度显示与首字计时？若需要，可让 `sync` 额外返回「本批分片数、首个文本分片时间、累计码元」等无内容统计，由 Dart 喂给 `RunPulse` 与用量统计；这会扩大 S1 的契约。
 4. **持久行何时切原生。** 本文让 S2 只替换草稿尾部，持久行仍由 Dart 构建，Dart 继续折叠全部持久事件。若目标是去掉 Dart transcript，需要先让行投影补齐富字段（附件、工具结果分片、审批状态、用量、失败信息），并让界面直接消费原生行。是否把这作为第四阶段目标？
 5. **多主机并存。** 目前 `SessionOwner` 一次一个主机，与应用只有一个活动连接相符。若计划支持同时保持多个主机的会话实时，需要改为每主机一个 owner。
-6. **静默与后台策略。** S2 不调用原生 `background()`。是否需要在后续版本引入进程级「后台全部暂停」以省电？这会改变后台回显与伙伴小屋的行为，需要产品决定。
+6. **静默与后台策略。** S2 不调用原生 `background()`。是否需要在后续版本引入进程级「后台全部暂停」以省电？这会改变后台回显行为，需要产品决定。
 7. **P2 契约调整。** 本文要求在 P2 的 `rows` 之外新增 `sync`（含事件转交与草稿尾部），并给 `open/close` 增加 `binding`、`registration`、`lifetime`。需与第二阶段开发者确认是在 P2 内调整还是在 S1 统一修改，避免两条线同时改 `SessionOwner.kt` 与 `NativeSessionPlugin.kt`。
 
 ### 10.3 本设计未验证的假设

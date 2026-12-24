@@ -27,7 +27,7 @@ Widget chatMessageBody(BuildContext context, MessageSelection message, {TextStyl
       final theme = DshThemeStyle.of(context);
       final base = AppType.chatBody(context, color: theme.onAssistantBubble ?? Theme.of(context).colorScheme.onSurface);
       final body = theme.components.useReadingFontForReply ? theme.readingTextStyle(base) : base;
-      final nodes = Plusparse.parse(MarkdownBody.inlineSource(raw, live: message.live)).children;
+      final nodes = _nativeReplyNodes(raw, live: message.live);
       // A reply can contain dedicated Markdown (math, media, interactive cards)
       // and ordinary fences. Both paths share the same code block renderer.
       return ReplyCodeScope(
@@ -36,6 +36,53 @@ Widget chatMessageBody(BuildContext context, MessageSelection message, {TextStyl
       );
     },
   );
+}
+
+// Static replies are parsed again when a long conversation scrolls them out
+// and back into view. Keep a small, weighted LRU so reopening a heavy message
+// does not repeat Markdown normalization and parsing. Live drafts bypass it:
+// their text changes on almost every frame and would only evict useful history.
+const _maxNativeParseCacheBytes = 8 * 1024 * 1024;
+const _maxNativeParseCacheEntries = 24;
+final _nativeParseCache = LinkedHashMap<String, ({List<MdNode> nodes, int weight})>();
+int _nativeParseCacheWeight = 0;
+
+@visibleForTesting
+int debugNativeReplyParseCount = 0;
+
+@visibleForTesting
+int get debugNativeParseCacheWeight => _nativeParseCacheWeight;
+
+@visibleForTesting
+void clearNativeMessageCaches() {
+  _nativeParseCache.clear();
+  _nativeParseCacheWeight = 0;
+  clearNativeTableLayoutCache();
+}
+
+List<MdNode> _nativeReplyNodes(String raw, {required bool live}) {
+  if (live) {
+    debugNativeReplyParseCount++;
+    return Plusparse.parse(MarkdownBody.inlineSource(raw, live: true)).children;
+  }
+  final hit = _nativeParseCache.remove(raw);
+  if (hit != null) {
+    _nativeParseCache[raw] = hit;
+    return hit.nodes;
+  }
+  debugNativeReplyParseCount++;
+  final nodes = Plusparse.parse(MarkdownBody.inlineSource(raw, live: false)).children;
+  final weight = raw.length * 2 + nodes.length * 64;
+  if (weight <= _maxNativeParseCacheBytes) {
+    while (_nativeParseCache.isNotEmpty &&
+        (_nativeParseCache.length >= _maxNativeParseCacheEntries ||
+            _nativeParseCacheWeight + weight > _maxNativeParseCacheBytes)) {
+      _nativeParseCacheWeight -= _nativeParseCache.remove(_nativeParseCache.keys.first)!.weight;
+    }
+    _nativeParseCache[raw] = (nodes: nodes, weight: weight);
+    _nativeParseCacheWeight += weight;
+  }
+  return nodes;
 }
 
 bool _standaloneImage(MdNode node) => switch (node) {

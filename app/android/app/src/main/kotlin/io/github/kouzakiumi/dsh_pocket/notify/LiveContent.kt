@@ -9,7 +9,7 @@ import io.github.kouzakiumi.dsh_pocket.phone.Json
  * One UI draw in their islands / chips. Pure, so the JVM tests cover it.
  *
  * Two sources: phone control (native, [LiveActivity] builds it) and the agent's runs (reduced in
- * Dart, `lib/notify/live_activity.dart`, from the same signals as the pet). Phone control wins:
+ * Dart, `lib/notify/live_activity.dart`). Phone control wins:
  * DSH driving the phone is what the person must be able to see and stop.
  */
 data class LiveContent(
@@ -22,8 +22,6 @@ data class LiveContent(
     val publicText: String,
     /** Wall-clock start: the chronometer counts from it; null: no clock. */
     val sinceMs: Long? = null,
-    /** Retained for wire compatibility; never used to select an island icon. */
-    val packId: String? = null,
     /** Coarse state used when there is no task phase. */
     val mood: String = "idle",
     /** The conversation a tap opens; null opens the app. */
@@ -114,7 +112,6 @@ data class LiveContent(
                 chip = str("chip", CHIP_MAX),
                 publicText = str("publicText", TEXT_MAX) ?: title.take(TITLE_MAX),
                 sinceMs = (raw("sinceMs") as? Number)?.toLong()?.takeIf { it > 0 },
-                packId = str("packId", 64)?.takeIf { it != "none" },
                 mood = str("mood", 32) ?: "idle",
                 sessionId = str("sessionId", 200),
                 host = str("host", 400),

@@ -73,9 +73,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     private val ticker = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "dsh-phone-status").apply { isDaemon = true } }
 
     private val taskIds = java.util.concurrent.atomic.AtomicLong()
-    private val companionRunLock = Any()
-    @Volatile private var companionRunEpoch = 0L
-    private val companionSessions = CompanionEngineSessions()
+    private val runLock = Any()
+    @Volatile private var runEpoch = 0L
     private val handoffIo by lazy { Executors.newCachedThreadPool { r -> Thread(r, "dsh-phone-handoff").apply { isDaemon = true } } }
     private val checkingDeadPeer = java.util.concurrent.atomic.AtomicBoolean()
     private val cleanupIo by lazy { Executors.newSingleThreadExecutor { r -> Thread(r, "dsh-phone-cleanup").apply { isDaemon = true } } }
@@ -288,10 +287,10 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         }
     }, ::prepareSkillRpc)
 
-    /** Independent of companion admission: the normal master switch, owner and user gate apply. */
+    /** The normal master switch, owner and user gate apply. */
     internal fun newDebugProbeRun(): PhoneProbeRun {
-        val epoch = companionPhoneEpoch()
-        return PhoneProbeRun(sessions, server, companionRunLock, { epoch == companionPhoneEpoch() }, bridge::executeTool) { task ->
+        val epoch = runEpoch
+        return PhoneProbeRun(sessions, server, runLock, { epoch == runEpoch }, bridge::executeTool) { task ->
             cleanupIo.execute {
                 background.sealTask(task.tasks.snapshot().id)
                 sessions.settleEnd(task)
@@ -374,17 +373,10 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     }
 
     private fun createSessionCore(task: PhoneTasks, sessionId: String?): PhoneCore {
-        // The master switch is the person's choice for the engine's agent. Her runs start
-        // from the person asking her directly, which is its own go-ahead. Only her own
-        // bridge marks that admission; a session name the engine picks proves nothing.
-        val bridged = companionAdmission.get() == true
-        // Her full-mode session asks the same way. It is the exact engine session id the
-        // app registered, read live so forgetting her or leaving this host takes it back.
-        fun companion() = bridged || sessionId in companionSessions
-        val gate = PhoneTraceGate(trace, task, prompts.scoped(task, sessionId) { companion() || isEnabled() })
+        val gate = PhoneTraceGate(trace, task, prompts.scoped(task, sessionId) { isEnabled() })
         val observations = PhoneTaskObservations(task)
         val env = object : PhoneEnv by this@PhoneControl {
-            override fun enabled(): Boolean = companion() || isEnabled()
+            override fun enabled(): Boolean = isEnabled()
             override fun gate(): UserGate = gate
             override fun onTaskStarted(owner: PhoneTasks.Owner) {} // Registry owns managed trace start.
             override fun driver(screen: PhoneScreen, owner: PhoneTasks.Owner): PhoneDriver? =
@@ -392,8 +384,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
             override fun existingReplayDriver(owner: PhoneTasks.Owner, app: PhoneAppIdentity): PhoneDriver? =
                 background.existingReplayDriver(owner, app) { task.isCurrent(owner) }
                     ?.let { observations.bind(it, owner) }
-            // She is talking with the person right now: put the system page in front of them.
-            override fun notifyFix(kind: String) = notifyFixFor(task, kind, open = companion() && kind == "a11y")
+            override fun notifyFix(kind: String) = notifyFixFor(task, kind)
         }
         task.addListener { state -> onSessionTask(task, state) }
         return PhoneCore(env, task, log, core.worker, skillTrace = skillTrace,
@@ -727,7 +718,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     private fun stopBridge(stopTransport: Boolean = true) {
         // The local Flutter channel survives a native launch reset, unlike the
         // old socket. Retire its captured approvals before resetting admission.
-        synchronized(companionRunLock) { companionRunEpoch++ }
+        synchronized(runLock) { runEpoch++ }
         if (shellLazy.isInitialized()) shell.cancelAll()
         skillReplaySelections.retire()
         stopSelfChecks()
@@ -746,76 +737,6 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     }
 
     val bridgeListening: Boolean get() = bridge.listening
-
-    internal fun companionPhoneEpoch(): Long = companionRunEpoch
-
-    /** Dart: her full-mode sessions on this engine, replaced whole; empty while she is on another host. */
-    fun setCompanionSessions(raw: Any?): Boolean =
-        companionSessions.replace(raw).also { if (it) refreshScreenOff() }
-
-    /** Set only on this thread while [companionPhoneCall] admits: the Task it creates is hers. */
-    private val companionAdmission = ThreadLocal<Boolean>()
-
-    /** Local Agent transport; the original managed admission/Core/Gate stay authoritative. */
-    internal fun companionPhoneCall(caller: PhoneCaller, name: String, args: Map<String, Any?>,
-                                    expectedEpoch: Long, domain: PhoneTaskSessions.CompanionDomain, isCurrent: () -> Boolean,
-                                    onStepReady: (String, () -> Unit) -> Unit): PhoneCallWork {
-        val admission = synchronized(companionRunLock) {
-            if (companionRunEpoch != expectedEpoch) return PhoneCallWork({
-                McpServer.result(caller.callId, McpServer.toolResult(trace.call(null, caller, name, SystemClock.elapsedRealtime()) {
-                    ToolOutput("手机操控已重新启动，原授权已结束；请重新发起。", isError = true) // l10n:keep agent error
-                }))
-            })
-            companionAdmission.set(true)
-            try { sessions.admitFrom(caller, companionDomain = domain) } finally { companionAdmission.remove() }
-        }
-        val commit = PhoneReplyCommit()
-        return PhoneCallWork(
-            invoke = {
-                var publish: (() -> Unit)? = null
-                val reply = server.runCall(caller.callId, name, args, caller, { tool, input, _ ->
-                    val output = sessions.run(admission, tool, input)
-                    val task = admission.task
-                    val ticket = displaySelection.ticket()?.takeIf { it.task === task?.tasks }
-                    val words = output.text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }?.take(160)
-                    if (task != null && ticket != null && words != null &&
-                        task.sessionId == caller.sessionId && task.runId == caller.runId) {
-                        val original = displaySelection.guard(ticket)
-                        // Capture this task, owner and selection now. The UI's
-                        // delayed runnable may never adopt a later selection.
-                        publish = {
-                            prompts.scoped(task.tasks, task.sessionId).status(words) { update ->
-                                synchronized(companionRunLock) {
-                                    if (companionRunEpoch != expectedEpoch || !isCurrent() || admission.expired ||
-                                        task.tasks.admissionEpoch() != admission.scopeEpoch) false
-                                    else original(update)
-                                }
-                            }
-                        }
-                    }
-                    output
-                }, commit)
-                publish?.let { onStepReady(reply, it) }
-                reply
-            },
-            remainingMs = { sessions.remainingMs(admission) },
-            expiredReply = { server.runCall(caller.callId, name, args, caller,
-                { _, _, _ -> sessions.expire(admission) }) },
-            nativeReplyCommit = commit,
-        )
-    }
-
-    /** Seal this exact run now; return its physical cleanup for the control lane. */
-    internal fun endCompanionPhoneRun(sessionId: String, runId: String, stopped: Boolean, domain: PhoneTaskSessions.CompanionDomain): () -> Unit {
-        val task = sessions.admitEndFrom(sessionId, runId, if (stopped) "other" else "unknown", domain)
-        if (task != null && stopped) sessions.stop(task, "companion_stopped")
-        return {
-            if (task != null) {
-                background.sealTask(task.tasks.snapshot().id)
-                sessions.settleEnd(task)
-            }
-        }
-    }
 
     // ── Task ────────────────────────────────────────────────────────────────────────
 
@@ -842,7 +763,6 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     internal fun parkedDisplay(taskId: Long): Map<String, Any?>? = sessions.parkedDisplay(taskId)
     internal fun localTurnStarted(launch: Long, session: String): Boolean = sessions.localTurnStarted(launch, session)
     internal fun localSessionRemoved(launch: Long, session: String): Boolean = sessions.sessionRemoved(launch, session)
-    internal fun closeCompanionDisplays(domain: PhoneTaskSessions.CompanionDomain) = sessions.closeCompanionDisplays(domain)
     fun retryTaskCleanup(taskId: Long): Boolean = sessions.retryCleanup(taskId)
     fun resumeTask(taskId: Long): Boolean {
         val record = sessions.task(taskId) ?: return false
@@ -933,8 +853,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     }
 
     /**
-     * Brings the app forward on [sessionId] (just the app when null) after a finished task; Dart
-     * takes a companion task's `companion:` id to her room or leaves the app as it was, never a chat. Started
+     * Brings the app forward on [sessionId] (just the app when null) after a finished task. Started
      * from the accessibility service when bound. This is a best-effort start under Android's
      * background-start restrictions, not a guarantee. False when start threw; the caller must
      * separately observe its ActivityAware host resumed (some vendors block silently).
@@ -1020,8 +939,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     /** Receiver ownership stays on main; a pending selfcheck outlives an engine bridge. */
     private fun refreshScreenOff() {
         if (Looper.myLooper() != main.looper) { main.post { refreshScreenOff() }; return }
-        // Her runs stop with the screen too, switch or not.
-        if ((bridge.listening && (isEnabled() || !companionSessions.isEmpty())) || sessions.backgroundHeldSlots() > 0 ||
+        if ((bridge.listening && isEnabled()) || sessions.backgroundHeldSlots() > 0 ||
             (selfCheckLazy.isInitialized() && selfCheck.needsReceiver) ||
             (traceSelfCheckLazy.isInitialized() && traceSelfCheck.needsReceiver)) registerScreenOffNow()
         else {
