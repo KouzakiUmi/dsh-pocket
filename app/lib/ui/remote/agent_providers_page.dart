@@ -58,6 +58,7 @@ import 'agent_api_keys_page.dart';
 import 'agent_sign_in_page.dart' show AgentCodePill, AgentRowSpinner;
 import 'model_channels_page.dart';
 import 'native_agent_providers_page.dart';
+import 'native_agent_provider_login_page.dart';
 
 /// An agent whose sign-in is a list of services rather than one account.
 bool agentSignsInPerService(String backend) => backend == 'acp:pi';
@@ -370,13 +371,18 @@ class _FlutterAgentProvidersPageState extends ConsumerState<_FlutterAgentProvide
   }
 }
 
-/// The Flutter sign-in flow the native page still opens for one service.
+/// One service's sign-in: a native settings page on Android, the complete
+/// Flutter flow on every other platform. The route keeps its `bool` result.
 Route<bool> agentProviderLoginRoute({
   required String backendId,
   required AgentAuthProvider provider,
   required String type,
 }) => MaterialPageRoute<bool>(
-  builder: (_) => _ProviderLoginPage(backendId: backendId, provider: provider, type: type),
+  builder: (_) => Consumer(
+    builder: (_, ref, _) => ref.watch(operatingSystemProvider) == 'android'
+        ? NativeAgentProviderLoginPage(backendId: backendId, provider: provider, type: type)
+        : _ProviderLoginPage(backendId: backendId, provider: provider, type: type),
+  ),
 );
 
 /// One service's sign-in, as the Host runs it: its page to open, the code to

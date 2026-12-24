@@ -1,8 +1,8 @@
 // Android mirror of the external agent's 「登录」 page for a service-list
 // agent (pi). Dart keeps the Host auth calls, defaults, refresh, busy state,
 // dialogs and every stale-callback check; Kotlin only renders translated rows
-// under positional ids. The per-service sign-in flow, shared model channels
-// and custom endpoints stay Flutter pages this mirror pushes.
+// under positional ids. The per-service sign-in route chooses its own native
+// mirror; shared model channels and custom endpoints stay Flutter pages.
 import 'dart:async';
 
 import 'package:dsh_client/dsh_client.dart';
