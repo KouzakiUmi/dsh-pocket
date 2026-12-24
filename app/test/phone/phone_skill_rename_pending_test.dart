@@ -94,7 +94,9 @@ class _RenameNative extends FakePhoneNative {
 Map<String, Object?> _request(String parameter, String next) {
   final scope = parameter == 'scope';
   return {
-    'name': _name, 'parameter': parameter, 'newName': next,
+    'name': _name,
+    'parameter': parameter,
+    'newName': next,
     'expectedTarget': {
       'label': scope ? '范围' : '搜索词',
       'screen': 'main',
@@ -150,7 +152,10 @@ void main() {
       await settlePhone(tester);
       expect(requests(), [expected(99)]);
 
-      native.current = {..._skill('query'), 'history': [100]};
+      native.current = {
+        ..._skill('query'),
+        'history': [100],
+      };
       result.complete(native.current);
       await settlePhone(tester);
       await tester.tap(row);
@@ -162,7 +167,10 @@ void main() {
       detail.complete(native.current);
       await settlePhone(tester);
 
-      native.restoreReply = Future.value({..._skill('query'), 'history': [101]});
+      native.restoreReply = Future.value({
+        ..._skill('query'),
+        'history': [101],
+      });
       await tester.tap(row);
       await settlePhone(tester);
       expect(requests(), [expected(99), expected(100)]);
@@ -184,16 +192,22 @@ void main() {
     await tester.ensureVisible(row);
     await tester.tap(row);
     await settlePhone(tester);
-    native.current = {..._skill('query'), 'history': [120]};
+    native.current = {
+      ..._skill('query'),
+      'history': [120],
+    };
     result.complete({'error': 'changed', 'detail': 'Archive changed.'});
     await settlePhone(tester);
     native.restoreReply = Future.value(native.current);
     await tester.tap(row);
     await settlePhone(tester);
-    expect([for (final call in native.callsOf('skills.restore')) call.arguments], [
-      {'name': _name, 'expectedVersion': 99},
-      {'name': _name, 'expectedVersion': 120},
-    ]);
+    expect(
+      [for (final call in native.callsOf('skills.restore')) call.arguments],
+      [
+        {'name': _name, 'expectedVersion': 99},
+        {'name': _name, 'expectedVersion': 120},
+      ],
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -248,9 +262,7 @@ void main() {
       final second = await _tryRename(tester, 'scope', 'query');
       final third = await _tryRename(tester, 'query', 'desired');
       expect([second, third], [false, false]);
-      expect(native.renames, [
-        _request('query', 'tmp'),
-      ]);
+      expect(native.renames, [_request('query', 'tmp')]);
       expect(native.callsOf('skills.list'), hasLength(lists));
 
       native.current = _skill('tmp');
@@ -273,10 +285,7 @@ void main() {
       expect(find.text('〔tmp〕'), findsOneWidget);
       native.renameReply = Future.value(_unavailable);
       expect(await _tryRename(tester, 'tmp', 'desired'), isTrue);
-      expect(native.renames, [
-        _request('query', 'tmp'),
-        _request('tmp', 'desired'),
-      ]);
+      expect(native.renames, [_request('query', 'tmp'), _request('tmp', 'desired')]);
       expect(tester.takeException(), isNull);
     } finally {
       for (final reply in [write, reload, detail]) {
@@ -308,10 +317,7 @@ void main() {
 
       expect(find.text('〔tmp〕'), findsOneWidget);
       expect(await _tryRename(tester, 'tmp', 'desired'), isTrue);
-      expect(native.renames, [
-        _request('query', 'tmp'),
-        _request('tmp', 'desired'),
-      ]);
+      expect(native.renames, [_request('query', 'tmp'), _request('tmp', 'desired')]);
       expect(tester.takeException(), isNull);
     } finally {
       _release(detail);
@@ -336,10 +342,7 @@ void main() {
       await settlePhone(tester);
       native.renameReply = Future.value(_unavailable);
       expect(await _tryRename(tester, 'scope', 'range'), isTrue);
-      expect(native.renames, [
-        _request('query', 'tmp'),
-        _request('scope', 'range'),
-      ]);
+      expect(native.renames, [_request('query', 'tmp'), _request('scope', 'range')]);
       expect(tester.takeException(), isNull);
     } finally {
       _release(write);
@@ -385,51 +388,52 @@ void main() {
   });
 
   for (final leaveDuringDetail in [false, true]) {
-    testWidgets('leaving during ${leaveDuringDetail ? 'detail readback' : 'rename'} finishes without using a dead page', (
-      tester,
-    ) async {
-      final native = _RenameNative();
-      await pumpPhone(
-        tester,
-        Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => Navigator.of(context).push<void>(
-                MaterialPageRoute<void>(builder: (_) => const PhoneSkillScriptPage(name: _name)),
+    testWidgets(
+      'leaving during ${leaveDuringDetail ? 'detail readback' : 'rename'} finishes without using a dead page',
+      (tester) async {
+        final native = _RenameNative();
+        await pumpPhone(
+          tester,
+          Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () =>
+                    Navigator.of(context)
+                        .push<void>(MaterialPageRoute<void>(builder: (_) => const PhoneSkillScriptPage(name: _name))),
+                child: const Text('Open script'),
               ),
-              child: const Text('Open script'),
             ),
           ),
-        ),
-        native: native,
-      );
-      await tester.tap(find.text('Open script'));
-      await tester.pumpAndSettle();
-      final write = Completer<Map<String, Object?>>();
-      final detail = Completer<Map<String, Object?>>();
-      native.renameReply = write.future;
-      native.detailReply = detail.future;
-      try {
-        expect(await _tryRename(tester, 'query', 'tmp'), isTrue);
-        native.current = _skill('tmp');
-        if (leaveDuringDetail) {
-          write.complete(native.current);
+          native: native,
+        );
+        await tester.tap(find.text('Open script'));
+        await tester.pumpAndSettle();
+        final write = Completer<Map<String, Object?>>();
+        final detail = Completer<Map<String, Object?>>();
+        native.renameReply = write.future;
+        native.detailReply = detail.future;
+        try {
+          expect(await _tryRename(tester, 'query', 'tmp'), isTrue);
+          native.current = _skill('tmp');
+          if (leaveDuringDetail) {
+            write.complete(native.current);
+            await settlePhone(tester);
+          }
+          final gets = native.callsOf('skills.get').length;
+          Navigator.of(tester.element(find.byType(PhoneSkillScriptPage))).pop();
+          await tester.pumpAndSettle();
+          if (!write.isCompleted) write.complete(native.current);
+          detail.complete(native.current);
+          await settlePhone(tester);
+          expect(find.byType(PhoneSkillScriptPage), findsNothing);
+          expect(native.callsOf('skills.get'), hasLength(gets));
+          expect(tester.takeException(), isNull);
+        } finally {
+          _release(write);
+          _release(detail);
           await settlePhone(tester);
         }
-        final gets = native.callsOf('skills.get').length;
-        Navigator.of(tester.element(find.byType(PhoneSkillScriptPage))).pop();
-        await tester.pumpAndSettle();
-        if (!write.isCompleted) write.complete(native.current);
-        detail.complete(native.current);
-        await settlePhone(tester);
-        expect(find.byType(PhoneSkillScriptPage), findsNothing);
-        expect(native.callsOf('skills.get'), hasLength(gets));
-        expect(tester.takeException(), isNull);
-      } finally {
-        _release(write);
-        _release(detail);
-        await settlePhone(tester);
-      }
-    });
+      },
+    );
   }
 }
