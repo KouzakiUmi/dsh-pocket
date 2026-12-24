@@ -1080,16 +1080,19 @@ void main() {
     expect(controller.pendingModelRequest, isNull);
   });
 
-  test('login-required code and sign-in phrases surface login guidance instead of raw errors', () async {
+  test('only explicit agent login failures surface sign-in guidance; gateway and content errors stay raw', () async {
     const agent = 'acp:devin';
     final cases = [
-      ('login-required', 'vendor raw token failure 0x7788'),
-      ('failed', '要求先登录后才能继续'),
-      ('failed', 'Agent requires authentication before prompt'),
-      ('acp-refused', 'requires authentication now'),
+      ('login-required', 'vendor raw token failure 0x7788', true),
+      ('failed', '要求先登录后才能继续', true),
+      ('failed', 'Agent is not logged in', true),
+      ('gateway/login-required', 'gateway authentication failed', false),
+      ('bad-request', 'unauthorized sensitive content', false),
+      ('failed', 'permission denied by the workspace', false),
+      ('acp-refused', 'requires authentication now', false),
     ];
     var index = 0;
-    for (final (code, rawMessage) in cases) {
+    for (final (code, rawMessage, signIn) in cases) {
       final host = HostRef.ssh('pc-login-required-${index++}');
       final cache = await _temporaryTranscriptCache('agent_login_required_');
       SharedPreferences.setMockInitialValues({});
@@ -1118,8 +1121,7 @@ void main() {
       final ok = await container.read(agentChatProvider.notifier).send('hello');
       final view = container.read(agentChatProvider);
       expect(ok, isFalse, reason: '$code / $rawMessage');
-      expect(view.error, appL10n.agentOpenSignIn(agent), reason: '$code / $rawMessage');
-      expect(view.error, isNot(contains(rawMessage)));
+      expect(view.error, signIn ? appL10n.agentOpenSignIn(agent) : rawMessage, reason: '$code / $rawMessage');
       sub.close();
       container.dispose();
       await client.close();

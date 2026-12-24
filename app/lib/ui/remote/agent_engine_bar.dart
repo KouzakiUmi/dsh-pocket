@@ -26,7 +26,6 @@ import '../common/status_chip.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'agent_backend_section.dart';
-import 'agent_sign_in_page.dart';
 import 'agents_page.dart';
 import 'channels/agent_route_chip.dart';
 import 'channels/channel_bits.dart' show agentHasChannels;
@@ -97,10 +96,11 @@ class AgentEngineBar extends ConsumerWidget {
                           label: option.label,
                           selected: choice == option.backendId,
                           tone: option.backendId == null ? null : toneOf(option.backendId!),
-                          // Signing in first; that page chooses it once it can run.
-                          onTap: () => option.signInMissing && option.backendId != null
-                              ? push(AgentSignInPage.route(option.backendId!, choose: true))
-                              : unawaited(ref.read(agentBackendChoiceProvider.notifier).select(option.backendId)),
+                          // The drawer's cached list is for fast switching, not
+                          // an auth gate. A stale missing result must not send a
+                          // signed-in agent to the login page; the real open
+                          // path reports a current login-required failure.
+                          onTap: () => unawaited(ref.read(agentBackendChoiceProvider.notifier).select(option.backendId)),
                         ),
                     ],
                   ),

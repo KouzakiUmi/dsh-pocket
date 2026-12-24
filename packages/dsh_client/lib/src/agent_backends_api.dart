@@ -136,9 +136,22 @@ class AgentBackendInfo {
   final bool cliConfigured;
 
   bool get localCliReady =>
-      (id == 'acp:qwen' || id == 'acp:pi' || id == 'acp:perch' || id == 'acp:devin') && cliConfigured;
+      (id == 'acp:qwen' ||
+          id == 'acp:pi' ||
+          id == 'acp:opencode' ||
+          id == 'acp:perch' ||
+          id == 'acp:devin') &&
+      cliConfigured;
 
-  bool get _oauthAccountOk => (id == 'acp:perch' || id == 'acp:devin' || id == 'acp:kiro') && oauth == 'ok';
+  bool get _oauthAccountOk =>
+      (id == 'acp:agy' ||
+          id == 'acp:qwen' ||
+          id == 'acp:pi' ||
+          id == 'acp:opencode' ||
+          id == 'acp:perch' ||
+          id == 'acp:devin' ||
+          id == 'acp:kiro') &&
+      oauth == 'ok';
 
   bool get signInMissing =>
       auth == 'missing' && !localCliReady && !_oauthAccountOk && apiKey == null && activeChannel == null;

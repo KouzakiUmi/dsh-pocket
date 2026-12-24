@@ -2024,7 +2024,7 @@ final _saysGone = RegExp(
 );
 final _saysNotInstalled = RegExp(r'未安装|未找到|not installed|was not found|command not found|ENOENT', caseSensitive: false);
 final _saysSignIn = RegExp(
-  r'未登录|请先登录|要求先登录|需要先登录|not (logged|signed) in|log ?in required|sign in to|unauthori[sz]ed|requires authentication|authentication (failed|required)',
+  r'未登录|请先登录|要求先登录|需要先登录|not (logged|signed) in|log ?in required|sign in to',
   caseSensitive: false,
 );
 
@@ -2037,7 +2037,7 @@ _Problem _problemOf(Object error) {
         return _Problem.tooMany;
       case 'not-installed':
         return _Problem.notInstalled;
-      case 'login-required':
+      case 'login-required' when error.code == 'agent-backends/login-required':
         return _Problem.signIn;
       case 'not-found':
         return _Problem.gone;
@@ -2051,7 +2051,10 @@ _Problem _problemOf(Object error) {
         if (_saysNotInstalled.hasMatch(message)) return _Problem.notInstalled;
         if (_saysSignIn.hasMatch(message)) return _Problem.signIn;
     }
-    if (_saysSignIn.hasMatch(error.message)) return _Problem.signIn;
+    if ((error.code == 'agent-backends/failed' || error.code == 'agent-backends/agents-unavailable') &&
+        _saysSignIn.hasMatch(error.message)) {
+      return _Problem.signIn;
+    }
     return _Problem.other;
   }
   if (error is TimeoutException || (error is DshTransportException && error.message.contains('timed out'))) {

@@ -130,6 +130,21 @@ export function anyAgentInstalled(dataRoot) {
   });
 }
 
+function statusMeansSignedOut(backend, output) {
+  if (backend === 'codex') return output === 'Not logged in';
+  if (backend === 'acp:agy') {
+    return output === '' || /^(?:Not logged in|Not signed in|Please (?:run )?agy login)\b/i.test(output);
+  }
+  if (backend === 'claude') {
+    try {
+      return JSON.parse(output)?.loggedIn === false;
+    } catch {
+      return /^(?:Not logged in|Not signed in)\b/i.test(output);
+    }
+  }
+  return false;
+}
+
 /** Runs a sign-in check; `job` holds its process so a cancel can stop it. */
 async function checkStatus(backend, [file, ...args], signal, job) {
   // `login status` leaves out keys in the environment, which Codex uses too.
@@ -153,12 +168,11 @@ async function checkStatus(backend, [file, ...args], signal, job) {
       await stopping.done;
       if (job) { delete job.child; delete job.stop; }
       let auth = 'unknown';
+      const output = stripVTControlCharacters(`${stdout}${stderr}`).trim();
       if (!failed && !stopping.stopped) {
         if (code === 0) auth = 'ok';
-        // agy and Claude Code exit 1 when signed out; a kill or spawn failure tells nothing.
-        else if (backend === 'codex'
-          ? code === 1 && stripVTControlCharacters(`${stdout}${stderr}`).trim() === 'Not logged in'
-          : backend === 'acp:agy' ? code === 1 : Number.isInteger(code)) auth = 'missing';
+        // A non-zero exit only means signed out when the CLI says so explicitly.
+        else if (code === 1 && statusMeansSignedOut(backend, output)) auth = 'missing';
       }
       resolve(auth);
     });

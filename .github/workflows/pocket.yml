@@ -43,7 +43,7 @@ jobs:
             runtime/tests/personal-model-window.test.mjs runtime/tests/agent-host-gateway-translate.test.mjs \
             runtime/tests/bridge-http-errors.test.mjs runtime/tests/bridge-agent-remote.test.mjs \
             runtime/tests/agent-host-channels.test.mjs runtime/tests/agent-host-all-backends-channels.test.mjs runtime/tests/agent-host-gateway-server.test.mjs runtime/tests/agent-host-selective-detection.test.mjs \
-            runtime/tests/agent-host-install.test.mjs runtime/tests/agent-host-settings.test.mjs \
+            runtime/tests/agent-host-install.test.mjs runtime/tests/agent-host-login.test.mjs runtime/tests/agent-host-settings.test.mjs \
             runtime/tests/agent-permissions-hive.test.mjs runtime/tests/pocket-dsh-mode.test.mjs runtime/tests/pocket-proot-pid.test.mjs runtime/tests/boot-cache.test.mjs \
             runtime/tests/pocket-agent-uninstall.test.mjs runtime/tests/agent-peer-hub.test.mjs runtime/tests/agent-peer-pi-pending.test.mjs runtime/tests/pocket-codex-context.test.mjs
       - name: Test standalone Kotlin module
@@ -169,7 +169,7 @@ jobs:
             test/settings/third_party_licenses_test.dart
             test/features/native_feature_pages_test.dart test/features/native_schedule_detail_test.dart test/features/native_schedule_list_test.dart
             test/features/native_schedule_choice_test.dart test/features/native_schedule_zone_test.dart test/chat/header_schedule_format_test.dart
-            test/agents/agent_disable_test.dart test/agents/native_team_test.dart test/agents/agent_permissions_state_test.dart
+            test/agents/agent_disable_test.dart test/agents/agent_known_state_test.dart test/agents/native_team_test.dart test/agents/agent_permissions_state_test.dart
             test/agents/pi_channel_models_test.dart test/agents/pi_new_chat_models_test.dart test/agents/agent_model_reopen_test.dart
             test/agents/native_agent_history_sheet_test.dart test/agents/native_agent_handoff_test.dart
             test/agents/native_agent_effort_test.dart test/agents/agent_effort_layout_test.dart

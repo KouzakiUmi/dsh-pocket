@@ -377,8 +377,8 @@ void main() {
     });
   }
 
-  test('perch, devin and kiro oauth ok count as signed in; cliConfigured alone does not prove Kiro login', () {
-    for (final id in ['acp:perch', 'acp:devin', 'acp:kiro']) {
+  test('known oauth accounts override stale missing auth; cliConfigured alone does not prove Kiro login', () {
+    for (final id in ['acp:agy', 'acp:qwen', 'acp:pi', 'acp:opencode', 'acp:perch', 'acp:devin', 'acp:kiro']) {
       final ok = AgentBackendInfo(
         id: id,
         label: id,
@@ -388,7 +388,7 @@ void main() {
         oauth: 'ok',
         cliConfigured: true,
       );
-      expect(ok.localCliReady, id != 'acp:kiro');
+      expect(ok.localCliReady, id != 'acp:agy' && id != 'acp:kiro');
       expect(ok.signInMissing, isFalse);
       expect(offerAgentSignIn(ok), isFalse);
       expect(agentSignInSummary(appL10n, ok).text, appL10n.agentSignInAccount);
@@ -402,15 +402,15 @@ void main() {
         auth: 'unknown',
         cliConfigured: true,
       );
-      expect(configured.localCliReady, id != 'acp:kiro');
+      expect(configured.localCliReady, id != 'acp:agy' && id != 'acp:kiro');
       expect(
         offerAgentSignIn(configured),
-        id == 'acp:kiro',
+        id == 'acp:agy' || id == 'acp:kiro',
         reason: 'A generic CLI configuration is not proof of a Kiro account login',
       );
       expect(
         agentSignInSummary(appL10n, configured).text,
-        id == 'acp:kiro' ? appL10n.agentAuthUnverified : appL10n.agentCliConfigured,
+        id == 'acp:agy' || id == 'acp:kiro' ? appL10n.agentAuthUnverified : appL10n.agentCliConfigured,
       );
     }
 

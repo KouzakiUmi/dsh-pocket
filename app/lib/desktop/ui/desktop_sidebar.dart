@@ -429,10 +429,6 @@ class DesktopAgentSwitcher extends ConsumerWidget {
     }
 
     void pick(AgentEngineOption option) {
-      if (option.signInMissing && option.backendId != null) {
-        onSignIn?.call(option.backendId!);
-        return;
-      }
       if (choice != option.backendId) {
         unawaited(ref.read(agentBackendChoiceProvider.notifier).select(option.backendId));
       }

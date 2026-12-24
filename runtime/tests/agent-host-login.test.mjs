@@ -88,6 +88,10 @@ fs.appendFileSync(path.join(root, 'agy-calls'), JSON.stringify([command, flag]) 
 if (command === '--version') { console.log('agy 1.5.30'); process.exit(0); }
 if (command === 'login' && flag === '--status') {
   if (fs.existsSync(path.join(root, 'agy-failure'))) process.exit(2);
+  if (fs.existsSync(path.join(root, 'agy-error'))) {
+    console.error('temporary status failure');
+    process.exit(1);
+  }
   process.exit(fs.existsSync(signedIn) ? 0 : 1);
 }
 if (command === 'login' && flag === '--no-browser') {
@@ -119,6 +123,10 @@ const fs = require('node:fs'), path = require('node:path');
 const signedIn = path.join(process.env.FAKE_CLAUDE_ROOT, 'claude-signed-in');
 const [, , command, flag] = process.argv;
 if (command === 'auth' && flag === 'status') {
+  if (fs.existsSync(path.join(process.env.FAKE_CLAUDE_ROOT, 'claude-failure'))) {
+    console.error('temporary status failure');
+    process.exit(2);
+  }
   console.log(JSON.stringify({ loggedIn: fs.existsSync(signedIn) }));
   process.exit(fs.existsSync(signedIn) ? 0 : 1);
 }
@@ -309,6 +317,9 @@ test('Claude Code signs in with a pasted code and reports its sign-in from auth 
   const { login, completed } = fixture(t);
   assert.deepEqual(await login.auth('claude', 'status'),
     { backend: 'claude', method: 'paste-code', command: 'claude auth login', login: true, auth: 'missing' });
+  writeFileSync(join(process.env.FAKE_CLAUDE_ROOT, 'claude-failure'), '');
+  assert.equal((await login.auth('claude', 'status')).auth, 'unknown', 'a runtime failure is not a logout');
+  rmSync(join(process.env.FAKE_CLAUDE_ROOT, 'claude-failure'));
   const waiting = await login.auth('claude', 'login');
   assert.deepEqual([waiting.state, waiting.url, waiting.input], ['waiting', CLAUDE_URL, 'code']);
   const done = await login.auth('claude', 'submit', waiting.loginId, false, CLAUDE_CODE);
@@ -550,6 +561,9 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
     assert.equal((await row(true)).auth, 'missing', 'manual refresh sees sign-out');
     writeFileSync(join(root, 'agy-failure'), '');
     assert.equal((await row(true)).oauth, 'unknown', 'non-login error does not invent a logout');
+    assert.equal((await auth({ backend: 'acp:agy', action: 'status' })).auth, 'unknown');
+    writeFileSync(join(root, 'agy-error'), '');
+    assert.equal((await row(true)).oauth, 'unknown', 'exit 1 with an error is not a logout');
     assert.equal((await auth({ backend: 'acp:agy', action: 'status' })).auth, 'unknown');
   });
 

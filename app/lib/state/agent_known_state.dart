@@ -138,7 +138,9 @@ class KnownAgents extends Notifier<List<KnownAgent>> {
               KnownAgent(
                 id: row['id'] as String,
                 label: row['label'] as String,
-                signInMissing: row['signInMissing'] == true,
+                // A persisted negative auth result is not a durable fact: the
+                // user may have signed in in another client since last launch.
+                signInMissing: false,
               ),
         ];
       } catch (_) {
@@ -165,7 +167,7 @@ class KnownAgents extends Notifier<List<KnownAgent>> {
         await (await SharedPreferences.getInstance()).setString(
           _key(host),
           jsonEncode([
-            for (final a in next) {'id': a.id, 'label': a.label, if (a.signInMissing) 'signInMissing': true},
+            for (final a in next) {'id': a.id, 'label': a.label},
           ]),
         );
       } catch (_) {}
