@@ -67,7 +67,7 @@ class AgentApiKeyFormPage extends ConsumerWidget {
   final AgentApiKey? existing;
 
   @override
-  Widget build(BuildContext context) => ref.watch(operatingSystemProvider) == 'android'
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
       ? NativeAgentApiKeyFormPage(backend: backend, saved: saved, existing: existing, target: target)
       : _FlutterAgentApiKeyFormPage(backend: backend, saved: saved, existing: existing, target: target);
 }

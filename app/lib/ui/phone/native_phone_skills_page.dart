@@ -82,8 +82,7 @@ class _NativePhoneSkillsPageState extends ConsumerState<NativePhoneSkillsPage> {
       identical(ref.read(activeConnectionProvider).value, ticket.connection) &&
       identical(ref.read(phoneChannelProvider), ticket.channel);
 
-  bool _sameListing(_SkillsTicket ticket) =>
-      identical(ref.read(phoneSkillsProvider), ticket.listingState);
+  bool _sameListing(_SkillsTicket ticket) => identical(ref.read(phoneSkillsProvider), ticket.listingState);
 
   bool _baseCurrent(_SkillsTicket ticket) => _owns(ticket) && _sameListing(ticket);
 
@@ -180,7 +179,7 @@ class _NativePhoneSkillsPageState extends ConsumerState<NativePhoneSkillsPage> {
     if (!_pageCurrent(ticket)) return;
     unawaited(
       showAppSheet<void>(
-        context: context,
+        context,
         builder: (sheet) {
           final selected = _tab;
           bool current() =>
@@ -224,7 +223,7 @@ class _NativePhoneSkillsPageState extends ConsumerState<NativePhoneSkillsPage> {
     if (_busySkills.contains(skill.name) || !_pageCurrent(ticket)) return;
     unawaited(
       showAppSheet<void>(
-        context: context,
+        context,
         builder: (sheet) {
           final l10n = sheet.l10n;
           bool current() =>
@@ -254,13 +253,18 @@ class _NativePhoneSkillsPageState extends ConsumerState<NativePhoneSkillsPage> {
                       if (_pageCurrent(ticket)) unawaited(_setEnabled(ticket, skill, !on));
                     });
                   }, icon: on ? AppIcons.pause : AppIcons.play),
-                  PanelAction(l10n.phoneSkillDelete, () {
-                    if (!current()) return;
-                    Navigator.of(sheet).pop();
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (_pageCurrent(ticket)) unawaited(_deleteSkill(ticket, skill.name, skill.display));
-                    });
-                  }, icon: AppIcons.delete, danger: true),
+                  PanelAction(
+                    l10n.phoneSkillDelete,
+                    () {
+                      if (!current()) return;
+                      Navigator.of(sheet).pop();
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (_pageCurrent(ticket)) unawaited(_deleteSkill(ticket, skill.name, skill.display));
+                      });
+                    },
+                    icon: AppIcons.delete,
+                    danger: true,
+                  ),
                 ]),
               ],
             ),
@@ -327,7 +331,7 @@ class _NativePhoneSkillsPageState extends ConsumerState<NativePhoneSkillsPage> {
     if (_busyDrafts.contains(draft.id) || !_pageCurrent(ticket)) return;
     unawaited(
       showAppSheet<void>(
-        context: context,
+        context,
         builder: (sheet) {
           final l10n = sheet.l10n;
           final update = draft.kind == PhoneSkillDraftKind.update;
@@ -365,13 +369,18 @@ class _NativePhoneSkillsPageState extends ConsumerState<NativePhoneSkillsPage> {
                     Navigator.of(sheet).pop();
                     unawaited(_openSource(ticket, draft, afterPanel: true));
                   }, icon: AppIcons.chat),
-                  PanelAction(l10n.phoneSkillDiscard, () {
-                    if (!current()) return;
-                    Navigator.of(sheet).pop();
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (_pageCurrent(ticket)) unawaited(_discardDraft(ticket, draft));
-                    });
-                  }, icon: AppIcons.delete, danger: true),
+                  PanelAction(
+                    l10n.phoneSkillDiscard,
+                    () {
+                      if (!current()) return;
+                      Navigator.of(sheet).pop();
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (_pageCurrent(ticket)) unawaited(_discardDraft(ticket, draft));
+                      });
+                    },
+                    icon: AppIcons.delete,
+                    danger: true,
+                  ),
                 ]),
               ],
             ),
@@ -455,7 +464,9 @@ class _NativePhoneSkillsPageState extends ConsumerState<NativePhoneSkillsPage> {
       );
     }
 
-    final draftsLabel = data.drafts.isEmpty ? l10n.phoneSkillsTabDraftsNone : l10n.phoneSkillsTabDrafts(data.drafts.length);
+    final draftsLabel = data.drafts.isEmpty
+        ? l10n.phoneSkillsTabDraftsNone
+        : l10n.phoneSkillsTabDrafts(data.drafts.length);
     final currentTabLabel = _tab == _Tab.mine ? l10n.phoneSkillsTabMine : draftsLabel;
     groups.add(
       settings.group('phone-skills-main', '', [
@@ -529,7 +540,7 @@ class _NativePhoneSkillsPageState extends ConsumerState<NativePhoneSkillsPage> {
           settings.info('phone-skills-footnote', l10n.phoneSkillsFootnote, ''),
         ]),
       );
-      if (data.legacy.isNotEmpty) ...[
+      if (data.legacy.isNotEmpty) {
         groups.add(
           settings.group('phone-skills-legacy', l10n.phoneSkillLegacyTitle, [
             for (final (index, old) in data.legacy.indexed)
@@ -574,10 +585,8 @@ class _NativePhoneSkillsPageState extends ConsumerState<NativePhoneSkillsPage> {
                 '',
               ),
               if (draft.kind == PhoneSkillDraftKind.update)
-                for (final (lineIndex, line) in draft.diff
-                    .where((line) => line.operation != PhoneSkillDiffOperation.unchanged)
-                    .take(10)
-                    .indexed)
+                for (final (lineIndex, line)
+                    in draft.diff.where((line) => line.operation != PhoneSkillDiffOperation.unchanged).take(10).indexed)
                   {
                     ...settings.info(
                       'phone-skills-draft-diff-$index-$lineIndex',

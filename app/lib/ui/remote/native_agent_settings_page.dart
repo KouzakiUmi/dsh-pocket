@@ -43,7 +43,8 @@ import 'agent_inventory_pages.dart';
 import 'agent_providers_page.dart' show agentSignsInPerService;
 import 'agent_setup.dart';
 import 'agent_settings_page.dart' show agentBackendStatus;
-import 'agent_sign_in_page.dart' show AgentCommandBox, agentApiKeyHint, agentSignInSummary, agentTakesKeys;
+import 'agent_sign_in_page.dart'
+    show AgentCommandBox, AgentSignInPage, agentApiKeyHint, agentSignInSummary, agentTakesKeys;
 import 'channels/channel_bits.dart' show agentRouteLabel;
 import 'channels/channel_ops.dart' show openChannelForm;
 import 'model_channels_page.dart';
@@ -304,7 +305,7 @@ class _NativeAgentSettingsPageState extends ConsumerState<NativeAgentSettingsPag
     if (_operationBusy || _checkingNow || !_rowOwns(ticket)) return;
     final l10n = context.l10n;
     await showAppSheet<void>(
-      context: context,
+      context,
       isScrollControlled: true,
       builder: (sheet) => SafeArea(
         top: false,
@@ -789,12 +790,14 @@ class _NativeAgentSettingsPageState extends ConsumerState<NativeAgentSettingsPag
       } else {
         groups.add(
           data.group('agent-settings-state', '', [
-            data.info(
-              'agent-settings-gone',
-              snapshot.value == null ? l10n.agentSettingsUnavailable : l10n.agentSettingsGone,
-              '',
-              icon: AppIcons.unsupported,
-            ),
+            {
+              ...data.info(
+                'agent-settings-gone',
+                snapshot.value == null ? l10n.agentSettingsUnavailable : l10n.agentSettingsGone,
+                '',
+              ),
+              'icon': AppIcons.unsupported.codePoint,
+            },
           ]),
         );
       }

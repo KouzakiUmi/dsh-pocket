@@ -960,7 +960,7 @@ class _NativeProviderFormPageState extends ConsumerState<NativeProviderFormPage>
           info('provider-form-headers-warning', l10n.engineProviderHeadersWarning),
           if (_errors[_F.headers] case final error?)
             note('provider-form-headers-error', error, '', AppIcons.error, danger),
-          for (final (index, header) in _headers.indexed)
+          for (final (index, header) in _headers.indexed) ...[
             if (header.locked)
               info(
                 'provider-form-header-$index',
@@ -974,13 +974,14 @@ class _NativeProviderFormPageState extends ConsumerState<NativeProviderFormPage>
                 guarded(() => unawaited(_editHeader(ticket, index))),
                 detail: header.value.isEmpty ? l10n.commonNotSet : '••••',
               ),
-          if (!header.locked)
-            data.link(
-              'provider-form-header-remove-$index',
-              l10n.commonDelete,
-              guarded(() => _removeHeader(ticket, index)),
-              detail: header.name.isEmpty ? null : header.name,
-            ),
+            if (!header.locked)
+              data.link(
+                'provider-form-header-remove-$index',
+                l10n.commonDelete,
+                guarded(() => _removeHeader(ticket, index)),
+                detail: header.name.isEmpty ? null : header.name,
+              ),
+          ],
           data.link(
             'provider-form-header-add',
             l10n.engineProviderHeaderAdd,

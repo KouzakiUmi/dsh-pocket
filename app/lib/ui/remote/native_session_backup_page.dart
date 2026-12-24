@@ -46,7 +46,7 @@ typedef _Ticket = ({
   Object? connection,
   Object? listConnection,
   DshClient? client,
-  RemoteTunnelCarrier? carrier,
+  DshCarrier? carrier,
   RemoteHostSession? session,
   SessionBackupStore? store,
   Object? backend,
@@ -421,7 +421,7 @@ class _NativeSessionBackupPageState extends ConsumerState<NativeSessionBackupPag
     unawaited(
       _modal(
         () => showAppSheet<void>(
-          context: context,
+          context,
           builder: (sheet) {
             final l10n = sheet.l10n;
             bool current() => !_busy && _owns(ticket) && ModalRoute.of(sheet)?.isCurrent == true;
@@ -461,7 +461,7 @@ class _NativeSessionBackupPageState extends ConsumerState<NativeSessionBackupPag
     unawaited(
       _modal(
         () => showAppSheet<void>(
-          context: context,
+          context,
           builder: (sheet) {
             bool current() => !_busy && _owns(ticket) && ModalRoute.of(sheet)?.isCurrent == true;
             return SafeArea(
@@ -511,12 +511,12 @@ class _NativeSessionBackupPageState extends ConsumerState<NativeSessionBackupPag
     SessionBackup backup,
     SessionBackupStore store,
     bool canImport,
-  ) {
+  ) async {
     final l10n = context.l10n;
     String? choice;
     await _modal(
       () => showAppSheet<void>(
-        context: context,
+        context,
         builder: (sheet) {
           bool current() => !_busy && _owns(ticket) && ModalRoute.of(sheet)?.isCurrent == true;
           return SafeArea(

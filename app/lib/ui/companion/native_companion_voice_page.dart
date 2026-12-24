@@ -647,7 +647,7 @@ class _NativeCompanionVoicePageState extends ConsumerState<NativeCompanionVoiceP
               l10n.companionVoiceOn,
               '',
               s.on,
-              enabled() ? (on) => unawaited(_turn(ticket, on)) : null,
+              enabled() ? (on) async => unawaited(_turn(ticket, on)) : null,
             ),
             'awaitConfirmation': true,
             'icon': AppIcons.companionVoice.codePoint,
@@ -776,7 +776,7 @@ class _NativeCompanionVoicePageState extends ConsumerState<NativeCompanionVoiceP
                   _ => voice.id,
                 },
                 _presetVoice.text.trim() == voice.id,
-                () {
+                () async {
                   setState(() {
                     _presetVoice.text = voice.id;
                     _preview = null;

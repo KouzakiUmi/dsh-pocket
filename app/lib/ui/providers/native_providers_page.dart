@@ -614,7 +614,8 @@ class _NativeProvidersPageState extends ConsumerState<NativeProvidersPage> {
         'icon': AppIcons.add.codePoint,
         'tint': writable ? Theme.of(context).colorScheme.primary.toARGB32() : null,
       },
-      if (snapshot != null && !snapshot.writable) info('providers-custom-readonly', l10n.engineProvidersReadOnly),
+      if (snapshot != null && !snapshot.writable)
+        data.info('providers-custom-readonly', l10n.engineProvidersReadOnly, ''),
     ]);
   }
 

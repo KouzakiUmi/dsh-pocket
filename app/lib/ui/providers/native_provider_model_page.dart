@@ -19,6 +19,7 @@ import '../../state/read_list_identity.dart';
 import '../chat/model_sheet.dart' show effortLabel;
 import '../common/discard_guard.dart';
 import '../settings/native_settings_page.dart';
+import '../theme/semantic_colors.dart';
 import 'provider_model_page.dart' show contextPresets, initialThinkingLevels, maxOutputPresets, offeredThinkingLevels;
 
 typedef _ModelRouteTicket = ({

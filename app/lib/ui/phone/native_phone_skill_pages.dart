@@ -15,13 +15,14 @@ import '../../state/hosts_state.dart';
 import '../../state/phone_skills_state.dart';
 import '../../state/phone_state.dart' show phoneChannelProvider;
 import '../../state/sessions_state.dart';
+import '../common/app_dialog.dart';
 import '../common/brief_notice.dart';
 import '../common/discard_guard.dart';
 import '../settings/native_settings_page.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'phone_skill_chat.dart';
-import 'phone_skill_detail_page.dart' show skillSections;
+import 'phone_skill_detail_page.dart' show PhoneSkillEditPage, skillSections;
 import 'phone_skill_script_page.dart';
 import 'phone_skills_page.dart';
 
@@ -576,7 +577,7 @@ class _NativePhoneSkillEditPageState extends ConsumerState<NativePhoneSkillEditP
           context,
           accepted == null ? context.l10n.phoneSkillSaved : context.l10n.phoneSkillAccepted(accepted.display),
         );
-        if (route.isActive) Navigator.of(context).pop();
+        if (route?.isActive == true) Navigator.of(context).pop();
       }
     } on PhoneSkillException catch (e) {
       if (!_owns(ticket, route: true) || generation != _generation || !_saving) return;

@@ -520,9 +520,9 @@ class _NativeCompanionMemoryPageState extends ConsumerState<NativeCompanionMemor
         else
           for (final (index, row) in cards.indexed) ...[
             if (_noticeSource(row) case final source?)
-              _readOnlyCard('memory-card-$index', row, source)
+              _readOnlyCard(data, 'memory-card-$index', row, source)
             else
-              {..._editableCard(data, 'memory-card-$index', row, ticket, actionable())},
+              {..._editableCard(data, 'memory-card-$index', row, ticket, actionable)},
           ],
       ]),
     );
@@ -581,7 +581,7 @@ class _NativeCompanionMemoryPageState extends ConsumerState<NativeCompanionMemor
     };
   }
 
-  NativeRow _readOnlyCard(String id, MemoryRow row, String source) {
+  NativeRow _readOnlyCard(NativeSettingsData data, String id, MemoryRow row, String source) {
     final meta = _metaOf(context.l10n, row, source);
     return {
       ...data.info(id, row['text']! as String, meta.tag),
