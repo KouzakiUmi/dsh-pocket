@@ -60,7 +60,7 @@ class NewChatEntry extends LauncherEntry {
   final bool voice;
 }
 
-/// A pet screenshot in the app's private cache, authenticated by the native
+/// A screenshot in the app's private cache, authenticated by the native
 /// entry bridge. It is attached to a new-chat draft, never sent automatically.
 class ScreenshotEntry extends LauncherEntry {
   const ScreenshotEntry(this.path);

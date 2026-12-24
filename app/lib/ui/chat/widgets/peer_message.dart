@@ -40,7 +40,7 @@ String peerName(String address) {
 
 /// The mark of the agent at [address], for a tool row or peer bubble.
 Widget peerMark(String address, {required double size}) {
-  if (peerIsBareRoom(address)) return AgentMark.icon(AppIcons.hive, size: size, quiet: true);
+  if (peerIsBareRoom(address)) return AgentMark.icon(AppIcons.room, size: size, quiet: true);
   return AgentMark(id: peerBackendOf(address), label: peerName(address), size: size, quiet: true);
 }
 
@@ -138,7 +138,7 @@ ShapeBorder _bubbleShape(ThemeData theme) => RoundedSuperellipseBorder(
 );
 
 Widget _identityMark(_PeerIdentity who, {required double size}) {
-  if (who.isRoom) return AgentMark.icon(AppIcons.hive, size: size, quiet: true);
+  if (who.isRoom) return AgentMark.icon(AppIcons.room, size: size, quiet: true);
   return AgentMark(id: who.agentId, label: who.name, size: size, quiet: true);
 }
 
@@ -547,7 +547,7 @@ class _RoomContextStripState extends State<_RoomContextStrip> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(AppIcons.hive, size: 13, color: theme.colorScheme.primary),
+                  Icon(AppIcons.room, size: 13, color: theme.colorScheme.primary),
                   const SizedBox(width: 6),
                   Flexible(
                     child: Text(

@@ -12,7 +12,8 @@ import 'package:flutter_test/flutter_test.dart';
 /// Package name → a line its entry must carry, also found in THIRD_PARTY_NOTICES.md.
 const _expected = <String, String>{
   'DSH Pocket': 'https://github.com/KouzakiUmi/dsh-pocket',
-  'Umi · 呜咪': 'https://github.com/KouzakiUmi/dsh-furry-partner/blob/cdf028eb10e180503c4f75e281a40f1cbdbe4e32/ASSET_LICENSE.md',
+  'Umi · 呜咪':
+      'https://github.com/KouzakiUmi/dsh-furry-partner/blob/cdf028eb10e180503c4f75e281a40f1cbdbe4e32/ASSET_LICENSE.md',
   'Node.js': '26.15.0',
   'Google ML Kit Text Recognition (Chinese)': 'com.google.mlkit:text-recognition-chinese:16.0.1',
   'PiPilot': 'Copyright (c) 2026 CikeSeven',
@@ -46,13 +47,8 @@ const _expected = <String, String>{
   'Devin, Kiro and Perch': 'https://devin.ai/brand',
   'ws (Agent Host)': 'Copyright (c) 2016 Luigi Pinca and contributors',
   'JetBrains Mono': 'Copyright 2020 The JetBrains Mono Project Authors',
-  'Noto Serif SC': '© 2017-2023 Adobe (http://www.adobe.com/)',
-  'Cormorant Garamond': 'Copyright 2015 The Cormorant Project Authors',
   'Noto Sans SC': '© 2014-2021 Adobe (http://www.adobe.com/)',
   'Maple Mono NF CN': 'Copyright 2022 The Maple Mono Project Authors',
-  'jQuery': 'Copyright OpenJS Foundation and other contributors, https://openjsf.org/',
-  'Lodash': 'Copyright OpenJS Foundation and other contributors <https://openjsf.org/>',
-  'Zod': 'Copyright (c) 2025 Colin McDonnell',
   'YAML (eemeli/yaml)': 'Copyright Eemeli Aro <eemeli@gmail.com>',
   'Streaming Zipformer zh-en (sherpa-onnx)': 'csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20',
 };
@@ -223,51 +219,10 @@ void main() {
     expect(textOf('flutter_webrtc'), contains(_mit));
     expect(textOf('WebRTC'), allOf(contains('Neither the name of Google'), contains('Additional IP Rights Grant')));
     expect(textOf('XZ for Java'), contains('Permission to use, copy, modify, and/or distribute'));
-    for (final font in ['JetBrains Mono', 'Noto Serif SC', 'Cormorant Garamond', 'Noto Sans SC', 'Maple Mono NF CN']) {
+    for (final font in ['JetBrains Mono', 'Noto Sans SC', 'Maple Mono NF CN']) {
       expect(textOf(font), contains('SIL OPEN FONT LICENSE Version 1.1'), reason: font);
     }
     expect(textOf('Unicode Character Database (15.0.0)'), File('tool/unicode-15.0-LICENSE.txt').readAsStringSync());
-    // The canvas libraries: their own LICENSE files, as published (npm tarball integrity in
-    // THIRD_PARTY_NOTICES.md), and the shipped builds those files go with.
-    for (final (package, license, build, licenseSha, buildSha) in [
-      (
-        'jQuery',
-        'assets/licenses/jquery-3.7.1-LICENSE.txt',
-        'assets/tavern/jquery-3.7.1.min.js',
-        'd4db9ebe6f29f5168eac45ad713f055623ac5d0dcd5ba92da23d650ae012020d',
-        'fc9a93dd241f6b045cbff0481cf4e1901becd0e12fb45166a8f17f95823f0b1a',
-      ),
-      (
-        'Lodash',
-        'assets/licenses/lodash-4.17.21-LICENSE.txt',
-        'assets/tavern/lodash-4.17.21.min.js',
-        'f71e8ed126b46346494aad5486874cd8f0aafe95092ed67d2e3cb6110f939abc',
-        'a9705dfc47c0763380d851ab1801be6f76019f6b67e40e9b873f8b4a0603f7a9',
-      ),
-      (
-        'Zod',
-        'assets/licenses/zod-4.6.7-LICENSE.txt',
-        'assets/tavern/zod-4.6.7.min.js',
-        '3f1189b28e3866e0d979968d466b78f813f76827cfdca1fbb124cc0a5c8841f8',
-        '3320c08ae7b97e5a977aac7ea438f9cb1238020e3a8b3bc7cfde2d1965a4e38a',
-      ),
-      (
-        'YAML (eemeli/yaml)',
-        'assets/licenses/yaml-2.9.1-LICENSE.txt',
-        'assets/tavern/yaml-2.9.1.min.js',
-        '5bba27375d93e9119f76c1015f7672cf9ad5f70952296e0842fb2243d6376869',
-        'ccdebd91f1f455d059da218b7f794aaa794705781740e67e94cd0dba0419df29',
-      ),
-    ]) {
-      expect(textOf(package), File(license).readAsStringSync(), reason: package);
-      // YAML's is ISC, the others MIT.
-      expect(
-        textOf(package),
-        contains(package.startsWith('YAML') ? 'Permission to use, copy, modify' : _mit),
-        reason: package,
-      );
-      expect(sha256.convert(File(license).readAsBytesSync()).toString(), licenseSha, reason: license);
-      expect(sha256.convert(File(build).readAsBytesSync()).toString(), buildSha, reason: build);
-    }
+    expect(textOf('YAML (eemeli/yaml)'), File('assets/licenses/yaml-2.9.1-LICENSE.txt').readAsStringSync());
   });
 }

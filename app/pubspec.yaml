@@ -178,13 +178,9 @@ flutter:
     - assets/licenses/streaming-asr-model-APACHE-2.0.txt
     # Full upstream WebRTC Android release notices, shown by LicenseRegistry.
     - assets/licenses/webrtc-150.7871.04.md
-    # Unicode 15.0 tables used by pet archive filename normalization.
+    # Unicode 15.0 tables used by generated character data.
     - assets/licenses/unicode-15.0.txt
-    - assets/licenses/jquery-3.7.1-LICENSE.txt
-    - assets/licenses/lodash-4.17.21-LICENSE.txt
-    - assets/licenses/zod-4.6.7-LICENSE.txt
     - assets/licenses/yaml-2.9.1-LICENSE.txt
-    - assets/licenses/kaykit-furniture-bits.txt
     # Phone layout for the embedded DSH Web (see lib/ui/web/web_view_page.dart).
     - assets/web/
     # DSH Pocket activity masks and release art.

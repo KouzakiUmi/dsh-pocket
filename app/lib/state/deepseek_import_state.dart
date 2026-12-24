@@ -1,5 +1,5 @@
 // Bringing DeepSeek conversations into a workspace as work sessions (DSH 0.3
-// `deepseekChatImport`). The tavern has its own import for role-play chats.
+// `deepseekChatImport`).
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

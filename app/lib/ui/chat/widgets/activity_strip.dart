@@ -110,7 +110,7 @@ class ActivityStripRise extends StatefulWidget {
   /// See [ActivityStrip.showTokens].
   final bool showTokens;
 
-  /// Whether to show the whale tail when no pet occupies the strip.
+  /// Whether to show the whale tail when the strip is otherwise empty.
   final bool showWhale;
   final String? operatingSystem;
 

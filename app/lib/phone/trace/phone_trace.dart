@@ -92,7 +92,7 @@ class PhoneTrace {
   final List<({int start, int end})> userWaits;
 
   /// The engine mints an incarnation UUID followed by its durable turn number.
-  /// Companion and legacy callers have no proven durable-turn association.
+  /// Legacy callers have no proven durable-turn association.
   int? get engineTurn {
     final match = RegExp(r'^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}:([0-9]+)$').firstMatch(runId ?? '');
     return match == null ? null : int.tryParse(match[1]!);

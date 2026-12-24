@@ -217,10 +217,10 @@ void main() {
       const store = PrefsRiskNoticeStore();
       expect(await store.silenced('chat.allow-for-chat'), isFalse);
       await store.silence('chat.allow-for-chat');
-      await store.silence('pets.overlay-permission');
+      await store.silence('permission.auto-review');
       await store.silence('chat.allow-for-chat');
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getStringList(PrefsRiskNoticeStore.key), ['chat.allow-for-chat', 'pets.overlay-permission']);
+      expect(prefs.getStringList(PrefsRiskNoticeStore.key), ['chat.allow-for-chat', 'permission.auto-review']);
       expect(await const PrefsRiskNoticeStore().silenced('chat.allow-for-chat'), isTrue);
       expect(await const PrefsRiskNoticeStore().silenced('permission.auto-review'), isFalse);
     });
@@ -272,13 +272,11 @@ void main() {
         expect(n.ask!.question, isNotEmpty);
       }
       expect(RiskNotices.autoReview.ask, isNull);
-      expect(RiskNotices.petOverlay.ask, isNull);
       expect(RiskNotices.rootChannel.ask, isNull);
       // High where a whole class of checks goes; medium where it is bounded.
       expect(
         {
-          for (final n in [...notices, RiskNotices.autoReview, RiskNotices.petOverlay, RiskNotices.rootChannel])
-            n.id: n.level,
+          for (final n in [...notices, RiskNotices.autoReview, RiskNotices.rootChannel]) n.id: n.level,
         },
         {
           'phone.confirm-always': RiskLevel.high,
@@ -288,7 +286,6 @@ void main() {
           'settings.phone-files': RiskLevel.high,
           'chat.allow-for-chat': RiskLevel.medium,
           'permission.auto-review': RiskLevel.medium,
-          'pets.overlay-permission': RiskLevel.medium,
           // Only the root manager's own prompt comes next: said once.
           'phone.root': RiskLevel.medium,
         },
@@ -404,7 +401,7 @@ void main() {
       RiskNotices.appRule('Alipay', fromDeny: false),
       RiskNotices.phoneFiles,
       RiskNotices.allowForChat,
-      RiskNotices.petOverlay,
+      RiskNotices.rootChannel,
     ]) {
       final bench = await _pump(tester, () => notice, width: 320, scale: 2);
       await bench.open();

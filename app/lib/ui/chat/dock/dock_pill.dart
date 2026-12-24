@@ -211,7 +211,7 @@ class DockCardParentData extends ContainerBoxParentData<RenderBox> {
   }
 }
 
-/// Keep this below the pet's leader so the pet still follows the clipped card.
+/// Keep this below the turn leader so it follows the clipped card.
 class DockCardFace extends StatelessWidget {
   const DockCardFace({super.key, this.stadium = false, required this.child});
 

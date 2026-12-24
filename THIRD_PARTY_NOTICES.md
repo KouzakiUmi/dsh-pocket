@@ -221,20 +221,6 @@ Libraries.dev metal-fx, translated to Flutter GLSL.
 | 用途 | 社区论坛的容器配置，基于官方 `samples/standalone.yml` 改写 |
 | 文件 | `infra/forum/containers/app.yml`、`infra/forum/containers/app.reverse-proxy.yml` |
 
-### SillyTavern（AGPL-3.0）
-
-| 项 | 内容 |
-|---|---|
-| 项目 | SillyTavern，https://github.com/SillyTavern/SillyTavern |
-| 版本 | 1.19.0，提交 `7e8663cd9c184a550b37238218bdd32c6efc68e9` |
-| 许可 | AGPL-3.0（与本项目相同） |
-| 版权 | SillyTavern 项目及其贡献者（上游 LICENSE 只有 AGPL-3.0 正文，没有单独的版权行；贡献者见上游仓库的提交记录） |
-| 用途 | 酒馆引擎照 SillyTavern 的行为移植或改写：提示词组装、世界书、宏、斜杠命令、正则、角色卡与聊天文件的读写、人设 |
-| 来源文件 | `public/script.js`；`public/scripts/` 下的 `PromptManager.js`、`openai.js`、`personas.js`、`world-info.js`、`macros.js`、`slash-commands.js`、`bookmarks.js`；`src/character-card-parser.js`、`src/prompt-converters.js`、`src/endpoints/characters.js`、`src/endpoints/chats.js`、`src/endpoints/backends/chat-completions.js` |
-| 文件 | `packages/dsh_tavern/lib/src/` 下文件头写明 SillyTavern 来源和提交的文件 |
-
-酒馆引擎里另有几处移植，许可写在各自的文件头或同目录的许可文件里：Fuse.js 7.1.0（Apache-2.0，`packages/dsh_tavern/lib/src/slash/FUSE-LICENSE.txt`）、json-logic-js（MIT，`packages/dsh_tavern/lib/src/state/JSONLOGIC-LICENSE.txt`）、Unicode 16.0.0 数据（Unicode 许可，`packages/dsh_tavern/lib/src/slash/UNICODE-NAME-LICENSE.txt`）、seedrandom 3.0.5（MIT，David Bau，许可原文在 `packages/dsh_tavern/lib/src/macros/macro_engine.dart`）、Handlebars 4.7.9 与 Moment 2.30.1 的有限行为（各自文件头注明）。
-
 ## 二、素材
 
 ### Phosphor Icons（MIT）
@@ -259,7 +245,7 @@ Libraries.dev metal-fx, translated to Flutter GLSL.
 | 许可 | Apache License 2.0 |
 | 用途 | 桌面快捷方式与快速设置磁贴的图标；按自适应图标画布缩放、居中 |
 
-均在 `app/android/app/src/main/res/drawable/` 下：`ic_shortcut_chat_glyph.xml`（`chat_bubble_outline_rounded`）、`ic_shortcut_new_chat_glyph.xml`（`add_comment_outlined`）、`ic_shortcut_voice_glyph.xml`（`mic_none_rounded`）、`ic_tile_new_chat.xml`（`add_comment_outlined`）、`ic_pet_mic.xml`（`mic_none_rounded`）、`ic_pet_send.xml`（`arrow_upward_rounded`）。鸿蒙的 `app/ohos/entry/src/main/resources/{base,dark}/media/shortcut_{new_chat,voice}_foreground.png` 由其中的 `ic_shortcut_new_chat_glyph.xml`、`ic_shortcut_voice_glyph.xml` 渲染（`tooling/ohos/make-launcher-icons.py`）。
+均在 `app/android/app/src/main/res/drawable/` 下：`ic_shortcut_chat_glyph.xml`（`chat_bubble_outline_rounded`）、`ic_shortcut_new_chat_glyph.xml`（`add_comment_outlined`）、`ic_shortcut_voice_glyph.xml`（`mic_none_rounded`）、`ic_tile_new_chat.xml`（`add_comment_outlined`）。鸿蒙的 `app/ohos/entry/src/main/resources/{base,dark}/media/shortcut_{new_chat,voice}_foreground.png` 由其中的 `ic_shortcut_new_chat_glyph.xml`、`ic_shortcut_voice_glyph.xml` 渲染（`tooling/ohos/make-launcher-icons.py`）。
 
 ### discourse-emojis（MIT）
 
@@ -301,45 +287,6 @@ Copyright (c) 2016 Luigi Pinca and contributors
 - [Kiro CLI](app/assets/agents/kiro.png)：[Kiro 官方站图标](https://kiro.dev/icon.svg)，保留紫白配色。
 - [Perch](app/assets/agents/perch.png)：[Perch CLI 官网](https://www.perchai.app/)的双色终端标志，使用官网内嵌 SVG 的默认色。
 
-### jQuery 3.7.1（MIT）
-
-| 项 | 内容 |
-|---|---|
-| 项目 | jQuery 3.7.1，https://jquery.com （npm 包 `jquery@3.7.1`） |
-| 版权人 | Copyright OpenJS Foundation and other contributors, https://openjsf.org/ |
-| 许可 | MIT（包内 `LICENSE.txt` 原文） |
-| 用途 | 酒馆整页画布里给卡脚本用的 `$`／`jQuery`，和酒馆助手页面一样预先放好；「不运行卡的脚本」开着时不载入 |
-
-- `app/assets/tavern/jquery-3.7.1.min.js`：包内 `dist/jquery.min.js` 原样，SHA256 `fc9a93dd241f6b045cbff0481cf4e1901becd0e12fb45166a8f17f95823f0b1a`
-- `app/assets/licenses/jquery-3.7.1-LICENSE.txt`：包内 `LICENSE.txt` 原样，SHA256 `d4db9ebe6f29f5168eac45ad713f055623ac5d0dcd5ba92da23d650ae012020d`
-- 来源：npm 镜像 registry.npmmirror.com 的 `jquery-3.7.1.tgz`，与 npm 公布的 integrity `sha512-m4avr8yL8kmFN8psrbFFFmB/If14iN5o9nw/NgnnM+kybDJpRsAynV2BsfpTYrTRysYUdADVD7CkUUizgkpLfg==` 一致（2026-11-12 核对）
-
-### Lodash 4.17.21（MIT）
-
-| 项 | 内容 |
-|---|---|
-| 项目 | Lodash 4.17.21，https://lodash.com （npm 包 `lodash@4.17.21`） |
-| 版权人 | Copyright OpenJS Foundation and other contributors <https://openjsf.org/>；基于 Underscore.js（Jeremy Ashkenas, DocumentCloud and Investigative Reporters & Editors） |
-| 许可 | MIT（包内 `LICENSE` 原文，含示例代码 CC0 一节） |
-| 用途 | 酒馆整页画布里给卡脚本用的 `_`，同上 |
-
-- `app/assets/tavern/lodash-4.17.21.min.js`：包内 `lodash.min.js` 原样，SHA256 `a9705dfc47c0763380d851ab1801be6f76019f6b67e40e9b873f8b4a0603f7a9`
-- `app/assets/licenses/lodash-4.17.21-LICENSE.txt`：包内 `LICENSE` 原样，SHA256 `f71e8ed126b46346494aad5486874cd8f0aafe95092ed67d2e3cb6110f939abc`
-- 来源：npm 镜像的 `lodash-4.17.21.tgz`，与 npm 公布的 integrity `sha512-v2kDEe57lecTulaDIuNTPy3Ry4gLGJ6Z1O3vE1krgXZNrsQ+LFTGHVxVjcXPs17LhbZVGedAJv8XZ1tvj5FvSg==` 一致（2026-11-12 核对）
-
-### Zod 4.6.7（MIT）
-
-| 项 | 内容 |
-|---|---|
-| 项目 | Zod 4.6.7，https://zod.dev （npm 包 `zod@4.6.7`） |
-| 版权人 | Copyright (c) 2025 Colin McDonnell |
-| 许可 | MIT（包内 `LICENSE` 原文） |
-| 用途 | 酒馆整页画布和网页岛里给卡脚本用的全局 `z`，和酒馆助手页面一样预先放好（MVU 的 zod 变量结构、状态栏都要它）；「不运行卡的脚本」开着时不载入 |
-
-- `app/assets/tavern/zod-4.6.7.min.js`：npm 包没有单文件浏览器版，由包内 ESM 打成一个 IIFE。入口 `import * as z from 'zod'; globalThis.z = z;`（整个包，`z.object` 和 `z.z.object` 都在，和酒馆助手一样），命令 `esbuild --bundle --minify --format=iife --target=es2019 --legal-comments=inline --banner:js=…`（esbuild 0.28.2，开头一行注释写明出处和许可）。SHA256 `3320c08ae7b97e5a977aac7ea438f9cb1238020e3a8b3bc7cfde2d1965a4e38a`
-- `app/assets/licenses/zod-4.6.7-LICENSE.txt`：包内 `LICENSE` 原样，SHA256 `3f1189b28e3866e0d979968d466b78f813f76827cfdca1fbb124cc0a5c8841f8`
-- 来源：registry.npmjs.org 的 `zod-4.6.7.tgz`，与 npm 公布的 integrity `sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==` 一致（2026-11-20 核对）
-
 ### YAML 2.9.1（ISC）
 
 | 项 | 内容 |
@@ -347,9 +294,8 @@ Copyright (c) 2016 Luigi Pinca and contributors
 | 项目 | yaml 2.9.1，https://eemeli.org/yaml/ （npm 包 `yaml@2.9.1`） |
 | 版权人 | Copyright Eemeli Aro <eemeli@gmail.com> |
 | 许可 | ISC（包内 `LICENSE` 原文） |
-| 用途 | 同上，全局 `YAML`（`YAML.parse`／`YAML.stringify`） |
+| 用途 | Agent Host 内联的 YAML 解析器 |
 
-- `app/assets/tavern/yaml-2.9.1.min.js`：同 Zod 的做法，入口 `import YAML from 'yaml'; globalThis.YAML = YAML;`。SHA256 `ccdebd91f1f455d059da218b7f794aaa794705781740e67e94cd0dba0419df29`
 - `app/assets/licenses/yaml-2.9.1-LICENSE.txt`：包内 `LICENSE` 原样，SHA256 `5bba27375d93e9119f76c1015f7672cf9ad5f70952296e0842fb2243d6376869`
 - 来源：registry.npmjs.org 的 `yaml-2.9.1.tgz`，与 npm 公布的 integrity `sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==` 一致（2026-11-20 核对）
 
@@ -386,55 +332,6 @@ Copyright (c) 2016 Luigi Pinca and contributors
 | 文件 | `app/assets/fonts/MapleMono-NF-CN-Regular.ttf`，SHA256 `bb8e8e8c263896f42555107202f1847f7a42c340a3e532df9c4d585c9794411c` |
 
 - 来源：同一 Phanthy Pocket 提交的 `mobile/fonts/MapleMono-NF-CN-Regular.ttf` 原样复制；只取字体与许可，不包含其代码。
-
-### Noto Serif SC（SIL OFL 1.1）
-
-| 项 | 内容 |
-|---|---|
-| 项目 | Noto Serif SC，https://github.com/notofonts/noto-cjk （与思源宋体同源） |
-| 版权人 | © 2017-2023 Adobe (http://www.adobe.com/) |
-| 许可 | SIL Open Font License 1.1，全文见 `app/assets/fonts/OFL.txt`（App 内「开源许可」页内嵌同一文本） |
-| 用途 | 鲸屿卡片与 360° 盒庭的房间名、短句和落款（`app/lib/ui/whale_island/`） |
-| 文件 | `app/assets/fonts/WhaleIslandSerif-{Regular,SemiBold}.ttf` |
-
-- 本地改动：`app/tool/make_whale_island_fonts.py` 从可变字体 `NotoSerifSC-VF.ttf`（Version 2.02）实例化出 wght 400 / 600 两个静态字重，只保留卡片文案、房间名与可打印 ASCII 用到的字形；字体内部名称未改。
-
-### Cormorant Garamond（SIL OFL 1.1）
-
-| 项 | 内容 |
-|---|---|
-| 项目 | Cormorant Garamond，https://github.com/CatharsisFonts/Cormorant |
-| 版权人 | Copyright 2015 The Cormorant Project Authors (github.com/CatharsisFonts/Cormorant) |
-| 许可 | SIL Open Font License 1.1，全文见 `app/assets/fonts/OFL.txt`（App 内「开源许可」页内嵌同一文本） |
-| 用途 | 鲸屿卡片上房间的英文名与英文短句（意大利斜体） |
-| 文件 | `app/assets/fonts/WhaleIslandItalic.ttf` |
-
-- 本地改动：同一脚本取 `@fontsource/cormorant-garamond` 的 latin 500 italic（Version 4.001），只保留可打印 ASCII 与少量标点。
-
-### KayKit: Furniture Bits (1.0)（CC0 1.0 Public Domain）
-
-| 项 | 内容 |
-|---|---|
-| 项目 | KayKit: Furniture Bits (1.0)，https://github.com/KayKit-Game-Assets/KayKit-Furniture-Bits-1.0 （提交 `96d5930a8dbdb363409bbc2d3341718b00e17c9c`） |
-| 作者 | Kay Lousberg（https://www.kaylousberg.com ） |
-| 许可 | CC0 1.0 Universal（Public Domain Dedication，https://creativecommons.org/publicdomain/zero/1.0/ ）；上游 `LICENSE.txt` 原文存于 `app/assets/licenses/kaykit-furniture-bits.txt` |
-| 用途 | 鲸屿 3D 微缩盒庭（`app/assets/whale_island/index.html`）的室内家具 `.gltf` 模型素材 |
-
-- 来源与打包：`tooling/whale-island/pack_kaykit.mjs` 从上游仓库选取精选室内家具 `.gltf` 模型与贴图，离线打入静态单文件 `app/assets/whale_island/index.html`；原始模型仓库不直接提交进本仓库。
-- 本地改动：运行时按鲸屿 DNA 的 `theme` 与 `accentPalette` 对材质色盘与 PBR 贴图进行程序化重染与粗糙度/法线微调，保留上游几何造型。
-- 条款兼容性：CC0 1.0 Public Domain 允许在个人、教育和商业项目中自由使用、修改并随本项目（AGPL-3.0）及 App 资产再分发，不强制署名；本文件与 `app/assets/licenses/kaykit-furniture-bits.txt` 仍保留作者致谢与上游原始许可文件全文。
-
-### Three.js（MIT）
-
-| 项 | 内容 |
-|---|---|
-| 项目 | Three.js，https://threejs.org （https://github.com/mrdoob/three.js ，npm 包 `three`，锁定版本见 `tooling/whale-island/package.json`） |
-| 版权人 | Copyright © 2010-2026 three.js authors |
-| 许可 | MIT（全文见文末「MIT License」） |
-| 用途 | 鲸屿 3D 微缩盒庭（`app/assets/whale_island/index.html`）的 WebGL2 渲染内核与 `three/addons` 组件（`OrbitControls`、`GLTFLoader`、`EffectComposer`、`RenderPass`、`UnrealBloomPass`、`OutputPass`、`RoomEnvironment` 等） |
-
-- 打包方式：`tooling/whale-island/build.mjs` 从 `tooling/whale-island/package.json` 锁定的 `three` npm 包离线打包进单文件 `app/assets/whale_island/index.html`（零外网 CDN 请求）；未修改 Three.js 源码，仅按需 tree-shake 打包。
-- 条款兼容性：MIT 与本项目 AGPL-3.0 兼容；发行前须核对打包产物中的 `three` 锁定版本与本声明一致，并按 `app/lib/ui/common/third_party_licenses.dart` 的约定同步 App 内「开源许可」页登记。
 
 ## 三、随 App 分发的原生库
 
@@ -597,17 +494,14 @@ MCP 2.2.0 的随包 LICENSE 与[上游同版本文本](https://github.com/modelc
 
 ### Unicode Character Database 15.0.0（Unicode 数据许可）
 
-宠物 ZIP 文件名去重使用从 CPython 3.12 / Unicode 15.0.0 生成的 NFC 与 full casefold 数据表；生成脚本为 `app/tool/generate_pet_validation_data.py`，表为 `app/lib/pets/pet_unicode_data.g.dart`。未复制 CPython 实现代码。
+主题名称别名匹配使用从 CPython 3.12 / Unicode 15.0.0 生成的 NFC 与 full casefold 数据表；表为 `app/lib/themes/theme_unicode_data.g.dart`。未复制 CPython 实现代码。
 
 Copyright © 1991-2026 Unicode, Inc.
 
 数据版本来源：https://www.unicode.org/Public/15.0.0/ucd/ReadMe.txt （原始数据通知 © 2022 Unicode®, Inc.）。完整 Unicode 当前许可原文取自 https://www.unicode.org/license.txt ，检索于 2026-11-07；这是当前 V3 通知，不把它冒称为 2022 发布时的许可版本。许可全文原样存于 `app/tool/unicode-15.0-LICENSE.txt`，同字节打包为 `app/assets/licenses/unicode-15.0.txt`，由现有 LicenseRegistry 页面展示。
 
-C710 新增的 `image` 4.12.0 是 MIT 许可 pub 依赖；其原许可由 Flutter 的依赖许可收集流程随包提供。Codex Pet 转换根据公开格式独立实现，不把源码许可当作第三方图集再分发授权。
-
 ## 五、格式兼容与致谢（未复制代码）
 
-- **Clawd on Desk**（https://github.com/rullerzhou-afk/clawd-on-desk，AGPL-3.0）：桌宠的主题包格式、状态名、优先级与时长默认值与它兼容，宠物包可以在两边通用。本项目没有复制它的代码。
 - **Streamdown**（https://github.com/vercel/streamdown）：`app/lib/ui/chat/render/stream_repair.dart` 修补流式 Markdown 末尾的方式参照了它的 `remend`。
 - **DS Bot**：dsh-ui 组件的名称与 DS Bot 一致。
 - **Open-Meteo**（https://open-meteo.com，数据 CC BY 4.0）：示例插件 `examples/plugins/dsh-go-example-weather` 使用它的天气数据，卡片上注明来源。
@@ -654,7 +548,6 @@ Copyright (c) 2021 RikkaW                                      (Shizuku-API)
 Copyright (c) 2018 湖北捷智云技术有限公司                        (flutter_webrtc)
 Copyright (c) 2015 Howard Yang                                 (react-native-webrtc)
 Copyright (c) 2022-present LiJianying                           (window_manager, tray_manager, screen_retriever, menu_base)
-Copyright © 2010-2026 three.js authors                         (Three.js)
 ```
 
 discourse-emojis 上游未附 LICENSE 文件与版权行，按其 gemspec 声明的 MIT 使用。
@@ -1166,7 +1059,6 @@ of the date such litigation is filed.
 ### 其他许可证
 
 - SIL Open Font License 1.1：`app/assets/fonts/OFL.txt`
-- CC0 1.0 Universal（KayKit: Furniture Bits (1.0)）：https://creativecommons.org/publicdomain/zero/1.0/ ；上游原始声明全文随 App 资产存放于 `app/assets/licenses/kaykit-furniture-bits.txt`
 - GNU LGPL-3.0（spake2-android、libtalloc）：https://www.gnu.org/licenses/lgpl-3.0.txt ；它以 GNU GPL-3.0 为基础，两份全文一并附在 App 内许可页的 spake2-android 条目里：https://www.gnu.org/licenses/gpl-3.0.txt
 - GNU GPL-2.0（proot）：随 APK 附带于 `assets/runtime/licenses/proot-COPYING.txt`
 

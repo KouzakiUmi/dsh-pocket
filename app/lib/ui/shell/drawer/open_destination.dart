@@ -10,7 +10,7 @@ import '../../settings/settings_screen.dart';
 import '../../web/dsh_web_launcher.dart';
 import 'drawer_destination.dart';
 
-/// Open over the caller's route, whether home or a conversation above the hive.
+/// Open over the caller's route, whether home or a conversation.
 void openDrawerDestination(BuildContext context, WidgetRef ref, DrawerDestination destination) {
   final page = switch (destination) {
     DrawerDestination.web => null,

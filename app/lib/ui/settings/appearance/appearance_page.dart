@@ -81,7 +81,7 @@ class AppearanceEntryTile extends ConsumerWidget {
 class AppearancePage extends ConsumerWidget {
   const AppearancePage({super.key, this.showThemePacks});
 
-  /// Whether to show the declarative Theme Packs & Workshop section.
+  /// Whether to show the declarative Theme Packs section.
   /// Defaults to true inside the real app shell ([ThemeRevealHost]).
   final bool? showThemePacks;
 

@@ -9,7 +9,7 @@
 //              outcome (done, waiting on you, failed)       .7–1
 //   sharpness  what kind of thing it is: crisp for the machine's own (code, tools,
 //              switches, the work mode), round for the living and warm (a reply's
-//              words, 伙伴小屋, the tavern's wood)
+//              words, the app's own surfaces)
 //   rhythm     what it means
 //              one beat                    acknowledged
 //              weak → strong               landed: done

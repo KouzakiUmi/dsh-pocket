@@ -6,7 +6,7 @@ import 'theme_unicode_data.g.dart';
 
 // Unicode data is trusted, generated, and versioned with the market checker.
 final List<dynamic> _tables =
-    jsonDecode(utf8.decode(ZLibDecoder().decodeBytes(base64Decode(petUnicodeData)))) as List<dynamic>;
+    jsonDecode(utf8.decode(ZLibDecoder().decodeBytes(base64Decode(unicodeData)))) as List<dynamic>;
 Map<String, dynamic> get _decomp => _tables[0] as Map<String, dynamic>;
 Map<String, dynamic> get _classes => _tables[1] as Map<String, dynamic>;
 Map<String, dynamic> get _compositions => _tables[2] as Map<String, dynamic>;
