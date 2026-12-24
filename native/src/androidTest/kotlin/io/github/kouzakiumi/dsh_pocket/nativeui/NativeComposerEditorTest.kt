@@ -159,7 +159,7 @@ class NativeComposerEditorTest : InstrumentationTestCase() {
 
             assertEquals(
                 "selection hit region keeps horizontal padding",
-                (4 * density).toInt(),
+                (4 * density).roundToInt(),
                 editor.editText.paddingStart,
             )
             assertTrue("composer remains long-clickable", editor.editText.isLongClickable)

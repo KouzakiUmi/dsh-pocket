@@ -123,7 +123,7 @@
  const OFFICIAL_CONTEXT_WINDOW = 1048576;
  /** Advisory official model entries; deployments may replace the catalog. */
  const DEFAULT_MODELS = [{
-@@ -2526,14 +2525,12 @@
+@@ -2403,8 +2403,6 @@
  					headers: {
  						...attributionHeaders(),
  						"content-type": "application/json",
@@ -132,12 +132,6 @@
  						...betas.length === 0 ? {} : { "anthropic-beta": betas.join(",") },
 -						"x-deepseek-harness-user-id": this.dependencies.resolveUserId(),
 -						...options.sessionId === void 0 ? {} : { "x-deepseek-harness-session-id": String(options.sessionId) },
- 						...auxiliary === void 0 ? this.dependencies.resolveHeaders?.(requestIdentity) : {},
- 						...auth.headers,
- 						...requestIdentity.purpose === "compaction" ? { "x-deepseek-harness-compact": "1" } : {}
- 					}
- 				};
- 				// Headers and extensions may invoke plugins. Finish them before the final
 @@ -3032,19 +3029,17 @@
  * @param dependencies - provider-owned discovery, credential, and configuration callbacks.
  */

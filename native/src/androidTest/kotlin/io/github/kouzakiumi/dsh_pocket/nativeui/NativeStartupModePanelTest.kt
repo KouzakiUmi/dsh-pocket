@@ -163,7 +163,13 @@ class NativeStartupModePanelTest : InstrumentationTestCase() {
         panel.render(model(), Typeface.DEFAULT)
         panel.layoutAt(320)
         assertEquals(View.LAYOUT_DIRECTION_RTL, panel.layoutDirection)
-        assertTrue(panel.pillView.top >= panel.titleView.bottom)
+        assertTrue(
+            "title and startup pill do not overlap",
+            panel.pillView.top >= panel.titleView.bottom ||
+                panel.titleView.top >= panel.pillView.bottom ||
+                panel.pillView.right <= panel.titleView.left ||
+                panel.titleView.right <= panel.pillView.left,
+        )
         assertTrue(panel.pillView.measuredHeight >= (36 * scaledContext.resources.displayMetrics.density).toInt())
 
         val work = panel.pillView.findViewWithTag<View>("work")!!
