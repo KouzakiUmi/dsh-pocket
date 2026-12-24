@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../tavern/tavern_packs.dart';
 import '../../tavern/tavern_provider.dart';
 import '../../tavern/tavern_tool_turns.dart' show tavernNewId;
@@ -22,11 +23,12 @@ import '../features/feature_kit.dart' show QuietSpinner;
 import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
+import 'native_tavern_pack_bindings_page.dart';
 import 'tavern_pack_preview_page.dart';
 import 'tavern_pack_widgets.dart';
 import 'tavern_widgets.dart' show kTavernSheetMargin, showTavernActions;
 
-class TavernPackBindingsPage extends ConsumerStatefulWidget {
+class TavernPackBindingsPage extends ConsumerWidget {
   const TavernPackBindingsPage({super.key, required this.scope, this.adding, this.characterId, this.chatId});
 
   final TavernPackScopeKey scope;
@@ -48,7 +50,26 @@ class TavernPackBindingsPage extends ConsumerStatefulWidget {
   );
 
   @override
-  ConsumerState<TavernPackBindingsPage> createState() => _TavernPackBindingsPageState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      return NativeTavernPackBindingsPage(scope: scope, adding: adding, characterId: characterId, chatId: chatId);
+    }
+    return _FlutterTavernPackBindingsPage(scope: scope, adding: adding, characterId: characterId, chatId: chatId);
+  }
+}
+
+/// The complete original page for platforms without the native settings
+/// viewport. Android deliberately has no fallback to this implementation.
+class _FlutterTavernPackBindingsPage extends ConsumerStatefulWidget {
+  const _FlutterTavernPackBindingsPage({super.key, required this.scope, this.adding, this.characterId, this.chatId});
+
+  final TavernPackScopeKey scope;
+  final TavernPackVersionRef? adding;
+  final String? characterId;
+  final String? chatId;
+
+  @override
+  ConsumerState<_FlutterTavernPackBindingsPage> createState() => _FlutterTavernPackBindingsPageState();
 }
 
 /// One binding as edited here; [saved] is what the snapshot has (null for
@@ -72,7 +93,7 @@ class _Row {
   Map<String, TavernCastImportRef> castImports;
 }
 
-class _TavernPackBindingsPageState extends ConsumerState<TavernPackBindingsPage> {
+class _FlutterTavernPackBindingsPageState extends ConsumerState<_FlutterTavernPackBindingsPage> {
   static final _never = Listenable.merge(const []);
 
   TavernPackScopeSnapshot? _snapshot;
