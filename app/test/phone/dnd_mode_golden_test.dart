@@ -46,6 +46,8 @@ void dndGolden(
         native: FakePhoneNative(status: status()),
         size: narrow ? Size(_narrow.width, size.height * 1.3) : size,
         brightness: brightness,
+        // The goldens are the Flutter page; Android is native_phone_dnd_test.dart.
+        overrides: flutterPhoneOs,
       );
       if (before != null) await before(tester);
       await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/$file.png'));

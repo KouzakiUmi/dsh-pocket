@@ -97,6 +97,7 @@ void main() {
       await pumpPhone(
         tester,
         english ? inEnglish(const PhoneDndPage()) : const PhoneDndPage(),
+        overrides: flutterPhoneOs,
         native: native,
         size: const Size(320, 844),
       );
@@ -119,7 +120,7 @@ void main() {
     final native = FakePhoneNative(
       status: privilegedStatus(mode: 'root', reason: reason),
     );
-    await pumpPhone(tester, const PhoneDndPage(), native: native);
+    await pumpPhone(tester, const PhoneDndPage(), overrides: flutterPhoneOs, native: native);
     expect(find.widgetWithText(PhoneNote, reason), findsOneWidget);
     await openPhoneChannel(tester, 'Root');
     expect(find.widgetWithText(PhoneNote, reason), findsOneWidget);

@@ -55,7 +55,7 @@ void main() {
 
   testWidgets('a root risk confirmation cannot dispatch after status becomes unavailable', (tester) async {
     final native = FakePhoneNative(status: {...privilegedStatus(), 'statusRevision': 1});
-    await pumpPhone(tester, const PhoneDndPage(), native: native);
+    await pumpPhone(tester, const PhoneDndPage(), overrides: flutterPhoneOs, native: native);
     await open(tester, 'Root');
     await tester.tap(find.text('用 Root 开启'));
     await tester.pumpAndSettle();
@@ -69,7 +69,7 @@ void main() {
 
   testWidgets('unavailable retained DND status disables device controls and a queued preview entry', (tester) async {
     final native = FakePhoneNative(status: previewStatus(1));
-    await pumpPhone(tester, const PhoneDndPage(), native: native);
+    await pumpPhone(tester, const PhoneDndPage(), overrides: flutterPhoneOs, native: native);
     final previewRow = channel(appL10n.phonePreviewOpen);
     expect(previewRow, findsOneWidget);
     final queuedPreview = tester.widget<ListPageRow>(previewRow).onTap!;
@@ -124,7 +124,7 @@ void main() {
     resume();
     try {
       final native = FakePhoneNative(status: previewStatus(1));
-      await pumpPhone(tester, const PhoneDndPage(), native: native);
+      await pumpPhone(tester, const PhoneDndPage(), overrides: flutterPhoneOs, native: native);
       await tester.tap(find.text(appL10n.phonePreviewOpen));
       await tester.pumpAndSettle();
       expect(calls, ['listen']);
@@ -164,6 +164,7 @@ void main() {
     final h = await pumpPhone(
       tester,
       const PhoneDndPage(),
+      overrides: flutterPhoneOs,
       native: FakePhoneNative(
         status: privilegedStatus(
           recommended: 'shizuku',
@@ -192,7 +193,12 @@ void main() {
   });
 
   testWidgets('root not tried yet is 尚未检查, and opening or refreshing never runs su', (tester) async {
-    final h = await pumpPhone(tester, const PhoneDndPage(), native: FakePhoneNative(status: privilegedStatus()));
+    final h = await pumpPhone(
+      tester,
+      const PhoneDndPage(),
+      overrides: flutterPhoneOs,
+      native: FakePhoneNative(status: privilegedStatus()),
+    );
     expect(PhoneStatus.fromMap(h.native!.status).background.root.available, isNull);
     expect(find.text('Root'), findsNothing);
     expect(find.text('未连接'), findsNothing);
@@ -207,7 +213,12 @@ void main() {
   });
 
   testWidgets('root is picked only after its notice, then the root manager asks', (tester) async {
-    final h = await pumpPhone(tester, const PhoneDndPage(), native: FakePhoneNative(status: privilegedStatus()));
+    final h = await pumpPhone(
+      tester,
+      const PhoneDndPage(),
+      overrides: flutterPhoneOs,
+      native: FakePhoneNative(status: privilegedStatus()),
+    );
     await open(tester, 'Root');
 
     // Closing the notice picks nothing.
@@ -232,6 +243,7 @@ void main() {
     final h = await pumpPhone(
       tester,
       const PhoneDndPage(),
+      overrides: flutterPhoneOs,
       native: FakePhoneNative(
         status: privilegedStatus(mode: 'root', reason: '正在等待 root 授权', root: {'checked': true, 'starting': true}),
       ),
@@ -250,6 +262,7 @@ void main() {
     final h = await pumpPhone(
       tester,
       const PhoneDndPage(),
+      overrides: flutterPhoneOs,
       native: FakePhoneNative(
         status: privilegedStatus(
           mode: 'root',
@@ -285,6 +298,7 @@ void main() {
     final h = await pumpPhone(
       tester,
       const PhoneDndPage(),
+      overrides: flutterPhoneOs,
       native: FakePhoneNative(
         status: privilegedStatus(recommended: 'sui', provider: 'sui', shizukuApp: true, running: true),
       ),
@@ -305,7 +319,12 @@ void main() {
   });
 
   testWidgets('neither installed and Sui missing read differently', (tester) async {
-    await pumpPhone(tester, const PhoneDndPage(), native: FakePhoneNative(status: privilegedStatus()));
+    await pumpPhone(
+      tester,
+      const PhoneDndPage(),
+      overrides: flutterPhoneOs,
+      native: FakePhoneNative(status: privilegedStatus()),
+    );
     expect(find.text('Root'), findsNothing);
     expect(find.text('Sui'), findsNothing);
     await open(tester, 'Sui');
@@ -319,6 +338,7 @@ void main() {
     final h = await pumpPhone(
       tester,
       const PhoneDndPage(),
+      overrides: flutterPhoneOs,
       native: FakePhoneNative(
         status: phoneStatus(shizukuInstalled: true, shizukuRunning: true, shizukuGranted: true, paired: true),
       ),
@@ -339,6 +359,7 @@ void main() {
     await pumpPhone(
       tester,
       const PhoneDndPage(),
+      overrides: flutterPhoneOs,
       native: FakePhoneNative(
         status: privilegedStatus(
           mode: 'adb',
@@ -361,7 +382,7 @@ void main() {
     final native = FakePhoneNative(
       status: privilegedStatus(mode: 'root', ready: true, root: {'checked': true, 'connected': true}),
     );
-    await pumpPhone(tester, const PhoneDndPage(), native: native);
+    await pumpPhone(tester, const PhoneDndPage(), overrides: flutterPhoneOs, native: native);
     expect(find.text('保持 root 通道'), findsNothing);
     await openPhoneFold(tester, 'phone-dnd-options');
     final keep = find.widgetWithText(ListPageRow, '保持 root 通道');
@@ -381,6 +402,7 @@ void main() {
     await pumpPhone(
       tester,
       const PhoneDndPage(),
+      overrides: flutterPhoneOs,
       native: FakePhoneNative(
         status: privilegedStatus(
           mode: 'adb',

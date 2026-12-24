@@ -36,7 +36,7 @@ Map<String, Object?> parallelStatus({int configured = 1, int effective = 1, int 
 void main() {
   testWidgets('modern read failure preserves trusted task facts but hides capacity writes', (tester) async {
     final native = FakePhoneNative(status: {...parallelStatus(), 'statusRevision': 1});
-    await pumpPhone(tester, const PhoneDndPage(), native: native);
+    await pumpPhone(tester, const PhoneDndPage(), overrides: flutterPhoneOs, native: native);
     await openPhoneFold(tester, 'phone-dnd-options');
     final selector = find.byKey(const ValueKey('phone-background-limit-2'));
     await tester.scrollUntilVisible(selector, 200, scrollable: find.byType(Scrollable).first);
@@ -71,7 +71,7 @@ void main() {
 
   testWidgets('a newer push wins over the setters older read without changing its receipt', (tester) async {
     final native = FakePhoneNative(status: {...parallelStatus(), 'statusRevision': 1});
-    await pumpPhone(tester, const PhoneDndPage(), native: native);
+    await pumpPhone(tester, const PhoneDndPage(), overrides: flutterPhoneOs, native: native);
     await openPhoneFold(tester, 'phone-dnd-options');
     expect(native.methods, ['status', 'getPolicies', 'actionLog']);
     native.calls.clear();
@@ -136,13 +136,7 @@ void main() {
     ]) {
       expect(BackgroundParallelism.parse(bad), isNull, reason: '$bad');
     }
-    for (final reason in [
-      'off',
-      'unsupported',
-      'connectionRequired',
-      'busy',
-      'transportSerial',
-    ]) {
+    for (final reason in ['off', 'unsupported', 'connectionRequired', 'busy', 'transportSerial']) {
       expect(BackgroundParallelism.parse({...valid, 'effectiveLimit': 0, 'reason': reason}), isNotNull);
     }
     // Removed admission gates: a self-check or an old resource record never zeroes capacity.
@@ -155,6 +149,7 @@ void main() {
     final h = await pumpPhone(
       tester,
       const PhoneDndPage(),
+      overrides: flutterPhoneOs,
       native: FakePhoneNative(status: parallelStatus(effective: 0, reason: 'off')),
     );
     await openPhoneFold(tester, 'phone-dnd-options');
@@ -179,7 +174,7 @@ void main() {
   testWidgets('failed preference commit keeps the previous capacity selected and displays failure', (tester) async {
     final native = FakePhoneNative(status: parallelStatus())
       ..results['setBackgroundParallelLimit'] = {'ok': false, 'reason': 'Capacity save refused'};
-    await pumpPhone(tester, const PhoneDndPage(), native: native);
+    await pumpPhone(tester, const PhoneDndPage(), overrides: flutterPhoneOs, native: native);
     await openPhoneFold(tester, 'phone-dnd-options');
     expect(native.methods, ['status', 'getPolicies', 'actionLog']);
     native.calls.clear();
@@ -198,7 +193,7 @@ void main() {
 
   testWidgets('old native or invalid capacity hides selectors and sends no setter', (tester) async {
     final native = FakePhoneNative(status: phoneStatus(a11y: true));
-    await pumpPhone(tester, const PhoneDndPage(), native: native);
+    await pumpPhone(tester, const PhoneDndPage(), overrides: flutterPhoneOs, native: native);
     await openPhoneFold(tester, 'phone-dnd-options');
     for (final limit in [1, 2, 3]) {
       expect(find.byKey(ValueKey('phone-background-limit-$limit')), findsNothing);
@@ -215,6 +210,7 @@ void main() {
     final h = await pumpPhone(
       tester,
       const PhoneDndPage(),
+      overrides: flutterPhoneOs,
       native: FakePhoneNative(status: parallelStatus(configured: 3, effective: 3, held: 3)),
     );
     await openPhoneFold(tester, 'phone-dnd-options');
@@ -236,7 +232,7 @@ void main() {
   });
   testWidgets('capacity stays busy through the write ACK and its fresh status read', (tester) async {
     final native = FakePhoneNative(status: parallelStatus());
-    await pumpPhone(tester, const PhoneDndPage(), native: native);
+    await pumpPhone(tester, const PhoneDndPage(), overrides: flutterPhoneOs, native: native);
     await openPhoneFold(tester, 'phone-dnd-options');
     expect(native.methods, ['status', 'getPolicies', 'actionLog']);
     native.calls.clear();
@@ -276,7 +272,7 @@ void main() {
 
   testWidgets('a current limit is not written again', (tester) async {
     final native = FakePhoneNative(status: parallelStatus());
-    await pumpPhone(tester, const PhoneDndPage(), native: native);
+    await pumpPhone(tester, const PhoneDndPage(), overrides: flutterPhoneOs, native: native);
     await openPhoneFold(tester, 'phone-dnd-options');
     expect(native.methods, ['status', 'getPolicies', 'actionLog']);
     native.calls.clear();
@@ -288,7 +284,7 @@ void main() {
     testWidgets('failed save and $failure readback leave capacity unknown', (tester) async {
       final native = FakePhoneNative(status: parallelStatus())
         ..results['setBackgroundParallelLimit'] = {'ok': false, 'reason': 'Capacity save refused'};
-      await pumpPhone(tester, const PhoneDndPage(), native: native);
+      await pumpPhone(tester, const PhoneDndPage(), overrides: flutterPhoneOs, native: native);
       await openPhoneFold(tester, 'phone-dnd-options');
       expect(native.methods, ['status', 'getPolicies', 'actionLog']);
       native.calls.clear();
@@ -325,7 +321,7 @@ void main() {
 
   testWidgets('successful write keeps its result when the fresh read is unavailable', (tester) async {
     final native = FakePhoneNative(status: parallelStatus());
-    await pumpPhone(tester, const PhoneDndPage(), native: native);
+    await pumpPhone(tester, const PhoneDndPage(), overrides: flutterPhoneOs, native: native);
     await openPhoneFold(tester, 'phone-dnd-options');
     expect(native.methods, ['status', 'getPolicies', 'actionLog']);
     native.calls.clear();
@@ -340,7 +336,7 @@ void main() {
   });
   testWidgets('a disposed provider does not start a readback after the write reply', (tester) async {
     final native = FakePhoneNative(status: parallelStatus());
-    await pumpPhone(tester, const PhoneDndPage(), native: native);
+    await pumpPhone(tester, const PhoneDndPage(), overrides: flutterPhoneOs, native: native);
     await openPhoneFold(tester, 'phone-dnd-options');
     expect(native.methods, ['status', 'getPolicies', 'actionLog']);
     native.calls.clear();
