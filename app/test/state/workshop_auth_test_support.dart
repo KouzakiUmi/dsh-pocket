@@ -20,10 +20,52 @@ Matcher authError(String code) => throwsA(isA<WorkshopException>().having((error
 
 const authSignedOut = WorkshopAccountState(phase: WorkshopAccountPhase.signedOut);
 
+/// A controllable Timer seam for refresh scheduling tests: nothing fires until
+/// the test calls [fireNext] or [TestTimer.fire].
+class TestTimer implements Timer {
+  TestTimer(this.delay, this.callback);
+  final Duration delay;
+  final void Function() callback;
+  bool _active = true;
+
+  @override
+  void cancel() => _active = false;
+  @override
+  bool get isActive => _active;
+  @override
+  int get tick => 0;
+
+  void fire() {
+    if (!_active) return;
+    _active = false;
+    callback();
+  }
+}
+
+class TestTimers {
+  final scheduled = <TestTimer>[];
+
+  Timer call(Duration delay, void Function() callback) {
+    final timer = TestTimer(delay, callback);
+    scheduled.add(timer);
+    return timer;
+  }
+
+  List<TestTimer> get active => scheduled.where((timer) => timer.isActive).toList();
+
+  Future<void> fire(TestTimer timer) async {
+    timer.fire();
+    await pumpEventQueue(times: 50);
+  }
+
+  Future<void> fireNext() => fire(active.first);
+}
+
 WorkshopAccountState authSignedIn({WorkshopAccountCredential? credential, int? userId = 42}) => WorkshopAccountState(
   phase: WorkshopAccountPhase.signedIn,
   credential: credential ?? const WorkshopAccountCredential('TEST_ONLY_KEY_A'),
-  id: userId, login: userId == null ? null : 'test-user',
+  id: userId,
+  login: userId == null ? null : 'test-user',
 );
 
 /// Holds a fixed account state instead of reading secure storage or GitHub.
@@ -37,9 +79,14 @@ class AuthAccountController extends WorkshopAccountController {
   @override
   Future<void> startSignIn() async {
     signInStarts++;
-    state = WorkshopAccountState(phase: WorkshopAccountPhase.awaitingCode, userCode: 'TEST-CODE',
-      verificationUri: Uri.parse('https://github.com/login/device'), expiresAt: DateTime.utc(2030));
+    state = WorkshopAccountState(
+      phase: WorkshopAccountPhase.awaitingCode,
+      userCode: 'TEST-CODE',
+      verificationUri: Uri.parse('https://github.com/login/device'),
+      expiresAt: DateTime.utc(2030),
+    );
   }
+
   @override
   Future<void> markInvalid() async {
     invalidated++;
@@ -56,7 +103,7 @@ class AuthPreferences implements WorkshopPreferences {
 
   @override
   Future<bool> disclosureAccepted(Uri worker, Uri account) async =>
-    readDisclosure == null ? accepted.contains(pair(worker, account)) : await readDisclosure!(worker, account);
+      readDisclosure == null ? accepted.contains(pair(worker, account)) : await readDisclosure!(worker, account);
 
   @override
   Future<void> acceptDisclosure(Uri worker, Uri account) async {
@@ -68,21 +115,29 @@ class AuthPreferences implements WorkshopPreferences {
   // Auth has no submission journal responsibility. These calls would be a
   // test failure instead of silently persisting credentials or creating work.
   @override
-  Future<String> reserveSubmissionRequestId(String fingerprint, String proposed) async => throw StateError('Auth touched request ids');
+  Future<String> reserveSubmissionRequestId(String fingerprint, String proposed) async =>
+      throw StateError('Auth touched request ids');
   @override
-  Future<void> retireSubmissionRequestId(String fingerprint, String expectedRequestId) async => throw StateError('Auth touched request ids');
+  Future<void> retireSubmissionRequestId(String fingerprint, String expectedRequestId) async =>
+      throw StateError('Auth touched request ids');
   @override
-  Future<WorkshopPendingSubmission?> pendingSubmission(String scope) async => throw StateError('Auth touched pending submissions');
+  Future<WorkshopPendingSubmission?> pendingSubmission(String scope) async =>
+      throw StateError('Auth touched pending submissions');
   @override
-  Future<void> savePendingSubmission(String scope, WorkshopPendingSubmission pending) async => throw StateError('Auth touched pending submissions');
+  Future<void> savePendingSubmission(String scope, WorkshopPendingSubmission pending) async =>
+      throw StateError('Auth touched pending submissions');
   @override
-  Future<void> clearPendingSubmission(String scope, String expectedRequestId) async => throw StateError('Auth touched pending submissions');
+  Future<void> clearPendingSubmission(String scope, String expectedRequestId) async =>
+      throw StateError('Auth touched pending submissions');
 }
 
 class AuthClient extends WorkshopClient {
-  AuthClient({Uri? worker, Uri? account}) : super(origin: worker ?? authWorker,
-    cacheFile: File('unused-auth-state-cache.json'),
-    http: FakeWorkshopHttp((method, url, headers, body) => throw StateError('Auth test attempted HTTP'))) {
+  AuthClient({Uri? worker, Uri? account})
+    : super(
+        origin: worker ?? authWorker,
+        cacheFile: File('unused-auth-state-cache.json'),
+        http: FakeWorkshopHttp((method, url, headers, body) => throw StateError('Auth test attempted HTTP')),
+      ) {
     value = WorkshopCapabilities.fromJson(workshopCaps(account: (account ?? authAccount).toString()));
   }
   late WorkshopCapabilities value;
@@ -96,11 +151,13 @@ class AuthClient extends WorkshopClient {
 }
 
 final authClientChoiceProvider = NotifierProvider<AuthClientChoice, AuthClient>(AuthClientChoice.new);
+
 class AuthClientChoice extends Notifier<AuthClient> {
   @override
   AuthClient build() => throw StateError('Auth client choice missing');
   void select(AuthClient value) => state = value;
 }
+
 class _InitialAuthClientChoice extends AuthClientChoice {
   _InitialAuthClientChoice(this.initial);
   final AuthClient initial;
@@ -109,19 +166,25 @@ class _InitialAuthClientChoice extends AuthClientChoice {
 }
 
 class AuthHarness {
-  AuthHarness({AuthClient? client, AuthPreferences? preferences, WorkshopAccountState? initial,
-    Future<WorkshopClient> Function(AuthClient)? loadClient})
-    : client = client ?? AuthClient(), preferences = preferences ?? AuthPreferences(),
-      account = AuthAccountController(initial ?? authSignedIn()) {
-    container = ProviderContainer(overrides: [
-      workshopAccountProvider.overrideWith(() => account),
-      authClientChoiceProvider.overrideWith(() => _InitialAuthClientChoice(this.client)),
-      workshopClientProvider.overrideWith((ref) async {
-        final selected = ref.watch(authClientChoiceProvider);
-        return loadClient == null ? selected : await loadClient(selected);
-      }),
-      workshopPreferencesProvider.overrideWithValue(this.preferences),
-    ]);
+  AuthHarness({
+    AuthClient? client,
+    AuthPreferences? preferences,
+    WorkshopAccountState? initial,
+    Future<WorkshopClient> Function(AuthClient)? loadClient,
+  }) : client = client ?? AuthClient(),
+       preferences = preferences ?? AuthPreferences(),
+       account = AuthAccountController(initial ?? authSignedIn()) {
+    container = ProviderContainer(
+      overrides: [
+        workshopAccountProvider.overrideWith(() => account),
+        authClientChoiceProvider.overrideWith(() => _InitialAuthClientChoice(this.client)),
+        workshopClientProvider.overrideWith((ref) async {
+          final selected = ref.watch(authClientChoiceProvider);
+          return loadClient == null ? selected : await loadClient(selected);
+        }),
+        workshopPreferencesProvider.overrideWithValue(this.preferences),
+      ],
+    );
   }
   final AuthClient client;
   final AuthPreferences preferences;
@@ -136,15 +199,21 @@ class AuthHarness {
 
 Future<WorkshopAccessState> authReady(ProviderContainer container) {
   final done = Completer<WorkshopAccessState>();
-  final subscription = container.listen(workshopAccessProvider, (previous, next) {
-    if (!next.loading && !done.isCompleted) done.complete(next);
-  }, fireImmediately: true, onError: (Object error, StackTrace stack) {
-    if (!done.isCompleted) done.completeError(error, stack);
-  });
+  final subscription = container.listen(
+    workshopAccessProvider,
+    (previous, next) {
+      if (!next.loading && !done.isCompleted) done.complete(next);
+    },
+    fireImmediately: true,
+    onError: (Object error, StackTrace stack) {
+      if (!done.isCompleted) done.completeError(error, stack);
+    },
+  );
   return done.future.whenComplete(subscription.close);
 }
 
-Future<void> authSettled<T>(Future<T> pending) => pending.then<void>((_) {}, onError: (Object error, StackTrace stack) {});
+Future<void> authSettled<T>(Future<T> pending) =>
+    pending.then<void>((_) {}, onError: (Object error, StackTrace stack) {});
 
 Future<void> authSignal<T>(Completer<void> signal, Future<T> pending) => Future.any([
   signal.future,

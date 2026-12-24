@@ -158,9 +158,23 @@ class PullRequestController extends Notifier<PullRequestLookup> {
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     if (lifecycle != null && lifecycle != AppLifecycleState.resumed) return;
     _timer?.cancel();
-    final pulls = ref.read(gitHubPullsProvider);
-    _show(state.checkingAgain());
     bool stale() => !ref.mounted || generation != _generation;
+    _show(state.checkingAgain());
+    try {
+      if (ref.read(pullRequestAccountProvider).phase == WorkshopAccountPhase.signedIn) {
+        await ref.read(pullRequestAccountProvider.notifier).ensureFresh();
+      }
+    } on Object {
+      if (stale()) return;
+      final pulls = ref.read(gitHubPullsProvider);
+      _show(
+        PullRequestLookup(git: state.git, pull: state.pull, failure: GitHubFailure.unavailable, resetAt: state.resetAt),
+      );
+      _schedule(pulls);
+      return;
+    }
+    if (stale()) return;
+    final pulls = ref.read(gitHubPullsProvider);
     final WorkspaceGit? git;
     try {
       git = await readWorkspaceGit(workspaceFileReader(client, sessionId), cwd);
@@ -187,7 +201,7 @@ class PullRequestController extends Notifier<PullRequestLookup> {
     } on GitHubException catch (error) {
       if (stale()) return;
       if (error.failure == GitHubFailure.unauthorized) {
-        unawaited(ref.read(pullRequestAccountProvider.notifier).markInvalid());
+        unawaited(ref.read(pullRequestAccountProvider.notifier).recoverRefusedAccount());
       }
       _show(
         PullRequestLookup(
