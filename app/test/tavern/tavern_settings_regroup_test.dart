@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/tavern/tavern_preview.dart';
 import 'package:dsh_app/tavern/tavern_provider.dart';
 import 'package:dsh_app/tavern/tavern_storage.dart';
@@ -30,6 +31,7 @@ Future<(PreviewTavern, String)> _open(WidgetTester tester) async {
       overrides: [
         tavernProvider.overrideWith((ref) => tavern),
         tavernStorageProvider.overrideWith((ref) async => _storage),
+        operatingSystemProvider.overrideWithValue('linux'),
       ],
       child: MaterialApp(
         theme: withTestFonts(buildLightTheme()),
