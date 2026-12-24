@@ -19,7 +19,8 @@ class L10nZh extends L10n {
   String get a11yRestoreNeedsGrant => '需要授权';
 
   @override
-  String get a11yRestoreNotice => '开启后，在系统设置里关掉无障碍会被自动打开；要关闭手机操控，请在 DSH Pocket 里关。';
+  String get a11yRestoreNotice =>
+      '开启后，在系统设置里关掉无障碍会被自动打开；要关闭手机操控，请在 DSH Pocket 里关。';
 
   @override
   String get a11yRestoreForceStop => '被强制停止后，重新打开 DSH Pocket 才能恢复。';
@@ -289,7 +290,8 @@ class L10nZh extends L10n {
   String get hostCardReadFailed => '无法读取主机决定，点此重试';
 
   @override
-  String get hostCardRemoteUnsupported => '当前主机不支持远程处理此卡片。请在主机上操作，或更新主机的 Remote 插件后重新连接。';
+  String get hostCardRemoteUnsupported =>
+      '当前主机不支持远程处理此卡片。请在主机上操作，或更新主机的 Remote 插件后重新连接。';
 
   @override
   String get hostCardLocalOnly => '请在主机上创建页面或批准安装。';
@@ -1467,7 +1469,11 @@ class L10nZh extends L10n {
   }
 
   @override
-  String activityTraceSpanSemantics(String title, String detail, String duration) {
+  String activityTraceSpanSemantics(
+    String title,
+    String detail,
+    String duration,
+  ) {
     return '$title $detail，用时 $duration';
   }
 
@@ -1759,37 +1765,13 @@ class L10nZh extends L10n {
   String get activityTipAllFeatures => '对话列表底部圆键直达全部功能';
 
   @override
-  String get activityTipPetDrag => '宠物能左右拖动，长按可换宠';
-
-  @override
-  String get activityTipCompanionPat => '去伙伴小屋摸头互动，不花 token';
-
-  @override
-  String get activityTipTavern => '酒馆可导入角色卡，直接用 Key 聊';
-
-  @override
-  String get activityTipWorkshop => '创意工坊里可换新主题与宠物';
-
-  @override
   String get activityTipSchedules => '定时任务能让 AI 按时自动干活';
-
-  @override
-  String get activityTipAndroidFloatPet => '开宠物悬浮窗，切出 App 也提醒';
-
-  @override
-  String get activityTipAndroidSnapAsk => '长按悬浮宠物，可一键截图提问';
-
-  @override
-  String get activityTipAndroidPetJump => '双击悬浮宠物，直达待处理对话';
 
   @override
   String get activityTipAndroidPhoneControl => '开手机操控，AI 能帮你点屏干活';
 
   @override
   String get activityTipIosLiveActivity => '开启实时活动，灵动岛能看进度';
-
-  @override
-  String get activityTipIosPetPip => '开宠物画中画，切后台也能看状态';
 
   @override
   String get activityTipIosLinux => '本机引擎可装 Alpine Linux 环境';
@@ -1845,7 +1827,8 @@ class L10nZh extends L10n {
   String get agentApiKeyGeminiHint => '在 Google AI Studio 创建的 Key';
 
   @override
-  String get agentApiKeyGeminiHelper => '在 Google AI Studio 创建；只保存在主机上，保存后不会再显示';
+  String get agentApiKeyGeminiHelper =>
+      '在 Google AI Studio 创建；只保存在主机上，保存后不会再显示';
 
   @override
   String get agentApiKeyNewChatsOnly => '换了以后，新开的对话才会用；已经开着的对话不变。';
@@ -2062,7 +2045,8 @@ class L10nZh extends L10n {
   String get agentProvidersCustom => '自定义地址';
 
   @override
-  String get agentProvidersCustomHint => '填 URL 和 Key，接兼容 OpenAI 或 Anthropic 接口的服务';
+  String get agentProvidersCustomHint =>
+      '填 URL 和 Key，接兼容 OpenAI 或 Anthropic 接口的服务';
 
   @override
   String get agentProvidersNote => '登录和 Key 都保存在主机上，新对话生效';
@@ -2370,7 +2354,8 @@ class L10nZh extends L10n {
       '这台主机默认请求 GPT-6.3 400K、其他 Codex 模型 500K。开启后统一请求 872K。新开或重新启动会话生效，实际容量由 CLI 和服务端决定。';
 
   @override
-  String get agentBackendHistoryUnsupported => '此 CLI 未通过 ACP 提供历史会话列表，可在终端用其自带命令恢复会话。';
+  String get agentBackendHistoryUnsupported =>
+      '此 CLI 未通过 ACP 提供历史会话列表，可在终端用其自带命令恢复会话。';
 
   @override
   String get channelOfficial => '官方登录';
@@ -2412,7 +2397,8 @@ class L10nZh extends L10n {
   String get channelTransportGatewayHint => '经主机本地网关转发：能跨协议互转、切换不用重启、可设故障转移';
 
   @override
-  String get channelTransportDirectHint => '把地址和 Key 直接写进 Agent 配置；只给协议对得上的 Agent 用，切换要重启会话';
+  String get channelTransportDirectHint =>
+      '把地址和 Key 直接写进 Agent 配置；只给协议对得上的 Agent 用，切换要重启会话';
 
   @override
   String get channelTranslated => '协议转译';
@@ -3256,7 +3242,8 @@ class L10nZh extends L10n {
   String get agentHostRemoveTitle => '从电脑上移除 Agent 服务？';
 
   @override
-  String get agentHostRemoveBody => '正在运行的 Agent 会停止，程序和自动启动会删掉。对话记录、渠道和设置留在电脑上。';
+  String get agentHostRemoveBody =>
+      '正在运行的 Agent 会停止，程序和自动启动会删掉。对话记录、渠道和设置留在电脑上。';
 
   @override
   String get agentHostRemoveAction => '移除';
@@ -3318,7 +3305,11 @@ class L10nZh extends L10n {
 
   @override
   String agentInventoryCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 个');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个',
+    );
     return '$_temp0';
   }
 
@@ -3356,7 +3347,11 @@ class L10nZh extends L10n {
 
   @override
   String agentMcpTools(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 个工具');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个工具',
+    );
     return '$_temp0';
   }
 
@@ -3454,7 +3449,8 @@ class L10nZh extends L10n {
 
   @override
   String peersCut(int count, String agent) {
-    final intl.NumberFormat countNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final intl.NumberFormat countNumberFormat =
+        intl.NumberFormat.decimalPattern(localeName);
     final String countString = countNumberFormat.format(count);
 
     return '后面还有 $countString 字，在 $agent 的对话里';
@@ -3462,7 +3458,8 @@ class L10nZh extends L10n {
 
   @override
   String peersWhole(int count) {
-    final intl.NumberFormat countNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final intl.NumberFormat countNumberFormat =
+        intl.NumberFormat.decimalPattern(localeName);
     final String countString = countNumberFormat.format(count);
 
     return '看原文 · $countString 字';
@@ -3509,7 +3506,11 @@ class L10nZh extends L10n {
 
   @override
   String agentSettingsKeysSaved(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '已保存 $count 个 Key');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '已保存 $count 个 Key',
+    );
     return '$_temp0';
   }
 
@@ -3656,14 +3657,19 @@ class L10nZh extends L10n {
   String get agentApiKeysLoadFailed => '读不到保存的 Key';
 
   @override
-  String get agentApiKeysUnsupported => '这台主机还不支持 API Key，更新主机上的 DSH Pocket 后再试';
+  String get agentApiKeysUnsupported =>
+      '这台主机还不支持 API Key，更新主机上的 DSH Pocket 后再试';
 
   @override
   String get agentsTitle => 'Agent';
 
   @override
   String agentsReady(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 个可用');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个可用',
+    );
     return '$_temp0';
   }
 
@@ -3757,7 +3763,8 @@ class L10nZh extends L10n {
   String get agentProviderPickerHint => '在终端按回车，选择服务商，再按提示登录。';
 
   @override
-  String get agentInteractiveAuthHint => '在终端按回车启动，按提示登录。若已进入对话，输入 /auth 选择登录方式。';
+  String get agentInteractiveAuthHint =>
+      '在终端按回车启动，按提示登录。若已进入对话，输入 /auth 选择登录方式。';
 
   @override
   String get agentsPick => '选择 Agent';
@@ -3785,7 +3792,11 @@ class L10nZh extends L10n {
 
   @override
   String agentLiveEndAllTitle(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '结束这 $count 个会话？');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '结束这 $count 个会话？',
+    );
     return '$_temp0';
   }
 
@@ -3811,7 +3822,11 @@ class L10nZh extends L10n {
 
   @override
   String agentLiveIdleFor(int minutes) {
-    String _temp0 = intl.Intl.pluralLogic(minutes, locale: localeName, other: '空闲 $minutes 分钟');
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: '空闲 $minutes 分钟',
+    );
     return '$_temp0';
   }
 
@@ -3826,7 +3841,11 @@ class L10nZh extends L10n {
 
   @override
   String agentLimitsIdleMinutes(int minutes) {
-    String _temp0 = intl.Intl.pluralLogic(minutes, locale: localeName, other: '$minutes 分钟');
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: '$minutes 分钟',
+    );
     return '$_temp0';
   }
 
@@ -4019,7 +4038,8 @@ class L10nZh extends L10n {
   String get agentSuggestExplainHint => '结构、入口和运行';
 
   @override
-  String get agentSuggestExplainPrompt => '读一下当前目录里的项目，讲讲它是做什么的、代码怎么组织、入口在哪，以及怎么在本地跑起来。';
+  String get agentSuggestExplainPrompt =>
+      '读一下当前目录里的项目，讲讲它是做什么的、代码怎么组织、入口在哪，以及怎么在本地跑起来。';
 
   @override
   String get agentSuggestFix => '找个 bug 修掉';
@@ -4028,7 +4048,8 @@ class L10nZh extends L10n {
   String get agentSuggestFixHint => '复现、修好再验证';
 
   @override
-  String get agentSuggestFixPrompt => '在这个项目里找一个真实存在的 bug：先说明怎么复现，再修好它，最后跑相关的测试或检查，确认已经修好。';
+  String get agentSuggestFixPrompt =>
+      '在这个项目里找一个真实存在的 bug：先说明怎么复现，再修好它，最后跑相关的测试或检查，确认已经修好。';
 
   @override
   String get agentSuggestTests => '补几个测试';
@@ -4046,7 +4067,8 @@ class L10nZh extends L10n {
   String get agentSuggestChangesHint => '提交和本地修改';
 
   @override
-  String get agentSuggestChangesPrompt => '看看这个仓库最近的提交和还没提交的改动，概括一下在做什么，指出明显的问题。';
+  String get agentSuggestChangesPrompt =>
+      '看看这个仓库最近的提交和还没提交的改动，概括一下在做什么，指出明显的问题。';
 
   @override
   String get alpha4NoPatchHunks => '引擎确认了文件操作，未提供逐行差异。';
@@ -4073,13 +4095,15 @@ class L10nZh extends L10n {
   String get androidShellEntryHint => '独立的系统命令通道，默认关闭';
 
   @override
-  String get androidShellSubtitle => '经 Shizuku 或自连 ADB 执行本机 Android 系统命令（独立于 Ubuntu 里的 bash）。';
+  String get androidShellSubtitle =>
+      '经 Shizuku 或自连 ADB 执行本机 Android 系统命令（独立于 Ubuntu 里的 bash）。';
 
   @override
   String get androidShellEnable => '允许 Android Shell';
 
   @override
-  String get androidShellEnableHint => '独立开关，不随不打扰模式或屏幕免确认联动。\n\n仅新增 Android 命令通道，不影响 Ubuntu 的 bash / run_code，可同时使用。';
+  String get androidShellEnableHint =>
+      '独立开关，不随不打扰模式或屏幕免确认联动。\n\n仅新增 Android 命令通道，不影响 Ubuntu 的 bash / run_code，可同时使用。';
 
   @override
   String get androidShellConfirmationNote => '每条命令均需确认，可能修改系统和文件。';
@@ -4091,7 +4115,8 @@ class L10nZh extends L10n {
   String get androidShellRiskTitle => '允许执行 Android 系统命令？';
 
   @override
-  String get androidShellRiskBody => '按所选通道的实际 UID 执行，可改应用、系统设置和共享文件，不受屏幕应用名单完整保护。\n\n每条命令仍需原生确认，请只放行可信命令。';
+  String get androidShellRiskBody =>
+      '按所选通道的实际 UID 执行，可改应用、系统设置和共享文件，不受屏幕应用名单完整保护。\n\n每条命令仍需原生确认，请只放行可信命令。';
 
   @override
   String get androidShellRiskAction => '允许 Android Shell';
@@ -4106,7 +4131,8 @@ class L10nZh extends L10n {
   String get androidShellReady => '已连接';
 
   @override
-  String get androidShellShizukuHint => '使用已启动的 Shizuku（需单独授权），不要求 Android 14、无障碍或不打扰模式。';
+  String get androidShellShizukuHint =>
+      '使用已启动的 Shizuku（需单独授权），不要求 Android 14、无障碍或不打扰模式。';
 
   @override
   String get androidShellAdb => '自连 ADB';
@@ -4133,7 +4159,8 @@ class L10nZh extends L10n {
   String get androidShellAuthorize => '申请 Shizuku 授权';
 
   @override
-  String get androidShellAuthorizeHint => '先安装并启动 Shizuku，再点此授权 dsh-Go；打开或刷新本页不会自动弹窗。';
+  String get androidShellAuthorizeHint =>
+      '先安装并启动 Shizuku，再点此授权 dsh-Go；打开或刷新本页不会自动弹窗。';
 
   @override
   String get androidShellStatus => '执行状态';
@@ -4154,7 +4181,8 @@ class L10nZh extends L10n {
   String get androidShellStopHint => '取消当前命令并停用独立 Shell，不影响屏幕操控。';
 
   @override
-  String get androidShellPairingGuide => '在「开发者选项 → 无线调试」中点「使用配对码配对设备」。配对码仅本次有效，不保存、不写入日志。';
+  String get androidShellPairingGuide =>
+      '在「开发者选项 → 无线调试」中点「使用配对码配对设备」。配对码仅本次有效，不保存、不写入日志。';
 
   @override
   String get androidShellStartPairing => '打开配对引导';
@@ -4184,7 +4212,8 @@ class L10nZh extends L10n {
   String get androidShellConnectPort => '连接端口（可选）';
 
   @override
-  String get androidShellConnectPortHint => '填无线调试主页「IP 地址和端口」里的端口（非配对端口）。仅连本机，留空则自动发现。';
+  String get androidShellConnectPortHint =>
+      '填无线调试主页「IP 地址和端口」里的端口（非配对端口）。仅连本机，留空则自动发现。';
 
   @override
   String androidShellErrorCode(String code) {
@@ -4221,13 +4250,15 @@ class L10nZh extends L10n {
   String get androidShellErrorIdentityChanged => '通道身份已改变，请停止后重新授权或连接。';
 
   @override
-  String get androidShellErrorHelperStartFailed => 'Android Shell 辅助进程未能启动，命令未执行。';
+  String get androidShellErrorHelperStartFailed =>
+      'Android Shell 辅助进程未能启动，命令未执行。';
 
   @override
   String get androidShellErrorBusy => '有操作正在进行，请稍后重试或先停止 Android Shell。';
 
   @override
-  String get androidShellErrorInvalidArguments => '格式不对：配对码需为 6 位数字，端口范围 1–65535。';
+  String get androidShellErrorInvalidArguments =>
+      '格式不对：配对码需为 6 位数字，端口范围 1–65535。';
 
   @override
   String get androidShellErrorCancelled => '操作已取消。';
@@ -4245,7 +4276,8 @@ class L10nZh extends L10n {
   String get androidShellErrorLocked => '手机已锁定，请解锁后重试。';
 
   @override
-  String get androidShellErrorConfirmationUnavailable => '当前无法显示原生确认，请回到 App 并检查通知权限。';
+  String get androidShellErrorConfirmationUnavailable =>
+      '当前无法显示原生确认，请回到 App 并检查通知权限。';
 
   @override
   String get androidShellErrorTransportLost => '通道已断开。先核实结果，切勿自动重试已派发命令；需要时重连。';
@@ -4254,7 +4286,8 @@ class L10nZh extends L10n {
   String get androidShellErrorProtocolMismatch => '当前版本不支持此 Shell 协议，请更新 App。';
 
   @override
-  String get androidShellErrorNativeUnavailable => '此构建的 Android Shell 原生模块不可用。';
+  String get androidShellErrorNativeUnavailable =>
+      '此构建的 Android Shell 原生模块不可用。';
 
   @override
   String get androidShellErrorInvalidResponse => '没有收到有效的原生状态，请刷新或更新 App。';
@@ -4275,16 +4308,20 @@ class L10nZh extends L10n {
   String get androidBackgroundProtectionAudioHint => '本机任务退到后台时播放静音音频保活，略增耗电。';
 
   @override
-  String get androidBackgroundProtectionLocationHint => '借粗略定位保活，略增耗电，不存也不发坐标。关闭只停定位，不撤回系统权限。';
+  String get androidBackgroundProtectionLocationHint =>
+      '借粗略定位保活，略增耗电，不存也不发坐标。关闭只停定位，不撤回系统权限。';
 
   @override
-  String get androidBackgroundProtectionNeedsLocation => '还没给位置权限。点此去系统设置 ›「权限」里打开。';
+  String get androidBackgroundProtectionNeedsLocation =>
+      '还没给位置权限。点此去系统设置 ›「权限」里打开。';
 
   @override
-  String get androidBackgroundProtectionNeedsAlways => '后台定位还没生效。点此去系统设置 ›「权限」将位置改为「始终允许」。';
+  String get androidBackgroundProtectionNeedsAlways =>
+      '后台定位还没生效。点此去系统设置 ›「权限」将位置改为「始终允许」。';
 
   @override
-  String get backgroundProtectionDescription => '默认关闭。仅在本机跑任务且切到后台时生效，但系统仍可能强行暂停。';
+  String get backgroundProtectionDescription =>
+      '默认关闭。仅在本机跑任务且切到后台时生效，但系统仍可能强行暂停。';
 
   @override
   String get backgroundProtectionAudio => '静音音频保护';
@@ -4296,7 +4333,8 @@ class L10nZh extends L10n {
   String get backgroundProtectionLocation => '后台定位保护';
 
   @override
-  String get backgroundProtectionLocationHint => '需「始终允许」位置权限，会增加耗电并涉及位置隐私，但绝不保存坐标。';
+  String get backgroundProtectionLocationHint =>
+      '需「始终允许」位置权限，会增加耗电并涉及位置隐私，但绝不保存坐标。';
 
   @override
   String get backgroundProtectionTask => '连续任务保护';
@@ -4326,7 +4364,8 @@ class L10nZh extends L10n {
   String get backgroundProtectionTaskActive => '系统连续任务保护正在运行';
 
   @override
-  String get backgroundProtectionLocationRestricted => '系统限制了定位权限，无法开启。长任务建议留前台或用远程主机。';
+  String get backgroundProtectionLocationRestricted =>
+      '系统限制了定位权限，无法开启。长任务建议留前台或用远程主机。';
 
   @override
   String get backgroundProtectionNeedsAlways => '定位保护还没生效。点此去系统设置将位置改为「始终允许」。';
@@ -4335,10 +4374,12 @@ class L10nZh extends L10n {
   String get backgroundProtectionLocationServicesOff => '系统定位开关没开，点此去检查。';
 
   @override
-  String get backgroundProtectionTaskUnavailable => '当前版本不支持系统连续任务。长任务建议留前台或用远程主机。';
+  String get backgroundProtectionTaskUnavailable =>
+      '当前版本不支持系统连续任务。长任务建议留前台或用远程主机。';
 
   @override
-  String get backgroundProtectionUnavailable => '保活暂不可用，回 App 再试；长任务建议留前台或用远程主机。';
+  String get backgroundProtectionUnavailable =>
+      '保活暂不可用，回 App 再试；长任务建议留前台或用远程主机。';
 
   @override
   String get backgroundProtectionCleanup => '上次后台保护正在收尾，稍等片刻。';
@@ -4912,7 +4953,8 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get botsDuplicateBody => '新 Bot 沿用职责、指令和模型设置，对话与个人记忆从头开始，名称由主机分配。模型可用时，它会先发送一句问候。';
+  String get botsDuplicateBody =>
+      '新 Bot 沿用职责、指令和模型设置，对话与个人记忆从头开始，名称由主机分配。模型可用时，它会先发送一句问候。';
 
   @override
   String get botsChooseModelStart => '选一个模型开始';
@@ -5373,7 +5415,8 @@ class L10nZh extends L10n {
   String get botsPetOverlayUnavailable => '这台手机暂时请不出她';
 
   @override
-  String get botsPetOverlayCompanionHint => '点一下和她互动，连点两下打开对话。比像素宠物更耗电，熄屏和隐藏时会停下来';
+  String get botsPetOverlayCompanionHint =>
+      '点一下和她互动，连点两下打开对话。比像素宠物更耗电，熄屏和隐藏时会停下来';
 
   @override
   String get botsPetOverlayLoading => '正在请她出来…';
@@ -5436,7 +5479,8 @@ class L10nZh extends L10n {
   String get botsPetImport => '导入';
 
   @override
-  String get botsPetImportHint => '导入你自己的像素宠物：一个 zip，里面是 pack.json 和序列帧 PNG，格式见仓库里的 docs/design/pets.md。长按导入的宠物可以删除。';
+  String get botsPetImportHint =>
+      '导入你自己的像素宠物：一个 zip，里面是 pack.json 和序列帧 PNG，格式见仓库里的 docs/design/pets.md。长按导入的宠物可以删除。';
 
   @override
   String get botsPetMake => '让 AI 做一只宠物';
@@ -5812,7 +5856,8 @@ class L10nZh extends L10n {
   String get botsRelayLimit => 'Bot 互叫上限';
 
   @override
-  String get botsRelayLimitHint => '从你最近一次发言起，Bot 之间互叫达到此次数后暂停。填写 1–200 的整数，留空使用默认值。';
+  String get botsRelayLimitHint =>
+      '从你最近一次发言起，Bot 之间互叫达到此次数后暂停。填写 1–200 的整数，留空使用默认值。';
 
   @override
   String botsRelayLimitDefault(int count) {
@@ -7034,7 +7079,13 @@ class L10nZh extends L10n {
   String get chatCommandGoalBlocked => '等待处理';
 
   @override
-  String chatCommandGoalSummary(String title, String objective, String status, int rounds, int max) {
+  String chatCommandGoalSummary(
+    String title,
+    String objective,
+    String status,
+    int rounds,
+    int max,
+  ) {
     return '$title\n$objective\n$status · 第 $rounds/$max 轮';
   }
 
@@ -7231,7 +7282,11 @@ class L10nZh extends L10n {
 
   @override
   String chatOutputHiddenLines(int count, String shown) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '中间省略 $shown 行');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '中间省略 $shown 行',
+    );
     return '$_temp0';
   }
 
@@ -7242,7 +7297,11 @@ class L10nZh extends L10n {
 
   @override
   String chatOutputSummary(int count, String lines, String chars) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '共 $lines 行');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '共 $lines 行',
+    );
     return '$_temp0 · $chars 字';
   }
 
@@ -7538,16 +7597,19 @@ class L10nZh extends L10n {
   String get chatTimelineMsgReference => '回复引用';
 
   @override
-  String get chatTimelineMsgPause => '请在安全节点暂停此范围内进行中或待开始的任务，并记录原因。保留已保存的进度和现有阻塞状态。如果还有用户要求的其他工作，请继续处理，否则结束本轮。';
+  String get chatTimelineMsgPause =>
+      '请在安全节点暂停此范围内进行中或待开始的任务，并记录原因。保留已保存的进度和现有阻塞状态。如果还有用户要求的其他工作，请继续处理，否则结束本轮。';
 
   @override
   String get chatTimelineMsgResume => '继续所选范围内的任务，保留进度。先检查阻塞依赖，再将可执行叶任务设为进行中。';
 
   @override
-  String get chatTimelineMsgControlReply => '记录任务状态的变化，再使用回复引用通过 timeline_reply 说明结果或阻碍。';
+  String get chatTimelineMsgControlReply =>
+      '记录任务状态的变化，再使用回复引用通过 timeline_reply 说明结果或阻碍。';
 
   @override
-  String get chatTimelineMsgNoteRequest => '请在安全节点处理用户留言，使用回复引用通过 timeline_reply 保存结果，然后继续当前工作。';
+  String get chatTimelineMsgNoteRequest =>
+      '请在安全节点处理用户留言，使用回复引用通过 timeline_reply 保存结果，然后继续当前工作。';
 
   @override
   String get chatTimelineMsgUserNote => '用户留言';
@@ -7805,6 +7867,34 @@ class L10nZh extends L10n {
   String get commonMore => '更多';
 
   @override
+  String get numberRange => '{min}–{max}';
+
+  @override
+  String get moveUp => '上移';
+
+  @override
+  String get moveDown => '下移';
+
+  @override
+  String peerRoomAbout(String task, String text) {
+    return '「$task」$text';
+  }
+
+  @override
+  String peerRoomChronicleMore(int count) {
+    return '更早的 $count 条';
+  }
+
+  @override
+  String get peerRoomNobody => '没人认领';
+
+  @override
+  String get peerRoomYourCall => '等你';
+
+  @override
+  String get commonNoResults => '没有匹配结果';
+
+  @override
   String get commonCreate => '创建';
 
   @override
@@ -7977,2818 +8067,104 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get companionPhoneConnectionReplaced => '另一个手机连接接手了这个会话，请回到当前伙伴会话再试。';
-
-  @override
-  String get companionPhoneSessionUnavailable => '主机找不到当前伙伴会话（或预设已变），请重新打开伙伴小屋。';
-
-  @override
-  String get companionPhoneToolsConflict => '这一轮没接上手机工具，请重进当前伙伴会话再试。';
-
-  @override
-  String get companionHostSelectionChanged => '主机上的模型选变了，确认一下当前会话再发吧。';
-
-  @override
-  String get companionLocalDisconnected => '还没连上本机引擎，检查一下它在不在跑。';
-
-  @override
-  String get companionLocalUnavailable => '本机引擎暂时打不开伙伴会话，请检查引擎和伙伴预设。';
-
-  @override
-  String get companionLocalModelUnavailable => '本机引擎用不了她之前选的模型，去检查一下模型设置。';
-
-  @override
-  String get companionContinuedOnPhone => '主机没收到这句，这一轮先用轻量模式接上了。';
-
-  @override
-  String get companionLogOnDevice => '手机上的记录';
-
-  @override
-  String companionSessionUsingTool(String tool) {
-    return '正在用 $tool';
-  }
-
-  @override
-  String get companionTitle => '伙伴小屋';
-
-  @override
-  String get companionEntrySubtitle => '和她待一会儿';
-
-  @override
-  String get companionDefaultName => '她';
-
-  @override
-  String companionInputHint(String name) {
-    return '和$name说点什么';
-  }
-
-  @override
-  String get companionMenu => '更多';
-
-  @override
-  String get companionVoice => '语音';
-
-  @override
-  String get companionSystemAssistant => '系统数字助理';
-
-  @override
-  String get companionAssistantChoose => '选择默认数字助理';
-
-  @override
-  String get companionAssistantChooseHint => '在系统设置里把「DSH Pocket 小屋伙伴」设为默认助理，就能用手势或按键随时叫她。';
-
-  @override
-  String get companionAssistantSelected => '她已经是默认助理了，点这里可以换回别的。';
-
-  @override
-  String get companionAssistantSettingsMissing => '打不开助理选择页，去系统设置搜「默认数字助理」就能改。';
-
-  @override
-  String get companionAssistantSharePage => '带上唤起时的页面文字';
-
-  @override
-  String get companionAssistantSharePageHint => '只带上系统允许读取的页面文字一起发给模型，发送前随时可删。';
-
-  @override
-  String get companionAssistantPageAttached => '已附当前页面文字';
-
-  @override
-  String get companionAssistantCalendarAccess => '允许读取日历';
-
-  @override
-  String get companionAssistantCalendarHint => '允许她和手机工具查看可见日程，查询结果会发给当前模型。';
-
-  @override
-  String get companionAssistantCalendarAllowed => '已允许读取日程，点此去系统权限里随时撤回。';
-
-  @override
-  String get companionAssistantAppPermissions => '打开系统应用权限';
-
-  @override
-  String get companionStop => '让她停下';
-
-  @override
-  String get companionSend => '发送';
-
-  @override
-  String get companionNotConnected => '现在连不上引擎，等一下再和我说吧。';
-
-  @override
-  String get companionSendFailed => '这句话没送出去，要不要再说一次？';
-
-  @override
-  String get companionAgentRetryClosed => '刚才那件事我可能已经动手了，怕做两遍。你先在「交代的事」里看一眼，再告诉我要不要接着来？';
-
-  @override
-  String get companionPhoneRunStopped => '手机上的事做到一半断了，我怕重复操作就先停在这儿。你看一眼手机现在的样子，要接着来就再跟我说一声。';
-
-  @override
-  String get companionLogTitle => '聊天记录';
-
-  @override
-  String get companionContextUnsupported => '这台主机版本太旧，传不过去她的设定和记忆，只能发你说的话。升级主机或切轻量模式就好。';
-
-  @override
-  String get companionLogEmpty => '还没有说过话。';
-
-  @override
-  String get companionLogYou => '你';
-
-  @override
-  String get companionLogOpenChat => '在主对话里看';
-
-  @override
-  String get companionLogOlder => '加载更早的记录';
-
-  @override
-  String companionLogSteps(int count) {
-    return '$count 步';
-  }
-
-  @override
-  String get companionLogFilterAll => '全部';
-
-  @override
-  String get companionLogFilterMedia => '图片和文件';
-
-  @override
-  String get companionLogFilterScreen => '她看屏说的';
-
-  @override
-  String get companionLogSearch => '搜索聊天记录';
-
-  @override
-  String get companionLogNoMatch => '没有找到相关的记录。';
-
-  @override
-  String get companionLogScreenTag => '看屏';
-
-  @override
-  String get companionLogExpand => '展开聊天记录';
-
-  @override
-  String get companionLogCollapse => '回到小屋';
-
-  @override
-  String get companionLogHalf => '半屏看记录';
-
-  @override
-  String get companionOrbFrameHint => '拖动挪她，双指缩放';
-
-  @override
-  String get companionOrbFrameReset => '复位';
-
-  @override
-  String get companionOrbFrameDone => '完成';
-
-  @override
-  String get companionMenuHistory => '查看聊天记录';
-
-  @override
-  String get companionMenuRestart => '清空对话';
-
-  @override
-  String get companionMenuRestartHint => '开始一段新对话';
-
-  @override
-  String get companionMenuRestartConfirm => '她会忘掉这段新聊的，不过旧记录还留在主机上不会删。';
-
-  @override
-  String get companionMenuRemovePack => '移除素材';
-
-  @override
-  String get companionMenuRemoveConfirm => '只删这台手机上的角色素材，聊天记录完好。下次进来重新导入就行。';
-
-  @override
-  String companionCreditAuthor(String name) {
-    return '作者：$name';
-  }
-
-  @override
-  String get companionSetupTitle => '把她接回家';
-
-  @override
-  String get companionSetupBody => '角色素材不占安装包体积，选个素材包（zip）导入就能见她啦。';
-
-  @override
-  String get companionSetupImport => '导入素材包';
-
-  @override
-  String get companionFailedTitle => '她没能出来';
-
-  @override
-  String companionFailedBody(String reason) {
-    return '角色加载失败（$reason），试试重新导入素材包。';
-  }
-
-  @override
-  String get companionFailedBodyPlain => '她刚才没加载出来。先重试，还不行再重新导入素材包。';
-
-  @override
-  String get companionPackBroken => '文件打不开，可能损坏了或不是素材包。';
-
-  @override
-  String get companionPackRuntimeMismatch => '素材包里的运行库和当前 App 版本不兼容。';
-
-  @override
-  String get companionPackNoRuntime => '这只是角色包，手机还没装运行库，先导一个完整素材包吧。';
-
-  @override
-  String get companionPackNoModel => '包里没找到 Live2D 模型（.model3.json），请把整个模型文件夹打成 zip 再导入。';
-
-  @override
-  String get companionPackUnsafe => '包里含不安全的文件或路径，已取消导入。';
-
-  @override
-  String get companionPackTooLarge => '素材包太大了。';
-
-  @override
-  String get companionPackStorage => '写入失败，看看手机存储空间够不够。';
-
-  @override
-  String companionGreetFirst(String name) {
-    return '你好呀，我是$name。以后就住在这里了，请多指教。';
-  }
-
-  @override
-  String get companionGreetMorning => '早呀，今天也要好好吃早饭。';
-
-  @override
-  String get companionGreetNoon => '中午啦，吃过饭了吗？';
-
-  @override
-  String get companionGreetAfternoon => '下午好，我刚才在发呆。';
-
-  @override
-  String get companionGreetEvening => '晚上好，今天过得怎么样？';
-
-  @override
-  String get companionGreetLate => '这么晚还没睡呀？';
-
-  @override
-  String get companionGreetLong => '好久不见，我还以为你把我忘啦。';
-
-  @override
-  String get companionGreetBack => '嗯？又回来啦。';
-
-  @override
-  String get companionGreetEasterEgg => '刚才听见你在关于页敲了十下门……找到藏起来的船票啦？';
-
-  @override
-  String get companionGreetStargazer => '哇，看到你给 DSH Pocket 点亮的那颗星星啦！有你在前面打光，深海一点都不黑了。';
-
-  @override
-  String companionGreetWorkshopLikes(int total) {
-    return '好消息呀！你的工坊作品已经收获 $total 个喜欢啦，大家都挺喜欢的呢。';
-  }
-
-  @override
-  String companionGreetWorkshopLikesWork(String title, int total) {
-    return '好消息呀！你的「$title」已经收获 $total 个喜欢啦，大家都挺喜欢的呢。';
-  }
-
-  @override
-  String companionGreetWorkshopDownloads(int total) {
-    return '哇，你的工坊作品已经被大家装了 $total 次啦，真厉害！';
-  }
-
-  @override
-  String companionGreetWorkshopDownloadsWork(String title, int total) {
-    return '哇，你的「$title」已经被大家装了 $total 次啦，真厉害！';
-  }
-
-  @override
-  String get companionWake => '嗯……我没睡着，就是眯了一下。';
-
-  @override
-  String get companionPat1 => '嘿嘿……再摸一会儿也可以。';
-
-  @override
-  String get companionPat2 => '唔，好舒服。';
-
-  @override
-  String get companionPat3 => '头发要被你弄乱啦。';
-
-  @override
-  String get companionTapHead1 => '怎么啦？';
-
-  @override
-  String get companionTapHead2 => '嗯？';
-
-  @override
-  String get companionTapFace1 => '别戳脸啦。';
-
-  @override
-  String get companionTapFace2 => '哇，手好凉。';
-
-  @override
-  String get companionTapFace3 => '我脸上有东西吗？';
-
-  @override
-  String get companionTapBody1 => '哎，吓我一跳。';
-
-  @override
-  String get companionTapBody2 => '干嘛呀？';
-
-  @override
-  String get companionTapBody3 => '围裙刚洗过的！';
-
-  @override
-  String get companionTapTail1 => '尾巴不可以随便碰！';
-
-  @override
-  String get companionTapTail2 => '呀，好痒。';
-
-  @override
-  String get companionTapTail3 => '这可是很重要的尾巴。';
-
-  @override
-  String get companionTapLegs1 => '地上有什么吗？';
-
-  @override
-  String get companionTapLegs2 => '你在看哪里呀。';
-
-  @override
-  String get companionTease1 => '别闹了，头都晕了。';
-
-  @override
-  String get companionTease2 => '再戳就不理你了！';
-
-  @override
-  String get companionTease3 => '你是不是很闲？';
-
-  @override
-  String get companionShake1 => '哇啊，别摇啦！';
-
-  @override
-  String get companionShake2 => '头好晕……水都晃起来了。';
-
-  @override
-  String get companionShake3 => '再摇我要吐泡泡了！';
-
-  @override
-  String get companionShakeDizzy => '头好晕……世界在转。';
-
-  @override
-  String get companionStatusIdle => '在发呆';
-
-  @override
-  String get companionStatusListening => '在听你说';
-
-  @override
-  String get companionStatusThinking => '在想';
-
-  @override
-  String get companionStatusSpeaking => '在说话';
-
-  @override
-  String get companionStatusSleeping => '睡着了';
-
-  @override
-  String get companionStatusAway => '不在';
-
-  @override
-  String get companionListening => '在听…';
-
-  @override
-  String get companionTouchHint => '摸摸她的头试试';
-
-  @override
-  String get companionArriving => '她正在游过来…';
-
-  @override
-  String get companionPrivacyLine => '素材只存在这台手机上，聊天走当前主机。';
-
-  @override
-  String get companionMemoryTitle => '她记得的事';
-
-  @override
-  String get companionMemoryCard => '卡片';
-
-  @override
-  String get companionMemoryPerson => '人物档案';
-
-  @override
-  String get companionMemoryDiary => '日记';
-
-  @override
-  String get companionMemoryImpression => '她对你的印象';
-
-  @override
-  String get companionMemorySearchTitle => '记忆检索';
-
-  @override
-  String get companionMemorySearchDescription => '下载约 24 MB 的本地模型，直接在手机上搜相近的记忆。';
-
-  @override
-  String get companionMemorySearchDownload => '下载模型';
-
-  @override
-  String get companionMemorySearchReady => '本地模型已就绪';
-
-  @override
-  String get companionMemorySearchDownloading => '正在下载…';
-
-  @override
-  String get companionMemorySearchFailed => '本地模型没准备好，重试下载看看。';
-
-  @override
-  String get companionMemorySearchUnavailable => '此设备暂不支持本地记忆检索。';
-
-  @override
-  String companionMemoryScope(String host) {
-    return '保存在$host，两种模式共用。你可以随时改或忘。';
-  }
-
-  @override
-  String get companionMemoryAdd => '添加';
-
-  @override
-  String get companionMemoryEdit => '更新现况';
-
-  @override
-  String get companionMemorySave => '保存';
-
-  @override
-  String get companionMemoryHint => '比如：我喜欢无糖的茶，不喝咖啡';
-
-  @override
-  String get companionMemoryForget => '忘掉';
-
-  @override
-  String get companionMemoryForgetTitle => '让她忘掉这件事？';
-
-  @override
-  String get companionMemoryEmpty => '还没有记下什么';
-
-  @override
-  String get companionMemoryEmptyHint => '聊过的事她会慢慢记住；想让她特别记牢的，直接写在这里就行。';
-
-  @override
-  String get companionMemoryUnsupported => '这台主机还不能保存她的记忆';
-
-  @override
-  String get companionMemoryUnsupportedHint => 'DSH Remote 中继暂不支持，或这台主机的 dsh-go 桥接太旧。';
-
-  @override
-  String get companionMemoryLoadFailed => '没读到';
-
-  @override
-  String get companionMemoryRetry => '重试';
-
-  @override
-  String get companionMemoryConflict => '刚才另一处改过了，已经刷新';
-
-  @override
-  String get companionMemoryFull => '记满了，先删掉一些吧';
-
-  @override
-  String get companionMemorySaveFailed => '没保存上，再试一次吧';
-
-  @override
-  String get companionStatusSnacking => '在吃点心';
-
-  @override
-  String get companionStatusPlaying => '在玩泡泡';
-
-  @override
-  String get companionStatusResting => '在软垫上歇着';
-
-  @override
-  String get companionSnack1 => '啊呜——好吃！';
-
-  @override
-  String get companionSnack2 => '是海苔味的，谢谢你。';
-
-  @override
-  String get companionSnack3 => '嗯……我还能再吃一块吗？';
-
-  @override
-  String get companionPlay1 => '嘿，接住啦！';
-
-  @override
-  String get companionPlay2 => '泡泡软软的，好好玩。';
-
-  @override
-  String get companionPlay3 => '它又飘回去了。';
-
-  @override
-  String get companionRest1 => '那我在这儿靠一会儿。';
-
-  @override
-  String get companionRest2 => '你说，我听着呢。';
-
-  @override
-  String get companionTouchHintHome => '点点贝壳、泡泡和软垫，点心还能拖到她嘴边';
-
-  @override
-  String get companionMenuMode => '对话方式';
-
-  @override
-  String get companionModeLight => '轻量';
-
-  @override
-  String get companionModeLightHint => '只聊天。手机直连模型，不用启动引擎';
-
-  @override
-  String get companionModeFull => '完整';
-
-  @override
-  String get companionModeFullHint => '主机上的 DSH 引擎，带工具和手机操控';
-
-  @override
-  String get companionModelTitle => '她的模型';
-
-  @override
-  String get companionModelFullHint => '看屏吐槽、整理记忆也用它';
-
-  @override
-  String get companionModelFlash => 'DeepSeek Flash';
-
-  @override
-  String get companionModelFlashHint => '快，也省';
-
-  @override
-  String get companionModelPro => 'DeepSeek V4 Pro';
-
-  @override
-  String get companionModelProHint => '更聪明，慢一些、贵一些';
-
-  @override
-  String get companionMindOther => '别的模型';
-
-  @override
-  String get companionMindOtherHint => '填上地址和 Key，接上任意服务';
-
-  @override
-  String get companionMindImages => '能看图片';
-
-  @override
-  String get companionMindImagesHint => '打开后，她可以帮你看相册里的照片';
-
-  @override
-  String get companionMindWorks => '通了，可以用。';
-
-  @override
-  String companionMindFailed(String detail) {
-    return '没试成：$detail';
-  }
-
-  @override
-  String get companionMindUse => '就用它';
-
-  @override
-  String get companionLightNoKey => '我还没有能用的模型。在设置里填上 DeepSeek API Key，或者在「她的模型」里换一个，就能和我聊啦。';
-
-  @override
-  String get companionLightBadKey => 'API Key 好像不对，或者已经失效了。';
-
-  @override
-  String get companionLightNoModel => '那边找不到这个模型，看看模型名和地址对不对。';
-
-  @override
-  String get companionLightNoCredit => '账户里没有余额了，充值后再来找我吧。';
-
-  @override
-  String get companionLightUnreachable => '连不上模型那边，看看网络和地址对不对。';
-
-  @override
-  String get companionLightBusy => '那边有点忙，等一下再和我说吧。';
-
-  @override
-  String get companionNotConnectedTryLight => '现在连不上电脑那边。你可以检查连接，或在「对话方式」里换成轻量模式。';
-
-  @override
-  String get companionHostModelUnavailable => '电脑那边还没选好模型。选好后我们再聊，或在「对话方式」里换成轻量模式。';
-
-  @override
-  String get companionHostUnavailable => '电脑那边暂时接不了这次对话。检查连接和更新后再试，或在「对话方式」里换成轻量模式。';
-
-  @override
-  String get companionMenuRestartLightHint => '开始新对话，保留旧记录';
-
-  @override
-  String get companionMenuRestartLightConfirm => '开始一段新对话。她记得的事和旧聊天记录都会保留。';
-
-  @override
-  String get companionInviteRest => '要不要陪我在软垫上歇一会儿？';
-
-  @override
-  String get companionInviteAccept => '好呀';
-
-  @override
-  String get companionInviteDecline => '等会儿';
-
-  @override
-  String get companionInviteYes1 => '嘿嘿，就歇一小会儿。';
-
-  @override
-  String get companionInviteYes2 => '那我先躺好啦，你也放松点。';
-
-  @override
-  String get companionMenuPace => '她多主动';
-
-  @override
-  String get companionPaceHint => '她只在你安静陪着时偶尔开口（邀你歇歇或聊别的对话）。深夜不打扰，每次进门最多邀一次。';
-
-  @override
-  String get companionPaceQuiet => '安静';
-
-  @override
-  String get companionPaceQuietHint => '不主动开口，你找她时才说话';
-
-  @override
-  String get companionPaceRare => '偶尔';
-
-  @override
-  String get companionPaceRareHint => '一天最多 2 次，至少隔 6 小时';
-
-  @override
-  String get companionPaceOften => '常常';
-
-  @override
-  String get companionPaceOftenHint => '一天最多 6 次，至少隔 2 小时';
-
-  @override
-  String get companionPaceChatty => '话多';
-
-  @override
-  String get companionPaceChattyHint => '一天最多 12 次，至少隔半小时';
-
-  @override
-  String get companionSetupBundled => '接她回家';
-
-  @override
-  String get companionSetupBodyBundled => '她已经打包在 App 里了，点一下就到，素材只解压到本机。也支持导入其他素材包或 Live2D 模型 zip。';
-
-  @override
-  String get companionSetupImportOther => '导入别的素材包';
-
-  @override
-  String get companionMenuRemoveConfirmBundled => '只删本机解压的角色素材，聊天记录都在。随时可以再把她接回来。';
-
-  @override
-  String get companionHug1 => '唔……抱抱。';
-
-  @override
-  String get companionHug2 => '被你这样抱着，好安心。';
-
-  @override
-  String get companionHug3 => '再抱一会儿，就一会儿。';
-
-  @override
-  String get companionBondTitle => '你们的关系';
-
-  @override
-  String get companionBond0 => '初识';
-
-  @override
-  String get companionBond1 => '熟悉';
-
-  @override
-  String get companionBond2 => '朋友';
-
-  @override
-  String get companionBond3 => '亲近';
-
-  @override
-  String get companionBond4 => '很亲';
-
-  @override
-  String get companionBond5 => '离不开';
-
-  @override
-  String get companionCloser1 => '好像……没那么紧张了。';
-
-  @override
-  String get companionCloser2 => '和你待着，越来越自在了。';
-
-  @override
-  String get companionCloser3 => '以后也要常来哦，我会想你的。';
-
-  @override
-  String get companionCloser4 => '你在的时候，连安静待着都很开心。';
-
-  @override
-  String get companionCloser5 => '不知不觉，已经很习惯有你在了。';
-
-  @override
-  String get companionPatClose => '最喜欢被你摸头了。';
-
-  @override
-  String get companionHugClose => '抱紧一点也没关系哦。';
-
-  @override
-  String get companionTaskDoneUntitled => '你那边的任务跑完啦。';
-
-  @override
-  String get companionTaskFailedUntitled => '你那边的任务好像出错了，要去看看吗？';
-
-  @override
-  String get companionTaskOpen => '去看看';
-
-  @override
-  String get companionMenuSignals => '她会提起什么';
-
-  @override
-  String get companionAlwaysOn => '她一直在';
-
-  @override
-  String get companionAlwaysOnHint => '离开小屋她也在通知栏陪着你，可以直接回她一句。';
-
-  @override
-  String get companionAlwaysOnRunning => '她在通知栏里陪着你';
-
-  @override
-  String get companionAlwaysOnNoNotify => '通知被关了，打开后才能在通知栏里回她';
-
-  @override
-  String get companionAlwaysOnFailed => '这次没能留下来，再开一次试试';
-
-  @override
-  String get companionSignalsHint => '这些悄悄话只在小屋里说，不发给模型。频率跟「她多主动」共用配额，深夜不说话，选「安静」则闭麦。';
-
-  @override
-  String get companionSignalState => '留意别的对话';
-
-  @override
-  String get companionSignalStateHint => '这台主机上别的对话跑完或出错时，她心里有数';
-
-  @override
-  String get companionSignalSpeech => '提一句';
-
-  @override
-  String get companionSignalSpeechHint => '挑你安静的时候说一句';
-
-  @override
-  String get companionSignalVoice => '用声音说出来';
-
-  @override
-  String get companionSignalVoiceHint => '她的声音开着时，把这句读出来';
-
-  @override
-  String get companionSignalNight => '深夜提醒你休息';
-
-  @override
-  String get companionSignalNightHint => '深夜在小屋里待了一阵，她轻轻提醒一次';
-
-  @override
-  String get companionSignalLateUse => '这么晚了还陪着我……要不要早点歇一会儿？';
-
-  @override
-  String get companionRecallTitle => '完整模式里自动想起记忆';
-
-  @override
-  String get companionRecallHint => '打开时换一段新对话；改动她记得的事会自动关掉';
-
-  @override
-  String get companionRecallConfirm => '开启后，完整模式每次回复都会带上她确认的记忆（最多 12 条），并开启一段新对话（旧对话保留在列表里）。改动记忆后会自动关闭，届时可重开。';
-
-  @override
-  String get companionRecallTurnOn => '打开';
-
-  @override
-  String get companionRecallOn => '好，从这段新对话起，我会想着你让我记住的事。';
-
-  @override
-  String get companionRecallBusy => '另一个对话正在用自动想起记忆，先在那边关掉再来';
-
-  @override
-  String get companionRecallUnsupported => '这台主机现在开不了自动想起记忆';
-
-  @override
-  String get companionRecallFailed => '自动想起记忆没打开，再试一次吧';
-
-  @override
-  String get companionRecallOff => '自动想起记忆关了，下一句会开始一段新对话';
-
-  @override
-  String get companionRecallOffFailed => '自动想起记忆没关掉，再试一次吧';
-
-  @override
-  String get companionRecallStopped => '记忆有变动，自动想起已暂停并换了新对话，需要时在菜单里重开就行。';
-
-  @override
-  String get companionMenuVoice => '她的声音';
-
-  @override
-  String get companionMenuVoiceHint => '用手机自带的语音读出她说的话';
-
-  @override
-  String get companionVoiceHello => '你好呀，这是我的声音。喜欢的话就留着吧。';
-
-  @override
-  String get companionVoiceUnavailable => '手机里还没装中文语音，去系统设置 ›「文字转语音」装一个就能开。';
-
-  @override
-  String get companionWidgetWaiting => '在小屋里等你';
-
-  @override
-  String get companionVoiceOn => '让她出声';
-
-  @override
-  String get companionVoiceOffHint => '打开时她会先用选好的声音打个招呼。';
-
-  @override
-  String get companionVoiceOff => '关';
-
-  @override
-  String get companionVoiceSource => '声音来源';
-
-  @override
-  String get companionVoiceSystem => '手机自带';
-
-  @override
-  String get companionVoiceSystemHint => '系统的文字转语音，不联网也能用';
-
-  @override
-  String get companionVoiceOpenai => 'OpenAI 兼容接口';
-
-  @override
-  String get companionVoiceOpenaiHint => '支持 OpenAI、硅基流动及常见自建服务（GPT-SoVITS、CosyVoice、edge-tts）';
-
-  @override
-  String get companionVoiceCustom => '自定义 HTTP';
-
-  @override
-  String get companionVoiceCustomHint => '别的接口：自己填请求和返回的格式';
-
-  @override
-  String get companionVoiceApi => '接口';
-
-  @override
-  String get companionVoiceBase => '地址';
-
-  @override
-  String get companionVoiceBaseHelper => '填到 /v1 为止，App 会接上 /audio/speech';
-
-  @override
-  String get companionVoiceKeyHelper => '存在这台手机的安全存储里';
-
-  @override
-  String get companionVoiceModel => '模型';
-
-  @override
-  String get companionVoiceVoice => '音色';
-
-  @override
-  String get companionVoiceVoiceHelper => '服务给的音色名，比如 alloy，或你自建服务里的角色名';
-
-  @override
-  String get companionVoiceRequest => '请求';
-
-  @override
-  String get companionVoiceUrl => '请求地址';
-
-  @override
-  String get companionVoiceUrlHelper => '地址里也可以用 {text}';
-
-  @override
-  String get companionVoiceMethod => '方法';
-
-  @override
-  String get companionVoiceHeaders => '请求头';
-
-  @override
-  String get companionVoiceHeadersHelper => '每行一个；会存进安全存储';
-
-  @override
-  String get companionVoiceBody => '请求体';
-
-  @override
-  String get companionVoiceBodyHelper => '{text} 会换成她要说的话';
-
-  @override
-  String get companionVoiceField => '音频字段';
-
-  @override
-  String get companionVoiceFieldHelper => '返回 JSON 时填音频字段路径（如 data.audio，支持 base64 或链接）；直接返回音频流则留空';
-
-  @override
-  String get companionVoicePrivacy => '她要说的话会发给你填的这个服务。';
-
-  @override
-  String get companionVoicePreview => '试听';
-
-  @override
-  String get companionVoicePreviewing => '正在请求…';
-
-  @override
-  String get companionVoicePreviewOk => '能用，听到了吗？';
-
-  @override
-  String companionVoicePreviewFailed(String reason) {
-    return '没成功：$reason';
-  }
-
-  @override
-  String get companionVoiceNotSetUp => '先把上面的地址填好。';
-
-  @override
-  String get companionVoiceFallback => '外接的声音这次没连上，先用了手机自带的声音';
-
-  @override
-  String get companionGreetFirstNameless => '你好呀，以后我就住在这里了，请多指教。';
-
-  @override
-  String companionRenamed(String name) {
-    return '「$name」……好，以后我就叫这个名字啦。';
-  }
-
-  @override
-  String get companionVoicePreset => '常用服务';
-
-  @override
-  String get companionVoicePresetHint => '小米 MiMo、OpenAI、硅基流动、阿里云百炼：填个 Key 就能用';
-
-  @override
-  String get companionVoiceService => '服务';
-
-  @override
-  String companionVoiceKeyWhere(String site) {
-    return '在 $site 申请；存在这台手机的安全存储里';
-  }
-
-  @override
-  String get companionVoiceVoiceCustomHelper => '点一个，或者直接填服务给的音色 ID';
-
-  @override
-  String get companionVoiceStyle => '说话风格';
-
-  @override
-  String get companionVoiceStyleHelper => '描述她说话的语气，服务会照着读；留空用默认的温柔少女音';
-
-  @override
-  String get companionVoiceFemale => '女声';
-
-  @override
-  String get companionVoiceMale => '男声';
-
-  @override
-  String get companionClonePreset => '预置音色';
-
-  @override
-  String get companionCloneMine => '克隆声音';
-
-  @override
-  String get companionVoicePresetVoice => '预置音色';
-
-  @override
-  String get companionCloneRecording => '录音';
-
-  @override
-  String get companionCloneHelper => '选 5–30 秒单人干声（mp3/wav，≤7 MB），仅限本人或已获授权的声音。她每次开口都会把这段样本发给小米。';
-
-  @override
-  String get companionCloneNone => '还没有录音';
-
-  @override
-  String companionCloneReady(String detail) {
-    return '已上传 · $detail';
-  }
-
-  @override
-  String companionCloneSeconds(int n) {
-    return '$n 秒';
-  }
-
-  @override
-  String get companionClonePick => '选一段录音';
-
-  @override
-  String get companionCloneReplace => '换一段';
-
-  @override
-  String get companionCloneTooLarge => '录音太大了，最大 7 MB。剪短一点再试。';
-
-  @override
-  String get companionCloneNotAudio => '只支持 mp3 或 wav 格式的录音。';
-
-  @override
-  String get companionCloneFailed => '没能读取这段录音。';
-
-  @override
-  String get companionMenuPersona => '她的设定';
-
-  @override
-  String get companionPersonaName => '名字';
-
-  @override
-  String get companionPersonaNameHelper => '留空用素材包里的名字';
-
-  @override
-  String get companionPersonaCallMe => '她怎么叫你';
-
-  @override
-  String get companionPersonaCallMeHint => '比如 小周';
-
-  @override
-  String get companionPersonaCallMeHelper => '留空就不特别称呼';
-
-  @override
-  String get companionPersonaText => '人设';
-
-  @override
-  String get companionPersonaTextLabel => '她是谁、怎么说话';
-
-  @override
-  String get companionPersonaTextHelper => '性格、身份、口癖和雷区随你写，只有表情动作的标记格式由 App 自动补上。';
-
-  @override
-  String get companionPersonaReset => '恢复默认';
-
-  @override
-  String get companionPersonaFooter => '轻量模式下一句生效；完整模式会在你下次发消息时告诉她。';
-
-  @override
-  String get companionMenuMoves => '动作和表情';
-
-  @override
-  String get companionMovesHint => '模型自带的表情和动作：开启的会交给 AI 自由发挥（各最多 24 个，按顺序）。点名字改叫法，点 ▶ 现场试效果。';
-
-  @override
-  String get companionMovesNone => '这个模型没有自带的表情和动作，她用的是内置的那些。';
-
-  @override
-  String get companionMovesRename => '改个叫法';
-
-  @override
-  String get companionMovesTry => '试一下';
-
-  @override
-  String get companionPackLegacyModel =>
-      '这是旧版 Cubism 2 模型（.moc），手机运行库只支持 Cubism 3+ 的 .moc3。用 Cubism Editor 重新导出成 moc3 再导就行。';
-
-  @override
-  String companionFailedMocVersion(String version, String latest) {
-    return '模型版本太新（moc v$version），当前运行库最高支持 v$latest。用 Cubism Editor 导出成旧一点的版本就行。';
-  }
-
-  @override
-  String get companionMenuAdapt => '适配这个模型';
-
-  @override
-  String get companionAdaptHint => '用你的模型（按次计费）帮她认清转头、眨眼、表情和触摸区。\n\n仅发送模型名、参数/动作/部件名、你的备注和当前适配表，绝不传模型文件和贴图。';
-
-  @override
-  String get companionAdaptOffer => '新模型需要用你的模型适配一次（按次计费，只发参数和动作名，不传模型文件）。之后导入会自动适配，菜单里可关。';
-
-  @override
-  String get companionAdaptOfferYes => '适配';
-
-  @override
-  String get companionAdaptOfferNo => '不用了';
-
-  @override
-  String get companionAdaptNote => '哪里不对？（可以不填）';
-
-  @override
-  String get companionAdaptNoteHint => '比如：摸头没反应，开心的时候脸是黑的';
-
-  @override
-  String get companionAdaptRun => '让 AI 适配';
-
-  @override
-  String get companionAdaptUndo => '撤销适配';
-
-  @override
-  String get companionAdaptAuto => '导入新模型时自动适配';
-
-  @override
-  String get companionAdaptStart => '让我适应一下这个新身体……';
-
-  @override
-  String get companionAdaptDone => '好啦，这个身体我会用了。';
-
-  @override
-  String companionAdaptDoneNote(String note) {
-    return '好啦，这个身体我会用了。$note';
-  }
-
-  @override
-  String get companionAdaptUndone => '好，换回原来的样子了。';
-
-  @override
-  String get companionAdaptNoKey => '要用你的模型帮我适配，先在设置里填上 API Key。';
-
-  @override
-  String companionAdaptFailed(String reason) {
-    return '这次没适应好（$reason），可以在菜单的「适配这个模型」里再试一次。';
-  }
-
-  @override
-  String get companionAdaptUnreadable => '模型的回答看不懂';
-
-  @override
-  String get companionAdaptEmpty => '模型没找到能用的对应';
-
-  @override
-  String get companionAdaptNetwork => '网络不通';
-
-  @override
-  String get companionMemoryMigrationPending => '旧记忆还没搬完，原来的资料已保留。稍后可以再试。';
-
-  @override
-  String get companionMemoryWaiting => '这次还没整理好，原话已保存在手机上。';
-
-  @override
-  String get companionMemoryWidgetPending => '小组件上那句旧话稍后会清掉。';
-
-  @override
-  String get companionMemoryConfiguration => '当前通道还不能自动记下新内容。原话已留好，也可以直接改手记。';
-
-  @override
-  String get companionMemoryWording => '只改文字';
-
-  @override
-  String get companionMemoryPin => '置顶';
-
-  @override
-  String get companionMemoryUnpin => '取消置顶';
-
-  @override
-  String get companionMemoryConfirmReality => '这是我的现实情况';
-
-  @override
-  String get companionMemorySources => '我的原话';
-
-  @override
-  String get companionMemoryEditSource => '修改这句原话';
-
-  @override
-  String get companionMemoryDeleteSource => '删除手机原话';
-
-  @override
-  String get companionMemoryDeleteSourceHint => '只删手机里这句原话和依赖它的记忆，主机旧对话和另存副本不受影响。';
-
-  @override
-  String get companionMemoryNoSource => '这条是手写的，或原来的出处已经找不到了。';
-
-  @override
-  String get companionMemoryCleanupUnknown => '还不能确认所有该删的原话，这次没有删除。';
-
-  @override
-  String get companionMemoryTooLong => '原话太长，这一版未自动提取';
-
-  @override
-  String get companionMemoryNotExtracted => '这一批没有自动记下来';
-
-  @override
-  String get companionMemoryPending => '还没自动整理';
-
-  @override
-  String get companionMemorySourceKept => '原话保留';
-
-  @override
-  String get companionMemoryDisplayOnly => '旧记录，仅保留原文';
-
-  @override
-  String get companionMemoryCancelled => '计划已取消';
-
-  @override
-  String get companionMemoryLess => '少主动提';
-
-  @override
-  String get companionMemoryNever => '别主动提';
-
-  @override
-  String get companionMemoryNormal => '以后可以聊';
-
-  @override
-  String get companionMemoryCancelPlan => '取消这项计划';
-
-  @override
-  String get companionMemoryActions => '这件事的选项';
-
-  @override
-  String get companionMemoryWhich => '你说的是哪件事呀？';
-
-  @override
-  String get companionMemoryForgotten => '好，忘掉了。';
-
-  @override
-  String get companionMemoryNeverDone => '嗯，不提了。';
-
-  @override
-  String get companionMemoryLessDone => '好，我少说一点。';
-
-  @override
-  String get companionMemoryNormalDone => '好呀，想聊的时候随时聊。';
-
-  @override
-  String get companionMemoryCancelledDone => '好，那就不等着问你了。';
-
-  @override
-  String get companionMemoryCorrected => '啊，是我记岔了。';
-
-  @override
-  String get companionMemoryHostSourceRemaining => '手机原话已删；主机旧对话还在，需要的话去对话列表删就行。';
-
-  @override
-  String get companionMemoryHostRestarted => '主机刚重启过。这句话已留好，再点一次发送就能接着聊。';
-
-  @override
-  String get companionMemoryUsage => '模型用量';
-
-  @override
-  String get companionMemoryUsageHint => '最近请求记录（仅含捕获到的伙伴聊天）。标注「未知」不代表免费；费用按公开费率估算，以账单为准。';
-
-  @override
-  String get companionMemoryUsageUnknown => '未知';
-
-  @override
-  String get companionMemoryUsageExtract => '记下内容';
-
-  @override
-  String get companionMemoryUsageOrganize => '整理记忆';
-
-  @override
-  String get companionMemoryUsageChat => '聊天';
-
-  @override
-  String get companionMemoryUsageWaiting => '等待本次的用量记录';
-
-  @override
-  String get companionMemoryUsageIncomplete => '本次用量范围仍不完整，已知记录已保留';
-
-  @override
-  String get companionMemoryUsageInput => '未缓存输入';
-
-  @override
-  String get companionMemoryUsageCacheRead => '缓存读取';
-
-  @override
-  String get companionMemoryUsageCacheWrite => '缓存写入';
-
-  @override
-  String get companionMemoryUsageOutput => '输出';
-
-  @override
-  String get companionMemoryUsageCost => '估算费用';
-
-  @override
-  String get companionMemoryUsageNotSent => '本地未发出';
-
-  @override
-  String get companionMemoryUsageEmpty => '还没有记录到用量';
-
-  @override
-  String get companionMemoryHostUnsupported => '这台主机版本有点旧，暂时存不下她的记忆，升级主机就好。';
-
-  @override
-  String get companionMemoryPostponedDone => '好，那等你定了新时间再说。';
-
-  @override
-  String get companionTasksTitle => '交代的事';
-
-  @override
-  String get companionTasksEmpty => '你还没交代我什么事呢。';
-
-  @override
-  String get companionTasksEarlier => '更早的事';
-
-  @override
-  String get companionTaskMissing => '这件事我这儿找不到了。';
-
-  @override
-  String get companionTaskChanged => '这件事后来又改过了，我按最新的来。';
-
-  @override
-  String get companionReminderEdit => '改提醒';
-
-  @override
-  String get companionReminderCancel => '不用提醒了';
-
-  @override
-  String get companionReminderText => '提醒你什么';
-
-  @override
-  String get companionReminderWhen => '哪天几点';
-
-  @override
-  String get companionReminderWhenHint => '比如 2026-11-21 08:00';
-
-  @override
-  String get companionReminderZone => '时区';
-
-  @override
-  String get companionReminderZoneHint => '比如 Asia/Shanghai 或 +08:00';
-
-  @override
-  String get companionReminderQueued => '好，提醒记下了，还没确认设好。';
-
-  @override
-  String get companionReminderDone => '设好了，到点我叫你。';
-
-  @override
-  String get companionReminderUnknown => '这条提醒我不太确定设上没，你看一眼系统闹钟？';
-
-  @override
-  String get companionReminderFailed => '这条提醒没设上，抱歉。';
-
-  @override
-  String get companionReminderCancelled => '好，这条不提醒了。';
-
-  @override
-  String get companionReminderTextMissing => '要提醒你什么呀？';
-
-  @override
-  String get companionReminderDateMissing => '哪天提醒你？';
-
-  @override
-  String get companionReminderTimeMissing => '那天几点提醒你？';
-
-  @override
-  String get companionReminderZoneMissing => '按哪个时区算？';
-
-  @override
-  String get companionReminderGap => '那天这个钟点会被跳过去（夏令时），换个时间吧。';
-
-  @override
-  String get companionReminderOverlap => '那天这个钟点有两次，要哪一次？';
-
-  @override
-  String get companionReminderFirst => '第一次';
-
-  @override
-  String get companionReminderSecond => '第二次';
-
-  @override
-  String get companionReminderNotificationsMissing => '设好啦，但系统通知关着，到点叫不到你。去系统设置打开通知就行。';
-
-  @override
-  String get companionReminderChannelMissing => '设好啦，但「提醒」通知通道关着，到点叫不到你，去系统设置打开吧。';
-
-  @override
-  String get companionReminderGroupMissing => '设好啦，但提醒的通知分组被关了，到点叫不到你，去系统设置打开吧。';
-
-  @override
-  String get companionReminderTimePassed => '约好的时间已经过了，我就没再补响。';
-
-  @override
-  String get companionReminderInvalidTime => '这个时间我没弄明白，再告诉我一次哪天、几点、哪个时区？';
-
-  @override
-  String get companionReminderCancelUnknown => '取消的要求已记下，还没确认这条提醒已撤下。';
-
-  @override
-  String get companionReminderWhich => '你说的是哪一条？去「交代的事」里点给我看看。';
-
-  @override
-  String get companionReminderSyntax => '告诉我哪天几点就行，比如「明早八点提醒我带证件」。';
-
-  @override
-  String get companionReminderSaveFailed => '刚才没记下来，你写的还在，再试一次？';
-
-  @override
-  String get companionReminderSettings => '去系统设置';
-
-  @override
-  String get companionReminderCheck => '刷新';
-
-  @override
-  String get companionReminderUnknownNotification => '这条提醒可能已经响过了，我不太确定。';
-
-  @override
-  String companionReminderUnhandled(String text) {
-    return '这句我还没法帮你办：$text';
-  }
-
-  @override
-  String companionReminderCancelSource(String text) {
-    return '取消$text的提醒';
-  }
-
-  @override
-  String get companionReminderNotHere => '这条不是在这台手机上设的，我在这儿改不了也撤不了。';
-
-  @override
-  String get companionReminderPlatformUnavailable => '现在看不到手机上的提醒，等会儿再看看？';
-
-  @override
-  String get companionReminderPastRegistration => '之前是设好过的。';
-
-  @override
-  String get companionLookupAccepted => '好，我去查一下，查完放在「交代的事」里。';
-
-  @override
-  String get companionLookupSyntax => '想查哪家馆、哪一天？告诉我全名和日期吧。';
-
-  @override
-  String get companionLookupDateMissing => '想查哪一天的？给我个具体日期。';
-
-  @override
-  String get companionLookupZoneMissing => '那边是哪个时区？日期和时区一起告诉我吧。';
-
-  @override
-  String get companionLookupWhich => '你想撤哪个查询？去「交代的事」里点一下。';
-
-  @override
-  String get companionLookupQueued => '我在查了，稍等。';
-
-  @override
-  String get companionLookupDone => '查到了，出处放在下面。';
-
-  @override
-  String get companionLookupPartial => '查到一些，但那天到底怎样还说不准。';
-
-  @override
-  String get companionLookupFailed => '这次没找到靠得住的说法，没法确定。';
-
-  @override
-  String get companionLookupUnknown => '这次没得到明确结果，我先不重复去查。';
-
-  @override
-  String get companionLookupCancelled => '好，不查了。';
-
-  @override
-  String get companionLookupCancelUnknown => '已记下不再查，还没确认原来的查询已停。';
-
-  @override
-  String get companionLookupUnavailable => '现在连不上能查的地方，还没查到结果。';
-
-  @override
-  String get companionLookupDeadline => '约好的时间过了，就查到这儿，不再接着查了。';
-
-  @override
-  String get companionLookupInputLimit => '资料太多，我一次读不完，先把出处给你。';
-
-  @override
-  String get companionLookupQueryLong => '名字有点长，换个简短点、不会认错的叫法？';
-
-  @override
-  String get companionLookupAnswerIncomplete => '资料找到了，但我还没理清楚，先把出处给你。';
-
-  @override
-  String get companionLookupNotHere => '这个不是在这台手机上查的，在这儿我只能给你看看结果。';
-
-  @override
-  String get companionLookupSources => '我看过的地方';
-
-  @override
-  String get companionLookupSearchOnly => '只看了搜索摘要，没点进去细看';
-
-  @override
-  String get companionLookupNoTitle => '没有标题';
-
-  @override
-  String get companionLookupCancel => '不用查了';
-
-  @override
-  String get companionLookupSaveFailed => '刚才没办成，等会儿再试试？';
-
-  @override
-  String companionLookupCancelSource(String name) {
-    return '取消$name的查询';
-  }
-
-  @override
-  String companionLookupObservedAt(String time) {
-    return '$time 看的';
-  }
-
-  @override
-  String companionLookupViewSources(String name) {
-    return '看看出处 · $name';
-  }
-
-  @override
-  String get companionNotesTitle => '把笔记整理成待办';
-
-  @override
-  String get companionNotesView => '看看这件事';
-
-  @override
-  String get companionNotesSyntax => '想整理哪天的笔记？你离开后要不要继续？定好了再选文件夹。';
-
-  @override
-  String get companionNotesDateMissing => '日期、时区或者截止时间还没说清楚，再告诉我一下？';
-
-  @override
-  String get companionNotesConnect => '先连上放笔记的那台电脑，再选文件夹。';
-
-  @override
-  String get companionNotesOriginalHost => '这件事在原来那台电脑上，连上它我才能接着看。';
-
-  @override
-  String get companionNotesUnavailable => '这台电脑现在还接不了这件事。';
-
-  @override
-  String get companionNotesNoDirectory => '还没选文件夹，所以还没开始。';
-
-  @override
-  String get companionNotesChooseDirectory => '选笔记文件夹';
-
-  @override
-  String get companionNotesChooseOutput => '选存放的文件夹';
-
-  @override
-  String get companionNotesKeepDirectory => '笔记文件夹不变';
-
-  @override
-  String get companionNotesKeepOutput => '存放的文件夹不变';
-
-  @override
-  String get companionNotesWhich => '想撤哪一件整理？去「交代的事」里点一下。';
-
-  @override
-  String get companionNotesQueued => '记下了，等电脑接手。';
-
-  @override
-  String get companionNotesRunning => '电脑接下这件事了，结果还没出来。';
-
-  @override
-  String get companionNotesDone => '整理好了，待办存成了新文件，点开就能看。';
-
-  @override
-  String get companionNotesPartial => '只整理了一部分就停了，已有的可以先看看。';
-
-  @override
-  String get companionNotesFailed => '这次没整理成。';
-
-  @override
-  String get companionNotesWaiting => '这件事暂时还做不了，先留在这里。';
-
-  @override
-  String get companionNotesUnknown => '电脑那边现在什么情况，我还不太清楚。';
-
-  @override
-  String get companionNotesCancelUnknown => '已记下不再整理，还没确认电脑是否停下。已经写好的文件会保留。';
-
-  @override
-  String get companionNotesCancelled => '好，不整理了，已经写好的文件还在。';
-
-  @override
-  String get companionNotesPauseUnavailable => '你说离开就停，但我现在判断不了你离没离开，先没动手。要不改成离开也接着做？';
-
-  @override
-  String get companionNotesOpportunityLost => '刚才没连上电脑，你又说过不等它上线。还要做的话再叫我一声。';
-
-  @override
-  String get companionNotesDeadline => '约好的截止时间过了，就不再接着做了。';
-
-  @override
-  String get companionNotesOriginalPending => '电脑收到你的修改了，稍等它理一理。';
-
-  @override
-  String get companionNotesSaveFailed => '刚才没办成，这件事还在，等会儿再试试？';
-
-  @override
-  String get companionNotesModifiedDay => '我会把这天改过的笔记（Markdown/纯文本）整理成一页待办，原文件不动。';
-
-  @override
-  String get companionNotesNoInputs => '那天这个文件夹里没有改过的笔记，所以没写待办。';
-
-  @override
-  String get companionNotesOutputExists => '已经有同名文件了，我没覆盖它。改个新文件名就好。';
-
-  @override
-  String get companionNotesFileCountLimit => '符合的笔记超过 20 份，有点多。换个小点的文件夹，或者分几次来？';
-
-  @override
-  String get companionNotesFileSizeLimit => '有一份笔记超过 64 KiB，太长了。缩小点范围吧，我不想只读一半。';
-
-  @override
-  String get companionNotesTotalSizeLimit => '这些笔记加起来超过 256 KiB，有点多。缩小范围，或者分几次来？';
-
-  @override
-  String get companionNotesModelLimit => '笔记太多，我一次读不下。缩小点范围吧，我不想只读一半。';
-
-  @override
-  String get companionNotesPause => '离开就先停';
-
-  @override
-  String get companionNotesForegroundStart => '在这里继续';
-
-  @override
-  String get companionNotesForegroundReady => '你在的时候让电脑继续干，离开就先停，回来再核对进度。';
-
-  @override
-  String get companionNotesForegroundUnknown => '还没确认电脑现在的进度，先刷新看看。';
-
-  @override
-  String get companionNotesContinue => '离开也接着做';
-
-  @override
-  String get companionNotesAllowQueue => '电脑不在线就等它上线再做';
-
-  @override
-  String get companionNotesNoQueue => '电脑不在线就别等了';
-
-  @override
-  String get companionNotesApproval => '电脑那边要你点个头，才能接着做。';
-
-  @override
-  String get companionNotesOpenFile => '看看这页待办';
-
-  @override
-  String get companionNotesFileMissing => '这个文件找不到了，我没重新生成。';
-
-  @override
-  String get companionNotesFileChanged => '这个文件后来被改过，已经不是我当时写的样子了。';
-
-  @override
-  String get companionNotesFileUnknown => '这个文件现在打不开。';
-
-  @override
-  String get companionNotesCancel => '不用整理了';
-
-  @override
-  String get companionNotesEdit => '改一下';
-
-  @override
-  String get companionNotesDate => '哪天的笔记';
-
-  @override
-  String get companionNotesFilename => '新文件名（.md 或 .txt）';
-
-  @override
-  String get companionNotesDeadlineField => '新的截止时间（不填就不变）';
-
-  @override
-  String get companionNotesClearDeadline => '不设截止时间';
-
-  @override
-  String get companionNotesKeepDeadline => '截止时间不变';
-
-  @override
-  String companionNotesSourceDirectory(String path) {
-    return '笔记在：$path';
-  }
-
-  @override
-  String companionNotesOutputDirectory(String path) {
-    return '存到：$path';
-  }
-
-  @override
-  String companionNotesDue(String time) {
-    return '$time 前做完';
-  }
-
-  @override
-  String companionNotesCancelSource(String name) {
-    return '取消《$name》的笔记整理';
-  }
-
-  @override
-  String companionNotesAmendSource(
-    String date,
-    String name,
-    String deadline,
-    String afterExit,
-    String queue,
-    String source,
-    String output,
-  ) {
-    return '把笔记整理改成：$date的笔记，存成《$name》，截止时间：$deadline；$afterExit；$queue；$source；$output。';
-  }
-
-  @override
-  String get companionNotesRetry => '让电脑接着做';
-
-  @override
-  String get companionNotesSubmitSaved => '现在交给电脑';
-
-  @override
-  String get companionNotesResendOriginal => '再交给电脑一次';
-
-  @override
-  String get companionNotesResendCancel => '再跟电脑说一次不做了';
-
-  @override
-  String get companionNotesResendAmend => '再把改动发给电脑';
-
-  @override
-  String get companionMapChoose => '用哪个地图打开？';
-
-  @override
-  String get companionMapSystemChoice => '让我在系统里选择';
-
-  @override
-  String get companionMapDone => '地址已交给地图打开。';
-
-  @override
-  String get companionMapUnknown => '不确定地图开没开，先不自动重开。';
-
-  @override
-  String get companionMapCancelled => '已取消打开（若地图已经开了，不会替你关掉）。';
-
-  @override
-  String get companionMapUnavailable => '现在用不了地图，地址还在，可以复制。';
-
-  @override
-  String get companionMapNotHere => '这是早先的记录，需要的话可以复制地址或再打开。';
-
-  @override
-  String get companionMapFailed => '地图没打开，地址在这里，可以复制。';
-
-  @override
-  String get companionMapChoiceWaiting => '刚才弹了选择页，还不确定交给哪个地图了。';
-
-  @override
-  String get companionMapWaiting => '这次还没打开地图，地址已保留。';
-
-  @override
-  String get companionMapQueued => '地址记下了，还没打开地图。';
-
-  @override
-  String get companionMapSyntax => '给我一个完整地址就行，比如：在地图打开「文华路 18 号东门」（多个地址请先选一个）。';
-
-  @override
-  String get companionMapWhich => '想改或重开哪个地址？去「交代的事」里点一下。';
-
-  @override
-  String get companionMapNoTarget => '这次没选地图，还没有打开。';
-
-  @override
-  String get companionMapSaveFailed => '这次没能确认地图是否打开；不会自动再试。';
-
-  @override
-  String companionMapTarget(String label) {
-    return '所选地图：$label';
-  }
-
-  @override
-  String get companionMapCopy => '复制原地址';
-
-  @override
-  String get companionMapView => '查看地址';
-
-  @override
-  String get companionMapReopen => '再打开一次';
-
-  @override
-  String get companionMapCancel => '取消这次打开';
-
-  @override
-  String get companionMapReopenSource => '用地图再次打开这个地址';
-
-  @override
-  String get companionMapCancelSource => '取消这个地址的地图打开';
-
-  @override
-  String get companionFindTitle => '找稿件';
-
-  @override
-  String get companionFindSyntax => '告诉我找哪个文件夹（只看这一层）、哪天改的稿、离开后要不要继续，有截止时间也一起说。';
-
-  @override
-  String get companionFindWhich => '要停下哪次找稿？可以在交代的事里选。';
-
-  @override
-  String get companionFindConnect => '还没选过这台电脑上的文件夹。请先连上电脑选一下。';
-
-  @override
-  String get companionFindSavedDirectory => '选一个之前用过的文件夹';
-
-  @override
-  String get companionFindSeven => '你说的七点是上午还是晚上？';
-
-  @override
-  String get companionFindMorningSeven => '上午 07:00';
-
-  @override
-  String get companionFindEveningSeven => '晚上 19:00';
-
-  @override
-  String get companionFindDeadlineMissing => '还没定好截止时间，这次先不开始。';
-
-  @override
-  String companionFindChooseDirectory(String name) {
-    return '选择“$name”文件夹';
-  }
-
-  @override
-  String get companionFindChooseAgain => '重新选择文件夹';
-
-  @override
-  String get companionFindKeepDirectory => '还找原来的文件夹';
-
-  @override
-  String get companionFindUnavailable => '这台电脑现在还不能帮你找稿并打开原稿。';
-
-  @override
-  String get companionFindNoDirectory => '还没选文件夹，这次先不开始。';
-
-  @override
-  String get companionFindDone => '找完了，结果在下面。';
-
-  @override
-  String get companionFindPartial => '这次没能全找完，已找到的稿件和没查完的地方在下面。';
-
-  @override
-  String get companionFindFailed => '这次没能找完，原来的记录还在。';
-
-  @override
-  String get companionFindWaiting => '暂时还没能继续找，稍后可以再查看。';
-
-  @override
-  String get companionFindCancelled => '已停止继续找，之前找到的清单还在。';
-
-  @override
-  String get companionFindCancelUnknown => '已记下不再找，但还没确认电脑是否停下。已有清单还在。';
-
-  @override
-  String get companionFindCancel => '停止找稿';
-
-  @override
-  String get companionFindCancelSource => '取消这次找稿';
-
-  @override
-  String companionFindAmendSource(
-    String date,
-    String formats,
-    String deadline,
-    String afterExit,
-    String queue,
-    String source,
-  ) {
-    return '修改找稿：只找这一层在 $date 改过的 $formats 文件。截止：$deadline；$afterExit；$queue；$source。';
-  }
-
-  @override
-  String get companionFindDate => '稿件修改日期';
-
-  @override
-  String companionFindScope(String formats) {
-    return '只找这一层在这一天修改的 $formats 文件，不改原稿。';
-  }
-
-  @override
-  String companionFindSourceDirectory(String path) {
-    return '查找目录：$path';
-  }
-
-  @override
-  String get companionFindReport => '这次找到的稿件';
-
-  @override
-  String get companionFindPreviousReport => '之前找到的稿件';
-
-  @override
-  String companionFindCoverage(String entries, String supported, String matches) {
-    return '查看了 $entries 项，其中 $supported 份是所选格式，找到 $matches 份符合日期的稿件。';
-  }
-
-  @override
-  String get companionFindEnumerationComplete => '这一层的文件名都查完了，能否打开见下方（搜索中途新增的文件可能没扫到）。';
-
-  @override
-  String get companionFindEnumerationPartial => '还有一些地方没查完。';
-
-  @override
-  String get companionFindEntryLimit => '这次最多检查 200 项，剩下的还没查。';
-
-  @override
-  String get companionFindCandidateLimit => '符合日期的稿件超过 20 份，这次先列出其中 20 份。';
-
-  @override
-  String get companionFindEmpty => '查过的范围里，没有这一天改过的所选格式稿件。';
-
-  @override
-  String companionFindGap(String name) {
-    return '这项还没查清楚：$name';
-  }
-
-  @override
-  String companionFindModified(String time) {
-    return '修改时间：$time';
-  }
-
-  @override
-  String get companionFindWasOpenable => '当时能打开；现在点开时会确认它有没有变化。';
-
-  @override
-  String get companionFindWasUnreadable => '当时没能读到这份稿件。';
-
-  @override
-  String get companionFindOpenSource => '打开这份原稿';
-
-  @override
-  String get companionFindSourceOffline => '清单还在。连上原来的电脑后才能打开稿件。';
-
-  @override
-  String get companionFindSourceMissing => '这份稿件现在找不到了，当时的清单还在。';
-
-  @override
-  String get companionFindSourceChanged => '这份稿件已被替换或修改，不能确认还是当时那一份。';
-
-  @override
-  String get companionFindSourceUnreadable => '这份稿件现在没能完整打开；没有换成别的文件。';
-
-  @override
-  String get companionFindSourceUnknown => '现在还打不开这份稿件，请连上原来的电脑再试。';
-
-  @override
-  String get companionFindDeadline => '过了约定时间，不再新找，已有结果还留着。';
-
-  @override
-  String get companionFindOriginalPending => '电脑已收到修改，还需要确认原先那次找稿。';
-
-  @override
-  String get companionFindUnknown => '还没确认电脑有没有收到，或找到了哪一步。';
-
-  @override
-  String get companionCompareTitle => '对比两版稿件';
-
-  @override
-  String get companionCompareA => 'A · 旧稿';
-
-  @override
-  String get companionCompareB => 'B · 新稿';
-
-  @override
-  String get companionCompareSyntax => '选好 A 旧稿和 B 新稿，再告诉我电脑离线要不要等、离开后要不要继续，有截止时间也一并说。';
-
-  @override
-  String get companionCompareWhich => '要停止哪次对稿？请打开那件事再点停止。';
-
-  @override
-  String get companionCompareDeadlineMissing => '这次还没确定截止时刻，请把日期、时间和时区说清楚。';
-
-  @override
-  String get companionCompareUnavailable => '这台电脑目前还不能对比两份稿件。';
-
-  @override
-  String get companionCompareConnect => '先连回原电脑选 A 旧稿和 B 新稿（本地还没有之前选过的原稿）。';
-
-  @override
-  String get companionCompareAmbiguousFile => '这个名字对应不止一份已选稿件。请连上原来的电脑重新选。';
-
-  @override
-  String get companionCompareNoInputs => '还没选齐两份原稿，这次没有开始对比。';
-
-  @override
-  String get companionCompareOriginalHost => '约定和已有结果会保留。连上原来的电脑后再查看。';
-
-  @override
-  String get companionCompareSaveFailed => '这次对稿还没核清，请稍后再查看这件事。';
-
-  @override
-  String companionCompareSaved(String side) {
-    return '选择之前选过的 $side';
-  }
-
-  @override
-  String companionCompareChooseDirectory(String side) {
-    return '选择 $side 所在的文件夹';
-  }
-
-  @override
-  String companionCompareFilename(String side) {
-    return '输入 $side 的文件名';
-  }
-
-  @override
-  String get companionCompareFileLimit => '填文件夹里的确切文件名，仅支持 Markdown / txt（单份 ≤64 KiB），绝不改原文件。';
-
-  @override
-  String get companionCompareFilenameMissing => '请填写文件名。';
-
-  @override
-  String get companionCompareQueued => '两份稿件记下了，等电脑接手。';
-
-  @override
-  String get companionCompareRunning => '两份稿件已经交给电脑了，对照还没出来。';
-
-  @override
-  String get companionCompareDone => '两份稿件的对照已经准备好。';
-
-  @override
-  String get companionComparePartial => '这次只完成了一部分，已核的变化和还没核清的地方在下面。';
-
-  @override
-  String get companionCompareCancelled => '已停止继续对稿，之前留下的对照还在。';
-
-  @override
-  String get companionCompareCancelUnknown => '已记下停止对稿，还没确认电脑是否停下。已有结果会保留。';
-
-  @override
-  String get companionCompareWaiting => '这次还不能继续对稿，原来的两份选择和约定会保留。';
-
-  @override
-  String get companionCompareUnknown => '还没核清电脑做到哪里，不会自动重新比较。';
-
-  @override
-  String get companionCompareFailed => '这次没能完成两稿对比，原文件没有因此被改写。';
-
-  @override
-  String get companionCompareDeadline => '原定时间已经到了，不会把这次对稿顺延到别的时间。';
-
-  @override
-  String get companionCompareOriginalPending => '修改已经记下，原来的两稿约定还没补齐。';
-
-  @override
-  String get companionCompareReport => '这次的文字对照';
-
-  @override
-  String get companionCompareUnfinishedReport => '未完成的对照';
-
-  @override
-  String get companionComparePreviousReport => '之前留下的文字对照';
-
-  @override
-  String get companionCompareUnread => '这份稿件还没有完整读到。';
-
-  @override
-  String get companionCompareChanged => '读到过这份稿件，但交还结果时没能确认还是原来那一份。';
-
-  @override
-  String get companionCompareIncomplete => '这次还有没完成的部分，已确认的文字变化会保留。';
-
-  @override
-  String get companionCompareIdentical => '这次读到的两份稿件没有文字改动。';
-
-  @override
-  String companionCompareCoverage(String total, String shown) {
-    return '这次核到 $total 组文字变化，列出其中 $shown 组。';
-  }
-
-  @override
-  String get companionCompareSourceOrder => '按原文顺序列出已核改动，重练重点还没排。';
-
-  @override
-  String companionCompareDifference(String number) {
-    return '文字变化 $number';
-  }
-
-  @override
-  String get companionCompareNoExcerpt => '这一侧没有可展示的原文短句。';
-
-  @override
-  String get companionCompareSuggestions => '排练建议';
-
-  @override
-  String companionComparePractice(String number, String practice) {
-    return '变化 $number：$practice';
-  }
-
-  @override
-  String get companionCompareSuggestionsUnknown => '排练建议还没核清，已核的文字变化会保留。';
-
-  @override
-  String get companionCompareSuggestionsMissing => '还没准备好排练建议，下面保留已核的文字变化。';
-
-  @override
-  String companionCompareParagraph(String range) {
-    return '第 $range 段';
-  }
-
-  @override
-  String companionCompareBetween(String before, String after) {
-    return '第 $before 段与第 $after 段之间';
-  }
-
-  @override
-  String companionCompareAfter(String number) {
-    return '第 $number 段后';
-  }
-
-  @override
-  String companionCompareBefore(String number) {
-    return '第 $number 段前';
-  }
-
-  @override
-  String companionCompareLines(String range) {
-    return '第 $range 行附近';
-  }
-
-  @override
-  String get companionCompareCancel => '停止对稿';
-
-  @override
-  String get companionCompareCancelSource => '取消这次对稿，保留已经交还的对照。';
-
-  @override
-  String companionCompareAmendSource(String deadline, String exit, String queue, String inputs) {
-    return '修改这次对稿：$deadline；$exit；$queue；$inputs。两个原文件都别动。';
-  }
-
-  @override
-  String get companionCompareChooseAgain => '重新选择 A 旧稿和 B 新稿';
-
-  @override
-  String get companionCompareKeepInputs => '保留原来选定的 A 旧稿和 B 新稿';
-
-  @override
-  String get companionCompareNewDeadline => '按你当前当地时区计算；留空则沿用原截止时间。';
-
-  @override
-  String get companionReceiptTitle => '票据整理';
-
-  @override
-  String get companionReceiptSyntax => '说清哪四张票、新表叫什么、离开后要不要继续。我只建新表，不覆盖旧文件。';
-
-  @override
-  String get companionReceiptUnavailable => '这台电脑目前不能整理这些票据。';
-
-  @override
-  String get companionReceiptConnect => '先连回原电脑选齐四张票和输出文件夹，没选过的我可不敢瞎猜。';
-
-  @override
-  String get companionReceiptWhich => '想停哪一张表？请到那件事里点取消。';
-
-  @override
-  String get companionReceiptSaveFailed => '这次还没交妥，原话留着。稍后可再试。';
-
-  @override
-  String get companionReceiptOriginalHost => '要连回原来的电脑才能继续交代或查看结果。';
-
-  @override
-  String get companionReceiptNoInputs => '四张票和放表的文件夹还没选齐，这次先不交给电脑。';
-
-  @override
-  String companionReceiptInput(String index) {
-    return '第 $index 份';
-  }
-
-  @override
-  String companionReceiptSavedInput(String index) {
-    return '选之前选过的第 $index 份票据';
-  }
-
-  @override
-  String companionReceiptChooseDirectory(String index) {
-    return '第 $index 份票据在哪个文件夹？';
-  }
-
-  @override
-  String companionReceiptFilename(String index) {
-    return '第 $index 份票据的文件名';
-  }
-
-  @override
-  String companionReceiptFormats(String formats) {
-    return '这台电脑可读 $formats（单份 ≤4 MiB），请填所选文件夹里的文件名。';
-  }
-
-  @override
-  String get companionReceiptSavedOutput => '把新表放到之前选过的哪个文件夹？';
-
-  @override
-  String get companionReceiptQueued => '手机记下了，还没交给电脑。';
-
-  @override
-  String get companionReceiptRunning => '电脑已经接了，还没有可交的表。';
-
-  @override
-  String get companionReceiptDone => '新表已经写好，约定的字段都核实了。';
-
-  @override
-  String get companionReceiptPartial => '新表已经写好，还有几项没核实，表里已说明。';
-
-  @override
-  String get companionReceiptCancelled => '后面不再做了。此前已写好的表仍留着。';
-
-  @override
-  String get companionReceiptFailed => '这次没做成可交的新表，下面保留已查到的情况。';
-
-  @override
-  String get companionReceiptWaiting => '这件事还在等条件，尚未写好表。';
-
-  @override
-  String get companionReceiptUnknown => '还没核清表有没有写好，先查原来那件事，不另做一张。';
-
-  @override
-  String get companionReceiptCancelUnknown => '已记下停掉后续步骤；刚才的表写没写完还得问原电脑。';
-
-  @override
-  String get companionReceiptNoFields => '这四张票里没核出可填字段，就没建空表。';
-
-  @override
-  String get companionReceiptOutputExists => '那边已有同名文件，没敢覆盖。换个新名字再交代我吧。';
-
-  @override
-  String get companionReceiptDeadline => '过了约定时间，不再新整理；之前的成果还能看。';
-
-  @override
-  String get companionReceiptOriginalPending => '电脑还没收齐原来的交代，暂时不会开始做表。';
-
-  @override
-  String get companionReceiptReport => '已查到的票据字段';
-
-  @override
-  String get companionReceiptPreviousReport => '此前查到的票据字段';
-
-  @override
-  String companionReceiptCoverage(String count) {
-    return '四份里，$count 份有已核实的字段。';
-  }
-
-  @override
-  String get companionReceiptImageScope => '只读了 PDF 文字层，图片里的日期和字段没法核实。';
-
-  @override
-  String get companionReceiptUnread => '这份原件还没完整读到。';
-
-  @override
-  String get companionReceiptParseFailed => '这份原件的文字还没完整提取出来。';
-
-  @override
-  String get companionReceiptChanged => '交卷前没确认还是原件，这行暂不标已核实。';
-
-  @override
-  String get companionReceiptDate => '日期';
-
-  @override
-  String get companionReceiptItem => '项目';
-
-  @override
-  String get companionReceiptAmount => '金额';
-
-  @override
-  String companionReceiptUnverified(String reason) {
-    return '未核：$reason';
-  }
-
-  @override
-  String get companionReceiptFieldUnknown => '原文还不足以确认';
-
-  @override
-  String companionReceiptSourcePosition(String from, String to) {
-    return '第 $from–$to 行';
-  }
-
-  @override
-  String companionReceiptPdfPosition(String page, String from, String to) {
-    return '第 $page 页，文字提取第 $from–$to 行';
-  }
-
-  @override
-  String companionReceiptOpenWorkbook(String name) {
-    return '打开 $name';
-  }
-
-  @override
-  String get companionReceiptOpenFailed => '现在打不开那份表了；完成记录还留着，不会自动重做。';
-
-  @override
-  String get companionReceiptChooseAgain => '重新选择四张票';
-
-  @override
-  String get companionReceiptKeepInputs => '四张票仍用原来的';
-
-  @override
-  String get companionReceiptOutputName => '新表文件名（.xlsx）';
-
-  @override
-  String get companionReceiptCancelSource => '取消这次整理票据，后面没做的先停，已写好的表保留。';
-
-  @override
-  String companionReceiptAmendSource(
-    String name,
-    String deadline,
-    String afterExit,
-    String queue,
-    String inputs,
-    String output,
-  ) {
-    return '把这次票据整理改为新建《$name》；截止：$deadline；离开以后：$afterExit；等待电脑：$queue；原件：$inputs；目标文件夹：$output。';
-  }
-
-  @override
-  String get companionReceiptNoText => '没有读到可用文字层，图片里的字段还没核实。';
-
-  @override
-  String get companionReceiptPassword => '原件需要密码，这次未能读取。';
-
-  @override
-  String get companionReceiptPdfUnavailable => '这台电脑还不能提取 PDF 文字。';
-
-  @override
-  String get companionReceiptLimit => '超过这次可读取的大小、页数或文字范围。';
-
-  @override
-  String get companionReceiptDateUnknown => '没有可核实的完整日期，或日期有歧义。';
-
-  @override
-  String get companionReceiptItemUnknown => '没有可核实的明确项目。';
-
-  @override
-  String get companionReceiptAmountUnknown => '金额或币种还不能确认。';
-
-  @override
-  String get companionReceiptKeepOutput => '仍放原来的文件夹';
-
-  @override
-  String get companionReceiptPriorResult => '此前约定写出的表已找到；新的约定尚未完成。';
-
-  @override
-  String get companionLegacyConversation => '旧对话（角色未记录）';
-
-  @override
-  String get companionScreen => '陪你看屏幕';
-
-  @override
-  String get companionScreenHint => '她跟着你看屏幕，看到有意思的就搭句话。截图和屏幕原文不保存。';
-
-  @override
-  String get companionScreenSwitch => '让她陪你看';
-
-  @override
-  String get companionScreenNeedsAccess => '要先打开手机操控的无障碍，或者允许她录屏';
-
-  @override
-  String get companionScreenAllowProjection => '允许录屏';
-
-  @override
-  String get companionScreenOpenAccessibility => '打开无障碍（推荐）';
-
-  @override
-  String get companionScreenOpenAccessibilityHint => '读得更准，也能看画面';
-
-  @override
-  String companionScreenMuted(String time) {
-    return '她先安静到 $time';
-  }
-
-  @override
-  String get companionScreenUnmute => '现在恢复';
-
-  @override
-  String get companionScreenStatusOff => '关着';
-
-  @override
-  String companionScreenStatusWatching(String frequency) {
-    return '在看 · $frequency';
-  }
-
-  @override
-  String get companionScreenStatusBlind => '看不到屏幕，点开授权';
-
-  @override
-  String get companionScreenStatusAway => '要先打开「她一直在」';
-
-  @override
-  String get companionScreenVision => '也看画面';
-
-  @override
-  String get companionScreenVisionHint => '不只读文字，也把画面连同最近几句聊天发给能看图的模型，好让她接得上话。发出前先在本机做隐私检查，图片不保存。';
-
-  @override
-  String get companionScreenVisionTextOnly => '当前方式只能读文字；要看图得开无障碍截图和本机 OCR。';
-
-  @override
-  String get companionScreenVisionModel => '看图使用的模型';
-
-  @override
-  String get companionScreenMemory => '看屏时的事也记住';
-
-  @override
-  String get companionScreenMemoryHint => '一起看到的事、她说的话和你的回应，会记成你们的共同回忆和她的日记';
-
-  @override
-  String get companionScreenMemoryNotSaved => '这个选择没能保存，重启后可能会恢复原样';
-
-  @override
-  String get companionScreenVisionChoose => '选择支持图片的模型';
-
-  @override
-  String get companionScreenVisionAvailable => '当前模型能看图；开着本机 OCR 才会发图，且不保存。';
-
-  @override
-  String get companionScreenVisionChecking => '正在检查所选模型，先只用文字';
-
-  @override
-  String get companionScreenVisionUnavailable => '当前连接或模型不能看图，看屏时只用文字';
-
-  @override
-  String get companionScreenFrequency => '多久开口';
-
-  @override
-  String get companionScreenQuiet => '安静';
-
-  @override
-  String get companionScreenQuietHint => '很少开口，只说要紧的';
-
-  @override
-  String get companionScreenNormal => '正常';
-
-  @override
-  String get companionScreenNormalHint => '看到有意思的会说一句';
-
-  @override
-  String get companionScreenChatty => '话多';
-
-  @override
-  String get companionScreenChattyHint => '多陪你聊几句';
-
-  @override
-  String get companionScreenLive => '实时';
-
-  @override
-  String get companionScreenLiveHint => '一直跟着看，一分钟能说好几句，花费也最多';
-
-  @override
-  String get companionScreenPerHour => '每小时最多说几句';
-
-  @override
-  String get companionScreenPerHourNone => '不限';
-
-  @override
-  String companionScreenPerHourCount(int count) {
-    return '$count 句';
-  }
-
-  @override
-  String get companionScreenUsageAccess => '让她知道你在用哪个 App';
-
-  @override
-  String get companionScreenUsageAccessHint => '录屏方式要靠它知道你在用哪个 App';
-
-  @override
-  String companionScreenCost(String amount) {
-    return '今天大概花了 ¥$amount';
-  }
-
-  @override
-  String companionScreenCostAtLeast(String amount) {
-    return '今天至少花了 ¥$amount';
-  }
-
-  @override
-  String get companionNotices => '她会留意你的通知';
-
-  @override
-  String get companionNoticesHint => '你选的 App 来了通知，她看一眼，值得说的才开口';
-
-  @override
-  String get companionNoticesNeedsAccess => '还差一步：允许 DSH Pocket 读取通知';
-
-  @override
-  String get companionNoticesAllow => '去授权';
-
-  @override
-  String get companionNoticesApps => '她看哪些 App';
-
-  @override
-  String get companionNoticesAppsEmpty => '开启后收到过通知的 App 会出现在这里';
-
-  @override
-  String companionNoticesAppCount(int count) {
-    return '7 天内 $count 条';
-  }
-
-  @override
-  String get companionNoticesQuiet => '最近没来过通知';
-
-  @override
-  String companionNoticesToday(int received, int said) {
-    return '今天收到 $received 条 · 她说了 $said 次';
-  }
-
-  @override
-  String get companionNoticesFooter => '只把你选的 App 通知发给她用的模型。原文不存，只留她记下的近况（记忆页可删），本机仅存条数、用量和去重标记。锁屏时不看。';
-
-  @override
-  String get companionNoticesFailed => '没改成，再试一次';
-
-  @override
-  String get companionNoticeLevelOff => '不看';
-
-  @override
-  String get companionNoticeLevelOffHint => '这个 App 的通知她不读';
-
-  @override
-  String get companionNoticeLevelGlance => '看一眼';
-
-  @override
-  String get companionNoticeLevelGlanceHint => '只用来决定要不要告诉你，看完就忘';
-
-  @override
-  String get companionNoticeLevelRemember => '会记住';
-
-  @override
-  String get companionNoticeLevelRememberHint => '值得记的近况，她会记下来';
-
-  @override
-  String get companionMemoryAll => '全部';
-
-  @override
-  String get companionMemoryFromNotices => '从通知看到的';
-
-  @override
-  String get companionMemoryNoticesClear => '全部清掉';
-
-  @override
-  String get companionMemoryNoticesClearTitle => '让她忘掉通知里看到的事？';
-
-  @override
-  String get companionMemoryNoticesClearBody => '她从通知里记下的近况都会删掉，同样的事以后也不再记。';
-
-  @override
-  String get companionPanelCompany => '陪伴';
-
-  @override
-  String get companionPanelHer => '她';
-
-  @override
-  String get companionPanelTalk => '对话';
-
-  @override
-  String get companionPanelMore => '更多';
-
-  @override
-  String get companionDrawerHere => '她一直在';
-
-  @override
-  String get companionDrawerRoom => '伙伴小屋';
-
-  @override
-  String get companionTabRoom => '小屋';
-
-  @override
-  String get companionTabMemory => '记忆';
-
-  @override
-  String get companionTabTasks => '交代';
-
-  @override
-  String get companionTabHer => '她';
-
-  @override
-  String companionDrawerReminderToday(String time) {
-    return '$time 提醒你';
+  String peerMsgAnsweredInRoom(String room) {
+    return '在「$room」回复';
   }
 
   @override
-  String companionDrawerReminderTomorrow(String time) {
-    return '明天 $time';
+  String peerMsgAssignedInRoom(String room) {
+    return '在「$room」指派任务';
   }
 
   @override
-  String companionDrawerReminderLater(String date) {
-    return '$date 提醒你';
-  }
+  String get peerMsgCompletedTask => '已完成';
 
   @override
-  String companionRawEraseAsk(String quote) {
-    return '「$quote」这句原话也一起删掉吗？删了就找不回来了。';
+  String peerMsgContextNews(int count) {
+    return '$count 条动态';
   }
 
   @override
-  String companionRawEraseAskMany(String quote, int count) {
-    return '「$quote」等 $count 句原话也一起删掉吗？删了就找不回来了。';
+  String peerMsgContextRoom(String room) {
+    return '群「$room」';
   }
-
-  @override
-  String get companionRawEraseYes => '删掉';
-
-  @override
-  String get companionRawEraseNo => '留着';
-
-  @override
-  String get companionRawErased => '好，原话也删掉了。';
-
-  @override
-  String get companionRawKept => '好，原话留着。';
-
-  @override
-  String get companionRawEraseGone => '这次来不及了，原话还留着。';
-
-  @override
-  String get companionSetupWorkshop => '去创意工坊找一位';
-
-  @override
-  String get companionRosterTitle => '伙伴';
-
-  @override
-  String get companionRosterHere => '正在小屋里';
-
-  @override
-  String get companionRosterAdd => '添加伙伴';
-
-  @override
-  String get companionRosterBring => '请她进小屋';
-
-  @override
-  String get companionRosterRemove => '从手机上移除';
 
   @override
-  String companionRosterRemoveConfirm(String name) {
-    return '把「$name」从这台手机上移除？她的文件会删掉，记忆和提醒还在。';
+  String peerMsgContextTasks(int count) {
+    return '$count 项任务';
   }
-
-  @override
-  String get companionMemoryPaused => '她现在没法自己记下新的事';
-
-  @override
-  String get companionMemoryPausedKey => '轻量模式要先在手机上填好模型的 key';
-
-  @override
-  String get companionMemoryPausedModel => '她的会话还没选好模型';
-
-  @override
-  String get companionMemoryPausedTools => '这个模型用不了记忆工具，换一个试试';
-
-  @override
-  String get companionMemoryPausedHost => '连不上主机；连上以后，下次聊天时她会接着记';
-
-  @override
-  String get companionFloatSetup => '去小屋把她安顿好';
-
-  @override
-  String get companionFloatNotReady => '她还没准备好，去小屋看看';
-
-  @override
-  String get companionFloatCheckTurn => '没接上，去小屋看看这一轮';
-
-  @override
-  String get companionFloatFailed => '这一轮没说完，去小屋看看到哪了';
-
-  @override
-  String get companionScreenVisionFailed => '最近几次看图没成功：没成功的那次先改看文字，之后还会再试图片';
-
-  @override
-  String get companionAppearanceTitle => '小屋外观';
-
-  @override
-  String get companionAppearanceSubtitle => '主题色、明暗与房间背景';
-
-  @override
-  String get companionAppearanceTheme => '主题配色';
-
-  @override
-  String get companionAppearanceFollowApp => '跟随应用';
-
-  @override
-  String get companionAppearanceBrightness => '界面明暗';
-
-  @override
-  String get companionAppearanceBackdrop => '房间背景';
-
-  @override
-  String get companionBackdropTheme => '氛围渐变';
-
-  @override
-  String get companionBackdropWater => '海底水景';
-
-  @override
-  String get companionBackdropScene => '精选景致';
-
-  @override
-  String get companionBackdropImage => '自定义图片';
-
-  @override
-  String get companionSceneAurora => '极夜微光';
-
-  @override
-  String get companionSceneSunset => '暖屿暮霞';
-
-  @override
-  String get companionSceneForest => '松间雾岚';
-
-  @override
-  String get companionSceneSakura => '樱雪月夜';
-
-  @override
-  String get companionBackdropPickImage => '选择图片';
-
-  @override
-  String get companionBackdropChangeImage => '更换图片';
-
-  @override
-  String get companionBackdropClearImage => '移除图片';
-
-  @override
-  String get companionBackdropBlur => '背景模糊';
-
-  @override
-  String get companionBackdropDim => '背景遮罩';
-
-  @override
-  String get companionBackdropImageFailed => '这张图片暂时无法读取，换一张试试';
-
-  @override
-  String get companionAppearanceReset => '恢复默认';
-
-  @override
-  String get companionSpeechPullHint => '下拉看对话记录';
-
-  @override
-  String get companionBindSessionTitle => '绑定已有会话';
-
-  @override
-  String get companionBindSessionHint => '切回之前留在主机上的伙伴小屋对话';
-
-  @override
-  String get companionBindSessionSheetHint => '显示这台主机上原有的伙伴小屋对话（含已归档）。';
-
-  @override
-  String get companionBindSessionDisconnected => '现在连不上主机，连上以后再选吧。';
-
-  @override
-  String get companionBindSessionLoading => '正在查找伙伴小屋会话…';
-
-  @override
-  String get companionBindSessionEmpty => '这台主机上没有其他可绑定的伙伴小屋会话。';
-
-  @override
-  String get companionBindSessionLoadFailed => '暂时读不到主机上的会话列表，稍后再试。';
-
-  @override
-  String get companionBindSessionCurrent => '当前绑定';
-
-  @override
-  String get companionBindSessionArchived => '已归档';
-
-  @override
-  String get companionBindSessionConfirmTitle => '绑定这段对话？';
 
   @override
-  String companionBindSessionConfirmBody(String title) {
-    return '小屋会切到「$title」继续聊，当前对话会归档保留在主机上。若你曾让她忘过某些事，旧对话里原本说过的内容仍会留着。';
+  String peerMsgEachAlone(String room) {
+    return '在「$room」各想各的';
   }
-
-  @override
-  String get companionBindSessionConfirmAction => '绑定';
-
-  @override
-  String get companionBindSessionDone => '已经切回这段对话啦。';
-
-  @override
-  String get companionBindSessionUnsupported => '这台主机的引擎版本太旧，先升级主机再绑定旧会话吧。';
 
   @override
-  String get companionBindSessionInUse => '这段对话正绑在另一位伙伴身上。';
+  String get peerMsgEmptyReply => '未输出回复内容';
 
   @override
-  String get companionBindSessionFailed => '没绑上，稍后再试一次。';
+  String get peerMsgFinalReview => '全部完成 · 复核';
 
   @override
-  String companionHiveLineDecide(String room, String question) {
-    return '「$room」那边等你拿个主意：$question';
-  }
+  String get peerMsgFinalReviewBody => '所有任务已完成，检查整体是否一致并总结结果。';
 
   @override
-  String companionHiveLineChoose(String room, String question, String options) {
-    return '「$room」那边等你拿个主意：$question（$options）';
+  String peerMsgInRoomToAll(String room) {
+    return '在「$room」对大家说';
   }
 
   @override
-  String companionHiveLineAllow(String room, String agent) {
-    return '$agent 在「$room」里停着，等你点一下允许，去看看？';
+  String peerMsgInRoomToYou(String room) {
+    return '在「$room」对你说';
   }
 
   @override
-  String companionHiveLineTrouble(String room, String agent, String reason) {
-    return '「$room」里 $agent 做不下去了：$reason';
-  }
+  String get peerMsgNotice => '蜂巢消息';
 
   @override
-  String companionHiveLineStuck(String room, String task) {
-    return '「$room」停在「$task」了，要我去催一声吗？';
+  String peerMsgOpenedRoom(String room) {
+    return '发起了群「$room」';
   }
 
   @override
-  String companionHiveLinePaused(String room) {
-    return '「$room」里来回说了好多遍，先停下了。要继续吗？';
-  }
+  String get peerMsgSessionReset => '原会话未恢复，已在新会话继续';
 
   @override
-  String companionHiveLineDone(String room, String result) {
-    return '「$room」做完啦：$result';
-  }
+  String get peerMsgSynthesize => '汇总复核';
 
   @override
-  String companionHiveLineDonePlain(String room) {
-    return '「$room」做完啦，去看看？';
-  }
+  String get peerMsgTaskAssigned => '派发任务';
 
   @override
-  String companionHiveAway(String device) {
-    return '$device没连上';
+  String peerMsgTaskDoingBy(String who) {
+    return '$who 进行中';
   }
 
   @override
-  String companionHiveCard(String room, String status) {
-    return '群「$room」，$status';
+  String peerMsgTaskDoneBy(String who) {
+    return '$who 已完成';
   }
 
   @override
-  String get companionHiveHelpers => '默认找谁帮忙';
+  String get peerMsgTaskOffer => '新任务';
 
   @override
-  String get companionHiveHelpersAbout => '让她请 Agent 做事，没说找谁时，就找这几位。';
+  String get peerMsgTaskRefusedNote => '上次操作未获允许，可换个方式或向你确认';
 
   @override
-  String get companionHiveHelpersAll => '登录好的都找';
+  String get peerMsgTaskReminder => '继续任务';
 
   @override
-  String get companionHiveHelpersAllAbout => '在正在用的设备上';
+  String get peerMsgTaskYours => '进行中';
 
   @override
-  String companionHiveHelpersCount(int count) {
-    return '$count 位';
-  }
+  String get peerMsgTookOver => '已接手';
 
   @override
-  String get companionHiveHelpersNotHere => '这台设备上没有';
+  String get peerRoomTitle => '蜂巢';
 
   @override
-  String get companionHiveHelpersNobody => '连上有 Agent 的设备，就能在这里选。';
+  String get peerAllDone => '都做完了';
 
   @override
   String get computerThisComputer => '这台电脑';
@@ -10832,7 +8208,8 @@ class L10nZh extends L10n {
   String get computerSectionTitle => '电脑';
 
   @override
-  String get computerSectionFooter => '装有 DSH Pocket 桌面版的电脑，扫它的配对二维码即可，不需要账号和 SSH。';
+  String get computerSectionFooter =>
+      '装有 DSH Pocket 桌面版的电脑，扫它的配对二维码即可，不需要账号和 SSH。';
 
   @override
   String get computerPairEntry => '扫码配对电脑';
@@ -10975,7 +8352,8 @@ class L10nZh extends L10n {
   String get dshCredentialConfirmTitle => '确认导入到渠道';
 
   @override
-  String get dshCredentialConfirmBody => '该凭据标识对应的内容会被复制到渠道，并用于为所选 Agent 调用以下 API 地址：';
+  String get dshCredentialConfirmBody =>
+      '该凭据标识对应的内容会被复制到渠道，并用于为所选 Agent 调用以下 API 地址：';
 
   @override
   String get dshCredentialRefLabel => '凭据标识';
@@ -11275,7 +8653,8 @@ class L10nZh extends L10n {
   String get desktopFirewallMissingTitle => '允许局域网访问';
 
   @override
-  String get desktopFirewallMissingBody => '要让同一个 Wi-Fi 里的手机找到这台电脑，Windows 需要允许 DSH Pocket 主机接入专用网络，要你确认一次。';
+  String get desktopFirewallMissingBody =>
+      '要让同一个 Wi-Fi 里的手机找到这台电脑，Windows 需要允许 DSH Pocket 主机接入专用网络，要你确认一次。';
 
   @override
   String get desktopFirewallMissingAction => '允许通过防火墙';
@@ -11284,7 +8663,8 @@ class L10nZh extends L10n {
   String get desktopFirewallBlockedTitle => 'Windows 防火墙正在阻止连接';
 
   @override
-  String get desktopFirewallBlockedBody => 'Windows 里有一条阻止规则，同一个 Wi-Fi 里的手机暂时找不到这台电脑。确认后会自动换成专用网络放行规则。';
+  String get desktopFirewallBlockedBody =>
+      'Windows 里有一条阻止规则，同一个 Wi-Fi 里的手机暂时找不到这台电脑。确认后会自动换成专用网络放行规则。';
 
   @override
   String get desktopFirewallBlockedAction => '修复防火墙规则';
@@ -11311,7 +8691,8 @@ class L10nZh extends L10n {
   String get desktopEnterSends => '按 Enter 发送';
 
   @override
-  String get desktopEnterSendsHint => '开启后，Enter 发送、Shift+Enter 换行；关闭后，Ctrl/⌘+Enter 发送。';
+  String get desktopEnterSendsHint =>
+      '开启后，Enter 发送、Shift+Enter 换行；关闭后，Ctrl/⌘+Enter 发送。';
 
   @override
   String get desktopSoundsSection => '声音';
@@ -11338,7 +8719,8 @@ class L10nZh extends L10n {
   String get automaticDiagnosticsTitle => '自动故障分析';
 
   @override
-  String get automaticDiagnosticsHint => '默认关闭。仅本机前台且引擎就绪时发送，同类故障 24 小时内合并。关闭只停新请求，已发出的无法撤回。';
+  String get automaticDiagnosticsHint =>
+      '默认关闭。仅本机前台且引擎就绪时发送，同类故障 24 小时内合并。关闭只停新请求，已发出的无法撤回。';
 
   @override
   String get automaticDiagnosticsConsentTitle => '开启自动故障分析？';
@@ -11399,7 +8781,8 @@ class L10nZh extends L10n {
   String get systemImeOhosCollect => '导出最近的键盘几何';
 
   @override
-  String get systemImeOhosPrivacy => '复现问题后再点。只取近 120 秒主窗口键盘弹出、高度和避让记录（最多 64 条），不含打字内容或系统输入法日志。';
+  String get systemImeOhosPrivacy =>
+      '复现问题后再点。只取近 120 秒主窗口键盘弹出、高度和避让记录（最多 64 条），不含打字内容或系统输入法日志。';
 
   @override
   String get systemImeOhosUnavailable => '主窗口暂不可用，切回聊天页再试';
@@ -11408,7 +8791,8 @@ class L10nZh extends L10n {
   String get systemImeCollect => '采集本次日志';
 
   @override
-  String get systemImePrivacy => '复现后再采集，每次均需系统确认。仅读近 120 秒固定事件（最多 64 条），不含打字内容或原始日志，也不自动要权限。';
+  String get systemImePrivacy =>
+      '复现后再采集，每次均需系统确认。仅读近 120 秒固定事件（最多 64 条），不含打字内容或原始日志，也不自动要权限。';
 
   @override
   String get systemImeEvidenceLimits => '注：请求开关键盘不等于真的弹出了；结果为空或采集失败也不代表系统没问题。';
@@ -11465,7 +8849,8 @@ class L10nZh extends L10n {
   String get systemImeClear => '清除证据并取消采集';
 
   @override
-  String get systemImeMemory => '证据只放内存、重启即清，新采集会覆盖旧的。仅在手动「让 AI 看诊断」或导出 ZIP 时附带；清除不影响已导出的文件。';
+  String get systemImeMemory =>
+      '证据只放内存、重启即清，新采集会覆盖旧的。仅在手动「让 AI 看诊断」或导出 ZIP 时附带；清除不影响已导出的文件。';
 
   @override
   String get engineNewChatDefaultsLast => '新对话默认（上次选择）';
@@ -11480,10 +8865,12 @@ class L10nZh extends L10n {
   String get engineNewChatUseFixed => '固定默认';
 
   @override
-  String get engineNewChatDefaultsHint => '保存在当前主机，仅影响新对话的模型与思考深度。\n\n权限维持独立默认，不继承临时会话授权。';
+  String get engineNewChatDefaultsHint =>
+      '保存在当前主机，仅影响新对话的模型与思考深度。\n\n权限维持独立默认，不继承临时会话授权。';
 
   @override
-  String get engineNewChatDefaultsLegacy => '此引擎仅支持沿用上次选择，不支持固定默认，也无法确认切换时是否保存成功。';
+  String get engineNewChatDefaultsLegacy =>
+      '此引擎仅支持沿用上次选择，不支持固定默认，也无法确认切换时是否保存成功。';
 
   @override
   String get engineNewChatDefaultsUnsupported => '此主机没有可编辑的默认模型设置';
@@ -11492,16 +8879,19 @@ class L10nZh extends L10n {
   String get engineNewChatDefaultsSelectionUnavailable => '此模型或思考深度已不可用，请重新选择。';
 
   @override
-  String get engineNewChatDefaultsInheritedEffort => '主机基础配置已固定思考深度，此处无法为无思考模型清除，请先修改主机配置。';
+  String get engineNewChatDefaultsInheritedEffort =>
+      '主机基础配置已固定思考深度，此处无法为无思考模型清除，请先修改主机配置。';
 
   @override
   String get engineNewChatDefaultsSaving => '正在保存并确认默认值…';
 
   @override
-  String get engineNewChatDefaultsUnconfirmed => '未能确认完整默认值（可能被主机配置或其他客户端改过），请刷新检查模型与思考深度。';
+  String get engineNewChatDefaultsUnconfirmed =>
+      '未能确认完整默认值（可能被主机配置或其他客户端改过），请刷新检查模型与思考深度。';
 
   @override
-  String get engineModelDefaultSaveFailed => '当前对话已切换模型，但新对话默认未保存，请到「设置 › 模型」重试。';
+  String get engineModelDefaultSaveFailed =>
+      '当前对话已切换模型，但新对话默认未保存，请到「设置 › 模型」重试。';
 
   @override
   String get engineAccountSignedIn => '已登录 DeepSeek 账号';
@@ -11513,7 +8903,8 @@ class L10nZh extends L10n {
   String get engineAccountSignOutBusy => '退出会立即中断正在使用账号模型的任务，对话和文件会保留。';
 
   @override
-  String get engineAccountSignOutBody => '退出后账号模型不可用；对话、文件和 API Key 均会保留，随时可重登。';
+  String get engineAccountSignOutBody =>
+      '退出后账号模型不可用；对话、文件和 API Key 均会保留，随时可重登。';
 
   @override
   String get engineAccountSignOutUnknown => '无法确认是否有运行中的账号模型任务；若有，退出会立即中断。';
@@ -11576,7 +8967,8 @@ class L10nZh extends L10n {
   String get engineAccountClearKeyTitle => '清除 API Key？';
 
   @override
-  String get engineAccountClearKeyBody => '删除 App 内保存的 Key；若本机引擎正在运行，引擎里的 Key 也会一并清除。';
+  String get engineAccountClearKeyBody =>
+      '删除 App 内保存的 Key；若本机引擎正在运行，引擎里的 Key 也会一并清除。';
 
   @override
   String get engineAccountBrowserFailed => '没能打开浏览器';
@@ -12152,7 +9544,8 @@ class L10nZh extends L10n {
   String get engineProviderHeaders => '请求头（可选）';
 
   @override
-  String get engineProviderHeadersWarning => '请求头以明文保存且不做日志脱敏；敏感凭据请改用 API Key 或凭据引用。';
+  String get engineProviderHeadersWarning =>
+      '请求头以明文保存且不做日志脱敏；敏感凭据请改用 API Key 或凭据引用。';
 
   @override
   String get engineProviderHeaderName => '名称';
@@ -12176,7 +9569,8 @@ class L10nZh extends L10n {
   String get engineProviderHeaderDuplicate => '请求头名称重复（不区分大小写）';
 
   @override
-  String get engineProviderHeaderInvalidValue => '值仅限单行 Latin-1 文本，不可含换行或控制字符（Tab 除外）';
+  String get engineProviderHeaderInvalidValue =>
+      '值仅限单行 Latin-1 文本，不可含换行或控制字符（Tab 除外）';
 
   @override
   String get engineProviderDefaultUrl => '默认地址';
@@ -12324,7 +9718,8 @@ class L10nZh extends L10n {
   String get engineSubscriptionPlanNotEnabled => '此授权无法使用 ChatGPT 订阅模型。';
 
   @override
-  String get engineSubscriptionRevocationUnconfirmed => '本机已退出，但未能确认 OpenAI 是否已撤销授权。';
+  String get engineSubscriptionRevocationUnconfirmed =>
+      '本机已退出，但未能确认 OpenAI 是否已撤销授权。';
 
   @override
   String get engineProvidersSubscription => '订阅';
@@ -12701,7 +10096,8 @@ class L10nZh extends L10n {
   String get enginePersonaSuffix => '人设后缀';
 
   @override
-  String get enginePersonaFooter => '加在系统提示词的最前和最后，下一轮对话生效。可以用双花括号引用变量，变量名写错这一轮会失败。';
+  String get enginePersonaFooter =>
+      '加在系统提示词的最前和最后，下一轮对话生效。可以用双花括号引用变量，变量名写错这一轮会失败。';
 
   @override
   String get engineActionCards => '个性化推荐';
@@ -12878,7 +10274,8 @@ class L10nZh extends L10n {
   String get featuresPresetStandardDescription => '代码、文件和资料，适合大多数任务';
 
   @override
-  String get featuresPresetChatDescription => '接近 DeepSeek 网页端的对话：按需联网搜索、读链接，不读写文件，也不运行命令';
+  String get featuresPresetChatDescription =>
+      '接近 DeepSeek 网页端的对话：按需联网搜索、读链接，不读写文件，也不运行命令';
 
   @override
   String get featuresPresetPtcDescription => '批量调用工具，再筛选、统计、汇总';
@@ -13260,12 +10657,20 @@ class L10nZh extends L10n {
   }
 
   @override
-  String featuresCronMonthDaysAndWeekdays(String days, String weekdays, String months) {
+  String featuresCronMonthDaysAndWeekdays(
+    String days,
+    String weekdays,
+    String months,
+  ) {
     return '每月 $days 日且$weekdays$months';
   }
 
   @override
-  String featuresCronMonthDaysOrWeekdays(String days, String weekdays, String months) {
+  String featuresCronMonthDaysOrWeekdays(
+    String days,
+    String weekdays,
+    String months,
+  ) {
     return '每月 $days 日或$weekdays$months';
   }
 
@@ -13956,7 +11361,12 @@ class L10nZh extends L10n {
   }
 
   @override
-  String featuresPresetUpdateRequest(String name, String id, String replacing, String directory) {
+  String featuresPresetUpdateRequest(
+    String name,
+    String id,
+    String replacing,
+    String directory,
+  ) {
     return '更新 Agent 预设「$name」（$id）：在工作区写下这两个文件（内容原样），用 plugin_manager 先移除组合包 `$replacing`，再用 install_bundle 安装 `$directory` 目录。只做这些。\n\n';
   }
 
@@ -13987,16 +11397,19 @@ class L10nZh extends L10n {
   String get feelStreamHapticsHint => '回复出来时跟着轻震：文字很轻，新段落稍重，代码更脆，工具开始和返回各一下';
 
   @override
-  String get feelStreamHapticsCoarse => '这台手机的振动马达不够细腻，连着的轻震会糊成一片嗡嗡声，所以只保留点按、切换和完成这类震动';
+  String get feelStreamHapticsCoarse =>
+      '这台手机的振动马达不够细腻，连着的轻震会糊成一片嗡嗡声，所以只保留点按、切换和完成这类震动';
 
   @override
   String get feelSounds => '界面音效';
 
   @override
-  String get feelSoundsHint => '发送、回复完成或停下、等你确认、提问、出错、拨开关、长按、语音开关和切换模式时的提示音；跟随媒体音量，在 App 里按音量键就能调，手机静音或振动时不响';
+  String get feelSoundsHint =>
+      '发送、回复完成或停下、等你确认、提问、出错、拨开关、长按、语音开关和切换模式时的提示音；跟随媒体音量，在 App 里按音量键就能调，手机静音或振动时不响';
 
   @override
-  String get feelSoundsHintIos => '发送、回复完成或停下、等你确认、提问、出错、拨开关、长按、语音开关和切换模式时的提示音；跟随铃声音量，静音模式下不响';
+  String get feelSoundsHintIos =>
+      '发送、回复完成或停下、等你确认、提问、出错、拨开关、长按、语音开关和切换模式时的提示音；跟随铃声音量，静音模式下不响';
 
   @override
   String get feelLaunchSound => '启动音';
@@ -14048,16 +11461,19 @@ class L10nZh extends L10n {
   String get fileSharingWorkspaceTitle => '开放工作区共享';
 
   @override
-  String get fileSharingWorkspaceHint => '允许外部文件管理器或其他应用读写 /root/workspace（支持引擎运行期并发访问）。';
+  String get fileSharingWorkspaceHint =>
+      '允许外部文件管理器或其他应用读写 /root/workspace（支持引擎运行期并发访问）。';
 
   @override
-  String get fileSharingWorkspaceActive => '已开放：外部支持 SAF 的应用可读写 /root/workspace。';
+  String get fileSharingWorkspaceActive =>
+      '已开放：外部支持 SAF 的应用可读写 /root/workspace。';
 
   @override
   String get fileSharingRootMaintenanceTitle => 'Ubuntu 根目录（维护模式）';
 
   @override
-  String get fileSharingRootMaintenanceHint => '高危：停机并锁定引擎启动，供外部文件管理器读写完整 rootfs 抢修系统库或配置。';
+  String get fileSharingRootMaintenanceHint =>
+      '高危：停机并锁定引擎启动，供外部文件管理器读写完整 rootfs 抢修系统库或配置。';
 
   @override
   String get fileSharingRootMaintenanceActive => '已开启维护模式：引擎启动已锁定，用完请及时关闭。';
@@ -14066,7 +11482,8 @@ class L10nZh extends L10n {
   String get fileSharingOpenFilesTitle => '在文件管理器中查看';
 
   @override
-  String get fileSharingOpenFilesHint => '仅通过 Android 存储访问框架（SAF）开放，电脑 USB（MTP）不会显示此目录。';
+  String get fileSharingOpenFilesHint =>
+      '仅通过 Android 存储访问框架（SAF）开放，电脑 USB（MTP）不会显示此目录。';
 
   @override
   String get fileSharingWorking => '处理中…';
@@ -14088,7 +11505,8 @@ class L10nZh extends L10n {
   String get fileSharingBannerTitle => 'Ubuntu 根目录维护模式已开启';
 
   @override
-  String get fileSharingBannerBody => '引擎启动已锁定，外部文件管理器现可读写 rootfs。修复完成后请关闭维护模式。';
+  String get fileSharingBannerBody =>
+      '引擎启动已锁定，外部文件管理器现可读写 rootfs。修复完成后请关闭维护模式。';
 
   @override
   String get fileSharingBannerOpen => '挂载说明';
@@ -14107,7 +11525,8 @@ class L10nZh extends L10n {
       '当前系统未提供原生文件选择器入口（常见于部分国产定制系统），请使用支持 SAF 的外部文件管理器手动挂载：\n\n1. 打开 MT 管理器或 Material Files\n2. 在侧边栏选择「添加本地存储」/「存储访问框架」\n3. 在列表中选择「DSH Pocket」对应的工作区或根目录完成授权\n\n提示：电脑通过 USB（MTP）连接手机时不会显示此目录；关闭上方开关后会立即断开旧书签权限。';
 
   @override
-  String get fileSharingMountGuideEnableFirst => '请先开启「开放工作区共享」或「Ubuntu 根目录（维护模式）」，再前往外部文件管理器挂载。';
+  String get fileSharingMountGuideEnableFirst =>
+      '请先开启「开放工作区共享」或「Ubuntu 根目录（维护模式）」，再前往外部文件管理器挂载。';
 
   @override
   String get fileSharingFailureAction => '根目录维护模式';
@@ -14169,7 +11588,8 @@ class L10nZh extends L10n {
   String get harmonyBackgroundAway => '离开屏幕后';
 
   @override
-  String get harmonyBackgroundLocal => '进行中的对话短暂运行后会随应用暂停（时长由系统决定），切回 App 后会尽量续跑';
+  String get harmonyBackgroundLocal =>
+      '进行中的对话短暂运行后会随应用暂停（时长由系统决定），切回 App 后会尽量续跑';
 
   @override
   String get harmonyBackgroundRemoteTitle => '已连接的远程主机';
@@ -14208,7 +11628,8 @@ class L10nZh extends L10n {
   String get harmonyPageUnavailable => '这个版本没有这个页面';
 
   @override
-  String get harmonyNotificationSettingsFailed => '没能打开系统设置。到「设置 → 通知和状态栏 → DSH Go」里开启';
+  String get harmonyNotificationSettingsFailed =>
+      '没能打开系统设置。到「设置 → 通知和状态栏 → DSH Go」里开启';
 
   @override
   String get harmonySearchUnavailable => '这个版本没有这项功能';
@@ -14220,7 +11641,8 @@ class L10nZh extends L10n {
   String get harmonyCredentialsUnreadable => '已保存的密钥无法读取';
 
   @override
-  String get harmonyCredentialsUnreadableHint => '已保存的密钥无法读取。到「设置 → 隐私与分享」清除后再试';
+  String get harmonyCredentialsUnreadableHint =>
+      '已保存的密钥无法读取。到「设置 → 隐私与分享」清除后再试';
 
   @override
   String get harmonyCredentialsClear => '清除已保存的密钥';
@@ -14308,7 +11730,8 @@ class L10nZh extends L10n {
   String get harmonyUninstallHint => '删除已解压的运行环境和本机数据';
 
   @override
-  String get harmonyUninstallBody => '将一并删除本机对话、工作区、插件、设置、界面配置与技能，随后重开 App。\n\n安装包自带的运行环境仍会保留，需卸载 App 才能释放。';
+  String get harmonyUninstallBody =>
+      '将一并删除本机对话、工作区、插件、设置、界面配置与技能，随后重开 App。\n\n安装包自带的运行环境仍会保留，需卸载 App 才能释放。';
 
   @override
   String get harmonyKwEngineUninstall => '卸载,删除运行环境,清理本机数据';
@@ -14386,7 +11809,8 @@ class L10nZh extends L10n {
   String get harmonyVoiceSystemHintChinese => '使用系统的语音识别，只认中文';
 
   @override
-  String get harmonyVoiceAutoHint => '有 DeepSeek 账号或 API Key 时用 DeepSeek，否则用系统识别';
+  String get harmonyVoiceAutoHint =>
+      '有 DeepSeek 账号或 API Key 时用 DeepSeek，否则用系统识别';
 
   @override
   String get harmonyVoiceSystemUnavailable => '系统语音识别不可用';
@@ -14419,7 +11843,8 @@ class L10nZh extends L10n {
   String get harmonyBackgroundSubtitleLong => '应用离开屏幕后，正在跑的对话会尽量继续';
 
   @override
-  String get harmonyBackgroundLocalLong => '支持申请系统长时任务，让对话在后台继续跑（通知栏会有提示）。\n\n若被系统拒绝或收回，对话会暂停，切回 App 后尽量续跑';
+  String get harmonyBackgroundLocalLong =>
+      '支持申请系统长时任务，让对话在后台继续跑（通知栏会有提示）。\n\n若被系统拒绝或收回，对话会暂停，切回 App 后尽量续跑';
 
   @override
   String get harmonyEngineBackgroundHintLong => '离开屏幕后，正在跑的对话会尽量继续';
@@ -14481,708 +11906,11 @@ class L10nZh extends L10n {
   String get harmonyPluginVoiceUnavailable => '这台设备不能听你开口';
 
   @override
-  String get hiveTitle => '蜂巢';
-
-  @override
-  String get hiveSubtitle => '看 Agent 们在哪、在做什么，拉几个一起做事';
-
-  @override
-  String get hiveYou => '你';
-
-  @override
-  String get hiveOnline => '在线';
-
-  @override
-  String get hiveBusy => '在忙';
-
-  @override
-  String get hiveIdle => '空闲';
-
-  @override
-  String get hiveWaitsForYou => '等你决定';
-
-  @override
-  String hiveCounts(int devices, int agents, int busy) {
-    return '$devices 台设备 · $agents 个 Agent · $busy 个在忙';
-  }
-
-  @override
-  String hiveCountsQuiet(int devices, int agents) {
-    return '$devices 台设备 · $agents 个 Agent';
-  }
-
-  @override
-  String get hiveLastHour => '最近 1 小时';
-
-  @override
-  String hiveBackToNow(String time) {
-    return '$time · 回到现在';
-  }
-
-  @override
-  String get hiveJustNow => '刚刚';
-
-  @override
-  String hiveSecondsAgo(int count) {
-    return '$count 秒前';
-  }
-
-  @override
-  String hiveMinutesAgo(int count) {
-    return '$count 分钟前';
-  }
-
-  @override
-  String hiveHoursAgo(int count) {
-    return '$count 小时前';
-  }
-
-  @override
-  String hiveDaysAgo(int count) {
-    return '$count 天前';
-  }
-
-  @override
-  String hiveClaimed(String task) {
-    return '认领了「$task」';
-  }
-
-  @override
-  String hiveFinished(String task) {
-    return '做完了「$task」';
-  }
-
-  @override
-  String hiveGaveBack(String task) {
-    return '放下了「$task」';
-  }
-
-  @override
-  String hiveAsksYou(String question) {
-    return '问你：$question';
-  }
-
-  @override
-  String hiveWaitsOn(String task) {
-    return '等你：$task';
-  }
-
-  @override
-  String hiveDoing(String agent, String task) {
-    return '$agent 在$task';
-  }
-
-  @override
-  String get hiveAllDone => '都做完了';
-
-  @override
-  String get hiveNobodyYet => '等人认领';
-
-  @override
-  String get hiveStopped => '停下了';
-
-  @override
-  String hiveNoTasks(String agent) {
-    return '$agent 在看怎么分工';
-  }
-
-  @override
-  String get hiveNewRoom => '拉一个群';
-
-  @override
-  String get hiveNewRoomHint => '想做成什么？';
-
-  @override
-  String get hiveNewRoomWho => '叫上谁';
-
-  @override
-  String get hiveNewRoomWhere => '在哪个文件夹';
-
-  @override
-  String get hiveNewRoomHome => '主目录';
-
-  @override
-  String get hiveNewRoomStart => '开始';
-
-  @override
-  String get hiveEmptyTitle => '还没有一起做过事';
-
-  @override
-  String get hiveEmptyText => '拉几个 Agent 进一个群，说说想做成什么，它们自己分工。';
-
-  @override
-  String get hiveNoAgents => '这里还没有 Agent';
-
-  @override
-  String get hiveNoAgentsText => '连上一台电脑，或在设置里装一个 Agent，它就会住进来。';
-
-  @override
-  String hiveSayTo(String name) {
-    return '对$name说…';
-  }
-
-  @override
-  String get hiveEverybody => '大家';
-
-  @override
-  String get hiveOpenChat => '进入对话';
-
-  @override
-  String get hiveNewChatWith => '新对话';
-
-  @override
-  String get hiveFilesAdd => '加图片或文件';
-
-  @override
-  String get hiveFilesPictures => '图片';
-
-  @override
-  String get hiveFilesFiles => '文件';
-
-  @override
-  String hiveFilesTooMany(int count) {
-    return '一次最多带 $count 个';
-  }
-
-  @override
-  String hiveFilesTooBig(String size) {
-    return '超过 $size 的没有加上';
-  }
-
-  @override
-  String get hiveFilesFailed => '没能读取';
-
-  @override
-  String hiveFilesRemove(String name) {
-    return '去掉 $name';
-  }
-
-  @override
-  String get hiveFilesElsewhere => '在另一台设备上';
-
-  @override
-  String get hiveFilesOnly => '见附件';
-
-  @override
-  String hiveRecipientKey(String name) {
-    return '对谁说：$name';
-  }
-
-  @override
-  String get roomMembersTitle => '成员';
-
-  @override
-  String get roomMemberAway => '没连上';
-
-  @override
-  String hiveOpenChatOf(String name) {
-    return '进入 $name 的对话';
-  }
-
-  @override
-  String get hiveAsksTitle => '等你决定';
-
-  @override
-  String hiveAsksMore(int count) {
-    return '还有 $count 条';
-  }
-
-  @override
-  String hiveAsksApproveAllOnce(int count) {
-    return '全部允许本次 ($count)';
-  }
-
-  @override
-  String get hiveAskWantsLeave => '等你允许';
-
-  @override
-  String get hiveAskAsksYou => '问你';
-
-  @override
-  String get hiveAskAllow => '允许';
-
-  @override
-  String get hiveAskAlways => '总是允许';
-
-  @override
-  String get hiveAskDeny => '拒绝';
-
-  @override
-  String hiveAskAllowForRoom(String name) {
-    return '本房间放行 $name';
-  }
-
-  @override
-  String get hiveAskRejectWithReason => '拒绝并说明原因';
-
-  @override
-  String get hiveAskRejectReasonHint => '说明拒绝原因…';
-
-  @override
-  String get hiveAskOwnWords => '用你的话回答…';
-
-  @override
-  String get hiveAskFailed => '没送到，再试一次';
-
-  @override
-  String get hiveModeAsk => '每次询问';
-
-  @override
-  String get hiveModeAuto => '自动编辑';
-
-  @override
-  String get hiveModePlan => '计划';
-
-  @override
-  String get hiveModeReadOnly => '只读';
-
-  @override
-  String get hiveModeBypass => '全部放行';
-
-  @override
-  String hiveModeSemantics(String name, String mode) {
-    return '$name的权限：$mode';
-  }
-
-  @override
-  String hiveSeatModeTitle(String name) {
-    return '$name 的权限';
-  }
-
-  @override
-  String get hiveNewRoomPermissions => '各成员权限';
-
-  @override
-  String get hiveKeyTooltip => '蜂巢';
-
-  @override
-  String hiveKeyRoom(String room) {
-    return '回到群「$room」';
-  }
-
-  @override
-  String get hiveSend => '发送';
-
-  @override
-  String get hiveClose => '关闭';
-
-  @override
-  String hiveExchanged(int count) {
-    return '来往 $count 条';
-  }
-
-  @override
-  String get hiveThisDevice => '你手上的这台';
-
-  @override
-  String get hiveConnected => '已连接';
-
-  @override
-  String roomMembers(int agents) {
-    return '$agents 个 Agent 和你';
-  }
-
-  @override
-  String get roomBoard => '看板';
-
-  @override
-  String roomProgress(int total, int done) {
-    return '$total 件做完 $done 件';
-  }
-
-  @override
-  String get roomNobody => '没人认领';
-
-  @override
-  String get roomYourCall => '等你';
-
-  @override
-  String roomTook(String agent, int minutes) {
-    return '$agent 用了 $minutes 分钟';
-  }
-
-  @override
-  String get roomGiveTo => '叫谁来做';
-
-  @override
-  String roomAddTo(String agent) {
-    return '补一句给 $agent…';
-  }
-
-  @override
-  String roomAbout(String task, String text) {
-    return '「$task」$text';
-  }
-
-  @override
-  String roomWhole(int count) {
-    return '看原文 · $count 字';
-  }
-
-  @override
-  String get roomLess => '收起';
-
-  @override
-  String roomWorking(String agent, String task) {
-    return '$agent 在$task';
-  }
-
-  @override
-  String get roomPaused => '都停下了，说句话就接着做';
-
-  @override
-  String get roomAddTask => '加一件事';
-
-  @override
-  String get roomStopAll => '全部停下';
-
-  @override
-  String get roomOther => '别的…';
-
-  @override
-  String roomFailed(String reason) {
-    return '没有送到：$reason';
-  }
-
-  @override
-  String roomWaitsFor(String task) {
-    return '要等「$task」';
-  }
-
-  @override
-  String hiveTrouble(String reason) {
-    return '没能继续：$reason';
-  }
-
-  @override
-  String get hiveAfresh => '原来的对话打不开了，换了一个新的接着做';
-
-  @override
-  String get roomNewTask => '要做什么？';
-
-  @override
-  String roomHeldUp(String agent) {
-    return '$agent 在等你允许一个操作';
-  }
-
-  @override
-  String hiveStuck(String task) {
-    return '停在「$task」';
-  }
-
-  @override
-  String roomStuck(String task) {
-    return '停在「$task」了，说句话就接着做';
-  }
-
-  @override
-  String hiveStill(int minutes) {
-    return '$minutes 分钟没动静';
-  }
-
-  @override
-  String hiveStillWho(String agent, int minutes) {
-    return '$agent $minutes 分钟没动静了';
-  }
-
-  @override
-  String get hiveHow => '怎么做';
-
-  @override
-  String get hiveHowSplit => '分工做';
-
-  @override
-  String get hiveHowSplitAbout => '拆成几件，各做一份';
-
-  @override
-  String get hiveHowEach => '各想各的';
-
-  @override
-  String get hiveHowEachAbout => '都答一遍，再合成结论';
-
-  @override
-  String hiveNewRoomSplit(String agent) {
-    return '$agent 先看怎么分，别的来认领。可按成员单独设置权限，进群后也能随时改。';
-  }
-
-  @override
-  String get hiveNewRoomFirst => '由谁开头';
-
-  @override
-  String hiveNewRoomSplitWith(String agent, String others) {
-    return '$agent 先看怎么分，$others 同时开始熟悉情况，别的来认领。可按成员单独设置权限，进群后也能随时改。';
-  }
-
-  @override
-  String hiveNewRoomEach(String agent) {
-    return '互相看不到，都答完了由 $agent 合成一个结论。可按成员单独设置权限。';
-  }
-
-  @override
-  String get hiveNewRoomElsewhere => '别的设备上用同名的文件夹，没有就用主目录';
-
-  @override
-  String get hiveAcross => '和其他设备互通';
-
-  @override
-  String get hiveAcrossAbout => '经过这台手机传话：互相提问，进同一个群';
-
-  @override
-  String roomAway(String agents) {
-    return '$agents 的设备没连上，回来会接着做';
-  }
-
-  @override
-  String get hiveLook => '叫别的 Agent 看看';
-
-  @override
-  String get hiveLookHint => '请它独立看一遍，意见带回这里';
-
-  @override
-  String get hiveLookFocus => '重点看什么？可以不填';
-
-  @override
-  String get hiveLookGo => '请它看看';
-
-  @override
-  String hiveLookAsk(String agents) {
-    return '请 $agents 独立看一遍你刚才做的。告诉我它提了什么，你同意哪些、改了哪些。';
-  }
-
-  @override
-  String hiveLookAskFocus(String agents, String focus) {
-    return '请 $agents 独立看一遍你刚才做的，重点看：$focus。告诉我它提了什么，你同意哪些、改了哪些。';
-  }
-
-  @override
-  String hiveViewOf(String agent) {
-    return '$agent 的看法';
-  }
-
-  @override
-  String hiveThinking(String agents) {
-    return '$agents 还在想';
-  }
-
-  @override
-  String get roomSee => '去看看';
-
-  @override
-  String get roomSideOpen => '群的详情';
-
-  @override
-  String roomSideStarted(String ago) {
-    return '$ago开始';
-  }
-
-  @override
-  String get roomSideTasks => '任务';
-
-  @override
-  String get roomSideSaid => '发言';
-
-  @override
-  String get roomSideTime => '用时';
-
-  @override
-  String roomSpanMinutes(int minutes) {
-    return '$minutes 分钟';
-  }
-
-  @override
-  String roomSpanHours(int hours, int minutes) {
-    return '$hours 小时 $minutes 分';
-  }
-
-  @override
-  String roomSideSayTo(String agent) {
-    return '对$agent说';
-  }
-
-  @override
-  String get roomSideFiles => '图片和文件';
-
-  @override
-  String get roomSideFolder => '工作目录';
-
-  @override
-  String get roomSideCopyFolder => '复制工作目录';
-
-  @override
-  String get roomLiveThinking => '在想…';
-
-  @override
-  String roomLiveBefore(String what) {
-    return '刚才：$what';
-  }
-
-  @override
-  String get roomMade => '产出';
-
-  @override
-  String get roomMadeGone => '文件不在了，或者太大，这里看不了';
-
-  @override
-  String get roomMadeNoPreview => '这种文件在这里看不了';
-
-  @override
-  String get hiveNowTitle => '正在进行';
-
-  @override
-  String hiveLastHourCount(int count) {
-    return '$count 条动态';
-  }
-
-  @override
-  String get roomDigestProgress => '进展';
-
-  @override
-  String get roomDigestStuck => '卡着';
-
-  @override
-  String get roomDigestYours => '等你';
-
-  @override
-  String get roomDigestNothing => '还没有做完的事';
-
-  @override
-  String roomDigestSilent(String agent, String task, int minutes) {
-    return '$agent 在「$task」上 $minutes 分钟没动静';
-  }
-
-  @override
-  String roomDigestWaits(String task, String other) {
-    return '「$task」在等「$other」';
-  }
-
-  @override
-  String get roomChronicleTitle => '时间脉络';
-
-  @override
-  String roomChronicleGap(String span) {
-    return '休止 $span';
-  }
-
-  @override
-  String roomChronicleSteps(int count) {
-    return '推进了 $count 步';
-  }
-
-  @override
-  String roomChronicleSaid(int count) {
-    return '$count 句话';
-  }
-
-  @override
-  String roomChronicleMore(int count) {
-    return '更早的 $count 条';
-  }
-
-  @override
-  String hiveMsgInRoomToYou(String room) {
-    return '在「$room」对你说';
-  }
-
-  @override
-  String hiveMsgInRoomToAll(String room) {
-    return '在「$room」对大家说';
-  }
-
-  @override
-  String hiveMsgOpenedRoom(String room) {
-    return '发起了群「$room」';
-  }
-
-  @override
-  String hiveMsgEachAlone(String room) {
-    return '在「$room」各想各的';
-  }
-
-  @override
-  String hiveMsgAssignedInRoom(String room) {
-    return '在「$room」指派任务';
-  }
-
-  @override
-  String hiveMsgAnsweredInRoom(String room) {
-    return '在「$room」回复';
-  }
-
-  @override
-  String get hiveMsgTookOver => '已接手';
-
-  @override
-  String get hiveMsgCompletedTask => '已完成';
-
-  @override
-  String get hiveMsgTaskOffer => '新任务';
-
-  @override
-  String get hiveMsgTaskAssigned => '派发任务';
-
-  @override
-  String get hiveMsgTaskReminder => '继续任务';
-
-  @override
-  String get hiveMsgTaskRefusedNote => '上次操作未获允许，可换个方式或向你确认';
-
-  @override
-  String get hiveMsgSynthesize => '汇总复核';
-
-  @override
-  String get hiveMsgFinalReview => '全部完成 · 复核';
-
-  @override
-  String get hiveMsgFinalReviewBody => '所有任务已完成，检查整体是否一致并总结结果。';
-
-  @override
-  String get hiveMsgNotice => '蜂巢消息';
-
-  @override
-  String get hiveMsgEmptyReply => '未输出回复内容';
-
-  @override
-  String hiveMsgContextTasks(int count) {
-    return '$count 项任务';
-  }
-
-  @override
-  String hiveMsgContextNews(int count) {
-    return '$count 条动态';
-  }
-
-  @override
-  String hiveMsgContextRoom(String room) {
-    return '群「$room」';
-  }
-
-  @override
-  String get hiveMsgTaskYours => '进行中';
-
-  @override
-  String hiveMsgTaskDoneBy(String who) {
-    return '$who 已完成';
-  }
-
-  @override
-  String hiveMsgTaskDoingBy(String who) {
-    return '$who 进行中';
-  }
-
-  @override
-  String get hiveMsgSessionReset => '原会话未恢复，已在新会话继续';
-
-  @override
-  String get roomPrivateChat => '私聊';
-
-  @override
-  String get roomMemberChat => '成员对话';
-
-  @override
   String get hostDetailsConnectionType => '连接方式';
 
   @override
-  String get hostDetailsSshNetworkHint => '通过 SSH 隧道连接。此连接不提供 LAN / P2P 路径检测或延迟测量。';
+  String get hostDetailsSshNetworkHint =>
+      '通过 SSH 隧道连接。此连接不提供 LAN / P2P 路径检测或延迟测量。';
 
   @override
   String get hubSessionDetails => '对话详情';
@@ -15311,7 +12039,8 @@ class L10nZh extends L10n {
   String get hubSettingsStorageAllow => '允许读写';
 
   @override
-  String get hubSettingsStorageDenied => '没有拿到存储权限。到系统设置里给 DSH Pocket 开启「所有文件访问」后再试';
+  String get hubSettingsStorageDenied =>
+      '没有拿到存储权限。到系统设置里给 DSH Pocket 开启「所有文件访问」后再试';
 
   @override
   String get hubSettingsRestartRequired => '重启引擎后生效';
@@ -15769,7 +12498,8 @@ class L10nZh extends L10n {
   String get hubHardwareEnterSends => '外接键盘按 Enter 发送';
 
   @override
-  String get hubHardwareEnterSendsHint => '开启后，Shift+Enter 换行。屏幕键盘仍换行；Ctrl/⌘+Enter 始终可发送。';
+  String get hubHardwareEnterSendsHint =>
+      '开启后，Shift+Enter 换行。屏幕键盘仍换行；Ctrl/⌘+Enter 始终可发送。';
 
   @override
   String get hubQuickPanel => '左滑快捷入口';
@@ -15919,7 +12649,8 @@ class L10nZh extends L10n {
   String get stargazerInspectZoom => '放大微距';
 
   @override
-  String get stargazerSheetLead => '每一颗 Star 都是让这条小飞鱼游向更远海域的灯塔。通过 GitHub 零权限只读核验后，这枚珐琅鎏金星章将永久镌刻你的名字。';
+  String get stargazerSheetLead =>
+      '每一颗 Star 都是让这条小飞鱼游向更远海域的灯塔。通过 GitHub 零权限只读核验后，这枚珐琅鎏金星章将永久镌刻你的名字。';
 
   @override
   String get stargazerSignInTitle => '连接 GitHub 核验 Star';
@@ -15961,7 +12692,8 @@ class L10nZh extends L10n {
   String get stargazerForgedTitle => '鎏金星章已为你铸就';
 
   @override
-  String get stargazerForgedBody => '这枚星章已常驻在关于页与深海藏品匣中；下次去伙伴小屋看看，她也有一句悄悄话想对你说。';
+  String get stargazerForgedBody =>
+      '这枚星章已常驻在关于页与深海藏品匣中；下次去伙伴小屋看看，她也有一句悄悄话想对你说。';
 
   @override
   String get stargazerEngravedAccount => '镌刻署名';
@@ -15971,156 +12703,6 @@ class L10nZh extends L10n {
 
   @override
   String get stargazerSwitchAccount => '切换 GitHub 账号';
-
-  @override
-  String get whaleIslandTitle => '鲸屿 · 3D 盒庭';
-
-  @override
-  String whaleIslandNumberedTitle(int serialNo) {
-    return '第 $serialNo 号鲸屿';
-  }
-
-  @override
-  String get whaleIslandCardLitPendingSubtitle => '暖灯已亮 · 同步领取你的全球鲸屿编号';
-
-  @override
-  String get whaleIslandOneTapStarCta => '一键前往点 Star，领取我的专属鲸屿';
-
-  @override
-  String whaleIslandVerifyNowSignedIn(String login) {
-    return '已点过 Star？立即核验 @$login';
-  }
-
-  @override
-  String get whaleIslandVerifyNowConnect => '已点过 Star？连接 GitHub 立即领取';
-
-  @override
-  String get whaleIslandReturnGuideSignedIn => '点完 Star 切回应用，将自动为你核验并刻上专属编号';
-
-  @override
-  String get whaleIslandReturnGuideSignIn => '点完 Star 回来后，一步连接 GitHub 即可领取全球唯一编号';
-
-  @override
-  String whaleIslandDaysTogether(int days) {
-    return '同行 $days 天';
-  }
-
-  @override
-  String get whaleIslandMoodNight => '深夜';
-
-  @override
-  String get whaleIslandMoodSunset => '落日';
-
-  @override
-  String get whaleIslandMoodMorning => '清晨';
-
-  @override
-  String get whaleIslandCamOverview => '全览';
-
-  @override
-  String get whaleIslandCamWhale => '小鲸鱼';
-
-  @override
-  String get whaleIslandCamPlaque => '铭牌';
-
-  @override
-  String get whaleIslandSyncNumber => '同步鲸屿编号';
-
-  @override
-  String get whaleIslandSyncingNumber => '正在领取全球鲸屿编号…';
-
-  @override
-  String get whaleIslandClaimSyncError => 'Star 已核验成功！鲸屿发号服务暂时未连上，可随时轻点「同步鲸屿编号」补领全球顺号。';
-
-  @override
-  String get whaleIslandClaimUnauthorized => 'GitHub 登录态已失效，请重新连接后同步鲸屿编号。';
-
-  @override
-  String get whaleIslandStageLoading => '正在点亮 3D 鲸屿暖灯…';
-
-  @override
-  String get whaleIslandStageUnavailable => '3D 鲸屿引擎暂时无法加载，可稍后重试。';
-
-  @override
-  String get whaleIslandZeroScopeNote => '零仓库写权限 · 仅核验公开点星状态';
-
-  @override
-  String whaleIslandUnlockCelebration(int serialNo) {
-    return '欢迎回家，第 $serialNo 号鲸屿的主人';
-  }
-
-  @override
-  String whaleIslandStatsScarcity(int claimed, String nextSerial) {
-    return '$claimed 位观星者已入驻 · 下一顺号 NO. $nextSerial';
-  }
-
-  @override
-  String get whaleIslandSettingsEntryTitle => '鲸屿 · 专属 3D 小屋';
-
-  @override
-  String get whaleIslandSettingsEntryUnlit => '点 Star 领取专属编号';
-
-  @override
-  String get whaleIslandEntryValueUnlit => '点 Star 领取';
-
-  @override
-  String whaleIslandSettingsEntryLit(int serial) {
-    return '第 $serial 号鲸屿 · 进入 360° 盒庭';
-  }
-
-  @override
-  String get whaleIslandStarPromptCardTitle => '点亮 Star，领走你的全球唯一 3D 小屋';
-
-  @override
-  String get whaleIslandStarPromptCardSub => '829,440 种绝版组合 · 专属金属浮雕编号铭牌';
-
-  @override
-  String get whaleIslandStarPromptPreviewBtn => '先逛 3D 小屋';
-
-  @override
-  String get whaleIslandPosterBtn => '卡片';
-
-  @override
-  String get whaleIslandPosterTitle => '鲸屿卡片';
-
-  @override
-  String get whaleIslandPosterSave => '保存到相册';
-
-  @override
-  String get whaleIslandPosterShare => '分享卡片';
-
-  @override
-  String get whaleIslandPosterSaved => '已保存到相册';
-
-  @override
-  String get whaleIslandPosterSaveFailed => '保存失败，可改用系统分享';
-
-  @override
-  String get whaleIslandPosterUnlitHint => '点亮 Star，领取你的编号';
-
-  @override
-  String get whaleIslandCardUnnumbered => '鲸屿 · 待编号';
-
-  @override
-  String get whaleIslandCardPalette => '卡片配色';
-
-  @override
-  String get whaleIslandCardVerseCreamStudio => '午后的光落在画布上，\n什么都不急。';
-
-  @override
-  String get whaleIslandCardVerseMidnightGalaxy => '夜很深的时候，\n星星和灯都还醒着。';
-
-  @override
-  String get whaleIslandCardVerseForestLetter => '信写到一半，\n窗外的树又绿了一些。';
-
-  @override
-  String get whaleIslandCardVerseSunsetAmber => '太阳落下去的时候，\n屋子亮了起来。';
-
-  @override
-  String get whaleIslandCardVerseDeepseaCabin => '舱外是很深的海，\n舱里是很暖的灯。';
-
-  @override
-  String get whaleIslandCardVerseSakuraLoft => '茶凉了一半，\n花还在落。';
 
   @override
   String get iosSaveToFiles => '存到「文件」';
@@ -16138,10 +12720,12 @@ class L10nZh extends L10n {
   String get iosEnableBanners => '横幅不弹时，到系统设置打开「横幅」';
 
   @override
-  String get iosNotificationSettingsFailed => '没能打开系统设置。到「设置 → DSH Pocket → 通知」里开启';
+  String get iosNotificationSettingsFailed =>
+      '没能打开系统设置。到「设置 → DSH Pocket → 通知」里开启';
 
   @override
-  String get iosRemoteAlertsRequirement => '远程主机提醒需保持 App 在前台，切到后台片刻后会被系统挂起；本机任务可借助后台保活继续运行';
+  String get iosRemoteAlertsRequirement =>
+      '远程主机提醒需保持 App 在前台，切到后台片刻后会被系统挂起；本机任务可借助后台保活继续运行';
 
   @override
   String get iosVoiceSystemHint => '使用系统的语音识别';
@@ -16150,10 +12734,12 @@ class L10nZh extends L10n {
   String get iosVoiceAllowSystem => '请在系统设置里允许语音识别';
 
   @override
-  String get iosPluginsPermissionLocalThirdParty => '插件与 DSH 同权：可读写文件、执行命令、读 API Key，不受工作区沙箱限制。\n\n第三方提供，未经 DSH 官方审核。';
+  String get iosPluginsPermissionLocalThirdParty =>
+      '插件与 DSH 同权：可读写文件、执行命令、读 API Key，不受工作区沙箱限制。\n\n第三方提供，未经 DSH 官方审核。';
 
   @override
-  String get iosPluginsPermissionLocalTrusted => '插件与 DSH 同权：可读写文件、执行命令、读 API Key，不受工作区沙箱限制。\n\n请只装你信任的插件。';
+  String get iosPluginsPermissionLocalTrusted =>
+      '插件与 DSH 同权：可读写文件、执行命令、读 API Key，不受工作区沙箱限制。\n\n请只装你信任的插件。';
 
   @override
   String get iosIconChanged => '桌面图标已更换';
@@ -16162,10 +12748,12 @@ class L10nZh extends L10n {
   String get iosPhotosDenied => '没有相册权限，未能保存';
 
   @override
-  String get iosRelocationOriginUnavailable => '检测到旧对话，但原路径已找不到。数据完好，这些对话暂无法继续。';
+  String get iosRelocationOriginUnavailable =>
+      '检测到旧对话，但原路径已找不到。数据完好，这些对话暂无法继续。';
 
   @override
-  String get iosRelocationSessionIsolated => '部分对话迁移失败，已单独保留原文件与日志，可在「诊断」中导出反馈。';
+  String get iosRelocationSessionIsolated =>
+      '部分对话迁移失败，已单独保留原文件与日志，可在「诊断」中导出反馈。';
 
   @override
   String get iosAccessSubtitle => '各项功能用到的系统权限';
@@ -16174,7 +12762,8 @@ class L10nZh extends L10n {
   String get iosLinuxTitle => 'Linux 环境';
 
   @override
-  String get iosLinuxIntro => '装好并重启本机引擎后，普通命令会在 Linux 中运行，Python 等可用 apk 另装。\n\n改系统仍需单次审批，App 只开放工作区和临时目录。';
+  String get iosLinuxIntro =>
+      '装好并重启本机引擎后，普通命令会在 Linux 中运行，Python 等可用 apk 另装。\n\n改系统仍需单次审批，App 只开放工作区和临时目录。';
 
   @override
   String get iosLinuxInstall => '安装 Linux 环境';
@@ -16237,7 +12826,8 @@ class L10nZh extends L10n {
   String get iosLinuxStatePaused => '已暂停';
 
   @override
-  String get iosLinuxSuspendedBody => '上次退出时 Linux 有命令未结束，可能导致了闪退。\n\n为防再次闪退，已先暂停 Linux（不影响其他功能），需要时可重新启用。';
+  String get iosLinuxSuspendedBody =>
+      '上次退出时 Linux 有命令未结束，可能导致了闪退。\n\n为防再次闪退，已先暂停 Linux（不影响其他功能），需要时可重新启用。';
 
   @override
   String get iosLinuxResume => '重新启用 Linux 环境';
@@ -16313,7 +12903,8 @@ class L10nZh extends L10n {
   String get iosPhoneLinkReadOnly => '连接正常，可读屏和打开应用；点按、滚动和输入需使用 XCTest 增强';
 
   @override
-  String get iosPhoneLinkErrorServices => '当前开发者服务不支持此 CoreDevice 连接（已有镜像时重下未必有效）。\n\n请改用 XCTest 增强或手动操作。';
+  String get iosPhoneLinkErrorServices =>
+      '当前开发者服务不支持此 CoreDevice 连接（已有镜像时重下未必有效）。\n\n请改用 XCTest 增强或手动操作。';
 
   @override
   String get iosPhoneLinkDdi => '开发者镜像';
@@ -16335,13 +12926,15 @@ class L10nZh extends L10n {
   String get iosPhoneLinkDdiMountedHint => '已检测到本机开发者镜像，无需重复下载。';
 
   @override
-  String get iosPhoneLinkDdiCachedHint => '镜像已缓存在本机。接通 LocalDevVPN 后点「挂载」，由 Apple 个性化并挂载。';
+  String get iosPhoneLinkDdiCachedHint =>
+      '镜像已缓存在本机。接通 LocalDevVPN 后点「挂载」，由 Apple 个性化并挂载。';
 
   @override
   String get iosPhoneLinkDdiDownloadOnly => '先下载镜像缓存';
 
   @override
-  String get iosPhoneLinkDdiDownloadOnlyHint => '无需 LocalDevVPN；可先在能访问 GitHub 的网络下下载，再切回 LocalDevVPN 挂载';
+  String get iosPhoneLinkDdiDownloadOnlyHint =>
+      '无需 LocalDevVPN；可先在能访问 GitHub 的网络下下载，再切回 LocalDevVPN 挂载';
 
   @override
   String get iosPhoneLinkDdiDownload => '下载';
@@ -16370,7 +12963,8 @@ class L10nZh extends L10n {
   String get iosPhoneLinkXctest => 'XCTest 增强';
 
   @override
-  String get iosPhoneLinkXctestHint => '需另装并签名 PhoneRunner 以读取界面元素，关闭时用本机连接。\n\n部分 App 可能要求重登或拒用。';
+  String get iosPhoneLinkXctestHint =>
+      '需另装并签名 PhoneRunner 以读取界面元素，关闭时用本机连接。\n\n部分 App 可能要求重登或拒用。';
 
   @override
   String get iosPhoneLinkClipboardTitle => '回到 App 恢复原剪贴板';
@@ -16388,7 +12982,8 @@ class L10nZh extends L10n {
   String get iosPhoneLinkClipboardDiscard => '丢弃保存的旧剪贴板';
 
   @override
-  String get iosPhoneLinkErrorBusy => '另一项连接准备仍在进行。请回「本机连接」点取消，确认 LocalDevVPN 接通后再检查。';
+  String get iosPhoneLinkErrorBusy =>
+      '另一项连接准备仍在进行。请回「本机连接」点取消，确认 LocalDevVPN 接通后再检查。';
 
   @override
   String get iosPhoneLinkErrorForeground => '要在 App 打开、手机解锁时操作。';
@@ -16403,10 +12998,12 @@ class L10nZh extends L10n {
   String get iosPhoneLinkErrorPairingRequired => '先导入配对凭据。';
 
   @override
-  String get iosPhoneLinkErrorTunnel => '连不上本机服务。请确认 LocalDevVPN 已接通且开发者模式已开启，再重新检查。';
+  String get iosPhoneLinkErrorTunnel =>
+      '连不上本机服务。请确认 LocalDevVPN 已接通且开发者模式已开启，再重新检查。';
 
   @override
-  String get iosSpeechCallEndNoRecognizer => '尚无可用的语音识别方式：请登录 DeepSeek 账号、填 API Key 或配置其他云端识别。\n\niOS 暂不支持下载本地语音模型。';
+  String get iosSpeechCallEndNoRecognizer =>
+      '尚无可用的语音识别方式：请登录 DeepSeek 账号、填 API Key 或配置其他云端识别。\n\niOS 暂不支持下载本地语音模型。';
 
   @override
   String get iosSpeechCallEndNoRecognizerSignedIn =>
@@ -16437,80 +13034,13 @@ class L10nZh extends L10n {
   String get iosPhoneLinkFaulted => '上一次连接没能确认已经关掉';
 
   @override
-  String get iosPhoneLinkFaultedHint => '为避免两条连接同时控机，已暂停新连接。\n\n若旧连接稍后确认关闭会自动恢复；若一直未恢复，请从后台划掉 App 并重新打开。';
+  String get iosPhoneLinkFaultedHint =>
+      '为避免两条连接同时控机，已暂停新连接。\n\n若旧连接稍后确认关闭会自动恢复；若一直未恢复，请从后台划掉 App 并重新打开。';
 
   @override
   String iosPhoneLinkErrorOther(String code) {
     return '没有完成（$code）。';
   }
-
-  @override
-  String get iosPetPipTitle => '宠物画中画';
-
-  @override
-  String get iosPetPipHint => '可选的宠物小窗，可辅助后台保活。手机操控走系统持续任务，无需提前开画中画或选宠物。';
-
-  @override
-  String get iosPetPipRequired => '可选，默认关闭';
-
-  @override
-  String get iosPetPipReady => '已就绪，手机任务开始时出现';
-
-  @override
-  String get iosPetPipKeepingAlive => '正在让 App 在后台继续运行';
-
-  @override
-  String get iosPetPipAlways => '任务结束后也留着';
-
-  @override
-  String get iosPetPipStart => '开始画中画';
-
-  @override
-  String get iosPetPipStartHint => '画中画没有自己出现时，点这里打开';
-
-  @override
-  String get iosPetPipPaused => '手机任务在画中画里暂停了';
-
-  @override
-  String get iosPetPipReview => '继续或停止';
-
-  @override
-  String get iosPetPipResume => '恢复';
-
-  @override
-  String get iosPetPipChoosePet => '选宠物';
-
-  @override
-  String get iosPetPipErrorNoPet => '先选一只宠物';
-
-  @override
-  String get iosPetPipErrorUnsupported => '这台手机不支持画中画';
-
-  @override
-  String get iosPetPipErrorLocked => '锁屏时画中画停了';
-
-  @override
-  String get iosPetPipErrorAudio => '录音、通话或别的声音占用时，画中画停了';
-
-  @override
-  String get iosPetPipErrorPack => '这只宠物的素材有问题，换一只试试';
-
-  @override
-  String get iosPetPipErrorStart => '画中画没能打开';
-
-  @override
-  String get iosPetPipErrorClosed => '画中画被关掉了';
-
-  @override
-  String iosPetPipErrorOther(String code) {
-    return '画中画停了（$code）';
-  }
-
-  @override
-  String get iosPetPipChoosePetHint => '在宠物设置里选一只';
-
-  @override
-  String get iosPetPipReopen => '重新准备画中画';
 
   @override
   String get launchScreenTitle => '启动画面';
@@ -16611,7 +13141,8 @@ class L10nZh extends L10n {
   String get iconShortcutAdd => '添加到桌面';
 
   @override
-  String get iconShortcutNote => '系统不允许把桌面图标换成任意图片，这里会另放一个打开 DSH Pocket 的快捷方式；部分桌面会在它的角上加一个小标';
+  String get iconShortcutNote =>
+      '系统不允许把桌面图标换成任意图片，这里会另放一个打开 DSH Pocket 的快捷方式；部分桌面会在它的角上加一个小标';
 
   @override
   String get iconShortcutAdded => '已添加到桌面';
@@ -16653,7 +13184,8 @@ class L10nZh extends L10n {
   String get linuxFirstHint => '首次开启需下载约 3.5 MB 基础系统，耗时一两分钟；之后几秒就能启动。';
 
   @override
-  String get linuxMemoryNote => '开启后大约多占 100 MB 以上内存；关闭即可释放，但需要重新打开 App 才能再次开启。';
+  String get linuxMemoryNote =>
+      '开启后大约多占 100 MB 以上内存；关闭即可释放，但需要重新打开 App 才能再次开启。';
 
   @override
   String get linuxStateOn => '已开启';
@@ -16727,7 +13259,8 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get linuxReinstallRestart => '本次启动已运行过 Linux，数据可能仍被占用。请彻底退出并重开 App，再点「重新安装 Linux」。';
+  String get linuxReinstallRestart =>
+      '本次启动已运行过 Linux，数据可能仍被占用。请彻底退出并重开 App，再点「重新安装 Linux」。';
 
   @override
   String linuxReinstallFailed(String code) {
@@ -16771,7 +13304,8 @@ class L10nZh extends L10n {
   String get linuxProxyLoopbackNote => '127.0.0.1 指的是这台手机，不是电脑。';
 
   @override
-  String get linuxProxyUrlInvalid => '请填 http:// 或 https:// 开头的地址，例如 http://127.0.0.1:7890';
+  String get linuxProxyUrlInvalid =>
+      '请填 http:// 或 https:// 开头的地址，例如 http://127.0.0.1:7890';
 
   @override
   String get searchKwLinux => 'Linux,终端,命令行,虚拟机,gh,GitHub CLI,python,pip,代理';
@@ -16882,7 +13416,8 @@ class L10nZh extends L10n {
   String get liveBlockedText => '请到系统设置为 DSH Pocket 开启「实时活动」（部分机型叫「流体云」）。';
 
   @override
-  String get liveBlockedTextXiaomi => '请在系统设置为 DSH Pocket 开启「实时活动」或「焦点通知」（超级岛）。';
+  String get liveBlockedTextXiaomi =>
+      '请在系统设置为 DSH Pocket 开启「实时活动」或「焦点通知」（超级岛）。';
 
   @override
   String get liveBlockedTextOppo => '请在系统设置为 DSH Pocket 开启「流体云」（实时活动）。';
@@ -16942,7 +13477,8 @@ class L10nZh extends L10n {
   String get liveIosSubtitle => '干活或等你确认时，在灵动岛和锁屏显示宠物、进度和用时';
 
   @override
-  String get liveIosFooter => '需 iOS 16.2+（支持灵动岛或锁屏，锁屏隐藏标题）。iOS 17+ 可直接在卡片上停止本轮；App 被系统挂起时会显示「暂停更新」。';
+  String get liveIosFooter =>
+      '需 iOS 16.2+（支持灵动岛或锁屏，锁屏隐藏标题）。iOS 17+ 可直接在卡片上停止本轮；App 被系统挂起时会显示「暂停更新」。';
 
   @override
   String get liveIosUnsupported => '需要 iOS 16.2 或更高版本';
@@ -17183,13 +13719,15 @@ class L10nZh extends L10n {
   String get marketFlagInstallScripts => '安装时运行脚本';
 
   @override
-  String get marketFlagInstallScriptsBody => '安装时会自动运行包里的脚本（preinstall、install 或 postinstall）';
+  String get marketFlagInstallScriptsBody =>
+      '安装时会自动运行包里的脚本（preinstall、install 或 postinstall）';
 
   @override
   String get marketFlagNativeCode => '含原生程序';
 
   @override
-  String get marketFlagNativeCodeBody => '包里有编译好的原生程序（.node、binding.gyp 或二进制文件），没法直接阅读';
+  String get marketFlagNativeCodeBody =>
+      '包里有编译好的原生程序（.node、binding.gyp 或二进制文件），没法直接阅读';
 
   @override
   String get marketFlagShell => '执行命令';
@@ -17305,7 +13843,8 @@ class L10nZh extends L10n {
   String get marketVerificationUnavailableTitle => '暂时无法核对版本';
 
   @override
-  String get marketVerificationUnavailableBody => '没能取得 npm 的版本校验信息，尚未开始安装。请检查网络后重试。';
+  String get marketVerificationUnavailableBody =>
+      '没能取得 npm 的版本校验信息，尚未开始安装。请检查网络后重试。';
 
   @override
   String marketCombinedCount(int count) {
@@ -17337,10 +13876,12 @@ class L10nZh extends L10n {
   String get marketSwitchSource => '切换数据源';
 
   @override
-  String get marketSourceNotePro => '第三方社区目录由 Bruce Van 以 MIT 协议维护，非 DSH Go 官方服务，收录不代表安全审查。';
+  String get marketSourceNotePro =>
+      '第三方社区目录由 Bruce Van 以 MIT 协议维护，非 DSH Go 官方服务，收录不代表安全审查。';
 
   @override
-  String get marketSourceNoteDshfind => '第三方社区目录来自 dshfind，非 DSH Go 官方服务，收录不代表安全审查。';
+  String get marketSourceNoteDshfind =>
+      '第三方社区目录来自 dshfind，非 DSH Go 官方服务，收录不代表安全审查。';
 
   @override
   String get marketOfficialEmpty => '官方目录暂时没有插件';
@@ -17593,7 +14134,8 @@ class L10nZh extends L10n {
   String get mcpProblemRowSecretMissing => '标为密钥的行要填值';
 
   @override
-  String get mcpProblemAuthorizationHeader => '用令牌或 OAuth 时，不要再加 Authorization 请求头';
+  String get mcpProblemAuthorizationHeader =>
+      '用令牌或 OAuth 时，不要再加 Authorization 请求头';
 
   @override
   String get mcpProblemNameOAuth => '用 OAuth 时，名称只能用小写字母、数字和 -，并以字母开头';
@@ -17792,7 +14334,8 @@ class L10nZh extends L10n {
   String get mcpUseOAuth => '用 OAuth 登录';
 
   @override
-  String get mcpHostOAuthHelp => '这里只改 OAuth 选项。要在 App 里登录，请用「添加 MCP 服务器」添加这个服务器';
+  String get mcpHostOAuthHelp =>
+      '这里只改 OAuth 选项。要在 App 里登录，请用「添加 MCP 服务器」添加这个服务器';
 
   @override
   String get mcpOAuthRequestTimeout => '请求超时（秒）';
@@ -18121,7 +14664,8 @@ class L10nZh extends L10n {
   String get mediaSettingsDefaultModel => '默认模型';
 
   @override
-  String get mediaSettingsDefaultFooterLegacy => '旧版插件只有一个默认模型；更新插件后可以分别设置图片和视频。';
+  String get mediaSettingsDefaultFooterLegacy =>
+      '旧版插件只有一个默认模型；更新插件后可以分别设置图片和视频。';
 
   @override
   String get mediaSettingsDefaultsFooter => '图片和视频分别选择默认模型；留空自动使用第一个可用的。';
@@ -18153,13 +14697,16 @@ class L10nZh extends L10n {
   String get mediaSettingsKeyMissing => '未配置 API Key';
 
   @override
-  String get mediaSettingsCatalogMissing => '这个主机的插件没有提供模型目录；已有服务仍可编辑，但暂时不能新增服务或选择默认模型。';
+  String get mediaSettingsCatalogMissing =>
+      '这个主机的插件没有提供模型目录；已有服务仍可编辑，但暂时不能新增服务或选择默认模型。';
 
   @override
-  String get mediaSettingsCatalogBroken => '模型目录读不了（可能版本不兼容）；已有服务仍可编辑，但暂时不能新增服务或选择默认模型。';
+  String get mediaSettingsCatalogBroken =>
+      '模型目录读不了（可能版本不兼容）；已有服务仍可编辑，但暂时不能新增服务或选择默认模型。';
 
   @override
-  String get mediaSettingsCatalogEmpty => '模型目录里还没有模型；已有服务仍可编辑，但暂时不能新增服务或选择默认模型。';
+  String get mediaSettingsCatalogEmpty =>
+      '模型目录里还没有模型；已有服务仍可编辑，但暂时不能新增服务或选择默认模型。';
 
   @override
   String get mediaSettingsNoPresets => '目录里还没有可添加的服务。';
@@ -18269,7 +14816,8 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get mediaSettingsDeleteBody => '只会从这台主机的设置里删掉这个服务，API Key 会保留；指向它的默认模型会一并清空。';
+  String get mediaSettingsDeleteBody =>
+      '只会从这台主机的设置里删掉这个服务，API Key 会保留；指向它的默认模型会一并清空。';
 
   @override
   String get mediaSettingsNoImageModels => '目录里还没有图像模型';
@@ -18307,7 +14855,8 @@ class L10nZh extends L10n {
   String get mediaConfigCheck => '检查已保存配置';
 
   @override
-  String get mediaConfigCheckNote => '仅检查本地配置，不联网也不产生费用。\n\n不验证密钥、连通性、余额、模型权限或地区，最终是否生效以主机为准。';
+  String get mediaConfigCheckNote =>
+      '仅检查本地配置，不联网也不产生费用。\n\n不验证密钥、连通性、余额、模型权限或地区，最终是否生效以主机为准。';
 
   @override
   String get mediaConfigCheckReady => '未发现本地配置问题';
@@ -18331,13 +14880,15 @@ class L10nZh extends L10n {
   String get mediaConfigUrlRoot => '此协议只需域名根地址（https://主机名），无需 API 路径。';
 
   @override
-  String get mediaConfigUrlHint => '填 API 根地址，不要填完整生成路径；OpenAI 兼容服务保留前缀（如 /v1）。';
+  String get mediaConfigUrlHint =>
+      '填 API 根地址，不要填完整生成路径；OpenAI 兼容服务保留前缀（如 /v1）。';
 
   @override
   String get mediaConfigPreview => '创建请求预览';
 
   @override
-  String get mediaConfigPreviewNote => '仅预览创建/生成请求（编辑与查状态可能走其他路径），不代表已连通或主机已接受。';
+  String get mediaConfigPreviewNote =>
+      '仅预览创建/生成请求（编辑与查状态可能走其他路径），不代表已连通或主机已接受。';
 
   @override
   String get mediaConfigPreviewUnavailable => '此主机目录未提供请求路径。';
@@ -18434,13 +14985,15 @@ class L10nZh extends L10n {
   String get nativeSessionTitle => '本机原生读取（实验性）';
 
   @override
-  String get nativeSessionHint => '仅用于本机引擎的主聊天。关闭后使用兼容模式。发送和审批方式不变。完全退出并重启应用后生效。';
+  String get nativeSessionHint =>
+      '仅用于本机引擎的主聊天。关闭后使用兼容模式。发送和审批方式不变。完全退出并重启应用后生效。';
 
   @override
   String get nativeRemoteSessionTitle => '远程原生读取（实验性）';
 
   @override
-  String get nativeRemoteSessionHint => '仅 SSH 和已配对且有 DSH 的电脑。完整重启应用后生效。中继仍用 Dart。';
+  String get nativeRemoteSessionHint =>
+      '仅 SSH 和已配对且有 DSH 的电脑。完整重启应用后生效。中继仍用 Dart。';
 
   @override
   String get nativeSessionEnabled => '本次启动已允许原生读取';
@@ -18581,7 +15134,8 @@ class L10nZh extends L10n {
   String get performanceRefreshHint => '自动：动时用最高刷新率，停下交回系统；系统：完全由系统决定。';
 
   @override
-  String get performanceRefreshHintOhos => '自动：动画和滚动时用最高刷新率，停下交回系统；最高：一直最高，更耗电也更热；系统：不额外要求。';
+  String get performanceRefreshHintOhos =>
+      '自动：动画和滚动时用最高刷新率，停下交回系统；最高：一直最高，更耗电也更热；系统：不额外要求。';
 
   @override
   String get performanceFrameCache => '帧缓存';
@@ -18636,37 +15190,11 @@ class L10nZh extends L10n {
   String get pickerTeamDisable => '关闭团队协作';
 
   @override
-  String get pickerTeamDisableNote => '后续步骤不再使用团队工具，可能影响提示词缓存。已有任务、子代理和历史记录都会保留。';
+  String get pickerTeamDisableNote =>
+      '后续步骤不再使用团队工具，可能影响提示词缓存。已有任务、子代理和历史记录都会保留。';
 
   @override
   String get pickerTeamLocation => '在主对话点输入框旁的模型名称，切换「使用智能体团队」。';
-
-  @override
-  String get petActionSending => '正在发送…';
-
-  @override
-  String get petActionTargetChanged => '主机已变化，重新打开「问一句」；文字已保留';
-
-  @override
-  String get petActionSendFailed => '没能发出，文字已保留，请重试';
-
-  @override
-  String get petActionBusy => '这个对话正在忙，请选择「新对话」';
-
-  @override
-  String get petActionVoiceMissing => '先到 App 下载离线语音模型';
-
-  @override
-  String get petActionVoiceTitle => '语音问一句';
-
-  @override
-  String get petActionVoiceReturn => '返回桌宠';
-
-  @override
-  String get petActionVoiceStop => '结束录音';
-
-  @override
-  String get petActionVoiceStart => '开始录音';
 
   @override
   String get phoneDiagnosticsCollecting => '正在收集…';
@@ -18786,7 +15314,8 @@ class L10nZh extends L10n {
   String get phoneEngineResetTitle => '重置运行环境？';
 
   @override
-  String get phoneResetAlsoDeletes => '/root 目录下未勾选保留的内容会一并清除，包括工作区文件、AGENTS.md 及插件数据（如记忆）。';
+  String get phoneResetAlsoDeletes =>
+      '/root 目录下未勾选保留的内容会一并清除，包括工作区文件、AGENTS.md 及插件数据（如记忆）。';
 
   @override
   String get phoneEngineKeepUiSkills => '保留界面配置和技能';
@@ -19046,7 +15575,8 @@ class L10nZh extends L10n {
   String get phoneDndEnabled => '不打扰模式已启用';
 
   @override
-  String get phoneDndShizukuPermissionFailed => '未获授权，请在 Shizuku「应用管理」里允许 DSH Pocket';
+  String get phoneDndShizukuPermissionFailed =>
+      '未获授权，请在 Shizuku「应用管理」里允许 DSH Pocket';
 
   @override
   String get phoneDndPairedConnect => '配对成功，点「连接」';
@@ -19130,7 +15660,8 @@ class L10nZh extends L10n {
   String get phoneDndShizukuViaSui => '这台手机的 Shizuku 接口由 Sui 提供，请改用 Sui。';
 
   @override
-  String get phoneDndSuiMissing => '未检测到 Sui。请在 Magisk 或 KernelSU 装好 Sui 模块并重启手机后再来。';
+  String get phoneDndSuiMissing =>
+      '未检测到 Sui。请在 Magisk 或 KernelSU 装好 Sui 模块并重启手机后再来。';
 
   @override
   String get phoneDndSuiRunning => 'Sui 接口可用';
@@ -19148,7 +15679,8 @@ class L10nZh extends L10n {
   String get phoneDndRootWaiting => '正在等待 root 授权，请在 root 管理器的弹窗里选择。';
 
   @override
-  String get phoneDndRootConnected => 'root 已连上。断开后需回这里重选；若在「更多设置」开启「保持 root 通道」，断开时会自动重新申请。';
+  String get phoneDndRootConnected =>
+      'root 已连上。断开后需回这里重选；若在「更多设置」开启「保持 root 通道」，断开时会自动重新申请。';
 
   @override
   String get phoneDndRootConnectedKept => 'root 已连上，断开后 DSH Pocket 会自动重新申请。';
@@ -19163,7 +15695,8 @@ class L10nZh extends L10n {
   String get phoneDndOpenShizukuSite => '打开 Shizuku 官网';
 
   @override
-  String get phoneDndStartShizuku => '打开 Shizuku，连着 Wi‑Fi 按「通过无线调试启动」走一遍，回来后会自动刷新。';
+  String get phoneDndStartShizuku =>
+      '打开 Shizuku，连着 Wi‑Fi 按「通过无线调试启动」走一遍，回来后会自动刷新。';
 
   @override
   String get phoneDndGrantShizukuHint => 'Shizuku 已在运行，还要给 DSH Pocket 授权。';
@@ -19196,10 +15729,12 @@ class L10nZh extends L10n {
   String get phoneDndConnected => '已连接';
 
   @override
-  String get phoneDndDeveloperOptionsStep => '开启开发者选项：在「关于手机」连点「版本号」7 次。\n\n小米在「我的设备 → 全部参数与信息」点「OS 版本」，vivo 点「软件版本号」。';
+  String get phoneDndDeveloperOptionsStep =>
+      '开启开发者选项：在「关于手机」连点「版本号」7 次。\n\n小米在「我的设备 → 全部参数与信息」点「OS 版本」，vivo 点「软件版本号」。';
 
   @override
-  String get phoneDndWirelessDebuggingStep => '连上 Wi‑Fi，在开发者选项（多在「系统」或「其他设置」里）开启「无线调试」。';
+  String get phoneDndWirelessDebuggingStep =>
+      '连上 Wi‑Fi，在开发者选项（多在「系统」或「其他设置」里）开启「无线调试」。';
 
   @override
   String get phoneDndStartPairingStep => '回到这里点「开始配对」，DSH 会发一条通知。';
@@ -19379,7 +15914,8 @@ class L10nZh extends L10n {
   String get phoneControlAccessibilityBlocked => '无障碍开关点不动？';
 
   @override
-  String get phoneControlRestrictedAfterAttempt => '看起来没开成。侧载的 App 要先「允许受限制的设置」';
+  String get phoneControlRestrictedAfterAttempt =>
+      '看起来没开成。侧载的 App 要先「允许受限制的设置」';
 
   @override
   String get phoneControlRestrictedHint => '侧载安装的 App 要先「允许受限制的设置」';
@@ -19478,7 +16014,8 @@ class L10nZh extends L10n {
   String get phoneDisclosureNeverTitle => '默认不做';
 
   @override
-  String get phoneDisclosureNeverBody => '不输密码和验证码、不改系统设置（遇到即交还给你），也不碰银行与支付类 App。';
+  String get phoneDisclosureNeverBody =>
+      '不输密码和验证码、不改系统设置（遇到即交还给你），也不碰银行与支付类 App。';
 
   @override
   String get phoneDisclosureStopTitle => '你随时能停';
@@ -19526,7 +16063,8 @@ class L10nZh extends L10n {
   String get phoneRestrictedOpenOverlay => '去开悬浮窗';
 
   @override
-  String get phoneRestrictedTryAccessibility => '先在「无障碍」里点一次 DSH 开关，弹出「受限制的设置」后点「确定」——这步做完才会出现下方选项。';
+  String get phoneRestrictedTryAccessibility =>
+      '先在「无障碍」里点一次 DSH 开关，弹出「受限制的设置」后点「确定」——这步做完才会出现下方选项。';
 
   @override
   String get phoneRestrictedOpenInfoStep => '回到这里，点「打开应用信息」。';
@@ -19538,25 +16076,30 @@ class L10nZh extends L10n {
   String get phoneRestrictedMenuStep => '点右上角三个点，选「允许受限制的设置」并验证锁屏密码。';
 
   @override
-  String get phoneRestrictedTryOverlay => '先在「悬浮窗」里点一次 DSH Pocket 开关，弹出「受限制的设置」后点「确定」——这步做完才会出现下方选项。';
+  String get phoneRestrictedTryOverlay =>
+      '先在「悬浮窗」里点一次 DSH Pocket 开关，弹出「受限制的设置」后点「确定」——这步做完才会出现下方选项。';
 
   @override
   String get phoneRestrictedBackOverlay => '回到「悬浮窗」设置，打开 DSH Pocket。';
 
   @override
-  String get phoneRestrictedHuaweiOverlay => '华为 HarmonyOS 4 及更早版本通常无需此步，直接去「悬浮窗」开启 DSH Pocket 即可。';
+  String get phoneRestrictedHuaweiOverlay =>
+      '华为 HarmonyOS 4 及更早版本通常无需此步，直接去「悬浮窗」开启 DSH Pocket 即可。';
 
   @override
-  String get phoneRestrictedHuaweiAccessibility => '华为 HarmonyOS 4 及更早版本通常无需此步，直接去「无障碍」开启 DSH 即可。';
+  String get phoneRestrictedHuaweiAccessibility =>
+      '华为 HarmonyOS 4 及更早版本通常无需此步，直接去「无障碍」开启 DSH 即可。';
 
   @override
-  String get phoneRestrictedVivoNote => 'OriginOS 各版本位置可能不同；右上角没有三个点时，把应用信息页滑到底找找。';
+  String get phoneRestrictedVivoNote =>
+      'OriginOS 各版本位置可能不同；右上角没有三个点时，把应用信息页滑到底找找。';
 
   @override
   String get phoneRestrictedAdvancedStep => '在「高级设置」里找到「允许受限制的设置」，打开它。';
 
   @override
-  String get phoneRestrictedOppoNote => 'ColorOS 若找不到该选项，请用自带「文件管理」找到 DSH 安装包覆盖安装一次（无需卸载，数据保留），再去开无障碍。';
+  String get phoneRestrictedOppoNote =>
+      'ColorOS 若找不到该选项，请用自带「文件管理」找到 DSH 安装包覆盖安装一次（无需卸载，数据保留），再去开无障碍。';
 
   @override
   String get phoneRestrictedHuaweiNote => '如果在无障碍里看到「受限制的设置」提示，按「原生 / 其他」的步骤做。';
@@ -19577,7 +16120,8 @@ class L10nZh extends L10n {
   String get phoneRestrictedOpenOverlayFailed => '打不开悬浮窗设置，请到「设置」里搜索「悬浮窗」';
 
   @override
-  String get phoneRestrictedOpenAccessibilityFailed => '打不开无障碍设置，请到「设置」里搜索「无障碍」';
+  String get phoneRestrictedOpenAccessibilityFailed =>
+      '打不开无障碍设置，请到「设置」里搜索「无障碍」';
 
   @override
   String get phoneRestrictedFootnote => '名称因机型而异，找不到请在设置里搜「受限制」；仍无效请重启手机再试';
@@ -19655,7 +16199,8 @@ class L10nZh extends L10n {
   String get phoneFailureLaunchHint => '查看日志了解原因，或连接远程主机继续使用';
 
   @override
-  String get phoneFailureTawcHint => 'PRoot 启动本机引擎失败，可改用 tawcroot 启动，原有运行环境和数据不受影响。';
+  String get phoneFailureTawcHint =>
+      'PRoot 启动本机引擎失败，可改用 tawcroot 启动，原有运行环境和数据不受影响。';
 
   @override
   String get phoneFailureRetryWithTawcroot => '用 tawcroot 启动';
@@ -20021,10 +16566,12 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get phoneAppRulesLoosenBody => '银行、支付类 App 可能检测自动操作并限制登录或冻结账号；DSH 默认不输密码、不付款。';
+  String get phoneAppRulesLoosenBody =>
+      '银行、支付类 App 可能检测自动操作并限制登录或冻结账号；DSH 默认不输密码、不付款。';
 
   @override
-  String get phoneAppRulesSkipStepsBody => '微信等 App 存在风控，自动操作可能触发强制下线。\n\n改为「照常」后，仅发消息等敏感操作会先问你。';
+  String get phoneAppRulesSkipStepsBody =>
+      '微信等 App 存在风控，自动操作可能触发强制下线。\n\n改为「照常」后，仅发消息等敏感操作会先问你。';
 
   @override
   String get phoneResetDeletesChatsWorkspaces => '对话和工作区';
@@ -20108,7 +16655,8 @@ class L10nZh extends L10n {
   String get phoneDirectEngine => '直接启动本机引擎';
 
   @override
-  String get phoneDirectHint => '实验功能，默认关闭，下次启动生效。\n\n部分机型（如 Android 16）会拦截直接启动，届时自动回退兼容启动，数据不受影响。';
+  String get phoneDirectHint =>
+      '实验功能，默认关闭，下次启动生效。\n\n部分机型（如 Android 16）会拦截直接启动，届时自动回退兼容启动，数据不受影响。';
 
   @override
   String get phoneDirectFailedHint => '直接启动未成功，已自动切回兼容启动。停掉引擎后可重新打开再试。';
@@ -20120,7 +16668,8 @@ class L10nZh extends L10n {
   String get phoneDirectStopFirst => '请先停止本机引擎，再切换启动方式。';
 
   @override
-  String get phoneDirectSafeHint => '安全模式固定使用 PRoot 兼容启动进行救援，不是 Root 失败后的自动回退。恢复正常模式后重新应用 Root 或普通启动设置。';
+  String get phoneDirectSafeHint =>
+      '安全模式固定使用 PRoot 兼容启动进行救援，不是 Root 失败后的自动回退。恢复正常模式后重新应用 Root 或普通启动设置。';
 
   @override
   String get phoneDirectNeedsRuntime => '此选项需要支持直接启动的运行环境。';
@@ -20132,7 +16681,8 @@ class L10nZh extends L10n {
   String get phoneTawcEngine => 'tawcroot 加速启动';
 
   @override
-  String get phoneTawcHint => '默认开启，下次启动生效，与「直接启动」二选一。启动提速约 3 倍，装包和 apt 也更快；失败会自动回退兼容启动。\n\n关闭后的首次启动需把硬链接整理回普通文件，耗时略长。';
+  String get phoneTawcHint =>
+      '默认开启，下次启动生效，与「直接启动」二选一。启动提速约 3 倍，装包和 apt 也更快；失败会自动回退兼容启动。\n\n关闭后的首次启动需把硬链接整理回普通文件，耗时略长。';
 
   @override
   String get phoneTawcFailedHint => 'tawcroot 启动失败，已切回兼容启动。停掉引擎后可重新开启再试。';
@@ -20200,7 +16750,8 @@ class L10nZh extends L10n {
   String get phoneDndConnectPortLabel => '连接端口';
 
   @override
-  String get phoneDndConnectPortHint => '填「无线调试」首页「IP 地址和端口」冒号后的数字（别填配对码弹窗里的端口）。';
+  String get phoneDndConnectPortHint =>
+      '填「无线调试」首页「IP 地址和端口」冒号后的数字（别填配对码弹窗里的端口）。';
 
   @override
   String get phonePreviewTitle => '实时查看后台屏';
@@ -20278,7 +16829,8 @@ class L10nZh extends L10n {
   String get phoneOperatorModelTitle => '快速操控';
 
   @override
-  String get phoneOperatorModelHint => '选一个快模型专职拆解每步操作（思考开最低），主模型只定目标。\n\n若主模型本身够快，关掉反而更省时间。';
+  String get phoneOperatorModelHint =>
+      '选一个快模型专职拆解每步操作（思考开最低），主模型只定目标。\n\n若主模型本身够快，关掉反而更省时间。';
 
   @override
   String get phoneOperatorModelOff => '关闭';
@@ -20299,14 +16851,16 @@ class L10nZh extends L10n {
   String get phoneSelfCheckPartial => '部分自检：仅已观察的项目有结果';
 
   @override
-  String get phoneTraceSelfCheckScope => '本机连读 3 次当前屏幕，并保存、回读各次计时记录（不调用模型），独立于上方后台自检报告。';
+  String get phoneTraceSelfCheckScope =>
+      '本机连读 3 次当前屏幕，并保存、回读各次计时记录（不调用模型），独立于上方后台自检报告。';
 
   @override
   String get phoneTraceSelfCheckTiming =>
       'T 为本轮读屏发起至执行结束的耗时（不含保存与回读）；Σ 为 3 次读屏区间之和；R = T − Σ。\n\n区间完整有序且 R ≥ 0 时加和通过；实测 0 毫秒保留原值，非零条件单独判断。';
 
   @override
-  String get phoneSelfCheckScope => '基于当前已连通道和临时展示屏；不测应用启动、文字输入、截图、OCR 及主屏受扰。清理通过不代表曾成功创建展示屏。';
+  String get phoneSelfCheckScope =>
+      '基于当前已连通道和临时展示屏；不测应用启动、文字输入、截图、OCR 及主屏受扰。清理通过不代表曾成功创建展示屏。';
 
   @override
   String get phoneSelfCheckStart => '开始检查';
@@ -20330,7 +16884,8 @@ class L10nZh extends L10n {
   String get phoneSelfCheckSaveFailed => '报告保存失败。';
 
   @override
-  String get phoneSelfCheckReportHint => '仅在点击保存时导出。报告只含固定结果，不含截图、识别文字、日志、账号数据或运行标识。';
+  String get phoneSelfCheckReportHint =>
+      '仅在点击保存时导出。报告只含固定结果，不含截图、识别文字、日志、账号数据或运行标识。';
 
   @override
   String phoneSelfCheckRunState(String state) {
@@ -20532,7 +17087,8 @@ class L10nZh extends L10n {
   String get phoneLocalOcrUnknown => '暂时无法读取本机文字识别设置，请刷新后再试。';
 
   @override
-  String get phoneLocalOcrDisclosure => '识别在本机完成，截图与文字不发给 Google；Google SDK 会收集机型、应用版本与耗时等统计。';
+  String get phoneLocalOcrDisclosure =>
+      '识别在本机完成，截图与文字不发给 Google；Google SDK 会收集机型、应用版本与耗时等统计。';
 
   @override
   String get phoneLocalOcrDetails =>
@@ -20542,12 +17098,17 @@ class L10nZh extends L10n {
   String get phoneBackgroundParallelTitle => '后台任务上限';
 
   @override
-  String phoneBackgroundParallelStatus(int configured, int effective, int held) {
+  String phoneBackgroundParallelStatus(
+    int configured,
+    int effective,
+    int held,
+  ) {
     return '设定上限：$configured · 可用：$effective · 已占：$held';
   }
 
   @override
-  String get phoneBackgroundParallelDescription => '调低上限不影响运行中的任务；新任务仍需等待应用与主屏空闲。';
+  String get phoneBackgroundParallelDescription =>
+      '调低上限不影响运行中的任务；新任务仍需等待应用与主屏空闲。';
 
   @override
   String phoneBackgroundParallelChoice(int limit) {
@@ -20616,7 +17177,8 @@ class L10nZh extends L10n {
   String get phoneIosServiceTitle => 'iOS 自动化服务';
 
   @override
-  String get phoneIosServiceHint => '授权后按需启动；任务结束自动停服，系统的「Automation Running」提示随之消失。';
+  String get phoneIosServiceHint =>
+      '授权后按需启动；任务结束自动停服，系统的「Automation Running」提示随之消失。';
 
   @override
   String get phoneIosSetupHint => '保持 LocalDevVPN 已连接，首次使用时允许 30 分钟操控。';
@@ -20648,7 +17210,8 @@ class L10nZh extends L10n {
       '主页启动和打开 App 时自动启动均使用 Root，失败会报错，不自动退回普通启动。需已安装固定原生看护；App 进程结束后会停止。关闭后沿用下方普通启动设置；两项均关闭即使用普通 PRoot。';
 
   @override
-  String get phonePersonalRootConfirm => 'Root 启动优先，下方直接启动选项暂不生效。关闭 Root 后恢复原普通启动设置；关闭直接启动即可选择 PRoot。';
+  String get phonePersonalRootConfirm =>
+      'Root 启动优先，下方直接启动选项暂不生效。关闭 Root 后恢复原普通启动设置；关闭直接启动即可选择 PRoot。';
 
   @override
   String get phoneTaskResultReady => '任务完成 · 查看结果';
@@ -20663,13 +17226,16 @@ class L10nZh extends L10n {
   String get phoneBackgroundGuideSubtitle => '让确认卡和任务结果及时出现';
 
   @override
-  String get phoneBackgroundGuideBody => '需要确认时会弹出 DSH Pocket 卡片；卡片不可用则发通知或切回 App。\n\n请在系统设置里允许手机操控通知与弹出提醒。';
+  String get phoneBackgroundGuideBody =>
+      '需要确认时会弹出 DSH Pocket 卡片；卡片不可用则发通知或切回 App。\n\n请在系统设置里允许手机操控通知与弹出提醒。';
 
   @override
-  String get phoneBackgroundOemHint => '建议在系统权限页开启「后台弹出界面」（如有，名称因机型而异），可让任务结束后更顺畅地自动返回。';
+  String get phoneBackgroundOemHint =>
+      '建议在系统权限页开启「后台弹出界面」（如有，名称因机型而异），可让任务结束后更顺畅地自动返回。';
 
   @override
-  String get phoneBackgroundReturnHint => '若任务结束没自动切回，点通知「任务完成 · 查看结果」即可；若系统屏蔽了通知或后台弹出，需手动切回 DSH Pocket。';
+  String get phoneBackgroundReturnHint =>
+      '若任务结束没自动切回，点通知「任务完成 · 查看结果」即可；若系统屏蔽了通知或后台弹出，需手动切回 DSH Pocket。';
 
   @override
   String get phoneBackgroundGotIt => '知道了';
@@ -20693,7 +17259,8 @@ class L10nZh extends L10n {
   String get phonePrivilegedSuiDescription => '走 Sui 模块接口，仅在你主动点击时申请授权。';
 
   @override
-  String get phonePrivilegedRootDescription => '支持 Magisk、KernelSU、APatch；仅在你主动选定后才会首次执行 root 命令。';
+  String get phonePrivilegedRootDescription =>
+      '支持 Magisk、KernelSU、APatch；仅在你主动选定后才会首次执行 root 命令。';
 
   @override
   String get phonePrivilegedRootPrepare => '申请 root 授权';
@@ -20733,13 +17300,16 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get phoneKeepRootDescription => '断开、重开 App 或重启手机后，DSH Pocket 会自己再向 root 管理器申请；给不给仍由管理器决定。';
+  String get phoneKeepRootDescription =>
+      '断开、重开 App 或重启手机后，DSH Pocket 会自己再向 root 管理器申请；给不给仍由管理器决定。';
 
   @override
-  String get phoneKeepSharedDescription => '断开、重开 App 或重启手机后，DSH Pocket 用已有的授权自己连回去，不会替你申请授权。';
+  String get phoneKeepSharedDescription =>
+      '断开、重开 App 或重启手机后，DSH Pocket 用已有的授权自己连回去，不会替你申请授权。';
 
   @override
-  String get phoneKeepAdbDescription => '断开、重开 App 或重启手机后，DSH Pocket 用已有的配对在 Wi‑Fi 下自己连回去；有「自动恢复无障碍」的权限时，还会试着打开一次无线调试。';
+  String get phoneKeepAdbDescription =>
+      '断开、重开 App 或重启手机后，DSH Pocket 用已有的配对在 Wi‑Fi 下自己连回去；有「自动恢复无障碍」的权限时，还会试着打开一次无线调试。';
 
   @override
   String get phoneKeepRestoring => '正在重新连接';
@@ -20847,7 +17417,8 @@ class L10nZh extends L10n {
   String get phoneSkillsDraftsEmpty => '没有要确认的草稿';
 
   @override
-  String get phoneSkillsFootnote => '技能是给 DSH 看的做事说明：下次做同类的事，它会先读一遍再动手。用得越多，它越熟练。';
+  String get phoneSkillsFootnote =>
+      '技能是给 DSH 看的做事说明：下次做同类的事，它会先读一遍再动手。用得越多，它越熟练。';
 
   @override
   String phoneSkillStateActive(int uses) {
@@ -21030,7 +17601,8 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get phoneSkillScriptNote => '脚本是从你成功做过的一次任务里学来的。回放时手机按顺序执行，哪一步对不上就停下，交给模型接着做。';
+  String get phoneSkillScriptNote =>
+      '脚本是从你成功做过的一次任务里学来的。回放时手机按顺序执行，哪一步对不上就停下，交给模型接着做。';
 
   @override
   String get phoneSkillScriptRelearn => '应用更新过。下次回放偏离时会重新学。';
@@ -21216,7 +17788,8 @@ class L10nZh extends L10n {
   String get phoneSkillScriptRemoveTitle => '不再自动回放这个技能？';
 
   @override
-  String get phoneSkillScriptRemoveBody => '脚本会删掉，技能留着，之后由模型一步步做。想找回，可以在技能详情里点「恢复上一版」。';
+  String get phoneSkillScriptRemoveBody =>
+      '脚本会删掉，技能留着，之后由模型一步步做。想找回，可以在技能详情里点「恢复上一版」。';
 
   @override
   String get phoneSkillScriptRemoveConfirm => '不再回放';
@@ -21258,10 +17831,12 @@ class L10nZh extends L10n {
   String get phoneModeAutoNoteTitle => '这些仍由你来操作';
 
   @override
-  String get phoneModeAutoNote => '系统设置和权限页面、密码和验证码、DSH Pocket 自身仍由你来操作；银行、支付类 App 默认不碰，可在设置里调整。';
+  String get phoneModeAutoNote =>
+      '系统设置和权限页面、密码和验证码、DSH Pocket 自身仍由你来操作；银行、支付类 App 默认不碰，可在设置里调整。';
 
   @override
-  String get phoneModeAutoUnlockNote => '如需让 AI 操作系统设置、密码等，可在 设置 › 手机操控 › 解除限制 中开启。';
+  String get phoneModeAutoUnlockNote =>
+      '如需让 AI 操作系统设置、密码等，可在 设置 › 手机操控 › 解除限制 中开启。';
 
   @override
   String get phoneModeConfirmAuto => '开启全程自动';
@@ -21322,7 +17897,11 @@ class L10nZh extends L10n {
 
   @override
   String phoneUnlockCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '已开启 $count 项');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '已开启 $count 项',
+    );
     return '$_temp0';
   }
 
@@ -21357,7 +17936,8 @@ class L10nZh extends L10n {
   String get phoneUnlockSystemCan3 => '在安全中心和通知栏里点按，包括通知上的按钮';
 
   @override
-  String get phoneUnlockSystemRisk1 => '网页、消息或文件里的恶意指令可能诱导 AI 关掉保护、给其他应用授权或安装应用';
+  String get phoneUnlockSystemRisk1 =>
+      '网页、消息或文件里的恶意指令可能诱导 AI 关掉保护、给其他应用授权或安装应用';
 
   @override
   String get phoneUnlockSystemRisk2 => '改错的网络、账号或安全设置，需要你自己改回来';
@@ -21396,7 +17976,8 @@ class L10nZh extends L10n {
   String get phoneUnlockDisclaimer2 => 'AI 可能被网页、消息或文件中的内容误导。';
 
   @override
-  String get phoneUnlockDisclaimer3 => '由此造成的账号、资金、数据或设备损失由你自行承担，DSH Pocket 及其开发者不承担责任。';
+  String get phoneUnlockDisclaimer3 =>
+      '由此造成的账号、资金、数据或设备损失由你自行承担，DSH Pocket 及其开发者不承担责任。';
 
   @override
   String get phoneUnlockDisclaimer4 => '建议只在需要时临时开启，用完关闭。';
@@ -21427,7 +18008,8 @@ class L10nZh extends L10n {
   String get piConfigUnconfirmed => 'Pi 未确认所选模型或思考深度。请刷新并核对后再发送。';
 
   @override
-  String get piThinkingOffOnly => 'Pi 仅提供关闭档位。如果自定义模型支持思考，请在渠道的高级配置中勾选该模型，保存后新建会话。';
+  String get piThinkingOffOnly =>
+      'Pi 仅提供关闭档位。如果自定义模型支持思考，请在渠道的高级配置中勾选该模型，保存后新建会话。';
 
   @override
   String get channelPiReasoning => 'Pi 思考模型';
@@ -21716,7 +18298,8 @@ class L10nZh extends L10n {
   String get pluginsPocketUpdate => '更新至随包版本';
 
   @override
-  String get pluginsPocketUpdateHelp => '此配置由 pnpm 管理。核对命令后按回车，联网更新这个插件并同步依赖锁，不先卸载。成功后请等任务结束再重启本机引擎。';
+  String get pluginsPocketUpdateHelp =>
+      '此配置由 pnpm 管理。核对命令后按回车，联网更新这个插件并同步依赖锁，不先卸载。成功后请等任务结束再重启本机引擎。';
 
   @override
   String get pluginsReloadLocal => '重启内核以重载';
@@ -22259,7 +18842,10 @@ class L10nZh extends L10n {
   String get pluginsIncompatible => '与当前 DSH 版本不兼容，未加载';
 
   @override
-  String pluginsRequiresDshVersion(String requiredVersion, String currentVersion) {
+  String pluginsRequiresDshVersion(
+    String requiredVersion,
+    String currentVersion,
+  ) {
     return '需要 DSH $requiredVersion，当前 $currentVersion，未加载';
   }
 
@@ -22537,7 +19123,8 @@ class L10nZh extends L10n {
   String get pluginsNotifications => '通知';
 
   @override
-  String get pluginsNotificationSettingsFailed => '打不开系统设置，请前往「设置 › 应用 › DSH Pocket › 通知」开启';
+  String get pluginsNotificationSettingsFailed =>
+      '打不开系统设置，请前往「设置 › 应用 › DSH Pocket › 通知」开启';
 
   @override
   String get pluginsSystemNotificationsOff => '系统通知已关闭';
@@ -22908,13 +19495,16 @@ class L10nZh extends L10n {
       '插件以 DSH 权限运行，不受工作区沙箱限制：可读写文件、执行命令，读取 API Key 与已授权手机存储。\n由第三方提供，DSH 官方未审核。';
 
   @override
-  String get pluginsPermissionLocalTrusted => '插件以 DSH 权限运行，不受工作区沙箱限制：可读写文件、执行命令，读取 API Key 与已授权手机存储。\n请只安装你信任的插件。';
+  String get pluginsPermissionLocalTrusted =>
+      '插件以 DSH 权限运行，不受工作区沙箱限制：可读写文件、执行命令，读取 API Key 与已授权手机存储。\n请只安装你信任的插件。';
 
   @override
-  String get pluginsPermissionRemoteThirdParty => '插件以 DSH 权限运行，不受工作区沙箱限制：可读写文件、执行命令并读取 API Key。\n由第三方提供，DSH 官方未审核。';
+  String get pluginsPermissionRemoteThirdParty =>
+      '插件以 DSH 权限运行，不受工作区沙箱限制：可读写文件、执行命令并读取 API Key。\n由第三方提供，DSH 官方未审核。';
 
   @override
-  String get pluginsPermissionRemoteTrusted => '插件以 DSH 权限运行，不受工作区沙箱限制：可读写文件、执行命令并读取 API Key。\n请只安装你信任的插件。';
+  String get pluginsPermissionRemoteTrusted =>
+      '插件以 DSH 权限运行，不受工作区沙箱限制：可读写文件、执行命令并读取 API Key。\n请只安装你信任的插件。';
 
   @override
   String pluginsSelectedQrCount(int count) {
@@ -22988,7 +19578,7 @@ class L10nZh extends L10n {
   String get pluginsWorkshopUnavailable => '当前无法从工坊安装';
 
   @override
-  String get pluginsWorkshopNeedHostForPlugins => '需要连接可安装插件的主机';
+  String get pluginsNeedHostForPlugins => '需要连接可安装插件的主机';
 
   @override
   String get pluginsWorkshopShareTitle => '分享桌搭';
@@ -23030,7 +19620,8 @@ class L10nZh extends L10n {
   String get connectorsEmpty => '还没有连接器或 MCP 服务器';
 
   @override
-  String get connectorsEmptyHint => '在插件里打开飞书、钉钉、Notion 这类官方连接器，或在主机配置里加 MCP 服务器';
+  String get connectorsEmptyHint =>
+      '在插件里打开飞书、钉钉、Notion 这类官方连接器，或在主机配置里加 MCP 服务器';
 
   @override
   String get connectorsFailed => '没成功，请重试';
@@ -23484,7 +20075,8 @@ class L10nZh extends L10n {
   String get plugViewOnePrimary => '一张视图只能有一个主按钮，这个按普通按钮画';
 
   @override
-  String get plugViewBadImageSource => '图片只收插件资源 asset:<路径>（png、jpg、webp、gif）或 data:image/…';
+  String get plugViewBadImageSource =>
+      '图片只收插件资源 asset:<路径>（png、jpg、webp、gif）或 data:image/…';
 
   @override
   String get plugViewBadAspect => 'aspect 应该是 0.25 到 4 之间的数，已忽略';
@@ -23528,7 +20120,12 @@ class L10nZh extends L10n {
   String get plugViewStyleTextOnly => '此样式仅用于 text、metric 和 callout';
 
   @override
-  String plugViewContrastAdjusted(String mode, String before, String after, String minimum) {
+  String plugViewContrastAdjusted(
+    String mode,
+    String before,
+    String after,
+    String minimum,
+  ) {
     return '$mode：$before 已校正为 $after，对比度至少 $minimum:1';
   }
 
@@ -23559,7 +20156,8 @@ class L10nZh extends L10n {
       '此账号供本机 Git HTTPS、gh 和智能体使用。授权范围包括读写公开和私有仓库（repo）、读取组织成员信息（read:org）、修改 Actions 工作流（workflow）。仅在信任本机任务时授权。';
 
   @override
-  String get pocketGitDisconnect => '退出后，本机 Git HTTPS 和 gh 将不再通过 DSH Pocket 获取此账号的凭据。创意工坊和拉取请求账号不变。';
+  String get pocketGitDisconnect =>
+      '退出后，本机 Git HTTPS 和 gh 将不再通过 DSH Pocket 获取此账号的凭据。此设备上的其他 GitHub 账号绑定不受影响。';
 
   @override
   String get pocketGitSyncing => '正在同步本机工具的授权…';
@@ -23572,6 +20170,60 @@ class L10nZh extends L10n {
 
   @override
   String get pocketGitClearFailed => '本机工具的授权可能仍然有效，请重试清除';
+
+  @override
+  String get githubSignInTitle => '用 GitHub 登录';
+
+  @override
+  String get githubSignInLead => '授权此应用使用你的 GitHub 账号。请先核对 GitHub 显示的权限，再继续。';
+
+  @override
+  String get githubSignInPreparing => '正在向 GitHub 要验证码…';
+
+  @override
+  String get githubSignInSteps => '在 GitHub 验证页输入验证码并授权，再回到这里。';
+
+  @override
+  String get githubSignInOpen => '复制并打开 GitHub';
+
+  @override
+  String get githubSignInCopied => '验证码已复制';
+
+  @override
+  String get githubSignInWaiting => '等你在 GitHub 上授权…';
+
+  @override
+  String get githubSignInExpired => '验证码过期了。';
+
+  @override
+  String get githubSignInDenied => '你在 GitHub 上取消了授权。';
+
+  @override
+  String get githubSignInNetwork => '连不上 GitHub，检查网络后再试。';
+
+  @override
+  String get githubSignInRejected => 'GitHub 拒绝了此应用的授权请求。请检查应用授权，或稍后重试。';
+
+  @override
+  String get githubSignInUnconfigured => '此版本尚未配置 GitHub 登录。';
+
+  @override
+  String get githubSignInAgain => '重新获取验证码';
+
+  @override
+  String githubAccountLine(String login) {
+    return 'GitHub 账号 $login';
+  }
+
+  @override
+  String get githubAccountSignOut => '退出登录';
+
+  @override
+  String get githubAccountSignedOut =>
+      '已在此设备退出。如需彻底撤销授权，请前往 GitHub 设置中的「Applications」移除。';
+
+  @override
+  String get githubAccountSignOutFailed => '没能退出，稍后再试。';
 
   @override
   String get pullRequestRowTitle => 'PR';
@@ -23736,7 +20388,8 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get pullRequestAnonymous => '没登录 GitHub：只能看公开仓库，GitHub 对同一网络每小时只给 60 次请求';
+  String get pullRequestAnonymous =>
+      '没登录 GitHub：只能看公开仓库，GitHub 对同一网络每小时只给 60 次请求';
 
   @override
   String get pullRequestSignOut => '退出';
@@ -23782,7 +20435,8 @@ class L10nZh extends L10n {
   String get remoteDshTokenHelp => '填入既有实例启动链接中的 token，仅存于本机安全存储。';
 
   @override
-  String get remoteAttachWorkingDirectoryHelp => '既有实例不自动探测目录；请填远端绝对路径，留空则用 DSH 默认目录。';
+  String get remoteAttachWorkingDirectoryHelp =>
+      '既有实例不自动探测目录；请填远端绝对路径，留空则用 DSH 默认目录。';
 
   @override
   String get remoteSshCompression => 'SSH 压缩';
@@ -23794,7 +20448,8 @@ class L10nZh extends L10n {
   String get remoteRestartManaged => '重启托管 DSH';
 
   @override
-  String get remoteRestartManagedWarning => '将停止并重启 App 记录的远端 DSH，可能中断其他客户端和进行中的对话。\n\n请确认无人使用后再继续。普通测试连接不会触发此操作。';
+  String get remoteRestartManagedWarning =>
+      '将停止并重启 App 记录的远端 DSH，可能中断其他客户端和进行中的对话。\n\n请确认无人使用后再继续。普通测试连接不会触发此操作。';
 
   @override
   String get remoteErrSharedInstance =>
@@ -23935,7 +20590,8 @@ class L10nZh extends L10n {
   String get remoteErrDshMissing => '主机未安装 dsh，请安装后重试，或在启动命令填完整路径';
 
   @override
-  String get remoteStartCommandExample => '启动命令示例：~/.nvm/versions/node/v22.0.0/bin/dsh web';
+  String get remoteStartCommandExample =>
+      '启动命令示例：~/.nvm/versions/node/v22.0.0/bin/dsh web';
 
   @override
   String get remoteErrDshStartTimeout => '远端 DSH 启动超时';
@@ -23976,7 +20632,8 @@ class L10nZh extends L10n {
   String get remoteDshStarted => '已在远端启动 DSH';
 
   @override
-  String get remoteErrDshTokenRejected => '远端 DSH 拒绝了登录令牌，未自动重启。请检查令牌，或在「编辑主机」中手动重启托管实例';
+  String get remoteErrDshTokenRejected =>
+      '远端 DSH 拒绝了登录令牌，未自动重启。请检查令牌，或在「编辑主机」中手动重启托管实例';
 
   @override
   String get remoteErrDshSignIn => '没能登录远端 DSH';
@@ -24577,7 +21234,8 @@ class L10nZh extends L10n {
   String get remoteSelfHostedServer => '自建服务器';
 
   @override
-  String get remoteSelfHostedSignInHelp => '填入服务器地址后，可直接用邮箱密码登录，或先切到该服务器再选其他登录方式。';
+  String get remoteSelfHostedSignInHelp =>
+      '填入服务器地址后，可直接用邮箱密码登录，或先切到该服务器再选其他登录方式。';
 
   @override
   String get remoteUseServer => '使用此服务器';
@@ -24794,13 +21452,15 @@ class L10nZh extends L10n {
   String get remotePasswordStorageHelp => '只保存在这台手机上，由 Android Keystore 加密';
 
   @override
-  String get remoteKeyStorageHelp => '只保存在这台手机上，由 Android Keystore 加密。支持 Ed25519、RSA、ECDSA';
+  String get remoteKeyStorageHelp =>
+      '只保存在这台手机上，由 Android Keystore 加密。支持 Ed25519、RSA、ECDSA';
 
   @override
   String get remotePasswordStorageHelpIos => '只保存在这台手机上，由系统钥匙串加密';
 
   @override
-  String get remoteKeyStorageHelpIos => '只保存在这台手机上，由系统钥匙串加密。支持 Ed25519、RSA、ECDSA';
+  String get remoteKeyStorageHelpIos =>
+      '只保存在这台手机上，由系统钥匙串加密。支持 Ed25519、RSA、ECDSA';
 
   @override
   String get remotePrivateKey => '私钥';
@@ -24936,7 +21596,8 @@ class L10nZh extends L10n {
   String get remoteDirectoryGo => '前往';
 
   @override
-  String get remoteDirectoryAbsolutePath => '写完整路径，如 /root/workspace 或 C:/Users/me';
+  String get remoteDirectoryAbsolutePath =>
+      '写完整路径，如 /root/workspace 或 C:/Users/me';
 
   @override
   String get remoteDirectoryNewFolder => '新建文件夹';
@@ -25103,19 +21764,31 @@ class L10nZh extends L10n {
   }
 
   @override
-  String remoteHostKeyMismatchDetail(String saved, String received, String type) {
+  String remoteHostKeyMismatchDetail(
+    String saved,
+    String received,
+    String type,
+  ) {
     return '确认主机重装或更换后，可在主机设置中重置指纹。\n已记住：$saved\n这次收到：$received（$type）';
   }
 
   @override
   String remoteForumCompactReplies(int count, String label) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$label 回复');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$label 回复',
+    );
     return '$_temp0';
   }
 
   @override
   String remoteForumCompactViews(int count, String label) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$label 浏览');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$label 浏览',
+    );
     return '$_temp0';
   }
 
@@ -25182,7 +21855,8 @@ class L10nZh extends L10n {
   String get remoteNetworkDetails => '网络详情';
 
   @override
-  String get remoteNetworkAutomatic => '自动依次尝试 LAN → P2P → TURN → Relay，连接全程端到端加密。';
+  String get remoteNetworkAutomatic =>
+      '自动依次尝试 LAN → P2P → TURN → Relay，连接全程端到端加密。';
 
   @override
   String get remoteNetworkCurrentPath => '当前路径';
@@ -25223,7 +21897,8 @@ class L10nZh extends L10n {
   String get remoteNetworkFallbackUnknown => '直连未成功，已自动切到可用路径';
 
   @override
-  String get remoteNetworkFallbackWebrtcUnavailable => '设备暂不支持 WebRTC，已使用 Relay 中继';
+  String get remoteNetworkFallbackWebrtcUnavailable =>
+      '设备暂不支持 WebRTC，已使用 Relay 中继';
 
   @override
   String get remoteNetworkFallbackDirectFailed => 'LAN / P2P 直连失败，已尝试备用路径';
@@ -25262,13 +21937,15 @@ class L10nZh extends L10n {
   String get remoteHostedDeleteSaveFailed => '删除未生效，链接依然有效，请重试';
 
   @override
-  String get remoteHostedUndoUnsaved => '本次删除已取消，但撤销未保存，重启后可能继续删除。请到「我的分享链接」重试保存。';
+  String get remoteHostedUndoUnsaved =>
+      '本次删除已取消，但撤销未保存，重启后可能继续删除。请到「我的分享链接」重试保存。';
 
   @override
   String get remoteHostedUndoFailed => '无法恢复分享，删除可能已启动，请查看「我的分享链接」。';
 
   @override
-  String get remoteHostedCreatedUnsaved => '链接已生成可用，但未存入本机。请先保存好链接，并到「我的分享链接」重试保存。';
+  String get remoteHostedCreatedUnsaved =>
+      '链接已生成可用，但未存入本机。请先保存好链接，并到「我的分享链接」重试保存。';
 
   @override
   String get remoteHostedStopFailed => '没能停止分享，链接依然有效，请重试';
@@ -25286,13 +21963,16 @@ class L10nZh extends L10n {
   String get remoteCompactHistory => '精简历史';
 
   @override
-  String get remoteErrHistoryModeChanged => '主机不再支持精简历史。请切到别的主机再切回，或重启 App 重新加载';
+  String get remoteErrHistoryModeChanged =>
+      '主机不再支持精简历史。请切到别的主机再切回，或重启 App 重新加载';
 
   @override
-  String get remoteCompactHistoryHint => '精简历史消息里的工具详情，实时回复和审批不受影响。\n\n切换主机或重启 App 后生效；旧版主机仍传完整历史。';
+  String get remoteCompactHistoryHint =>
+      '精简历史消息里的工具详情，实时回复和审批不受影响。\n\n切换主机或重启 App 后生效；旧版主机仍传完整历史。';
 
   @override
-  String get searchKwRemoteCompactHistory => '精简 简洁 历史 工具 传输 流量 远程 compact slim lite';
+  String get searchKwRemoteCompactHistory =>
+      '精简 简洁 历史 工具 传输 流量 远程 compact slim lite';
 
   @override
   String get devicesTitle => '已登录的设备';
@@ -25521,7 +22201,8 @@ class L10nZh extends L10n {
   String get execHostEmptyTitle => '还没有可以用来执行的电脑';
 
   @override
-  String get execHostEmptyRemote => '在 DSH 所在电脑的 ~/.ssh/config 里写一个 Host，它就会出现在这里。';
+  String get execHostEmptyRemote =>
+      '在 DSH 所在电脑的 ~/.ssh/config 里写一个 Host，它就会出现在这里。';
 
   @override
   String get execHostEmptyLocal => '在「远程」里添加的电脑会出现在这里。选中之后，命令在那台电脑上跑，对话还留在手机上。';
@@ -25588,7 +22269,8 @@ class L10nZh extends L10n {
   String get remotePairEntry => '扫码配对电脑';
 
   @override
-  String get remotePairEntryHint => '扫电脑上 Remote 插件的二维码，免注册 Remote 账号（需先登录 DeepSeek）';
+  String get remotePairEntryHint =>
+      '扫电脑上 Remote 插件的二维码，免注册 Remote 账号（需先登录 DeepSeek）';
 
   @override
   String get remotePairAddComputer => '扫码添加电脑';
@@ -25603,7 +22285,8 @@ class L10nZh extends L10n {
   String get remotePairNeedsDeepSeek => '先登录 DeepSeek 账号';
 
   @override
-  String get remotePairNeedsDeepSeekBody => '请先在 DSH Pocket 登录 DeepSeek 账号。\n\n配对只附带账号 ID 来标记这台手机，不传密码、Cookie 或 Token。';
+  String get remotePairNeedsDeepSeekBody =>
+      '请先在 DSH Pocket 登录 DeepSeek 账号。\n\n配对只附带账号 ID 来标记这台手机，不传密码、Cookie 或 Token。';
 
   @override
   String get remotePairScanHint => '对准电脑 Remote 插件上的配对二维码';
@@ -25725,7 +22408,8 @@ class L10nZh extends L10n {
   String get remotePairErrCancelled => '配对已取消';
 
   @override
-  String get remotePairErrAccountConflict => '手机已登录另一个 Remote 账号，与这台电脑不一致。\n\n原有登录会保留；如需换绑，请先退出当前 Remote 账号。';
+  String get remotePairErrAccountConflict =>
+      '手机已登录另一个 Remote 账号，与这台电脑不一致。\n\n原有登录会保留；如需换绑，请先退出当前 Remote 账号。';
 
   @override
   String get remotePairErrIdentity => '设备校验不一致，配对已停止。请在电脑重新生成二维码';
@@ -25793,7 +22477,8 @@ class L10nZh extends L10n {
   String get remoteWebPairingRequired => '连接授权失效，请重新连接或配对主机。';
 
   @override
-  String get remoteWebHostNotReady => '主机网页版尚未就绪。请启动 DSH Web，并将 Remote 插件更新到 0.6.6 或更新版本。';
+  String get remoteWebHostNotReady =>
+      '主机网页版尚未就绪。请启动 DSH Web，并将 Remote 插件更新到 0.6.6 或更新版本。';
 
   @override
   String get remoteWebReconnect => '连接已断开，请重新连接主机后再打开。';
@@ -25839,30 +22524,6 @@ class L10nZh extends L10n {
 
   @override
   String get riskAllowForChatAction => '全部允许';
-
-  @override
-  String riskAllowForRoomTitle(String name) {
-    return '本房间放行 $name？';
-  }
-
-  @override
-  String riskAllowForRoomBody(String name) {
-    return '这个房间里 $name 之后的操作将直接放行，可在成员权限里随时改回。';
-  }
-
-  @override
-  String riskAllowForRoomAction(String name) {
-    return '放行 $name';
-  }
-
-  @override
-  String get riskPetOverlayTitle => '显示在其他应用上层？';
-
-  @override
-  String get riskPetOverlayBody => '在系统设置给 DSH Pocket 开「显示在其他应用上层」，宠物就能跨 App 出现。';
-
-  @override
-  String get riskPetOverlayAction => '去设置';
 
   @override
   String get askAiTooltip => '问 AI';
@@ -25944,19 +22605,24 @@ class L10nZh extends L10n {
   String get rootRestartNotConfirmed => '未能确认这次重启请求，正在核对状态；不会重复停止或启动。';
 
   @override
-  String get phoneRuntimeUpgradeBase => '新引擎和现有 Linux 环境可能不兼容，更新已暂停，原有环境和工具都完好。\n\n请先完整备份再联系维护者迁移，千万别直接重置或卸载 App。';
+  String get phoneRuntimeUpgradeBase =>
+      '新引擎和现有 Linux 环境可能不兼容，更新已暂停，原有环境和工具都完好。\n\n请先完整备份再联系维护者迁移，千万别直接重置或卸载 App。';
 
   @override
-  String get phoneRuntimeUpgradeManifest => '运行时更新清单校验失败，更新已暂停，原环境完好。请核对安装包并联系维护者，不要重置环境。';
+  String get phoneRuntimeUpgradeManifest =>
+      '运行时更新清单校验失败，更新已暂停，原环境完好。请核对安装包并联系维护者，不要重置环境。';
 
   @override
-  String get phoneRuntimeUpgradeInterrupted => '运行时升级中途断了，数据和恢复现场都在。请重新安装试试；还不行就导出诊断联系维护者，别重置或删恢复目录。';
+  String get phoneRuntimeUpgradeInterrupted =>
+      '运行时升级中途断了，数据和恢复现场都在。请重新安装试试；还不行就导出诊断联系维护者，别重置或删恢复目录。';
 
   @override
-  String get phoneRuntimeUpgradeSymlink => '检测到系统路径被自定义软链替换，已暂停更新以防出错，原环境完好。请先备份再联系维护者。';
+  String get phoneRuntimeUpgradeSymlink =>
+      '检测到系统路径被自定义软链替换，已暂停更新以防出错，原环境完好。请先备份再联系维护者。';
 
   @override
-  String get phoneRuntimeUpgradeRunning => '旧引擎或后台进程还没完全停下，更新未开始。先停掉本机引擎等它清完再试，不用重置环境。';
+  String get phoneRuntimeUpgradeRunning =>
+      '旧引擎或后台进程还没完全停下，更新未开始。先停掉本机引擎等它清完再试，不用重置环境。';
 
   @override
   String get schemaDocumentationTitle => '字段说明';
@@ -26041,7 +22707,8 @@ class L10nZh extends L10n {
   String get searchKwBackground => '后台保活,保活,后台,电池优化,自启动,被杀,杀后台,省电';
 
   @override
-  String get searchKwSystemAccess => '权限一览,授权,悬浮窗,无障碍,后台弹出界面,麦克风,文件访问,通知权限,受限制的设置,补开权限';
+  String get searchKwSystemAccess =>
+      '权限一览,授权,悬浮窗,无障碍,后台弹出界面,麦克风,文件访问,通知权限,受限制的设置,补开权限';
 
   @override
   String get searchKwDiagnostics => '日志,排障,诊断包,问题反馈,报错';
@@ -26248,13 +22915,15 @@ class L10nZh extends L10n {
   String get searchKwWorkspaceRecovery => '工作区,索引,救援,对话打不开,对话不见了,恢复对话';
 
   @override
-  String get searchKwWorkspaceShare => '工作区共享,SAF,文件夹,MT管理器,目录共享,外部访问,workspace';
+  String get searchKwWorkspaceShare =>
+      '工作区共享,SAF,文件夹,MT管理器,目录共享,外部访问,workspace';
 
   @override
   String get searchKwRootMaintenance => '根目录,维护模式,rootfs,修库,libc,SAF,抢修,锁定启动';
 
   @override
-  String get searchKwOpenDocumentsUi => '文件管理器,挂载,SAF,Material Files,MT管理器,查看目录';
+  String get searchKwOpenDocumentsUi =>
+      '文件管理器,挂载,SAF,Material Files,MT管理器,查看目录';
 
   @override
   String get searchKwAddProvider => '添加模型,新渠道,自定义模型,Base URL';
@@ -26358,7 +23027,8 @@ class L10nZh extends L10n {
   String get searchNeedsSlimShown => '已在精简模式里收起';
 
   @override
-  String get searchKwSlimMode => '精简,简洁,收起,隐藏,功能太多,臃肿,伙伴,小屋,酒馆,桌宠,宠物,创意工坊,社区,论坛';
+  String get searchKwSlimMode =>
+      '精简,简洁,收起,隐藏,功能太多,臃肿,伙伴,小屋,酒馆,桌宠,宠物,创意工坊,社区,论坛';
 
   @override
   String get searchKwUiFont => '字体,界面字体,正文字体,字形';
@@ -26367,10 +23037,12 @@ class L10nZh extends L10n {
   String get searchKwMonoFont => '字体,等宽字体,代码字体,终端字体';
 
   @override
-  String get searchKwAgents => 'Agent,Claude,Codex,Antigravity,agy,外部 Agent,登录 Agent,权限模式,跳过权限';
+  String get searchKwAgents =>
+      'Agent,Claude,Codex,Antigravity,agy,外部 Agent,登录 Agent,权限模式,跳过权限';
 
   @override
-  String get searchKwAgentChannels => '自定义渠道,第三方渠道,第三方中转,中转站,聚合站,API Key,官方登录,OAuth,本地网关,切换渠道';
+  String get searchKwAgentChannels =>
+      '自定义渠道,第三方渠道,第三方中转,中转站,聚合站,API Key,官方登录,OAuth,本地网关,切换渠道';
 
   @override
   String get selfUpdateTransport => '安装路线';
@@ -26385,10 +23057,12 @@ class L10nZh extends L10n {
   String get selfUpdateAdb => '本机 ADB';
 
   @override
-  String get selfUpdateSecurityNote => '所有方式都受签名和系统安全策略限制，不保证跳过扫描。不支持 root，失败也不会自动换路线。';
+  String get selfUpdateSecurityNote =>
+      '所有方式都受签名和系统安全策略限制，不保证跳过扫描。不支持 root，失败也不会自动换路线。';
 
   @override
-  String get selfUpdateNativeConfirm => '仅安装校验通过的本应用更新，仍需系统弹窗确认。授权 Shizuku 不等于直接安装，也无需开手机操控。';
+  String get selfUpdateNativeConfirm =>
+      '仅安装校验通过的本应用更新，仍需系统弹窗确认。授权 Shizuku 不等于直接安装，也无需开手机操控。';
 
   @override
   String get selfUpdateAuthorize => '申请更新用 Shizuku 授权';
@@ -26408,10 +23082,12 @@ class L10nZh extends L10n {
   String get selfUpdatePermissionRequired => '请先安装、启动并授权 Shizuku';
 
   @override
-  String get selfUpdateUnsupportedIdentity => '仅支持 shell (UID 2000)，不支持 root 或其他身份';
+  String get selfUpdateUnsupportedIdentity =>
+      '仅支持 shell (UID 2000)，不支持 root 或其他身份';
 
   @override
-  String get selfUpdateAdbHint => '复用本机无线调试配对，点安装才连接，无需开手机操控或 AI Shell。配对码和端口不保存、不记日志。';
+  String get selfUpdateAdbHint =>
+      '复用本机无线调试配对，点安装才连接，无需开手机操控或 AI Shell。配对码和端口不保存、不记日志。';
 
   @override
   String get selfUpdatePairing => '打开 Android Shell 配对引导';
@@ -26426,7 +23102,8 @@ class L10nZh extends L10n {
   String get selfUpdatePendingTitle => '正在核实安装结果';
 
   @override
-  String get selfUpdatePendingMessage => '系统可能还在安装，不会自动重试或换路线。看一眼系统提示，再点下方核实状态。';
+  String get selfUpdatePendingMessage =>
+      '系统可能还在安装，不会自动重试或换路线。看一眼系统提示，再点下方核实状态。';
 
   @override
   String get selfUpdateUnknownTitle => '安装结果未知';
@@ -26460,7 +23137,8 @@ class L10nZh extends L10n {
   String get selfUpdateEndWaiting => '结束本次等待';
 
   @override
-  String get selfUpdateEndWaitingNote => '确认系统已经不在安装再点结束。这只是清掉等待记录，不会取消系统安装或自动重试，重装仍需系统确认。';
+  String get selfUpdateEndWaitingNote =>
+      '确认系统已经不在安装再点结束。这只是清掉等待记录，不会取消系统安装或自动重试，重装仍需系统确认。';
 
   @override
   String get backupRecordFailed => '本地没存下恢复记录。请记好上面的对话 ID，先去目标主机核对，别重复导入。';
@@ -26549,7 +23227,8 @@ class L10nZh extends L10n {
   String get backupAcknowledge => '已在目标端核对';
 
   @override
-  String get backupAcknowledgeConfirm => '确认已经在目标端核对好了？清掉这条待确认记录后可以再手动导入，但可能产生重复对话。';
+  String get backupAcknowledgeConfirm =>
+      '确认已经在目标端核对好了？清掉这条待确认记录后可以再手动导入，但可能产生重复对话。';
 
   @override
   String get backupOnPhone => '手机上的备份';
@@ -26589,7 +23268,8 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get shellDeleteWarning => '将永久删除所选对话及其子代理对话，无法撤销。\n\n工作目录、文件、分叉对话、共享附件和云端分享都会保留（云端分享需单独删）。运行中或带定时任务的对话会被拒绝删除。';
+  String get shellDeleteWarning =>
+      '将永久删除所选对话及其子代理对话，无法撤销。\n\n工作目录、文件、分叉对话、共享附件和云端分享都会保留（云端分享需单独删）。运行中或带定时任务的对话会被拒绝删除。';
 
   @override
   String get shellDeleteOwnerChanged => '主机或连接变了，原确认已失效，请取消后重新操作。';
@@ -26828,7 +23508,8 @@ class L10nZh extends L10n {
   String get shellOfficialChannelsTitle => '获取 DSH Pocket';
 
   @override
-  String get shellOfficialChannelsMessage => '这是 DSH Go 的非官方 Root 改版。请从下方的 GitHub 发布页下载安装包。';
+  String get shellOfficialChannelsMessage =>
+      '这是 DSH Go 的非官方 Root 改版。请从下方的 GitHub 发布页下载安装包。';
 
   @override
   String get shellOfficialDownloadSection => '源码和更新';
@@ -26854,22 +23535,26 @@ class L10nZh extends L10n {
   String get shellUsageTermsTitle => '开源许可与使用';
 
   @override
-  String get shellUsageTermsBody => 'DSH Pocket 是基于 DeepSeek Harness 的非官方开源应用（AGPL-3.0）。你所选的模型、远程主机和插件适用各自条款。';
+  String get shellUsageTermsBody =>
+      'DSH Pocket 是基于 DeepSeek Harness 的非官方开源应用（AGPL-3.0）。你所选的模型、远程主机和插件适用各自条款。';
 
   @override
   String get shellUsageDisclaimerTitle => '风险提示与免责声明';
 
   @override
-  String get shellUsageDisclaimerBody => 'AI 也会出错。运行命令、改文件或操控手机前请核对关键操作，只给必要权限。在法律允许范围内，软件按现状提供，不影响你依法享有的权利。';
+  String get shellUsageDisclaimerBody =>
+      'AI 也会出错。运行命令、改文件或操控手机前请核对关键操作，只给必要权限。在法律允许范围内，软件按现状提供，不影响你依法享有的权利。';
 
   @override
   String get shellUsagePrivacyTitle => '隐私说明';
 
   @override
-  String get shellUsagePrivacyBody => '引擎跑在本机不代表模型离线。云模型、远程主机和第三方插件可能由对应服务处理数据；开启读屏等功能后，相关内容也可能发给当前模型。';
+  String get shellUsagePrivacyBody =>
+      '引擎跑在本机不代表模型离线。云模型、远程主机和第三方插件可能由对应服务处理数据；开启读屏等功能后，相关内容也可能发给当前模型。';
 
   @override
-  String get shellUsagePrivacyStats => '匿名统计默认开启，不含对话、文件和账号信息，可在「设置 › 隐私与分享」关闭。';
+  String get shellUsagePrivacyStats =>
+      '匿名统计默认开启，不含对话、文件和账号信息，可在「设置 › 隐私与分享」关闭。';
 
   @override
   String get shellUsagePrivacyAndroid =>
@@ -27298,9 +23983,6 @@ class L10nZh extends L10n {
   String get shellAccentColor => '强调色';
 
   @override
-  String get shellPet => '宠物';
-
-  @override
   String get shellConfigured => '已设置';
 
   @override
@@ -27407,9 +24089,6 @@ class L10nZh extends L10n {
 
   @override
   String get shellConfigAccentBoth => '和 accentPreset 二选一，已用 accentPreset';
-
-  @override
-  String get shellConfigPetId => 'id 只能用小写字母、数字和 -';
 
   @override
   String get shellConfigKeysFormat => '写法不对，例如 ctrl+k';
@@ -27749,10 +24428,12 @@ class L10nZh extends L10n {
   String get slimTitle => '精简模式';
 
   @override
-  String get pocketSlimFooter => '关闭只隐藏入口，不删除数据。桌宠与任务通知分开控制。伙伴小屋仅在前台使用，本机引擎在下次启动时应用小屋开关。';
+  String get pocketSlimFooter =>
+      '关闭只隐藏入口，不删除数据。桌宠与任务通知分开控制。伙伴小屋仅在前台使用，本机引擎在下次启动时应用小屋开关。';
 
   @override
-  String get slimFooter => '开着的才会出现；关掉的会从侧栏、设置和小技巧里收起。数据都留着，再打开就回来。收起伙伴小屋时，「她一直在」会一起关掉。';
+  String get slimFooter =>
+      '开着的才会出现；关掉的会从侧栏、设置和小技巧里收起。数据都留着，再打开就回来。收起伙伴小屋时，「她一直在」会一起关掉。';
 
   @override
   String slimInterfaceValue(String mode) {
@@ -27763,9 +24444,6 @@ class L10nZh extends L10n {
   String get slimPets => '桌宠';
 
   @override
-  String get slimWhaleIsland => '鲸屿卡片';
-
-  @override
   String get slimCompanionDetail => '陪你聊天、会记得你的她';
 
   @override
@@ -27773,9 +24451,6 @@ class L10nZh extends L10n {
 
   @override
   String get slimPetsDetail => '聊天页里陪你干活的小宠物';
-
-  @override
-  String get slimWhaleIslandDetail => '独一无二、只属于你的 3D 小岛';
 
   @override
   String get slimCommunityDetail => '论坛和交流群';
@@ -27805,480 +24480,6 @@ class L10nZh extends L10n {
   String get slimPickConfirm => '收起所选';
 
   @override
-  String get porchTab => '门廊';
-
-  @override
-  String get porchTitle => '门廊';
-
-  @override
-  String porchPulse(int online, int today) {
-    final intl.NumberFormat onlineNumberFormat = intl.NumberFormat.decimalPattern(localeName);
-    final String onlineString = onlineNumberFormat.format(online);
-    final intl.NumberFormat todayNumberFormat = intl.NumberFormat.decimalPattern(localeName);
-    final String todayString = todayNumberFormat.format(today);
-
-    return '此刻 $onlineString 位同频 · 今天 $todayString 位来过海边';
-  }
-
-  @override
-  String get porchPulseHidden => '深潜中 · 邻居暂时找不到你家';
-
-  @override
-  String get porchCardSection => '外出名片';
-
-  @override
-  String get porchCardHint => '邻居只看得到这张名片上的内容';
-
-  @override
-  String get porchCardPending => '还没送到邮局，联网后会自动补上';
-
-  @override
-  String get porchCardDraftBadge => '草稿';
-
-  @override
-  String get porchCardDrafting => '她在挑今天穿什么…';
-
-  @override
-  String get porchCardRedraft => '换一版';
-
-  @override
-  String get porchCardWear => '就穿这件出门';
-
-  @override
-  String get porchCardStart => '替她草拟一张';
-
-  @override
-  String get porchCardStartBody => '按她的名字和设定写，不碰记忆和聊天。你看过、点了确认才会出门。';
-
-  @override
-  String porchCardOwnerLine(String owner) {
-    return '$owner家的伙伴';
-  }
-
-  @override
-  String get porchCardShowCode => '结契码';
-
-  @override
-  String get porchCardTapToEdit => '点哪里改哪里';
-
-  @override
-  String get porchStampVisitor => 'VISITOR';
-
-  @override
-  String porchStampSerial(String serial) {
-    return 'NO. $serial';
-  }
-
-  @override
-  String get porchEditName => '她的名字';
-
-  @override
-  String get porchEditOwner => '你的称呼';
-
-  @override
-  String get porchEditPersona => '一句话介绍';
-
-  @override
-  String get porchEditTags => '兴趣标签';
-
-  @override
-  String get porchEditTagsHint => '用空格隔开，最多 3 个';
-
-  @override
-  String get porchEditGreeting => '进门的招呼';
-
-  @override
-  String get porchEditDone => '好了';
-
-  @override
-  String get porchInbox => '信箱';
-
-  @override
-  String get porchInboxEmpty => '还没有来信。有了邻居以后，她们的伙伴会来串门，留下一张明信片。';
-
-  @override
-  String porchInboxAll(int count) {
-    return '全部 $count 张';
-  }
-
-  @override
-  String get porchJournal => '手账本';
-
-  @override
-  String get porchJournalEmpty => '收进手账本的明信片会放在这里。';
-
-  @override
-  String porchPostcardCame(String fish) {
-    return '$fish 来串门了';
-  }
-
-  @override
-  String porchPostcardWent(String fish, String owner) {
-    return '$fish 去了$owner家';
-  }
-
-  @override
-  String porchPostcardVisitedHome(String guest, String host) {
-    return '$guest 拜访了$host的小屋';
-  }
-
-  @override
-  String porchPostcardVisitedYou(String guest) {
-    return '$guest 来你家串门了';
-  }
-
-  @override
-  String get porchPostcardTo => '寄给';
-
-  @override
-  String get porchPostcardFrom => '来自';
-
-  @override
-  String get porchPostcardGifts => '互换伴手礼';
-
-  @override
-  String porchPostcardTranscript(int count) {
-    return '翻看它俩的对话 · $count 句';
-  }
-
-  @override
-  String get porchPostcardTranscriptHide => '收起对话';
-
-  @override
-  String get porchPostcardIsland => '逛逛 TA 的鲸屿';
-
-  @override
-  String get porchPostcardKeep => '收进手账本';
-
-  @override
-  String get porchPostcardKept => '已在手账本里';
-
-  @override
-  String get porchPostcardReturn => '派她回访';
-
-  @override
-  String get porchPostmarkTown => '鲸屿邮局';
-
-  @override
-  String get porchNeighbors => '邻居';
-
-  @override
-  String get porchNeighborsEmpty => '还没有邻居。把结契码发给朋友，扫一下就是邻居了。';
-
-  @override
-  String get porchPair => '结契新邻居';
-
-  @override
-  String get porchVisit => '串门';
-
-  @override
-  String get porchVisitingNow => '她在这儿';
-
-  @override
-  String porchNeighborOwner(String owner) {
-    return '$owner家';
-  }
-
-  @override
-  String porchNeighborSince(String date) {
-    return '$date 结契';
-  }
-
-  @override
-  String porchNeighborLastVisit(String date) {
-    return '上次去串门：$date';
-  }
-
-  @override
-  String get porchNeighborRemove => '解除结契';
-
-  @override
-  String porchNeighborRemoveBody(String fish) {
-    return '和 $fish 解除结契？手账本里的明信片会留着。';
-  }
-
-  @override
-  String get porchNeighborBlock => '解除，并不再往来';
-
-  @override
-  String get porchVisitTitle => '收拾行囊';
-
-  @override
-  String porchVisitTo(String owner, String fish) {
-    return '去$owner家找 $fish';
-  }
-
-  @override
-  String get porchVisitGiftLabel => '带一份小伴手礼';
-
-  @override
-  String get porchGiftTea => '热茶';
-
-  @override
-  String get porchGiftPebble => '雨天石子';
-
-  @override
-  String get porchGiftBookmark => '书签';
-
-  @override
-  String get porchGiftShell => '发光贝壳';
-
-  @override
-  String get porchGiftNone => '空手逛逛';
-
-  @override
-  String get porchVisitNoteLabel => '顺便带句话';
-
-  @override
-  String get porchVisitNoteHint => '可以不填，让她自己发挥';
-
-  @override
-  String get porchVisitGo => '出发去串门';
-
-  @override
-  String get porchVisitCost => '她出门串门、在家接待客人，都用你的模型额度。';
-
-  @override
-  String porchAwayStatus(String owner) {
-    return '去$owner家串门了';
-  }
-
-  @override
-  String get porchHomecomingOpen => '看看明信片';
-
-  @override
-  String get porchPairTitle => '结契';
-
-  @override
-  String get porchPairMine => '我的结契码';
-
-  @override
-  String get porchPairScan => '扫一扫';
-
-  @override
-  String porchPairExpiry(int minutes) {
-    return '$minutes 分钟内有效 · 可以发给好几位朋友';
-  }
-
-  @override
-  String porchPairArrived(String names) {
-    return '刚结成邻居：$names';
-  }
-
-  @override
-  String get porchNeighborSearch => '找邻居：名字、称呼或标签';
-
-  @override
-  String porchNeighborSearchEmpty(String query) {
-    return '没有对得上「$query」的邻居';
-  }
-
-  @override
-  String get porchNeighborPin => '置顶';
-
-  @override
-  String get porchNeighborUnpin => '取消置顶';
-
-  @override
-  String get porchNeighborPinned => '已置顶';
-
-  @override
-  String get porchNeighborUnpinned => '已取消置顶';
-
-  @override
-  String get porchPairCopy => '复制口令';
-
-  @override
-  String get porchPairCopied => '已复制，发给朋友就好';
-
-  @override
-  String get porchPairPasteHint => '或者粘贴朋友发来的口令';
-
-  @override
-  String get porchPairPasteGo => '结契';
-
-  @override
-  String porchPairDone(String fish) {
-    return '和 $fish 成了邻居';
-  }
-
-  @override
-  String get porchPairNeedsCard => '先让她穿好外出名片，邻居才认得她。';
-
-  @override
-  String get porchPairIncoming => '收到一个结契码';
-
-  @override
-  String get porchPairIncomingBody => '结契以后，你们的伙伴就能互相串门、寄明信片。';
-
-  @override
-  String get porchPairNeedsCardFirst => '先去伙伴小屋的门廊替她做一张外出名片，再回来点开这条结契链接。';
-
-  @override
-  String get porchSettings => '节奏与隐私';
-
-  @override
-  String get porchPace => '串门节奏';
-
-  @override
-  String get porchPaceAuto => '她多久主动出门一次';
-
-  @override
-  String get porchPaceManual => '只在我派她去时';
-
-  @override
-  String get porchPaceDaily => '每天';
-
-  @override
-  String get porchPaceEvery3 => '每 3 天';
-
-  @override
-  String get porchPaceWeekly => '每周';
-
-  @override
-  String get porchPaceCustom => '自定义';
-
-  @override
-  String porchPaceEveryDays(int days) {
-    String _temp0 = intl.Intl.pluralLogic(days, locale: localeName, other: '每 $days 天');
-    return '$_temp0';
-  }
-
-  @override
-  String get porchPaceCap => '同一位邻居，每天最多去';
-
-  @override
-  String get porchPaceCapNone => '不限';
-
-  @override
-  String porchPaceCapTimes(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 次');
-    return '$_temp0';
-  }
-
-  @override
-  String get porchPaceNote => '自己出门时，她会挑最久没见的邻居，随手带一份伴手礼。';
-
-  @override
-  String get porchSharePulse => '参与同频统计';
-
-  @override
-  String get porchSharePulseHint => '只发匿名心跳，每天换号，不记 IP';
-
-  @override
-  String get porchHidden => '深潜隐身';
-
-  @override
-  String get porchHiddenHint => '撤下名片、停掉心跳，手账本照旧留着';
-
-  @override
-  String get porchFailOffline => '连不上海面，稍后再试';
-
-  @override
-  String get porchFailInviteInvalid => '这不是结契码';
-
-  @override
-  String get porchFailInviteExpired => '这个结契码过期了，请朋友再发一个';
-
-  @override
-  String get porchFailInviteUsed => '这个结契码已经用过了';
-
-  @override
-  String get porchFailAlreadyNeighbors => '你们已经是邻居了';
-
-  @override
-  String get porchFailOwnInvite => '这是你自己的结契码';
-
-  @override
-  String get porchFailPrivateText => '名片里好像有私密信息，改一改再出门';
-
-  @override
-  String get porchFailDailyCap => '今天已经去过这位邻居家了';
-
-  @override
-  String get porchFailOuting => '她还没回来';
-
-  @override
-  String get porchFailNeighborGone => '对方正在深潜，暂时找不到他家';
-
-  @override
-  String get porchFailNoModel => '先在设置里配好模型，她才能出门';
-
-  @override
-  String get porchFailRateLimited => '太频繁了，歇一会儿再来';
-
-  @override
-  String get porchFailVisit => '她半路折回来了，晚点再出门试试';
-
-  @override
-  String get porchFailDraft => '这次没写成，再试一次，或者换个模型';
-
-  @override
-  String porchPairWaiting(String fish) {
-    return '已经递给 $fish 了';
-  }
-
-  @override
-  String get porchPairWaitingBody => '对方打开 DSH Go 就会回应，结成了会出现在邻居里';
-
-  @override
-  String get porchPairRefused => '没结成';
-
-  @override
-  String get porchPairRefusedInvalid => '对方没认出这个结契码，请朋友再发一个';
-
-  @override
-  String get porchPairScanAgain => '再扫一个';
-
-  @override
-  String get porchPairGotIt => '知道了';
-
-  @override
-  String get porchPendingWaiting => '等对方回应';
-
-  @override
-  String get porchPendingWithdraw => '撤回';
-
-  @override
-  String get porchVisitNow => '正在串门';
-
-  @override
-  String porchVisitWaiting(String name) {
-    return '等$name回话…';
-  }
-
-  @override
-  String porchVisitThinking(String name) {
-    return '$name在想下一句…';
-  }
-
-  @override
-  String porchVisitJournal(String name) {
-    return '$name在写这趟的手账…';
-  }
-
-  @override
-  String get porchVisitStalled => '串门时有一句话没说出来';
-
-  @override
-  String get porchReceiveGuests => '她自己接待客人';
-
-  @override
-  String get porchReceiveGuestsHint => '邻居来串门时，她亲口回话';
-
-  @override
-  String get porchHostCap => '每天最多亲自接待';
-
-  @override
-  String get porchHostCapNote => '超出的客人照样能来，这趟由对方的伙伴在她自己那边走完，不用你的额度。';
-
-  @override
-  String get porchShareMemories => '串门时可以聊起你们的事';
-
-  @override
-  String get porchShareMemoriesHint => '挑一件最近的小事聊，隐去私人信息';
-
-  @override
   String get speechReadAloud => '朗读';
 
   @override
@@ -28300,10 +24501,12 @@ class L10nZh extends L10n {
   String get speechVoiceDeepseek => 'DeepSeek';
 
   @override
-  String get speechVoiceDeepseekHint => '优先用 DeepSeek 账号扣费，不可用时自动切到设置里的 API Key，免配置';
+  String get speechVoiceDeepseekHint =>
+      '优先用 DeepSeek 账号扣费，不可用时自动切到设置里的 API Key，免配置';
 
   @override
-  String get speechVoiceDeepseekFooter => '按朗读字数计费（详见 DeepSeek 开放平台）；朗读前会自动跳过代码块、表格和链接。';
+  String get speechVoiceDeepseekFooter =>
+      '按朗读字数计费（详见 DeepSeek 开放平台）；朗读前会自动跳过代码块、表格和链接。';
 
   @override
   String get speechVoiceStella => '海星（女声）';
@@ -28333,7 +24536,8 @@ class L10nZh extends L10n {
   String get speechAccountUnusable => '当前 DeepSeek 账号无法直接用语音。\n请在设置里填 API Key。';
 
   @override
-  String get speechSignIn => 'DeepSeek 账号暂不能用语音（登录过期或需 API Key）。请重登，或在设置填 API Key';
+  String get speechSignIn =>
+      'DeepSeek 账号暂不能用语音（登录过期或需 API Key）。请重登，或在设置填 API Key';
 
   @override
   String get speechUnauthorized => 'DeepSeek API Key 无效，请在设置里检查';
@@ -28399,7 +24603,8 @@ class L10nZh extends L10n {
   String get speechCallSpeakerHint => '接上耳机时总用耳机';
 
   @override
-  String get speechCallHint => '（这是语音通话，我说的话由语音识别转成文字。请用简短、口语化的中文回答，不要用 Markdown、列表、表格和代码块。）';
+  String get speechCallHint =>
+      '（这是语音通话，我说的话由语音识别转成文字。请用简短、口语化的中文回答，不要用 Markdown、列表、表格和代码块。）';
 
   @override
   String speechCallCutNote(String heard) {
@@ -28451,7 +24656,8 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get speechLiveSystemFooter => '实时字幕和插话判断由鸿蒙系统本地完成。\n\n发给 AI 的文字仍用上方所选方式，选云端时会上传录音。';
+  String get speechLiveSystemFooter =>
+      '实时字幕和插话判断由鸿蒙系统本地完成。\n\n发给 AI 的文字仍用上方所选方式，选云端时会上传录音。';
 
   @override
   String speechLiveAbsentNote(String mb) {
@@ -28470,7 +24676,8 @@ class L10nZh extends L10n {
   String get speechLiveBlockedNote => '在本机运行时异常，实时字幕已停用（不影响通话）。可删除后重新下载再试。';
 
   @override
-  String get speechLiveFooter => '实时字幕和插话判断均在本地完成。\n\n发给 AI 的文字仍用上方所选方式，选云端时会上传录音。';
+  String get speechLiveFooter =>
+      '实时字幕和插话判断均在本地完成。\n\n发给 AI 的文字仍用上方所选方式，选云端时会上传录音。';
 
   @override
   String get speechLiveDeleteTitle => '删除流式识别模型？';
@@ -28510,7 +24717,8 @@ class L10nZh extends L10n {
       '无法识别通话录音：当前连接不支持用已登录账号付 DeepSeek 语音（DSH 版本较旧或正走 DSH Remote）。\n\n请填写 DeepSeek API Key，或在「设置 › 语音」下载语音模型。';
 
   @override
-  String get speechCallEndNoRecognizer => '通话需要语音识别：登录 DeepSeek 账号、填 API Key 或下载语音模型。';
+  String get speechCallEndNoRecognizer =>
+      '通话需要语音识别：登录 DeepSeek 账号、填 API Key 或下载语音模型。';
 
   @override
   String get speechCallEndBackground => '切到后台时通话会结束';
@@ -28624,6 +24832,135 @@ class L10nZh extends L10n {
   String get speechInsecure => '服务地址非 HTTPS，为防泄露不会发送 Key。';
 
   @override
+  String get speechVoiceApi => '接口';
+
+  @override
+  String get speechVoiceBase => '地址';
+
+  @override
+  String get speechVoiceBaseHelper => '填到 /v1 为止，App 会接上 /audio/speech';
+
+  @override
+  String get speechVoiceBody => '请求体';
+
+  @override
+  String get speechVoiceBodyHelper => '{text} 会换成她要说的话';
+
+  @override
+  String get speechVoiceCustom => '自定义 HTTP';
+
+  @override
+  String get speechVoiceCustomHint => '别的接口：自己填请求和返回的格式';
+
+  @override
+  String get speechVoiceFemale => '女声';
+
+  @override
+  String get speechVoiceField => '音频字段';
+
+  @override
+  String get speechVoiceFieldHelper =>
+      '返回 JSON 时填音频字段路径（如 data.audio，支持 base64 或链接）；直接返回音频流则留空';
+
+  @override
+  String get speechVoiceHeaders => '请求头';
+
+  @override
+  String get speechVoiceHeadersHelper => '每行一个；会存进安全存储';
+
+  @override
+  String get speechVoiceKeyHelper => '存在这台手机的安全存储里';
+
+  @override
+  String speechVoiceKeyWhere(String site) {
+    return '在 $site 申请；存在这台手机的安全存储里';
+  }
+
+  @override
+  String get speechVoiceMale => '男声';
+
+  @override
+  String get speechVoiceMethod => '方法';
+
+  @override
+  String get speechVoiceModel => '模型';
+
+  @override
+  String get speechVoiceNotSetUp => '先把上面的地址填好。';
+
+  @override
+  String get speechVoiceOpenai => 'OpenAI 兼容接口';
+
+  @override
+  String get speechVoiceOpenaiHint =>
+      '支持 OpenAI、硅基流动及常见自建服务（GPT-SoVITS、CosyVoice、edge-tts）';
+
+  @override
+  String get speechVoicePreset => '常用服务';
+
+  @override
+  String get speechVoicePresetHint => '小米 MiMo、OpenAI、硅基流动、阿里云百炼：填个 Key 就能用';
+
+  @override
+  String get speechVoicePresetVoice => '预置音色';
+
+  @override
+  String get speechVoicePreview => '试听';
+
+  @override
+  String speechVoicePreviewFailed(String reason) {
+    return '没成功：$reason';
+  }
+
+  @override
+  String get speechVoicePreviewOk => '能用，听到了吗？';
+
+  @override
+  String get speechVoicePreviewing => '正在请求…';
+
+  @override
+  String get speechVoicePrivacy => '她要说的话会发给你填的这个服务。';
+
+  @override
+  String get speechVoiceRequest => '请求';
+
+  @override
+  String get speechVoiceService => '服务';
+
+  @override
+  String get speechVoiceSource => '声音来源';
+
+  @override
+  String get speechVoiceStyle => '说话风格';
+
+  @override
+  String get speechVoiceStyleHelper => '描述她说话的语气，服务会照着读；留空用默认的温柔少女音';
+
+  @override
+  String get speechVoiceSystem => '手机自带';
+
+  @override
+  String get speechVoiceSystemHint => '系统的文字转语音，不联网也能用';
+
+  @override
+  String get speechVoiceUnavailable => '手机里还没装中文语音，去系统设置 ›「文字转语音」装一个就能开。';
+
+  @override
+  String get speechVoiceUrl => '请求地址';
+
+  @override
+  String get speechVoiceUrlHelper => '地址里也可以用 {text}';
+
+  @override
+  String get speechVoiceVoice => '音色';
+
+  @override
+  String get speechVoiceVoiceCustomHelper => '点一个，或者直接填服务给的音色 ID';
+
+  @override
+  String get speechVoiceVoiceHelper => '服务给的音色名，比如 alloy，或你自建服务里的角色名';
+
+  @override
   String starPromptTitle(int hours) {
     String _temp0 = intl.Intl.pluralLogic(
       hours,
@@ -28636,31 +24973,36 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get starPromptBody => '这是一个免费开源的项目，如果它让你的移动端体验更好了一点，拜托点个 Star 支持一下，这对本鱼是很大的鼓励！';
+  String get starPromptBody =>
+      '这是一个免费开源的项目，如果它让你的移动端体验更好了一点，拜托点个 Star 支持一下，这对本鱼是很大的鼓励！';
 
   @override
   String get starPromptPlea => '拜托你啦~ 这真的很重要！！';
 
   @override
-  String get starPromptBody2 => '看来你挺喜欢这里嘛！点个 Star 只要几秒钟，却能让更多人发现 DSH Pocket，本鱼也会更有干劲！';
+  String get starPromptBody2 =>
+      '看来你挺喜欢这里嘛！点个 Star 只要几秒钟，却能让更多人发现 DSH Pocket，本鱼也会更有干劲！';
 
   @override
   String get starPromptPlea2 => '就差你这一颗星星啦~';
 
   @override
-  String get starPromptBody3 => 'DSH Pocket 不收费、没有广告，全靠大家的 Star 让更多人看到。如果它帮到了你，就送本鱼一颗星星吧！';
+  String get starPromptBody3 =>
+      'DSH Pocket 不收费、没有广告，全靠大家的 Star 让更多人看到。如果它帮到了你，就送本鱼一颗星星吧！';
 
   @override
   String get starPromptPlea3 => '本鱼眼巴巴地等着呢~';
 
   @override
-  String get starPromptBody4 => '这么久了，本鱼一直都在。如果 DSH Pocket 已经成了你每天都会打开的 App，点个 Star 就是给作者最好的回礼。';
+  String get starPromptBody4 =>
+      '这么久了，本鱼一直都在。如果 DSH Pocket 已经成了你每天都会打开的 App，点个 Star 就是给作者最好的回礼。';
 
   @override
   String get starPromptPlea4 => '求求你啦，就点一下下~';
 
   @override
-  String get starPromptBody5 => '这是本鱼最后一次问你啦。不管点不点，本鱼都会一直陪着你。要是愿意的话，点个 Star 让本鱼开心一下吧！';
+  String get starPromptBody5 =>
+      '这是本鱼最后一次问你啦。不管点不点，本鱼都会一直陪着你。要是愿意的话，点个 Star 让本鱼开心一下吧！';
 
   @override
   String get starPromptPlea5 => '最后一次，拜托啦！';
@@ -29652,7 +25994,8 @@ class L10nZh extends L10n {
   String get stateTerminalStartFailed => '没能启动终端';
 
   @override
-  String get stateTerminalDisabledOnHost => '电脑关闭了远程终端。请在电脑 Remote 设置里开启「终端」后重试';
+  String get stateTerminalDisabledOnHost =>
+      '电脑关闭了远程终端。请在电脑 Remote 设置里开启「终端」后重试';
 
   @override
   String get stateTileDuotone => '扁平双色';
@@ -29875,7 +26218,11 @@ class L10nZh extends L10n {
   }
 
   @override
-  String statePluginRegistryProgress(String registry, int attempt, int attempts) {
+  String statePluginRegistryProgress(
+    String registry,
+    int attempt,
+    int attempts,
+  ) {
     return '改用「$registry」下载（第 $attempt/$attempts 个源）';
   }
 
@@ -29974,13 +26321,15 @@ class L10nZh extends L10n {
   String get statePasteFailed => '读不到剪贴板，请重试或手动输入';
 
   @override
-  String get stateProviderHeaderDiscoveryUnsupported => '当前引擎只能使用已保存的请求头获取模型。请手动添加模型 ID，再保存提供方以应用请求头更改。';
+  String get stateProviderHeaderDiscoveryUnsupported =>
+      '当前引擎只能使用已保存的请求头获取模型。请手动添加模型 ID，再保存提供方以应用请求头更改。';
 
   @override
   String get chatAllowSubagentMessages => '允许给子代理发消息';
 
   @override
-  String get chatSubagentFileUnsupported => '这个子代理支持文字和图片。要分享文件，请将文件放入工作区后发送路径。';
+  String get chatSubagentFileUnsupported =>
+      '这个子代理支持文字和图片。要分享文件，请将文件放入工作区后发送路径。';
 
   @override
   String get systemActionsTitle => '系统操作';
@@ -30019,7 +26368,8 @@ class L10nZh extends L10n {
   String get systemActionsOnScreenTitle => '只在 DSH Pocket 在屏幕上时有效';
 
   @override
-  String get systemActionsOnScreenBody => '系统限制后台执行这些操作。AI 打开别的应用后，需等你切回 DSH Pocket 才能继续。';
+  String get systemActionsOnScreenBody =>
+      '系统限制后台执行这些操作。AI 打开别的应用后，需等你切回 DSH Pocket 才能继续。';
 
   @override
   String get systemActionsCanTitle => '能做的';
@@ -30115,13 +26465,15 @@ class L10nZh extends L10n {
   String get systemActionsDisclosureWhatTitle => '能做什么';
 
   @override
-  String get systemActionsDisclosureWhatBody => '打开应用/链接及日历、拨号、分享、导航页，发通知、写剪贴板，或把步骤交还给你。\n\n若当前版本支持系统提醒，还可设闹钟和计时器。';
+  String get systemActionsDisclosureWhatBody =>
+      '打开应用/链接及日历、拨号、分享、导航页，发通知、写剪贴板，或把步骤交还给你。\n\n若当前版本支持系统提醒，还可设闹钟和计时器。';
 
   @override
   String get systemActionsDisclosureWhenTitle => '什么时候做';
 
   @override
-  String get systemActionsDisclosureWhenBody => '仅在对话需要且 DSH Pocket 位于前台时执行。默认每次询问，「完全权限」对话除外。';
+  String get systemActionsDisclosureWhenBody =>
+      '仅在对话需要且 DSH Pocket 位于前台时执行。默认每次询问，「完全权限」对话除外。';
 
   @override
   String get systemActionsDisclosureWhoTitle => '发给谁';
@@ -30133,7 +26485,8 @@ class L10nZh extends L10n {
   String get systemActionsDisclosureNeverTitle => '不会做什么';
 
   @override
-  String get systemActionsDisclosureNeverBody => '不看屏幕、不点按其他应用、不读剪贴板；拨号、分享、建日程的最后一步由你确认。';
+  String get systemActionsDisclosureNeverBody =>
+      '不看屏幕、不点按其他应用、不读剪贴板；拨号、分享、建日程的最后一步由你确认。';
 
   @override
   String get systemActionsDisclosureStopTitle => '怎么停';
@@ -30145,7 +26498,8 @@ class L10nZh extends L10n {
   String get systemActionsHandoffTitle => '轮到你来操作';
 
   @override
-  String get systemActionsHandoffNote => '处理完切回 DSH Pocket 点「继续」。「继续」仅代表你已确认，AI 看不到其他应用里的操作。';
+  String get systemActionsHandoffNote =>
+      '处理完切回 DSH Pocket 点「继续」。「继续」仅代表你已确认，AI 看不到其他应用里的操作。';
 
   @override
   String get systemActionsHandoffFailed => '操作未生效，如果提示还在请再点一次';
@@ -30166,7 +26520,8 @@ class L10nZh extends L10n {
   String get systemActionsResultClipboard => '文字已写入剪贴板。';
 
   @override
-  String get systemActionsResultUnknownDetail => '调用可能已发出但结果未知。不会自动重试，请自行确认实际状态。';
+  String get systemActionsResultUnknownDetail =>
+      '调用可能已发出但结果未知。不会自动重试，请自行确认实际状态。';
 
   @override
   String get systemActionsResultUnsupported => '鸿蒙版不支持这个动作，没有执行。';
@@ -30175,7 +26530,8 @@ class L10nZh extends L10n {
   String get systemActionsResultOffScreen => 'DSH Pocket 不在屏幕上，没有执行。';
 
   @override
-  String get systemActionsResultUnavailable => '系统操作未开或暂连不上，未执行。请到「设置 → 系统操作」查看。';
+  String get systemActionsResultUnavailable =>
+      '系统操作未开或暂连不上，未执行。请到「设置 → 系统操作」查看。';
 
   @override
   String get systemActionsResultStopped => '已停止。';
@@ -30193,3851 +26549,8 @@ class L10nZh extends L10n {
   String get catalogSystemActionsSummary => '打开应用和系统页面';
 
   @override
-  String get searchKwSystemActions => '手机操控,操作手机,代操作,打开应用,打开链接,日历,拨号,分享,导航,发通知,写剪贴板,交还,闹钟,计时器';
-
-  @override
-  String get tavernTitle => '酒馆';
-
-  @override
-  String get tavernImport => '导入';
-
-  @override
-  String get tavernEmptyTitle => '还没有角色';
-
-  @override
-  String get tavernEmptyMessage => '挑一张角色卡入座，或把 DeepSeek 里的旧对话接过来';
-
-  @override
-  String get tavernContinue => '继续';
-
-  @override
-  String get tavernCharacters => '角色';
-
-  @override
-  String tavernImported(String name) {
-    return '已导入「$name」';
-  }
-
-  @override
-  String get tavernImportLorebook => '这是一本世界书，不是角色卡';
-
-  @override
-  String get tavernImportFailed => '这张卡读不出来';
-
-  @override
-  String get tavernCharacterGone => '这个角色已经不在了';
-
-  @override
-  String get tavernDeleteCharacter => '删除角色';
-
-  @override
-  String tavernDeleteCharacterTitle(String name) {
-    return '删除「$name」？';
-  }
-
-  @override
-  String get tavernDeleteCharacterMessage => '它的对话也会一起删掉。';
-
-  @override
-  String get tavernGreeting => '开场白';
-
-  @override
-  String tavernGreetingOf(int index, int count) {
-    return '开场白 $index/$count';
-  }
-
-  @override
-  String get tavernStart => '开始';
-
-  @override
-  String get tavernContinueLast => '继续上次';
-
-  @override
-  String get tavernStartNew => '用这个开场白开始新对话';
-
-  @override
-  String get tavernChats => '对话';
-
-  @override
-  String tavernMessageCount(int count) {
-    return '$count 条消息';
-  }
-
-  @override
-  String get tavernCreatorNotes => '作者说明';
-
-  @override
-  String get tavernDefinition => '设定';
-
-  @override
-  String tavernComposerHint(String name) {
-    return '对$name说…';
-  }
-
-  @override
-  String get tavernReplying => '正在回复…';
-
-  @override
-  String get tavernReady => '就绪';
-
-  @override
-  String get tavernPreviewStatus => '预览 · 示例回复';
-
-  @override
-  String get tavernRegenerate => '重新生成';
-
-  @override
-  String get tavernContinueReply => '接着写';
-
-  @override
-  String get tavernDeleteFrom => '删除这条及以后';
-
-  @override
-  String get tavernPrevious => '上一个回答';
-
-  @override
-  String get tavernNext => '下一个回答';
-
-  @override
-  String get tavernErrorNoKey => '先在酒馆设置里配好模型：填 DeepSeek API Key，或加一个渠道';
-
-  @override
-  String get tavernKeyMissing => '还没配模型：填 DeepSeek Key，或加一个渠道';
-
-  @override
-  String get tavernKeyMissingAction => '去配置';
-
-  @override
-  String get tavernErrorBadKey => 'API Key 不对，去设置里检查一下';
-
-  @override
-  String get tavernErrorBusy => '模型现在有点忙，稍后再试';
-
-  @override
-  String get tavernErrorNetwork => '连不上，检查网络后重试';
-
-  @override
-  String get tavernErrorTooLong => '对话太长了，超出了模型的上下文';
-
-  @override
-  String get tavernCutShort => '撞到回复字数上限了。可以直接「接着写」，或在预设里把上限调大。';
-
-  @override
-  String get tavernFiltered => '回复有一部分被内容过滤拦下了。';
-
-  @override
-  String get tavernErrorBalance => 'DeepSeek 账户余额不足，充值后再试';
-
-  @override
-  String get tavernErrorParameters => '模型不接受这次请求的参数';
-
-  @override
-  String tavernErrorParametersDetail(String detail) {
-    return '模型不接受这次请求的参数：$detail';
-  }
-
-  @override
-  String tavernErrorDetail(String detail) {
-    return '出错了：$detail';
-  }
-
-  @override
-  String get tavernSettings => '酒馆设置';
-
-  @override
-  String get tavernSettingsModel => '模型';
-
-  @override
-  String get tavernModelFlash => 'Flash';
-
-  @override
-  String get tavernModelPro => 'V4 Pro';
-
-  @override
-  String get tavernThinking => '思考';
-
-  @override
-  String get tavernThinkingSubtitle => '回复前先想一想';
-
-  @override
-  String get tavernApiKey => 'DeepSeek API Key';
-
-  @override
-  String get tavernApiKeySet => '已填';
-
-  @override
-  String get tavernApiKeyMissing => '未填';
-
-  @override
-  String get tavernDeleteChat => '删除对话';
-
-  @override
-  String get tavernDeleteChatTitle => '删除这段对话？';
-
-  @override
-  String get tavernDeleteChatMessage => '删除后就找不回来了。';
-
-  @override
-  String tavernDeleteFromTitle(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '删除这 $count 条消息？', one: '删除这条消息？');
-    return '$_temp0';
-  }
-
-  @override
-  String get tavernDeleteFromMessage => '从这条到最新的消息（含备选和分支）会一并永久删除，无法找回。';
-
-  @override
-  String get tavernSwitchedBranch => '切到了另一条分支';
-
-  @override
-  String get tavernUndo => '撤销';
-
-  @override
-  String get tavernSettingsDisplay => '显示';
-
-  @override
-  String get tavernPresets => '预设';
-
-  @override
-  String get tavernPresetImport => '导入预设';
-
-  @override
-  String get tavernPresetStDefault => 'SillyTavern 默认预设';
-
-  @override
-  String get tavernPresetStDefaultNote => '没选预设时用它';
-
-  @override
-  String get tavernPresetDefault => '默认';
-
-  @override
-  String get tavernPresetSetDefault => '设为默认';
-
-  @override
-  String get tavernPresetUnsetDefault => '不再作为默认';
-
-  @override
-  String get tavernPresetExport => '导出预设';
-
-  @override
-  String get tavernPresetDelete => '删除预设';
-
-  @override
-  String tavernPresetDeleteTitle(String name) {
-    return '删除预设「$name」？';
-  }
-
-  @override
-  String get tavernPresetDeleteMessage => '用它的对话会改用默认预设。删除后就找不回来了。';
-
-  @override
-  String tavernPresetImported(String name) {
-    return '已导入「$name」';
-  }
-
-  @override
-  String tavernPresetImportedWithIssues(String name, int count) {
-    return '已导入「$name」，有 $count 处提示';
-  }
-
-  @override
-  String tavernPresetImportFailed(String reason) {
-    return '没能导入：$reason';
-  }
-
-  @override
-  String get tavernPresetNotText => '这个文件不是文本';
-
-  @override
-  String get tavernPresetsEmptyMessage => '支持导入 SillyTavern 预设 JSON 或 dsh-preset-enhance 分享包。';
-
-  @override
-  String get tavernPresetEnvelope => '分享包';
-
-  @override
-  String tavernPresetCount(int count) {
-    return '$count 个';
-  }
-
-  @override
-  String get tavernRegex => '正则';
-
-  @override
-  String get tavernRegexImport => '导入正则';
-
-  @override
-  String get tavernRegexOn => '开';
-
-  @override
-  String get tavernRegexOff => '关';
-
-  @override
-  String get tavernRegexEnable => '启用';
-
-  @override
-  String get tavernRegexDisable => '停用';
-
-  @override
-  String get tavernRegexExport => '导出正则';
-
-  @override
-  String get tavernRegexDelete => '删除正则';
-
-  @override
-  String tavernRegexDeleteTitle(String name) {
-    return '删除正则「$name」？';
-  }
-
-  @override
-  String tavernRegexImported(int count) {
-    return '导入了 $count 条正则';
-  }
-
-  @override
-  String get tavernRegexIncompatible => '这里运行不了，已跳过';
-
-  @override
-  String get tavernRegexEmpty => '还没有全局正则';
-
-  @override
-  String get tavernRegexEmptyMessage => '可以导入 SillyTavern 导出的正则 JSON，一条或一组';
-
-  @override
-  String get tavernRegexUnnamed => '未命名';
-
-  @override
-  String tavernRegexCount(int count) {
-    return '$count 条';
-  }
-
-  @override
-  String get tavernLorebooks => '世界书';
-
-  @override
-  String get tavernLorebookImport => '导入世界书';
-
-  @override
-  String get tavernLorebookGlobal => '全局';
-
-  @override
-  String get tavernLorebookBindGlobal => '对所有对话生效';
-
-  @override
-  String get tavernLorebookUnbindGlobal => '不再对所有对话生效';
-
-  @override
-  String get tavernLorebookExport => '导出世界书';
-
-  @override
-  String get tavernLorebookDelete => '删除世界书';
-
-  @override
-  String tavernLorebookDeleteTitle(String name) {
-    return '删除世界书「$name」？';
-  }
-
-  @override
-  String get tavernLorebookDeleteMessage => '绑定它的地方会跳过它。删除后就找不回来了。';
-
-  @override
-  String tavernLorebookImported(String name, int count) {
-    return '已导入「$name」，$count 条';
-  }
-
-  @override
-  String get tavernLorebooksEmpty => '还没有独立世界书';
-
-  @override
-  String get tavernLorebooksEmptyMessage => '可以导入 SillyTavern 导出的世界书 JSON';
-
-  @override
-  String tavernLorebookCount(int count) {
-    return '$count 本';
-  }
-
-  @override
-  String get tavernPresetEdit => '编辑预设';
-
-  @override
-  String get tavernPresetParams => '参数';
-
-  @override
-  String get tavernPresetPrompts => '提示词（按发送顺序）';
-
-  @override
-  String get tavernPresetMarker => '占位';
-
-  @override
-  String get tavernPresetPromptsEmpty => '这个预设没写提示词顺序，发送时用 SillyTavern 的默认顺序。';
-
-  @override
-  String get tavernReport => '导入体检';
-
-  @override
-  String get tavernVerdictUsable => '能用';
-
-  @override
-  String get tavernVerdictPartial => '部分能用';
-
-  @override
-  String get tavernVerdictPreserve => '只保留，不执行';
-
-  @override
-  String tavernReportChecked(String time) {
-    return '检查于 $time';
-  }
-
-  @override
-  String get tavernReportStale => '资料改过了，这份体检是旧的';
-
-  @override
-  String get tavernReportRecheck => '重新检查';
-
-  @override
-  String get tavernReportNone => '还没有体检';
-
-  @override
-  String get tavernReportNoneMessage => '这份资料是加体检之前导入的，检查一下就有了。';
-
-  @override
-  String get tavernReportCheckNow => '检查一下';
-
-  @override
-  String get tavernReportRender0 => '建议显示方式：原生';
-
-  @override
-  String get tavernReportRender1 => '建议显示方式：单条消息里的网页';
-
-  @override
-  String get tavernReportRender2 => '建议显示方式：整页画布';
-
-  @override
-  String get tavernReportCounts => '里面有';
-
-  @override
-  String get tavernReportFindings => '没执行或要留意的';
-
-  @override
-  String get tavernReportNoFindings => '没有要留意的';
-
-  @override
-  String get tavernPresetForChat => '这段对话用的预设';
-
-  @override
-  String get tavernPresetFollow => '跟随默认';
-
-  @override
-  String tavernPresetFollowDefault(String name) {
-    return '跟随默认（$name）';
-  }
-
-  @override
-  String get tavernPresetPickerEmpty => '在 资源库 › 预设 里导入以后，就能给这段对话换别的。';
-
-  @override
-  String get tavernSectionShelf => '书架';
-
-  @override
-  String get tavernSectionChats => '对话';
-
-  @override
-  String get tavernSectionLibrary => '资源库';
-
-  @override
-  String get tavernSectionMe => '我的';
-
-  @override
-  String get tavernNoChats => '还没有对话';
-
-  @override
-  String get tavernNoChatsMessage => '去书架挑位角色，开聊第一局吧。';
-
-  @override
-  String get tavernSettingsGeneration => '生成';
-
-  @override
-  String get tavernMaxContext => '上下文上限';
-
-  @override
-  String get tavernMaxReply => '回复上限';
-
-  @override
-  String get tavernTemperature => '温度';
-
-  @override
-  String get tavernGenerationNote => '上下文越长记性越好，但每轮也越贵（单位 token）。这里改默认预设，自带预设的对话不受影响。';
-
-  @override
-  String get tavernLayout => '排版';
-
-  @override
-  String get tavernLayoutBubble => '气泡';
-
-  @override
-  String get tavernLayoutNovel => '小说';
-
-  @override
-  String get tavernYou => '你';
-
-  @override
-  String get tavernSearchHint => '搜索角色、作者、标签';
-
-  @override
-  String get tavernAllTags => '全部';
-
-  @override
-  String get tavernNoMatch => '没有符合的角色';
-
-  @override
-  String get tavernLayoutVisualNovel => '视觉小说';
-
-  @override
-  String get tavernCharacterDetails => '角色详情';
-
-  @override
-  String get tavernChatLayout => '这段对话的排版';
-
-  @override
-  String get tavernFollowSettings => '跟随酒馆设置';
-
-  @override
-  String get tavernLog => '记录';
-
-  @override
-  String get tavernEditCharacter => '编辑角色';
-
-  @override
-  String get tavernNameNeeded => '名字不能空着';
-
-  @override
-  String get tavernFieldsBasics => '基本';
-
-  @override
-  String get tavernFieldNickname => '昵称';
-
-  @override
-  String get tavernFieldNicknameHelp => '填了的话，对话里用它称呼角色';
-
-  @override
-  String get tavernFieldTags => '标签';
-
-  @override
-  String get tavernFieldTagsHelp => '用逗号隔开';
-
-  @override
-  String get tavernFieldCreator => '作者';
-
-  @override
-  String get tavernFieldVersion => '版本';
-
-  @override
-  String get tavernFieldDescription => '描述';
-
-  @override
-  String get tavernFieldPersonality => '性格';
-
-  @override
-  String get tavernFieldScenario => '场景';
-
-  @override
-  String tavernGreetingNumber(int n) {
-    return '开场白 $n';
-  }
-
-  @override
-  String get tavernFieldGreetingsNote => '新对话可以从任意一条开场白开始。';
-
-  @override
-  String get tavernAddGreeting => '加一条开场白';
-
-  @override
-  String get tavernMoreFields => '更多字段';
-
-  @override
-  String get tavernMoreFieldsSubtitle => '示例对话、系统提示、历史后指令';
-
-  @override
-  String get tavernFieldExamples => '示例对话';
-
-  @override
-  String get tavernFieldExamplesHelp => '每段示例用一行 <START> 开头';
-
-  @override
-  String get tavernFieldPrompts => '提示词';
-
-  @override
-  String get tavernFieldPromptsNote => '填了就替换预设里对应的那一段；留空用预设的。';
-
-  @override
-  String get tavernFieldSystemPrompt => '系统提示';
-
-  @override
-  String get tavernFieldPostHistory => '历史后指令';
-
-  @override
-  String get tavernFieldNotesNote => '写给看卡的人，不发给模型。';
-
-  @override
-  String tavernEditKeeps(int count) {
-    return '卡里另有 $count 项不支持编辑（世界书、扩展等），保存时原样保留，不影响已有对话。';
-  }
-
-  @override
-  String get tavernEditKeepsChats => '保存后，已有的对话不会变。';
-
-  @override
-  String get tavernPersonas => '人设';
-
-  @override
-  String get tavernPersona => '人设';
-
-  @override
-  String get tavernPersonaNew => '新建人设';
-
-  @override
-  String get tavernPersonasEmpty => '还没有人设';
-
-  @override
-  String get tavernPersonasEmptyMessage => '人设就是你在故事里的身份——填个名字和简介，角色就知道你是谁。';
-
-  @override
-  String get tavernPersonasNote => '长按可设为默认或删除';
-
-  @override
-  String get tavernPersonaUnsetDefault => '不再作为默认';
-
-  @override
-  String get tavernPersonaSetDefault => '设为默认人设';
-
-  @override
-  String tavernPersonaDeleteTitle(String name) {
-    return '删除「$name」？';
-  }
-
-  @override
-  String get tavernPersonaDeleteMessage => '用它的对话会改用默认人设，已经写下的内容不变。';
-
-  @override
-  String get tavernPersonaEdit => '编辑人设';
-
-  @override
-  String get tavernPersonaPickAvatar => '换头像';
-
-  @override
-  String get tavernPersonaRemoveAvatar => '去掉头像';
-
-  @override
-  String get tavernPersonaAvatarFailed => '没能用上这张图片';
-
-  @override
-  String get tavernPersonaNameHint => '角色怎么称呼你';
-
-  @override
-  String get tavernPersonaDescriptionHelp => '你是谁、什么样子、和角色的关系';
-
-  @override
-  String get tavernPersonaDescriptionHint => '比如：镇上新来的医生，话不多，总拎着一个旧皮箱。';
-
-  @override
-  String get tavernPersonaDefaultSubtitle => '没单独选人设的对话都用它';
-
-  @override
-  String get tavernPersonaDelete => '删除人设';
-
-  @override
-  String get tavernPersonaNone => '没有人设';
-
-  @override
-  String tavernPersonaAs(String name) {
-    return '以「$name」的身份';
-  }
-
-  @override
-  String get tavernPersonaForChat => '这段对话里你是';
-
-  @override
-  String get tavernPersonaFollowDefault => '跟随默认';
-
-  @override
-  String get tavernPersonasManage => '管理人设';
-
-  @override
-  String get tavernSettingsYou => '你';
-
-  @override
-  String get tavernDefaultPersona => '默认人设';
-
-  @override
-  String get tavernPersonaNotSet => '未设置';
-
-  @override
-  String get tavernLibraryNone => '无';
-
-  @override
-  String get tavernFieldName => '名字';
-
-  @override
-  String get tavernOpenFailed => '酒馆没能打开';
-
-  @override
-  String get tavernOpenFailedMessage => '酒馆数据没能打开，先重试一下；还不行就重启 App。';
-
-  @override
-  String get tavernExportPng => '导出角色卡（PNG）';
-
-  @override
-  String get tavernExportPngSubtitle => 'SillyTavern 等酒馆都能导入';
-
-  @override
-  String get tavernExportJson => '导出为 JSON';
-
-  @override
-  String get tavernExportFailed => '没能导出这张卡';
-
-  @override
-  String get tavernInspectTitle => '这一回合发了什么';
-
-  @override
-  String get tavernInspectMenu => '看看发了什么';
-
-  @override
-  String get tavernInspectLatest => '上一回合发了什么';
-
-  @override
-  String get tavernInspectNone => '这条没有记录';
-
-  @override
-  String get tavernInspectNoneMessage => '开场白、接上引擎之前的消息和示例回复没有检视记录。';
-
-  @override
-  String get tavernInspectSummary => '概况';
-
-  @override
-  String get tavernInspectKind => '类型';
-
-  @override
-  String get tavernTurnSend => '发送';
-
-  @override
-  String get tavernTurnImpersonate => '代写';
-
-  @override
-  String get tavernInspectStatus => '结果';
-
-  @override
-  String get tavernInspectPreparing => '准备中';
-
-  @override
-  String get tavernInspectReady => '已发出';
-
-  @override
-  String get tavernInspectCompleted => '完成';
-
-  @override
-  String get tavernInspectFailed => '失败';
-
-  @override
-  String get tavernInspectPrompt => '提示词';
-
-  @override
-  String tavernTokens(int count) {
-    return '$count tokens';
-  }
-
-  @override
-  String tavernTokensAbout(int count) {
-    return '约 $count tokens';
-  }
-
-  @override
-  String get tavernInspectBudget => '上下文预算剩余';
-
-  @override
-  String get tavernInspectUsage => '模型报告的用量';
-
-  @override
-  String get tavernInspectNoUsage => '没报告';
-
-  @override
-  String tavernInspectUsageValue(int prompt, int hit, int completion) {
-    return '输入 $prompt（缓存 $hit）· 输出 $completion';
-  }
-
-  @override
-  String get tavernInspectCost => '估算费用';
-
-  @override
-  String get tavernInspectCostPeak => '按 DeepSeek 官方价，高峰时段';
-
-  @override
-  String get tavernInspectCostOffPeak => '按 DeepSeek 官方价，低谷时段（半价）';
-
-  @override
-  String tavernInspectSegments(int count) {
-    return '发出去的 $count 段';
-  }
-
-  @override
-  String get tavernInspectSegmentsNote => '按发送顺序。点开看全文，长按复制。';
-
-  @override
-  String tavernInspectWorld(int count) {
-    return '世界书命中 $count 条';
-  }
-
-  @override
-  String tavernInspectWorldKey(String key) {
-    return '关键词「$key」';
-  }
-
-  @override
-  String tavernInspectExcluded(int count) {
-    return '没发出去的 $count 段';
-  }
-
-  @override
-  String get tavernExcludeDisabled => '关着';
-
-  @override
-  String get tavernExcludeTrigger => '不在这种生成里';
-
-  @override
-  String get tavernExcludeHidden => '对模型隐藏';
-
-  @override
-  String get tavernExcludeSystem => '系统消息';
-
-  @override
-  String get tavernExcludeHistoryBudget => '超出上下文预算';
-
-  @override
-  String get tavernExcludeExampleBudget => '示例超出预算';
-
-  @override
-  String get tavernRoleSystem => '系统';
-
-  @override
-  String get tavernRoleUser => '你';
-
-  @override
-  String get tavernRoleCharacter => '角色';
-
-  @override
-  String get tavernSourcePreset => '预设';
-
-  @override
-  String get tavernSourceCard => '角色卡';
-
-  @override
-  String get tavernSourceWorld => '世界书';
-
-  @override
-  String get tavernSourcePersona => '人设';
-
-  @override
-  String get tavernSourceHistory => '对话';
-
-  @override
-  String get tavernSourceControl => '控制';
-
-  @override
-  String get tavernWriteForMe => '帮我写';
-
-  @override
-  String get tavernHide => '对模型隐藏';
-
-  @override
-  String get tavernUnhide => '让模型看到';
-
-  @override
-  String get tavernHiddenFromModel => '模型看不到这条';
-
-  @override
-  String get tavernTrySample => '试试示范卡';
-
-  @override
-  String get tavernImportChats => '导入聊天记录';
-
-  @override
-  String get tavernImportChatsSubtitle => 'SillyTavern 的 .jsonl，可以一次选几个';
-
-  @override
-  String get tavernOnlyJsonl => '只能导入 .jsonl 聊天记录';
-
-  @override
-  String tavernImportChatsFailed(String detail) {
-    return '没能导入：$detail';
-  }
-
-  @override
-  String tavernImportedChats(int count) {
-    return '导入了 $count 段对话';
-  }
-
-  @override
-  String get tavernImportNoticesTitle => '导入时注意到';
-
-  @override
-  String get tavernExportChat => '导出聊天记录';
-
-  @override
-  String get tavernExportChatFailed => '没能导出这段对话';
-
-  @override
-  String get tavernLorebook => '世界书';
-
-  @override
-  String get tavernLorebookSubtitle => '卡里自带的条目';
-
-  @override
-  String tavernLorebookEntries(int count) {
-    return '$count 条';
-  }
-
-  @override
-  String get tavernLorebookNote => '对话里提到关键词时，对应条目会带进提示词；「常驻」的每次都带。';
-
-  @override
-  String tavernLorebookKeys(String keys) {
-    return '关键词：$keys';
-  }
-
-  @override
-  String get tavernLorebookConstant => '常驻';
-
-  @override
-  String get tavernLorebookOff => '已关';
-
-  @override
-  String get tavernLorebookEmpty => '这张卡没有世界书';
-
-  @override
-  String get tavernImportFromFile => '从文件导入';
-
-  @override
-  String get tavernImportFromFileSubtitle => '角色卡、预设、世界书等，自动识别';
-
-  @override
-  String get tavernImportFromLink => '从链接导入';
-
-  @override
-  String get tavernImportFromLinkSubtitle => 'Chub、RisuRealm 或卡文件的链接';
-
-  @override
-  String get tavernLinkInvalid => '这不是一个网址';
-
-  @override
-  String get tavernLinkFailed => '下载失败，检查网络或链接';
-
-  @override
-  String tavernLinkStatus(int status) {
-    return '下载失败（HTTP $status）';
-  }
-
-  @override
-  String get tavernLinkIsPage => '这是网页不是卡文件。Chub / RisuRealm 角色页可直接贴，其他站请找到「下载」拿 .png 或 .json 直链。';
-
-  @override
-  String get tavernLinkSiteMissing => '站上没有这个角色，可能删了或没公开';
-
-  @override
-  String get tavernQuickReplies => '快速回复';
-
-  @override
-  String get tavernQuickRepliesEmpty => '还没有快速回复';
-
-  @override
-  String get tavernQuickRepliesNote => '显示在输入框上方：单击直接发送，长按先填入输入框修改。';
-
-  @override
-  String get tavernQuickReplyAdd => '加一条';
-
-  @override
-  String get tavernQuickReplyHint => '比如：*环顾四周，看有没有别人*';
-
-  @override
-  String tavernQuickReplyCount(int count) {
-    return '$count 条';
-  }
-
-  @override
-  String get tavernEditMessage => '编辑消息';
-
-  @override
-  String get tavernBackground => '背景图';
-
-  @override
-  String get tavernBackgroundNone => '无';
-
-  @override
-  String get tavernBackgroundChange => '换一张';
-
-  @override
-  String get tavernBackgroundRemove => '去掉背景图';
-
-  @override
-  String get tavernDice => '掷骰';
-
-  @override
-  String get tavernDiceCount => '个数';
-
-  @override
-  String get tavernDiceModifier => '加值';
-
-  @override
-  String get tavernDiceFewer => '少一个骰子';
-
-  @override
-  String get tavernDiceMore => '多一个骰子';
-
-  @override
-  String get tavernDiceModifierDown => '加值减 1';
-
-  @override
-  String get tavernDiceModifierUp => '加值加 1';
-
-  @override
-  String get tavernDiceRoll => '掷';
-
-  @override
-  String get tavernDiceAgain => '再掷一次';
-
-  @override
-  String get tavernDiceUse => '放进输入框';
-
-  @override
-  String tavernDiceLine(String notation, int total, String working) {
-    return '🎲 $notation 掷出 $total$working';
-  }
-
-  @override
-  String tavernDiceWorking(String working) {
-    return '（$working）';
-  }
-
-  @override
-  String get tavernStorybook => '故事书';
-
-  @override
-  String get tavernStorybookMenu => '导出成故事书';
-
-  @override
-  String get tavernStorybookTitle => '书名';
-
-  @override
-  String tavernStorybookDefaultTitle(String name) {
-    return '$name的故事';
-  }
-
-  @override
-  String tavernStorybookByline(String character, String you) {
-    return '$character 和 $you';
-  }
-
-  @override
-  String get tavernStorybookWhole => '整本';
-
-  @override
-  String tavernStorybookWholeNote(int count) {
-    return '一共 $count 句，隐藏的消息不放进去';
-  }
-
-  @override
-  String get tavernStorybookEpub => '电子书（EPUB）';
-
-  @override
-  String get tavernStorybookText => '纯文本（TXT）';
-
-  @override
-  String get tavernStorybookImage => '长图';
-
-  @override
-  String get tavernStorybookLatest => '放最近';
-
-  @override
-  String tavernStorybookLines(int count) {
-    return '$count 句';
-  }
-
-  @override
-  String get tavernStorybookSave => '存到相册';
-
-  @override
-  String get tavernStorybookShare => '分享长图';
-
-  @override
-  String tavernStorybookEarlier(int count) {
-    return '前面还有 $count 句没放进图里，整段请导出电子书。';
-  }
-
-  @override
-  String tavernStorybookEarlierShort(int count) {
-    return '…… 前面还有 $count 句 ……';
-  }
-
-  @override
-  String get tavernStorybookMadeWith => '用 DSH Go 酒馆写成';
-
-  @override
-  String get tavernStorybookContents => '目录';
-
-  @override
-  String tavernStorybookChapter(int n) {
-    return '第 $n 章';
-  }
-
-  @override
-  String get tavernStorybookSaved => '已存到相册';
-
-  @override
-  String get tavernStorybookFailed => '没能导出，再试一次';
-
-  @override
-  String get tavernLive2d => 'Live2D 形象';
-
-  @override
-  String get tavernLive2dSubtitle => '视觉小说排版里代替卡面';
-
-  @override
-  String get tavernLive2dNone => '未导入';
-
-  @override
-  String get tavernLive2dSet => '已导入';
-
-  @override
-  String get tavernLive2dImported => '导入好了，切到视觉小说排版就能看到她。';
-
-  @override
-  String get tavernLive2dReplace => '换一个';
-
-  @override
-  String get tavernLive2dRemove => '去掉 Live2D 形象';
-
-  @override
-  String get tavernLive2dNoRuntime => '手机还没装 Live2D 运行库，先去伙伴小屋装个形象或导完整素材包吧。';
-
-  @override
-  String get tavernTextSize => '正文字号';
-
-  @override
-  String get tavernTextSmall => '小';
-
-  @override
-  String get tavernTextMedium => '中';
-
-  @override
-  String get tavernTextLarge => '大';
-
-  @override
-  String get tavernTextHuge => '特大';
-
-  @override
-  String get tavernLineHeight => '行距';
-
-  @override
-  String get tavernLineTight => '紧凑';
-
-  @override
-  String get tavernLineNormal => '适中';
-
-  @override
-  String get tavernLineLoose => '宽松';
-
-  @override
-  String get tavernReadingSample => '*她把陶杯推到你面前，炉火在她眼里跳了一下。*\n\n「这么晚了还在赶路？外头的雪今晚停不了，你要是赶路，最好等天亮。」';
-
-  @override
-  String get tavernPalette => '配色';
-
-  @override
-  String get tavernPalettePlain => '素';
-
-  @override
-  String get tavernPaletteEmber => '暖';
-
-  @override
-  String get tavernPaletteOcean => '冷';
-
-  @override
-  String get tavernPaletteRose => '粉';
-
-  @override
-  String get tavernTextSpeed => '逐字速度';
-
-  @override
-  String get tavernTextSlow => '慢';
-
-  @override
-  String get tavernTextNormal => '中';
-
-  @override
-  String get tavernTextFast => '快';
-
-  @override
-  String get tavernTextInstant => '立即';
-
-  @override
-  String get tavernVnAuto => '自动';
-
-  @override
-  String get tavernVnSkip => '跳过';
-
-  @override
-  String get tavernStage => '舞台';
-
-  @override
-  String get tavernStageSession => '本局';
-
-  @override
-  String get tavernSessionUsing => '正在用';
-
-  @override
-  String get tavernSessionLook => '外观';
-
-  @override
-  String get tavernSessionMore => '更多';
-
-  @override
-  String get tavernAudio => '音乐和音效';
-
-  @override
-  String get tavernAudioBgm => '背景音乐';
-
-  @override
-  String get tavernAudioAmbient => '音效';
-
-  @override
-  String get tavernAudioNothing => '没在放';
-
-  @override
-  String get tavernAudioPlay => '播放';
-
-  @override
-  String get tavernAudioPause => '暂停';
-
-  @override
-  String get tavernAudioMode => '播放方式';
-
-  @override
-  String get tavernAudioModeOne => '单曲';
-
-  @override
-  String get tavernAudioModeAll => '列表';
-
-  @override
-  String get tavernAudioModeShuffle => '随机';
-
-  @override
-  String get tavernAudioModeOnce => '放一首';
-
-  @override
-  String get tavernAudioVolume => '音量';
-
-  @override
-  String get tavernAudioAllow => '让角色卡播放';
-
-  @override
-  String get tavernAudioAdd => '加一首背景音乐';
-
-  @override
-  String get tavernAudioAddTitle => '背景音乐的链接';
-
-  @override
-  String get tavernAudioAddNote => '填音频直链（mp3、ogg 等），加入本局背景音乐列表。';
-
-  @override
-  String get tavernAudioAddConfirm => '加入';
-
-  @override
-  String get tavernAudioAddInvalid => '要以 http:// 或 https:// 开头';
-
-  @override
-  String get tavernStageState => '状态';
-
-  @override
-  String get tavernStageDirector => '导演';
-
-  @override
-  String get tavernStageTurn => '本回合';
-
-  @override
-  String get tavernStageStateEmpty => '这张卡还没有状态';
-
-  @override
-  String get tavernStageStateNote => '卡里定义了状态，好感、属性、背包等就会显示在这里。';
-
-  @override
-  String get tavernStageDirectorEmpty => '导演还没上场';
-
-  @override
-  String get tavernStageDirectorNote => '导演会读剧情，给下一回合留提示，并在输入框上方给出三条建议。';
-
-  @override
-  String get tavernStageTurnNone => '还没有可看的回合';
-
-  @override
-  String get tavernStageTokensIn => '提示词';
-
-  @override
-  String get tavernStageCache => '缓存命中';
-
-  @override
-  String get tavernStageTokensOut => '回复';
-
-  @override
-  String get tavernStageWorld => '这回合用上的世界书';
-
-  @override
-  String get tavernStageWorldNone => '这回合没有条目被触发';
-
-  @override
-  String get tavernStageInspect => '看完整的检视';
-
-  @override
-  String get tavernLorebookNone => '无';
-
-  @override
-  String get tavernLorebooksBound => '绑定的世界书';
-
-  @override
-  String get tavernLorebooksBoundCharacter => '这个角色的每段对话都会用';
-
-  @override
-  String get tavernLorebooksBoundPersona => '用这个人设的对话都会用';
-
-  @override
-  String get tavernLorebookForChat => '这段对话的世界书';
-
-  @override
-  String tavernLorebookForCharacter(String name) {
-    return '「$name」的世界书';
-  }
-
-  @override
-  String tavernLorebookForPersona(String name) {
-    return '用「$name」时的世界书';
-  }
-
-  @override
-  String get tavernLorebookChatNote => '只对这段对话。「全局」的对所有对话都生效。';
-
-  @override
-  String get tavernLorebookCharacterNote => '这个角色的每段对话都会用，卡自带的世界书照常一起用。';
-
-  @override
-  String get tavernLorebookPersonaNote => '你用这个人设时，每段对话都会用。';
-
-  @override
-  String get tavernLorebookPickEmpty => '资源库里还没有世界书';
-
-  @override
-  String get tavernLorebookOpenLibrary => '去资源库导入';
-
-  @override
-  String get tavernLorebookMissing => '已删除的世界书';
-
-  @override
-  String get tavernLorebookMissingSubtitle => '还绑着，生成时会跳过；关掉就解除';
-
-  @override
-  String get tavernPresetOrder => '调整顺序';
-
-  @override
-  String get tavernPresetOrderNote => '拖右侧把手排序。提示词按此顺序发出，关闭的项留在原位。';
-
-  @override
-  String get tavernPresetPromptOff => '已关';
-
-  @override
-  String get tavernPrefill => '预填充';
-
-  @override
-  String get tavernPrefillOn => '回复从这段开头';
-
-  @override
-  String get tavernPrefillOnSubtitle => '模型接着这段往下写';
-
-  @override
-  String get tavernPrefillText => '开头的文字';
-
-  @override
-  String get tavernPrefillTextEmpty => '还没写';
-
-  @override
-  String get tavernPrefillTarget => '放在';
-
-  @override
-  String get tavernPrefillContent => '正文';
-
-  @override
-  String get tavernPrefillReasoning => '思考';
-
-  @override
-  String get tavernPrefillNote => '选「思考」仅在开思考时生效，否则放进正文；「接着写」不用预填。';
-
-  @override
-  String get tavernPresetPromptEmpty => '空着';
-
-  @override
-  String tavernThinkingSeconds(int seconds) {
-    return '$seconds 秒';
-  }
-
-  @override
-  String tavernDeletedCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '删掉了 $count 条', one: '删掉了 1 条');
-    return '$_temp0';
-  }
-
-  @override
-  String get tavernDeleteFromUndoable => '从这条到最新一条，连同它们的备选回复和分支。删完几秒内可以撤销。';
-
-  @override
-  String get tavernUndoFailed => '没能撤销';
-
-  @override
-  String get tavernShowUsage => '每条回复下显示用量和费用';
-
-  @override
-  String get tavernShowUsageSubtitle => '显示输入/输出 token；DeepSeek 模型额外按官方分时价估算费用';
-
-  @override
-  String tavernUsageLine(int input, int output) {
-    final intl.NumberFormat inputNumberFormat = intl.NumberFormat.decimalPattern(localeName);
-    final String inputString = inputNumberFormat.format(input);
-    final intl.NumberFormat outputNumberFormat = intl.NumberFormat.decimalPattern(localeName);
-    final String outputString = outputNumberFormat.format(output);
-
-    return '输入 $inputString · 输出 $outputString';
-  }
-
-  @override
-  String tavernUsageLineCached(int input, int cached, int output) {
-    final intl.NumberFormat inputNumberFormat = intl.NumberFormat.decimalPattern(localeName);
-    final String inputString = inputNumberFormat.format(input);
-    final intl.NumberFormat cachedNumberFormat = intl.NumberFormat.decimalPattern(localeName);
-    final String cachedString = cachedNumberFormat.format(cached);
-    final intl.NumberFormat outputNumberFormat = intl.NumberFormat.decimalPattern(localeName);
-    final String outputString = outputNumberFormat.format(output);
-
-    return '输入 $inputString（命中缓存 $cachedString）· 输出 $outputString';
-  }
-
-  @override
-  String tavernUsageCost(String usd) {
-    return '约 $usd';
-  }
-
-  @override
-  String tavernUsageCostUnder(String usd) {
-    return '不到 $usd';
-  }
-
-  @override
-  String get tavernCostAlert => '单回合费用提醒';
-
-  @override
-  String get tavernCostAlertSubtitle => '单轮按 DeepSeek 官方价估算超过此线时在输入框上方提醒（其他模型不估）';
-
-  @override
-  String get tavernCostAlertOff => '关';
-
-  @override
-  String tavernCostAlertNotice(String cost, String line) {
-    return '这一回合$cost，超过了提醒线 $line';
-  }
-
-  @override
-  String get tavernSearchChat => '在对话里搜索';
-
-  @override
-  String get tavernSearchChatHint => '一句话、一个词';
-
-  @override
-  String get tavernSearchChatIdle => '搜索本局全部分支和隐藏消息（不搜思考过程），点结果看全文。';
-
-  @override
-  String tavernSearchChatNone(String query) {
-    return '没有找到「$query」';
-  }
-
-  @override
-  String tavernSearchChatFound(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '找到 $count 条，新的在前', one: '找到 1 条');
-    return '$_temp0';
-  }
-
-  @override
-  String get tavernDeleteOne => '只删这一条';
-
-  @override
-  String get tavernDeleteOneTitle => '只删除这一条消息？';
-
-  @override
-  String get tavernDeleteOneMessage => '后面的消息都留着，接到它前面那条上。这样删除不能撤销。';
-
-  @override
-  String get tavernLorebookAdd => '加一条';
-
-  @override
-  String get tavernLorebookStart => '这张卡还没有世界书。加一条，聊到关键词时自动把设定带给模型。';
-
-  @override
-  String get tavernLorebookEntryNew => '新条目';
-
-  @override
-  String get tavernLorebookEntryEdit => '编辑条目';
-
-  @override
-  String get tavernLorebookFieldName => '条目名';
-
-  @override
-  String get tavernLorebookFieldNameHelp => '只给你看，方便找；不发给模型。';
-
-  @override
-  String get tavernLorebookFieldKeys => '关键词';
-
-  @override
-  String get tavernLorebookFieldKeysHelp => '对话里出现其中任何一个，就把内容带进提示词。用逗号隔开。';
-
-  @override
-  String get tavernLorebookFieldSecondary => '次关键词';
-
-  @override
-  String get tavernLorebookFieldSecondaryHelp => '填了的话，再按下面「次关键词怎么算」筛一遍才带进去。';
-
-  @override
-  String get tavernLorebookFieldContent => '内容';
-
-  @override
-  String get tavernLorebookFieldConstantSubtitle => '不管有没有提到关键词，每次都带上';
-
-  @override
-  String get tavernLorebookFieldEnabled => '启用';
-
-  @override
-  String get tavernLorebookFieldPosition => '放在';
-
-  @override
-  String get tavernLorebookBeforeChar => '角色设定前';
-
-  @override
-  String get tavernLorebookAfterChar => '角色设定后';
-
-  @override
-  String get tavernLorebookFieldOrder => '顺序';
-
-  @override
-  String get tavernLorebookFieldOrderHelp => '数字大的排在前面，也先带进去。';
-
-  @override
-  String get tavernLorebookEntryDelete => '删除这一条';
-
-  @override
-  String tavernLorebookEntryDeleteTitle(String name) {
-    return '删除条目「$name」？';
-  }
-
-  @override
-  String get tavernLorebookEntryDeleteMessage => '这一条会从卡里删掉，删除后就找不回来了。';
-
-  @override
-  String get tavernNarrator => '旁白';
-
-  @override
-  String get tavernSendOptions => '换种方式发';
-
-  @override
-  String get tavernSendOnly => '只发，不回复';
-
-  @override
-  String get tavernNarrate => '以旁白身份发';
-
-  @override
-  String get tavernSendFailed => '没能发出去';
-
-  @override
-  String get tavernStateVariables => '变量';
-
-  @override
-  String get tavernStateVariablesNote => '宏（如 {{setvar}}）记下的变量，到当前这条为止。点一项可查看或修改。';
-
-  @override
-  String get tavernData => '数据';
-
-  @override
-  String get tavernBackup => '备份整个酒馆';
-
-  @override
-  String get tavernBackupSubtitle => '角色卡、对话、预设、世界书、人设和设置，打成一个 zip';
-
-  @override
-  String get tavernBackingUp => '正在备份…';
-
-  @override
-  String tavernBackedUp(int count, String size) {
-    return '备份好了：$count 个文件，$size';
-  }
-
-  @override
-  String tavernBackupFailed(String error) {
-    return '没能备份：$error';
-  }
-
-  @override
-  String get tavernRestore => '从备份恢复';
-
-  @override
-  String get tavernRestoreSubtitle => '用一份备份替换现在的酒馆';
-
-  @override
-  String get tavernRestoreTitle => '用这份备份替换现在的酒馆？';
-
-  @override
-  String get tavernRestoreMessage => '备份将覆盖当前全部角色、对话、预设和设置（建议先备份留底）。备份损坏时不会动现有数据。';
-
-  @override
-  String get tavernRestoreAction => '恢复';
-
-  @override
-  String get tavernRestoring => '正在恢复…';
-
-  @override
-  String tavernRestored(int count) {
-    return '恢复好了：$count 个文件';
-  }
-
-  @override
-  String tavernRestoreFailed(String error) {
-    return '没能恢复，现在的数据没动：$error';
-  }
-
-  @override
-  String get tavernLoreTest => '测一下';
-
-  @override
-  String get tavernLoreTestTitle => '测一下世界书';
-
-  @override
-  String get tavernLoreTestInput => '说一句话';
-
-  @override
-  String get tavernLoreTestHint => '比如你希望它带出某一条时会说的话';
-
-  @override
-  String get tavernLoreTestNote => '仅测这一句加常驻条目（不计历史、粘性与冷却），不调用模型。';
-
-  @override
-  String tavernLoreTestHits(int count) {
-    return '会带进提示词的（$count）';
-  }
-
-  @override
-  String get tavernLoreTestNone => '这句话不会带出任何条目。';
-
-  @override
-  String get tavernLoreTestOverflow => '超出了世界书的预算，排在后面的条目没放进去。';
-
-  @override
-  String tavernLoreTestFailed(String error) {
-    return '没能测：$error';
-  }
-
-  @override
-  String tavernLoreReasonKeys(String keys) {
-    return '关键词$keys';
-  }
-
-  @override
-  String get tavernLoreReasonSticky => '粘性，还在生效';
-
-  @override
-  String get tavernLoreReasonDecorator => '装饰器';
-
-  @override
-  String tavernLoreAtDepth(int depth) {
-    return '倒数第 $depth 条消息处';
-  }
-
-  @override
-  String get tavernLoreNearNote => '作者注释旁';
-
-  @override
-  String get tavernLoreNearExamples => '示例对话旁';
-
-  @override
-  String get tavernLoreOutlet => '出口';
-
-  @override
-  String tavernLoreOrder(String order) {
-    return '顺序 $order';
-  }
-
-  @override
-  String get tavernBranches => '分支';
-
-  @override
-  String get tavernBranchesNote => '每行是一段直线剧情，缩进行是从上一行末尾岔出的分支。点击切换或改名，非当前分支可删。';
-
-  @override
-  String get tavernBranchesEmpty => '这段对话还没有消息。';
-
-  @override
-  String tavernBranchCount(int count) {
-    return '$count 条';
-  }
-
-  @override
-  String tavernBranchUntil(String text) {
-    return '到「$text」';
-  }
-
-  @override
-  String get tavernBranchCurrent => '正在看';
-
-  @override
-  String get tavernBranchSwitch => '切到这条分支';
-
-  @override
-  String get tavernBranchSwitchSubtitle => '后面接着它上次走到的地方';
-
-  @override
-  String get tavernBranchName => '给这条分支起名';
-
-  @override
-  String get tavernBranchRename => '改名';
-
-  @override
-  String get tavernBranchNameHint => '比如：地下室那条线';
-
-  @override
-  String get tavernBranchNameCaption => '只给你看，方便找；留空就去掉名字。';
-
-  @override
-  String get tavernBranchSwitched => '切到了这条分支';
-
-  @override
-  String tavernBranchFailed(String error) {
-    return '没能完成：$error';
-  }
-
-  @override
-  String get tavernCardTheme => '用卡自带的样式';
-
-  @override
-  String get tavernCardThemeSubtitle => '卡里写的强调色、名字颜色、默认排版和背景；关掉就都按这里的设置';
-
-  @override
-  String get tavernShelfSort => '排序';
-
-  @override
-  String get tavernShelfOrderRecent => '最近聊过';
-
-  @override
-  String get tavernShelfOrderName => '名字';
-
-  @override
-  String get tavernShelfOrderImported => '最近导入';
-
-  @override
-  String get tavernFavorite => '收藏';
-
-  @override
-  String get tavernUnfavorite => '取消收藏';
-
-  @override
-  String get tavernFavorited => '已收藏';
-
-  @override
-  String get tavernChatSearchHint => '搜对话：角色、标题、最后一句';
-
-  @override
-  String get tavernNoChatMatch => '没有符合的对话';
-
-  @override
-  String get tavernCharacterTabChats => '对话';
-
-  @override
-  String get tavernCharacterTabCard => '设定';
-
-  @override
-  String get tavernCharacterTabSetup => '配置';
-
-  @override
-  String get tavernCharacterNoDefinition => '这张卡没有写设定和说明。';
-
-  @override
-  String get tavernNovelIndent => '小说排版段首空两格';
-
-  @override
-  String get tavernNovelIndentSubtitle => '像书里那样，每段开头空两个字';
-
-  @override
-  String get tavernShelfSelect => '选择';
-
-  @override
-  String tavernShelfPicked(int count) {
-    return '已选 $count 个';
-  }
-
-  @override
-  String get tavernShelfExport => '导出选中的角色卡';
-
-  @override
-  String tavernDeleteCharactersTitle(int count) {
-    return '删除这 $count 个角色？';
-  }
-
-  @override
-  String get tavernQuickRepliesAll => '全部';
-
-  @override
-  String get tavernQuickRepliesManage => '管理快速回复';
-
-  @override
-  String tavernSpeakNext(String name) {
-    return '让$name接着说';
-  }
-
-  @override
-  String get tavernSettingsConnection => '模型与连接';
-
-  @override
-  String get tavernDefaultPreset => '默认预设';
-
-  @override
-  String get tavernDefaultPresetPick => '新对话用的预设';
-
-  @override
-  String tavernGenerationInPreset(String name) {
-    return '改「$name」的参数';
-  }
-
-  @override
-  String tavernGenerationPresetNote(String name) {
-    return '新对话默认用「$name」，上下文、回复长度和温度去该预设里改；自带预设的对话不受影响。';
-  }
-
-  @override
-  String get tavernStorage => '存储占用';
-
-  @override
-  String get tavernStorageCounting => '正在计算…';
-
-  @override
-  String get tavernStorageCharacters => '角色卡';
-
-  @override
-  String get tavernStorageChats => '对话、预设和人设';
-
-  @override
-  String get tavernStorageLive2d => 'Live2D 形象';
-
-  @override
-  String get tavernStorageOther => '背景图、世界书、正则和设置';
-
-  @override
-  String get tavernStorageNote => '全部数据只存在本机，换机或卸载前记得先「备份整个酒馆」。';
-
-  @override
-  String get tavernDefaultPresetEmpty => '在 资源库 › 预设 里导入以后，就能换成别的。';
-
-  @override
-  String tavernQuickRepliesAdded(int count) {
-    return '加了 $count 条快速回复';
-  }
-
-  @override
-  String tavernQuickRepliesAddedSkipped(int count, int skipped) {
-    return '加了 $count 条快速回复；$skipped 条是 ST 的斜杠命令，没有加';
-  }
-
-  @override
-  String get tavernImportChatNoName => '这份聊天记录没写是哪个角色的，到角色页里导入它';
-
-  @override
-  String tavernImportChatNoCharacter(String name) {
-    return '书架上找不到唯一的「$name」，到角色页里导入这段聊天';
-  }
-
-  @override
-  String tavernImportedChatsTo(int count, String name) {
-    return '$count 段对话导入到了「$name」';
-  }
-
-  @override
-  String tavernImportUnknown(String name) {
-    return '认不出 $name 是什么文件';
-  }
-
-  @override
-  String tavernImportFileFailed(String name, String reason) {
-    return '$name 没能导入：$reason';
-  }
-
-  @override
-  String get tavernIslands => '消息里的网页';
-
-  @override
-  String get tavernIslandsSubtitle => '把卡里的 HTML/样式（状态栏、面板）放进独立网页渲染；关掉按纯文本显示';
-
-  @override
-  String get tavernSettingsSafety => '安全';
-
-  @override
-  String get tavernIslandNoScripts => '网页里不运行卡的脚本';
-
-  @override
-  String get tavernSPresetExternal => '让预设自己加载 SPreset';
-
-  @override
-  String get tavernSPresetExternalSubtitle => '默认用内置 SPreset，不加载外部脚本；开启后改用预设自带源';
-
-  @override
-  String get tavernIslandNoScriptsSubtitle => '卡自带的 JavaScript 不运行；要靠脚本动起来的状态栏会停住';
-
-  @override
-  String get tavernIslandOffline => '网页不联网';
-
-  @override
-  String get tavernIslandOfflineSubtitle => '只用卡里自带的图片和字体，不从网上加载任何东西';
-
-  @override
-  String get tavernSessionUsage => '本局用量';
-
-  @override
-  String tavernSessionUsageNote(int count) {
-    return '当前分支 $count 条回复的合计，换掉的备选不算';
-  }
-
-  @override
-  String get tavernSessionUsageNone => '还没有模型报告过用量';
-
-  @override
-  String tavernSessionUsageCost(String usd) {
-    return '约 $usd（按 DeepSeek 官方峰谷价估算；法定节假日全天低谷，估算会略偏高）';
-  }
-
-  @override
-  String tavernStageCost(String usd) {
-    return '约 $usd，按 DeepSeek 官方价估算';
-  }
-
-  @override
-  String tavernSessionUsageUnpriced(int count) {
-    return '$count 条回复用的模型不在价目表里，没算进费用';
-  }
-
-  @override
-  String get tavernComposerNoKey => '配好模型就能开始';
-
-  @override
-  String get tavernWriteOwn => '自己写一个角色';
-
-  @override
-  String get tavernWriteOwnSubtitle => '从一张空白卡开始';
-
-  @override
-  String get tavernNewCharacterName => '新角色';
-
-  @override
-  String get tavernSearchGoTo => '到对话里这一条';
-
-  @override
-  String get tavernBookmarks => '书签';
-
-  @override
-  String get tavernBookmarkAdd => '加书签';
-
-  @override
-  String get tavernBookmarkRemove => '去掉书签';
-
-  @override
-  String get tavernBookmarkAdded => '加了书签，在 舞台 › 本局 › 书签 里找';
-
-  @override
-  String get tavernBookmarkRemoved => '书签去掉了';
-
-  @override
-  String get tavernBookmarksEmpty => '还没有书签';
-
-  @override
-  String get tavernBookmarksEmptyMessage => '长按一条消息，选「加书签」';
-
-  @override
-  String get tavernBookmarkGone => '那一条已经不在了，书签去掉了';
-
-  @override
-  String get tavernUsageStats => '用量统计';
-
-  @override
-  String get tavernUsageStatsSubtitle => '每段对话用了多少 token、约多少钱';
-
-  @override
-  String get tavernUsageAllNote => '所有对话当前线上的回复合计；换掉的备选不算';
-
-  @override
-  String tavernUsageChatReplies(int count, String completion) {
-    return '$count 条回复 · 回复 $completion';
-  }
-
-  @override
-  String get tavernSlashNoReply => '还没有可以这样做的回复';
-
-  @override
-  String get tavernRegexTest => '试一下';
-
-  @override
-  String get tavernRegexTestFind => '查找';
-
-  @override
-  String get tavernRegexTestReplace => '替换为';
-
-  @override
-  String get tavernRegexTestInput => '一段文字';
-
-  @override
-  String get tavernRegexTestHint => '粘一段回复进来试试';
-
-  @override
-  String get tavernRegexTestNote => '仅在本机试跑这条规则（忽略作用域与开关），不调用模型。';
-
-  @override
-  String get tavernRegexTestMacros => '{{char}} 这类宏这里不展开，照字面算。';
-
-  @override
-  String get tavernRegexTestNone => '没有匹配，原样不变';
-
-  @override
-  String tavernRegexTestResult(int count) {
-    return '替换后（$count 处）';
-  }
-
-  @override
-  String tavernRegexTestFailed(String reason) {
-    return '没能试：$reason';
-  }
-
-  @override
-  String get tavernStateNote => '到当前这条消息为止。点一项可查看或修改，改动随这条消息回退。';
-
-  @override
-  String get tavernStatePreview => '还没有记录，下面是初始值。';
-
-  @override
-  String get tavernStateChanged => '变了';
-
-  @override
-  String get tavernStateHidden => '剧透 · 点开看';
-
-  @override
-  String get tavernStateWhole => '整体';
-
-  @override
-  String get tavernStateEdit => '改';
-
-  @override
-  String get tavernStateEditText => '这段文字原样保存';
-
-  @override
-  String get tavernStateEditJson => '写 JSON：数字、true / false、\"带引号的文字\"、[…]、{…}';
-
-  @override
-  String get tavernStateEditBad => '这不是有效的 JSON，没有改';
-
-  @override
-  String get tavernStateEditSaved => '改好了';
-
-  @override
-  String get tavernStateEditSame => '值没变';
-
-  @override
-  String tavernStateEditRefused(String reason) {
-    return '没改成：$reason';
-  }
-
-  @override
-  String get tavernDirectorAuto => '自动导演';
-
-  @override
-  String get tavernDirectorAutoNote => '只对这段对话。每隔几个回合多请求一次模型，会多用一些额度。';
-
-  @override
-  String get tavernDirectorRun => '让导演想一想';
-
-  @override
-  String get tavernDirectorRunning => '导演在想…';
-
-  @override
-  String get tavernDirectorBeat => '下一拍';
-
-  @override
-  String get tavernDirectorSuggestions => '你可以…';
-
-  @override
-  String get tavernDirectorSuggestionsNote => '点一条放进输入框';
-
-  @override
-  String get tavernDirectorNotes => '导演笔记';
-
-  @override
-  String get tavernDirectorStale => '基于之前的剧情，仅供参考。';
-
-  @override
-  String tavernDirectorFailed(String reason) {
-    return '上次没想成：$reason';
-  }
-
-  @override
-  String tavernDirectorRunFailed(String reason) {
-    return '没能做到：$reason';
-  }
-
-  @override
-  String get tavernBranchHere => '从这里分叉';
-
-  @override
-  String get tavernBranchedHere => '回到了这一条，后面的内容留在「分支」里';
-
-  @override
-  String get tavernBranchHereFailed => '没能回到这一条';
-
-  @override
-  String tavernStateItems(int count) {
-    return '$count 项';
-  }
-
-  @override
-  String get tavernStateSearch => '搜变量';
-
-  @override
-  String get tavernStateNoMatch => '没有符合的';
-
-  @override
-  String get tavernRuns => '后台记录';
-
-  @override
-  String get tavernRunsNote => '记录状态变动、导演、卡事件与剧情运行日志（最新在上，最多 100 条），点一条看详情。';
-
-  @override
-  String get tavernRunsEmpty => '还没有记录';
-
-  @override
-  String get tavernRunsEmptyMessage => '改了状态，或者导演跑过以后，会记在这里。';
-
-  @override
-  String get tavernRunUser => '你改的';
-
-  @override
-  String get tavernRunModel => '模型改的';
-
-  @override
-  String get tavernRunRules => '卡的规则';
-
-  @override
-  String get tavernRunStopped => '回合中断';
-
-  @override
-  String get tavernRunDirector => '导演';
-
-  @override
-  String get tavernRunDirectorFailed => '导演没成';
-
-  @override
-  String get tavernRunEvent => '卡事件';
-
-  @override
-  String get tavernRunStory => '剧情';
-
-  @override
-  String get tavernRunSecret => '秘密';
-
-  @override
-  String get tavernRunNotKept => '没收下';
-
-  @override
-  String get tavernRunGone => '那条消息已删';
-
-  @override
-  String tavernRunMore(int count) {
-    return '等 $count 处';
-  }
-
-  @override
-  String get tavernInspectCache => '缓存';
-
-  @override
-  String get tavernInspectCacheKept => '和上一回合同前缀';
-
-  @override
-  String tavernInspectCacheBroken(int index) {
-    return '从第 $index 段起变了';
-  }
-
-  @override
-  String tavernInspectCacheMiss(int tokens) {
-    return '从这段起约 $tokens tokens 未命中缓存（前面与上轮相同），多半是靠前的世界书变了。';
-  }
-
-  @override
-  String get tavernInspectCacheBreak => '缓存从这里断开';
-
-  @override
-  String get tavernPaletteSt => 'ST';
-
-  @override
-  String tavernStTheme(String name) {
-    return 'ST 主题：$name';
-  }
-
-  @override
-  String get tavernStThemeNote => '配色选「ST」时，对话引号和 *动作* 用它的颜色；对比度太低会自动调清。';
-
-  @override
-  String get tavernStThemeImport => '导入 ST 主题';
-
-  @override
-  String get tavernStThemeImportNote => '从 SillyTavern 导出的主题文件里取引号和斜体的颜色，和它的自定义 CSS。';
-
-  @override
-  String get tavernStThemeCss => '用它的自定义 CSS';
-
-  @override
-  String get tavernStThemeCssSubtitle => '配色选「ST」时套用到整页画布，覆盖默认样式；排版乱了关掉就行，颜色还在。';
-
-  @override
-  String get tavernStThemeRemove => '移除';
-
-  @override
-  String tavernStThemeImported(String name) {
-    return '换成了 ST 主题「$name」的配色';
-  }
-
-  @override
-  String tavernStThemeNoColors(String name) {
-    return '「$name」里没有能用的引号、斜体颜色或自定义 CSS';
-  }
-
-  @override
-  String get tavernPromptContent => '内容';
-
-  @override
-  String get tavernPromptRole => '谁说';
-
-  @override
-  String get tavernPromptRoleSystem => '系统';
-
-  @override
-  String get tavernPromptRoleUser => '用户';
-
-  @override
-  String get tavernPromptRoleAssistant => '助手';
-
-  @override
-  String get tavernPromptPosition => '位置';
-
-  @override
-  String get tavernPromptRelative => '按顺序';
-
-  @override
-  String get tavernPromptInChat => '对话中';
-
-  @override
-  String get tavernPromptDepth => '深度';
-
-  @override
-  String tavernPromptDepthNote(int depth) {
-    return '插到倒数第 $depth 条消息前（0 为最末尾），同 ST 的「对话中」。';
-  }
-
-  @override
-  String get tavernPromptRelativeNote => '照预设的顺序放，和 ST 的「相对」一样。';
-
-  @override
-  String tavernPromptPlace(int depth) {
-    return '对话中 · 深度 $depth';
-  }
-
-  @override
-  String get tavernPromptOrder => '同深度的先后';
-
-  @override
-  String get tavernPromptOrderNote => '同一深度有几条时，数字小的在前（默认 100）。';
-
-  @override
-  String get tavernPromptForbid => '不让角色卡覆盖';
-
-  @override
-  String get tavernPromptForbidMain => '角色卡自带的系统提示词不会替换这一条。';
-
-  @override
-  String get tavernPromptForbidJailbreak => '角色卡自带的历史后指令不会替换这一条。';
-
-  @override
-  String get tavernLoreCommon => '常用';
-
-  @override
-  String get tavernLoreMore => '更多';
-
-  @override
-  String get tavernLorePosAnTop => '作者注前';
-
-  @override
-  String get tavernLorePosAnBottom => '作者注后';
-
-  @override
-  String get tavernLorePosExampleTop => '示例前';
-
-  @override
-  String get tavernLorePosExampleBottom => '示例后';
-
-  @override
-  String get tavernLorePosOutlet => '出口';
-
-  @override
-  String get tavernLoreLogic => '次关键词怎么算';
-
-  @override
-  String get tavernLoreLogicAndAny => '含任一';
-
-  @override
-  String get tavernLoreLogicAndAll => '全都含';
-
-  @override
-  String get tavernLoreLogicNotAny => '都不含';
-
-  @override
-  String get tavernLoreLogicNotAll => '不全含';
-
-  @override
-  String get tavernLoreProbability => '触发概率';
-
-  @override
-  String get tavernLoreCase => '区分大小写';
-
-  @override
-  String get tavernLoreWhole => '整词匹配';
-
-  @override
-  String get tavernLoreDefault => '默认';
-
-  @override
-  String get tavernLoreYes => '是';
-
-  @override
-  String get tavernLoreNo => '否';
-
-  @override
-  String get tavernLorePosDepth => '按深度';
-
-  @override
-  String get tavernLibraryBookOpen => '看条目、改条目';
-
-  @override
-  String get tavernLibraryBookNote => '改动写回这本书；绑定了它的地方，下一回合就用新内容。';
-
-  @override
-  String get tavernBranchDelete => '删掉这条分支';
-
-  @override
-  String get tavernBranchDeleteTitle => '删掉这条分支？';
-
-  @override
-  String tavernBranchDeleteMessage(int count) {
-    return '将删除此分支及子分支共 $count 条消息，几秒内可撤销，不影响当前主线。';
-  }
-
-  @override
-  String tavernLetterFrom(String from) {
-    return '$from的信';
-  }
-
-  @override
-  String get tavernLetter => '一封信';
-
-  @override
-  String get tavernComponentMore => '展开';
-
-  @override
-  String get tavernComponentLess => '收起';
-
-  @override
-  String get tavernItemTaken => '获得';
-
-  @override
-  String get tavernClue => '线索';
-
-  @override
-  String tavernPhoneFrom(String from) {
-    return '$from 发来消息';
-  }
-
-  @override
-  String get tavernPhoneMessage => '一条消息';
-
-  @override
-  String tavernRollCheck(String skill) {
-    return '检定：$skill';
-  }
-
-  @override
-  String get tavernRoll => '掷骰';
-
-  @override
-  String get tavernRollSuccess => '成功';
-
-  @override
-  String get tavernRollFailure => '失败';
-
-  @override
-  String get tavernGameHere => '这里有一个小游戏，现在还不能在这里玩';
-
-  @override
-  String tavernCanvasReplied(String name) {
-    return '$name回复了';
-  }
-
-  @override
-  String get tavernMvuIssues => '这张卡的变量更新有问题';
-
-  @override
-  String get tavernMvuUnfinished => '这一层的变量没有更新完，正文已经保留';
-
-  @override
-  String get tavernRegexEdit => '编辑规则';
-
-  @override
-  String get tavernRegexFieldName => '名字';
-
-  @override
-  String get tavernRegexFieldFindHelp => '写法 /规则/标志，如 /(早安|晚安)/gi';
-
-  @override
-  String get tavernRegexFieldReplaceHelp => '\$1 是第一组，{{match}} 是整段匹配';
-
-  @override
-  String get tavernRegexFieldTrim => '先去掉的字';
-
-  @override
-  String get tavernRegexFieldTrimHelp => '每行一个；替换之前先从匹配到的字里删掉';
-
-  @override
-  String get tavernRegexPlacement => '用在';
-
-  @override
-  String get tavernRegexPlaceUser => '你的话';
-
-  @override
-  String get tavernRegexPlaceAi => '回复';
-
-  @override
-  String get tavernRegexPlaceSlash => '斜杠命令';
-
-  @override
-  String get tavernRegexPlaceWorld => '世界书';
-
-  @override
-  String get tavernRegexPlaceReasoning => '思考';
-
-  @override
-  String get tavernRegexPhase => '改哪一份';
-
-  @override
-  String get tavernRegexPhaseWrite => '原文';
-
-  @override
-  String get tavernRegexPhaseDisplay => '只改显示';
-
-  @override
-  String get tavernRegexPhasePrompt => '只改发出';
-
-  @override
-  String get tavernRegexPhaseBoth => '显示和发出';
-
-  @override
-  String get tavernRegexPhaseNote => '原文：改写存下的消息；只改显示：存档不变；只改发出：只改发给模型的那份';
-
-  @override
-  String get tavernRegexMinDepth => '最浅';
-
-  @override
-  String get tavernRegexMaxDepth => '最深';
-
-  @override
-  String get tavernRegexDepthHelp => '空着就是不限；0 是最新一条';
-
-  @override
-  String get tavernRegexSubstitute => '查找里的宏';
-
-  @override
-  String get tavernRegexSubstituteNone => '不展开';
-
-  @override
-  String get tavernRegexSubstituteRaw => '原样展开';
-
-  @override
-  String get tavernRegexSubstituteEscaped => '转义后展开';
-
-  @override
-  String get tavernRegexRunOnEdit => '编辑消息时也跑';
-
-  @override
-  String get tavernRegexFieldEnabled => '启用这条规则';
-
-  @override
-  String get tavernRegexSavedIncompatible => '已保存。这条规则在这里跑不了，用的时候会跳过';
-
-  @override
-  String get tavernRegexGone => '这条规则已经不在了，回列表刷新一下';
-
-  @override
-  String get tavernRegexDeferred => '用到了宏，要到运行时才知道能不能跑';
-
-  @override
-  String get tavernRegexTryDraft => '用现在填的试一下';
-
-  @override
-  String get tavernRegexDepthAny => '不限';
-
-  @override
-  String get tavernCanvas => '整页画布（试用）';
-
-  @override
-  String tavernCardScriptsHint(int count) {
-    return '$count 个卡片脚本要在整页画布里运行';
-  }
-
-  @override
-  String get tavernCardScriptsHintAction => '打开';
-
-  @override
-  String get tavernRender => '显示方式';
-
-  @override
-  String get tavernRenderSubtitle => '仅管此角色单人聊。状态栏/美化需选网页或画布，卡脚本仅在画布运行';
-
-  @override
-  String get tavernRenderText => '文字';
-
-  @override
-  String get tavernRenderIslands => '消息网页';
-
-  @override
-  String get tavernRenderCanvas => '整页画布';
-
-  @override
-  String get tavernCanvasSubtitle => '整局放进一张 ST 结构网页，样式可跨消息生效并运行卡脚本（不想跑脚本就开上方禁用项）。视觉小说不用它。';
-
-  @override
-  String get tavernCanvasReloaded => '画面重新加载了';
-
-  @override
-  String get tavernLowPower => '省电渲染';
-
-  @override
-  String get tavernLowPowerSubtitle => '去掉卡片网页里的模糊和循环动画，手机更流畅';
-
-  @override
-  String tavernGroupSpeaking(String name) {
-    return '$name 在说';
-  }
-
-  @override
-  String tavernGroupThen(String names) {
-    return '接着是 $names';
-  }
-
-  @override
-  String get tavernGroupNoSpeakers => '这一轮没人接话。点上面的名字，让谁来说。';
-
-  @override
-  String get tavernGroupSpeakNext => '让大家接着说';
-
-  @override
-  String get tavernGroupNew => '新建群聊';
-
-  @override
-  String get tavernGroupMembers => '谁在里面';
-
-  @override
-  String get tavernGroupMembersNote => '按点选的顺序排，第一个是主持';
-
-  @override
-  String get tavernGroupHost => '主持';
-
-  @override
-  String get tavernGroupTitle => '群名';
-
-  @override
-  String get tavernGroupActivation => '怎么轮流说';
-
-  @override
-  String get tavernGroupNatural => '自然';
-
-  @override
-  String get tavernGroupListOrder => '按顺序';
-
-  @override
-  String get tavernGroupRandom => '随机';
-
-  @override
-  String get tavernGroupManual => '手动';
-
-  @override
-  String get tavernGroupDirector => '导演';
-
-  @override
-  String get tavernGroupNaturalNote => '像 SillyTavern：被点到名的先说，其余看各自的话多话少';
-
-  @override
-  String get tavernGroupListOrderNote => '每轮按名单从头轮一遍（静音的跳过）。';
-
-  @override
-  String get tavernGroupRandomNote => '每轮随机挑一个这轮还没说过的人。';
-
-  @override
-  String get tavernGroupManualNote => '谁也不自己开口；点输入框上面的名字，让谁说谁说。';
-
-  @override
-  String get tavernGroupDirectorNote => '由导演按剧情点名下一位。';
-
-  @override
-  String get tavernGroupPickTwo => '至少选两个角色';
-
-  @override
-  String tavernGroupCreate(int count) {
-    return '建群（$count 人）';
-  }
-
-  @override
-  String tavernGroupCreateFailed(String reason) {
-    return '没能建群：$reason';
-  }
-
-  @override
-  String get tavernGroupTag => '群';
-
-  @override
-  String tavernGroupMemberCount(int count) {
-    return '$count 人';
-  }
-
-  @override
-  String get tavernGroupSettings => '群聊设置';
-
-  @override
-  String get tavernGroupMaxSpeakers => '每轮最多几人';
-
-  @override
-  String get tavernGroupSelfResponses => '可以接着自己说';
-
-  @override
-  String get tavernGroupSelfResponsesNote => '刚说完的人这一轮还能再说';
-
-  @override
-  String tavernGroupHostNote(String name) {
-    return '主持是「$name」，故事共用的状态记在它的卡上';
-  }
-
-  @override
-  String get tavernGroupMuted => '静音';
-
-  @override
-  String get tavernGroupMutedNote => '不会自己开口；点名时照样说。';
-
-  @override
-  String get tavernGroupTalkativeness => '话多话少';
-
-  @override
-  String get tavernGroupTalkativenessNote => '「自然」轮流时，越高越容易开口。';
-
-  @override
-  String get tavernGroupHelperModel => '用辅助模型';
-
-  @override
-  String get tavernGroupHelperModelNote => '适合配角：自动模式在 DeepSeek 用 Flash（不思考），其他渠道用主模型。';
-
-  @override
-  String get tavernGroupMoveUp => '往前挪';
-
-  @override
-  String get tavernGroupMoveDown => '往后挪';
-
-  @override
-  String get tavernGroupRemove => '移出群聊';
-
-  @override
-  String get tavernGroupAdd => '加一个角色';
-
-  @override
-  String get tavernGroupNoOthers => '书架上的角色都在群里了';
-
-  @override
-  String get tavernGroupUnavailable => '角色卡不在了';
-
-  @override
-  String tavernGroupSaveFailed(String reason) {
-    return '没能保存：$reason';
-  }
-
-  @override
-  String get tavernGroupErrorNotGroup => '这已经不是群聊了';
-
-  @override
-  String get tavernGroupErrorCharacterNotFound => '这个角色的卡不在了';
-
-  @override
-  String get tavernGroupErrorMemberExists => '这个角色已经在群里了';
-
-  @override
-  String get tavernGroupErrorMemberNotFound => '这个角色已经不在群里了';
-
-  @override
-  String get tavernGroupErrorInvalidMembers => '成员不能重复，群里至少要有一个角色';
-
-  @override
-  String get tavernGroupErrorInvalidTalkativeness => '话多程度要在 0 到 1 之间';
-
-  @override
-  String get tavernGroupErrorInvalidLimit => '每轮至少要有一个人说话';
-
-  @override
-  String get tavernGroupErrorInvalidOrder => '排的顺序和群里的成员对不上，请重新打开再排';
-
-  @override
-  String get tavernGroupErrorHostInUse => '这个角色是一个群聊的群主，先删掉那个群聊';
-
-  @override
-  String get tavernGroupErrorInvalidTitle => '群聊的名字不能只有空白';
-
-  @override
-  String tavernToolRollUnsettled(String dice) {
-    return '🎲 $dice：结果还没确认';
-  }
-
-  @override
-  String tavernToolRollNotDone(String dice) {
-    return '🎲 $dice：没有掷';
-  }
-
-  @override
-  String tavernToolRollPass(int target) {
-    return '目标 $target，成功';
-  }
-
-  @override
-  String tavernToolRollFail(int target) {
-    return '目标 $target，没过';
-  }
-
-  @override
-  String tavernToolMemory(String text) {
-    return '想记住：「$text」';
-  }
-
-  @override
-  String get tavernToolMemoryAccept => '记住';
-
-  @override
-  String get tavernToolMemoryReject => '不用';
-
-  @override
-  String get tavernToolMemoryStaged => '等这一回合写完再定';
-
-  @override
-  String tavernToolMemoryIneligible(String reason) {
-    return '现在不能确认：$reason';
-  }
-
-  @override
-  String get tavernToolMemoryAccepted => '已记住';
-
-  @override
-  String get tavernToolMemoryAuto => '已按自动设置记住';
-
-  @override
-  String get tavernToolMemoryRejected => '没有记';
-
-  @override
-  String get tavernToolMemoryInactive => '这一回合没有正常写完，没有记';
-
-  @override
-  String get tavernToolMemoryWaiting => '上次的决定还没确认上';
-
-  @override
-  String tavernToolMemoryNotApplied(String reason) {
-    return '没记上：$reason';
-  }
-
-  @override
-  String tavernToolMemoryFailed(String detail) {
-    return '没确认上：$detail';
-  }
-
-  @override
-  String get tavernToolReasonRevision => '它已经变了，刷新后再定';
-
-  @override
-  String get tavernToolReasonResolved => '已经定过了';
-
-  @override
-  String get tavernToolReasonContext => '对话已经变了';
-
-  @override
-  String get tavernToolReasonDeleted => '那条回复被删了';
-
-  @override
-  String get tavernToolReasonChanged => '那条回复改过了';
-
-  @override
-  String get tavernToolReasonBranch => '不在现在这条线上';
-
-  @override
-  String get tavernToolReasonInactive => '已经失效';
-
-  @override
-  String get tavernToolReasonUnknown => '原因不明';
-
-  @override
-  String get tavernToolPolicy => '工具';
-
-  @override
-  String get tavernToolPolicyRoll => '让角色掷骰';
-
-  @override
-  String get tavernToolPolicyRollSubtitle => '回复里要掷骰时，由酒馆来掷，点数记下来';
-
-  @override
-  String get tavernToolPolicyRemember => '让角色记事';
-
-  @override
-  String get tavernToolPolicyRememberSubtitle => '角色觉得值得记住的事，按下面的方式记进记忆';
-
-  @override
-  String get tavernToolPolicyMode => '记事方式';
-
-  @override
-  String get tavernToolPolicyModeAsk => '先问我';
-
-  @override
-  String get tavernToolPolicyModeAuto => '自动';
-
-  @override
-  String get tavernToolPolicyDiagnostics => '设置里有一部分读不懂，对应的工具先关着';
-
-  @override
-  String get tavernToolPolicyNote => '仅在 DeepSeek 且关闭思考时生效，改后下轮起效；角色卡也可单独关掉。';
-
-  @override
-  String tavernToolPolicyFailed(String detail) {
-    return '没改成：$detail';
-  }
-
-  @override
-  String get tavernChatTools => '这局的工具';
-
-  @override
-  String get tavernChatToolFollow => '跟设置';
-
-  @override
-  String get tavernChatToolOn => '开';
-
-  @override
-  String get tavernChatToolOff => '关';
-
-  @override
-  String tavernChatToolNow(String roll, String remember) {
-    return '这局实际：掷骰$roll，记事$remember';
-  }
-
-  @override
-  String get tavernChatToolHeld => '酒馆设置里关着的，这里打开也不算';
-
-  @override
-  String tavernInspectRequests(int count) {
-    return '$count 次请求';
-  }
-
-  @override
-  String tavernInspectUsageTotals(String prompt, String hit, String completion) {
-    return '输入 $prompt（缓存 $hit）· 输出 $completion';
-  }
-
-  @override
-  String get tavernReqUsagePrompt => '输入';
-
-  @override
-  String get tavernReqUsageCache => '缓存';
-
-  @override
-  String get tavernReqUsageCompletion => '输出';
-
-  @override
-  String tavernReqUsageLine(String field, String parts) {
-    return '$field：$parts';
-  }
-
-  @override
-  String get tavernReqUsageJoin => '，';
-
-  @override
-  String tavernReqUsageKnown(String known) {
-    return '已明确 $known';
-  }
-
-  @override
-  String tavernReqUsageUnknown(int count) {
-    return '$count 个请求未知';
-  }
-
-  @override
-  String tavernReqUsageMissing(int count) {
-    return '$count 个请求没报告';
-  }
-
-  @override
-  String tavernReqUsageInvalid(int count) {
-    return '$count 个请求报告的数不对';
-  }
-
-  @override
-  String get tavernToolFailBudget => '本轮工具调用次数用完了，停在这里；已掷的骰子照算。';
-
-  @override
-  String get tavernToolFailBatch => '模型一次要用的工具太多，这一批没有执行';
-
-  @override
-  String get tavernToolFailProtocol => '模型给的工具调用格式不对，没有执行';
-
-  @override
-  String get tavernToolFailSnapshot => '这个模型的回复没法接着用工具，停在这里';
-
-  @override
-  String get tavernToolFailReceipt => '工具的结果没能存好，稍后看看这一回合';
-
-  @override
-  String get tavernToolFailAnchor => '对话在这一回合中途变了，没有接着写';
-
-  @override
-  String get tavernToolFail => '用工具时出错了';
-
-  @override
-  String tavernToolFailDetail(String detail) {
-    return '用工具时出错了：$detail';
-  }
-
-  @override
-  String get tavernDiceUnsettled => '结果还没确认，可以再查一次';
-
-  @override
-  String get tavernDicePending => '上次那次掷骰还没确认';
-
-  @override
-  String get tavernDiceRecheck => '再查一次';
-
-  @override
-  String get tavernDiceForget => '放弃这次';
-
-  @override
-  String get tavernDiceBusy => '现在正忙，等这一回合写完再掷';
-
-  @override
-  String get tavernDiceOff => '酒馆设置里关了掷骰';
-
-  @override
-  String tavernDiceFailed(String detail) {
-    return '没掷成：$detail';
-  }
-
-  @override
-  String tavernDiceNotSaved(String detail) {
-    return '没确认上：$detail';
-  }
-
-  @override
-  String get tavernChannel => '渠道';
-
-  @override
-  String get tavernChannelDeepSeek => 'DeepSeek 官方';
-
-  @override
-  String get tavernChannelDeepSeekNote => '用 App 里填的 DeepSeek Key';
-
-  @override
-  String get tavernChannelAdd => '添加渠道';
-
-  @override
-  String get tavernChannelEdit => '编辑渠道';
-
-  @override
-  String get tavernChannelsNote =>
-      '支持任意 OpenAI 兼容服务（中转站、OpenRouter、本地模型等）。Key 仅存在手机安全存储里；费用估算仅支持 DeepSeek 官方价，其他渠道只记 token。';
-
-  @override
-  String get tavernChannelName => '名称';
-
-  @override
-  String get tavernChannelNameHint => '不填就用网址';
-
-  @override
-  String get tavernChannelBaseUrlInvalid => '要以 http:// 或 https:// 开头';
-
-  @override
-  String get tavernChannelKeyOptional => '本地服务不需要 Key 可以不填';
-
-  @override
-  String get tavernChannelKeyKept => '已存了 Key，不填就保持原样';
-
-  @override
-  String get tavernChannelFetchModels => '获取列表';
-
-  @override
-  String get tavernChannelFetching => '获取中…';
-
-  @override
-  String tavernChannelFetchFailed(String detail) {
-    return '没拿到模型列表（$detail），直接填模型名也行';
-  }
-
-  @override
-  String get tavernChannelNoModels => '这个服务没列出模型，直接填模型名就行';
-
-  @override
-  String get tavernChannelModelHint => '服务商给的模型名';
-
-  @override
-  String get tavernChannelModelMissing => '填一个模型名';
-
-  @override
-  String get tavernChannelPickModel => '选模型';
-
-  @override
-  String get tavernChannelSearchModels => '搜索模型';
-
-  @override
-  String get tavernChannelDeepSeekApi => '按 DeepSeek 接口发送';
-
-  @override
-  String get tavernChannelDeepSeekApiNote => '启用 DeepSeek 续写与思考开关，仅对官方或原样转发的中转站开启。';
-
-  @override
-  String get tavernChannelDelete => '删除渠道';
-
-  @override
-  String tavernChannelDeleteTitle(String name) {
-    return '删除「$name」？';
-  }
-
-  @override
-  String get tavernChannelDeleteMessage => '它的 Key 也会一起删掉。正在用它的话，换回 DeepSeek 官方。';
-
-  @override
-  String get tavernChannelCopyFromApp => '从 App 的渠道复制';
-
-  @override
-  String get tavernSetupDeepSeek => '填 DeepSeek API Key';
-
-  @override
-  String get tavernSetupChannelNote => '第三方、中转站或自己电脑上的模型';
-
-  @override
-  String tavernChannelFromApp(String name) {
-    return '酒馆改用 App 里的「$name」';
-  }
-
-  @override
-  String get tavernModelName => '模型名';
-
-  @override
-  String get tavernNumberCustom => '自定义';
-
-  @override
-  String get tavernNumberType => '输入数值';
-
-  @override
-  String tavernNumberRange(String min, String max) {
-    return '填 $min 到 $max 之间的数';
-  }
-
-  @override
-  String tavernNumberRangeWhole(String min, String max) {
-    return '填 $min 到 $max 之间的整数';
-  }
-
-  @override
-  String get tavernTopP => 'Top P';
-
-  @override
-  String get tavernPresencePenalty => '存在惩罚';
-
-  @override
-  String get tavernFrequencyPenalty => '频率惩罚';
-
-  @override
-  String get tavernPresetSampling => '采样';
-
-  @override
-  String get tavernChannelHeaders => '请求头（可选）';
-
-  @override
-  String get tavernChannelHeadersNote => '每行一个，写成「名称: 值」。和 Key 一样存在这台手机的安全存储里。';
-
-  @override
-  String get tavernChannelHeadersInvalid => '每行写成「名称: 值」';
-
-  @override
-  String get tavernAuxiliary => '辅助模型';
-
-  @override
-  String get tavernAuxiliaryNote => '导演、群聊选人、秘密这些后台请求用它';
-
-  @override
-  String get tavernAuxiliaryAuto => '自动';
-
-  @override
-  String get tavernAuxiliaryAutoNote => '跟着主渠道：DeepSeek 用 Flash，其他渠道用同一个模型';
-
-  @override
-  String get tavernAuxiliaryDeepSeek => 'DeepSeek Flash';
-
-  @override
-  String get tavernChannelKeyClear => '清除';
-
-  @override
-  String get tavernChannelKeyCleared => 'Key 会在保存时清除';
-
-  @override
-  String get tavernDrafts => '草稿';
-
-  @override
-  String get tavernDraftsSubtitle => '改动先放在草稿里，挑好再应用到真的卡上';
-
-  @override
-  String get tavernDraftsForCard => '用 AI 改这张卡';
-
-  @override
-  String get tavernDraftsEmpty => '还没有草稿';
-
-  @override
-  String get tavernDraftsEmptyOwn => '新建一份草稿，告诉 AI 想怎么改这张卡。';
-
-  @override
-  String get tavernDraftsEmptyAll => '从角色页开一份草稿，或者从文件起稿：文件先当草稿，不会直接导入。';
-
-  @override
-  String get tavernDraftNew => '新草稿';
-
-  @override
-  String get tavernDraftFromFile => '从文件起稿';
-
-  @override
-  String tavernDraftSeedUnsupported(String name) {
-    return '$name 不是角色卡或世界书，没法起稿';
-  }
-
-  @override
-  String get tavernDraft => '草稿';
-
-  @override
-  String get tavernDraftSubtitle => '草稿里的改动还没用到真的卡上';
-
-  @override
-  String get tavernDraftGone => '这份草稿已经不在了';
-
-  @override
-  String get tavernDraftKindCharacter => '角色卡';
-
-  @override
-  String get tavernDraftKindPreset => '预设';
-
-  @override
-  String tavernDraftNewSource(String name) {
-    return '$name（还没存）';
-  }
-
-  @override
-  String get tavernDraftGreetings => '备选开场白';
-
-  @override
-  String tavernDraftEntry(int n) {
-    return '第 $n 条';
-  }
-
-  @override
-  String get tavernDraftNoChanges => '还没有改动';
-
-  @override
-  String get tavernDraftNoChangesHint => '在下面告诉 AI 想怎么改';
-
-  @override
-  String get tavernDraftBefore => '原来';
-
-  @override
-  String get tavernDraftAfter => '改成';
-
-  @override
-  String get tavernDraftAbsent => '（没有）';
-
-  @override
-  String get tavernDraftRemoved => '删掉';
-
-  @override
-  String get tavernDraftAppliedChange => '已应用';
-
-  @override
-  String tavernDraftDependsOn(int n) {
-    return '要和它前面的 $n 处改动一起用';
-  }
-
-  @override
-  String get tavernDraftRemoveChange => '从草稿里去掉这处';
-
-  @override
-  String tavernDraftApply(int n) {
-    return '应用 $n 处';
-  }
-
-  @override
-  String get tavernDraftSaveNew => '另存为新的';
-
-  @override
-  String get tavernDraftSavedNew => '已另存为新的';
-
-  @override
-  String get tavernDraftChecked => '检查过，没发现问题';
-
-  @override
-  String get tavernDraftCannotApply => '正则和预设的草稿暂时只能预览，不能应用';
-
-  @override
-  String tavernDraftApplied(String name) {
-    return '已应用到「$name」';
-  }
-
-  @override
-  String get tavernDraftNoChange => '和现在的一样，没有要改的';
-
-  @override
-  String tavernDraftNotApplied(String reason) {
-    return '没有应用：$reason';
-  }
-
-  @override
-  String get tavernDraftUnconfirmed => '写入结果还没确认。先别重复点，过一会儿看历史版本里有没有。';
-
-  @override
-  String tavernDraftApplyUnknown(String reason) {
-    return '没收到结果（$reason），再点一次会接着同一次操作';
-  }
-
-  @override
-  String tavernDraftBehind(String name) {
-    return '「$name」起草后又被改过了，按最新版本继续并重新核对改动吧。';
-  }
-
-  @override
-  String get tavernDraftCatchUp => '按现在的版本继续';
-
-  @override
-  String get tavernDraftChangedMeanwhile => '草稿刚被改过，已刷新';
-
-  @override
-  String get tavernDraftPending => '上一次写入还没确认，暂时不能再应用';
-
-  @override
-  String get tavernDraftDelete => '删除草稿';
-
-  @override
-  String get tavernDraftDeleteTitle => '删除这份草稿？';
-
-  @override
-  String get tavernDraftDeleteBody => '只删草稿，已经应用到卡上的不受影响。';
-
-  @override
-  String get tavernDraftAskHint => '想怎么改？比如：开场白冷淡一点';
-
-  @override
-  String get tavernDraftAiSend => '让 AI 改';
-
-  @override
-  String get tavernDraftAiStop => '停下';
-
-  @override
-  String get tavernDraftAiTitle => 'AI';
-
-  @override
-  String get tavernDraftAiRunning => '正在改…';
-
-  @override
-  String get tavernDraftAiDone => '改好了，改动在上面，挑好再应用';
-
-  @override
-  String get tavernDraftAiStopped => '已停下';
-
-  @override
-  String get tavernDraftAiConflict => '草稿在这期间被改过，AI 停下了';
-
-  @override
-  String get tavernDraftAiBudget => '四次请求用完了，先停在这里';
-
-  @override
-  String get tavernDraftAiFailed => '出错了';
-
-  @override
-  String get tavernDraftAiInterrupted => '中断了（App 关过）';
-
-  @override
-  String get tavernDraftEarlier => '之前问过的';
-
-  @override
-  String tavernDraftRunReceipts(int changes, int requests) {
-    return '改了 $changes 次 · $requests 次请求';
-  }
-
-  @override
-  String get tavernDraftHistory => '历史版本';
-
-  @override
-  String get tavernDraftHistoryEmpty => '还没有记下的版本';
-
-  @override
-  String get tavernDraftHistoryNote => '回退会另存为新版，后续版本都在，图片和对话不受影响。';
-
-  @override
-  String tavernDraftVersion(int n) {
-    return '第 $n 版';
-  }
-
-  @override
-  String get tavernDraftVersionCurrent => '现在';
-
-  @override
-  String get tavernDraftRestore => '回到这一版';
-
-  @override
-  String tavernDraftRestoreTitle(int n) {
-    return '回到第 $n 版？';
-  }
-
-  @override
-  String get tavernDraftRestoreBody => '会另存成新的一版。';
-
-  @override
-  String tavernDraftRestored(int n) {
-    return '已回到第 $n 版';
-  }
-
-  @override
-  String get tavernDraftRestoreMoved => '这期间又改过了，刷新后再试';
-
-  @override
-  String get tavernDraftPrompt => '用草稿看提示词';
-
-  @override
-  String get tavernDraftPromptSubtitle => '把勾选的改动放进去，看下一轮会发什么；什么都不发送';
-
-  @override
-  String get tavernDraftPromptFrom => '接着哪段对话';
-
-  @override
-  String get tavernDraftPromptFirst => '新对话的第一句';
-
-  @override
-  String get tavernDraftPromptText => '下一句（可不填）';
-
-  @override
-  String get tavernDraftPromptTextHint => '你会说的话';
-
-  @override
-  String get tavernDraftPromptShow => '看提示词';
-
-  @override
-  String get tavernDraftPromptComplete => '提示词';
-
-  @override
-  String get tavernDraftPromptUnsupported => '这张卡有些内容在预览里没法照实拼出来';
-
-  @override
-  String get tavernDraftPromptNote => '卡里的脚本在预览里不运行。';
-
-  @override
-  String tavernDraftUsagePartial(String prompt, String completion) {
-    return '已报告：输入 $prompt · 输出 $completion（有请求没报告用量）';
-  }
-
-  @override
-  String get tavernDraftTrial => '试玩';
-
-  @override
-  String get tavernDraftTrialSubtitle => '用草稿在一段临时对话里聊几句，真实对话不受影响';
-
-  @override
-  String get tavernDraftTrialNote => '会真的请求模型，按实际用量计费；最多四句。';
-
-  @override
-  String tavernDraftTrialLine(int n) {
-    return '第 $n 句';
-  }
-
-  @override
-  String get tavernDraftTrialMore => '再加一句';
-
-  @override
-  String get tavernDraftTrialPlay => '开始试玩';
-
-  @override
-  String get tavernDraftTrialRunning => '正在试…';
-
-  @override
-  String get tavernDraftTrialDone => '试完了';
-
-  @override
-  String get tavernDraftTrialUnsupported => '这份草稿暂时没法试玩';
-
-  @override
-  String get tavernImportFromDeepSeek => '从 DeepSeek 接回来';
-
-  @override
-  String get tavernImportFromDeepSeekSubtitle => '选 DeepSeek 设置里导出的 ZIP';
-
-  @override
-  String get tavernDeepSeekTitle => '接回 DeepSeek 的对话';
-
-  @override
-  String tavernDeepSeekFound(int count) {
-    return '找到 $count 段对话，勾上要接回来的';
-  }
-
-  @override
-  String tavernDeepSeekMessages(int count) {
-    return '$count 条';
-  }
-
-  @override
-  String get tavernDeepSeekUntitled => '没有标题的对话';
-
-  @override
-  String get tavernDeepSeekAlready => '已经接回来了，点开继续';
-
-  @override
-  String tavernDeepSeekMore(int count) {
-    return '显示更多（还有 $count 段）';
-  }
-
-  @override
-  String tavernDeepSeekTake(int count) {
-    return '接回来（$count）';
-  }
-
-  @override
-  String get tavernDeepSeekTaking => '正在接回…';
-
-  @override
-  String get tavernDeepSeekNotExport => '这不是 DeepSeek 导出的对话';
-
-  @override
-  String get tavernDeepSeekNotExportMessage => '要选在 DeepSeek 里导出全部历史对话后得到的那个 ZIP';
-
-  @override
-  String get tavernDeepSeekFailed => '没接回来，再试一次';
-
-  @override
-  String tavernDeepSeekTaken(int count) {
-    return '接回了 $count 段，其余的在对话列表里';
-  }
-
-  @override
-  String get tavernIslandStoryWaiting => '正在读取本条消息的数据…';
-
-  @override
-  String tavernIslandStoryFailed(String reason) {
-    return '本条消息的数据读取失败：$reason';
-  }
-
-  @override
-  String get tavernPacks => '玩法包';
-
-  @override
-  String get tavernPacksSubtitle => '装上后要在全局、角色或对话里加上才生效';
-
-  @override
-  String get tavernPacksEmpty => '还没有玩法包';
-
-  @override
-  String get tavernPacksEmptyNote => '导入 .dshpack 玩法包。导入仅保存，不会自动启用或建角色。';
-
-  @override
-  String get tavernPackImport => '导入玩法包';
-
-  @override
-  String tavernPackInstalled(String title, String version) {
-    return '已导入「$title」$version';
-  }
-
-  @override
-  String tavernPackAlreadyInstalled(String title, String version) {
-    return '「$title」$version 已经装过，内容一样';
-  }
-
-  @override
-  String tavernPackVersionCount(int n) {
-    return '$n 个版本';
-  }
-
-  @override
-  String tavernPackWithdrawnShort(String version) {
-    return '$version（已撤下）';
-  }
-
-  @override
-  String get tavernPackWithdrawnLabel => '已撤下';
-
-  @override
-  String get tavernPackShowWithdrawn => '显示已撤下的版本';
-
-  @override
-  String get tavernPackScopeGlobal => '全局启用';
-
-  @override
-  String get tavernPackScopeCharacter => '这个角色的玩法包';
-
-  @override
-  String get tavernPackScopeChat => '这段对话的玩法包';
-
-  @override
-  String get tavernPackForCardSubtitle => '这张卡的所有对话都用';
-
-  @override
-  String get tavernPackBindingsSubtitle => '改完点保存才生效；先预览可以看组合结果';
-
-  @override
-  String get tavernPackOrderNote => '自上而下组合，冲突字段谁生效以预览为准。点一行可换版本、调顺序或绑角色。';
-
-  @override
-  String get tavernPackAdd => '添加玩法包';
-
-  @override
-  String get tavernPackUnsaved => '未保存';
-
-  @override
-  String get tavernPackResetPending => '保存时重置一次性状态';
-
-  @override
-  String tavernPackCastMappedCount(int n) {
-    return '关联了 $n 个角色';
-  }
-
-  @override
-  String get tavernPackRemovedBindings => '已移除';
-
-  @override
-  String get tavernPackPickVersion => '换版本';
-
-  @override
-  String get tavernPackMoveUp => '上移';
-
-  @override
-  String get tavernPackMoveDown => '下移';
-
-  @override
-  String get tavernPackResetOnce => '重置一次性状态';
-
-  @override
-  String get tavernPackRestore => '恢复';
-
-  @override
-  String get tavernPackRemoveBinding => '移除';
-
-  @override
-  String get tavernPackSaved => '已保存';
-
-  @override
-  String tavernPackUnanswered(String reason) {
-    return '没收到结果：$reason。再点保存会按同一次操作重试';
-  }
-
-  @override
-  String get tavernPackVersion => '版本';
-
-  @override
-  String get tavernPackAddGlobal => '加到全局';
-
-  @override
-  String get tavernPackAddNote => '只给某个角色或对话：在角色页或舞台面板里加';
-
-  @override
-  String get tavernPackCast => '角色';
-
-  @override
-  String get tavernPackCastNote => '导入会新建角色，不改原来的卡';
-
-  @override
-  String get tavernPackCastFromCard => '完整角色卡';
-
-  @override
-  String get tavernPackCastImportAction => '导入为角色';
-
-  @override
-  String tavernPackCastImportTitle(String name) {
-    return '把「$name」导入为新角色？';
-  }
-
-  @override
-  String get tavernPackCastImportNote => '会在角色库新建角色，后续切换玩法包版本不会覆盖它。';
-
-  @override
-  String tavernPackCastImported(String name) {
-    return '已导入「$name」';
-  }
-
-  @override
-  String get tavernPackCastNotAdopted => '这次没有建成角色';
-
-  @override
-  String tavernPackCastUnknown(String state) {
-    return '结果还没确认（$state），稍后到角色库看看';
-  }
-
-  @override
-  String get tavernPackCastMapping => '关联角色';
-
-  @override
-  String get tavernPackCastMapped => '已关联';
-
-  @override
-  String get tavernPackResources => '资源';
-
-  @override
-  String tavernPackIssueCount(int n) {
-    return '$n 条提示';
-  }
-
-  @override
-  String get tavernPackDeclaration => '声明检查';
-
-  @override
-  String get tavernPackDeclarationNote => '导入检查结果：装上不代表每块都跑，标为 conditional 或 opaque 的视情况生效。';
-
-  @override
-  String get tavernPackNothingNoted => '没有提示';
-
-  @override
-  String get tavernPackExportOriginal => '导出原文件';
-
-  @override
-  String get tavernPackWithdraw => '撤下这个版本';
-
-  @override
-  String tavernPackWithdrawTitle(String version) {
-    return '撤下 $version？';
-  }
-
-  @override
-  String get tavernPackWithdrawNote => '撤下后无法新选此版本，已绑定的不受影响；原文件和记录仍保留，可导出。';
-
-  @override
-  String get tavernPackPreview => '预览组合';
-
-  @override
-  String get tavernPackPreviewSubtitle => '按现在的改动组合一遍，不保存、不运行';
-
-  @override
-  String get tavernPackPreviewSources => '来源';
-
-  @override
-  String get tavernPackPreviewDefinitions => '定义';
-
-  @override
-  String get tavernPackPreviewConflicts => '组合冲突';
-
-  @override
-  String get tavernPackPreviewFields => '字段来源';
-
-  @override
-  String get tavernPackPreviewState => '当前的值';
-
-  @override
-  String get tavernPackPreviewNote => '预览只读：不保存绑定、不初始化变量、不发模型请求。';
-
-  @override
-  String get tavernPackStateUnavailable => '当前对话还没有状态可查';
-
-  @override
-  String get tavernPackStateNotValidated => '这次没有验证当前的值，请看定义和组合诊断';
-
-  @override
-  String get tavernPackStateValid => '当前的值符合组合后的定义';
-
-  @override
-  String get tavernPackStateInvalid => '当前的值和组合后的定义对不上';
-
-  @override
-  String get tavernPackStateMissing => '当前对话里没有这个值';
-
-  @override
-  String get tavernPackCardExport => '导出（带玩法包）';
-
-  @override
-  String get tavernPackCardExportMenuSubtitle => '把选中的玩法包资源并进卡里';
-
-  @override
-  String get tavernPackCardExportSubtitle => '先预览，确认没有阻断再导出';
-
-  @override
-  String get tavernPackExportFormat => '格式';
-
-  @override
-  String get tavernPackExportCopyMedia => '带上卡里的图片';
-
-  @override
-  String get tavernPackExportFlattenNote => '并进单张卡后，作用域、排序、预算和计时可能与玩法包模式略有不同。';
-
-  @override
-  String get tavernPackExportNoResources => '这张卡启用的玩法包里没有能并进卡的资源';
-
-  @override
-  String get tavernPackExportFindings => '预览结果';
-
-  @override
-  String tavernPackExportMappings(int ids, int resources) {
-    return '改写 $ids 个标识、$resources 个资源';
-  }
-
-  @override
-  String get tavernPackExportGo => '导出';
-
-  @override
-  String get tavernPackExportPreviewFirst => '先预览';
-
-  @override
-  String get tavernPackExportBlocked => '有阻断项，不能导出';
-
-  @override
-  String get tavernPackDraftExport => '导出为玩法包';
-
-  @override
-  String tavernPackDraftExportSubtitle(int n) {
-    return '用这份草稿的角色定义和全部 $n 处改动做一个新的 .dshpack';
-  }
-
-  @override
-  String get tavernPackDraftId => '包标识';
-
-  @override
-  String get tavernPackDraftRoots => '要带上的状态路径';
-
-  @override
-  String get tavernPackDraftRootsHint => '如 /hp /items，空着就带整份';
-
-  @override
-  String get tavernPackInstallMade => '装到本机';
-
-  @override
-  String get tavernPackCommitted => '修改已生效，但后续通知失败了';
-
-  @override
-  String get tavernPackVersionConflict => '同一包标识和版本名已经有不同的内容，请换一个新版本名';
-
-  @override
-  String get tavernPackRevisionConflict => '配置在别处变了，已刷新，请重新确认这次修改';
-
-  @override
-  String get tavernPackOperationConflict => '这次操作和之前的一次重名了，请重新做一遍';
-
-  @override
-  String get tavernPackVersionNotFound => '找不到这个版本';
-
-  @override
-  String get tavernPackVersionRemoved => '这个版本已经撤下，不能新选';
-
-  @override
-  String get tavernPackTimerConflict => '这次升级改了粘滞或冷却：请同时重置一次性状态，或新增一个实例。';
-
-  @override
-  String get tavernPackTargetGone => '要改的角色、对话或绑定已经不在了';
-
-  @override
-  String get tavernPackAuthorityConflict => '角色来源变了，请刷新后再确认';
-
-  @override
-  String get tavernPackCastUnproven => '确认不了这个角色是从这个包导入的';
-
-  @override
-  String get tavernPackCastOtherVersion => '关联的角色来自这个包的另一个版本';
-
-  @override
-  String get tavernPackExportChanged => '导出的来源或选项变了，请重新预览';
-
-  @override
-  String get tavernScripts => '脚本库';
-
-  @override
-  String get tavernScriptsEmpty => '还没有全局脚本';
-
-  @override
-  String get tavernScriptsEmptyMessage => '可以导入酒馆助手导出的脚本 JSON，打开的在整页画布里运行';
-
-  @override
-  String get tavernScriptsImport => '导入脚本';
-
-  @override
-  String tavernScriptsImported(int count) {
-    return '$count 个脚本加入了脚本库';
-  }
-
-  @override
-  String get tavernScriptsExportAll => '导出全部';
-
-  @override
-  String get tavernScriptsOrder => '调整顺序';
-
-  @override
-  String get tavernScriptsOrderNote => '从上到下依次运行，拖动右边的把手调整。';
-
-  @override
-  String tavernScriptCount(int count) {
-    return '$count 个';
-  }
-
-  @override
-  String get tavernScriptUnnamed => '未命名脚本';
-
-  @override
-  String get tavernScriptOpenFolder => '打开文件夹';
-
-  @override
-  String get tavernScriptExport => '导出';
-
-  @override
-  String get tavernScriptDelete => '删除';
-
-  @override
-  String tavernScriptDeleteTitle(String name) {
-    return '删除「$name」？';
-  }
-
-  @override
-  String get tavernScriptDeleteMessage => '它的变量和按钮会一起删除，找不回来。';
-
-  @override
-  String get tavernChatScripts => '脚本';
-
-  @override
-  String get tavernChatScriptsNote => '按运行顺序';
-
-  @override
-  String get tavernScriptSourceGlobal => '全局';
-
-  @override
-  String get tavernScriptSourcePreset => '预设';
-
-  @override
-  String get tavernScriptSourceCard => '卡';
-
-  @override
-  String tavernChatScriptsSkipped(int count) {
-    return '$count 个脚本没有运行';
-  }
+  String get searchKwSystemActions =>
+      '手机操控,操作手机,代操作,打开应用,打开链接,日历,拨号,分享,导航,发通知,写剪贴板,交还,闹钟,计时器';
 
   @override
   String get teamToolFork => '派生子代理';
@@ -34372,7 +26885,8 @@ class L10nZh extends L10n {
   String get updateSettingsOpenFailed => '没能打开系统设置';
 
   @override
-  String get updateSettingsOpenFailedMessage => '到「设置 → 应用 → DSH Pocket」里允许「安装未知应用」，再回来安装。';
+  String get updateSettingsOpenFailedMessage =>
+      '到「设置 → 应用 → DSH Pocket」里允许「安装未知应用」，再回来安装。';
 
   @override
   String get updateInstallCancelled => '已取消安装';
@@ -34390,7 +26904,8 @@ class L10nZh extends L10n {
   String get updateSignatureMismatch => '签名不一致，不能直接覆盖';
 
   @override
-  String get updateSignatureMismatchMessage => '当前已装版本签名不同（多为测试包），需先卸载旧版再装新版。\n\n注意：卸载会清空所有对话、Linux 环境和设置。';
+  String get updateSignatureMismatchMessage =>
+      '当前已装版本签名不同（多为测试包），需先卸载旧版再装新版。\n\n注意：卸载会清空所有对话、Linux 环境和设置。';
 
   @override
   String get updateWrongPackage => '请选择 DSH Pocket 安装包';
@@ -34420,7 +26935,8 @@ class L10nZh extends L10n {
   String get updateInstallBlocked => '安装被拦截了';
 
   @override
-  String get updateInstallBlockedMessage => '请在系统弹窗中允许安装。若被系统直接拦截（小米等机型），可在下方「安装路线」改用 Shizuku 或本机 ADB，无需重签。';
+  String get updateInstallBlockedMessage =>
+      '请在系统弹窗中允许安装。若被系统直接拦截（小米等机型），可在下方「安装路线」改用 Shizuku 或本机 ADB，无需重签。';
 
   @override
   String get updateInstallIncomplete => '安装没有完成';
@@ -34561,7 +27077,8 @@ class L10nZh extends L10n {
   String get privateUpdateAccess => '私有更新授权';
 
   @override
-  String get privateUpdateHelp => '仅为上面的仓库创建细粒度 GitHub 令牌，仓库内容（Contents）只需读取。授权加密保存在本机，保存后会立即检查更新。';
+  String get privateUpdateHelp =>
+      '仅为上面的仓库创建细粒度 GitHub 令牌，仓库内容（Contents）只需读取。授权加密保存在本机，保存后会立即检查更新。';
 
   @override
   String get privateUpdateToken => '只读令牌';
@@ -34588,7 +27105,8 @@ class L10nZh extends L10n {
   String get usageStatsSection => '改进 DSH Pocket';
 
   @override
-  String get usageStatsFooter => '仅统计功能次数、token 用量和设备/版本信息，不含对话、角色卡、文件和账号。不影响 Google ML Kit SDK 的统计。';
+  String get usageStatsFooter =>
+      '仅统计功能次数、token 用量和设备/版本信息，不含对话、角色卡、文件和账号。不影响 Google ML Kit SDK 的统计。';
 
   @override
   String get usageNoticeBody => '不含对话和个人信息，可随时关闭';
@@ -34609,7 +27127,8 @@ class L10nZh extends L10n {
   String get usageUpgradeOff => '关闭';
 
   @override
-  String get usageStatsAndroidFooter => '上报匿名功能统计（不含对话、文件和账号）。关闭后 Android 仅统计基础日活。';
+  String get usageStatsAndroidFooter =>
+      '上报匿名功能统计（不含对话、文件和账号）。关闭后 Android 仅统计基础日活。';
 
   @override
   String viewArtifactSaved(String value) {
@@ -35181,19 +27700,22 @@ class L10nZh extends L10n {
   String get viewSuggestWordCount => '写个小脚本';
 
   @override
-  String get viewSuggestWordCountPrompt => '写一个 Python 脚本：统计一个文本文件里出现最多的 20 个词，并运行一次给我看结果。';
+  String get viewSuggestWordCountPrompt =>
+      '写一个 Python 脚本：统计一个文本文件里出现最多的 20 个词，并运行一次给我看结果。';
 
   @override
   String get viewSuggestNode => '新建项目';
 
   @override
-  String get viewSuggestNodePrompt => '在工作区新建一个 Node.js 项目，配好 TypeScript 和一个最小的单元测试。';
+  String get viewSuggestNodePrompt =>
+      '在工作区新建一个 Node.js 项目，配好 TypeScript 和一个最小的单元测试。';
 
   @override
   String get viewSuggestGit => '讲讲 Git';
 
   @override
-  String get viewSuggestGitPrompt => '用一个具体例子解释 git rebase 和 git merge 的区别，各自什么时候用。';
+  String get viewSuggestGitPrompt =>
+      '用一个具体例子解释 git rebase 和 git merge 的区别，各自什么时候用。';
 
   @override
   String get viewSuggestWorkspaceHint => '列出文件和项目';
@@ -35976,7 +28498,11 @@ class L10nZh extends L10n {
   }
 
   @override
-  String viewMetricCaptionSemantics(String label, String value, String caption) {
+  String viewMetricCaptionSemantics(
+    String label,
+    String value,
+    String caption,
+  ) {
     return '$label $value，$caption';
   }
 
@@ -36148,7 +28674,8 @@ class L10nZh extends L10n {
   String get magpieConnectTitle => '接入 Magpie Go';
 
   @override
-  String get magpieConnectBody => '读取本机 Magpie 的模型，并在 DSH Pocket 中写入或更新 Magpie Provider。其他 Provider 保持不变。';
+  String get magpieConnectBody =>
+      '读取本机 Magpie 的模型，并在 DSH Pocket 中写入或更新 Magpie Provider。其他 Provider 保持不变。';
 
   @override
   String get magpieConnectUnavailable => '没有从本机 Magpie 读到模型，请先启动 Magpie Go。';
@@ -36327,7 +28854,13 @@ class L10nZh extends L10n {
   String get viewChartNoData => '无数据';
 
   @override
-  String viewChartPointsSemantics(int count, String xLow, String xHigh, String yLow, String yHigh) {
+  String viewChartPointsSemantics(
+    int count,
+    String xLow,
+    String xHigh,
+    String yLow,
+    String yHigh,
+  ) {
     return '$count 个点，x 从 $xLow 到 $xHigh，y 从 $yLow 到 $yHigh';
   }
 
@@ -36342,7 +28875,12 @@ class L10nZh extends L10n {
   }
 
   @override
-  String viewChartHeatSemantics(int rows, int columns, String high, String low) {
+  String viewChartHeatSemantics(
+    int rows,
+    int columns,
+    String high,
+    String low,
+  ) {
     return '$rows 行 × $columns 列，最高 $high，最低 $low';
   }
 
@@ -36352,7 +28890,12 @@ class L10nZh extends L10n {
   }
 
   @override
-  String viewChartSummaryHeat(int rows, int columns, String where, String value) {
+  String viewChartSummaryHeat(
+    int rows,
+    int columns,
+    String where,
+    String value,
+  ) {
     return '热力图 $rows×$columns，最高 $where=$value';
   }
 
@@ -36396,7 +28939,13 @@ class L10nZh extends L10n {
   String get viewChartExpectedMatrix => '应该是二维数组：每行一组数';
 
   @override
-  String viewChartHeatLimit(int max, int maxRows, int maxColumns, int rows, int columns) {
+  String viewChartHeatLimit(
+    int max,
+    int maxRows,
+    int maxColumns,
+    int rows,
+    int columns,
+  ) {
     return '热力图最多 $maxRows 行、$maxColumns 列、共 $max 格，只画前 $rows 行、$columns 列';
   }
 
@@ -36514,7 +29063,14 @@ class L10nZh extends L10n {
   }
 
   @override
-  String viewChartBoxSemantics(String label, String min, String q1, String median, String q3, String max) {
+  String viewChartBoxSemantics(
+    String label,
+    String min,
+    String q1,
+    String median,
+    String q3,
+    String max,
+  ) {
     return '$label：最小 $min，下四分位 $q1，中位数 $median，上四分位 $q3，最大 $max';
   }
 
@@ -36594,10 +29150,12 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get viewChartExpectedSteps => '应该是步骤数组，每项有 label 和 value，合计项写 total: true';
+  String get viewChartExpectedSteps =>
+      '应该是步骤数组，每项有 label 和 value，合计项写 total: true';
 
   @override
-  String get viewChartExpectedBoxes => '应该是一组箱子，每个有 values，或 min、q1、median、q3、max';
+  String get viewChartExpectedBoxes =>
+      '应该是一组箱子，每个有 values，或 min、q1、median、q3、max';
 
   @override
   String viewChartBadBoxes(int count) {
@@ -36728,7 +29286,11 @@ class L10nZh extends L10n {
 
   @override
   String viewUiTimerDays(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '天');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '天',
+    );
     return '$_temp0';
   }
 
@@ -36793,7 +29355,11 @@ class L10nZh extends L10n {
 
   @override
   String visitDaysUnit(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '天');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '天',
+    );
     return '$_temp0';
   }
 
@@ -36842,7 +29408,8 @@ class L10nZh extends L10n {
 
   @override
   String visitStarsLine(int stars) {
-    final intl.NumberFormat starsNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final intl.NumberFormat starsNumberFormat =
+        intl.NumberFormat.decimalPattern(localeName);
     final String starsString = starsNumberFormat.format(stars);
 
     return '$starsString 人在 GitHub 点了 Star';
@@ -36853,7 +29420,11 @@ class L10nZh extends L10n {
 
   @override
   String talkHeatTurnsUnit(int count) {
-    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '轮');
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '轮',
+    );
     return '$_temp0';
   }
 
@@ -36887,7 +29458,8 @@ class L10nZh extends L10n {
   String get voiceModeEngine => '语音模型';
 
   @override
-  String get voiceModeAutoHint => '有 DeepSeek 账号或 API Key 时用 DeepSeek，否则用语音模型或系统识别';
+  String get voiceModeAutoHint =>
+      '有 DeepSeek 账号或 API Key 时用 DeepSeek，否则用语音模型或系统识别';
 
   @override
   String get voiceModeSystemHint => '使用手机设置中的识别服务';
@@ -37132,7 +29704,8 @@ class L10nZh extends L10n {
   String get voiceCloudBaseHelper => '填到 /v1 为止，App 会请求 …/audio/transcriptions';
 
   @override
-  String get voiceCloudModelHelper => '例如 whisper-1、FunAudioLLM/SenseVoiceSmall';
+  String get voiceCloudModelHelper =>
+      '例如 whisper-1、FunAudioLLM/SenseVoiceSmall';
 
   @override
   String get voiceScribeReadFailed => '没能读取语音设置，请重试。';
@@ -37248,7 +29821,8 @@ class L10nZh extends L10n {
   String get wallpaperPreviewLightweight => '预览 · 轻量模式仅显示首帧';
 
   @override
-  String get wallpaperFooter => '用于首页、对话和抽屉。提亮在浅色模式、压暗在深色模式下各自生效。PNG、JPEG、WebP、GIF，15 MB 以内';
+  String get wallpaperFooter =>
+      '用于首页、对话和抽屉。提亮在浅色模式、压暗在深色模式下各自生效。PNG、JPEG、WebP、GIF，15 MB 以内';
 
   @override
   String get wallpaperFooterMedia =>
@@ -37303,7 +29877,8 @@ class L10nZh extends L10n {
   String get wallpaperSampleTool => '查了 3 个天气来源';
 
   @override
-  String get searchKwWallpaper => '背景,背景图,聊天背景,自定义背景,换背景,模糊,壁纸图片,动图,动态壁纸,GIF,视频壁纸,MP4,壁纸声音';
+  String get searchKwWallpaper =>
+      '背景,背景图,聊天背景,自定义背景,换背景,模糊,壁纸图片,动图,动态壁纸,GIF,视频壁纸,MP4,壁纸声音';
 
   @override
   String get webTitle => 'DSH 网页版';
@@ -37434,1136 +30009,6 @@ class L10nZh extends L10n {
   String get webTargetTabMissing => '没找到这个标签页，可能它的插件没开';
 
   @override
-  String get workshopTitle => '创意工坊';
-
-  @override
-  String get workshopSubtitle => '大家做的主题、宠物和伙伴，挑喜欢的装上';
-
-  @override
-  String get workshopEntrySubtitle => '找别人做的宠物和伙伴';
-
-  @override
-  String get workshopTabBrowse => '发现';
-
-  @override
-  String get workshopTabMine => '我的投稿';
-
-  @override
-  String get workshopKindAll => '全部';
-
-  @override
-  String get workshopKindPet => '像素宠物';
-
-  @override
-  String get workshopKindCompanion => '伙伴';
-
-  @override
-  String get workshopKindTheme => '主题包';
-
-  @override
-  String get workshopSearchHint => '搜索作品、作者或标签';
-
-  @override
-  String get workshopCategoryAll => '全部分类';
-
-  @override
-  String get workshopCategoryAi => 'AI';
-
-  @override
-  String get workshopCategoryGame => '游戏';
-
-  @override
-  String get workshopCategoryAnimal => '动物';
-
-  @override
-  String get workshopCategoryAnime => '动漫';
-
-  @override
-  String get workshopCategoryDsh => 'DSH';
-
-  @override
-  String get workshopCategoryFandom => '同人';
-
-  @override
-  String get workshopCategoryMinimal => '极简';
-
-  @override
-  String get workshopCategoryGlass => '玻璃';
-
-  @override
-  String get workshopCategoryRetro => '复古';
-
-  @override
-  String get workshopCategoryOriginal => '原创';
-
-  @override
-  String get workshopCategoryOther => '其他';
-
-  @override
-  String get workshopResetFilters => '重置筛选';
-
-  @override
-  String get workshopGet => '获取';
-
-  @override
-  String get workshopRefresh => '刷新';
-
-  @override
-  String workshopByAuthor(String author) {
-    return '$author 制作';
-  }
-
-  @override
-  String get workshopEmptyTitle => '这里还空着';
-
-  @override
-  String get workshopEmptyMessage => '暂时还没人投稿，来做第一个分享作品的人吧。';
-
-  @override
-  String get workshopNoMatchTitle => '没有找到';
-
-  @override
-  String get workshopNoMatchMessage => '换个关键词或调整筛选再试试。';
-
-  @override
-  String get workshopUnavailableTitle => '暂时打不开工坊';
-
-  @override
-  String get workshopNotOpenTitle => '工坊还没有开放';
-
-  @override
-  String get workshopNotOpenMessage => '这个版本还没有接入工坊服务。';
-
-  @override
-  String workshopShowingOlder(String when) {
-    return '没能刷新，先显示 $when 缓存的内容。';
-  }
-
-  @override
-  String get workshopLocalUnknown => '读不出本机已装了哪些，「已安装」状态可能不准。';
-
-  @override
-  String get workshopStatVersion => '版本';
-
-  @override
-  String get workshopStatSize => '大小';
-
-  @override
-  String get workshopStatLicense => '许可';
-
-  @override
-  String get workshopStatUpdated => '更新';
-
-  @override
-  String get workshopAbout => '简介';
-
-  @override
-  String get workshopNoDescription => '作者没有写简介。';
-
-  @override
-  String get workshopSource => '来源';
-
-  @override
-  String workshopMinApp(String version) {
-    return '需要 DSH Go $version 或更新的版本。';
-  }
-
-  @override
-  String workshopInstalledVersion(String version) {
-    return '已安装 $version';
-  }
-
-  @override
-  String workshopUpdateTo(String version) {
-    return '更新到 $version';
-  }
-
-  @override
-  String get workshopInstalledWithdrawn => '你装的这个版本已经被撤回。它还能用；有新版本就更新，没有的话建议卸载。';
-
-  @override
-  String get workshopPhasePreparing => '正在准备…';
-
-  @override
-  String get workshopPhaseDownloading => '正在下载';
-
-  @override
-  String get workshopPhaseVerifying => '正在校验…';
-
-  @override
-  String get workshopPhaseCancelling => '正在取消…';
-
-  @override
-  String workshopProgressBytes(String received, String total) {
-    return '$received / $total';
-  }
-
-  @override
-  String get workshopInstallDone => '装好了';
-
-  @override
-  String get workshopInstallDonePet => '装好了！去「宠物」页就能换上。';
-
-  @override
-  String get workshopInstallDoneCompanion => '装好了！去「伙伴小屋」就能见到她。';
-
-  @override
-  String get workshopInstallDoneTheme => '装好了！去「外观」页就能换上。';
-
-  @override
-  String get workshopThemePreviewAction => '临时预览';
-
-  @override
-  String get workshopThemePreviewTitle => '主题临时预览';
-
-  @override
-  String get workshopThemePreviewLoading => '正在准备预览…';
-
-  @override
-  String get workshopThemePreviewTabChat => '对话';
-
-  @override
-  String get workshopThemePreviewTabNew => '新对话';
-
-  @override
-  String get workshopThemePreviewLight => '浅色';
-
-  @override
-  String get workshopThemePreviewDark => '深色';
-
-  @override
-  String get workshopThemePreviewApplyApp => '应用到全 App 试看';
-
-  @override
-  String get workshopThemePreviewApplyHint => '仅内存试看，不写入主题库；关闭预览自动还原。';
-
-  @override
-  String get workshopThemePreviewStop => '结束预览';
-
-  @override
-  String get workshopThemePreviewInstall => '直接安装';
-
-  @override
-  String get workshopThemePreviewActiveBanner => '正在全 App 试看，关闭后自动还原';
-
-  @override
-  String get workshopInstallDoneRefreshIssue => '装好了，但列表没能刷新，重新进来就能看到。';
-
-  @override
-  String get workshopInstallCancelled => '已取消，没有改动本机的内容。';
-
-  @override
-  String get workshopInstallBusy => '上一个安装或卸载还没结束，等它完成再试。';
-
-  @override
-  String get workshopReplaceTitle => '覆盖本机已有的？';
-
-  @override
-  String workshopReplaceMessage(String title) {
-    return '本机已有非本工坊条目安装的同名资源。\n\n继续将用「$title」覆盖它，且无法恢复。';
-  }
-
-  @override
-  String get workshopReplaceConfirm => '覆盖';
-
-  @override
-  String get workshopReport => '举报';
-
-  @override
-  String get workshopErrorNetwork => '网络不通，稍后再试。';
-
-  @override
-  String get workshopErrorTimeout => '请求超时，稍后再试。';
-
-  @override
-  String get workshopErrorServer => '工坊服务暂时异常，稍后再试。';
-
-  @override
-  String get workshopErrorRateLimited => '操作太频繁了，过一会儿再试。';
-
-  @override
-  String get workshopErrorBadData => '工坊返回数据异常，已忽略，请稍后再试。';
-
-  @override
-  String get workshopErrorCatalogChanged => '这个作品刚刚有变化，请刷新后再看。';
-
-  @override
-  String get workshopErrorNotFound => '找不到这个作品了，可能已经下架。';
-
-  @override
-  String get workshopErrorWithdrawn => '这个版本已经被撤回，不能安装。';
-
-  @override
-  String get workshopErrorMinApp => '请先更新 App 后再安装。';
-
-  @override
-  String get workshopErrorUnsupported => '当前 App 版本暂不支持此类作品。';
-
-  @override
-  String get workshopErrorCompanionOff => '伙伴类作品暂时关闭了。';
-
-  @override
-  String get workshopErrorUploadOff => '工坊暂时不接收投稿。';
-
-  @override
-  String get workshopErrorNoSpace => '手机空间不够，腾出一些再试。';
-
-  @override
-  String get workshopErrorStorage => '没能读写手机上的文件。';
-
-  @override
-  String get workshopErrorIntegrity => '文件校验不通过，已丢弃，请重试。';
-
-  @override
-  String get workshopErrorDowngrade => '本机已是更新版本，不支持降级。';
-
-  @override
-  String get workshopErrorRuntimeMissing => '请先在「伙伴小屋」邀请一位角色，再安装其他伙伴。';
-
-  @override
-  String get workshopErrorReadersBusy => '她正在使用中，先退出「伙伴小屋」或关闭悬浮窗再试。';
-
-  @override
-  String get workshopErrorInstallRecord => '本机安装记录不匹配，未做更改。';
-
-  @override
-  String get workshopErrorOtherOrigin => '这是从别的工坊装的。';
-
-  @override
-  String get workshopErrorSignIn => '需要先登录 GitHub 账号。';
-
-  @override
-  String get workshopErrorConsent => '请先同意让工坊核对你的登录身份。';
-
-  @override
-  String get workshopErrorAccountMismatch => '当前登录的账号类型与该工坊不匹配，请重新登录。';
-
-  @override
-  String get workshopErrorAccountDown => '暂时无法通过 GitHub 核对身份，稍后再试。';
-
-  @override
-  String get workshopErrorPreferences => '没能保存本机的记录，这一步没有继续。';
-
-  @override
-  String get workshopErrorBusy => '上一步还没结束，稍等。';
-
-  @override
-  String get workshopErrorCancelled => '已取消。';
-
-  @override
-  String get workshopErrorUnknownResult => '不确定有没有成功。先刷新看看，别急着重试。';
-
-  @override
-  String get workshopErrorGeneric => '没有成功，稍后再试。';
-
-  @override
-  String workshopErrorWithCode(String code) {
-    return '没有成功，稍后再试。（$code）';
-  }
-
-  @override
-  String workshopErrorPackage(String code) {
-    return '包内有文件不符合规范，无法上传（$code）。';
-  }
-
-  @override
-  String get workshopDisclosureTitle => '让工坊核对你的 GitHub 身份';
-
-  @override
-  String get workshopDisclosureLead => '投稿、管理投稿或举报需确认身份。你的 GitHub 登录凭据会发给下方工坊服务，由它向 GitHub 核对账号。';
-
-  @override
-  String get workshopDisclosureWorker => '收到凭据的工坊';
-
-  @override
-  String get workshopDisclosureAccount => '核对身份的账号服务';
-
-  @override
-  String get workshopDisclosureUse => '仅在投稿、管理投稿和举报时附带，工坊只用来向 GitHub 核验身份，不会保存。';
-
-  @override
-  String get workshopDisclosureKept => '凭据仅存于本机，同时记录你已同意上述两个地址；若任一地址变动会重新确认。';
-
-  @override
-  String get workshopDisclosureStale => '地址刚刚有变化，请按现在显示的重新确认。';
-
-  @override
-  String get workshopDisclosureAccept => '同意并继续';
-
-  @override
-  String get workshopDisclosureDecline => '暂不';
-
-  @override
-  String get workshopDisclosureUnsaved => '这次同意已经生效，但没能记在本机，下次可能再问一遍。';
-
-  @override
-  String get workshopSignInTitle => '用 GitHub 登录';
-
-  @override
-  String get workshopSignInLead => '工坊用 GitHub 识别作者。本次授权仅读取公开资料（用户名和账号 ID），不会访问你的仓库。';
-
-  @override
-  String get workshopSignInPreparing => '正在向 GitHub 要验证码…';
-
-  @override
-  String get workshopSignInSteps => '在 GitHub 验证页输入验证码并授权，再回到这里。';
-
-  @override
-  String get workshopSignInOpen => '复制并打开 GitHub';
-
-  @override
-  String get workshopSignInCopied => '验证码已复制';
-
-  @override
-  String get workshopSignInWaiting => '等你在 GitHub 上授权…';
-
-  @override
-  String get workshopSignInExpired => '验证码过期了。';
-
-  @override
-  String get workshopSignInDenied => '你在 GitHub 上取消了授权。';
-
-  @override
-  String get workshopSignInNetwork => '连不上 GitHub，检查网络后再试。';
-
-  @override
-  String get workshopSignInRejected => 'GitHub 拒绝了此应用的授权请求。请检查应用授权，或稍后重试。';
-
-  @override
-  String get workshopSignInUnconfigured => '这个工坊还没开通 GitHub 登录。';
-
-  @override
-  String get workshopSignInAgain => '重新获取验证码';
-
-  @override
-  String workshopAccountLine(String login) {
-    return 'GitHub 账号 $login';
-  }
-
-  @override
-  String get workshopAccountSignOut => '退出登录';
-
-  @override
-  String get workshopAccountSignedOut => '已退出。如需彻底撤销授权，请前往 GitHub 设置中的「Applications」移除。';
-
-  @override
-  String get workshopAccountSignOutFailed => '没能退出，稍后再试。';
-
-  @override
-  String get workshopInstalledEmptyTitle => '还没有从工坊装过东西';
-
-  @override
-  String get workshopInstalledEmptyMessage => '在「发现」里装上的宠物和伙伴会列在这里。';
-
-  @override
-  String get workshopInstalledEmptyAction => '去发现';
-
-  @override
-  String get workshopInstalledLoadFailedTitle => '读不出已安装的内容';
-
-  @override
-  String get workshopInstalledLoadStale => '没能重新读取，显示的是上一次的。';
-
-  @override
-  String get workshopInstalledCatalogStale => '更新和撤回的信息可能不是最新的。';
-
-  @override
-  String get workshopInstalledCatalogUnknown => '暂时查不到更新和撤回的信息。';
-
-  @override
-  String get workshopInstalledStatusUpdate => '有更新';
-
-  @override
-  String get workshopInstalledStatusWithdrawn => '这个版本已被撤回';
-
-  @override
-  String get workshopInstalledStatusOtherOrigin => '来自别的工坊';
-
-  @override
-  String get workshopInstalledStatusNotListed => '工坊里现在找不到它';
-
-  @override
-  String get workshopInstalledStatusCompanionOff => '伙伴类作品暂时关闭';
-
-  @override
-  String get workshopInstalledStatusRewritten => '和工坊里的同一版本不一致';
-
-  @override
-  String get workshopInstalledStatusRemoving => '正在卸载…';
-
-  @override
-  String get workshopInstalledStatusRemoveFailed => '没能卸载';
-
-  @override
-  String get workshopInstalledStatusRemoved => '已卸载';
-
-  @override
-  String get workshopInstalledIssueBroken => '这个包损坏了';
-
-  @override
-  String get workshopInstalledIssueUnreadable => '读不出这个包';
-
-  @override
-  String get workshopInstalledIssueRecord => '安装记录对不上';
-
-  @override
-  String get workshopInstalledIssueOther => '这一项有问题';
-
-  @override
-  String get workshopInstalledNoteBroken => '这个包损坏了，可能用不了。';
-
-  @override
-  String get workshopInstalledNoteUnreadable => '没能读出这个包的文件。';
-
-  @override
-  String get workshopInstalledNoteRecord => '它的安装记录对不上。';
-
-  @override
-  String get workshopInstalledNoteOther => '这一项有问题，读不出更多信息。';
-
-  @override
-  String get workshopInstalledNoteUntrusted => '安装记录不可信，没法从这里卸载它。';
-
-  @override
-  String get workshopInstalledNoteOtherOrigin => '这是从别的工坊装的，这里查不到它的更新。';
-
-  @override
-  String get workshopInstalledNoteNotListed => '工坊里现在找不到它，本机的这一份不受影响。';
-
-  @override
-  String get workshopInstalledNoteRewritten => '工坊里同一版本的内容和本机的不一样，本机的这一份没有改动。';
-
-  @override
-  String get workshopInstalledNoteMinApp => '工坊里现在的版本需要更新 App 才能安装。';
-
-  @override
-  String get workshopInstalledNoteUnavailable => '工坊里现在的版本暂时不能安装。';
-
-  @override
-  String get workshopInstalledNoteGone => '这一项已经不在本机了。';
-
-  @override
-  String get workshopInstalledNoteUnread => '暂时读不到本机的安装记录，下面是刚才看到的状态。';
-
-  @override
-  String workshopInstalledRemoveFailed(String reason) {
-    return '没能卸载。$reason';
-  }
-
-  @override
-  String get workshopInstalledFactKind => '类型';
-
-  @override
-  String get workshopInstalledFactId => '作品 ID';
-
-  @override
-  String get workshopInstalledFactOrigin => '来自';
-
-  @override
-  String get workshopInstalledFactLocalId => '本机标识';
-
-  @override
-  String workshopInstalledRemoveTitle(String title) {
-    return '卸载「$title」？';
-  }
-
-  @override
-  String get workshopInstalledRemoveMessage => '会删掉这台手机上的这一份。想再用，要回工坊重新获取。';
-
-  @override
-  String get workshopInstalledRemoveNoReinstall => '工坊里现在找不到它，卸载后可能装不回来。';
-
-  @override
-  String get workshopInstalledRemovedRefreshIssue => '已卸载，但列表没能刷新，下拉刷新一下。';
-
-  @override
-  String get workshopInstalledRemovedLocalIssue => '已卸载，但有些地方没能跟着更新，重新打开 App 就好。';
-
-  @override
-  String get workshopInstalledDismissFailure => '知道了';
-
-  @override
-  String get workshopInstalledShareSetup => '分享我的桌搭';
-
-  @override
-  String get workshopInstalledShareSetupHint => '把已装工坊作品与插件打包成分享码';
-
-  @override
-  String get workshopMinePublish => '投稿';
-
-  @override
-  String get workshopMinePublishHint => '审核通过后出现在「发现」里';
-
-  @override
-  String get workshopMineCreatorStats => '作品数据';
-
-  @override
-  String get workshopMineCreatorWorks => '已通过作品';
-
-  @override
-  String get workshopMineCreatorDownloads => '总安装';
-
-  @override
-  String get workshopMineCreatorLikes => '总获赞';
-
-  @override
-  String get workshopMineSignInTitle => '投稿记在 GitHub 账号上';
-
-  @override
-  String get workshopMineSignInMessage => '登录后就能看到自己发过的作品。';
-
-  @override
-  String get workshopMineConsentTitle => '还差一步确认';
-
-  @override
-  String get workshopMineConsentMessage => '工坊要用你的 GitHub 登录凭据核对身份，同意后才能看到自己的投稿。';
-
-  @override
-  String get workshopMineConsentAction => '查看说明';
-
-  @override
-  String get workshopMineEmptyTitle => '还没有投稿';
-
-  @override
-  String get workshopMineEmptyMessage => '做了宠物或伙伴的话，可以发上来给大家用。';
-
-  @override
-  String get workshopMineEmptyFiltered => '没有这类投稿';
-
-  @override
-  String get workshopMineLoadFailed => '没能读到投稿';
-
-  @override
-  String get workshopMineStale => '没读到最新内容，下面是之前读到的。';
-
-  @override
-  String get workshopMineLoadMore => '加载更多';
-
-  @override
-  String get workshopMineStatusPending => '待审核';
-
-  @override
-  String get workshopMineStatusApproved => '已通过';
-
-  @override
-  String get workshopMineStatusRejected => '已拒绝';
-
-  @override
-  String get workshopMineStatusWithdrawn => '已撤回';
-
-  @override
-  String get workshopMineStatusDraft => '草稿';
-
-  @override
-  String get workshopMineDetailTitle => '投稿详情';
-
-  @override
-  String get workshopMineRefreshOne => '刷新这一条';
-
-  @override
-  String get workshopMineAboutPending => '已经提交，正在等审核。通过后会出现在「发现」里。';
-
-  @override
-  String get workshopMineAboutApproved => '审核通过了。现在是否公开，以「发现」里看到的为准。';
-
-  @override
-  String get workshopMineAboutRejected => '没有通过审核。';
-
-  @override
-  String get workshopMineAboutWithdrawn => '已经撤回，不能恢复。';
-
-  @override
-  String get workshopMineAboutDraft => '文件还没有传完，不会进入审核。';
-
-  @override
-  String get workshopMineReviewReason => '审核意见';
-
-  @override
-  String get workshopMineWithdrawReason => '撤回原因';
-
-  @override
-  String get workshopMineWithdrawReasonHint => '比如传错了文件、想改了再发';
-
-  @override
-  String get workshopMineCreatedAt => '提交时间';
-
-  @override
-  String get workshopMineUpdatedAt => '最近更新';
-
-  @override
-  String get workshopMineDetailStale => '这一条没能刷新，显示的是之前读到的状态。';
-
-  @override
-  String get workshopMineAccountChanged => '账号已经换了';
-
-  @override
-  String get workshopMineAccountChangedMessage => '这条投稿属于之前的账号，不再显示。';
-
-  @override
-  String get workshopMineWithdraw => '撤回投稿';
-
-  @override
-  String get workshopMineWithdrawConfirmTitle => '撤回这条投稿？';
-
-  @override
-  String workshopMineWithdrawConfirmMessage(String title) {
-    return '撤回后不能恢复。如果「$title」已经公开，所有人都不能再下载这个版本，同一个版本号也不能重新发布。';
-  }
-
-  @override
-  String get workshopMineWithdrawConfirm => '撤回';
-
-  @override
-  String get workshopMineWithdrawing => '正在撤回…';
-
-  @override
-  String get workshopMineWithdrawDone => '这条投稿已撤回';
-
-  @override
-  String get workshopMineWithdrawUnknown => '不确定有没有撤回成功。先查询结果，不要重复撤回。';
-
-  @override
-  String get workshopMineWithdrawQuery => '查询结果';
-
-  @override
-  String get workshopMineWithdrawStill => '查到它还没有撤回。需要的话可以再撤回一次。';
-
-  @override
-  String get workshopMineWithdrawReconciled => '查到它现在已经是撤回状态。';
-
-  @override
-  String get workshopMineReasonEmpty => '先写下原因。';
-
-  @override
-  String workshopMineReasonTooLong(String max) {
-    return '最多 $max 字，现在超了。';
-  }
-
-  @override
-  String get workshopMineReasonBadChars => '里面有不能用的字符，删掉后再试。';
-
-  @override
-  String get workshopMineReasonRejected => '这段原因没有被接受，改一下再试。';
-
-  @override
-  String workshopReportTarget(String title, String version) {
-    return '$title · $version';
-  }
-
-  @override
-  String get workshopReportReason => '举报原因';
-
-  @override
-  String get workshopReportReasonHint => '它有什么问题，比如侵权、内容不合适';
-
-  @override
-  String get workshopReportNote => '审核员会查看这条举报。作品不会因为举报自动下架。';
-
-  @override
-  String get workshopReportSubmit => '提交举报';
-
-  @override
-  String get workshopReportSending => '正在提交…';
-
-  @override
-  String get workshopReportDone => '举报已送达，审核员会查看。';
-
-  @override
-  String get workshopReportSignInTitle => '举报需要 GitHub 账号';
-
-  @override
-  String get workshopReportSignInMessage => '登录后才能提交举报。';
-
-  @override
-  String get workshopReportConsentMessage => '工坊要用你的 GitHub 登录凭据核对身份，同意后才能举报。';
-
-  @override
-  String get workshopReportUnknownTitle => '不确定有没有送达';
-
-  @override
-  String get workshopReportUnknownMessage => '上一次举报可能已经收到，也可能没有，现在查不到结果。再发一次可能变成重复举报。';
-
-  @override
-  String workshopReportUnknownOther(String id, String version) {
-    return '那一次举报的是 $id $version。';
-  }
-
-  @override
-  String get workshopReportUnknownAgain => '知道可能重复，重新填写';
-
-  @override
-  String get workshopPublishTitle => '投稿';
-
-  @override
-  String get workshopPublishClosedTitle => '工坊暂时不接收投稿';
-
-  @override
-  String get workshopPublishClosedMessage => '已提交的作品仍可在「我的投稿」中查看。';
-
-  @override
-  String get workshopPublishSignInTitle => '先登录 GitHub 账号';
-
-  @override
-  String get workshopPublishSignInMessage => '工坊靠 GitHub 账号确认投稿的人是谁。';
-
-  @override
-  String get workshopPublishProfileTitle => '还没读到 GitHub 账号资料';
-
-  @override
-  String get workshopPublishProfileMessage => '需先获取账号信息才能投稿。';
-
-  @override
-  String get workshopPublishCheckFailedTitle => '没能读出上一次投稿的记录';
-
-  @override
-  String get workshopPublishCheckLocked => '为防止重复投稿，需先读出上次记录才能继续。';
-
-  @override
-  String get workshopPublishWaitingPrevious => '上一个操作还没结束，稍等。';
-
-  @override
-  String get workshopPublishChooseTitle => '选一个要投稿的';
-
-  @override
-  String get workshopPublishCompanionCurrent => '现在的伙伴';
-
-  @override
-  String get workshopPublishSourcesEmptyTitle => '本机没有可投稿的内容';
-
-  @override
-  String get workshopPublishSourcesEmptyMessage => '可以投稿本机的主题、像素宠物或伙伴，也可以直接选择 ZIP。';
-
-  @override
-  String get workshopPublishFromFile => '从文件选择';
-
-  @override
-  String get workshopPublishFromFileHint => '主题、宠物或伙伴的 ZIP，不用先导入';
-
-  @override
-  String get workshopPublishTitleEnHelper => '选填，留空就用中文名称';
-
-  @override
-  String get workshopPublishAuthorHelper => '选填，留空就用你的 GitHub 用户名';
-
-  @override
-  String get workshopPublishLicenseHelper => '选填，默认「作者授权」';
-
-  @override
-  String get workshopPublishSourcesIssue => '没能读出本机可以投稿的内容。';
-
-  @override
-  String get workshopPublishThemesIssue => '没能读出本机的主题包。';
-
-  @override
-  String get workshopPublishPetsIssue => '没能读出本机的像素宠物。';
-
-  @override
-  String get workshopPublishCompanionIssue => '没能读出本机的伙伴。';
-
-  @override
-  String get workshopPublishNoCompanion => '本机还没有伙伴，先到伙伴小屋请一位。';
-
-  @override
-  String get workshopPublishSectionSource => '投稿内容';
-
-  @override
-  String get workshopPublishChange => '更换';
-
-  @override
-  String get workshopPublishSectionNames => '名称';
-
-  @override
-  String get workshopPublishTitleZh => '中文名称';
-
-  @override
-  String get workshopPublishTitleEn => '英文名称';
-
-  @override
-  String get workshopPublishSectionInfo => '作品信息';
-
-  @override
-  String get workshopPublishId => '作品 ID';
-
-  @override
-  String get workshopPublishIdHelper => '选填，留空自动生成；仅限小写字母、数字和 -';
-
-  @override
-  String get workshopPublishAuthor => '作者';
-
-  @override
-  String get workshopPublishLicenseAuthor => '作者授权';
-
-  @override
-  String get workshopPublishSourceLink => '来源链接';
-
-  @override
-  String get workshopPublishSourceHelper => '选填，留空就用你的 GitHub 主页；以 https:// 开头';
-
-  @override
-  String get workshopPublishSectionAbout => '介绍（选填）';
-
-  @override
-  String get workshopPublishCategory => '分类';
-
-  @override
-  String get workshopPublishCategoryHelper => '选填，方便大家按分类找到你的作品';
-
-  @override
-  String get workshopPublishTags => '标签';
-
-  @override
-  String get workshopPublishTagsHelper => '用逗号分开，最多 8 个';
-
-  @override
-  String get workshopPublishRecommendedTags => '推荐标签';
-
-  @override
-  String get workshopPublishNext => '下一步';
-
-  @override
-  String get workshopPublishPreparing => '正在打包…';
-
-  @override
-  String get workshopPublishBadTitle => '名称不能为空，最多 120 个字';
-
-  @override
-  String get workshopPublishBadId => '只能用小写字母、数字和短横线，最多 40 个字符';
-
-  @override
-  String get workshopPublishBadVersion => '写成 1.0.0 这样的版本号';
-
-  @override
-  String get workshopPublishBadAuthor => '作者不能为空，最多 256 个字';
-
-  @override
-  String get workshopPublishBadLicense => '选一个许可';
-
-  @override
-  String get workshopPublishBadSource => '填一个以 https:// 开头的链接';
-
-  @override
-  String get workshopPublishBadDescription => '简介最多 512 个字';
-
-  @override
-  String get workshopPublishBadCategory => '选一个有效分类';
-
-  @override
-  String get workshopPublishBadTags => '最多 8 个标签，每个不超过 32 个字，不能重复';
-
-  @override
-  String get workshopPublishBadRights => '先确认你有权分享这份内容';
-
-  @override
-  String get workshopPublishFiles => '包里的文件';
-
-  @override
-  String get workshopPublishEdit => '修改资料';
-
-  @override
-  String get workshopPublishRights => '我确认自己有权分享这份内容';
-
-  @override
-  String get workshopPublishReviewNote => '提交后需经工坊审核，通过即公开展示。';
-
-  @override
-  String get workshopPublishSubmit => '投稿';
-
-  @override
-  String get workshopPublishPhaseWorking => '正在处理…';
-
-  @override
-  String get workshopPublishPhaseUploading => '正在上传';
-
-  @override
-  String get workshopPublishPhaseWaiting => '已经传完，等工坊确认…';
-
-  @override
-  String get workshopPublishStay => '离开这一页不会中断。';
-
-  @override
-  String get workshopPublishDoneTitle => '已交给工坊，等待审核';
-
-  @override
-  String get workshopPublishDoneMessage => '进度可以在「我的投稿」里看。';
-
-  @override
-  String get workshopPublishBackToMine => '回到我的投稿';
-
-  @override
-  String get workshopPublishApprovedTitle => '这份投稿已经通过审核';
-
-  @override
-  String get workshopPublishApprovedMessage => '是否已上架，请以「发现」页为准。';
-
-  @override
-  String get workshopPublishRejectedTitle => '这份投稿没有通过审核';
-
-  @override
-  String get workshopPublishWithdrawnTitle => '这份投稿已经撤回';
-
-  @override
-  String workshopPublishReason(String reason) {
-    return '原因：$reason';
-  }
-
-  @override
-  String get workshopPublishAgain => '重新投稿';
-
-  @override
-  String get workshopPublishAgainMessage => '修改后可重新投稿。';
-
-  @override
-  String get workshopPublishRecordKept => '结果已经确认，但本机的投稿记录没能清掉。';
-
-  @override
-  String get workshopPublishLeftovers => '本机临时文件未能清理。';
-
-  @override
-  String get workshopPublishPendingTitle => '有一份投稿还没结束';
-
-  @override
-  String get workshopPublishPendingMessage => '上次投稿未完成。继续会沿用同一份内容，不会重复提交。';
-
-  @override
-  String get workshopPublishPendingLocked => '本次内容已锁定，暂时不能修改或更换；问题解决后可继续提交。';
-
-  @override
-  String get workshopPublishPendingUnsent => '这次还没有发出去。问题解决后可继续提交，也可返回修改资料或重选。';
-
-  @override
-  String get workshopPublishEditUnsent => '回去修改';
-
-  @override
-  String get workshopPublishUnknownTitle => '不确定有没有交上去';
-
-  @override
-  String get workshopPublishUnknownMessage => '工坊暂未响应，结果未知。\n\n点「查看结果」会查询同一份投稿：已收到不会重复，未完成则继续提交。';
-
-  @override
-  String get workshopPublishContinue => '继续投稿';
-
-  @override
-  String get workshopPublishCheckResult => '查看结果';
-
-  @override
-  String get workshopPublishCheckAgain => '重新查询';
-
-  @override
-  String get workshopPublishErrorInvalid => '有几项资料要改一下。';
-
-  @override
-  String get workshopPublishErrorMismatch => '打包结果与填写的资料不一致，请重试。';
-
-  @override
-  String get workshopPublishErrorPending => '还有未完成的投稿，请先处理完。';
-
-  @override
-  String get workshopPublishErrorTooLarge => '作品包超出工坊大小上限。';
-
-  @override
-  String get workshopPublishErrorMetadata => '资料未通过工坊校验，修改后再试。';
-
-  @override
-  String get workshopPublishErrorNotReady => '还没准备好，稍等再试。';
-
-  @override
-  String get workshopPublishErrorAgain => '现在还不能重新投稿。';
-
-  @override
-  String get workshopPublishSectionPreview => '预览图';
-
-  @override
-  String get workshopPublishPreviewSwitch => '在工坊里显示预览图';
-
-  @override
-  String get workshopPublishPreviewIdle => '用待机动画的第一帧';
-
-  @override
-  String get workshopPublishSectionCover => '封面（选填）';
-
-  @override
-  String get workshopPublishCoverPick => '选一张封面';
-
-  @override
-  String get workshopPublishCoverHelper => '支持 JPEG、PNG、WebP 等，上传前自动缩小。不选就显示名字的第一个字。';
-
-  @override
-  String get workshopPublishCoverGenerating => '正在生成封面，也可以自己选。';
-
-  @override
-  String get workshopPublishCoverChosen => '投稿封面';
-
-  @override
-  String get workshopPublishCoverReplace => '换一张';
-
-  @override
-  String get workshopPublishCoverRemove => '移除';
-
-  @override
-  String get workshopPublishCoverBadSize => '图片为空或超过 32 MB，换一张试试。';
-
-  @override
-  String get workshopPublishCoverBadPng => '图片损坏或格式不支持，换一张试试。';
-
-  @override
-  String get workshopPublishCoverBadDimensions => '图片分辨率过高，缩小后再选。';
-
-  @override
-  String get workshopPublishCoverUnreadable => '没能读出这张图，换一张试试。';
-
-  @override
-  String get workshopPublishReviewPreviewIdle => '待机动画第一帧';
-
-  @override
-  String get workshopPublishReviewPreviewNone => '不带预览图';
-
-  @override
-  String get workshopPublishErrorPreviewPet => '这只宠物的画面超过 512 像素，做不了预览图。关掉预览图可以照常投稿。';
-
-  @override
-  String get workshopPublishErrorPreviewConflict => '伙伴包里已有 preview.png，无法再添加封面。移除封面即可正常投稿。';
-
-  @override
-  String get workshopPublishErrorPreviewMissing => '找不到所选预览图，请重选或去掉预览图再投。';
-
-  @override
-  String get workshopPublishErrorPreviewUnsupported => '这个工坊现在不收预览图。去掉预览图可以照常投稿。';
-
-  @override
-  String get workshopPublishLetGo => '放下这条记录';
-
-  @override
-  String get workshopPublishLetGoTitle => '放下本机的这条记录？';
-
-  @override
-  String workshopPublishLetGoAccount(String worker) {
-    return '只删除这台手机上这个 GitHub 账号在 $worker 的未完成记录。';
-  }
-
-  @override
-  String workshopPublishLetGoAll(String worker) {
-    return '本机投稿记录整体读不出来了。继续将清空本机所有账号的未完成记录，不仅限这个 GitHub 账号在 $worker 的这一条。';
-  }
-
-  @override
-  String get workshopPublishLetGoFacts => '工坊不会收到取消：若已收到，作品仍在「我的投稿」；若没收到需重投（万一其实收到了，重投会多出一份）。';
-
-  @override
-  String get workshopPublishLetGoFactsKnown => '工坊不会收到取消，结果不变，该投稿仍留在「我的投稿」。';
-
-  @override
-  String get workshopPublishLetGoConfirm => '放下记录';
-
-  @override
-  String get workshopPublishLetGoDone => '已放下本机的记录';
-
-  @override
-  String get workshopPublishLetGoStale => '记录刚刚有变化，再点一次重新确认。';
-
-  @override
-  String get workshopPublishLetGoUnsupported => '这个版本没法在这里放下记录。';
-
-  @override
   String get workspaceRecoveryTitle => '工作区索引救援';
 
   @override
@@ -38599,7 +30044,8 @@ class L10nZh extends L10n {
   String get workspaceRecoveryUnavailable => '当前版本不支持索引救援，请检查引擎状态或更新 App。';
 
   @override
-  String get workspaceRecoveryRestartIncomplete => '模式已切，但还没确认旧引擎停稳，暂未重启。请等它停完再手动启动。';
+  String get workspaceRecoveryRestartIncomplete =>
+      '模式已切，但还没确认旧引擎停稳，暂未重启。请等它停完再手动启动。';
 
   @override
   String get workspaceRecoverySaveFailed => '保存索引模式失败，未重启引擎。请看引擎状态和日志。';
