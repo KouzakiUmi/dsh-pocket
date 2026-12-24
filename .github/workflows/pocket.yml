@@ -183,6 +183,7 @@ jobs:
             test/phone/native_phone_unlock_test.dart
             test/phone/native_android_shell_test.dart
             test/phone/native_phone_dnd_test.dart
+            test/providers/native_providers_page_test.dart
           )
           # The share panel and message menu suites also include untracked golden images.
           run_session_tests() {

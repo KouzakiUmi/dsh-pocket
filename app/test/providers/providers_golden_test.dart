@@ -9,6 +9,7 @@ import 'package:dsh_app/ui/providers/providers_page.dart';
 import 'package:dsh_app/ui/providers/subscription_page.dart';
 import 'package:dsh_app/ui/providers/subscription_sheet.dart';
 import 'package:dsh_client/dsh_client.dart' show DshClient, ModelCatalog, ModelInfo, ProviderGroup;
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/read_list_identity.dart';
 import 'package:dsh_app/state/account_state.dart' show accountBrowserProvider;
@@ -81,6 +82,7 @@ List<Override> _withNewChatDefaults(List<Override> overrides) {
   final client = DshClient.withCarrier(host);
   addTearDown(client.close);
   return [
+    operatingSystemProvider.overrideWithValue('linux'),
     for (final override in overrides)
       if (override.origin != activeConnectionProvider) override,
     activeConnectionProvider.overrideWithValue(AsyncData(engine.fakeConnection(client))),
