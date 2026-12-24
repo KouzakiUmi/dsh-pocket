@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/tavern/deferred_tavern.dart';
 import 'package:dsh_app/tavern/tavern_preview.dart';
 import 'package:dsh_app/tavern/tavern_provider.dart';
@@ -59,7 +60,9 @@ void main() {
         return release.future;
       },
     );
-    final container = ProviderContainer(overrides: [tavernProvider.overrideWith((_) => store)]);
+    final container = ProviderContainer(
+      overrides: [operatingSystemProvider.overrideWithValue('linux'), tavernProvider.overrideWith((_) => store)],
+    );
     addTearDown(container.dispose);
     final observer = container.listen(tavernAllUsageProvider, (_, _) {});
     addTearDown(observer.close);
@@ -81,7 +84,9 @@ void main() {
         return Future<void>.error(StateError('directory cleanup failed'));
       },
     );
-    final container = ProviderContainer(overrides: [tavernProvider.overrideWith((_) => store)]);
+    final container = ProviderContainer(
+      overrides: [operatingSystemProvider.overrideWithValue('linux'), tavernProvider.overrideWith((_) => store)],
+    );
     addTearDown(container.dispose);
     final observer = container.listen(tavernAllUsageProvider, (_, _) {});
     expect(store.snapshots.hasListener, isTrue);
@@ -94,7 +99,9 @@ void main() {
 
   testWidgets('an observed usage page renders a ready first snapshot within its frame clock', (tester) async {
     final store = _ReadyDirectory();
-    final container = ProviderContainer(overrides: [tavernProvider.overrideWith((_) => store)]);
+    final container = ProviderContainer(
+      overrides: [operatingSystemProvider.overrideWithValue('linux'), tavernProvider.overrideWith((_) => store)],
+    );
     final observer = container.listen(tavernAllUsageProvider, (_, _) {});
     addTearDown(() async {
       observer.close();
@@ -146,7 +153,9 @@ void main() {
         final store = _Queries(engine, holdFirst: !cold);
         final deferred = DeferredTavern(opening.future);
         if (!cold) opening.complete(store);
-        final container = ProviderContainer(overrides: [tavernProvider.overrideWith((_) => deferred)]);
+        final container = ProviderContainer(
+          overrides: [operatingSystemProvider.overrideWithValue('linux'), tavernProvider.overrideWith((_) => deferred)],
+        );
         addTearDown(() async {
           if (!opening.isCompleted) opening.complete(store);
           if (!store.release.isCompleted) store.release.complete();

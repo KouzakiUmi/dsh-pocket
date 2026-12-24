@@ -272,7 +272,8 @@ jobs:
           run_suite tavern flutter test --no-pub --concurrency=2 -r expanded \
             test/tavern/tavern_presets_test.dart test/tavern/tavern_report_test.dart \
             test/tavern/tavern_library_report_test.dart test/tavern/tavern_import_files_test.dart \
-            test/tavern/native_tavern_report_test.dart \
+            test/tavern/native_tavern_report_test.dart test/tavern/native_tavern_usage_test.dart \
+            test/tavern/tavern_usage_page_test.dart test/tavern/tavern_usage_lifetime_test.dart \
             test/tavern/tavern_preset_page_test.dart test/tavern/tavern_settings_regroup_test.dart \
             test/tavern/native_tavern_presets_test.dart \
             test/tavern/native_tavern_preset_test.dart test/tavern/native_tavern_lorebook_test.dart \
