@@ -13,12 +13,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../tavern/tavern_provider.dart';
 import '../common/brief_notice.dart';
 import '../features/feature_kit.dart';
 import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
+import 'native_tavern_regex_page.dart';
 import 'tavern_chat_files.dart';
 import 'tavern_presets_page.dart' show tavernTextOf;
 import 'tavern_regex_edit_page.dart';
@@ -36,6 +38,20 @@ class TavernRegexPage extends ConsumerWidget {
   const TavernRegexPage({super.key});
 
   static Route<void> route() => MaterialPageRoute<void>(builder: (_) => const TavernRegexPage());
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      return const NativeTavernRegexPage();
+    }
+    return const _FlutterTavernRegexPage();
+  }
+}
+
+/// The complete original page for platforms without the native settings
+/// viewport. Android deliberately has no fallback to this implementation.
+class _FlutterTavernRegexPage extends ConsumerWidget {
+  const _FlutterTavernRegexPage();
 
   Future<void> _import(BuildContext context, WidgetRef ref) async {
     final l10n = context.l10n;
