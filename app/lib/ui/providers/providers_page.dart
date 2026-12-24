@@ -8,6 +8,7 @@ import '../../l10n/l10n.dart';
 import '../../state/android_features.dart';
 import '../../state/account_state.dart';
 import '../../state/connection_state.dart';
+import '../../state/models_state.dart' show modelCatalogProvider;
 import '../../state/providers_state.dart';
 import '../../state/read_list_cache.dart';
 import '../../state/read_list_identity.dart';

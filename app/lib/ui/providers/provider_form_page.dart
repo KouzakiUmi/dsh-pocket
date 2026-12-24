@@ -745,6 +745,8 @@ Future<String?> showProviderManualModel(BuildContext context, {required Set<Stri
 class ProviderManualModelDialog extends StatefulWidget {
   const ProviderManualModelDialog({super.key, required this.taken});
 
+  final Set<String> taken;
+
   @override
   State<ProviderManualModelDialog> createState() => _ProviderManualModelDialogState();
 }

@@ -387,7 +387,7 @@ class _NativeSubscriptionPageState extends ConsumerState<NativeSubscriptionPage>
       ...data.link(id, l10n.commonRetry, action),
       'icon': AppIcons.retry.codePoint,
     };
-    NativeRow modelsFailed(String suffix) => [
+    List<NativeRow> modelsFailed(String suffix) => [
       note(
         'subscription-models-error$suffix',
         l10n.engineSubscriptionModelsFailed,

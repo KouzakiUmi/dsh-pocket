@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../../l10n/l10n.dart';
 import '../../phone/phone_skill.dart';
+import '../common/app_dialog.dart';
 import 'phone_skill_detail_page.dart' show skillSections;
 
 /// Local input failures before native validation starts.
