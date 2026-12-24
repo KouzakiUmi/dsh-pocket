@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:dsh_app/tavern/tavern_book_entry.dart';
 import 'package:dsh_app/tavern/tavern_preview.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/tavern/tavern_provider.dart';
 import 'package:dsh_app/ui/tavern/tavern_library_book_page.dart';
 import 'package:dsh_app/ui/tavern/tavern_lorebook_page.dart';
@@ -54,7 +55,7 @@ Future<(PreviewTavern, String)> _openBook(WidgetTester tester, String text, {Str
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     ProviderScope(
-      overrides: [tavernProvider.overrideWith((ref) => tavern)],
+      overrides: [tavernProvider.overrideWith((ref) => tavern), operatingSystemProvider.overrideWithValue('linux')],
       child: MaterialApp(
         theme: withTestFonts(buildLightTheme()),
         locale: const Locale('zh', 'CN'),

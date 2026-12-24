@@ -118,6 +118,16 @@ class TavernLibraryBookHome implements TavernEntryHome {
   void refresh(WidgetRef ref) => ref
     ..invalidate(tavernLorebooksProvider)
     ..invalidate(tavernLibraryBookProvider(bookId));
+
+  @override
+  TavernBookEntry currentEntry(WidgetRef ref, TavernBookEntry entry) {
+    final entries = ref.read(tavernLibraryBookProvider(bookId)).value?.entries;
+    if (entries == null) return entry;
+    for (final current in entries) {
+      if (current.index == entry.index) return current;
+    }
+    return (index: -1, entry: const {});
+  }
 }
 
 class TavernLibraryBookPage extends ConsumerWidget {
