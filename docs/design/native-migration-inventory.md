@@ -439,6 +439,12 @@
 - `_edits()` 保持 reorder 在先，随后按 rows 顺序 create/selectVersion/remove|setEnabled/resetOnce/setCastImports；`updateGameplayBindings` 仍传原 scope target、snapshot.token、operationId、edits，成功后 invalidate 顺序仍为 scope 后 packs。原生页使用合法 settings kind，启用态为独立 toggle；add/version/cast/actions sheet 与 preview 子页暂留原 Flutter helper。`showTavernActions` 增加可选 route observer，原调用行为不变。
 - ticket 覆盖 generation/revision/serial、route/current、host/active/live 连接/client/tavern、snapshot identity/scope、packs identity、row identity/index/packRef、busy 与 overlay；上下文变化清空旧 snapshot 并 reload，catalog 变化保留本地 edits 但退休旧闭包，版本/cast 子弹层不误退休。新增 [native_tavern_pack_bindings_test.dart](../../app/test/tavern/native_tavern_pack_bindings_test.dart) 28 用例，旧 packs fake 提升复用并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
 
+### 开发主线：酒馆玩法包组合预览（未发布）
+
+- Android 的[酒馆玩法包预览页](../../app/lib/ui/tavern/tavern_pack_preview_page.dart)（`TavernPackPreviewPage`）在 Android 进入[原生预览页](../../app/lib/ui/tavern/native_tavern_pack_preview_page.dart)，非 Android 保留原 Flutter 页；公开构造与 `route` 不变。Dart 保留 `resolveGameplayConfig(context, proposedScopes, validateCurrentState)`、sources/definitions/conflicts/fieldSources/resources/currentState、definition issues、`_plain` 递归、state validated/valueExists/issues 与错误/加载。
+- 原生页承载标题/副标题、加载/错误重试、来源/定义/冲突/字段/资源/当前状态与 note；Kotlin 拒绝空标题，纯文本行使用非空「·」标题 + selectable mono detail。definition issues sheet 暂留原 Flutter helper；行 id 为稳定角色/位置，不携带 pack id/路径/正文。
+- proposed 深拷贝为请求快照；activeHost/activeConnection/liveConnection/tavern 监听、didUpdateWidget 输入快照与 route 代次共同 fence。issues 弹层记录自己的 route，覆盖返回显式退休并重载，context 变化只关闭自己弹层，不 pop 替代路由。新增 [native_tavern_pack_preview_test.dart](../../app/test/tavern/native_tavern_pack_preview_test.dart) 21 用例，已加入 `tavern` 套件，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
