@@ -253,6 +253,7 @@ jobs:
             test/hive/hive_relay_keep_alive_test.dart test/hive/hive_permissions_test.dart test/hive/hive_permissions_ui_test.dart \
             test/hive/hive_model_test.dart test/hive/hive_idle_refresh_test.dart test/hive/hive_private_chat_test.dart test/hive/hive_timeline_test.dart
           run_session_tests native
+          run_suite mcp-form flutter test --no-pub --concurrency=2 -r expanded test/plugins/mcp/native_mcp_server_form_test.dart
           run_suite workshop flutter test --no-pub --concurrency=2 -r expanded test/settings/pocket_github_banner_test.dart \
             test/state/workshop_account_state_test.dart test/ui/workshop/workshop_sign_in_test.dart \
             test/workshop/github_device_flow_test.dart
