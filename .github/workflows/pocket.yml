@@ -163,6 +163,7 @@ jobs:
           # Independent UI, Agent state and transport tests don't read the main chat flag.
           single_mode_tests=(
             test/remote/ssh_link_test.dart test/remote/ssh_forward_deadline_test.dart test/remote/ssh_cancellation_test.dart test/remote/gateway_road_test.dart
+            test/remote/session_backup_store_test.dart test/remote/session_backup_page_test.dart test/remote/native_session_backup_test.dart
             test/settings/voice_settings_test.dart test/settings/native_voice_settings_test.dart test/settings/about_page_test.dart
             test/settings/third_party_licenses_test.dart
             test/features/native_feature_pages_test.dart test/features/native_schedule_detail_test.dart test/features/native_schedule_list_test.dart
