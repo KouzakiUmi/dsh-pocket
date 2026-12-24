@@ -17,6 +17,7 @@ import 'package:dsh_app/state/model_channels_state.dart';
 import 'package:dsh_app/ui/common/native_panel_host.dart';
 import 'package:dsh_app/ui/remote/channels/channel_agent_view.dart';
 import 'package:dsh_app/ui/remote/model_channel_page.dart';
+import 'package:dsh_app/ui/remote/native_model_channel_page.dart';
 import 'package:dsh_app/ui/remote/model_channels_page.dart';
 import 'package:dsh_app/ui/settings/native_settings_page.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -261,6 +262,7 @@ void main() {
     await views.settingsTap('channel-all-ds');
     await pumpFrames(tester, 10);
     expect(find.byType(ModelChannelPage), findsOneWidget);
+    expect(find.byType(NativeModelChannelPage), findsOneWidget);
     expect(tester.widget<ModelChannelPage>(find.byType(ModelChannelPage)).existing?.id, 'ds');
     Navigator.of(tester.element(find.byType(ModelChannelPage))).pop();
     await pumpFrames(tester, 10);
@@ -269,6 +271,7 @@ void main() {
     await views.settingsTap('channel-add');
     await pumpFrames(tester, 10);
     expect(find.byType(ModelChannelPage), findsOneWidget);
+    expect(find.byType(NativeModelChannelPage), findsOneWidget);
     expect(tester.widget<ModelChannelPage>(find.byType(ModelChannelPage)).existing, isNull);
     Navigator.of(tester.element(find.byType(ModelChannelPage))).pop();
     await pumpFrames(tester, 10);

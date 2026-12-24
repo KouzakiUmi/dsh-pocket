@@ -385,7 +385,9 @@ void main() {
       await _pump(tester, ModelChannelPage(all: host.state, forBackend: 'claude'), [
         ..._overrides(host),
         activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(local)),
-        operatingSystemProvider.overrideWithValue('android'),
+        // Keep this legacy Flutter-form regression; Android's native mirror is
+        // covered by native_model_channel_test.dart.
+        operatingSystemProvider.overrideWithValue('ios'),
       ]);
       Future<void> tap(String key) async {
         await tester.tap(find.byKey(ValueKey(key)));
