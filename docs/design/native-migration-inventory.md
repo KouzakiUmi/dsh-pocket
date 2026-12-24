@@ -339,6 +339,12 @@
 - 字段采用原生 action 行 + Flutter 编辑弹层，保留原 `[0-9kKmM., _]` 过滤器、12 字符限制、IME done、精确输入与 K/M 解析；原生页补未保存离开确认，非 Android 保持原行为。行 id 为稳定 `model-context-*`，不携带 model id/密钥。
 - 回调监听 activeHost、activeConnection、readListLiveConnection、providerBackend，变化即递增 generation/revision/overlay；route/model/current/backend/client 均做 identity 校验，保存与弹层按钮复核 mounted、route、代次、文本、current 与 busy，旧 accept/cancel 不 pop 新路由。新增 [native_model_context_test.dart](../../app/test/providers/native_model_context_test.dart) 20 用例，Android 订阅模型入口改原生交互并保留详情刷新断言，已接入 `single_mode_tests`，全部待 CI 与真机验证。
 
+### 开发主线：酒馆预设详情（未发布）
+
+- Android 的[酒馆预设详情页](../../app/lib/ui/tavern/tavern_preset_page.dart)（`TavernPresetPage`）在 Android 进入[原生设置页](../../app/lib/ui/tavern/native_tavern_preset_page.dart)，非 Android 保留原 Flutter 页；公开 `route`、`tavernPresetProvider`、`TavernPresetPrompt`、`tavernOverridablePrompts`、`tavernPromptRoles`、`tavernPresetPrompts` 不变。Dart 保留三个生成数字与采样参数、范围/预设/自定义编辑、prefill enabled/target/text、prompts 顺序/启用/角色/inChat/depth/order/forbidOverrides、marker/content/null、步进、拖拽排序、错误与刷新。
+- 原生页用 settings 行重组参数、prefill 与 prompt 摘要/操作；自定义数字对话框、prefill/prompt 文本编辑、prompt 编辑 sheet 与拖拽排序 sheet 暂留原 Flutter 实现。原详情页无添加/删除操作，未新增。行 id 为稳定位置/角色，不携带 preset id/正文。
+- ticket 覆盖 generation、presetId、preset/raw、主机、active/live 连接/client、tavern、route、editVersion、overlay；prompt/order lease 另捕获 id/index/version 与 busy。主机/连接/tavern/preset 变化与外部文档变化退休旧闭包，自身写入 receipt 可 reconcile；迟到结果不写新 preset、不 pop 新路由、不弹旧错误。新增 [native_tavern_preset_test.dart](../../app/test/tavern/native_tavern_preset_test.dart) 16 用例，旧测试固定 Linux 并保留断言，新增 `tavern` CI 套件，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
