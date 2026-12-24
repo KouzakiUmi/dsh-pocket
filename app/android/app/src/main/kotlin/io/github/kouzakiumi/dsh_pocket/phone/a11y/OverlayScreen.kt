@@ -27,8 +27,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import io.github.kouzakiumi.dsh_pocket.R
-import io.github.kouzakiumi.dsh_pocket.pet.SafeArea
-import io.github.kouzakiumi.dsh_pocket.pet.Side
 import kotlin.math.abs
 import kotlin.math.roundToInt
 

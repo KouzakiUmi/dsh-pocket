@@ -56,7 +56,7 @@ internal data class NativeStartupModeModel(
     }
 
     companion object {
-        private val ENUM_ORDER = listOf("work", "companion", "tavern")
+        private val ENUM_ORDER = listOf("work")
         private const val MAX_TITLE_LENGTH = 256
         private const val MAX_LABEL_LENGTH = 128
 
@@ -77,7 +77,7 @@ internal data class NativeStartupModeModel(
             val reselectWork = map["reselectWork"] as? Boolean ?: return null
             val title = parseText(map, "title", MAX_TITLE_LENGTH) ?: return null
             val rawRows = map["rows"] as? List<*> ?: return null
-            if (rawRows.size !in 2..ENUM_ORDER.size) return null
+            if (rawRows.size != ENUM_ORDER.size) return null
             val rows = ArrayList<NativeStartupModeRow>(rawRows.size)
             var lastOrder = -1
             for (raw in rawRows) {

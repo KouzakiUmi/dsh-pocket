@@ -30,7 +30,7 @@ internal data class ComposerKeyModel(
     val outlineWidth: Float,
 ) {
     companion object {
-        private val MODES = setOf("send", "stopRun", "mic", "stopVoice", "attach", "cancelVoice", "done", "hiveAttach")
+        private val MODES = setOf("send", "stopRun", "mic", "stopVoice", "attach", "cancelVoice", "done")
 
         private fun color(raw: Any?): Int? = when (raw) {
             is Int -> raw

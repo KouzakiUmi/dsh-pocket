@@ -448,36 +448,34 @@ class PhoneBackgroundCapacityTest {
         }
     }
 
-    @Test fun parkedLocalAndCompanionScreensOnlyRespondToTheirOwnHostCloseOrGlobalStop() {
+    @Test fun parkedLocalScreensOnlyRespondToTheirOwnHostCloseOrGlobalStop() {
         Fixture(park = { true }).use { f ->
             f.capacity(3)
             val releases = mutableListOf<Long>()
             f.cleanup = { releases += it }
-            val domain = PhoneTaskSessions.CompanionDomain()
-            fun run(session: String, source: PhoneTaskSessions.CompanionDomain?): Long {
+            fun run(session: String): Long {
                 val caller = PhoneCaller(session, "run", "call", runLifecycle = 1)
-                val admission = f.sessions.admitFrom(caller, companionDomain = source)
+                val admission = f.sessions.admit(caller)
                 assertFalse(f.sessions.run(admission, PhoneToolCatalog.SCREEN, mapOf("background" to true)).isError)
                 val id = checkNotNull(admission.task).tasks.snapshot().id
-                val ended = checkNotNull(f.sessions.admitEndFrom(session, "run", companionDomain = source))
+                val ended = checkNotNull(f.sessions.admitEnd(session, "run"))
                 f.sessions.settleEnd(ended)
                 return id
             }
-            val chat = run("chat", null)
-            val companion = run("companion:room", domain)
+            val chat = run("chat")
+            val other = run("other")
             assertEquals(2, f.sessions.backgroundHeldSlots())
-            f.sessions.sessionRemoved(0, "companion:room")
-            f.sessions.closeCompanionDisplays(PhoneTaskSessions.CompanionDomain())
+            assertFalse(f.sessions.sessionRemoved(1, "chat"))
             assertTrue(releases.isEmpty())
+            assertTrue(f.sessions.sessionRemoved(0, "other"))
+            assertEquals(listOf(other), releases)
+            assertNull(f.sessions.admit(PhoneCaller("other", "late", "call", 1)).task)
             f.sessions.sessionRemoved(0, "chat")
-            assertEquals(listOf(chat), releases)
+            assertEquals(listOf(other, chat), releases)
             assertNull(f.sessions.admit(PhoneCaller("chat", "late", "call", 1)).task)
-            f.sessions.closeCompanionDisplays(domain)
-            assertNull(f.sessions.admitFrom(PhoneCaller("companion:room", "late", "call", 1), companionDomain = domain).task)
-            assertEquals(listOf(chat, companion), releases)
-            val final = run("other", null)
+            val final = run("final")
             f.sessions.stopAll("screen off", PhoneTasks.StopSource.SCREEN_OFF)
-            assertEquals(listOf(chat, companion, final), releases)
+            assertEquals(listOf(other, chat, final), releases)
             assertEquals(0, f.sessions.backgroundHeldSlots())
         }
     }

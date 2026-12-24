@@ -4,6 +4,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import io.github.kouzakiumi.dsh_pocket.phone.PhonePolicies
 import io.github.kouzakiumi.dsh_pocket.phone.PhoneTasks
 import io.github.kouzakiumi.dsh_pocket.phone.SafetyGate
+import io.github.kouzakiumi.dsh_pocket.phone.SafetyRules
 import io.github.kouzakiumi.dsh_pocket.phone.ScreenSnapshot
 import org.junit.Assert.*
 import org.junit.Test
@@ -21,6 +22,20 @@ class ImageReadSourcesTest {
         Shot(bytes, if (bytes == null) null else "image/jpeg", null, false, null,
             capturedWindowId = windowId, hiddenOverlayWindowIds = hidden)
     private fun window(id: Int, pkg: String?) = UiWindow(id, WindowKind.APP, pkg, null, box, null)
+
+    /** Only this frame's enabled OCR can qualify its pixels; tree text stays independent. */
+    private fun qualifiedScreenImage(bytes: ByteArray?, packageName: String, localText: LocalOcrResult,
+                                     capturedEpoch: Long?, currentEpoch: Long?): ByteArray? {
+        if (bytes == null || capturedEpoch == null || currentEpoch != capturedEpoch) return null
+        val lines = (localText as? LocalOcrResult.Recognized)?.lines?.map { it.text } ?: return null
+        if (lines.none { it.isNotBlank() } ||
+            lines.any { SafetyRules.isSecret(it) || ScreenMask.mask(it) != it } ||
+            ProtectedPages.isProtected(packageName, lines.take(8))) return null
+        val joined = lines.map { line -> line.trim { it.isWhitespace() || it == '-' } }
+            .filter { it.isNotEmpty() }.joinToString(" ")
+        if (ScreenMask.mask(joined) != joined) return null
+        return bytes
+    }
 
     @Test fun actualWindowTargetIncludesOnlyThatId() {
         val source = cap(listOf(CapturedImageWindow(1, app, "example.a"),
@@ -125,7 +140,7 @@ class ImageReadSourcesTest {
         val pixels = byteArrayOf(1)
         fun exported(localText: LocalOcrResult, capturedEpoch: Long? = 7L,
                      currentEpoch: Long? = 7L): ScreenSnapshot {
-            val bytes = companionScreenImage(pixels, "example.a", localText, capturedEpoch, currentEpoch)
+            val bytes = qualifiedScreenImage(pixels, "example.a", localText, capturedEpoch, currentEpoch)
             val candidate = shot(1, bytes = bytes)
             return gate.filterScreen(ScreenSnapshot("image", formatted.text, "A", "example.a",
                 image = candidate.bytes, imageMime = candidate.mime, readPackages = setOf("example.a"),

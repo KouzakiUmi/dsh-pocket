@@ -25,9 +25,7 @@ class NativeChatHeaderTest : InstrumentationTestCase() {
         return base
     }
 
-    private fun items(
-        hive: Map<String, Any?> = item("hive", "蜂群", "longPress" to true),
-    ): List<Map<String, Any?>> = listOf(
+    private fun items(): List<Map<String, Any?>> = listOf(
         item("menu", "菜单"),
         item("back", "返回", "text" to "上一页"),
         item(
@@ -43,7 +41,6 @@ class NativeChatHeaderTest : InstrumentationTestCase() {
             "text" to "deepseek-chat",
             "detail" to "high",
         ),
-        hive,
         item("call", "语音通话"),
         item("panel", "面板"),
     )
@@ -75,7 +72,7 @@ class NativeChatHeaderTest : InstrumentationTestCase() {
         layout(header, widthDp = 420, heightDp = 56)
 
         // Every kind exposes a clickable root tagged "header-$kind" in item order.
-        val kinds = listOf("menu", "back", "title", "schedule", "agents", "model", "hive", "call", "panel")
+        val kinds = listOf("menu", "back", "title", "schedule", "agents", "model", "call", "panel")
         val roots = kinds.map { kind ->
             header.findViewWithTag<View>("header-$kind")
                 ?: throw AssertionError("Missing clickable root header-$kind")
@@ -85,43 +82,34 @@ class NativeChatHeaderTest : InstrumentationTestCase() {
             assertTrue("header-${kinds[index]} must be clickable", root.isClickable)
         }
 
-        // Tap a few items: the callback carries revision, kind, an incrementing
-        // positive event counter and a non-long-press flag.
+        // Tap a few items: the callback carries revision, kind and an incrementing event counter.
         assertTrue(roots[0].performClick())
         assertTrue(roots[2].performClick())
         assertTrue(roots[6].performClick())
         assertEquals(
             listOf(
-                "pick" to mapOf("revision" to 1, "kind" to "menu", "event" to 1, "longPress" to false),
-                "pick" to mapOf("revision" to 1, "kind" to "title", "event" to 2, "longPress" to false),
-                "pick" to mapOf("revision" to 1, "kind" to "hive", "event" to 3, "longPress" to false),
+                "pick" to mapOf("revision" to 1, "kind" to "menu", "event" to 1),
+                "pick" to mapOf("revision" to 1, "kind" to "title", "event" to 2),
+                "pick" to mapOf("revision" to 1, "kind" to "call", "event" to 3),
             ),
             calls,
         )
-
-        // Long press fires only for items declaring longPress: true.
-        val hive = roots[6]
-        assertTrue("hive must be long-clickable", hive.isLongClickable)
-        assertTrue(hive.performLongClick())
-        assertEquals(
-            "pick" to mapOf("revision" to 1, "kind" to "hive", "event" to 4, "longPress" to true),
-            calls.last(),
-        )
+        assertFalse(roots[0].isLongClickable)
         assertFalse("menu must not be long-clickable", roots[0].isLongClickable)
         assertFalse(roots[0].performLongClick())
         assertFalse("title must not be long-clickable", roots[2].isLongClickable)
-        assertEquals(4, calls.size)
+        assertEquals(3, calls.size)
 
         // Keep the menu stable for accessibility, retire only removed keys.
         val retired = roots[1]
         render(header, model(revision = 2, items = items().filterNot { it["kind"] == "back" }))
         assertFalse(retired.performClick())
-        assertEquals(4, calls.size)
+        assertEquals(3, calls.size)
         val freshMenu = header.findViewWithTag<View>("header-menu")!!
         assertSame(roots[0], freshMenu)
         assertTrue(freshMenu.performClick())
         assertEquals(
-            "pick" to mapOf("revision" to 2, "kind" to "menu", "event" to 5, "longPress" to false),
+            "pick" to mapOf("revision" to 2, "kind" to "menu", "event" to 4),
             calls.last(),
         )
 
@@ -172,8 +160,7 @@ class NativeChatHeaderTest : InstrumentationTestCase() {
             model(items = listOf(item("menu", "菜单"))),  // no title item
             model(items = listOf(item("title", "标题", "detail" to "D"))),  // title without text
             model(items = listOf(item("title", "标题", "text" to "T", "detail" to false))),
-            model(items = listOf(item("menu", "菜单", "longPress" to true)) + item("title", "标题", "text" to "T", "detail" to "D")),  // longPress is exclusive to hive
-            model(items = listOf(item("hive", "蜂群", "longPress" to "yes")) + item("title", "标题", "text" to "T", "detail" to "D")),  // longPress must be boolean
+            model(items = listOf(item("hive", "蜂群")) + item("title", "标题", "text" to "T", "detail" to "D")),
             model(items = listOf(item("title", "标题", "text" to "T", "detail" to "D", "icon" to 0xe001))),
             model(items = listOf(item("menu", "菜单").minus("icon")) + item("title", "标题", "text" to "T", "detail" to "D")),
             model(items = listOf(item("bogus", "未知") ) + item("title", "标题", "text" to "T", "detail" to "D")),
@@ -201,10 +188,8 @@ class NativeChatHeaderTest : InstrumentationTestCase() {
         render(header, model())
         layout(header, widthDp = 420, heightDp = 56)
         val menu = header.findViewWithTag<View>("header-menu")!!
-        val hive = header.findViewWithTag<View>("header-hive")!!
         header.dispose()
         menu.performClick()
-        hive.performLongClick()
         render(header, model(revision = 2))
         assertTrue(calls.isEmpty())
     }

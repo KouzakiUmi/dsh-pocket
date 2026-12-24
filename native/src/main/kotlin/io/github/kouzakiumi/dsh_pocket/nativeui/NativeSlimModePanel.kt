@@ -37,7 +37,7 @@ internal data class NativeSlimModeModel(
     val divider: Int,
 ) {
     companion object {
-        val EXPECTED_IDS = listOf("companion", "tavern", "pets", "community", "workshop")
+        val EXPECTED_IDS = listOf("community")
         private const val MAX_TITLE_LENGTH = 256
         private const val MAX_DETAIL_LENGTH = 512
 

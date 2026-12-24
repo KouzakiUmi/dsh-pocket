@@ -445,7 +445,7 @@ internal object TreeCapture {
             R.string.phone_prompt_continue, R.string.overlay_allow_once, R.string.overlay_allow_round, R.string.overlay_decline,
             R.string.overlay_stop, R.string.overlay_continue, R.string.live_phone_pause, R.string.live_phone_resume,
             R.string.service_stop_phone, R.string.service_stop, R.string.notify_decline, R.string.notify_allow_once,
-            R.string.companion_reply, R.string.companion_open_task, R.string.pet_companion_unwatch, R.string.pairing_enter)
+            R.string.pairing_enter)
         for (locale in listOf(Locale.ENGLISH, Locale.SIMPLIFIED_CHINESE)) {
             val config = Configuration(ctx.resources.configuration).apply { setLocale(locale) }
             val resources = ctx.createConfigurationContext(config).resources

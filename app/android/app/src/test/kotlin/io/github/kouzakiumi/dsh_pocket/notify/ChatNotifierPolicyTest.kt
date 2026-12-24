@@ -1,8 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.notify
 
 import android.app.Notification
-import io.github.kouzakiumi.dsh_pocket.pet.ResultSilence
-import io.github.kouzakiumi.dsh_pocket.pet.Visibility
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -173,30 +171,6 @@ class ChatNotifierPolicyTest {
             listOf("Fifth", "Sixth", "Seventh"),
             selectSummaryInboxLines(lines, activeIds = emptySet(), maxLines = 3),
         )
-    }
-
-    @Test fun resultSilenceNeverSilencesFailedTestOrSilentPetFeedback() {
-        val speaks = ResultSilence.petSpeaks(Visibility.SHOWN, attached = true, systemShown = true, quiet = false)
-        assertTrue(speaks)
-
-        // Failed turns ALWAYS alert loudly even when the floating pet is active and audible.
-        assertFalse(ResultSilence.silenced(attention = false, petSpeaks = speaks, kind = "failed", petFeedbackEnabled = true))
-        // Test notifications ALWAYS alert loudly.
-        assertFalse(ResultSilence.silenced(attention = false, petSpeaks = speaks, kind = "test", petFeedbackEnabled = true))
-        // Approvals/questions ALWAYS alert loudly.
-        assertFalse(ResultSilence.silenced(attention = true, petSpeaks = speaks, kind = "approval", petFeedbackEnabled = true))
-
-        // Done IS silenced when floating pet speaks AND will actually provide feedback.
-        assertTrue(ResultSilence.silenced(attention = false, petSpeaks = speaks, kind = "done", petFeedbackEnabled = true))
-        // Done is NOT silenced when PetAlert feedback is disabled (prevents zero-sound + zero-heads-up).
-        assertFalse(ResultSilence.silenced(attention = false, petSpeaks = speaks, kind = "done", petFeedbackEnabled = false))
-
-        // PetAlert feedback rule across Feel prefs and ringer/channel states.
-        assertTrue(ResultSilence.petWillGiveFeedback(feelSounds = true, feelHaptics = true, ringerNormal = true, channelHasSound = true))
-        assertFalse(ResultSilence.petWillGiveFeedback(feelSounds = false, feelHaptics = true, ringerNormal = true, channelHasSound = true))
-        assertFalse(ResultSilence.petWillGiveFeedback(feelSounds = false, feelHaptics = false, ringerNormal = false, channelHasSound = false))
-        assertTrue(ResultSilence.petWillGiveFeedback(feelSounds = false, feelHaptics = true, ringerNormal = false, channelHasSound = true))
-        assertTrue(ResultSilence.petWillGiveFeedback(feelSounds = false, feelHaptics = true, ringerNormal = true, channelHasSound = false))
     }
 
     @Test fun finishActionCancelsShadeWhenAnsweredFromAnotherSurface() {

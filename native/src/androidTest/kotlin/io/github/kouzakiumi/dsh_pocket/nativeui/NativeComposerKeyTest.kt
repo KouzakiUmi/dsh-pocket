@@ -287,6 +287,7 @@ class NativeComposerKeyTest : InstrumentationTestCase() {
             for (invalid in listOf(
                 model(revision = 0),
                 model(mode = "bogus"),
+                model(mode = "hive"),
                 model(mode = "quote", items = listOf(item(), item())),
                 model(items = listOf(item(ByteArray(256 * 1024 + 1)))),
                 model(items = listOf(item(png(161, 1)))),

@@ -397,7 +397,7 @@ class PatchDsh(unittest.TestCase):
 
     def test_nested_package_patches_record_and_apply_in_series_order(self):
         _, android, rel, ohos = self.target_fixture()
-        renamed = {"zz-later.diff": "companion/web.diff"}
+        renamed = {"zz-later.diff": "android/web.diff"}
         for old, new in renamed.items():
             target = Path(self.patches, new)
             target.parent.mkdir()
@@ -409,7 +409,7 @@ class PatchDsh(unittest.TestCase):
             for target, names in pins["targetSets"].items()
         }
         self.write_pins(pins)
-        order = ["guard.diff", "companion/web.diff", "ohos/web.diff"]
+        order = ["guard.diff", "ohos/web.diff", "android/web.diff"]
         self.write_series(order)
         report = os.path.join(self.tmp.name, "target.json")
         recorded = self.run_cli("--target", "ohos", "--dsh-version", "1.0.0", "--record",
@@ -424,8 +424,8 @@ class PatchDsh(unittest.TestCase):
                               "--target-report", report)
         self.assertEqual(common.returncode, 0, common.stdout)
         self.assertEqual(read(self.target), android)
-        self.assertEqual(load(report)["selected"], order[:2])
-        self.assertEqual(load(report)["excluded"], order[2:])
+        self.assertEqual(load(report)["selected"], [order[0], order[2]])
+        self.assertEqual(load(report)["excluded"], [order[1]])
         platform = self.run_cli("--target", "ohos", "--dsh-version", "1.0.0")
         self.assertEqual(platform.returncode, 0, platform.stdout)
         self.assertEqual(read(os.path.join(self.prefix, rel)), ohos)
@@ -434,18 +434,18 @@ class PatchDsh(unittest.TestCase):
         self.assertIn("already patched", again.stdout)
 
     def test_unlisted_nested_patch_is_detected_before_writing(self):
-        nested = Path(self.patches, "companion", "unregistered.diff")
+        nested = Path(self.patches, "ohos", "unregistered.diff")
         nested.parent.mkdir()
         nested.write_text(DIFF, newline="\n")
         result = self.run_cli("--target", "android", "--dsh-version", "1.0.0", "--record")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("companion/unregistered.diff", result.stdout)
+        self.assertIn("ohos/unregistered.diff", result.stdout)
         self.assertEqual(read(self.target), ORIGINAL)
 
     def test_target_patch_paths_must_be_canonical_and_relative(self):
         initial = load(os.path.join(self.patches, "pins.json"))
-        for name in ("../outside.diff", "/outside.diff", "companion/../guard.diff",
-                     "companion//guard.diff", "companion\\guard.diff"):
+        for name in ("../outside.diff", "/outside.diff", "ohos/../guard.diff",
+                     "ohos//guard.diff", "ohos\\guard.diff"):
             with self.subTest(name=name):
                 pins = json.loads(json.dumps(initial))
                 self.write_series([name])
@@ -473,9 +473,6 @@ class PatchDsh(unittest.TestCase):
     def test_deletion_module_is_copied_with_its_package_and_fingerprinted(self):
         self.check_deletion_module("dsh-session-persistence-jsonl.diff")
 
-    def test_companion_deletion_module_is_copied_with_its_package_and_fingerprinted(self):
-        self.check_deletion_module("companion/dsh-session-persistence-jsonl.diff")
-
     def check_deletion_module(self, name):
         Path(self.patches, name).parent.mkdir(parents=True, exist_ok=True)
         Path(self.patches, "guard.diff").rename(Path(self.patches, name))
@@ -495,7 +492,7 @@ class PatchDsh(unittest.TestCase):
             self.assertEqual((package / "dsh-go-deletion.mjs").read_bytes(), source.read_bytes())
             pins = load(Path(self.patches, "pins.json"))
             inputs, first = rtbuild.dsh_patch_inputs(pins, self.patches, [name], "android", args.dsh_version)
-            self.assertEqual(inputs["companionSha256"], hashlib.sha256(source.read_bytes()).hexdigest())
+            self.assertEqual(inputs["deletionModuleSha256"], hashlib.sha256(source.read_bytes()).hexdigest())
             source.write_bytes(b"export const fixture = 2;\n")
             _, second = rtbuild.dsh_patch_inputs(pins, self.patches, [name], "android", args.dsh_version)
             self.assertNotEqual(first, second)
@@ -828,4 +825,3 @@ class PatchDsh(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
-
