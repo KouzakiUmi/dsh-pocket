@@ -445,6 +445,12 @@
 - 原生页承载标题/副标题、加载/错误重试、来源/定义/冲突/字段/资源/当前状态与 note；Kotlin 拒绝空标题，纯文本行使用非空「·」标题 + selectable mono detail。definition issues sheet 暂留原 Flutter helper；行 id 为稳定角色/位置，不携带 pack id/路径/正文。
 - proposed 深拷贝为请求快照；activeHost/activeConnection/liveConnection/tavern 监听、didUpdateWidget 输入快照与 route 代次共同 fence。issues 弹层记录自己的 route，覆盖返回显式退休并重载，context 变化只关闭自己弹层，不 pop 替代路由。新增 [native_tavern_pack_preview_test.dart](../../app/test/tavern/native_tavern_pack_preview_test.dart) 21 用例，已加入 `tavern` 套件，全部待 CI 与真机验证。
 
+### 开发主线：酒馆独立世界书列表（未发布）
+
+- Android 的[酒馆世界书列表](../../app/lib/ui/tavern/tavern_lorebooks_page.dart)（`TavernLorebooksPage`）在 Android 进入[原生世界书列表](../../app/lib/ui/tavern/native_tavern_lorebooks_page.dart)，非 Android 保留原 Flutter 页；公开构造、`route`、`tavernLorebooksProvider` 与共享 binding tile/picker 不变。Dart 保留逐文件 import/notice/invalidate、global bind/unbind 顺序、export/sink、删除确认/先解绑后删/Feel.thud/invalidate、打开条目与报告导航。
+- 原生页用 `NativeSettingsPage` + `NativeActionPanel` 承载标题/导入/加载错误重试/空态、世界书摘要/global、打开/绑定/报告/导出/删除；文件 picker、分享 sink 与 `TavernLibraryBookPage` 条目页暂留原 Flutter helper/子页。行 id 为稳定角色/位置，不携带 book id/标题。
+- ticket 覆盖 generation/revision/route/host/active/live 连接/client/tavern、AsyncValue/books/global 列表身份、位置与 book 对象；operation serial + busy lease 防重复，文件 picker 返回保留当前 import lease，动作/确认 overlay 纳入跟踪。新增 [native_tavern_lorebooks_test.dart](../../app/test/tavern/native_tavern_lorebooks_test.dart) 23 用例，旧 lorebooks/binding 测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
