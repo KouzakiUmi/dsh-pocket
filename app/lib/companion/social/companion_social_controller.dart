@@ -204,8 +204,7 @@ class RealCompanionSocialController extends CompanionSocialController {
 
   // A Notifier is reused after invalidation. Async work keeps the build that
   // started it, including queued work whose callback has not run yet.
-  T _inGeneration<T>(T Function() action) =>
-      runZoned(action, zoneValues: {this: Zone.current[this] ?? _generation});
+  T _inGeneration<T>(T Function() action) => runZoned(action, zoneValues: {this: Zone.current[this] ?? _generation});
 
   /// Bookkeeping (what is running, what is open) belongs to the build that
   /// started it, whether or not she is shown right now.
@@ -441,13 +440,18 @@ class RealCompanionSocialController extends CompanionSocialController {
         record.hasClaimedIsland &&
         account.id == record.githubId &&
         card.githubLogin == account.login) {
-      final claim = await ref.read(whaleIslandClientProvider).claim(account.credential!.token, fishId: _self.fishId);
+      final fresh = await ref.read(workshopAccountProvider.notifier).ensureFresh();
       _checkLive(epoch);
-      if (claim.githubId == record.githubId &&
-          claim.workerSignature != null &&
-          identical(account.credential, ref.read(workshopAccountProvider).credential)) {
-        requirePublicText([claim.handle]);
-        island = claim.toJson();
+      final current = ref.read(workshopAccountProvider);
+      if (fresh != null && current.id == record.githubId && card.githubLogin == current.login) {
+        final claim = await ref.read(whaleIslandClientProvider).claim(fresh.token, fishId: _self.fishId);
+        _checkLive(epoch);
+        if (claim.githubId == record.githubId &&
+            claim.workerSignature != null &&
+            identical(fresh, ref.read(workshopAccountProvider).credential)) {
+          requirePublicText([claim.handle]);
+          island = claim.toJson();
+        }
       }
     }
     final stamp = await _self.nextPublicationTime(_now.millisecondsSinceEpoch, after: _db.lastPublishedAtMs);
@@ -586,16 +590,18 @@ class RealCompanionSocialController extends CompanionSocialController {
   }
 
   @override
-  Future<void> sync() => _inGeneration(() => _syncing ??= _ordered(_poll)
-      .whenComplete(() {
-        if (!_ownGeneration) return;
-        _syncing = null;
-        // A porch that failed to open is retried by the caller's next sync, not behind its back.
-        if (ref.mounted && _opening != null) _resumeDialogues();
-      })
-      .then((_) async {
-        if (_isCurrent(null)) await _local(_draftRosterIfNeeded);
-      }));
+  Future<void> sync() => _inGeneration(
+    () => _syncing ??= _ordered(_poll)
+        .whenComplete(() {
+          if (!_ownGeneration) return;
+          _syncing = null;
+          // A porch that failed to open is retried by the caller's next sync, not behind its back.
+          if (ref.mounted && _opening != null) _resumeDialogues();
+        })
+        .then((_) async {
+          if (_isCurrent(null)) await _local(_draftRosterIfNeeded);
+        }),
+  );
 
   Future<void> _poll() async {
     _render();

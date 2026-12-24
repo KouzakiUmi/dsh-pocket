@@ -89,8 +89,14 @@ class StargazerVerifyController extends Notifier<StargazerVerifyState> {
 
     state = StargazerVerifyState(phase: StargazerVerifyPhase.checking, checkedLogin: login);
     try {
+      final fresh = await ref.read(workshopAccountProvider.notifier).ensureFresh();
+      if (!ref.mounted) return false;
+      if (fresh == null || ref.read(workshopAccountProvider).phase != WorkshopAccountPhase.signedIn) {
+        state = const StargazerVerifyState(phase: StargazerVerifyPhase.authRequired);
+        return false;
+      }
       final check = ref.read(stargazerRepoCheckProvider);
-      final res = await check(ref, credential.token);
+      final res = await check(ref, fresh.token);
       if (!ref.mounted) return false;
       if (!res.starred) {
         state = StargazerVerifyState(phase: StargazerVerifyPhase.notStarred, checkedLogin: login);
@@ -102,7 +108,9 @@ class StargazerVerifyController extends Notifier<StargazerVerifyState> {
       final newlyForged = egg.recordVerifiedStargazer(githubId: id, login: login, starredAtMs: res.starredAtMs);
       unawaited(ref.read(starPromptProvider.notifier).finish());
 
-      final claimError = await _claimIsland(credential.token);
+      final next = await ref.read(workshopAccountProvider.notifier).ensureFresh();
+      if (!ref.mounted) return false;
+      final claimError = next == null ? WhaleIslandClaimError.unauthorized : await _claimIsland(next.token);
       if (!ref.mounted) return true;
       state = StargazerVerifyState(
         phase: StargazerVerifyPhase.verified,
@@ -114,9 +122,12 @@ class StargazerVerifyController extends Notifier<StargazerVerifyState> {
     } on WorkshopException catch (e) {
       if (!ref.mounted) return false;
       if (e.code == 'workshop_account_auth_invalid') {
-        await ref.read(workshopAccountProvider.notifier).markInvalid();
+        final recovered = await ref.read(workshopAccountProvider.notifier).recoverRefusedAccount();
         if (ref.mounted) {
-          state = const StargazerVerifyState(phase: StargazerVerifyPhase.authRequired);
+          state = StargazerVerifyState(
+            phase: recovered ? StargazerVerifyPhase.networkError : StargazerVerifyPhase.authRequired,
+            checkedLogin: login,
+          );
         }
         return false;
       }
@@ -153,10 +164,41 @@ class StargazerVerifyController extends Notifier<StargazerVerifyState> {
     }
 
     state = StargazerVerifyState(phase: StargazerVerifyPhase.verified, checkedLogin: login, syncingClaim: true);
-    final claimError = await _claimIsland(credential.token);
+    final WorkshopAccountCredential? fresh;
+    try {
+      fresh = await ref.read(workshopAccountProvider.notifier).ensureFresh();
+    } on Object {
+      if (!ref.mounted) return false;
+      state = StargazerVerifyState(
+        phase: StargazerVerifyPhase.verified,
+        checkedLogin: login,
+        syncingClaim: false,
+        claimError: WhaleIslandClaimError.networkError,
+      );
+      return false;
+    }
+    if (!ref.mounted) return false;
+    if (fresh == null) {
+      state = StargazerVerifyState(
+        phase: StargazerVerifyPhase.verified,
+        checkedLogin: login,
+        syncingClaim: false,
+        claimError: WhaleIslandClaimError.unauthorized,
+      );
+      return false;
+    }
+    var claimError = await _claimIsland(fresh.token);
     if (!ref.mounted) return claimError == null;
     if (claimError == WhaleIslandClaimError.unauthorized) {
-      await ref.read(workshopAccountProvider.notifier).markInvalid();
+      final recovered = await ref.read(workshopAccountProvider.notifier).recoverRefusedAccount();
+      if (!ref.mounted) return false;
+      if (recovered) {
+        final next = ref.read(workshopAccountProvider).credential;
+        if (next != null) {
+          claimError = await _claimIsland(next.token);
+          if (!ref.mounted) return claimError == null;
+        }
+      }
     }
     if (!ref.mounted) return claimError == null;
     state = StargazerVerifyState(
