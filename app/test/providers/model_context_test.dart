@@ -4,6 +4,7 @@
 // 计算上下文占用与压缩。留空 = 回到目录值。
 
 import 'package:dsh_app/l10n/l10n.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/models_state.dart';
 import 'package:dsh_app/ui/providers/model_context_page.dart';
 import 'package:dsh_app/ui/providers/subscription_page.dart';
@@ -28,10 +29,7 @@ const _catalog = ModelCatalog(
 
 void main() {
   /// The ChatGPT page on a fake engine whose route already has [overrides].
-  Future<FakeProviderBackend> pumpPage(
-    WidgetTester tester, {
-    Map<String, ModelOverride> overrides = const {},
-  }) async {
+  Future<FakeProviderBackend> pumpPage(WidgetTester tester, {Map<String, ModelOverride> overrides = const {}}) async {
     await tester.runAsync(loadGoldenFonts);
     tester.view.devicePixelRatio = 2;
     tester.view.physicalSize = const Size(780, 1800);
@@ -44,6 +42,7 @@ void main() {
         home: const SubscriptionPage(subscription: Subscription.chatgpt),
         brightness: Brightness.light,
         overrides: [
+          operatingSystemProvider.overrideWithValue('linux'),
           ...providerOverrides(
             backend,
             subscriptions: FakeSubscriptionBackend(

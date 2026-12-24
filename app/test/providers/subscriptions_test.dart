@@ -286,10 +286,10 @@ void main() {
       expect(find.text('Official test model'), findsNothing);
       expect(find.text('重新登录'), findsNothing);
       expect(find.text('使用其他账号'), findsNothing);
+      expect(views.settingsRows.any((row) => row['id'] == 'subscription-sign-in'), isFalse);
 
       Future<void> signOut() async {
-        await tester.tap(find.text('退出登录'));
-        await settle(tester);
+        await _tapNative(tester, views, 'subscription-sign-out');
         await tester.tap(find.widgetWithText(FilledButton, '退出登录'));
         await settle(tester);
       }
@@ -356,11 +356,12 @@ void main() {
       await _tapNative(tester, views, 'providers-openai');
       await settle(tester);
       expect(tester.widget<SubscriptionPage>(find.byType(SubscriptionPage)).subscription, _official);
-      expect(find.text('模型 · 1'), findsOneWidget);
+      expect(views.settingsGroups.singleWhere((group) => group['id'] == 'subscription-models')['title'], '模型 · 1');
       expect(find.text('GPT-5.1 Codex'), findsNothing);
-      final row = tester.widget<ListPageRow>(find.widgetWithText(ListPageRow, 'Official test model'));
-      expect(row.onTap, isNull);
-      expect(row.value, isNull);
+      final row = views.settingsRow('subscription-model-0');
+      expect(row['title'], 'Official test model');
+      expect(row['enabled'], isFalse);
+      expect(row['detail'], isNull);
       expect(profileReads, 0);
     });
 
@@ -375,19 +376,16 @@ void main() {
       expect(views.settingsRow('providers-openai')['detail'], appL10n.engineProvidersChatGptOfficial);
       await _tapNative(tester, views, 'providers-openai');
       await settle(tester);
-      expect(find.widgetWithText(ListPageRow, '已登录'), findsOneWidget);
-      expect(find.text(appL10n.engineSubscriptionPlanNotEnabled), findsOneWidget);
+      expect(views.settingsRow('subscription-title')['detail'], appL10n.commonSignedIn);
+      expect(views.settingsRow('subscription-plan-disabled')['title'], appL10n.engineSubscriptionPlanNotEnabled);
       expect(find.text('Official test model'), findsNothing);
-      await tester.tap(find.text('重新登录'));
-      await settle(tester);
+      await _tapNative(tester, views, 'subscription-sign-in');
       expect(tester.widget<SubscriptionLoginSheet>(find.byType(SubscriptionLoginSheet)).subscription, _official);
       expect(bridge.calls.where((call) => call.startsWith('begin:')), ['begin:openai-siwc']);
       expect(bridge.calls.where((call) => call.startsWith('signOut:')), isEmpty);
       await tester.tap(find.byTooltip('关闭'));
       await settle(tester);
-      await tester.ensureVisible(find.text('退出登录'));
-      await tester.tap(find.text('退出登录'));
-      await settle(tester);
+      await _tapNative(tester, views, 'subscription-sign-out');
       await tester.tap(find.widgetWithText(FilledButton, '退出登录'));
       await settle(tester);
       expect(bridge.calls.where((call) => call.startsWith('signOut:')), ['signOut:openai-siwc']);
@@ -788,6 +786,7 @@ void main() {
     testWidgets('account, the models it brings, sign out with a confirm', (tester) async {
       final bridge = FakeSubscriptionBackend(statuses: [..._signedInChatGpt]);
       await _pump(tester, const _PageOpener(), [
+        operatingSystemProvider.overrideWithValue('linux'),
         ...providerOverrides(FakeProviderBackend(), subscriptions: bridge),
         modelCatalogProvider.overrideWith((ref) async => _codexCatalog),
       ]);

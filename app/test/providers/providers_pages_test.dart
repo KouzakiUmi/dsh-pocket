@@ -3,6 +3,7 @@
 
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/android_features.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/models_state.dart';
 import 'package:dsh_app/state/providers_state.dart';
 import 'package:dsh_app/ui/common/list_page_row.dart';
@@ -268,7 +269,7 @@ void main() {
         goldenApp(
           home: const ProviderDetailPage(providerId: 'custom-mygw'),
           brightness: Brightness.dark,
-          overrides: providerOverrides(sampleBackend()),
+          overrides: [operatingSystemProvider.overrideWithValue('linux'), ...providerOverrides(sampleBackend())],
         ),
       );
       await settle(tester);

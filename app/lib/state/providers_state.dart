@@ -565,13 +565,20 @@ class ProviderActions {
     try {
       return (models: await ask(baseUrl), baseUrl: baseUrl);
     } on DshHttpException catch (error) {
-      if (headers != null && error.statusCode == 404) throw ProviderFailure(appL10n.stateProviderHeaderDiscoveryUnsupported);
+      if (headers != null && error.statusCode == 404)
+        throw ProviderFailure(appL10n.stateProviderHeaderDiscoveryUnsupported);
       rethrow;
     } on DshRemoteException catch (error) {
-      if (headers != null && const {
-        'remote/method-not-found', 'gateway/method-not-found', 'gateway/not-found', 'gateway/invocation-unavailable',
-        'gateway/method-unavailable', 'gateway/definition-unavailable', 'gateway/service-unavailable',
-      }.contains(error.code)) {
+      if (headers != null &&
+          const {
+            'remote/method-not-found',
+            'gateway/method-not-found',
+            'gateway/not-found',
+            'gateway/invocation-unavailable',
+            'gateway/method-unavailable',
+            'gateway/definition-unavailable',
+            'gateway/service-unavailable',
+          }.contains(error.code)) {
         throw ProviderFailure(appL10n.stateProviderHeaderDiscoveryUnsupported);
       }
       final uri = Uri.tryParse(baseUrl);
@@ -679,7 +686,10 @@ class ProviderActions {
 
   /// Replaces one model of [provider] (matched by id) with [model]: only the
   /// `models` list is written, so nothing else of the profile changes.
-  Future<void> saveModel(CustomProvider provider, ProviderModelSpec model) async {
+  /// [isCurrent] lets a native owner retire post-write refreshes after a host
+  /// or connection change; omitting it preserves the original Flutter behavior.
+  Future<void> saveModel(CustomProvider provider, ProviderModelSpec model, {bool Function()? isCurrent}) async {
+    if (isCurrent?.call() == false) return;
     final backend = _backend;
     final current = _snapshot?.byId(provider.id) ?? provider;
     final revision = _snapshot?.revision;
@@ -689,6 +699,7 @@ class ProviderActions {
       models: [for (final m in current.models) m.id == model.id ? model : m],
       expectedRevision: revision,
     );
+    if (isCurrent?.call() == false) return;
     _ref
       ..invalidate(customProvidersProvider)
       ..invalidate(modelCatalogProvider);
@@ -696,11 +707,15 @@ class ProviderActions {
 
   /// Removes the route and, when no other route shares it, the key it named
   /// (the official page does the same for keys it manages).
-  Future<void> delete(CustomProvider provider) async {
+  /// [isCurrent] fences follow-up credential cleanup and refreshes when the
+  /// owning native page has moved to another host or connection.
+  Future<void> delete(CustomProvider provider, {bool Function()? isCurrent}) async {
+    if (isCurrent?.call() == false) return;
     final backend = _backend;
     final snapshot = _snapshot;
     _ref.read(readListCredentialEpochProvider.notifier).advance();
     await backend.remove(provider.id, expectedRevision: snapshot?.revision);
+    if (isCurrent?.call() == false) return;
     final ref = provider.apiKeyEnv;
     final shared = snapshot?.providers.any((p) => p.id != provider.id && p.apiKeyEnv == ref) ?? false;
     if (ref != null && !shared && snapshot?.credentials[ref]?.writable != false) {
@@ -710,6 +725,7 @@ class ProviderActions {
         // The route is gone; a leftover credential is harmless.
       }
     }
+    if (isCurrent?.call() == false) return;
     if (backend.isLocal) {
       try {
         await _ref.read(settingsProvider.notifier).removeProviderKey(provider.id);
@@ -718,6 +734,7 @@ class ProviderActions {
         }
       } catch (_) {}
     }
+    if (isCurrent?.call() == false) return;
     _ref
       ..invalidate(customProvidersProvider)
       ..invalidate(modelCatalogProvider);

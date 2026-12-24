@@ -3,6 +3,7 @@
 // 是离线态。Started from the 023 counterexample.
 
 import 'package:dsh_app/l10n/l10n.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/models_state.dart';
 import 'package:dsh_app/ui/providers/subscription_page.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -38,6 +39,7 @@ void main() {
         home: const SubscriptionPage(subscription: Subscription.chatgpt),
         brightness: Brightness.light,
         overrides: [
+          operatingSystemProvider.overrideWithValue('linux'),
           ...providerOverrides(
             FakeProviderBackend(),
             subscriptions: FakeSubscriptionBackend(

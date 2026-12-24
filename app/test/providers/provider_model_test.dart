@@ -8,6 +8,7 @@
 //
 //   flutter test --update-goldens test/providers/provider_model_test.dart
 
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/models_state.dart';
 import 'package:dsh_app/state/providers_state.dart';
 import 'package:dsh_app/ui/common/segmented_pill.dart';
@@ -429,7 +430,7 @@ void main() {
         goldenApp(
           home: const ProviderDetailPage(providerId: 'custom-mygw'),
           brightness: Brightness.light,
-          overrides: providerOverrides(backend),
+          overrides: [operatingSystemProvider.overrideWithValue('linux'), ...providerOverrides(backend)],
         ),
       );
       await settle(tester);
@@ -456,7 +457,7 @@ void main() {
         goldenApp(
           home: const ProviderDetailPage(providerId: 'custom-mygw'),
           brightness: Brightness.light,
-          overrides: providerOverrides(backend),
+          overrides: [operatingSystemProvider.overrideWithValue('linux'), ...providerOverrides(backend)],
         ),
       );
       await settle(tester);
@@ -479,7 +480,7 @@ void main() {
         goldenApp(
           home: const ProviderDetailPage(providerId: 'openai'),
           brightness: Brightness.light,
-          overrides: providerOverrides(backend),
+          overrides: [operatingSystemProvider.overrideWithValue('linux'), ...providerOverrides(backend)],
         ),
       );
       await settle(tester);
