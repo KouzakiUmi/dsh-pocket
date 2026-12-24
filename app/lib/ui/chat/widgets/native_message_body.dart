@@ -1,5 +1,9 @@
 part of 'message_selection.dart';
 
+/// The native renderer cannot accept this model. The caller falls back to the
+/// message's existing Flutter Markdown subtree, which keeps all content.
+final class _NativePayloadTooLarge implements Exception {}
+
 /// Ordinary text uses bounded native views. References, secret controls,
 /// rich documents and media have their own layout and interaction models.
 Widget chatMessageBody(BuildContext context, MessageSelection message, {TextStyle? promptStyle}) {
@@ -9,33 +13,65 @@ Widget chatMessageBody(BuildContext context, MessageSelection message, {TextStyl
   } on StateError {
     return message;
   }
-  return Consumer(
-    builder: (context, ref, _) {
-      if (!ref.watch(nativeActionsProvider)) return message;
-      final raw = message.text;
-      if (promptStyle != null) {
-        if (message.child is! ReferenceText ||
-            findSecrets(raw).isNotEmpty ||
-            parseMessageMentions(raw, labels: MentionLabels.all).isNotEmpty) {
-          return message;
-        }
-        final document = NativeMessageDocument(context);
-        document.out.write(raw);
-        return _nativeText(context, message, document, promptStyle, prompt: true, live: message.live);
+  return _NativeChatMessage(message: message, promptStyle: promptStyle);
+}
+
+/// Owns the incremental parser for one mounted reply. The parser is reset by
+/// [NativeReplyParser] whenever the text is replaced rather than appended.
+class _NativeChatMessage extends ConsumerStatefulWidget {
+  const _NativeChatMessage({required this.message, this.promptStyle});
+
+  final MessageSelection message;
+  final TextStyle? promptStyle;
+
+  @override
+  ConsumerState<_NativeChatMessage> createState() => _NativeChatMessageState();
+}
+
+class _NativeChatMessageState extends ConsumerState<_NativeChatMessage> {
+  var _liveParser = NativeReplyParser();
+
+  @override
+  void didUpdateWidget(_NativeChatMessage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // A finished message uses the static parse cache. Do not retain a second
+    // copy of its live AST and segment strings for the rest of the visit.
+    if (oldWidget.message.live && !widget.message.live) _liveParser = NativeReplyParser();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final message = widget.message;
+    final promptStyle = widget.promptStyle;
+    if (!ref.watch(nativeActionsProvider)) return message;
+    final raw = message.text;
+    if (!nativePayloadFits(raw, defaultMaxNativePanelPayloadBytes)) return message;
+    if (promptStyle != null) {
+      if (message.child is! ReferenceText ||
+          findSecrets(raw).isNotEmpty ||
+          parseMessageMentions(raw, labels: MentionLabels.all).isNotEmpty) {
+        return message;
       }
-      if (MarkdownPatterns.maybeOf(context) != null) return message;
-      final theme = DshThemeStyle.of(context);
-      final base = AppType.chatBody(context, color: theme.onAssistantBubble ?? Theme.of(context).colorScheme.onSurface);
-      final body = theme.components.useReadingFontForReply ? theme.readingTextStyle(base) : base;
-      final nodes = _nativeReplyNodes(raw, live: message.live);
+      final document = NativeMessageDocument(context);
+      document.out.write(raw);
+      return _nativeText(context, message, document, promptStyle, prompt: true, live: message.live);
+    }
+    if (MarkdownPatterns.maybeOf(context) != null) return message;
+    final theme = DshThemeStyle.of(context);
+    final base = AppType.chatBody(context, color: theme.onAssistantBubble ?? Theme.of(context).colorScheme.onSurface);
+    final body = theme.components.useReadingFontForReply ? theme.readingTextStyle(base) : base;
+    try {
+      final nodes = _nativeReplyNodes(raw, live: message.live, parser: _liveParser);
       // A reply can contain dedicated Markdown (math, media, interactive cards)
       // and ordinary fences. Both paths share the same code block renderer.
       return ReplyCodeScope(
         render: (context, code) => _nativeCode(context, message, code),
         child: _replyBlocks(context, message, nodes, body) ?? message,
       );
-    },
-  );
+    } on _NativePayloadTooLarge {
+      return message;
+    }
+  }
 }
 
 // Static replies are parsed again when a long conversation scrolls them out
@@ -58,12 +94,15 @@ void clearNativeMessageCaches() {
   _nativeParseCache.clear();
   _nativeParseCacheWeight = 0;
   clearNativeTableLayoutCache();
+  clearNativeMessageMathCache();
+  _clearTextLayouts();
 }
 
-List<MdNode> _nativeReplyNodes(String raw, {required bool live}) {
+List<MdNode> _nativeReplyNodes(String raw, {required bool live, required NativeReplyParser parser}) {
+  watchNativeChatCacheMemory(clearNativeMessageCaches);
   if (live) {
     debugNativeReplyParseCount++;
-    return Plusparse.parse(MarkdownBody.inlineSource(raw, live: true)).children;
+    return parser.parse(MarkdownBody.inlineSource(raw, live: true), raw: raw);
   }
   final hit = _nativeParseCache.remove(raw);
   if (hit != null) {
@@ -103,6 +142,10 @@ Widget? _replyBlocks(BuildContext context, MessageSelection message, List<MdNode
     var style = body;
     switch (node) {
       case MdCodeBlock():
+        if (node.code.split('\n').any((line) => line.length > 64 * 1024) ||
+            !nativePayloadFits(node.code, defaultMaxNativePanelPayloadBytes)) {
+          return null;
+        }
         blocks.add(MarkdownBody.replyFence(context, node, live: message.live));
         continue;
       case MdBlockLatex():
@@ -224,18 +267,22 @@ Widget _nativeCode(BuildContext context, MessageSelection message, ReplyCode cod
 
   visit(code.syntax, code.style);
   if (offset != code.text.length) document.spans.clear();
-  return Padding(
-    padding: const EdgeInsets.symmetric(vertical: 8),
-    child: _nativeText(
-      context,
-      message,
-      document,
-      code.style,
-      code: code,
-      multiple: true,
-      live: message.live && !code.closed,
-    ),
-  );
+  try {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: _nativeText(
+        context,
+        message,
+        document,
+        code.style,
+        code: code,
+        multiple: true,
+        live: message.live && !code.closed,
+      ),
+    );
+  } on _NativePayloadTooLarge {
+    return LongTextWell(text: code.text, style: code.style, title: code.label, maxHeight: 240);
+  }
 }
 
 Widget _nativeText(
@@ -271,6 +318,10 @@ Widget _nativeText(
     if (code != null) ..._codeFields(context, code),
     if (alert != null) ..._alertFields(context, alert),
   };
+  final fullRun = _messageRun(document, text, (start: 0, end: text.length, height: 0));
+  if (!nativePayloadFits({...fields, ...fullRun.model}, defaultMaxNativePanelPayloadBytes)) {
+    throw _NativePayloadTooLarge();
+  }
   return LayoutBuilder(
     builder: (context, constraints) {
       final maxWidth = constraints.hasBoundedWidth ? constraints.maxWidth : MediaQuery.sizeOf(context).width;
@@ -312,6 +363,10 @@ Widget _nativeText(
       final width = !prompt ? maxWidth : math.min(maxWidth, (layout.shrink + allowance).ceilToDouble());
       final parts = layout.parts;
       final last = parts.length - 1;
+      final runs = <_MessageRun>[];
+      for (final part in parts) {
+        runs.add(_messageRun(document, text, part));
+      }
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -333,7 +388,7 @@ Widget _nativeText(
               builder: (height, onMeasuredHeight, onSelection) => _InlineMessage(
                 width: width,
                 message: message,
-                run: _messageRun(document, text, part),
+                run: runs[index],
                 split: multiple || parts.length > 1,
                 markdown: !prompt,
                 live: live && index == last,
@@ -398,8 +453,25 @@ typedef _TextLayout = ({List<_MessagePart> parts, double shrink});
 // Plain data only: painters and paragraphs are released right after use.
 // Kept small because each entry also retains its message text.
 const _textLayoutCapacity = 24;
-final _textLayouts = <(String, TextStyle, TextScaler, TextDirection, double, double, bool), _TextLayout>{};
+const _maxNativeTextLayoutCacheBytes = 4 * 1024 * 1024;
+final _textLayouts =
+    LinkedHashMap<
+      (String, TextStyle, TextScaler, TextDirection, double, double, bool),
+      ({_TextLayout layout, int weight})
+    >();
+int _textLayoutCacheWeight = 0;
 bool _textLayoutsWatchFonts = false;
+
+@visibleForTesting
+int get debugNativeTextLayoutCacheEntries => _textLayouts.length;
+
+@visibleForTesting
+int get debugNativeTextLayoutCacheWeight => _textLayoutCacheWeight;
+
+void _clearTextLayouts() {
+  _textLayouts.clear();
+  _textLayoutCacheWeight = 0;
+}
 
 /// Measure [text] once per input. Rebuilds and repeated layout passes of the
 /// same message reuse the split instead of shaping the whole text again.
@@ -412,14 +484,15 @@ _TextLayout _layoutText(
   double limit, {
   required bool prompt,
 }) {
+  watchNativeChatCacheMemory(clearNativeMessageCaches);
   if (!_textLayoutsWatchFonts) {
     _textLayoutsWatchFonts = true;
     // A font that finishes loading changes every measurement.
-    PaintingBinding.instance.systemFonts.addListener(_textLayouts.clear);
+    PaintingBinding.instance.systemFonts.addListener(_clearTextLayouts);
   }
   final key = (text, style, scaler, direction, wrapWidth, limit, prompt);
   final cached = _textLayouts.remove(key);
-  if (cached != null) return _textLayouts[key] = cached;
+  if (cached != null) return _textLayouts[key] = cached.layout;
   final painter = TextPainter(
     text: TextSpan(text: text, style: style),
     textDirection: direction,
@@ -431,9 +504,15 @@ _TextLayout _layoutText(
       parts: List<_MessagePart>.unmodifiable(_messageParts(painter, text, limit)),
       shrink: prompt ? painter.maxIntrinsicWidth : double.infinity,
     );
-    _textLayouts[key] = layout;
-    while (_textLayouts.length > _textLayoutCapacity) {
-      _textLayouts.remove(_textLayouts.keys.first);
+    final weight = text.length * 2 + layout.parts.length * 32 + 128;
+    if (weight <= _maxNativeTextLayoutCacheBytes) {
+      while (_textLayouts.isNotEmpty &&
+          (_textLayouts.length >= _textLayoutCapacity ||
+              _textLayoutCacheWeight + weight > _maxNativeTextLayoutCacheBytes)) {
+        _textLayoutCacheWeight -= _textLayouts.remove(_textLayouts.keys.first)!.weight;
+      }
+      _textLayouts[key] = (layout: layout, weight: weight);
+      _textLayoutCacheWeight += weight;
     }
     return layout;
   } finally {
@@ -712,7 +791,7 @@ class _InlineMessageState extends ConsumerState<_InlineMessage> with AutomaticKe
       'actions': [for (final action in actions) action.$1],
     });
     final revision = _revision;
-    return NativePanelHost(
+    final panel = NativePanelHost(
       key: ValueKey(kind),
       viewType: 'dsh/native/message_$kind',
       // Compose the same native view before and after a wrap toggle. The
@@ -776,6 +855,7 @@ class _InlineMessageState extends ConsumerState<_InlineMessage> with AutomaticKe
         }
       },
     );
+    return HorizontalDragRegion(enabled: table != null || code != null && !code.wrap, child: panel);
   }
 }
 

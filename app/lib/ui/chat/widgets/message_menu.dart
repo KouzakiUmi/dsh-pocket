@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
+import '../../../platform/native_panel.dart' show defaultMaxNativePanelPayloadBytes, nativePayloadFits;
 import '../../common/app_sheet.dart';
 import '../../common/native_action_panel.dart';
 import '../../common/native_panel_host.dart';
@@ -402,7 +403,9 @@ class _SelectTextSheetState extends ConsumerState<_SelectTextSheet> {
 
   @override
   Widget build(BuildContext context) {
-    if (ref.watch(nativeActionsProvider)) return _NativeMessageSelection(sheet: widget);
+    if (ref.watch(nativeActionsProvider) && nativePayloadFits(widget.text, defaultMaxNativePanelPayloadBytes ~/ 2)) {
+      return _NativeMessageSelection(sheet: widget);
+    }
     final l10n = context.l10n;
     final theme = Theme.of(context);
     return Column(

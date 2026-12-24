@@ -17,6 +17,13 @@ String prepareTables(String source) {
 
 bool _mayHaveTable(String source) => source.contains('|') && source.contains('-');
 
+/// Whether [source] contains a pipe table outside fenced code. Used to mark
+/// only the Markdown block that can own a horizontal drag.
+bool containsPipeTable(String source) {
+  if (!_mayHaveTable(source)) return false;
+  return _headerRows(source.split('\n')).isNotEmpty;
+}
+
 /// [source] with the header cells of every pipe table wrapped in `**…**`.
 ///
 /// Code fences are skipped; a cell that is empty or already carries
@@ -137,8 +144,7 @@ bool _needsBreakAbove(String? previous, String line) {
 
 /// The `>` markers a blank line inside the same quote carries: `>` for
 /// `> | a |`, so the table stays in the quote.
-String _quotePrefix(String line) =>
-    _quoteLinePrefix.firstMatch(line)?.group(0)?.trimRight() ?? '';
+String _quotePrefix(String line) => _quoteLinePrefix.firstMatch(line)?.group(0)?.trimRight() ?? '';
 
 final _blockLine = RegExp(
   r'^(?:#{1,6}(?:[ \t]|$)'

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show Factory, setEquals;
 import 'package:flutter/gestures.dart'
@@ -12,7 +13,62 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
 import 'package:flutter/services.dart';
 
+import '../diagnostics/app_error_log.dart';
 import '../l10n/l10n.dart';
+
+/// Conservative per-render platform-message budget. StandardMessageCodec copies
+/// the payload again on Android; keeping one render below 1 MiB leaves room for
+/// those copies and for the native view's own decoded representation.
+const defaultMaxNativePanelPayloadBytes = 1024 * 1024;
+
+/// Iterative, early-stop estimate of a StandardMessageCodec value. It counts
+/// UTF-16 strings and typed-data bytes, plus fixed container/scalar overhead.
+/// It is deliberately conservative rather than byte-exact: unsupported values
+/// and pathological depth/container counts are treated as over budget.
+int nativePayloadBytes(Object? value, {int limit = 1 << 30}) {
+  final pending = <(Object?, int)>[(value, 0)];
+  var bytes = 0;
+  var visits = 0;
+  while (pending.isNotEmpty) {
+    final (item, depth) = pending.removeLast();
+    if (++visits > 100000 || depth > 64) return bytes > limit ? bytes : limit + 1;
+    switch (item) {
+      case null:
+        bytes += 1;
+      case bool():
+        bytes += 1;
+      case num():
+        bytes += 8;
+      case String():
+        bytes += 8 + item.length * 2;
+      case TypedData():
+        bytes += 8 + item.lengthInBytes;
+      case ByteBuffer():
+        bytes += 8 + item.lengthInBytes;
+      case Map():
+        bytes += 16 + item.length * 16;
+        if (bytes > limit) return bytes;
+        for (final entry in item.entries) {
+          pending.add((entry.key, depth + 1));
+          pending.add((entry.value, depth + 1));
+          if (pending.length > 100000) return limit + 1;
+        }
+      case List():
+        bytes += 16 + item.length * 8;
+        if (bytes > limit) return bytes;
+        for (final element in item) {
+          pending.add((element, depth + 1));
+          if (pending.length > 100000) return limit + 1;
+        }
+      default:
+        bytes += 64;
+    }
+    if (bytes > limit) return bytes;
+  }
+  return bytes;
+}
+
+bool nativePayloadFits(Object? value, int maxBytes) => nativePayloadBytes(value, limit: maxBytes) <= maxBytes;
 
 /// Deep equality for the native wire format: nested rows, spans and font
 /// descriptors arrive as fresh lists and maps on every build.
@@ -65,6 +121,7 @@ class NativePanel extends StatefulWidget {
     this.horizontalDrag = false,
     this.longPress = false,
     this.textGestures = false,
+    this.maxPayloadBytes = defaultMaxNativePanelPayloadBytes,
     this.timeout = const Duration(seconds: 4),
     this.onRetry,
     this.onCancel,
@@ -107,6 +164,11 @@ class NativePanel extends StatefulWidget {
 
   /// Inline text competes with enclosing tap targets but leaves drags to the list.
   final bool textGestures;
+
+  /// Maximum estimated StandardMessageCodec bytes for one render. Oversized
+  /// models fail before crossing the channel; producers should render a
+  /// content-preserving Flutter fallback instead of relying on this guard.
+  final int maxPayloadBytes;
   final Duration timeout;
   final VoidCallback? onRetry;
 
@@ -228,6 +290,16 @@ class _NativePanelState extends State<NativePanel> {
     _renderInFlight = channel;
     final id = ++_renderId;
     try {
+      final bytes = nativePayloadBytes(widget.model, limit: widget.maxPayloadBytes);
+      if (bytes > widget.maxPayloadBytes) {
+        appErrorLog.record(
+          AppErrorSource.platform,
+          StateError('Native panel payload budget exceeded: ${widget.viewType} >$bytes bytes'),
+          StackTrace.current,
+        );
+        if (mounted && !_failed && attempt == _attempt && identical(channel, _channel)) _fail();
+        return;
+      }
       await channel.invokeMethod<void>('render', widget.model).timeout(widget.timeout);
       if (id > _lastSuccessfulRender) _lastSuccessfulRender = id;
       if (mounted && !_failed && attempt == _attempt && identical(channel, _channel) && _placeholderVisible) {

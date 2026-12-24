@@ -62,6 +62,7 @@ class _NativeMessageImage extends ConsumerStatefulWidget {
     required this.onLoaded,
     required this.onOpen,
     required this.onActions,
+    required this.fallback,
   });
 
   final ImageProvider provider;
@@ -75,6 +76,7 @@ class _NativeMessageImage extends ConsumerStatefulWidget {
   final ValueChanged<ImageProvider> onLoaded;
   final VoidCallback onOpen;
   final VoidCallback onActions;
+  final Widget Function(Uint8List bytes) fallback;
 
   @override
   ConsumerState<_NativeMessageImage> createState() => _NativeMessageImageState();
@@ -161,6 +163,7 @@ class _NativeMessageImageState extends ConsumerState<_NativeMessageImage> {
     if (_error != null) return widget.failed(_error);
     final bytes = _bytes;
     if (bytes == null) return widget.placeholder();
+    if (!nativePayloadFits(bytes, defaultMaxNativePanelPayloadBytes)) return widget.fallback(bytes);
     return LayoutBuilder(builder: (context, constraints) => _panel(context, constraints, bytes));
   }
 
@@ -190,6 +193,7 @@ class _NativeMessageImageState extends ConsumerState<_NativeMessageImage> {
       'radius': radius,
       if (card != null) 'cardStyle': card.style,
     };
+    if (!nativePayloadFits(data, defaultMaxNativePanelPayloadBytes)) return widget.fallback(bytes);
     final old = _model;
     if (old == null ||
         !mapEquals(old['cardStyle'] as Map?, data['cardStyle'] as Map?) ||

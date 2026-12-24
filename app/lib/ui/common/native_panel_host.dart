@@ -24,6 +24,7 @@ class NativePanelHost extends NativePanel {
     super.horizontalDrag,
     super.longPress,
     super.textGestures,
+    super.maxPayloadBytes,
     super.onFailure,
     super.timeout,
     super.onRetry,

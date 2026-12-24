@@ -8,12 +8,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../l10n/l10n.dart';
+import '../../../platform/native_panel.dart' show defaultMaxNativePanelPayloadBytes, nativePayloadFits;
 import '../../../platform/native_panel.dart' show NativePanelResizeNotification;
 import '../../common/bleed.dart';
 import '../../common/native_action_panel.dart' show nativeActionsProvider;
 import '../../common/native_panel_host.dart';
 import '../../theme/native_card_theme.dart';
 import '../../theme/theme.dart';
+import '../render/long_text.dart';
 import 'stream_row.dart';
 
 part 'process_row_cache.dart';
@@ -140,13 +142,15 @@ class _NativeProcessRowState extends State<NativeProcessRow> {
     // A row rebuild (a neighbor finishing, a duplicate completion or a resync)
     // that changes nothing the native view shows must keep the same revision and
     // model map: otherwise NativePanel re-renders Android and discards in-flight taps.
-    if (!sameNativeField(_fields, fields)) {
+    final changed = !sameNativeField(_fields, fields);
+    final version = changed ? _revision + 1 : _revision;
+    final next = <String, Object?>{'revision': version, ...fields};
+    if (!nativePayloadFits(next, defaultMaxNativePanelPayloadBytes)) return _withChrome(_fallbackRow());
+    if (changed) {
       _fields = fields;
-      _revision++;
+      _revision = version;
       _failed = false;
     }
-    final version = _revision;
-    final next = <String, Object?>{'revision': version, ...fields};
     if (!sameNativeField(_model, next)) _model = next;
     final cache = context.findAncestorStateOfType<_ProcessRowCacheState>();
     final compact = widget.kind != 'notice' && widget.result == null && widget.action == null;
@@ -182,6 +186,10 @@ class _NativeProcessRowState extends State<NativeProcessRow> {
               },
             ),
     );
+    return _withChrome(row);
+  }
+
+  Widget _withChrome(Widget row) {
     if (widget.leading == null && widget.trailing == null) return row;
     return Row(
       children: [
@@ -189,6 +197,31 @@ class _NativeProcessRowState extends State<NativeProcessRow> {
         Expanded(child: row),
         if (widget.trailing case final tail?) ...[const SizedBox(width: 8), tail],
       ],
+    );
+  }
+
+  /// Oversized tool/command output stays readable and copyable without asking
+  /// Android to decode an unbounded string. The full text remains available in
+  /// the existing output page.
+  Widget _fallbackRow() {
+    final result = widget.result;
+    return Bleed(
+      horizontal: StreamRow.bleed,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          GestureDetector(behavior: HitTestBehavior.opaque, onTap: widget.onTap, child: _preview(context)),
+          if (result != null)
+            LongTextWell(
+              text: result,
+              style: StreamRow.detail(context) ?? const TextStyle(),
+              title: widget.label,
+              maxHeight: 240,
+            ),
+          if (widget.action case final action?) TextButton(onPressed: action.onPressed, child: Text(action.label)),
+        ],
+      ),
     );
   }
 

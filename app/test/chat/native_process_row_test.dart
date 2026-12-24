@@ -5,6 +5,7 @@ import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/ui/chat/chat_rows.dart';
 import 'package:dsh_app/ui/chat/widgets/command_row.dart';
+import 'package:dsh_app/ui/chat/render/long_text.dart';
 import 'package:dsh_app/ui/chat/widgets/native_process_row.dart';
 import 'package:dsh_app/ui/chat/widgets/notice_row.dart';
 import 'package:dsh_app/ui/chat/widgets/tool_row.dart';
@@ -164,6 +165,26 @@ void main() {
     expect(draws, 1);
     await t.pumpWidget(const SizedBox.shrink());
     // The binding checks for pending timers at test end, without advancing four seconds.
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('oversized command output uses the bounded Flutter well instead of a native payload', (t) async {
+    await t.pumpWidget(
+      testApp(
+        Scaffold(
+          body: NativeProcessRow(
+            kind: 'command',
+            label: '/large',
+            icon: Icons.code,
+            iconColor: Colors.white,
+            result: 'x' * (600 * 1024),
+          ),
+        ),
+      ),
+    );
+    await pumpFrames(t);
+    expect(find.byType(LongTextWell), findsOneWidget);
+    expect(find.byType(NativePanelHost), findsNothing);
     expect(t.takeException(), isNull);
   });
 

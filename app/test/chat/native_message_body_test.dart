@@ -14,9 +14,16 @@ import 'package:dsh_app/ui/chat/dsh_ui/dsh_ui.dart';
 import 'package:dsh_app/ui/chat/render/markdown_body.dart';
 import 'package:dsh_app/ui/chat/render/markdown_image.dart';
 import 'package:dsh_app/ui/chat/render/markdown_math.dart';
+import 'package:dsh_app/ui/chat/render/native_message_math.dart'
+    show NativeMessageMath, debugNativeMathCacheEntries, debugNativeMathLayoutCount;
 import 'package:dsh_app/ui/chat/widgets/message_menu.dart' show MenuImagePreview;
 import 'package:dsh_app/ui/chat/widgets/message_selection.dart'
-    show clearNativeMessageCaches, debugNativeReplyParseCount, debugNativeTableLayoutCount;
+    show
+        clearNativeMessageCaches,
+        debugNativeReplyParseCount,
+        debugNativeTableLayoutCount,
+        debugNativeTextLayoutCacheEntries,
+        debugNativeTextLayoutCacheWeight;
 import 'package:dsh_app/ui/chat/widgets/user_bubble.dart';
 import 'package:dsh_app/ui/common/native_panel_host.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
@@ -39,6 +46,8 @@ const _table = 'dsh/native/message_table';
 const _alert = 'dsh/native/message_alert';
 const _code = 'dsh/native/message_code';
 
+Widget _mathSource(BuildContext context) => const Text('公式原文');
+
 void main() {
   setUpAll(loadTestFonts);
   final bus = TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
@@ -55,6 +64,7 @@ void main() {
     clearNativeMessageCaches();
     debugNativeReplyParseCount = 0;
     debugNativeTableLayoutCount = 0;
+    debugNativeMathLayoutCount = 0;
     SharedPreferences.setMockInitialValues({});
     bus.setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'Clipboard.setData') clipboard.add(call.arguments['text'] as String);
@@ -466,6 +476,14 @@ void main() {
     }
   });
 
+  testWidgets('an oversized unwrapped code line falls back to Flutter without a native payload', (tester) async {
+    final code = 'x' * (64 * 1024 + 1);
+    await rich(tester, '```text\n$code\n```');
+    expect(find.byType(MarkdownBody), findsOneWidget);
+    expect(channels[_code], isNull);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('diff spans and Mermaid preview stay distinct, code failures retry without substituting a text block', (
     tester,
   ) async {
@@ -728,6 +746,33 @@ $$x^2$$
     expect(bodyWithText('正文继续')['live'], isTrue);
   });
 
+  testWidgets('plain live paragraphs keep one native body and update their text in place', (tester) async {
+    await rich(tester, '第一段', live: true);
+    final channel = channels[_type]!.single;
+    await rich(tester, '第一段\n\n第二段', live: true);
+    expect(channels[_type], [channel]);
+    expect(models[channel]!['text'], '第一段\n\n第二段');
+    expect(models[channel]!['live'], isTrue);
+    await rich(tester, '第一段\n\n第二段');
+    expect(channels[_type], [channel]);
+    expect(models[channel]!['text'], '第一段\n\n第二段');
+    expect(models[channel]!['live'], isFalse);
+  });
+
+  testWidgets('native text layout cache is cleared by memory pressure', (tester) async {
+    await rich(tester, '缓存这段文本');
+    expect(debugNativeTextLayoutCacheEntries, greaterThan(0));
+    expect(debugNativeTextLayoutCacheWeight, greaterThan(0));
+    await bus.handlePlatformMessage(
+      SystemChannels.system.name,
+      SystemChannels.system.codec.encodeMessage({'type': 'memoryPressure'}),
+      (_) {},
+    );
+    await tester.pump();
+    expect(debugNativeTextLayoutCacheEntries, 0);
+    expect(debugNativeTextLayoutCacheWeight, 0);
+  });
+
   testWidgets('oversize linked cells and alerts preserve emoji boundaries across bands', (tester) async {
     usePhoneView(tester);
     tallView(tester);
@@ -773,6 +818,46 @@ $$x^2$$
     expect(bodyWithText('正文')['live'], isTrue);
   });
 
+  testWidgets('display math layout cache survives remount and evicts the oldest formula', (tester) async {
+    usePhoneView(tester);
+    final formulas = [for (var i = 0; i < 26; i++) '\$\$x^{$i}+1\$\$'];
+    await rich(tester, formulas.join('\n\n'));
+    expect(channels[_math], hasLength(26));
+    expect(debugNativeMathCacheEntries, 24);
+    final layouts = debugNativeMathLayoutCount;
+    expect(layouts, 26);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    await rich(tester, formulas[10]);
+    expect(debugNativeMathLayoutCount, layouts, reason: 'a retained formula does not shape again');
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    await rich(tester, formulas.first);
+    expect(debugNativeMathLayoutCount, layouts + 1, reason: 'the evicted oldest formula shapes again');
+    expect(debugNativeMathCacheEntries, 24);
+  });
+
+  testWidgets('a formula over the payload budget keeps its selectable source', (tester) async {
+    await tester.pumpWidget(
+      testApp(
+        const Scaffold(
+          body: NativeMessageMath(
+            tex: r'x^2',
+            style: TextStyle(fontSize: 16),
+            maxPayloadBytes: 32,
+            onTap: null,
+            source: _mathSource,
+          ),
+        ),
+      ),
+    );
+    await pumpFrames(tester);
+    expect(find.text('公式原文'), findsOneWidget);
+    expect(find.byType(NativePanelHost), findsNothing);
+  });
+
   testWidgets('invalid math stays selectable and a platform failure retries without Flutter math', (tester) async {
     usePhoneView(tester);
     await rich(tester, r'$$\nosuchfunction{z}$$');
@@ -815,6 +900,22 @@ $$x^2$$
     await pumpFrames(tester);
     expect(channels[_image]!, hasLength(2));
     expect(models[channels[_image]!.last]!['bytes'], tinyPng);
+  });
+
+  testWidgets('oversized inline image bytes fall back to Flutter without a native payload', (tester) async {
+    final bytes = Uint8List(1024 * 1024 + 1);
+    final url = 'data:image/png;base64,${base64Encode(bytes)}';
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(body: MarkdownImage(url: url)),
+        overrides: [android],
+      ),
+    );
+    await pumpFrames(tester);
+    expect(channels[_image], isNull);
+    expect(find.byType(Image), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    clearInlineImageByteCache();
   });
 
   testWidgets('native image preview stays in its own reply gallery and rejects old taps', (tester) async {

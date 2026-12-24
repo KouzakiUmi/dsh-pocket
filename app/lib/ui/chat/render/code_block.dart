@@ -73,6 +73,7 @@ import '../../common/overscroll_forwarder.dart';
 import '../../common/smooth_size.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
+import '../horizontal_drag_region.dart';
 import 'diff_view.dart' show DiffLineKind, parseUnifiedDiff;
 import 'markdown_blocks.dart' show MarkdownReplyScope;
 import 'mermaid_preview.dart';
@@ -657,8 +658,10 @@ class _CodeBlockState extends State<CodeBlock> {
         child: Text.rich(_shown!),
       );
       if (!_wrap) {
-        body = HorizontalEdgeFade(
-          child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: body),
+        body = HorizontalDragRegion(
+          child: HorizontalEdgeFade(
+            child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: body),
+          ),
         );
       }
     }
@@ -895,12 +898,14 @@ class _DiffLines extends StatelessWidget {
     );
     if (wrap) return column;
     return LayoutBuilder(
-      builder: (context, constraints) => HorizontalEdgeFade(
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minWidth: constraints.maxWidth),
-            child: IntrinsicWidth(child: column),
+      builder: (context, constraints) => HorizontalDragRegion(
+        child: HorizontalEdgeFade(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minWidth: constraints.maxWidth),
+              child: IntrinsicWidth(child: column),
+            ),
           ),
         ),
       ),
