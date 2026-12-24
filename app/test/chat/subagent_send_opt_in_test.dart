@@ -27,9 +27,10 @@ void main() {
     const child = 'opt-in-child', parent = 'opt-in-parent';
     // The team selected a known child before the list arrived.
     fakeConnection.client.routeSubagent(const SubagentAddress(parentSessionId: parent, childSessionId: child));
-    final h = ChatHarness(session: child, states: {
-      child: const ChatState(loading: false), parent: const ChatState(loading: false),
-    });
+    final h = ChatHarness(
+      session: child,
+      states: {child: const ChatState(loading: false), parent: const ChatState(loading: false)},
+    );
     usePhoneView(tester);
     mockClipboard(tester);
     await tester.pumpWidget(testApp(const ChatScreen(), overrides: h.overrides));
@@ -75,10 +76,17 @@ void main() {
   testWidgets('answering a pending question does not unlock starting a separate child message', (tester) async {
     const id = 'opt-in-question';
     fakeConnection.client.routeSubagent(const SubagentAddress(parentSessionId: 'parent', childSessionId: id));
-    const request = UserQuestionRequest(eventId: 'q', sessionId: id, questions: [UserQuestion(id: 'color', question: 'Color?')]);
-    final h = ChatHarness(session: id, states: {
-      id: const ChatState(loading: false, running: true, questions: [request]),
-    });
+    const request = UserQuestionRequest(
+      eventId: 'q',
+      sessionId: id,
+      questions: [UserQuestion(id: 'color', question: 'Color?')],
+    );
+    final h = ChatHarness(
+      session: id,
+      states: {
+        id: const ChatState(loading: false, running: true, questions: [request]),
+      },
+    );
     usePhoneView(tester);
     mockClipboard(tester);
     await tester.pumpWidget(testApp(const ChatScreen(), overrides: h.overrides));
@@ -98,30 +106,58 @@ void main() {
   testWidgets('real controller protects queue, steering, files and interrupt without blocking stop', (tester) async {
     final h = PendingNoticeHarness();
     try {
-
       h.container.read(currentSessionProvider.notifier).select('s');
-      h.client.events.add(parseFollowFrame('s', {
-        'type': 'snapshot', 'header': {'id': 's', 'createdAt': 0, 'origin': 'subagent', 'parentSession': 'parent'},
-        'cursor': 0, 'records': [], 'hasMore': false,
-        'projections': {'asOfSeq': 0, 'values': {'inbox': {'next-turn': [
-          pendingMessage(id: 'queued', text: 'earlier', source: {'kind': 'user'})
-        ]}}},
-      }));
+      h.client.events.add(
+        parseFollowFrame('s', {
+          'type': 'snapshot',
+          'header': {'id': 's', 'createdAt': 0, 'origin': 'subagent', 'parentSession': 'parent'},
+          'cursor': 0,
+          'records': [],
+          'hasMore': false,
+          'projections': {
+            'asOfSeq': 0,
+            'values': {
+              'inbox': {
+                'next-turn': [
+                  pendingMessage(id: 'queued', text: 'earlier', source: {'kind': 'user'}),
+                ],
+              },
+            },
+          },
+        }),
+      );
       h.running(true);
       await h.settle(tester);
       expect(h.chat.canSendInput, isFalse);
       var delivered = false;
-      expect(await h.chat.send('blocked', mode: SendMode.interrupt,
-        attachments: [DraftAttachment(name: 'a.txt', bytes: Uint8List(1))],
-        beforeDeliver: (_) async { delivered = true; return true; }), isFalse);
+      expect(
+        await h.chat.send(
+          'blocked',
+          mode: SendMode.interrupt,
+          attachments: [DraftAttachment(name: 'a.txt', bytes: Uint8List(1))],
+          beforeDeliver: (_) async {
+            delivered = true;
+            return true;
+          },
+        ),
+        isFalse,
+      );
       expect(delivered, isFalse);
       expect(await h.chat.steerQueued(h.state.pending.single), isFalse);
       expect(h.client.calls, isEmpty);
       h.container.read(subagentSendGrantProvider.notifier).setAllowed('s', true);
       expect(await h.chat.send('once', mode: SendMode.queue), isTrue);
       expect(h.client.calls, ['prompt:queue:once']);
-      h.client.routeSubagent(const SubagentAddress(parentSessionId: 'parent', childSessionId: 's', mode: SubagentMode.continuable));
-      expect(await h.chat.send('see attachment', attachments: [DraftAttachment(name: 'a.txt', bytes: Uint8List(1))]), isFalse);
+      h.client.routeSubagent(
+        const SubagentAddress(parentSessionId: 'parent', childSessionId: 's', mode: SubagentMode.continuable),
+      );
+      expect(
+        await h.chat.send(
+          'see attachment',
+          attachments: [DraftAttachment(name: 'a.txt', bytes: Uint8List(1))],
+        ),
+        isFalse,
+      );
       expect(h.state.error, appL10n.chatSubagentFileUnsupported);
       expect(h.client.calls, ['prompt:queue:once']);
       h.container.read(subagentSendGrantProvider.notifier).setAllowed('s', false);
@@ -143,19 +179,22 @@ void main() {
       double keyboard = 0,
     }) async {
       fakeConnection.client.routeSubagent(SubagentAddress(parentSessionId: parent, childSessionId: child, mode: mode));
-      final h = ChatHarness(session: child, states: {
-        child: ChatState(loading: false, running: running), parent: const ChatState(loading: false),
-      });
+      final h = ChatHarness(
+        session: child,
+        states: {
+          child: ChatState(loading: false, running: running),
+          parent: const ChatState(loading: false),
+        },
+      );
       usePhoneView(tester);
       if (logicalSize != null) tester.view.physicalSize = logicalSize * 2;
       tester.view.viewInsets = FakeViewPadding(bottom: keyboard * 2);
       addTearDown(tester.view.resetViewInsets);
       mockClipboard(tester);
       final views = ComposerViews(permissive: true)..install();
-      await tester.pumpWidget(testApp(const ChatScreen(), overrides: [
-        ...h.overrides,
-        operatingSystemProvider.overrideWithValue('android'),
-      ]));
+      await tester.pumpWidget(
+        testApp(const ChatScreen(), overrides: [...h.overrides, operatingSystemProvider.overrideWithValue('android')]),
+      );
       await pumpFrames(tester, 8);
       return (views, ProviderScope.containerOf(tester.element(find.byType(ChatScreen))), h);
     }
@@ -175,14 +214,18 @@ void main() {
       composer(tester).onSend();
       await pumpFrames(tester, 3);
       expect(h.controllers[child]!.sent, isEmpty);
+      final editorEpoch = views.editorModel['viewEpoch'] as int;
       await views.pick('grant', index: 0);
       await pumpFrames(tester, 4);
       expect(views.model('grant')['checked'], isTrue);
       expect(composer(tester).sendAllowed, isTrue);
+      expect(views.editorModel['viewEpoch'], editorEpoch);
       expect(composer(tester).controller.text, 'hello');
+      await views.enterEditorText(tester, 'hello world');
+      expect(composer(tester).controller.text, 'hello world');
       composer(tester).onSend();
       await pumpFrames(tester, 4);
-      expect(h.controllers[child]!.sent, ['hello']);
+      expect(h.controllers[child]!.sent, ['hello world']);
       await views.pick('grant', index: 0);
       await pumpFrames(tester, 4);
       expect(composer(tester).sendAllowed, isFalse);
@@ -214,9 +257,9 @@ void main() {
 
     testWidgets('a route that became read-only rejects the still mounted grant', (tester) async {
       final (views, c, _) = await mount(tester);
-      fakeConnection.client.routeSubagent(const SubagentAddress(
-        parentSessionId: parent, childSessionId: child, mode: SubagentMode.oneShot,
-      ));
+      fakeConnection.client.routeSubagent(
+        const SubagentAddress(parentSessionId: parent, childSessionId: child, mode: SubagentMode.oneShot),
+      );
       await views.pick('grant', index: 0);
       expect(c.read(subagentSendGrantProvider), isNull);
     });

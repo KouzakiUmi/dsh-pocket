@@ -358,6 +358,24 @@ void main() {
       expect(views.editorModel['expands'], true);
     });
 
+    testWidgets('read-only callbacks cannot erase the draft and unlocking keeps the editor epoch', (tester) async {
+      input.text = '保留的草稿';
+      await pumpEditor(tester, readOnly: true);
+      final epoch = views.editorModel['viewEpoch'] as int;
+
+      await views.emitEditorEdit('误清空');
+      await tester.pump();
+      expect(input.text, '保留的草稿');
+
+      await pumpEditor(tester, readOnly: false);
+      expect(views.editorModel['viewEpoch'], epoch);
+      expect(views.editorModel['readOnly'], isFalse);
+      expect(input.text, '保留的草稿');
+
+      await views.enterEditorText(tester, '保留的草稿继续输入');
+      expect(input.text, '保留的草稿继续输入');
+    });
+
     testWidgets('content insertion delivers only allowed mimes for current epoch', (tester) async {
       final received = <KeyboardInsertedContent>[];
       await pumpEditor(tester, onContentInserted: received.add);
