@@ -13,6 +13,7 @@ import 'package:dsh_app/tavern/tavern_preview.dart';
 import 'package:dsh_app/tavern/tavern_provider.dart';
 import 'package:dsh_app/ui/settings/native_settings_page.dart';
 import 'package:dsh_app/ui/tavern/native_tavern_regex_edit_page.dart';
+import 'package:dsh_app/ui/tavern/native_tavern_regex_test_page.dart';
 import 'package:dsh_app/ui/tavern/tavern_regex_edit_page.dart';
 import 'package:dsh_app/ui/tavern/tavern_regex_page.dart';
 import 'package:dsh_app/ui/tavern/tavern_regex_test_page.dart';
@@ -424,7 +425,8 @@ void main() {
       await _editText(tester, result.views, 'tavern-regex-edit-find', '/早安/g');
       await _tap(tester, result.views, 'tavern-regex-edit-try');
       expect(find.byType(TavernRegexTestPage), findsOneWidget);
-      expect(find.text('/早安/g'), findsOneWidget);
+      expect(find.byType(NativeTavernRegexTestPage), findsOneWidget);
+      expect(result.views.settingsRow('tavern-regex-test-find')['detail'], '/早安/g');
       expect(result.tavern.patches, isEmpty);
       Navigator.of(tester.element(find.byType(TavernRegexTestPage))).pop();
       await _settle(tester);

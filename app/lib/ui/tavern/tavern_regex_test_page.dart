@@ -5,28 +5,53 @@
 import 'dart:async';
 
 import 'package:dsh_tavern/dsh_tavern.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../features/feature_kit.dart';
 import '../providers/provider_widgets.dart';
 import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/theme.dart';
+import 'native_tavern_regex_test_page.dart';
 
-class TavernRegexTestPage extends StatefulWidget {
-  const TavernRegexTestPage({super.key, required this.script});
+class TavernRegexTestPage extends ConsumerWidget {
+  const TavernRegexTestPage({super.key, required this.script, this.runDisplay});
 
   final TavernRegexScript script;
+
+  /// Tests can gate the protected execution without changing its production
+  /// arguments. Non-Android always uses the complete original Flutter page.
+  @visibleForTesting
+  final RegexTestRunner? runDisplay;
 
   static Route<void> route(TavernRegexScript script) =>
       MaterialPageRoute<void>(builder: (_) => TavernRegexTestPage(script: script));
 
   @override
-  State<TavernRegexTestPage> createState() => _TavernRegexTestPageState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      return NativeTavernRegexTestPage(script: script, runDisplay: runDisplay);
+    }
+    return _FlutterTavernRegexTestPage(script: script);
+  }
 }
 
-class _TavernRegexTestPageState extends State<TavernRegexTestPage> {
+/// The complete original page for platforms without the native settings
+/// viewport. Android deliberately has no fallback to this implementation.
+class _FlutterTavernRegexTestPage extends StatefulWidget {
+  const _FlutterTavernRegexTestPage({required this.script});
+
+  final TavernRegexScript script;
+
+  @override
+  State<_FlutterTavernRegexTestPage> createState() => _FlutterTavernRegexTestPageState();
+}
+
+class _FlutterTavernRegexTestPageState extends State<_FlutterTavernRegexTestPage> {
   final _text = TextEditingController();
 
   /// Made on the first try, closed with the page.
