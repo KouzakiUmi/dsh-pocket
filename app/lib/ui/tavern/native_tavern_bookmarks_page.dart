@@ -92,14 +92,14 @@ class _NativeTavernBookmarksPageState extends ConsumerState<NativeTavernBookmark
     _bookmarksSubscription?.close();
     _bookmarksSubscription = ref.listenManual(tavernBookmarksProvider(widget.chatId), (previous, next) {
       if (identical(previous, next)) return;
-      final before = previous?.value;
-      final after = next.value;
+      final before = previous;
+      final after = next;
       // The first data is the initial snapshot, not a replacement of a live row.
-      if (before == null && after != null) return;
+      if (before == null) return;
       final request = _request;
       if (request != null &&
           (request.operation == _BookmarkOperation.remove || request.cleanup) &&
-          _isOwnRemoval(before ?? request.ticket.marks, after, request.ticket.mark.nodeId)) {
+          _isOwnRemoval(before, after, request.ticket.mark.nodeId)) {
         _ownRemoval = true;
         return;
       }

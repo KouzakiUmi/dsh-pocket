@@ -164,7 +164,7 @@ class _NativeTavernUsagePageState extends ConsumerState<NativeTavernUsagePage> {
 
   void _open(_UsageTicket ticket) {
     if (!_rowOwns(ticket)) return;
-    final navigator = ticket.route?.navigator;
+    final navigator = ticket.route.route?.navigator;
     // Recheck after capturing the navigator: neither a stale row nor a covered
     // route may open a chat on the newer page.
     if (navigator == null || !_rowOwns(ticket)) return;

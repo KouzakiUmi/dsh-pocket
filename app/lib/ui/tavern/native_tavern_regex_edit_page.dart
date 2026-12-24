@@ -498,7 +498,7 @@ class _NativeTavernRegexEditPageState extends ConsumerState<NativeTavernRegexEdi
         context: context,
         onRouteChanged: (route, _) {
           dialogRoute = route;
-          if (route != null) _overlayRoutes.add(route);
+          _overlayRoutes.add(route);
         },
         builder: (_) => _RegexTextDialog(id: id, title: title, initial: before, maxLines: maxLines, minLines: minLines),
       );
@@ -785,7 +785,7 @@ class _NativeTavernRegexEditPageState extends ConsumerState<NativeTavernRegexEdi
             placeLabels[i],
             '',
             _placement.contains(places[i].$1),
-            editable ? (selected) => _setPlacement(ticket, places[i].$1, selected) : null,
+            editable ? (selected) async => _setPlacement(ticket, places[i].$1, selected) : null,
           ),
       ]),
     );
@@ -843,14 +843,14 @@ class _NativeTavernRegexEditPageState extends ConsumerState<NativeTavernRegexEdi
           l10n.tavernRegexRunOnEdit,
           '',
           _runOnEdit,
-          editable ? (value) => _setRunOnEdit(ticket, value) : null,
+          editable ? (value) async => _setRunOnEdit(ticket, value) : null,
         ),
         data.switchRow(
           'tavern-regex-edit-enabled',
           l10n.tavernRegexFieldEnabled,
           '',
           _enabled,
-          editable ? (value) => _setEnabled(ticket, value) : null,
+          editable ? (value) async => _setEnabled(ticket, value) : null,
         ),
       ]),
     );
@@ -902,6 +902,26 @@ String _preview(String text) {
     return characters.length <= 80 ? value : '${characters.take(80)}…';
   }
   return '';
+}
+
+/// [TavernRegexScript.raw] returns a fresh copy on every read, so snapshots are
+/// compared by JSON value rather than identity or key order.
+bool _sameRaw(Object? a, Object? b) {
+  if (a is Map && b is Map) {
+    if (a.length != b.length) return false;
+    for (final MapEntry(:key, :value) in a.entries) {
+      if (!b.containsKey(key) || !_sameRaw(value, b[key])) return false;
+    }
+    return true;
+  }
+  if (a is List && b is List) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!_sameRaw(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  return a == b;
 }
 
 /// Owns the temporary edit so Cancel really discards it. The committed draft
