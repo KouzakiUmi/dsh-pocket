@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../tavern/tavern_generation.dart';
 import '../../tavern/tavern_provider.dart';
 import '../common/app_sheet.dart';
@@ -22,6 +23,7 @@ import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'native_tavern_preset_page.dart';
 import 'tavern_message_edit_page.dart';
 import 'tavern_number_tile.dart';
 import 'tavern_presets_page.dart';
@@ -122,6 +124,8 @@ String _contentOf(Map<String, Object?> raw, Map<String, Object?>? prompt, String
   },
 };
 
+/// One preset. Android renders the shared native settings viewport; every
+/// other host keeps the original Flutter page below.
 class TavernPresetPage extends ConsumerWidget {
   const TavernPresetPage({super.key, required this.presetId});
 
@@ -129,6 +133,18 @@ class TavernPresetPage extends ConsumerWidget {
 
   static Route<void> route(String presetId) =>
       MaterialPageRoute<void>(builder: (_) => TavernPresetPage(presetId: presetId));
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
+      ? NativeTavernPresetPage(presetId: presetId)
+      : _FlutterTavernPresetPage(presetId: presetId);
+}
+
+/// The original Flutter presentation, kept intact on every non-Android host.
+class _FlutterTavernPresetPage extends ConsumerWidget {
+  const _FlutterTavernPresetPage({super.key, required this.presetId});
+
+  final String presetId;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
