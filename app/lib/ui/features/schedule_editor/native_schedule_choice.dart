@@ -1,4 +1,4 @@
-// The Android route behind `showChoiceSheet`: one native settings page whose
+// The Android alternative to `showChoiceSheet`: one native settings page whose
 // rows are radio entries. Only positions and labels cross the channel — never
 // the typed values — so a duplicate title, an empty id (新对话 / 默认) or a
 // reused row can never resolve to the wrong value. The first valid tap pops
@@ -7,9 +7,7 @@
 
 import 'package:flutter/material.dart';
 
-import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
-import '../../settings/native_settings_page.dart';
 import '../native_feature_page.dart';
 import 'schedule_pickers.dart' show Choice;
 
@@ -34,39 +32,26 @@ class _NativeScheduleChoicePageState<T> extends State<NativeScheduleChoicePage<T
   void _pick(T value) {
     if (_picked || !mounted) return;
     _picked = true;
-    Feel.tap();
     Navigator.of(context).pop(value);
   }
 
   @override
   Widget build(BuildContext context) {
     final data = NativeSettingsData(context.l10n);
-    final rows = <NativeRow>[
-      for (final (index, choice) in widget.choices.indexed)
-        () {
-          final checked = choice.value == widget.selected;
-          final id = 'choice-$index';
-          if (!checked) data.actions[id] = (next) {
-            if (next == true) _pick(choice.value);
-          };
-          return {
-            'id': id,
-            'kind': 'radio',
-            'title': choice.title,
-            if (choice.icon case final icon?) 'icon': icon.codePoint,
-            'detail': [
-              ?choice.subtitle,
-              // Like the sheet, the trailing meta shows only on rows that are
-              // not the current selection; there the check takes its place.
-              if (!checked) ?choice.meta,
-            ].join(' · '),
-            'value': checked,
-            'enabled': !checked,
-          };
-        }(),
-    ];
+    final rows = <NativeRow>[];
+    for (final (index, choice) in widget.choices.indexed) {
+      final checked = choice.value == widget.selected;
+      final detail = [?choice.subtitle, if (!checked) ?choice.meta].join(' · ');
+      rows.add({
+        ...data.link('choice-$index', choice.title, checked ? null : () => _pick(choice.value), detail: detail),
+        'kind': 'radio',
+        'icon': ?choice.icon?.codePoint,
+        'value': checked,
+      });
+    }
     return NativeSettingsPage(
       title: widget.title,
+      scope: (widget.choices, widget.selected),
       data: data,
       groups: [data.group('choices', '', rows)],
     );

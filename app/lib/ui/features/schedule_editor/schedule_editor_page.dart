@@ -22,6 +22,7 @@ import '../../../state/connection_state.dart';
 import '../../../state/features_state.dart';
 import '../../../state/hosts_state.dart';
 import '../../../state/models_state.dart';
+import '../../../state/read_list_identity.dart' show readListConnection;
 import '../../../state/schedule_editor_state.dart';
 import '../../../state/sessions_state.dart';
 import '../../chat/model_sheet.dart';
@@ -34,7 +35,10 @@ import '../../shell/page_frame.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../feature_widgets.dart';
+import '../native_feature_page.dart' show nativeActionsProvider;
 import 'cron.dart';
+import 'native_schedule_choice.dart';
+import 'native_schedule_zone.dart';
 import 'schedule_authorization.dart';
 import 'schedule_draft.dart';
 import 'schedule_pickers.dart';
@@ -75,6 +79,10 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
   ModelSelection? _model;
 
   bool _saving = false;
+  late final HostRef _openingHost;
+  HostConnection? _openingConnection;
+  bool _retired = false;
+  int _connectionRevision = 0;
   ScheduleAuthorization? _authorization;
   String? _authorizationError;
   Map<_F, String> _errors = const {};
@@ -109,6 +117,8 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
   @override
   void initState() {
     super.initState();
+    _openingHost = ref.read(activeHostProvider);
+    _openingConnection = readListConnection(ref.read(activeConnectionProvider), _openingHost);
     _clean = _signature();
   }
 
@@ -152,9 +162,36 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
     }
   }
 
+  // A picker returns a typed value, never an index into a possibly refreshed
+  // host list. Drop its result if the editor was replaced or reconnected.
+  Future<T?> _pickNative<T>(Widget page) async {
+    final origin = ModalRoute.of(context);
+    if (_retired || _saving || origin?.isCurrent == false || ref.read(activeHostProvider) != _openingHost) return null;
+    final revision = _connectionRevision;
+    final connection = readListConnection(ref.read(activeConnectionProvider), _openingHost);
+    final generation = connection?.client.mux.generation;
+    final value = await Navigator.of(context).push<T>(MaterialPageRoute<T>(builder: (_) => page));
+    if (value == null ||
+        !mounted ||
+        _retired ||
+        _saving ||
+        revision != _connectionRevision ||
+        origin?.isCurrent == false ||
+        ref.read(activeHostProvider) != _openingHost ||
+        !identical(readListConnection(ref.read(activeConnectionProvider), _openingHost), connection) ||
+        !identical(connection?.client.mux.generation, generation)) {
+      return null;
+    }
+    return value;
+  }
+
+  Future<T?> _choose<T>({required String title, required List<Choice<T>> choices, required T selected}) =>
+      ref.read(nativeActionsProvider)
+      ? _pickNative<T>(NativeScheduleChoicePage<T>(title: title, choices: choices, selected: selected))
+      : showChoiceSheet<T>(context, title: title, choices: choices, selected: selected);
+
   Future<void> _pickKind(ScheduleDraft draft) async {
-    final kind = await showChoiceSheet<RepeatKind>(
-      context,
+    final kind = await _choose<RepeatKind>(
       title: context.l10n.featuresRepeat,
       selected: draft.kind,
       choices: [for (final MapEntry(:key, :value) in repeatLabels.entries) Choice(key, value)],
@@ -188,14 +225,15 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
   }
 
   Future<void> _pickZone(ScheduleDraft draft, String device) async {
-    final picked = await showZoneSheet(context, selected: draft.timeZone, device: device, at: _now);
+    final picked = ref.read(nativeActionsProvider)
+        ? await _pickNative<String>(NativeScheduleZonePage(selected: draft.timeZone, device: device, at: _now))
+        : await showZoneSheet(context, selected: draft.timeZone, device: device, at: _now);
     if (picked == null || !mounted) return;
     _update(_draft!.copyWith(timeZone: picked));
   }
 
   Future<void> _pickConversation(List<SessionSummary> sessions) async {
-    final picked = await showChoiceSheet<String>(
-      context,
+    final picked = await _choose<String>(
       title: context.l10n.featuresChat,
       selected: _sessionId ?? '',
       choices: [
@@ -204,12 +242,12 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
       ],
     );
     if (picked == null || !mounted) return;
+    if (picked.isNotEmpty && ref.read(sessionsProvider).value?.any((s) => s.sessionId == picked) != true) return;
     setState(() => _sessionId = picked.isEmpty ? null : picked);
   }
 
   Future<void> _pickWorkspace(List<Workspace> workspaces) async {
-    final picked = await showChoiceSheet<String>(
-      context,
+    final picked = await _choose<String>(
       title: context.l10n.featuresWorkspace,
       selected: _workspaceId ?? '',
       choices: [
@@ -219,6 +257,8 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
       ],
     );
     if (picked == null || !mounted) return;
+    if (picked.isNotEmpty && ref.read(hostWorkspacesProvider).value?.any((w) => w.workspaceId == picked) != true)
+      return;
     setState(() => _workspaceId = picked.isEmpty ? null : picked);
   }
 
@@ -254,7 +294,7 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
 
   Future<void> _save() async {
     final draft = _draft;
-    if (draft == null) return;
+    if (draft == null || _saving || _retired || ref.read(activeHostProvider) != _openingHost) return;
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _formError = null;
@@ -263,8 +303,11 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
     final errors = _validate(draft);
     _showErrors(errors);
     if (errors.isNotEmpty) return;
-    final conn = ref.read(activeConnectionProvider).value;
-    if (conn == null) return setState(() => _formError = context.l10n.commonEngineUnreachable);
+    final conn = readListConnection(ref.read(activeConnectionProvider), _openingHost);
+    if (conn == null || !identical(conn, _openingConnection)) {
+      setState(() => _formError = context.l10n.commonEngineUnreachable);
+      return;
+    }
     final authorization = ScheduleAuthorization(
       conn.client,
       sessionId: widget.task?.sessionId ?? _sessionId,
@@ -298,9 +341,11 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
 
   bool _currentSave(ScheduleAuthorization authorization) =>
       mounted &&
+      !_retired &&
+      ref.read(activeHostProvider) == _openingHost &&
       identical(_authorization, authorization) &&
       authorization.active &&
-      identical(ref.read(activeConnectionProvider).value?.client, authorization.client);
+      identical(readListConnection(ref.read(activeConnectionProvider), _openingHost)?.client, authorization.client);
 
   void _authorizationChanged() {
     if (mounted) setState(() => _authorizationError = null);
@@ -416,15 +461,28 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(activeHostProvider, (_, _) => _abandonSave());
-    ref.listen(activeConnectionProvider.select((value) => value.value?.client), (_, client) {
-      if (_authorization case final authorization? when !identical(authorization.client, client)) _abandonSave();
+    ref.listen(activeHostProvider, (_, host) {
+      if (host != _openingHost) _retired = true;
+      _abandonSave();
+    });
+    ref.listen(activeConnectionProvider, (_, next) {
+      _connectionRevision++;
+      final connection = readListConnection(next, _openingHost);
+      if (connection != null && _openingConnection != null && !identical(connection, _openingConnection)) {
+        _retired = true;
+      }
+      if (_authorization case final authorization? when !identical(authorization.client, connection?.client)) {
+        _abandonSave();
+      }
     });
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final colors = DshColors.of(context);
-    final connected = ref.watch(activeConnectionProvider).value != null;
+    final connection = readListConnection(ref.watch(activeConnectionProvider), _openingHost);
+    _openingConnection ??= connection;
+    final owned = ref.watch(activeHostProvider) == _openingHost && !_retired;
+    final connected = owned && connection != null && identical(connection, _openingConnection);
     final device = ref.watch(deviceTimeZoneProvider).value;
     if (_draft == null && device != null) _start(device);
     final draft = _draft;
@@ -494,7 +552,10 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
               anchor: _isEdit && draft == _initial ? widget.task!.scheduledAt : null,
             ),
           ),
-        if (!_isEdit) _placeSection(),
+        if (!owned)
+          Padding(padding: kSettingsGroupMargin, child: Text(l10n.voiceScribeHostChanged))
+        else if (!_isEdit && connected)
+          _placeSection(),
         SmoothSize(
           duration: AppMotion.of(context, AppMotion.standard),
           curve: AppMotion.std,
@@ -509,7 +570,7 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
                       Expanded(
                         child: Text(_formError!, style: theme.textTheme.bodySmall?.copyWith(color: colors.danger)),
                       ),
-                      if (_failedSession case final id?)
+                      if (_failedSession case final id? when owned)
                         FormSmallButton(
                           label: l10n.featuresScheduleOpenChat,
                           onPressed: () => openSessionInChat(context, ref, id),
@@ -594,7 +655,7 @@ class _ScheduleEditorPageState extends ConsumerState<ScheduleEditorPage> {
   List<Widget> _timingRows(ScheduleDraft draft, String device) {
     final l10n = context.l10n;
     if (_customRule) return [SettingsTile(title: l10n.featuresRepeat, value: Text(l10n.featuresRepeatCustom))];
-    final enabled = !_saving;
+    final enabled = !_saving && !_retired;
     final rows = <Widget>[
       SettingsTile(
         title: l10n.featuresRepeat,

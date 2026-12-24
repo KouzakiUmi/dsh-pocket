@@ -5,12 +5,18 @@
 
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/header_schedule_state.dart';
+import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../plugins/support/fake_plugin_host.dart';
+
+class _LocalHost extends ActiveHostController {
+  @override
+  HostRef build() => HostRef.local;
+}
 
 class _Current extends CurrentSessionController {
   _Current(this.id);
@@ -59,6 +65,7 @@ void main() {
     client = DshClient.withCarrier(carrier);
     container = ProviderContainer(
       overrides: [
+        activeHostProvider.overrideWith(_LocalHost.new),
         activeConnectionProvider.overrideWithValue(AsyncData(fakeHost(client))),
         currentSessionProvider.overrideWith(() => _Current('s1')),
       ],
@@ -76,13 +83,19 @@ void main() {
       _record('late', '晚报', '2026-10-25T13:30:00.000Z'),
       _record('early', '早报', '2026-10-25T01:00:00.000Z'),
     ];
-    expect(await container.read(sessionSchedulesProvider('s1').future), isNull, reason: 'not ready yet: nothing asked');
+    expect(
+      await container.read(sessionSchedulesProvider(('s1', container.read(scheduleConnectionProvider))).future),
+      isNull,
+      reason: 'not ready yet: nothing asked',
+    );
     expect(carrier.argsOf('schedule/catalog'), isEmpty);
     expect(container.read(headerSchedulesProvider).shown, isFalse);
 
     await client.mux.start();
     await settle();
-    final tasks = await container.read(sessionSchedulesProvider('s1').future);
+    final tasks = await container.read(
+      sessionSchedulesProvider(('s1', container.read(scheduleConnectionProvider))).future,
+    );
     expect(tasks!.map((t) => t.id), ['early', 'late']);
     expect(carrier.argsOf('schedule/catalog'), hasLength(1));
     final header = container.read(headerSchedulesProvider);
@@ -112,7 +125,9 @@ void main() {
     ];
     await client.mux.start();
     await settle();
-    final tasks = await container.read(sessionSchedulesProvider('s1').future);
+    final tasks = await container.read(
+      sessionSchedulesProvider(('s1', container.read(scheduleConnectionProvider))).future,
+    );
     expect(tasks!.map((t) => t.id), ['mine', 'involved']);
   });
 
@@ -120,13 +135,13 @@ void main() {
     carrier.handlers['schedule/catalog'] = (_) => [_record('a', '日报', '2026-10-25T01:00:00.000Z')];
     await client.mux.start();
     await settle();
-    await container.read(sessionSchedulesProvider('s1').future);
+    await container.read(sessionSchedulesProvider(('s1', container.read(scheduleConnectionProvider))).future);
     expect(container.read(headerSchedulesProvider).tasks, hasLength(1));
 
     carrier.handlers['schedule/catalog'] = (_) => <Object?>[];
     carrier.emit('schedule/changed', {'sessionId': 's1'});
     await settle();
-    await container.read(sessionSchedulesProvider('s1').future);
+    await container.read(sessionSchedulesProvider(('s1', container.read(scheduleConnectionProvider))).future);
     expect(carrier.argsOf('schedule/catalog'), hasLength(2));
     expect(container.read(headerSchedulesProvider).shown, isFalse);
   });
@@ -135,7 +150,7 @@ void main() {
     carrier.handlers['schedule/catalog'] = (_) => [_record('a', '日报', '2026-10-25T01:00:00.000Z')];
     await client.mux.start();
     await settle();
-    await container.read(sessionSchedulesProvider('s1').future);
+    await container.read(sessionSchedulesProvider(('s1', container.read(scheduleConnectionProvider))).future);
 
     carrier.handlers['schedule/catalog'] = (_) => throw const DshRemoteException('internal_error', 'boom');
     carrier.emit('schedule/changed', {'sessionId': 's1'});
@@ -146,6 +161,24 @@ void main() {
     expect(header.shown, isTrue, reason: 'the clock keeps its last tasks');
     expect(header.tasks.single.title, '日报');
     expect(carrier.argsOf('schedule/catalog'), hasLength(2), reason: 'no automatic retry');
+  });
+
+  test('a new connection cannot inherit same-ID tasks while loading or after failure', () async {
+    carrier.handlers['schedule/catalog'] = (_) => [_record('same', '旧主机', '2026-10-25T01:00:00.000Z')];
+    await client.mux.start();
+    await settle();
+    expect(container.read(headerSchedulesProvider).tasks.single.title, '旧主机');
+    final replacement = FakePluginCarrier();
+    final other = DshClient.withCarrier(replacement);
+    addTearDown(other.close);
+    replacement.handlers['schedule/catalog'] = (_) => throw const DshRemoteException('internal_error', 'offline');
+    await other.mux.start();
+    await settle();
+    container.updateOverrides([activeConnectionProvider.overrideWithValue(AsyncData(fakeHost(other)))]);
+    expect(container.read(headerSchedulesProvider).shown, isFalse);
+    await settle();
+    expect(container.read(headerSchedulesProvider).failed, isTrue);
+    expect(container.read(headerSchedulesProvider).tasks, isEmpty);
   });
 
   test('a first read that fails shows nothing', () async {

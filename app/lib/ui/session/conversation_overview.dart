@@ -616,7 +616,8 @@ class _Basics extends ConsumerWidget {
     final localVersion = ref.watch(localRuntimeProvider.select((r) => r.status.dshVersion));
     final version = (connection?.isLocal ?? true) ? localVersion : connection?.client.carrier.hostVersion;
     final workspace = folderLabel(cwd);
-    final schedules = ref.watch(sessionSchedulesProvider(sessionId)).value ?? const <ScheduleTask>[];
+    final scheduleSource = sessionSchedulesProvider((sessionId, ref.watch(scheduleConnectionProvider)));
+    final schedules = ref.watch(scheduleSource).value ?? const <ScheduleTask>[];
     final next = schedules.firstOrNull?.scheduledAt;
     VoidCallback? pick() => readOnly ? null : () => _pickModel(context, ref, effective);
     ListPageRow setting({

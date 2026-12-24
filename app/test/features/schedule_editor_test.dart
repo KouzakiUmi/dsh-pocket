@@ -12,6 +12,7 @@ import 'package:dsh_app/ui/common/app_sheet.dart';
 import 'package:dsh_app/ui/chat/widgets/question_card.dart';
 import 'package:dsh_app/ui/chat/widgets/schedule_question_body.dart';
 import 'package:dsh_app/runtime/runtime_state.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/models_state.dart';
@@ -19,6 +20,8 @@ import 'package:dsh_app/state/schedule_editor_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/common/search_capsule.dart';
+import 'package:dsh_app/ui/features/schedule_editor/native_schedule_choice.dart';
+import 'package:dsh_app/ui/features/schedule_editor/native_schedule_zone.dart';
 import 'package:dsh_app/ui/features/schedule_editor/schedule_draft.dart';
 import 'package:dsh_app/ui/features/schedule_editor/schedule_editor_page.dart';
 import 'package:dsh_app/ui/features/schedule_editor/schedule_pickers.dart';
@@ -27,6 +30,7 @@ import 'package:dsh_app/ui/settings/settings_widgets.dart' show SegmentedPill;
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -34,6 +38,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../chat/support/harness.dart';
 import '../plugins/support/fake_plugin_host.dart';
 import '../notify/schedule_authorization_checks.dart';
+import '../support/native_settings_view.dart';
 
 /// Saturday 2026-10-24 15:20 in Shanghai.
 final _now = DateTime.utc(2026, 10, 24, 7, 20);
@@ -827,6 +832,72 @@ void main() {
     expect(card.right - pill.right, moreOrLessEquals(16, epsilon: 0.01));
     final label = tester.getRect(find.descendant(of: row, matching: find.text('每')));
     expect(label.left - card.left, moreOrLessEquals(16, epsilon: 0.01));
+  });
+
+  testWidgets('Android editor wires repeat, zone, workspace and session pickers to the opening host', (tester) async {
+    usePhoneView(tester);
+    late MethodChannel channel;
+    late Map model;
+    mockNativeSettingsView((c, m) {
+      channel = c;
+      model = m;
+    });
+    await tester.pumpWidget(
+      testApp(
+        ScheduleEditorPage(now: _now),
+        overrides: [...overrides(), operatingSystemProvider.overrideWithValue('android')],
+      ),
+    );
+    await pumpFrames(tester);
+    final container = ProviderScope.containerOf(tester.element(find.byType(ScheduleEditorPage)), listen: false);
+    Future<void> open(String title) async {
+      await reveal(tester, find.text(title));
+      await tester.tap(find.text(title));
+      await pumpFrames(tester);
+      expect(model['title'], title);
+    }
+
+    Future<void> choose(String title) async {
+      final row = (model['groups'] as List)
+          .cast<Map>()
+          .expand((g) => (g['rows'] as List).cast<Map>())
+          .singleWhere((r) => r['title'] == title);
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(
+          MethodCall('row', {'id': row['id'], 'value': true, 'viewEpoch': model['viewEpoch']}),
+        ),
+        (_) {},
+      );
+      await pumpFrames(tester);
+    }
+
+    await open('重复');
+    expect(find.byType(NativeScheduleChoicePage<RepeatKind>), findsOneWidget);
+    await choose('工作日');
+    expect(find.text('工作日'), findsWidgets);
+    await open('时区');
+    expect(find.byType(NativeScheduleZonePage), findsOneWidget);
+    await choose('东京');
+    expect(find.textContaining('东京'), findsWidgets);
+    await open('工作区');
+    await choose('blog');
+    expect(find.text('blog'), findsWidgets);
+    await open('对话');
+    expect(find.byType(NativeScheduleChoicePage<String>), findsOneWidget);
+    await choose('修复登录按钮重复提交');
+    expect(find.text('修复登录按钮重复提交'), findsOneWidget);
+    expect(find.text('工作区'), findsNothing);
+    await open('对话');
+    await choose('新对话');
+    expect(find.text('blog'), findsOneWidget);
+    await open('对话');
+    (container.read(activeHostProvider.notifier) as _ActiveHost).switchHost();
+    await pumpFrames(tester);
+    await choose('每天的构建检查');
+    expect(find.text('每天的构建检查'), findsNothing);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, '创建')).onPressed, isNull);
+    expect(carrier.argsOf('session/prompt'), isEmpty);
   });
 
   testWidgets('time-zone sheet: the shared search capsule filters and clears', (tester) async {

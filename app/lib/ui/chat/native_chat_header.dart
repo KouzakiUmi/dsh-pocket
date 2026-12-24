@@ -122,7 +122,7 @@ class _AndroidChatHeaderState extends ConsumerState<_AndroidChatHeader> with Sch
     if (schedules.shown && schedules.sessionId == session) {
       final now = ref.watch(scheduleClockProvider)();
       retickIn(untilNextDay(now));
-      add('schedule', headerScheduleLabel(schedules.tasks, now), () {
+      add('schedule', nativeToolbarText(headerScheduleLabel(schedules.tasks, now)), () {
         if (ref.read(headerSchedulesProvider) != schedules) return;
         Feel.tick();
         unawaited(showHeaderSchedules(context, sessionId: schedules.sessionId!, tasks: schedules.tasks));

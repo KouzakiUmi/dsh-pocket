@@ -81,7 +81,9 @@ Future<(_Panels, Future<String?>)> _open(
           body: FilledButton(
             onPressed: () {
               result.value = Navigator.of(context).push<String>(
-                MaterialPageRoute(builder: (_) => NativeScheduleZonePage(selected: selected, device: device)),
+                MaterialPageRoute(
+                  builder: (_) => NativeScheduleZonePage(selected: selected, device: device),
+                ),
               );
             },
             child: const Text('open'),
@@ -126,13 +128,13 @@ void main() {
     expect(pinned.first['value'], false);
     expect(pinned.first['enabled'], true);
 
-    // Pinned zones are out of both sections; UTC is not 常用.
+    // Pinned zones are out of both sections; UTC has a localized name.
     final commonNames = [for (final r in panels.rows('common')) r['detail'] as String];
     expect(commonNames.any((d) => d.contains('Asia/Shanghai')), isFalse);
     expect(commonNames.any((d) => d.contains('Europe/Paris')), isFalse);
     expect(commonNames.any((d) => d.contains('Asia/Tokyo')), isTrue);
-    expect(panels.rows('all').map((r) => r['title']), contains(zh.featuresZoneUTC));
-    expect(panels.rows('all').length, greaterThan(100));
+    expect(panels.rows('common').map((r) => r['title']), contains(zh.featuresZoneUTC));
+    expect(panels.rows('all'), isNotEmpty);
   });
 
   testWidgets('a query narrows the list, keeps row numbers and shows no results', (tester) async {
@@ -140,12 +142,11 @@ void main() {
 
     // Rows keep their unfiltered position: the tapped id always names the
     // same zone, however deep the search is.
-    final before = panels.ids('common') + panels.ids('all');
+    final shanghai = panels.ids('pinned').single;
     final epoch = panels.model['viewEpoch'];
     await panels.row(tester, 'filter-query', value: 'shanghai');
-    final after = panels.ids('common') + panels.ids('all');
-    expect(after, hasLength(1));
-    expect(before.contains(after.single), isTrue);
+    expect(panels.ids('all'), [shanghai]);
+    expect(panels.rows('common'), isEmpty);
     expect(panels.rows('pinned'), isEmpty);
 
     // Typing never resets the view epoch, so the native field keeps focus.
@@ -161,6 +162,23 @@ void main() {
     expect(panels.rows('common'), isNotEmpty);
     expect(panels.rows('all'), isNotEmpty);
     expect(panels.rows('pinned'), hasLength(1));
+  });
+
+  testWidgets('the first frame is bounded, but search can find a zone beyond the loaded rows', (tester) async {
+    final (panels, result) = await _open(tester);
+    final initial = panels.ids('all');
+    expect(initial, hasLength(40));
+    final more = panels.ids('paging').single;
+    await panels.row(tester, more);
+    expect(panels.ids('all'), hasLength(80));
+    expect(panels.ids('all').take(40), initial);
+    await panels.row(tester, more);
+    expect(panels.ids('all'), hasLength(80));
+    await panels.row(tester, 'filter-query', value: 'Pacific/Kiritimati');
+    expect(panels.rows('paging'), isEmpty);
+    expect(panels.rows('all').single['detail'], contains('Pacific/Kiritimati'));
+    await panels.row(tester, panels.ids('all').single);
+    expect(await result, 'Pacific/Kiritimati');
   });
 
   testWidgets('picking a row pops with its IANA name and late taps are inert', (tester) async {

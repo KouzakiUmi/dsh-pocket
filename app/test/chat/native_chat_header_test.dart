@@ -2,11 +2,15 @@ import 'package:dsh_app/desktop/platform.dart';
 import 'package:dsh_app/speech/speech_settings.dart';
 import 'package:dsh_app/state/agents_state.dart';
 import 'package:dsh_app/state/android_features.dart';
+import 'package:dsh_app/state/header_schedule_state.dart';
+import 'package:dsh_app/state/schedule_editor_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/ui/agents/header_agents.dart' show HeaderBack;
 import 'package:dsh_app/ui/chat/chat_header.dart';
 import 'package:dsh_app/ui/chat/model_sheet.dart' show ModelChip;
 import 'package:dsh_app/ui/common/status_dot.dart' show StatusTone;
+import 'package:dsh_app/ui/settings/native_settings_page.dart';
+import 'package:dsh_client/dsh_client.dart' show ScheduleTask;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -31,6 +35,11 @@ class _HeaderViews {
       final type = args['viewType'] as String;
       viewTypes.add(type);
       final id = args['id'];
+      if (type == 'dsh/native/settings_page') {
+        final settings = MethodChannel('$type/$id');
+        messenger.setMockMethodCallHandler(settings, (call) async => null);
+        addTearDown(() => messenger.setMockMethodCallHandler(settings, null));
+      }
       if (type != _viewType) return id;
       final channel = MethodChannel('$_viewType/$id');
       channels.add(channel);
@@ -460,6 +469,38 @@ void main() {
     await pumpFrames(tester, 3);
     expect(events, ['back-b']);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the Android clock opens the conversation schedule directly on its native page', (tester) async {
+    usePhoneView(tester);
+    final views = _HeaderViews()..install();
+    const task = ScheduleTask(
+      id: 'private-id',
+      sessionId: 's1',
+      kind: 'every',
+      title: '检查构建',
+      everySeconds: 7200,
+      prompt: 'private instruction',
+      active: true,
+      record: {},
+    );
+    await tester.pumpWidget(
+      testApp(
+        _host(const ChatHeader(title: '会话', status: HeaderStatus(StatusTone.ok, '本机'))),
+        overrides: [
+          ...ChatHarness(session: 's1').overrides,
+          operatingSystemProvider.overrideWithValue('android'),
+          sessionSchedulesProvider.overrideWith((ref, key) async => const [task]),
+          deviceTimeZoneProvider.overrideWith((ref) async => 'UTC'),
+        ],
+      ),
+    );
+    await pumpFrames(tester);
+    expect(views.itemOf('schedule')?['label'], contains(task.title));
+    await views.pick('schedule');
+    await pumpFrames(tester);
+    expect(views.viewTypes, contains('dsh/native/settings_page'));
+    expect(tester.widget<NativeSettingsPage>(find.byType(NativeSettingsPage)).title, task.title);
   });
 
   testWidgets('switching sessions with the same title retires picks from the old session', (tester) async {

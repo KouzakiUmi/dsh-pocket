@@ -203,7 +203,7 @@ void main() {
     expect(find.byKey(const ValueKey('chat-schedule')), findsNothing);
 
     scheduled.on = true;
-    ProviderScope.containerOf(tester.element(find.byType(ChatHeader))).invalidate(sessionSchedulesProvider('s1'));
+    ProviderScope.containerOf(tester.element(find.byType(ChatHeader))).invalidate(sessionSchedulesProvider(('s1', fakeConnection)));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('chat-schedule')), findsOneWidget);
     expect(tester.getRect(find.byType(ModelChip)).width, lessThan(plainChip.width));
@@ -218,7 +218,7 @@ void main() {
 
     // And goes back to the plain pill.
     scheduled.on = false;
-    ProviderScope.containerOf(tester.element(find.byType(ChatHeader))).invalidate(sessionSchedulesProvider('s1'));
+    ProviderScope.containerOf(tester.element(find.byType(ChatHeader))).invalidate(sessionSchedulesProvider(('s1', fakeConnection)));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('chat-schedule')), findsNothing);
     expect(_rect(tester, 'chat-title-pill'), plainPill);

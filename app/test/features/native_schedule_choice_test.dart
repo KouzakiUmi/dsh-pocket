@@ -30,8 +30,7 @@ class _Panel {
     });
   }
 
-  List<Map> get rows =>
-      [for (final group in model!['groups'] as List) ...((group as Map)['rows'] as List).cast<Map>()];
+  List<Map> get rows => [for (final group in model!['groups'] as List) ...((group as Map)['rows'] as List).cast<Map>()];
 
   Map row(String id) => rows.singleWhere((row) => row['id'] == id);
 
@@ -217,8 +216,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(NativeScheduleChoicePage<_Kind>), findsNothing);
     expect(await result.future, _Kind.daily);
-    // The opener's route is gone too: a second pop would have removed it.
-    expect(find.text('open'), findsNothing);
+    // A second pop would have removed the opener too.
+    expect(find.text('open'), findsOneWidget);
   });
 
   testWidgets('taps on different rows in flight still yield the first value once', (tester) async {
@@ -232,6 +231,6 @@ void main() {
     await panel.tap(tester, 'choice-1');
     await tester.pumpAndSettle();
     expect(await result.future, _Kind.weekly);
-    expect(find.text('open'), findsNothing);
+    expect(find.text('open'), findsOneWidget);
   });
 }

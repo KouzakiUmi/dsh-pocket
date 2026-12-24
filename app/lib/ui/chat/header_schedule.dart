@@ -19,9 +19,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/agent_backend_state.dart' show activeAgentBackendProvider;
 import '../../state/connection_state.dart';
 import '../../state/header_schedule_state.dart';
+import '../../state/hosts_state.dart' show activeHostProvider;
+import '../../state/read_list_identity.dart' show readListLiveConnectionProvider;
 import '../../state/schedule_editor_state.dart';
+import '../../state/sessions_state.dart' show currentSessionProvider;
 import '../common/app_sheet.dart';
 import '../common/empty_view.dart';
 import '../common/feature_tile.dart';
@@ -29,10 +33,13 @@ import '../common/list_page_row.dart';
 import '../common/sheet_navigator.dart';
 import '../common/sheet_title_bar.dart';
 import '../common/smooth_size.dart';
+import '../features/native_feature_page.dart';
 import '../features/schedules_page.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'header_schedule_format.dart';
+
+part 'native_header_schedule.dart';
 
 /// Rebuilds the moment a time on screen would read differently (a distance
 /// drops a unit, a day turns over).
@@ -189,6 +196,10 @@ class _HeaderScheduleCapState extends ConsumerState<HeaderScheduleCap> with Sche
 /// 「管理」 closes the sheet and pushes the task's detail page where
 /// [context] lives.
 Future<void> showHeaderSchedules(BuildContext context, {required String sessionId, required List<ScheduleTask> tasks}) {
+  final container = ProviderScope.containerOf(context, listen: false);
+  if (container.read(nativeActionsProvider)) {
+    return _openNativeSchedules(context, container, sessionId, tasks);
+  }
   final navigator = Navigator.of(context);
   return showAppSheet<void>(
     context,
@@ -241,7 +252,7 @@ class _RefreshFailed extends ConsumerWidget {
         iconColor: DshColors.of(context).warning,
         title: context.l10n.viewScheduleRefreshFailed,
         meta: context.l10n.commonRetry,
-        onTap: () => ref.invalidate(sessionSchedulesProvider(sessionId)),
+        onTap: () => ref.invalidate(sessionSchedulesProvider((sessionId, ref.read(scheduleConnectionProvider)))),
       ),
     ],
   );
@@ -263,7 +274,7 @@ class _ScheduleTaskSheetListState extends ConsumerState<ScheduleTaskSheetList> w
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final colors = DshColors.of(context);
-    final read = ref.watch(sessionSchedulesProvider(widget.sessionId));
+    final read = ref.watch(sessionSchedulesProvider((widget.sessionId, ref.watch(scheduleConnectionProvider))));
     final tasks = read.value ?? const <ScheduleTask>[];
     final now = ref.watch(scheduleClockProvider)();
     final deviceZone = ref.watch(deviceTimeZoneProvider).value;
@@ -306,23 +317,24 @@ class _ScheduleTaskSheetListState extends ConsumerState<ScheduleTaskSheetList> w
   }
 
   Widget _row(BuildContext context, ScheduleTask task, DateTime now, String? deviceZone, DshColors colors) {
-    final at = task.scheduledAt;
-    final overdue = at != null && !at.isAfter(now);
-    final rule = scheduleRuleLine(task, deviceZone: deviceZone, at: now);
-    final when = at == null
-        ? null
-        : overdue
-        ? scheduleRelative(at, now)
-        : context.l10n.viewScheduleNext(scheduleStamp(at, now));
+    final overdue = task.scheduledAt?.isAfter(now) == false;
     return ListPageRow(
       icon: task.recurring ? AppIcons.recurring : AppIcons.automation,
       title: task.title.isEmpty ? context.l10n.viewScheduleUntitled : task.title,
-      subtitle: when == null ? rule : '$rule · $when',
+      subtitle: _scheduleSummary(context, task, now, deviceZone),
       subtitleColor: overdue ? colors.warning : null,
       onTap: () => SheetNavigator.of(context)
           .push((_) => ScheduleTaskSheetPage(sessionId: widget.sessionId, initial: task, onManage: widget.onManage)),
     );
   }
+}
+
+String _scheduleSummary(BuildContext context, ScheduleTask task, DateTime now, String? deviceZone) {
+  final rule = scheduleRuleLine(task, deviceZone: deviceZone, at: now);
+  final at = task.scheduledAt;
+  if (at == null) return rule;
+  final when = at.isAfter(now) ? context.l10n.viewScheduleNext(scheduleStamp(at, now)) : scheduleRelative(at, now);
+  return '$rule · $when';
 }
 
 /// One task: its rule, its next runs on this phone's clock (the first with
@@ -397,7 +409,7 @@ class _ScheduleTaskSheetPageState extends ConsumerState<ScheduleTaskSheetPage> w
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
-    final read = ref.watch(sessionSchedulesProvider(widget.sessionId));
+    final read = ref.watch(sessionSchedulesProvider((widget.sessionId, ref.watch(scheduleConnectionProvider))));
     final listed = read.value;
     final live = listed?.where((t) => t.id == _task.id).firstOrNull;
     if (live != null) _task = live;

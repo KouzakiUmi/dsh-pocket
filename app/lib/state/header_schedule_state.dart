@@ -1,7 +1,7 @@
 // The automation tasks of the conversation on screen, for the chat header's
 // clock. Like the official session header (`dsh-client-ui-schedule`), it
-// reads the conversation's own `schedule/list` rather than the Host-wide
-// catalog, and reads again on `schedule/changed` and on every new ready
+// filters `schedule/catalog` for that conversation, and reads again on
+// `schedule/changed` and on every new ready
 // generation (the official source follows `connection/reset`).
 
 import 'dart:async';
@@ -11,6 +11,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'connection_state.dart';
+import 'hosts_state.dart';
+import 'read_list_identity.dart' show readListConnection;
 import 'sessions_state.dart';
 
 /// The wall clock the schedule surfaces read (tests pin it).
@@ -34,15 +36,25 @@ List<ScheduleTask> soonestFirst(Iterable<ScheduleTask> tasks) {
   return [for (final (_, task) in indexed) task];
 }
 
-/// [sessionId]'s active automation tasks, soonest first.
+/// Keep the last successful result on a same-host refresh, but never expose
+/// that result to a replacement connection with the same conversation id.
+final scheduleConnectionProvider = Provider.autoDispose<HostConnection?>(
+  (ref) => readListConnection(ref.watch(activeConnectionProvider), ref.watch(activeHostProvider)),
+);
+
+/// One connection's active automation tasks for this conversation, soonest first.
 ///
 /// Null while there is no connection, and until the Host is ready: its ready
 /// event runs this again, so a reconnect also refreshes it. A failed read is
 /// not retried behind the user's back; it surfaces as an error that still
 /// carries the last tasks, and the next `schedule/changed` or reconnect reads
 /// again.
-final sessionSchedulesProvider = FutureProvider.autoDispose.family<List<ScheduleTask>?, String>((ref, sessionId) async {
-  final client = ref.watch(activeConnectionProvider).value?.client;
+final sessionSchedulesProvider = FutureProvider.autoDispose.family<List<ScheduleTask>?, (String, HostConnection?)>((
+  ref,
+  key,
+) async {
+  final (sessionId, connection) = key;
+  final client = connection?.client;
   if (client == null) return null;
   final events = client.hostEvents.listen((event) {
     if (event is HostReadyEvent || (event is UnknownHostEvent && event.event == 'schedule/changed')) {
@@ -51,7 +63,10 @@ final sessionSchedulesProvider = FutureProvider.autoDispose.family<List<Schedule
   });
   ref.onDispose(() => unawaited(events.cancel()));
   if (client.mux.state != DshConnectionState.connected) return null;
-  return soonestFirst(await client.sessionSchedules(sessionId));
+  final generation = client.mux.generation;
+  final tasks = await client.sessionSchedules(sessionId);
+  if (!ref.mounted || !identical(generation, client.mux.generation)) return null;
+  return soonestFirst(tasks);
 }, retry: (_, _) => null);
 
 /// What the header's clock shows for the conversation on screen.
@@ -88,6 +103,6 @@ class HeaderSchedules {
 final headerSchedulesProvider = Provider.autoDispose<HeaderSchedules>((ref) {
   final sessionId = ref.watch(currentSessionProvider);
   if (sessionId == null) return const HeaderSchedules();
-  final read = ref.watch(sessionSchedulesProvider(sessionId));
+  final read = ref.watch(sessionSchedulesProvider((sessionId, ref.watch(scheduleConnectionProvider))));
   return HeaderSchedules(sessionId: sessionId, tasks: read.value ?? const [], failed: read.hasError);
 });

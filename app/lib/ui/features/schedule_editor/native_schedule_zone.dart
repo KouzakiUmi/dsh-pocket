@@ -32,6 +32,10 @@ class NativeScheduleZonePage extends StatefulWidget {
 
 class _NativeScheduleZonePageState extends State<NativeScheduleZonePage> {
   late final _zones = allZones(at: widget.at);
+  // Settings rows live in a ScrollView. Don't inflate the entire IANA
+  // database on the first frame or after clearing a search.
+  static const _batch = 40;
+  int _limit = _batch;
   String _query = '';
 
   /// Once a pick is on its way out, later rows are inert: a second tap that
@@ -48,60 +52,69 @@ class _NativeScheduleZonePageState extends State<NativeScheduleZonePage> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final data = NativeSettingsData(l10n);
-    data.filter(l10n.featuresZoneSearchHint, _query, (query) => setState(() => _query = query));
-    final searching = _query.trim().isNotEmpty;
-    final visible = {
-      for (final z in _zones)
-        if (z.matches(_query)) z,
-    };
-
-    // Device first, then the selected zone when it differs; a zone known to
-    // the catalog is pinned once, whatever the search shows.
-    final pinned = <ZoneChoice>[
-      for (final name in {widget.device, widget.selected})
-        if (!searching) ?_zones.where((z) => z.name == name).firstOrNull,
-    ];
-    final pinnedNames = {for (final z in pinned) z.name};
-    final common = <ZoneChoice>[
-      for (final z in _zones)
-        if (!pinnedNames.contains(z.name) && isCommonZone(z.name) && visible.contains(z)) z,
-    ];
-    final rest = <ZoneChoice>[
-      for (final z in _zones)
-        if (!pinnedNames.contains(z.name) && !isCommonZone(z.name) && visible.contains(z)) z,
-    ];
-
-    NativeRow zone(ZoneChoice z) {
-      final i = _zones.indexOf(z);
-      final id = 'zone-$i';
+    final query = _query;
+    final limit = _limit;
+    data.filter(l10n.featuresZoneSearchHint, query, (next) {
+      if (next == _query || _leaving) return;
+      setState(() {
+        _query = next;
+        _limit = _batch;
+      });
+    });
+    final searching = query.trim().isNotEmpty;
+    final pinned = <NativeRow>[];
+    final common = <NativeRow>[];
+    final rest = <NativeRow>[];
+    var more = false;
+    // Keep the unfiltered ordinal and offset order in a single pass. Search
+    // results are a flat list, including matches from the pinned section.
+    for (final (i, z) in _zones.indexed) {
+      if (searching && !z.matches(query)) continue;
       final checked = z.name == widget.selected;
-      if (!checked) {
-        data.actions[id] = (value) {
-          if (value != true) return;
-          _pick(z.name);
-        };
+      final device = z.name == widget.device;
+      final isCommon = !searching && isCommonZone(z.name);
+      if ((searching || (!device && !checked && !isCommon)) && rest.length >= limit) {
+        more = true;
+        continue;
       }
-      final offset = z.offsetLabel;
-      return {
-        'id': id,
+      final name = device ? l10n.featuresZoneThisPhone(z.name) : z.name;
+      final row = <String, Object?>{
+        ...data.link(
+          'zone-$i',
+          z.city,
+          checked
+              ? null
+              : () {
+                  if (_query == query) _pick(z.name);
+                },
+          detail: '${z.offsetLabel} · $name',
+        ),
         'kind': 'radio',
-        'title': z.city,
-        'detail': z.name == widget.device
-            ? '$offset · ${l10n.featuresZoneThisPhone(z.name)}'
-            : '$offset · ${z.name}',
         'value': checked,
-        'enabled': !checked && !_leaving,
       };
+      if (searching) {
+        rest.add(row);
+      } else if (device) {
+        pinned.insert(0, row);
+      } else if (checked) {
+        pinned.add(row);
+      } else {
+        (isCommon ? common : rest).add(row);
+      }
     }
 
     final groups = <NativeRow>[
-      if (pinned.isNotEmpty) data.group('pinned', '', [for (final z in pinned) zone(z)]),
-      if (common.isNotEmpty) data.group('common', l10n.featuresZonesCommon, [for (final z in common) zone(z)]),
-      if (rest.isNotEmpty) data.group('all', l10n.featuresZonesAll, [for (final z in rest) zone(z)]),
-      if (pinned.isEmpty && common.isEmpty && rest.isEmpty)
-        data.group('state', '', [
-          data.info('no-results', l10n.featuresZonesNoMatch, ''),
+      if (pinned.isNotEmpty) data.group('pinned', '', pinned),
+      if (common.isNotEmpty) data.group('common', l10n.featuresZonesCommon, common),
+      if (rest.isNotEmpty) data.group('all', searching ? '' : l10n.featuresZonesAll, rest),
+      if (more)
+        data.group('paging', '', [
+          data.link('more-$limit', l10n.workshopMineLoadMore, () {
+            if (!_leaving && _query == query && _limit == limit) setState(() => _limit += _batch);
+          }),
         ]),
+      if (pinned.isEmpty && common.isEmpty && rest.isEmpty)
+        data.group('state', '', [data.info('no-results', l10n.featuresZonesNoMatch, '')]),
     ];
     return NativeSettingsPage(
       title: l10n.featuresTimeZone,

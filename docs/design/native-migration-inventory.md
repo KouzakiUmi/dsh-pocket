@@ -250,6 +250,12 @@
 - [设置 → 语音 → 语音通话](../../app/lib/ui/settings/voice_settings_page.dart)新增「会话界面语音通话」，新装和旧存档均默认关闭，开关只影响顶栏。外部 Agent 限已连接且空闲的活跃会话；仅跟随本次消息的回显，不唤醒、排队或替人审批。听写、按住说话及其他通话入口不变。
 - 通道、存取、外部 Agent 和 Android 设备用例待 CI 验证；窄屏、大字体、TalkBack、切主机和真实通话待实机确认。
 
+### 开发主线：会话自动化任务（未发布）
+
+- `5b7f95db` 和 `865f239f` 已提供全局任务详情和目录；会话顶栏与概览原先仍打开 Flutter 快捷面板。现在两个入口都在 Android 打开[会话任务页](../../app/lib/ui/chat/native_header_schedule.dart)，复用原生设置页，保留近期运行时间、过期提示、刷新重试、立即运行和管理。非 Android 继续使用原面板。
+- [任务来源](../../app/lib/state/header_schedule_state.dart)按会话和连接区分。同一连接刷新失败保留上次结果；旧快照不能直接发送。目标协议走 `schedule/run`，旧协议仍向原会话排队发送；不自动补发。切会话、换连接、请求迟到和重复点击应在 CI 核验。
+- [任务编辑器](../../app/lib/ui/features/schedule_editor/schedule_editor_page.dart)的重复类型、对话、工作区和[时区搜索](../../app/lib/ui/features/schedule_editor/native_schedule_zone.dart)复用 Android 原生单选行和筛选框。非 Android 和其他业务共用的选择面板未替换。编辑器表单、时间与日期滚轮、月份多选仍未迁移；真机需检查搜索输入、长列表、返回层级和断线恢复。
+
 ### 开发主线：CLI 和历史分支核对（未发布）
 
 - 内置 Devin、Perch、Kiro 按后端 ID 读取[官方标志](../../THIRD_PARTY_NOTICES.md)，不按显示名匹配。Kiro 在本机桥和独立宿主上调用只读 `whoami`，终端返回后重新检测；只传状态，无法判断时保留人工确认入口。双端合成用例待 CI，未使用真实账号验证。

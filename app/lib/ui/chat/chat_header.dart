@@ -32,6 +32,7 @@ import '../common/progressive_blur.dart';
 import '../common/smooth_size.dart';
 import '../common/status_dot.dart';
 import '../common/text_scramble.dart';
+import '../features/native_feature_page.dart' show nativeToolbarText;
 import '../shell/adaptive/adaptive_scaffold.dart' show AdaptiveChrome;
 import '../shell/adaptive/detail_panel_keys.dart';
 import '../theme/app_icons.dart';

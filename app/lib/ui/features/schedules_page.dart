@@ -17,6 +17,7 @@ import '../../state/android_features.dart';
 import '../../state/connection_state.dart';
 import '../../state/features_state.dart';
 import '../../state/hosts_state.dart';
+import '../../state/read_list_identity.dart' show readListConnection;
 import '../../state/schedule_editor_state.dart';
 import '../../state/sessions_state.dart';
 import '../common/app_dialog.dart';
@@ -363,7 +364,7 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
 
   /// The freshest copy of the task: the catalog's, else the last one seen.
   ScheduleTask _current() {
-    final live = ref.read(schedulesProvider).value?.where((t) => t.id == _task.id).firstOrNull;
+    final live = ref.read(schedulesProvider).asData?.value?.where((t) => t.id == _task.id).firstOrNull;
     return live ?? _task;
   }
 
@@ -386,7 +387,7 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
 
   Future<void> _runNow() async {
     if (!_owned || _busy) return;
-    final client = ref.read(activeConnectionProvider).value?.client;
+    final client = readListConnection(ref.read(activeConnectionProvider), _host)?.client;
     if (client == null) return _toast(context.l10n.commonEngineUnreachable);
     final task = _current();
     setState(() => _busy = true);
@@ -450,7 +451,7 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
       return;
     }
     if (ok != true) return;
-    final client = ref.read(activeConnectionProvider).value?.client;
+    final client = readListConnection(ref.read(activeConnectionProvider), _host)?.client;
     if (client == null) return _toast(context.l10n.commonEngineUnreachable);
     Feel.thud();
     setState(() => _busy = true);
@@ -499,7 +500,7 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
-    final task = ref.watch(schedulesProvider).value?.where((t) => t.id == _task.id).firstOrNull ?? _task;
+    final task = ref.watch(schedulesProvider).asData?.value?.where((t) => t.id == _task.id).firstOrNull ?? _task;
     final sessions = ref.watch(sessionsProvider).value;
     final session = sessions?.where((s) => s.sessionId == task.sessionId).firstOrNull;
     final sessionTitle = session?.projections.title?.trim();
@@ -691,7 +692,7 @@ class _ScheduleDetailPageState extends ConsumerState<ScheduleDetailPage> {
           : l10n.featuresScheduleRetention(h.retentionDays!, h.retentionRecords!);
     }
     return NativeSettingsPage(
-      title: task.title.isEmpty ? l10n.featuresScheduleUntitled : task.title,
+      title: task.title.isEmpty ? l10n.featuresScheduleUntitled : nativeToolbarText(task.title),
       data: data,
       // The page's own host: a retired page's rows are turned off, never
       // re-armed for the host that replaced it.
