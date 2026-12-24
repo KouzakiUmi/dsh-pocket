@@ -9,6 +9,9 @@ const ACCOUNT_TYPES = new Set([
   'builderid', 'awsbuilderid', 'iamidentitycenter', 'social', 'google', 'github',
 ]);
 const IDENTITY_FIELDS = ['email', 'userId', 'userName', 'username', 'profileArn'];
+// Under the fail-closed proxy env Kiro 3.x can null email/startUrl while still
+// reporting its cached accountType and region; bare accountType alone is not enough.
+const EVIDENCE_FIELDS = [...IDENTITY_FIELDS, 'region', 'startUrl'];
 const nonEmpty = value => typeof value === 'string' && value.trim().length > 0;
 
 /** Decode the first JSON object, ignoring Kiro's later plain-text Profile block. */
@@ -42,7 +45,7 @@ export function kiroOauthFromJson(output) {
   if (type === 'apikey') {
     return { status: 'missing', detail: 'api-key' };
   }
-  if (!ACCOUNT_TYPES.has(type) || !IDENTITY_FIELDS.some(field => nonEmpty(record[field]))) {
+  if (!ACCOUNT_TYPES.has(type) || !EVIDENCE_FIELDS.some(field => nonEmpty(record[field]))) {
     return { status: 'unknown' };
   }
   return { status: 'ok', detail: 'cli-whoami' };
