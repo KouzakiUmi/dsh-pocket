@@ -369,6 +369,11 @@
 - 原生页承载空报告检查、加载/错误重试、verdict 图标/tint、检查时间/render level、stale 重查、counts/findings/空 findings 与 busy；共享 schema 无标题文字色字段，verdict 语义色通过图标 tint 表达，标题沿用原生默认前景。行 id 为稳定角色/位置，assetId/正文不入 id，路径用 mono detail。
 - ticket 覆盖 generation/revision/route/kind/assetId/主机/active/live 连接/client/tavern/report 快照；host/connection/tavern/report 变化退休旧闭包，recheck 返回复核后再 invalidate 同一 family，旧成功不 invalidate、旧错误不显示。新增 [native_tavern_report_test.dart](../../app/test/tavern/native_tavern_report_test.dart) 16 用例，旧 report/import files 测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
 
+### 开发主线：酒馆书签（未发布）
+
+- Android 的[酒馆书签页](../../app/lib/ui/tavern/tavern_bookmarks_page.dart)（`TavernBookmarksPage`）在 Android 进入[原生书签页](../../app/lib/ui/tavern/native_tavern_bookmarks_page.dart)，非 Android 保留原 Flutter 页；公开构造与 `route` 不变。Dart 保留书签列表、空态、`selectSibling(chatId,nodeId)`、backup busy/gone 错误、gone 清理、成功 `Feel.tick` + `tavernJumpProvider.go` + pop 与删除。
+- 原生页承载摘要、跳转/删除独立 action 行、错误/busy；行 id 仅位置，不携带 chatId/nodeId/preview。请求 ticket 覆盖 generation/chatId/route/主机/active/live 连接/client/tavern/列表快照/位置/bookmark；列表精确 remove/gone cleanup 可自对账，其他列表或路由变化退休旧闭包，迟到成功/错误不跳新聊天、不删新书签、不 pop 新路由。新增 [native_tavern_bookmarks_test.dart](../../app/test/tavern/native_tavern_bookmarks_test.dart)，旧 bookmarks/branch navigation 测试固定非 Android 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
