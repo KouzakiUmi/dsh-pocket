@@ -229,6 +229,19 @@
 - 崩溃证据：[CrashEvidence.kt](../../app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/diagnostics/CrashEvidence.kt) 在 `MainActivity.onCreate` 与 `DshFlutterEngine.getOrCreate` 幂等安装默认未捕获异常处理器，把白名单异常类型与最多 6 行应用/Flutter 类名+文件名:行号写入 `diagnostic-evidence/appErrors`（`source=platform`）后原样委托旧处理器；不写异常消息、聊天内容或系统堆栈。`EvidenceStore` 与 Dart 诊断白名单、位置正则接受这些 Kotlin/Java 位置并新增 `OutOfMemoryError`、`StackOverflowError`、`IllegalStateException`、`NullPointerException`、`IndexOutOfBoundsException`。
 - 回归：[native_message_body_test.dart](../../app/test/chat/native_message_body_test.dart)、[native_message_links_test.dart](../../app/test/chat/native_message_links_test.dart)、[native_panel_placeholder_test.dart](../../app/test/common/native_panel_placeholder_test.dart) 覆盖等价重建不重发、长回复按视口挂载/释放并保持滚动高度、无换行超长代码分段有界且 `join('\n')` 还原原文、嵌套 model 深比较；Kotlin 侧新增 `NativeMessageRenderContentTest`、`CrashEvidenceTest`、扩展 `EvidenceStoreTest` 并更新 `NativeMessageBody/Code/TableTest` 设备回归；Dart 诊断测试覆盖 Kotlin 栈映射。这些 Dart 测试与原生测试类位于既有清单/单测任务，全部待 CI 验证；真机仍需复测长会话快速往返滑动的帧耗时与 PSS 峰值，并在下次崩溃后核对诊断证据是否出现 `source=platform` 的白名单元数据。
 
+### 开发主线：不打扰模式（未发布）
+
+- Android 的[不打扰模式](../../app/lib/ui/phone/dnd_mode_page.dart)（`PhoneDndPage`）在 `operatingSystemProvider == 'android'` 时直接进入[原生设置页](../../app/lib/ui/phone/native_phone_dnd_page.dart)，非 Android 保留原私有 `_FlutterPhoneDndPage`；公开 `dndSummary`、`PhoneChannelLabel`、`shizukuDownloadUrl` 的签名与行为不变，配对/连接弹窗经 `showDndPairDialog`、`showDndConnectDialog` 与原 Flutter 页共用。
+- 状态与业务留在 Dart：`phoneProvider`、`phoneSettingsObservingProvider`、恢复时刷新、`_busy`/`_closing`/`_error`、Root 风险确认、Shizuku 官网跳转、ADB 配对/连接对话框、背景预览弹窗与预览任务过滤、keep/parallelism/视口文案均沿用原页；channel 调用的方法、参数和顺序未改，打开页面、刷新或展开折叠都不会自行选择/授权/keep/运行 su。原生页用 `NativeSettingsPage` 分组平铺原折叠区，折叠状态存在 Dart 的 `_unfolded`，通道行仅展开详情。
+- 回调绑定页面代次、当前主机、连接、`phoneProvider` 的 status/policies 实例与 `_busy`/`_closing`；主机或连接变化（含切回原主机）递增代次并清错误，旧闭包、旧 scope 版本、确认对话框返回后的旧目标都被丢弃，换目标后才返回的写入结果只清 busy；繁忙时禁用写入行并拒绝重复提交，「关闭」仍可取消进行中的授权。原生视图加载失败原位重试/取消，无 Flutter 回退。
+- [Dart 回归](../../app/test/phone/native_phone_dnd_test.dart) 21 用例覆盖原生行与条件块、通道选择与 Root 风险确认、授权成功/失败、ADB 配对/连接弹窗、预览/keep/parallelism/视口、关闭、旧目标/旧快照拒绝、失败重试/取消与非 Android 保留 Flutter；旧 Flutter 页相关测试显式固定非 Android 且断言保留；已接入 `single_mode_tests`。全部待 CI 验证；真机仍需核对折叠行、风险弹窗、ADB 输入与 TalkBack。
+
+### 开发主线：伙伴记忆（未发布）
+
+- Android 的[伙伴记忆](../../app/lib/ui/companion/companion_memory_page.dart)（`CompanionMemoryPage`）在 Android 时直接进入[原生设置页](../../app/lib/ui/companion/native_companion_memory_page.dart)，非 Android 保留私有 `_FlutterCompanionMemoryPage`。Dart 保留 `CompanionMemoryOwner`/`maintenanceWork` 监听、生命周期与 `TickerMode` 感知、3 秒 readiness 轮询、卡片缓存、来源过滤、编辑/忘记/清空弹窗及 `saveManual`/`deleteCard`/`clearNoticeMemories` 的 `expectedRowRev`、`currentValueChange`、`realityKnown` 语义；原生页用 `NativeSettingsPage` 行与 `NativeActionPanel` 承载添加、来源筛选、卡片编辑/忘记与清空通知，卡片只传展示文本、翻译标签、图标与 identity 颜色，位置 id 不携带记忆 ID，通知来源卡只读。
+- 回调凭据包含页面代次、`CompanionMemoryOwner` 实例、`characterId` 与当前主机/连接；更换 owner 或角色、路由返回、页面重建、切主机/连接后旧提交被拒绝，繁忙时禁用写入并防重复；原生加载失败原位重试/取消。合计 512 runes 校验与保存冲突沿用原逻辑。
+- [Dart 回归](../../app/test/companion/native_companion_memory_test.dart) 14 用例覆盖渲染/位置 id/空态/横幅、过滤、编辑保存与冲突、忘记与清空确认、通知卡只读、旧 owner/角色/主机/连接/路由拒绝、生命周期轮询、失败重试/取消与非 Android Flutter；旧 Flutter 页/owner 测试显式固定 iOS 并保留原断言；已接入 `single_mode_tests`。全部待 CI 验证；真机仍需核对长文本行高、TalkBack、轮询与弹窗手势。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
