@@ -189,6 +189,7 @@ jobs:
             test/phone/native_android_shell_test.dart
             test/phone/native_phone_dnd_test.dart
             test/phone/native_phone_skills_page_test.dart
+            test/phone/native_phone_skill_pages_test.dart
             test/providers/native_providers_page_test.dart
             test/providers/native_provider_pages_test.dart
             test/providers/native_provider_model_test.dart
