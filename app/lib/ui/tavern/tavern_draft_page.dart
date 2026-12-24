@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../tavern/tavern_authoring.dart';
 import '../../tavern/tavern_provider.dart';
 import '../../tavern/tavern_tool_turns.dart' show tavernNewId;
@@ -26,13 +27,14 @@ import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'native_tavern_draft_page.dart';
 import 'tavern_character_page.dart';
 import 'tavern_draft_history_page.dart';
 import 'tavern_draft_prompt_page.dart';
 import 'tavern_draft_trial_page.dart';
 import 'tavern_pack_export_page.dart';
 
-class TavernDraftPage extends ConsumerStatefulWidget {
+class TavernDraftPage extends ConsumerWidget {
   const TavernDraftPage({super.key, required this.draftId});
 
   final String draftId;
@@ -41,10 +43,23 @@ class TavernDraftPage extends ConsumerStatefulWidget {
       MaterialPageRoute<void>(builder: (_) => TavernDraftPage(draftId: draftId));
 
   @override
-  ConsumerState<TavernDraftPage> createState() => _TavernDraftPageState();
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
+      ? NativeTavernDraftPage(draftId: draftId)
+      : _FlutterTavernDraftPage(draftId: draftId);
 }
 
-class _TavernDraftPageState extends ConsumerState<TavernDraftPage> {
+/// The complete original page for platforms without the native settings
+/// viewport. Android deliberately has no fallback to this implementation.
+class _FlutterTavernDraftPage extends ConsumerStatefulWidget {
+  const _FlutterTavernDraftPage({required this.draftId});
+
+  final String draftId;
+
+  @override
+  ConsumerState<_FlutterTavernDraftPage> createState() => _FlutterTavernDraftPageState();
+}
+
+class _FlutterTavernDraftPageState extends ConsumerState<_FlutterTavernDraftPage> {
   late final Tavern _tavern = ref.read(tavernProvider);
   final _input = TextEditingController();
 
@@ -802,7 +817,10 @@ class _ChangeTile extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(4, 6, SettingsMetrics.inset, 6),
         child: Row(
           children: [
-            Checkbox(value: selected || applied, onChanged: applied ? null : feelCheck((on) => onSelected(on ?? false))),
+            Checkbox(
+              value: selected || applied,
+              onChanged: applied ? null : feelCheck((on) => onSelected(on ?? false)),
+            ),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -837,7 +855,7 @@ class _RunTile extends ConsumerWidget {
     return SettingsTile(
       icon: AppIcons.askAi,
       tinted: false,
-      title: _TavernDraftPageState._statusText(l10n, summary.status),
+      title: _FlutterTavernDraftPageState._statusText(l10n, summary.status),
       value: Text(shortTime(summary.createdAt.toLocal())),
       onTap: () => unawaited(_open(context, ref)),
     );
@@ -861,7 +879,7 @@ class _RunTile extends ConsumerWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                SheetTitleBar(_TavernDraftPageState._statusText(l10n, run.status)),
+                SheetTitleBar(_FlutterTavernDraftPageState._statusText(l10n, run.status)),
                 Flexible(
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset + 12, 0, SheetTitleBar.inset + 12, 16),
