@@ -186,22 +186,25 @@ void main() {
   testWidgets('turning on confirms in the Flutter risk dialog; cancel skips write and confirm writes', (tester) async {
     final native = FakePhoneNative();
     final views = await _pump(tester, native: native);
+    final actions = tester.widget<NativeSettingsPage>(find.byType(NativeSettingsPage)).data.actions;
 
-    unawaited(views.settingsTap('always-allow-row', value: true));
+    final first = actions['always-allow-row']!(true);
     await _settle(tester);
     expect(find.text(zh.phoneAlwaysAllowWarning), findsOneWidget);
     expect(native.callsOf('setPolicies'), isEmpty);
 
     await tester.tap(find.text(zh.commonCancel));
     await _settle(tester);
+    await first;
     expect(native.callsOf('setPolicies'), isEmpty);
     expect(views.settingsRow('always-allow-row')['value'], isFalse);
 
-    unawaited(views.settingsTap('always-allow-row', value: true));
+    final second = actions['always-allow-row']!(true);
     await _settle(tester);
     expect(find.text(zh.phoneAlwaysAllowWarning), findsOneWidget);
     await tester.tap(find.text(zh.phoneAlwaysAllowConfirm));
     await _settle(tester, 10);
+    await second;
     expect(native.callsOf('setPolicies'), hasLength(1));
     final args = _lastWrite(native);
     expect(args['alwaysAllowEnabled'], isTrue);
@@ -277,7 +280,7 @@ void main() {
     final views = await _pump(tester, native: native);
     final captured = tester.widget<NativeSettingsPage>(find.byType(NativeSettingsPage)).data.actions;
 
-    final pending = views.settingsTap('always-allow-row', value: false);
+    final pending = captured['always-allow-row']!(false);
     await _settle(tester, 4);
     expect(native.callsOf('setPolicies'), hasLength(1));
     expect(views.settingsRow('always-allow-row')['enabled'], isFalse);
@@ -296,7 +299,8 @@ void main() {
     await pending;
     await _settle(tester, 10);
     expect(views.settingsRow('always-allow-row')['enabled'], isTrue);
-    expect(views.settingsRow('always-allow-add')['enabled'], isTrue);
+    expect(views.settingsRow('always-allow-row')['value'], isFalse);
+    expect(views.settingsRows.map((row) => row['id']), ['always-allow-row']);
   });
 
   testWidgets('a refused write keeps policies and shows phoneAlwaysAllowSaveFailed', (tester) async {

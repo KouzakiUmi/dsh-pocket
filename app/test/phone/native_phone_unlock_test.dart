@@ -191,8 +191,9 @@ void main() {
   testWidgets('enabling opens the Flutter confirmation; cancel writes nothing and confirm reads back', (tester) async {
     final native = FakePhoneNative();
     final views = await _pump(tester, native: native);
+    final actions = tester.widget<NativeSettingsPage>(find.byType(NativeSettingsPage)).data.actions;
 
-    unawaited(views.settingsTap('unlock-secretFields', value: true));
+    final first = actions['unlock-secretFields']!(true);
     await _settle(tester);
     expect(find.byType(PhoneUnlockConfirmPage), findsOneWidget);
     expect(find.byType(HoldToConfirmButton), findsOneWidget);
@@ -201,14 +202,19 @@ void main() {
 
     Navigator.of(tester.element(find.byType(PhoneUnlockConfirmPage))).pop();
     await _settle(tester, 10);
+    await first;
     expect(find.byType(PhoneUnlockConfirmPage), findsNothing);
     expect(_writes(native), isEmpty);
     expect(views.settingsRow('unlock-secretFields')['value'], isFalse);
 
-    unawaited(views.settingsTap('unlock-secretFields', value: true));
+    final second = tester
+        .widget<NativeSettingsPage>(find.byType(NativeSettingsPage))
+        .data
+        .actions['unlock-secretFields']!(true);
     await _settle(tester);
     expect(find.byType(PhoneUnlockConfirmPage), findsOneWidget);
     await _hold(tester, const Duration(milliseconds: 1600));
+    await second;
     expect(_writes(native), [
       {'secretFields': true},
     ]);
@@ -222,8 +228,9 @@ void main() {
   testWidgets('a refused enable stays on the confirmation page and shows the save failure', (tester) async {
     final native = FakePhoneNative()..accept = false;
     final views = await _pump(tester, native: native);
+    final action = tester.widget<NativeSettingsPage>(find.byType(NativeSettingsPage)).data.actions['unlock-ownApp']!;
 
-    unawaited(views.settingsTap('unlock-ownApp', value: true));
+    final pending = action(true);
     await _settle(tester);
     expect(find.byType(PhoneUnlockConfirmPage), findsOneWidget);
     await _hold(tester, const Duration(milliseconds: 1600));
@@ -235,6 +242,7 @@ void main() {
     expect(views.settingsRow('unlock-ownApp')['value'], isFalse);
     Navigator.of(tester.element(find.byType(PhoneUnlockConfirmPage))).pop();
     await _settle(tester, 10);
+    await pending;
   });
 
   testWidgets('disabling writes immediately and shows the off notice', (tester) async {
@@ -309,7 +317,7 @@ void main() {
     final views = await _pump(tester, native: native);
     final captured = tester.widget<NativeSettingsPage>(find.byType(NativeSettingsPage)).data.actions;
 
-    final pending = views.settingsTap('unlock-systemPages', value: false);
+    final pending = captured['unlock-systemPages']!(false);
     await _settle(tester, 4);
     expect(_writes(native), hasLength(1));
     for (final unlock in PhoneUnlock.values) {
@@ -400,25 +408,31 @@ void main() {
     final host = _Host(HostRef.local);
     final native = FakePhoneNative();
     final views = await _pump(tester, native: native, host: host);
+    final actions = tester.widget<NativeSettingsPage>(find.byType(NativeSettingsPage)).data.actions;
 
-    unawaited(views.settingsTap('unlock-secretFields', value: true));
+    final first = actions['unlock-secretFields']!(true);
     await _settle(tester);
     host.switchTo(const HostRef.ssh('other'));
     await _settle(tester);
     Navigator.of(tester.element(find.byType(PhoneUnlockConfirmPage))).pop(true);
     await _settle(tester, 10);
+    await first;
     expect(find.text(zh.phoneUnlockOnNotice(PhoneUnlock.secretFields.label(zh))), findsNothing);
     expect(_writes(native), isEmpty);
 
     host.switchTo(HostRef.local);
     await _settle(tester, 10);
-    unawaited(views.settingsTap('unlock-secretFields', value: true));
+    final second = tester
+        .widget<NativeSettingsPage>(find.byType(NativeSettingsPage))
+        .data
+        .actions['unlock-secretFields']!(true);
     await _settle(tester);
     native.policies = _policies(unlocks: {PhoneUnlock.systemPages});
     await _container(tester).read(phoneProvider.notifier).refreshPolicies();
     await _settle(tester);
     Navigator.of(tester.element(find.byType(PhoneUnlockConfirmPage))).pop(true);
     await _settle(tester, 10);
+    await second;
     expect(find.text(zh.phoneUnlockOnNotice(PhoneUnlock.secretFields.label(zh))), findsNothing);
     expect(_writes(native), isEmpty);
   });
