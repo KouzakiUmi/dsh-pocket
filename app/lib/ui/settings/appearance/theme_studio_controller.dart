@@ -602,6 +602,7 @@ class ThemeStudioController extends ChangeNotifier {
 
   /// Makes [bytes] the picture in [slot], once they pass the checks a pack's pictures go through.
   void useImage(ThemeImageSlot slot, Uint8List bytes) {
+    if (_disposed) return;
     final name = _imageName(slot, bytes);
     if (name == null) return;
     try {
@@ -614,6 +615,7 @@ class ThemeStudioController extends ChangeNotifier {
 
   /// Production picker path: PNG integrity decoding and temp-file copies stay off the UI isolate.
   Future<void> useImageAsync(ThemeImageSlot slot, Uint8List bytes) async {
+    if (_disposed) return;
     final name = _imageName(slot, bytes);
     if (name == null) return;
     try {
@@ -702,6 +704,7 @@ class ThemeStudioController extends ChangeNotifier {
 
   /// Makes [bytes], picked as the file [pickedName], the font of [role].
   Future<void> useFont(ThemeFontRole role, String pickedName, Uint8List bytes) async {
+    if (_disposed) return;
     if (!isValidThemeFontBytes(bytes)) return fail(_t('这不是有效的 TTF/OTF 字体。', 'Not a valid TTF/OTF font.'));
     final extension = String.fromCharCodes(bytes.sublist(0, 4)) == 'OTTO' ? '.otf' : '.ttf';
     final stem = pickedName
