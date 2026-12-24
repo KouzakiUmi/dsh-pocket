@@ -87,6 +87,8 @@ void main() {
   late FakeTerminalBackend terminal;
   late String? copied;
   late int refreshes;
+  // Rebuilds the scope from [open] with another connection, as a host switch does.
+  late Future<void> Function(HostConnection) switchHost;
 
   Future<void> open(
     WidgetTester tester,
@@ -111,45 +113,43 @@ void main() {
       return null;
     });
     final host = HostConnection(client: DshClient(_Host(answer)), isLocal: isLocal);
-    await tester.pumpWidget(
-      testApp(
-        page,
-        overrides: [
-          activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(host)),
-          agentBackendsProvider.overrideWith((ref) async {
-            final refresh = ref.watch(agentBackendsRefreshProvider);
-            refreshes = refresh;
-            final reportedOauth = refresh > 0 ? oauthAfterRefresh ?? oauth : oauth;
-            return AgentBackendsSnapshot.fromJson({
-              'backends': [
-                {
-                  'id': id,
-                  'kind': id.startsWith('acp:') ? 'acp' : 'native',
-                  'label': label,
-                  'installed': installed || refresh > 0,
-                  'hint': hint,
-                  'auth': auth ?? (id == 'codex' ? 'missing' : 'unknown'),
-                  if (reportedOauth != null) 'oauth': reportedOauth,
-                  'cliConfigured': cliConfigured,
-                  'loginInSession': true,
-                },
-              ],
-            });
-          }),
-          agentInventoryProvider.overrideWith((ref, id) async => null),
-          agentChatControlsProvider.overrideWithValue((view: AgentChatView(backendId: id), unknown: true)),
-          agentNewChatCwdProvider.overrideWithValue('/project'),
-          selectedWorkspaceProvider.overrideWithValue(null),
-          settingsProvider.overrideWith(TestSettings.new),
-          agentApiKeysProvider.overrideWith((ref, id) async => null),
-          modelChannelsProvider.overrideWith((ref) async => null),
-          agentLiveProvider.overrideWith((ref) async => const []),
-          agentHostSettingsProvider.overrideWith((ref) async => null),
-          hostTerminalsProvider.overrideWith((ref) async => true),
-          ...terminalOverrides(terminal),
-        ],
-      ),
-    );
+    overridesFor(HostConnection host) => [
+      activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(host)),
+      agentBackendsProvider.overrideWith((ref) async {
+        final refresh = ref.watch(agentBackendsRefreshProvider);
+        refreshes = refresh;
+        final reportedOauth = refresh > 0 ? oauthAfterRefresh ?? oauth : oauth;
+        return AgentBackendsSnapshot.fromJson({
+          'backends': [
+            {
+              'id': id,
+              'kind': id.startsWith('acp:') ? 'acp' : 'native',
+              'label': label,
+              'installed': installed || refresh > 0,
+              'hint': hint,
+              'auth': auth ?? (id == 'codex' ? 'missing' : 'unknown'),
+              if (reportedOauth != null) 'oauth': reportedOauth,
+              'cliConfigured': cliConfigured,
+              'loginInSession': true,
+            },
+          ],
+        });
+      }),
+      agentInventoryProvider.overrideWith((ref, id) async => null),
+      agentChatControlsProvider.overrideWithValue((view: AgentChatView(backendId: id), unknown: true)),
+      agentNewChatCwdProvider.overrideWithValue('/project'),
+      selectedWorkspaceProvider.overrideWithValue(null),
+      settingsProvider.overrideWith(TestSettings.new),
+      agentApiKeysProvider.overrideWith((ref, id) async => null),
+      modelChannelsProvider.overrideWith((ref) async => null),
+      agentLiveProvider.overrideWith((ref) async => const []),
+      agentHostSettingsProvider.overrideWith((ref) async => null),
+      hostTerminalsProvider.overrideWith((ref) async => true),
+      ...terminalOverrides(terminal),
+    ];
+    // The same override list each time, so the scope only updates values.
+    switchHost = (next) => tester.pumpWidget(testApp(page, overrides: overridesFor(next)));
+    await tester.pumpWidget(testApp(page, overrides: overridesFor(host)));
     await pumpFrames(tester);
   }
 
@@ -523,11 +523,8 @@ void main() {
     await pumpFrames(tester, 10);
     expect(requests, ['status']);
     final container = ProviderScope.containerOf(tester.element(find.byType(TerminalPage)), listen: false);
-    container.updateOverrides([
-      activeConnectionProvider.overrideWithValue(
-        AsyncData<HostConnection?>(HostConnection(client: DshClient(_Host(null)), isLocal: true)),
-      ),
-    ]);
+    await switchHost(HostConnection(client: DshClient(_Host(null)), isLocal: true));
+    expect(find.byType(TerminalPage), findsOneWidget, reason: 'The switch must keep the open terminal route');
     await pumpFrames(tester);
     expect(container.read(agentBackendsRefreshProvider), 0);
     Navigator.of(tester.element(find.byType(TerminalPage))).pop();
