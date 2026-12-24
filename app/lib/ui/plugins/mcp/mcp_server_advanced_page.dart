@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
+import '../../../state/android_features.dart' show operatingSystemProvider;
 import '../../../state/connection_state.dart' show activeConnectionProvider;
 import '../../../state/plugin_config/plugin_config_api.dart' show pluginConfigFailureOf;
 import '../../common/discard_guard.dart';
@@ -22,6 +23,7 @@ import '../../settings/settings_widgets.dart';
 import '../../shell/page_frame.dart';
 import '../../theme/theme.dart';
 import 'mcp_advanced_fields.dart';
+import 'native_mcp_server_advanced_page.dart';
 
 /// Why the options cannot be read: nothing here answers for them.
 const _unavailable = #unavailable;
@@ -49,16 +51,29 @@ Future<bool> openMcpServerAdvanced(BuildContext context, CustomMcpServer server)
         .push<bool>(MaterialPageRoute<bool>(builder: (_) => McpServerAdvancedPage(server: server))) ??
     false;
 
-class McpServerAdvancedPage extends ConsumerStatefulWidget {
+/// A custom server's advanced options. Android renders the native settings
+/// mirror; every other platform keeps the original Flutter page below.
+class McpServerAdvancedPage extends ConsumerWidget {
   const McpServerAdvancedPage({super.key, required this.server});
 
   final CustomMcpServer server;
 
   @override
-  ConsumerState<McpServerAdvancedPage> createState() => _McpServerAdvancedPageState();
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
+      ? NativeMcpServerAdvancedPage(server: server)
+      : _FlutterMcpServerAdvancedPage(server: server);
 }
 
-class _McpServerAdvancedPageState extends ConsumerState<McpServerAdvancedPage> {
+class _FlutterMcpServerAdvancedPage extends ConsumerStatefulWidget {
+  const _FlutterMcpServerAdvancedPage({super.key, required this.server});
+
+  final CustomMcpServer server;
+
+  @override
+  ConsumerState<_FlutterMcpServerAdvancedPage> createState() => _FlutterMcpServerAdvancedPageState();
+}
+
+class _FlutterMcpServerAdvancedPageState extends ConsumerState<_FlutterMcpServerAdvancedPage> {
   /// Bound to the Host the page opened on.
   late final McpServerRowApi? _api = ref.read(mcpServerRowApiProvider);
   PluginConfigEntryDetail? _detail;
