@@ -25,6 +25,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../state/phone_state.dart';
 import '../common/app_dialog.dart';
 import '../common/brief_notice.dart';
@@ -32,6 +33,7 @@ import '../common/list_page_row.dart';
 import '../features/feature_kit.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
+import 'native_phone_always_allow_page.dart';
 
 /// The row value for 始终允许: 未开启 / 已允许 N 个应用; null while unread.
 String? phoneAlwaysAllowSummary(L10n l10n, PhonePolicies? policies) {
@@ -41,14 +43,23 @@ String? phoneAlwaysAllowSummary(L10n l10n, PhonePolicies? policies) {
       : l10n.phoneAlwaysAllowOff;
 }
 
-class PhoneAlwaysAllowPage extends ConsumerStatefulWidget {
+class PhoneAlwaysAllowPage extends ConsumerWidget {
   const PhoneAlwaysAllowPage({super.key});
 
   @override
-  ConsumerState<PhoneAlwaysAllowPage> createState() => _PhoneAlwaysAllowPageState();
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
+      ? const NativePhoneAlwaysAllowPage()
+      : const _FlutterPhoneAlwaysAllowPage();
 }
 
-class _PhoneAlwaysAllowPageState extends ConsumerState<PhoneAlwaysAllowPage> {
+class _FlutterPhoneAlwaysAllowPage extends ConsumerStatefulWidget {
+  const _FlutterPhoneAlwaysAllowPage();
+
+  @override
+  ConsumerState<_FlutterPhoneAlwaysAllowPage> createState() => _FlutterPhoneAlwaysAllowPageState();
+}
+
+class _FlutterPhoneAlwaysAllowPageState extends ConsumerState<_FlutterPhoneAlwaysAllowPage> {
   /// A write is in flight: the switch and the list wait.
   bool _busy = false;
 
@@ -98,7 +109,7 @@ class _PhoneAlwaysAllowPageState extends ConsumerState<PhoneAlwaysAllowPage> {
   Future<void> _add() async {
     final policies = ref.read(phoneProvider).policies;
     if (policies == null || _busy) return;
-    final picked = await showAppDialog<String>(context: context, builder: (_) => const _AddAppDialog());
+    final picked = await showAppDialog<String>(context: context, builder: (_) => const PhoneAlwaysAllowAddDialog());
     if (picked == null || !mounted) return;
     final current = ref.read(phoneProvider).policies;
     if (current == null || current.alwaysAllowPackages.contains(picked)) return;
@@ -192,14 +203,14 @@ class _PhoneAlwaysAllowPageState extends ConsumerState<PhoneAlwaysAllowPage> {
 
 /// A package name to add to 始终允许. The same field and format check as
 /// 应用名单's 添加 App, without the rule picker.
-class _AddAppDialog extends StatefulWidget {
-  const _AddAppDialog();
+class PhoneAlwaysAllowAddDialog extends StatefulWidget {
+  const PhoneAlwaysAllowAddDialog({super.key});
 
   @override
-  State<_AddAppDialog> createState() => _AddAppDialogState();
+  State<PhoneAlwaysAllowAddDialog> createState() => _PhoneAlwaysAllowAddDialogState();
 }
 
-class _AddAppDialogState extends State<_AddAppDialog> {
+class _PhoneAlwaysAllowAddDialogState extends State<PhoneAlwaysAllowAddDialog> {
   final _package = TextEditingController();
 
   static final _pattern = RegExp(r'^[A-Za-z][\w]*(\.[A-Za-z][\w]*)+$');
