@@ -1,7 +1,7 @@
 // Local CLI detection against synthetic credential/config fixtures only.
 // No real home, authorization file, key or network is touched.
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -11,12 +11,14 @@ const mirrors = [
     name: 'agent-host',
     installed: (await import('../agent-host/lib/agents/login.js')).anyAgentInstalled,
     oauth: await import('../agent-host/lib/agents/oauth-detect.js'),
+    kiro: await import('../agent-host/lib/agents/kiro-status.js'),
     Hub: (await import('../agent-host/lib/agents/hub.js')).AgentHub,
   },
   {
     name: 'bridge',
     installed: (await import('../bridge/dsh-go-bridge/lib/agents/login.js')).anyAgentInstalled,
     oauth: await import('../bridge/dsh-go-bridge/lib/agents/oauth-detect.js'),
+    kiro: await import('../bridge/dsh-go-bridge/lib/agents/kiro-status.js'),
     Hub: (await import('../bridge/dsh-go-bridge/lib/agents/hub.js')).AgentHub,
   },
 ];
@@ -34,7 +36,33 @@ function makeHome(t) {
   return { root, home };
 }
 
-for (const { name, oauth } of mirrors) {
+for (const { name, oauth, kiro } of mirrors) {
+  test(`${name}: Kiro whoami parsing distinguishes account, API key, failure and old CLI output`, () => {
+    const secret = 'synthetic-kiro-identity@example.invalid';
+    const signedIn = {
+      accountType: 'IamIdentityCenter', email: secret, region: 'us-east-1',
+      startUrl: 'https://example.invalid/start',
+    };
+    assert.deepEqual(kiro.kiroOauthFromJson('{"account":null}'), { status: 'missing' });
+    assert.deepEqual(kiro.kiroOauthFromJson(`${JSON.stringify(signedIn)}\n\nProfile:\nsynthetic-profile\narn:aws:fixture\n`),
+      { status: 'ok', detail: 'cli-whoami' });
+    assert.deepEqual(kiro.kiroOauthFromJson(JSON.stringify({ accountType: 'BuilderId', email: secret })),
+      { status: 'ok', detail: 'cli-whoami' });
+    assert.deepEqual(kiro.kiroOauthFromJson(JSON.stringify({ accountType: 'ApiKey' })),
+      { status: 'missing', detail: 'api-key' });
+    for (const output of [
+      '', 'not json', '{}', '{"account":{}}', '{"accountType":"IamIdentityCenter"}',
+      '{"accountType":"IamIdentityCenter","email":"   "}', '{"accountType":"unexpected","email":"x"}',
+      '{"accountType":"IamIdentityCenter","email":',
+    ]) assert.deepEqual(kiro.kiroOauthFromJson(output), { status: 'unknown' }, output);
+    assert.deepEqual(kiro.kiroOauthFromText('Not logged in\n'), { status: 'missing' });
+    assert.deepEqual(kiro.kiroOauthFromText('Authenticated with API key\n'), { status: 'missing', detail: 'api-key' });
+    assert.deepEqual(kiro.kiroOauthFromText(`Logged in with Builder ID\nEmail: ${secret}\n`),
+      { status: 'ok', detail: 'cli-whoami' });
+    assert.deepEqual(kiro.kiroOauthFromText('Logged in with Builder ID\n'), { status: 'unknown' });
+    assert.equal(JSON.stringify(kiro.kiroOauthFromJson(JSON.stringify(signedIn))).includes(secret), false);
+  });
+
   test(`${name}: Perch, Devin and Kiro local credential probes do not leak or invent OAuth`, t => {
     const { root, home } = makeHome(t);
     const env = { HOME: home, USERPROFILE: home };
@@ -117,7 +145,8 @@ for (const { name, oauth } of mirrors) {
     assert.equal(JSON.stringify(devinEnvOauth).includes('synthetic-env-windsurf-secret'), false);
     assert.equal(oauth.detectCliConfig('acp:devin', { home, env: envKey }), true);
 
-    // Kiro stays unknown even when other credential files exist.
+    // Without the Hub's installed-only whoami probe, Kiro stays unknown even
+    // when another CLI's credential files exist.
     writeJson(perchFile, { accessToken: perchToken });
     assert.deepEqual(oauth.detectOAuth('acp:kiro', { home, env }), { status: 'unknown' });
     assert.equal(oauth.detectCliConfig('acp:kiro', { home, env }), false);
@@ -324,7 +353,184 @@ function makeExecutable(dir, name) {
   return file;
 }
 
-for (const { name, Hub, installed } of mirrors) {
+function installKiroStatusCli(root) {
+  const bin = join(root, 'bin');
+  const stateFile = join(root, 'kiro-state');
+  const logFile = join(root, 'kiro-calls.jsonl');
+  mkdirSync(bin, { recursive: true });
+  const file = join(bin, 'kiro-cli');
+  writeFileSync(file, `#!${process.execPath}
+const { appendFileSync, existsSync, readFileSync } = require('node:fs');
+const argv = process.argv.slice(2);
+const mode = existsSync(${JSON.stringify(stateFile)}) ? readFileSync(${JSON.stringify(stateFile)}, 'utf8').trim() : 'signed-in';
+appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({
+  argv, cwd: process.cwd(), kiroHome: process.env.KIRO_HOME,
+  httpProxy: process.env.HTTP_PROXY, httpsProxy: process.env.HTTPS_PROXY,
+  allProxy: process.env.ALL_PROXY, noProxy: process.env.NO_PROXY,
+}) + '\\n');
+if (mode === 'timeout') { setInterval(() => {}, 1000); }
+else if (mode === 'overflow') { process.stdout.write('x'.repeat(20 * 1024)); }
+else if (argv[0] !== 'whoami') { process.exit(64); }
+else if (argv.includes('--format') && mode === 'old-format') {
+  process.stderr.write("error: unexpected argument '--format' found\\n");
+  process.exit(2);
+} else if (argv.includes('--format') && mode === 'invalid') {
+  process.stdout.write('{"unexpected":true}\\n');
+  process.exit(2);
+} else if (mode === 'signed-out') {
+  process.stdout.write('{"account":null}\\n');
+  process.exit(1);
+} else if (mode === 'api-key') {
+  process.stdout.write('Authenticated with API key\\n');
+} else if (mode === 'old-format') {
+  process.stdout.write('Logged in with Builder ID\\nProfile: synthetic-kiro-profile\\n');
+} else {
+  process.stdout.write(JSON.stringify({
+    accountType: 'IamIdentityCenter', email: 'synthetic-kiro-identity@example.invalid',
+    startUrl: 'https://example.invalid/start', region: 'us-east-1',
+  }) + '\\n\\nProfile:\\nsynthetic-kiro-profile\\narn:aws:fixture\\n');
+}
+`, { mode: 0o700 });
+  return { file, stateFile, logFile };
+}
+
+function kiroCalls(logFile) {
+  return existsSync(logFile) ? readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];
+}
+
+for (const { name, Hub, installed, kiro } of mirrors) {
+  test(`${name}: Kiro list probes only installed CLI and refreshes login changes without leaking identity`, {
+    timeout: 20_000, skip: process.platform === 'win32',
+  }, async t => {
+    const { root, home } = makeHome(t);
+    const fixture = installKiroStatusCli(root);
+    const dataRoot = join(root, 'agents');
+    const names = ['HOME', 'USERPROFILE', 'PATH', 'KIRO_HOME'];
+    const saved = Object.fromEntries(names.map(key => [key, process.env[key]]));
+    const hubs = [];
+    t.after(async () => {
+      for (const hub of hubs) await hub.dispose();
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    });
+    Object.assign(process.env, {
+      HOME: home, USERPROFILE: home, PATH: join(root, 'bin'), KIRO_HOME: join(root, 'kiro-home'),
+    });
+    let isInstalled = true;
+    const kiroBackend = {
+      id: 'acp:kiro', descriptor: { label: 'Kiro CLI' },
+      async detect() { return { installed: isInstalled, auth: 'missing' }; },
+      async open() { throw new Error('sessions are not used in this test'); },
+    };
+    const otherBackend = id => ({
+      id, descriptor: { label: id }, async detect() { return { installed: false }; },
+    });
+    const module = {
+      claudeBackend: otherBackend('claude'), codexBackend: otherBackend('codex'),
+      ACP_PRESETS: [{ key: 'kiro', label: 'Kiro CLI', command: 'kiro-cli', args: ['acp'] }],
+      createAcpBackend: spec => spec.key === 'kiro' ? kiroBackend : otherBackend(`acp:${spec.key}`),
+    };
+    const makeHub = () => {
+      const hub = new Hub({ dataRoot, load: async () => module });
+      hubs.push(hub);
+      return hub;
+    };
+    const hub = makeHub();
+    const rowOf = (rows, id = 'acp:kiro') => rows.find(row => row.id === id);
+    const setMode = mode => writeFileSync(fixture.stateFile, mode);
+
+    await hub.list({ only: ['claude'], cwd: root, locale: 'en' });
+    assert.equal(kiroCalls(fixture.logFile).length, 0, 'an unselected backend is not probed');
+    // No prior point-and-click selection: the first installed row is probed.
+    let rows = await hub.list({ cwd: root, locale: 'en' });
+    assert.equal(rowOf(rows).oauth, 'ok');
+    assert.equal(rowOf(rows).auth, 'missing', 'whoami must not rewrite ACP detection auth');
+    assert.equal(rowOf(rows).cliConfigured, true);
+    assert.deepEqual(kiroCalls(fixture.logFile).map(call => call.argv), [['whoami', '--format', 'json']]);
+    for (const call of kiroCalls(fixture.logFile)) {
+      assert.equal(call.cwd, home, 'status must not depend on the selected project directory');
+      assert.equal(call.kiroHome, process.env.KIRO_HOME);
+      assert.equal(call.httpProxy, 'http://127.0.0.1:9');
+      assert.equal(call.httpsProxy, 'http://127.0.0.1:9');
+      assert.equal(call.allProxy, 'http://127.0.0.1:9');
+      assert.equal(call.noProxy, '');
+    }
+
+    // Ordinary reads reuse the per-hub TTL cache.
+    rows = await hub.list({ only: ['acp:kiro'], cwd: root, locale: 'en' });
+    assert.equal(rowOf(rows).oauth, 'ok');
+    assert.equal(kiroCalls(fixture.logFile).length, 1);
+
+    setMode('signed-out');
+    rows = await hub.list({ only: ['acp:kiro'], cwd: root, locale: 'en', refresh: true });
+    assert.equal(rowOf(rows).oauth, 'missing');
+    assert.equal(rowOf(rows).cliConfigured, undefined);
+
+    setMode('invalid');
+    rows = await hub.list({ only: ['acp:kiro'], cwd: root, locale: 'en', refresh: true });
+    assert.equal(rowOf(rows).oauth, 'unknown');
+    assert.equal(rowOf(rows).cliConfigured, undefined);
+
+    // Old CLI: unsupported --format falls back to the official plain command.
+    setMode('old-format');
+    rows = await hub.list({ only: ['acp:kiro'], cwd: root, locale: 'en', refresh: true });
+    assert.equal(rowOf(rows).oauth, 'ok');
+    assert.deepEqual(kiroCalls(fixture.logFile).slice(-2).map(call => call.argv),
+      [['whoami', '--format', 'json'], ['whoami']]);
+
+    setMode('api-key');
+    rows = await hub.list({ only: ['acp:kiro'], cwd: root, locale: 'en', refresh: true });
+    assert.equal(rowOf(rows).oauth, 'missing', 'an API key is configuration, not account OAuth');
+    assert.equal(rowOf(rows).cliConfigured, true);
+
+    setMode('signed-in');
+    rows = await hub.list({ only: ['acp:kiro'], cwd: root, locale: 'en', refresh: true });
+    assert.equal(rowOf(rows).oauth, 'ok');
+    assert.deepEqual(await hub.authBackend('acp:kiro', 'status'), { auth: 'ok', login: false });
+
+    // A second Hub starts with no shared cache and observes the changed login.
+    setMode('signed-out');
+    const otherHub = makeHub();
+    const before = kiroCalls(fixture.logFile).length;
+    assert.equal(rowOf(await otherHub.list({ only: ['acp:kiro'], cwd: root, locale: 'en' })).oauth, 'missing');
+    assert.equal(kiroCalls(fixture.logFile).length, before + 1);
+    assert.equal(rowOf(await hub.list({ only: ['acp:kiro'], cwd: root, locale: 'en' })).oauth, 'ok');
+
+    // Uninstalled or unresolvable Kiro never launches whoami and never keeps a stale ok.
+    const beforeMissing = kiroCalls(fixture.logFile).length;
+    isInstalled = false;
+    assert.equal(rowOf(await otherHub.list({ only: ['acp:kiro'], cwd: root, locale: 'en', refresh: true })).oauth, 'unknown');
+    assert.equal(kiroCalls(fixture.logFile).length, beforeMissing);
+    isInstalled = true;
+    unlinkSync(fixture.file);
+    assert.equal(rowOf(await otherHub.list({ only: ['acp:kiro'], cwd: root, locale: 'en', refresh: true })).oauth, 'unknown');
+    assert.equal(kiroCalls(fixture.logFile).length, beforeMissing);
+
+    const visible = JSON.stringify(rows) + JSON.stringify(await hub.authBackend('acp:kiro', 'status'));
+    assert.equal(visible.includes('synthetic-kiro-identity'), false);
+    assert.equal(visible.includes('synthetic-kiro-profile'), false);
+    assert.equal(visible.includes('arn:aws:fixture'), false);
+  });
+
+  test(`${name}: Kiro probe bounds timeout, output and abort without exposing failures`, async t => {
+    const { root, home } = makeHome(t);
+    const fixture = installKiroStatusCli(root);
+    const env = { HOME: home, USERPROFILE: home, PATH: join(root, 'bin') };
+    writeFileSync(fixture.stateFile, 'timeout');
+    const started = Date.now();
+    assert.deepEqual(await kiro.probeKiroOauth(fixture.file, { env, timeoutMs: 100 }), { status: 'unknown' });
+    assert.ok(Date.now() - started < 2000, 'timed-out whoami must be stopped promptly');
+    writeFileSync(fixture.stateFile, 'overflow');
+    assert.deepEqual(await kiro.probeKiroOauth(fixture.file, { env, timeoutMs: 1000 }), { status: 'unknown' });
+    writeFileSync(fixture.stateFile, 'timeout');
+    const controller = new AbortController();
+    const pending = kiro.probeKiroOauth(fixture.file, { env, timeoutMs: 5000, signal: controller.signal });
+    setTimeout(() => controller.abort(), 25).unref?.();
+    assert.deepEqual(await pending, { status: 'unknown' });
+  });
+
   test(`${name}: one terminal ACP executable is enough to enable DSH peers before opening the hub`, t => {
     const { root, home } = makeHome(t);
     const original = process.env.PATH;
