@@ -47,8 +47,8 @@ class _NativeSubagentGrantState extends State<NativeSubagentGrant> {
       'fg': colors.onSurface.toARGB32(),
       'muted': DshColors.of(context).textTertiary.toARGB32(),
       'surface': colors.surface.toARGB32(),
-      'fill': Colors.transparent.toARGB32(),
-      'size': MediaQuery.textScalerOf(context).scale(14),
+      'fill': colors.surface.toARGB32(),
+      'size': MediaQuery.textScalerOf(context).scale(12),
       ...nativeSettingsFont(context),
       'items': [
         {'label': context.l10n.chatAllowSubagentMessages, 'icon': AppIcons.permissions.codePoint},

@@ -49,10 +49,17 @@ class NativeComposerStrip(
     fun prepare(data: Map<*, *>, font: Typeface, icons: Typeface): () -> Unit {
         val version = data["revision"] as Int
         val mode = data["mode"] as String
-        require(version > 0 && mode in setOf("quote", "draft", "hive", "modes", "filters", "readonly", "levels"))
+        require(version > 0 && mode in setOf("quote", "draft", "hive", "modes", "filters", "readonly", "levels", "grant"))
         val items = data["items"] as List<*>
         require(mode != "quote" || items.size == 1)
         require(mode != "readonly" || items.size == 1)
+        if (mode == "grant") {
+            val item = items.singleOrNull() as? Map<*, *>
+            require(data["checked"] is Boolean && item != null)
+            require(!(item["label"] as? String).isNullOrBlank() && "preview" !in item)
+            val icon = item["icon"]
+            require(icon is Int && Character.isValidCodePoint(icon))
+        }
         if (mode == "filters") {
             val selected = data["selected"]
             require(items.size == 4 && selected is Int && selected in items.indices)
@@ -79,7 +86,7 @@ class NativeComposerStrip(
         return render@{
             if (disposed || version < revision) return@render
             revision = version
-            val fixed = mode == "quote" || mode == "readonly"
+            val fixed = mode == "quote" || mode == "readonly" || mode == "grant"
             val host = if (fixed) row else scroll
             if (host.parent !== this) {
                 removeAllViews()
@@ -97,6 +104,7 @@ class NativeComposerStrip(
                     "filters" -> style.filter(item, index, version)
                     "levels" -> style.level(item, index, version)
                     "readonly" -> style.readonly(item)
+                    "grant" -> style.grant(item, version)
                     else -> style.attachment(item, bitmap, index, version)
                 }
                 row.addView(tile, LinearLayout.LayoutParams(if (fixed) MATCH_PARENT else WRAP_CONTENT, MATCH_PARENT).apply {
@@ -171,6 +179,29 @@ class NativeComposerStrip(
                 setSingleLine(false)
                 gravity = Gravity.CENTER
             }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        }
+
+        // The whole pill is one switch. Only Dart can grant access; neither a
+        // touch nor a keyboard/accessibility action changes the indicator locally.
+        fun grant(item: Map<*, *>, version: Int) = LinearLayout(context).apply {
+            val checked = data["checked"] as Boolean
+            val label = item["label"] as String
+            val surface = data.color("surface")
+            val ink = if (checked) fg else muted
+            gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+            setPaddingRelative(dp(8), 0, dp(8), 0)
+            background = RippleDrawable(ColorStateList.valueOf(0x22000000),
+                pill.control(this, data.color("fill"), (ink and 0xffffff) or 0x55000000, 1f),
+                pill.control(this, Color.WHITE))
+            addView(glyph(item["icon"], ink, 14f), LinearLayout.LayoutParams(dp(14), MATCH_PARENT))
+            addView(text(label, fg).apply { includeFontPadding = false },
+                LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginStart = dp(4) })
+            val indicator = SettingsIndicator(context, checked, surface, ink)
+            addView(indicator, LinearLayout.LayoutParams(dp(30), dp(18)).apply { marginStart = dp(5) })
+            indicator.describeRow(this, label, "")
+            tooltipText = label
+            setOnClickListener { emit("pick", version, 0) }
         }
 
         fun filter(item: Map<*, *>, index: Int, version: Int): View {
