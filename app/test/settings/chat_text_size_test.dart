@@ -153,7 +153,7 @@ void main() {
     for (final input in ['', 'bad', '21..5', '1e1', 'NaN', 'Infinity', '7.99', '32.01']) {
       await tester.enterText(field, input);
       await tester.pump();
-      expect(tester.widget<TextField>(field).decoration!.errorText, l10n.tavernNumberRange('8', '32'));
+      expect(tester.widget<TextField>(field).decoration!.errorText, l10n.numberRange('8', '32'));
       expect(tester.widget<FilledButton>(save).onPressed, isNull);
     }
     expect((await SharedPreferences.getInstance()).containsKey(_key), isFalse);

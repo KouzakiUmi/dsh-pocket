@@ -201,7 +201,7 @@ void main() {
       'max': 32,
       // Apply the nonlinear system curve to the base before chat scaling.
       'systemSize': 24.0,
-      'range': l10n.tavernNumberRange('8', '32'),
+      'range': l10n.numberRange('8', '32'),
       'previewTitle': l10n.chatPreview,
       'previewText': l10n.viewEmptySubtitle,
       'previewFamily': 'system',
