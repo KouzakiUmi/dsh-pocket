@@ -209,6 +209,12 @@
 - `phoneProvider` 的名单、`listedPackages` 分组、标签与默认规则、放宽前的风险确认弹层（`confirmLoosening`）、`setRule` 写回、失败提示和「添加 App」的包名与规则对话框及其校验仍由 Dart 持有，业务规则未改。原生只接收翻译后的显示字段与 `app-rule-<规则>-<序号>`、`app-rules-add` 等位置标识，包名只作为可见副标题出现，不作标识或其他字段。行点击按页面代次、主机、连接和当前名单快照校验，换主机（含切回原主机）或名单重建后旧视图与旧闭包失效；规则面板的作用域含页面代次、主机、连接、名单快照、包名、当前规则和行位置，旧面板版本与面板打开后快照变化的选择均被丢弃；风险确认后再次核对页面代次、主机、连接、名单快照和该 App 的原规则；写入期间禁用全部行。
 - 原生视图加载失败时沿用整页容器的原位重试，并提供取消。[Dart 回归](../../app/test/phone/native_phone_app_rules_test.dart)覆盖分组与行数据、包名不作标识、面板选中项与说明、收紧直写与放宽风险确认（取消/确认）、风险确认期间主机往返后拒绝、写入失败提示、忙碌禁用、添加对话框校验与取消、读不到名单、原生视图重试、切主机/旧代次/旧闭包/旧面板版本/名单快照变化后的拒绝，以及非 Android Flutter 保留，已接入 `single_mode_tests`；[Flutter 页面回归](../../app/test/phone/phone_pages_test.dart)的「应用名单」分组显式固定非 Android，并以独立 `phone-app-rules` 套件接入。以上全部待 CI 验证；真机仍待核对行图标与危险色、大字号、TalkBack、面板与风险弹层手势交接。
 
+### 开发主线：解除限制
+
+- Android 的「设置 → 手机操控 → [解除限制](../../app/lib/ui/phone/phone_unlock_page.dart)」在 `operatingSystemProvider == 'android'` 时直接进入[原生设置整页](../../app/lib/ui/phone/native_phone_unlock_page.dart)，承载标题、副标题、任务忙碌提示、加载提示、三个解锁开关（`unlock-<规则名>`）、「银行、支付类 App」（`unlock-banks`）和最后分组脚注。开关值只来自 `policies.unlocks`，无 policies 或写入中禁用；忙碌只阻止开启，不阻止关闭。非 Android 完整保留原 Flutter 页面，Android 不保留旧界面回退；原生视图加载失败在原位提供重试与取消（`onCancel` 返回上一页）。
+- `phoneProvider` 读取、postFrame `refresh`、`_busy`、任务忙碌检查、开启前的 `PhoneUnlockConfirmPage`（含 1.5 秒 hold 与免责声明）、关闭时的 `setUnlock(unlock, false)`、成功/失败 `showBriefNotice` 和「银行、支付类 App」的 `PhoneAppRulesPage` 路由全部留在 Dart，确认页与 `HoldToConfirmButton` 本次不原生化。原生只接收翻译后的显示字段、规则名位置标识和图标码点。开关使用 `awaitConfirmation` 等待权威状态；行/开关/银行入口及确认页返回处理核对页面代次、主机、连接身份、policies 快照、任务忙碌快照与忙碌态，换主机（含切回原主机）、连接或快照重建后的旧 epoch 与旧闭包均丢弃。确认页返回只接受原快照对目标规则的唯一开启变化，其他迟到重建不提示成功。
+- [Dart 回归](../../app/test/phone/native_phone_unlock_test.dart)覆盖原生渲染、忙碌提示与只阻止开启、确认页取消与确认回读、关闭写回与提示、开启/关闭写失败、忙碌保护、银行入口、加载与无 policies、原生视图失败重试/取消、主机往返/连接/快照变化后的旧回调拒绝，以及非 Android Flutter 保留；已接入 `single_mode_tests`，原 `phone_unlock_test.dart` 本次不整体加入 CI。以上均待 CI 验证，本机未运行测试或构建；真机仍待核对原生开关图标与危险色、大字号、TalkBack、确认页返回手势及写回手感。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。

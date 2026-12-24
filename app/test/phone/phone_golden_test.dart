@@ -5,6 +5,7 @@
 //   flutter test --update-goldens test/phone/phone_golden_test.dart
 
 import 'package:dsh_app/phone/phone_channel.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/ui/phone/app_rules_page.dart';
 import 'package:dsh_app/ui/phone/a11y_restore_sheet.dart';
 import 'package:dsh_app/ui/phone/hold_to_confirm.dart';
@@ -12,6 +13,7 @@ import 'package:dsh_app/ui/phone/phone_control_screen.dart';
 import 'package:dsh_app/ui/phone/phone_unlock_page.dart';
 import 'package:dsh_app/ui/phone/restricted_settings_guide.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -19,6 +21,9 @@ import '../shell/golden_harness.dart';
 import '../support/english_preview.dart';
 import 'harness.dart';
 import 'support.dart';
+
+Widget flutterUnlockPage() =>
+    ProviderScope(overrides: [operatingSystemProvider.overrideWithValue('linux')], child: const PhoneUnlockPage());
 
 void phoneGolden(
   String name,
@@ -92,11 +97,11 @@ void main() {
   phoneGolden('phone_app_rules', () => const PhoneAppRulesPage(), size: const Size(390, 1000));
 
   // 解除限制: all off, one on (its tag on the main page), the confirmation page and its hold.
-  phoneGolden('phone_unlocks', () => const PhoneUnlockPage());
+  phoneGolden('phone_unlocks', flutterUnlockPage);
 
   phoneGolden(
     'phone_unlocks_on',
-    () => const PhoneUnlockPage(),
+    flutterUnlockPage,
     native: () => FakePhoneNative(
       policies: {
         ...defaultPolicies(),
@@ -129,7 +134,7 @@ void main() {
   for (final brightness in Brightness.values) {
     final mode = brightness == Brightness.dark ? 'dark' : 'light';
     for (final (name, page) in [
-      ('en_phone_unlocks', const PhoneUnlockPage()),
+      ('en_phone_unlocks', flutterUnlockPage()),
       ('en_phone_unlock_confirm_full', const PhoneUnlockConfirmPage(unlock: PhoneUnlock.secretFields)),
     ]) {
       testWidgets('$name ($mode)', (tester) async {

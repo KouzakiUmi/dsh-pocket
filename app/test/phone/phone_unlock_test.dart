@@ -4,12 +4,14 @@
 // the main page's 「已解除限制」 tag.
 
 import 'package:dsh_app/phone/phone_channel.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/ui/phone/app_rules_page.dart';
 import 'package:dsh_app/ui/phone/hold_to_confirm.dart';
 import 'package:dsh_app/ui/phone/phone_control_screen.dart';
 import 'package:dsh_app/ui/phone/phone_unlock_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -54,8 +56,14 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   group('the page', () {
+    // These cases guard the retained Flutter page; Android uses the native one.
+    Widget flutterPage([Widget? child]) => ProviderScope(
+      overrides: [operatingSystemProvider.overrideWithValue('linux')],
+      child: child ?? const PhoneUnlockPage(),
+    );
+
     testWidgets('all three off by default, with the 不碰 list next door', (tester) async {
-      await pumpPhone(tester, const PhoneUnlockPage());
+      await pumpPhone(tester, flutterPage());
       expect(find.text('解除限制'), findsWidgets);
       for (final (unlock, title, hint) in [
         (PhoneUnlock.systemPages, '系统设置', '含权限页、安装器、安全中心、通知栏'),
@@ -73,7 +81,7 @@ void main() {
     });
 
     testWidgets('on: the confirmation page; a tap or a short press does nothing, 1.5 s does', (tester) async {
-      final h = await pumpPhone(tester, const PhoneUnlockPage());
+      final h = await pumpPhone(tester, flutterPage());
       await tester.tap(find.byKey(const ValueKey('unlock-secretFields')));
       await tester.pumpAndSettle();
       expect(find.byType(PhoneUnlockConfirmPage), findsOneWidget);
@@ -115,7 +123,9 @@ void main() {
     });
 
     for (final off in [false, true]) {
-      testWidgets('the hold is 1.5 s of real time with the system\'s remove animations ${off ? 'on' : 'off'}', (tester) async {
+      testWidgets('the hold is 1.5 s of real time with the system\'s remove animations ${off ? 'on' : 'off'}', (
+        tester,
+      ) async {
         tester.platformDispatcher.accessibilityFeaturesTestValue = FakeAccessibilityFeatures(disableAnimations: off);
         addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
         final h = await pumpPhone(tester, const PhoneUnlockConfirmPage(unlock: PhoneUnlock.secretFields));
@@ -141,7 +151,7 @@ void main() {
     });
 
     testWidgets('off: one tap, no page', (tester) async {
-      final h = await pumpPhone(tester, const PhoneUnlockPage(), native: FakePhoneNative(policies: lifted(system: true)));
+      final h = await pumpPhone(tester, flutterPage(), native: FakePhoneNative(policies: lifted(system: true)));
       expect(switchOf(tester, PhoneUnlock.systemPages).value, isTrue);
       await tester.tap(find.byKey(const ValueKey('unlock-systemPages')));
       await settlePhone(tester);
@@ -159,7 +169,7 @@ void main() {
         status: phoneStatus(a11y: true, taskActive: true, taskApp: '设置'),
         policies: lifted(ownApp: true),
       );
-      await pumpPhone(tester, const PhoneUnlockPage(), native: native);
+      await pumpPhone(tester, flutterPage(), native: native);
       expect(find.byKey(const ValueKey('unlock-busy')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('unlock-systemPages')));
       await tester.pumpAndSettle();
@@ -181,7 +191,7 @@ void main() {
     ]) {
       testWidgets('another conversation\'s task $what while the selected one ended: nothing turns on', (tester) async {
         final native = FakePhoneNative(status: twoSessions(other), policies: lifted(ownApp: true));
-        await pumpPhone(tester, const PhoneUnlockPage(), native: native);
+        await pumpPhone(tester, flutterPage(), native: native);
         expect(find.byKey(const ValueKey('unlock-busy')), findsOneWidget);
         await tester.tap(find.byKey(const ValueKey('unlock-systemPages')));
         await tester.pumpAndSettle();
@@ -243,7 +253,7 @@ void main() {
 
   group('手机操控', () {
     testWidgets('nothing lifted: no tag, the usual footnote, 未开启 on the row', (tester) async {
-      await pumpPhone(tester, const PhoneControlScreen());
+      await pumpPhone(tester, flutterPage(const PhoneControlScreen()));
       expect(find.byType(UnlockedTag), findsNothing);
       expect(find.text('均未开启'), findsOneWidget);
       // The self-check panel makes the lazy list taller; build the footer by scrolling to it.
@@ -254,7 +264,11 @@ void main() {
     });
 
     testWidgets('something lifted: the tag under the overview opens 解除限制', (tester) async {
-      await pumpPhone(tester, const PhoneControlScreen(), native: FakePhoneNative(policies: lifted(secrets: true, ownApp: true)));
+      await pumpPhone(
+        tester,
+        flutterPage(const PhoneControlScreen()),
+        native: FakePhoneNative(policies: lifted(secrets: true, ownApp: true)),
+      );
       expect(find.byType(UnlockedTag), findsOneWidget);
       expect(find.text('已解除限制'), findsOneWidget);
       expect(find.text('已开启 2 项'), findsOneWidget);
@@ -265,7 +279,7 @@ void main() {
     });
 
     testWidgets('确认方式 says what stays with you, and where each is changed', (tester) async {
-      await pumpPhone(tester, const PhoneControlScreen());
+      await pumpPhone(tester, flutterPage(const PhoneControlScreen()));
       await tester.ensureVisible(find.text('确认方式'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('确认方式'));
@@ -273,7 +287,11 @@ void main() {
       final yours = find.byKey(const ValueKey('confirm-yours'));
       expect(find.descendant(of: yours, matching: find.text('这些由你来操作')), findsOneWidget);
       for (final line in ['系统设置和权限页面', '密码和验证码', 'DSH Pocket 自身', '应用名单里「不碰」的 App，默认含银行、支付类']) {
-        expect(find.descendant(of: yours, matching: find.text(line)), findsOneWidget, reason: line);
+        expect(
+          find.descendant(of: yours, matching: find.text(line)),
+          findsOneWidget,
+          reason: line,
+        );
       }
       expect(find.descendant(of: yours, matching: find.text('应用名单')), findsOneWidget);
       await tester.tap(find.descendant(of: yours, matching: find.text('解除限制')));
@@ -282,7 +300,11 @@ void main() {
     });
 
     testWidgets('a lifted rule drops out of that list', (tester) async {
-      await pumpPhone(tester, const PhoneControlScreen(), native: FakePhoneNative(policies: lifted(system: true)));
+      await pumpPhone(
+        tester,
+        flutterPage(const PhoneControlScreen()),
+        native: FakePhoneNative(policies: lifted(system: true)),
+      );
       await tester.ensureVisible(find.text('确认方式'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('确认方式'));
