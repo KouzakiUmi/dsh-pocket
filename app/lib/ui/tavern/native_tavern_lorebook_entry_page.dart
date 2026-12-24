@@ -23,6 +23,7 @@ import '../theme/theme.dart';
 import 'tavern_lorebook_page.dart';
 import 'tavern_lorebook_test_page.dart';
 import 'tavern_message_edit_page.dart';
+import 'tavern_widgets.dart';
 
 typedef _EntryRouteTicket = ({
   int generation,
@@ -781,14 +782,14 @@ class _NativeTavernLorebookEntryPageState extends ConsumerState<NativeTavernLore
           l10n.tavernLorebookFieldEnabled,
           '',
           _enabled,
-          editable ? (on) => _edit(ticket, () => _enabled = on) : null,
+          editable ? (on) async => _edit(ticket, () => _enabled = on) : null,
         ),
         data.switchRow(
           'tavern-entry-constant',
           l10n.tavernLorebookConstant,
           l10n.tavernLorebookFieldConstantSubtitle,
           _constant,
-          editable ? (on) => _edit(ticket, () => _constant = on) : null,
+          editable ? (on) async => _edit(ticket, () => _constant = on) : null,
         ),
       ]),
     );
