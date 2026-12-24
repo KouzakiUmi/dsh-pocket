@@ -30,6 +30,7 @@ class NativePanelHost extends NativePanel {
     super.initialHeight,
     super.viewWidth,
     super.autoResize,
+    super.hybridComposition,
     super.onMeasuredHeight,
     super.inlineRetry,
     super.eagerGestures,

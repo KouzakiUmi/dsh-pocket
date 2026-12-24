@@ -1,9 +1,15 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show Factory, mapEquals;
+import 'package:flutter/foundation.dart' show Factory, mapEquals, setEquals;
 import 'package:flutter/gestures.dart'
-    show EagerGestureRecognizer, HorizontalDragGestureRecognizer, LongPressGestureRecognizer, TapGestureRecognizer;
+    show
+        EagerGestureRecognizer,
+        HorizontalDragGestureRecognizer,
+        LongPressGestureRecognizer,
+        OneSequenceGestureRecognizer,
+        TapGestureRecognizer;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
 import 'package:flutter/services.dart';
 
 import '../l10n/l10n.dart';
@@ -36,6 +42,7 @@ class NativePanel extends StatefulWidget {
     this.initialHeight,
     this.viewWidth,
     this.autoResize = false,
+    this.hybridComposition = false,
     this.onMeasuredHeight,
     this.inlineRetry = false,
     this.eagerGestures = false,
@@ -66,6 +73,10 @@ class NativePanel extends StatefulWidget {
   /// Limit only the native view. A retry for a short message needs more room.
   final double? viewWidth;
   final bool autoResize;
+
+  /// Use a native layer for panels whose height changes can stretch a pending
+  /// texture frame. Keep ordinary panels on the cheaper texture path.
+  final bool hybridComposition;
 
   /// Reports accepted native measurements, even if the estimate was exact.
   final ValueChanged<double>? onMeasuredHeight;
@@ -206,7 +217,7 @@ class _NativePanelState extends State<NativePanel> {
   @override
   void didUpdateWidget(NativePanel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.viewType != widget.viewType) {
+    if (oldWidget.viewType != widget.viewType || oldWidget.hybridComposition != widget.hybridComposition) {
       _start();
       return;
     }
@@ -280,25 +291,28 @@ class _NativePanelState extends State<NativePanel> {
       );
     }
     final attempt = _attempt;
-    final view = AndroidView(
-      key: ValueKey(attempt),
-      viewType: widget.viewType,
-      onPlatformViewCreated: (id) => _created(attempt, id),
-      gestureRecognizers: widget.eagerGestures
-          ? const {Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new)}
-          : widget.textGestures
-          ? {
-              const Factory<TapGestureRecognizer>(TapGestureRecognizer.new),
-              const Factory<LongPressGestureRecognizer>(LongPressGestureRecognizer.new),
-              if (widget.horizontalDrag)
-                const Factory<HorizontalDragGestureRecognizer>(HorizontalDragGestureRecognizer.new),
-            }
-          : widget.horizontalDrag
-          ? const {Factory<HorizontalDragGestureRecognizer>(HorizontalDragGestureRecognizer.new)}
-          : widget.longPress
-          ? const {Factory<LongPressGestureRecognizer>(LongPressGestureRecognizer.new)}
-          : const {},
-    );
+    final Set<Factory<OneSequenceGestureRecognizer>> gestures = widget.eagerGestures
+        ? const {Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new)}
+        : widget.textGestures
+        ? {
+            const Factory<TapGestureRecognizer>(TapGestureRecognizer.new),
+            const Factory<LongPressGestureRecognizer>(LongPressGestureRecognizer.new),
+            if (widget.horizontalDrag)
+              const Factory<HorizontalDragGestureRecognizer>(HorizontalDragGestureRecognizer.new),
+          }
+        : widget.horizontalDrag
+        ? const {Factory<HorizontalDragGestureRecognizer>(HorizontalDragGestureRecognizer.new)}
+        : widget.longPress
+        ? const {Factory<LongPressGestureRecognizer>(LongPressGestureRecognizer.new)}
+        : const {};
+    final view = widget.hybridComposition
+        ? _hybridView(attempt, gestures)
+        : AndroidView(
+            key: ValueKey(attempt),
+            viewType: widget.viewType,
+            onPlatformViewCreated: (id) => _created(attempt, id),
+            gestureRecognizers: gestures,
+          );
     final height = _height;
     // Keep AndroidView's ancestor chain and sibling position fixed when a
     // placeholder is configured so removing the cover never detaches the view.
@@ -315,4 +329,48 @@ class _NativePanelState extends State<NativePanel> {
         ? child
         : SizedBox(width: widget.viewWidth, height: height, child: child);
   }
+
+  Widget _hybridView(int attempt, Set<Factory<OneSequenceGestureRecognizer>> gestures) {
+    final direction = Directionality.of(context);
+    return _PanelGestures(
+      gestures: gestures,
+      child: PlatformViewLink(
+        key: ValueKey(attempt),
+        viewType: widget.viewType,
+        onCreatePlatformView: (params) {
+          final controller = PlatformViewsService.initExpensiveAndroidView(
+            id: params.id,
+            viewType: params.viewType,
+            layoutDirection: direction,
+            onFocus: () => params.onFocusChanged(true),
+          );
+          controller.addOnPlatformViewCreatedListener(params.onPlatformViewCreated);
+          controller.addOnPlatformViewCreatedListener((id) => _created(attempt, id));
+          unawaited(
+            controller.create().catchError((Object _) {
+              if (attempt == _attempt) _fail();
+            }),
+          );
+          return controller;
+        },
+        surfaceFactory: (_, controller) => Builder(
+          builder: (context) => AndroidViewSurface(
+            controller: controller as AndroidViewController,
+            hitTestBehavior: PlatformViewHitTestBehavior.opaque,
+            gestureRecognizers: context.dependOnInheritedWidgetOfExactType<_PanelGestures>()!.gestures,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// PlatformViewLink caches its surface. Update the gesture arena when wrapping
+// changes without replacing the native view, selection or action channel.
+class _PanelGestures extends InheritedWidget {
+  const _PanelGestures({required this.gestures, required super.child});
+  final Set<Factory<OneSequenceGestureRecognizer>> gestures;
+
+  @override
+  bool updateShouldNotify(_PanelGestures oldWidget) => !setEquals(gestures, oldWidget.gestures);
 }

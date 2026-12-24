@@ -19,7 +19,9 @@ import 'package:dsh_app/ui/chat/widgets/user_bubble.dart';
 import 'package:dsh_app/ui/common/native_panel_host.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/gestures.dart' show HorizontalDragGestureRecognizer, LongPressGestureRecognizer;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show PlatformViewLayer;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -68,7 +70,7 @@ void main() {
         models[channel] = call.arguments as Map;
         return null;
       });
-      return args['id'];
+      return args['hybrid'] == true ? null : args['id'];
     });
     addTearDown(() {
       bus.setMockMethodCallHandler(SystemChannels.platform_views, null);
@@ -238,6 +240,52 @@ void main() {
     expect(channels[_code], hasLength(1));
   });
 
+  for (final language in ['text', 'dart']) {
+    testWidgets('$language wrap and unwrap paint the current native bounds on the first frame', (tester) async {
+      usePhoneView(tester);
+      final line = 'long_identifier_' * 10;
+      await rich(tester, '```$language\n$line\n```');
+      final channel = channels[_code]!.single;
+      final surface = find.byType(AndroidViewSurface);
+      final controller = tester.widget<AndroidViewSurface>(surface).controller;
+      final width = tester.getSize(surface).width;
+      final fontSize = models[channel]!['size'];
+
+      void checkFrame(double height, {required bool wrapped}) {
+        final view = tester.widget<AndroidViewSurface>(surface);
+        expect(view.controller, same(controller));
+        final gestures = view.gestureRecognizers.map((f) => f.type);
+        expect(gestures.contains(HorizontalDragGestureRecognizer), !wrapped);
+        expect(gestures, contains(LongPressGestureRecognizer));
+        // Check the submitted layer, not just the host SizedBox: an old
+        // single-line texture can stretch even when layout has the right size.
+        final layer = tester.layers.whereType<PlatformViewLayer>().singleWhere((l) => l.viewId == controller.viewId);
+        expect(layer.rect.size, Size(width, height));
+        expect(models[channel]!['size'], fontSize);
+        expect(models[channel]!['wrap'], wrapped);
+      }
+
+      Future<void> measure(double height) async {
+        await bus.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(MethodCall('height', height)),
+          (_) {},
+        );
+        await tester.pump();
+      }
+
+      await measure(84);
+      checkFrame(84, wrapped: false);
+      for (final wrapped in [true, false, true]) {
+        await emit(tester, 'wrap', {'revision': models[channel]!['revision']}, channel: channel);
+        checkFrame(wrapped ? 84 : 296, wrapped: wrapped);
+        await measure(wrapped ? 296 : 84);
+        checkFrame(wrapped ? 296 : 84, wrapped: wrapped);
+      }
+      expect(channels[_code], hasLength(1));
+    });
+  }
+
   testWidgets('long code has one toolbar which copies the entire fence', (tester) async {
     final source = List.generate(240, (i) => 'line $i').join('\n');
     await rich(tester, '```text\n$source\n```');
@@ -314,7 +362,7 @@ void main() {
       ),
     );
     await pumpFrames(tester);
-    final view = find.byType(AndroidView);
+    final view = find.byType(AndroidViewSurface);
     await tester.drag(view, const Offset(-85, 0));
     await tester.pumpAndSettle();
     expect(scroll.offset, 0);

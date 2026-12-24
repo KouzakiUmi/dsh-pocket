@@ -578,6 +578,9 @@ class _InlineMessageState extends ConsumerState<_InlineMessage> with AutomaticKe
     return NativePanelHost(
       key: ValueKey(kind),
       viewType: 'dsh/native/message_$kind',
+      // Compose the same native view before and after a wrap toggle. The
+      // previous one-line texture must never fill the new multiline bounds.
+      hybridComposition: code != null && !code.mermaid,
       horizontalDrag: table != null || code != null && !code.wrap,
       autoResize: true,
       textGestures: true,
