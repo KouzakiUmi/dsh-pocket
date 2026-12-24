@@ -17,6 +17,7 @@ import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/state/subscriptions_state.dart';
 import 'package:dsh_app/ui/account/account_page.dart';
 import 'package:dsh_app/ui/onboarding/api_key_page.dart' show maskApiKey;
+import 'package:dsh_app/ui/providers/native_provider_form_page.dart';
 import 'package:dsh_app/ui/providers/native_providers_page.dart';
 import 'package:dsh_app/ui/providers/new_chat_defaults_card.dart';
 import 'package:dsh_app/ui/providers/provider_detail_page.dart';
@@ -415,7 +416,7 @@ void main() {
     expect(bridge.calls, contains('cancel:att-1'));
   });
 
-  testWidgets('custom rows show health and open detail/add through the original Flutter pages', (tester) async {
+  testWidgets('custom rows show health and open the native detail/add pages', (tester) async {
     final result = await _pump(tester, directNative: true);
     final ready = result.views.settingsRow('providers-custom-0');
     expect(ready['title'], 'My Gateway');
@@ -432,6 +433,7 @@ void main() {
     await result.views.settingsBack();
     await _tap(tester, result.views, 'providers-custom-add');
     expect(find.byType(ProviderFormPage), findsOneWidget);
+    expect(find.byType(NativeProviderFormPage), findsOneWidget);
   });
 
   testWidgets('read-only cached rows keep the status subtitle and have no edit authority', (tester) async {

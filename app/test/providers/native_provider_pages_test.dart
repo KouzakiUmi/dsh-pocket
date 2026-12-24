@@ -16,6 +16,7 @@ import 'package:dsh_app/state/read_list_identity.dart';
 import 'package:dsh_app/state/subscriptions_state.dart';
 import 'package:dsh_app/ui/providers/model_context_page.dart';
 import 'package:dsh_app/ui/providers/native_provider_detail_page.dart';
+import 'package:dsh_app/ui/providers/native_provider_form_page.dart';
 import 'package:dsh_app/ui/providers/native_provider_model_page.dart';
 import 'package:dsh_app/ui/providers/native_subscription_page.dart';
 import 'package:dsh_app/ui/providers/provider_detail_page.dart';
@@ -449,14 +450,13 @@ void main() {
       expect(backend.callNames.where((call) => call != 'read'), ['remove', 'clearKey']);
     });
 
-    testWidgets('edit opens Flutter while the model row opens native settings; both return without writes', (
-      tester,
-    ) async {
+    testWidgets('edit and model rows open their native settings pages and return without writes', (tester) async {
       final result = await _pump(tester);
       await _tap(tester, result.views, 'provider-detail-edit');
       expect(find.byType(ProviderFormPage), findsOneWidget);
+      expect(find.byType(NativeProviderFormPage), findsOneWidget);
       expect(tester.widget<ProviderFormPage>(find.byType(ProviderFormPage)).existing?.id, 'custom-mygw');
-      await tester.tap(find.byTooltip(zh.commonBack));
+      await result.views.settingsBack();
       await _settle(tester);
       await _tap(tester, result.views, 'provider-detail-model-0');
       expect(find.byType(ProviderModelPage), findsOneWidget);

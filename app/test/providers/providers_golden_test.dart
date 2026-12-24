@@ -123,7 +123,7 @@ void main() {
     'provider_form_errors',
     height: 1240,
     () => const ProviderFormPage(),
-    overrides: () => providerOverrides(FakeProviderBackend()),
+    overrides: () => [operatingSystemProvider.overrideWithValue('linux'), ...providerOverrides(FakeProviderBackend())],
     before: (tester) async {
       await tester.enterText(find.byType(TextField).at(1), 'gw.example.com');
       await tester.tap(find.text('保存'));
@@ -135,11 +135,14 @@ void main() {
     'provider_form_filled',
     height: 1480,
     () => const ProviderFormPage(),
-    overrides: () => providerOverrides(
-      FakeProviderBackend()
-        ..discoverFor = (url) =>
-            url == 'https://gw.example.com/v1' ? discovered : listingRefused('https://gw.example.com', 404),
-    ),
+    overrides: () => [
+      operatingSystemProvider.overrideWithValue('linux'),
+      ...providerOverrides(
+        FakeProviderBackend()
+          ..discoverFor = (url) =>
+              url == 'https://gw.example.com/v1' ? discovered : listingRefused('https://gw.example.com', 404),
+      ),
+    ],
     before: (tester) async {
       await tester.enterText(find.byType(TextField).at(0), 'My Gateway');
       await tester.enterText(find.byType(TextField).at(1), 'https://gw.example.com/');
@@ -154,15 +157,18 @@ void main() {
   goldenBoth(
     'provider_picker',
     () => const ProviderFormPage(),
-    overrides: () => providerOverrides(
-      FakeProviderBackend(
-        discoverResult: [
-          ...discovered,
-          for (final id in ['kimi-k2-0905', 'minimax-m2', 'doubao-seed-1.6', 'hunyuan-t1', 'ernie-4.5', 'step-2'])
-            DiscoveredModel(id: id),
-        ],
+    overrides: () => [
+      operatingSystemProvider.overrideWithValue('linux'),
+      ...providerOverrides(
+        FakeProviderBackend(
+          discoverResult: [
+            ...discovered,
+            for (final id in ['kimi-k2-0905', 'minimax-m2', 'doubao-seed-1.6', 'hunyuan-t1', 'ernie-4.5', 'step-2'])
+              DiscoveredModel(id: id),
+          ],
+        ),
       ),
-    ),
+    ],
     before: (tester) async {
       await tester.enterText(find.byType(TextField).at(1), 'https://gw.example.com/v1');
       await tester.enterText(find.byType(TextField).at(2), 'sk-or-v1-0123456789abcdef');
