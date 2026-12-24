@@ -17,16 +17,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/easter_egg_state.dart';
+import '../../state/github_account_state.dart';
 import '../../state/stargazer_verify_state.dart';
-import '../../state/workshop_account_state.dart';
 import '../../whale_island/whale_island_client.dart'
     show WhaleIslandClaimError, formatWhaleIslandSerialDigits, whaleIslandTotalClaimedProvider;
 import '../../whale_island/whale_island_dna.dart';
 import '../whale_island/whale_island_stage_sheet.dart';
 import '../star/star_prompt_dialog.dart' show openStarProject;
+import '../common/github_sign_in.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
-import '../workshop/workshop_sign_in.dart' show showGitHubSignInSheet;
 import '../common/app_sheet.dart' show SheetGroup;
 import 'settings_widgets.dart' show SettingsTile;
 import 'voxel_badge.dart';
@@ -75,13 +75,7 @@ class StargazerHubPill extends StatelessWidget {
 
 /// Compact 3D Voxel Tag thumbnail for the Keepsake Cabinet row.
 class StargazerMedallion extends StatelessWidget {
-  const StargazerMedallion({
-    super.key,
-    this.size = 50,
-    required this.lit,
-    this.handle = 'STAR',
-    this.year = '2026',
-  });
+  const StargazerMedallion({super.key, this.size = 50, required this.lit, this.handle = 'STAR', this.year = '2026'});
 
   final double size;
   final bool lit;
@@ -89,15 +83,8 @@ class StargazerMedallion extends StatelessWidget {
   final String year;
 
   @override
-  Widget build(BuildContext context) => VoxelTagView(
-    size: size,
-    lit: lit,
-    yaw: -0.36,
-    pitch: 0.14,
-    handle: handle,
-    year: year,
-    showShadow: false,
-  );
+  Widget build(BuildContext context) =>
+      VoxelTagView(size: size, lit: lit, yaw: -0.36, pitch: 0.14, handle: handle, year: year, showShadow: false);
 }
 
 /// Rounded pre-rendered 3D Whale Island cover thumbnail shared by every entry
@@ -224,9 +211,7 @@ class WhaleIslandSettingsBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) => const SheetGroup(
     margin: EdgeInsets.fromLTRB(16, 0, 16, 24),
-    children: [
-      _WhaleIslandEntryTile(tileKey: ValueKey('settings-whale-island-banner'), statusOnTheRight: true),
-    ],
+    children: [_WhaleIslandEntryTile(tileKey: ValueKey('settings-whale-island-banner'), statusOnTheRight: true)],
   );
 }
 
@@ -272,10 +257,7 @@ class _StargazerPlaqueCardState extends ConsumerState<StargazerPlaqueCard> with 
   Future<void> _onOneTapStar() async {
     Feel.tap();
     setState(() => _awaitingGitHubStarReturn = true);
-    await openStarProject(
-      ProviderScope.containerOf(context, listen: false),
-      ScaffoldMessenger.maybeOf(context),
-    );
+    await openStarProject(ProviderScope.containerOf(context, listen: false), ScaffoldMessenger.maybeOf(context));
   }
 
   Future<void> _handleReturnFromGitHub() async {
@@ -286,16 +268,16 @@ class _StargazerPlaqueCardState extends ConsumerState<StargazerPlaqueCard> with 
 
     _autoVerifyInFlight = true;
     try {
-      final account = ref.read(workshopAccountProvider);
-      if (account.phase != WorkshopAccountPhase.signedIn) {
+      final account = ref.read(githubStargazerAccountProvider);
+      if (account.phase != GitHubAccountPhase.signedIn) {
         final l10n = context.l10n;
         await showGitHubSignInSheet(
           context,
-          account: workshopAccountProvider,
+          account: githubStargazerAccountProvider,
           title: l10n.stargazerSignInTitle,
           lead: l10n.stargazerSignInLead,
         );
-        if (!mounted || ref.read(workshopAccountProvider).phase != WorkshopAccountPhase.signedIn) return;
+        if (!mounted || ref.read(githubStargazerAccountProvider).phase != GitHubAccountPhase.signedIn) return;
       }
       final ok = await ref.read(stargazerVerifyProvider.notifier).verifySignedInAccount();
       if (!mounted) return;
@@ -328,16 +310,16 @@ class _StargazerPlaqueCardState extends ConsumerState<StargazerPlaqueCard> with 
 
   Future<void> _syncClaimNumber() async {
     Feel.tap();
-    final account = ref.read(workshopAccountProvider);
-    if (account.phase != WorkshopAccountPhase.signedIn) {
+    final account = ref.read(githubStargazerAccountProvider);
+    if (account.phase != GitHubAccountPhase.signedIn) {
       final l10n = context.l10n;
       await showGitHubSignInSheet(
         context,
-        account: workshopAccountProvider,
+        account: githubStargazerAccountProvider,
         title: l10n.stargazerSignInTitle,
         lead: l10n.stargazerSignInLead,
       );
-      if (!mounted || ref.read(workshopAccountProvider).phase != WorkshopAccountPhase.signedIn) return;
+      if (!mounted || ref.read(githubStargazerAccountProvider).phase != GitHubAccountPhase.signedIn) return;
     }
     final synced = await ref.read(stargazerVerifyProvider.notifier).syncWhaleIslandClaim();
     if (!mounted) return;
@@ -352,9 +334,9 @@ class _StargazerPlaqueCardState extends ConsumerState<StargazerPlaqueCard> with 
   Widget build(BuildContext context) {
     final egg = ref.watch(easterEggProvider);
     final stargazer = egg.stargazer;
-    final account = ref.watch(workshopAccountProvider);
+    final account = ref.watch(githubStargazerAccountProvider);
     final verify = ref.watch(stargazerVerifyProvider);
-    final signedIn = account.phase == WorkshopAccountPhase.signedIn;
+    final signedIn = account.phase == GitHubAccountPhase.signedIn;
     final signedInLogin = signedIn ? account.login : null;
     final lit = stargazer != null;
     final totalClaimed = lit ? null : ref.watch(whaleIslandTotalClaimedProvider).value;
@@ -594,11 +576,7 @@ class _WhaleIslandCoverFallback extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [
-            backdrop,
-            Color.lerp(backdrop, ambient, 0.55)!,
-            Color.lerp(backdrop, metal, 0.22)!,
-          ],
+          colors: [backdrop, Color.lerp(backdrop, ambient, 0.55)!, Color.lerp(backdrop, metal, 0.22)!],
         ),
       ),
     );

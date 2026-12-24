@@ -3,9 +3,33 @@
   "pocketGitRestoring": "Checking sign-in status…",
   "pocketGitConnect": "Local tools and agents will be able to read and write private repositories using this account.",
   "pocketGitDetails": "Local Git over HTTPS, gh, and agents can use this account to read and write public and private repositories (repo), read organization memberships (read:org), and edit Actions workflows (workflow). Authorize only if you trust local tasks.",
-  "pocketGitDisconnect": "Signing out stops DSH Pocket from providing these credentials to local Git over HTTPS and gh. Your Creative Workshop and pull request accounts stay signed in as before.",
+  "pocketGitDisconnect": "Signing out stops DSH Pocket from providing these credentials to local Git over HTTPS and gh. Other GitHub account bindings on this device are not changed.",
   "pocketGitSyncing": "Syncing access for local tools…",
   "pocketGitConnected": "Connected to local tools",
   "pocketGitSyncFailed": "Couldn’t connect local tools",
-  "pocketGitClearFailed": "Local tools may still have access. Retry to clear it."
+  "pocketGitClearFailed": "Local tools may still have access. Retry to clear it.",
+  "githubSignInTitle": "Sign in with GitHub",
+  "githubSignInLead": "Authorize this app to use your GitHub account. Review the permissions shown by GitHub before continuing.",
+  "githubSignInPreparing": "Getting a code from GitHub…",
+  "githubSignInSteps": "Enter this code on GitHub's verification page and authorize, then come back here.",
+  "githubSignInOpen": "Copy and open GitHub",
+  "githubSignInCopied": "Code copied",
+  "githubSignInWaiting": "Waiting for you to authorize on GitHub…",
+  "githubSignInExpired": "The code expired.",
+  "githubSignInDenied": "You cancelled the authorization on GitHub.",
+  "githubSignInNetwork": "Can't reach GitHub. Check the connection and try again.",
+  "githubSignInRejected": "GitHub rejected this app's authorization request. Check the app authorization or try again later.",
+  "githubSignInUnconfigured": "This build hasn't configured GitHub sign-in yet.",
+  "githubSignInAgain": "Get a new code",
+  "githubAccountLine": "GitHub account {login}",
+  "githubAccountSignOut": "Sign out",
+  "githubAccountSignedOut": "Signed out on this device. To fully revoke access, remove it under Applications in GitHub settings.",
+  "githubAccountSignOutFailed": "Couldn't sign out. Try again later.",
+  "@githubAccountLine": {
+    "placeholders": {
+      "login": {
+        "type": "String"
+      }
+    }
+  }
 }
