@@ -210,13 +210,14 @@ void main() {
   testWidgets('busy guard coalesces repeated switch writes', (tester) async {
     final notices = _Notices()..enableGate = Completer<void>();
     final views = await _pump(tester, notices: notices);
-    await views.settingsTap('notices-switch', value: false);
-    await pumpFrames(tester);
+    final pending = views.settingsTap('notices-switch', value: false);
+    await pumpFrames(tester, 2);
     expect(views.settingsRow('notices-switch')['enabled'], isFalse);
     await views.settingsTap('notices-switch', value: false);
     await pumpFrames(tester);
     expect(notices.enables, [false]);
     notices.enableGate!.complete();
+    await pending;
     await pumpFrames(tester, 8);
     expect(views.settingsRow('notices-switch')['enabled'], isTrue);
   });
@@ -244,7 +245,6 @@ void main() {
     final notices = _Notices()..failWrites = true;
     final views = await _pump(tester, notices: notices);
     await views.settingsTap('notices-switch', value: false);
-    await pumpFrames(tester, 8);
     expect(notices.enables, [false]);
     expect(views.settingsRow('notices-switch')['value'], isTrue);
     expect(find.text(zh.companionNoticesFailed), findsOneWidget);

@@ -16,6 +16,7 @@ import 'package:dsh_app/ui/phone/always_allow_page.dart';
 import 'package:dsh_app/ui/settings/native_settings_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/legacy.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
