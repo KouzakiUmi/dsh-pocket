@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dsh_app/l10n/l10n.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/agent_backend_state.dart';
 import 'package:dsh_app/state/agent_settings_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
@@ -101,6 +102,7 @@ Future<void> _pump(
         ),
       ),
       overrides: [
+        operatingSystemProvider.overrideWithValue('ios'),
         activeHostProvider.overrideWith(() => hosts),
         activeConnectionProvider.overrideWith((ref) => ref.watch(connection)),
         agentChatProvider.overrideWith(() => chat),
