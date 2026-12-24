@@ -176,6 +176,7 @@ jobs:
             test/remote/native_agent_inventory_test.dart test/remote/agent_instruction_owner_test.dart
             test/remote/native_agent_custom_test.dart test/remote/native_agent_keys_test.dart
             test/remote/native_devices_page_test.dart test/remote/devices_page_test.dart
+            test/remote/native_agent_providers_test.dart
             test/companion/native_companion_notices_test.dart test/companion/companion_notices_page_test.dart
             test/companion/native_companion_memory_test.dart
             test/phone/native_phone_always_allow_test.dart test/phone/phone_always_allow_test.dart
