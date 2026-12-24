@@ -363,7 +363,7 @@ class _NativeTavernDraftsPageState extends ConsumerState<NativeTavernDraftsPage>
       if (!_operationOwns(operation)) return;
       await _openCreated(operation, draft.id);
     } on TavernAuthoringException catch (e) {
-      if (_operationOwns(operation) && operation.file case final file?) {
+      if (operation.file case final file? when _operationOwns(operation)) {
         showBriefNotice(context, l10n.tavernImportFileFailed(file.fileName, e.message));
       }
     } finally {

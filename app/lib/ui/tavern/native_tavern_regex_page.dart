@@ -28,6 +28,7 @@ import '../theme/theme.dart';
 import 'tavern_chat_files.dart';
 import 'tavern_presets_page.dart' show tavernTextOf;
 import 'tavern_regex_edit_page.dart';
+import 'tavern_regex_page.dart' show tavernRegexProvider;
 import 'tavern_regex_test_page.dart';
 import 'tavern_report_page.dart';
 

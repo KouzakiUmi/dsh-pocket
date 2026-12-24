@@ -305,11 +305,11 @@ class _NativeTavernQuickRepliesPageState extends ConsumerState<NativeTavernQuick
     Object? dialogFailure;
     try {
       text = await showTavernQuickReplyEditor(
-        context: context,
+        context,
         request.ticket.initial ?? '',
         onRouteChanged: (route) {
           dialogRoute = route;
-          if (route != null) _overlayRoutes.add(route);
+          _overlayRoutes.add(route);
         },
       );
     } on Object catch (error) {
