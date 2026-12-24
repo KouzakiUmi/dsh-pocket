@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/tavern/tavern_bookmarks.dart';
 import 'package:dsh_app/tavern/tavern_preview.dart';
 import 'package:dsh_app/tavern/tavern_provider.dart';
@@ -22,8 +23,8 @@ import '../support/test_fonts.dart';
 
 Finder _line(int n) => find.byWidgetPredicate((w) => w is MarkdownBody && w.text.startsWith('第$n句话'));
 
-class _BackupPreview extends PreviewTavern {
-  _BackupPreview() : super(tick: Duration.zero);
+class BackupPreviewTavern extends PreviewTavern {
+  BackupPreviewTavern() : super(tick: Duration.zero);
 
   bool capturing = true;
 
@@ -55,7 +56,7 @@ Future<(PreviewTavern, String)> _open(
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     ProviderScope(
-      overrides: [tavernProvider.overrideWith((ref) => tavern)],
+      overrides: [operatingSystemProvider.overrideWithValue('linux'), tavernProvider.overrideWith((ref) => tavern)],
       child: MaterialApp(
         theme: withTestFonts(buildLightTheme()),
         locale: const Locale('zh', 'CN'),
@@ -173,7 +174,7 @@ void main() {
       final navigator = GlobalKey<NavigatorState>();
       await tester.pumpWidget(
         ProviderScope(
-          overrides: [tavernProvider.overrideWith((ref) => tavern)],
+          overrides: [operatingSystemProvider.overrideWithValue('linux'), tavernProvider.overrideWith((ref) => tavern)],
           child: MaterialApp(
             navigatorKey: navigator,
             theme: withTestFonts(buildLightTheme()),
@@ -213,7 +214,7 @@ void main() {
   });
 
   testWidgets('a bookmark stays saved and can be opened after a backup capture', (tester) async {
-    final preview = _BackupPreview();
+    final preview = BackupPreviewTavern();
     final (_, chat) = await _open(tester, preview: preview, marks: (ids) => [_mark(ids[3]!, '第3句话')]);
     final prefs = await SharedPreferences.getInstance();
     final key = 'tavern.bookmarks.$chat';

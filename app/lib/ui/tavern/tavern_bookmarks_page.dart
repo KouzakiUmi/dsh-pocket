@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../tavern/tavern_bookmarks.dart';
 import '../../tavern/tavern_jump.dart';
 import '../../tavern/tavern_provider.dart';
@@ -19,6 +20,7 @@ import '../features/feature_kit.dart';
 import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
+import 'native_tavern_bookmarks_page.dart';
 
 class TavernBookmarksPage extends ConsumerWidget {
   const TavernBookmarksPage({super.key, required this.chatId});
@@ -27,6 +29,22 @@ class TavernBookmarksPage extends ConsumerWidget {
 
   static Route<void> route(String chatId) =>
       MaterialPageRoute<void>(builder: (_) => TavernBookmarksPage(chatId: chatId));
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      return NativeTavernBookmarksPage(chatId: chatId);
+    }
+    return _FlutterTavernBookmarksPage(chatId: chatId);
+  }
+}
+
+/// The complete original page, private so non-Android has no second public
+/// entry point and Android cannot accidentally fall back to it.
+class _FlutterTavernBookmarksPage extends ConsumerWidget {
+  const _FlutterTavernBookmarksPage({super.key, required this.chatId});
+
+  final String chatId;
 
   /// To [mark] in the story; a line no longer there loses its mark.
   Future<void> _go(BuildContext context, TavernBookmark mark) async {

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/tavern/tavern_jump.dart';
 import 'package:dsh_app/tavern/tavern_preview.dart';
 import 'package:dsh_app/tavern/tavern_provider.dart';
@@ -79,7 +80,10 @@ void main() {
           final nav = GlobalKey<NavigatorState>();
           await tester.pumpWidget(
             ProviderScope(
-              overrides: [tavernProvider.overrideWith((_) => tavern)],
+              overrides: [
+                operatingSystemProvider.overrideWithValue('linux'),
+                tavernProvider.overrideWith((_) => tavern),
+              ],
               child: MaterialApp(
                 navigatorKey: nav,
                 theme: buildLightTheme(),
