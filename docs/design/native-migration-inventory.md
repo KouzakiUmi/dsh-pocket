@@ -321,6 +321,12 @@
 - 原生页覆盖名称/transport/URL 或 command/cwd/认证/token 摘要/OAuth/headers/env/args/advanced/probe/restart/错误/保存取消删除；token 与 header/env 值只以掩码或已设置摘要进入原生模型，行 id 为稳定角色/位置。密钥、header/env 增改、删除确认、OAuth 确认、advanced 页与 probe 结果 sheet 暂留原 Flutter 实现；`mcp_probe.dart` 增加可选 `active` 守卫，旧 probe/restart 结果不再冒到新界面。
 - 回调凭据含代次、路由、主机、连接/client、actions/rowApi、existing/base id、revision、draft signature、overlay 与 saving/deleting/dialog/child 状态；A→B→A、旧连接/base/弹层/迟到保存删除均被拒绝。新增 [native_mcp_server_form_test.dart](../../app/test/plugins/mcp/native_mcp_server_form_test.dart)，旧 connectors 测试固定 Linux 并保留断言，新增 `mcp-form` CI 套件，全部待 CI 与真机验证。
 
+### 开发主线：MCP 高级选项（未发布）
+
+- Android 的[MCP 高级选项页](../../app/lib/ui/plugins/mcp/mcp_server_advanced_page.dart)（`McpServerAdvancedPage`）在 Android 进入[原生设置页](../../app/lib/ui/plugins/mcp/native_mcp_server_advanced_page.dart)，非 Android 保留原 Flutter 页；公开构造与 `openMcpServerAdvanced` 返回语义不变。Dart 保留打开时 Host 的 `McpServerRowApi`、`api.read(server.id)` 与 inherited base、`McpAdvancedFields` 全部文本/选择/数值/OAuth 字段及校验、`changes(l10n)` 有序 ops、`api.write(entryId,revision,ops)`、无变更 `pop(false)`、成功 `Feel.tick`/`pop(true)`、冲突与其他错误文案、PopScope 与 DiscardGuard。
+- 原生页承载标题/副标题、加载/不可用/重试、只读、tools/timeouts/reconnect/OAuth 分组、错误与保存/取消；数值编辑保留 Flutter 弹层和原输入过滤器，字段错误同时写入 detail 以确保可见。行 id 为稳定 `mcp-advanced-*`，不含 server/entry/revision。
+- route/form ticket 覆盖代次、路由、主机、连接/client、api/liveApi、server、detail/fields/entryId/revision、编辑版本/签名、saving 与 overlay；A→B→A、rowApi 变化、旧弹层与迟到 load/save 均被拒绝。新增 [native_mcp_advanced_test.dart](../../app/test/plugins/mcp/native_mcp_advanced_test.dart) 14 用例，MCP 表单→高级页集成回归改为原生行操作并保留原 base/旧 save 断言，已加入 `mcp-form` 套件，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
