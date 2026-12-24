@@ -9,14 +9,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../tavern/tavern_packs.dart';
 import '../../tavern/tavern_provider.dart';
 import '../features/feature_kit.dart' show QuietSpinner;
 import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
+import 'native_tavern_pack_preview_page.dart';
 import 'tavern_pack_widgets.dart';
 
-class TavernPackPreviewPage extends ConsumerStatefulWidget {
+class TavernPackPreviewPage extends ConsumerWidget {
   const TavernPackPreviewPage({super.key, required this.gameplayContext, this.proposed = const []});
 
   final TavernGameplayContext gameplayContext;
@@ -28,10 +30,27 @@ class TavernPackPreviewPage extends ConsumerStatefulWidget {
       );
 
   @override
-  ConsumerState<TavernPackPreviewPage> createState() => _TavernPackPreviewPageState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      return NativeTavernPackPreviewPage(gameplayContext: gameplayContext, proposed: proposed);
+    }
+    return _FlutterTavernPackPreviewPage(gameplayContext: gameplayContext, proposed: proposed);
+  }
 }
 
-class _TavernPackPreviewPageState extends ConsumerState<TavernPackPreviewPage> {
+/// The complete original page for platforms without the native settings
+/// viewport. Android deliberately has no fallback to this implementation.
+class _FlutterTavernPackPreviewPage extends ConsumerStatefulWidget {
+  const _FlutterTavernPackPreviewPage({required this.gameplayContext, this.proposed = const []});
+
+  final TavernGameplayContext gameplayContext;
+  final List<TavernPackScopePreview> proposed;
+
+  @override
+  ConsumerState<_FlutterTavernPackPreviewPage> createState() => _FlutterTavernPackPreviewPageState();
+}
+
+class _FlutterTavernPackPreviewPageState extends ConsumerState<_FlutterTavernPackPreviewPage> {
   late final Future<TavernGameplayResolution> _resolution = ref
       .read(tavernProvider)
       .resolveGameplayConfig(
