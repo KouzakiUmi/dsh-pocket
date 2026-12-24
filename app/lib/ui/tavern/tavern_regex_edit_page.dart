@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../tavern/tavern_provider.dart';
 import '../common/brief_notice.dart';
 import '../common/discard_guard.dart';
@@ -19,9 +20,10 @@ import '../providers/provider_widgets.dart';
 import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/theme.dart';
+import 'native_tavern_regex_edit_page.dart';
 import 'tavern_regex_test_page.dart';
 
-class TavernRegexEditPage extends ConsumerStatefulWidget {
+class TavernRegexEditPage extends ConsumerWidget {
   const TavernRegexEditPage({super.key, required this.script});
 
   final TavernRegexScript script;
@@ -30,14 +32,30 @@ class TavernRegexEditPage extends ConsumerStatefulWidget {
       MaterialPageRoute<void>(builder: (_) => TavernRegexEditPage(script: script));
 
   @override
-  ConsumerState<TavernRegexEditPage> createState() => _TavernRegexEditPageState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(operatingSystemProvider) == 'android') {
+      return NativeTavernRegexEditPage(script: script);
+    }
+    return _FlutterTavernRegexEditPage(script: script);
+  }
+}
+
+/// The complete original page for platforms without the native settings
+/// viewport. Android deliberately has no fallback to this implementation.
+class _FlutterTavernRegexEditPage extends ConsumerStatefulWidget {
+  const _FlutterTavernRegexEditPage({required this.script});
+
+  final TavernRegexScript script;
+
+  @override
+  ConsumerState<_FlutterTavernRegexEditPage> createState() => _FlutterTavernRegexEditPageState();
 }
 
 /// Which copy a rule changes, from ST's two flags: neither is the saved text
 /// itself; markdownOnly only what is shown; promptOnly only what is sent.
 enum _Phase { write, display, prompt, both }
 
-class _TavernRegexEditPageState extends ConsumerState<TavernRegexEditPage> {
+class _FlutterTavernRegexEditPageState extends ConsumerState<_FlutterTavernRegexEditPage> {
   late final Map<String, Object?> _raw = widget.script.raw;
 
   static String _text(Object? value) => value is String ? value : '';
