@@ -50,14 +50,30 @@ for (const { name, oauth, kiro } of mirrors) {
       { status: 'ok', detail: 'cli-whoami' });
     assert.deepEqual(kiro.kiroOauthFromJson(JSON.stringify({ accountType: 'IAM Identity Center', userId: 'user-1' })),
       { status: 'ok', detail: 'cli-whoami' });
+    assert.deepEqual(kiro.kiroOauthFromJson(
+      '{"accountType":"IamIdentityCenter","region":"us-east-1","startUrl":"https://example.invalid"}',
+    ), { status: 'ok', detail: 'cli-whoami' });
+    // Kiro 3.14 under the probe's fail-closed proxy env: cached type/region, null identity.
+    const proxyWhoami = {
+      accountType: 'BuilderId', startUrl: null, region: 'us-east-1', email: null,
+    };
+    assert.deepEqual(kiro.kiroOauthFromJson(JSON.stringify(proxyWhoami)),
+      { status: 'ok', detail: 'cli-whoami' });
+    assert.deepEqual(kiro.kiroOauthFromJson(
+      '{"accountType":"BuilderId","startUrl":"https://example.invalid/start","email":null}',
+    ), { status: 'ok', detail: 'cli-whoami' });
     assert.deepEqual(kiro.kiroOauthFromJson(JSON.stringify({ accountType: 'ApiKey' })),
       { status: 'missing', detail: 'api-key' });
     for (const output of [
       '', 'not json', '{}', '{"account":{}}', '{"accountType":"IamIdentityCenter"}',
-      '{"accountType":"IamIdentityCenter","region":"us-east-1","startUrl":"https://example.invalid"}',
       '{"accountType":"IamIdentityCenter","email":"   "}', '{"accountType":"unexpected","email":"x"}',
+      '{"accountType":"IamIdentityCenter","region":"  ","startUrl":null,"email":null}',
+      '{"accountType":"unexpected","region":"us-east-1"}',
       '{"accountType":"IamIdentityCenter","email":',
     ]) assert.deepEqual(kiro.kiroOauthFromJson(output), { status: 'unknown' }, output);
+    assert.deepEqual(kiro.kiroOauthFromJson(
+      '{"account":null,"accountType":"BuilderId","region":"us-east-1"}',
+    ), { status: 'missing' });
     assert.deepEqual(kiro.kiroOauthFromText('Not logged in\n'), { status: 'missing' });
     assert.deepEqual(kiro.kiroOauthFromText('Authenticated with API key\n'), { status: 'missing', detail: 'api-key' });
     assert.deepEqual(kiro.kiroOauthFromText(`Logged in with Builder ID\nEmail: ${secret}\n`),
@@ -388,6 +404,8 @@ else if (argv.includes('--format') && mode === 'old-format') {
   process.exitCode = 2;
 } else if (mode === 'api-key') {
   process.stdout.write('Authenticated with API key\\n');
+} else if (mode === 'proxy-shaped') {
+  process.stdout.write('{"accountType":"BuilderId","startUrl":null,"region":"us-east-1","email":null}\\n');
 } else if (mode === 'old-format') {
   process.stdout.write('Logged in with Builder ID\\nProfile: synthetic-kiro-profile\\n');
 } else {
@@ -498,6 +516,11 @@ for (const { name, Hub, installed, kiro } of mirrors) {
     rows = await hub.list({ only: ['acp:kiro'], cwd: root, locale: 'en', refresh: true });
     assert.equal(rowOf(rows).oauth, 'ok');
     assert.deepEqual(await hub.authBackend('acp:kiro', 'status'), { auth: 'ok', login: false });
+
+    // Real Kiro 3.14 under the probe proxy env redacts email/startUrl to null.
+    setMode('proxy-shaped');
+    rows = await hub.list({ only: ['acp:kiro'], cwd: root, locale: 'en', refresh: true });
+    assert.equal(rowOf(rows).oauth, 'ok');
 
     // A second Hub starts with no shared cache and observes the changed login.
     setMode('signed-out');
