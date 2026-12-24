@@ -374,6 +374,12 @@
 - Android 的[酒馆书签页](../../app/lib/ui/tavern/tavern_bookmarks_page.dart)（`TavernBookmarksPage`）在 Android 进入[原生书签页](../../app/lib/ui/tavern/native_tavern_bookmarks_page.dart)，非 Android 保留原 Flutter 页；公开构造与 `route` 不变。Dart 保留书签列表、空态、`selectSibling(chatId,nodeId)`、backup busy/gone 错误、gone 清理、成功 `Feel.tick` + `tavernJumpProvider.go` + pop 与删除。
 - 原生页承载摘要、跳转/删除独立 action 行、错误/busy；行 id 仅位置，不携带 chatId/nodeId/preview。请求 ticket 覆盖 generation/chatId/route/主机/active/live 连接/client/tavern/列表快照/位置/bookmark；列表精确 remove/gone cleanup 可自对账，其他列表或路由变化退休旧闭包，迟到成功/错误不跳新聊天、不删新书签、不 pop 新路由。新增 [native_tavern_bookmarks_test.dart](../../app/test/tavern/native_tavern_bookmarks_test.dart)，旧 bookmarks/branch navigation 测试固定非 Android 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
 
+### 开发主线：酒馆用量统计（未发布）
+
+- Android 的[酒馆用量页](../../app/lib/ui/tavern/tavern_usage_page.dart)（`TavernUsagePage`）在 Android 进入[原生用量页](../../app/lib/ui/tavern/native_tavern_usage_page.dart)，非 Android 保留原 Flutter 页；公开构造与 `route` 不变。Dart 保留 `tavernAllUsageProvider`/`tavernCharactersProvider`、名称映射、prompt/cacheHit/completion/cost/replies/unpriced、缓存百分比、token/USD 格式化、每 chat 摘要/total 与原 `TavernChatPage.route` 导航。
+- 原生页承载加载/空态、总量 tokens/cache/cost/unpriced/note 与 chat action 行；schema 无尾部 value，chat total 作为 detail 最后一行展示，文字格式不变。行 id 为稳定角色/位置，不携带 chatId/characterId/标题。
+- usage/character/host/connection/live connection/tavern 变化递增 generation/revision，route/current 变化也退休旧闭包；行 ticket 捕获快照/位置/chatId，导航前复核 mounted、route active/current、代次、快照身份与 chat 仍存在。新增 [native_tavern_usage_test.dart](../../app/test/tavern/native_tavern_usage_test.dart) 13 用例，旧 usage/lifetime 测试固定 Linux 并保留断言，已加入 `tavern` 套件，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
