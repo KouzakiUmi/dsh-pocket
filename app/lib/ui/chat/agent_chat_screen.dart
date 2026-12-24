@@ -812,7 +812,8 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     final started = view.started || view.saved != null || view.items.isNotEmpty;
     final connected = view.connected && connection != null;
     final android = ref.watch(operatingSystemProvider) == 'android';
-    final callBinding = connected && android && !isDesktop && ref.watch(callSettingsProvider.select((s) => s.showInChatHeader))
+    final showCall = connected && android && !isDesktop && ref.watch(callSettingsProvider.select((s) => s.showInChatHeader));
+    final callBinding = showCall
         ? bindAgentCall(ProviderScope.containerOf(context, listen: false))
         : null;
     final viewport = ChatViewport.of(context);

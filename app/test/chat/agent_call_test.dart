@@ -357,6 +357,7 @@ void main() {
       ),
     );
     expect(call.waiting, isTrue);
+    await call.returnToChat.timeout(const Duration(seconds: 1));
     expect(await call.send('Which one?'), isFalse);
 
     rig.chat.emit(

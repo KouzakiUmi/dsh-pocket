@@ -79,6 +79,7 @@ Future<void> openVoiceCall(
   required String title,
   required CallConversation conversation,
   CallBackdrop? backdrop,
+  Future<void>? returnToChat,
 }) async {
   final container = ProviderScope.containerOf(context, listen: false);
   container.read(readAloudProvider.notifier).stop();
@@ -88,7 +89,9 @@ Future<void> openVoiceCall(
       fullscreenDialog: true,
       transitionDuration: AppMotion.of(context, const Duration(milliseconds: 520)),
       reverseTransitionDuration: AppMotion.of(context, AppMotion.collapse),
-      pageBuilder: (_, _, _) => VoiceCallPage(title: title, conversation: conversation, backdrop: backdrop),
+      pageBuilder: (_, _, _) => VoiceCallPage(
+        title: title, conversation: conversation, backdrop: backdrop, returnToChat: returnToChat,
+      ),
       transitionsBuilder: (_, animation, _, child) {
         final curve = CurvedAnimation(parent: animation, curve: AppMotion.enter, reverseCurve: AppMotion.exit);
         // Opening: the page rises out of the dark.
@@ -104,10 +107,11 @@ Future<void> openVoiceCall(
 }
 
 class VoiceCallPage extends ConsumerStatefulWidget {
-  const VoiceCallPage({super.key, required this.title, required this.conversation, this.backdrop});
+  const VoiceCallPage({super.key, required this.title, required this.conversation, this.backdrop, this.returnToChat});
 
   final String title;
   final CallConversation conversation;
+  final Future<void>? returnToChat;
 
   /// The picture behind the call instead of the one in the call settings.
   final CallBackdrop? backdrop;
@@ -230,6 +234,9 @@ class _VoiceCallPageState extends ConsumerState<VoiceCallPage> with WidgetsBindi
     Feel.haptic(Haptic.press);
     _enter.forward();
     unawaited(_start());
+    unawaited(widget.returnToChat?.then((_) {
+      if (mounted && _call.phase != CallPhase.ended) _call.hangUp();
+    }));
   }
 
   /// Live captions, once the call listens, when the streaming model is on the phone.

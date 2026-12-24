@@ -735,6 +735,31 @@ void main() {
     return (server: server, container: container, controller: container.read(agentChatProvider.notifier));
   }
 
+  test('voice sends an immediate turn once, never waking or retrying a closed agent', () async {
+    final (:server, :container, :controller) = await openClaudeConfigHarness(
+      'pc-call-live-only', openResult: (_) => _attachment('claude', 'live'),
+    );
+    server.handlers['attach'] = (req, s) => s.push({
+      'id': req['id'], 'ok': true, 'result': _attachment('claude', 'live'),
+    });
+    server.handlers['submit'] = (req, s) => s.push({
+      'id': req['id'], 'ok': false, 'error': {'code': 'not-live', 'message': 'closed'},
+    });
+    final ids = <String>[];
+    expect(await controller.sendCallTurn('do not create', ids.add), isFalse);
+    await controller.resume(const AgentSessionSummary(id: 'live', title: 'Test', cwd: '/work'));
+    expect(container.read(agentChatProvider).started, isTrue);
+    expect(await controller.sendCallTurn('/login', ids.add), isFalse);
+    expect(await controller.sendCallTurn('hello', ids.add), isFalse);
+    expect(container.read(agentChatProvider).pending, isNull);
+    expect(container.read(agentChatProvider).asleep, isTrue);
+    expect(await controller.sendCallTurn('do not wake', ids.add), isFalse);
+    final sent = server.requests.where((r) => r['op'] == 'submit').single;
+    expect(sent['placement'], 'turn');
+    expect((sent['input'] as Map)['clientMessageId'], ids.single);
+    expect(server.requests.where((r) => r['op'] == 'open' || r['op'] == 'auth'), isEmpty);
+  });
+
   test('setMode failure leaves session mode unchanged and allows retry', () async {
     final (:server, :container, :controller) = await openClaudeConfigHarness(
       'pc-mode-retry',

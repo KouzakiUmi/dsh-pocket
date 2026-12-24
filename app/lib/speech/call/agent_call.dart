@@ -154,7 +154,7 @@ Future<void> openAgentCall(
     return;
   }
   try {
-    await openVoiceCall(context, title: call.title, conversation: call);
+    await openVoiceCall(context, title: call.title, conversation: call, returnToChat: call.returnToChat);
   } finally {
     call.dispose();
   }
@@ -170,6 +170,8 @@ class AgentCallConversation implements CallConversation {
   final ProviderContainer _container;
   final AgentCallBinding _binding;
   final _replies = StreamController<CallReply>.broadcast();
+  final _leave = Completer<void>();
+  Future<void> get returnToChat => _leave.future;
   ProviderSubscription<AgentChatView>? _sub;
   String? _requestId;
   bool _retired = false;
@@ -207,6 +209,12 @@ class AgentCallConversation implements CallConversation {
         _retire();
         return;
       }
+      // Only the chat has the real Agent approval and question cards. Give
+      // control back to the user there without sending an answer or a stop.
+      if (next.approvals.isNotEmpty || next.questions.isNotEmpty) {
+        if (!_leave.isCompleted) _leave.complete();
+        return;
+      }
       _changed(next);
     });
   }
@@ -219,7 +227,7 @@ class AgentCallConversation implements CallConversation {
 
   @override
   Future<bool> send(String text) async {
-    if (_disposed || _retired || _sending || _tracking) return false;
+    if (_disposed || _retired || _leave.isCompleted || _sending || _tracking) return false;
     final view = _current();
     if (view == null || !_binding.canSend(_container)) return false;
     _sending = true;
@@ -240,7 +248,6 @@ class AgentCallConversation implements CallConversation {
     }
     if (!ok) {
       _tracking = false;
-      _closeSubscription();
       return false;
     }
     // The send may have completed after a switch or after hang-up. Its late
@@ -262,7 +269,7 @@ class AgentCallConversation implements CallConversation {
   }
 
   void _changed(AgentChatView state) {
-    if (!_tracking || _sending || _requestId == null) return;
+    if (!_tracking || _sending || _leave.isCompleted || _requestId == null) return;
     // Don't claim whichever client happened to start work next. Only the
     // server echo of our own message authorizes reading or interrupting it.
     final items = state.items;
@@ -297,7 +304,6 @@ class AgentCallConversation implements CallConversation {
     _tracking = false;
     _idle?.cancel();
     _idle = null;
-    _closeSubscription();
     if (!_replies.isClosed) _replies.add(CallReply(_last, done: true));
   }
 
@@ -313,11 +319,11 @@ class AgentCallConversation implements CallConversation {
     _tracking = false;
     _idle?.cancel();
     _idle = null;
-    _closeSubscription();
     await _binding.controller.stop();
   }
 
   void _retire() {
+    if (!_leave.isCompleted) _leave.complete();
     _retired = true;
     _tracking = false;
     _sending = false;

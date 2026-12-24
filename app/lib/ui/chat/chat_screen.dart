@@ -1653,10 +1653,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final client = ref.read(activeConnectionProvider).value?.client;
     final generation = client?.mux.generation;
     final selection = ref.read(currentSessionProvider.notifier).selectionRevision;
-    unawaited(_startCall(() => mounted && identical(_draftScope, scope) && (!android ||
-        (ref.read(callSettingsProvider).showInChatHeader && ModalRoute.isCurrentOf(context) != false &&
-         ref.read(currentSessionProvider.notifier).selectionRevision == selection &&
-         identical(client?.mux.generation, generation)))));
+    bool stillSelected() {
+      if (!mounted || !identical(_draftScope, scope)) return false;
+      if (!android) return true;
+      return ref.read(callSettingsProvider).showInChatHeader &&
+          ModalRoute.isCurrentOf(context) != false &&
+          ref.read(currentSessionProvider.notifier).selectionRevision == selection &&
+          identical(ref.read(activeConnectionProvider).value?.client, client) &&
+          identical(client?.mux.generation, generation);
+    }
+    unawaited(_startCall(stillSelected));
   }
 
   /// 「语音通话」 with this conversation (a new chat gets its conversation
@@ -1798,6 +1804,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final l10n = context.l10n;
     final sessionId = ref.watch(currentSessionProvider);
     final connAsync = ref.watch(activeConnectionProvider);
+    final nativeHeader = ref.watch(operatingSystemProvider) == 'android';
     final conn = connAsync.value;
     final host = ref.watch(activeHostProvider);
     _acknowledgeReading(host, sessionId);
@@ -2239,7 +2246,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                   detail: headerDetails.isEmpty ? null : headerDetails.join(' · '),
                   onOpenDrawer: widget.onOpenDrawer,
                   back: widget.back,
-                  onNewChat: sessionId == null || isChild || widget.back != null || ref.watch(operatingSystemProvider) == 'android'
+                  onNewChat: nativeHeader || sessionId == null || isChild || widget.back != null
                       ? null
                       : () {
                           Feel.tick();

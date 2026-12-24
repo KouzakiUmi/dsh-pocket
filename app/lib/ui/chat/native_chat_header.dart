@@ -35,7 +35,7 @@ class _AndroidChatHeaderState extends ConsumerState<_AndroidChatHeader> with Sch
       widget.header.dshSession ? ref.read(currentSessionProvider.notifier).selectionRevision : null,
       agent?.conversation,
       agent?.conversationKey,
-      ifAgent: agent == null ? null : ref.read(agentChatProvider.notifier),
+      controller: agent == null ? null : ref.read(agentChatProvider.notifier),
     );
   }
 
