@@ -817,9 +817,12 @@ void main() {
       final page = tester.widget<ModelContextPage>(find.byType(ModelContextPage));
       expect(page.route, 'openai-codex');
       expect(page.modelId, 'gpt-5.1-codex');
+      await _tap(tester, result.views, 'model-context-window');
       await tester.enterText(find.byType(TextField), '1.5M');
       await tester.pump();
-      await tester.tap(find.text(zh.commonSave));
+      await tester.tap(find.widgetWithText(FilledButton, zh.commonSave));
+      await engine.flush(tester);
+      await _tap(tester, result.views, 'model-context-save');
       await engine.flush(tester);
       expect(find.byType(ModelContextPage), findsNothing);
       final call = backend.calls.lastWhere((call) => call.$1 == 'setModelOverride');
