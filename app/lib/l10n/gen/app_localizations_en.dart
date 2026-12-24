@@ -29851,6 +29851,13 @@ class L10nEn extends L10n {
       'Keep talking when switching apps or locking the screen; ends if turned off or restricted by the system';
 
   @override
+  String get speechCallInHeader => 'Voice call in chat header';
+
+  @override
+  String get speechCallInHeaderHint =>
+      'Only shows the voice-call entry in the chat header; does not affect voice input';
+
+  @override
   String get speechLiveSection => 'Live captions';
 
   @override

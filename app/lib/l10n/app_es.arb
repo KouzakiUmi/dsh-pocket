@@ -8646,6 +8646,8 @@
   "speechCallCueHint": "Un tono suave cuando una respuesta tarda en comenzar",
   "speechCallBackground": "Mantener llamada en segundo plano",
   "speechCallBackgroundHint": "Sigue hablando al cambiar de app o bloquear la pantalla; se corta si se desactiva o si el sistema restringe el segundo plano",
+  "speechCallInHeader": "Llamada de voz en la cabecera del chat",
+  "speechCallInHeaderHint": "Solo muestra el acceso a la llamada de voz en la cabecera del chat; no afecta a la entrada de voz",
   "speechLiveSection": "Subtítulos en vivo",
   "speechLiveName": "Reconocedor en streaming",
   "speechLiveSystemName": "Reconocedor del sistema (mandarín)",

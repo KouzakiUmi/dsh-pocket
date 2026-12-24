@@ -144,6 +144,7 @@ class CallSettings {
     this.visual = CallVisual.glass,
     this.pause = CallPause.normal,
     this.background = true,
+    this.showInChatHeader = false,
   });
 
   /// Speaking over her stops her (else what is said while she talks is ignored).
@@ -171,6 +172,9 @@ class CallSettings {
   /// Keep the voice call running when the app goes to the background or screen locks.
   final bool background;
 
+  /// Show the voice-call entry in the chat header (Android only).
+  final bool showInChatHeader;
+
   CallSettings copyWith({
     bool? bargeIn,
     bool? spoken,
@@ -181,6 +185,7 @@ class CallSettings {
     CallVisual? visual,
     CallPause? pause,
     bool? background,
+    bool? showInChatHeader,
   }) => CallSettings(
     bargeIn: bargeIn ?? this.bargeIn,
     spoken: spoken ?? this.spoken,
@@ -191,6 +196,7 @@ class CallSettings {
     visual: visual ?? this.visual,
     pause: pause ?? this.pause,
     background: background ?? this.background,
+    showInChatHeader: showInChatHeader ?? this.showInChatHeader,
   );
 }
 
@@ -220,6 +226,7 @@ class CallSettingsController extends Notifier<CallSettings> {
         visual: CallVisual.values.asNameMap()[json['visual']] ?? CallVisual.glass,
         pause: CallPause.values.asNameMap()[json['pause']] ?? CallPause.normal,
         background: json['background'] != false,
+        showInChatHeader: json['showInChatHeader'] == true,
       );
     } on Object {
       // Defaults for this run.
@@ -261,6 +268,7 @@ class CallSettingsController extends Notifier<CallSettings> {
         'visual': next.visual.name,
         'pause': next.pause.name,
         'background': next.background,
+        'showInChatHeader': next.showInChatHeader,
       }),
     );
   }

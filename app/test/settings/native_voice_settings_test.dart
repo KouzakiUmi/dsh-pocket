@@ -256,6 +256,60 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
   tearDown(() => AppLocale.use(AppLocale.zhCN));
 
+  test('the chat-header call preference defaults off', () async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    expect((await container.read(callSettingsProvider.notifier).ready()).showInChatHeader, isFalse);
+  });
+
+  test('old call saves keep their preferences and default the chat-header entry off', () async {
+    SharedPreferences.setMockInitialValues({
+      'speech_call_v1': jsonEncode({
+        'bargeIn': false,
+        'spoken': false,
+        'speaker': false,
+        'backdrop': 'image',
+        'image': 'portrait.jpg',
+        'cue': false,
+        'visual': 'mono',
+        'pause': 'patient',
+        'background': false,
+      }),
+    });
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final saved = await container.read(callSettingsProvider.notifier).ready();
+    expect(saved.showInChatHeader, isFalse);
+    expect(saved.bargeIn, isFalse);
+    expect(saved.spoken, isFalse);
+    expect(saved.speaker, isFalse);
+    expect(saved.backdrop, CallBackdrop.image);
+    expect(saved.image, 'portrait.jpg');
+    expect(saved.cue, isFalse);
+    expect(saved.visual, CallVisual.mono);
+    expect(saved.pause, CallPause.patient);
+    expect(saved.background, isFalse);
+  });
+
+  test('changing the chat-header preference survives reload and edits to other call preferences', () async {
+    final first = ProviderContainer();
+    await first.read(callSettingsProvider.notifier).update(const CallSettings(showInChatHeader: true));
+    first.dispose();
+
+    final second = ProviderContainer();
+    addTearDown(second.dispose);
+    expect((await second.read(callSettingsProvider.notifier).ready()).showInChatHeader, isTrue);
+    await second.read(callSettingsProvider.notifier).edit((saved) => saved.copyWith(cue: false));
+    expect(second.read(callSettingsProvider).showInChatHeader, isTrue);
+    expect(second.read(callSettingsProvider).cue, isFalse);
+
+    final third = ProviderContainer();
+    addTearDown(third.dispose);
+    final saved = await third.read(callSettingsProvider.notifier).ready();
+    expect(saved.showInChatHeader, isTrue);
+    expect(saved.cue, isFalse);
+  });
+
   testWidgets('Android owns the whole page and maps every section to native rows', (tester) async {
     final page = await _pump(tester);
     expect(find.byType(NativeSettingsPage), findsOneWidget);
@@ -275,9 +329,12 @@ void main() {
     expect(page.row('voice-model-download')['enabled'], isTrue);
     expect(page.row('live-model-download')['enabled'], isTrue);
     expect(page.row('speech-call-pause')['kind'], 'choice');
-    for (final id in ['barge-in', 'spoken', 'speaker', 'cue', 'background']) {
+    for (final id in ['barge-in', 'spoken', 'speaker', 'cue', 'background', 'in-header']) {
       expect(page.row('speech-call-$id')['kind'], 'toggle');
     }
+    expect(page.row('speech-call-in-header')['value'], isFalse);
+    expect(page.row('speech-call-in-header')['title'], zh.speechCallInHeader);
+    expect(page.row('speech-call-in-header')['detail'], zh.speechCallInHeaderHint);
     expect(tester.takeException(), isNull);
   });
 
@@ -314,11 +371,41 @@ void main() {
 
     await page.emit(tester, 'speech-call-barge-in', false);
     await page.emit(tester, 'speech-call-background', false);
+    await page.emit(tester, 'speech-call-in-header', true);
     await page.emit(tester, 'speech-call-pause', 2);
     final call = page.container.read(callSettingsProvider);
     expect(call.bargeIn, isFalse);
     expect(call.background, isFalse);
+    expect(call.showInChatHeader, isTrue);
     expect(call.pause, CallPause.patient);
+    expect(page.row('speech-call-in-header')['value'], isTrue);
+    final prefs = await SharedPreferences.getInstance();
+    expect(jsonDecode(prefs.getString('speech_call_v1')!)['showInChatHeader'], isTrue);
+  });
+
+  testWidgets('non-Android pages do not expose the Android chat-header call entry', (tester) async {
+    await engine.pumpPage(
+      tester,
+      const VoiceSettingsPage(),
+      height: 4000,
+      overrides: [
+        operatingSystemProvider.overrideWithValue('ohos'),
+        activeHostProvider.overrideWith(() => FixedActiveHost(HostRef.local)),
+        hostsProvider.overrideWith(FixedHosts.new),
+        voiceBridgeProvider.overrideWithValue(
+          FakeVoiceBridge(caps: VoiceCapabilities(recognizer: true, recorder: true, languages: const [])),
+        ),
+        voiceModelProvider.overrideWith(() => _VoiceModel(const VoiceModelState(status: VoiceModelStatus.absent))),
+        streamingAsrModelProvider.overrideWith(
+          () => _StreamingModel(const StreamingAsrModelState(status: StreamingAsrModelStatus.absent)),
+        ),
+      ],
+    );
+    expect(find.byType(NativeSettingsPage), findsNothing);
+    expect(find.byKey(const ValueKey('speech-call-in-header')), findsNothing);
+    expect(find.text(zh.speechCallInHeader), findsNothing);
+    expect(find.byKey(const ValueKey('speech-call-background')), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('voice model actions retain their download, cancel, retry and delete behavior', (tester) async {

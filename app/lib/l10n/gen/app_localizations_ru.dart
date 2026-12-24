@@ -31120,6 +31120,13 @@ class L10nRu extends L10n {
       'Продолжать звонок при переключении приложений или блокировке экрана; завершится при отключении или ограничении системой';
 
   @override
+  String get speechCallInHeader => 'Звонок в шапке чата';
+
+  @override
+  String get speechCallInHeaderHint =>
+      'Показывает вход в звонок только в верхней панели чата и не влияет на голосовой ввод';
+
+  @override
   String get speechLiveSection => 'Живые субтитры';
 
   @override

@@ -46,6 +46,8 @@
   "speechCallCueHint": "답변이 바로 나오지 않을 때 아직 생각 중임을 알리는 작은 소리가 나요",
   "speechCallBackground": "백그라운드 통화 유지",
   "speechCallBackgroundHint": "다른 앱으로 전환하거나 화면을 잠가도 통화를 유지해요. 끄거나 시스템이 백그라운드 권한을 회수하면 통화가 종료돼요",
+  "speechCallInHeader": "채팅 화면 음성 통화",
+  "speechCallInHeaderHint": "채팅 상단 바에 음성 통화 진입점만 표시해요. 음성 입력에는 영향을 주지 않아요",
   "speechLiveSection": "실시간 자막",
   "speechLiveName": "스트리밍 인식 모델",
   "speechLiveSystemName": "시스템 인식 (중국어 표준어)",

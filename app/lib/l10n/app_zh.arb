@@ -17386,6 +17386,8 @@
   "speechCallCueHint": "回答一时没出声时，轻响一声表示还在想",
   "speechCallBackground": "后台保持通话",
   "speechCallBackgroundHint": "切到其他应用或锁屏时继续通话；关闭后或系统收回后台权限时会结束",
+  "speechCallInHeader": "会话界面语音通话",
+  "speechCallInHeaderHint": "只在会话顶栏显示语音通话入口，不影响语音输入",
   "speechLiveSection": "实时字幕",
   "speechLiveName": "流式识别模型",
   "speechLiveSystemName": "系统识别（普通话）",

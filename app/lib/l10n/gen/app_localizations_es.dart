@@ -30231,6 +30231,13 @@ class L10nEs extends L10n {
       'Sigue hablando al cambiar de app o bloquear la pantalla; se corta si se desactiva o si el sistema restringe el segundo plano';
 
   @override
+  String get speechCallInHeader => 'Llamada de voz en la cabecera del chat';
+
+  @override
+  String get speechCallInHeaderHint =>
+      'Solo muestra el acceso a la llamada de voz en la cabecera del chat; no afecta a la entrada de voz';
+
+  @override
   String get speechLiveSection => 'Subtítulos en vivo';
 
   @override

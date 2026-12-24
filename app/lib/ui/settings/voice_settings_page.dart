@@ -290,6 +290,13 @@ class _VoiceSettingsPageState extends ConsumerState<VoiceSettingsPage> {
               call.background,
               (on) => calls.edit((saved) => saved.copyWith(background: on)),
             ),
+            data.switchRow(
+              'speech-call-in-header',
+              l10n.speechCallInHeader,
+              l10n.speechCallInHeaderHint,
+              call.showInChatHeader,
+              (on) => calls.edit((saved) => saved.copyWith(showInChatHeader: on)),
+            ),
           ], footer: l10n.speechCallFooter),
         ],
       );

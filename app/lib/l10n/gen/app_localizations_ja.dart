@@ -28518,6 +28518,12 @@ class L10nJa extends L10n {
   String get speechCallBackgroundHint => 'ほかのアプリへ切り替えたり画面をロックしたりしても通話を継続します。オフにするかシステムに制限されると終了します';
 
   @override
+  String get speechCallInHeader => 'チャット画面の音声通話';
+
+  @override
+  String get speechCallInHeaderHint => 'チャットの上部バーに音声通話の入口だけを表示します。音声入力には影響しません';
+
+  @override
   String get speechLiveSection => 'リアルタイム字幕';
 
   @override

@@ -8646,6 +8646,8 @@
   "speechCallCueHint": "A soft chime when an answer is slow to start",
   "speechCallBackground": "Keep call in background",
   "speechCallBackgroundHint": "Keep talking when switching apps or locking the screen; ends if turned off or restricted by the system",
+  "speechCallInHeader": "Voice call in chat header",
+  "speechCallInHeaderHint": "Only shows the voice-call entry in the chat header; does not affect voice input",
   "speechLiveSection": "Live captions",
   "speechLiveName": "Streaming recognizer",
   "speechLiveSystemName": "System recognizer (Mandarin)",
