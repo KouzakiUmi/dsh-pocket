@@ -284,6 +284,13 @@
 - 回调凭据含页代次、attempt、主机、连接/client、channel、loginId/prompt/answer/revision 与提交状态；主机或连接变化（含 A→B→A）先释放旧 channel 再绑定新目标，迟到轮询/提交/弹层结果不 pop 新路由、不更新新页面、不重排定时器；dispose 取消全部计时器并释放 channel。原生失败原位重试/取消（pop(false)）。
 - 新增 [native_agent_provider_login_test.dart](../../app/test/remote/native_agent_provider_login_test.dart) 17 用例，旧 `native_agent_providers_test.dart` 子页断言改为原生页并保留原行为覆盖；已接入 `single_mode_tests`，暂留 Flutter 的 shared model channels/custom endpoints 页面与非 Android 登录页，全部待 CI 与真机验证。
 
+### 开发主线：手机技能详情、编辑与脚本（未发布）
+
+- Android 的[技能详情/编辑页](../../app/lib/ui/phone/phone_skill_detail_page.dart)（`PhoneSkillDetailPage`/`PhoneSkillEditPage.skill/.draft`）与[脚本页](../../app/lib/ui/phone/phone_skill_script_page.dart)（`PhoneSkillScriptPage`）分别进入[原生详情/编辑页](../../app/lib/ui/phone/native_phone_skill_pages.dart)与[原生脚本页](../../app/lib/ui/phone/native_phone_skill_script_page.dart)，非 Android 保留原 Flutter 页；公开构造不变。详情保留描述/状态/最近结果/when/五 sections/脚本入口/编辑/聊天使用/历史恢复/删除确认与删除后 pop；编辑保留 skill/draft 两构造、8 个控制器、section 顺序、trim/CRLF 规范化、仅提交改动字段、accept edited+fingerprint、onHandled、保存中继续编辑与 DiscardGuard；长字段使用 Flutter 多行弹层以保留 IME/选择/粘贴/换行体验，原生行显示原文本。
+- 脚本页按真实原页仅保留参数改名、人类可读只读步骤与移除，不新增脚本正文编辑/保存/校验/复制或新建/启停等入口；`renameScriptParameter` 的 `expectedTarget`、remove 确认/错误/返回语义不变。三页行 id 均为稳定位置标识，不把技能 name/draft id/包名/脚本原文放入 id；脚本只传展示所需人类可读步骤。
+- 三页回调凭据含 generation、主机、连接、phoneChannel 与详情/listing/技能对象/编辑 revision/字段签名等快照；A→B→A、页面名字/技能对象变化、路由离开再返回均退休旧闭包，弹层打开不递增；保存/恢复/删除/改名/移除 busy 防重复，迟到结果不提示、不 pop 新路由，卸载时 dispose 控制器。原生失败沿用 NativeSettingsPage 原位重试/取消。
+- 新增 [native_phone_skill_pages_test.dart](../../app/test/phone/native_phone_skill_pages_test.dart)，覆盖三页渲染/状态/字段/加载错误重试/缺失、详情删除确认与编辑返回刷新、脚本导航、编辑 skill/draft 初始化与保存参数/冲突/onHandled/丢弃/保存中二次编辑、脚本 rename wire 参数/只读步骤/移除、旧目标与迟到结果、原生失败重试/取消、非 Android Flutter；现有 `phone_skills_page_test` 与 `phone_skill_rename_pending_test` 显式固定 Linux 并保留断言，已接入 `single_mode_tests`，全部待 CI 与真机验证。
+
 ### 原生界面验证分工
 
 - [子代理目录](../../app/lib/ui/agents/lineage_sheet.dart)只传完整标题、简短状态和完整读屏信息，Android [设置行](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRow.kt)按实际宽度省略。窄屏、大字号、视图复用和 Pi 多选回读由 [Android 设备测试](../../native/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSettingsRowTest.kt)覆盖；加号网格临界值由 [Kotlin 单测](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/PlusGridModelTest.kt)覆盖。上述新增项待 CI 验证。
