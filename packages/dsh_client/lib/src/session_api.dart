@@ -786,10 +786,8 @@ class DshClient {
 
   /// One-shot deadline stream. A null frame means another client already
   /// stopped the deadline. Normal completion must not reopen the observer.
-  Stream<Duration?> watchQuestionTimeout(String sessionId, String id) => mux
-      .open('userQuestions/watchTimeout', {'agentId': sessionId, 'id': id})
-      .items
-      .map((value) {
+  Stream<Duration?> watchQuestionTimeout(String sessionId, String id) =>
+      mux.open('userQuestions/watchTimeout', {'agentId': sessionId, 'id': id}).items.map((value) {
         final frame = asMapOrEmpty(value);
         if (frame['held'] == true) return null;
         final ms = frame['remainingMs'];
@@ -1200,14 +1198,9 @@ class _HostRequestForwarder {
 /// Host-request-only counterpart to [_SessionWatch].
 class _HostRequestWatch {
   _HostRequestWatch(this.client, this.sessionId) {
-    _forwarder = _HostRequestForwarder(
-      client,
-      sessionId,
-      const Duration(seconds: 3),
-      (event) {
-        if (!_stopped && !_controller.isClosed) _controller.add(event);
-      },
-    );
+    _forwarder = _HostRequestForwarder(client, sessionId, const Duration(seconds: 3), (event) {
+      if (!_stopped && !_controller.isClosed) _controller.add(event);
+    });
     _controller = StreamController<HostEvent>(onListen: _start, onCancel: _stop);
   }
 

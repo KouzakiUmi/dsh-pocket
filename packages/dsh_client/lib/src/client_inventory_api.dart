@@ -260,7 +260,6 @@ class BridgePackage {
 
   /// Declarative panel ids.
   final List<String> panels;
-
 }
 
 /// `GET /dsh-go/v1/inventory`.

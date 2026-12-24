@@ -164,7 +164,14 @@ final class ToolChatItem extends ChatItem {
 
 /// Turn-level notices: errors, cancellation, retries, max-tokens.
 final class NoticeChatItem extends ChatItem {
-  const NoticeChatItem({required this.seq, required this.kind, required this.text, this.failure, this.details, this.senderSessionId});
+  const NoticeChatItem({
+    required this.seq,
+    required this.kind,
+    required this.text,
+    this.failure,
+    this.details,
+    this.senderSessionId,
+  });
 
   final int seq;
 
@@ -381,9 +388,7 @@ class ChatTranscript {
           latest[draft.rowKey] = draft;
         }
       }
-      tail = [
-        for (final draft in _drafts.values) ...draft.items(useRowKey: identical(latest[draft.rowKey], draft)),
-      ];
+      tail = [for (final draft in _drafts.values) ...draft.items(useRowKey: identical(latest[draft.rowKey], draft))];
     }
     return _items = LiveChatItems._(durable, tail);
   }
@@ -723,7 +728,10 @@ class _DurableFold {
   /// Whether [apply] can change what [build] gives for [event].
   static bool folds(SessionLogEvent event, bool showSyntheticUserMessages) => switch (event) {
     UserMessageEvent(:final message) =>
-      event.isHumanPrompt || message.source.kind == 'session-auto-resume' || message.source.kind == 'subagent-settled' || showSyntheticUserMessages,
+      event.isHumanPrompt ||
+          message.source.kind == 'session-auto-resume' ||
+          message.source.kind == 'subagent-settled' ||
+          showSyntheticUserMessages,
     AssistantMessageEvent() ||
     ToolCallEvent() ||
     ToolResultEvent(isSurfaceReplacement: false) ||
@@ -759,14 +767,22 @@ class _DurableFold {
           break;
         }
         if (message.source.kind == 'subagent-settled') {
-          final parts = message.parts.whereType<TextPart>().map((p) => p.text).where((text) => text.isNotEmpty).toList();
+          final parts = message.parts
+              .whereType<TextPart>()
+              .map((p) => p.text)
+              .where((text) => text.isNotEmpty)
+              .toList();
           final summary = parts.firstOrNull ?? asString(message.source.raw['summary']) ?? '';
           final body = parts.skip(1).join('\n\n');
-          items.add(NoticeChatItem(
-            seq: event.seq, kind: 'subagent-settled', text: summary,
-            details: body.isEmpty ? null : body,
-            senderSessionId: asString(message.source.raw['senderSessionId']),
-          ));
+          items.add(
+            NoticeChatItem(
+              seq: event.seq,
+              kind: 'subagent-settled',
+              text: summary,
+              details: body.isEmpty ? null : body,
+              senderSessionId: asString(message.source.raw['senderSessionId']),
+            ),
+          );
           break;
         }
         if (!event.isHumanPrompt && !showSyntheticUserMessages) break;
