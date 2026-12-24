@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../tavern/tavern_authoring.dart';
 import '../../tavern/tavern_provider.dart';
 import '../../tavern/tavern_tool_turns.dart' show tavernNewId;
@@ -19,8 +20,9 @@ import '../features/feature_kit.dart' show QuietSpinner;
 import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
+import 'native_tavern_draft_history_page.dart';
 
-class TavernDraftHistoryPage extends ConsumerStatefulWidget {
+class TavernDraftHistoryPage extends ConsumerWidget {
   const TavernDraftHistoryPage({super.key, required this.source});
 
   final TavernAuthoringSource source;
@@ -29,10 +31,23 @@ class TavernDraftHistoryPage extends ConsumerStatefulWidget {
       MaterialPageRoute<void>(builder: (_) => TavernDraftHistoryPage(source: source));
 
   @override
-  ConsumerState<TavernDraftHistoryPage> createState() => _TavernDraftHistoryPageState();
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
+      ? NativeTavernDraftHistoryPage(source: source)
+      : _FlutterTavernDraftHistoryPage(source: source);
 }
 
-class _TavernDraftHistoryPageState extends ConsumerState<TavernDraftHistoryPage> {
+/// The complete original page for platforms without the native settings
+/// viewport. Android deliberately has no fallback to this implementation.
+class _FlutterTavernDraftHistoryPage extends ConsumerStatefulWidget {
+  const _FlutterTavernDraftHistoryPage({required this.source});
+
+  final TavernAuthoringSource source;
+
+  @override
+  ConsumerState<_FlutterTavernDraftHistoryPage> createState() => _FlutterTavernDraftHistoryPageState();
+}
+
+class _FlutterTavernDraftHistoryPageState extends ConsumerState<_FlutterTavernDraftHistoryPage> {
   late Future<List<TavernAuthoringRevisionSummary>> _versions = _read();
 
   /// A restore under way: its id, kept until the engine answers.
