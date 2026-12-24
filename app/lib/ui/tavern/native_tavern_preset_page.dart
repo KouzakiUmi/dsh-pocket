@@ -42,11 +42,7 @@ typedef _TavernRouteTicket = ({
   Route<dynamic>? route,
 });
 
-typedef _TavernTicket = ({
-  _TavernRouteTicket route,
-  int editVersion,
-  int overlay,
-});
+typedef _TavernTicket = ({_TavernRouteTicket route, int editVersion, int overlay});
 
 class _PromptLease {
   _PromptLease({required this.ticket, required this.preset, required this.prompt, required this.index});
@@ -130,7 +126,7 @@ class _NativeTavernPresetPageState extends ConsumerState<NativeTavernPresetPage>
         return;
       }
       // Own writes are reconciled by their receipt below. Any other document
-      change retires open editors even when it later returns to the same text.
+      // change retires open editors even when it later returns to the same text.
       if (!_writeBusy) _retire();
     });
   }
@@ -238,11 +234,8 @@ class _NativeTavernPresetPageState extends ConsumerState<NativeTavernPresetPage>
     );
   }
 
-  _TavernTicket _ticket([TavernPreset? override]) => (
-    route: _routeTicket(override),
-    editVersion: _editVersion,
-    overlay: _overlay,
-  );
+  _TavernTicket _ticket([TavernPreset? override]) =>
+      (route: _routeTicket(override), editVersion: _editVersion, overlay: _overlay);
 
   bool _baseOwns(_TavernRouteTicket ticket) {
     final connection = ref.read(activeConnectionProvider).value;
@@ -291,9 +284,7 @@ class _NativeTavernPresetPageState extends ConsumerState<NativeTavernPresetPage>
       return false;
     }
     final prompts = tavernPresetPrompts(preset.raw);
-    return lease.index >= 0 &&
-        lease.index < prompts.length &&
-        prompts[lease.index].id == lease.prompt.id;
+    return lease.index >= 0 && lease.index < prompts.length && prompts[lease.index].id == lease.prompt.id;
   }
 
   bool _orderLeaseOwns(_OrderLease lease) {
@@ -306,10 +297,7 @@ class _NativeTavernPresetPageState extends ConsumerState<NativeTavernPresetPage>
     }
     final prompts = tavernPresetPrompts(preset!.raw);
     return prompts.length == lease.prompts.length &&
-        [
-          for (var i = 0; i < prompts.length; i++)
-            prompts[i] == lease.prompts[i],
-        ].every((same) => same);
+        [for (var i = 0; i < prompts.length; i++) prompts[i] == lease.prompts[i]].every((same) => same);
   }
 
   bool _orderLeaseActive(_OrderLease lease) =>
@@ -330,9 +318,7 @@ class _NativeTavernPresetPageState extends ConsumerState<NativeTavernPresetPage>
       final result = await write();
       _acceptedPreset = result.preset;
       final current = ref.read(tavernPresetProvider(widget.presetId)).value;
-      if (current != null &&
-          !_samePreset(current, operation.route.preset!) &&
-          !_samePreset(current, result.preset)) {
+      if (current != null && !_samePreset(current, operation.route.preset!) && !_samePreset(current, result.preset)) {
         _retire();
       } else if (current != null && _samePreset(current, result.preset)) {
         _acceptedPreset = null;
@@ -346,12 +332,8 @@ class _NativeTavernPresetPageState extends ConsumerState<NativeTavernPresetPage>
     }
   }
 
-  Future<void> _setNumber(
-    _TavernTicket ticket,
-    String key,
-    num value,
-    num Function(num) stored,
-  ) => _write(ticket, () => ticket.route.tavern.updatePreset(ticket.presetId, {key: stored(value)}));
+  Future<void> _setNumber(_TavernTicket ticket, String key, num value, num Function(num) stored) =>
+      _write(ticket, () => ticket.route.tavern.updatePreset(ticket.route.presetId, {key: stored(value)}));
 
   Future<void> _editNumber(
     _TavernTicket ticket,
@@ -384,12 +366,12 @@ class _NativeTavernPresetPageState extends ConsumerState<NativeTavernPresetPage>
     final number = accepted;
     if (number == null || number == value || !_baseOwns(ticket.route)) return;
     final current = _ticket();
-    await _write(current, () => current.route.tavern.updatePreset(current.presetId, {key: stored(number)}));
+    await _write(current, () => current.route.tavern.updatePreset(current.route.presetId, {key: stored(number)}));
   }
 
   Future<void> _setPrefill(_TavernTicket ticket, Map<String, Object?> patch) => _write(
     ticket,
-    () => ticket.route.tavern.updatePreset(ticket.presetId, {
+    () => ticket.route.tavern.updatePreset(ticket.route.presetId, {
       'extensions': {
         'dshgo': {'prefill': patch},
       },
@@ -412,14 +394,15 @@ class _NativeTavernPresetPageState extends ConsumerState<NativeTavernPresetPage>
     final editedText = edited;
     if (editedText != null && _baseOwns(ticket.route) && _overlay == 0) {
       final current = _ticket();
-      await _write(current, () => current.route.tavern.updatePreset(current.presetId, {'assistant_prefill': editedText}));
+      await _write(
+        current,
+        () => current.route.tavern.updatePreset(current.route.presetId, {'assistant_prefill': editedText}),
+      );
     }
   }
 
-  Future<void> _setPromptEnabled(_TavernTicket ticket, TavernPresetPrompt prompt, bool enabled) => _write(
-    ticket,
-    () => ticket.route.tavern.setPresetPromptEnabled(ticket.presetId, prompt.id, enabled),
-  );
+  Future<void> _setPromptEnabled(_TavernTicket ticket, TavernPresetPrompt prompt, bool enabled) =>
+      _write(ticket, () => ticket.route.tavern.setPresetPromptEnabled(ticket.route.presetId, prompt.id, enabled));
 
   Future<void> _openPrompt(_TavernTicket ticket, String presetName, int index) async {
     final prompts = tavernPresetPrompts(ticket.route.raw);
@@ -455,7 +438,11 @@ class _NativeTavernPresetPageState extends ConsumerState<NativeTavernPresetPage>
     final before = lease.preset;
     setState(() => _writeBusy = true);
     try {
-      final result = await lease.ticket.route.tavern.updatePresetPrompt(lease.ticket.presetId, lease.prompt.id, patch);
+      final result = await lease.ticket.route.tavern.updatePresetPrompt(
+        lease.ticket.route.presetId,
+        lease.prompt.id,
+        patch,
+      );
       _acceptedPreset = result.preset;
       if (!_promptLeaseOwns(lease)) return;
       final current = ref.read(tavernPresetProvider(widget.presetId)).value;
@@ -519,7 +506,7 @@ class _NativeTavernPresetPageState extends ConsumerState<NativeTavernPresetPage>
     final before = lease.preset;
     setState(() => _writeBusy = true);
     try {
-      final result = await lease.ticket.route.tavern.setPresetOrder(lease.ticket.presetId, ids);
+      final result = await lease.ticket.route.tavern.setPresetOrder(lease.ticket.route.presetId, ids);
       _acceptedPreset = result.preset;
       if (!_orderLeaseActive(lease)) return;
       final current = ref.read(tavernPresetProvider(widget.presetId)).value;
@@ -564,7 +551,19 @@ class _NativeTavernPresetPageState extends ConsumerState<NativeTavernPresetPage>
     if (editable) {
       data.actions[id] = (next) {
         if (next == true) {
-          unawaited(_editNumber(ticket, _keyOf(id), title, value, presets.contains(value) ? null : value, min, max, integer, stored));
+          unawaited(
+            _editNumber(
+              ticket,
+              _keyOf(id),
+              title,
+              value,
+              presets.contains(value) ? null : value,
+              min,
+              max,
+              integer,
+              stored,
+            ),
+          );
         }
       };
     }
@@ -603,14 +602,7 @@ class _NativeTavernPresetPageState extends ConsumerState<NativeTavernPresetPage>
         await save();
       };
     }
-    return {
-      'id': id,
-      'kind': 'toggle',
-      'title': title,
-      'detail': '',
-      'value': selected,
-      'enabled': enabled,
-    };
+    return {'id': id, 'kind': 'toggle', 'title': title, 'detail': '', 'value': selected, 'enabled': enabled};
   }
 
   @override
@@ -630,11 +622,7 @@ class _NativeTavernPresetPageState extends ConsumerState<NativeTavernPresetPage>
       groups.add(
         data.group('tavern-preset-state', l10n.tavernPresets, [
           {
-            ...data.info(
-              'tavern-preset-loading',
-              l10n.tavernPresets,
-              async.isLoading ? l10n.commonInProgress : error,
-            ),
+            ...data.info('tavern-preset-loading', l10n.tavernPresets, async.isLoading ? l10n.commonInProgress : error),
             if (async.hasError) 'detailColor': DshColors.of(context).danger.toARGB32(),
           },
           data.link('tavern-preset-refresh', l10n.commonRetry, () {
@@ -660,10 +648,10 @@ class _NativeTavernPresetPageState extends ConsumerState<NativeTavernPresetPage>
       {'dshgo': {'prefill': final Map<String, Object?> p}} => p,
       _ => const <String, Object?>{},
     };
-    final prefillText = switch (raw['assistant_prefill'] {
+    final prefillText = switch (raw['assistant_prefill']) {
       final String text => text,
       _ => '',
-    });
+    };
     final reasoning = prefill['target'] == 'reasoning';
 
     if (_error case final error?) {
@@ -772,10 +760,13 @@ class _NativeTavernPresetPageState extends ConsumerState<NativeTavernPresetPage>
           () => _setPrefill(ticket, {'target': entry.$1 ? 'reasoning' : 'content'}),
         ),
     ];
-    groups.add(data.group('tavern-preset-prefill-group', l10n.tavernPrefill, prefillRows, footer: l10n.tavernPrefillNote));
+    groups.add(
+      data.group('tavern-preset-prefill-group', l10n.tavernPrefill, prefillRows, footer: l10n.tavernPrefillNote),
+    );
 
     final promptRows = <NativeRow>[
-      if (prompts.isEmpty) data.info('tavern-preset-prompts-empty', l10n.tavernPresetPrompts, l10n.tavernPresetPromptsEmpty),
+      if (prompts.isEmpty)
+        data.info('tavern-preset-prompts-empty', l10n.tavernPresetPrompts, l10n.tavernPresetPromptsEmpty),
       for (final (index, prompt) in prompts.indexed) ...[
         data.switchRow(
           'tavern-preset-prompt-$index',
@@ -876,14 +867,7 @@ class _NativeTavernPresetPageState extends ConsumerState<NativeTavernPresetPage>
       title: preset.name,
       data: data,
       groups: groups,
-      scope: (
-        ticket,
-        prompts,
-        prefill,
-        prefillText,
-        _error,
-        _writeBusy,
-      ),
+      scope: (ticket, prompts, prefill, prefillText, _error, _writeBusy),
       targetRow: _error == null ? null : 'tavern-preset-error',
       onCancel: () => Navigator.of(context).maybePop(),
     );
@@ -976,9 +960,8 @@ class _NativePromptSheetState extends State<_NativePromptSheet> {
   Future<void> _editContent() async {
     if (!_editable) return;
     final before = _content;
-    final text = await Navigator.of(context).push(
-      TavernMessageEditPage.route(speaker: widget.presetName, text: _content, title: widget.lease.prompt.name),
-    );
+    final text = await Navigator.of(context)
+        .push(TavernMessageEditPage.route(speaker: widget.presetName, text: _content, title: widget.lease.prompt.name));
     if (text == null || !mounted || !_editable || before != _content) return;
     setState(() => _content = text);
     await _save({'content': text});
@@ -1037,7 +1020,9 @@ class _NativePromptSheetState extends State<_NativePromptSheet> {
                   onChanged: editable
                       ? (inChat) {
                           setState(() => _inChat = inChat);
-                          unawaited(_save({'injection_position': inChat ? 1 : 0, if (inChat) 'injection_depth': _depth}));
+                          unawaited(
+                            _save({'injection_position': inChat ? 1 : 0, if (inChat) 'injection_depth': _depth}),
+                          );
                         }
                       : null,
                 ),

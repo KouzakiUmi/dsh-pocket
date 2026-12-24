@@ -125,7 +125,7 @@ class _LateWrite extends PreviewTavern {
   Future<TavernCharacter> updateCharacterBookEntry(String characterId, int index, Map<String, Object?> fields) async {
     calls++;
     await gate.future;
-    return (await super.characterFields(characterId))!;
+    return (await super.character(characterId))!;
   }
 }
 
@@ -442,7 +442,7 @@ void main() {
         () => tavern.importLorebook('{"entries":[{"keys":["雨"],"content":"雨下了三天。"}]}', fileName: '雨.json'),
       ))!;
       final raw = (await tester.runAsync(() => tavern.lorebook(imported.book.id)))!;
-      final entry = TavernBookEntry(index: 0, entry: (raw['entries'] as List).first as Map<String, Object?>);
+      final TavernBookEntry entry = (index: 0, entry: (raw['entries'] as List).first as Map<String, Object?>);
       final result = await _pump(
         tester,
         tavern: tavern,
@@ -579,7 +579,7 @@ void main() {
       final first = await _entry(tester, tavern);
       final fields = await _raw(tester, tavern);
       final book = fields['character_book'] as Map;
-      final second = TavernBookEntry(index: 1, entry: (book['entries'] as List)[1] as Map<String, Object?>);
+      final TavernBookEntry second = (index: 1, entry: (book['entries'] as List)[1] as Map<String, Object?>);
       final selected = ValueNotifier<TavernBookEntry>(first);
       addTearDown(selected.dispose);
       final result = await _pump(

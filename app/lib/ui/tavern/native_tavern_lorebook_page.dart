@@ -186,7 +186,7 @@ class _NativeTavernLorebookPageState extends ConsumerState<NativeTavernLorebookP
   bool _rowOwns(_BookTicket ticket) =>
       _baseOwns(ticket.route) &&
       _route?.isCurrent == true &&
-      ticket.revision == _revision &&
+      ticket.route.revision == _revision &&
       ticket.overlay == _overlay &&
       ticket.overlay == 0 &&
       !_writeBusy &&
