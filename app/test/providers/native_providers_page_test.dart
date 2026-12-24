@@ -429,8 +429,7 @@ void main() {
 
     await _tap(tester, result.views, 'providers-custom-0');
     expect(find.byType(ProviderDetailPage), findsOneWidget);
-    await tester.tap(find.byTooltip(zh.commonBack));
-    await _settle(tester);
+    await result.views.settingsBack();
     await _tap(tester, result.views, 'providers-custom-add');
     expect(find.byType(ProviderFormPage), findsOneWidget);
   });

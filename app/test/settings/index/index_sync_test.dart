@@ -8,6 +8,7 @@
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/runtime/runtime_bridge.dart';
 import 'package:dsh_app/runtime/runtime_state.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/account_state.dart';
 import 'package:dsh_app/state/balance_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
@@ -212,11 +213,13 @@ List<Override> _running() => [
 
 void main() {
   // Exercise the complete index, including rows only shown for a selected pet.
-  setUp(() => SharedPreferences.setMockInitialValues({
-    'pocket.show.pets': true,
-    'pocket.show.workshop': true,
-    'pet.pack': 'user-finch',
-  }));
+  setUp(
+    () => SharedPreferences.setMockInitialValues({
+      'pocket.show.pets': true,
+      'pocket.show.workshop': true,
+      'pet.pack': 'user-finch',
+    }),
+  );
 
   testWidgets('设置', (tester) async {
     await _check(
@@ -256,7 +259,11 @@ void main() {
   });
 
   testWidgets('主题', (tester) async {
-    await _check(tester, SettingsPageId.appearance, () => _app(tester, const AppearancePage(showThemePacks: true), _running()));
+    await _check(
+      tester,
+      SettingsPageId.appearance,
+      () => _app(tester, const AppearancePage(showThemePacks: true), _running()),
+    );
   });
 
   testWidgets('宠物', (tester) async {
@@ -365,7 +372,10 @@ void main() {
     await _check(
       tester,
       SettingsPageId.models,
-      () => _app(tester, const ProvidersPage(), providers.providerOverrides(providers.sampleBackend())),
+      () => _app(tester, const ProvidersPage(), [
+        operatingSystemProvider.overrideWithValue('linux'),
+        ...providers.providerOverrides(providers.sampleBackend()),
+      ]),
     );
   });
 

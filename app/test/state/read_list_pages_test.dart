@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/plugins/native/native_state.dart';
 import 'package:dsh_app/runtime/runtime_state.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/account_state.dart';
 import 'package:dsh_app/state/drawer_view_state.dart';
 import 'package:dsh_app/state/models_state.dart';
@@ -43,6 +44,7 @@ import 'read_list_refresh_test.dart'
     show ListHost, listOverrides, switchConnectionProvider, SwitchWorkspaces, SwitchWorkspacePrefs;
 
 List<Override> _chrome() => [
+  operatingSystemProvider.overrideWithValue('linux'),
   localRuntimeProvider.overrideWith(() => FakeRuntime(const LocalRuntimeState(loaded: true, status: runningStatus))),
   settingsProvider.overrideWith(() => FakeSettings(const AppSettings(loaded: true))),
   accountProvider.overrideWith(() => FixedAccount(const AccountState(phase: AccountPhase.signedOut))),

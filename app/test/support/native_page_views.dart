@@ -75,6 +75,12 @@ class NativePageViews {
     await _emit(target!, 'row', {'viewEpoch': epoch ?? settings!['viewEpoch'], 'id': id, 'value': value});
   }
 
+  Future<void> settingsBack({MethodChannel? channel, int? epoch}) async {
+    final target = channel ?? settingsChannel;
+    expect(target, isNotNull);
+    await _emit(target!, 'back', {'viewEpoch': epoch ?? settings!['viewEpoch']});
+  }
+
   Future<void> actionPick(String label, {MethodChannel? channel, int? revision}) async {
     final target = channel ?? actionChannel;
     expect(target, isNotNull);

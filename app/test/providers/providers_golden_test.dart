@@ -179,7 +179,10 @@ void main() {
   goldenBoth(
     'provider_detail',
     () => const ProviderDetailPage(providerId: 'custom-mygw'),
-    overrides: () => providerOverrides(sampleBackend()..discoverResult = discovered),
+    overrides: () => [
+      operatingSystemProvider.overrideWithValue('linux'),
+      ...providerOverrides(sampleBackend()..discoverResult = discovered),
+    ],
     before: (tester) async {
       await tester.tap(find.text('测试连接'));
       await settle(tester);
@@ -189,7 +192,7 @@ void main() {
   goldenBoth(
     'provider_detail_missing_key',
     () => const ProviderDetailPage(providerId: 'custom-claude-relay'),
-    overrides: () => providerOverrides(sampleBackend()),
+    overrides: () => [operatingSystemProvider.overrideWithValue('linux'), ...providerOverrides(sampleBackend())],
   );
 
   // The sign-in sheet's three waiting steps.
@@ -222,6 +225,7 @@ void main() {
     'subscription_page',
     () => const SubscriptionPage(subscription: Subscription.chatgpt),
     overrides: () => [
+      operatingSystemProvider.overrideWithValue('linux'),
       ...providerOverrides(
         FakeProviderBackend(),
         subscriptions: FakeSubscriptionBackend(
@@ -252,6 +256,7 @@ void main() {
     'subscription_page_models_failed',
     () => const SubscriptionPage(subscription: Subscription.chatgpt),
     overrides: () => [
+      operatingSystemProvider.overrideWithValue('linux'),
       ...providerOverrides(
         FakeProviderBackend(),
         subscriptions: FakeSubscriptionBackend(
