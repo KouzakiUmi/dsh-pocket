@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:dsh_app/remote/secret_store.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/runtime/runtime_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
@@ -54,7 +55,10 @@ void main() {
   testWidgets('渠道表单刚打开直接返回', (tester) async {
     await leave(
       tester,
-      await open(tester, const ProviderFormPage(), providers.providerOverrides(providers.FakeProviderBackend())),
+      await open(tester, const ProviderFormPage(), [
+        operatingSystemProvider.overrideWithValue('linux'),
+        ...providers.providerOverrides(providers.FakeProviderBackend()),
+      ]),
     );
   });
 

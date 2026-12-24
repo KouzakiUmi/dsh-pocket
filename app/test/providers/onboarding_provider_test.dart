@@ -2,6 +2,7 @@
 // opens the add form; saving finishes the step and stops it coming back.
 
 import 'package:dsh_app/phone/operator/phone_operator_credentials.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/account_state.dart';
 import 'package:dsh_app/state/onboarding_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
@@ -31,6 +32,7 @@ void main() {
         home: ConnectPage(onDone: () => done++),
         brightness: Brightness.light,
         overrides: [
+          operatingSystemProvider.overrideWithValue('linux'),
           ...providerOverrides(backend, vault: vault, settings: const AppSettings(loaded: true)),
           accountEngineStarterProvider.overrideWithValue(() async {}),
         ],

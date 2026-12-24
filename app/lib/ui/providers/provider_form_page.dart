@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../state/providers_state.dart';
 import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
@@ -23,6 +24,7 @@ import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'native_provider_form_page.dart';
 import 'provider_model_page.dart';
 import 'provider_widgets.dart';
 
@@ -33,7 +35,7 @@ const Map<String, String?> _newModelEfforts = {'off': null, 'low': 'low', 'mediu
 
 /// [spec] with the defaults above for what it leaves unsaid (an endpoint's
 /// own input list wins).
-ProviderModelSpec _withModelDefaults(ProviderModelSpec spec) => ProviderModelSpec(
+ProviderModelSpec providerModelDefaults(ProviderModelSpec spec) => ProviderModelSpec(
   id: spec.id,
   name: spec.name,
   contextWindow: spec.contextWindow,
@@ -52,15 +54,27 @@ const _protocols = [
   PillSegment(ProviderApi.openaiResponses, 'Responses'),
 ];
 
-/// Pops with the provider id once saved.
-class ProviderFormPage extends ConsumerStatefulWidget {
+/// Pops with the provider id once saved. Android uses the native settings
+/// mirror; every other platform keeps the original Flutter form below.
+class ProviderFormPage extends ConsumerWidget {
   const ProviderFormPage({super.key, this.existing});
 
   /// Null to add a new provider.
   final CustomProvider? existing;
 
   @override
-  ConsumerState<ProviderFormPage> createState() => _ProviderFormPageState();
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
+      ? NativeProviderFormPage(existing: existing)
+      : _FlutterProviderFormPage(existing: existing);
+}
+
+class _FlutterProviderFormPage extends ConsumerStatefulWidget {
+  const _FlutterProviderFormPage({super.key, this.existing});
+
+  final CustomProvider? existing;
+
+  @override
+  ConsumerState<_FlutterProviderFormPage> createState() => _FlutterProviderFormPageState();
 }
 
 /// The fields that can carry an error, in page order.
@@ -75,7 +89,8 @@ class _HeaderDraft {
   String value;
 }
 
-class _ProviderFormPageState extends ConsumerState<ProviderFormPage> with FieldPaste<ProviderFormPage> {
+class _FlutterProviderFormPageState extends ConsumerState<_FlutterProviderFormPage>
+    with FieldPaste<_FlutterProviderFormPage> {
   late final _name = TextEditingController(text: widget.existing?.displayName ?? '');
   late final _baseUrl = TextEditingController(text: widget.existing?.baseUrl ?? '');
   final _key = TextEditingController();
@@ -278,7 +293,7 @@ class _ProviderFormPageState extends ConsumerState<ProviderFormPage> with FieldP
       final picked = await showModelPicker(context, candidates: result.models, added: {for (final m in _models) m.id});
       if (picked == null || picked.isEmpty || !isCurrent()) return;
       setState(() {
-        _models = [..._models, for (final m in picked) _withModelDefaults(m.toSpec())];
+        _models = [..._models, for (final m in picked) providerModelDefaults(m.toSpec())];
         _errors = {..._errors}..remove(_F.models);
       });
     } catch (error) {
@@ -289,13 +304,10 @@ class _ProviderFormPageState extends ConsumerState<ProviderFormPage> with FieldP
   }
 
   Future<void> _addByHand() async {
-    final id = await showAppDialog<String>(
-      context: context,
-      builder: (_) => _ManualModelDialog(taken: {for (final m in _models) m.id}),
-    );
+    final id = await showProviderManualModel(context, taken: {for (final m in _models) m.id});
     if (id == null || !mounted) return;
     setState(() {
-      _models = [..._models, _withModelDefaults(ProviderModelSpec(id: id))];
+      _models = [..._models, providerModelDefaults(ProviderModelSpec(id: id))];
       _errors = {..._errors}..remove(_F.models);
     });
   }
@@ -723,16 +735,21 @@ class _ModelRow extends StatelessWidget {
   }
 }
 
-class _ManualModelDialog extends StatefulWidget {
-  const _ManualModelDialog({required this.taken});
+/// The original manual-model dialog, also used by the native mirror. Its id
+/// validation and pop result are unchanged.
+Future<String?> showProviderManualModel(BuildContext context, {required Set<String> taken}) => showAppDialog<String>(
+  context: context,
+  builder: (_) => ProviderManualModelDialog(taken: taken),
+);
 
-  final Set<String> taken;
+class ProviderManualModelDialog extends StatefulWidget {
+  const ProviderManualModelDialog({super.key, required this.taken});
 
   @override
-  State<_ManualModelDialog> createState() => _ManualModelDialogState();
+  State<ProviderManualModelDialog> createState() => _ProviderManualModelDialogState();
 }
 
-class _ManualModelDialogState extends State<_ManualModelDialog> {
+class _ProviderManualModelDialogState extends State<ProviderManualModelDialog> {
   final _controller = TextEditingController();
   String? _error;
 

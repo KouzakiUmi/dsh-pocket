@@ -191,6 +191,7 @@ jobs:
             test/providers/native_providers_page_test.dart
             test/providers/native_provider_pages_test.dart
             test/providers/native_provider_model_test.dart
+            test/providers/native_provider_form_test.dart
           )
           # The share panel and message menu suites also include untracked golden images.
           run_session_tests() {
