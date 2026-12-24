@@ -4,7 +4,10 @@
 // market plugin that ships its own web page (`configure({ auto: false })`).
 
 import 'package:dsh_app/state/engine_settings_state.dart' show FieldRef;
+import 'package:dsh_app/state/android_features.dart' show operatingSystemProvider;
+
 import 'plugin_config_memory.dart';
+
 import 'package:dsh_app/state/plugin_config/plugin_config_state.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -40,21 +43,27 @@ Map<String, Object?> _meta({
   if (collapse) 'collapse': true,
 };
 
-Map<String, Object?> str({Object? def, String? zh, String? en, bool live = false, bool required = false, String? role}) =>
-    {'type': 'string', 'meta': _meta(defaultValue: def, zh: zh, en: en, live: live, required: required, role: role)};
+Map<String, Object?> str({
+  Object? def,
+  String? zh,
+  String? en,
+  bool live = false,
+  bool required = false,
+  String? role,
+}) => {'type': 'string', 'meta': _meta(defaultValue: def, zh: zh, en: en, live: live, required: required, role: role)};
 
 Map<String, Object?> natural({num? def, String? zh, String? en, bool live = false, num min = 0, num? max}) => {
   'type': 'number',
   'meta': _meta(defaultValue: def, zh: zh, en: en, live: live, min: min, max: max, step: 1),
 };
 
-Map<String, Object?> number({num? def, String? zh, String? en, bool live = false, num? min, num? max, String? role}) => {
-  'type': 'number',
-  'meta': _meta(defaultValue: def, zh: zh, en: en, live: live, min: min, max: max, role: role),
-};
+Map<String, Object?> number({num? def, String? zh, String? en, bool live = false, num? min, num? max, String? role}) =>
+    {'type': 'number', 'meta': _meta(defaultValue: def, zh: zh, en: en, live: live, min: min, max: max, role: role)};
 
-Map<String, Object?> boolean({bool? def, String? zh, String? en, bool live = false}) =>
-    {'type': 'boolean', 'meta': _meta(defaultValue: def, zh: zh, en: en, live: live)};
+Map<String, Object?> boolean({bool? def, String? zh, String? en, bool live = false}) => {
+  'type': 'boolean',
+  'meta': _meta(defaultValue: def, zh: zh, en: en, live: live),
+};
 
 Map<String, Object?> choice(List<String> values, {String? def, String? zh, String? en, bool live = false}) => {
   'type': 'union',
@@ -85,28 +94,36 @@ MemoryPluginEntry voiceEntry() => MemoryPluginEntry(
     'precision': choice(['int8', 'fp32'], def: 'int8', zh: '模型精度', en: 'Model precision'),
     'punctuation': boolean(def: true, zh: '自动加标点', en: 'Add punctuation'),
     'threads': natural(def: 2, min: 1, zh: '推理线程', en: 'Inference threads'),
-    'modelOrigins': strings(
-      def: ['https://huggingface.co', 'https://hf-mirror.com'],
-      zh: '模型下载源',
-      en: 'Model sources',
-    ),
+    'modelOrigins': strings(def: ['https://huggingface.co', 'https://hf-mirror.com'], zh: '模型下载源', en: 'Model sources'),
     'dataRoot': str(zh: '数据目录', en: 'Data directory'),
     'modelDirectory': str(zh: '模型目录', en: 'Model directory'),
-    'vad': fields({
-      'threshold': number(def: 0.5, min: 0, max: 1, role: 'slider', zh: '灵敏度', en: 'Sensitivity'),
-      'minSpeechSeconds': number(def: 0.25, min: 0, zh: '最短语音', en: 'Shortest speech'),
-      'minSilenceSeconds': number(def: 0.5, min: 0.01, zh: '停顿判定', en: 'Pause length'),
-      'onsetPaddingSeconds': number(def: 0.3, min: 0, max: 1, zh: '起始留白', en: 'Lead-in'),
-    }, zh: '语音检测', en: 'Voice detection'),
-    'segments': fields({
-      'segmentSeconds': number(def: 30, min: 1, max: 120, zh: '分段长度', en: 'Segment length'),
-      'maxPending': natural(def: 4, min: 1, zh: '排队上限', en: 'Queue limit'),
-    }, zh: '分段', en: 'Segments'),
-    'limits': fields({
-      'maxAudioBytes': natural(def: 4194304, min: 46, zh: '音频上限', en: 'Audio limit'),
-      'maxResponseBytes': natural(def: 131072, min: 1, zh: '结果上限', en: 'Result limit'),
-      'maxLogBytes': natural(def: 65536, min: 1, zh: '日志上限', en: 'Log limit'),
-    }, zh: '限制', en: 'Limits'),
+    'vad': fields(
+      {
+        'threshold': number(def: 0.5, min: 0, max: 1, role: 'slider', zh: '灵敏度', en: 'Sensitivity'),
+        'minSpeechSeconds': number(def: 0.25, min: 0, zh: '最短语音', en: 'Shortest speech'),
+        'minSilenceSeconds': number(def: 0.5, min: 0.01, zh: '停顿判定', en: 'Pause length'),
+        'onsetPaddingSeconds': number(def: 0.3, min: 0, max: 1, zh: '起始留白', en: 'Lead-in'),
+      },
+      zh: '语音检测',
+      en: 'Voice detection',
+    ),
+    'segments': fields(
+      {
+        'segmentSeconds': number(def: 30, min: 1, max: 120, zh: '分段长度', en: 'Segment length'),
+        'maxPending': natural(def: 4, min: 1, zh: '排队上限', en: 'Queue limit'),
+      },
+      zh: '分段',
+      en: 'Segments',
+    ),
+    'limits': fields(
+      {
+        'maxAudioBytes': natural(def: 4194304, min: 46, zh: '音频上限', en: 'Audio limit'),
+        'maxResponseBytes': natural(def: 131072, min: 1, zh: '结果上限', en: 'Result limit'),
+        'maxLogBytes': natural(def: 65536, min: 1, zh: '日志上限', en: 'Log limit'),
+      },
+      zh: '限制',
+      en: 'Limits',
+    ),
     'prepareTimeoutMs': natural(def: 3600000, min: 1, zh: '准备超时', en: 'Preparation timeout'),
     'inferenceTimeoutMs': natural(def: 120000, min: 1, zh: '识别超时', en: 'Recognition timeout'),
     'idleTimeoutMs': natural(def: 300000, zh: '空闲释放', en: 'Release when idle'),
@@ -320,6 +337,9 @@ List<Override> configOverrides(MemoryPluginConfigApi api, {FakeSettingsHost? hos
   final fake = host ?? (FakeSettingsHost()..bundles = configBundles());
   return [
     ...engineOverrides(DshClient.withCarrier(fake), local: local),
+    // These are the independent Flutter page's fixtures. Android coverage
+    // lives in native_plugin_config_test.dart and opts in explicitly.
+    operatingSystemProvider.overrideWithValue('ohos'),
     pluginConfigApiProvider.overrideWithValue(api),
   ];
 }

@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../l10n/l10n.dart';
+import '../../../state/android_features.dart' show operatingSystemProvider;
 import '../../../state/engine_settings_state.dart';
 import '../../../state/plugin_config/plugin_config_state.dart';
 import '../../../state/plugins_state.dart';
@@ -39,6 +40,7 @@ import '../../web/web_target.dart';
 import '../seats/seat_links.dart' show seatWebOpenerProvider;
 import 'plugin_config_entries.dart' show pluginConfigNamedByBundle, pluginConfigTitle, retryPluginList;
 import 'plugin_config_layout.dart';
+import 'native_plugin_config_page.dart';
 import 'plugin_config_save_bar.dart';
 
 /// A plugin form's fields read and write [PluginConfigController].
@@ -156,7 +158,7 @@ class _PageFrame {
   int get hashCode => Object.hashAll(_key);
 }
 
-class PluginConfigPage extends ConsumerStatefulWidget {
+class PluginConfigPage extends ConsumerWidget {
   const PluginConfigPage({super.key, required this.ns, this.title});
 
   /// The plugin entry's profile id (its settings namespace).
@@ -164,10 +166,24 @@ class PluginConfigPage extends ConsumerStatefulWidget {
   final String? title;
 
   @override
-  ConsumerState<PluginConfigPage> createState() => _PluginConfigPageState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final native = ref.watch(operatingSystemProvider) == 'android';
+    return native ? NativePluginConfigPage(ns: ns, title: title) : _FlutterPluginConfigPage(ns: ns, title: title);
+  }
 }
 
-class _PluginConfigPageState extends ConsumerState<PluginConfigPage> {
+/// The independent Flutter implementation for every non-Android platform.
+class _FlutterPluginConfigPage extends ConsumerStatefulWidget {
+  const _FlutterPluginConfigPage({super.key, required this.ns, this.title});
+
+  final String ns;
+  final String? title;
+
+  @override
+  ConsumerState<_FlutterPluginConfigPage> createState() => _FlutterPluginConfigPageState();
+}
+
+class _FlutterPluginConfigPageState extends ConsumerState<_FlutterPluginConfigPage> {
   final _search = TextEditingController();
   final _dirty = ValueNotifier(false);
   late final _guarded = Listenable.merge([_search, _dirty]);
@@ -316,7 +332,7 @@ class _PluginConfigPageState extends ConsumerState<PluginConfigPage> {
   /// The form's cards: built again only when [layout], the folding, the
   /// schema, the lock or the capsule rows change.
   List<Widget> _groupsOf(PluginConfigLayout layout, EngineSettings settings, {required bool fold}) {
-    final key = [ns, layout, fold, settings[ns]?.schema, settings.isLocked(ns), _capsules(layout, settings)];
+    final key = pluginConfigGroupsCacheKey(ns, layout, settings, fold: fold);
     if (_groupsKey case final previous? when listEquals(previous, key)) return _groups;
     _groupsKey = key;
 
@@ -424,7 +440,7 @@ class _PluginConfigPageState extends ConsumerState<PluginConfigPage> {
       if (_formLate) {
         return AppPage.list(
           title: title,
-          children: [_AfterEntrance(onEntered: () => setState(() => _formShown = true))],
+          children: [PluginConfigAfterEntrance(onEntered: () => setState(() => _formShown = true))],
         );
       }
       _formShown = true;
@@ -524,6 +540,15 @@ class _PluginConfigPageState extends ConsumerState<PluginConfigPage> {
   }
 }
 
+/// The Flutter card cache key, also used by the Android mirror's structural
+/// skeleton. Values and save progress deliberately do not invalidate it.
+List<Object?> pluginConfigGroupsCacheKey(
+  String ns,
+  PluginConfigLayout layout,
+  EngineSettings settings, {
+  required bool fold,
+}) => [ns, layout, fold, settings[ns]?.schema, settings.isLocked(ns), _capsules(layout, settings)];
+
 /// The held edits and the save of [ns] the bar shows.
 ({int changes, PluginConfigJob? job}) _barOf(AsyncValue<PluginConfigState?> async, String ns) =>
     (changes: async.value?.draftOf(ns).length ?? 0, job: async.value?.jobOf(ns));
@@ -594,16 +619,17 @@ class _SaveBarSlot extends ConsumerWidget {
 /// What a page shows while it is still sliding in (its route's entrance):
 /// the loading line, then [onEntered] once the page is in place — after this
 /// frame when it already is.
-class _AfterEntrance extends StatefulWidget {
-  const _AfterEntrance({required this.onEntered});
+class PluginConfigAfterEntrance extends StatefulWidget {
+  const PluginConfigAfterEntrance({required this.onEntered, this.child});
 
   final VoidCallback onEntered;
+  final Widget? child;
 
   @override
-  State<_AfterEntrance> createState() => _AfterEntranceState();
+  State<PluginConfigAfterEntrance> createState() => _PluginConfigAfterEntranceState();
 }
 
-class _AfterEntranceState extends State<_AfterEntrance> {
+class _PluginConfigAfterEntranceState extends State<PluginConfigAfterEntrance> {
   Animation<double>? _entrance;
   var _entered = false;
 
@@ -639,5 +665,5 @@ class _AfterEntranceState extends State<_AfterEntrance> {
   }
 
   @override
-  Widget build(BuildContext context) => const FeatureLoading();
+  Widget build(BuildContext context) => widget.child ?? const FeatureLoading();
 }

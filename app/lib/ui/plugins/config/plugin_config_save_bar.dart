@@ -68,23 +68,19 @@ class PluginConfigSaveBar extends StatelessWidget {
     if (failure != null) {
       icon = AppIcons.error;
       color = colors.danger;
-      status = switch (failure.kind) {
-        PluginConfigFailureKind.reloadFailed when !failure.rolledBack => l10n.pluginConfigStopped,
-        PluginConfigFailureKind.reloadFailed => '${l10n.pluginConfigFailed} · ${l10n.pluginConfigRestored}',
-        _ => failure.message,
-      };
+      status = pluginConfigStatusText(l10n, changes, job);
     } else if (done) {
       icon = AppIcons.success;
       color = colors.success;
-      status = l10n.pluginConfigApplied;
+      status = pluginConfigStatusText(l10n, changes, job);
     } else if (running) {
       icon = null;
       color = theme.colorScheme.onSurfaceVariant;
-      status = job?.step == PluginConfigStep.reloading ? l10n.pluginConfigReloading : l10n.pluginConfigSaving;
+      status = pluginConfigStatusText(l10n, changes, job);
     } else {
       icon = null;
       color = theme.colorScheme.onSurfaceVariant;
-      status = '${l10n.pluginConfigChanges(changes)} · ${l10n.pluginConfigAppliesOnReload}';
+      status = pluginConfigStatusText(l10n, changes, job);
     }
 
     final style = theme.textTheme.bodySmall?.copyWith(color: color);
@@ -165,4 +161,23 @@ class PluginConfigSaveBar extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The save bar's exact status wording, shared by the Flutter bar and the
+/// Android settings rows. Busy is expressed by text because the native schema
+/// has no spinner row.
+String pluginConfigStatusText(L10n l10n, int changes, PluginConfigJob? job) {
+  final failure = job?.failure;
+  if (failure != null) {
+    return switch (failure.kind) {
+      PluginConfigFailureKind.reloadFailed when !failure.rolledBack => l10n.pluginConfigStopped,
+      PluginConfigFailureKind.reloadFailed => '${l10n.pluginConfigFailed} · ${l10n.pluginConfigRestored}',
+      _ => failure.message,
+    };
+  }
+  if (job?.done ?? false) return l10n.pluginConfigApplied;
+  if (job?.running ?? false) {
+    return job?.step == PluginConfigStep.reloading ? l10n.pluginConfigReloading : l10n.pluginConfigSaving;
+  }
+  return '${l10n.pluginConfigChanges(changes)} · ${l10n.pluginConfigAppliesOnReload}';
 }
