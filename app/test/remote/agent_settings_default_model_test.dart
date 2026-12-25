@@ -114,7 +114,7 @@ void main() {
   }
 
   MethodChannel Function() mockNativePicker(WidgetTester tester, List<Map> renders) {
-    late MethodChannel channel;
+    late MethodChannel pickerChannel;
     var nextId = 11;
     final bus = tester.binding.defaultBinaryMessenger;
     bus.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
@@ -123,7 +123,8 @@ void main() {
       final args = call.arguments as Map;
       final type = args['viewType'];
       expect(type, anyOf('dsh/native/settings_page', 'dsh/native/session_models'));
-      final created = channel = MethodChannel('$type/${args['id']}');
+      final created = MethodChannel('$type/${args['id']}');
+      if (type == 'dsh/native/session_models') pickerChannel = created;
       addTearDown(() => bus.setMockMethodCallHandler(created, null));
       bus.setMockMethodCallHandler(created, (call) async {
         expect(call.method, 'render');
@@ -133,7 +134,7 @@ void main() {
       return nextId++;
     });
     addTearDown(() => bus.setMockMethodCallHandler(SystemChannels.platform_views, null));
-    return () => channel;
+    return () => pickerChannel;
   }
 
   Future<void> openModel(WidgetTester tester) async {
@@ -205,6 +206,10 @@ void main() {
       (_) {},
     );
     await pumpFrames(tester);
+    for (var i = 0; i < 100 && container.read(agentChatDefaultsProvider('acp:pi')).model == null; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+      await tester.pump(const Duration(milliseconds: 5));
+    }
     expect(container.read(agentChatDefaultsProvider('acp:pi')).model, 'dsh-go-second/same');
   });
 

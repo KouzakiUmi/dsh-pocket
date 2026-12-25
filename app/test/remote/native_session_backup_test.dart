@@ -265,6 +265,7 @@ class _Fixture {
   Future<SessionBackupStore>? storeLoad;
   ProviderContainer? container;
   bool connected = true;
+  bool _disposed = false;
 
   static HostConnection _connection(DshClient client) =>
       HostConnection(client: client, isLocal: false, kind: HostKind.relay, hostId: _host.id);
@@ -332,6 +333,8 @@ class _Fixture {
   }
 
   Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
     await client.close();
     await rpc.close();
     await account.close();
@@ -459,8 +462,8 @@ void main() {
   });
 
   testWidgets('unsupported export/import and empty catalog use native info rows', (tester) async {
-    await fixture.dispose();
-    fixture = await _Fixture.open(capabilities: const []);
+    await tester.runAsync(fixture.dispose);
+    fixture = await tester.runAsync(() => _Fixture.open(capabilities: const []));
     var views = await _pump(tester, fixture);
     expect(_rowText(views, 'backup-export-unsupported'), contains(zh.backupExportUnsupported));
     expect(_rowText(views, 'backup-import-unsupported'), contains(zh.backupImportUnsupported));

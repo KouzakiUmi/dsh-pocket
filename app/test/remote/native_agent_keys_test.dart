@@ -77,6 +77,15 @@ Future<NativePageViews> _pump(
   return views;
 }
 
+Future<void> _waitForRow(WidgetTester tester, NativePageViews views, String id) async {
+  for (var i = 0; i < 100; i++) {
+    if (views.settingsRows.any((row) => row['id'] == id)) return;
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+    await tester.pump(const Duration(milliseconds: 5));
+  }
+  fail('Native key row $id did not return after saving');
+}
+
 void main() {
   setUpAll(loadTestFonts);
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -266,6 +275,7 @@ void main() {
     await tester.pumpAndSettle();
     await views.settingsTap('agent-key-save');
     await tester.pumpAndSettle();
+    await _waitForRow(tester, views, 'key-0');
     expect(models, 'org/fresh, shared');
     expect(views.settingsRow('key-0')['detail'], contains('org/fresh'));
     final saved = await readAgentChatDefaults(HostRef.local, 'acp:pi');

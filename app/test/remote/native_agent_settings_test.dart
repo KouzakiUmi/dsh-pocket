@@ -94,6 +94,13 @@ Future<void> _settle(WidgetTester tester, [int frames = 12]) async {
   }
 }
 
+Future<void> _pumpUntil(WidgetTester tester, bool Function() ready, [int frames = 40]) async {
+  for (var i = 0; i < frames && !ready(); i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  expect(ready(), isTrue);
+}
+
 Future<_Rig> _pump(
   WidgetTester tester, {
   FakeAgentServer? server,
@@ -129,7 +136,7 @@ Future<_Rig> _pump(
         }),
         agentApiKeysProvider.overrideWith((ref, id) async => keys?.call()),
         modelChannelsProvider.overrideWith((ref) async => channels?.call()),
-        agentInventoryProvider.overrideWith((ref, id) async => inventory?.call()),
+        agentInventoryProvider.overrideWith((ref, id) async => inventory?.call() ?? const AgentInventory()),
         agentChatProvider.overrideWith(_Chat.new),
         if (failingAvailability) disabledAgentBackendsProvider.overrideWith(_FailingAvailability.new),
       ],
@@ -232,6 +239,7 @@ void main() {
         targets: [ModelChannelTarget(backend: 'acp:pi', label: 'Pi', installed: true, many: true)],
       ),
     );
+    await _pumpUntil(tester, () => rig.views.settingsRows.any((row) => row['id'] == 'agent-settings-channels'));
     expect(rig.views.settings!['subtitle'], '${zh.agentBackendReady} · 1.2.3 · ${zh.agentBackendAcp}');
     expect(rig.views.settingsRow('agent-settings-channels')['detail'], 'Alpha');
     expect(rig.views.settingsRows.any((row) => row['id'] == 'agent-settings-keys'), isFalse);
@@ -346,8 +354,8 @@ void main() {
     fails = true;
     checking.container.invalidate(agentBackendsProvider);
     await _settle(tester);
-    expect(checking.views.settingsRow('agent-settings-enabled')['enabled'], isFalse);
-    expect(checking.views.settingsRow('agent-settings-use')['enabled'], isFalse);
+    expect(checking.views.settingsRow('agent-settings-error')['title'], zh.agentBackendDetectFailed);
+    expect(checking.views.settingsRow('agent-settings-retry')['enabled'], isTrue);
     await staleActions['agent-settings-enabled']!(false);
     expect(checking.container.read(disabledAgentBackendsProvider).value, isEmpty);
   });
@@ -515,6 +523,7 @@ void main() {
 
     await rig.views.settingsTap('agent-settings-instructions');
     await _settle(tester);
+    await _pumpUntil(tester, () => find.byType(AgentInventoryPage).evaluate().isNotEmpty);
     expect(find.byType(AgentInventoryPage), findsOneWidget);
     Navigator.of(tester.element(find.byType(AgentInventoryPage))).pop();
     await _settle(tester, 16);

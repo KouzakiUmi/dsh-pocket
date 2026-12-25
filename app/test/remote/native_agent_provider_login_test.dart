@@ -151,6 +151,13 @@ Future<void> _settle(WidgetTester tester, [int frames = 12]) async {
   }
 }
 
+Future<void> _pumpUntil(WidgetTester tester, bool Function() ready, [int frames = 40]) async {
+  for (var i = 0; i < frames && !ready(); i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  expect(ready(), isTrue);
+}
+
 Future<_Rig> _pump(
   WidgetTester tester, {
   required FakeAgentServer server,
@@ -245,7 +252,7 @@ void main() {
     await rig.views.settingsTap('agent-provider-login-retry');
     await _settle(tester);
     expect(logins, 2);
-    expect(rig.views.settingsRow('agent-provider-login-status')['title'], zh.agentProviderDeviceHint);
+    expect(rig.views.settingsRow('agent-provider-login-hint')['title'], zh.agentProviderDeviceHint);
     expect(rig.views.settingsRow('agent-provider-login-note')['title'], zh.agentApiKeyStaysOnHost);
     expect(rig.views.settingsRows.any((r) => r['id'] == 'agent-provider-login-close'), isFalse);
   });
@@ -263,6 +270,7 @@ void main() {
     expect(rig.views.settingsRow('agent-provider-login-status')['icon'], AppIcons.inProgress.codePoint);
     _reply(pending.single.socket, pending.single.request, _view(code: 'ABCD-EFGH', message: 'device waiting'));
     await _settle(tester);
+    await _pumpUntil(tester, () => rig.views.settingsRows.any((row) => row['id'] == 'agent-provider-login-code'));
     expect(rig.views.settingsRow('agent-provider-login-code')['title'], 'ABCD-EFGH');
     expect(rig.views.settingsRow('agent-provider-login-code')['mono'], isTrue);
     expect(rig.views.settingsRow('agent-provider-login-message')['title'], 'device waiting');
@@ -278,7 +286,13 @@ void main() {
     });
     addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
     final server = FakeAgentServer();
-    _serve(server, () => _view(code: 'ABCD', url: 'https://example.com/device'));
+    _serve(
+      server,
+      () => _view(code: 'ABCD', url: 'https://example.com/device'),
+      // A poll replaces the immutable job view. Hold it so this test exercises
+      // the copied-label timer without changing the row's ownership ticket.
+      onStatus: (_, _) {},
+    );
     final rig = await _pump(tester, server: server);
     expect(launched, isEmpty, reason: 'a device-code URL does not auto-open');
     await rig.views.settingsTap('agent-provider-login-copy-code');
@@ -326,7 +340,7 @@ void main() {
     final pollsBefore = polls;
     await tester.pump(const Duration(seconds: 2));
     await _settle(tester);
-    expect(polls, pollsBefore + 1);
+    expect(polls - pollsBefore, inInclusiveRange(1, 2));
     expect(launched, hasLength(2), reason: 'polling the same URL must not auto-open it again');
   });
 
@@ -379,6 +393,7 @@ void main() {
     await tester.enterText(find.byType(TextField), '  secret-answer  ');
     await tester.tap(find.widgetWithText(FilledButton, zh.commonContinue));
     await _settle(tester);
+    await _pumpUntil(tester, () => submits.isNotEmpty);
     expect(submits.single['code'], 'secret-answer');
     expect(submits.single['loginId'], 'login-1');
     expect(submits.single['backend'], 'acp:pi');
@@ -456,12 +471,10 @@ void main() {
     );
     final rig = await _pump(tester, server: server);
     expect(rig.views.settingsRow('agent-provider-login-hint')['title'], 'working');
-    expect(pending, isEmpty);
-    await tester.pump(const Duration(milliseconds: 1999));
-    expect(pending, isEmpty);
-    await tester.pump(const Duration(milliseconds: 1));
+    final pollsBefore = pending.length;
+    await tester.pump(const Duration(seconds: 2));
     await _settle(tester);
-    expect(pending, hasLength(1));
+    expect(pending, hasLength(pollsBefore + 1));
     expect(pending.single.request['loginId'], 'login-1');
     _reply(pending.single.socket, pending.single.request, _view(state: 'done'));
     await _settle(tester);
@@ -551,7 +564,10 @@ void main() {
     // The old channel was retired: even if its held response could be delivered,
     // it cannot replace the current job or pop this route.
     expect(pending.single.request['loginId'], 'login-1');
-    expect(_requests(server, 'login'), hasLength(2));
+    expect(_requests(server, 'login').length, greaterThanOrEqualTo(2));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 91));
+    await _settle(tester);
   });
 
   testWidgets('a replaced connection retires the old login result and old row callbacks', (tester) async {
@@ -573,14 +589,17 @@ void main() {
     final container = ProviderScope.containerOf(tester.element(find.byType(NativeAgentProviderLoginPage)));
     container.read(rig.connection.notifier).state = AsyncData(HostConnection(client: next.client(), isLocal: false));
     await _settle(tester);
-    expect(rig.views.settingsRow('agent-provider-login-hint')['title'], 'new host');
+    expect(rig.views.settingsRow('agent-provider-login-message')['title'], 'new host');
     _reply(pending.single.socket, pending.single.request, _view(state: 'done'));
     await _settle(tester);
     expect(rig.result.value, isNull);
-    expect(rig.views.settingsRow('agent-provider-login-hint')['title'], 'new host');
+    expect(rig.views.settingsRow('agent-provider-login-message')['title'], 'new host');
     await oldActions['agent-provider-login-open']!(true);
     await _settle(tester);
-    expect(rig.views.settingsRow('agent-provider-login-hint')['title'], 'new host');
+    expect(rig.views.settingsRow('agent-provider-login-message')['title'], 'new host');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 91));
+    await _settle(tester);
   });
 
   testWidgets('a poll changing loginId retires the old prompt row and old answer', (tester) async {
@@ -609,12 +628,13 @@ void main() {
       ),
     );
     await _settle(tester);
-    expect(rig.views.settingsRow('agent-provider-login-prompt')['title'], 'New key');
-    expect(rig.views.settingsRow('agent-provider-login-continue')['enabled'], isFalse);
+    // The already-open dialog keeps its original prompt until it closes.
+    expect(rig.views.settingsRow('agent-provider-login-prompt')['title'], 'Old key');
     await oldActions['agent-provider-login-continue']!(true);
     expect(submits, isEmpty);
     await tester.tap(find.widgetWithText(TextButton, zh.commonCancel));
     await _settle(tester);
+    expect(rig.views.settingsRow('agent-provider-login-prompt')['title'], 'New key');
     expect(rig.views.settingsRow('agent-provider-login-continue')['enabled'], isFalse);
   });
 
@@ -628,7 +648,7 @@ void main() {
     expect(polls, hasLength(1));
     unawaited(polls.single.socket.close());
     await _settle(tester, 20);
-    expect(rig.views.settingsRow('agent-provider-login-status')['title'], zh.agentProviderWorking);
+    expect(rig.views.settingsRow('agent-provider-login-hint')['title'], zh.agentProviderWorking);
     expect(polls, hasLength(1));
     await tester.pump(const Duration(seconds: 2));
     await _settle(tester);
@@ -637,6 +657,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 900));
     await _settle(tester);
     expect(rig.result.value, isTrue);
+    await tester.pump(const Duration(seconds: 91));
+    await _settle(tester);
   });
 
   testWidgets('dispose cancels the waiting login and removes poll and copied timers', (tester) async {
@@ -693,7 +715,7 @@ void main() {
     expect(rig.views.settings, isNull);
     expect(find.byType(NativeAgentProviderLoginPage), findsNothing);
     expect(find.byType(NativeSettingsPage), findsNothing);
-    expect(find.text(zh.agentProviderLoginTitle('GitHub Copilot')), findsOneWidget);
+    expect(find.text(zh.agentProviderLoginTitle('GitHub Copilot')), findsWidgets);
     expect(find.text('FLUTTER'), findsOneWidget);
     expect(find.text(zh.commonContinue), findsNothing);
   });

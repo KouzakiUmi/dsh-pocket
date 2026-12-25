@@ -225,6 +225,7 @@ void main() {
     final subscription = rig.container.listen(agentInventoryProvider('acp:pi'), (_, _) {});
     addTearDown(subscription.close);
     await _settle(tester);
+    final inventoriesBeforeSave = chat.inventories;
     expect(chat.loads, ['s1:/work/AGENTS.md']);
     await rig.views.settingsTap('agent-instruction-editor');
     await _settle(tester);
@@ -237,7 +238,7 @@ void main() {
     await rig.views.settingsTap('agent-instruction-save');
     await _settle(tester, 16);
     expect(chat.saves, [('s1', '/work/AGENTS.md', body)]);
-    expect(chat.inventories, 1);
+    expect(chat.inventories, inventoriesBeforeSave + 1);
     expect(find.byType(NativeAgentInstructionFilePage), findsNothing);
     expect(find.byKey(const ValueKey('open-instruction')), findsOneWidget);
   });
@@ -359,6 +360,8 @@ void main() {
     final rig = await _pump(tester, chat: chat, pushRoute: true);
     final subscription = rig.container.listen(agentInventoryProvider('acp:pi'), (_, _) {});
     addTearDown(subscription.close);
+    await _settle(tester);
+    final inventoriesBeforeSave = chat.inventories;
     await _edit(tester, rig.views, 'new body');
     await rig.views.settingsTap('agent-instruction-save');
     await _settle(tester);
@@ -370,7 +373,7 @@ void main() {
     chat.saveGate!.complete();
     await _settle(tester, 16);
     expect(find.byType(NativeAgentInstructionFilePage), findsOneWidget);
-    expect(chat.inventories, 0);
+    expect(chat.inventories, inventoriesBeforeSave);
     expect(rig.views.settingsRows.single['title'], zh.voiceScribeHostChanged);
   });
 
@@ -379,6 +382,8 @@ void main() {
     final rig = await _pump(tester, chat: chat, pushRoute: true);
     final subscription = rig.container.listen(agentInventoryProvider('acp:pi'), (_, _) {});
     addTearDown(subscription.close);
+    await _settle(tester);
+    final inventoriesBeforeSave = chat.inventories;
     await _edit(tester, rig.views, 'saved body');
     await rig.views.settingsTap('agent-instruction-save');
     await _settle(tester);
@@ -394,7 +399,7 @@ void main() {
     chat.saveGate!.complete();
     await _settle(tester, 16);
     expect(find.text('cover'), findsOneWidget);
-    expect(chat.inventories, 1);
+    expect(chat.inventories, inventoriesBeforeSave + 1);
     navigator.pop();
     await _settle(tester, 16);
     expect(find.byType(NativeAgentInstructionFilePage), findsOneWidget);

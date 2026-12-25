@@ -429,6 +429,13 @@ Future<void> _confirmDialog(WidgetTester tester) async {
   await pumpFrames(tester, 10);
 }
 
+Future<void> _pumpUntil(WidgetTester tester, bool Function() ready, [int frames = 40]) async {
+  for (var i = 0; i < frames && !ready(); i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  expect(ready(), isTrue);
+}
+
 void main() {
   setUpAll(loadTestFonts);
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -667,8 +674,9 @@ void main() {
     await pumpFrames(tester, 12);
     expect(actions.listed.single['channelId'], 'ds');
     expect(find.byType(ModelPickerSheet), findsOneWidget);
-    await tester.tap(find.text('deepseek-reasoner'));
-    await tester.tap(find.widgetWithText(FilledButton, zh.modelChannelModelsUse(2)));
+    // The existing model is already added; the short-list picker starts with
+    // only the newly discovered reasoner selected.
+    await tester.tap(find.widgetWithText(FilledButton, zh.modelChannelModelsUse(1)));
     await pumpFrames(tester, 12);
     expect(_row(views, 'model-channel-model-1')['title'], 'deepseek-reasoner');
 
@@ -763,13 +771,14 @@ void main() {
       await tester.enterText(find.byType(TextField), 'sk-dsh');
       await _confirmDialog(tester);
       editActions.giveGate = Completer<void>();
-      await editViews.settingsTap('model-channel-user-dsh');
+      final giving = editViews.settingsTap('model-channel-user-dsh');
       await pumpFrames(tester, 6);
       expect(editActions.gives, hasLength(1));
       expect(_row(editViews, 'model-channel-user-dsh')['enabled'], isFalse);
       await editViews.settingsTap('model-channel-user-dsh');
       expect(editActions.gives, hasLength(1));
       editActions.giveGate!.complete();
+      await giving;
       await pumpFrames(tester, 16);
       expect(_row(editViews, 'model-channel-user-dsh')['value'], isTrue);
       await editViews.settingsTap('model-channel-user-dsh', value: false);
@@ -796,17 +805,19 @@ void main() {
         AgentLiveSession(key: 'claude/c1', backendId: 'claude', sessionId: 'c1', cwd: '/work', status: 'idle'),
       ],
     );
-    await views.settingsTap('model-channel-user-claude');
+    final switching = views.settingsTap('model-channel-user-claude');
     await pumpFrames(tester, 12);
     expect(find.text(zh.channelRestartTitle), findsOneWidget);
     await tester.tap(find.widgetWithText(TextButton, zh.channelRestartLater));
     await pumpFrames(tester, 12);
+    await switching;
     expect(actions.switches, isEmpty);
     expect(_row(views, 'model-channel-user-claude')['value'], isFalse);
-    await views.settingsTap('model-channel-user-claude');
+    final secondSwitch = views.settingsTap('model-channel-user-claude');
     await pumpFrames(tester, 12);
     await tester.tap(find.widgetWithText(TextButton, zh.channelRestartLater));
     await pumpFrames(tester, 16);
+    await secondSwitch;
     expect(actions.switches, [('claude', 'relay')]);
     expect(_row(views, 'model-channel-user-claude')['value'], isTrue);
   });
@@ -951,12 +962,13 @@ void main() {
     );
     toggleActions.useGate = Completer<void>();
     toggleActions.applyUse = false;
-    await toggleViews.settingsTap('model-channel-user-acp:pi', value: false);
+    final toggling = toggleViews.settingsTap('model-channel-user-acp:pi', value: false);
     await pumpFrames(tester, 6);
     toggleBox.state = _state(channels: [_ds, _custom]);
     ProviderScope.containerOf(tester.element(find.byType(ModelChannelPage))).invalidate(modelChannelsProvider);
     await pumpFrames(tester, 10);
     toggleActions.useGate!.complete();
+    await toggling;
     await pumpFrames(tester, 16);
     expect(_row(toggleViews, 'model-channel-user-acp:pi')['value'], isTrue);
     expect(find.byType(ModelChannelPage), findsOneWidget);
@@ -1029,7 +1041,9 @@ void main() {
     await pumpFrames(tester, 10);
     await tester.tap(find.byKey(const ValueKey('dsh-credential-confirm-ok')));
     await pumpFrames(tester, 20);
+    await _pumpUntil(tester, () => approved.isNotEmpty);
     expect(approved.single['ref'], 'WORK_API_KEY');
+    await _pumpUntil(tester, () => actions.saves.isNotEmpty);
     expect(actions.saves.single['dshImport'], ticket);
     expect(actions.saves.single['key'], isNull);
 

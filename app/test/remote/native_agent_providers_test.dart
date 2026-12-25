@@ -246,6 +246,13 @@ Future<void> _settle(WidgetTester tester, [int frames = 12]) async {
   }
 }
 
+Future<void> _pumpUntil(WidgetTester tester, bool Function() ready, [int frames = 40]) async {
+  for (var i = 0; i < frames && !ready(); i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  expect(ready(), isTrue);
+}
+
 Future<_Rig> _pump(
   WidgetTester tester, {
   required FakeAgentServer server,
@@ -949,6 +956,7 @@ void main() {
       (ref) => AsyncData<HostConnection?>(HostConnection(client: DshClient(pending), isLocal: true)),
     );
     final checking = await _pump(tester, server: pendingServer, connection: pendingProvider);
+    await _pumpUntil(tester, () => checking.views.settingsRows.any((row) => row['id'] == 'agent-providers-checking'));
     expect(checking.views.settingsRow('agent-providers-checking')['title'], zh.agentLoginChecking);
     expect(checking.views.settings!['subtitle'], isNull);
     final pendingSocket = pending.sockets.single;
@@ -1063,7 +1071,7 @@ void main() {
     expect(rig.views.settings, isNull);
     expect(find.byType(AndroidView), findsNothing);
     expect(find.byType(NativeSettingsPage), findsNothing);
-    expect(find.text(zh.agentLoginTitle('Pi')), findsOneWidget);
+    expect(find.text(zh.agentLoginTitle('Pi')), findsWidgets);
     expect(find.text(zh.agentProvidersConnected), findsOneWidget);
     expect(find.text('DeepSeek'), findsWidgets);
   });

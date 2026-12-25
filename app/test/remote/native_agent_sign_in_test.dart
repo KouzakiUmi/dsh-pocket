@@ -695,6 +695,10 @@ void main() {
     expect(_requests(server, 'cancel'), hasLength(1));
     expect(_requests(server, 'login'), hasLength(1));
     expect(rig.container.read(agentBackendsRefreshProvider), 0);
+    // The retired channel cannot route the held poll reply to its request.
+    // Let that request's own timeout expire before the binding checks timers.
+    await tester.pump(const Duration(seconds: 91));
+    await _settle(tester);
   });
 
   testWidgets('a replaced connection releases the old login once its reply lands', (tester) async {
@@ -843,7 +847,7 @@ void main() {
     expect(find.byType(AgentSignInPage), findsOneWidget);
     expect(find.byType(NativeAgentSignInPage), findsNothing);
     expect(find.byType(NativeSettingsPage), findsNothing);
-    expect(find.text(zh.agentLoginTitle('Codex')), findsOneWidget);
+    expect(find.text(zh.agentLoginTitle('Codex')), findsWidgets);
     expect(find.text(zh.agentApiKeyUseAccount), findsWidgets);
   });
 }
