@@ -45,7 +45,15 @@ sealed interface AgentNotice {
 
     /** The pictures exceed what this session admits; nothing was sent. */
     data object ImagesTooLarge : AgentNotice
+
+    /** The agent turned the model down. */
+    data object ModelRefused : AgentNotice
+
+    /** A switch may or may not have taken; the shown value needs a refresh before trusting it. */
+    data class ConfigUnconfirmed(val backendId: String, val setting: AgentSetting) : AgentNotice
 }
+
+enum class AgentSetting { MODEL, EFFORT, MODE }
 
 data class AgentHistory(
     val backendId: String,
@@ -71,6 +79,8 @@ data class AgentChat(
     val answering: Set<String> = emptySet(),
     /** Advances when the Host accepts a message; only then may the draft be cleared. */
     val acceptedCount: Int = 0,
+    /** A model, effort or mode request is on its way; nothing else is sent meanwhile. */
+    val configuring: Boolean = false,
 ) {
     /** Claude and Codex can be told something mid-turn; an ACP agent runs one prompt at a time. */
     private val steers: Boolean get() = !backendId.startsWith("acp:")
@@ -89,6 +99,20 @@ data class AgentUiState(
     val history: AgentHistory? = null,
     val chat: AgentChat? = null,
     val notice: AgentNotice? = null,
+)
+
+private typealias ConfigReply = Pair<(AgentSessionCapabilities) -> AgentSessionCapabilities, AgentNotice?>
+
+private val unchanged: (AgentSessionCapabilities) -> AgentSessionCapabilities = { it }
+
+/** Modes that skip tool permission prompts (Dart `agentModeIsBypass`). */
+fun isBypassMode(mode: String?): Boolean = mode in setOf(
+    "bypassPermissions",
+    "full-access",
+    "danger-full-access",
+    "bypass",
+    "take_the_wheel",
+    "full_access",
 )
 
 /** Reads of a lost session are retried; writes never are. */
@@ -119,6 +143,12 @@ class AgentController(
     private var buffered: MutableList<AgentPush>? = null
     private var reattach: Job? = null
     private var listRead = 0
+
+    /** The configuration request whose reply may still be applied. */
+    private var configRequest: Any? = null
+
+    /** Settings the Host pushed while that request was out; they are newer than its reply. */
+    private var pushedConfig: (AgentSessionCapabilities) -> AgentSessionCapabilities = { it }
 
     init {
         // Subscribed before any attach, so nothing pushed after a snapshot is lost.
@@ -176,6 +206,7 @@ class AgentController(
     fun leaveChat() {
         val key = mutable.value.chat?.key
         generation++
+        configRequest = null
         buffered = null
         reattach?.cancel()
         timeline.reset()
@@ -196,7 +227,8 @@ class AgentController(
 
     fun send(text: String, images: List<PromptImage> = emptyList()) {
         val chat = mutable.value.chat ?: return
-        if (chat.sending || (text.isBlank() && images.isEmpty())) return
+        // A message must not overtake a switch of the model it should run on.
+        if (chat.sending || chat.configuring || (text.isBlank() && images.isEmpty())) return
         val ended = chat.connection == AgentConnection.Ended
         if (!ended && chat.connection != AgentConnection.Connected) return
         if (!ended && !chat.takesInputNow) {
@@ -270,6 +302,102 @@ class AgentController(
 
     fun dismissNotice() = mutable.update { it.copy(notice = null) }
 
+    fun controlActions() = AgentControlActions(::refreshCapabilities, ::setModel, ::setEffort, ::setMode)
+
+    /** Reads what the session is set to now. */
+    fun refreshCapabilities() = configure(AgentSetting.MODEL) { key, _ ->
+        val read = operations.capabilities(key)
+        ({ _: AgentSessionCapabilities -> read }) to null
+    }
+
+    fun setModel(model: String) {
+        val chat = mutable.value.chat ?: return
+        if (model == chat.capabilities.model || chat.capabilities.models.none { it.id == model }) return
+        configure(AgentSetting.MODEL) { key, current ->
+            if (!operations.setModel(key, model)) return@configure unchanged to AgentNotice.ModelRefused
+            // As Dart does: these backends accept a switch before it is certain to hold.
+            if (current.backendId == "codex" || current.backendId.startsWith("acp:")) {
+                val read = operations.capabilities(key)
+                val notice = AgentNotice.ConfigUnconfirmed(current.backendId, AgentSetting.MODEL)
+                ({ _: AgentSessionCapabilities -> read }) to notice.takeIf { read.model != model }
+            } else {
+                ({ old: AgentSessionCapabilities -> old.copy(model = model) }) to null
+            }
+        }
+    }
+
+    /** Null returns to the backend's default. */
+    fun setEffort(effort: String?) {
+        val chat = mutable.value.chat ?: return
+        if (effort == chat.capabilities.effort) return
+        if (effort != null && chat.capabilities.efforts.none { it.id == effort }) return
+        configure(AgentSetting.EFFORT) { key, current ->
+            operations.setEffort(key, effort)
+            if (current.backendId.startsWith("acp:")) {
+                val model = current.capabilities.model
+                val read = operations.capabilities(key)
+                val confirmed = read.effort == effort && (model == null || read.model == model)
+                val notice = AgentNotice.ConfigUnconfirmed(current.backendId, AgentSetting.EFFORT)
+                ({ _: AgentSessionCapabilities -> read }) to notice.takeUnless { confirmed }
+            } else {
+                ({ old: AgentSessionCapabilities -> old.copy(effort = effort) }) to null
+            }
+        }
+    }
+
+    /** A mode that skips permission prompts needs [riskAccepted] from an explicit confirmation. */
+    fun setMode(mode: String, riskAccepted: Boolean = false) {
+        val chat = mutable.value.chat ?: return
+        if (mode == chat.capabilities.mode || chat.capabilities.modes.none { it.id == mode }) return
+        if (isBypassMode(mode) && !riskAccepted) return
+        configure(AgentSetting.MODE) { key, _ ->
+            val result = operations.setMode(key, mode)
+            ({ old: AgentSessionCapabilities ->
+                old.copy(mode = result.mode, syntheticBypass = result.synthetic)
+            }) to null
+        }
+    }
+
+    /**
+     * Runs one configuration request. A second choice is ignored meanwhile rather than
+     * queued as a surprise write, and a reply for another attachment is dropped.
+     */
+    private fun configure(
+        setting: AgentSetting,
+        request: suspend (key: String, chat: AgentChat) -> ConfigReply,
+    ) {
+        val chat = mutable.value.chat ?: return
+        val key = chat.key ?: return
+        if (chat.connection != AgentConnection.Connected || chat.configuring || chat.sending) return
+        val owner = generation
+        val token = Any()
+        configRequest = token
+        pushedConfig = { it }
+        updateChat(owner) { it.copy(configuring = true) }
+        mutable.update { it.copy(notice = null) }
+        scope.launch {
+            try {
+                val (change, problem) = request(key, chat)
+                if (token !== configRequest || owner != generation) return@launch
+                updateChat(owner) { it.copy(capabilities = pushedConfig(change(it.capabilities))) }
+                if (problem != null) notice(problem)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: DshRemoteException) {
+                if (token === configRequest && owner == generation) notice(AgentNotice.Failed(error.message))
+            } catch (_: Exception) {
+                if (token === configRequest && owner == generation) {
+                    notice(AgentNotice.ConfigUnconfirmed(chat.backendId, setting))
+                }
+            } finally {
+                if (token === configRequest) {
+                    configRequest = null
+                    updateChat(owner) { it.copy(configuring = false) }
+                }
+            }
+        }
+    }
+
     private fun admits(limits: AgentImageLimits?, images: List<PromptImage>): Boolean {
         if (limits == null || images.size > limits.maxImagesPerMessage) return false
         val sizes = images.map { image ->
@@ -311,6 +439,7 @@ class AgentController(
     private fun open(chat: AgentChat, request: suspend () -> AgentAttachment) {
         val previous = mutable.value.chat?.key
         val owner = ++generation
+        configRequest = null
         reattach?.cancel()
         timeline.reset()
         turn = null
@@ -350,6 +479,8 @@ class AgentController(
 
     private fun adopt(owner: Int, attachment: AgentAttachment) {
         val session = attachment.session
+        // The attachment states the configuration; an older request no longer applies.
+        configRequest = null
         val early = buffered.orEmpty()
         buffered = null
         timeline.reset()
@@ -364,6 +495,7 @@ class AgentController(
                 capabilities = attachment.capabilities,
                 answering = emptySet(),
                 stopping = false,
+                configuring = false,
                 timeline = timeline.snapshot(),
             )
         }
@@ -448,6 +580,8 @@ class AgentController(
                     // A stale target would make the Host ignore the stop without saying so.
                     turn = null
                 }
+                // A full log replays old switches; only live ones describe the present.
+                if (!push.reset) push.events.forEach { configEvent(owner, it) }
                 val snapshot = timeline.snapshot()
                 val open = (snapshot.permissions.map { it.requestId } + snapshot.questions.map { it.requestId }).toSet()
                 updateChat(owner) {
@@ -461,9 +595,11 @@ class AgentController(
             is AgentPush.Closed -> {
                 if (push.key != chat.key) return
                 turn = null
+                configRequest = null
                 reattach?.cancel()
                 updateChat(owner) {
                     it.copy(
+                        configuring = false,
                         connection = AgentConnection.Ended,
                         answering = emptySet(),
                         timeline = it.timeline.copy(permissions = emptyList(), questions = emptyList(), running = false),
@@ -472,6 +608,32 @@ class AgentController(
             }
             else -> Unit
         }
+    }
+
+    /** Another client, or the agent itself, changed a setting. */
+    private fun configEvent(owner: Int, event: JsonObject) {
+        if (event.text("parentCallId") != null) return
+        val change: (AgentSessionCapabilities) -> AgentSessionCapabilities = when (event.text("type")) {
+            "model.changed" -> {
+                val model = event.text("model") ?: return
+                ({ it.copy(model = model) })
+            }
+            "effort.changed" -> {
+                val effort = event.text("effort")
+                ({ it.copy(effort = effort) })
+            }
+            "mode.changed" -> {
+                val mode = event.text("modeId") ?: event.text("mode") ?: return
+                val synthetic = event.flag("syntheticBypass") ?: event.flag("synthetic")
+                ({ old ->
+                    old.copy(mode = mode, syntheticBypass = synthetic ?: (old.syntheticBypass && isBypassMode(mode)))
+                })
+            }
+            else -> return
+        }
+        val before = pushedConfig
+        pushedConfig = { change(before(it)) }
+        updateChat(owner) { it.copy(capabilities = change(it.capabilities)) }
     }
 
     private fun turnTarget(turn: JsonObject?): AgentTurnTarget? {

@@ -65,8 +65,20 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentQuestionAnswer
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptImage
 
+/** Switches of the open session's model, effort and permission mode. */
+@Immutable
+data class AgentControlActions(
+    val onRefresh: () -> Unit = {},
+    val onModel: (String) -> Unit = {},
+    val onEffort: (String?) -> Unit = {},
+    /** The flag says the person confirmed the risk of skipping permission prompts. */
+    val onMode: (String, Boolean) -> Unit = { _, _ -> },
+)
+
 @Immutable
 data class AgentScreenActions(
+    /** No default: a route that forgets to wire it must not compile. */
+    val controls: AgentControlActions,
     val onBack: () -> Unit = {},
     val onRefresh: () -> Unit = {},
     val onNew: (backendId: String) -> Unit = {},
@@ -170,6 +182,12 @@ private fun NoticeBar(notice: AgentNotice?, strings: L10n, onDismiss: () -> Unit
         AgentNotice.SubmitUnsure -> strings.agentSubmitUnsure
         AgentNotice.Busy -> strings.agentBackendBusy
         AgentNotice.ImagesTooLarge -> strings.agentImagesTooLarge
+        AgentNotice.ModelRefused -> strings.stateChatModelSwitchFailed
+        is AgentNotice.ConfigUnconfirmed -> when {
+            notice.backendId == "acp:pi" -> strings.piConfigUnconfirmed
+            notice.setting == AgentSetting.EFFORT -> strings.agentEffortUnconfirmed
+            else -> strings.sessionModelMismatch
+        }
         is AgentNotice.AlreadyAnswered ->
             if (notice.allowed) strings.agentAlreadyAllowed else strings.agentAlreadyRefused
     }
@@ -341,6 +359,7 @@ private fun ChatPage(chat: AgentChat, strings: L10n, actions: AgentScreenActions
                 TextButton({ attachFailed = false }) { Text(strings.commonClose) }
             }
         }
+        AgentControlsBar(chat, strings, actions.controls)
         val takesImages = chat.capabilities.imageLimits != null
         ChatComposer(
             draft = draft,
@@ -357,7 +376,7 @@ private fun ChatPage(chat: AgentChat, strings: L10n, actions: AgentScreenActions
                 connected = chat.connection == AgentConnection.Connected || chat.connection == AgentConnection.Ended,
                 sessionReady = chat.connection != AgentConnection.Opening,
                 running = chat.timeline.running,
-                busy = chat.sending || images.busy,
+                busy = chat.sending || chat.configuring || images.busy,
                 stopping = chat.stopping,
                 waiting = chat.timeline.permissions.isNotEmpty() || chat.timeline.questions.isNotEmpty(),
             ),

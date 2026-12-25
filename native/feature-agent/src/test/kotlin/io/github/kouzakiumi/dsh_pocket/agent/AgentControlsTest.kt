@@ -1,0 +1,154 @@
+package io.github.kouzakiumi.dsh_pocket.agent
+
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPush
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
+import kotlin.time.Duration
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AgentControlsTest {
+    private val sent = mutableListOf<String>()
+    private val replies = mutableMapOf<String, suspend () -> String>()
+    private val pushes = MutableSharedFlow<AgentPush>(extraBufferCapacity = 64)
+    private val scope = CoroutineScope(Dispatchers.Unconfined + SupervisorJob())
+
+    private val channel = object : AgentChannel {
+        override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
+            sent += op
+            return Json.parseToJsonElement(replies[op]?.invoke() ?: "{}")
+        }
+    }
+
+    private val controller by lazy {
+        AgentController(AgentOperations(channel), pushes, scope, "zh", { "id" }, longArrayOf(0))
+    }
+
+    @After fun tearDown() = scope.cancel()
+
+    private val chat get() = controller.state.value.chat!!
+    private val notice get() = controller.state.value.notice
+    private fun ops(name: String) = sent.count { it == name }
+
+    private fun capabilities(model: String = "m1", effort: String = "low", mode: String = "default") =
+        """{"models":{"current":"$model","options":[{"id":"m1"},{"id":"m2"}]},
+            "effort":{"current":"$effort","levels":[{"id":"low"},{"id":"high"}]},
+            "modes":{"current":"$mode","options":[{"id":"default"},{"id":"plan"},{"id":"bypassPermissions"}]}}"""
+
+    private fun open(backend: String = "claude") {
+        replies["open"] = {
+            """{"key":"$backend/s1","backendId":"$backend","capabilities":${capabilities()},"events":[]}"""
+        }
+        controller.startNew(backend)
+    }
+
+    private fun push(event: String, backend: String = "claude") {
+        pushes.tryEmit(AgentPush.Events("$backend/s1", listOf(Json.parseToJsonElement(event).jsonObject)))
+    }
+
+    @Test fun claudeTrustsAnAcceptedSwitchAndCodexReadsItBack() {
+        open()
+        replies["model"] = { """{"kind":"switched"}""" }
+        controller.setModel("m2")
+        assertEquals("m2", chat.capabilities.model)
+        assertEquals(0, ops("capabilities"))
+        assertNull(notice)
+
+        controller.leaveChat()
+        open("codex")
+        replies["capabilities"] = { capabilities(model = "m1") }
+        controller.setModel("m2")
+        assertEquals("m1", chat.capabilities.model)
+        assertEquals(AgentNotice.ConfigUnconfirmed("codex", AgentSetting.MODEL), notice)
+    }
+
+    @Test fun refusedAndLostSwitchesClaimNothing() {
+        open()
+        replies["model"] = { """{"kind":"refused"}""" }
+        controller.setModel("m2")
+        assertEquals(AgentNotice.ModelRefused, notice)
+        replies["effort"] = { throw DshTransportException("lost") }
+        controller.setEffort("high")
+        assertEquals(AgentNotice.ConfigUnconfirmed("claude", AgentSetting.EFFORT), notice)
+        replies["mode"] = { throw DshRemoteException("agent-backends/failed", "no") }
+        controller.setMode("plan")
+        assertEquals(AgentNotice.Failed("no"), notice)
+        assertEquals("m1" to "low", chat.capabilities.model to chat.capabilities.effort)
+        assertEquals("default", chat.capabilities.mode)
+        assertFalse(chat.configuring)
+    }
+
+    @Test fun aSecondChoiceAndAMessageWaitForTheSwitch() {
+        open()
+        val reply = CompletableDeferred<String>()
+        replies["model"] = { reply.await() }
+        controller.setModel("m2")
+        controller.setEffort("high")
+        controller.send("hello")
+        assertTrue(chat.configuring)
+        assertEquals(0, ops("effort") + ops("submit"))
+        reply.complete("""{"kind":"switched"}""")
+        assertFalse(chat.configuring)
+    }
+
+    @Test fun aLateReplyCannotConfirmAnotherConversation() {
+        open()
+        val reply = CompletableDeferred<String>()
+        replies["model"] = { reply.await() }
+        controller.setModel("m2")
+        controller.leaveChat()
+        open()
+        reply.complete("""{"kind":"switched"}""")
+        assertEquals("m1", chat.capabilities.model)
+        assertFalse(chat.configuring)
+        assertNull(notice)
+    }
+
+    @Test fun aPushDuringTheReadIsNewerThanItsReply() {
+        open()
+        val reply = CompletableDeferred<String>()
+        replies["capabilities"] = { reply.await() }
+        controller.refreshCapabilities()
+        push("""{"type":"mode.changed","mode":"plan"}""")
+        assertEquals("plan", chat.capabilities.mode)
+        reply.complete(capabilities(model = "m2", mode = "default"))
+        assertEquals("m2" to "plan", chat.capabilities.model to chat.capabilities.mode)
+    }
+
+    @Test fun skippingPromptsNeedsAnExplicitYes() {
+        open()
+        replies["mode"] = { """{"mode":"bypassPermissions","synthetic":true}""" }
+        controller.setMode("bypassPermissions")
+        controller.setMode("unoffered", riskAccepted = true)
+        assertEquals(0, ops("mode"))
+        controller.setMode("bypassPermissions", riskAccepted = true)
+        assertTrue(chat.capabilities.syntheticBypass)
+        push("""{"type":"mode.changed","mode":"default"}""")
+        assertFalse(chat.capabilities.syntheticBypass)
+    }
+
+    @Test fun snapshotHistoryDoesNotRewindTheConfiguration() {
+        replies["open"] = {
+            """{"key":"claude/s1","capabilities":${capabilities(model = "m2")},
+                "events":[{"type":"model.changed","model":"m1"}]}"""
+        }
+        controller.startNew("claude")
+        assertEquals("m2", chat.capabilities.model)
+    }
+}
