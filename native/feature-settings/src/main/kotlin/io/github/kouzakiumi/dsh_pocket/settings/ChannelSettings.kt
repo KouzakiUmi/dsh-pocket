@@ -1,19 +1,56 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.unit.dp
-import io.github.kouzakiumi.dsh_pocket.core.design.*
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.design.DshConfirmDialog
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsDivider
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsValueRow
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelAuthHeader
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelGateway
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelGatewayOff
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelTransportDirect
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelTransportGateway
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonConfirm
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonDelete
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonEdit
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRunning
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSaveFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelRemove
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelRemoveBody
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelSwitches
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelsAccount
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelsAdd
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelsLoadFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelsTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.webRefresh
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSocketChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
-import kotlinx.coroutines.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 
 @Composable
 fun ChannelSettings(carrier: DshCarrier, strings: L10n, onBack: () -> Unit) {
@@ -35,8 +72,9 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, onBack: () -> Un
     var editor by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<ChannelSummary?>(null) }
     var assignment by remember { mutableStateOf<Pair<ChannelSummary, String>?>(null) }
+    var removing by remember { mutableStateOf<ChannelSummary?>(null) }
 
-    fun execute(failure: String, request: suspend () -> ChannelDirectory) {
+    fun execute(failure: String, closeEditor: Boolean = false, request: suspend () -> ChannelDirectory) {
         if (busy) return
         busy = true
         error = null
@@ -45,7 +83,7 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, onBack: () -> Un
                 val result = request()
                 ensureActive()
                 data = result
-                editor = false
+                if (closeEditor) editor = false
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -56,10 +94,14 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, onBack: () -> Un
             }
         }
     }
+
     fun reload() = execute(strings.modelChannelsLoadFailed) { routes.load() }
     LaunchedEffect(routes) { reload() }
+
     DshSettingsScaffold(
-        title = strings.modelChannelsTitle, onNavigateBack = onBack, backContentDescription = strings.commonBack,
+        title = strings.modelChannelsTitle,
+        onNavigateBack = onBack,
+        backContentDescription = strings.commonBack,
         actions = { TextButton(onClick = ::reload, enabled = !busy) { Text(strings.webRefresh) } },
     ) {
         item {
@@ -68,32 +110,84 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, onBack: () -> Un
                 error?.let { message ->
                     DshSettingsRow(strings.commonRetry, subtitle = message, onClick = ::reload)
                 }
-                DshSettingsRow(strings.modelChannelsAdd, modifier = Modifier.testTag("channel-add"),
-                    enabled = data != null && !busy, onClick = { selected = null; error = null; editor = true })
+                DshSettingsRow(
+                    strings.modelChannelsAdd,
+                    modifier = Modifier.testTag("channel-add"),
+                    enabled = data != null && !busy,
+                    onClick = { selected = null; error = null; editor = true },
+                )
             }
         }
         val snapshot = data ?: return@DshSettingsScaffold
-        items(snapshot.rows.size, key = { snapshot.rows[it].id }) { index ->
-            val row = snapshot.rows[index]
-            DshSettingsSection(title = row.name) {
-                DshSettingsRow(strings.commonEdit, subtitle = row.models.joinToString(), enabled = !busy,
-                    onClick = { selected = row; error = null; editor = true })
-                snapshot.targets.forEach { (id, label) ->
-                    if ((id in row.fits || id in row.uses) && id != "dsh") {
-                        DshSettingsRow(label, enabled = !busy, trailing = {
-                            Switch(checked = id in row.uses, onCheckedChange = null)
-                        }, onClick = { assignment = row to id })
-                    }
+        snapshot.gateway?.let { gateway ->
+            item(key = "channel-gateway") {
+                DshSettingsSection(title = strings.channelGateway) {
+                    DshSettingsValueRow(
+                        title = if (gateway.running) strings.commonRunning else strings.channelGatewayOff,
+                        value = if (gateway.port > 0) "${gateway.host}:${gateway.port}" else "",
+                        modifier = Modifier.testTag("channel-gateway"),
+                    )
                 }
             }
         }
+        items(snapshot.rows.size, key = { snapshot.rows[it].id }) { index ->
+            val row = snapshot.rows[index]
+            val transportLabel = if (row.transport == "gateway") {
+                strings.channelTransportGateway
+            } else {
+                strings.channelTransportDirect
+            }
+            val editSubtitle = buildString {
+                if (row.models.isNotEmpty()) {
+                    append(row.models.joinToString())
+                    append(" · ")
+                }
+                append(transportLabel)
+                if (row.authHeader.isNotBlank() && row.authHeader != "auto") {
+                    append(" · ")
+                    append(strings.channelAuthHeader)
+                    append(": ")
+                    append(row.authHeader)
+                }
+            }
+            DshSettingsSection(title = row.name, footer = row.note.ifBlank { null }) {
+                DshSettingsRow(
+                    strings.commonEdit,
+                    subtitle = editSubtitle,
+                    modifier = Modifier.testTag("channel-edit-${row.id}"),
+                    enabled = !busy,
+                    onClick = { selected = row; error = null; editor = true },
+                )
+                snapshot.targets.forEach { (id, label) ->
+                    if ((id in row.fits || id in row.uses) && id != "dsh") {
+                        DshSettingsDivider()
+                        DshSettingsRow(
+                            label,
+                            enabled = !busy,
+                            trailing = { Switch(checked = id in row.uses, onCheckedChange = null) },
+                            onClick = { assignment = row to id },
+                        )
+                    }
+                }
+                DshSettingsDivider()
+                DshSettingsRow(
+                    strings.modelChannelRemove,
+                    modifier = Modifier.testTag("channel-delete-${row.id}"),
+                    danger = true,
+                    enabled = !busy,
+                    onClick = { error = null; removing = row },
+                )
+            }
+        }
     }
+
     assignment?.let { (row, id) ->
         val turnOn = id !in row.uses
         DshConfirmDialog(
             title = data?.targets?.get(id).orEmpty() + " · " + row.name,
             message = if (turnOn) strings.modelChannelSwitches else strings.modelChannelsAccount,
-            confirmLabel = strings.commonConfirm, dismissLabel = strings.commonCancel,
+            confirmLabel = strings.commonConfirm,
+            dismissLabel = strings.commonCancel,
             onDismiss = { assignment = null },
             onConfirm = {
                 assignment = null
@@ -101,43 +195,47 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, onBack: () -> Un
             },
         )
     }
-    if (editor) {
-        val old = selected
-        var name by remember { mutableStateOf(old?.name.orEmpty()) }
-        var models by remember { mutableStateOf(old?.models?.joinToString("\n").orEmpty()) }
-        var secret by remember { mutableStateOf("") }
-        var endpoints by remember { mutableStateOf(old?.endpoints ?: emptyMap()) }
-        AlertDialog(
-            onDismissRequest = { if (!busy) editor = false },
-            title = { Text(if (old == null) strings.modelChannelsAdd else strings.commonEdit) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(name, { name = it }, Modifier.testTag("channel-name"),
-                        enabled = !busy, label = { Text(strings.commonName) }, singleLine = true)
-                    for (protocol in listOf("openai", "anthropic", "responses", "gemini")) {
-                        OutlinedTextField(endpoints[protocol].orEmpty(), { input ->
-                            endpoints = if (input.isBlank()) endpoints - protocol else endpoints + (protocol to input.trim())
-                        }, enabled = !busy, label = { Text(strings.channelEndpointOf(protocol)) }, singleLine = true)
-                    }
-                    OutlinedTextField(models, { models = it }, label = { Text(strings.agentEndpointModels) }, enabled = !busy)
-                    OutlinedTextField(secret, { secret = it }, Modifier.testTag("channel-secret"), enabled = !busy,
-                        visualTransformation = PasswordVisualTransformation(), singleLine = true,
-                        label = { Text(strings.agentAccountViaKey) })
-                    if (busy) LinearProgressIndicator()
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                }
-            },
-            dismissButton = { TextButton(enabled = !busy, onClick = { editor = false }) { Text(strings.commonCancel) } },
-            confirmButton = {
-                val needsKey = old == null || !old.hasKey || endpoints != old.endpoints
-                TextButton(enabled = !busy && name.isNotBlank() && models.isNotBlank() &&
-                    endpoints.isNotEmpty() && (!needsKey || secret.isNotBlank()), onClick = {
-                    val key = secret
-                    secret = ""
-                    val list = models.lines().map { it.trim() }.filter { it.isNotEmpty() }
-                    execute(strings.commonSaveFailed) { routes.save(old, name, endpoints, list, key) }
-                }) { Text(strings.commonSave) }
+
+    removing?.let { row ->
+        DshConfirmDialog(
+            title = "${strings.modelChannelRemove} · ${row.name}",
+            message = strings.modelChannelRemoveBody,
+            confirmLabel = strings.commonDelete,
+            dismissLabel = strings.commonCancel,
+            destructive = true,
+            onDismiss = { removing = null },
+            onConfirm = {
+                removing = null
+                execute(strings.commonSaveFailed) { routes.remove(row) }
             },
         )
+    }
+
+    if (editor) {
+        val old = selected
+        key(old?.id) {
+            ChannelSettingsForm(
+                old = old,
+                routes = routes,
+                strings = strings,
+                busy = busy,
+                error = error,
+                onDismiss = { if (!busy) editor = false },
+                onSave = { name, endpoints, models, key, note, transport, authHeader ->
+                    execute(strings.commonSaveFailed, closeEditor = true) {
+                        routes.save(
+                            old = old,
+                            name = name,
+                            endpoints = endpoints,
+                            models = models,
+                            key = key,
+                            note = note,
+                            transport = transport,
+                            authHeader = authHeader,
+                        )
+                    }
+                },
+            )
+        }
     }
 }
