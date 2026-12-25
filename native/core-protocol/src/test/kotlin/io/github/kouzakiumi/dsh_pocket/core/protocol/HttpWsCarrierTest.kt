@@ -1,0 +1,362 @@
+package io.github.kouzakiumi.dsh_pocket.core.protocol
+
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okio.ByteString.Companion.encodeUtf8
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+class HttpWsCarrierTest {
+    @Test fun unaryCallUsesDshEnvelopeAndHeaders() = runBlocking {
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val body = Json.parseToJsonElement(request.body.clone().readUtf8()).jsonObject
+                    val rpcId = body.string("rpcId")
+                    val response = buildJsonObject {
+                        put("type", "server-response")
+                        put("rpcId", rpcId)
+                        putJsonObject("result") {
+                            put("ok", true)
+                            put("value", buildJsonObject { put("accepted", true) })
+                        }
+                    }
+                    return MockResponse()
+                        .setHeader("Content-Type", "application/json")
+                        .setBody(response.toString())
+                }
+            }
+            val carrier = HttpWsCarrier(
+                server.url("/mount/").toString(),
+                cookie = "dsh-auth-test=token",
+            )
+            try {
+                val result = carrier.call("session/list", buildJsonObject {
+                    put("_request", buildJsonObject { put("limit", 1) })
+                })
+                assertTrue(result is DshRpcResult.Ok)
+                assertEquals(true, (result as DshRpcResult.Ok).value?.jsonObject?.get("accepted")?.jsonPrimitive?.boolean)
+
+                val request = server.takeRequest(5, TimeUnit.SECONDS)!!
+                assertEquals("/mount/api/session/list", request.path)
+                assertEquals("dsh-auth-test=token", request.getHeader("Cookie"))
+                assertNull(request.getHeader("Origin"))
+                val body = Json.parseToJsonElement(request.body.readUtf8()).jsonObject
+                assertEquals("client-request", body.string("type"))
+                assertEquals("session/list", body.string("method"))
+                assertEquals("1", body["payload"]!!.jsonObject["args"]!!.jsonObject["_request"]
+                    ?.jsonObject?.get("limit")?.jsonPrimitive?.content)
+            } finally {
+                carrier.close()
+            }
+        }
+    }
+
+    @Test fun hostErrorIsReturnedWithoutThrowing() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""
+                {"type":"server-response","rpcId":"invalid-request","result":{"ok":false,
+                 "error":{"code":"gateway/arguments-invalid","message":"bad args",
+                          "details":{"retryable":false}}}}
+            """.trimIndent()))
+            val carrier = HttpWsCarrier(server.url("/").toString())
+            try {
+                val result = carrier.call("session/list")
+                assertTrue(result is DshRpcResult.Error)
+                val error = (result as DshRpcResult.Error).error
+                assertEquals("gateway/arguments-invalid", error.code)
+                assertEquals("bad args", error.message)
+                assertEquals(false, error.details?.get("retryable")?.jsonPrimitive?.boolean)
+            } finally {
+                carrier.close()
+            }
+        }
+    }
+
+    @Test fun perCallTimeoutOverridesClientDefault() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse()
+                .setBodyDelay(300, TimeUnit.MILLISECONDS)
+                .setBody("""
+                    {"type":"server-response","rpcId":"invalid-request","result":{"ok":false,
+                     "error":{"code":"test/delayed","message":"delayed"}}}
+                """.trimIndent()))
+            val carrier = HttpWsCarrier(server.url("/").toString(), callTimeout = 50.milliseconds)
+            try {
+                val result = carrier.call("session/list", timeout = 3.seconds)
+                assertTrue(result is DshRpcResult.Error)
+            } finally {
+                carrier.close()
+            }
+        }
+    }
+
+    @Test fun http401IsATypedCarrierFailure() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(401).setBody("unauthorized"))
+            val carrier = HttpWsCarrier(server.url("/").toString())
+            try {
+                carrier.call("session/list")
+                fail("expected DshHttpException")
+            } catch (expected: DshHttpException) {
+                assertEquals(401, expected.statusCode)
+                assertEquals("unauthorized", expected.body)
+            } finally {
+                carrier.close()
+            }
+        }
+    }
+
+    @Test fun redirectsAreNotFollowed() = runBlocking {
+        MockWebServer().use { primary ->
+            MockWebServer().use { secondary ->
+                primary.enqueue(MockResponse()
+                    .setResponseCode(302)
+                    .setHeader("Location", secondary.url("/api/session/list").toString()))
+                val carrier = HttpWsCarrier(primary.url("/").toString())
+                try {
+                    carrier.call("session/list")
+                    fail("expected DshHttpException")
+                } catch (expected: DshHttpException) {
+                    assertEquals(302, expected.statusCode)
+                } finally {
+                    carrier.close()
+                }
+                assertEquals(0, secondary.requestCount)
+            }
+        }
+    }
+
+    @Test fun forwardedHostIsPreservedAndUnavailableWritesAreNotReplayed() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+            server.enqueue(MockResponse().setResponseCode(500))
+            val carrier = HttpWsCarrier(server.url("/mount").toString(), hostHeader = "host.example:8080")
+            try {
+                carrier.call("session/send")
+                fail("expected service unavailable")
+            } catch (error: DshHttpException) {
+                assertEquals(503, error.statusCode)
+                assertEquals(1, server.requestCount)
+                val sent = server.takeRequest(5, TimeUnit.SECONDS)!!
+                assertEquals("host.example:8080", sent.getHeader("Host"))
+                assertEquals("/mount/api/session/send", sent.path)
+            } finally {
+                carrier.close()
+            }
+        }
+    }
+
+    @Test fun rpcIdMismatchIsAProtocolFailure() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""
+                {"type":"server-response","rpcId":"wrong","result":{"ok":true,"value":null}}
+            """.trimIndent()))
+            val carrier = HttpWsCarrier(server.url("/").toString())
+            try {
+                carrier.call("session/list")
+                fail("expected DshProtocolException")
+            } catch (_: DshProtocolException) {
+                // Expected.
+            } finally {
+                carrier.close()
+            }
+        }
+    }
+
+    @Test fun stringOkIsAProtocolFailure() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""
+                {"type":"server-response","rpcId":"wrong","result":{"ok":"true","value":null}}
+            """.trimIndent()))
+            val carrier = HttpWsCarrier(server.url("/").toString())
+            try {
+                carrier.call("session/list")
+                fail("expected DshProtocolException")
+            } catch (_: DshProtocolException) {
+                // Expected.
+            } finally {
+                carrier.close()
+            }
+        }
+    }
+
+    @Test fun webSocketBuffersEarlyFramesAndSendsUplink() = runBlocking {
+        MockWebServer().use { server ->
+            val outbound = LinkedBlockingQueue<JsonObject>()
+            server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    webSocket.send("""{"type":"item","streamId":"s1","value":{"n":1}}""")
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    outbound.add(Json.parseToJsonElement(text).jsonObject)
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(code, reason)
+                }
+            }))
+            val carrier = HttpWsCarrier(server.url("/").toString())
+            try {
+                val link = carrier.openLink()
+                val inbound = LinkedBlockingQueue<JsonObject>()
+                val losses = LinkedBlockingQueue<Pair<DshCarrierLostException, Throwable?>>()
+                link.start({ inbound.add(it) }, { failure, cause -> losses.add(failure to cause) })
+
+                val early = inbound.poll(5, TimeUnit.SECONDS)!!
+                assertEquals("item", early.string("type"))
+                assertEquals("s1", early.string("streamId"))
+                assertEquals(1, early["value"]!!.jsonObject["n"]!!.jsonPrimitive.content.toInt())
+
+                link.open("s1", "session/follow", buildJsonObject {
+                    put("args", buildJsonObject { put("sessionId", "s1") })
+                })
+                link.sendItem("s1", JsonPrimitive("uplink"))
+                link.endUplink("s1")
+                link.cancel("s1")
+
+                val open = outbound.poll(5, TimeUnit.SECONDS)!!
+                assertEquals("open", open.string("type"))
+                assertEquals("session/follow", open.string("endpoint"))
+                assertEquals("item", outbound.poll(5, TimeUnit.SECONDS)!!.string("type"))
+                assertEquals("end", outbound.poll(5, TimeUnit.SECONDS)!!.string("type"))
+                assertEquals("cancel", outbound.poll(5, TimeUnit.SECONDS)!!.string("type"))
+                assertTrue(losses.isEmpty())
+                link.close(1000, "done")
+            } finally {
+                carrier.close()
+            }
+        }
+    }
+
+    @Test fun binaryFrameReportsProtocolLossOnce() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    webSocket.send("not-json".encodeUtf8())
+                }
+            }))
+            val carrier = HttpWsCarrier(server.url("/").toString())
+            try {
+                val link = carrier.openLink()
+                val losses = LinkedBlockingQueue<Pair<DshCarrierLostException, Throwable?>>()
+                link.start({}, { failure, cause -> losses.add(failure to cause) })
+                val loss = losses.poll(5, TimeUnit.SECONDS)!!
+                assertTrue(loss.second is DshProtocolException)
+                assertNull(losses.poll(200, TimeUnit.MILLISECONDS))
+            } finally {
+                carrier.close()
+            }
+        }
+    }
+
+    @Test fun webSocketHandshake401IsTyped() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(401))
+            val carrier = HttpWsCarrier(server.url("/").toString())
+            try {
+                carrier.openLink()
+                fail("expected DshHttpException")
+            } catch (expected: DshHttpException) {
+                assertEquals(401, expected.statusCode)
+            } finally {
+                carrier.close()
+            }
+        }
+    }
+
+    @Test fun carrierCloseClosesOpenLinkWithoutReportingLoss() = runBlocking {
+        MockWebServer().use { server ->
+            val closeCodes = LinkedBlockingQueue<Int>()
+            server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    closeCodes.add(code)
+                    webSocket.close(code, reason)
+                }
+            }))
+            val carrier = HttpWsCarrier(server.url("/").toString())
+            try {
+                val link = carrier.openLink()
+                val losses = LinkedBlockingQueue<Pair<DshCarrierLostException, Throwable?>>()
+                link.start({}, { failure, cause -> losses.add(failure to cause) })
+                carrier.close()
+                assertEquals(1001, closeCodes.poll(5, TimeUnit.SECONDS)!!.toInt())
+                assertNull(losses.poll(200, TimeUnit.MILLISECONDS))
+            } finally {
+                carrier.close()
+            }
+        }
+    }
+
+    @Test fun serverCloseIsAcknowledgedAndReportedOnce() = runBlocking {
+        MockWebServer().use { server ->
+            val peerCloseCodes = LinkedBlockingQueue<Int>()
+            server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    webSocket.close(1000, "server done")
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    peerCloseCodes.add(code)
+                    webSocket.close(code, reason)
+                }
+            }))
+            val carrier = HttpWsCarrier(server.url("/").toString())
+            try {
+                val link = carrier.openLink()
+                val losses = LinkedBlockingQueue<Pair<DshCarrierLostException, Throwable?>>()
+                link.start({}, { failure, cause -> losses.add(failure to cause) })
+                val loss = losses.poll(5, TimeUnit.SECONDS)!!
+                assertTrue(loss.first.message!!.contains("server done"))
+                assertEquals(1000, peerCloseCodes.poll(5, TimeUnit.SECONDS)!!.toInt())
+                assertNull(losses.poll(200, TimeUnit.MILLISECONDS))
+            } finally {
+                carrier.close()
+            }
+        }
+    }
+
+    @Test fun invalidEndpointNeverReachesTheNetwork() = runBlocking {
+        MockWebServer().use { server ->
+            val carrier = HttpWsCarrier(server.url("/").toString())
+            try {
+                try {
+                    carrier.call("../session/list")
+                    fail("expected IllegalArgumentException")
+                } catch (_: IllegalArgumentException) {
+                    // Expected.
+                }
+                assertEquals(0, server.requestCount)
+            } finally {
+                carrier.close()
+            }
+        }
+    }
+
+    private fun JsonObject.string(key: String): String? =
+        (this[key] as? JsonPrimitive)?.contentOrNull
+}

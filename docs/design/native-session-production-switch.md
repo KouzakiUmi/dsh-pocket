@@ -14,7 +14,7 @@
 
 1. **一个会话只有一个数据源。** 每个 `ChatController` 在任一时刻只认一个跟随源：现有 Dart `client.watch`，或新的原生跟随适配器。两者由同一个源令牌互斥，切换时先废弃旧源再打开新源。
 2. **原生适配器输出与 Dart watch 相同的事件契约。** 原生负责 `session/follow` 套接字、快照与补页、重连、流式分片和消息行折叠。它把快照和持久事件（不含逐字分片）转交 Dart，Dart 继续用现有 `_listen` 处理代码维护游标、收件箱、回合、命令、用量和发送对账。界面行改由原生行投影提供。
-3. **审批、提问和会话状态不经过原生。** 原生 mux 收到 ready 后丢弃所有宿主请求（[SessionMux.kt:53-54](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionMux.kt#L53-L54)）。Dart 新增一个不打开 `session/follow` 的宿主请求监听，语义照搬 `_forwardHost`。原生线路上没有任何发送、审批或应答端点，因此不存在双发送或双审批的来源。
+3. **审批、提问和会话状态不经过原生。** 原生 mux 收到 ready 后丢弃所有宿主请求（[SessionMux.kt:53-54](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionMux.kt#L53-L54)）。Dart 新增一个不打开 `session/follow` 的宿主请求监听，语义照搬 `_forwardHost`。原生线路上没有任何发送、审批或应答端点，因此不存在双发送或双审批的来源。
 4. **首个可启用范围只有本机引擎。** SSH 与已配对电脑需要给 `SessionTransport` 增加 `Host` 覆盖；中继使用加密隧道载体，没有 HTTP 地址，保持 Dart。
 5. **生产启用前必须补的原生契约**：主机绑定标识（同 URL 不同主机也换代次）、每会话注册序号、插件终身号（取代终态 dispose）、`Host` 覆盖、不可重试的握手状态停止重连、行投影增量与逐字段裁剪、持久事件转交、停止原因带错误码、静默（不收逐字流）订阅。详见第 8 节。
 
@@ -42,7 +42,7 @@
 1. `NativeSessionBridge.enabled` 为真，且 `!kIsWeb && Platform.isAndroid`。
 2. 当前连接是 `DshHttpCarrier`。`DshClient.connection` 对其他载体直接抛错（[session_api.dart:314-320](../../packages/dsh_client/lib/src/session_api.dart#L314-L320)），中继的 `RemoteTunnelCarrier`（[tunnel_carrier.dart:112](../../packages/dsh_remote/lib/src/carrier/tunnel_carrier.dart#L112)）因此天然排除。
 3. 主机种类在当前阶段的放行名单内：S2 只放行 `HostKind.local`；S4 起放行 `ssh` 与 `computer`（需 `Host` 覆盖）。
-4. `connection.baseUri` 是 https，或主机为 `127.0.0.1`、`localhost`。不放行 `::1`：[network_security_config.xml](../../app/android/app/src/main/res/xml/network_security_config.xml) 只允许这两个名字明文，OkHttp 会按系统策略拒绝 `[::1]` 的明文请求，而 `SessionTransport` 的 `LOOPBACK` 集合包含它（[SessionTransport.kt:375](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt#L375)）。
+4. `connection.baseUri` 是 https，或主机为 `127.0.0.1`、`localhost`。不放行 `::1`：[network_security_config.xml](../../app/android/app/src/main/res/xml/network_security_config.xml) 只允许这两个名字明文，OkHttp 会按系统策略拒绝 `[::1]` 的明文请求，而 `SessionTransport` 的 `LOOPBACK` 集合包含它（[SessionTransport.kt:375](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt#L375)）。
 5. 会话不是子代理接收方。
 6. 本进程的熔断器未打开，本控制器在当前绑定下没有发生过回退（见 3.4）。
 
@@ -56,7 +56,7 @@
 - 快照还要通过两道检查：快照的 `followEpoch` 必须是当前 `_followEpoch`，且其 mux 代次与 `client.mux.generation` 相同（[1008-1016](../../app/lib/state/chat_state.dart#L1008-L1016)）。
 - 控制门 `_canControl` 要求已应用快照、跟随纪元有效、快照代次等于当前 mux 代次（[637-638](../../app/lib/state/chat_state.dart#L637-L638)）。
 - `_SessionWatch._loop` 每轮新建 `SessionFollowEpoch` 并在 ready 后再绑定代次（[session_api.dart:1299-1318](../../packages/dsh_client/lib/src/session_api.dart#L1299-L1318)）。
-- 原生侧同一 owner 内同主机同会话 `open` 幂等（[SessionOwner.kt:50-54](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt#L50-L54)），切主机时先关旧传输再换代次（[41-49](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt#L41-L49)）。
+- 原生侧同一 owner 内同主机同会话 `open` 幂等（[SessionOwner.kt:50-54](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt#L50-L54)），切主机时先关旧传输再换代次（[41-49](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt#L41-L49)）。
 
 ### 2.2 源令牌
 
@@ -110,7 +110,7 @@
 | `AssistantStreamStarted` / `AssistantStreamEnded` | 原生流事件中的边界帧（不含 `AssistantChunkEvent`） | 只交给 `RunPulse.observe` 与 `_observeUsageTurn` 判断回合归属，**不进入** `_transcript.apply`，否则 Dart 会建一个空草稿与原生草稿并存 |
 | `ApprovalRequestedEvent`、`UserQuestionRequestedEvent`、`HostRequestCancelledEvent`、`SessionStatusEvent`、`SessionErrorEvent`、`SessionRemovedEvent` | **Dart** 宿主请求监听（3.2），不经过原生 | 审批卡、提问卡、`_trackApprovals` |
 
-转交用新通道方法 `sync`（第 8 节契约）。它把原生 `SessionFollow` 接受过的持久事件原样转成线格式 JSON（`seq`、`time`、`type`、`data`，[DshEvents.kt:138-147](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/DshEvents.kt#L138-L147) 与 Dart 的 [models.dart:1366-1372](../../packages/dsh_client/lib/src/models.dart#L1366-L1372) 读取同一组字段），Dart 端用 `SessionLogEvent.fromJson` 解析。这样 `_listen` 里的 `onData` 主体（[995-1097](../../app/lib/state/chat_state.dart#L995-L1097)）可以原样复用，只换事件来源。
+转交用新通道方法 `sync`（第 8 节契约）。它把原生 `SessionFollow` 接受过的持久事件原样转成线格式 JSON（`seq`、`time`、`type`、`data`，[DshEvents.kt:138-147](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/DshEvents.kt#L138-L147) 与 Dart 的 [models.dart:1366-1372](../../packages/dsh_client/lib/src/models.dart#L1366-L1372) 读取同一组字段），Dart 端用 `SessionLogEvent.fromJson` 解析。这样 `_listen` 里的 `onData` 主体（[995-1097](../../app/lib/state/chat_state.dart#L995-L1097)）可以原样复用，只换事件来源。
 
 逐字分片不转交。因此原生模式下：
 
@@ -119,7 +119,7 @@
 
 ### 3.2 Dart 宿主请求监听
 
-审批与提问的唯一投递口是 Dart mux 的 `$events`。原生 mux 收到 ready 之后对 `$events` 流不再处理任何帧（[SessionMux.kt:51-55](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionMux.kt#L51-L55)），只是旁观的第二个客户端。
+审批与提问的唯一投递口是 Dart mux 的 `$events`。原生 mux 收到 ready 之后对 `$events` 流不再处理任何帧（[SessionMux.kt:51-55](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionMux.kt#L51-L55)），只是旁观的第二个客户端。
 
 在 `dsh_client` 新增 `DshClient.watchHostRequests(sessionId)`：复用 `_SessionWatch._start` 中的宿主事件部分（[session_api.dart:1163-1169](../../packages/dsh_client/lib/src/session_api.dart#L1163-L1169)）和 `_forwardHost` 的过滤与 ready 后对账（[1190-1239](../../packages/dsh_client/lib/src/session_api.dart#L1190-L1239)），不打开 `session/follow`。实现上把 `_forwardHost` 抽成可复用类，`_SessionWatch` 改为组合它，保证两条路径同一份逻辑。
 
@@ -127,7 +127,7 @@
 
 ### 3.3 为什么不会重复发送或重复审批
 
-1. **原生线路没有写端点。** `SessionWire` 只编码 `$events` 打开、`session/follow`、`cancel`、`session/page`（[SessionWire.kt:6-70](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionWire.kt#L6-L70)）。`SessionWatch` 的文档写明不含凭据、激活、提交或权限应答（[SessionWatch.kt:6-10](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionWatch.kt#L6-L10)）。`$events/result` 需要 Dart mux 代次的 `clientId`（[session_api.dart:812-817](../../packages/dsh_client/lib/src/session_api.dart#L812-L817)），原生拿不到它。设计要求在 S1 加一条 JVM 测试，断言原生发出的每一帧的 `endpoint` 和 HTTP 路径都在上述白名单内。
+1. **原生线路没有写端点。** `SessionWire` 只编码 `$events` 打开、`session/follow`、`cancel`、`session/page`（[SessionWire.kt:6-70](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionWire.kt#L6-L70)）。`SessionWatch` 的文档写明不含凭据、激活、提交或权限应答（[SessionWatch.kt:6-10](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionWatch.kt#L6-L10)）。`$events/result` 需要 Dart mux 代次的 `clientId`（[session_api.dart:812-817](../../packages/dsh_client/lib/src/session_api.dart#L812-L817)），原生拿不到它。设计要求在 S1 加一条 JVM 测试，断言原生发出的每一帧的 `endpoint` 和 HTTP 路径都在上述白名单内。
 2. **原生 follow 不带 `activate`。** 激活只由 Dart 的辅助流发起（[session_activation.dart:133-135](../../packages/dsh_client/lib/src/session_activation.dart#L133-L135)），原生 `SessionWire.follow` 不写该字段。原生模式下 `_activateInteraction` 改用 3.4 中的 Dart 纪元。
 3. **发送、停止、审批都是用户动作触发的 Dart RPC。** 原生事件只可能让 Dart 「删掉」待发气泡或「标记失败」，不会自动重发：`send` 只在用户调用或 `retryFailed` 时执行，后者复用原请求号（[chat_state.dart:1740-1762](../../app/lib/state/chat_state.dart#L1740-L1762)），宿主按 `requestId` 去重（[2857-2866](../../app/lib/state/chat_state.dart#L2857-L2866)）。
 4. **自动允许只看 Dart 宿主请求。** `_trackApprovals` 只在 `ApprovalRequestedEvent` 上触发（[1205-1214](../../app/lib/state/chat_state.dart#L1205-L1214)），该事件只来自 3.2 的单一监听；`_autoAnswered` 按 `eventId` 去重（[1218](../../app/lib/state/chat_state.dart#L1218)）。原生模式不会让同一请求经两条路径到达。
@@ -152,7 +152,7 @@
 适配器在以下情况回退到 Dart，并在本控制器当前绑定内不再尝试原生：
 
 1. `open` 抛 `PlatformException`（含 `bad_args`）或 `MissingPluginException`。
-2. 原生停止原因为 `REFUSED`、`PROTOCOL`，或同一会话累计停止 3 次（`SessionTransport` 自身已在第 6 次连续失败时停止，[SessionTransport.kt:329-333](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt#L329-L333)）。`REFUSED` 需要区分 `session/not-found`，后者按现有逻辑回到新对话（[chat_state.dart:1104-1108](../../app/lib/state/chat_state.dart#L1104-L1108)），需在停止回调中带错误码（第 8 节）。
+2. 原生停止原因为 `REFUSED`、`PROTOCOL`，或同一会话累计停止 3 次（`SessionTransport` 自身已在第 6 次连续失败时停止，[SessionTransport.kt:329-333](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt#L329-L333)）。`REFUSED` 需要区分 `session/not-found`，后者按现有逻辑回到新对话（[chat_state.dart:1104-1108](../../app/lib/state/chat_state.dart#L1104-L1108)），需在停止回调中带错误码（第 8 节）。
 3. 首个快照 15 秒未到。
 4. `sync` 返回 `truncated` 且 `durableFrom` 无法与 Dart 已有游标衔接（第 6 节）。
 5. 原生插件终身号变化且重建失败（第 5 节）。
@@ -165,12 +165,12 @@
 
 | 字段 | 来源 | 说明 |
 | --- | --- | --- |
-| `host` | `client.connection.baseUri.toString()` | 已去掉尾斜杠，包含挂载路径（[connection.dart:758-767](../../packages/dsh_client/lib/src/connection.dart#L758-L767)）。`SessionTransport.request` 用 `addPathSegments` 追加 `api/...`（[SessionTransport.kt:167-170](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt#L167-L170)），多段挂载路径保留 |
+| `host` | `client.connection.baseUri.toString()` | 已去掉尾斜杠，包含挂载路径（[connection.dart:758-767](../../packages/dsh_client/lib/src/connection.dart#L758-L767)）。`SessionTransport.request` 用 `addPathSegments` 追加 `api/...`（[SessionTransport.kt:167-170](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt#L167-L170)），多段挂载路径保留 |
 | `cookie` | `client.connection.cookie?.header` | `name=value` 形式（[connection.dart:50](../../packages/dsh_client/lib/src/connection.dart#L50)），满足原生可打印 ASCII 校验 |
 | `hostHeader`（新增） | `client.connection.hostHeader` | SSH 为 `127.0.0.1:<远端端口>`（[ssh_link.dart:349-351](../../app/lib/remote/ssh/ssh_link.dart#L349-L351)），已配对电脑为 `127.0.0.1:<dsh 端口>`（[computer_link.dart:241](../../app/lib/remote/computer/computer_link.dart#L241)） |
 | 主机绑定标识（新增） | `ChatController` 生成的 `Object` 对应的整数序号，随 `HostRef` 与 `DshClient` 身份变化 | 见 4.4 |
 
-凭据只经过 `open`、`resume` 两个参数，原生不落盘、不打日志。`SessionTransport.close` 会清空 `credential`（[SessionTransport.kt:126](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt#L126)）。
+凭据只经过 `open`、`resume` 两个参数，原生不落盘、不打日志。`SessionTransport.close` 会清空 `credential`（[SessionTransport.kt:126](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt#L126)）。
 
 ### 4.2 各主机类型
 
@@ -181,7 +181,7 @@
 | 已配对电脑 | 网关 `LocalForwarder` 的回环端口（[computer_road.dart:107-111](../../app/lib/remote/computer/computer_road.dart#L107-L111)） | 同 SSH | S4 |
 | 本电脑（桌面） | 回环 | 非 Android，不适用 | — |
 | 中继 | `RemoteTunnelCarrier`，端到端加密，无 HTTP 地址 | 不可行。原生不实现隧道协议 | 不迁移 |
-| 自定义 https 主机（若存在） | `https://...` | 传输层只允许 https 或回环（[SessionTransport.kt:46-49](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt#L46-L49)），重定向关闭（[51-55](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt#L51-L55)）。目前生产连接里没有直连 https 的主机类型，保留能力但不在放行名单 | 未排期 |
+| 自定义 https 主机（若存在） | `https://...` | 传输层只允许 https 或回环（[SessionTransport.kt:46-49](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt#L46-L49)），重定向关闭（[51-55](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt#L51-L55)）。目前生产连接里没有直连 https 的主机类型，保留能力但不在放行名单 | 未排期 |
 
 `Host` 覆盖的约束（S4 契约）：
 
@@ -193,7 +193,7 @@
 
 现状：
 
-- 原生握手或补页遇到 401、403 时清空凭据、暂停连接、回调 `authRequired`（[SessionTransport.kt:223-230](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt#L223-L230)、[367](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt#L367)），只有 `resume(cookie)` 能恢复（[107-117](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt#L107-L117)）。
+- 原生握手或补页遇到 401、403 时清空凭据、暂停连接、回调 `authRequired`（[SessionTransport.kt:223-230](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt#L223-L230)、[367](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt#L367)），只有 `resume(cookie)` 能恢复（[107-117](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt#L107-L117)）。
 - Dart 侧：本机引擎每次进程启动都新建 `DshClient` 并重新登录（[connection_state.dart:115](../../app/lib/state/connection_state.dart#L115)）；SSH 收到 `unauthorized` 时置 `_needsRelogin`，下次连上时新建客户端（[ssh_link.dart:337-377](../../app/lib/remote/ssh/ssh_link.dart#L337-L377)、[383-384](../../app/lib/remote/ssh/ssh_link.dart#L383-L384)）。仓库内没有「同一 `DshConnection` 原地换 Cookie」的路径，生产代码只在 `DshClient.connect` 里调用 `login`（[session_api.dart:254](../../packages/dsh_client/lib/src/session_api.dart#L254)）。
 
 协调规则：
@@ -201,11 +201,11 @@
 1. **新 Cookie 总是伴随新 `DshClient`。** `ChatController.build` 因 `activeConnectionProvider` 的 `client` 变化而重建（[739](../../app/lib/state/chat_state.dart#L739)），4.4 的绑定标识随之变化，适配器以新 Cookie 重新 `open`，原生切换代次并新建传输。这条路径覆盖所有现有重登。
 2. **`resume` 只用于同一绑定下的 Cookie 刷新。** 当前没有这种来源。保留 `resume` 接口，由适配器在收到 `authRequired` 后检查 `client.connection.cookie`：若与 open 时不同（未来出现原地刷新时），调用 `resume(newCookie)`；若相同，不重试，等待 Dart 连接层自己发现失效并重建客户端。
 3. **原生 401 而 Dart 未失效时**（例如原生 Cookie 已过期但 Dart 仍持有长连接），控制门关闭、显示「同步中」，并按 3.5 回退到 Dart。Dart watch 会在自己的下一次握手得到同样结论并进入现有的 `unauthorized` 流程，由连接层负责重登。原生不自行重登，也不持有启动令牌。
-4. `authRequired` 期间原生无重试（`needsAuth` 阻止 `connect`，[SessionTransport.kt:152](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt#L152)），验收时核对握手计数不增长。
+4. `authRequired` 期间原生无重试（`needsAuth` 阻止 `connect`，[SessionTransport.kt:152](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt#L152)），验收时核对握手计数不增长。
 
 ### 4.4 主机身份
 
-`SessionOwner.open` 只比较 URL（[SessionOwner.kt:41](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt#L41)）。生产中两个不同主机可以有相同 URL：本机引擎重启可能复用端口；SSH 转发端口在 `LocalForwarder` 存活期间不变（[local_forward.dart:10-15](../../app/lib/remote/ssh/local_forward.dart#L10-L15)），而同一端口背后可能已经换成另一进程或经重登的新客户端。仅按 URL 判断会把新 Cookie 留在旧传输里，或者让旧传输继续用旧 Cookie。
+`SessionOwner.open` 只比较 URL（[SessionOwner.kt:41](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt#L41)）。生产中两个不同主机可以有相同 URL：本机引擎重启可能复用端口；SSH 转发端口在 `LocalForwarder` 存活期间不变（[local_forward.dart:10-15](../../app/lib/remote/ssh/local_forward.dart#L10-L15)），而同一端口背后可能已经换成另一进程或经重登的新客户端。仅按 URL 判断会把新 Cookie 留在旧传输里，或者让旧传输继续用旧 Cookie。
 
 因此 `open` 增加必填参数 `binding: Int`，由 Dart 端每个 `(HostRef, DshClient)` 组合分配一个单调递增序号。`binding` 或 `hostHeader` 与当前值不同，即按切主机处理：关闭旧传输、清空注册、代次加一。同一 binding 下 Cookie 不同时，按 4.3 第 2 条处理，不静默替换。
 
@@ -215,7 +215,7 @@
 
 - 进程内只有一个缓存引擎 `dsh-main`（[DshFlutterEngine.kt:21-27](../../app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/DshFlutterEngine.kt#L21-L27)）。Activity 销毁时只调用 `cleanUpFlutterEngine`，引擎和 Dart isolate 留在缓存里（[MainActivity.kt:290-298](../../app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/MainActivity.kt#L290-L298)），伙伴服务也持有同一引擎。仓库内没有销毁该引擎的代码。
 - `NativeSessionPlugin` 在 `onAttachedToEngine` 建 owner，在 `onDetachedFromEngine` 关闭（[NativeSessionPlugin.kt:16-37](../../app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSessionPlugin.kt#L16-L37)、[68-73](../../app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSessionPlugin.kt#L68-L73)）。插件跟引擎同生共死，不随 Activity 重建。
-- 通道方法 `dispose` 调用 `SessionOwner.close()`，这是**终态**：之后 `open` 只返回旧代次，不建传输（[SessionOwner.kt:40](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt#L40)、[87-96](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt#L87-L96)）。
+- 通道方法 `dispose` 调用 `SessionOwner.close()`，这是**终态**：之后 `open` 只返回旧代次，不建传输（[SessionOwner.kt:40](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt#L40)、[87-96](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt#L87-L96)）。
 - Dart 侧 `NativeSessionBridge` 构造时抢占通道的方法处理器，`dispose` 时置空（[native_session_bridge.dart:7-9](../../app/lib/state/native_session_bridge.dart#L7-L9)、[37-48](../../app/lib/state/native_session_bridge.dart#L37-L48)）。
 
 ### 5.2 问题
@@ -239,7 +239,7 @@
 
 **Dart 侧单例。** 新增 `nativeSessionBridgeProvider`（`Provider`，非 `autoDispose`，`keepAlive`），进程内只有它构造桥，`onDispose` 调用 `detach`。所有 `ChatController` 共享这一个桥与原生 owner，与 `SessionOwner` 的「一个主机代次、多个会话」模型一致。
 
-**单主机约束。** `SessionOwner` 一次只服务一个主机（[SessionOwner.kt:17-19](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt#L17-L19)），而应用里同一时刻只有一个活动连接 `activeConnectionProvider`。`chatProvider` 实例会在离开页面后保留 60 秒（[chat_state.dart:724-738](../../app/lib/state/chat_state.dart#L724-L738)），切主机后旧主机的控制器会因 `client` 变化而重建并绑定新主机，不会与新主机争用 owner。若后续出现两个主机同时活动的需求，需要改为每主机一个 owner（列入第 10 节）。
+**单主机约束。** `SessionOwner` 一次只服务一个主机（[SessionOwner.kt:17-19](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt#L17-L19)），而应用里同一时刻只有一个活动连接 `activeConnectionProvider`。`chatProvider` 实例会在离开页面后保留 60 秒（[chat_state.dart:724-738](../../app/lib/state/chat_state.dart#L724-L738)），切主机后旧主机的控制器会因 `client` 变化而重建并绑定新主机，不会与新主机争用 owner。若后续出现两个主机同时活动的需求，需要改为每主机一个 owner（列入第 10 节）。
 
 **注册引用计数。** 同一会话只可能有一个 `ChatController`（`chatProvider` 按会话 ID 分族，[2868](../../app/lib/state/chat_state.dart#L2868)），所以每会话注册数恒为 0 或 1，不需要计数。但控制器重建时新旧 `build` 之间可能交错，`close` 必须带「注册序号」：`open` 返回 `{generation, registration}`，`close(session, registration)` 只关闭序号相符的注册，避免旧 `onDispose` 关掉新 `build` 刚打开的订阅。这需要 `SessionOwner` 为每个 `SessionWatch` 记录序号（第 8 节）。
 
@@ -263,11 +263,11 @@ ChatController.onDispose
 
 ### 5.5 前后台
 
-- `SessionOwner.background()` 取消全部订阅、保留注册与 transcript；`foreground()` 重订，由新快照修复（[SessionOwner.kt:64-78](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt#L64-L78)）。
+- `SessionOwner.background()` 取消全部订阅、保留注册与 transcript；`foreground()` 重订，由新快照修复（[SessionOwner.kt:64-78](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt#L64-L78)）。
 - Dart 现有策略是「远程主机离开 30 秒后静默」（不收逐字流，仍收持久事件和审批），本机引擎不静默（[chat_state.dart:779-793](../../app/lib/state/chat_state.dart#L779-L793)、[814-849](../../app/lib/state/chat_state.dart#L814-L849)）。通话中的会话（`callChatProvider`）即使在后台也保持实时。
 - 原生的 `background()` 是全量取消，与 Dart 语义不同：后台期间持久事件会停止，`_pending` 的回显对账与 `waitForSync` 会卡住。
 
-因此 S2 **不调用 `background()`**。前后台由 `ChatController` 按 Dart 现有规则决定：本机引擎始终保持原生订阅；远程主机（S4）在静默条件成立时，原生需要「静默订阅」能力，即 follow 请求不带 `assistantStream`。`SessionWire.follow` 当前写死 `assistantStream: true`（[SessionWire.kt:32](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionWire.kt#L32)），S4 前需增加参数，并在切换静默时 `close` + `open`。
+因此 S2 **不调用 `background()`**。前后台由 `ChatController` 按 Dart 现有规则决定：本机引擎始终保持原生订阅；远程主机（S4）在静默条件成立时，原生需要「静默订阅」能力，即 follow 请求不带 `assistantStream`。`SessionWire.follow` 当前写死 `assistantStream: true`（[SessionWire.kt:32](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionWire.kt#L32)），S4 前需增加参数，并在切换静默时 `close` + `open`。
 
 `background()/foreground()` 保留给「进程级省电」的后续优化，本阶段不接线。
 
@@ -279,9 +279,9 @@ ChatController.onDispose
 
 | 量 | 原生 | Dart（原生模式下） | 一致性要求 |
 | --- | --- | --- | --- |
-| 游标 `cursor` | `ChatTranscript.cursor`，`published` 回调携带（[SessionOwner.kt:118](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt#L118)） | `_transcript.cursor`，由转交的快照与持久事件推进 | 每次 `sync` 返回后两者相等。不等即视为错位，丢弃本次结果并请求基线 |
+| 游标 `cursor` | `ChatTranscript.cursor`，`published` 回调携带（[SessionOwner.kt:118](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt#L118)） | `_transcript.cursor`，由转交的快照与持久事件推进 | 每次 `sync` 返回后两者相等。不等即视为错位，丢弃本次结果并请求基线 |
 | 流修订 `revision` | `SessionFollow.revision`（P2 `SessionWatch.revision`） | 不维护。原生模式不转交流分片，Dart 不检查流连续性 | 仅用于行投影的变化判断与诊断 |
-| 草稿索引 `nextIndex` | 原生 `Draft.nextIndex`（[ChatTranscript.kt:172-179](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/ChatTranscript.kt#L172-L179)） | 不维护 | 草稿只在原生行投影里出现 |
+| 草稿索引 `nextIndex` | 原生 `Draft.nextIndex`（[ChatTranscript.kt:172-179](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/ChatTranscript.kt#L172-L179)） | 不维护 | 草稿只在原生行投影里出现 |
 
 ### 6.2 Dart 侧仍需要的持久日志
 
@@ -312,7 +312,7 @@ items = DartDurablePrefix(seq < nativeFrom) ++ NativeRows(seq >= nativeFrom)
 P2 行字段与界面实际读取的字段差距较大。界面在 `ui/chat`、`ui/session` 中读取 `pendingApproval`、`resultParts`、`meta`、`images`、`files`、`usage`、`failure`、`requestId`（各有 3 到 21 个文件引用，`phoneRunId` 无引用）。P2 只有 `key/seq/time/text/sourceKind`（用户）、`id/seq/text/reasoning/streaming/interrupted/isFinalAnswer/model`（助手）、`callId/name/arguments/status/resultText/seq`（工具）、`seq/kind/text`（提示）。因此：
 
 1. **持久行仍用 Dart 构建。** 原生行投影在 S2 只替换「草稿尾部」：即 `LiveChatItems` 的 draft 部分（[transcript.dart:598-604](../../packages/dsh_client/lib/src/transcript.dart#L598-L604)）。持久行有完整字段，且 Dart 已经有它们。
-2. **草稿行的字段足够。** 草稿只产生 `AssistantChatItem`（文本、思考、流式标志、行键）和状态为 `STREAMING/RUNNING` 的 `ToolChatItem`（[ChatTranscript.kt:604-658](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/ChatTranscript.kt#L604-L658)），P2 行字段能完整表达。
+2. **草稿行的字段足够。** 草稿只产生 `AssistantChatItem`（文本、思考、流式标志、行键）和状态为 `STREAMING/RUNNING` 的 `ToolChatItem`（[ChatTranscript.kt:604-658](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/ChatTranscript.kt#L604-L658)），P2 行字段能完整表达。
 3. **持久行整体切原生**留到界面直接消费原生行时（例如主时间线改为 Kotlin 列表）再做，届时需补齐上述富字段。
 
 这把 `rows` 的需求收窄为「只取草稿尾部」，需要新增方法 `draft(session)` 或给 `rows` 加 `tailOnly` 参数，并返回 `durableCursor` 以便 Dart 确认草稿依附的持久前缀与自己一致。
@@ -329,14 +329,14 @@ P2 行字段与界面实际读取的字段差距较大。界面在 `ui/chat`、`
 
 ### 6.5 审批卡与工具状态的只读呈现
 
-审批卡来自 Dart（3.2）。原生 transcript 不收宿主事件，因此原生工具行永远不会是 `AWAITING_APPROVAL`（[ChatTranscript.kt:330](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/ChatTranscript.kt#L330) 依赖 `pending`）。草稿里的工具行只有 `STREAMING/RUNNING`，持久工具行由 Dart 构建并已带 `pendingApproval`，所以呈现与现状一致。
+审批卡来自 Dart（3.2）。原生 transcript 不收宿主事件，因此原生工具行永远不会是 `AWAITING_APPROVAL`（[ChatTranscript.kt:330](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/ChatTranscript.kt#L330) 依赖 `pending`）。草稿里的工具行只有 `STREAMING/RUNNING`，持久工具行由 Dart 构建并已带 `pendingApproval`，所以呈现与现状一致。
 
 ## 7. 线程与门控
 
 ### 7.1 现有两层门控
 
-1. 传输串行队列（`session-transport` 线程，[SessionTransport.kt:58-63](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt#L58-L63)）是 watch 与 transcript 的唯一读写者。`publish` 在该线程复制 `cursor`，再检查前台和 `connectionEpoch == epoch`（[SessionOwner.kt:128-146](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt#L128-L146)）。
-2. 主线程消费前在 owner 监视器内再查代次、订阅纪元与 watch 身份，过期计入 `staleDrops`（[SessionOwner.kt:138-145](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt#L138-L145)）。Dart 桥再按代次过滤（[native_session_bridge.dart:68-71](../../app/lib/state/native_session_bridge.dart#L68-L71)）。
+1. 传输串行队列（`session-transport` 线程，[SessionTransport.kt:58-63](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt#L58-L63)）是 watch 与 transcript 的唯一读写者。`publish` 在该线程复制 `cursor`，再检查前台和 `connectionEpoch == epoch`（[SessionOwner.kt:128-146](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt#L128-L146)）。
+2. 主线程消费前在 owner 监视器内再查代次、订阅纪元与 watch 身份，过期计入 `staleDrops`（[SessionOwner.kt:138-145](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt#L138-L145)）。Dart 桥再按代次过滤（[native_session_bridge.dart:68-71](../../app/lib/state/native_session_bridge.dart#L68-L71)）。
 
 ### 7.2 本阶段新增的门控
 
@@ -355,7 +355,7 @@ P2 行字段与界面实际读取的字段差距较大。界面在 `ui/chat`、`
 - 收到 `published` 后，若没有在途的 `sync`，立即发一个；否则只记下「有新变化」，在途请求返回后再发一个。保证同一会话至多一个在途 `sync`，消除乱序。
 - 草稿尾部通过同一个 `sync` 返回，跟随 Dart 现有 32 毫秒合帧节奏（[chat_state.dart:1355-1361](../../app/lib/state/chat_state.dart#L1355-L1361)）：一帧内多次 `published` 只拉一次。
 - `sync` 结果在主线程（Dart UI isolate）应用。原生侧序列化在传输队列完成（P2 `SessionTransport.readRows`，`29b0d1f` 中第 108-121 行），主线程只做门控与 `Result.success`。
-- 一次 `sync` 返回的持久事件与草稿尾部必须在同一个传输队列任务里取得。最终消息落库时原生同时删除草稿（[ChatTranscript.kt:150-155](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/ChatTranscript.kt#L150-L155)），Dart 在同一次应用里收到 `AssistantMessageEvent` 并拿到不含该草稿的尾部，不会出现同一回复显示两遍或短暂消失。草稿的行键 `m<turn>.<step>` 由原生按自己的已提交键决定是否占用（[ChatTranscript.kt:87-104](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/ChatTranscript.kt#L87-L104)），Dart 持久前缀按同一组事件折叠，两边的已提交键集合一致；对接时仍按行键去重，原生行让位于 Dart 持久行。
+- 一次 `sync` 返回的持久事件与草稿尾部必须在同一个传输队列任务里取得。最终消息落库时原生同时删除草稿（[ChatTranscript.kt:150-155](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/ChatTranscript.kt#L150-L155)），Dart 在同一次应用里收到 `AssistantMessageEvent` 并拿到不含该草稿的尾部，不会出现同一回复显示两遍或短暂消失。草稿的行键 `m<turn>.<step>` 由原生按自己的已提交键决定是否占用（[ChatTranscript.kt:87-104](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/ChatTranscript.kt#L87-L104)），Dart 持久前缀按同一组事件折叠，两边的已提交键集合一致；对接时仍按行键去重，原生行让位于 Dart 持久行。
 
 ### 7.4 `sync` 的事件缓冲
 
@@ -385,7 +385,7 @@ P2 行字段与界面实际读取的字段差距较大。界面在 `ui/chat`、`
 | 项目 | 内容 |
 | --- | --- |
 | 文件 | `native/.../nativeclient/SessionOwner.kt`、`SessionTransport.kt`、`SessionWatch.kt`、`SessionWire.kt`、新增 `SessionSync.kt`（事件缓冲与线格式编码）；`app/android/.../nativeui/NativeSessionPlugin.kt`；`app/lib/state/native_session_bridge.dart` |
-| 契约变更 | ① `attach/detach` 与 `lifetime`（第 5.3 节），所有方法与回调带 `lifetime`；② `open(binding, host, hostHeader?, cookie?, session, quiet?)` 返回 `{generation, registration}`，`binding` 或 `hostHeader` 变化即换代次；③ `close(session, registration)`；④ `sync(session, registration, sinceSeq)` 返回 `{generation, registration, baseline, cursor, events[], snapshot?, draft{durableCursor, items[], truncated}}`；⑤ `stopped` 带 `code`（远端错误码，如 `session/not-found`）；⑥ `SessionTransport` 对握手返回的 400、404 等非 401/403 的 4xx 停止重连并报 `REFUSED`，目前 `onFailure` 只区分 401/403，其余一律重试（[SessionTransport.kt:223-236](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt#L223-L236)）；⑦ 静默订阅参数（`assistantStream` 可关） |
+| 契约变更 | ① `attach/detach` 与 `lifetime`（第 5.3 节），所有方法与回调带 `lifetime`；② `open(binding, host, hostHeader?, cookie?, session, quiet?)` 返回 `{generation, registration}`，`binding` 或 `hostHeader` 变化即换代次；③ `close(session, registration)`；④ `sync(session, registration, sinceSeq)` 返回 `{generation, registration, baseline, cursor, events[], snapshot?, draft{durableCursor, items[], truncated}}`；⑤ `stopped` 带 `code`（远端错误码，如 `session/not-found`）；⑥ `SessionTransport` 对握手返回的 400、404 等非 401/403 的 4xx 停止重连并报 `REFUSED`，目前 `onFailure` 只区分 401/403，其余一律重试（[SessionTransport.kt:223-236](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt#L223-L236)）；⑦ 静默订阅参数（`assistantStream` 可关） |
 | 不变量 | 所有回调先过 7.2 的门控；每个 `MethodChannel.Result` 恰好回一次；原生发出的帧和 HTTP 路径只在白名单内（`$events` 打开、`session/follow`、`cancel`、`api/remote.mux`、`api/session/page`） |
 | 测试 | Kotlin：扩展 `SessionOwnerTest.kt`（attach 重置后旧 lifetime 回调全部丢弃、同 URL 不同 binding 换代次、注册序号防误关、sync 缓冲溢出转 baseline、sync 与草稿同任务取值、草稿行超限）；扩展 `SessionTransportTest.kt`（握手 404 不重试、`stopped.code` 透传）；新增白名单测试，用 `SessionPeer.kt` 记录所有收到的帧。Flutter：扩展 `app/test/state/native_session_bridge_test.dart`（lifetime 过滤、`stale_lifetime` 错误、`sync` 解析与拒绝畸形字段） |
 | 反例 | 任何 `Result` 在 detach、attach、owner 关闭三种路径上未回；sync 返回的 `cursor` 与事件末尾 `seq` 不一致 |

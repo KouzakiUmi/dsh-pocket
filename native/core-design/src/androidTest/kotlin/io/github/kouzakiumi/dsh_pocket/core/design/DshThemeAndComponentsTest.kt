@@ -1,0 +1,270 @@
+package io.github.kouzakiumi.dsh_pocket.core.design
+
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+class DshThemeAndComponentsTest {
+
+    @get:Rule
+    val rule = createComposeRule()
+
+    @Test
+    fun dshThemeProvidesLightDarkAndThemePackTokens() {
+        var darkObserved: Boolean? = null
+        var packObserved: String? = null
+        var lightPrimary: Long? = null
+        var darkPrimary: Long? = null
+
+        rule.setContent {
+            var dark by remember { mutableStateOf(false) }
+            var pack by remember { mutableStateOf<ThemePack?>(null) }
+            DshTheme(darkTheme = dark, themePack = pack) {
+                darkObserved = DshThemeTokens.isDark
+                packObserved = DshThemeTokens.style.packId
+                if (dark) {
+                    darkPrimary = MaterialTheme.colorScheme.primary.value.toLong()
+                } else {
+                    lightPrimary = MaterialTheme.colorScheme.primary.value.toLong()
+                }
+                Button(onClick = {
+                    dark = true
+                    pack = ThemePack.PAPER
+                }) {
+                    Text("Switch")
+                }
+            }
+        }
+
+        assertEquals(false, darkObserved)
+        assertEquals(null, packObserved)
+        rule.onNodeWithText("Switch").performClick()
+        rule.waitForIdle()
+        assertEquals(true, darkObserved)
+        assertEquals("paper", packObserved)
+        assertTrue(lightPrimary != darkPrimary)
+    }
+
+    @Test
+    fun confirmDialogInvokesConfirmAndDismiss() {
+        var confirmed = 0
+        var dismissed = 0
+
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                DshConfirmDialog(
+                    title = "Delete item",
+                    message = "This cannot be undone.",
+                    confirmLabel = "Delete",
+                    dismissLabel = "Cancel",
+                    destructive = true,
+                    onConfirm = { confirmed++ },
+                    onDismiss = { dismissed++ },
+                )
+            }
+        }
+
+        rule.onNodeWithText("Delete item").assertIsDisplayed()
+        rule.onNodeWithText("Delete").performClick()
+        rule.onNodeWithText("Cancel").performClick()
+        assertEquals(1, confirmed)
+        assertEquals(1, dismissed)
+    }
+
+    @Test
+    fun holdToConfirmDialogRejectsEarlyReleaseAndConfirmsAfterHold() {
+        var confirmed = 0
+
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            DshTheme(darkTheme = true) {
+                DshHoldToConfirmDialog(
+                    title = "Reset runtime",
+                    message = "Hold to confirm reset.",
+                    confirmLabel = "Hold to reset",
+                    holdingLabel = "Keep holding",
+                    dismissLabel = "Cancel",
+                    holdDurationMs = 1000L,
+                    onConfirm = { confirmed++ },
+                    onDismiss = {},
+                )
+            }
+        }
+        rule.mainClock.advanceTimeByFrame()
+
+        val button = rule.onNodeWithTag("dsh_hold_confirm_button")
+        button.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(300L)
+        button.performTouchInput { up() }
+        rule.mainClock.advanceTimeBy(250L)
+        assertEquals(0, confirmed)
+
+        button.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(1100L)
+        assertEquals(1, confirmed)
+        button.performTouchInput { up() }
+        rule.mainClock.advanceTimeBy(200L)
+        assertEquals(1, confirmed)
+        rule.mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun bundledFontUsesTheStandaloneAssetPath() {
+        val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
+        val font = DshBundledFontLoader.loadBundledTypeface(assets, FontResolver.FAMILY_NOTO_SANS_SC)
+        if (android.os.Build.VERSION.SDK_INT >= 28) assertEquals(400, font.weight)
+        val bundled = DshBundledFontLoader.loadBundledFontFamily(assets, FontResolver.FAMILY_JETBRAINS_MONO)
+        assertTrue(bundled != null)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                val style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodyMedium)
+                assertEquals(bundled, style.fontFamily)
+            }
+        }
+    }
+
+    @Test
+    fun secretInputIsMaskedAndEmptyAfterStateRestoration() {
+        val state = StateRestorationTester(rule)
+        state.setContent {
+            DshTheme(darkTheme = false) {
+                DshSecretInputDialog("Key", "Save", "Cancel", "Show", "Hide", {}, {})
+            }
+        }
+        rule.onNodeWithContentDescription("Show").performClick()
+        rule.onNodeWithTag("dsh_secret_input").performTextInput("temporary")
+        state.emulateSavedInstanceStateRestore()
+        rule.onNodeWithContentDescription("Show").assertIsDisplayed()
+        rule.onNodeWithText("Save").assertIsNotEnabled()
+    }
+
+    @Test
+    fun secretInputDialogTogglesVisibilityAndValidatesEmptyInput() {
+        var submitted: String? = null
+
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                DshSecretInputDialog(
+                    title = "API Key",
+                    confirmLabel = "Save",
+                    dismissLabel = "Cancel",
+                    showSecretContentDescription = "Show secret",
+                    hideSecretContentDescription = "Hide secret",
+                    onConfirm = { submitted = it },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        rule.onNodeWithText("Save").assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Show secret").performClick()
+        rule.onNodeWithContentDescription("Hide secret").assertIsDisplayed()
+        rule.onNodeWithTag("dsh_secret_input").performTextInput("sk-123")
+        rule.onNodeWithText("Save").assertIsEnabled().performClick()
+        assertEquals("sk-123", submitted)
+    }
+
+    @Test
+    fun multilineTextDialogRespectsMaxLength() {
+        var submitted: String? = null
+
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                DshMultilineTextDialog(
+                    title = "Notes",
+                    confirmLabel = "Apply",
+                    dismissLabel = "Cancel",
+                    maxLength = 5,
+                    onConfirm = { submitted = it },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        rule.onNodeWithTag("dsh_multiline_input").performTextInput("abcdefgh")
+        rule.onNodeWithText("5/5").assertIsDisplayed()
+        rule.onNodeWithText("Apply").performClick()
+        assertEquals("abcde", submitted)
+    }
+
+    @Test
+    fun bottomSheetAndSettingsScaffoldRenderAndToggle() {
+        var toggled by mutableStateOf(false)
+        var sheetVisible by mutableStateOf(false)
+        var backClicks by mutableIntStateOf(0)
+
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                DshSettingsScaffold(
+                    title = "Appearance",
+                    onNavigateBack = { backClicks++ },
+                    backContentDescription = "Back",
+                ) {
+                    item {
+                        DshSettingsSection(title = "Display") {
+                            DshSettingsSwitchRow(
+                                title = "Glass blur",
+                                checked = toggled,
+                                onCheckedChange = { toggled = it },
+                            )
+                            DshSettingsDivider()
+                            DshSettingsValueRow(
+                                title = "Theme pack",
+                                value = "Paper",
+                                onClick = { sheetVisible = true },
+                            )
+                        }
+                    }
+                }
+                if (sheetVisible) {
+                    DshBottomSheet(
+                        onDismissRequest = { sheetVisible = false },
+                        title = "Choose theme",
+                        showDragHandle = false,
+                        closeContentDescription = "Close",
+                    ) {
+                        DshSheetGroup(title = "Built-in") {
+                            DshSettingsRow(title = "Paper & Ink", onClick = { sheetVisible = false })
+                        }
+                    }
+                }
+            }
+        }
+
+        rule.onNodeWithContentDescription("Back").performClick()
+        assertEquals(1, backClicks)
+
+        assertFalse(toggled)
+        rule.onNodeWithText("Glass blur").performClick()
+        assertTrue(toggled)
+
+        rule.onNodeWithText("Theme pack").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Choose theme").assertIsDisplayed()
+        rule.onNodeWithText("Paper & Ink").performClick()
+        rule.waitForIdle()
+        assertFalse(sheetVisible)
+    }
+}

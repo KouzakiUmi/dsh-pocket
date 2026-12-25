@@ -6,14 +6,14 @@
 
 **正式包与本节代码的边界**　[2.3.4+12191510](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.4%2B12191510) 对应主线 `ad9bdca`。以下内容在 `feature/dsghw-native-follow` 分支（传输层 `152c44b`，Android 生命周期 `e8dac1e`，隔离探针 `063b734`），不在该安装包中。整体架构见下节。
 
-- [SessionMux](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionMux.kt) 负责一条物理连接的只读协议。连接拥有者发送一次 `opening`，收到 `$events` 的 ready 后才为每个 [SessionWatch](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionWatch.kt) 打开 `session/follow`。同一会话的子任务路由在重连和翻页时保持不变。一次订阅出错或被取消，其他会话仍可读取。
-- [SessionWire](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionWire.kt) 生成订阅、取消、历史请求。[SessionPageReply](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionPageReply.kt) 校验请求编号和响应。补历史时每个会话最多暂存 512 帧，超限后重新同步。补齐后若暂存区出现跳号，先按 `Stop.publish` 展示已通过校验的部分。
+- [SessionMux](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionMux.kt) 负责一条物理连接的只读协议。连接拥有者发送一次 `opening`，收到 `$events` 的 ready 后才为每个 [SessionWatch](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionWatch.kt) 打开 `session/follow`。同一会话的子任务路由在重连和翻页时保持不变。一次订阅出错或被取消，其他会话仍可读取。
+- [SessionWire](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionWire.kt) 生成订阅、取消、历史请求。[SessionPageReply](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionPageReply.kt) 校验请求编号和响应。补历史时每个会话最多暂存 512 帧，超限后重新同步。补齐后若暂存区出现跳号，先按 `Stop.publish` 展示已通过校验的部分。
 - 连接失效要先调用旧 mux 的 `close()`，消费所有停止动作，包括取消每条在途 HTTP 请求，再将会话附着到新连接。旧连接上的回复不可转交新 mux。所有回调按顺序处理。不要记录真实会话正文。
 - 原生订阅在发布快照前核对声明的会话 ID、游标和记录窗口。非空窗口必须连续并结束于快照游标。若窗口内部缺失记录，只让对应订阅重新同步，保留原有历史和流修订号。窗口之前的缺口仍通过分页补齐。
-- [SessionTransport](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt) 使用 OkHttp 连接同一宿主挂载路径下的 WebSocket 和历史 HTTP 端点。构造时传入与该宿主匹配的 Cookie 请求头。握手或补页收到 401、403 后暂停整个连接，回调调用方，等待调用方通过 `resume` 提供新凭据。补页遇到 HTTP 408、429 或服务端临时错误时退避重试。明确拒绝时只停止对应订阅。重定向关闭，明文仅用于回环。
+- [SessionTransport](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt) 使用 OkHttp 连接同一宿主挂载路径下的 WebSocket 和历史 HTTP 端点。构造时传入与该宿主匹配的 Cookie 请求头。握手或补页收到 401、403 后暂停整个连接，回调调用方，等待调用方通过 `resume` 提供新凭据。补页遇到 HTTP 408、429 或服务端临时错误时退避重试。明确拒绝时只停止对应订阅。重定向关闭，明文仅用于回环。
 - 连接和首张快照分别有 15 秒期限。重试随机退避，最长 10 秒。单个会话被拒绝或同类失败连续 6 次会停止并回调，其他会话继续。收到有效快照后清除普通失败计数，后续连续帧通过才清除丢帧重试计数。WebSocket 读线程最多排队 32 条待处理文本帧，历史补齐时另按会话限量。回调在串行后台线程执行，界面需复制所需状态后再切到主线程。
 - 本地 Kotlin 172 项（含生命周期宿主 15 项）、Flutter 探针三份 12 项、跨端草稿桥 33 项通过。回放桥驱动 8 组 267 帧，网络测试使用真实回环连接与临时数据。未使用个人主机或真实会话。
-- **Android 生命周期已接隔离探针，下一步真机验收。** [SessionOwner](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt) 管理主机代次、前后台、鉴权暂停与销毁，发布双层门控；[离线探针](../../app/integration_test/support/native_session_probe.dart)用合成回环主机驱动只读订阅并显示计数。独立复核无阻断，建议项已修。按[原生会话迁移验收清单](native-session-coverage.md)在真机复核前后台、切主机、关闭与重新登录，再记录性能对照。传输层尚未接入正式聊天，未接管登录、SSH 转发、中继、发送、审批或提问。
+- **Android 生命周期已接隔离探针，下一步真机验收。** [SessionOwner](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt) 管理主机代次、前后台、鉴权暂停与销毁，发布双层门控；[离线探针](../../app/integration_test/support/native_session_probe.dart)用合成回环主机驱动只读订阅并显示计数。独立复核无阻断，建议项已修。按[原生会话迁移验收清单](native-session-coverage.md)在真机复核前后台、切主机、关闭与重新登录，再记录性能对照。传输层尚未接入正式聊天，未接管登录、SSH 转发、中继、发送、审批或提问。
 
 ## 2026-12-19 · 2.3.4 架构与交接
 
@@ -25,7 +25,7 @@
 | --- | --- | --- |
 | 本机引擎与系统服务 | [DshProcess](../../app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/runtime/DshProcess.kt) 使用 Kotlin 生成启动计划、启动进程并探测就绪。文件授权、通知、后台服务、APK 安装和部分音视频能力也在 Android | 安装引导、引擎状态与界面调度、更新查询和下载仍有 Dart 逻辑。DSH 和 Agent Host 在运行时执行 |
 | 连接与传输 | Android 维持远程后台服务 | [SSH](../../app/lib/remote/ssh/ssh_transport.dart)、[多路复用传输](../../packages/dsh_client/lib/src/carrier.dart)、连接代次、鉴权恢复和断线重试由 Dart 负责 |
-| 主会话数据 | Android 后台合并部分长快照和实时分片。Kotlin 已有 [SessionFollow](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionFollow.kt)、协议解析和消息状态实现，完整链路用于回放验证 | 正式包仍由 [Dart 订阅](../../packages/dsh_client/lib/src/session_api.dart) 请求快照与历史，处理重连，交给 [ChatController](../../app/lib/state/chat_state.dart) 和 Dart ChatTranscript。发送、取消、工具、审批和提问仍走现有路径 |
+| 主会话数据 | Android 后台合并部分长快照和实时分片。Kotlin 已有 [SessionFollow](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionFollow.kt)、协议解析和消息状态实现，完整链路用于回放验证 | 正式包仍由 [Dart 订阅](../../packages/dsh_client/lib/src/session_api.dart) 请求快照与历史，处理重连，交给 [ChatController](../../app/lib/state/chat_state.dart) 和 Dart ChatTranscript。发送、取消、工具、审批和提问仍走现有路径 |
 | 外部 Agent 与蜂群 | 模型长列表、蜂群画布、部分凭据导入 | [Agent 会话](../../app/lib/state/agent_backend_state.dart)、[蜂群状态](../../app/lib/state/hive_state.dart)、消息与审批在 Dart。渠道、ACP 进程和任务在宿主 |
 | 应用与页面 | 独立阅读窗口、部分日志和输出、性能和引擎面板等 [Kotlin 组件](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui) | [应用根](../../app/lib/app.dart)、[主导航](../../app/lib/ui/shell/home_shell.dart)、[聊天列表](../../app/lib/ui/chat/chat_list.dart)、输入框、设置、渠道、文件浏览、终端和插件等页面仍以 Flutter 为主。独立阅读窗口与主聊天列表是两个入口 |
 
@@ -334,8 +334,8 @@ git diff --stat 0418bca "$base"
 | 要改的行为 | 从哪里跟进去 | 目前谁负责 |
 | --- | --- | --- |
 | 会话订阅与重连 | [ChatController._listen](../../app/lib/state/chat_state.dart) → [WatchOptions 和 _SessionWatch](../../packages/dsh_client/lib/src/session_api.dart) | Dart 维护唯一的 `session/follow` 订阅，校验连接代次、历史游标和流修订号 |
-| 恢复生成中的长回复 | [NativeDraftReplay.prepare](../../app/lib/state/native_draft_replay.dart) → [NativeDraftPlugin](../../app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeDraftPlugin.kt) → [NativeDraftReplay.reduce](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/NativeDraftReplay.kt) | Android 非静默主会话可走 Kotlin 后台队列。注册点在 [DshFlutterEngine](../../app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/DshFlutterEngine.kt) |
-| 实时回复与正式消息替换 | [Dart ChatTranscript.apply 和 _Draft](../../packages/dsh_client/lib/src/transcript.dart) → [主聊天列表](../../app/lib/ui/chat/chat_list.dart) | Dart 仍处理实时分片、工具、审批、取消和历史合并。[Kotlin ChatTranscript](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/ChatTranscript.kt) 已有对应实现和测试，主会话尚未整体切换 |
+| 恢复生成中的长回复 | [NativeDraftReplay.prepare](../../app/lib/state/native_draft_replay.dart) → [NativeDraftPlugin](../../app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeDraftPlugin.kt) → [NativeDraftReplay.reduce](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/NativeDraftReplay.kt) | Android 非静默主会话可走 Kotlin 后台队列。注册点在 [DshFlutterEngine](../../app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/DshFlutterEngine.kt) |
+| 实时回复与正式消息替换 | [Dart ChatTranscript.apply 和 _Draft](../../packages/dsh_client/lib/src/transcript.dart) → [主聊天列表](../../app/lib/ui/chat/chat_list.dart) | Dart 仍处理实时分片、工具、审批、取消和历史合并。[Kotlin ChatTranscript](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/ChatTranscript.kt) 已有对应实现和测试，主会话尚未整体切换 |
 | 阅读、日志、长输出、模型选择 | [原生阅读入口](../../app/lib/ui/chat/native_chat_reader.dart)、[模型列表入口](../../app/lib/ui/chat/native_model_list.dart) → [Kotlin 组件](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui) | 优先复用现有组件。Flutter 保留弹窗、会话归属、选择确认、发送和审批 |
 
 ### 已接通的快照路径
@@ -350,8 +350,8 @@ git diff --stat 0418bca "$base"
 
 以下是待办建议，尚未实现。第一项可以直接开始，不需要先发布新版本。
 
-1. **把跨端回归留下来。** 现有 [Flutter 用例](../../app/test/chat/native_draft_replay_test.dart) 用模拟通道验证回环会话，[Kotlin 用例](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/NativeDraftReplayTest.kt) 单独运行。上轮把两端编解码器和实际插件串起来的 7 项检查只在临时环境跑过。建议将测试固定到仓库，覆盖正常返回、故意损坏返回文本、超限、拆开的表情代理对和插件解绑。使用脱敏样本，不依赖个人会话或上轮的临时文件。
-2. **先对照实时事件，再切换主会话。** 复用 [130 帧重连样本](../../packages/dsh_client/test/fixtures/follow_approval_with_resync.jsonl) 和 [FollowProtocolTest](../../native/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/FollowProtocolTest.kt)。逐帧对比 Dart 与 Kotlin 的正文、思考、行键、工具状态和最终结果。补上重连后重复分片、修订号跳变、消息先落库和流先结束两种顺序。首次出现差异时定位到事件序号。
+1. **把跨端回归留下来。** 现有 [Flutter 用例](../../app/test/chat/native_draft_replay_test.dart) 用模拟通道验证回环会话，[Kotlin 用例](../../native/core-protocol/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/NativeDraftReplayTest.kt) 单独运行。上轮把两端编解码器和实际插件串起来的 7 项检查只在临时环境跑过。建议将测试固定到仓库，覆盖正常返回、故意损坏返回文本、超限、拆开的表情代理对和插件解绑。使用脱敏样本，不依赖个人会话或上轮的临时文件。
+2. **先对照实时事件，再切换主会话。** 复用 [130 帧重连样本](../../packages/dsh_client/test/fixtures/follow_approval_with_resync.jsonl) 和 [FollowProtocolTest](../../native/core-protocol/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/FollowProtocolTest.kt)。逐帧对比 Dart 与 Kotlin 的正文、思考、行键、工具状态和最终结果。补上重连后重复分片、修订号跳变、消息先落库和流先结束两种顺序。首次出现差异时定位到事件序号。
 3. **小范围迁移实时正文和思考。** 先测现有路径，再决定是否批量处理连续文本。沿用当前订阅，避免每个 token 单独往返平台通道。遇到块边界、工具调用、取消和最终消息时保持原事件顺序。网络连接、审批、发送和历史补齐继续走原路径，直到相应回归覆盖充分。
 4. **实机验证后再扩大范围。** 同一设备、同一负载比较首段显示时间、长回复卡顿和重连耗时。检查锁屏恢复、断网、切换会话、向上翻历史、引用重复文本及审批卡可操作性。现有结果尚不能证明实机性能提升。
 

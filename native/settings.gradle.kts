@@ -8,7 +8,7 @@ pluginManagement {
     resolutionStrategy {
         eachPlugin {
             when (requested.id.id) {
-                "com.android.library" -> useModule("com.android.tools.build:gradle:9.1.0")
+                "com.android.application", "com.android.library" -> useModule("com.android.tools.build:gradle:9.1.0")
                 "org.jetbrains.kotlin.android" -> useModule("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.0")
             }
         }
@@ -21,3 +21,5 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "dsh-pocket-native"
+
+include(":core-protocol", ":core-platform", ":core-design", ":feature-shell", ":smoke")
