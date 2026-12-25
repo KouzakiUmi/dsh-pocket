@@ -114,6 +114,10 @@ _PeerIdentity _resolveIdentity({
         return _PeerIdentity(agentId: peerBackendFromSeat(local), name: snap.seats[local]!);
       }
     }
+    // Trailing room news carries only the seat id, without a roster. Resolve
+    // known seat names (agy -> Antigravity) even when no snapshot has labels.
+    final agentId = peerBackendFromSeat(local);
+    return _PeerIdentity(agentId: agentId, name: _displayLabel(agentId, label));
   }
 
   final agentId = peerBackendOf(address);

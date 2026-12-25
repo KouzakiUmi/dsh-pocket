@@ -237,6 +237,7 @@ void main() {
     );
     await tester.pump();
     expect(native.renders.last['revision'], 0);
+    expect(_shown(container), initial);
     expect(await _stored(), isNull);
 
     await native.emit(tester, 2, 1, 'community', false);
@@ -245,7 +246,7 @@ void main() {
     await native.emit(tester, 2, 3, 'tavern', true);
     expect(native.renders.last['revision'], 1);
     expect(container.read(slimModeProvider).shows(SlimFeature.community), isFalse);
-    expect(container.read(slimModeProvider).shows(SlimFeature.community), isFalse);
+    expect(_rows(native.renders.last).single['shown'], isFalse);
 
     await native.emit(tester, 2, 2, 'community', true);
     expect(native.renders.last['revision'], 2);
@@ -256,7 +257,7 @@ void main() {
     final native = _NativeSlim(tester.binding.defaultBinaryMessenger);
     addTearDown(native.dispose);
     final container = await _pump(tester);
-    final initial = _shown(container);
+    expect(_rows(native.renders.last).single['shown'], _shown(container)[SlimFeature.community]);
     await native.emit(tester, 1, 1, 'community', false);
     expect(native.renders.last['revision'], 1);
     final channels = native.channels.length;
@@ -279,7 +280,7 @@ void main() {
 
     await native.emit(tester, 2, 1, 'community', true);
     expect(native.renders.last['revision'], 1);
-    expect(container.read(slimModeProvider).shows(SlimFeature.community), isFalse);
+    expect(_rows(native.renders.last).single['shown'], isTrue);
     expect(container.read(slimModeProvider).shows(SlimFeature.community), isTrue);
   });
 }

@@ -505,21 +505,25 @@ void main() {
 
     testWidgets('non-Android composer long press still selects text with side drags present', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
-      input.text = 'select this';
-      var drawerStarts = 0;
-      var quickStarts = 0;
-      await pumpComposer(
-        tester,
-        os: 'ios',
-        wrap: (child) => sideDrags(child, onDrawer: () => drawerStarts++, onQuick: () => quickStarts++),
-      );
-      await tester.longPressAt(tester.getRect(find.byType(TextField)).centerLeft + const Offset(12, 0));
-      await tester.pump(const Duration(milliseconds: 700));
-      expect(input.selection.baseOffset, isNot(input.selection.extentOffset));
-      expect(drawerStarts, 0);
-      expect(quickStarts, 0);
+      try {
+        input.text = 'select this';
+        var drawerStarts = 0;
+        var quickStarts = 0;
+        await pumpComposer(
+          tester,
+          os: 'ios',
+          wrap: (child) => sideDrags(child, onDrawer: () => drawerStarts++, onQuick: () => quickStarts++),
+        );
+        await tester.longPressAt(tester.getRect(find.byType(TextField)).centerLeft + const Offset(12, 0));
+        await tester.pump(const Duration(milliseconds: 700));
+        expect(input.selection.baseOffset, isNot(input.selection.extentOffset));
+        expect(drawerStarts, 0);
+        expect(quickStarts, 0);
+      } finally {
+        // The framework checks this debug flag before registered tear-downs run.
+        debugDefaultTargetPlatformOverride = null;
+      }
     });
 
     testWidgets('Android wrapping draft lifts above the keys without dry layout', (tester) async {
