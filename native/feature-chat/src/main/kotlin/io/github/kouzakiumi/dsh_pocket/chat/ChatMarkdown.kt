@@ -1,0 +1,962 @@
+package io.github.kouzakiumi.dsh_pocket.chat
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemeSyntaxColors
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCopied
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCopy
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.Base64
+
+/**
+ * Caller-supplied copy for Chrome elements inside [ChatMarkdown].
+ * No UI prose is hardcoded inside the renderer.
+ */
+data class ChatMarkdownLabels(
+    val copy: String = "",
+    val copied: String = "",
+    val wrap: String = "",
+    val unwrap: String = "",
+    val formula: String = "",
+    val imageFallback: String = "",
+    val alertTitles: Map<MarkdownAlertKind, String> = emptyMap(),
+) {
+    fun alertTitle(kind: MarkdownAlertKind): String = alertTitles[kind] ?: kind.name
+
+    companion object {
+        fun fromL10n(
+            l10n: L10n,
+            wrap: String = "",
+            unwrap: String = "",
+            formula: String = "",
+            imageFallback: String = "",
+            alertTitles: Map<MarkdownAlertKind, String> = emptyMap(),
+        ): ChatMarkdownLabels = ChatMarkdownLabels(
+            copy = l10n.commonCopy,
+            copied = l10n.commonCopied,
+            wrap = wrap,
+            unwrap = unwrap,
+            formula = formula,
+            imageFallback = imageFallback,
+            alertTitles = alertTitles,
+        )
+    }
+}
+
+/**
+ * Pure Jetpack Compose rich Markdown renderer styled with [DshThemeTokens].
+ *
+ * - Zero `PlatformView` / `AndroidView` / `WebView`.
+ * - Short messages parse synchronously to avoid first-frame flicker; long messages
+ *   (`>= ChatMarkdownParser.ASYNC_PARSE_THRESHOLD`) parse on [Dispatchers.Default] while
+ *   rendering safe plain chunks immediately so the main thread stays responsive.
+ * - Supports safe text selection, clickable allowlisted links, code blocks with copy/wrap,
+ *   synchronized horizontal-scroll tables across split bands, GitHub-style alerts,
+ *   native Compose display/inline math, and Coil 3 images.
+ */
+@Composable
+fun ChatMarkdown(
+    text: String,
+    modifier: Modifier = Modifier,
+    onLink: (String) -> Unit = {},
+    onImage: (String) -> Unit = {},
+    labels: ChatMarkdownLabels = ChatMarkdownLabels(),
+    selectable: Boolean = true,
+    secondary: Boolean = false,
+    useReadingFont: Boolean = false,
+) {
+    if (text.isEmpty()) return
+
+    val currentOnLink by rememberUpdatedState(onLink)
+    val currentOnImage by rememberUpdatedState(onImage)
+
+    val parsed = if (text.length < ChatMarkdownParser.ASYNC_PARSE_THRESHOLD) {
+        remember(text) { ChatMarkdownParser.parse(text) }
+    } else {
+        val initial = remember(text) {
+            val safe = if (text.length > ChatMarkdownParser.MAX_INPUT_CHARS) {
+                val end = if (Character.isHighSurrogate(text[ChatMarkdownParser.MAX_INPUT_CHARS - 1])) {
+                    ChatMarkdownParser.MAX_INPUT_CHARS - 1
+                } else {
+                    ChatMarkdownParser.MAX_INPUT_CHARS
+                }
+                text.substring(0, end)
+            } else {
+                text
+            }
+            ParsedMarkdown(
+                blocks = ChatMarkdownParser.splitSafeChunks(safe).map { MarkdownBlock.PlainChunk(it) },
+                truncated = text.length > ChatMarkdownParser.MAX_INPUT_CHARS,
+            )
+        }
+        val state by produceState(initialValue = initial, key1 = text) {
+            value = withContext(Dispatchers.Default) { ChatMarkdownParser.parse(text) }
+        }
+        state
+    }
+
+    val tableScrollStates = remember {
+        mutableStateMapOf<Int, ScrollState>()
+    }
+
+    val content: @Composable () -> Unit = {
+        MarkdownBlockList(
+            blocks = parsed.blocks,
+            modifier = modifier.fillMaxWidth(),
+            onLink = { currentOnLink(it) },
+            onImage = { currentOnImage(it) },
+            labels = labels,
+            secondary = secondary,
+            useReadingFont = useReadingFont,
+            tableScrollStateFor = { groupId ->
+                tableScrollStates.getOrPut(groupId) { ScrollState(0) }
+            },
+        )
+    }
+
+    if (selectable) {
+        SelectionContainer(content = content)
+    } else {
+        content()
+    }
+}
+
+@Composable
+private fun MarkdownBlockList(
+    blocks: List<MarkdownBlock>,
+    modifier: Modifier = Modifier,
+    onLink: (String) -> Unit,
+    onImage: (String) -> Unit,
+    labels: ChatMarkdownLabels,
+    secondary: Boolean,
+    useReadingFont: Boolean,
+    tableScrollStateFor: (Int) -> ScrollState,
+) {
+    val style = DshThemeTokens.style
+    val colors = DshThemeTokens.colors
+    val scheme = MaterialTheme.colorScheme
+    val baseBody = if (secondary) {
+        MaterialTheme.typography.bodyMedium.copy(color = colors.textTertiary)
+    } else {
+        val body = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface)
+        if (useReadingFont) style.readingTextStyle(body) else body
+    }
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(DshSpace.sm),
+    ) {
+        for (block in blocks) {
+            when (block) {
+                is MarkdownBlock.Heading -> {
+                    val rawSize = when (block.level) {
+                        1 -> 22f
+                        2 -> 19f
+                        3 -> 17f
+                        4 -> 15.5f
+                        else -> 14.5f
+                    }
+                    val headingBase = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = (if (secondary) rawSize * 0.92f else rawSize).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (secondary) colors.textTertiary else (style.heading ?: scheme.onSurface),
+                    )
+                    val headingStyle = style.headingTextStyle(headingBase)
+                    Text(
+                        text = buildInlineAnnotatedString(block.inlines, headingStyle, onLink),
+                        style = headingStyle,
+                        modifier = Modifier.padding(top = if (block.level <= 2) DshSpace.xs else 0.dp),
+                    )
+                }
+
+                is MarkdownBlock.Paragraph -> {
+                    Text(
+                        text = buildInlineAnnotatedString(block.inlines, baseBody, onLink),
+                        style = baseBody,
+                    )
+                }
+
+                is MarkdownBlock.PlainChunk -> {
+                    Text(text = block.text, style = baseBody)
+                }
+
+                is MarkdownBlock.CodeBlock -> {
+                    MarkdownCodeBlock(
+                        block = block,
+                        labels = labels,
+                    )
+                }
+
+                is MarkdownBlock.BlockQuote -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min)
+                            .padding(vertical = 2.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(3.dp)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(style.rule ?: scheme.outlineVariant),
+                        )
+                        Spacer(modifier = Modifier.width(DshSpace.md))
+                        MarkdownBlockList(
+                            blocks = block.blocks,
+                            modifier = Modifier.weight(1f),
+                            onLink = onLink,
+                            onImage = onImage,
+                            labels = labels,
+                            secondary = true,
+                            useReadingFont = useReadingFont,
+                            tableScrollStateFor = tableScrollStateFor,
+                        )
+                    }
+                }
+
+                is MarkdownBlock.Alert -> {
+                    MarkdownAlertBlock(
+                        alert = block,
+                        onLink = onLink,
+                        onImage = onImage,
+                        labels = labels,
+                        useReadingFont = useReadingFont,
+                        tableScrollStateFor = tableScrollStateFor,
+                    )
+                }
+
+                is MarkdownBlock.ListBlock -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for (item in block.items) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                val leading = when (item.checked) {
+                                    true -> "☑"
+                                    false -> "☐"
+                                    null -> item.marker
+                                }
+                                Text(
+                                    text = leading,
+                                    style = baseBody.copy(
+                                        color = if (item.checked == true) scheme.primary else colors.textTertiary,
+                                        fontWeight = if (block.ordered) FontWeight.Medium else FontWeight.Normal,
+                                    ),
+                                    modifier = Modifier.widthIn(min = 22.dp).padding(end = 6.dp),
+                                )
+                                MarkdownBlockList(
+                                    blocks = item.blocks,
+                                    modifier = Modifier.weight(1f),
+                                    onLink = onLink,
+                                    onImage = onImage,
+                                    labels = labels,
+                                    secondary = secondary,
+                                    useReadingFont = useReadingFont,
+                                    tableScrollStateFor = tableScrollStateFor,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                is MarkdownBlock.Table -> {
+                    MarkdownTableBlock(
+                        table = block,
+                        scrollState = tableScrollStateFor(block.groupId),
+                        bodyStyle = baseBody,
+                        onLink = onLink,
+                    )
+                }
+
+                is MarkdownBlock.DisplayMath -> {
+                    ChatMarkdownDisplayMath(
+                        tex = block.tex,
+                        formulaLabelPrefix = labels.formula,
+                        modifier = Modifier.testTag("markdown_math"),
+                    )
+                }
+
+                is MarkdownBlock.Image -> {
+                    MarkdownImageBlock(
+                        alt = block.alt,
+                        url = block.url,
+                        safe = block.safe,
+                        fallbackLabel = labels.imageFallback,
+                        onImage = onImage,
+                    )
+                }
+
+                MarkdownBlock.ThematicBreak -> {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = DshSpace.xs),
+                        thickness = style.borderWidth,
+                        color = style.rule ?: scheme.outlineVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun buildInlineAnnotatedString(
+    inlines: List<MarkdownInline>,
+    baseStyle: TextStyle,
+    onLink: (String) -> Unit,
+): AnnotatedString {
+    val colors = DshThemeTokens.colors
+    val style = DshThemeTokens.style
+    val scheme = MaterialTheme.colorScheme
+    val linkColor = style.link ?: scheme.primary
+    val inlineCodeBg = style.inlineCodeBg ?: colors.codeWellBg
+    val inlineCodeFg = style.inlineCodeFg ?: colors.codeWellFg
+    val currentOnLink by rememberUpdatedState(onLink)
+    val codeStyle = style.codeTextStyle(
+        TextStyle(
+            fontSize = ((if (baseStyle.fontSize.value.isFinite()) baseStyle.fontSize.value else 16f) * 0.9f).sp,
+            color = inlineCodeFg,
+            background = inlineCodeBg,
+        ),
+        applyScale = true,
+    ).toSpanStyle()
+
+    return remember(inlines, linkColor, inlineCodeBg, inlineCodeFg, codeStyle) {
+        buildAnnotatedString {
+            appendInlines(
+                inlines = inlines,
+                linkColor = linkColor,
+                codeStyle = codeStyle,
+                onLink = { currentOnLink(it) },
+            )
+        }
+    }
+}
+
+private fun AnnotatedString.Builder.appendInlines(
+    inlines: List<MarkdownInline>,
+    linkColor: Color,
+    codeStyle: SpanStyle,
+    onLink: (String) -> Unit,
+) {
+    for (inline in inlines) {
+        when (inline) {
+            is MarkdownInline.Text -> append(inline.text)
+            MarkdownInline.LineBreak -> append('\n')
+            is MarkdownInline.Strong -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
+                appendInlines(inline.children, linkColor, codeStyle, onLink)
+            }
+            is MarkdownInline.Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
+                appendInlines(inline.children, linkColor, codeStyle, onLink)
+            }
+            is MarkdownInline.Strikethrough -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) {
+                appendInlines(inline.children, linkColor, codeStyle, onLink)
+            }
+            is MarkdownInline.Code -> withStyle(codeStyle) {
+                append(' ')
+                append(inline.code)
+                append(' ')
+            }
+            is MarkdownInline.InlineMath -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
+                append(ChatMarkdownMath.formatReadable(inline.tex))
+            }
+            is MarkdownInline.InlineImage -> {
+                if (inline.alt.isNotBlank()) append(inline.alt)
+            }
+            is MarkdownInline.Link -> {
+                if (inline.safe) {
+                    val destination = inline.url
+                    withLink(
+                        LinkAnnotation.Clickable(
+                            tag = destination,
+                            styles = TextLinkStyles(
+                                style = SpanStyle(
+                                    color = linkColor,
+                                    textDecoration = TextDecoration.Underline,
+                                ),
+                            ),
+                            linkInteractionListener = { onLink(destination) },
+                        ),
+                    ) {
+                        appendInlines(inline.label, linkColor, codeStyle, onLink)
+                    }
+                } else {
+                    appendInlines(inline.label, linkColor, codeStyle, onLink)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarkdownCodeBlock(
+    block: MarkdownBlock.CodeBlock,
+    labels: ChatMarkdownLabels,
+) {
+    val colors = DshThemeTokens.colors
+    val style = DshThemeTokens.style
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+    var wrap by remember { mutableStateOf(false) }
+    var copied by remember(block.code) { mutableStateOf(false) }
+    val codeTextStyle = style.codeTextStyle(
+        TextStyle(
+            fontSize = 13.sp,
+            lineHeight = 19.5.sp,
+            color = colors.codeWellFg,
+        ),
+    )
+    val highlighted = remember(block.code, block.language, style.syntax, colors.codeWellFg) {
+        highlightCodeSimple(block.code, style.syntax)
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = DshShapeTokens.cornerShape(style.codeRadius, style = style.shapes.cornerStyle),
+        color = colors.codeWellBg,
+        border = BorderStroke(style.borderWidth, colors.codeWellBorder),
+        tonalElevation = 0.dp,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.codeWellHeader)
+                    .heightIn(min = 38.dp)
+                    .padding(start = DshSpace.md, end = DshSpace.xs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = block.language,
+                    style = codeTextStyle.copy(fontSize = 12.sp, color = colors.textTertiary),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                    onClick = { wrap = !wrap },
+                    modifier = Modifier.size(36.dp).testTag("markdown_code_wrap"),
+                ) {
+                    Icon(
+                        imageVector = MarkdownIcons.WrapText,
+                        contentDescription = (if (wrap) labels.unwrap else labels.wrap).ifEmpty { null },
+                        tint = if (wrap) MaterialTheme.colorScheme.primary else colors.textTertiary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(block.code))
+                        copied = true
+                    },
+                    modifier = Modifier.size(36.dp).testTag("markdown_code_copy"),
+                ) {
+                    Icon(
+                        imageVector = if (copied) MarkdownIcons.Check else MarkdownIcons.Copy,
+                        contentDescription = (if (copied) labels.copied else labels.copy).ifEmpty { null },
+                        tint = if (copied) colors.success else colors.textTertiary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            val codeModifier = if (wrap) {
+                Modifier.fillMaxWidth().padding(DshSpace.md)
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(DshSpace.md)
+            }
+            Text(
+                text = highlighted,
+                style = codeTextStyle,
+                softWrap = wrap,
+                modifier = codeModifier,
+            )
+        }
+    }
+}
+
+private val CODE_KEYWORDS = setOf(
+    "fun", "val", "var", "class", "object", "interface", "return", "if", "else", "when", "for", "while",
+    "import", "package", "def", "const", "let", "function", "async", "await", "try", "catch", "finally",
+    "true", "false", "null", "final", "void", "struct", "enum", "sealed", "data", "private", "internal",
+)
+
+/** Fast linear single-pass highlighter (no regex backtracking) using theme pack syntax tokens. */
+private fun highlightCodeSimple(code: String, syntax: ThemeSyntaxColors?): AnnotatedString {
+    if (syntax == null || code.length > 32_000) return AnnotatedString(code)
+    return buildAnnotatedString {
+        var i = 0
+        val n = code.length
+        while (i < n) {
+            val c = code[i]
+            // Line comments (// or #)
+            if ((c == '/' && i + 1 < n && code[i + 1] == '/') || (c == '#' && (i == 0 || code[i - 1] == '\n'))) {
+                val end = code.indexOf('\n', i).let { if (it < 0) n else it }
+                val comment = code.substring(i, end)
+                if (syntax.comment != null) withStyle(SpanStyle(color = syntax.comment!!)) { append(comment) }
+                else append(comment)
+                i = end
+                continue
+            }
+            // String literals
+            if (c == '"' || c == '\'') {
+                var end = i + 1
+                while (end < n) {
+                    if (code[end] == '\\') {
+                        end += 2
+                        continue
+                    }
+                    if (code[end] == c) {
+                        end++
+                        break
+                    }
+                    if (code[end] == '\n') break
+                    end++
+                }
+                val lit = code.substring(i, end.coerceAtMost(n))
+                if (syntax.string != null) withStyle(SpanStyle(color = syntax.string!!)) { append(lit) }
+                else append(lit)
+                i = end.coerceAtMost(n)
+                continue
+            }
+            // Numbers
+            if (c.isDigit() && (i == 0 || !code[i - 1].isLetterOrDigit())) {
+                var end = i
+                while (end < n && (code[end].isDigit() || code[end] == '.' || code[end] == '_')) end++
+                val num = code.substring(i, end)
+                if (syntax.number != null) withStyle(SpanStyle(color = syntax.number!!)) { append(num) }
+                else append(num)
+                i = end
+                continue
+            }
+            // Identifiers / keywords
+            if (c.isLetter() || c == '_') {
+                var end = i
+                while (end < n && (code[end].isLetterOrDigit() || code[end] == '_')) end++
+                val word = code.substring(i, end)
+                if (word in CODE_KEYWORDS && syntax.keyword != null) {
+                    withStyle(SpanStyle(color = syntax.keyword!!, fontWeight = FontWeight.Medium)) { append(word) }
+                } else {
+                    append(word)
+                }
+                i = end
+                continue
+            }
+            append(c)
+            i++
+        }
+    }
+}
+
+@Composable
+private fun MarkdownAlertBlock(
+    alert: MarkdownBlock.Alert,
+    onLink: (String) -> Unit,
+    onImage: (String) -> Unit,
+    labels: ChatMarkdownLabels,
+    useReadingFont: Boolean,
+    tableScrollStateFor: (Int) -> ScrollState,
+) {
+    val colors = DshThemeTokens.colors
+    val scheme = MaterialTheme.colorScheme
+    val (tone, fill, icon) = when (alert.kind) {
+        MarkdownAlertKind.NOTE -> Triple(colors.info, colors.infoContainer.copy(alpha = 0.55f), MarkdownIcons.Info)
+        MarkdownAlertKind.TIP -> Triple(colors.success, colors.successContainer.copy(alpha = 0.55f), MarkdownIcons.Tip)
+        MarkdownAlertKind.IMPORTANT -> Triple(
+            scheme.tertiary,
+            scheme.tertiaryContainer.copy(alpha = 0.55f),
+            MarkdownIcons.Important,
+        )
+        MarkdownAlertKind.WARNING -> Triple(
+            colors.warning,
+            colors.warningContainer.copy(alpha = 0.55f),
+            MarkdownIcons.Warning,
+        )
+        MarkdownAlertKind.CAUTION -> Triple(
+            colors.danger,
+            colors.dangerContainer.copy(alpha = 0.55f),
+            MarkdownIcons.Caution,
+        )
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("markdown_alert_${alert.kind.name}"),
+        shape = DshShapeTokens.radiusSm,
+        color = fill,
+        tonalElevation = 0.dp,
+    ) {
+        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .fillMaxHeight()
+                    .background(tone),
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = DshSpace.md, vertical = DshSpace.sm),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = tone,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = labels.alertTitle(alert.kind),
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            color = tone,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                    )
+                }
+                if (alert.blocks.isNotEmpty()) {
+                    MarkdownBlockList(
+                        blocks = alert.blocks,
+                        onLink = onLink,
+                        onImage = onImage,
+                        labels = labels,
+                        secondary = false,
+                        useReadingFont = useReadingFont,
+                        tableScrollStateFor = tableScrollStateFor,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarkdownTableBlock(
+    table: MarkdownBlock.Table,
+    scrollState: ScrollState,
+    bodyStyle: TextStyle,
+    onLink: (String) -> Unit,
+) {
+    val colors = DshThemeTokens.colors
+    val scheme = MaterialTheme.colorScheme
+    val style = DshThemeTokens.style
+    val colCount = table.alignments.size
+    if (colCount == 0) return
+    val cellWidth = 148.dp
+    val borderWidth = style.borderWidth.coerceAtLeast(0.5.dp)
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = DshShapeTokens.radiusSm,
+        color = Color.Transparent,
+        border = BorderStroke(borderWidth, scheme.outlineVariant),
+        tonalElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(scrollState)
+                .testTag("markdown_table_scroll_${table.groupId}"),
+        ) {
+            if (table.showHeader) {
+                Row(
+                    modifier = Modifier.background(colors.codeWellHeader.copy(alpha = 0.72f)),
+                ) {
+                    for (col in 0 until colCount) {
+                        val align = table.alignments[col].toTextAlign()
+                        val headerStyle = bodyStyle.copy(fontWeight = FontWeight.SemiBold, textAlign = align)
+                        Box(
+                            modifier = Modifier
+                                .width(cellWidth)
+                                .padding(horizontal = DshSpace.md, vertical = DshSpace.sm),
+                        ) {
+                            Text(
+                                text = buildInlineAnnotatedString(table.header[col], headerStyle, onLink),
+                                style = headerStyle,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(thickness = borderWidth, color = scheme.outlineVariant)
+            }
+            for ((rowIndex, row) in table.rows.withIndex()) {
+                val fill = if (rowIndex % 2 == 1) {
+                    scheme.surfaceContainerLow.copy(alpha = 0.45f)
+                } else {
+                    Color.Transparent
+                }
+                Row(modifier = Modifier.background(fill)) {
+                    for (col in 0 until colCount) {
+                        val align = table.alignments[col].toTextAlign()
+                        val cellStyle = bodyStyle.copy(textAlign = align)
+                        Box(
+                            modifier = Modifier
+                                .width(cellWidth)
+                                .padding(horizontal = DshSpace.md, vertical = DshSpace.sm),
+                        ) {
+                            Text(
+                                text = buildInlineAnnotatedString(row[col], cellStyle, onLink),
+                                style = cellStyle,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+                if (rowIndex < table.rows.lastIndex) {
+                    HorizontalDivider(thickness = borderWidth, color = scheme.outlineVariant.copy(alpha = 0.7f))
+                }
+            }
+        }
+    }
+}
+
+private fun TableAlign.toTextAlign(): TextAlign = when (this) {
+    TableAlign.START -> TextAlign.Start
+    TableAlign.CENTER -> TextAlign.Center
+    TableAlign.END -> TextAlign.End
+}
+
+@Composable
+private fun MarkdownImageBlock(
+    alt: String,
+    url: String,
+    safe: Boolean,
+    fallbackLabel: String,
+    onImage: (String) -> Unit,
+) {
+    val style = DshThemeTokens.style
+    val colors = DshThemeTokens.colors
+    val description = alt.ifBlank { fallbackLabel }.ifEmpty { null }
+    if (!safe) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().testTag("markdown_image_blocked"),
+            shape = DshShapeTokens.radiusMd,
+            color = colors.codeWellBg,
+            border = BorderStroke(style.borderWidth, colors.codeWellBorder),
+            tonalElevation = 0.dp,
+        ) {
+            Text(
+                text = description.orEmpty(),
+                style = MaterialTheme.typography.bodySmall.copy(color = colors.textTertiary),
+                modifier = Modifier.padding(DshSpace.md),
+            )
+        }
+        return
+    }
+
+    val model by produceState<Any?>(initialValue = if (url.startsWith("data:", ignoreCase = true)) null else url, url) {
+        value = if (url.startsWith("data:", ignoreCase = true)) {
+            withContext(Dispatchers.Default) { decodeDataImageBytes(url) }
+        } else {
+            url
+        }
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("markdown_image")
+            .clickable { onImage(url) }
+            .semantics {
+                if (description != null) contentDescription = description
+            },
+        shape = DshShapeTokens.radiusMd,
+        color = colors.codeWellBg,
+        border = BorderStroke(style.borderWidth, colors.codeWellBorder),
+        tonalElevation = 0.dp,
+    ) {
+        if (model != null) {
+            AsyncImage(
+                model = model,
+                contentDescription = description,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 64.dp, max = 360.dp),
+            )
+        } else {
+            Box(
+                modifier = Modifier.fillMaxWidth().height(96.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = description.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall.copy(color = colors.textTertiary),
+                )
+            }
+        }
+    }
+}
+
+private fun decodeDataImageBytes(dataUrl: String): ByteArray? {
+    val comma = dataUrl.indexOf(',')
+    if (comma < 0 || comma + 1 >= dataUrl.length) return null
+    return try {
+        Base64.getDecoder().decode(dataUrl.substring(comma + 1))
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+}
+
+private object MarkdownIcons {
+    val Copy: ImageVector by lazy {
+        vectorIcon("MdCopy") {
+            moveTo(9f, 9f); lineTo(20f, 9f); lineTo(20f, 20f); lineTo(9f, 20f); close()
+            moveTo(5f, 15f); lineTo(4f, 15f); lineTo(4f, 4f); lineTo(15f, 4f); lineTo(15f, 5f)
+        }
+    }
+
+    val Check: ImageVector by lazy {
+        vectorIcon("MdCheck") {
+            moveTo(5f, 13f); lineTo(9f, 17f); lineTo(19f, 7f)
+        }
+    }
+
+    val WrapText: ImageVector by lazy {
+        vectorIcon("MdWrap") {
+            moveTo(4f, 7f); lineTo(20f, 7f)
+            moveTo(4f, 12f); lineTo(17f, 12f)
+            curveTo(20f, 12f, 20f, 17f, 17f, 17f); lineTo(13f, 17f)
+            moveTo(15f, 15f); lineTo(13f, 17f); lineTo(15f, 19f)
+            moveTo(4f, 17f); lineTo(9f, 17f)
+        }
+    }
+
+    val Info: ImageVector by lazy {
+        vectorIcon("MdInfo") {
+            moveTo(12f, 3f); arcTo(9f, 9f, 0f, true, true, 11.99f, 3f); close()
+            moveTo(12f, 11f); lineTo(12f, 16f)
+            moveTo(12f, 8f); lineTo(12f, 8.2f)
+        }
+    }
+
+    val Tip: ImageVector by lazy {
+        vectorIcon("MdTip") {
+            moveTo(9f, 18f); lineTo(15f, 18f)
+            moveTo(10f, 21f); lineTo(14f, 21f)
+            moveTo(12f, 3f); curveTo(8f, 3f, 6f, 6f, 6f, 9f)
+            curveTo(6f, 12f, 8f, 13f, 9f, 15f); lineTo(15f, 15f)
+            curveTo(16f, 13f, 18f, 12f, 18f, 9f); curveTo(18f, 6f, 16f, 3f, 12f, 3f); close()
+        }
+    }
+
+    val Important: ImageVector by lazy {
+        vectorIcon("MdImportant") {
+            moveTo(12f, 4f); lineTo(20f, 12f); lineTo(12f, 20f); lineTo(4f, 12f); close()
+            moveTo(12f, 9f); lineTo(12f, 13f)
+            moveTo(12f, 15.8f); lineTo(12f, 16f)
+        }
+    }
+
+    val Warning: ImageVector by lazy {
+        vectorIcon("MdWarning") {
+            moveTo(12f, 4f); lineTo(21f, 19f); lineTo(3f, 19f); close()
+            moveTo(12f, 10f); lineTo(12f, 14f)
+            moveTo(12f, 16.8f); lineTo(12f, 17f)
+        }
+    }
+
+    val Caution: ImageVector by lazy {
+        vectorIcon("MdCaution") {
+            moveTo(8f, 3f); lineTo(16f, 3f); lineTo(21f, 8f); lineTo(21f, 16f)
+            lineTo(16f, 21f); lineTo(8f, 21f); lineTo(3f, 16f); lineTo(3f, 8f); close()
+            moveTo(12f, 8f); lineTo(12f, 13f)
+            moveTo(12f, 16f); lineTo(12f, 16.2f)
+        }
+    }
+
+    private fun vectorIcon(name: String, body: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit): ImageVector =
+        ImageVector.Builder(
+            name = name,
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+                pathBuilder = body,
+            )
+        }.build()
+}
