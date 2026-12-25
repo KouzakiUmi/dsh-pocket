@@ -1,8 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.core.protocol
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
@@ -22,15 +22,17 @@ data class WorkspaceSnapshot(
 )
 
 /**
- * Opens one dedicated `workspace/follow` stream for [carrier].
+ * Follows `workspace/follow` through dedicated physical links on [carrier].
  *
- * The flow is cold: collection opens one physical link, starts it, and opens a
- * single logical stream with the exact empty arguments envelope. It never opens
- * `$events` or `session/follow`, performs no writes, and therefore has no write
- * retry or replay path. A stream `end`, stream error, or physical link loss
- * terminates this collection; generation/reconnect policy and user-facing retry
- * belong to the caller. Cancelling collection cancels the logical stream and
- * closes the dedicated link.
+ * The flow is cold: each physical generation opens one link, starts it, and
+ * opens one logical stream with the exact empty arguments envelope. It never
+ * opens `$events` or `session/follow`, performs no writes, and therefore has no
+ * write retry or replay path. As in Dart, a stream end, physical link loss, or
+ * transport failure resubscribes after a short delay; the next baseline is the
+ * authoritative fresh generation. Host business errors, HTTP refusal, and
+ * carrier/link closure still propagate to the collector.
+ * Cancelling collection cancels the current logical stream, closes its link,
+ * and stops any pending resubscription.
  *
  * Reduction mirrors Dart's workspace controller: `baseline` and access-change
  * `replace` frames swap the whole state, `upsert` rows enter at the front until
@@ -41,7 +43,29 @@ data class WorkspaceSnapshot(
  * not grouped locally; Dart only attaches it when `session/create` carries the
  * workspace id (falling back to `cwd` after `workspace/not-found`).
  */
-fun workspaceFeed(carrier: DshCarrier): Flow<WorkspaceSnapshot> = flow {
+fun workspaceFeed(carrier: DshCarrier): Flow<WorkspaceSnapshot> =
+    workspaceFeed(carrier, DEFAULT_RESUBSCRIBE_DELAY_MS)
+
+internal fun workspaceFeed(carrier: DshCarrier, resubscribeDelayMillis: Long): Flow<WorkspaceSnapshot> {
+    require(resubscribeDelayMillis > 0) { "resubscribeDelayMillis must be positive" }
+    return flow {
+        val reducer = WorkspaceFeedReducer()
+        while (true) {
+            try {
+                followWorkspaceLink(carrier, reducer) { emit(it) }
+            } catch (failure: DshException) {
+                if (failure !is DshCarrierLostException && failure !is DshTransportException) throw failure
+            }
+            delay(resubscribeDelayMillis)
+        }
+    }
+}
+
+private suspend fun followWorkspaceLink(
+    carrier: DshCarrier,
+    reducer: WorkspaceFeedReducer,
+    emit: suspend (WorkspaceSnapshot) -> Unit,
+) {
     val frames = Channel<JsonElement?>(Channel.UNLIMITED)
     val link = carrier.openLink()
     val streamId = newRpcId()
@@ -66,7 +90,6 @@ fun workspaceFeed(carrier: DshCarrier): Flow<WorkspaceSnapshot> = flow {
             },
         )
 
-        val reducer = WorkspaceFeedReducer()
         for (value in frames) {
             reducer.apply(value)?.let { emit(it) }
         }
@@ -80,6 +103,7 @@ fun workspaceFeed(carrier: DshCarrier): Flow<WorkspaceSnapshot> = flow {
 }
 
 private const val ENDPOINT_WORKSPACE_FOLLOW = "workspace/follow"
+private const val DEFAULT_RESUBSCRIBE_DELAY_MS = 500L
 
 private class WorkspaceFeedReducer {
     private val rows = LinkedHashMap<String, Workspace>()
@@ -125,7 +149,7 @@ private class WorkspaceFeedReducer {
 
     private fun snapshot(): WorkspaceSnapshot {
         val workspaces = buildList {
-            for (workspaceId in order) rows[workspaceId]?.let(::add)
+            for (workspaceId in order) rows[workspaceId]?.let { add(it) }
             for (workspace in rows.values) {
                 if (!order.contains(workspace.workspaceId)) add(workspace)
             }
