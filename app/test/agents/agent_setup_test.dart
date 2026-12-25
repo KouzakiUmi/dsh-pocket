@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/agent_backend_state.dart';
+import 'package:dsh_app/state/agent_install_state.dart';
 import 'package:dsh_app/state/agent_live_state.dart';
 import 'package:dsh_app/state/agent_settings_state.dart';
 import 'package:dsh_app/state/android_features.dart';
@@ -14,12 +15,14 @@ import 'package:dsh_app/state/terminal_state.dart';
 import 'package:dsh_app/state/workspaces_state.dart';
 import 'package:dsh_app/ui/chat/agent/agent_empty_state.dart';
 import 'package:dsh_app/ui/chat/agent/agent_mark.dart';
+import 'package:dsh_app/ui/common/list_page_row.dart';
 import 'package:dsh_app/ui/remote/agent_backend_section.dart';
 import 'package:dsh_app/ui/remote/agent_custom_page.dart';
 import 'package:dsh_app/ui/remote/agent_settings_page.dart';
 import 'package:dsh_app/ui/remote/agent_setup.dart';
 import 'package:dsh_app/ui/remote/agent_sign_in_page.dart';
 import 'package:dsh_app/ui/remote/agents_page.dart';
+import 'package:dsh_app/ui/settings/native_settings_page.dart';
 import 'package:dsh_app/ui/terminal/terminal_page.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -30,27 +33,41 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../chat/support/harness.dart';
+import '../support/native_page_views.dart';
 import '../terminal/support.dart' show FakeTerminalBackend, infoJson, terminalOverrides;
 
 // The ACP presets have no Host-side auth operation. Codex does.
 class _Host extends DshConnection {
-  _Host(this.answer) : super(Uri.parse('http://127.0.0.1:9'));
+  _Host(this.answer, {this.installProgress}) : super(Uri.parse('http://127.0.0.1:9'));
 
   final FutureOr<Map<String, Object?>> Function(Map)? answer;
+  final String? installProgress;
 
   @override
   Future<WebSocket> connectWebSocket(String path, {Duration? timeout}) async =>
-      _Socket(StreamController<dynamic>(), answer);
+      _Socket(StreamController<dynamic>(), answer, installProgress: installProgress);
 }
 
 class _Socket extends StreamView<dynamic> implements WebSocket {
-  _Socket(this.out, this.answer) : super(out.stream);
+  _Socket(this.out, this.answer, {this.installProgress}) : super(out.stream);
   final StreamController<dynamic> out;
   final FutureOr<Map<String, Object?>> Function(Map)? answer;
+  final String? installProgress;
 
   @override
   void add(dynamic data) {
     final request = jsonDecode(data as String) as Map;
+    if (request['op'] == 'install' && installProgress != null) {
+      out.add(
+        jsonEncode({
+          'op': 'install-progress',
+          'backend': request['backend'],
+          'requestId': request['id'],
+          'stage': 'output',
+          'text': installProgress,
+        }),
+      );
+    }
     if (answer case final custom?) {
       unawaited(
         Future.sync(() => custom(request)).then((result) {
@@ -102,9 +119,17 @@ void main() {
     String? oauthAfterRefresh,
     bool cliConfigured = false,
     bool installed = false,
+    bool unchecked = false,
+    String? installVersion,
+    String? installProgress,
+    bool Function()? installedAfterRefresh,
+    bool Function()? uncheckedAfterRefresh,
+    FutureOr<AgentApiKeys?> Function()? keys,
+    String os = 'ios',
     bool isLocal = true,
     FutureOr<Map<String, Object?>> Function(Map)? answer,
   }) async {
+    await tester.pumpWidget(const SizedBox.shrink());
     usePhoneView(tester);
     copied = null;
     refreshes = 0;
@@ -113,21 +138,27 @@ void main() {
       if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String;
       return null;
     });
-    final host = HostConnection(client: DshClient(_Host(answer)), isLocal: isLocal);
+    final host = HostConnection(
+      client: DshClient(_Host(answer, installProgress: installProgress)),
+      isLocal: isLocal,
+    );
     overridesFor(HostConnection host) => [
-      operatingSystemProvider.overrideWithValue('ios'),
+      operatingSystemProvider.overrideWithValue(os),
       activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(host)),
       agentBackendsProvider.overrideWith((ref) async {
         final refresh = ref.watch(agentBackendsRefreshProvider);
         refreshes = refresh;
         final reportedOauth = refresh > 0 ? oauthAfterRefresh ?? oauth : oauth;
+        final detected = installed || (refresh > 0 && (installedAfterRefresh?.call() ?? true));
         return AgentBackendsSnapshot.fromJson({
           'backends': [
             {
               'id': id,
               'kind': id.startsWith('acp:') ? 'acp' : 'native',
               'label': label,
-              'installed': installed || refresh > 0,
+              'installed': detected,
+              'unknown': refresh > 0 ? uncheckedAfterRefresh?.call() ?? unchecked : unchecked,
+              if (!detected && installVersion != null) 'install': {'kind': 'host', 'version': installVersion},
               'hint': hint,
               'auth': auth ?? (id == 'codex' ? 'missing' : 'unknown'),
               if (reportedOauth != null) 'oauth': reportedOauth,
@@ -142,7 +173,7 @@ void main() {
       agentNewChatCwdProvider.overrideWithValue('/project'),
       selectedWorkspaceProvider.overrideWithValue(null),
       settingsProvider.overrideWith(TestSettings.new),
-      agentApiKeysProvider.overrideWith((ref, id) async => null),
+      agentApiKeysProvider.overrideWith((ref, id) async => keys == null ? null : await keys()),
       modelChannelsProvider.overrideWith((ref) async => null),
       agentLiveProvider.overrideWith((ref) async => const []),
       agentHostSettingsProvider.overrideWith((ref) async => null),
@@ -603,6 +634,280 @@ void main() {
     expect(toggle, findsOneWidget);
     expect(find.text('安装'), findsNothing);
     expect(find.byKey(const ValueKey('agent-settings-detect')), findsOneWidget);
+  });
+
+  testWidgets('every host-installable bundled agent is listed and installs through the host, not a terminal', (
+    tester,
+  ) async {
+    for (final (id, label) in [
+      ('acp:opencode', 'OpenCode'),
+      ('acp:qwen', 'Qwen Code'),
+      ('acp:kiro', 'Kiro'),
+      ('acp:perch', 'Perch'),
+      ('acp:devin', 'Devin'),
+      ('claude', 'Claude Code'),
+      ('codex', 'Codex'),
+      ('acp:pi', 'Pi'),
+      ('acp:agy', 'Antigravity'),
+    ]) {
+      final requests = <Map>[];
+      await open(
+        tester,
+        const AgentsPage(),
+        id,
+        label: label,
+        installVersion: '1.2.3',
+        answer: (request) {
+          requests.add(request);
+          return {'ok': true};
+        },
+      );
+      expect(find.text(label), findsOneWidget, reason: '$id must be listed before installation');
+      expect(find.byType(AgentCommandBox), findsNothing, reason: '$id has a host installer');
+      await tester.tap(find.text('安装'));
+      await pumpFrames(tester);
+      expect(requests, hasLength(1), reason: '$id must issue exactly one install request');
+      expect(requests.single['op'], 'install');
+      expect(requests.single['backend'], id);
+      expect(find.text('登录'), findsOneWidget, reason: '$id must be detected again after installation');
+      expect(terminal.attaches, isEmpty);
+      expect(terminal.created, isEmpty);
+      ScaffoldMessenger.maybeOf(tester.element(find.byType(AgentsPage)))?.clearSnackBars();
+    }
+  });
+
+  testWidgets('a legacy agent without a host install capability keeps manual guidance instead of an install action', (
+    tester,
+  ) async {
+    await open(tester, const AgentSettingsPage(backendId: 'claude'), 'claude');
+    expect(find.byKey(const ValueKey('agent-settings-install')), findsNothing);
+    expect(find.text('安装'), findsNothing);
+    expect(find.text(appL10n.agentBackendHowToInstall('Example')), findsOneWidget);
+    expect(find.byType(AgentCommandBox), findsNothing);
+    expect(terminal.attaches, isEmpty);
+  });
+
+  testWidgets('host installation streams progress, rejects duplicate taps and refreshes detection on success', (
+    tester,
+  ) async {
+    const id = 'acp:kiro';
+    final pending = Completer<Map<String, Object?>>();
+    final requests = <Map>[];
+    await open(
+      tester,
+      AgentSettingsPage(backendId: id),
+      id,
+      installVersion: '1.2.3',
+      installProgress: 'downloading Kiro',
+      answer: (request) {
+        requests.add(request);
+        return pending.future;
+      },
+    );
+    final install = find.byKey(const ValueKey('agent-settings-install'));
+    final firstTap = tester.widget<ListPageRow>(install).onTap!;
+    await tester.tap(install);
+    await pumpFrames(tester);
+    expect(requests, hasLength(1));
+    expect(find.text('downloading Kiro'), findsOneWidget);
+    final row = tester.widget<ListPageRow>(find.byKey(const ValueKey('agent-settings-install')));
+    expect(row.onTap, isNull);
+    firstTap();
+    await tester.pump();
+    expect(requests, hasLength(1));
+    final container = ProviderScope.containerOf(tester.element(find.byType(AgentSettingsPage)), listen: false);
+    expect(container.read(agentInstallsProvider)[id], 'downloading Kiro');
+
+    pending.complete({'ok': true});
+    await pumpFrames(tester);
+    expect(container.read(agentInstallsProvider), isEmpty);
+    expect(find.text('登录'), findsOneWidget);
+    expect(find.text('downloading Kiro'), findsNothing);
+    expect(terminal.attaches, isEmpty);
+  });
+
+  testWidgets('Android Codex install survives an unrelated provider read finishing after the native render', (
+    tester,
+  ) async {
+    const id = 'codex';
+    final keys = Completer<AgentApiKeys?>();
+    final pending = Completer<Map<String, Object?>>();
+    final requests = <Map>[];
+    final views = NativePageViews(tester);
+    await open(
+      tester,
+      AgentSettingsPage(backendId: id),
+      id,
+      os: 'android',
+      installVersion: '1.2.3',
+      keys: () => keys.future,
+      answer: (request) {
+        requests.add(request);
+        return pending.future;
+      },
+    );
+    expect(views.settingsRow('agent-settings-install')['enabled'], isTrue);
+    final container = ProviderScope.containerOf(tester.element(find.byType(AgentSettingsPage)), listen: false);
+    expect(container.read(agentApiKeysProvider(id)).isLoading, isTrue);
+    final renderedAction = tester
+        .widget<NativeSettingsPage>(find.byType(NativeSettingsPage))
+        .data
+        .actions['agent-settings-install']!;
+
+    // The native row can be on screen while this real FutureProvider read is
+    // still pending. Its completion must not turn the already rendered install
+    // callback into a silent no-op merely because an AsyncValue identity moved.
+    keys.complete(null);
+    await pumpFrames(tester);
+    expect(container.read(agentApiKeysProvider(id)).isLoading, isFalse);
+    await renderedAction(true);
+    await pumpFrames(tester);
+    expect(requests, hasLength(1));
+    expect(requests.single['op'], 'install');
+    expect(requests.single['backend'], id);
+    expect(views.settingsRow('agent-settings-install')['enabled'], isFalse);
+
+    pending.complete({'ok': true});
+    await pumpFrames(tester);
+    expect(find.text(appL10n.agentBackendInstalled('Example')), findsOneWidget);
+    expect(terminal.attaches, isEmpty);
+  });
+
+  testWidgets('a failed host install reports its tail and can be retried without restarting the page', (tester) async {
+    const id = 'acp:perch';
+    final requests = <Map>[];
+    var installed = false;
+    await open(
+      tester,
+      AgentSettingsPage(backendId: id),
+      id,
+      installVersion: '1.2.3',
+      installedAfterRefresh: () => installed,
+      answer: (request) {
+        requests.add(request);
+        if (requests.length == 1) return {'ok': false, 'tail': ['registry unavailable']};
+        installed = true;
+        return {'ok': true};
+      },
+    );
+    await tester.tap(find.text('安装'));
+    await pumpFrames(tester);
+    expect(requests, hasLength(1));
+    expect(find.text(appL10n.agentBackendInstallFailed('registry unavailable')), findsOneWidget);
+    expect(tester.widget<ListPageRow>(find.byKey(const ValueKey('agent-settings-install'))).onTap, isNotNull);
+    ScaffoldMessenger.maybeOf(tester.element(find.byType(AgentSettingsPage)))?.clearSnackBars();
+
+    await tester.tap(find.text('安装'));
+    await pumpFrames(tester);
+    expect(requests, hasLength(2));
+    expect(requests.map((request) => request['backend']), [id, id]);
+    expect(find.text(appL10n.agentBackendInstalled('Example')), findsOneWidget);
+    expect(find.text('登录'), findsOneWidget);
+    expect(terminal.attaches, isEmpty);
+  });
+
+  testWidgets('a host install timeout is retryable and never automatically replayed', (tester) async {
+    const id = 'acp:devin';
+    final pending = Completer<Map<String, Object?>>();
+    final requests = <Map>[];
+    var installed = false;
+    await open(
+      tester,
+      AgentSettingsPage(backendId: id),
+      id,
+      installVersion: '1.2.3',
+      installedAfterRefresh: () => installed,
+      answer: (request) {
+        requests.add(request);
+        if (requests.length == 1) return pending.future;
+        installed = true;
+        return {'ok': true};
+      },
+    );
+    await tester.tap(find.text('安装'));
+    await pumpFrames(tester);
+    await tester.pump(const Duration(minutes: 10));
+    await pumpFrames(tester);
+    expect(requests, hasLength(1), reason: 'A timeout must not replay the installer');
+    expect(find.text(appL10n.agentBackendInstallFailed(appL10n.agentOpenTimeout)), findsOneWidget);
+    expect(tester.widget<ListPageRow>(find.byKey(const ValueKey('agent-settings-install'))).onTap, isNotNull);
+    ScaffoldMessenger.maybeOf(tester.element(find.byType(AgentSettingsPage)))?.clearSnackBars();
+
+    await tester.tap(find.text('安装'));
+    await pumpFrames(tester);
+    expect(requests, hasLength(2));
+    expect(find.text(appL10n.agentBackendInstalled('Example')), findsOneWidget);
+  });
+
+  testWidgets('an install completing after a host switch cannot refresh or announce success on the new host', (
+    tester,
+  ) async {
+    const id = 'acp:qwen';
+    final pending = Completer<Map<String, Object?>>();
+    final requests = <Map>[];
+    await open(
+      tester,
+      AgentSettingsPage(backendId: id),
+      id,
+      installVersion: '1.2.3',
+      answer: (request) {
+        requests.add(request);
+        return pending.future;
+      },
+    );
+    await tester.tap(find.text('安装'));
+    await pumpFrames(tester);
+    expect(requests, hasLength(1));
+    final container = ProviderScope.containerOf(tester.element(find.byType(AgentSettingsPage)), listen: false);
+    await switchHost(HostConnection(client: DshClient(_Host(null)), isLocal: false));
+    await pumpFrames(tester);
+    expect(container.read(agentBackendsRefreshProvider), 0);
+
+    pending.complete({'ok': true});
+    await pumpFrames(tester);
+    expect(container.read(agentBackendsRefreshProvider), 0);
+    expect(find.text(appL10n.agentBackendInstalled('Example')), findsNothing);
+  });
+
+  testWidgets('a detection timeout suppresses even an advertised installer until the person checks again', (
+    tester,
+  ) async {
+    const id = 'acp:kiro';
+    await open(
+      tester,
+      AgentSettingsPage(backendId: id),
+      id,
+      hint: 'detection timed out',
+      installVersion: '1.2.3',
+    );
+    expect(find.byKey(const ValueKey('agent-settings-install')), findsNothing);
+    expect(find.textContaining('检测超时 · '), findsOneWidget);
+    expect(find.text('重新检测'), findsOneWidget);
+    await tester.tap(find.text('重新检测'));
+    await pumpFrames(tester);
+    expect(refreshes, 1);
+    expect(find.text('登录'), findsOneWidget);
+  });
+
+  testWidgets('an unchecked Codex exposes installation only after an explicit detection includes it', (tester) async {
+    const id = 'codex';
+    await open(
+      tester,
+      AgentSettingsPage(backendId: id),
+      id,
+      unchecked: true,
+      uncheckedAfterRefresh: () => false,
+      installedAfterRefresh: () => false,
+      installVersion: '1.2.3',
+    );
+    expect(find.text('尚未检测'), findsOneWidget);
+    expect(find.byKey(const ValueKey('agent-settings-install')), findsNothing);
+
+    await tester.tap(find.text('重新检测'));
+    await pumpFrames(tester);
+    expect(refreshes, 1);
+    expect(find.byKey(const ValueKey('agent-settings-install')), findsOneWidget);
+    expect(find.text('尚未检测'), findsNothing);
   });
 
   testWidgets('a detection timeout keeps re-check and the manual install command one expansion away', (tester) async {

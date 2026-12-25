@@ -1,6 +1,6 @@
 import 'package:dsh_client/dsh_client.dart';
 
-// The bundled ACP presets without a Host installer. `hint` is human-readable
+// Manual fallback for Hosts without an installer. `hint` is human-readable
 // prose (or even a diagnostic), never shell input. Keep both actions local to
 // the exact preset ID, not the display name a custom agent can also use.
 const terminalAgentSetup = {
@@ -13,9 +13,12 @@ const terminalAgentSetup = {
 
 // Like agy, these are listed whenever the Host returns them (an older Host
 // does not, and a custom agent with the same name has another ID), even
-// before they are installed, so the row can explain how to get them.
+// before they are installed. New Hosts can then offer a one-tap installer;
+// older ones still explain the fixed manual command on the agent's own page.
 const _alwaysListed = {'acp:agy', 'acp:kiro', 'acp:perch', 'acp:devin'};
-bool agentAlwaysListed(String id) => _alwaysListed.contains(id);
+bool agentAlwaysListed(String id, {String? installVersion}) =>
+    _alwaysListed.contains(id) ||
+    (installVersion != null && (id == 'acp:pi' || terminalAgentSetup.containsKey(id)));
 
 // The current Host also advertises an installer on a timed-out probe.
 bool agentDetectionTimedOut(AgentBackendInfo backend) =>

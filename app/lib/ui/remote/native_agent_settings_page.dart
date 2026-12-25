@@ -49,6 +49,9 @@ import 'channels/channel_bits.dart' show agentRouteLabel;
 import 'channels/channel_ops.dart' show openChannelForm;
 import 'model_channels_page.dart';
 
+// Legacy Hosts omit `install` for an installed agent. This set only keeps
+// their update/Pi-repair actions usable; a missing agent always needs the
+// Host's explicit `install.version` capability before we offer installation.
 const _installable = {'claude', 'codex', 'acp:pi', 'acp:agy'};
 
 typedef _SettingsTicket = ({
@@ -142,6 +145,20 @@ class _NativeAgentSettingsPageState extends ConsumerState<NativeAgentSettingsPag
   bool _rowOwns(_SettingsTicket ticket) =>
       _snapshotOwns(ticket) &&
       (ticket.defaults == null || identical(ticket.defaults, ref.read(agentChatDefaultsProvider(_id))));
+
+  // Installing does not depend on keys, channels, availability or chat
+  // defaults. Those providers can finish a real async read between the native
+  // render and its row callback; retiring an otherwise current install merely
+  // because their AsyncValue identity changed made Codex's button a no-op.
+  bool _installOwns(_SettingsTicket ticket) {
+    if (!_owns(ticket) || !_currentRoute) return false;
+    final current = ref.read(agentBackendsProvider).value?.backends.where((b) => b.id == _id).firstOrNull;
+    if (current == null || current.unchecked || agentDetectionTimedOut(current)) return false;
+    return current.installed == ticket.backend.installed &&
+        current.stale == ticket.backend.stale &&
+        current.canUninstall == ticket.backend.canUninstall &&
+        current.installVersion == ticket.backend.installVersion;
+  }
 
   _SettingsTicket _ticket({
     required AsyncValue<AgentBackendsSnapshot?> backends,
@@ -249,7 +266,7 @@ class _NativeAgentSettingsPageState extends ConsumerState<NativeAgentSettingsPag
   }
 
   Future<void> _install(_SettingsTicket ticket) async {
-    if (_operationBusy || _checkingNow || !_rowOwns(ticket)) return;
+    if (_operationBusy || _checkingNow || !_installOwns(ticket)) return;
     final backend = ticket.backend;
     final l10n = context.l10n;
     setState(() => _busy.add('install'));
@@ -923,7 +940,7 @@ class _NativeAgentSettingsPageState extends ConsumerState<NativeAgentSettingsPag
 
     if (!backend.unchecked && !backend.installed) {
       final timedOut = agentDetectionTimedOut(backend);
-      final canInstall = _installable.contains(_id) || backend.installVersion != null;
+      final canInstall = backend.installVersion != null;
       if (canInstall && !timedOut && !(_id == 'acp:pi' && backend.canUninstall)) {
         groups.add(
           data.group('agent-settings-install-group', '', [
