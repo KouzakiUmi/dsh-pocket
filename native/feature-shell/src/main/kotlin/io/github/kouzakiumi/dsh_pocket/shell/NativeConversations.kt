@@ -25,6 +25,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import kotlinx.serialization.Serializable
+import io.github.kouzakiumi.dsh_pocket.settings.WorkspaceBrowser
 import io.github.kouzakiumi.dsh_pocket.settings.AgentSettings
 import io.github.kouzakiumi.dsh_pocket.settings.ChannelSettings
 import io.github.kouzakiumi.dsh_pocket.settings.SkillSettings
@@ -49,6 +50,7 @@ import kotlinx.coroutines.CancellationException
 
 @Serializable private object ChatListRoute
 @Serializable private object RoomsRoute
+@Serializable private object WorkspaceBrowserPage
 @Serializable private object AgentSettingsPage
 @Serializable private object ChannelSettingsPage
 @Serializable private object SkillSettingsPage
@@ -124,6 +126,11 @@ internal fun NativeConversations(strings: L10n, onSettings: () -> Unit, model: C
         }
         composable<ChannelSettingsPage> { ChannelSettings(carrier, strings, back) }
         composable<AgentSettingsPage> { AgentSettings(carrier, strings, back, availability = availability) }
+        composable<WorkspaceBrowserPage> {
+            val selected = model.selection
+            if (selected != null) WorkspaceBrowser(carrier, selected.id, strings, back)
+            else LaunchedEffect(Unit) { back() }
+        }
         composable<RoomsRoute> { HiveRoute(carrier, strings, back) }
         composable<LibraryRoute> {
             SessionLibrary(carrier, strings, back, { id -> model.requestSession(id); back() })
@@ -184,6 +191,8 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
                                 onClick = { expanded = false; navigate(ChannelSettingsPage) }, modifier = Modifier.testTag("open-channels"))
                             DropdownMenuItem(text = { Text(strings.agentSettingsTitle) },
                                 onClick = { expanded = false; navigate(AgentSettingsPage) }, modifier = Modifier.testTag("open-agent-settings"))
+                            if (chat != null) DropdownMenuItem(text = { Text(strings.catalogFiles) },
+                                onClick = { expanded = false; navigate(WorkspaceBrowserPage) }, modifier = Modifier.testTag("open-files"))
                             DropdownMenuItem(text = { Text(strings.hiveTitle) },
                                 onClick = { expanded = false; navigate(RoomsRoute) }, modifier = Modifier.testTag("open-hive"))
                         }
