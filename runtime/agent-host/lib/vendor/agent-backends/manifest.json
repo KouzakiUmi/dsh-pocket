@@ -3,6 +3,7 @@
   "source": "https://github.com/ccch1mneyyy/dsh-TUI",
   "patches": [
     "pocket-codex-context",
+    "pocket-agent-identity",
     "pocket-agy-model",
     "pocket-acp-timeout",
     "pocket-remove-gemini-cli",
@@ -15,8 +16,8 @@
   "commit": "ede33a9878c0a011468fdf54b2f699169f7e8ecf",
   "files": {
     "agent-backends.mjs": {
-      "bytes": 1194509,
-      "sha256": "fc3963b9e5d2cccf1bc214a700518d5aef5cf73b08a138768783e278adc5c21c"
+      "bytes": 1194097,
+      "sha256": "bbabf4fce94cc83f81bf9370beeaf651d9e2a89fbae0bafcc210330c1c769a2e"
     }
   }
 }

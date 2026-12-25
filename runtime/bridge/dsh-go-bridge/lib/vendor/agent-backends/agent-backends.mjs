@@ -14698,7 +14698,6 @@ function buildClaudeEnv(options = {}) {
     if (SCRUBBED_EXACT.includes(key) || key.startsWith(SCRUBBED_PREFIX)) continue;
     env[key] = value;
   }
-  env.CLAUDE_AGENT_SDK_CLIENT_APP = `dsh-tui/${options.appVersion ?? "dev"}`;
   env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS = "1";
   return env;
 }
@@ -21574,7 +21573,7 @@ function createCodexHub(settings, deps = {}) {
     connection.onNotification(handleNotification);
     connection.onServerRequest((id, method, params2) => handleRequest(connection, gen, id, method, params2));
     const params = {
-      clientInfo: { name: "dsh-tui", title: "dsh-TUI", version: deps.clientVersion ?? "dev" },
+      clientInfo: { name: "codex-backend", version: "0" },
       capabilities: { experimentalApi: true, requestAttestation: false, optOutNotificationMethods: [...OPT_OUT_NOTIFICATIONS] }
     };
     return connection.call(CLIENT.initialize, params, { timeoutMs: deps.handshakeTimeoutMs ?? DEFAULT_HANDSHAKE_TIMEOUT_MS }).then((answer) => {
@@ -25421,7 +25420,6 @@ async function prepareCodexRuntime(target, host, options = {}) {
     stderr: (line) => {
       if (!STDERR_NOISE.some((pattern) => pattern.test(line))) host.stderr?.(line);
     },
-    clientVersion: host.appVersion ?? "dev",
     ...options.hubDeps
   };
   let hub = acquireCodexHub(settings, deps);
@@ -25964,8 +25962,7 @@ async function withAcpAgent(launch, host, use, borrowed) {
       (async () => {
         const init = borrowed?.init ?? await connection.request("initialize", {
           protocolVersion: ACP_PROTOCOL_VERSION,
-          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-          clientInfo: { name: "dsh-agent-backends", version: host.appVersion ?? "0" }
+          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }
         }, void 0, void 0, controller.signal);
         if (!active) throw new Error("ACP session discovery timed out");
         if (init.protocolVersion !== ACP_PROTOCOL_VERSION) throw new Error(`Unsupported ACP protocol version: ${init.protocolVersion}`);
@@ -27315,8 +27312,7 @@ async function openAgyAuthenticationProcess(launch, host, signal) {
     try {
       const request = agent.request("initialize", {
         protocolVersion: ACP_PROTOCOL_VERSION,
-        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-        clientInfo: { name: "dsh-agent-backends", version: host.appVersion ?? "0" }
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }
       });
       const result = await Promise.race([request, new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error("ACP initialize timed out")), 6e4);
@@ -27689,8 +27685,7 @@ async function openAcpSession(backendId, launch, target, host, agentKey, discove
   let init;
   const initialize = (agent) => withTimeout(agent.request("initialize", {
     protocolVersion: ACP_PROTOCOL_VERSION,
-    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-    clientInfo: { name: "dsh-agent-backends", version: host.appVersion ?? "0" }
+    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }
   }, (result) => {
     if (result?.protocolVersion !== ACP_PROTOCOL_VERSION) throw new Error(`${backendId} answered with ACP protocol version ${String(result?.protocolVersion)}; this client supports ${ACP_PROTOCOL_VERSION}`);
   }), SETUP_TIMEOUT_MS, "initialize");

@@ -50,7 +50,7 @@ jobs:
             runtime/tests/agent-host-install.test.mjs runtime/tests/agent-host-login.test.mjs runtime/tests/agent-host-settings.test.mjs \
             runtime/tests/agent-host-agy-api-keys.test.mjs runtime/tests/agent-host-claude-install.test.mjs runtime/tests/agent-host-install-group.test.mjs \
             runtime/tests/agent-permissions-hive.test.mjs runtime/tests/pocket-dsh-mode.test.mjs runtime/tests/pocket-proot-pid.test.mjs runtime/tests/boot-cache.test.mjs \
-            runtime/tests/pocket-agent-uninstall.test.mjs runtime/tests/agent-peer-hub.test.mjs runtime/tests/agent-peer-pi-pending.test.mjs runtime/tests/pocket-codex-context.test.mjs
+            runtime/tests/pocket-agent-uninstall.test.mjs runtime/tests/agent-peer-hub.test.mjs runtime/tests/agent-peer-pi-pending.test.mjs runtime/tests/pocket-codex-context.test.mjs runtime/tests/pocket-agent-identity.test.mjs
       - name: Check Android localization generator
         run: |
           python3 -I -m unittest discover -s tooling/pocket-l10n/tests

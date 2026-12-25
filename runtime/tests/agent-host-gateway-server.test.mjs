@@ -161,6 +161,12 @@ test('Same-protocol Fast Path passthrough preserves headers, maps modelSlots, an
       headers: {
         'content-type': 'application/json',
         'x-api-key': ep.token,
+        cookie: 'session=do-not-forward',
+        'user-agent': 'claude-code/1.2.3',
+        originator: 'claude-code',
+        'x-client-request-id': 'req-123',
+        'x-codex-beta-features': 'feature-a',
+        'anthropic-version': '1999-01-01',
         'anthropic-beta': 'prompt-caching-2024-07-31',
       },
       body: JSON.stringify({
@@ -178,6 +184,12 @@ test('Same-protocol Fast Path passthrough preserves headers, maps modelSlots, an
     assert.equal(seen[0].url, '/v1/messages');
     assert.equal(seen[0].headers.authorization, 'Bearer sk-ant-upstream-key');
     assert.equal(seen[0].headers['x-api-key'], undefined);
+    assert.equal(seen[0].headers.cookie, undefined);
+    assert.equal(seen[0].headers['user-agent'], 'claude-code/1.2.3');
+    assert.equal(seen[0].headers.originator, 'claude-code');
+    assert.equal(seen[0].headers['x-client-request-id'], 'req-123');
+    assert.equal(seen[0].headers['x-codex-beta-features'], 'feature-a');
+    assert.equal(seen[0].headers['anthropic-version'], '1999-01-01');
     assert.equal(seen[0].headers['anthropic-beta'], 'prompt-caching-2024-07-31');
     assert.equal(seen[0].headers['x-custom-tenant'], 'acme');
     assert.equal(seen[0].body.model, 'claude-sonnet-custom');
@@ -235,7 +247,14 @@ test('Cross-protocol E2E: Codex Responses SSE -> OpenAI Chat upstream with 2-tur
     // Turn 1
     const r1 = await fetch(`${ep.rootUrl}/responses`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${ep.token}` },
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${ep.token}`,
+        'user-agent': 'codex_cli_rs/0.179.0',
+        originator: 'codex_cli_rs',
+        'x-codex-beta-features': 'remote_compaction_v2',
+        'anthropic-beta': 'must-strip',
+      },
       body: JSON.stringify({
         model: 'gpt-5.4',
         instructions: 'Compute accurately.',
@@ -245,6 +264,10 @@ test('Cross-protocol E2E: Codex Responses SSE -> OpenAI Chat upstream with 2-tur
       }),
     });
     assert.equal(r1.status, 200);
+    assert.equal(upstreamCalls[0].headers['user-agent'], 'codex_cli_rs/0.179.0');
+    assert.equal(upstreamCalls[0].headers.originator, 'codex_cli_rs');
+    assert.equal(upstreamCalls[0].headers['x-codex-beta-features'], 'remote_compaction_v2');
+    assert.equal(upstreamCalls[0].headers['anthropic-beta'], undefined);
     const frames1 = parseSse(await r1.text());
     const completed1 = JSON.parse(frames1[frames1.length - 1].data).response;
     assert.equal(completed1.output[0].type, 'function_call');

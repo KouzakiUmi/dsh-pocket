@@ -10,6 +10,7 @@
 // is not bundled: the backend imports it dynamically, and the agent host installs it
 // on the host when someone picks Claude Code.
 import { patchCodexContext } from './pocket-codex-context.mjs';
+import { patchAgentIdentity } from './pocket-agent-identity.mjs';
 import { patchAcpTimeout } from './pocket-acp-timeout.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -57,11 +58,11 @@ const result = await esbuild.build({
     ].join('\n'),
   },
 });
-const bytes = Buffer.from(patchAcpTimeout(patchCodexContext(result.outputFiles[0].text)));
+const bytes = Buffer.from(patchAgentIdentity(patchAcpTimeout(patchCodexContext(result.outputFiles[0].text))));
 const manifest = {
   scope: 'dsh-TUI src/agent-backends.ts bundled with esbuild (ws, yaml inlined; the Claude Agent SDK stays a dynamic import resolved at run time)',
   source: 'https://github.com/ccch1mneyyy/dsh-TUI',
-  patches: ['pocket-codex-context', 'pocket-acp-timeout'],
+  patches: ['pocket-codex-context', 'pocket-agent-identity', 'pocket-acp-timeout'],
   version,
   commit,
   files: { [BUNDLE]: { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') } },

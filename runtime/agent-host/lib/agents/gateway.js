@@ -51,6 +51,10 @@ const HOP_BY_HOP_HEADERS = new Set([
   'te', 'trailer', 'transfer-encoding', 'upgrade', 'host', 'content-length',
   'accept-encoding',
 ]);
+const INBOUND_EXCLUDED_HEADERS = new Set([
+  ...HOP_BY_HOP_HEADERS,
+  'authorization', 'cookie', 'x-api-key', 'x-goog-api-key',
+]);
 
 const RETRYABLE_STATUSES = new Set([401, 403, 408, 429, 500, 502, 503, 504, 529]);
 
@@ -281,19 +285,19 @@ function buildAuthHeaders(protocol, token, authHeader = 'auto') {
 }
 
 function buildUpstreamHeaders(protocol, token, channel, inboundHeaders, translated, isPost) {
-  const headers = {};
-  if (isPost) headers['content-type'] = 'application/json';
+  const headers = buildAuthHeaders(protocol, token, channel?.authHeader);
 
-  if (!translated && protocol === 'anthropic' && inboundHeaders) {
-    if (typeof inboundHeaders['anthropic-version'] === 'string') {
-      headers['anthropic-version'] = inboundHeaders['anthropic-version'];
-    }
-    if (typeof inboundHeaders['anthropic-beta'] === 'string') {
-      headers['anthropic-beta'] = inboundHeaders['anthropic-beta'];
-    }
+  // The CLI owns its identity and SDK metadata. Forward those headers unchanged
+  // instead of replacing them with the gateway process's defaults.
+  for (const [key, value] of Object.entries(inboundHeaders ?? {})) {
+    if (typeof value !== 'string') continue;
+    const lower = key.toLowerCase();
+    if (INBOUND_EXCLUDED_HEADERS.has(lower)) continue;
+    if (translated && protocol !== 'anthropic' && (lower === 'anthropic-beta' || lower === 'anthropic-version')) continue;
+    headers[lower] = value;
   }
 
-  Object.assign(headers, buildAuthHeaders(protocol, token, channel?.authHeader));
+  if (isPost) headers['content-type'] = 'application/json';
 
   if (channel?.headers && typeof channel.headers === 'object') {
     for (const [k, v] of Object.entries(channel.headers)) {
