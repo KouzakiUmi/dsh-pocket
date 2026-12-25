@@ -70,5 +70,7 @@ app/ios/Engine/
 /app/assets/fonts/WhaleIsland*.ttf
 /app/test/**/goldens/
 /app/test/**/*.png
+!/app/test/wallpaper/fixtures/landscape.png
+!/app/test/wallpaper/fixtures/broken.png
 /packages/dartssh2/test/fixtures/
 /app/test/whale_island/
