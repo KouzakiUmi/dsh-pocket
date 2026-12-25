@@ -276,9 +276,9 @@ class AgentSocketChannelTest {
             val request = args.jsonObject.getValue("request").jsonObject
             assertEquals("k", request.getValue("key").jsonPrimitive.content)
             assertEquals("img", request.getValue("id").jsonPrimitive.content)
-            DshRpcResult.Ok(agentReply(result = buildJsonObject {
+            DshRpcResult.Ok(buildJsonObject {
                 put("base64", Base64.getEncoder().encodeToString(bytes))
-            }))
+            })
         }
         val channel = AgentSocketChannel(carrier)
         try {

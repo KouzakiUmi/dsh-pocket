@@ -200,7 +200,7 @@ class McpSettingsLogicTest {
 
         val unavail = McpSettingsController(
             FakeGateway(caps = McpHostCapabilities()),
-            CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job)),
+            this,
         )
         unavail.load()
         yield()

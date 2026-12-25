@@ -71,7 +71,7 @@ class SkillSettingsLogicTest {
     }
 
     @Test(timeout = 30_000)
-    fun carrierGatewayCallsSkillsListAndPropagatesErrorsWithoutRetry() = runBlocking {
+    fun carrierGatewayCallsSkillsListAndPropagatesErrorsWithoutRetry(): Unit = runBlocking {
         val calls = mutableListOf<Pair<String, JsonObject>>()
         var failNext = false
         val carrier = object : DshCarrier {
@@ -116,7 +116,7 @@ class SkillSettingsLogicTest {
     }
 
     @Test(timeout = 30_000)
-    fun hostSwitchCancelsStaleSessionLoadAndExcludesSubagents() = runBlocking {
+    fun hostSwitchCancelsStaleSessionLoadAndExcludesSubagents(): Unit = runBlocking {
         val s1 = SessionSummary(
             sessionId = "s1",
             updatedAt = Instant.EPOCH,
@@ -177,7 +177,7 @@ class SkillSettingsLogicTest {
     }
 
     @Test(timeout = 30_000)
-    fun localMutationsRequireExplicitConfirmationAndRespectCancel() = runBlocking {
+    fun localMutationsRequireExplicitConfirmationAndRespectCancel(): Unit = runBlocking {
         val skill = LocalSkillSummary(
             name = "open-mail",
             display = "Open Mail",
