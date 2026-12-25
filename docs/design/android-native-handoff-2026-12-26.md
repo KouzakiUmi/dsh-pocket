@@ -17,7 +17,7 @@
 
 ### 会话复核与后续
 
-- 第二轮收尾（羲和接手 `tefea8`，因天舟达 100 轮上限）：合入祝融 `5aaf460c`（`tdvz7p`，创建遇 `workspace/not-found` 时若所选工作区已变则不再误开默认会话）及羲和 `2e10f56c`（`tkt5xw`，[ChannelSettingsTest](../../native/feature-settings/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/settings/ChannelSettingsTest.kt) 新增过期模型拉取不覆盖手动输入与 DSH 绑定渠道不可删除两个回归，共 10 个用例）。`DshSettingsRow` 在 `enabled = false` 时仅省略 `clickable` 并设 `alpha(0.5f)`、缺 `semantics { disabled() }`，后续需在 `core-design` 补齐。鹊桥的 `td7ec3`（审批和后台对账）仍在进行中，保留 `2n8yv-b-dsh` 工作树。
+- 第二轮收尾（羲和接手 `tefea8`，因天舟达 100 轮上限）：已合入祝融 `5aaf460c`（`tdvz7p`，创建遇 `workspace/not-found` 时若所选工作区已变则不再误开默认会话）、羲和 `2e10f56c`（`tkt5xw`，[ChannelSettingsTest](../../native/feature-settings/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/settings/ChannelSettingsTest.kt) 新增过期模型拉取不覆盖手动输入与 DSH 绑定渠道不可删除两个回归，共 10 个用例）以及鹊桥 `4230a0aa`（`td7ec3`，[审批与后台核对表](android-native-approval-audit.md)）。本轮三个临时工作树与分支均已清理。`DshSettingsRow` 在 `enabled = false` 时仅省略 `clickable` 并设 `alpha(0.5f)`、缺 `semantics { disabled() }`，后续需在 `core-design` 补齐；[审批与后台核对表](android-native-approval-audit.md)列出的缺口（自动允许失败未移除去重、`binding` 固定为 `1`、独立壳缺后台服务/通知与 `watchTimeout`/续答闭环）均待后续迁移。
 - CI `51857231314`（`da835b0f`）：`settings-ui (compose)`、`settings-ui (legacy)` 与 `android-tests` 已 `success`；`verify` 仍 `in_progress`，日志待完成后复查。`173c1dad`、`5aaf460c`、`2e10f56c` 及本轮合入提交均**待 CI 验证**。本轮未推送任何分支（含远端 `main` 和 `ci/pocket-ukffv-native`）、未发布、未安装。
 - 同 URL、同会话 ID 切换绑定见 SessionOwnerTest 和 SessionInteractionTest。同一 eventId 在新 clientId 上重送，只允许当前请求对象作答。首次快照被识别为子代理时 SessionControls 撤销写权限，前后台、分叉及队列清理已有对应回归。
 - 正式应用的 quiet 降流策略仍归 ChatController。独立壳暂停时会撤销操作并停止订阅，尚未接入后台保活与通知抑制。SessionCommands.cancel 与 Dart 均只发送 sessionId，不能声称服务端会校验某一次执行。下一步核对后台审批与定时提问，再按下文生产切换清单推进。
