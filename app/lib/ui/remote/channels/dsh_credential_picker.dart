@@ -42,14 +42,14 @@ Future<bool> confirmDshCredential(
   required String ref,
   required Map<String, String> endpoints,
   required List<String> agents,
+  void Function(ModalRoute<dynamic>?)? onRoute,
 }) async {
   final ok = await showAppDialog<bool>(
     context: context,
-    builder: (dialog) => _ConfirmDshCredentialDialog(
-      ref: ref,
-      endpoints: endpoints,
-      agents: agents,
-    ),
+    builder: (dialog) {
+      onRoute?.call(ModalRoute.of(dialog));
+      return _ConfirmDshCredentialDialog(ref: ref, endpoints: endpoints, agents: agents);
+    },
   );
   return ok ?? false;
 }

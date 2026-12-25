@@ -77,9 +77,15 @@ Future<NativePageViews> _pump(
   return views;
 }
 
-Future<void> _waitForRow(WidgetTester tester, NativePageViews views, String id) async {
+Future<void> _waitForRow(
+  WidgetTester tester,
+  NativePageViews views,
+  String id, [
+  bool Function(Map<String, Object?> row)? matches,
+]) async {
   for (var i = 0; i < 100; i++) {
-    if (views.settingsRows.any((row) => row['id'] == id)) return;
+    final ready = views.settingsRows.any((row) => row['id'] == id && (matches?.call(row) ?? true));
+    if (ready) return;
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
     await tester.pump(const Duration(milliseconds: 5));
   }
@@ -263,19 +269,22 @@ void main() {
     await views.settingsTap('key-0');
     await views.actionPick(zh.commonEdit);
     await tester.pumpAndSettle();
-    await views.settingsTap('agent-key-model');
+    final formChannel = views.settingsChannelForRow('agent-key-model');
+    expect(formChannel, isNotNull);
+    await views.settingsTap('agent-key-model', channel: formChannel);
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, 'org/fresh, shared');
     await tester.tap(find.widgetWithText(FilledButton, zh.commonSave));
     await tester.pumpAndSettle();
-    await views.settingsTap('agent-key-secret');
+    await views.settingsTap('agent-key-secret', channel: formChannel);
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, 'test-only-key');
     await tester.tap(find.widgetWithText(FilledButton, zh.commonSave));
     await tester.pumpAndSettle();
-    await views.settingsTap('agent-key-save');
+    await views.settingsTap('agent-key-save', channel: formChannel);
     await tester.pumpAndSettle();
-    await _waitForRow(tester, views, 'key-0');
+    await _waitForRow(tester, views, 'key-0', (row) => (row['detail'] as String? ?? '').contains('org/fresh'));
+    await tester.pumpAndSettle();
     expect(models, 'org/fresh, shared');
     expect(views.settingsRow('key-0')['detail'], contains('org/fresh'));
     final saved = await readAgentChatDefaults(HostRef.local, 'acp:pi');

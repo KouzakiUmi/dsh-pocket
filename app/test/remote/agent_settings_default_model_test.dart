@@ -190,11 +190,11 @@ void main() {
       readChannels: () => current,
     );
     await openModel(tester);
-    await pumpFrames(tester);
+    await tester.pumpAndSettle();
     expect(renders.last['models'].single['id'], 'dsh-go-first/same');
     current = source('second');
     container.invalidate(modelChannelsProvider);
-    await pumpFrames(tester);
+    await tester.pumpAndSettle();
     expect(renders.last['models'].single['id'], 'dsh-go-second/same');
     expect(find.byType(SessionModelPicker), findsOneWidget);
     final channel = getChannel();
@@ -205,11 +205,11 @@ void main() {
       ),
       (_) {},
     );
-    await pumpFrames(tester);
-    for (var i = 0; i < 100 && container.read(agentChatDefaultsProvider('acp:pi')).model == null; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
-      await tester.pump(const Duration(milliseconds: 5));
-    }
+    await tester.pumpAndSettle();
+    await container
+        .read(agentHostDefaultsProvider((host: HostRef.ssh('pc-defaults'), backend: 'acp:pi')).notifier)
+        .forNewChat();
+    await tester.pump();
     expect(container.read(agentChatDefaultsProvider('acp:pi')).model, 'dsh-go-second/same');
   });
 

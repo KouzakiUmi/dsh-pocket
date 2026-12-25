@@ -877,6 +877,22 @@ class _NativeAgentSettingsPageState extends ConsumerState<NativeAgentSettingsPag
         ]),
       );
     }
+    if (snapshot.hasError) {
+      groups.add(
+        data.group('agent-settings-error-group', '', [
+          data.info(
+            'agent-settings-error',
+            l10n.agentBackendDetectFailed,
+            featureErrorText(l10n.agentBackendDetectFailed, snapshot.error!),
+          ),
+          data.link('agent-settings-retry', l10n.commonRetry, () {
+            if (_owns(ticket) && identical(ticket.backends, ref.read(agentBackendsProvider))) {
+              ref.read(agentBackendsRefreshProvider.notifier).refresh(include: _id);
+            }
+          }),
+        ]),
+      );
+    }
     groups.add(
       data.group('agent-settings-detect-group', '', [
         data.entry(
