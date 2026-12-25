@@ -25,6 +25,21 @@ class ChatHostModelTest {
         assertEquals(listOf("gone"), removed)
     }
 
+    @Test fun changedWorkspaceDuringCreateNeverOpensTheDefaultChat(): Unit = runBlocking {
+        val missing = DshRemoteException("workspace/not-found", "removed")
+        val calls = mutableListOf<String?>()
+        var selected = true
+        val error = runCatching {
+            createInWorkspace("gone", { error("must not clear another selection") }, { selected }) { id, _ ->
+                calls.add(id)
+                selected = false
+                throw missing
+            }
+        }.exceptionOrNull()
+        assertSame(missing, error)
+        assertEquals(listOf("gone"), calls)
+    }
+
     @Test fun unscopedLocalChatUsesTheGuestWorkspace(): Unit = runBlocking {
         createInWorkspace(null, { error("no workspace selected") }) { id, cwd ->
             assertEquals(null, id)
