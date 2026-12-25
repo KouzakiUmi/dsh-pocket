@@ -1,6 +1,30 @@
 # DSH Pocket Android 原生重构交接 · 2026-12-26
 
-**先修 Kiro 取消下载回归，再核对未提交的渠道设置。** 用户要求先收尾交接，功能开发已暂停。正式应用仍由 Flutter 启动，独立原生壳可以单独验证。当前没有可据此发布的全量原生版本。
+## 2026-12-26 续接记录 · room/2n8yv
+
+天舟从本地 `0a898330` 接手，已刷新 origin 并核查所有分支、工作树和历史补丁。手机只做轻量检查，重型验证交给 CI。用户本轮仅授权推送 `ci/pocket-ukffv-native`。正式入口仍由 Flutter 启动，未改远端 main、未发布、未安装。根目录发布说明仍对应 `2.3.22+1`，以下功能属于独立壳开发进度。
+
+| 来源 | 本地 main 落点 | 验收范围 |
+| --- | --- | --- |
+| 祝融 `7a343be9`、天舟 `0a90f9fc` | [安装器回归](../../runtime/tests/agent-host-install.test.mjs) | 两个安装器均通过回环 HTTP 读取部分 ZIP，收到进度后取消，检查 AbortError、连接关闭和空目录。校验和、大小、版本及禁止覆盖由独立用例检查。沿用 `f6255d7e` 的写入流关闭逻辑 |
+| `ukffv/3a-dsh` 的 `t89s8a`，基线 `b86023aa`，补丁 `daf9871f` | 天舟 `fc6b948d`、`74e5d533`、`173c1dad`，羲和 `49515050` 经 `6d060158` 合入 | 独立壳更多菜单 → 模型渠道。复用 [ModelRoutes](../../native/feature-settings/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/settings/ModelRoutes.kt) 和主线列表，接入拉取模型、确认删除、网关与账号状态、备注、连接方式和认证头。保留地址校验、换址重输密钥与写后回读 |
+| 鹊桥 `96144d1d` 和最终修订 `a5adef7d` | `100b9ca7`、`da835b0f` | 设备用例沿用 ChannelSettingsTest，覆盖分配、撤回和不支持渠道的主机重试。协议回归在 ModelRoutesTest。两类均在 CI 报告必查清单 |
+| Dart 的 createSessionInWorkspace 与 LocalPaths.workspace | 天舟 `cc4eac04`、`f4e7d0a9` | 抽屉、新会话按钮及 /new 经 [ChatHostModel](../../native/feature-shell/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/shell/ChatHostModel.kt) 创建。明确收到 workspace/not-found 后才改用 /root/workspace 一次。主机或会话失效、超时和拒绝均不会触发再次创建。回归位于 ChatHostModelTest 和 session_tests 的 workspace/session_creation_test.dart |
+
+旧代码的另一套页面、控制器和写入后本地拼接结果没有整批移植。主线在保存成功后逐项确认分配，按当前渠道 ID 撤回，避免误清同一 Agent 的其他渠道。自定义头与环境变量不进入页面状态，含这些字段的地址只读。已绑定 DSH 独立提供商的渠道不能在此删除，仍需实现跨存储解绑。渠道速度探测、网关逐路统计及高级字段的完整编辑仍待迁移。
+
+本轮三个临时工作树和分支已核对并清理。原 `ukffv/3a-dsh` 六个未提交文件仍原样保留，含与主线决策不同的暂存分配及单独详情页。原 `ukffv/3a-files` 干净，文件浏览已由 `12a75a2f` 接入，原房间占用情况无法确认。天舟继续跟踪这两处旧现场，未清理参考树或主树原有未跟踪文件。
+
+### 会话复核与后续
+
+- 第二轮收尾（羲和接手 `tefea8`，因天舟达 100 轮上限）：合入祝融 `5aaf460c`（`tdvz7p`，创建遇 `workspace/not-found` 时若所选工作区已变则不再误开默认会话）及羲和 `2e10f56c`（`tkt5xw`，[ChannelSettingsTest](../../native/feature-settings/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/settings/ChannelSettingsTest.kt) 新增过期模型拉取不覆盖手动输入与 DSH 绑定渠道不可删除两个回归，共 10 个用例）。`DshSettingsRow` 在 `enabled = false` 时仅省略 `clickable` 并设 `alpha(0.5f)`、缺 `semantics { disabled() }`，后续需在 `core-design` 补齐。鹊桥的 `td7ec3`（审批和后台对账）仍在进行中，保留 `2n8yv-b-dsh` 工作树。
+- CI `51857231314`（`da835b0f`）：`settings-ui (compose)`、`settings-ui (legacy)` 与 `android-tests` 已 `success`；`verify` 仍 `in_progress`，日志待完成后复查。`173c1dad`、`5aaf460c`、`2e10f56c` 及本轮合入提交均**待 CI 验证**。本轮未推送任何分支（含远端 `main` 和 `ci/pocket-ukffv-native`）、未发布、未安装。
+- 同 URL、同会话 ID 切换绑定见 SessionOwnerTest 和 SessionInteractionTest。同一 eventId 在新 clientId 上重送，只允许当前请求对象作答。首次快照被识别为子代理时 SessionControls 撤销写权限，前后台、分叉及队列清理已有对应回归。
+- 正式应用的 quiet 降流策略仍归 ChatController。独立壳暂停时会撤销操作并停止订阅，尚未接入后台保活与通知抑制。SessionCommands.cancel 与 Dart 均只发送 sessionId，不能声称服务端会校验某一次执行。下一步核对后台审批与定时提问，再按下文生产切换清单推进。
+
+## 上一轮交接快照 · room/ukffv
+
+以下为接手时的历史记录，原 CI 失败和渠道工作树的当前处理结果见上方续接记录。
 
 ## 从哪里接手
 
