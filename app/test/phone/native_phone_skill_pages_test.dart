@@ -13,6 +13,7 @@ import 'package:dsh_app/ui/phone/phone_skill_detail_page.dart';
 import 'package:dsh_app/ui/phone/phone_skill_script_page.dart';
 import 'package:dsh_app/ui/settings/native_settings_page.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -110,7 +111,7 @@ final _connectionProvider = StateProvider<AsyncValue<HostConnection?>>((ref) => 
 
 class _Native extends FakePhoneNative {
   Future<Map<String, Object?>>? rename;
-  Future<Map<String, Object?>> remove;
+  Future<Map<String, Object?>>? remove;
   Map<String, Object?> current = _skill();
   bool deleted = false;
 
@@ -231,6 +232,20 @@ ProviderContainer _container(WidgetTester tester) =>
 Future<void> _tap(WidgetTester tester, NativePageViews views, String id) async {
   await views.settingsTap(id);
   await _settle(tester);
+}
+
+/// Keeps short save/accept notices visible instead of settling past them.
+Future<void> _tapNow(WidgetTester tester, NativePageViews views, String id) async {
+  final channel = views.settingsChannel!;
+  await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+    channel.name,
+    channel.codec.encodeMethodCall(
+      MethodCall('row', {'viewEpoch': views.settings!['viewEpoch'], 'id': id, 'value': true}),
+    ),
+    (_) {},
+  );
+  await tester.pump();
+  await tester.pump();
 }
 
 Future<void> _edit(WidgetTester tester, NativePageViews views, String id, String text) async {
@@ -395,12 +410,13 @@ void main() {
     }
     await _edit(tester, opened.views, 'phone-skill-edit-section-1', '  第一行\n第二行  ');
     expect(_row(opened.views, 'phone-skill-edit-section-1')['detail'], '第一行\n第二行');
-    await _tap(tester, opened.views, 'phone-skill-edit-save');
+    await _tapNow(tester, opened.views, 'phone-skill-edit-save');
     expect(native.callsOf('skills.save').single.arguments, {
       'name': _name,
       'sectionEdits': {'steps': '第一行\n第二行'},
     });
     expect(find.text(zh.phoneSkillSaved), findsOneWidget);
+    await _settle(tester);
     expect(find.byType(PhoneSkillEditPage), findsNothing);
   });
 
@@ -423,13 +439,14 @@ void main() {
     expect(tester.widget<NativeSettingsPage>(find.byType(NativeSettingsPage)).targetRow, 'phone-skill-edit-error');
     expect(_row(opened.views, 'phone-skill-edit-save')['enabled'], isTrue);
     native.results.remove('skills.accept');
-    await _tap(tester, opened.views, 'phone-skill-edit-save');
+    await _tapNow(tester, opened.views, 'phone-skill-edit-save');
     expect(native.callsOf('skills.accept').last.arguments, {
       'draftId': 'd1',
       'edited': _sections,
       'acceptedFingerprint': 'version-a',
     });
     expect(find.text(zh.phoneSkillAccepted('微信发语音')), findsOneWidget);
+    await _settle(tester);
     expect(handled, 1);
   });
 

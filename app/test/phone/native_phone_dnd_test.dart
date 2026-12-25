@@ -117,6 +117,21 @@ Future<void> _tap(WidgetTester tester, NativePageViews views, String id, {Object
   await _settle(tester);
 }
 
+/// Emits a row tap without the long settle used by ordinary assertions, so a
+/// transient success notice is still visible when the test checks it.
+Future<void> _tapNotice(WidgetTester tester, NativePageViews views, String id) async {
+  final channel = views.settingsChannel!;
+  await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+    channel.name,
+    channel.codec.encodeMethodCall(
+      MethodCall('row', {'viewEpoch': views.settings!['viewEpoch'], 'id': id, 'value': true}),
+    ),
+    (_) {},
+  );
+  await tester.pump();
+  await tester.pump();
+}
+
 Map<String, Object?> _readyShizuku() =>
     privilegedStatus(recommended: 'shizuku', shizukuApp: true, provider: 'shizuku', running: true, granted: true);
 
@@ -260,6 +275,8 @@ void main() {
     expect(find.byType(RiskNoticeSheet), findsOneWidget);
     native.onStatus = () async => throw PlatformException(code: 'offline');
     expect(await _container(tester).read(phoneProvider.notifier).refreshStatus(), isFalse);
+    await tester.tap(find.byKey(const ValueKey('risk-silence')));
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('risk-confirm')));
     await _settle(tester, 10);
     expect(_actingCalls(native), isEmpty);
@@ -288,9 +305,10 @@ void main() {
     expect(views.settingsRow('dnd-shizuku-use')['title'], zh.phoneDndEnableWith('shizuku'));
     expect(_actingCalls(native), isEmpty);
 
-    await _tap(tester, views, 'dnd-shizuku-use');
+    await _tapNotice(tester, views, 'dnd-shizuku-use');
     expect(native.callsOf('setBackgroundMode').single.arguments, {'mode': 'shizuku'});
     expect(find.text(zh.phoneDndEnabled), findsOneWidget);
+    await _settle(tester);
     expect(views.settingsRow('dnd-using')['title'], zh.phoneDndUsing('Shizuku'));
     expect(views.settingsGroups.singleWhere((g) => g['id'] == 'dnd-current')['title'], zh.phoneDndChannels);
     // Folded back once it works; the others wait under 更换连接方式.
@@ -302,9 +320,10 @@ void main() {
     expect(views.settingsGroups.singleWhere((g) => g['id'] == 'dnd-choices')['title'], '');
 
     native.calls.clear();
-    await _tap(tester, views, 'dnd-close');
+    await _tapNotice(tester, views, 'dnd-close');
     expect(native.callsOf('setBackgroundMode').single.arguments, {'mode': 'off'});
     expect(find.text(zh.phoneDndDisabled), findsOneWidget);
+    await _settle(tester);
     expect(_ids(views), isNot(contains('dnd-using')));
   });
 
@@ -400,6 +419,8 @@ void main() {
 
     native.results['setBackgroundMode'] = {'ok': false, 'reason': reason};
     await _tap(tester, views, 'dnd-root-use');
+    await tester.tap(find.byKey(const ValueKey('risk-silence')));
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('risk-confirm')));
     await _settle(tester, 10);
     expect(native.callsOf('setBackgroundMode').single.arguments, {'mode': 'root'});
@@ -511,9 +532,10 @@ void main() {
     expect(views.settingsRow('dnd-channel-adb')['detail'], zh.phoneDndStateNotPaired);
     expect(views.settingsRow('dnd-adb-for')['title'], zh.phoneDndAdbFor);
     expect(views.settingsRow('dnd-adb-next')['title'], zh.phoneDndPairNext);
-    await _tap(tester, views, 'dnd-adb-start-pairing');
+    await _tapNotice(tester, views, 'dnd-adb-start-pairing');
     expect(native.callsOf('adbStartPairing'), hasLength(1));
     expect(find.text(zh.phoneDndPairingNotificationSent), findsOneWidget);
+    await _settle(tester);
 
     expect(_ids(views), isNot(contains('dnd-adb-manual-pair')));
     await _tap(tester, views, 'dnd-fold-adb-pairing-help');
@@ -560,9 +582,10 @@ void main() {
     await _tap(tester, views, 'dnd-channel-adb');
     expect(views.settingsRow('dnd-channel-adb')['detail'], zh.phoneDndPaired);
     expect(views.settingsRow('dnd-adb-next')['title'], zh.phoneDndPairedConnect);
-    await _tap(tester, views, 'dnd-adb-connect');
+    await _tapNotice(tester, views, 'dnd-adb-connect');
     expect(native.callsOf('adbConnect').single.arguments, isNull);
     expect(find.text(zh.phoneDndConnected), findsOneWidget);
+    await _settle(tester);
 
     native.results['adbConnect'] = {'ok': false, 'reason': '无线调试连接失败'};
     await _tap(tester, views, 'dnd-adb-connect');

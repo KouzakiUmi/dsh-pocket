@@ -14,7 +14,7 @@ String _node(MdNode node) => switch (node) {
   MdUnorderedList(:final items) => 'bullets(${items.map(_item).join('|')})',
   MdOrderedList(:final start, :final items) => 'ordered($start,${items.map(_item).join('|')})',
   MdTable(:final aligns, :final header, :final rows) =>
-    'table(${aligns.name},${_row(header)},${rows.map(_row).join('|')})',
+    'table(${aligns.map((align) => align.name).join(',')},${_row(header)},${rows.map(_row).join('|')})',
   MdBlockLatex(:final tex) => 'math($tex)',
   MdInlineLatex(:final tex) => 'inlineMath($tex)',
   MdBold(:final children) => 'bold(${_signature(children)})',

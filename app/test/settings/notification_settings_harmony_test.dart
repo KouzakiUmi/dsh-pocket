@@ -127,6 +127,7 @@ void main() {
   }
 
   Future<void> pump(WidgetTester tester, String os, {NotifyChannel? channel}) async {
+    await tester.pumpWidget(const SizedBox.shrink());
     tester.view.devicePixelRatio = 2;
     tester.view.physicalSize = const Size(390 * 2, 2400 * 2);
     addTearDown(tester.view.reset);

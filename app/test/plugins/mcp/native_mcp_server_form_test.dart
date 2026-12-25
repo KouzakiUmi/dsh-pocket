@@ -129,7 +129,7 @@ Future<_Pumped> _pump(
   WidgetTester tester, {
   CustomMcpServer? existing,
   List<CustomMcpServer> servers = const [],
-  List<ConnectorAccount?> accounts = const [],
+  List<ConnectorAccount> accounts = const [],
   McpServerRowApi? rowApi,
   String os = 'android',
   _Host? host,

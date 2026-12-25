@@ -6,6 +6,7 @@ import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/ui/chat/horizontal_drag_region.dart';
 import 'package:dsh_app/ui/chat/native_composer_editor.dart';
 import 'package:dsh_app/ui/shell/drawer_drag.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -503,6 +504,8 @@ void main() {
     });
 
     testWidgets('non-Android composer long press still selects text with side drags present', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       var drawerStarts = 0;
       var quickStarts = 0;
       await pumpComposer(

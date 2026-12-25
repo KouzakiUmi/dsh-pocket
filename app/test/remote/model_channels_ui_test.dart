@@ -9,9 +9,7 @@ import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/agent_backend_state.dart';
 import 'package:dsh_app/state/agent_live_state.dart';
 import 'package:dsh_app/state/android_features.dart';
-import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/model_channels_state.dart';
-import 'package:flutter/services.dart';
 import 'package:dsh_app/ui/remote/channels/agent_channel_sheet.dart';
 import 'package:dsh_app/ui/remote/channels/channel_bits.dart';
 import 'package:dsh_app/ui/remote/model_channel_page.dart';
@@ -367,58 +365,9 @@ void main() {
     expect(find.byKey(const ValueKey('channel-official')), findsOneWidget);
   });
 
+  // DSH credential import is Android-native now; its form regression lives in
+  // native_model_channel_test.dart rather than this legacy Flutter-form suite.
   group('form', () {
-    testWidgets('DSH import requires manual target and confirmation and sends only a ticket', (tester) async {
-      const channel = MethodChannel('dsh/native/credential_import');
-      const ticket = '0123456789abcdef0123456789abcdef';
-      final host = _Host();
-      final approved = <Map>[];
-      final messenger = tester.binding.defaultBinaryMessenger;
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        if (call.method == 'names') return ['WORK_API_KEY'];
-        expect(call.method, 'approve');
-        approved.add(call.arguments as Map);
-        return ticket;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-      final local = HostConnection(client: DshClient(DshConnection(Uri.parse('http://127.0.0.1:9'))), isLocal: true);
-      await _pump(tester, ModelChannelPage(all: host.state, forBackend: 'claude'), [
-        ..._overrides(host),
-        activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(local)),
-        // Keep this legacy Flutter-form regression; Android's native mirror is
-        // covered by native_model_channel_test.dart.
-        operatingSystemProvider.overrideWithValue('ios'),
-      ]);
-      Future<void> tap(String key) async {
-        await tester.tap(find.byKey(ValueKey(key)));
-        await _settle(tester);
-      }
-
-      await tap('channel-import-dsh');
-      await tap('dsh-credential-ref-WORK_API_KEY');
-      await tap('dsh-credential-preset-deepseek');
-      expect(find.byKey(const ValueKey('channel-key')), findsNothing);
-      await tap('channel-save');
-      expect(host.saves, isEmpty);
-      expect(approved, isEmpty);
-      final row = find.byKey(const ValueKey('channel-user-claude'));
-      await _reveal(tester, row);
-      final toggle = find.descendant(of: row, matching: find.byType(Switch));
-      expect(tester.widget<Switch>(toggle).value, isFalse);
-      await tester.tap(toggle);
-      await _settle(tester);
-      await tap('channel-save');
-      await tap('dsh-credential-confirm-cancel');
-      expect(host.saves, isEmpty);
-      expect(approved, isEmpty);
-      await tap('channel-save');
-      await tap('dsh-credential-confirm-ok');
-      expect(approved.single['ref'], 'WORK_API_KEY');
-      expect(approved.single['endpoints'], host.saves.single['endpoints']);
-      expect(host.saves.single['key'], isNull);
-      expect(host.saves.single['dshImport'], ticket);
-    });
-
     testWidgets('a preset fills everything and locks nothing; several addresses, typed models, a test, saved whole', (
       tester,
     ) async {

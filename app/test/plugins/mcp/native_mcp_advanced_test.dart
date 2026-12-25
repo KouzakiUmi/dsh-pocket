@@ -24,6 +24,7 @@ import '../../support/native_page_views.dart';
 CustomMcpServer _server() => const CustomMcpServer(
   id: 'mcp-server-docs',
   name: 'docs',
+  inherited: false,
   state: 'on',
   raw: {'transport': 'streamable-http', 'url': 'https://mcp.example.com/v1'},
 );

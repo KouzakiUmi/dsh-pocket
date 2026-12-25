@@ -184,6 +184,20 @@ Future<void> _tap(WidgetTester tester, NativePageViews views, String id, {Object
   await _settle(tester);
 }
 
+/// Keeps short import errors visible instead of settling past their SnackBar.
+Future<void> _tapImport(WidgetTester tester, NativePageViews views) async {
+  final channel = views.settingsChannel!;
+  await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+    channel.name,
+    channel.codec.encodeMethodCall(
+      MethodCall('row', {'viewEpoch': views.settings!['viewEpoch'], 'id': 'phone-skills-import', 'value': true}),
+    ),
+    (_) {},
+  );
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 100));
+}
+
 Future<void> _openPanel(WidgetTester tester, NativePageViews views, String id) async {
   await _tap(tester, views, id);
   expect(find.byType(NativeActionPanel), findsOneWidget);
@@ -264,7 +278,7 @@ Future<({FakePhoneNative native, NativePageViews views})> _openImport(
   addTearDown(() => FilePickerPlatform.instance = original);
   final fake = native ?? (FakePhoneNative()..results['skills.previewImport'] = _preview);
   final views = await _pump(tester, native: fake);
-  await _tap(tester, views, 'phone-skills-import');
+  await _tapImport(tester, views);
   return (native: fake, views: views);
 }
 

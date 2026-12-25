@@ -222,7 +222,7 @@ void main() {
     expect(await _stored(), isEmpty);
   });
 
-  testWidgets('an older render timing out after a newer success keeps the same editor usable', (tester) async {
+  testWidgets('a stalled render times out into retry and retry keeps the same edits usable', (tester) async {
     final native = _NativeItems(tester.binding.defaultBinaryMessenger);
     addTearDown(native.dispose);
     await _pump(tester);
@@ -232,19 +232,23 @@ void main() {
     native.renderGate = pending;
     await native.emit(tester, 'toggle', _toggle(1, 1, 'remote', true));
     expect(native.renders.last['revision'], 1);
-    native.renderGate = null;
-    await native.emit(tester, 'move', _move(1, 2, 'remote', 0));
-    await tester.pumpAndSettle();
-    expect(native.renders.last['revision'], 2);
 
     await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.byKey(_retryKey), findsOneWidget);
+    expect(find.byType(AndroidView), findsNothing);
+    expect(native.channels, hasLength(1));
     pending.complete();
     await tester.pumpAndSettle();
-    expect(find.byKey(_retryKey), findsNothing);
-    expect(find.byType(AndroidView), findsOneWidget);
-    expect(native.channels, hasLength(1));
-    await native.emit(tester, 'toggle', _toggle(1, 3, 'engine', false));
-    expect(await _stored(), ['remote', 'plugins', 'settings']);
+
+    await tester.tap(find.byKey(_retryKey));
+    await tester.pumpAndSettle();
+    expect(native.channels, hasLength(2));
+    expect(native.renders.last['viewEpoch'], 2);
+    expect(native.renders.last['revision'], 0);
+    expect(_rows(native.renders.last).singleWhere((row) => row['id'] == 'remote')['checked'], isTrue);
+    await native.emit(tester, 'toggle', _toggle(2, 1, 'engine', false));
+    expect(await _stored(), ['plugins', 'settings', 'remote']);
   });
 
   testWidgets('retry starts a new generation and rejects retired, duplicate, gapped and malformed actions', (

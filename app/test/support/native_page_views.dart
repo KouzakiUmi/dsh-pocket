@@ -14,6 +14,7 @@ class NativePageViews {
   NativePageViews(this.tester) {
     messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
       if (call.method == 'resize') return call.arguments;
+      if (call.method == 'dispose') return null;
       if (call.method != 'create') return null;
       final args = call.arguments as Map;
       final type = args['viewType'];
@@ -39,7 +40,9 @@ class NativePageViews {
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       return args['id'];
     });
-    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform_views, null));
+    // AndroidView controllers can dispose after test tear-down has started. Keep
+    // a quiet handler so that late dispose calls do not become plugin errors.
+    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async => null));
   }
 
   final WidgetTester tester;

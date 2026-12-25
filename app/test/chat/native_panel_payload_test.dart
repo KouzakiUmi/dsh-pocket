@@ -62,14 +62,16 @@ void main() {
 
     await tester.pumpWidget(
       testApp(
-        NativePanel(
-          viewType: viewType,
-          errorIcon: AppIcons.offline,
-          model: {'text': 'x' * 1000},
-          maxPayloadBytes: 128,
-          inlineRetry: true,
-          retryKey: retry,
-          onAction: (_) async {},
+        Scaffold(
+          body: NativePanel(
+            viewType: viewType,
+            errorIcon: AppIcons.offline,
+            model: {'text': 'x' * 1000},
+            maxPayloadBytes: 128,
+            inlineRetry: true,
+            retryKey: retry,
+            onAction: (_) async {},
+          ),
         ),
       ),
     );
