@@ -265,7 +265,7 @@ object DshBundledFontLoader {
     fun loadBundledTypeface(
         assets: AssetManager,
         family: String,
-        assetPath: (String) -> String = { it },
+        assetPath: (String) -> String = { BuildConfig.FONT_ASSET_PREFIX + it },
     ): AndroidTypeface {
         val file = when (family) {
             FontResolver.FAMILY_DSH_ICONS -> DSH_ICONS_FILE
@@ -299,7 +299,7 @@ object DshBundledFontLoader {
     fun loadBundledFontFamily(
         assets: AssetManager,
         family: String,
-        assetPath: (String) -> String = { it },
+        assetPath: (String) -> String = { BuildConfig.FONT_ASSET_PREFIX + it },
     ): FontFamily? {
         familyCache[family]?.let { return it }
         return try {

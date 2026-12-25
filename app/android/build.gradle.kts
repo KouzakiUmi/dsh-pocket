@@ -1,3 +1,6 @@
+// Reuse the font files already packaged by the host in debug builds.
+extra["pocketFontPrefix"] = "flutter_assets/assets/fonts/"
+
 allprojects {
     repositories {
         if (System.getenv("DSH_MAVEN_MIRRORS") != "0") {

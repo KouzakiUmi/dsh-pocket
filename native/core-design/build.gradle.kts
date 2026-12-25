@@ -5,15 +5,22 @@ plugins {
     alias(libs.plugins.serialization)
 }
 
+val fontPrefix = rootProject.findProperty("pocketFontPrefix") as String?
 android {
     namespace = "io.github.kouzakiumi.dsh_pocket.core.design"
     compileSdk = 36
     defaultConfig {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "FONT_ASSET_PREFIX", "\"${fontPrefix.orEmpty()}\"")
     }
-    sourceSets.getByName("main").assets.srcDir("../../app/assets/fonts")
-    buildFeatures { compose = true }
+    if (fontPrefix == null) {
+        sourceSets.getByName("main").assets.srcDir("../../app/assets/fonts")
+    }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

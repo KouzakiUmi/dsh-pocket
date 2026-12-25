@@ -247,7 +247,7 @@ fun DshHoldToConfirmDialog(
                                     onLongClick(label = confirmLabel) {
                                         if (!fired) {
                                             fired = true
-                                            onConfirm()
+                                            confirm()
                                         }
                                         true
                                     }
