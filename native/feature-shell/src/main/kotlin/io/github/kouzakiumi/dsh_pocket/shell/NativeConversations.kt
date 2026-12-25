@@ -1,5 +1,10 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -341,10 +346,84 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         initialDraft = chat.draft,
         draftClearToken = chat.clearToken,
     )
+    var slash by remember(chat) { mutableStateOf<String?>(null) }
+    var catalog by remember(actions) { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(actions, slash != null) {
+        if (actions != null && slash != null) {
+            catalog = try {
+                actions.commands.commandNames()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+    }
+    val query = slash
+    if (query != null && query.none { it.isWhitespace() }) {
+        val matches = (listOf("model", "new") + catalog).distinct().filter { it.startsWith(query, true) }
+        if (matches.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            matches.take(3).forEach { command ->
+                TextButton(onClick = {
+                    chat.draft = slashCompletion(chat.draft, command).text
+                    chat.draftVersion++
+                }, enabled = !chat.busy, modifier = Modifier.weight(1f)) {
+                    Text("/$command", maxLines = 1)
+                }
+            }
+        }
+    }
+    chat.commandResult?.let { output ->
+        AlertDialog(onDismissRequest = { chat.commandResult = null },
+            text = { Text(output, Modifier.verticalScroll(rememberScrollState())) },
+            confirmButton = { TextButton(onClick = { chat.commandResult = null }) { Text(strings.commonClose) } })
+    }
+
+    // The recognizer owns recording and consent. Only its final text becomes an editable draft.
+    var listeningFor by remember { mutableStateOf<Conversation?>(null) }
+    val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { response ->
+        val intended = listeningFor
+        listeningFor = null
+        if (intended === chat && chat === model.selection && response.resultCode == Activity.RESULT_OK) {
+            val result = response.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            if (!result.isNullOrBlank() && chat.draft.isBlank()) {
+                chat.draft = result
+                chat.draftVersion++
+            } else if (result.isNullOrBlank()) model.error = strings.speechListenFailed
+        }
+    }
+    val dictation = ChatComposerVoice(
+        state = if (listeningFor == null) ComposerVoiceState.Idle else ComposerVoiceState.Starting,
+        onStart = {
+            if (listeningFor == null && model.selection === chat) {
+                listeningFor = chat
+                try {
+                    speech.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, strings.locale.tag)
+                        .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true))
+                } catch (_: RuntimeException) {
+                    listeningFor = null
+                    model.error = strings.speechListenFailed
+                }
+            }
+        },
+        onRelease = {}, onStop = {}, onCancel = { listeningFor = null },
+    )
     ChatScreen(state, strings, ChatScreenCallbacks(
+        voice = dictation,
+        onSlashQuery = { slash = it },
         onSend = { draft ->
             if (actions != null && !images.busy && images.attachments == draft.attachments) {
-                model.send(chat, actions, draft, images.images, strings.stateSendFailed) {
+                val line = draft.text.trim()
+                if (draft.attachments.isEmpty() && draft.quote == null && line.startsWith("/")) {
+                    when (line) {
+                        "/" -> Unit
+                        "/model" -> { chat.clearToken++; chooseModel = true }
+                        "/new" -> create()
+                        else -> model.command(chat, actions, draft, strings.chatCommandFailed)
+                    }
+                } else model.send(chat, actions, draft, images.images, strings.stateSendFailed) {
                     draft.attachments.forEach { images.remove(it.id) }
                 }
             }

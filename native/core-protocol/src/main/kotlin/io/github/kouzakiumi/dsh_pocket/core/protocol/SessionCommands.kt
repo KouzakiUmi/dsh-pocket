@@ -94,6 +94,27 @@ class SessionCommands internal constructor(
         require(sessionId.isNotBlank()) { "sessionId must not be blank" }
     }
 
+    suspend fun commandNames(): List<String> {
+        val value = rpc.call("commands/list", buildJsonObject { put("agentId", sessionId) })
+        return (value as? JsonArray ?: throw DshProtocolException("Invalid command catalog"))
+            .mapNotNull { (it as? JsonObject)?.stringValue("name") }
+            .filter { name -> name.isNotEmpty() && name != "export" &&
+                name.none { it.isWhitespace() || it.isISOControl() || it == '/' } }
+            .distinct()
+    }
+
+    suspend fun executeCommand(line: String): String? {
+        require(line.startsWith("/") && line.length > 1)
+        val response = rpc.call("commands/execute", buildJsonObject {
+            put("agentId", sessionId)
+            put("line", line)
+            putJsonArray("submittedAttachments") {}
+        }) as? JsonObject
+        val result = response?.get("result") as? JsonObject
+        if (result?.stringValue("kind") != "success") throw DshProtocolException("Command was not confirmed")
+        return result.stringValue("text")
+    }
+
     /**
      * Sends `session/prompt` once and returns the `requestId` sent to the Host.
      * Content must include non-whitespace [text], at least one image, or at least one file receipt.

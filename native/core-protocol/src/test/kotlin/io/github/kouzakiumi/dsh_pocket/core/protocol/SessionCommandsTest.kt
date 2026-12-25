@@ -39,6 +39,23 @@ class SessionCommandsTest {
         val endpoints: List<String> get() = calls.map { it.endpoint }
     }
 
+    @Test fun hostCommandUsesTheSelectedAgentAndRequiresAcknowledgement(): Unit = runBlocking {
+        val rpc = FakeRpc { endpoint, _ ->
+            kotlinx.serialization.json.Json.parseToJsonElement(
+                if (endpoint == "commands/list") """[{"name":"plan"},{"name":"export"},{"name":"plan"}]"""
+                else """{"result":{"kind":"success","text":"ack"}}""",
+            )
+        }
+        val commands = SessionCommands("selected", rpc)
+        assertEquals(listOf("plan"), commands.commandNames())
+        assertEquals("ack", commands.executeCommand("/plan help"))
+        assertEquals(listOf("commands/list", "commands/execute"), rpc.endpoints)
+        assertEquals(JsonPrimitive("selected"), rpc.calls.last().args["agentId"])
+        assertEquals(JsonPrimitive("/plan help"), rpc.calls.last().args["line"])
+        assertEquals("[]", rpc.calls.last().args["submittedAttachments"].toString())
+        assertTrue(runCatching { SessionCommands("s", FakeRpc()).executeCommand("/plan") }.isFailure)
+    }
+
     private fun logEvent(seq: Int, type: String, data: JSONObject = JSONObject()): SessionLogEvent =
         SessionLogEvent.fromJson(
             JSONObject()

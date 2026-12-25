@@ -230,6 +230,31 @@ internal class ChatHostModel : ViewModel() {
         }
     }
 
+    fun command(chat: Conversation, actions: SessionActions, draft: ChatDraftSubmission, failure: String) {
+        if (chat.busy || !current(chat, actions)) return
+        chat.busy = true
+        chat.runOperation(actions, failure, { chat.busy = false }) {
+            val line = draft.text.trim()
+            val token = line.drop(1).takeWhile { !it.isWhitespace() }
+            val catalog = actions.commands.commandNames()
+            checkCurrent(chat, actions)
+            if (token !in catalog) {
+                // Paths and skills are ordinary prompts. Preserve the original send guard.
+                val attempt = chat.retry.forSubmission(line, emptyList())
+                chat.retry = attempt
+                actions.commands.prompt(line, requestId = attempt.requestId, timeZone = java.util.TimeZone.getDefault().id)
+                checkCurrent(chat, actions)
+                chat.retry = null
+                chat.clearToken++
+                return@runOperation
+            }
+            val output = actions.commands.executeCommand(line)
+            checkCurrent(chat, actions)
+            chat.commandResult = output?.takeIf { it.isNotBlank() }
+            chat.clearToken++
+        }
+    }
+
     fun send(chat: Conversation, actions: SessionActions, submission: ChatDraftSubmission,
              images: List<PromptImage>, failure: String, accepted: () -> Unit) {
         if (!current(chat, actions) || chat.busy || images.size != submission.attachments.size) return
@@ -337,6 +362,7 @@ internal class Conversation(
     @Volatile private var active = true
     val session = NativeChatSession(id, url, cookie) { active && it == id }
     val key = "$hostKey/$id"
+    var commandResult by mutableStateOf<String?>(null)
     var draftVersion by mutableIntStateOf(0)
     var clearToken by mutableIntStateOf(0)
     var busy by mutableStateOf(false)

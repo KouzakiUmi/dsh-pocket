@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlin.time.Duration.Companion.minutes
 import okhttp3.Call
 
 internal fun interface SessionRpc {
@@ -209,7 +210,15 @@ internal class SessionControls(
         ) {
             require(field("sessionId") == actions.sessionId) { "Command belongs to another session" }
         }
+        if (endpoint == "commands/execute" || endpoint == "commands/list") {
+            require(args["agentId"] == JsonPrimitive(actions.sessionId))
+        }
+        val line = (args["line"] as? JsonPrimitive)?.content.orEmpty()
+        val timeout = if (endpoint == "commands/execute" && line.takeWhile { !it.isWhitespace() } == "/compact") {
+            30.minutes
+        } else null
         val key = when (endpoint) {
+            "commands/execute" -> endpoint
             "session/prompt" -> "prompt:" + field("requestId")
             "session/cancel", "session/fork", "session/selectModel" -> endpoint
             "session/updateQueue" -> "queue:" + field("sessionId") + ":" + field("itemId")
@@ -217,7 +226,7 @@ internal class SessionControls(
         }?.let { actions to it }
         var dispatched: Call? = null
         try {
-            val result = unary.call(endpoint, args) { call, callback ->
+            val result = unary.call(endpoint, args, timeout) { call, callback ->
                 synchronized(lock) {
                     current(actions)
                     if (ticket != null && requests[ticket.eventId] !== ticket) throw RetiredSessionOperation()
