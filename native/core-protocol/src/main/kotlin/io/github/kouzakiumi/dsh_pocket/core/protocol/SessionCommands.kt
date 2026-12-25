@@ -10,6 +10,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolCallEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolResultEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.TurnEndedEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.TurnStartedEvent
+import io.github.kouzakiumi.dsh_pocket.nativeclient.hasDartNonWhitespace
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -105,7 +106,7 @@ class SessionCommands internal constructor(
         mode: PromptMode = PromptMode.QUEUE,
         timeZone: String? = null,
     ): String {
-        require(text.isNotBlank() || images.isNotEmpty() || fileReceiptIds.isNotEmpty()) {
+        require(text.hasDartNonWhitespace() || images.isNotEmpty() || fileReceiptIds.isNotEmpty()) {
             "Prompt must contain non-whitespace text or an attachment"
         }
         require(requestId == null || requestId.isNotBlank()) { "requestId must not be blank" }
@@ -182,7 +183,7 @@ class SessionCommands internal constructor(
     /** Edits the text of a still-queued prompt via `session/updateQueue`. */
     suspend fun editQueueItem(itemId: String, text: String) {
         require(itemId.isNotBlank()) { "itemId must not be blank" }
-        require(text.isNotBlank()) { "edit text must not be blank" }
+        require(text.hasDartNonWhitespace()) { "edit text must not be blank" }
         val action = buildJsonObject {
             put("kind", "edit")
             putJsonArray("content") {
@@ -236,16 +237,16 @@ class SessionCommands internal constructor(
             result as? JsonObject
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             null
         }
 
-        if (projectionsObj == null) {
-            return ForkOutcome(sessionId = childId, title = null, leftQueued = 0, queueStateUnknown = true)
+        val values = projectionsObj?.get("values") as? JsonObject
+            ?: return ForkOutcome(sessionId = childId, queueStateUnknown = true)
+        val inbox = values["inbox"] as? JsonObject
+        if (inbox == null && values["inbox"] != null && values["inbox"] !is JsonNull) {
+            return ForkOutcome(sessionId = childId, queueStateUnknown = true)
         }
-
-        val values = projectionsObj["values"] as? JsonObject
-        val inbox = values?.get("inbox") as? JsonObject
         var leftQueued = 0
         for (target in INBOX_TARGETS) {
             val items = inbox?.get(target) as? JsonArray ?: continue
@@ -261,13 +262,13 @@ class SessionCommands internal constructor(
                     throw e
                 } catch (e: DshRemoteException) {
                     if (e.code != ERROR_QUEUE_ITEM_NOT_FOUND) leftQueued++
-                } catch (_: Throwable) {
+                } catch (_: Exception) {
                     leftQueued++
                 }
             }
         }
 
-        val inheritedTitle = values?.stringValue("title")
+        val inheritedTitle = values.stringValue("title")
         val normalizedSource = sourceTitle?.takeIf { it.isNotBlank() }
         var resolvedTitle = if (bumpTitle) null else inheritedTitle
         val desiredTitle = if (bumpTitle) {
@@ -292,7 +293,7 @@ class SessionCommands internal constructor(
                     ?: desiredTitle
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Throwable) {
+            } catch (_: Exception) {
                 // The fork already exists; report only the known title.
             }
         }
@@ -386,9 +387,13 @@ class SessionCommands internal constructor(
                 if (event.seq != replySeq || event !is AssistantMessageEvent || !hasReplyText(event)) {
                     return null
                 }
+                var expected = event.seq
                 while (iterator.hasNext()) {
-                    when (val next = iterator.next()) {
-                        is TurnEndedEvent -> return if (next.reason.isError) null else next.seq
+                    val next = iterator.next()
+                    if (next.seq != ++expected) return null
+                    when (next) {
+                        is TurnEndedEvent -> return if (next.turn != event.turn || next.reason.isError) null else next.seq
+                        is TurnStartedEvent -> return null
                         is AssistantMessageEvent,
                         is ToolCallEvent,
                         is ToolResultEvent,
@@ -409,18 +414,22 @@ class SessionCommands internal constructor(
          */
         fun forkPointBeforePrompt(events: Iterable<SessionLogEvent>, promptSeq: Int): Int? {
             val before = events.filter { it.seq < promptSeq }
-            var expected = promptSeq - 1
-            for (index in before.lastIndex downTo 0) {
-                val event = before[index]
+            var index = before.lastIndex
+            return previousCut(promptSeq) { before.getOrNull(index--) }
+        }
+
+        internal fun previousCut(promptSeq: Int, eventAt: (Int) -> SessionLogEvent?): Int? {
+            if (promptSeq <= 0) return null
+            for (expected in promptSeq - 1 downTo 0) {
+                val event = eventAt(expected) ?: return null
                 if (event.seq != expected) return null
-                expected--
                 if (!deliversPrompt(event)) return event.seq
             }
             return null
         }
 
         private fun hasReplyText(event: AssistantMessageEvent): Boolean =
-            event.message.parts.any { part -> part is TextPart && part.text.isNotBlank() }
+            event.message.parts.any { part -> part is TextPart && part.text.hasDartNonWhitespace() }
 
         private fun deliversPrompt(event: SessionLogEvent): Boolean =
             event is InboxSplicedEvent ||

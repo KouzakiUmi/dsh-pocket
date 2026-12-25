@@ -67,7 +67,7 @@ jobs:
           # Retry plugin resolution without reusing a cached missing dependency.
           prepare_gradle || (sleep 10 && prepare_gradle --refresh-dependencies) || (sleep 30 && prepare_gradle --refresh-dependencies)
           flutter precache --android
-          ./gradlew --max-workers=2 -PdraftFlutterJar="$FLUTTER_ROOT/bin/cache/artifacts/engine/android-arm64/flutter.jar" \
+          ./gradlew --continue --max-workers=2 -PdraftFlutterJar="$FLUTTER_ROOT/bin/cache/artifacts/engine/android-arm64/flutter.jar" \
             testDebugUnitTest assembleDebug draftBridgeClasspath :core-platform:checkL10n
           # Unqualified Gradle tasks cover the root and all feature/core subprojects.
           python3 -I ../tooling/check_native_results.py unit
@@ -331,7 +331,7 @@ jobs:
             sleep 2
           done
           if [[ "${{ matrix.suite }}" == compose ]]; then
-            ./gradlew --max-workers=2 :core-design:connectedDebugAndroidTest \
+            ./gradlew --continue --max-workers=2 :core-design:connectedDebugAndroidTest \
               :core-platform:connectedDebugAndroidTest :smoke:connectedDebugAndroidTest
             python3 -I ../tooling/check_native_results.py device
             exit 0

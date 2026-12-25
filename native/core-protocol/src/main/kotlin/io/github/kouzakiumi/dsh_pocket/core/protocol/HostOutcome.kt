@@ -48,9 +48,10 @@ sealed class HostOutcome {
     /** A complete answer batch, validated against the request it was built for. */
     class Answers private constructor(
         /** The question request these answers were validated against. */
-        val eventId: String,
+        internal val request: UserQuestionRequest,
         private val answers: List<QuestionAnswer>,
     ) : HostOutcome() {
+        val eventId: String get() = request.eventId
         override val forApproval = false
 
         override fun toJson() = result(
@@ -79,6 +80,7 @@ sealed class HostOutcome {
             fun of(request: UserQuestionRequest, answers: List<QuestionAnswer>): Answers {
                 require(request.eventId.isNotBlank()) { "Question request has no eventId" }
                 val questions = request.questions
+                require(questions.all { it.id.isNotBlank() }) { "Question id is blank" }
                 require(questions.isNotEmpty()) { "Question request has no questions" }
                 require(questions.distinctBy { it.id }.size == questions.size) { "Question ids are not unique" }
                 val byId = answers.associateBy { it.id }
@@ -86,7 +88,7 @@ sealed class HostOutcome {
                     "Each question must be answered exactly once"
                 }
                 return Answers(
-                    request.eventId,
+                    request,
                     questions.map { validated(request, it, byId.getValue(it.id)) },
                 )
             }

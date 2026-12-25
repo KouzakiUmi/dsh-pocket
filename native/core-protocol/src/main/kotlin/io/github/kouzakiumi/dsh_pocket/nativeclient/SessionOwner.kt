@@ -1,6 +1,12 @@
 package io.github.kouzakiumi.dsh_pocket.nativeclient
 
+import io.github.kouzakiumi.dsh_pocket.core.protocol.ForkOutcome
+import io.github.kouzakiumi.dsh_pocket.core.protocol.RetiredSessionOperation
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionCommands
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionActions
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionControls
 import java.io.Closeable
+import kotlinx.coroutines.CompletableDeferred
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
@@ -37,6 +43,72 @@ class SessionOwner(
     /** One holder of a session. Reopening keeps the watch but takes a new id,
      * so an older holder's close cannot cancel the newer holder's follow. */
     private class Registration(val watch: SessionWatch, var id: Int, var quiet: Boolean, var attempt: Int?)
+
+    private var controls: SessionControls? = null
+
+    /** Passive plugin owners have no writer. Require a fresh snapshot on every socket. */
+    @Synchronized
+    internal fun actions(life: Int, session: String, registration: Int): SessionActions? {
+        checkLifetime(life)
+        val current = sessions[session] ?: return null
+        if (current.id != registration || current.watch.terminal || !foreground || paused) return null
+        return controls?.actions(session)
+    }
+
+    private data class Cut(val seq: Int, val title: String?, val bumpTitle: Boolean)
+
+    /** Resolve the cut on the current reader. A prompt at the loaded boundary needs a
+     * lookup-only page, which must never prepend records or move the live cursor. */
+    internal suspend fun forkFrom(actions: SessionActions, seq: Int): ForkOutcome? {
+        require(seq >= 0)
+        val session = actions.sessionId
+        val result = CompletableDeferred<Cut?>()
+        synchronized(this) {
+            val reader = transport ?: throw RetiredSessionOperation()
+            val holder = sessions[session] ?: throw RetiredSessionOperation()
+            val registration = holder.id
+            fun current() = synchronized(this) {
+                attached && foreground && !paused && sessions[session]?.id == registration &&
+                    controls?.actions(session) === actions
+            }
+            if (!current()) throw RetiredSessionOperation()
+            reader.readRows(holder.watch) { watch ->
+                if (watch == null || watch.awaitingSnapshot || !current()) {
+                    result.cancel(RetiredSessionOperation())
+                    return@readRows
+                }
+                val log = watch.transcript
+                val title = log.title
+                when (val item = log.eventAt(seq)) {
+                    is AssistantMessageEvent -> {
+                        val cut = SessionCommands.forkPointAfterReply(log.eventsFrom(seq), seq)
+                        result.complete(cut?.let { Cut(it, title, true) })
+                    }
+                    is UserMessageEvent -> {
+                        if (!item.isHumanPrompt || seq == 0) {
+                            result.complete(null)
+                            return@readRows
+                        }
+                        val cut = SessionCommands.previousCut(seq, log::eventAt)
+                        if (cut != null) {
+                            result.complete(Cut(cut, title, false))
+                        } else synchronized(this) {
+                            if (!current()) result.cancel(RetiredSessionOperation())
+                            else reader.history(watch, seq, seq, HistoryMode.FORK) { page ->
+                                val earlier = page?.let { SessionCommands.forkPointBeforePrompt(it.events, seq) }
+                                if (!current()) result.cancel(RetiredSessionOperation())
+                                else result.complete(earlier?.let { Cut(it, title, false) })
+                            }
+                        }
+                    }
+                    else -> result.complete(null)
+                }
+            }
+        }
+        val cut = result.await() ?: return null
+        // SessionControls checks this exact holder again at each HTTP enqueue.
+        return actions.commands.forkAt(cut.seq, cut.title, cut.bumpTitle)
+    }
 
     private val sessions = mutableMapOf<String, Registration>()
     private var host: HttpUrl? = null
@@ -118,6 +190,7 @@ class SessionOwner(
             // Build first: a rejected candidate must not retire the live one.
             val candidate = createTransport(url, hostHeader, cookie, life, generation + 1)
             // Never move a watch between transport queues, even for identical IDs.
+            controls?.disconnect()
             transport?.close()
             sessions.clear()
             paused = false
@@ -130,11 +203,13 @@ class SessionOwner(
         val id = ++registrations
         val current = sessions[session]
         if (current != null && !current.watch.terminal) {
+            controls?.retire(session, keepSnapshot = true)
             current.id = id
             current.quiet = quiet
             current.watch.quiet = quiet
             current.attempt = attempt
         } else {
+            controls?.retire(session)
             val watch = SessionWatch(session, quiet = quiet)
             sessions[session] = Registration(watch, id, quiet, attempt)
             if (foreground) transport!!.subscribe(watch)
@@ -150,6 +225,7 @@ class SessionOwner(
         val current = sessions[session]
         if (current == null || current.id != registration) return false
         sessions.remove(session)
+        controls?.forget(session)
         transport!!.cancel(current.watch)
         return true
     }
@@ -171,6 +247,7 @@ class SessionOwner(
         if (!foreground) return
         foreground = false
         epoch++
+        controls?.disconnect()
         // cancel and subsequent subscribe run FIFO on the same transport.
         sessions.values.forEach { transport!!.cancel(it.watch) }
     }
@@ -372,6 +449,7 @@ class SessionOwner(
 
     private fun retire() {
         attached = false
+        controls?.disconnect()
         foreground = false
         sessions.clear()
         transport?.close()
@@ -405,7 +483,23 @@ class SessionOwner(
         onPublish = { watch -> publish(life, source, watch, watch.transcript.cursor) },
         onAuthRequired = { authRequired(life, source) },
         onStopped = { watch, reason, code -> stopped(life, source, watch, reason, code) },
-    )
+    ).also { reader ->
+        val control = controls ?: return@also
+        reader.onHostEvent = { event, unary ->
+            synchronized(this) {
+                if (live(life, source) && foreground && !paused && connectionEpoch == epoch) {
+                    control.host(event, unary) { it in sessions }
+                }
+            }
+        }
+        reader.onFollowLost = { watch ->
+            synchronized(this) {
+                if (live(life, source) && connectionEpoch == epoch) {
+                    sessions.entries.firstOrNull { it.value.watch === watch }?.let { control.retire(it.key) }
+                }
+            }
+        }
+    }
 
     private fun deliver(action: () -> Unit) {
         val task = { action() }
@@ -421,6 +515,9 @@ class SessionOwner(
         if (!live(life, source) || session == null || !foreground || subscription != epoch) {
             staleDrops++
             return
+        }
+        if (controls != null && !watch.awaitingSnapshot && !watch.terminal) {
+            controls?.snapshot(session, watch.transcript.header)
         }
         deliver {
             val registration = synchronized(this) {
@@ -445,6 +542,7 @@ class SessionOwner(
     private fun authRequired(life: Int, source: Int) {
         if (!live(life, source)) return
         paused = true
+        controls?.disconnect()
         val pause = ++authPauses
         deliver {
             val allowed = synchronized(this) {
@@ -473,6 +571,7 @@ class SessionOwner(
         val session = entry.key
         val registration = entry.value.id
         sessions.remove(session)
+        controls?.forget(session)
         deliver {
             val allowed = synchronized(this) {
                 live(life, source) && session !in sessions
@@ -481,7 +580,21 @@ class SessionOwner(
         }
     }
 
-    private companion object {
-        val LOOPBACK = setOf("127.0.0.1", "::1", "localhost")
+    companion object {
+        /** For a native-only owner. The Flutter bridge always uses the passive constructor.
+         * [eligible] checks current host selection and routing, including known subagents.
+         * It must be a non-blocking lookup, also safe on the transport queue. */
+        internal fun interactive(
+            eligible: (String) -> Boolean,
+            onPublish: (Published) -> Unit,
+            onAuthRequired: (Int, Int) -> Unit = { _, _ -> },
+            onStopped: (Stopped) -> Unit = {},
+            loopbackOnly: Boolean = true,
+        ): SessionOwner = SessionOwner(
+            onPublish = onPublish, onAuthRequired = onAuthRequired,
+            onStopped = onStopped, loopbackOnly = loopbackOnly,
+        ).also { it.controls = SessionControls(it, eligible) }
+
+        private val LOOPBACK = setOf("127.0.0.1", "::1", "localhost")
     }
 }

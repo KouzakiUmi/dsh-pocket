@@ -287,6 +287,7 @@ class SessionCommandsTest {
 
         val commands = SessionCommands("sess-main", rpc)
         expectIllegalArgumentSuspend { commands.prompt("   ") }
+        expectIllegalArgumentSuspend { commands.prompt("\uFEFF\u0085") }
         expectIllegalArgumentSuspend { commands.prompt("hi", requestId = " ") }
         expectIllegalArgumentSuspend { commands.prompt("hi", timeZone = "") }
         expectIllegalArgumentSuspend { commands.prompt("hi", fileReceiptIds = listOf(" ")) }
@@ -409,6 +410,10 @@ class SessionCommandsTest {
     fun forkPointsAndEditResendHelpersMatchDartSemantics() = runBlocking {
         val events = twoTurns()
         assertEquals(13, SessionCommands.forkPointAfterReply(events, 11))
+        assertNull(SessionCommands.forkPointAfterReply(events.filter { it.seq != 12 }, 11))
+        assertNull(SessionCommands.forkPointAfterReply(listOf(
+            replyEvent(1, "reply"), turnEndEvent(2, "completed", turn = 2),
+        ), 1))
         assertEquals(22, SessionCommands.forkPointAfterReply(events, 20))
         assertEquals(14, SessionCommands.forkPointBeforePrompt(events, 19))
         assertEquals(2, SessionCommands.forkPointBeforePrompt(events, 8))

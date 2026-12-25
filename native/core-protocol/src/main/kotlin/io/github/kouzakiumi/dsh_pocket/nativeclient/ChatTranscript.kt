@@ -46,6 +46,10 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
 
     internal val eventCount: Int get() = log.size
 
+    // Queue-confined views for fork lookup. Never retain across a transport callback.
+    internal fun eventAt(seq: Int): SessionLogEvent? = log[seq]
+    internal fun eventsFrom(seq: Int): Iterable<SessionLogEvent> = log.tailMap(seq).values
+
     /** Newest contiguous suffix without copying the complete durable log. */
     internal fun newestEvents(limit: Int): List<SessionLogEvent> {
         if (limit <= 0 || log.isEmpty()) return emptyList()

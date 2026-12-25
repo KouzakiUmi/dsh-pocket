@@ -18,7 +18,7 @@ kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 dependencies {
     implementation(libs.okhttp)
-    implementation(libs.coroutines)
+    api(libs.coroutines)
     api(libs.serialization)
     testImplementation(libs.mockwebserver)
     testImplementation(libs.junit)
