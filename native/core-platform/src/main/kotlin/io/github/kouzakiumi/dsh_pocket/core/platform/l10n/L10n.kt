@@ -13,7 +13,7 @@ enum class L10nLocale(val tag: String) {
     ;
 
     companion object {
-        val Default: L10nLocale = Zh
+        val Default: L10nLocale = En
 
         /** Maps a BCP-47 / Java language tag ("zh-CN", "en_US") to a shipped locale, or [fallback]. */
         fun fromTag(tag: String?, fallback: L10nLocale = Default): L10nLocale {

@@ -63,8 +63,10 @@ class GenerateTest(unittest.TestCase):
         write_arbs(self.arb, BASE)
         files = g.generate(self.arb)
         acc = files["L10nAccessors000.kt"]
-        self.assertIn("fun L10n.count(n: Long): String = when (locale)", acc)
-        self.assertIn("val L10n.`in`: String get()", acc)
+        self.assertIn("fun L10n.count(n: Long): String = when (this.locale)", acc)
+        self.assertIn("val L10n.`in`: String get() = literal000(0)", acc)
+        self.assertIn("val L10n.title: String get() = literal000(1)", acc)
+        self.assertIn("L10nStringsEn000.literals[index]", acc)
         self.assertIn("fun L10n.noMeta(text: String): String", acc)
         self.assertIn("fun L10n.lines(count: Long, lines: Long, chars: Long)", acc)
         zh = files["L10nStringsZh000.kt"]

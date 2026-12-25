@@ -9,7 +9,7 @@ and never loads the whole library):
   * Keys are sorted and cut into shards of SHARD_SIZE messages.
   * L10nStrings<Loc><NNN>.kt  internal object per (locale, shard): the texts.
   * L10nAccessors<NNN>.kt     public extension members on L10n per shard
-                              (one tiny `when (locale)` getter/function per key).
+                              (one locale dispatch per static shard or formatted message).
   * L10nManifest.kt           key count, input digest, shard count.
 Only the shard classes that are actually touched are loaded.
 
@@ -382,6 +382,8 @@ def params_call(phs):
 def gen_locale_shard(loc, idx, keys, parsed, placeholders) -> str:
     cls = f"L10nStrings{LOCALE_ENUM[loc]}{idx:03d}"
     lines = [HEADER + f"internal object {cls} {{"]
+    # One array per locale/shard avoids a getter and field per literal per language.
+    literals = []
     for k in keys:
         phs = placeholders[k]
         by = {p.name: p for p in phs}
@@ -389,26 +391,34 @@ def gen_locale_shard(loc, idx, keys, parsed, placeholders) -> str:
         if phs:
             lines.append(f'    fun {kt_ident(k)}({params_decl(phs)}): String = "{body}"')
         else:
-            lines.append(f'    val {kt_ident(k)}: String = "{body}"')
+            literals.append(f'        "{body}",')
+    if literals:
+        lines.extend(["    val literals = arrayOf(", *literals, "    )"])
     lines.append("}\n")
     return "\n".join(lines)
 
 
 def gen_accessors(idx, keys, placeholders) -> str:
     lines = [HEADER.rstrip("\n") + "\n"]
+    if any(not placeholders[k] for k in keys):
+        lines.append(f"private fun L10n.literal{idx:03d}(index: Int): String = when (locale) {{")
+        for loc in LOCALES:
+            name = LOCALE_ENUM[loc]
+            lines.append(f"    L10nLocale.{name} -> L10nStrings{name}{idx:03d}.literals[index]")
+        lines.append("}")
+    index = 0
     for k in keys:
         phs = placeholders[k]
         ident = kt_ident(k)
-        arms = []
+        if not phs:
+            lines.append(f"val L10n.{ident}: String get() = literal{idx:03d}({index})")
+            index += 1
+            continue
+        lines.append(f"fun L10n.{ident}({params_decl(phs)}): String = when (this.locale) {{")
         for loc in LOCALES:
-            cls = f"L10nStrings{LOCALE_ENUM[loc]}{idx:03d}"
-            call = f"{cls}.{ident}({params_call(phs)})" if phs else f"{cls}.{ident}"
-            arms.append(f"L10nLocale.{LOCALE_ENUM[loc]} -> {call}")
-        when = "when (locale) { " + "; ".join(arms) + " }"
-        if phs:
-            lines.append(f"fun L10n.{ident}({params_decl(phs)}): String = {when}")
-        else:
-            lines.append(f"val L10n.{ident}: String get() = {when}")
+            name = LOCALE_ENUM[loc]
+            lines.append(f"    L10nLocale.{name} -> L10nStrings{name}{idx:03d}.{ident}({params_call(phs)})")
+        lines.append("}")
     return "\n".join(lines) + "\n"
 
 

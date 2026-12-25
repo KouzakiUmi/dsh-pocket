@@ -37,7 +37,7 @@ class L10nRulesTest {
 
     @Test fun tagMapping() {
         assertEquals(L10nLocale.Ja, L10nLocale.fromTag("ja_JP"))
-        assertEquals(L10nLocale.Zh, L10nLocale.fromTag("fr"))
+        assertEquals(L10nLocale.En, L10nLocale.fromTag("fr"))
         assertEquals(L10nLocale.En, L10nLocale.fromTag(null, L10nLocale.En))
     }
 
