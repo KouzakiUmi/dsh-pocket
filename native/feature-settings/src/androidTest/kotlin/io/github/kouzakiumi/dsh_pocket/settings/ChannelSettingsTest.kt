@@ -6,13 +6,14 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelNeedsAddressAndKey
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonConfirm
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonDelete
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSave
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelRemoveBody
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelsUnsupported
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelsUnsupported
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
 import kotlinx.serialization.json.*
@@ -42,6 +43,18 @@ class ChannelSettingsTest {
         compose.onNodeWithTag("channel-secret").assert(hasText("fixture").not())
     }
 
+    @Test fun listShowsChannelsTargetsAndGateway() {
+        val channel = FakeAgentChannel()
+        show(channel)
+
+        await("channel-edit-c1")
+        compose.onNodeWithText("Work").assertExists()
+        awaitText("Claude")
+        compose.onNodeWithText("Claude").assertExists()
+        await("channel-gateway")
+        compose.onNodeWithText("127.0.0.1:1234").assertExists()
+    }
+
     @Test fun unsupportedHostCanBeRetriedWithoutExposingTheReply() {
         var attempts = 0
         show(object : AgentChannel {
@@ -55,18 +68,6 @@ class ChannelSettingsTest {
         compose.onNodeWithText("private reply").assertDoesNotExist()
         compose.onNodeWithText(strings.commonRetry).performClick()
         await("channel-edit-c1")
-    }
-
-    @Test fun listShowsChannelsTargetsAndGateway() {
-        val channel = FakeAgentChannel()
-        show(channel)
-
-        await("channel-edit-c1")
-        compose.onNodeWithText("Work").assertExists()
-        awaitText("Claude")
-        compose.onNodeWithText("Claude").assertExists()
-        await("channel-gateway")
-        compose.onNodeWithText("127.0.0.1:1234").assertExists()
     }
 
     @Test fun createSavesKeyAndReadsBackTheChannel() {
@@ -104,6 +105,30 @@ class ChannelSettingsTest {
             .assertTextContains("m2", substring = true)
             .assertTextContains("Gateway", substring = true)
             .assertTextContains("bearer", substring = true)
+
+        awaitText("Claude")
+        compose.onNodeWithText("Claude").performClick()
+        compose.onNodeWithText(strings.commonConfirm).performClick()
+        awaitRequest(channel, "channel-use")
+        val use = channel.requests.first { it.op == "channel-use" }.args
+        assertEquals("c1", use.text("channelId"))
+        assertEquals("claude", use.text("backend"))
+        assertEquals("true", use.getValue("on").jsonPrimitive.content)
+    }
+
+    @Test fun singleRouteCanBeReturnedToItsAccount() {
+        val channel = FakeAgentChannel(assigned = true)
+        show(channel)
+
+        awaitText("Claude")
+        compose.onNodeWithText("Claude").performClick()
+        compose.onNodeWithText(strings.commonConfirm).performClick()
+
+        awaitRequest(channel, "channel-use")
+        val use = channel.requests.first { it.op == "channel-use" }.args
+        assertEquals("c1", use.text("channelId"))
+        assertEquals("claude", use.text("backend"))
+        assertEquals("false", use.getValue("on").jsonPrimitive.content)
     }
 
     @Test fun deleteRequiresConfirmationBeforeRemoving() {
@@ -288,7 +313,26 @@ class ChannelSettingsTest {
                         }
                     }
                 }
-                "channel-use" -> snapshot(row)
+                "channel-use" -> {
+                    val current = row
+                    val backend = args.text("backend").orEmpty()
+                    val enabled = args["on"]?.jsonPrimitive?.booleanOrNull == true
+                    if (current != null && args.text("channelId") == current.text("id")) {
+                        val uses = current.stringSet("uses").toMutableSet()
+                        if (enabled) uses += backend else uses -= backend
+                        row = channelRow(
+                            id = current.text("id").orEmpty(),
+                            name = current.text("name").orEmpty(),
+                            endpoints = current.jsonObject("endpoints").stringMap(),
+                            models = current.stringList("models"),
+                            uses = uses,
+                            note = current.text("note").orEmpty(),
+                            transport = current.text("transport").orEmpty().ifBlank { "direct" },
+                            authHeader = current.text("authHeader").orEmpty().ifBlank { "auto" },
+                        )
+                    }
+                    snapshot(row)
+                }
                 "channel-remove" -> {
                     row = null
                     buildJsonObject { }
