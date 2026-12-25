@@ -6,14 +6,14 @@ from xml.etree import ElementTree
 NATIVE = Path(__file__).resolve().parents[1] / "native"
 SUITES = {
     "unit": ("test-results/testDebugUnitTest", {
-        "core-protocol": ("SessionTransportTest", "Carrier"),
-        "core-platform": ("L10nRulesTest", "PrefsStore"),
-        "core-design": ("Theme",),
+        "core-protocol": ("SessionTransportTest", "HttpWsCarrierTest", "LegacyDartCarrierBridgeTest"),
+        "core-platform": ("L10nRulesTest", "GeneratedL10nTest", "FlutterPrefsCodecTest"),
+        "core-design": ("ThemePackParserTest", "PaletteAndFontsTest"),
         "smoke": ("NativeMainActivityTest",),
     }),
     "device": ("outputs/androidTest-results/connected", {
-        "core-design": ("design.",),
-        "core-platform": ("PrefsStore",),
+        "core-design": ("DshThemeAndComponentsTest",),
+        "core-platform": ("FlutterSharedPrefsStoreInstrumentedTest",),
         "smoke": ("NativeShellDeviceTest",),
     }),
 }
@@ -28,8 +28,8 @@ def verify(suite):
         for report in reports.rglob("*.xml"):
             for case in ElementTree.parse(report).iter("testcase"):
                 if all(case.find(tag) is None for tag in ("skipped", "failure", "error")):
-                    passed.add(case.get("classname", ""))
-        missing.extend(f"{module}/{name}" for name in required if not any(name in cls for cls in passed))
+                    passed.add(case.get("classname", "").rsplit(".", 1)[-1])
+        missing.extend(f"{module}/{name}" for name in required if name not in passed)
     if missing:
         sys.exit("Missing successful test results for " + ", ".join(missing))
 
