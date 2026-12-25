@@ -1,0 +1,94 @@
+package io.github.kouzakiumi.dsh_pocket.nativeclient
+
+import io.github.kouzakiumi.dsh_pocket.core.protocol.ForkOutcome
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionActions
+import java.io.Closeable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** A typed render snapshot, never encoded for a method channel. Drafts share the durable list. */
+class NativeChatFrame internal constructor(
+    val session: String,
+    val title: String?,
+    val items: List<ChatItem>,
+    val running: Boolean,
+    val oldestSeq: Int?,
+    val hasMore: Boolean,
+    val actions: SessionActions?,
+    val phase: Phase,
+) {
+    enum class Phase { LOADING, READY, RECONNECTING, SIGN_IN_REQUIRED, REFUSED, CHILD, PAUSED, CLOSED }
+
+    internal fun unavailable(next: Phase) =
+        NativeChatFrame(session, title, items, false, oldestSeq, hasMore, null, next)
+}
+
+/**
+ * One native-only chat. The caller retires the previous selection before opening another.
+ * [eligible] must verify the engine binding and the main-session route on every dispatch.
+ * Never create one alongside a Flutter follow for the same session.
+ */
+class NativeChatSession(
+    private val session: String,
+    baseUrl: String,
+    cookie: String,
+    hostHeader: String? = null,
+    eligible: (String) -> Boolean,
+) : Closeable {
+    private val frames = MutableStateFlow(
+        NativeChatFrame(session, null, emptyList(), false, null, false, null, NativeChatFrame.Phase.LOADING),
+    )
+    val state = frames.asStateFlow()
+    private val owner = SessionOwner.interactive(
+        eligible = eligible,
+        onPublish = {},
+        onAuthRequired = { _, _ -> unavailable(NativeChatFrame.Phase.SIGN_IN_REQUIRED) },
+        onStopped = { unavailable(NativeChatFrame.Phase.REFUSED) },
+        loopbackOnly = false,
+    )
+    private val life = owner.attach().lifetime
+    private var closed = false
+    private var background = false
+
+    init {
+        require(eligible(session)) { "Session is not eligible for a native owner" }
+        owner.onFrame = { frame -> if (!closed && !background) frames.value = frame }
+        owner.onInterrupted = {
+            if (!closed && !background) unavailable(NativeChatFrame.Phase.RECONNECTING)
+        }
+        try {
+            owner.open(life, 1, baseUrl, hostHeader, cookie, session)
+        } catch (failure: Exception) {
+            owner.close()
+            throw failure
+        }
+    }
+
+    private fun unavailable(phase: NativeChatFrame.Phase) {
+        if (!closed) frames.value = frames.value.unavailable(phase)
+    }
+
+    fun foreground(visible: Boolean) = synchronized(owner) {
+        if (closed || visible == !background) return@synchronized
+        background = !visible
+        if (visible) {
+            if (frames.value.phase != NativeChatFrame.Phase.SIGN_IN_REQUIRED) unavailable(NativeChatFrame.Phase.RECONNECTING)
+            owner.foreground(life)
+        } else {
+            owner.background(life)
+            if (frames.value.phase != NativeChatFrame.Phase.SIGN_IN_REQUIRED) unavailable(NativeChatFrame.Phase.PAUSED)
+        }
+    }
+
+    suspend fun forkFrom(actions: SessionActions, seq: Int): ForkOutcome? = owner.forkFrom(actions, seq)
+
+    suspend fun loadEarlier(actions: SessionActions, before: Int): Boolean =
+        owner.prepend(actions, before)
+
+    override fun close() = synchronized(owner) {
+        if (closed) return@synchronized
+        closed = true
+        owner.close()
+        frames.value = NativeChatFrame(session, null, emptyList(), false, null, false, null, NativeChatFrame.Phase.CLOSED)
+    }
+}

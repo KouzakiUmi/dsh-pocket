@@ -45,6 +45,8 @@ class SessionOwner(
     private class Registration(val watch: SessionWatch, var id: Int, var quiet: Boolean, var attempt: Int?)
 
     private var controls: SessionControls? = null
+    internal var onFrame: ((NativeChatFrame) -> Unit)? = null
+    internal var onInterrupted: (() -> Unit)? = null
 
     /** Passive plugin owners have no writer. Require a fresh snapshot on every socket. */
     @Synchronized
@@ -53,6 +55,46 @@ class SessionOwner(
         val current = sessions[session] ?: return null
         if (current.id != registration || current.watch.terminal || !foreground || paused) return null
         return controls?.actions(session)
+    }
+
+    /** Typed scrollback avoids both the channel budget and a second history reader. */
+    internal suspend fun prepend(actions: SessionActions, before: Int): Boolean {
+        if (before <= 0) return false
+        val result = CompletableDeferred<Boolean>()
+        synchronized(this) {
+            val reader = transport ?: throw RetiredSessionOperation()
+            val holder = sessions[actions.sessionId] ?: throw RetiredSessionOperation()
+            val watch = holder.watch
+            fun current() = synchronized(this) {
+                attached && foreground && !paused && controls?.actions(actions.sessionId) === actions
+            }
+            if (!current()) throw RetiredSessionOperation()
+            reader.readRows(watch) { readable ->
+                if (readable == null || !current() || readable.awaitingSnapshot ||
+                    readable.transcript.oldestSeq != before || !readable.transcript.hasMoreHistory
+                ) {
+                    result.complete(false)
+                    return@readRows
+                }
+                synchronized(this) {
+                    if (!current()) result.cancel(RetiredSessionOperation())
+                    else reader.history(watch, before, watch.transcript.cursor, HistoryMode.SCROLLBACK) { page ->
+                        if (!current()) {
+                            result.cancel(RetiredSessionOperation())
+                        } else if (page == null || watch.awaitingSnapshot || watch.transcript.oldestSeq != before) {
+                            result.complete(false)
+                        } else {
+                            watch.transcript.prependHistory(page)
+                            synchronized(this) {
+                                if (current()) publishFrame(actions.sessionId, watch)
+                            }
+                            result.complete(true)
+                        }
+                    }
+                }
+            }
+        }
+        return result.await()
     }
 
     private data class Cut(val seq: Int, val title: String?, val bumpTitle: Boolean)
@@ -489,13 +531,24 @@ class SessionOwner(
             synchronized(this) {
                 if (live(life, source) && foreground && !paused && connectionEpoch == epoch) {
                     control.host(event, unary) { it in sessions }
+                    if (event == null) onInterrupted?.invoke()
+                    if (event is SessionStatusEvent && onFrame != null) {
+                        val watch = sessions[event.sessionId]?.watch
+                        if (watch != null && !watch.awaitingSnapshot && !watch.terminal) {
+                            watch.transcript.apply(event)
+                            publishFrame(event.sessionId, watch)
+                        }
+                    }
                 }
             }
         }
         reader.onFollowLost = { watch ->
             synchronized(this) {
                 if (live(life, source) && connectionEpoch == epoch) {
-                    sessions.entries.firstOrNull { it.value.watch === watch }?.let { control.retire(it.key) }
+                    sessions.entries.firstOrNull { it.value.watch === watch }?.let {
+                        control.retire(it.key)
+                        onInterrupted?.invoke()
+                    }
                 }
             }
         }
@@ -504,6 +557,19 @@ class SessionOwner(
     private fun deliver(action: () -> Unit) {
         val task = { action() }
         if (publishExecutor == null) task() else publishExecutor.invoke(task)
+    }
+
+    private fun publishFrame(session: String, watch: SessionWatch) {
+        val emit = onFrame ?: return
+        val log = watch.transcript
+        val actions = controls?.actions(session)
+        val phase = when {
+            log.header?.origin == "subagent" -> NativeChatFrame.Phase.CHILD
+            actions == null -> NativeChatFrame.Phase.REFUSED
+            else -> NativeChatFrame.Phase.READY
+        }
+        emit(NativeChatFrame(session, log.title, log.items, log.running, log.oldestSeq,
+            log.hasMoreHistory, actions, phase))
     }
 
     @Synchronized
@@ -518,6 +584,7 @@ class SessionOwner(
         }
         if (controls != null && !watch.awaitingSnapshot && !watch.terminal) {
             controls?.snapshot(session, watch.transcript.header)
+            publishFrame(session, watch)
         }
         deliver {
             val registration = synchronized(this) {
