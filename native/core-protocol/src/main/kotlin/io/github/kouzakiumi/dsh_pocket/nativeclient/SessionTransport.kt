@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.nativeclient
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHost
+import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpUnary
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionWatch.Action
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionWatch.Reason
 import java.io.Closeable
@@ -72,6 +73,10 @@ class SessionTransport(
             readTimeout(remotePageTimeoutMs, TimeUnit.MILLISECONDS)
         }
     }.build()
+
+    // Installed before the first subscribe only by a native interactive owner.
+    internal var onHostEvent: ((HostEvent?, HttpUnary?) -> Unit)? = null
+    internal var onFollowLost: ((SessionWatch) -> Unit)? = null
 
     private val closed = AtomicBoolean()
     private val queue = ScheduledThreadPoolExecutor(1) { task ->
@@ -240,7 +245,16 @@ class SessionTransport(
 
     /** Every socket, page call and timer belongs to exactly one generation. */
     private inner class Connection : WebSocketListener() {
-        private val mux = SessionMux()
+        private val mux = SessionMux().also { reader ->
+            onHostEvent?.let { observe ->
+                // Share the connection pool and dispatcher with this reader. Credentials
+                // belong to this exact socket. A resumed login creates a new Connection.
+                val unary = HttpUnary(client.newBuilder().retryOnConnectionFailure(false)
+                    .readTimeout(0, TimeUnit.MILLISECONDS).callTimeout(120, TimeUnit.SECONDS)
+                    .build(), host, credential)
+                reader.onHostEvent = { event -> observe(event, unary) }
+            }
+        }
         // OkHttp calls onMessage serially on its reader. Backpressure here
         // bounds queued JSON strings before the per-watch history buffer.
         private val incoming = Semaphore(32)
@@ -270,6 +284,7 @@ class SessionTransport(
 
         fun dispose(idle: Boolean) {
             disposed = true
+            onHostEvent?.invoke(null, null)
             incoming.release() // Wake a reader even when shutdown skips queued work.
             deadline?.cancel(false)
             mux.close()
@@ -395,6 +410,7 @@ class SessionTransport(
         }
 
         private fun stopped(watch: SessionWatch, sub: Subscription, action: Action.Stop) {
+            onFollowLost?.invoke(watch)
             sub.clearTimers()
             cancelHistory(watch)
             stop(action)

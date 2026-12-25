@@ -65,55 +65,11 @@ class HttpWsCarrier(
         require(callTimeout > Duration.ZERO)
     }
 
-    override suspend fun call(
-        endpoint: String,
-        args: JsonObject,
-        timeout: Duration?,
-    ): DshRpcResult {
-        checkOpen()
-        requireRemoteEndpoint(endpoint)
-        require(timeout == null || timeout > Duration.ZERO)
-        val rpcId = newRpcId()
-        // A 503 Retry-After response must never replay a write.
-        val bytes = DshWire.rpcRequest(rpcId, endpoint, args).toString().encodeToByteArray()
-        val request = request("api/$endpoint").post(object : RequestBody() {
-            override fun contentType() = DshWire.JSON
-            override fun contentLength() = bytes.size.toLong()
-            override fun isOneShot() = true
-            override fun writeTo(sink: BufferedSink) { sink.write(bytes) }
-        }).build()
-        return withOptionalTimeout(timeout, endpoint) {
-            suspendCancellableCoroutine<DshRpcResult> { continuation ->
-                val call = try {
-                    client.newCall(request)
-                } catch (e: Exception) {
-                    continuation.resumeWith(Result.failure(DshTransportException("$endpoint: cannot create call", e)))
-                    return@suspendCancellableCoroutine
-                }
-                if (timeout != null) {
-                    call.timeout().timeout(timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
-                }
-                continuation.invokeOnCancellation { call.cancel() }
-                try {
-                    call.enqueue(object : Callback {
-                        override fun onFailure(call: Call, e: java.io.IOException) {
-                            continuation.resumeWith(Result.failure(
-                                DshTransportException("$endpoint: ${e.message ?: "transport failure"}", e),
-                            ))
-                        }
+    private val unary = HttpUnary(client, host, credential)
 
-                        override fun onResponse(call: Call, response: Response) {
-                            val result = runCatching { readRpcResponse(response, rpcId, endpoint) }
-                            continuation.resumeWith(result)
-                        }
-                    })
-                } catch (e: Exception) {
-                    continuation.resumeWith(Result.failure(
-                        DshTransportException("$endpoint: cannot enqueue call", e),
-                    ))
-                }
-            }
-        }
+    override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+        checkOpen()
+        return unary.call(endpoint, args, timeout)
     }
 
     override suspend fun openLink(options: DshMuxOptions): DshMuxLink {
@@ -182,25 +138,6 @@ class HttpWsCarrier(
     }
 
     private fun request(path: String): Request.Builder = host.request(path, credential)
-
-    private fun readRpcResponse(response: Response, rpcId: String, endpoint: String): DshRpcResult =
-        response.use {
-            val body = it.body?.string().orEmpty()
-            if (it.code != 200) {
-                throw DshHttpException(it.code, httpRpcStatusMessage(it.code, endpoint), body)
-            }
-            DshWire.decodeRpcResponse(body, rpcId, endpoint)
-        }
-
-    private suspend fun <T : Any> withOptionalTimeout(
-        timeout: Duration?,
-        endpoint: String,
-        block: suspend () -> T,
-    ): T {
-        if (timeout == null) return block()
-        return withTimeoutOrNull(timeout) { block() }
-            ?: throw DshTransportException("$endpoint: timed out after $timeout")
-    }
 
     private class OkHttpMuxLink(
         val request: Request,
@@ -358,4 +295,85 @@ class HttpWsCarrier(
             onClosed(this)
         }
     }
+}
+
+/** Shared one-shot RPC codec. The owner may fence enqueue against a concurrent host switch. */
+internal class HttpUnary(
+    private val client: OkHttpClient,
+    private val host: DshHost,
+    private val credential: String?,
+) {
+    suspend fun call(
+        endpoint: String,
+        args: JsonObject,
+        timeout: Duration? = null,
+        enqueue: (Call, Callback) -> Unit = { call, callback -> call.enqueue(callback) },
+    ): DshRpcResult {
+        requireRemoteEndpoint(endpoint)
+        require(timeout == null || timeout > Duration.ZERO)
+        val rpcId = newRpcId()
+        // A 503 Retry-After response must never replay a write.
+        val bytes = DshWire.rpcRequest(rpcId, endpoint, args).toString().encodeToByteArray()
+        val request = host.request("api/$endpoint", credential).post(object : RequestBody() {
+            override fun contentType() = DshWire.JSON
+            override fun contentLength() = bytes.size.toLong()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) { sink.write(bytes) }
+        }).build()
+        return withOptionalTimeout(timeout, endpoint) {
+            suspendCancellableCoroutine<DshRpcResult> { continuation ->
+                val call = try {
+                    client.newCall(request)
+                } catch (e: Exception) {
+                    continuation.resumeWith(Result.failure(DshTransportException("$endpoint: cannot create call", e)))
+                    return@suspendCancellableCoroutine
+                }
+                if (timeout != null) {
+                    call.timeout().timeout(timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+                }
+                continuation.invokeOnCancellation { call.cancel() }
+                try {
+                    enqueue(call, object : Callback {
+                        override fun onFailure(call: Call, e: java.io.IOException) {
+                            continuation.resumeWith(Result.failure(
+                                DshTransportException("$endpoint: ${e.message ?: "transport failure"}", e),
+                            ))
+                        }
+
+                        override fun onResponse(call: Call, response: Response) {
+                            val result = runCatching { readRpcResponse(response, rpcId, endpoint) }
+                            continuation.resumeWith(result)
+                        }
+                    })
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    continuation.resumeWith(Result.failure(e))
+                } catch (e: DshException) {
+                    continuation.resumeWith(Result.failure(e))
+                } catch (e: Exception) {
+                    continuation.resumeWith(Result.failure(
+                        DshTransportException("$endpoint: cannot enqueue call", e),
+                    ))
+                }
+            }
+        }
+    }
+
+    private fun readRpcResponse(response: Response, rpcId: String, endpoint: String): DshRpcResult =
+        response.use {
+            val body = it.body?.string().orEmpty()
+            if (it.code != 200) {
+                throw DshHttpException(it.code, httpRpcStatusMessage(it.code, endpoint), body)
+            }
+            DshWire.decodeRpcResponse(body, rpcId, endpoint)
+        }
+}
+
+private suspend fun <T : Any> withOptionalTimeout(
+    timeout: Duration?,
+    endpoint: String,
+    block: suspend () -> T,
+): T {
+    if (timeout == null) return block()
+    return withTimeoutOrNull(timeout) { block() }
+        ?: throw DshTransportException("$endpoint: timed out after $timeout")
 }

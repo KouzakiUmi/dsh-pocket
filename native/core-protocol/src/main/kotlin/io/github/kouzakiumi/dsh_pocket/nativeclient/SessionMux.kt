@@ -15,6 +15,7 @@ class SessionMux {
 
     private val events = UUID.randomUUID().toString()
     val opening = SessionWire.events(events)
+    internal var onHostEvent: ((HostEvent) -> Unit)? = null
     private val readers = mutableMapOf<SessionWatch, SessionWatch.Link>()
     private val streams = mutableMapOf<String, SessionWatch>()
     private val pages = mutableMapOf<String, SessionWatch>()
@@ -54,10 +55,19 @@ class SessionMux {
         }
         if (id == events) {
             if (reason != null) return close(reason)
-            // This passive observer never answers interactive host requests.
-            if (ready) return emptyList()
-            if (parseHostEvent(frame.opt("value")) !is HostReadyEvent) return close(Reason.PROTOCOL)
+            // Passive readers skip all subsequent host events without parsing them.
+            if (ready && onHostEvent == null) return emptyList()
+            val event = parseHostEvent(frame.opt("value"))
+            if (ready) {
+                if (event is HostReadyEvent) return close(Reason.PROTOCOL)
+                if (event is HostEvent) onHostEvent?.invoke(event)
+                return emptyList()
+            }
+            if (event !is HostReadyEvent || (onHostEvent != null && event.clientId.isBlank())) {
+                return close(Reason.PROTOCOL)
+            }
             ready = true
+            onHostEvent?.invoke(event)
             return readers.map { (owner, link) -> Delivery(owner, link.open()) }
         }
         if (!ready || watch == null) return emptyList()
