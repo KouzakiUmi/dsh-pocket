@@ -29,6 +29,13 @@ class NativeChatDeviceTest {
     }
 
     @Test fun loginAndSelectOneMainSessionThenSubmitExactlyOnce() {
+        val app = compose.activity.application
+        check(app.packageName == "io.github.kouzakiumi.dsh_pocket.smoke")
+        val prefs = app.getSharedPreferences("FlutterSharedPreferences", 0)
+        check(prefs.edit().remove("flutter.onboarding_welcome_seen")
+            .remove("flutter.onboarding_official_channels_seen")
+            .remove("flutter.onboarding_setup_step")
+            .remove("flutter.onboarding_local_declined").commit())
         val prompts = LinkedBlockingQueue<JSONObject>()
         val follows = AtomicInteger()
         val events = AtomicInteger()
@@ -83,7 +90,14 @@ class NativeChatDeviceTest {
             }
             server.start(InetAddress.getByName("127.0.0.1"), 0)
             node("open-chats").performClick()
+            node("notice-Welcome").performScrollTo().performClick()
+            node("notice-Channels").assertExists()
+            assertTrue(prefs.getBoolean("flutter.onboarding_welcome_seen", false))
+            assertFalse(prefs.getBoolean("flutter.onboarding_official_channels_seen", false))
+            compose.activityRule.scenario.recreate()
+            node("notice-Channels").performScrollTo().performClick()
             node("engine-port").performTextInput(server.port.toString())
+            assertTrue(prefs.getBoolean("flutter.onboarding_official_channels_seen", false))
             node("engine-token").performTextInput("fixture")
             node("engine-login").performScrollTo().performClick()
             node("open-session-list").performClick()

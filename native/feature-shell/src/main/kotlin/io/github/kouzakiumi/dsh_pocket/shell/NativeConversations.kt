@@ -74,7 +74,9 @@ internal fun NativeConversations(strings: L10n, onSettings: () -> Unit, model: C
             model.foreground(true)
             onStopOrDispose { model.foreground(false) }
         }
-        Surface(Modifier.fillMaxSize()) { LocalSignIn(model, strings) }
+        Surface(Modifier.fillMaxSize()) {
+            BeforeLocalLogin(strings) { LocalSignIn(model, strings) }
+        }
         return
     }
     val context = LocalContext.current.applicationContext
