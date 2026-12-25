@@ -463,13 +463,13 @@ void main() {
     expect(rig.server.requests.where((r) => r['op'] == 'api-key-save'), hasLength(1));
     expect(rig.views.settingsRow('agent-key-save')['enabled'], false);
     expect(tester.widget<NativeSettingsPage>(find.byType(NativeSettingsPage)).groups.last['rows'], isA<List>());
-    _fail(socket, rig.server.requests.last, 'agent-backends/api-key-url-invalid', 'bad url');
+    // AgentChannel adds the agent-backends/ namespace to the wire code.
+    _fail(socket, rig.server.requests.last, 'api-key-url-invalid', 'bad url');
     await tester.pumpAndSettle();
     expect(rig.views.settingsRow('agent-key-url')['detail'], contains(zh.agentApiKeyUrlInvalid));
     expect(rig.views.settingsRow('agent-key-save')['enabled'], true);
 
-    rig.server.handlers['api-key-save'] = (request, channel) =>
-        _fail(channel, request, 'agent-backends/api-key-invalid', 'bad key');
+    rig.server.handlers['api-key-save'] = (request, channel) => _fail(channel, request, 'api-key-invalid', 'bad key');
     await rig.views.settingsTap('agent-key-save');
     await tester.pumpAndSettle();
     expect(rig.views.settingsRow('agent-key-secret')['detail'], contains(zh.agentApiKeyInvalid));

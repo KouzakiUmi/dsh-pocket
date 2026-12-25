@@ -280,11 +280,14 @@ void main() {
     await _confirmDialog(tester);
     await _tap(tester, result.views, 'mcp-header-add');
     await _dialogField(tester, 0, 'X-Secret');
-    await _dialogField(tester, 1, 'header-secret');
+    // Distinct from the native switch IDs (mcp-header-secret-<index>).
+    const headerValue = 'private-header-fixture-731';
+    await _dialogField(tester, 1, headerValue);
     await tester.tap(find.byType(SwitchListTile));
     await tester.pump();
     await _confirmDialog(tester);
-    expect(result.views.settings.toString(), isNot(contains('header-secret')));
+    expect(result.views.settings.toString(), isNot(contains(headerValue)));
+    expect(result.views.settings.toString(), isNot(contains('replacement-token')));
     expect(result.views.settingsRow('mcp-header-1')['detail'], contains('••••'));
     await _tap(tester, result.views, 'mcp-save');
     final saved = result.actions.saves.single;
@@ -294,6 +297,7 @@ void main() {
     expect(saved.draft.token, 'replacement-token');
     expect(saved.draft.tokenRef, 'MCP_DOCS_TOKEN');
     expect(saved.draft.headers.last.key, 'X-Secret');
+    expect(saved.draft.headers.last.value, headerValue);
     expect(saved.draft.headers.last.secret, isTrue);
     expect(tester.state<_OpenerState>(find.byType(_Opener, skipOffstage: false)).result, isTrue);
   });
@@ -339,11 +343,18 @@ void main() {
     await _draft(tester, result.views, 'mcp-arg-1', ' value ');
     await _draft(tester, result.views, 'mcp-cwd', ' /work ');
     await _tap(tester, result.views, 'mcp-env-add');
+    await tester.tap(find.byTooltip(zh.engineFieldShow));
+    await tester.pump();
+    final valueEditor = tester.widget<TextField>(find.byType(TextField).last);
+    expect((valueEditor.controller! as MaskedTextController).masked, isFalse);
     await _dialogField(tester, 0, 'SERVICE_TOKEN');
-    await _dialogField(tester, 1, 'env-secret');
+    const envValue = 'private-env-fixture-482';
+    await _dialogField(tester, 1, envValue);
     expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value, isTrue);
+    expect((valueEditor.controller! as MaskedTextController).masked, isTrue);
     await _confirmDialog(tester);
-    expect(result.views.settings.toString(), isNot(contains('env-secret')));
+    expect(result.views.settings.toString(), isNot(contains(envValue)));
+    expect(result.views.settingsRow('mcp-env-0')['detail'], contains('••••'));
     await _tap(tester, result.views, 'mcp-save');
     final draft = result.actions.saves.single.draft;
     expect(draft.transport, McpTransport.stdio);
@@ -351,7 +362,7 @@ void main() {
     expect(draft.args, ['--flag', ' value ']);
     expect(draft.cwd, '/work');
     expect(draft.env.single.key, 'SERVICE_TOKEN');
-    expect(draft.env.single.value, 'env-secret');
+    expect(draft.env.single.value, envValue);
     expect(draft.env.single.secret, isTrue);
     expect(draft.url, isEmpty);
     expect(draft.headers, isEmpty);
@@ -521,12 +532,38 @@ void main() {
     final overlay = await _pump(tester, existing: docs, servers: [docs]);
     await _tap(tester, overlay.views, 'mcp-token');
     expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'discard-on-host-change');
     overlay.host.switchTo(const HostRef.ssh('other'));
     await _settle(tester);
     expect(find.byType(AlertDialog), findsNothing);
     overlay.host.switchTo(HostRef.local);
     await _settle(tester);
+    expect(overlay.views.settingsRow('mcp-unavailable')['title'], zh.commonEngineUnreachable);
+    expect(overlay.views.settingsRow('mcp-save')['enabled'], isFalse);
+    expect(overlay.views.settingsRows.any((row) => row['id'] == 'mcp-token'), isFalse);
+    expect(overlay.views.settings.toString(), isNot(contains('discard-on-host-change')));
+    expect(overlay.actions.saves, isEmpty);
+    await _tap(tester, overlay.views, 'mcp-cancel');
+    await tester.tap(find.text('open'));
+    await _settle(tester);
     expect(overlay.views.settingsRow('mcp-token')['detail'], contains('••••••••'));
+  });
+
+  testWidgets('retiring a covered MCP dialog does not pop the unrelated cover', (tester) async {
+    final docs = _server();
+    final form = await _pump(tester, existing: docs, servers: [docs]);
+    await _tap(tester, form.views, 'mcp-token');
+    final navigator = Navigator.of(tester.element(find.byType(AlertDialog)));
+    unawaited(navigator.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('other page')))));
+    await _settle(tester);
+    form.host.switchTo(const HostRef.ssh('other'));
+    await _settle(tester);
+    expect(find.text('other page'), findsOneWidget);
+    expect(find.byType(AlertDialog, skipOffstage: false), findsNothing);
+    navigator.pop();
+    await _settle(tester);
+    expect(form.views.settingsRow('mcp-unavailable')['title'], zh.commonEngineUnreachable);
+    expect(form.actions.saves, isEmpty);
   });
 
   testWidgets('old overlay closures cannot reopen and late save/delete cannot pop a replacement form', (tester) async {

@@ -125,8 +125,11 @@ void main() {
     expect(log['auto-command']?.text, 'automatic');
     expect(log.setHidden(['auto-command']), isFalse);
     final view = log.view;
-    expect(log.setHidden(['unknown-command']), isFalse);
+    expect(log.setHidden(['auto-command', 'unknown-command']), isFalse);
     expect(log.view, same(view));
+    // Replacing the set, rather than adding an unknown id, restores the row.
+    expect(log.setHidden(['unknown-command']), isTrue);
+    expect(log.view.map((notice) => notice.id), ['auto-command', 'manual-command', 'failed-command']);
   });
 
   for (final local in [true, false]) {

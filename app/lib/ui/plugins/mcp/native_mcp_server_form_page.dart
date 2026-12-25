@@ -121,6 +121,7 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
   var _revision = 0;
   var _overlay = 0;
   Route<dynamic>? _route;
+  Route<dynamic>? _ownedOverlay;
 
   String? _formError;
   Map<_F, String> _errors = const {};
@@ -198,16 +199,24 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
     _formError = null;
     _validationTarget = null;
     setState(() {});
-    _closeOverlays();
+    _dismissOwned(_ownedOverlay);
+    _ownedOverlay = null;
   }
 
-  void _closeOverlays() {
-    final route = _route;
+  // A host switch can happen before a dialog builds, or after an unrelated
+  // page covers it. Never pop everything above the form to dismiss one route.
+  void _trackOverlay(int overlay, Route<dynamic> route) {
+    if (mounted && overlay == _overlay) {
+      _ownedOverlay = route;
+    } else {
+      _dismissOwned(route);
+    }
+  }
+
+  void _dismissOwned(Route<dynamic>? route) {
     if (route == null) return;
-    final navigator = Navigator.of(context, rootNavigator: true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !navigator.mounted || route.isCurrent) return;
-      navigator.popUntil((candidate) => candidate == route);
+      if (route.isActive) route.navigator?.removeRoute(route);
     });
   }
 
@@ -372,6 +381,7 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
 
   void _endOverlay(int overlay, {bool child = false}) {
     if (!mounted || overlay != _overlay) return;
+    _ownedOverlay = null;
     setState(() {
       if (child) {
         _childOpen = false;
@@ -477,6 +487,7 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
     try {
       final ok = await showAppDialog<bool>(
         context: context,
+        onRouteChanged: (route, _) => _trackOverlay(overlay, route),
         builder: (dialog) {
           dialogRoute = ModalRoute.of(dialog);
           void close(bool accepted) {
@@ -538,6 +549,7 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
     final overlay = _beginOverlay(child: true);
     try {
       final childRoute = MaterialPageRoute<bool>(builder: (_) => McpServerAdvancedPage(server: existing));
+      _trackOverlay(overlay, childRoute);
       final saved = await Navigator.of(context).push<bool>(childRoute) ?? false;
       // Keep the form's child overlay held until the route is actually gone.
       // pop() resolves at the start of the reverse transition.
@@ -597,6 +609,7 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
     try {
       final accepted = await showAppDialog<bool>(
         context: context,
+        onRouteChanged: (route, _) => _trackOverlay(overlay, route),
         builder: (dialog) => StatefulBuilder(
           builder: (dialog, show) {
             dialogRoute = ModalRoute.of(dialog);
@@ -660,7 +673,7 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
     final value = MaskedTextController(text: pair.value.text);
     var secret = pair.secret;
     var autoSecret = pair.autoSecret;
-    var masked = secret;
+    var masked = value.masked;
     ModalRoute<dynamic>? dialogRoute;
     final overlay = _beginOverlay();
     final dialogTicket = _ticket();
@@ -668,6 +681,7 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
     try {
       final accepted = await showAppDialog<bool>(
         context: context,
+        onRouteChanged: (route, _) => _trackOverlay(overlay, route),
         builder: (dialog) => StatefulBuilder(
           builder: (dialog, show) {
             dialogRoute = ModalRoute.of(dialog);
@@ -691,7 +705,10 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
                       decoration: InputDecoration(labelText: l10n.commonName),
                       onChanged: (text) {
                         if (autoSecret && pair.ref == null && _secretName.hasMatch(text) != secret) {
-                          show(() => secret = !secret);
+                          show(() {
+                            secret = !secret;
+                            if (secret) value.masked = masked = true;
+                          });
                         }
                       },
                     ),
@@ -847,6 +864,7 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
       try {
         final ok = await showAppDialog<bool>(
           context: context,
+          onRouteChanged: (route, _) => _trackOverlay(overlay, route),
           builder: (dialog) {
             dialogRoute = ModalRoute.of(dialog);
             void close(bool accepted) {

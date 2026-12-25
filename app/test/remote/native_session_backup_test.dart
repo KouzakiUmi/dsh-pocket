@@ -20,6 +20,7 @@ import 'package:dsh_app/state/workspaces_state.dart';
 import 'package:dsh_app/ui/remote/native_session_backup_page.dart';
 import 'package:dsh_app/ui/remote/session_backup_page.dart';
 import 'package:dsh_app/ui/settings/native_settings_page.dart';
+import 'package:dsh_app/ui/shell/page_frame.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:dsh_remote/dsh_remote.dart' as remote;
 import 'package:flutter/material.dart';
@@ -938,6 +939,7 @@ void main() {
     expect(find.byType(NativeSettingsPage), findsNothing);
     expect(find.byType(NativeSessionBackupPage), findsNothing);
     expect(find.widgetWithText(ListTile, _backupTitle), findsOneWidget);
-    expect(find.text(zh.backupTitle), findsOneWidget);
+    // The large heading and the compact scroll bar share this page title.
+    expect(tester.widget<AppPage>(find.byType(AppPage)).title, zh.backupTitle);
   });
 }

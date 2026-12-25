@@ -85,6 +85,7 @@ class _NativeMcpServerAdvancedPageState extends ConsumerState<NativeMcpServerAdv
   var _loadAttempt = 0;
   var _started = false;
   Route<dynamic>? _route;
+  Route<dynamic>? _ownedDialog;
 
   String _signature() => jsonEncode(_fields?.signature);
 
@@ -138,16 +139,14 @@ class _NativeMcpServerAdvancedPageState extends ConsumerState<NativeMcpServerAdv
     _formError = null;
     _validationTarget = null;
     setState(() {});
-    _closeOverlays();
+    _dismissOwned(_ownedDialog);
+    _ownedDialog = null;
   }
 
-  void _closeOverlays() {
-    final route = _route;
+  void _dismissOwned(Route<dynamic>? route) {
     if (route == null) return;
-    final navigator = Navigator.of(context, rootNavigator: true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !navigator.mounted || route.isCurrent) return;
-      navigator.popUntil((candidate) => candidate == route);
+      if (route.isActive) route.navigator?.removeRoute(route);
     });
   }
 
@@ -242,6 +241,7 @@ class _NativeMcpServerAdvancedPageState extends ConsumerState<NativeMcpServerAdv
 
   void _endOverlay(int overlay) {
     if (!mounted || overlay != _overlay) return;
+    _ownedDialog = null;
     setState(() => _dialogOpen = false);
   }
 
@@ -318,6 +318,13 @@ class _NativeMcpServerAdvancedPageState extends ConsumerState<NativeMcpServerAdv
     try {
       final accepted = await showAppDialog<bool>(
         context: context,
+        onRouteChanged: (route, _) {
+          if (mounted && overlay == _overlay) {
+            _ownedDialog = route;
+          } else {
+            _dismissOwned(route);
+          }
+        },
         builder: (dialog) {
           dialogRoute = ModalRoute.of(dialog);
           void close(bool accepted) {
