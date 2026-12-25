@@ -250,48 +250,45 @@ for (const bridge of [false, true]) {
     });
 
   test(`Kiro cancelled during a partial loopback download installs nothing and closes the connection (${label})`,
-    { skip: process.platform !== 'linux' }, async t => {
-      const { installKiro, installationOf } = await import(new URL('agent-install.js', host));
+    { skip: process.platform !== 'linux', timeout: 15_000 }, async t => {
+      const { installKiro } = await import(new URL('agent-install.js', host));
       const root = mkdtempSync(join(tmpdir(), 'kiro-cancel-'));
       const dir = join(root, 'bin');
-      const bytes = Buffer.alloc(64 * 1024, 1);
-      let connection, requested;
-      const requestSeen = new Promise(resolve => { requested = resolve; });
-      const closed = new Promise(resolve => {
-        // Hold the response open after a partial body, so only the abort can end it.
-        connection = createServer((request, response) => {
-          response.writeHead(200, { 'content-type': 'application/zip', 'content-length': bytes.length });
-          response.write(bytes.subarray(0, 1024));
-          requested();
-          response.once('close', resolve);
-        });
+      const prefix = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
+      const size = 64 * 1024;
+      let onClose;
+      const closed = new Promise(resolve => { onClose = resolve; });
+      const server = createServer((request, response) => {
+        response.once('close', onClose);
+        // Leave the body incomplete until the client cancels it.
+        response.writeHead(200, { 'content-type': 'application/zip', 'content-length': size });
+        response.write(prefix);
       });
-      await new Promise(resolve => connection.listen(0, '127.0.0.1', resolve));
-      t.after(() => { connection.closeAllConnections(); connection.close(); rmSync(root, {recursive:true,force:true}); });
-      const release = { dir, url: `http://127.0.0.1:${connection.address().port}/kiro.zip`,
-        size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
-      assert.ok(installationOf('acp:kiro', {}).version);
       const controller = new AbortController();
+      t.after(() => {
+        controller.abort();
+        server.close();
+        server.closeAllConnections();
+        rmSync(root, { recursive: true, force: true });
+      });
+      await new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', resolve);
+      });
+      const release = { dir, url: `http://127.0.0.1:${server.address().port}/kiro.zip`, size, sha256: '0'.repeat(64) };
       let downloading = false;
-      const installing = installKiro(release, {
+      await assert.rejects(installKiro(release, {
         signal: controller.signal,
         onProgress: event => {
           if (!event.text?.startsWith('Downloading')) return;
           downloading = true;
-          // Abort once the body is in flight, not before the request starts.
-          requestSeen.then(() => setTimeout(() => controller.abort(), 20));
+          // Headers have arrived. Let saveDownload attach the writer before aborting.
+          setImmediate(() => controller.abort());
         },
-      });
-      const outcome = await Promise.race([
-        installing.then(() => 'settled', error => error),
-        new Promise(resolve => setTimeout(() => resolve('timeout'), 10_000).unref()),
-      ]);
-      assert.equal(downloading, true, 'the download never started');
-      assert.notEqual(outcome, 'timeout', 'cancellation did not settle the install');
-      assert.equal(outcome?.name, 'AbortError', String(outcome));
-      assert.equal(await Promise.race([closed.then(() => 'closed'),
-        new Promise(resolve => setTimeout(() => resolve('open'), 5_000).unref())]), 'closed');
-      assert.deepEqual(existsSync(dir) ? readdirSync(dir) : [], []);
+      }), { name: 'AbortError' });
+      assert.equal(downloading, true);
+      await closed;
+      assert.deepEqual(readdirSync(dir), []);
     });
 
   test(`Codex repairs a skipped native dependency and retries its download (${bridge ? 'bridge' : 'agent host'})`,
