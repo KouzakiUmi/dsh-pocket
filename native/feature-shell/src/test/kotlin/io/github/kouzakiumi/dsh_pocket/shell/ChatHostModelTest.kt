@@ -13,16 +13,24 @@ import org.junit.Test
 
 class ChatHostModelTest {
     @Test fun onlyExplicitlyMissingWorkspaceUsesHostDirectoryOnce(): Unit = runBlocking {
-        val calls = mutableListOf<String?>()
+        val calls = mutableListOf<Pair<String?, String?>>()
         val removed = mutableListOf<String>()
-        val result = createInWorkspace("gone", { removed.add(it) }) { id ->
-            calls.add(id)
+        val result = createInWorkspace("gone", { removed.add(it) }) { id, cwd ->
+            calls.add(id to cwd)
             if (id != null) throw DshRemoteException("workspace/not-found", "removed")
             SessionCreated("created")
         }
         assertEquals("created", result.sessionId)
-        assertEquals(listOf("gone", null), calls)
+        assertEquals(listOf("gone" to null, null to "/root/workspace"), calls)
         assertEquals(listOf("gone"), removed)
+    }
+
+    @Test fun unscopedLocalChatUsesTheGuestWorkspace(): Unit = runBlocking {
+        createInWorkspace(null, { error("no workspace selected") }) { id, cwd ->
+            assertEquals(null, id)
+            assertEquals("/root/workspace", cwd)
+            SessionCreated("created")
+        }
     }
 
     @Test fun uncertainOrRepeatedFailureNeverReplaysCreation(): Unit = runBlocking {
@@ -31,8 +39,8 @@ class ChatHostModelTest {
             "w" to DshRemoteException("workspace/denied", "denied"), null to missing, "w" to missing)) {
             val calls = mutableListOf<String?>()
             val error = runCatching {
-                createInWorkspace(id, { error("failed creation must keep the filter") }) {
-                    calls.add(it)
+                createInWorkspace(id, { error("failed creation must keep the filter") }) { workspace, _ ->
+                    calls.add(workspace)
                     throw failure
                 }
             }.exceptionOrNull()
@@ -44,8 +52,8 @@ class ChatHostModelTest {
     @Test fun retiredHostCannotStartAFallbackCreate(): Unit = runBlocking {
         val calls = mutableListOf<String?>()
         launch {
-            createInWorkspace("w", { error("stale callback") }) {
-                calls.add(it)
+            createInWorkspace("w", { error("stale callback") }) { workspace, _ ->
+                calls.add(workspace)
                 cancel()
                 throw DshRemoteException("workspace/not-found", "late")
             }

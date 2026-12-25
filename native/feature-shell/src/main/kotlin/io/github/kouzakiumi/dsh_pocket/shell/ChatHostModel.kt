@@ -140,9 +140,9 @@ internal class ChatHostModel : ViewModel() {
 
     fun create(workspaceId: String?, onMissing: (String) -> Unit) = directory {
         val original = selection
-        createInWorkspace(workspaceId, onMissing) { id ->
+        createInWorkspace(workspaceId, onMissing) { id, cwd ->
             check(visible && host?.directory === this && original === selection)
-            createSession(workspaceId = id)
+            createSession(workspaceId = id, cwd = cwd)
         }.sessionId
     }
 
@@ -366,19 +366,23 @@ internal class ChatHostModel : ViewModel() {
     }
 }
 
-/** Only an explicit missing workspace means the Host rejected the first create without writing. */
+// Android guest path shared with LocalPaths.workspace in the production app.
+private const val LOCAL_WORKSPACE = "/root/workspace"
+
+/** Only an explicit missing workspace permits another create in the local default folder. */
 internal suspend fun createInWorkspace(
     workspaceId: String?,
     onMissing: (String) -> Unit,
-    create: suspend (String?) -> SessionCreated,
+    create: suspend (workspaceId: String?, cwd: String?) -> SessionCreated,
 ): SessionCreated {
     currentCoroutineContext().ensureActive()
+    if (workspaceId == null) return create(null, LOCAL_WORKSPACE)
     try {
-        return create(workspaceId)
+        return create(workspaceId, null)
     } catch (failure: DshRemoteException) {
-        if (workspaceId == null || failure.code != "workspace/not-found") throw failure
+        if (failure.code != "workspace/not-found") throw failure
         currentCoroutineContext().ensureActive()
-        val created = create(null)
+        val created = create(null, LOCAL_WORKSPACE)
         currentCoroutineContext().ensureActive()
         onMissing(workspaceId)
         return created
