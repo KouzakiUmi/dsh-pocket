@@ -77,9 +77,7 @@ class InitialPermissionNotices {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(
         prefsKey,
-        jsonEncode({
-          for (final entry in _bySession.entries) entry.key: entry.value.toList(growable: false),
-        }),
+        jsonEncode({for (final entry in _bySession.entries) entry.key: entry.value.toList(growable: false)}),
       );
     } catch (_) {
       // The in-memory marker still covers the current app run.

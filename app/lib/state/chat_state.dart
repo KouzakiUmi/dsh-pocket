@@ -1008,16 +1008,18 @@ class ChatController extends Notifier<ChatState> {
       _autoAnswered = const {};
     }
     final permissionOwner = ref;
-    unawaited(initialPermissionNotices.ensureLoaded().then((_) {
-      if (!permissionOwner.mounted ||
-          permissionOwner.read(activeHostProvider) != host ||
-          !identical(_client, client)) {
-        return;
-      }
-      if (_syncHiddenInitialPermissionCommands()) {
-        state = state.copyWith(commands: _commandList());
-      }
-    }));
+    unawaited(
+      initialPermissionNotices.ensureLoaded().then((_) {
+        if (!permissionOwner.mounted ||
+            permissionOwner.read(activeHostProvider) != host ||
+            !identical(_client, client)) {
+          return;
+        }
+        if (_syncHiddenInitialPermissionCommands()) {
+          state = state.copyWith(commands: _commandList());
+        }
+      }),
+    );
     if (!identical(_nativeClient, client) || _nativeHost != host) {
       _nativeDisabled = false;
       _nativeChildDetected = false;

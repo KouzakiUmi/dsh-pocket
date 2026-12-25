@@ -40,6 +40,7 @@ void main() {
                   'kind': 'acp',
                   'installed': !host.removed,
                   'canUninstall': !host.removed,
+                  if (host.removed) 'install': {'kind': 'npm-global', 'version': '1.10.0'},
                 },
               ],
             });
@@ -50,7 +51,7 @@ void main() {
       ),
     );
     await pumpFrames(tester);
-    final container = ProviderScope.containerOf(tester.element(find.byType(AgentSettingsPage)));
+    final container = ProviderScope.containerOf(tester.element(find.byType(AgentSettingsPage)), listen: false);
     await container.read(agentBackendChoiceProvider.notifier).select('acp:pi');
     await pumpFrames(tester);
     expect(container.read(agentBackendChoiceProvider), 'acp:pi');

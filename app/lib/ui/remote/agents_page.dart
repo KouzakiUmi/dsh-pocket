@@ -145,7 +145,11 @@ class AgentsPage extends ConsumerWidget {
       final installing = progress != null;
       final (tone, state) = agentBackendStatus(l10n, backend, installing: installing);
       final signIn = agentSignInSummary(l10n, backend);
-      final install = !backend.unchecked && !backend.installed && backend.installVersion != null && !agentDetectionTimedOut(backend);
+      final install =
+          !backend.unchecked &&
+          !backend.installed &&
+          backend.installVersion != null &&
+          !agentDetectionTimedOut(backend);
       final login = offerAgentSignIn(backend);
       final off = backend.installed && disabled.contains(backend.id);
       final canQuickUse = !off && !installing && backend.installed && choice != backend.id && tone == StatusTone.ok;

@@ -367,9 +367,13 @@ void main() {
   testWidgets('a host without an installer cannot start an unsupported installation', (tester) async {
     final rig = await _pump(
       tester,
-      backends: () => _snapshot(const AgentBackendInfo(id: 'claude', label: 'Claude Agent', acp: false, installed: false)),
+      backends: () =>
+          _snapshot(const AgentBackendInfo(id: 'claude', label: 'Claude Agent', acp: false, installed: false)),
     );
-    expect(rig.views.settingsRow('agent-settings-install-manual')['title'], zh.agentBackendHowToInstall('Claude Agent'));
+    expect(
+      rig.views.settingsRow('agent-settings-install-manual')['title'],
+      zh.agentBackendHowToInstall('Claude Agent'),
+    );
     expect(_actions(tester).containsKey('agent-settings-install'), isFalse);
   });
 
@@ -397,8 +401,15 @@ void main() {
     final rig = await _pump(
       tester,
       server: server,
-      backends: () =>
-          _snapshot(const AgentBackendInfo(id: 'claude', label: 'Claude Agent', acp: false, installed: false, installVersion: '0.3.346')),
+      backends: () => _snapshot(
+        const AgentBackendInfo(
+          id: 'claude',
+          label: 'Claude Agent',
+          acp: false,
+          installed: false,
+          installVersion: '0.3.346',
+        ),
+      ),
     );
     final oldActions = _actions(tester);
     await rig.views.settingsTap('agent-settings-install');
@@ -684,8 +695,15 @@ void main() {
     final rig = await _pump(
       tester,
       server: server,
-      backends: () =>
-          _snapshot(const AgentBackendInfo(id: 'claude', label: 'Claude Agent', acp: false, installed: false, installVersion: '0.3.346')),
+      backends: () => _snapshot(
+        const AgentBackendInfo(
+          id: 'claude',
+          label: 'Claude Agent',
+          acp: false,
+          installed: false,
+          installVersion: '0.3.346',
+        ),
+      ),
     );
     final oldActions = _actions(tester);
     final originalConnection = rig.container.read(rig.connection);

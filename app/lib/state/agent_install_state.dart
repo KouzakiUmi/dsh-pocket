@@ -51,7 +51,8 @@ class AgentInstalls extends Notifier<Map<String, String>> {
     } catch (error) {
       failure = switch (error) {
         DshRemoteException(code: 'agent-backends/unsupported') => appL10n.agentSettingsUpdateUnsupported(backend.label),
-        TimeoutException() || DshTransportException(message: 'agent channel: install timed out') => appL10n.agentOpenTimeout,
+        TimeoutException() ||
+        DshTransportException(message: 'agent channel: install timed out') => appL10n.agentOpenTimeout,
         DshException(:final message) => message,
         _ => '$error',
       };

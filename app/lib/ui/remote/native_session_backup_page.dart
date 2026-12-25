@@ -250,12 +250,7 @@ class _NativeSessionBackupPageState extends ConsumerState<NativeSessionBackupPag
         false;
   }
 
-  Future<void> _backup(
-    _Ticket ticket,
-    RemoteHostSession session,
-    Workspace workspace,
-    List<SessionSummary> summaries,
-  ) {
+  Future<void> _backup(_Ticket ticket, RemoteHostSession session, Workspace workspace, List<SessionSummary> summaries) {
     final l10n = context.l10n;
     return _run(ticket, () async {
       final peer = await _peer(ticket);

@@ -624,7 +624,7 @@ void main() {
 
   testWidgets('a missing Pi must be detected as installed before enabling it', (tester) async {
     const id = 'acp:pi';
-    await open(tester, const AgentSettingsPage(backendId: id), id);
+    await open(tester, const AgentSettingsPage(backendId: id), id, installVersion: '1.10.0');
     final toggle = find.byKey(const ValueKey('agent-settings-enabled'));
     expect(toggle, findsNothing);
     expect(find.text('安装'), findsOneWidget);
@@ -785,7 +785,11 @@ void main() {
       installedAfterRefresh: () => installed,
       answer: (request) {
         requests.add(request);
-        if (requests.length == 1) return {'ok': false, 'tail': ['registry unavailable']};
+        if (requests.length == 1)
+          return {
+            'ok': false,
+            'tail': ['registry unavailable'],
+          };
         installed = true;
         return {'ok': true};
       },

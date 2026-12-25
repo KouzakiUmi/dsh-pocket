@@ -613,9 +613,8 @@ void main() {
   testWidgets('host change removes only the owned model child and keeps an unrelated cover', (tester) async {
     final result = await _pump(tester, existing: CustomProvider.fromProfile(gateway));
     await _tap(tester, result.views, 'provider-form-model-0');
-    final cover = Navigator.of(tester.element(find.byType(ProviderModelPage))).push(
-      MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('cover'))),
-    );
+    final cover = Navigator.of(tester.element(find.byType(ProviderModelPage)))
+        .push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('cover'))));
     await _settle(tester);
     result.host.switchTo(const HostRef.ssh('other'));
     await _settle(tester);

@@ -603,8 +603,13 @@ void main() {
 
     await _restoreDialog(tester, views);
     await _answer(tester, true);
-    await _until(tester, () => fixture.rpc.methods.contains('session.transfer.import.commit') &&
-        views.settingsRows.any((r) => r['id'] == 'backup-cancel' && r['enabled'] == false), 'committing');
+    await _until(
+      tester,
+      () =>
+          fixture.rpc.methods.contains('session.transfer.import.commit') &&
+          views.settingsRows.any((r) => r['id'] == 'backup-cancel' && r['enabled'] == false),
+      'committing',
+    );
     expect(views.settingsRow('backup-cancel')['enabled'], isFalse);
     expect(views.settingsRow('backup-item-0')['enabled'], isFalse);
     gate.complete();
@@ -905,11 +910,7 @@ void main() {
     final failure = Completer<SessionBackupStore>();
     fixture.storeLoad = failure.future;
     fixture.bumpStore();
-    await _until(
-      tester,
-      () => fixture.container!.read(sessionBackupStoreProvider).isLoading,
-      'store reload started',
-    );
+    await _until(tester, () => fixture.container!.read(sessionBackupStoreProvider).isLoading, 'store reload started');
     failure.completeError(StateError('BACKUP_KEY_MISSING'));
     await _until(tester, () => views.settingsRows.any((r) => r['id'] == 'backup-storage-retry'), 'store error');
     expect(_rowText(views, 'backup-storage-retry'), contains(zh.backupStorageFailed));

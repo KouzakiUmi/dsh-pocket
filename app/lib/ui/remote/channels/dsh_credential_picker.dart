@@ -18,10 +18,7 @@ import '../../theme/theme.dart';
 /// Prompts the user to search and pick a DSH credential identifier from [names],
 /// then choose a service from [channelPresets] (showing full API endpoints) or
 /// custom (`preset: null`). Returns `null` if cancelled or [names] is empty.
-Future<({String ref, ChannelPreset? preset})?> pickDshCredential(
-  BuildContext context,
-  List<String> names,
-) {
+Future<({String ref, ChannelPreset? preset})?> pickDshCredential(BuildContext context, List<String> names) {
   final refs = <String>[];
   final seen = <String>{};
   for (final name in names) {
@@ -292,11 +289,7 @@ class _DshCredentialPickerSheetState extends State<_DshCredentialPickerSheet> {
 }
 
 class _ConfirmDshCredentialDialog extends StatelessWidget {
-  const _ConfirmDshCredentialDialog({
-    required this.ref,
-    required this.endpoints,
-    required this.agents,
-  });
+  const _ConfirmDshCredentialDialog({required this.ref, required this.endpoints, required this.agents});
 
   final String ref;
   final Map<String, String> endpoints;
@@ -310,12 +303,7 @@ class _ConfirmDshCredentialDialog extends StatelessWidget {
     final colors = DshColors.of(context);
     final labelStyle = theme.textTheme.labelMedium?.copyWith(color: colors.textTertiary);
 
-    Widget detailBlock({
-      Key? valueKey,
-      required String label,
-      required String value,
-      bool mono = false,
-    }) => Column(
+    Widget detailBlock({Key? valueKey, required String label, required String value, bool mono = false}) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [

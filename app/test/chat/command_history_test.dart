@@ -35,31 +35,33 @@ class _Client extends DshClient {
 
   @override
   Stream<DshEvent> watch(String sessionId, {WatchOptions options = const WatchOptions()}) => Stream.value(
-      SessionSnapshotEvent.fromJson(sessionId, {
-        'cursor': cursor,
-        'hasMore': true,
-        'records': records ?? [
-          {
-            'type': 'event',
-            'event': _event(2, 'command/done', {
-              'commandId': 'finished',
-              'kind': kind,
-              'text': 'The command has finished.',
-            }),
-          },
-          {
-            'type': 'event',
-            'event': _event(3, 'command/run', {'commandId': 'pending', 'name': 'compact'}),
-          },
-        ],
-        'projections': {
-          'asOfSeq': cursor,
-          'values': {
-            'permissions': {'currentValue': 'danger-full-access'},
-          },
+    SessionSnapshotEvent.fromJson(sessionId, {
+      'cursor': cursor,
+      'hasMore': true,
+      'records':
+          records ??
+          [
+            {
+              'type': 'event',
+              'event': _event(2, 'command/done', {
+                'commandId': 'finished',
+                'kind': kind,
+                'text': 'The command has finished.',
+              }),
+            },
+            {
+              'type': 'event',
+              'event': _event(3, 'command/run', {'commandId': 'pending', 'name': 'compact'}),
+            },
+          ],
+      'projections': {
+        'asOfSeq': cursor,
+        'values': {
+          'permissions': {'currentValue': 'danger-full-access'},
         },
-      }),
-    );
+      },
+    }),
+  );
 
   @override
   Future<HistoryPage> history(
@@ -143,11 +145,7 @@ void main() {
           },
           {
             'type': 'event',
-            'event': _event(2, 'command/done', {
-              'commandId': 'auto-command',
-              'kind': 'success',
-              'text': 'automatic',
-            }),
+            'event': _event(2, 'command/done', {'commandId': 'auto-command', 'kind': 'success', 'text': 'automatic'}),
           },
           {
             'type': 'event',
@@ -155,11 +153,7 @@ void main() {
           },
           {
             'type': 'event',
-            'event': _event(4, 'command/done', {
-              'commandId': 'manual-command',
-              'kind': 'success',
-              'text': 'manual',
-            }),
+            'event': _event(4, 'command/done', {'commandId': 'manual-command', 'kind': 'success', 'text': 'manual'}),
           },
           {
             'type': 'event',
@@ -167,11 +161,7 @@ void main() {
           },
           {
             'type': 'event',
-            'event': _event(6, 'command/done', {
-              'commandId': 'failed-command',
-              'kind': 'error',
-              'text': 'failed',
-            }),
+            'event': _event(6, 'command/done', {'commandId': 'failed-command', 'kind': 'error', 'text': 'failed'}),
           },
         ],
       );
@@ -197,9 +187,7 @@ void main() {
       final controller = container.read(chatProvider(sessionId).notifier);
       expect(controller.projections.permissionPreset, 'danger-full-access');
       expect(
-        controller.events.any(
-          (event) => event.type == 'command/done' && event.data['commandId'] == 'auto-command',
-        ),
+        controller.events.any((event) => event.type == 'command/done' && event.data['commandId'] == 'auto-command'),
         isTrue,
       );
     });

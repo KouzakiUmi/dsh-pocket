@@ -17,8 +17,7 @@ const terminalAgentSetup = {
 // older ones still explain the fixed manual command on the agent's own page.
 const _alwaysListed = {'acp:agy', 'acp:kiro', 'acp:perch', 'acp:devin'};
 bool agentAlwaysListed(String id, {String? installVersion}) =>
-    _alwaysListed.contains(id) ||
-    (installVersion != null && (id == 'acp:pi' || terminalAgentSetup.containsKey(id)));
+    _alwaysListed.contains(id) || (installVersion != null && (id == 'acp:pi' || terminalAgentSetup.containsKey(id)));
 
 // The current Host also advertises an installer on a timed-out probe.
 bool agentDetectionTimedOut(AgentBackendInfo backend) =>

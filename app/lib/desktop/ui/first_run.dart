@@ -274,7 +274,9 @@ class _ScanState extends ConsumerState<_Scan> {
     final backends = [
       for (final backend in snapshot.value?.backends ?? const <AgentBackendInfo>[])
         if ((!hideAcpDsh || backend.id != acpDshBackendId) &&
-            (!backend.acp || backend.installed || agentAlwaysListed(backend.id, installVersion: backend.installVersion)))
+            (!backend.acp ||
+                backend.installed ||
+                agentAlwaysListed(backend.id, installVersion: backend.installVersion)))
           backend,
     ];
     final rows = <Widget Function(bool lit)>[

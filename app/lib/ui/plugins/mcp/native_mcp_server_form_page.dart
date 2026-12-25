@@ -489,10 +489,7 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
             title: Text(l10n.mcpDeleteTitle(existing.name)),
             content: Text(l10n.mcpDeleteBody),
             actions: [
-              TextButton(
-                onPressed: () => close(false),
-                child: Text(l10n.commonCancel),
-              ),
+              TextButton(onPressed: () => close(false), child: Text(l10n.commonCancel)),
               FilledButton(
                 style: FilledButton.styleFrom(
                   backgroundColor: DshColors.of(dialog).danger,
